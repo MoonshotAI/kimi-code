@@ -65,6 +65,7 @@ export interface ProjectDto {
   readonly files: readonly FileDto[];
   readonly roles: readonly RoleDto[];
   readonly paths: { readonly root_dir: string; readonly roles_dir: string; readonly outputs_dir: string };
+  readonly outcome: readonly { readonly name: string; readonly path: string }[];
 }
 
 export interface ProjectMessageOriginDto {

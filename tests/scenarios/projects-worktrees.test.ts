@@ -729,14 +729,18 @@ describe('Project worktrees', () => {
 
     const head = gitOutput(project.root, 'rev-parse', 'HEAD');
     const asked = project.lane('Clash').requests().length;
-    project.lane('Clash').script(say('I will resolve it.'));
+    project.lane('Clash').script(say('I will resolve it.'), say('I could not resolve it.'));
     expect(await project.merge(clash.id)).toMatchObject([
       { thread_id: clash.id, status: 'conflict', conflict_files: ['app.txt'] },
     ]);
     expect((await project.lane('Clash').waitForRequest(asked)).rawBody).toMatch(/conflict/i);
+    expect((await project.lane('Clash').waitForRequest(asked + 1)).rawBody).toContain('is not finished yet');
+    await until('the coordinator reads that the approval ended', () =>
+      model.requests('main').some((request) => request.rawBody.includes('the thread was asked twice and the conflict is not solved')));
+    await project.settled(clash.id);
+    expect(project.lane('Clash').requests()).toHaveLength(asked + 2);
     expect(gitOutput(project.root, 'rev-parse', 'HEAD')).toBe(head);
     expect(gitOutput(project.root, 'status', '--porcelain')).toBe('');
-    await project.settled(clash.id);
 
     await writeFile(join(project.root, 'third.txt'), 'mine\n');
     expect(await project.merge(blocked.id)).toMatchObject([{ thread_id: blocked.id, status: 'blocked' }]);

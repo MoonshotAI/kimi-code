@@ -68,7 +68,7 @@ describe('Project roles and files', () => {
     await expect(kap.rest.get(`${scenario.projectPath}/roles/tester`)).rejects.toMatchObject({ code: 40427 });
   });
 
-  test('S-15 a thread whose role may neither edit nor run commands, and its helper, change no file but write deliverables', async ({ kap, model }) => {
+  test('S-15 a thread whose role may neither edit nor run commands, and its helper, change no file but hand in a result', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     const { workspace } = kap.home;
     await writeFile(join(workspace, 'visible.txt'), 'here');
@@ -82,7 +82,8 @@ describe('Project roles and files', () => {
       call('Read', { path: join(workspace, 'visible.txt') }),
       call('Agent', { description: 'Try to write', prompt: 'Try to write as a helper.', subagent_type: 'coder' }),
       write({ path: report, content: 'Looked.' }),
-      say('Wrote the report.'),
+      call('AddToOutcome', { add: [{ name: 'report.md', content: 'Looked.' }] }),
+      say('Handed in the report.'),
     );
     const role = await scenario.addRoleThatChangesNothing('Auditor');
     await scenario.createThread({ title: 'Auditor', brief: 'Look, do not touch.', role });
@@ -94,7 +95,11 @@ describe('Project roles and files', () => {
     expect(results[3]).toContain('here');
     expect(helper.requests()[1]?.texts('tool').join('\n')).toContain("can't edit files or run commands");
     for (const name of ['tool.txt', 'shell.txt', 'helper.txt']) expect(existsSync(join(workspace, name)), name).toBe(false);
-    expect(await readFile(report, 'utf8')).toBe('Looked.');
+    expect(results[5]).toContain('The role "Auditor" can\'t edit files or run commands.');
+    expect(existsSync(report)).toBe(false);
+    const { outcome } = await scenario.detail();
+    expect(outcome).toMatchObject([{ name: 'report.md' }]);
+    expect(await readFile(outcome[0]!.path, 'utf8')).toBe('Looked.');
   });
 
   test('S-16 a folder is listed where it is, found again after it moved, and never left', async ({ kap }) => {

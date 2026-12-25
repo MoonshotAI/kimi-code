@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -12,6 +13,7 @@ const test = base.extend<ScenarioFixtures>(scenarioFixtures());
 interface ProjectDto {
   readonly id: string;
   readonly roles: readonly { readonly name: string }[];
+  readonly outcome: readonly { readonly name: string; readonly path: string }[];
   readonly paths: { readonly root_dir: string; readonly outputs_dir: string };
 }
 
@@ -56,6 +58,7 @@ test('a thread whose role may neither edit nor run commands cannot change the pr
     call('Bash', { command: 'touch new.txt' }),
     call('Write', { path: join(folder, 'new.txt'), content: 'x' }),
     call('Write', { path: report, content: 'All good.' }),
+    call('AddToOutcome', { add: [{ name: 'report.md', content: 'All good.' }] }),
     say('Review finished.'),
   );
   model.script(say('Noted.'));
@@ -78,8 +81,11 @@ test('a thread whose role may neither edit nor run commands cannot change the pr
 
   const answers = model.requests('subagent').at(-1)!.texts('tool');
   expect(answers[0]).toContain('run commands');
-  for (const answer of answers.slice(1, 4)) expect(answer).toContain('The role "Looker" can\'t edit files or run commands.');
+  for (const answer of answers.slice(1, 5)) expect(answer).toContain('The role "Looker" can\'t edit files or run commands.');
   expect(await readdir(folder)).toEqual(before);
   expect(await readFile(join(folder, 'app.txt'), 'utf8')).toBe('original');
-  expect(await readFile(report, 'utf8')).toBe('All good.');
+  expect(existsSync(report)).toBe(false);
+  const { outcome } = await kap.rest.get<ProjectDto>(`/api/v1/projects/${project.id}`);
+  expect(outcome).toMatchObject([{ name: 'report.md' }]);
+  expect(await readFile(outcome[0]!.path, 'utf8')).toBe('All good.');
 });
