@@ -40,11 +40,7 @@ async function startRegistrationServer(): Promise<{ readonly url: string }> {
 }
 
 describe('startCallbackServer', () => {
-  it.each([
-    { query: 'code=code-1&state=state-1', status: 200, heading: 'Sign-in complete' },
-    { query: 'error=access_denied', status: 400, heading: 'Sign-in cancelled' },
-    { query: 'error=server_error&error_description=boom', status: 400, heading: 'Sign-in failed' },
-  ])('closes unused connections and delivers the full $status HTML for $query', async ({ query, status, heading }) => {
+  async function deliver(query: string) {
     const server = await startCallbackServer();
     trackServer(server);
     await openUnusedConnection(server);
@@ -53,20 +49,38 @@ describe('startCallbackServer', () => {
     const response = await fetch(`${server.redirectUri}?${query}`);
     await server.close();
 
-    expect(response.status).toBe(status);
     const html = await response.text();
-    expect(html).toContain(heading);
+    return { status: response.status, html, result: await pending };
+  }
+
+  it('closes unused connections and delivers the full 200 HTML for a code callback', async () => {
+    const { status, html, result } = await deliver('code=code-1&state=state-1');
+
+    expect(status).toBe(200);
+    expect(html).toContain('Sign-in complete');
     expect(html.endsWith('</body></html>')).toBe(true);
-    const result = await pending;
-    if (status === 200) {
-      expect(result).toEqual({ code: 'code-1', state: 'state-1' });
-    } else if (query.startsWith('error=access_denied')) {
-      expect(result).toBeInstanceOf(OAuthCallbackDeniedError);
-      expect((result as Error).message).toBe('OAuth error: access_denied');
-    } else {
-      expect(result).not.toBeInstanceOf(OAuthCallbackDeniedError);
-      expect((result as Error).message).toBe('OAuth error: server_error — boom');
-    }
+    expect(result).toEqual({ code: 'code-1', state: 'state-1' });
+  }, 2_000);
+
+  it('closes unused connections and delivers the cancelled HTML when access is denied', async () => {
+    const { status, html, result } = await deliver('error=access_denied');
+
+    expect(status).toBe(400);
+    expect(html).toContain('Sign-in cancelled');
+    expect(html.endsWith('</body></html>')).toBe(true);
+    expect(result).toBeInstanceOf(OAuthCallbackDeniedError);
+    expect((result as Error).message).toBe('OAuth error: access_denied');
+  }, 2_000);
+
+  it('closes unused connections and delivers the error HTML for other OAuth errors', async () => {
+    const { status, html, result } = await deliver('error=server_error&error_description=boom');
+
+    expect(status).toBe(400);
+    expect(html).toContain('Sign-in failed');
+    expect(html.endsWith('</body></html>')).toBe(true);
+    expect(result).toBeInstanceOf(Error);
+    expect(result).not.toBeInstanceOf(OAuthCallbackDeniedError);
+    expect((result as Error).message).toBe('OAuth error: server_error — boom');
   }, 2_000);
 
   it.each(['close', 'abort', 'timeout'] as const)('releases unused connections on %s', async (reason) => {
