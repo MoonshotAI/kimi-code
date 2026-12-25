@@ -17,6 +17,7 @@ import {
   type BashSyntaxNode,
 } from '#/app/bashParser/bashParser';
 import { IFlagService } from '#/app/flag/flag';
+import { isProjectThreadAgent } from '#/features/project/projectTypes';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { Error2, ErrorCodes } from '#/errors';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
@@ -39,10 +40,12 @@ import { AUTO_REVIEW_FLAG_ID } from './flag';
 import {
   buildReviewMessages,
   extractAuthorization,
+  renderReviewRequest,
   type ReviewCallDecisions,
   type ReviewGitStatus,
   type ReviewText,
 } from './context';
+import { conversationOf, projectThreadHistory } from './projectChat';
 import {
   IAutoReviewService,
   ISessionAutoReviewService,
@@ -92,7 +95,7 @@ export class AutoReviewService extends Service implements IAutoReviewService {
     @IAgentLoopService private readonly loop: IAgentLoopService,
     @ISessionAutoReviewService private readonly sessionReview: ISessionAutoReviewService,
     @ISessionWorkspaceContext private readonly workspace: ISessionWorkspaceContext,
-    @IAgentLifecycleService agentLifecycle: IAgentLifecycleService,
+    @IAgentLifecycleService private readonly agentLifecycle: IAgentLifecycleService,
     @ref(ISessionWorkdir) private readonly workdir: LiveRef<ISessionWorkdir>,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
@@ -155,6 +158,7 @@ export class AutoReviewService extends Service implements IAutoReviewService {
         binding,
         signal: context.signal,
         messages,
+        ...(isProjectThreadAgent(this.scopeContext.meta) ? { projectChat: true as const } : {}),
       });
       context.signal.throwIfAborted();
     } catch (error) {
@@ -241,6 +245,16 @@ export class AutoReviewService extends Service implements IAutoReviewService {
     const cwd = this.workspace.workDir;
     const projectInstructions = await abortable(this.sessionReview.projectInstructions(), signal);
     const gitStatus = await abortable(this.readGitStatus(cwd, context), signal);
+    if (isProjectThreadAgent(this.scopeContext.meta)) {
+      return renderReviewRequest(
+        this.projectThreadHistory(),
+        projectInstructions.agentsMd,
+        projectInstructions.agentsMdPaths,
+        cwd,
+        context,
+        gitStatus,
+      );
+    }
     return buildReviewMessages(
       history,
       this.inheritedAuthorization(),
@@ -251,6 +265,17 @@ export class AutoReviewService extends Service implements IAutoReviewService {
       this.bashParser,
       this.callDecisions(),
       gitStatus,
+    );
+  }
+
+  /** The user's words in the project chat are read for each review: the snapshot of the start gets out of date. */
+  private projectThreadHistory(): readonly unknown[] {
+    const chat = this.agentLifecycle.handleOf(MAIN_AGENT_ID)?.accessor.get(IAgentLoopService);
+    return projectThreadHistory(
+      { ...conversationOf(this.loop), threadId: this.scopeContext.agentId },
+      chat === undefined ? undefined : conversationOf(chat),
+      this.bashParser,
+      this.callDecisions(),
     );
   }
 

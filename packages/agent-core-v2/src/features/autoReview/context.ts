@@ -49,27 +49,75 @@ export function buildReviewMessages(
   callDecisions?: ReviewCallDecisions,
   gitStatus?: ReviewGitStatus,
 ): ReturnType<typeof createUserMessage>[] {
-  const toolResults = new Map(
+  return renderReviewRequest(
+    [
+      ...inherited.map((entry) => ({ kind: 'instruction', ...entry })),
+      ...historyEntries(messages, bashParser, callDecisions).flat(),
+    ],
+    instructions,
+    instructionPaths,
+    cwd,
+    context,
+    gitStatus,
+  );
+}
+
+/** What the reviewer sees of each message, in the order of `messages`. */
+export function historyEntries(
+  messages: readonly ContextMessage[],
+  bashParser: IBashParserService,
+  callDecisions?: ReviewCallDecisions,
+): unknown[][] {
+  const toolResults = toolResultsOf(messages);
+  const backgroundQuestions = backgroundQuestionCalls(messages, toolResults);
+  return messages.map((message, index) => {
+    const answered = backgroundQuestionEntry(message, backgroundQuestions);
+    return [
+      ...authorizationEntry(message, index, messages).map((entry) => ({ kind: 'instruction', ...entry })),
+      ...(answered === undefined ? [] : [answered]),
+      ...actionEntries(message, toolResults, bashParser, callDecisions),
+    ];
+  });
+}
+
+/** Only the questions the user answered, for each message. */
+export function questionEntries(messages: readonly ContextMessage[]): unknown[][] {
+  const toolResults = toolResultsOf(messages);
+  const backgroundQuestions = backgroundQuestionCalls(messages, toolResults);
+  return messages.map((message) => {
+    if (message.role !== 'assistant') {
+      const answered = backgroundQuestionEntry(message, backgroundQuestions);
+      return answered === undefined ? [] : [answered];
+    }
+    return message.toolCalls.flatMap((call) => {
+      const result = call.name === 'AskUserQuestion' ? toolResults.get(call.id) : undefined;
+      const entry = result === undefined ? undefined : answeredQuestionEntry(call, result);
+      return entry === undefined ? [] : [entry];
+    });
+  });
+}
+
+export function toolResultsOf(messages: readonly ContextMessage[]): ReadonlyMap<string, ToolMessage> {
+  return new Map(
     messages.flatMap((message) => (message.role === 'tool' ? [[message.toolCallId, message] as const] : [])),
   );
-  const backgroundQuestions = backgroundQuestionCalls(messages, toolResults);
+}
+
+export function renderReviewRequest(
+  history: readonly unknown[],
+  instructions: string | undefined,
+  instructionPaths: readonly string[] | undefined,
+  cwd: string,
+  context: PermissionPolicyContext,
+  gitStatus?: ReviewGitStatus,
+): ReturnType<typeof createUserMessage>[] {
   return [createUserMessage(renderPrompt(REVIEW_REQUEST, {
     project_instructions: sectionJson({
       role: 'constraint',
       paths: instructionPaths ?? [],
       content: instructions ?? '',
     }),
-    history: sectionJson([
-      ...inherited.map((entry) => ({ kind: 'instruction', ...entry })),
-      ...messages.flatMap((message, index) => {
-        const answered = backgroundQuestionEntry(message, backgroundQuestions);
-        return [
-          ...authorizationEntry(message, index, messages).map((entry) => ({ kind: 'instruction', ...entry })),
-          ...(answered === undefined ? [] : [answered]),
-          ...actionEntries(message, toolResults, bashParser, callDecisions),
-        ];
-      }),
-    ]),
+    history: sectionJson(history),
     pending_action: sectionJson({
       cwd,
       name: context.toolCall.name,
@@ -110,16 +158,20 @@ function replyTarget(messages: readonly ContextMessage[], index: number): string
         .join('\n')
         .trim();
       if (text.length === 0) return undefined;
-      return text.length > REPLY_TO_MAX_CHARS
-        ? `…${text.slice(codePointBoundaryStart(text, text.length - REPLY_TO_MAX_CHARS))}`
-        : text;
+      return endOfReply(text);
     }
     if (message.role === 'user' && authorizationRole(message) !== undefined) return undefined;
   }
   return undefined;
 }
 
-function authorizationRole(
+export function endOfReply(text: string): string {
+  return text.length > REPLY_TO_MAX_CHARS
+    ? `…${text.slice(codePointBoundaryStart(text, text.length - REPLY_TO_MAX_CHARS))}`
+    : text;
+}
+
+export function authorizationRole(
   message: ContextMessage,
 ): 'human-instruction' | 'direct-parent-instruction' | 'constraint' | undefined {
   const { origin } = message;
@@ -188,7 +240,7 @@ function historyCallArguments(call: ToolCall): string {
   });
 }
 
-function messageText(message: ContextMessage): string {
+export function messageText(message: ContextMessage): string {
   return message.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
 }
 
@@ -243,6 +295,10 @@ function parseAnswerMap(text: string): Readonly<Record<string, unknown>> | undef
   return answers as Readonly<Record<string, unknown>>;
 }
 
+export function shownQuestion(question: string): string {
+  return sliceOnCodePointBoundary(question, 1000);
+}
+
 function questionEntryFromAnswers(
   call: ToolCall,
   answerMap: Readonly<Record<string, unknown>> | undefined,
@@ -281,7 +337,7 @@ function questionEntryFromAnswers(
         })
       : [];
     return [{
-      question: sliceOnCodePointBoundary(item.question, 1000),
+      question: shownQuestion(item.question),
       options,
       answer: typeof answer === 'string' ? sliceOnCodePointBoundary(answer, 1000) : answer,
     }];
@@ -306,7 +362,7 @@ function needsNoApproval(call: ToolCall, bashParser: IBashParserService): boolea
   return analyzeBashReadOnly(bashParser.parse(command, BASH_PARSE_OPTIONS)).rejection === undefined;
 }
 
-function reviewPart(part: ContentPart): TextPart[] {
+export function reviewPart(part: ContentPart): TextPart[] {
   if (isUserPromptSubmitHookPart(part)) return [];
   if (part.type === 'text') return [part];
   return [{ type: 'text', text: `[${part.type} attachment omitted]` }];

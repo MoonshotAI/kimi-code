@@ -50,6 +50,8 @@ export interface SessionReviewInput {
   readonly binding: ReviewBinding;
   readonly signal: AbortSignal;
   readonly messages: readonly Message[];
+  /** The messages hold entries of the project chat, which have rules of their own. */
+  readonly projectChat?: true;
 }
 
 export interface ISessionAutoReviewService {

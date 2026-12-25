@@ -40,6 +40,7 @@ import {
 import { addUsage, toPublicUsage, usageSourceOf, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 
 import REVIEW_POLICY from './auto-review-policy.md?raw';
+import PROJECT_CHAT_POLICY from './auto-review-project-chat.md?raw';
 import {
   DEFAULT_AUTO_REVIEW_TIMEOUT_MS,
   IAutoReviewCloudConfigService,
@@ -396,7 +397,10 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
     return this.providerCatalog.createRequester(model, params, this.requesterExecution).with({
       model: { responseFormat: RESPONSE_FORMAT },
       profile: {
-        systemPrompt: withManagedInstructions(REVIEW_POLICY, this.managedPolicy?.instructions ?? ''),
+        systemPrompt: withManagedInstructions(
+          input.projectChat === true ? `${REVIEW_POLICY}\n${PROJECT_CHAT_POLICY}` : REVIEW_POLICY,
+          this.managedPolicy?.instructions ?? '',
+        ),
         tools: [],
       },
       content: { messages: input.messages },
