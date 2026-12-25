@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { copyTextToClipboard } from '../../core/lib';
-import { Button, Favicon, Icon, IconButton, Input, ProgressBar, SegmentedControl, Select, Switch } from '../../ui';
+import { Button, Favicon, Icon, IconButton, ProgressBar, SegmentedControl, Select, Switch } from '../../ui';
 import { BROWSER_AGENT_DOWNLOAD_LIMITS, BROWSER_AGENT_DOWNLOAD_LIMIT_DEFAULT } from '../../../shared/browser-data';
 import { formatDownloadBytes as formatBytes } from '../../../shared/browser-download-status';
 import type {
@@ -57,10 +57,10 @@ const activeSection = ref<BrowserSettingsSection>(props.initialSection);
 const downloadsWatchOwner = Symbol('browser-settings-downloads');
 
 const sectionOptions = computed(() => [
-  { value: 'settings', label: t('browser.settings.title'), icon: 'settings' },
-  { value: 'downloads', label: t('browser.downloads.title'), icon: 'download' },
-  { value: 'history', label: t('browser.history.title'), icon: 'list' },
-  { value: 'sites', label: t('browser.sites.title'), icon: 'globe' },
+  { value: 'settings', label: t('browser.settings.title') },
+  { value: 'downloads', label: t('browser.downloads.title') },
+  { value: 'history', label: t('browser.history.title') },
+  { value: 'sites', label: t('browser.sites.title') },
 ]);
 
 const searchOptions = Object.entries(BROWSER_SEARCH_ENGINES).map(([value, provider]) => ({ value, label: provider.name }));
@@ -330,24 +330,26 @@ onUnmounted(() => {
         :aria-label="t('browser.settings.sectionAria')"
         @update:model-value="setSection"
       />
-      <Input
-        v-if="activeSection === 'downloads'"
-        v-model="downloadQuery"
-        class="bsp-search"
-        type="search"
-        size="sm"
-        :aria-label="t('browser.records.searchDownloads')"
-        :placeholder="t('browser.records.searchDownloads')"
-      />
-      <Input
-        v-else-if="activeSection === 'history'"
-        v-model="historyQuery"
-        class="bsp-search"
-        type="search"
-        size="sm"
-        :aria-label="t('browser.records.searchHistory')"
-        :placeholder="t('browser.records.searchHistory')"
-      />
+      <label v-if="activeSection === 'downloads'" class="settings-search-field">
+        <Icon name="search" size="md" />
+        <input
+          v-model="downloadQuery"
+          class="settings-search-input bsp-search"
+          type="search"
+          :aria-label="t('browser.records.searchDownloads')"
+          :placeholder="t('browser.records.searchDownloads')"
+        />
+      </label>
+      <label v-else-if="activeSection === 'history'" class="settings-search-field">
+        <Icon name="search" size="md" />
+        <input
+          v-model="historyQuery"
+          class="settings-search-input bsp-search"
+          type="search"
+          :aria-label="t('browser.records.searchHistory')"
+          :placeholder="t('browser.records.searchHistory')"
+        />
+      </label>
       <IconButton
         v-if="activeSection === 'downloads' || activeSection === 'history'"
         size="sm"
@@ -356,11 +358,12 @@ onUnmounted(() => {
         :disabled="loading"
         @click="refresh"
       >
-        <Icon name="refresh" />
+        <Icon name="refresh" class="bsp-icon-18" />
       </IconButton>
       <Button
         v-if="activeSection === 'downloads' && downloads.some(canRemoveDownload)"
         variant="secondary"
+        class="bsp-ghost-btn"
         @click="clearDownloads"
       >
         {{ t('browser.downloads.clear') }}
@@ -368,6 +371,7 @@ onUnmounted(() => {
       <Button
         v-else-if="activeSection === 'history' && snapshot && snapshot.history.length > 0"
         variant="secondary"
+        class="bsp-ghost-btn"
         @click="clearHistory"
       >
         {{ t('browser.history.clear') }}
@@ -498,12 +502,9 @@ onUnmounted(() => {
           :title="t(downloads.length === 0 ? 'browser.downloads.empty' : 'browser.records.noResults')"
         />
         <template v-else>
-          <SettingsSection
-            v-for="group in downloadGroups"
-            :key="group.date"
-            class="bsp-download-group"
-            :title="formatGroupDate(group.date)"
-          >
+          <div v-for="group in downloadGroups" :key="group.date" class="bsp-download-group bsp-date-section">
+            <div class="bsp-date-title">{{ formatGroupDate(group.date) }}</div>
+            <SettingsSection>
             <SettingsRow v-for="entry in group.entries" :key="entry.id" variant="two-line" class="bsp-item bsp-download-item">
               <template #lead>
                 <Icon name="download" />
@@ -591,7 +592,8 @@ onUnmounted(() => {
                 </span>
               </template>
             </SettingsRow>
-          </SettingsSection>
+            </SettingsSection>
+          </div>
         </template>
       </template>
     </section>
@@ -617,12 +619,9 @@ onUnmounted(() => {
           :title="t(snapshot.history.length === 0 ? 'browser.history.empty' : 'browser.records.noResults')"
         />
         <template v-else>
-          <SettingsSection
-            v-for="group in historyGroups"
-            :key="group.date"
-            class="bsp-date-group"
-            :title="formatGroupDate(group.date)"
-          >
+          <div v-for="group in historyGroups" :key="group.date" class="bsp-date-group bsp-date-section">
+            <div class="bsp-date-title">{{ formatGroupDate(group.date) }}</div>
+            <SettingsSection>
             <SettingsRow
               v-for="entry in group.entries"
               :key="entry.id"
@@ -636,15 +635,17 @@ onUnmounted(() => {
                 <Icon v-else name="browser" />
               </template>
               <div class="bsp-item-title"><span v-for="(segment, index) in splitSearchMatches(entry.title, historyQuery)" :key="index" :class="{ 'bsp-match': segment.match }">{{ segment.text }}</span></div>
-              <div class="bsp-item-sub"><span v-for="(segment, index) in splitSearchMatches(entry.url, historyQuery)" :key="index" :class="{ 'bsp-match': segment.match }">{{ segment.text }}</span> · {{ formatDate(entry.visitedAt) }}</div>
+              <div class="bsp-item-sub"><span v-for="(segment, index) in splitSearchMatches(entry.url, historyQuery)" :key="index" :class="{ 'bsp-match': segment.match }">{{ segment.text }}</span>｜{{ formatDate(entry.visitedAt) }}</div>
             </SettingsRow>
-          </SettingsSection>
+            </SettingsSection>
+          </div>
         </template>
       </template>
     </section>
   </div>
 </template>
 
+<style scoped src="../../features/settings/search-field.css"></style>
 <style scoped>
 .browser-settings-panel {
   display: block;
@@ -661,10 +662,27 @@ onUnmounted(() => {
 .bsp-nav {
   flex: none;
 }
-.bsp-search {
-  flex: 1 1 160px;
-  width: auto;
-  min-width: 160px;
+.bsp-icon-18,
+.bsp-item-actions :deep(.kw-icon) {
+  width: 18px;
+  height: 18px;
+}
+.bsp-ghost-btn {
+  background-color: transparent;
+  color: var(--color-text-muted);
+}
+.bsp-ghost-btn:hover:not(:disabled) {
+  background-color: var(--color-hover);
+  color: var(--color-text);
+}
+.bsp-date-section + .bsp-date-section {
+  margin-top: var(--space-4);
+}
+.bsp-date-title {
+  margin-bottom: var(--space-1-5);
+  font-size: var(--text-xs);
+  line-height: 18px;
+  color: var(--color-text-faint);
 }
 .bsp-section {
   padding: 0 0 var(--space-4);
@@ -687,8 +705,8 @@ onUnmounted(() => {
 }
 .bsp-item :deep(.settings-row__lead) img,
 .bsp-item :deep(.settings-row__lead) svg {
-  width: var(--p-ic-md);
-  height: var(--p-ic-md);
+  width: 18px;
+  height: 18px;
   flex: none;
   object-fit: contain;
 }
@@ -714,7 +732,8 @@ onUnmounted(() => {
   color: var(--color-accent);
 }
 .bsp-download-status {
-  color: var(--color-text-muted);
+  margin-top: var(--space-1);
+  color: var(--color-text-faint);
 }
 .bsp-progress {
   margin-top: var(--space-1);
@@ -726,7 +745,6 @@ onUnmounted(() => {
   display: flex;
   flex: none;
   align-items: center;
-  gap: var(--space-1);
 }
 .bsp-select-control {
   width: var(--browser-settings-control-width);

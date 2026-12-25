@@ -28,7 +28,7 @@ export default {
   records: { searchHistory: 'Search history', searchDownloads: 'Search downloads', noResults: 'No matching records', today: 'Today', yesterday: 'Yesterday' },
   sites: {
     permissionTitle: 'Website permission',
-    title: 'Site settings', info: 'Site information', search: 'Search sites', all: 'All sites', empty: 'No sites yet',
+    title: 'Site settings', permissionsGroup: 'Permissions', info: 'Site information', search: 'Search sites', all: 'All sites', empty: 'No sites yet',
     cookies: 'Cookies: {count}', deleteData: 'Delete site data', clearMessage: 'Delete cookies and local data for {origin}? This may sign you out.',
     failed: 'Could not update site settings. Try again.', permissionRequest: 'Allow {origin} to use {permissions}?', allowOnce: 'Allow once', allowAlways: 'Always allow', block: 'Block',
     states: { ask: 'Ask', allow: 'Allow', block: 'Block' },

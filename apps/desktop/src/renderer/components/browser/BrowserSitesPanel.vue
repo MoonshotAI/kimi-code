@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, Input, Select } from '../../ui';
+import { Button, Icon, Select } from '../../ui';
 import { useConfirmDialog } from '../../client/composables/useConfirmDialog';
 import SettingsSubpage from '../../features/settings/SettingsSubpage.vue';
 import { BlockState, InlineNotice, SettingsRow, SettingsSection } from '../../features/settings/ui';
@@ -119,6 +119,8 @@ onMounted(() => void refresh());
             </div>
           </template>
         </SettingsRow>
+      </SettingsSection>
+      <SettingsSection :title="t('browser.sites.permissionsGroup')">
         <SettingsRow v-for="permission in BROWSER_SITE_PERMISSIONS" :key="permission" :label="t(`browser.sites.permissions.${permission}`)">
           <template #trail>
             <div class="select-wrap">
@@ -139,7 +141,10 @@ onMounted(() => void refresh());
     <template v-else>
       <div class="browser-sites-toolbar">
         <slot name="nav" />
-        <Input v-model="query" class="browser-sites-search" type="search" size="sm" :aria-label="t('browser.sites.search')" :placeholder="t('browser.sites.search')" />
+        <label class="settings-search-field">
+          <Icon name="search" size="md" />
+          <input v-model="query" class="settings-search-input browser-sites-search" type="search" :aria-label="t('browser.sites.search')" :placeholder="t('browser.sites.search')" />
+        </label>
       </div>
       <InlineNotice v-if="error" tone="error" class="browser-sites-list-notice">{{ error }}</InlineNotice>
       <BlockState v-if="!busy && visibleSites.length === 0" state="empty" :title="t('browser.sites.empty')" />
@@ -166,6 +171,7 @@ onMounted(() => void refresh());
   </section>
 </template>
 
+<style scoped src="../../features/settings/search-field.css"></style>
 <style scoped>
 .browser-sites {
   min-width: 0;
@@ -178,11 +184,6 @@ onMounted(() => void refresh());
   gap: var(--space-2);
   min-height: var(--space-8);
   margin-bottom: var(--space-3);
-}
-.browser-sites-search {
-  flex: 1 1 160px;
-  width: auto;
-  min-width: 160px;
 }
 .browser-sites-list-notice {
   margin-bottom: var(--space-3);
@@ -216,6 +217,6 @@ onMounted(() => void refresh());
   color: var(--color-text-faint);
 }
 .select-wrap {
-  width: min(220px, 50%);
+  min-width: 0;
 }
 </style>

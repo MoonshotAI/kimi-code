@@ -28,7 +28,7 @@ export default {
   records: { searchHistory: '搜索历史记录', searchDownloads: '搜索下载记录', noResults: '没有匹配的记录', today: '今天', yesterday: '昨天' },
   sites: {
     permissionTitle: '网站权限请求',
-    title: '网站设置', info: '网站信息', search: '搜索网站', all: '所有网站', empty: '还没有网站记录',
+    title: '网站设置', permissionsGroup: '权限', info: '网站信息', search: '搜索网站', all: '所有网站', empty: '还没有网站记录',
     cookies: 'Cookie：{count}', deleteData: '删除网站数据', clearMessage: '删除 {origin} 的 Cookie 和本地数据？这可能会使你退出登录。',
     failed: '无法更新网站设置，请重试。', permissionRequest: '是否允许 {origin} 使用{permissions}？', allowOnce: '仅此次允许', allowAlways: '始终允许', block: '阻止',
     states: { ask: '询问', allow: '允许', block: '阻止' },

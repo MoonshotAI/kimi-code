@@ -321,7 +321,7 @@ onBeforeUnmount(() => closePresetMenu());
 </script>
 
 <template>
-  <SettingsSection class="bua-group">
+  <SettingsSection class="bua-group" :title="t('browser.settings.userAgent')">
     <SettingsRow
       variant="two-line"
       :label="t('browser.settings.userAgent')"
@@ -353,7 +353,7 @@ onBeforeUnmount(() => closePresetMenu());
           :tooltip="copied ? t('browser.settings.userAgentCopied') : t('browser.settings.userAgentCopy')"
           @click="copyDefault"
         >
-          <Icon :name="copied ? 'check' : 'copy'" size="sm" />
+          <Icon :name="copied ? 'check' : 'copy'" size="md" />
         </IconButton>
       </div>
       <template v-else>
@@ -513,12 +513,21 @@ onBeforeUnmount(() => closePresetMenu());
 }
 .bua-readonly {
   padding-inline-end: calc(var(--icon-button-sm) + var(--space-3));
+  border: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
+  background: transparent;
+  line-height: 18px;
   cursor: default;
 }
 .bua-copy {
   position: absolute;
   top: var(--space-1);
   right: var(--space-1);
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+.bua-readonly-block:hover .bua-copy,
+.bua-readonly-block:focus-within .bua-copy {
+  opacity: 1;
 }
 .bua-error {
   margin: 0;

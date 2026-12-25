@@ -197,12 +197,12 @@ it('renders each date group as its own section', async () => {
   const groups = [...host.querySelectorAll<HTMLElement>('.bsp-download-group')];
   expect(groups).toHaveLength(2);
   const [today, earlier] = groups;
-  expect(today!.querySelector('.settings-section__title')!.textContent).toBe('Today');
+  expect(today!.querySelector('.bsp-date-title')!.textContent).toBe('Today');
   expect(today!.querySelectorAll('.bsp-item')).toHaveLength(2);
   expect(today!.textContent).toContain('done.zip');
   expect(today!.textContent).toContain('run.zip');
   expect(today!.textContent).not.toContain('old.zip');
-  expect(earlier!.querySelector('.settings-section__title')!.textContent).toBe('Yesterday');
+  expect(earlier!.querySelector('.bsp-date-title')!.textContent).toBe('Yesterday');
   expect(earlier!.querySelectorAll('.bsp-item')).toHaveLength(1);
   expect(earlier!.textContent).toContain('old.zip');
   expect(earlier!.textContent).not.toContain('done.zip');
