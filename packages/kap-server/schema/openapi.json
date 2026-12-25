@@ -6571,6 +6571,9 @@
           "last_turn": {
             "$ref": "#/components/schemas/PostSessionsThreadsResponseOkLastTurn"
           },
+          "main_folder_changes": {
+            "$ref": "#/components/schemas/PostSessionsThreadsResponseOkMainFolderChanges"
+          },
           "model": {
             "type": "string"
           },
@@ -6584,12 +6587,6 @@
               "auto"
             ],
             "type": "string"
-          },
-          "read_only": {
-            "type": "boolean"
-          },
-          "read_only_violation": {
-            "$ref": "#/components/schemas/PostSessionsThreadsResponseOkReadOnlyViolation"
           },
           "role": {
             "type": "string"
@@ -9123,6 +9120,24 @@
         ],
         "type": "object"
       },
+      "PostSessionsThreadsResponseOkMainFolderChanges": {
+        "additionalProperties": false,
+        "description": "Files of the main folder that changed during the last turn of a thread that should have left them alone.",
+        "properties": {
+          "at": {},
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "files",
+          "at"
+        ],
+        "type": "object"
+      },
       "PostSessionsThreadsResponseOkModelFallback": {
         "additionalProperties": false,
         "properties": {
@@ -9190,23 +9205,6 @@
           "$ref": "#/components/schemas/PostSessionsThreadsResponseOkModelSwitche"
         },
         "type": "array"
-      },
-      "PostSessionsThreadsResponseOkReadOnlyViolation": {
-        "additionalProperties": false,
-        "properties": {
-          "at": {},
-          "files": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "files",
-          "at"
-        ],
-        "type": "object"
       },
       "PostSessionsThreadsResponseOkTurnProgress": {
         "items": {
@@ -29974,9 +29972,6 @@
                     "minLength": 1,
                     "type": "string"
                   },
-                  "read_only": {
-                    "type": "boolean"
-                  },
                   "role": {
                     "minLength": 1,
                     "type": "string"
@@ -30058,6 +30053,9 @@
                             "last_turn": {
                               "$ref": "#/components/schemas/PostSessionsThreadsResponseOkLastTurn"
                             },
+                            "main_folder_changes": {
+                              "$ref": "#/components/schemas/PostSessionsThreadsResponseOkMainFolderChanges"
+                            },
                             "model": {
                               "type": "string"
                             },
@@ -30074,12 +30072,6 @@
                                 "auto"
                               ],
                               "type": "string"
-                            },
-                            "read_only": {
-                              "type": "boolean"
-                            },
-                            "read_only_violation": {
-                              "$ref": "#/components/schemas/PostSessionsThreadsResponseOkReadOnlyViolation"
                             },
                             "role": {
                               "type": "string"
@@ -30398,9 +30390,6 @@
                       }
                     ],
                     "description": "null, or the mode that the project chat has, lets the thread follow the project chat again."
-                  },
-                  "read_only": {
-                    "type": "boolean"
                   },
                   "reason": {
                     "type": "string"
