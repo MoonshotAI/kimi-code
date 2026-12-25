@@ -6,6 +6,8 @@ import { t, type LocalizedText } from '#/tui/i18n';
 
 const MAX_DETAIL_LENGTH = 240;
 
+export const USER_STOP_REASON = 'User initiated stop';
+
 const SUBJECT: Record<BackgroundTaskInfo['kind'], LocalizedText> = {
   agent: { en: 'agent task', zh: 'Agent 任务' },
   question: { en: 'question task', zh: '提问任务' },
@@ -20,6 +22,10 @@ const PREDICATE: Record<BackgroundTaskStatus, LocalizedText> = {
   killed: { en: ' stopped', zh: '已停止' },
   lost: { en: ' lost', zh: '已丢失' },
 };
+
+export function stopReasonText(reason: string): string {
+  return reason === USER_STOP_REASON ? t({ en: reason, zh: '手动停止' }) : reason;
+}
 
 function truncate(value: string | undefined): string | undefined {
   if (value === undefined) return undefined;
@@ -63,7 +69,7 @@ function detailFor(info: BackgroundTaskInfo): string | undefined {
     const reason = truncate(info.stopReason);
     parts.push(
       reason !== undefined
-        ? t({ en: `stopped — ${reason}`, zh: `已停止：${reason}` })
+        ? t({ en: `stopped — ${reason}`, zh: `已停止：${stopReasonText(reason)}` })
         : t({ en: 'stopped', zh: '已停止' }),
     );
   }

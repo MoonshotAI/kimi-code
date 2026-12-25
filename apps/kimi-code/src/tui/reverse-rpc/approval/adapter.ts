@@ -5,7 +5,10 @@ import type {
   ToolInputDisplay,
 } from '@moonshot-ai/kimi-code-sdk';
 
-import type { ApprovalPanelResponse } from '#/tui/components/dialogs/approval-panel';
+import {
+  FILE_OPERATION_LABEL,
+  type ApprovalPanelResponse,
+} from '#/tui/components/dialogs/approval-panel';
 import { goalStartOptions } from '#/tui/components/dialogs/goal-start-permission-prompt';
 import { t, type LocalizedText } from '#/tui/i18n';
 import type { ApprovalPanelChoice, ApprovalPanelData, DisplayBlock } from '#/tui/reverse-rpc/types';
@@ -219,7 +222,9 @@ function describeApproval(display: ToolInputDisplay, action: string): string {
     case 'file_io':
       return t({
         en: `${display.operation ?? 'file'} ${display.path ?? ''}`,
-        zh: `文件操作：${display.path ?? ''}`,
+        zh: `${display.operation === undefined ? '文件' : t(FILE_OPERATION_LABEL[display.operation])} ${
+          display.path ?? ''
+        }`,
       }).trim();
     case 'task_stop':
       return t({
@@ -250,7 +255,9 @@ function describeApproval(display: ToolInputDisplay, action: string): string {
         en: `${display.status ?? 'background'} task ${display.task_id ?? ''}: ${
           display.description ?? ''
         }`,
-        zh: `后台任务 ${display.task_id ?? ''}：${display.description ?? ''}`,
+        zh: `${display.status === undefined ? '后台' : `${display.status} `}任务 ${
+          display.task_id ?? ''
+        }：${display.description ?? ''}`,
       }).trim();
     default:
       return action;

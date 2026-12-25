@@ -200,7 +200,7 @@ async function applyPlanMode(host: SlashCommandHost, session: Session, enabled: 
       host.showNotice(
         t({ en: 'Plan mode: ON', zh: 'Plan 模式：开启' }),
         plan?.path !== undefined
-          ? t({ en: `Plan will be created here: ${plan.path}`, zh: `计划会保存在：${plan.path}` })
+          ? t({ en: `Plan will be created here: ${plan.path}`, zh: `计划会保存在 ${plan.path}` })
           : undefined,
       );
       return;

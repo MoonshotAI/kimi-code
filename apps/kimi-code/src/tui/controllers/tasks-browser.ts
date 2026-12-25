@@ -15,6 +15,7 @@ import { t } from '#/tui/i18n';
 import type { Theme } from '#/tui/theme';
 import type { PromptInput } from '../components/editor/prompt-input';
 import type { AppState } from '../types';
+import { USER_STOP_REASON } from '../utils/background-task-status';
 import {
   beginScreenTakeover,
   endScreenTakeover,
@@ -381,7 +382,7 @@ export class TasksBrowserController {
 
     this.flash(t({ en: `Stopping ${taskId}…`, zh: `正在停止 ${taskId}…` }), 1500);
     try {
-      await session.stopBackgroundTask(taskId, { reason: 'User initiated stop' });
+      await session.stopBackgroundTask(taskId, { reason: USER_STOP_REASON });
       await this.refresh({ silent: true });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

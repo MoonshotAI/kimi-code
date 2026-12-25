@@ -175,7 +175,7 @@ export const BUILTIN_SLASH_COMMANDS = [
     aliases: ['yes'],
     description: {
       en: 'Ask When Needed mode: routine edits and commands run automatically; risky actions, questions, and plans still ask.',
-      zh: '必要时询问模式：常规修改和命令自动完成；高危操作、提问和计划仍会问你。',
+      zh: '必要时询问模式：常规修改和命令自动执行；高危操作、提问和计划仍会等你处理。',
     },
     priority: 101,
     availability: 'always',

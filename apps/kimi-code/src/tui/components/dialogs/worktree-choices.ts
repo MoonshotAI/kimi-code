@@ -133,7 +133,7 @@ function removalNotice(
     lines.push({
       text: t({
         en: 'Work is still running in this session and will be stopped.',
-        zh: '会话仍在运行，退出后会停止。',
+        zh: '会话里还有工作在进行，退出后会停止。',
       }),
       tone: 'warning',
     });

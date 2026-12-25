@@ -741,7 +741,7 @@ function makeControllerHost(tasks: BackgroundTaskInfo[], store: SubagentActivity
 }
 
 describe('TasksBrowserController — a background command', () => {
-  async function browse(session: { stopBackgroundTask?(taskId: string): Promise<void>; getBackgroundTaskOutput?(): Promise<string> }, tasks = [task({ taskId: 'bash-dev', status: 'running' })]) {
+  async function browse(session: { stopBackgroundTask?(taskId: string, options: { reason: string }): Promise<void>; getBackgroundTaskOutput?(): Promise<string> }, tasks = [task({ taskId: 'bash-dev', status: 'running' })]) {
     const { host, state } = makeControllerHost(tasks, new SubagentActivityStore());
     Object.assign(host.session, {
       listBackgroundTasks: async ({ activeOnly }: { activeOnly: boolean }) =>
@@ -772,6 +772,20 @@ describe('TasksBrowserController — a background command', () => {
 
     await vi.waitFor(() => { expect(screen()).not.toContain('1 running'); });
     expect(screen()).toContain('killed');
+    controller.close();
+  });
+
+  it('says in Chinese that the user stopped it', async () => {
+    setLocale('zh');
+    const { controller, press, screen, tasks } = await browse({
+      stopBackgroundTask: async (taskId, { reason }) => {
+        tasks[0] = task({ taskId, status: 'killed', stopReason: reason });
+      },
+    });
+
+    press('s', 'y');
+
+    await vi.waitFor(() => { expect(screen()).toMatch(/原因： +手动停止/); });
     controller.close();
   });
 

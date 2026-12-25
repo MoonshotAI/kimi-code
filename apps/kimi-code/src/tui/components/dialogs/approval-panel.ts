@@ -80,7 +80,7 @@ const DESCRIPTION_AREA_MAX_ROWS = 3;
 const REVIEW_DETAIL_MAX_LINES = 2;
 const CONTENT_SUMMARY_MAX_LINES = 10;
 const ANSI_SGR_RE = /\u001B\[[0-9;]*m/g;
-const FILE_OPERATION_LABEL: Readonly<Record<FileOpDisplayBlock['operation'], LocalizedText>> = {
+export const FILE_OPERATION_LABEL: Readonly<Record<FileOpDisplayBlock['operation'], LocalizedText>> = {
   read: { en: 'read', zh: '读取' },
   write: { en: 'write', zh: '写入' },
   edit: { en: 'edit', zh: '编辑' },
@@ -166,7 +166,7 @@ function renderDisplayBlock(
     case 'diff':
       return renderDiffLinesClustered(block.old_text, block.new_text, block.path, {
         contextLines: 3,
-        expandKeyHint: t({ en: 'ctrl+e to preview', zh: '按 ctrl+e' }),
+        expandKeyHint: t({ en: 'ctrl+e to preview', zh: 'ctrl+e' }),
         maxLines: DIFF_SUMMARY_MAX_LINES,
       });
     case 'file_content': {
@@ -291,7 +291,7 @@ function buildDisplayBlockElements(block: DisplayBlock): Box[] {
         block.path,
         {
           contextLines: 3,
-          expandKeyHint: t({ en: 'ctrl+e to preview', zh: '按 ctrl+e' }),
+          expandKeyHint: t({ en: 'ctrl+e to preview', zh: 'ctrl+e' }),
           maxLines: DIFF_SUMMARY_MAX_LINES,
         },
       );

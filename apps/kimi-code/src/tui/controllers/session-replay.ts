@@ -815,7 +815,7 @@ export class SessionReplayRenderer {
           {
             detail: t({
               en: 'Routine edits and commands run automatically; risky actions, questions, and plans still ask.',
-              zh: '常规修改和命令自动完成；高危操作、提问和计划仍会问你。',
+              zh: '常规修改和命令自动执行；高危操作、提问和计划仍会等你处理。',
             }),
           },
         ),
@@ -952,7 +952,7 @@ export class SessionReplayRenderer {
 const UNFINISHED_AGENT_HEADLINES: Readonly<
   Partial<Record<BackgroundTaskNotificationOrigin['status'], LocalizedText>>
 > = {
-  lost: { en: 'agent lost in background', zh: 'Agent 已丢失' },
+  lost: { en: 'agent lost in background', zh: '后台 Agent 已丢失' },
   killed: { en: 'agent stopped', zh: 'Agent 已停止' },
   timed_out: { en: 'agent timed out', zh: 'Agent 已超时' },
 };

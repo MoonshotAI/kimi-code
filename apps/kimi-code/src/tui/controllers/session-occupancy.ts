@@ -26,7 +26,7 @@ interface SessionOccupancyPrompt {
 
 const TAKEOVER_NOTICE: LocalizedText = {
   en: "The other instance will save and release the session if it can. If it's busy, it will say why — the lock is never forced.",
-  zh: '接管时，另一个实例会先保存，再交出会话。如果它正忙，会告诉你原因，不会强制接管。',
+  zh: '接管时，另一个实例会尽量先保存，再交出会话。如果它正忙，会告诉你原因，不会强制接管。',
 };
 
 export function showSessionOccupancyPrompt(

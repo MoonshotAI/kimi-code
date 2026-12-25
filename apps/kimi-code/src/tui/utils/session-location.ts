@@ -32,7 +32,7 @@ export function switchedNotice(cwd: string): string {
 export function missingWorkdirNotice(cwd: string): string {
   return t({
     en: `Working directory ${abbreviateHome(cwd)} no longer exists. You can still send messages, though local file and shell tools won't find it.`,
-    zh: `工作目录 ${abbreviateHome(cwd)} 已不存在。你仍可以发送消息，但本地文件和 Shell 工具找不到它。`,
+    zh: `工作目录 ${abbreviateHome(cwd)} 已不存在。你仍可以发送消息，但本地的文件工具和 Shell 工具找不到这个目录。`,
   });
 }
 

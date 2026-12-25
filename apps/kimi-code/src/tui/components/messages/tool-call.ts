@@ -2246,7 +2246,7 @@ export class ToolCallComponent extends Container implements DomComponent {
           bullet,
           currentTheme.boldFg('error', t({ en: 'Update cut off', zh: '进展被截断' })) +
             currentTheme.dim(
-              t({ en: ' (arguments truncated by max_tokens)', zh: '（参数超出 max_tokens）' }),
+              t({ en: ' (arguments truncated by max_tokens)', zh: '（参数达到 max_tokens 上限）' }),
             ),
         );
       }

@@ -15,7 +15,7 @@ export const PERMISSION_MODE_DESCRIPTIONS: Readonly<Record<PermissionMode, Local
   },
   yolo: {
     en: 'Routine edits and commands run automatically; risky actions, questions, and plans still ask.',
-    zh: '常规修改和命令自动完成；高危操作、提问和计划仍会问你。',
+    zh: '常规修改和命令自动执行；高危操作、提问和计划仍会等你处理。',
   },
   auto: {
     en: 'Everything runs and is decided automatically; only plans in Plan mode wait for your review.',

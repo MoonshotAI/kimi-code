@@ -1068,7 +1068,7 @@ describe('KimiTUI resume message replay', () => {
   });
 
   it.each([
-    ['lost', 'Agent 已丢失'],
+    ['lost', '后台 Agent 已丢失'],
     ['killed', 'Agent 已停止'],
     ['timed_out', 'Agent 已超时'],
   ] as const)('says in Chinese how a replayed agent ended: %s', async (status, headline) => {
