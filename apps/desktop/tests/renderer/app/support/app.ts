@@ -248,13 +248,32 @@ export function messageField(): HTMLElement {
 }
 
 export async function typeMessage(text: string): Promise<void> {
-  const field = messageField();
-  field.focus();
-  const line = field.querySelector('p') ?? field;
-  line.textContent = `${line.textContent ?? ''}${text}`;
-  await eventually(() => {
-    if (!(messageField().textContent ?? '').includes(text))
-      throw new Error(`The message field does not show ${JSON.stringify(text)}`);
+  const write = (): void => {
+    const field = messageField();
+    field.focus();
+    const line = field.querySelector('p') ?? field;
+    line.textContent = `${(line.textContent ?? '').replace(text, '')}${text}`;
+  };
+  write();
+  let written = Date.now();
+  await eventually(async () => {
+    const field = messageField();
+    const send = getByRole(
+      closestOrThrow(field, 'section', 'The conversation around the message field'),
+      'button',
+      { name: label.send },
+    );
+    if ((field.textContent ?? '').includes(text) && usable(send)) return;
+    if (Date.now() - written > 500) {
+      const line = field.querySelector('p') ?? field;
+      line.textContent = (line.textContent ?? '').replace(text, '');
+      await settle();
+      write();
+      written = Date.now();
+    }
+    throw new Error(
+      `The message field has not taken ${JSON.stringify(text)}: it shows ${JSON.stringify(field.textContent)} and Send cannot be pressed`,
+    );
   });
   await settle();
 }
@@ -264,18 +283,45 @@ export async function click(element: HTMLElement): Promise<void> {
   await settle();
 }
 
+function usable(element: HTMLElement): boolean {
+  return !(
+    (element as HTMLButtonElement).disabled === true ||
+    element.getAttribute('aria-disabled') === 'true' ||
+    element.getAttribute('aria-busy') === 'true'
+  );
+}
+
+export async function press(find: () => HTMLElement | Promise<HTMLElement>): Promise<void> {
+  await click(
+    await eventually(async () => {
+      const element = await find();
+      if (!usable(element))
+        throw new Error(`${describeElement(element)} is on the screen but cannot be pressed yet`);
+      return element;
+    }),
+  );
+}
+
+function describeElement(element: HTMLElement): string {
+  return `${roleOf(element) ?? element.tagName.toLowerCase()} ${JSON.stringify(accessibleName(element).slice(0, 120))}`;
+}
+
 export function describeScreen(): string {
   const lines: string[] = [];
   for (const element of document.body.querySelectorAll('*')) {
     const role = roleOf(element);
     if (role === null || isHidden(element)) continue;
-    lines.push(`${role} ${JSON.stringify(accessibleName(element).slice(0, 120))}`);
+    const typed =
+      role === 'combobox' || role === 'textbox'
+        ? ` holding ${JSON.stringify((element.textContent ?? '').slice(0, 120))}`
+        : '';
+    lines.push(`${role} ${JSON.stringify(accessibleName(element).slice(0, 120))}${typed}`);
   }
   return lines.join('\n');
 }
 
 export async function skipWelcome(): Promise<void> {
-  await click(await eventually(() => getByRole(document.body, 'button', { name: label.skip })));
+  await press(() => getByRole(document.body, 'button', { name: label.skip }));
   await eventually(() => {
     if (queryByRole(document.body, 'button', { name: label.skip }) !== null)
       throw new Error('The welcome wizard is still open');
@@ -288,7 +334,7 @@ export async function sendMessage(text: string): Promise<void> {
       throw new Error('The app is still checking whether the project is trusted');
   });
   await typeMessage(text);
-  await click(
+  await press(() =>
     getByRole(
       closestOrThrow(messageField(), 'section', 'The conversation around the message field'),
       'button',
@@ -366,18 +412,16 @@ export function useApp(options: OpenAppOptions = {}): () => RunningApp {
 
 export async function signIn(app: RunningApp): Promise<void> {
   const before = app.kimi.signIns().length;
-  await click(sidebar().getByRole('button', { name: label.notSignedIn }));
-  await click(await eventually(() => screen.getByRole('menuitem', { name: label.signIn })));
+  await press(() => sidebar().getByRole('button', { name: label.notSignedIn }));
+  await press(() => screen.getByRole('menuitem', { name: label.signIn }));
   const dialog = await eventually(() => screen.getByRole('dialog', { name: label.signInDialog }));
-  await click(
-    await eventually(() => {
-      const card = within(dialog).getByRole('button', {
-        name: new RegExp(label.signInWithAccount('kimi.com')),
-      }) as HTMLButtonElement;
-      if (card.disabled) throw new Error('The sign-in choice is still disabled');
-      return card;
-    }),
-  );
+  await press(() => {
+    const card = within(dialog).getByRole('button', {
+      name: new RegExp(label.signInWithAccount('kimi.com')),
+    }) as HTMLButtonElement;
+    if (card.disabled) throw new Error('The sign-in choice is still disabled');
+    return card;
+  });
   const started = await eventually(() => {
     const all = app.kimi.signIns();
     if (all.length !== before + 1) throw new Error('The sign-in has not started yet');
@@ -393,20 +437,20 @@ export async function signIn(app: RunningApp): Promise<void> {
 }
 
 export async function signOut(app: RunningApp): Promise<void> {
-  await click(sidebar().getByRole('button', { name: label.settings }));
+  await press(() => sidebar().getByRole('button', { name: label.settings }));
   const settings = await eventually(() => screen.getByRole('dialog', { name: label.settings }));
-  await click(within(settings).getByRole('tab', { name: label.account }));
+  await press(() => within(settings).getByRole('tab', { name: label.account }));
   await eventually(() => {
     if (!(settings.textContent ?? '').includes(app.kimi.nickname))
       throw new Error('The account page does not show the account yet');
   });
-  await click(within(settings).getByRole('button', { name: label.signOut }));
-  await click(
+  await press(() => within(settings).getByRole('button', { name: label.signOut }));
+  await press(async () =>
     within(await eventually(() => screen.getByRole('dialog', { name: label.signOut }))).getByRole(
       'button',
       { name: label.confirm },
     ),
   );
   await eventually(() => sidebar().getByRole('button', { name: label.notSignedIn }));
-  await click(within(settings).getByRole('button', { name: label.closeSettings }));
+  await press(() => within(settings).getByRole('button', { name: label.closeSettings }));
 }

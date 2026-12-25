@@ -21,6 +21,7 @@ export const label = {
   close: msg('common.close'),
   closeRightPanel: msg('panel.hide'),
   closeSettings: msg('settings.close'),
+  commandRunning: msg('tasks.running'),
   collapseSidebar: msg('sidebar.collapseSidebar'),
   comment: msg('selection.comment'),
   commentPlaceholder: msg('selection.commentPlaceholder'),
@@ -62,6 +63,9 @@ export const label = {
   signInWithAccount: (domain: string) => msg('login.regionCnHint', { domain }),
   skip: msg('onboarding.skip'),
   steerQueued: msg('composer.queueSteer'),
+  steerReceived: new RegExp(
+    `^(${msg('conversation.steerUnread')}|${msg('conversation.steerRead')})$`,
+  ),
   themeDark: msg('theme.dark'),
   themeLight: msg('theme.light'),
   undo: msg('conversation.undo'),

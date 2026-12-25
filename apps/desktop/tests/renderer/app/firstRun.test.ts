@@ -6,9 +6,9 @@ import { say } from '@moonshot-ai/testkit/model';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
-  click,
   conversation,
   eventually,
+  press,
   screen,
   sendMessage,
   sidebar,
@@ -33,17 +33,15 @@ describe('a first-time user without a project', () => {
       screen.getByRole('dialog', { name: label.chooseProjectFirst }),
     );
     expect(running().model.requests('main')).toEqual([]);
-    await click(within(ask).getByRole('button', { name: label.newProjectDialog }));
+    await press(() => within(ask).getByRole('button', { name: label.newProjectDialog }));
     const dialog = await eventually(() =>
       screen.getByRole('dialog', { name: label.newProjectDialog }),
     );
-    await click(within(dialog).getByRole('button', { name: label.pickFolders }));
+    await press(() => within(dialog).getByRole('button', { name: label.pickFolders }));
     const picker = await eventually(() => screen.getByRole('dialog', { name: label.addProject }));
-    await click(
-      await eventually(() => within(picker).getByRole('checkbox', { name: 'lighthouse' })),
-    );
-    await click(within(picker).getByRole('button', { name: label.addFolders(1) }));
-    await click(within(dialog).getByRole('button', { name: label.createProject }));
+    await press(() => within(picker).getByRole('checkbox', { name: 'lighthouse' }));
+    await press(() => within(picker).getByRole('button', { name: label.addFolders(1) }));
+    await press(() => within(dialog).getByRole('button', { name: label.createProject }));
     await eventually(() => {
       const shown = conversation()
         .queryAllByRole('listitem')
@@ -62,12 +60,12 @@ describe('a first-time user without a project', () => {
     await signIn(running());
     const account = sidebar().getByRole('button', { name: new RegExp(running().kimi.nickname) });
     for (const way of [label.cancel, label.close]) {
-      await click(account);
-      await click(await eventually(() => screen.getByRole('menuitem', { name: label.feedback })));
+      await press(() => account);
+      await press(() => screen.getByRole('menuitem', { name: label.feedback }));
       const feedback = await eventually(() =>
         screen.getByRole('dialog', { name: label.feedbackDialog }),
       );
-      await click(within(feedback).getByRole('button', { name: way }));
+      await press(() => within(feedback).getByRole('button', { name: way }));
       await eventually(() =>
         expect(screen.queryByRole('dialog', { name: label.feedbackDialog })).toBeNull(),
       );

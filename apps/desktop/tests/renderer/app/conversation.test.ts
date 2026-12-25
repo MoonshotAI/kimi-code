@@ -13,6 +13,7 @@ import {
   eventually,
   messageField,
   pasteFile,
+  press,
   screen,
   sendMessage,
   settle,
@@ -54,7 +55,7 @@ async function answered(text: string): Promise<void> {
 }
 
 async function newSession(): Promise<void> {
-  await click(screen.getByRole('button', { name: label.newSession }));
+  await press(() => screen.getByRole('button', { name: label.newSession }));
   await eventually(() => screen.getByRole('button', { name: label.environmentLocal }));
 }
 
@@ -96,13 +97,14 @@ const running = useApp({
 });
 
 async function openFromSidebar(title: string): Promise<void> {
-  await click(
-    await eventually(async () => {
-      const row = sidebar().queryByText(title);
-      if (row !== null) return row;
-      await click(sidebar().getByRole('button', { name: label.showMore }));
-      return sidebar().getByText(title);
-    }),
+  await press(
+    async () =>
+      await eventually(async () => {
+        const row = sidebar().queryByText(title);
+        if (row !== null) return row;
+        await click(sidebar().getByRole('button', { name: label.showMore }));
+        return sidebar().getByText(title);
+      }),
   );
 }
 
@@ -121,33 +123,37 @@ function pressShortcut(key: string): void {
 }
 
 async function openSettings(): Promise<HTMLElement> {
-  await click(sidebar().getByRole('button', { name: label.settings }));
+  await press(() => sidebar().getByRole('button', { name: label.settings }));
   return eventually(() => screen.getByRole('dialog', { name: label.settings }));
 }
 
 async function closeSettings(): Promise<void> {
-  await click(screen.getByRole('button', { name: label.closeSettings }));
+  await press(() => screen.getByRole('button', { name: label.closeSettings }));
   await eventually(() => expect(screen.queryByRole('dialog', { name: label.settings })).toBeNull());
 }
 
 async function createProject(...folders: string[]): Promise<string[]> {
   const paths = folders.map((folder) => join(running().home.home, folder));
   for (const path of paths) await mkdir(path);
-  await click(screen.getByRole('button', { name: label.newProject }));
+  await press(() => screen.getByRole('button', { name: label.newProject }));
   const dialog = await eventually(() =>
     screen.getByRole('dialog', { name: label.newProjectDialog }),
   );
-  await click(within(dialog).getByRole('button', { name: label.pickFolders }));
+  await press(() => within(dialog).getByRole('button', { name: label.pickFolders }));
   const picker = await eventually(() => screen.getByRole('dialog', { name: label.addProject }));
   for (const folder of folders)
-    await click(await eventually(() => within(picker).getByRole('checkbox', { name: folder })));
-  await click(
+    await press(() => within(picker).getByRole('checkbox', { name: folder }));
+  await press(() =>
     within(picker).getByRole('button', {
       name: label.addFolders(folders.length),
     }),
   );
-  await click(within(dialog).getByRole('button', { name: label.createProject }));
-  await eventually(() => sidebar().getByText(folders[0]!));
+  await press(() => within(dialog).getByRole('button', { name: label.createProject }));
+  await eventually(() => {
+    expect(screen.queryByRole('dialog', { name: label.newProjectDialog })).toBeNull();
+    sidebar().getByText(folders[0]!);
+    conversation().getByRole('button', { name: folders[0]! });
+  });
   return paths;
 }
 
@@ -185,10 +191,10 @@ describe('a returning user with one project', () => {
   });
 
   it('opens Settings from the sidebar and closes it again', async () => {
-    await click(screen.getByRole('button', { name: label.settings }));
+    await press(() => screen.getByRole('button', { name: label.settings }));
     const dialog = await eventually(() => screen.getByRole('dialog', { name: label.settings }));
     expect(dialog.textContent).toContain('Appearance');
-    await click(screen.getByRole('button', { name: label.closeSettings }));
+    await press(() => screen.getByRole('button', { name: label.closeSettings }));
     await eventually(() =>
       expect(screen.queryByRole('dialog', { name: label.settings })).toBeNull(),
     );
@@ -212,9 +218,7 @@ describe('a returning user with one project', () => {
     await newSession();
     running().model.script(httpError(400), say('Recovered'));
     await sendMessage('Try this');
-    await click(
-      await eventually(() => screen.getByRole('button', { name: starts(label.continueTurn) })),
-    );
+    await press(() => screen.getByRole('button', { name: starts(label.continueTurn) }));
     await answered('Recovered');
     expect(conversation().queryByRole('button', { name: starts(label.continueTurn) })).toBeNull();
   });
@@ -230,8 +234,10 @@ describe('a returning user with one project', () => {
     running().model.script(say('A quay'));
     await sendMessage('Describe the quay');
     await answered('A quay');
-    await click(within(said('Describe the quay')).getByRole('button', { name: label.undoMessage }));
-    await click(
+    await press(() =>
+      within(said('Describe the quay')).getByRole('button', { name: label.undoMessage }),
+    );
+    await press(async () =>
       within(await eventually(() => screen.getByRole('dialog', { name: label.undo }))).getByRole(
         'button',
         { name: label.confirm },
@@ -279,7 +285,7 @@ describe('a returning user with one project', () => {
         .queryAllByRole('listitem')
         .some((entry) => (entry.textContent ?? '').includes('Side answer')),
     ).toBe(false);
-    await click(screen.getAllByRole('button', { name: label.closeRightPanel })[0]!);
+    await press(() => screen.getAllByRole('button', { name: label.closeRightPanel })[0]!);
   });
 
   it('hands the note typed after /compact to the summary', async () => {
@@ -312,13 +318,13 @@ describe('a returning user with one project', () => {
 
   it('opens the sign-in dialog from the sidebar, and again after closing it', async () => {
     for (const _round of [1, 2]) {
-      await click(screen.getByRole('button', { name: label.notSignedIn }));
-      await click(await eventually(() => screen.getByRole('menuitem', { name: label.signIn })));
+      await press(() => screen.getByRole('button', { name: label.notSignedIn }));
+      await press(() => screen.getByRole('menuitem', { name: label.signIn }));
       const dialog = await eventually(() =>
         screen.getByRole('dialog', { name: label.signInDialog }),
       );
       within(dialog).getByRole('button', { name: new RegExp(label.signInWithAccount('kimi.com')) });
-      await click(within(dialog).getByRole('button', { name: label.close }));
+      await press(() => within(dialog).getByRole('button', { name: label.close }));
       await eventually(() =>
         expect(screen.queryByRole('dialog', { name: label.signInDialog })).toBeNull(),
       );
@@ -327,32 +333,32 @@ describe('a returning user with one project', () => {
 
   it('creates a project from two folders and keeps both', async () => {
     const [first, second] = await createProject('atlas', 'atlas-docs');
-    await click(sidebar().getAllByRole('button', { name: label.options })[0]!);
-    await click(await eventually(() => screen.getByRole('menuitem', { name: label.editProject })));
+    await press(() => sidebar().getAllByRole('button', { name: label.options })[0]!);
+    await press(() => screen.getByRole('menuitem', { name: label.editProject }));
     const edit = await eventually(() => screen.getByRole('dialog', { name: label.editProject }));
     await eventually(() => {
       within(edit).getByLabel(first!);
       within(edit).getByLabel(second!);
     });
-    await click(within(edit).getByRole('button', { name: label.saveProject }));
+    await press(() => within(edit).getByRole('button', { name: label.saveProject }));
     await eventually(() =>
       expect(screen.queryByRole('dialog', { name: label.editProject })).toBeNull(),
     );
-    await click(sidebar().getAllByRole('button', { name: label.options })[0]!);
-    await click(await eventually(() => screen.getByRole('menuitem', { name: label.editProject })));
+    await press(() => sidebar().getAllByRole('button', { name: label.options })[0]!);
+    await press(() => screen.getByRole('menuitem', { name: label.editProject }));
     const again = await eventually(() => screen.getByRole('dialog', { name: label.editProject }));
     await eventually(() => {
       within(again).getByLabel(first!);
       within(again).getByLabel(second!);
     });
-    await click(within(again).getByRole('button', { name: label.cancel }));
+    await press(() => within(again).getByRole('button', { name: label.cancel }));
   });
 
   it('starts a new conversation in the project picked above the message field', async () => {
     await createProject('harbour');
     await newSession();
-    await click(conversation().getByRole('button', { name: 'harbour' }));
-    await click(await eventually(() => screen.getByRole('option', { name: /^workspace / })));
+    await press(() => conversation().getByRole('button', { name: 'harbour' }));
+    await press(() => screen.getByRole('option', { name: /^workspace / }));
     await eventually(() => conversation().getByRole('button', { name: 'workspace' }));
     running().model.script(say('In the workspace'));
     await sendMessage('Where am I?');
@@ -396,6 +402,10 @@ describe('a returning user with one project', () => {
     );
     await sendMessage('Run the build');
     await eventually(() => access(started));
+    await eventually(() => {
+      conversation().getByRole('status', { name: label.commandRunning });
+      conversation().getByRole('button', { name: label.interrupt });
+    });
     await typeMessage('Use the release profile');
     messageField().dispatchEvent(
       new KeyboardEvent('keydown', {
@@ -405,16 +415,17 @@ describe('a returning user with one project', () => {
         cancelable: true,
       }),
     );
-    await click(
-      await eventually(() => {
-        const steer = conversation().getByRole('button', {
-          name: label.steerQueued,
-        }) as HTMLButtonElement;
-        expect(steer.disabled).toBe(false);
-        return steer;
-      }),
-    );
-    await eventually(() => said('Use the release profile'));
+    await press(() => {
+      const steer = conversation().getByRole('button', {
+        name: label.steerQueued,
+      }) as HTMLButtonElement;
+      expect(steer.disabled).toBe(false);
+      return steer;
+    });
+    await eventually(() => {
+      within(said('Use the release profile')).getByRole('status', { name: label.steerReceived });
+      expect(conversation().queryByRole('button', { name: label.steerQueued })).toBeNull();
+    });
     expect(running().model.requests('main').slice(before)).toHaveLength(1);
     await writeFile(gate, '');
     await answered('Built with the release profile');
@@ -434,7 +445,7 @@ describe('a returning user with one project', () => {
     window.getSelection()!.selectAllChildren(target);
     document.dispatchEvent(new Event('selectionchange'));
     target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-    await click(await eventually(() => screen.getByRole('menuitem', { name: label.comment })));
+    await press(() => screen.getByRole('menuitem', { name: label.comment }));
     const comment = within(
       await eventually(() => screen.getByRole('dialog', { name: label.comment })),
     );
@@ -444,7 +455,7 @@ describe('a returning user with one project', () => {
     note.value = 'Is north right?';
     note.dispatchEvent(new Event('input', { bubbles: true }));
     await settle();
-    await click(comment.getByRole('button', { name: starts(label.addToChat) }));
+    await press(() => comment.getByRole('button', { name: starts(label.addToChat) }));
     await eventually(() => {
       const [pill, ...others] = within(messageField()).queryAllByLabel((label) =>
         label.includes('The lighthouse stands north of the quay'),
@@ -460,8 +471,8 @@ describe('a returning user with one project', () => {
     await eventually(() => expect(expand()).not.toBeNull());
     pressShortcut('b');
     await eventually(() => expect(expand()).toBeNull());
-    await click(screen.getByRole('button', { name: label.collapseSidebar }));
-    await click(await eventually(() => screen.getByRole('button', { name: label.expandSidebar })));
+    await press(() => screen.getByRole('button', { name: label.collapseSidebar }));
+    await press(() => screen.getByRole('button', { name: label.expandSidebar }));
     await eventually(() => expect(expand()).toBeNull());
   });
 
@@ -476,8 +487,8 @@ describe('a returning user with one project', () => {
 
   it('switches the theme and the font size in Settings and shows the choice when Settings opens again', async () => {
     const settings = await openSettings();
-    await click(within(settings).getByRole('tab', { name: label.themeDark }));
-    await click(within(settings).getByRole('tab', { name: label.fontLarge }));
+    await press(() => within(settings).getByRole('tab', { name: label.themeDark }));
+    await press(() => within(settings).getByRole('tab', { name: label.fontLarge }));
     expect(document.documentElement.dataset['colorScheme']).toBe('dark');
     expect(document.documentElement.dataset['fontScale']).toBe('large');
     await closeSettings();
@@ -488,8 +499,8 @@ describe('a returning user with one project', () => {
     expect(
       within(again).getByRole('tab', { name: label.fontLarge }).getAttribute('aria-selected'),
     ).toBe('true');
-    await click(within(again).getByRole('tab', { name: label.themeLight }));
-    await click(within(again).getByRole('tab', { name: label.fontNormal }));
+    await press(() => within(again).getByRole('tab', { name: label.themeLight }));
+    await press(() => within(again).getByRole('tab', { name: label.fontNormal }));
     expect(document.documentElement.dataset['colorScheme']).toBe('light');
     expect(document.documentElement.dataset['fontScale']).toBe('medium');
     await closeSettings();
@@ -497,13 +508,11 @@ describe('a returning user with one project', () => {
 
   it('goes from the account page of Settings to the sign-in dialog', async () => {
     const settings = await openSettings();
-    await click(within(settings).getByRole('tab', { name: label.account }));
-    await click(
-      await eventually(() => within(settings).getByRole('button', { name: label.signIn })),
-    );
+    await press(() => within(settings).getByRole('tab', { name: label.account }));
+    await press(() => within(settings).getByRole('button', { name: label.signIn }));
     const dialog = await eventually(() => screen.getByRole('dialog', { name: label.signInDialog }));
     expect(screen.queryByRole('dialog', { name: label.settings })).toBeNull();
-    await click(within(dialog).getByRole('button', { name: label.close }));
+    await press(() => within(dialog).getByRole('button', { name: label.close }));
     await eventually(() =>
       expect(screen.queryByRole('dialog', { name: label.signInDialog })).toBeNull(),
     );
@@ -511,7 +520,7 @@ describe('a returning user with one project', () => {
 
   it('goes from Settings to the extensions page and back to a conversation', async () => {
     const settings = await openSettings();
-    await click(within(settings).getByRole('button', { name: label.openExtensions }));
+    await press(() => within(settings).getByRole('button', { name: label.openExtensions }));
     await eventually(() =>
       expect(screen.queryByRole('dialog', { name: label.settings })).toBeNull(),
     );
@@ -525,11 +534,9 @@ describe('a returning user with one project', () => {
   it('removes a project after asking, and keeps it when the user cancels', async () => {
     await createProject('quay');
     for (const answer of [label.cancel, label.remove]) {
-      await click(within(rowOf('quay')).getByRole('button', { name: label.options }));
-      await click(
-        await eventually(() => screen.getByRole('menuitem', { name: label.removeProject })),
-      );
-      await click(
+      await press(() => within(rowOf('quay')).getByRole('button', { name: label.options }));
+      await press(() => screen.getByRole('menuitem', { name: label.removeProject }));
+      await press(async () =>
         within(
           await eventually(() => screen.getByRole('dialog', { name: label.removeProject })),
         ).getByRole('button', { name: answer }),
@@ -546,7 +553,9 @@ describe('a returning user with one project', () => {
     await createProject('wharf');
     await openFromSidebar('An earlier question');
     await answered('An earlier answer');
-    await click(within(rowOf('wharf')).getByRole('button', { name: label.newSessionInProject }));
+    await press(() =>
+      within(rowOf('wharf')).getByRole('button', { name: label.newSessionInProject }),
+    );
     await eventually(() => conversation().getByRole('button', { name: 'wharf' }));
     running().model.script(say('On the wharf'));
     await sendMessage('Where is this?');
@@ -567,10 +576,10 @@ describe('a returning user with one project', () => {
       return button;
     };
     expect(toggle().getAttribute('aria-expanded')).toBe('false');
-    await click(toggle());
+    await press(() => toggle());
     await eventually(() => screen.getByRole('complementary', { name: label.detailPanel }));
     expect(toggle().getAttribute('aria-expanded')).toBe('true');
-    await click(toggle());
+    await press(() => toggle());
     await eventually(() =>
       expect(screen.queryByRole('complementary', { name: label.detailPanel })).toBeNull(),
     );
@@ -579,17 +588,17 @@ describe('a returning user with one project', () => {
   it('starts a new conversation from the button that shows while the sidebar is collapsed', async () => {
     await openFromSidebar('An earlier question');
     await answered('An earlier answer');
-    await click(screen.getByRole('button', { name: label.collapseSidebar }));
+    await press(() => screen.getByRole('button', { name: label.collapseSidebar }));
     await eventually(() => screen.getByRole('button', { name: label.expandSidebar }));
     try {
       const [outside, ...others] = screen
         .getAllByRole('button', { name: label.newSession })
         .filter((button) => button.closest('aside') === null);
       expect(others).toEqual([]);
-      await click(outside!);
+      await press(() => outside!);
       await eventually(() => screen.getByRole('button', { name: label.environmentLocal }));
     } finally {
-      await click(screen.getByRole('button', { name: label.expandSidebar }));
+      await press(() => screen.getByRole('button', { name: label.expandSidebar }));
     }
   });
 
@@ -598,8 +607,8 @@ describe('a returning user with one project', () => {
     running().model.script(say('Pinned it'));
     await sendMessage('Pin the tide chart');
     await answered('Pinned it');
-    await click(conversation().getAllByRole('button', { name: label.options }).at(-1)!);
-    await click(await eventually(() => screen.getByRole('menuitem', { name: label.pinSession })));
+    await press(() => conversation().getAllByRole('button', { name: label.options }).at(-1)!);
+    await press(() => screen.getByRole('menuitem', { name: label.pinSession }));
     await eventually(() =>
       expect(
         within(rowOf('Pin the tide chart')).queryByRole('button', { name: label.unpin }),
@@ -610,8 +619,8 @@ describe('a returning user with one project', () => {
   it('opens the file tree on the right from the session info', async () => {
     await openFromSidebar('An earlier question');
     await answered('An earlier answer');
-    await click(conversation().getByRole('button', { name: label.showSessionInfo }));
-    await click(
+    await press(() => conversation().getByRole('button', { name: label.showSessionInfo }));
+    await press(async () =>
       within(
         await eventually(() => screen.getByRole('complementary', { name: label.sessionInfo })),
       ).getByRole('button', { name: label.filesTab }),
@@ -620,7 +629,7 @@ describe('a returning user with one project', () => {
       screen.getByRole('complementary', { name: label.detailPanel }),
     );
     expect(within(panel).queryByRole('tab', { name: label.filesTab })).not.toBeNull();
-    await click(within(panel).getAllByRole('button', { name: label.closeRightPanel })[0]!);
+    await press(() => within(panel).getAllByRole('button', { name: label.closeRightPanel })[0]!);
   });
 
   it('opens the changed files from the session info, and returns to that tab after the panel was closed', async () => {
@@ -628,7 +637,7 @@ describe('a returning user with one project', () => {
     await answered('An earlier answer');
     const info = async (): Promise<ReturnType<typeof within>> => {
       const show = conversation().queryByRole('button', { name: label.showSessionInfo });
-      if (show !== null) await click(show);
+      if (show !== null) await press(() => show);
       return within(
         await eventually(() => screen.getByRole('complementary', { name: label.sessionInfo })),
       );
@@ -636,18 +645,17 @@ describe('a returning user with one project', () => {
     const panel = (): HTMLElement | null =>
       screen.queryByRole('complementary', { name: label.detailPanel });
     const closePanel = async (): Promise<void> => {
-      await click(within(panel()!).getAllByRole('button', { name: label.closeRightPanel })[0]!);
+      await press(
+        () => within(panel()!).getAllByRole('button', { name: label.closeRightPanel })[0]!,
+      );
       await eventually(() => expect(panel()).toBeNull());
     };
     const summary = await info();
-    await click(
-      await eventually(() =>
-        summary.getByRole('button', { name: new RegExp(`^${label.changes} \\+1`) }),
-      ),
-    );
+    await press(() => summary.getByRole('button', { name: new RegExp(`^${label.changes} \\+1`) }));
     await eventually(() => within(panel()!).getByRole('button', { name: 'tide.txt' }));
     await closePanel();
-    await click((await info()).getByRole('button', { name: label.changesTab }));
+    const reopened = await info();
+    await press(() => reopened.getByRole('button', { name: label.changesTab }));
     await eventually(() =>
       expect(
         within(panel()!).getByRole('tab', { name: label.changesTab }).getAttribute('aria-selected'),
@@ -657,44 +665,34 @@ describe('a returning user with one project', () => {
   });
 
   it('asks before switching the model of a conversation, keeps the old model on Cancel and switches on Continue', async () => {
+    const rulesAsked = (): number =>
+      running()
+        .kimi.requests('client-configs')
+        .filter((request) => request.body.includes('model_switch_confirm')).length;
+    const before = rulesAsked();
     await signIn(running());
     try {
-      await newSession();
-      running().model.script(say('Noted'));
-      await sendMessage('Note the spring tide');
-      await answered('Noted');
+      await eventually(() => expect(rulesAsked()).toBeGreaterThan(before));
+      await openFromSidebar('An older question');
+      await answered('An older answer');
       const pick = async (from: string, to: string): Promise<HTMLElement> => {
-        await click(conversation().getByRole('button', { name: from }));
-        await click(
-          await eventually(() =>
-            screen.getByRole('menuitem', { name: starts(label.switchProvider) }),
-          ),
-        );
-        await click(
-          await eventually(() =>
-            screen.getByRole('menuitemradio', { name: label.kimiSubscription }),
-          ),
-        );
-        await click(await eventually(() => screen.getByRole('menuitemradio', { name: to })));
-        await click(conversation().getByRole('button', { name: to }));
+        await press(() => conversation().getByRole('button', { name: from }));
+        await press(() => screen.getByRole('menuitem', { name: starts(label.switchProvider) }));
+        await press(() => screen.getByRole('menuitemradio', { name: label.kimiSubscription }));
+        await press(() => screen.getByRole('menuitemradio', { name: to }));
+        await press(() => conversation().getByRole('button', { name: to }));
         return eventually(() => screen.getByRole('dialog', { name: label.modelSwitchDialog }));
       };
       const gone = (): Promise<void> =>
         eventually(() =>
           expect(screen.queryByRole('dialog', { name: label.modelSwitchDialog })).toBeNull(),
         );
-      await click(
-        within(await pick('testkit-model', 'Kimi second')).getByRole('button', {
-          name: label.cancel,
-        }),
-      );
+      const first = await pick('testkit-model', 'Kimi second');
+      await press(() => within(first).getByRole('button', { name: label.cancel }));
       await gone();
       await eventually(() => conversation().getByRole('button', { name: 'testkit-model' }));
-      await click(
-        within(await pick('testkit-model', 'Kimi second')).getByRole('button', {
-          name: starts(label.continueAsIs),
-        }),
-      );
+      const second = await pick('testkit-model', 'Kimi second');
+      await press(() => within(second).getByRole('button', { name: starts(label.continueAsIs) }));
       await gone();
       await eventually(() => conversation().getByRole('button', { name: 'Kimi second' }));
     } finally {
@@ -704,22 +702,20 @@ describe('a returning user with one project', () => {
 
   it('opens the new-project dialog from the project list above the message field, and the folder picker twice', async () => {
     await newSession();
-    await click(conversation().getByRole('button', { name: 'workspace' }));
-    await click(
-      await eventually(() => screen.getByRole('button', { name: label.newProjectFromGate })),
-    );
+    await press(() => conversation().getByRole('button', { name: 'workspace' }));
+    await press(() => screen.getByRole('button', { name: label.newProjectFromGate }));
     const dialog = await eventually(() =>
       screen.getByRole('dialog', { name: label.newProjectDialog }),
     );
     for (const _round of [1, 2]) {
-      await click(within(dialog).getByRole('button', { name: label.pickFolders }));
+      await press(() => within(dialog).getByRole('button', { name: label.pickFolders }));
       const picker = await eventually(() => screen.getByRole('dialog', { name: label.addProject }));
-      await click(within(picker).getAllByRole('button', { name: label.close })[0]!);
+      await press(() => within(picker).getAllByRole('button', { name: label.close })[0]!);
       await eventually(() =>
         expect(screen.queryByRole('dialog', { name: label.addProject })).toBeNull(),
       );
     }
-    await click(within(dialog).getByRole('button', { name: label.cancel }));
+    await press(() => within(dialog).getByRole('button', { name: label.cancel }));
     await eventually(() =>
       expect(screen.queryByRole('dialog', { name: label.newProjectDialog })).toBeNull(),
     );
@@ -729,20 +725,20 @@ describe('a returning user with one project', () => {
     const settings = await openSettings();
     const sound = () => screen.getByRole('switch', { name: label.notifySound });
     const before = sound().getAttribute('aria-checked');
-    await click(sound());
+    await press(() => sound());
     await eventually(() => expect(sound().getAttribute('aria-checked')).not.toBe(before));
-    await click(within(settings).getByRole('tab', { name: label.agentTab }));
+    await press(() => within(settings).getByRole('tab', { name: label.agentTab }));
     const title = () => screen.getByRole('switch', { name: label.autoTitle });
     const titleBefore = await eventually(() => title().getAttribute('aria-checked'));
-    await click(title());
+    await press(() => title());
     await eventually(() => expect(title().getAttribute('aria-checked')).not.toBe(titleBefore));
     await closeSettings();
     const again = await openSettings();
     expect(sound().getAttribute('aria-checked')).not.toBe(before);
-    await click(sound());
-    await click(within(again).getByRole('tab', { name: label.agentTab }));
+    await press(() => sound());
+    await press(() => within(again).getByRole('tab', { name: label.agentTab }));
     await eventually(() => expect(title().getAttribute('aria-checked')).not.toBe(titleBefore));
-    await click(title());
+    await press(() => title());
     await eventually(() => expect(title().getAttribute('aria-checked')).toBe(titleBefore));
     await closeSettings();
   });
