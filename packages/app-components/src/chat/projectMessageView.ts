@@ -1,5 +1,5 @@
 import type { AppProjectMessageReport, AppProjectReportPin } from '@moonshot-ai/app-core/api';
-import type { ChatTurn } from '@moonshot-ai/app-core/client/types';
+import type { ChatTurn, ProjectMessageTurnData } from '@moonshot-ai/app-core/client/types';
 
 export type ProjectMessagePeer =
   | { kind: 'coordinator' }
@@ -40,8 +40,21 @@ export function isCoordinatorAgent(agentId: string | undefined): boolean {
   return agentId === undefined || agentId === '' || agentId === COORDINATOR_AGENT_ID || agentId === 'coordinator';
 }
 
-function withoutEnvelope(text: string, note: string | undefined): string {
+function envelopesOf(message: ProjectMessageTurnData | undefined): string[] {
+  const label = message?.fromLabel;
+  if (label === undefined) return [];
+  if (message?.forwarded === true) {
+    return [`[Forwarded from User via ${label}${message.note === undefined ? '' : ` — Note from Coordinator: ${message.note}`}]\n\n`];
+  }
+  const summary = message?.summary;
+  return summary === undefined ? [] : ['Message', 'Steer'].map((kind) => `[${kind} from ${label} — ${summary}]\n\n`);
+}
+
+function withoutEnvelope(text: string, message: ProjectMessageTurnData | undefined): string {
   if (!ENVELOPE_START.test(text)) return text;
+  const exact = envelopesOf(message).find((envelope) => text.startsWith(envelope));
+  if (exact !== undefined) return text.slice(exact.length);
+  const note = message?.note;
   const noteEnd = note ? text.indexOf(`${note}]\n\n`) : -1;
   const end = noteEnd < 0 ? text.indexOf('\n\n') : noteEnd + note!.length + 1;
   const head = end < 0 ? text : text.slice(0, end);
@@ -49,7 +62,7 @@ function withoutEnvelope(text: string, note: string | undefined): string {
 }
 
 export function projectMessageText(turn: ChatTurn): { body: string; note?: string } {
-  let body = withoutEnvelope(turn.text, turn.projectMessage?.note);
+  let body = withoutEnvelope(turn.text, turn.projectMessage);
   const inline = INLINE_NOTE.exec(body);
   if (inline !== null) body = body.slice(inline[0].length);
   const note = turn.projectMessage?.note?.trim() || inline?.[1]?.trim();
