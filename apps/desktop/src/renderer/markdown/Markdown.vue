@@ -893,7 +893,7 @@ const codeBlockProps = {
 const startedStreaming = props.streaming;
 const segments = computed(() => {
   const parts = splitDiffFences(displayBody.value);
-  if (!startedStreaming) return parts;
+  if (!startedStreaming || frontmatter.value !== null) return parts;
   return parts.flatMap(part => part.kind === 'md' ? splitSettledSections(part.text).map(text => ({ kind: 'md' as const, text })) : [part]);
 });
 
@@ -970,7 +970,7 @@ watch([() => numberedDiffs.size, segments], async () => {
 </script>
 
 <template>
-  <div ref="mdRef" class="md">
+  <div ref="mdRef" class="md" :class="{ 'md-sections': startedStreaming && segments.length > 1 }">
     <Frontmatter v-if="frontmatter !== null" :source="frontmatter" />
     <template v-for="(seg, i) in segments" :key="i">
       <MarkdownRender
@@ -988,7 +988,7 @@ watch([() => numberedDiffs.size, segments], async () => {
         :code-block-props="codeBlockProps"
         :final="final"
         :show-tooltips="false"
-        :smooth-streaming="streaming"
+        :smooth-streaming="streaming && i === segments.length - 1"
         :batch-rendering="allowBatchRender"
         :defer-nodes-until-visible="false"
         :viewport-priority="!historyState"
@@ -1163,6 +1163,7 @@ watch([() => numberedDiffs.size, segments], async () => {
   padding: 0;
   border: 0;
 }
+.md.md-sections > :deep(.markdown-renderer) { content-visibility: visible; }
 .md :deep(h1) { font-size: var(--markdown-h1-font-size); line-height: var(--markdown-h1-line-height); }
 .md :deep(h2) { font-size: var(--markdown-h2-font-size); line-height: var(--markdown-h2-line-height); }
 .md :deep(:is(h3, h4, h5, h6)) { font-size: var(--markdown-h3-font-size); line-height: var(--markdown-h3-line-height); }
