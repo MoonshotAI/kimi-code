@@ -522,7 +522,6 @@ defineExpose({ confirmDiscard });
 .settings-page-actions:empty { display: none; }
 .panel { display: block; }
 
-.body :deep(.ui-seg),
 .body :deep(.ui-select__trigger),
 .body :deep(.ui-button) {
   border-width: var(--p-hairline);

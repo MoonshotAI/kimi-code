@@ -204,6 +204,7 @@ function setSessionRatingPrompts(enabled: boolean): void {
         >
           <template #trail>
             <SegmentedControl
+              size="sm"
               :model-value="colorScheme"
               :options="[
                 { value: 'light', label: t('theme.light'), icon: 'light-mode' },
@@ -220,7 +221,7 @@ function setSessionRatingPrompts(enabled: boolean): void {
           :description="t('settings.languageHint')"
         >
           <template #trail>
-            <LanguageSwitcher />
+            <LanguageSwitcher size="sm" />
           </template>
         </SettingsRow>
         <div v-if="!desktopBridge" class="general-tab-title">
@@ -276,6 +277,7 @@ function setSessionRatingPrompts(enabled: boolean): void {
         >
           <template #trail>
             <SegmentedControl
+              size="sm"
               :model-value="fontScale"
               :options="[
                 { value: 'small', label: t('settings.uiFontSizeSmall') },

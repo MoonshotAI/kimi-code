@@ -151,6 +151,7 @@ defineExpose({ confirmDiscard, reset, scrollToRunningSendMode });
           >
             <template #trail>
               <SegmentedControl
+                size="sm"
                 :model-value="runningSendMode"
                 :options="runningSendOptions"
                 :aria-label="t('settings.runningSendMode')"
