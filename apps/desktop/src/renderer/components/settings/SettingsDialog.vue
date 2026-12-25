@@ -153,14 +153,6 @@ function onBodyScroll(): void {
 
 const remoteControl = useRemoteControl();
 const navGroups = computed(() => visibleSettingsNavGroups(desktopBridge));
-const activeTabDef = computed(() => {
-  for (const group of navGroups.value) {
-    for (const item of group.items) {
-      if (item.kind === 'tab' && item.id === activeTab.value) return item;
-    }
-  }
-  return null;
-});
 
 const pageActionsRef = ref<HTMLElement | null>(null);
 provide(SettingsPageActionsKey, pageActionsRef);
@@ -299,7 +291,6 @@ defineExpose({ confirmDiscard });
 
       <div ref="bodyRef" class="body" :class="{ scrolling: bodyScrolling }" @scroll="onBodyScroll">
         <header v-if="!subpageOpen" class="settings-page-head">
-          <h3 v-if="activeTabDef" class="settings-page-title settings-heading">{{ t(activeTabDef.labelKey) }}</h3>
           <div ref="pageActionsRef" class="settings-page-actions" />
         </header>
         <GeneralPanel
@@ -508,18 +499,18 @@ defineExpose({ confirmDiscard });
   display: flex;
   flex: none;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: var(--space-4);
   min-height: var(--space-8);
   margin-bottom: var(--space-6);
 }
+.settings-page-head:has(.settings-page-actions:empty) { display: none; }
 .settings-page-actions {
   display: flex;
   flex: none;
   align-items: center;
   gap: var(--space-2);
 }
-.settings-page-actions:empty { display: none; }
 .panel { display: block; }
 
 .body :deep(.ui-select__trigger),

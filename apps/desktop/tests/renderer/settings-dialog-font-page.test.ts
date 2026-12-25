@@ -63,7 +63,7 @@ it('grows the real Settings dialog to fit a font page and handles Escape from it
   });
   expect(dialog().classList.contains('settings-dialog')).toBe(true);
   expect(dialog().style.height).toBe('');
-  expect(document.querySelector('.settings-page-title')?.textContent).toBe('General');
+  expect(document.querySelector('.settings-tab-list [role="tab"][aria-selected="true"]')?.textContent?.trim()).toBe('General');
   document.querySelector<HTMLButtonElement>('[data-settings-subpage-origin="transcript"]')!.click();
   await flush();
   expect(document.querySelector('.settings-subpage')).not.toBeNull();
@@ -82,7 +82,7 @@ it('grows the real Settings dialog to fit a font page and handles Escape from it
   await flush();
   expect(event.defaultPrevented).toBe(true);
   expect(document.querySelector('.settings-subpage')).toBeNull();
-  expect(document.querySelector('.settings-page-title')?.textContent).toBe('General');
+  expect(document.querySelector('.settings-tab-list [role="tab"][aria-selected="true"]')?.textContent?.trim()).toBe('General');
   expect(dialog().style.height).toBe('');
 }, 60_000);
 
