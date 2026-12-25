@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Writable } from 'node:stream';
+import { Writable } from 'node:stream';
 
-import { drainStdio, finalizeHeadlessRun, scheduleHeadlessForceExit } from '#/cli/headless-exit';
+import { drainStdio, finalizeHeadlessRun, readerGone, scheduleHeadlessForceExit, tolerateClosedReader } from '#/cli/headless-exit';
 
 describe('scheduleHeadlessForceExit', () => {
   afterEach(() => {
@@ -38,6 +38,34 @@ describe('scheduleHeadlessForceExit', () => {
     clearTimeout(handle);
     vi.advanceTimersByTime(5000);
     expect(exit).not.toHaveBeenCalled();
+  });
+});
+
+describe('tolerateClosedReader', () => {
+  function failingWith(code: string): Error {
+    return Object.assign(new Error(`write ${code}`), { code });
+  }
+
+  it('lets the run go on when the reader of the output has gone', () => {
+    const output = new Writable();
+    tolerateClosedReader(output);
+    expect(readerGone(output)).toBe(false);
+    expect(() => output.emit('error', failingWith('EPIPE'))).not.toThrow();
+    expect(readerGone(output)).toBe(true);
+  });
+
+  it.each(['ENOSPC', 'EIO', 'EBADF'])('still fails on %s', (code) => {
+    const output = new Writable();
+    tolerateClosedReader(output);
+    expect(() => output.emit('error', failingWith(code))).toThrow(code);
+    expect(readerGone(output)).toBe(false);
+  });
+
+  it('listens once however often it is asked', () => {
+    const output = new Writable();
+    tolerateClosedReader(output);
+    tolerateClosedReader(output);
+    expect(output.listenerCount('error')).toBe(1);
   });
 });
 

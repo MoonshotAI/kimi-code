@@ -65,11 +65,16 @@ type FooterSegment =
   | { readonly kind: 'ansi'; readonly ansi: string }
   | { readonly kind: 'pr-link'; readonly text: string; readonly pullRequest: PullRequestInfo };
 
+interface LinePart {
+  readonly key: string;
+  readonly segments: readonly FooterSegment[];
+}
+
 type Line1Plan =
   | { readonly kind: 'custom'; readonly text: string }
   | {
       readonly kind: 'slots';
-      readonly left: readonly FooterSegment[];
+      readonly left: readonly LinePart[];
       readonly right: readonly FooterSegment[];
       readonly leftWidth: number;
       readonly rightWidth: number;
@@ -79,9 +84,9 @@ type Line1Plan =
 interface FooterDom {
   readonly root: Box;
   readonly line1: Box;
-  readonly line1Parts: FooterPart[];
+  readonly line1Parts: Map<string, FooterPart>;
   readonly line1Spacer: Box;
-  readonly line1Right: TextBlock;
+  readonly line1Right: FooterPart;
   readonly line2: Box;
   readonly line2Left: TextBlock;
   readonly line2Spacer: Box;
@@ -301,73 +306,43 @@ function segmentsToAnsi(segments: readonly FooterSegment[], colors: ColorPalette
   return output;
 }
 
-function truncateSegments(segments: readonly FooterSegment[], maxWidth: number): FooterSegment[] {
-  if (maxWidth <= 0) return [];
-  if (segmentsVisibleWidth(segments) <= maxWidth) return [...segments];
-  if (maxWidth <= 1) return [{ kind: 'plain', text: '…' }];
-  const targetWidth = maxWidth - 1;
-  const out: FooterSegment[] = [];
-  let used = 0;
-  for (const segment of segments) {
+const GAP: FooterSegment = { kind: 'plain', text: '  ' };
+
+function lineSegments(parts: readonly LinePart[]): FooterSegment[] {
+  return parts.flatMap((part) => part.segments);
+}
+
+function sliceSegment(segment: FooterSegment, width: number): FooterSegment | undefined {
+  if (width <= 0) return undefined;
+  if (segment.kind === 'ansi') {
+    const ansi = truncateToWidth(segment.ansi, width, '');
+    return visibleWidth(ansi) > 0 ? { kind: 'ansi', ansi } : undefined;
+  }
+  const text = stripVTControlCharacters(truncateToWidth(segment.text, width, ''));
+  return text.length > 0 ? { ...segment, text } : undefined;
+}
+
+function cutParts(parts: readonly LinePart[], maxWidth: number): LinePart[] {
+  const shown = parts.map(({ key }) => ({ key, segments: [] as FooterSegment[] }));
+  const line = parts.flatMap((part, index) => part.segments.map((segment) => ({ segment, part: shown[index]! })));
+  let last: { readonly segment: FooterSegment; readonly part: { segments: FooterSegment[] } } | undefined;
+  let room = maxWidth - 1;
+  for (const { segment, part } of line) {
     const width = segmentVisibleWidth(segment);
-    if (used + width <= targetWidth) {
-      out.push(segment);
-      used += width;
-      continue;
+    const kept = width <= room ? segment : sliceSegment(segment, room);
+    if (kept !== undefined) {
+      part.segments.push(kept);
+      last = { segment: kept, part };
     }
-    const budget = targetWidth - used;
-    if (budget > 0) {
-      if (segment.kind === 'ansi') {
-        const sliced = truncateToWidth(segment.ansi, budget, '');
-        if (visibleWidth(sliced) > 0) out.push({ kind: 'ansi', ansi: sliced });
-      } else {
-        const sliced = stripVTControlCharacters(truncateToWidth(segment.text, budget, ''));
-        if (sliced.length > 0) out.push({ ...segment, text: sliced });
-      }
-    }
-    break;
+    if (width > room) break;
+    room -= width;
   }
-  out.push({ kind: 'plain', text: '…', copy: copyOf(out.at(-1)) });
-  return out;
-}
-
-function segmentsToInlineNodes(segments: readonly FooterSegment[]): (Span | string)[] {
-  const nodes: (Span | string)[] = [];
-  for (const segment of segments) {
-    switch (segment.kind) {
-      case 'plain':
-        nodes.push(segment.text);
-        break;
-      case 'styled': {
-        const node = new Span(segment.text);
-        node.style.color = themeColor(segment.color);
-        if (segment.bold === true) node.style.bold = true;
-        nodes.push(node);
-        break;
-      }
-      case 'ansi':
-        nodes.push(...spansFromAnsi(segment.ansi));
-        break;
-      case 'pr-link': {
-        const node = new Span(segment.text);
-        node.style.color = themeColor('primary');
-        node.href = safePullRequestUrl(segment.pullRequest);
-        nodes.push(node);
-        break;
-      }
-    }
+  const ellipsis: FooterSegment = { kind: 'plain', text: '…', copy: copyOf(last?.segment) };
+  if (last === undefined || !sharePart(last.segment, ellipsis)) {
+    return [...shown, { key: 'ellipsis', segments: [ellipsis] }];
   }
-  return nodes;
-}
-
-function setInlineSegments(block: TextBlock, segments: readonly FooterSegment[]): void {
-  if (segments.length === 0) {
-    if (!block.hidden) block.hidden = true;
-    if (block.textContent !== '') block.textContent = '';
-    return;
-  }
-  if (block.hidden) block.hidden = false;
-  block.replaceChildren(...segmentsToInlineNodes(segments));
+  last.part.segments.push(ellipsis);
+  return shown;
 }
 
 function segmentKey(segment: FooterSegment): string {
@@ -387,8 +362,16 @@ function segmentsKey(segments: readonly FooterSegment[]): string {
   return segments.map(segmentKey).join('\u0001');
 }
 
+function partsKey(parts: readonly LinePart[]): string {
+  return parts.map((part) => `${part.key}\u0002${segmentsKey(part.segments)}`).join('\u0003');
+}
+
 function copyOf(segment: FooterSegment | undefined): string | undefined {
   return segment?.kind === 'plain' || segment?.kind === 'styled' ? segment.copy : undefined;
+}
+
+function sharePart(before: FooterSegment, segment: FooterSegment): boolean {
+  return before.kind !== 'pr-link' && segment.kind !== 'pr-link' && copyOf(before) === copyOf(segment);
 }
 
 function partsOf(segments: readonly FooterSegment[]): FooterSegment[][] {
@@ -396,12 +379,7 @@ function partsOf(segments: readonly FooterSegment[]): FooterSegment[][] {
   let part: FooterSegment[] = [];
   for (const segment of segments) {
     const last = part.at(-1);
-    const joins =
-      last !== undefined &&
-      last.kind !== 'pr-link' &&
-      segment.kind !== 'pr-link' &&
-      copyOf(last) === copyOf(segment);
-    if (!joins) {
+    if (last === undefined || !sharePart(last, segment)) {
       part = [];
       parts.push(part);
     }
@@ -410,10 +388,31 @@ function partsOf(segments: readonly FooterSegment[]): FooterSegment[][] {
   return parts;
 }
 
+class SegmentSpan extends Span {
+  private ansi: string | undefined;
+
+  show(segment: FooterSegment | undefined): void {
+    this.hidden = segment === undefined;
+    if (segment === undefined) return;
+    if (segment.kind !== 'ansi') this.textContent = segment.text;
+    else if (segment.ansi !== this.ansi) this.replaceChildren(...spansFromAnsi(segment.ansi));
+    this.ansi = segment.kind === 'ansi' ? segment.ansi : undefined;
+    this.style.color =
+      segment.kind === 'styled'
+        ? themeColor(segment.color)
+        : segment.kind === 'pr-link'
+          ? themeColor('primary')
+          : undefined;
+    this.style.bold = segment.kind === 'styled' && segment.bold === true ? true : undefined;
+    this.href = segment.kind === 'pr-link' ? safePullRequestUrl(segment.pullRequest) : undefined;
+  }
+}
+
 class FooterPart extends TextBlock {
   copyText: string | undefined;
   private link = false;
   private look: PointerLook | undefined;
+  private readonly spans: SegmentSpan[] = [];
 
   constructor() {
     super('');
@@ -428,18 +427,24 @@ class FooterPart extends TextBlock {
     const [first] = segments;
     this.copyText = copyOf(first);
     this.link = first?.kind === 'pr-link';
+    this.hidden = segments.length === 0;
     this.style.color = color;
     this.style.cursor = this.copyText === undefined ? undefined : 'pointer';
-    setInlineSegments(this, segments);
+    while (this.spans.length < segments.length) {
+      const span = new SegmentSpan();
+      this.spans.push(span);
+      this.append(span);
+    }
+    for (const [index, span] of this.spans.entries()) span.show(segments[index]);
     this.paint();
   }
 
   private paint(): void {
-    const [span] = this.children;
-    const link = this.link ? span : undefined;
+    const [first] = this.spans;
+    const link = this.link ? first : undefined;
     const look = this.copyText !== undefined || link?.href !== undefined ? this.look : undefined;
     this.style.backgroundColor = look === undefined ? undefined : POINTER_BACKGROUNDS[look];
-    if (link !== undefined) link.style.underline = look === undefined ? undefined : true;
+    if (first !== undefined) first.style.underline = link === undefined || look === undefined ? undefined : true;
   }
 }
 
@@ -612,8 +617,7 @@ export class FooterComponent implements Component, DomComponent {
     const line1Spacer = new Box();
     Object.assign(line1Spacer.style, { flexGrow: 1, flexBasis: 0, minWidth: 0 });
     line1Spacer.hidden = true;
-    const line1Right = new TextBlock('');
-    Object.assign(line1Right.style, { textWrap: 'nowrap', flexShrink: 0 });
+    const line1Right = new FooterPart();
     line1Right.hidden = true;
     const line1 = new Box();
     Object.assign(line1.style, { flexDirection: 'row', height: 1, flexShrink: 0 });
@@ -645,7 +649,7 @@ export class FooterComponent implements Component, DomComponent {
     const dom: FooterDom = {
       root,
       line1,
-      line1Parts: [],
+      line1Parts: new Map(),
       line1Spacer,
       line1Right,
       line2,
@@ -675,14 +679,14 @@ export class FooterComponent implements Component, DomComponent {
     if (plan.kind === 'custom') {
       line1 = chalk.hex(colors.text)(plan.text);
     } else if (plan.right.length > 0) {
-      const leftLine = segmentsToAnsi(plan.left, colors);
+      const leftLine = segmentsToAnsi(lineSegments(plan.left), colors);
       const rightText = segmentsToAnsi(plan.right, colors);
       const pad = width - plan.leftWidth - plan.rightWidth;
       line1 = leftLine + ' '.repeat(Math.max(0, pad)) + rightText;
     } else if (!plan.truncatedLeft) {
-      line1 = segmentsToAnsi(plan.left, colors);
+      line1 = segmentsToAnsi(lineSegments(plan.left), colors);
     } else {
-      line1 = truncateToWidth(segmentsToAnsi(plan.left, colors), width, '…');
+      line1 = truncateToWidth(segmentsToAnsi(lineSegments(plan.left), colors), width, '…');
     }
 
     const contextText = formatContextStatus(
@@ -740,7 +744,7 @@ export class FooterComponent implements Component, DomComponent {
     const line1Key =
       plan.kind === 'custom'
         ? `custom\u0000${String(safeWidth)}\u0000${plan.text}`
-        : `slots\u0000${plan.truncatedLeft ? String(safeWidth) : '0'}\u0000${segmentsKey(plan.left)}\u0000${segmentsKey(plan.right)}`;
+        : `slots\u0000${plan.truncatedLeft ? String(safeWidth) : '0'}\u0000${partsKey(plan.left)}\u0000${segmentsKey(plan.right)}`;
     if (line1Key !== dom.line1Key) {
       dom.line1Key = line1Key;
       this.applyLine1Dom(dom, plan, safeWidth);
@@ -792,32 +796,39 @@ export class FooterComponent implements Component, DomComponent {
   private applyLine1Dom(dom: FooterDom, plan: Line1Plan, width: number): void {
     if (plan.kind === 'custom') {
       const fitted = truncateToWidth(plan.text, width);
-      this.showLine1Parts(dom, [[{ kind: 'ansi', ansi: fitted }]], themeColor('text'));
+      const custom: LinePart = { key: 'custom', segments: [{ kind: 'ansi', ansi: fitted }] };
+      this.showLine1Parts(dom, [custom], themeColor('text'));
       dom.line1Spacer.hidden = true;
-      setInlineSegments(dom.line1Right, []);
+      dom.line1Right.show([]);
       return;
     }
 
-    const shownLeft = plan.truncatedLeft ? truncateSegments(plan.left, width) : plan.left;
-    this.showLine1Parts(dom, partsOf(shownLeft));
+    this.showLine1Parts(dom, plan.truncatedLeft ? cutParts(plan.left, width) : plan.left);
     dom.line1Spacer.hidden = plan.right.length === 0;
-    setInlineSegments(dom.line1Right, plan.right);
+    dom.line1Right.show(plan.right);
   }
 
-  private showLine1Parts(
-    dom: FooterDom,
-    parts: readonly (readonly FooterSegment[])[],
-    color?: ThemeColor,
-  ): void {
-    while (dom.line1Parts.length < parts.length) {
-      const part = new FooterPart();
-      part.addEventListener('click', () => {
-        if (part.copyText !== undefined) this.copy(part.copyText);
-      });
-      dom.line1.insertBefore(part, dom.line1Spacer);
-      dom.line1Parts.push(part);
+  private showLine1Parts(dom: FooterDom, parts: readonly LinePart[], color?: ThemeColor): void {
+    const gone = new Set(dom.line1Parts.keys());
+    for (const [index, { key, segments }] of parts.entries()) {
+      gone.delete(key);
+      let part = dom.line1Parts.get(key);
+      if (part === undefined) {
+        const created = new FooterPart();
+        created.addEventListener('click', () => {
+          if (created.copyText !== undefined) this.copy(created.copyText);
+        });
+        dom.line1Parts.set(key, created);
+        part = created;
+      }
+      const at = dom.line1.children[index]!;
+      if (at !== part) dom.line1.insertBefore(part, at);
+      part.show(segments, color);
     }
-    dom.line1Parts.forEach((part, index) => part.show(parts[index] ?? [], color));
+    for (const key of gone) {
+      dom.line1Parts.get(key)!.remove();
+      dom.line1Parts.delete(key);
+    }
   }
 
   private refreshCustomStatusLine(): string | null {
@@ -838,28 +849,29 @@ export class FooterComponent implements Component, DomComponent {
     const slots = this.buildSlotSegments();
     const configured = state.statusLine?.items ?? null;
     const order: readonly string[] = configured ?? DEFAULT_STATUS_LINE_ITEMS;
-    const composeLeft = (withTips: boolean): FooterSegment[] => {
-      const pieces: FooterSegment[][] = [];
-      for (const slot of order) {
+    const composeLeft = (withTips: boolean): LinePart[] => {
+      const left: LinePart[] = [];
+      let pieces = 0;
+      for (const [at, slot] of order.entries()) {
         if (!withTips && slot === 'tips') continue;
-        const slotPieces = slots[slot];
-        if (slotPieces !== undefined) pieces.push(...slotPieces);
-      }
-      const left: FooterSegment[] = [];
-      for (const [index, piece] of pieces.entries()) {
-        if (index > 0) left.push({ kind: 'plain', text: '  ' });
-        left.push(...piece);
+        for (const [index, piece] of (slots[slot] ?? []).entries()) {
+          const key = `${slot}:${String(at)}:${String(index)}`;
+          if (pieces++ > 0) left.push({ key: `${key}:gap`, segments: [GAP] });
+          for (const [run, segments] of partsOf(piece).entries()) {
+            left.push({ key: `${key}:${String(run)}`, segments });
+          }
+        }
       }
       return left;
     };
     let left = composeLeft(true);
-    let leftWidth = segmentsVisibleWidth(left);
+    let leftWidth = segmentsVisibleWidth(lineSegments(left));
 
     const tipsInline = order.includes('tips');
     const shortcut = this.expandShortcut();
     if (tipsInline && shortcut !== null && leftWidth + 2 + visibleWidth(shortcut) > width) {
       left = composeLeft(false);
-      leftWidth = segmentsVisibleWidth(left);
+      leftWidth = segmentsVisibleWidth(lineSegments(left));
     }
     const showTips = !tipsInline && (configured === null || configured.includes('tips'));
     const tipCandidates: string[] = [];

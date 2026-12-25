@@ -46,7 +46,9 @@ let observationsMade = 0;
  * painted, each observer's callback gets the elements it observes whose content box changed size since it was last
  * told about them, in the order it started to observe them; the observers are called in the order they were made.
  * Observing an element reports it on the next layout of its document, whatever its size. An element that is hidden,
- * not laid out or out of the document measures 0 by 0, so one that leaves the document is reported at that size.
+ * not laid out or out of the document measures 0 by 0, so one that leaves the document is reported at that size. A
+ * TuiDomScreen that stops takes its elements out of the document and reports them right away, since it lays out no
+ * frame until it starts again.
  *
  * What the callbacks change is laid out again before the frame is painted, without asking for another frame, and the
  * elements that change size then are reported in the same frame if they are deeper in the tree than the shallowest

@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CoreLoopEvent,
   IAgentCronService,
+  IAgentFileHistoryService,
   IAgentGoalService,
   IAgentLifecycleService,
   IAgentLoopService,
@@ -1333,6 +1334,52 @@ describe('runV2Print', () => {
     const disposeOrder = app.dispose.mock.invocationCallOrder[0];
     expect(flushOrder).toBeDefined();
     expect(disposeOrder).toBeGreaterThan(flushOrder!);
+  });
+
+  it('waits for the file history of the last turn before it flushes the wire journal', async () => {
+    const stdout = writer();
+    const stderr = writer();
+    const { app, agentServices } = makeFakeHarness();
+    const order: string[] = [];
+    let settle!: () => void;
+    const settled = vi.fn(async () => {
+      await new Promise<void>((resolve) => {
+        settle = resolve;
+      });
+      order.push('file history settled');
+    });
+    agentServices.set(IAgentFileHistoryService, { settled });
+    const dispatcher = agentServices.get(IEventDispatcher) as { flush: ReturnType<typeof vi.fn<() => Promise<void>>> };
+    dispatcher.flush.mockImplementation(async () => {
+      order.push('flushed');
+    });
+    mocks.bootstrap.mockReturnValue({ app });
+    mocks.ensureMainAgent.mockResolvedValue({ agentId: 'main', generation: 1 });
+
+    const run = runV2Print(opts() as never, '1.2.3-test', { stdout, stderr });
+    await vi.waitFor(() => {
+      expect(settled).toHaveBeenCalled();
+    });
+    expect(order).toEqual([]);
+    settle();
+    await run;
+
+    expect(order).toEqual(['file history settled', 'flushed']);
+  });
+
+  it('flushes the wire journal and ends even when the file history never settles', async () => {
+    const stdout = writer();
+    const stderr = writer();
+    const { app, agentServices } = makeFakeHarness();
+    agentServices.set(IAgentFileHistoryService, { settled: () => new Promise<void>(() => {}) });
+    const dispatcher = agentServices.get(IEventDispatcher) as { flush: ReturnType<typeof vi.fn> };
+    mocks.bootstrap.mockReturnValue({ app });
+    mocks.ensureMainAgent.mockResolvedValue({ agentId: 'main', generation: 1 });
+
+    await runV2Print(opts() as never, '1.2.3-test', { stdout, stderr });
+
+    expect(dispatcher.flush).toHaveBeenCalled();
+    expect(app.dispose).toHaveBeenCalled();
   });
 
   it('flushes the wire journal when the turn fails', async () => {

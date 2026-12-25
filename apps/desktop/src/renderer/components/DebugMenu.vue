@@ -212,8 +212,8 @@ async function onToggleCanaryFeature(feature: ServerExperimentalFeature): Promis
   }
 }
 
-const activeUpdate = computed(() => (prPreview.active.value === null ? null : prPreview.update.value));
-const updatingInBackground = computed(() => prPreview.busy.value && !prPreview.modalOpen.value);
+const activeUpdate = computed(() => (prPreview.extraWindow.value || prPreview.active.value === null ? null : prPreview.update.value));
+const updatingInBackground = computed(() => !prPreview.extraWindow.value && prPreview.busy.value && !prPreview.modalOpen.value);
 
 const prStatusBadge = computed(() => {
   if (updatingInBackground.value) {
@@ -455,7 +455,8 @@ watch(
                 : t('settings.prPreviewMenuOutdated', { sha: activeUpdate.latestShortSha })
             }}
           </span>
-          <span v-if="prPreview.hostVersion.value !== ''" class="dbg-build-line dbg-build-time">
+          <span v-if="prPreview.extraWindow.value && buildInfo.version !== ''" class="dbg-build-line dbg-build-time">v{{ buildInfo.version }}</span>
+          <span v-else-if="!prPreview.extraWindow.value && prPreview.hostVersion.value !== ''" class="dbg-build-line dbg-build-time">
             {{ t('settings.prPreviewHostLabel', { version: prPreview.hostVersion.value }) }}
           </span>
         </button>
@@ -465,7 +466,7 @@ watch(
           <span v-if="buildInfo.built !== ''" class="dbg-build-line dbg-build-time">{{ buildInfo.built }}</span>
         </button>
 
-        <template v-if="runtimeEnv.available.value">
+        <template v-if="runtimeEnv.available.value && !prPreview.extraWindow.value">
           <MenuItem separator />
           <MenuItem
             role="menuitemradio"
@@ -502,7 +503,7 @@ watch(
           </MenuItem>
         </template>
 
-        <template v-if="canaryFeatures.length > 0">
+        <template v-if="canaryFeatures.length > 0 && !prPreview.extraWindow.value">
           <MenuItem separator />
           <div class="dbg-section-label">{{ t('settings.canaryFeaturesGroup') }}</div>
           <MenuItem
@@ -536,15 +537,19 @@ watch(
           <Icon name="git-pull-request" size="sm" />
           <span>{{ t('settings.prPreviewTitle') }}</span>
         </MenuItem>
-        <MenuItem v-if="prPreview.active.value !== null" role="menuitem" @click="onExitPrPreview">
+        <MenuItem v-if="prPreview.active.value !== null && !prPreview.extraWindow.value" role="menuitem" @click="onExitPrPreview">
           <Icon name="undo" size="sm" />
           <span>{{ t('settings.prPreviewExitBtn') }}</span>
+        </MenuItem>
+        <MenuItem v-if="prPreview.extraWindow.value" role="menuitem" @click="onExitPrPreview">
+          <Icon name="close" size="sm" />
+          <span>{{ t('settings.prPreviewCloseWindowBtn') }}</span>
         </MenuItem>
         <MenuItem v-if="prPreview.active.value === null" role="menuitem" :disabled="checking" @click="onCheck">
           <Icon name="download" size="sm" />
           <span>{{ t('settings.canaryUpdate') }}</span>
         </MenuItem>
-        <MenuItem v-if="canary.isRealCanaryBuild.value" role="menuitem" @click="onImportStable">
+        <MenuItem v-if="canary.isRealCanaryBuild.value && !prPreview.extraWindow.value" role="menuitem" @click="onImportStable">
           <Icon name="download" size="sm" />
           <span>{{ t('settings.canaryImportStable') }}</span>
         </MenuItem>
