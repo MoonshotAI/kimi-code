@@ -381,10 +381,10 @@ await test('a run without self-tests keeps every surface, takes fewer shards and
   }
   const linux = options => reportPlan(options).filter(report => report.platform === 'linux');
   const projects = plan => new Set(plan.flatMap(report => report.projects));
-  assert.deepEqual(projects(linux({ selfTests: false })), projects(linux()));
+  assert.deepEqual(projects(linux({ selfTests: false })), projects(linux().filter(report => report.source !== 'e2e-results-webkit')));
   const windows = options => reportPlan(options).filter(report => report.platform === 'win32');
   assert.deepEqual(windows({ selfTests: false }), windows());
-  const names = (plan, surface) => plan.flatMap(({ push }) => (push.name.startsWith(surface) ? [push.name] : []));
+  const names = (plan, surface) => plan.flatMap(({ push }) => (push?.name.startsWith(surface) ? [push.name] : []));
   assert.deepEqual(names(linux({ selfTests: false }), 'Desktop'), ['Desktop (optional, 1/2)', 'Desktop (optional, 2/2)']);
   assert.deepEqual(names(linux(), 'Web').at(-1), 'Web (optional, 4/4)');
   for (const name of ['desktop', 'web']) assert.match(jobs[name].steps.find(step => step.id === 'suite').run, /--shard=\$\{\{ matrix\.shard \}\}\/\$\{\{ strategy\.job-total \}\}$/);

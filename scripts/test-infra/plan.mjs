@@ -63,6 +63,7 @@ export function reportPlan({ macos = true, selfTests = true, yaml = readFileSync
       add('linux', job, projectsOf(suite.run), shard, shards.length, pushJob(jobs[job], name));
     }
   }
+  if (selfTests && jobs.webkit) add('linux', 'webkit', projectsOf(jobs.webkit.steps.find(step => step.id === 'suite').run));
   const lists = jobs.gate.steps.find(step => step.id === 'scope').env;
   for (const os of macos ? ['windows', 'macos'] : ['windows']) {
     const suite = jobs[os].steps.find(step => step.id === 'suite');

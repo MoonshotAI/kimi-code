@@ -97,6 +97,9 @@ name: E2E
 # when one of those ratios crosses its limit, never on a number alone. The
 # run summary lists it in a part of its own, with the commits since it last passed;
 # like the repeat job, it does not count against the green nights.
+# The webkit job runs twelve Web scenarios in WebKit, the engine of Safari, on
+# Linux. It runs every night, on full manual runs and on manual runs with the
+# webkit input, never on pull requests or daytime schedules.
 # The unit jobs run every night and on manual runs with the notify input. They
 # call unit-tests.yml, which runs the whole Vitest unit suite on six Windows
 # runners, on two macOS runners and on four Linux runners with the latest LTS
@@ -193,6 +196,10 @@ on:
         description: Skip the suite and post a test card to Feishu about this earlier run (its run ID)
         type: string
         default: ''
+      webkit:
+        description: Also run the Web smoke set in WebKit, the engine of Safari
+        type: boolean
+        default: false
       macos:
         description: Also run the suite on macOS
         type: boolean
@@ -1238,6 +1245,64 @@ jobs:
           path: ${{ runner.temp }}/e2e-results/
           retention-days: 7
 
+  webkit:
+    name: WebKit smoke (optional)
+    needs: [gate, build]
+    if: ${{ needs.gate.outputs.extras == 'true' || inputs.webkit }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v8
+        with:
+          name: e2e-cli
+          path: apps/kimi-code
+      - name: Install WebKit and the system libraries it needs
+        run: pnpm --filter @moonshot-ai/e2e exec playwright install --with-deps webkit
+      - name: Run the Web smoke set in WebKit
+        id: suite
+        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=web-webkit
+        env:
+          TESTKIT_CLI_BUILD: dist
+          E2E_SUITE_MINUTES: '15'
+          E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
+          E2E_PROGRESS_SOURCE: e2e-results-webkit
+          E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: e2e-webkit-failure
+          path: |
+            tests/e2e/playwright-report/
+            tests/e2e/test-results/
+          retention-days: 7
+      - name: Rerun each failed case five times on this commit to see whether it fails every time
+        if: ${{ failure() && steps.suite.outcome == 'failure' && needs.gate.outputs.nightly == 'true' }}
+        timeout-minutes: 15
+        run: node scripts/e2e-rerun-failures.mjs --results "${{ runner.temp }}/e2e-results.json"
+        env:
+          E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
+          TESTKIT_CLI_BUILD: dist
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-records-webkit
+          path: ${{ runner.temp }}/e2e-records/records/
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-results-webkit
+          path: ${{ runner.temp }}/e2e-results.json
+          retention-days: 7
+
   interaction:
     name: Performance (interaction)
     needs: [gate, build]
@@ -1535,7 +1600,7 @@ jobs:
 
   notify:
     name: Notify Feishu about nightly failures
-    needs: [gate, build, tui, acp, desktop, web, windows, windows-nightly, macos, engine-random, perf, interaction, windows-unit, macos-unit, node-unit, unit-coverage, code-coverage, code-coverage-report, repeat, artifacts, macos-artifacts]
+    needs: [gate, build, tui, acp, desktop, web, windows, windows-nightly, macos, engine-random, perf, webkit, interaction, windows-unit, macos-unit, node-unit, unit-coverage, code-coverage, code-coverage-report, repeat, artifacts, macos-artifacts]
     if: ${{ always() && (needs.gate.outputs.nightly == 'true' || (needs.gate.outputs.daytime == 'true' && needs.gate.outputs.run == 'true') || inputs.notify_run_id != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

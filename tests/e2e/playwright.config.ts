@@ -14,7 +14,20 @@ const INSECURE_ORIGIN_SMOKE = [
   'scenarios/files/attached-image-reaches-the-model.spec.ts',
   'scenarios/approval/new-session-asks-again.spec.ts',
 ];
-const WEBKIT_SMOKE = process.env['E2E_WEBKIT_ALL'] === '1' ? ['scenarios/**/*.spec.ts'] : INSECURE_ORIGIN_SMOKE;
+const WEBKIT_SMOKE = [
+  'scenarios/approval/permission-mode-changes-what-asks.spec.ts',
+  'scenarios/changes/changes-comment-covers-several-lines.spec.ts',
+  'scenarios/conversation/chinese-prompt-and-reply.spec.ts',
+  'scenarios/conversation/continues-after-restart.spec.ts',
+  'scenarios/conversation/edited-paste-replaces-the-original-text.spec.ts',
+  'scenarios/conversation/markdown-reply-is-rendered.spec.ts',
+  'scenarios/conversation/selected-reply-reaches-the-model-with-the-follow-up.spec.ts',
+  'scenarios/files/attached-image-reaches-the-model.spec.ts',
+  'scenarios/files/mentioned-file-reaches-the-model.spec.ts',
+  'scenarios/layout/narrow-window-wraps-chinese-text.spec.ts',
+  'scenarios/sidebar/pinned-conversations-keep-the-order-the-user-drags.spec.ts',
+  'scenarios/turn/stop-mid-turn.spec.ts',
+];
 
 export default defineConfig<SurfaceOptions>({
   testDir: '.',
@@ -44,6 +57,6 @@ export default defineConfig<SurfaceOptions>({
     { name: 'desktop', use: { surface: 'desktop' }, workers: process.env['E2E_HEADED'] === '1' || process.platform !== 'darwin' ? 1 : 2 },
     { name: 'web', testMatch: [...SCENARIOS, 'surfaces/web-*.spec.ts'], use: { surface: 'web' } },
     { name: 'web-insecure', testMatch: INSECURE_ORIGIN_SMOKE, use: { surface: 'web', variant: 'insecure-origin' } },
-    { name: 'web-webkit', testMatch: WEBKIT_SMOKE, use: { surface: 'web', variant: 'webkit' } },
+    { name: 'web-webkit', testMatch: process.env['E2E_WEBKIT_ALL'] === '1' ? SCENARIOS : WEBKIT_SMOKE, use: { surface: 'web', variant: 'webkit' } },
   ],
 });
