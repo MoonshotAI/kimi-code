@@ -1421,6 +1421,17 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
           ? sourceMeta?.additionalDirs
           : await this.resolveForkDirs(sourceHandle, sourceMeta, opts.additionalDirs);
 
+      if (sourceMeta?.agents?.[MAIN_AGENT_ID] !== undefined) {
+        const mainScope = agentScopeOf(sessionScopeOf(this.handlerScope, sourceId), MAIN_AGENT_ID);
+        if ((await this.storage.size(mainScope, AGENT_WIRE_RECORD_KEY)) === undefined) {
+          throw new Error2(
+            ErrorCodes.INTERNAL,
+            `Session "${sourceId}" cannot be forked because its history file is missing`,
+            { details: { sessionId: sourceId } },
+          );
+        }
+      }
+
       const pendingMainWork = historySnapshotAgentIds.size > 0
         ? { activeTurnId: activeTurnIds.get(MAIN_AGENT_ID), queuedPromptIds: queuedPromptIds.get(MAIN_AGENT_ID) ?? [] }
         : undefined;

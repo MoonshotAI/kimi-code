@@ -1,4 +1,4 @@
-import { copyFile, mkdtemp, rename, rm } from 'node:fs/promises';
+import { copyFile, mkdtemp, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'pathe';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -83,6 +83,28 @@ describe('forking a session while its files are being written', () => {
     expect(await app.accessor.get(ISessionIndex).get('session-fork')).toMatchObject({ id: 'session-fork' });
   });
 
+  it('forks the session when a file next to its history disappears between listing the folder and copying it', async () => {
+    const sessions = app.accessor.get(ISessionManager);
+    await ensureMainAgent(await sessions.create({ workDir, sessionId: 'session-source' }));
+    const hostFs = app.accessor.get(IHostFileSystem);
+    const list = hostFs.readdir.bind(hostFs);
+    let removed = false;
+    vi.spyOn(hostFs, 'readdir').mockImplementation(async (path) => {
+      if (removed || !(await list(path)).some((entry) => entry.name === AGENT_WIRE_RECORD_KEY)) return list(path);
+      const other = join(path, 'notes.json');
+      await writeFile(other, '{}');
+      const entries = await list(path);
+      await rm(other);
+      removed = true;
+      return entries;
+    });
+
+    await sessions.fork({ sourceSessionId: 'session-source', newSessionId: 'session-fork' });
+
+    expect(removed).toBe(true);
+    expect(await app.accessor.get(ISessionIndex).get('session-fork')).toMatchObject({ id: 'session-fork' });
+  });
+
   it('reports an error instead of returning a fork without history when the history file is missing while it is copied', async () => {
     const sessions = app.accessor.get(ISessionManager);
     await ensureMainAgent(await sessions.create({ workDir, sessionId: 'session-source' }));
@@ -102,5 +124,20 @@ describe('forking a session while its files are being written', () => {
 
     await expect(forked).rejects.toThrow('path does not exist');
     expect(removed).toBe(true);
+  });
+
+  it('keeps reporting an error when a session whose history file is already gone is forked again', async () => {
+    const sessions = app.accessor.get(ISessionManager);
+    await ensureMainAgent(await sessions.create({ workDir, sessionId: 'session-source' }));
+    await sessions.fork({ sourceSessionId: 'session-source', newSessionId: 'session-before' });
+    const files = await readdir(homeDir, { recursive: true });
+    const history = files.find((file) => file.includes('session-source') && basename(file) === AGENT_WIRE_RECORD_KEY);
+    await rm(join(homeDir, history!));
+
+    const fork = () => sessions.fork({ sourceSessionId: 'session-source', newSessionId: 'session-fork' });
+
+    await expect(fork()).rejects.toThrow('history file is missing');
+    await expect(fork()).rejects.toThrow('history file is missing');
+    expect(await app.accessor.get(ISessionIndex).get('session-fork')).toBeUndefined();
   });
 });

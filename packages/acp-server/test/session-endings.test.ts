@@ -1,5 +1,5 @@
-import { access, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { access, readdir, rm, writeFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 
 import type { LoadSessionResponse, SessionNotification } from '@agentclientprotocol/sdk';
@@ -12,7 +12,7 @@ import {
   ISessionMediaStore,
 } from '@moonshot-ai/agent-core-v2';
 import { nodeShellCommand } from '@moonshot-ai/testkit/fixtures';
-import { agent, askUserQuestion, bash, batch, say, thinkSigned } from '@moonshot-ai/testkit/model';
+import { agent, askUserQuestion, bash, batch, held, say, thinkSigned } from '@moonshot-ai/testkit/model';
 import { homeFixtures, modelFixtures, useNetworkGuard, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, onTestFinished, test as base, vi } from 'vitest';
 
@@ -308,6 +308,22 @@ test('forks the finished conversation while a hook still checks the message just
     .filter((update) => update.sessionId === sessionId)
     .flatMap(({ update }) => ((update.sessionUpdate === 'user_message_chunk' || update.sessionUpdate === 'agent_message_chunk') && update.content.type === 'text' ? [update.content.text] : []));
   expect(forked).toEqual(['My colour is blue.', 'Blue it is.']);
+});
+
+test('does not fork a working session into an empty one when its history file is gone', T, async ({ openEditor, model, testHome }) => {
+  const { client, openSession } = await openEditor();
+  const session = await openSession();
+  model.script(say('Blue it is.'));
+  await session.prompt('My colour is blue.');
+  model.script(held('answer', say('Red it is.')));
+  const prompt = session.prompt('Make it red.');
+  await model.hold('answer').reached();
+  const files = await readdir(testHome.dataDir, { recursive: true });
+  await rm(join(testHome.dataDir, files.find((file) => file.includes(session.id) && basename(file) === 'wire.jsonl')!));
+
+  await expect(client.send('session/fork', { sessionId: session.id, cwd: testHome.workspace })).rejects.toThrow('history file is missing');
+  model.hold('answer').release();
+  expect(await prompt).toEqual({ stopReason: 'end_turn' });
 });
 
 test('does not find a session that is being deleted', T, async ({ openEditor, model }) => {
