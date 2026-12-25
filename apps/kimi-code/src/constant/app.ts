@@ -16,6 +16,8 @@ export const WEB_USER_AGENT_SUFFIX = 'web';
 
 export const CLI_SHUTDOWN_TIMEOUT_MS = 3000;
 
+export const PROMPT_FILE_HISTORY_TIMEOUT_MS = 1500;
+
 export const PROMPT_CLEANUP_TIMEOUT_MS = 8000;
 
 export const HEADLESS_FORCE_EXIT_GRACE_MS = 2000;

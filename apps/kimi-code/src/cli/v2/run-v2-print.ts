@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import {
   CoreLoopEvent,
   IAgentCronService,
+  IAgentFileHistoryService,
   IAgentGoalService,
   IAgentLifecycleService,
   IAgentLoopService,
@@ -83,7 +84,9 @@ import {
   CLI_SHUTDOWN_TIMEOUT_MS,
   CLI_USER_AGENT_PRODUCT,
   PROMPT_CLEANUP_TIMEOUT_MS,
+  PROMPT_FILE_HISTORY_TIMEOUT_MS,
 } from '#/constant/app';
+import { tolerateClosedReader } from '#/cli/headless-exit';
 import { WORKTREE_LISTED_FILES, WORKTREE_SHORT_SHA_LENGTH } from '#/constant/worktree';
 import { currentKimiProfile, currentKimiRegionResolution } from '#/utils/region';
 import { isDirectory, resumeElsewhereHint } from '#/utils/session-directory';
@@ -127,6 +130,8 @@ export async function runV2Print(
   io: PromptRunIO = {},
 ): Promise<void> {
   const startedAt = Date.now();
+  tolerateClosedReader(process.stdout);
+  tolerateClosedReader(process.stderr);
   const stdout = io.stdout ?? process.stdout;
   const stderr = io.stderr ?? process.stderr;
   const promptProcess = io.process ?? process;
@@ -171,6 +176,7 @@ export async function runV2Print(
   let restorePermission = async (): Promise<void> => {};
   let quiesceAgents = async (): Promise<void> => {};
   let releaseQuiescence: (() => void) | undefined;
+  let settleFileHistory = async (): Promise<void> => {};
   let flushWires = async (): Promise<void> => {};
   let sessionJournalScope = '';
   let journalFlushFailed = false;
@@ -186,9 +192,11 @@ export async function runV2Print(
       } finally {
         try {
           await Promise.all([
-            raceWithTimeout(flushWires(), CLI_SHUTDOWN_TIMEOUT_MS).catch(() => {
-              journalFlushFailed = true;
-            }),
+            raceWithTimeout(settleFileHistory(), PROMPT_FILE_HISTORY_TIMEOUT_MS)
+              .then(() => raceWithTimeout(flushWires(), CLI_SHUTDOWN_TIMEOUT_MS))
+              .catch(() => {
+                journalFlushFailed = true;
+              }),
             telemetryService !== undefined
               ? raceWithTimeout(telemetryService.shutdown(), CLI_SHUTDOWN_TIMEOUT_MS)
               : Promise.resolve(),
@@ -282,6 +290,7 @@ export async function runV2Print(
     quiesceAgents = async () => {
       releaseQuiescence = await quiesceSessionAgents(resolved.session, resolved.agent);
     };
+    settleFileHistory = () => settleSessionFileHistory(resolved.session, resolved.agent);
     flushWires = () => flushSessionWires(resolved.session, resolved.agent);
     sessionJournalScope = `${resolved.session.accessor.get(ISessionContext).scope('agents')}/`;
 
@@ -1158,6 +1167,17 @@ async function quiesceSessionAgents(
       setTimeout(resolve, PROMPT_QUIESCE_POLL_MS);
     });
   }
+}
+
+async function settleSessionFileHistory(
+  session: ISessionScopeHandle,
+  mainAgent: IAgentScopeHandle,
+): Promise<void> {
+  await Promise.allSettled(
+    collectSessionAgentHandles(session, mainAgent).map(async (handle) =>
+      handle.accessor.get(IAgentFileHistoryService).settled(),
+    ),
+  );
 }
 
 async function flushSessionWires(
