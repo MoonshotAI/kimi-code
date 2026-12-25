@@ -45,7 +45,7 @@ const groups = computed<GroupView[]>(() =>
     return {
       key: group.key,
       name: group.name,
-      summary: size === '' ? count : `${count} · ${size}`,
+      summary: size === '' ? count : `${count}｜${size}`,
       rows,
       deletable: rows.filter((row) => row.deletable).map((row) => row.path),
     };

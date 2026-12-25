@@ -32,8 +32,6 @@ const note = computed(() => {
   return row.sessionsInUse > 1 ? t('worktreeManage.sessionsInUse', { n: row.sessionsInUse }) : '';
 });
 
-const details = computed(() => [size.value, note.value].filter((part) => part !== '').join(' · '));
-
 const blockedHint = computed(() => (props.row.busy ? t('worktreeManage.sessionRunning') : null));
 
 const failure = computed(() =>
@@ -74,38 +72,41 @@ function onSelect(): void {
         </div>
         <div class="manage-row__meta">
           <span v-if="row.branch !== undefined" class="manage-row__branch">{{ row.branch }}</span>
-          <span v-if="row.branch !== undefined && details" class="manage-row__sep" aria-hidden="true">｜</span>
-          <span v-if="details" class="manage-row__details">{{ details }}</span>
+          <span v-if="row.branch !== undefined && note" class="manage-row__sep" aria-hidden="true">｜</span>
+          <span v-if="note" class="manage-row__note">{{ note }}</span>
         </div>
       </div>
-      <div class="manage-row__actions">
-        <span v-if="row.status === 'deleting'" class="manage-row__deleting">
-          <Spinner size="xs" />
-          <span>{{ t('worktreeManage.deleting') }}</span>
-        </span>
-        <template v-else-if="!batchMode">
-          <IconButton
-            v-if="row.openSessionId"
-            class="manage-row__open"
-            size="sm"
-            :label="t('worktreeManage.openSession')"
-            :tooltip="t('worktreeManage.openSession')"
-            @click="emit('openSession', row.openSessionId)"
-          >
-            <Icon name="message" size="md" />
-          </IconButton>
-          <IconButton
-            class="manage-row__delete"
-            :class="{ 'is-unavailable': !row.deletable }"
-            size="sm"
-            :label="t('worktreeManage.delete')"
-            :tooltip="blockedHint ?? t('worktreeManage.delete')"
-            :aria-disabled="!row.deletable"
-            @click="onDelete"
-          >
-            <Icon name="trash" size="md" />
-          </IconButton>
-        </template>
+      <div class="manage-row__trail" :class="{ 'has-size': size !== '' && row.status !== 'deleting' }">
+        <span v-if="size !== '' && row.status !== 'deleting'" class="manage-row__size">{{ size }}</span>
+        <div class="manage-row__actions">
+          <span v-if="row.status === 'deleting'" class="manage-row__deleting">
+            <Spinner size="xs" />
+            <span>{{ t('worktreeManage.deleting') }}</span>
+          </span>
+          <template v-else-if="!batchMode">
+            <IconButton
+              v-if="row.openSessionId"
+              class="manage-row__open"
+              size="sm"
+              :label="t('worktreeManage.openSession')"
+              :tooltip="t('worktreeManage.openSession')"
+              @click="emit('openSession', row.openSessionId)"
+            >
+              <Icon name="message" size="md" />
+            </IconButton>
+            <IconButton
+              class="manage-row__delete"
+              :class="{ 'is-unavailable': !row.deletable }"
+              size="sm"
+              :label="t('worktreeManage.delete')"
+              :tooltip="blockedHint ?? t('worktreeManage.delete')"
+              :aria-disabled="!row.deletable"
+              @click="onDelete"
+            >
+              <Icon name="trash" size="md" />
+            </IconButton>
+          </template>
+        </div>
       </div>
     </div>
     <div v-if="failure !== null" class="manage-row__failure">
@@ -171,7 +172,7 @@ function onSelect(): void {
   color: var(--color-text-muted);
 }
 .manage-row__sep,
-.manage-row__details {
+.manage-row__note {
   color: var(--color-text-faint);
 }
 .manage-row__failure {
@@ -198,11 +199,42 @@ function onSelect(): void {
   max-height: 120px;
   background: var(--color-fill-2);
 }
+.manage-row__trail {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: none;
+}
+.manage-row__size {
+  font-size: var(--text-xs);
+  line-height: 18px;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
 .manage-row__actions {
   display: flex;
   align-items: center;
   flex: none;
-  gap: var(--space-1);
+  gap: 2px;
+}
+.manage-row__trail.has-size .manage-row__actions {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+.manage-row:hover .manage-row__trail.has-size .manage-row__actions,
+.manage-row:focus-within .manage-row__trail.has-size .manage-row__actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+.manage-row:hover .manage-row__trail.has-size .manage-row__size,
+.manage-row:focus-within .manage-row__trail.has-size .manage-row__size {
+  opacity: 0;
 }
 .manage-row__deleting {
   display: inline-flex;

@@ -166,6 +166,7 @@ const PAGE_TITLE_TABS: ReadonlySet<SettingsTab> = new Set([
   'archived',
 ]);
 const PAGE_TITLE_KEY_OVERRIDES: Partial<Record<SettingsTab, string>> = {
+  hosts: 'settings.hosts.title',
   worktrees: 'worktreeManage.title',
 };
 const pageTitle = computed(() => {

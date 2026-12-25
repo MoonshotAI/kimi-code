@@ -229,9 +229,9 @@ describe('Worktrees settings page', () => {
 
     expect(view().getByRole('heading', { name: msg('worktreeManage.title') })).toBeTruthy();
     expect(textOf(projectToggle('kimi-worktree-demo'))).toBe(
-      `kimi-worktree-demo ${msg('worktreeManage.projectSummary', { n: 1 })} · 60 MB`,
+      `kimi-worktree-demo ${msg('worktreeManage.projectSummary', { n: 1 })}｜60 MB`,
     );
-    expect(textOf(projectToggle('kimi-code-app'))).toBe(`kimi-code-app ${msg('worktreeManage.projectSummary', { n: 4 })} · 2.3 GB`);
+    expect(textOf(projectToggle('kimi-code-app'))).toBe(`kimi-code-app ${msg('worktreeManage.projectSummary', { n: 4 })}｜2.3 GB`);
     const card = projectToggle('kimi-code-app').closest('section')!;
     expect(['demo', 'badge', 'login', 'retry', 'task-3'].map((name) => card.contains(row(name)))).toEqual([false, true, true, true, true]);
     const total = view().getByText(msg('worktreeManage.total', { size: '2.3 GB' }));
