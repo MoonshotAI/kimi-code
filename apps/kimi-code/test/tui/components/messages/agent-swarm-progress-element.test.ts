@@ -7,6 +7,7 @@ import type { SlashCommandHost } from '#/tui/commands/dispatch';
 import { handleUndoCommand } from '#/tui/commands/undo';
 import {
   AgentSwarmProgressComponent,
+  agentSwarmGridHeightForTerminalRows,
   type AgentSwarmProgressOptions,
 } from '#/tui/components/messages/agent-swarm-progress';
 import { UserMessageComponent } from '#/tui/components/messages/user-message';
@@ -173,6 +174,42 @@ function turnWith(panel: AgentSwarmProgressComponent): Component[] {
   return [new UserMessageComponent(EARLIER), new UserMessageComponent(PROMPT), panel];
 }
 
+function rowsLeftForGrid({ state, vt }: Screen): number | undefined {
+  return agentSwarmGridHeightForTerminalRows(vt.rows, state.dockContainer?.render(vt.columns).length ?? 0);
+}
+
+async function showWithInputBox(draw: (panel: AgentSwarmProgressComponent) => Component): Promise<Screen> {
+  const state = createTUIState({
+    initialAppState: parityAppState(),
+    startup: { continueLast: false, yolo: false, auto: false, plan: false },
+    tuiDom: true,
+  });
+  const vt = new VirtualTerminal(120, 24);
+  (state.ui as { terminal: Terminal }).terminal = vt;
+  state.editorContainer.addChild(state.editor);
+  const screen = { state, vt };
+  const items = Array.from({ length: 30 }, (_, index) => `item ${String(index + 1)}`);
+  const panel = launched({ availableGridHeight: () => rowsLeftForGrid(screen) }, items);
+  panel.markToolCallEnded();
+  state.transcriptContainer.addChild(draw(panel));
+  state.ui.start();
+  await settle(screen);
+  return screen;
+}
+
+async function switchMode(screen: Screen, mode: 'fullscreen' | 'regular'): Promise<void> {
+  const { state } = screen;
+  const result = state.rendererSession.switchMode(mode, {
+    copyOnSelect: true,
+    onBeforeStart: () => {
+      state.layoutShell.mount(state);
+      state.transcriptContainer.invalidate();
+    },
+  });
+  expect(result.status).toBe('switched');
+  await settle(screen);
+}
+
 async function undoTurn(screen: Screen): Promise<void> {
   screen.state.transcriptEntries.push(
     { id: 'earlier', turnId: undefined, renderMode: 'plain', kind: 'user', content: EARLIER },
@@ -280,6 +317,28 @@ describe('AgentSwarmProgressComponent on TuiDomScreen', () => {
         }, { width: 80, height: 40 }),
       { width: 80, height: 40 }),
     );
+  });
+
+  it('lays the grid out for the rows left to it when the input grows after a switch to the regular mode and back', async () => {
+    await withLook({ theme: 'dark', trueColor: true }, async () => {
+      const lines = await showWithInputBox(asLines);
+      const elements = await showWithInputBox((panel) => panel);
+      try {
+        for (const screen of [lines, elements]) {
+          await switchMode(screen, 'regular');
+          await switchMode(screen, 'fullscreen');
+          screen.state.editor.setText(Array.from({ length: 8 }, (_, line) => `line ${String(line + 1)}`).join('\n'));
+          await repaint(screen);
+        }
+        const gridRows = textRows(elements).filter((row) => row.includes('Queued')).length;
+        expect(gridRows).toBeGreaterThan(0);
+        expect(gridRows).toBeLessThanOrEqual(rowsLeftForGrid(elements)!);
+        expect(screenCells(elements.vt)).toEqual(screenCells(lines.vt));
+      } finally {
+        lines.state.ui.stop();
+        elements.state.ui.stop();
+      }
+    });
   });
 
   it('cuts a header that does not fit with one ellipsis and copies all of its description', async () => {
