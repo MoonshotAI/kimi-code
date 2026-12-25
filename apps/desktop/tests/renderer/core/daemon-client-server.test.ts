@@ -660,6 +660,178 @@ describe('the live connection', () => {
     expect(model.requests('main').at(-1)!.texts('tool').at(-1)).not.toContain('is done');
     await api.removePlugin('live-board', { deleteData: true });
   });
+
+  it('offers plugin tools registered with inline disclosure directly in the first-turn tools of a model without dynamic loading', async () => {
+    const source = await projectFolder('source-inline-board', {
+      'kimi.plugin.json': JSON.stringify({ name: 'inline-live-board', version: '1.0.0', main: './dist/index.js', permissions: { scopes: ['tools:register'] } }),
+      'dist/index.js': 'export const activate = () => 1;\n',
+    });
+    await api.installPlugin({ source, grantPermissions: true });
+    onTestFinished(async () => {
+      await api.removePlugin('inline-live-board', { deleteData: true }).catch(() => undefined);
+    });
+
+    const { connection, seen } = connect();
+    const calledTools: string[] = [];
+    connection.setPluginBridgeHandlers!({
+      onToolCall: (frame) => {
+        calledTools.push(frame.toolName);
+        connection.sendPluginToolResult!({
+          callId: frame.callId,
+          output: `inline-ok:${typeof frame.args['card'] === 'string' ? frame.args['card'] : ''}`,
+        });
+      },
+      onHookInvoke: () => {},
+    });
+    await until(() => expect(seen.connected).toEqual([true]));
+
+    const registerInput = {
+      pluginId: 'inline-live-board',
+      name: 'inline_card',
+      description: 'Read a card inline without select_tools',
+      parameters: { type: 'object', properties: { card: { type: 'string' } }, required: ['card'] },
+      disclosure: 'inline',
+    } as Parameters<NonNullable<typeof connection.registerPluginTool>>[0];
+    expect(await connection.registerPluginTool!(registerInput)).toMatchObject({ code: 0 });
+
+    const { id } = await kap.createSession();
+    const before = model.requests('main').length;
+    model.script(say('Probe reply.'));
+    await ask(id, 'Probe tools');
+
+    const probeRequests = model.requests('main').slice(before);
+    expect(probeRequests.length).toBe(1);
+    const first = probeRequests[0]!;
+    const toolNames = first.view.tools.map((tool) => tool.name);
+    const inlineEntry = first.view.tools.find((tool) => tool.name === 'inline_card');
+    expect(inlineEntry).toBeDefined();
+    expect((inlineEntry as { deferred?: boolean } | undefined)?.deferred).not.toBe(true);
+    expect(toolNames).not.toContain('select_tools');
+    expect(first.texts('user').join('\n')).not.toContain('<tools_unavailable>');
+
+    const callBefore = model.requests('main').length;
+    model.script(call('inline_card', { card: 'seven' }), say('Read card seven.'));
+    await ask(id, 'Read card seven');
+    const sessionRequests = model.requests('main').slice(callBefore);
+    expect(calledTools).toEqual(['inline_card']);
+    expect(sessionRequests.at(-1)!.texts('tool').join('\n')).toContain('inline-ok:seven');
+
+    const lateInput = {
+      pluginId: 'inline-live-board',
+      name: 'late_inline_card',
+      description: 'Late inline card',
+      parameters: { type: 'object', properties: {} },
+      disclosure: 'inline',
+    } as Parameters<NonNullable<typeof connection.registerPluginTool>>[0];
+    expect(await connection.registerPluginTool!(lateInput)).toMatchObject({ code: 0 });
+    const frozenBefore = model.requests('main').at(-1)!.view.tools;
+    model.script(say('Still frozen.'));
+    await ask(id, 'Check frozen tools');
+    expect(model.requests('main').at(-1)!.view.tools).toEqual(frozenBefore);
+
+    expect(await connection.unregisterPluginTool!({ pluginId: 'inline-live-board', name: 'inline_card' })).toMatchObject({ code: 0 });
+  });
+
+  it('keeps inline plugin tools inline and deferred plugin tools loadable on a model with dynamic tool loading', async () => {
+    const dynModel = createFakeModel();
+    const dynKap = await startKap({
+      startServer,
+      model: dynModel,
+      provider: { capabilities: ['tool_use', 'dynamically_loaded_tools'] },
+      config: { defaultPermissionMode: 'yolo', extra: { experimental: { cli: { ui_plugins: true } } } },
+    });
+    const dynApi = new DaemonKimiWebApi({
+      origin: dynKap.origin,
+      identity: { clientId: 'desktop_inline_dyn', clientName: 'test', clientVersion: '0.0.0', clientUiMode: 'desktop' },
+      credentialStore: { getToken: () => dynKap.token },
+    });
+    onTestFinished(async () => {
+      dynApi.dispose();
+      await dynKap.close();
+      dynModel.verify();
+      await dynModel.close();
+    });
+
+    const source = await projectFolder('source-dyn-inline-board', {
+      'kimi.plugin.json': JSON.stringify({ name: 'dyn-inline-board', version: '1.0.0', main: './dist/index.js', permissions: { scopes: ['tools:register'] } }),
+      'dist/index.js': 'export const activate = () => 1;\n',
+    });
+    await dynApi.installPlugin({ source, grantPermissions: true });
+
+    const seenConnected: boolean[] = [];
+    const connection = dynApi.connectEvents({
+      onEvent: () => {},
+      onError: () => {},
+      onConnectionChange: (connected) => seenConnected.push(connected),
+      onConversation: () => {},
+      onConversationFailed: () => {},
+      onTaskList: () => {},
+      onTask: () => {},
+      onAgentState: () => {},
+      onAgentUsage: () => {},
+      onAgentGoal: () => {},
+      onAgentTodos: () => {},
+      onAgentQueue: () => {},
+      onTaskOutput: () => {},
+      onTaskOutputFailed: () => {},
+    });
+    onTestFinished(() => connection.close());
+    const calledTools: string[] = [];
+    connection.setPluginBridgeHandlers!({
+      onToolCall: (frame) => {
+        calledTools.push(frame.toolName);
+        connection.sendPluginToolResult!({
+          callId: frame.callId,
+          output: `done:${frame.toolName}:${typeof frame.args['card'] === 'string' ? frame.args['card'] : ''}`,
+        });
+      },
+      onHookInvoke: () => {},
+    });
+    await until(() => expect(seenConnected).toEqual([true]));
+
+    const toolBase = {
+      pluginId: 'dyn-inline-board',
+      description: 'Plugin card tool',
+      parameters: { type: 'object', properties: { card: { type: 'string' } }, required: ['card'] },
+    };
+    const inlineReg = {
+      ...toolBase,
+      name: 'dyn_inline_card',
+      disclosure: 'inline',
+    } as Parameters<NonNullable<typeof connection.registerPluginTool>>[0];
+    expect(await connection.registerPluginTool!(inlineReg)).toMatchObject({ code: 0 });
+    expect(await connection.registerPluginTool!({ ...toolBase, name: 'dyn_deferred_card' })).toMatchObject({ code: 0 });
+
+    const { id } = await dynKap.createSession();
+    dynModel.script(say('Probe reply.'));
+    await dynKap.prompt(id, 'Probe tools');
+    await dynKap.waitIdle(id);
+
+    const probeRequests = dynModel.requests('main');
+    expect(probeRequests.length).toBe(1);
+    const first = probeRequests[0]!;
+    const firstNames = first.view.tools.map((tool) => tool.name);
+    expect(firstNames).toContain('dyn_inline_card');
+    expect(firstNames).not.toContain('dyn_deferred_card');
+    expect(firstNames).toContain('select_tools');
+    const addedBlocks = first.texts('user').flatMap((text) =>
+      [...text.matchAll(/<tools_added>\n([^<]*)\n<\/tools_added>/g)].map((match) => match[1]!),
+    );
+    expect(addedBlocks.join('\n')).not.toContain('dyn_inline_card');
+    expect(addedBlocks.join('\n')).toContain('dyn_deferred_card');
+
+    dynModel.script(
+      call('dyn_inline_card', { card: 'a' }),
+      call('select_tools', { names: ['dyn_deferred_card'] }),
+      call('dyn_deferred_card', { card: 'b' }, { invalid: true }),
+      say('Both read.'),
+    );
+    await dynKap.prompt(id, 'Read both cards');
+    await dynKap.waitIdle(id);
+
+    expect(calledTools).toEqual(['dyn_inline_card', 'dyn_deferred_card']);
+    expect(dynModel.requests('main').at(-1)!.texts('tool').join('\n')).toContain('done:dyn_deferred_card:b');
+  });
 });
 
 describe('the signed-in account', () => {

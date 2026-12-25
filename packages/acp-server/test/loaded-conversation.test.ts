@@ -54,14 +54,17 @@ test('replays the whole conversation of a compacted session', { timeout: 30_000 
   ]);
 });
 
-test('gives a new command its own card after a compacted session is loaded, even when the model reuses a call id', { timeout: 30_000 }, async ({ openEditor, model, testHome }) => {
+test.for(['compacted and then loaded', 'loaded and then compacted'])('gives a new command its own card after a session is %s, even when the model reuses a call id', { timeout: 30_000 }, async (order, { openEditor, model, testHome }) => {
   const { client, openSession } = await openEditor({ config: { defaultPermissionMode: 'yolo' } });
   const session = await openSession();
   model.script(bash('echo old one', { id: 'Bash_0' }), bash('echo old two', { id: 'Bash_1' }), say('Ran.'));
   model.lane('compaction').script(say('Summary.'));
   await session.prompt('Run both.');
-  await session.prompt('/compact');
-  await client.send('session/load', { sessionId: session.id, cwd: testHome.workspace, mcpServers: [] });
+  const steps = [
+    () => session.prompt('/compact'),
+    () => client.send('session/load', { sessionId: session.id, cwd: testHome.workspace, mcpServers: [] }),
+  ];
+  for (const step of order === 'compacted and then loaded' ? steps : steps.toReversed()) await step();
   const cardIds = (updates: readonly SessionUpdate[]): string[] =>
     updates.flatMap((update) => (update.sessionUpdate === 'tool_call' ? [update.toolCallId] : []));
   const seen = session.updates().length;

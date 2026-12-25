@@ -95,6 +95,7 @@ function isBlankText(block: ContentBlock): boolean {
 const MISSING_MODEL_FAILURE = /Model (not set|".*" is not configured)/;
 const TURN_AGENT_BUSY_CODE = 'turn.agent_busy';
 const SESSION_OCCUPIED_CODE = 'session.occupied';
+const SESSION_FORK_BUSY_CODE = 'session.fork_active_turn';
 const SESSION_STALE_CODE = 'session.stale';
 const SESSION_STALE_MESSAGE = 'Session was updated by another client. Close and reopen the session, then retry.';
 
@@ -117,7 +118,7 @@ function parseArgs(args: string | undefined): unknown {
 export function rethrowSessionBusy(error: unknown): never {
   const codes = [error, error instanceof RPCError ? error.details : undefined]
     .map((source) => (source as { readonly code?: unknown } | null | undefined)?.code);
-  const code = [SESSION_OCCUPIED_CODE, SESSION_STALE_CODE].find((busy) => codes.includes(busy));
+  const code = [SESSION_OCCUPIED_CODE, SESSION_FORK_BUSY_CODE, SESSION_STALE_CODE].find((busy) => codes.includes(busy));
   if (code === undefined) throw error;
   if (code === SESSION_STALE_CODE) throw RequestError.invalidRequest({ code }, SESSION_STALE_MESSAGE);
   throw RequestError.invalidRequest({ code }, error instanceof Error ? error.message : undefined);
@@ -204,7 +205,7 @@ interface CompactionPrompt {
   cancelRequested: boolean;
 }
 
-const COMPACTED_CALL_ID_PREFIX = 'compacted:';
+const REPLAYED_CALL_ID_PREFIX = 'replayed:';
 
 export class AcpSession {
   private readonly klient: Klient;
@@ -245,6 +246,7 @@ export class AcpSession {
   private readonly terminalBackedCalls = new Map<string, string>();
   private readonly terminalsAwaitingCall: AcpTerminalCreatedEvent[] = [];
   private readonly heldTerminals = new Map<string, () => void>();
+  private promptAnswered: Promise<void> = Promise.resolve();
   private readonly liveArgs = new LiveToolArgs();
   private readonly liveOutput = new LiveToolOutput((toolCallId, text) => {
     this.emit(liveToolOutputToSessionUpdate(this.sessionId, toolCallId, text));
@@ -525,7 +527,8 @@ export class AcpSession {
       cwd,
       skillCommandMap: this.resolveCommands().skillCommandMap,
       images: await readUserImages(messages, this.resolveMediaStore?.(this.sessionId)),
-      callIdPrefix: messages === history ? undefined : COMPACTED_CALL_ID_PREFIX,
+      callIdPrefix: REPLAYED_CALL_ID_PREFIX,
+      runningTurnId: [...this.agentStartedTurnIds].at(-1),
     });
     for (const update of updates) {
       try {
@@ -776,16 +779,7 @@ export class AcpSession {
   }
 
   private async driveUnknownCommand(name: string): Promise<PromptResponse> {
-    await this.conn.sessionUpdate({
-      sessionId: this.sessionId,
-      update: {
-        sessionUpdate: 'agent_message_chunk',
-        content: {
-          type: 'text',
-          text: `Unknown ACP command: /${name}. Use /help to see available commands.`,
-        },
-      },
-    });
+    await this.conn.sessionUpdate(this.localMessage(`Unknown ACP command: /${name}. Use /help to see available commands.`));
     return { stopReason: 'end_turn' };
   }
 
@@ -833,13 +827,7 @@ export class AcpSession {
       });
       text = builtinCommandFailure(name, error);
     }
-    await this.conn.sessionUpdate({
-      sessionId: this.sessionId,
-      update: {
-        sessionUpdate: 'agent_message_chunk',
-        content: { type: 'text', text },
-      },
-    });
+    await this.conn.sessionUpdate(this.localMessage(text));
     return { stopReason: 'end_turn' };
   }
 
@@ -900,7 +888,7 @@ export class AcpSession {
   }
 
   private driveLaunch(promptId: string, launch: () => Promise<unknown>): Promise<PromptResponse> {
-    return new Promise<PromptResponse>((resolve, reject) => {
+    const answer = new Promise<PromptResponse>((resolve, reject) => {
       const driver: TurnDriver = {
         promptId,
         resolve,
@@ -933,6 +921,8 @@ export class AcpSession {
         },
       );
     });
+    this.promptAnswered = answer.then(() => {}, () => {});
+    return answer;
   }
 
   private bindCoreTurnPromptIds(turnId: number, promptIds: readonly string[]): void {
@@ -1342,14 +1332,18 @@ export class AcpSession {
   }
 
   private emitLocalChunk(text: string): void {
-    this.emit({
+    this.emit(this.localMessage(text));
+  }
+
+  private localMessage(text: string): SessionNotification {
+    return {
       sessionId: this.sessionId,
       update: {
         sessionUpdate: 'agent_message_chunk',
         messageId: `local_${randomUUID()}`,
         content: { type: 'text', text },
       },
-    });
+    };
   }
 
   private onTurnEnded(event: AgentEventPayloads['turn.ended']): void {
@@ -1468,6 +1462,13 @@ export class AcpSession {
       for (const turnId of this.agentStartedTurnIds) this.cancelTurn(turnId);
     }
     this.cancelPrompt();
+  }
+
+  async stopPrompt(): Promise<void> {
+    this.knownToClient = false;
+    const driver = this.driver;
+    this.cancelPrompt();
+    if (driver?.turnId !== undefined) await this.promptAnswered;
   }
 
   private cancelPrompt(): void {

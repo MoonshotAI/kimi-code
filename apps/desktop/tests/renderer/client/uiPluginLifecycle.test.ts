@@ -435,6 +435,37 @@ describe('the agent uses a plugin tool', () => {
     expect(payloads).toEqual([{ command: 'rm' }]);
   });
 
+  it('keeps disclosure:inline on tools across initial registration and WebSocket reconnect re-registration', async () => {
+    const { ctx } = await connectPlugin({
+      id: 'board',
+      permissions: { scopes: [...EXTENDS.scopes!, 'session:read'] },
+    });
+    ctx.tools.register({
+      name: 'inline_lookup',
+      description: 'Inline look up',
+      parameters: { type: 'object' },
+      disclosure: 'inline',
+      execute: () => 1,
+    });
+    await eventually(() =>
+      expect(connection.registerPluginTool).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'inline_lookup', disclosure: 'inline' }),
+      ),
+    );
+
+    connection.registerPluginTool.mockClear();
+    connection.bridge!.onReconnected!();
+    await eventually(() =>
+      expect(connection.registerPluginTool).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'inline_lookup',
+          overwrite: true,
+          disclosure: 'inline',
+        }),
+      ),
+    );
+  });
+
   it('registers tools, hooks and watched sessions again after the connection drops', async () => {
     const { ctx } = await connectPlugin({
       id: 'board',

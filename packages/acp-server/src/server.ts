@@ -309,9 +309,12 @@ export class AcpServer {
   }
 
   async deleteSession(params: DeleteSessionRequest): Promise<DeleteSessionResponse> {
+    const acpSession = this.sessions.get(params.sessionId);
+    this.sessions.delete(params.sessionId);
     try {
       await this.klient.session(params.sessionId).delete();
     } catch (error) {
+      if (acpSession !== undefined) this.sessions.set(params.sessionId, acpSession);
       if (isSessionNotFound(error)) {
         throw RequestError.invalidParams(
           { sessionId: params.sessionId },
@@ -320,11 +323,7 @@ export class AcpServer {
       }
       rethrowSessionBusy(error);
     }
-    const acpSession = this.sessions.get(params.sessionId);
-    if (acpSession !== undefined) {
-      acpSession.dispose();
-      this.sessions.delete(params.sessionId);
-    }
+    acpSession?.dispose();
     return {};
   }
 
@@ -487,8 +486,9 @@ export class AcpServer {
     if (!restored) {
       throw RequestError.invalidParams({ sessionId }, `Unknown sessionId: ${sessionId}`);
     }
-    const acpSession = await this.wireSession(sessionId);
     const previous = this.sessions.get(sessionId);
+    await previous?.stopPrompt();
+    const acpSession = await this.wireSession(sessionId);
     if (previous !== undefined) {
       acpSession.adoptAgentStartedTurns(previous);
       previous.dispose();
