@@ -322,6 +322,8 @@ export class DaemonEventSocket {
       parameters: input.parameters,
       ...(input.hasPresent !== undefined ? { has_present: input.hasPresent } : {}),
       ...(input.hasTitle !== undefined ? { has_title: input.hasTitle } : {}),
+      ...(input.title !== undefined ? { title: input.title } : {}),
+      ...(input.titleTemplate !== undefined ? { title_template: input.titleTemplate } : {}),
     });
   }
 

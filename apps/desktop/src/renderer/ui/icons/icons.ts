@@ -165,6 +165,36 @@ import TablerBlocks from '~icons/tabler/blocks';
 import TablerDatabase from '~icons/tabler/database';
 import TablerLayoutGrid from '~icons/tabler/layout-grid';
 import TablerLayoutKanban from '~icons/tabler/layout-kanban';
+import TablerActivity from '~icons/tabler/activity';
+import TablerCreditCard from '~icons/tabler/credit-card';
+import TablerMessageCircle from '~icons/tabler/message-circle';
+import TablerGitCommit from '~icons/tabler/git-commit';
+import TablerAlertCircle from '~icons/tabler/alert-circle';
+import TablerStack2 from '~icons/tabler/stack-2';
+import TablerUsers from '~icons/tabler/users';
+import TablerShield from '~icons/tabler/shield';
+import TablerShieldCheck from '~icons/tabler/shield-check';
+import TablerBook from '~icons/tabler/book';
+import TablerBook2 from '~icons/tabler/book-2';
+import TablerCpu from '~icons/tabler/cpu';
+import TablerChartBar from '~icons/tabler/chart-bar';
+import TablerTrendingUp from '~icons/tabler/trending-up';
+import TablerCalendar from '~icons/tabler/calendar';
+import TablerPackage from '~icons/tabler/package';
+import TablerBug from '~icons/tabler/bug';
+import TablerCloud from '~icons/tabler/cloud';
+import TablerFilter from '~icons/tabler/filter';
+import TablerBookmark from '~icons/tabler/bookmark';
+import TablerTag from '~icons/tabler/tag';
+import TablerLock from '~icons/tabler/lock';
+import TablerKey from '~icons/tabler/key';
+import TablerHome from '~icons/tabler/home';
+import TablerInbox from '~icons/tabler/inbox';
+import TablerHeart from '~icons/tabler/heart';
+import TablerFlame from '~icons/tabler/flame';
+import TablerRocket from '~icons/tabler/rocket';
+import TablerWand from '~icons/tabler/wand';
+import TablerCompass from '~icons/tabler/compass';
 
 import RiBracesLine from '~icons/ri/braces-line';
 import RiCalendarCloseLine from '~icons/ri/calendar-close-line';
@@ -416,6 +446,36 @@ import RawTablerBlocks from '~icons/tabler/blocks?raw';
 import RawTablerDatabase from '~icons/tabler/database?raw';
 import RawTablerLayoutGrid from '~icons/tabler/layout-grid?raw';
 import RawTablerLayoutKanban from '~icons/tabler/layout-kanban?raw';
+import RawTablerActivity from '~icons/tabler/activity?raw';
+import RawTablerCreditCard from '~icons/tabler/credit-card?raw';
+import RawTablerMessageCircle from '~icons/tabler/message-circle?raw';
+import RawTablerGitCommit from '~icons/tabler/git-commit?raw';
+import RawTablerAlertCircle from '~icons/tabler/alert-circle?raw';
+import RawTablerStack2 from '~icons/tabler/stack-2?raw';
+import RawTablerUsers from '~icons/tabler/users?raw';
+import RawTablerShield from '~icons/tabler/shield?raw';
+import RawTablerShieldCheck from '~icons/tabler/shield-check?raw';
+import RawTablerBook from '~icons/tabler/book?raw';
+import RawTablerBook2 from '~icons/tabler/book-2?raw';
+import RawTablerCpu from '~icons/tabler/cpu?raw';
+import RawTablerChartBar from '~icons/tabler/chart-bar?raw';
+import RawTablerTrendingUp from '~icons/tabler/trending-up?raw';
+import RawTablerCalendar from '~icons/tabler/calendar?raw';
+import RawTablerPackage from '~icons/tabler/package?raw';
+import RawTablerBug from '~icons/tabler/bug?raw';
+import RawTablerCloud from '~icons/tabler/cloud?raw';
+import RawTablerFilter from '~icons/tabler/filter?raw';
+import RawTablerBookmark from '~icons/tabler/bookmark?raw';
+import RawTablerTag from '~icons/tabler/tag?raw';
+import RawTablerLock from '~icons/tabler/lock?raw';
+import RawTablerKey from '~icons/tabler/key?raw';
+import RawTablerHome from '~icons/tabler/home?raw';
+import RawTablerInbox from '~icons/tabler/inbox?raw';
+import RawTablerHeart from '~icons/tabler/heart?raw';
+import RawTablerFlame from '~icons/tabler/flame?raw';
+import RawTablerRocket from '~icons/tabler/rocket?raw';
+import RawTablerWand from '~icons/tabler/wand?raw';
+import RawTablerCompass from '~icons/tabler/compass?raw';
 
 import RawBracesLine from '~icons/ri/braces-line?raw';
 import RawCalendarCloseLine from '~icons/ri/calendar-close-line?raw';
@@ -699,6 +759,43 @@ export type IconName =
   | 'dots-horizontal'
   | 'model'
   | 'thinking'
+  | 'activity'
+  | 'credit-card'
+  | 'message-circle'
+  | 'message-square'
+  | 'git-branch'
+  | 'git-commit'
+  | 'check-circle'
+  | 'alert-circle'
+  | 'layers'
+  | 'users'
+  | 'shield'
+  | 'shield-check'
+  | 'zap'
+  | 'book'
+  | 'book-open'
+  | 'cpu'
+  | 'bar-chart'
+  | 'chart-bar'
+  | 'trending-up'
+  | 'calendar'
+  | 'package'
+  | 'puzzle'
+  | 'wrench'
+  | 'bug'
+  | 'cloud'
+  | 'filter'
+  | 'bookmark'
+  | 'tag'
+  | 'lock'
+  | 'key'
+  | 'home'
+  | 'inbox'
+  | 'heart'
+  | 'flame'
+  | 'rocket'
+  | 'wand'
+  | 'compass'
   | 'ft-typescript'
   | 'ft-javascript'
   | 'ft-vue'
@@ -965,6 +1062,43 @@ export const ICONS: Record<IconName, IconEntry> = {
   'dots-horizontal': entry(KimiMore, RawKimiMore),
   model: entry(KimiModel, RawKimiModel),
   thinking: entry(KimiThinking, RawKimiThinking),
+  activity: entry(TablerActivity, RawTablerActivity),
+  'credit-card': entry(TablerCreditCard, RawTablerCreditCard),
+  'message-circle': entry(TablerMessageCircle, RawTablerMessageCircle),
+  'message-square': entry(KimiComment, RawKimiComment),
+  'git-branch': entry(RiGitBranchLine, RawGitBranchLine),
+  'git-commit': entry(TablerGitCommit, RawTablerGitCommit),
+  'check-circle': entry(KimiCircleCheck, RawKimiCircleCheck),
+  'alert-circle': entry(TablerAlertCircle, RawTablerAlertCircle),
+  layers: entry(TablerStack2, RawTablerStack2),
+  users: entry(TablerUsers, RawTablerUsers),
+  shield: entry(TablerShield, RawTablerShield),
+  'shield-check': entry(TablerShieldCheck, RawTablerShieldCheck),
+  zap: entry(RiFlashlightLine, RawFlashlightLine),
+  book: entry(TablerBook2, RawTablerBook2),
+  'book-open': entry(TablerBook, RawTablerBook),
+  cpu: entry(TablerCpu, RawTablerCpu),
+  'bar-chart': entry(TablerChartBar, RawTablerChartBar),
+  'chart-bar': entry(TablerChartBar, RawTablerChartBar),
+  'trending-up': entry(TablerTrendingUp, RawTablerTrendingUp),
+  calendar: entry(TablerCalendar, RawTablerCalendar),
+  package: entry(TablerPackage, RawTablerPackage),
+  puzzle: entry(KimiPlugin, RawKimiPlugin),
+  wrench: entry(RiToolsLine, RawToolsLine),
+  bug: entry(TablerBug, RawTablerBug),
+  cloud: entry(TablerCloud, RawTablerCloud),
+  filter: entry(TablerFilter, RawTablerFilter),
+  bookmark: entry(TablerBookmark, RawTablerBookmark),
+  tag: entry(TablerTag, RawTablerTag),
+  lock: entry(TablerLock, RawTablerLock),
+  key: entry(TablerKey, RawTablerKey),
+  home: entry(TablerHome, RawTablerHome),
+  inbox: entry(TablerInbox, RawTablerInbox),
+  heart: entry(TablerHeart, RawTablerHeart),
+  flame: entry(TablerFlame, RawTablerFlame),
+  rocket: entry(TablerRocket, RawTablerRocket),
+  wand: entry(TablerWand, RawTablerWand),
+  compass: entry(TablerCompass, RawTablerCompass),
   'ft-typescript': entry(FtTypescript, RawFtTypescript),
   'ft-javascript': entry(FtJavascript, RawFtJavascript),
   'ft-vue': entry(FtVue, RawFtVue),
@@ -1035,6 +1169,47 @@ export const ICONS: Record<IconName, IconEntry> = {
   'ft-vitest': entry(FtVitest, RawFtVitest),
   'ft-webpack': entry(FtWebpack, RawFtWebpack),
 };
+
+export const PLUGIN_ICON_ALIASES: Readonly<Record<string, IconName>> = {
+  'sliders-horizontal': 'sliders',
+  'bar-chart-2': 'bar-chart',
+  layout: 'layout-grid',
+  'layout-dashboard': 'layout-grid',
+  box: 'package',
+  bot: 'robot',
+  'circle-alert': 'alert-circle',
+  'circle-help': 'help-circle',
+  'check-square': 'checkbox-checked',
+  'check-circle-2': 'check-circle',
+  'x-circle': 'ban',
+  'link-2': 'link',
+  'trash-2': 'trash',
+  edit: 'file-edit',
+  'edit-2': 'pencil',
+  'edit-3': 'pencil',
+  pen: 'pencil',
+  'folder-open': 'folder',
+  'refresh-cw': 'refresh',
+  'rotate-cw': 'refresh',
+  'settings-2': 'sliders',
+  'list-todo': 'check-list',
+  'list-checks': 'check-list',
+  'wand-2': 'wand',
+  'sparkles-2': 'sparkles',
+};
+
+export function resolveBuiltinIconName(raw: string | undefined): IconName | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (Object.hasOwn(ICONS, trimmed)) {
+    return trimmed as IconName;
+  }
+  if (Object.hasOwn(PLUGIN_ICON_ALIASES, trimmed)) {
+    return PLUGIN_ICON_ALIASES[trimmed] ?? null;
+  }
+  return null;
+}
 
 export function getIcon(name: IconName): IconEntry {
   return ICONS[name];
