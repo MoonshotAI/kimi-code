@@ -54,6 +54,7 @@ async function desktop<T>({ server, home, entry }: Session, run: (page: Page) =>
     timeout: TIMEOUTS.server,
   });
   try {
+    if (launch === 0) process.stdout.write(`GPU ${JSON.stringify(await app.evaluate(({ app: electron }) => electron.getGPUFeatureStatus()))}\n`);
     const page = await until('the desktop workspace', () => app.windows().find(window =>
       window.url().startsWith('app://renderer/') && !/^app:\/\/renderer\/(browser-|screenshot|pin|capture-host)/.test(window.url())),
     { timeoutMs: TIMEOUTS.server });

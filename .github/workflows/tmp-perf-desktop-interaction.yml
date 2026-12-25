@@ -13,19 +13,21 @@ concurrency:
 
 jobs:
   measure:
-    name: ${{ matrix.label }} (${{ matrix.os }})
+    name: Baseline (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, label: sweep, turns: '2,10,30,80', rounds: '3' }
-          - { os: ubuntu-latest, label: inject, turns: '10', rounds: '3' }
-          - { os: ubuntu-latest, label: cpu, turns: '10,80', rounds: '1' }
+          - { os: ubuntu-latest }
+          - { os: macos-15 }
+          - { os: windows-latest }
     defaults:
       run:
         shell: bash
+    env:
+      NODE_OPTIONS: ${{ startsWith(matrix.os, 'macos') && '--max-old-space-size=4096' || '' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -40,9 +42,7 @@ jobs:
         run: |
           pnpm --filter @moonshot-ai/kimi-code run build
           pnpm --filter kimi-code-app run build
-          if [[ "${{ matrix.label }}" == cpu ]]; then
-            pnpm --filter kimi-code-app exec vite build --config vite.renderer.config.ts --sourcemap hidden
-          fi
+          pnpm --filter kimi-code-app exec vite build --config vite.renderer.config.ts --sourcemap hidden
       - if: runner.os == 'Linux'
         run: bash scripts/test-infra/install-desktop-deps.sh
       - run: pnpm --filter kimi-code-app exec node -e "require('electron')"
@@ -50,30 +50,19 @@ jobs:
         env:
           PERF_SURFACE: desktop
           PERF_SAMPLES_DIR: ${{ runner.temp }}/samples
-          FEEL_TURNS: ${{ matrix.turns }}
-          FEEL_ROUNDS: ${{ matrix.rounds }}
         run: |
           prefix=()
           if [[ "$RUNNER_OS" == Linux ]]; then prefix=(xvfb-run --auto-servernum --server-args="-screen 0 1600x1200x24"); fi
           feel() { ${prefix[@]+"${prefix[@]}"} pnpm exec vitest run --config apps/desktop/tests/perf/interaction/vitest.config.ts feel; }
-          case "${{ matrix.label }}" in
-            inject)
-              export FEEL_KEY_MS=300
-              FEEL_LABEL=plain feel
-              for ms in 50 200; do
-                FEEL_LABEL=key$ms FEEL_INJECT=key:$ms feel
-                FEEL_LABEL=frame$ms FEEL_INJECT=frame:$ms feel
-              done ;;
-            cpu)
-              mkdir -p "$RUNNER_TEMP/samples/maps"
-              cp apps/desktop/desktop-dist/assets/*.map "$RUNNER_TEMP/samples/maps/"
-              FEEL_LABEL=cpu FEEL_CPU=1 feel ;;
-            *) FEEL_LABEL=${{ matrix.label }} feel ;;
-          esac
+          mkdir -p "$PERF_SAMPLES_DIR/maps"
+          cp apps/desktop/desktop-dist/assets/*.map "$PERF_SAMPLES_DIR/maps/"
+          FEEL_LABEL=cpu FEEL_CPU=1 FEEL_TURNS=10 FEEL_ROUNDS=1 feel
+          FEEL_LABEL=trace FEEL_TRACE=1 FEEL_TURNS=10 FEEL_ROUNDS=1 feel || echo "::warning::The trace pass failed"
+          FEEL_LABEL=baseline FEEL_TURNS=2,10,30 FEEL_ROUNDS=6 feel
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: feel-${{ matrix.label }}-${{ matrix.os }}
+          name: feel-baseline-${{ matrix.os }}
           path: ${{ runner.temp }}/samples
           if-no-files-found: warn
           retention-days: 14

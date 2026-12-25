@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { scheduler } from 'node:timers/promises';
+import { gzipSync } from 'node:zlib';
 
 import { LONG_SESSION_NOTES, longSessionNotes, runTurns } from '@moonshot-ai/testkit/kap';
 import { grep, paced, read, say } from '@moonshot-ai/testkit/model';
@@ -15,6 +16,7 @@ const lengths = (process.env['FEEL_TURNS'] ?? '2,10,30,80').split(',').map(Numbe
 const rounds = Number(process.env['FEEL_ROUNDS'] ?? 3);
 const label = process.env['FEEL_LABEL'] ?? 'sweep';
 const profiling = process.env['FEEL_CPU'] === '1';
+const tracing = process.env['FEEL_TRACE'] === '1';
 const directory = process.env['PERF_SAMPLES_DIR'];
 const [on, ms] = (process.env['FEEL_INJECT'] ?? '').split(':');
 const injection = on === 'key' || on === 'frame' ? { on, ms: Number(ms) } satisfies Injection : undefined;
@@ -62,6 +64,15 @@ async function measure(page: Page, devtools: CDPSession, file: string, act: () =
     await devtools.send('Profiler.setSamplingInterval', { interval: 500 });
     await devtools.send('Profiler.start');
   }
+  const trace: unknown[] = [];
+  const collect = ({ value }: { value: unknown[] }) => { trace.push(...value); };
+  if (tracing) {
+    devtools.on('Tracing.dataCollected', collect);
+    await devtools.send('Tracing.start', {
+      transferMode: 'ReportEvents',
+      traceConfig: { recordMode: 'recordContinuously', includedCategories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'cc', 'viz', 'gpu', 'toplevel', 'blink.user_timing'], excludedCategories: ['*'] },
+    });
+  }
   const before = await usage(devtools);
   const stop = await record(page, text, injection);
   await act();
@@ -70,6 +81,13 @@ async function measure(page: Page, devtools: CDPSession, file: string, act: () =
   if (profiling && directory) {
     const { profile } = await devtools.send('Profiler.stop');
     await writeFile(join(directory, `${file}.cpuprofile`), JSON.stringify(profile));
+  }
+  if (tracing && directory) {
+    const complete = new Promise<void>(resolve => { devtools.once('Tracing.tracingComplete', () => { resolve(); }); });
+    await devtools.send('Tracing.end');
+    await complete;
+    devtools.off('Tracing.dataCollected', collect);
+    await writeFile(join(directory, `${file}.trace.json.gz`), gzipSync(JSON.stringify({ traceEvents: trace })));
   }
   expect(sample.hidden).toBe(false);
   return { ...summarize(sample, before, after), raw: sample };
@@ -196,4 +214,4 @@ it('types, scrolls and follows a reply in conversations of several lengths', asy
       }
     }, { maxContextSize: 8_000_000 });
   }
-});
+}, 40 * 60_000);
