@@ -51,6 +51,8 @@ import {
 	markContainsPolled,
 	type Rect,
 	recountChildren,
+	removingChildren,
+	rootOf,
 	type ScrollHooks,
 	ScrollView,
 	scrollMetricsSymbol,
@@ -255,6 +257,7 @@ function total(sizes: readonly number[]): number {
 function setChildren(box: Box, nodes: readonly BridgeNode[]): void {
 	const children = ensureChildArray(box);
 	if (children.length === nodes.length && nodes.every((node, index) => children[index] === node.element)) return;
+	removingChildren(rootOf(box), box, () => true);
 	for (const child of children) {
 		if (child[layoutSymbol].parent === box) child[layoutSymbol].parent = null;
 	}
