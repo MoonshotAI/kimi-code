@@ -1043,6 +1043,49 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
     }
   });
 
+  it('stores inline data-url prompt and steer media as session attachments instead of wire records', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-inline-media-home-'));
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-inline-media-work-'));
+    tempDirs.push(homeDir, workDir);
+    await writeFile(
+      join(homeDir, 'config.toml'),
+      `default_model = "acme/vision"\n\n[providers.acme]\ntype = "openai"\nbase_url = "https://127.0.0.1:9/v1"\n\n[models."acme/vision"]\nprovider = "acme"\nmodel = "vision-wire"\nmax_context_size = 100000\ncapabilities = ["image_in"]\n`,
+    );
+    const harness = createKimiHarness({ homeDir, identity: TEST_IDENTITY });
+    const model = createFakeModel();
+    model.route('prompt', () => true).script(say('seen'), say('steered'));
+    const fetchStub = vi.spyOn(globalThis, 'fetch').mockImplementation(model.fetch);
+    const encodePng = (fill: number): string =>
+      Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        Buffer.alloc(8192, fill),
+      ]).toString('base64');
+    const prompted = encodePng(7);
+    const steered = encodePng(9);
+    try {
+      const session = await harness.createSession({ workDir });
+      await session.prompt([
+        { type: 'text', text: 'look at this' },
+        { type: 'image_url', imageUrl: { url: `data:image/png;base64,${prompted}` } },
+      ]);
+      await vi.waitFor(() => expect(model.requests()).toHaveLength(1));
+      await session.steer([{ type: 'image_url', imageUrl: { url: `data:image/png;base64,${steered}` } }]);
+      await vi.waitFor(() => expect(model.requests()).toHaveLength(2));
+      await session.close();
+
+      const wirePath = join(await findSessionDir(homeDir, session.id), 'agents', MAIN_AGENT_ID, 'wire.jsonl');
+      const wire = await readFile(wirePath, 'utf-8');
+      expect(wire).not.toContain(prompted);
+      expect(wire).not.toContain(steered);
+      expect(wire).toContain('kimi-file://f_attachment_');
+      model.verify();
+    } finally {
+      fetchStub.mockRestore();
+      await model.close();
+      await harness.close();
+    }
+  });
+
   function stubGatedFakeBoxAttach(): { release(): void; restore(): void } {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
