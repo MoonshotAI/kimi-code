@@ -1,4 +1,4 @@
 [
-  { "name": "05-lazy-module-wrappers", "base": "231c703400", "candidate": "bd758b67f2" },
-  { "name": "06-first-render-tables", "base": "bd758b67f2", "candidate": "f8b8008f2b" }
+  { "name": "07-lazy-catalog", "base": "ae4979fa37", "candidate": "3c59816925" },
+  { "name": "08-one-byte-source", "base": "3c59816925", "candidate": "de288f29f5" }
 ]
