@@ -359,8 +359,7 @@ describe('ExperimentsSelectorComponent on the new host', () => {
       for (let frame = 0; frame < 20 && copies.length === 0; frame++) await screen.vt.waitForRender();
       expect(copies).toEqual([
         [
-          'Lab  (type to search)',
-          '↑↓ navigate · Space toggle · Enter apply · Esc cancel',
+          'Lab',
           '',
           'Beta  Coming soon — try them early',
           'Enable all Beta features  disabled',

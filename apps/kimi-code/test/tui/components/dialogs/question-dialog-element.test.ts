@@ -12,6 +12,8 @@ import { darkColors } from '#/tui/theme/colors';
 import {
   blurToEditor,
   click,
+  drag,
+  dragRows,
   key,
   pastClickGuard,
   pointer,
@@ -23,7 +25,9 @@ import {
 
 const UP = '\u001B[A';
 const DOWN = '\u001B[B';
+const RIGHT = '\u001B[C';
 const ESC = '\u001B';
+const NOTHING = { copied: undefined, highlighted: [] };
 
 const copies = vi.hoisted(() => [] as string[]);
 
@@ -100,6 +104,51 @@ async function openTwoQuestions() {
 }
 
 describe('QuestionDialogComponent on TuiDomScreen', () => {
+  it('copies the question and its options without how many of them are shown, and selects nothing from a drag that starts on that count', async () => {
+    const request: PendingQuestion = {
+      data: {
+        id: 'q-range',
+        tool_call_id: 'tc-range',
+        questions: [
+          {
+            question: 'Pick one item',
+            multi_select: false,
+            options: Array.from({ length: 10 }, (_, index) => ({ label: `Item ${String(index + 1)}` })),
+          },
+        ],
+      },
+    };
+    const screen = await mountQuestion(new QuestionDialogComponent(request, vi.fn(), 4));
+    pastClickGuard(screen);
+    const rows = screen.vt.getViewport();
+    const range = rows.findIndex((row) => row.includes('showing 1-4 of 11'));
+    const question = rows.findIndex((row) => row.includes('Pick one item'));
+    expect(
+      await drag(screen, copies, { x: rows[range]!.indexOf('showing'), y: range }, { x: 0, y: question }),
+    ).toEqual(NOTHING);
+    expect(await dragRows(screen, copies, 'Pick one item', 'showing 1-4 of 11')).toEqual({
+      copied: ['Pick one item', '', 'Item 1', 'Item 2', 'Item 3', 'Item 4'].join('\n'),
+      highlighted: ['Pick one item', 'Item 1', 'Item 2', 'Item 3', 'Item 4'],
+    });
+  });
+
+  it('copies the review without its Submit and Cancel buttons, and selects nothing from a drag that starts on them', async () => {
+    const { screen } = await openTwoQuestions();
+    screen.vt.sendInput(RIGHT);
+    screen.vt.sendInput(RIGHT);
+    await settle(screen);
+    const rows = screen.vt.getViewport();
+    const prompt = rows.findIndex((row) => row.includes('Ready to submit'));
+    for (const start of ['[1] Submit', '[2] Cancel']) {
+      const y = rows.findIndex((row) => row.includes(start));
+      expect(await drag(screen, copies, { x: rows[y]!.indexOf(start), y }, { x: 0, y: prompt }), start).toEqual(NOTHING);
+    }
+    expect(await dragRows(screen, copies, 'Ready to submit', '[2] Cancel')).toEqual({
+      copied: 'Ready to submit your answers?',
+      highlighted: ['Ready to submit your answers?'],
+    });
+  });
+
   it('is dismissed by the first Esc while text of the question is selected', async () => {
     const { screen, answers } = await openTwoQuestions();
     const text = 'Which runtime?';

@@ -9,12 +9,14 @@ import { initClientApi, resetClientApi } from '../../../src/renderer/client/clie
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { onToast, type ToastEvent } from '../../../src/renderer/client/client/toast';
 import { changesStore } from '../../../src/renderer/client/stores/changes';
+import { OpenInServiceKey, type OpenInService } from '../../../src/renderer/client/contracts';
 import { useChanges } from '../../../src/renderer/client/composables/useChanges';
 import { orderChangeFiles, fuzzyFilterFiles, buildChangeTreeRows, groupChangeFiles } from '../../../src/renderer/features/changes/changesNavigation';
 import ChangesPanel from '../../../src/renderer/features/changes/ChangesPanel.vue';
 import TurnFilesSummary from '../../../src/renderer/features/chat/TurnFilesSummary.vue';
 import { isApplePlatform } from '../../../src/renderer/core/lib';
 import { panelApiKey } from '../../../src/renderer/client/panel';
+import { nextMillisecond } from './helpers/dom';
 
 const apiMock = {
   getGitStatus: vi.fn(),
@@ -115,6 +117,7 @@ async function flush(): Promise<void> {
     await Promise.resolve();
     await nextTick();
   }
+  await nextMillisecond();
 }
 
 function stubPanelWidth(width: number): void {
@@ -137,12 +140,13 @@ async function openDisplayMenu(el: HTMLElement): Promise<void> {
   await flush();
 }
 
-function mountPanel(turnNumber: number | null = 4, over: Record<string, unknown> = {}) {
+function mountPanel(turnNumber: number | null = 4, over: Record<string, unknown> = {}, openIn?: unknown) {
   host = document.createElement('div');
   document.body.append(host);
   app = createApp(ChangesPanel, { sessionId: 's1', cwd: '/repo', root: '/repo', roots: ['/repo'], turnNumber, ...over });
   app.use(createKimiI18n({ locale: 'en' }));
   app.provide(IconResolverKey, (name) => () => h('svg', { 'data-icon': name }));
+  if (openIn !== undefined) app.provide(OpenInServiceKey, openIn as OpenInService);
   app.mount(host);
   return host;
 }
@@ -586,6 +590,22 @@ describe('ChangesPanel', () => {
     expect(el.querySelector('.cp-banner.is-error')?.textContent).toContain('no-such-branch');
   });
 
+  it.each(['unified', 'split'] as const)('puts away a comment with Cancel in the %s layout without sending it', async (layout) => {
+    changesStore().updatePrefs({ layout });
+    const onAttachComment = vi.fn();
+    const el = mountPanel(4, { onAttachComment });
+    await flush();
+    el.querySelector<HTMLButtonElement>('.cdl-plus:not(.cdl-plus-left)')!.click();
+    await flush();
+    const text = el.querySelector<HTMLTextAreaElement>('.ccb textarea')!;
+    text.value = 'Never mind';
+    text.dispatchEvent(new Event('input'));
+    await flush();
+    [...el.querySelectorAll<HTMLButtonElement>('.ccb-actions button')].find((button) => button.textContent?.trim() === 'Cancel')!.click();
+    await vi.waitFor(() => expect(el.querySelector('.ccb')).toBeNull());
+    expect(onAttachComment).not.toHaveBeenCalled();
+  });
+
   it('emits attachComment when submitting an inline line comment', async () => {
     const attachComment = vi.fn();
     host = document.createElement('div');
@@ -908,6 +928,30 @@ describe('ChangesPanel', () => {
       expect(el.querySelector('.cfc')!.textContent).toContain('new line');
     });
 
+    it.each([
+      { when: 'could not be loaded', failsFirst: true, note: '.cfc-placeholder' },
+      { when: 'could not be updated', failsFirst: false, note: '.cfc-stale' },
+    ])('loads a diff that $when again on Retry', async ({ failsFirst, note }) => {
+      const diffs = apiMock.getFileDiff.getMockImplementation()!;
+      const fail = () => apiMock.getFileDiff.mockRejectedValue(new Error('fatal: bad object'));
+      if (failsFirst) fail();
+      const el = mountPanel();
+      await flush();
+      if (!failsFirst) {
+        fail();
+        await refresh(el);
+      }
+      await vi.waitFor(() => expect(el.querySelector(`.cfc ${note} .cfc-link`)).not.toBeNull());
+
+      apiMock.getFileDiff.mockImplementation(diffs);
+      await nextMillisecond();
+      el.querySelector<HTMLButtonElement>(`.cfc ${note} .cfc-link`)!.click();
+      await vi.waitFor(() => {
+        expect(el.querySelector('.cfc')!.querySelector(note)).toBeNull();
+        expect(el.querySelector('.cfc')!.textContent).toContain('new line');
+      });
+    });
+
     it('shows no check mark in Last turn while git is broken', async () => {
       apiMock.getTurnFileChanges.mockResolvedValue([]);
       const el = mountPanel();
@@ -1077,6 +1121,148 @@ describe('ChangesPanel', () => {
     await flush();
     expect(el.querySelector('.cp-tree-frame')).toBeNull();
     expect(changesStore().prefs.showTree).toBe(true);
+  });
+
+  it('shows the changes the way each display option says, and back again', async () => {
+    apiMock.getFileDiff.mockImplementation(async (_sid, path) => ({
+      path,
+      diff: '@@ -1,2 +1,2 @@\n-const port = 80;\n-  run();\n+const port = 90;\n+    run();\n',
+      truncated: false,
+    }));
+    stubPanelWidth(420);
+    const el = mountPanel();
+    await flush();
+    const option = async (label: string) => {
+      if (document.querySelector('.ctb-display-menu') === null) await openDisplayMenu(el);
+      return [...document.querySelectorAll<HTMLElement>('.ctb-display-menu .ui-menu-item')].find((item) => item.textContent?.trim().startsWith(label))!;
+    };
+    const choose = async (label: string) => {
+      (await option(label)).click();
+      await flush();
+    };
+    const checked = async (label: string) => (await option(label)).getAttribute('aria-checked') === 'true';
+    const startsOn = ['Highlight changed words', 'Put tests and generated files last'];
+    const shown = {
+      'Hide whitespace changes': () => el.querySelector('.cfc')!.querySelectorAll('.cdl-row.is-del').length,
+      'Highlight changed words': () => el.querySelector('.cfc')!.querySelectorAll('mark').length > 0,
+      'Word wrap': () => el.querySelector('.cdl-wrap') !== null,
+      'Group by folder': () => [...el.querySelectorAll('.cp-group-name')].map((group) => group.textContent),
+      'Put tests and generated files last': () => [...el.querySelectorAll('.cfc-name')].map((name) => name.textContent),
+    };
+    const expected: Record<keyof typeof shown, [unknown, unknown]> = {
+      'Hide whitespace changes': [2, 1],
+      'Highlight changed words': [true, false],
+      'Word wrap': [false, true],
+      'Group by folder': [[], ['src/']],
+      'Put tests and generated files last': [['gitService.ts', 'gitService.test.ts'], ['gitService.test.ts', 'gitService.ts']],
+    };
+    for (const [label, read] of Object.entries(shown)) {
+      const [before, after] = expected[label as keyof typeof shown];
+      const on = startsOn.includes(label);
+      expect([read(), await checked(label)], label).toEqual([before, on]);
+      await choose(label);
+      expect([read(), await checked(label)], label).toEqual([after, !on]);
+      await choose(label);
+      expect([read(), await checked(label)], label).toEqual([before, on]);
+    }
+
+    const split = () => el.querySelector('.cdl-split') !== null;
+    await choose('Side by side');
+    expect(split()).toBe(true);
+    await choose('Auto');
+    expect([split(), changesStore().prefs.layout]).toEqual([false, 'auto']);
+    await choose('Side by side');
+    await choose('Unified');
+    expect([split(), changesStore().prefs.layout]).toEqual([false, 'unified']);
+  });
+
+  it('goes to a found file by mouse and clears what was typed with its button', async () => {
+    const el = mountPanel();
+    await flush();
+    const input = el.querySelector<HTMLInputElement>('.ctb-jump input')!;
+    const search = async () => {
+      input.focus();
+      input.value = 'test';
+      input.dispatchEvent(new Event('input'));
+      await flush();
+    };
+    await search();
+    input.blur();
+    el.querySelector<HTMLButtonElement>('.ctb-jump button[aria-label="Dismiss"]')!.click();
+    await flush();
+    expect([input.value, document.activeElement === input]).toEqual(['', true]);
+
+    const list = el.querySelector<HTMLElement>('.cp-list')!;
+    const file = () => el.querySelectorAll<HTMLElement>('.cfc')[1]!;
+    Object.defineProperty(list, 'scrollHeight', { value: 2000 });
+    Object.defineProperty(file(), 'offsetTop', { value: 900 });
+    file().querySelector<HTMLButtonElement>('.cfc-path')!.click();
+    await flush();
+    expect(file().querySelector('[aria-expanded="false"]')).not.toBeNull();
+    await search();
+    el.querySelector<HTMLElement>('.ctb-qi')!.click();
+    await flush();
+    expect(el.querySelector('.ctb-qo')).toBeNull();
+    expect(file().textContent).toContain('gitService.test.ts');
+    expect(file().querySelector('[aria-expanded="true"]')).not.toBeNull();
+    expect(list.scrollTop).toBeGreaterThan(800);
+  });
+
+  it('selects the first found file again when the user types on after moving down', async () => {
+    const el = mountPanel();
+    await flush();
+    const input = el.querySelector<HTMLInputElement>('.ctb-jump input')!;
+    const type = async (text: string) => {
+      input.value = text;
+      input.dispatchEvent(new Event('input'));
+      await flush();
+    };
+    const selected = () => [...el.querySelectorAll('.ctb-qi')].map((item) => item.getAttribute('aria-selected'));
+    input.focus();
+    await type('gitS');
+    expect(selected()).toEqual(['true', 'false']);
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }));
+    await flush();
+    expect(selected()).toEqual(['false', 'true']);
+    await type('gitSe');
+    expect(selected()).toEqual(['true', 'false']);
+  });
+
+  it('opens a file of the list in the chosen application', async () => {
+    const open = vi.fn(async () => {});
+    const el = mountPanel(4, {}, { catalog: async () => [{ id: 'zed', label: 'Zed' }], icon: () => undefined, open });
+    await flush();
+    el.querySelector<HTMLButtonElement>('.cfc button[aria-label="More"]')!.click();
+    await flush();
+    [...document.querySelectorAll<HTMLElement>('.cp-file-menu .ui-menu-item')].find((item) => item.textContent?.includes('Zed'))!.click();
+    await flush();
+    expect(open.mock.calls).toEqual([['zed', { path: '/repo/src/gitService.ts' }]]);
+    await vi.waitFor(() => expect(document.querySelector('.cp-file-menu')).toBeNull());
+  });
+
+  it('wraps long lines from the wide toolbar', async () => {
+    stubPanelWidth(1200);
+    const el = mountPanel();
+    await flush();
+    const wrap = el.querySelector<HTMLButtonElement>('.ctb-actions button[aria-label="Word wrap"]')!;
+    for (const wrapped of [true, false]) {
+      wrap.click();
+      await flush();
+      expect(el.querySelector('.cdl-wrap') !== null).toBe(wrapped);
+    }
+  });
+
+  it('collapses and expands all files at once', async () => {
+    const el = mountPanel();
+    await flush();
+    const open = () => [...el.querySelectorAll('.cfc [aria-expanded]')].map((toggle) => toggle.getAttribute('aria-expanded'));
+    expect(open()).toEqual(['true', 'true']);
+    el.querySelector<HTMLButtonElement>('.ctb-actions button[aria-label="Collapse all"]')!.click();
+    await flush();
+    expect(open()).toEqual(['false', 'false']);
+    el.querySelector<HTMLButtonElement>('.ctb-actions button[aria-label="Expand all"]')!.click();
+    await flush();
+    expect(open()).toEqual(['true', 'true']);
   });
 
   it('starts the narrow tree closed and dismisses its overlay on Esc and outside clicks', async () => {

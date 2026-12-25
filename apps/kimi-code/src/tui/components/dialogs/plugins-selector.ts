@@ -56,7 +56,7 @@ import {
   textRows,
   wrappedText,
 } from './dialog-elements';
-import { hintRows, KeyHints } from './key-hints';
+import { hintRows, inlineHint, KeyHints, lineWithHints } from './key-hints';
 import {
   bindHoverBackground,
   bindPanelKeys,
@@ -86,6 +86,7 @@ interface PluginsOverviewItem {
   readonly kind: 'plugin' | 'action';
   readonly label: string;
   readonly status?: string;
+  readonly key?: string;
   readonly description: string;
 }
 
@@ -217,8 +218,9 @@ export class PluginMcpSelectorComponent extends ElementDialog<McpSelectorElement
       line += '  ' + chalk.hex(colors.warning)(hint);
     }
     const descriptionWidth = Math.max(1, width - 4);
+    const description = item.key === undefined ? item.description : `${item.key} · ${item.description}`;
     const lines = [line];
-    for (const descLine of wrapOverviewDescription(item.description, descriptionWidth)) {
+    for (const descLine of wrapOverviewDescription(description, descriptionWidth)) {
       lines.push(mutedHintLine(`    ${descLine}`, colors));
     }
     return lines;
@@ -295,7 +297,7 @@ export class PluginMcpSelectorComponent extends ElementDialog<McpSelectorElement
     const hint = this.serverHint(item);
     if (hint !== undefined) head.append(span(`  ${hint}`, { color: themeColor('warning') }));
     const element = new Box();
-    element.append(head, ...wrappedText(4, item.description, 'textMuted'));
+    element.append(head, ...descriptionRows(item));
     return { element, pointer, label };
   }
 
@@ -309,6 +311,13 @@ export class PluginMcpSelectorComponent extends ElementDialog<McpSelectorElement
 
 function sectionElement(label: string): Box {
   return indented(1, singleLine(label, { color: themeColor('textDim'), bold: true }));
+}
+
+function descriptionRows({ key, description }: PluginsOverviewItem): Box[] {
+  if (key === undefined) return wrappedText(4, description, 'textMuted');
+  const block = multiLine('', { color: themeColor('textMuted') });
+  block.append(inlineHint(`${key} · `), description.trim().split(/\s+/).join(' '));
+  return [lineWithHints(block, { paddingLeft: 4 })];
 }
 
 function itemStatusTone(item: PluginsOverviewItem): ColorToken {
@@ -919,7 +928,7 @@ export class PluginsPanelComponent extends FormDialogContainer<PluginsPanelDom> 
       blankRow(),
     );
 
-    const hint = new KeyHints('textMuted', { paddingLeft: 1, userSelect: 'none' });
+    const hint = new KeyHints('textMuted', { paddingLeft: 1 });
     const tabs = new DomTabStrip({
       tone: 'textMuted',
       shownAt: this.shownAt,
@@ -1481,6 +1490,7 @@ function buildMcpItems(info: PluginInfo): PluginsOverviewItem[] {
     kind: 'plugin',
     label: server.name,
     status: server.enabled ? 'enabled' : 'disabled',
+    key: info.managed === true ? undefined : server.enabled ? 'Enter/Space disable' : 'Enter/Space enable',
     description: mcpServerDescription(server, info.managed === true),
   }));
   items.push({
@@ -1493,18 +1503,14 @@ function buildMcpItems(info: PluginInfo): PluginsOverviewItem[] {
 }
 
 function mcpServerDescription(server: PluginMcpServerInfo, managed: boolean): string {
-  const action = managed
-    ? 'Managed by organization'
-    : server.enabled
-      ? 'Enter/Space disable'
-      : 'Enter/Space enable';
+  const managedBy = managed ? 'Managed by organization · ' : '';
   if (server.transport === 'http' || server.transport === 'sse') {
-    return `${action} · ${server.transport.toUpperCase()} · ${server.url ?? server.runtimeName}`;
+    return `${managedBy}${server.transport.toUpperCase()} · ${server.url ?? server.runtimeName}`;
   }
   const args = server.args !== undefined && server.args.length > 0 ? ` ${server.args.join(' ')}` : '';
   const command = `${server.command ?? ''}${args}`.trim();
   const cwd = server.cwd === undefined ? '' : ` · cwd ${server.cwd}`;
-  return `${action} · stdio · ${command || server.runtimeName}${cwd}`;
+  return `${managedBy}stdio · ${command || server.runtimeName}${cwd}`;
 }
 
 function mcpItemServerName(item: PluginsOverviewItem): string | undefined {

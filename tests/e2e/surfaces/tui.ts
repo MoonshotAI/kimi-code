@@ -2680,11 +2680,10 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
 
   async exit(): Promise<void> {
     await this.idleToLeave('exit()');
-    const { key, name, again } = this.kitty ? { key: KEYS.quit, name: 'Ctrl+D', again: QUIT_AGAIN } : { key: KEYS.interrupt, name: 'Ctrl+C', again: INTERRUPT_AGAIN };
-    this.write(key);
-    await this.wait(`the terminal UI to ask for ${name} again`, (current) => (current.text.includes(again) ? true : undefined));
-    this.write(key);
-    await this.waitForExit(`${name} was pressed twice`);
+    this.write(KEYS.interrupt);
+    await this.wait('the terminal UI to ask for Ctrl+C again', (current) => (current.text.includes(INTERRUPT_AGAIN) ? true : undefined));
+    this.write(KEYS.interrupt);
+    await this.waitForExit('Ctrl+C was pressed twice');
   }
 
   async runShell(command: string): Promise<void> {

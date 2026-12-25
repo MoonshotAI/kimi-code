@@ -231,7 +231,9 @@ export class AcpSession {
   private readonly agentStartedTurnIds = new Set<number>();
   private readonly compactionPrompts = new Set<CompactionPrompt>();
   private compacting = false;
-  private readonly pendingPromptAborts = new Set<{ aborted: boolean }>();
+  private stoppedCompaction: 'just stopped' | 'during a turn' | undefined;
+  private readonly pendingPromptAborts = new Set<{ aborted: boolean; preparing?: Promise<unknown> }>();
+  private ending = false;
   private readonly subscriptions: IDisposable[] = [];
   private readonly streamAttempts = new Map<string, number>();
   private readonly toolCallStreamArgs = new Map<string, { args: string }>();
@@ -330,6 +332,8 @@ export class AcpSession {
         });
       }),
       events.on('turn.ended', (event) => {
+        if (event.reason === 'failed') this.stoppedCompaction = undefined;
+        this.reportCancelledCompaction();
         this.dispatchTurnEvent(event.turnId, () => {
           if (event.reason !== 'completed') this.closeUnfinishedCalls(event.turnId);
           this.onTurnEnded(event);
@@ -342,11 +346,11 @@ export class AcpSession {
         this.onCompactionCompleted(event);
       }),
       events.on('compaction.cancelled', () => {
-        this.compacting = false;
-        this.emitLocalChunk('Compaction cancelled.');
+        this.onCompactionStopped();
       }),
       events.on('error', (event) => {
-        if (event['code'] !== 'compaction.failed') return;
+        if (event['code'] !== 'compaction.failed' && this.stoppedCompaction !== 'just stopped') return;
+        this.stoppedCompaction = undefined;
         this.emitLocalChunk(`Compaction failed: ${this.explainFailure(event.message)}`);
       }),
       events.on('warning', (event) => {
@@ -521,6 +525,7 @@ export class AcpSession {
         sessionId: this.sessionId,
         error: error instanceof Error ? error.message : String(error),
       });
+      this.emitWarning('Earlier messages not shown', 'The earlier messages of this session could not be shown here. You can still continue the session.');
       return;
     }
     const updates = projectHistoryToSessionUpdates(this.sessionId, messages, {
@@ -543,16 +548,18 @@ export class AcpSession {
   }
 
   private async withCompactedMessages(history: readonly ContextMessage[]): Promise<readonly ContextMessage[]> {
-    if (!history.some((message) => message.origin?.kind === 'compaction_summary')) return history;
+    if (this.resolveTranscript === undefined || !history.some((message) => message.origin?.kind === 'compaction_summary')) return history;
     try {
-      return (await this.resolveTranscript?.(this.sessionId)) ?? history;
+      const transcript = await this.resolveTranscript(this.sessionId);
+      if (transcript !== undefined) return transcript;
     } catch (error) {
       log.warn('acp: could not read the messages before the compaction', {
         sessionId: this.sessionId,
         error: error instanceof Error ? error.message : String(error),
       });
-      return history;
     }
+    this.emitWarning('Some earlier messages not shown', 'Some earlier messages of this session could not be shown here. You can still continue the session.');
+    return history;
   }
 
   async replayPlan(todos: readonly TodoItem[]): Promise<void> {
@@ -746,14 +753,15 @@ export class AcpSession {
   private async preparePromptContent(
     blocks: readonly ContentBlock[],
   ): Promise<readonly ContentPart[] | undefined> {
-    const pending = { aborted: false };
+    const preparing = materializePromptImageParts(
+      acpBlocksToContentParts(blocks),
+      this.resolveMediaStore?.(this.sessionId),
+    );
+    const pending = { aborted: false, preparing };
     this.pendingPromptAborts.add(pending);
     let content: readonly ContentPart[];
     try {
-      content = await materializePromptImageParts(
-        acpBlocksToContentParts(blocks),
-        this.resolveMediaStore?.(this.sessionId),
-      );
+      content = await preparing;
     } finally {
       this.pendingPromptAborts.delete(pending);
     }
@@ -871,7 +879,7 @@ export class AcpSession {
   }
 
   private assertNoActiveTurn(): void {
-    if (this.agentStartedTurnIds.size > 0 || (this.driver !== undefined && !this.driver.settled)) {
+    if (this.hasRunningTurn()) {
       throw RequestError.invalidRequest(
         { code: TURN_AGENT_BUSY_CODE },
         'another turn is already in progress',
@@ -913,7 +921,7 @@ export class AcpSession {
           }
         },
         (error: unknown) => {
-          if (driver.cancelRequested === true && error instanceof Error && error.name === 'AbortError') {
+          if (this.ending || (driver.cancelRequested === true && error instanceof Error && error.name === 'AbortError')) {
             this.finishDriverTurn(driver, { stopReason: 'cancelled' }, undefined);
             return;
           }
@@ -1317,6 +1325,7 @@ export class AcpSession {
   }
 
   private onCompactionStarted(event: AgentEventPayloads['compaction.started']): void {
+    this.reportCancelledCompaction();
     this.compacting = true;
     this.emitLocalChunk(
       event.instruction === undefined
@@ -1329,6 +1338,30 @@ export class AcpSession {
     this.compacting = false;
     this.emitLocalChunk(formatCompactionCompleted(event.result));
     void this.emitUsageUpdate();
+  }
+
+  private onCompactionStopped(): void {
+    this.compacting = false;
+    this.stoppedCompaction = 'just stopped';
+    if (this.driver?.cancelRequested === true) {
+      this.reportCancelledCompaction();
+      return;
+    }
+    queueMicrotask(() => {
+      if (this.stoppedCompaction !== 'just stopped') return;
+      if (this.hasRunningTurn()) this.stoppedCompaction = 'during a turn';
+      else this.reportCancelledCompaction();
+    });
+  }
+
+  private reportCancelledCompaction(): void {
+    if (this.stoppedCompaction === undefined) return;
+    this.stoppedCompaction = undefined;
+    this.emitLocalChunk('Compaction cancelled.');
+  }
+
+  private hasRunningTurn(): boolean {
+    return this.agentStartedTurnIds.size > 0 || (this.driver !== undefined && !this.driver.settled);
   }
 
   private emitLocalChunk(text: string): void {
@@ -1471,10 +1504,24 @@ export class AcpSession {
     if (driver?.turnId !== undefined) await this.promptAnswered;
   }
 
-  private cancelPrompt(): void {
+  async prepareToEnd(): Promise<void> {
+    this.ending = true;
+    this.abortPendingPrompts();
+    await Promise.allSettled([...this.pendingPromptAborts].flatMap((pending) => pending.preparing ?? []));
+  }
+
+  keepOpen(): void {
+    this.ending = false;
+  }
+
+  private abortPendingPrompts(): void {
     for (const pending of this.pendingPromptAborts) {
       pending.aborted = true;
     }
+  }
+
+  private cancelPrompt(): void {
+    this.abortPendingPrompts();
     for (const compaction of this.compactionPrompts) {
       compaction.cancelRequested = true;
       this.cancelCompaction(compaction);

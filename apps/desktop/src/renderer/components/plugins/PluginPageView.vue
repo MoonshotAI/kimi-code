@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, IconButton } from '../../ui';
+import { Icon, IconButton, RefreshIconButton } from '../../ui';
 import { PluginQuickActionsMenu, PluginSandboxStatusGate } from '../../features';
 import { usePlugins } from '../../client/composables';
 import {
@@ -131,17 +131,15 @@ defineExpose({ hostSlotEl, activePage });
         <h2 class="ppv-title">{{ activePage?.title }}</h2>
       </div>
       <div class="ppv-actions">
-        <IconButton
+        <RefreshIconButton
           v-if="canReloadPlugin && !activePage?.needsPermissionApproval"
           size="sm"
           :label="t('settings.plugins.reloadPlugin')"
           :tooltip="t('settings.plugins.reloadPlugin')"
-          :disabled="reloadBusy"
+          :loading="reloadBusy"
           data-testid="plugin-page-reload-btn"
           @click="onReload"
-        >
-          <Icon name="refresh" size="sm" />
-        </IconButton>
+        />
         <IconButton
           v-if="activePage"
           size="sm"

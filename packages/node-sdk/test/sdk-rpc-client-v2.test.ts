@@ -1017,6 +1017,13 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       const reference = await session.attachFile(bytes, { name: 'original.png', mimeType: 'image/png' });
       expect(reference).toMatch(/^kimi-file:\/\/f_attachment_/);
       expect(await read(session.id, reference)).toEqual(bytes);
+      const fileId = reference.slice('kimi-file://'.length);
+      expect(await session.readAttachment(fileId)).toEqual({
+        data: bytes,
+        mimeType: 'image/png',
+        name: 'original.png',
+      });
+      expect(await session.readAttachment('f_attachment_missing')).toBeUndefined();
       const fork = await harness.forkSession({ id: session.id });
       expect(await read(fork.id, reference)).toEqual(bytes);
       await client.engineAccessor.get(IAtomicDocumentStore).set('', 'session_index.jsonl', {
@@ -1033,6 +1040,49 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       expect(getLiveSessionById(client.engineAccessor, restoredFork.id)!.accessor.get(ISessionContext).cwd).toBe(slashPathOf(workDir));
     } finally {
       await provider.dispose(); await harness.close();
+    }
+  });
+
+  it('stores inline data-url prompt and steer media as session attachments instead of wire records', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-inline-media-home-'));
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-inline-media-work-'));
+    tempDirs.push(homeDir, workDir);
+    await writeFile(
+      join(homeDir, 'config.toml'),
+      `default_model = "acme/vision"\n\n[providers.acme]\ntype = "openai"\nbase_url = "https://127.0.0.1:9/v1"\n\n[models."acme/vision"]\nprovider = "acme"\nmodel = "vision-wire"\nmax_context_size = 100000\ncapabilities = ["image_in"]\n`,
+    );
+    const harness = createKimiHarness({ homeDir, identity: TEST_IDENTITY });
+    const model = createFakeModel();
+    model.route('prompt', () => true).script(say('seen'), say('steered'));
+    const fetchStub = vi.spyOn(globalThis, 'fetch').mockImplementation(model.fetch);
+    const encodePng = (fill: number): string =>
+      Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        Buffer.alloc(8192, fill),
+      ]).toString('base64');
+    const prompted = encodePng(7);
+    const steered = encodePng(9);
+    try {
+      const session = await harness.createSession({ workDir });
+      await session.prompt([
+        { type: 'text', text: 'look at this' },
+        { type: 'image_url', imageUrl: { url: `data:image/png;base64,${prompted}` } },
+      ]);
+      await vi.waitFor(() => expect(model.requests()).toHaveLength(1));
+      await session.steer([{ type: 'image_url', imageUrl: { url: `data:image/png;base64,${steered}` } }]);
+      await vi.waitFor(() => expect(model.requests()).toHaveLength(2));
+      await session.close();
+
+      const wirePath = join(await findSessionDir(homeDir, session.id), 'agents', MAIN_AGENT_ID, 'wire.jsonl');
+      const wire = await readFile(wirePath, 'utf-8');
+      expect(wire).not.toContain(prompted);
+      expect(wire).not.toContain(steered);
+      expect(wire).toContain('kimi-file://f_attachment_');
+      model.verify();
+    } finally {
+      fetchStub.mockRestore();
+      await model.close();
+      await harness.close();
     }
   });
 
@@ -5158,6 +5208,34 @@ describe('foldAgentWireReplay', () => {
     );
     const folded = await foldAgentWireReplay(truncatedTail);
     expect(folded.replay).toEqual([{ type: 'permission_updated', mode: 'auto', time: 2 }]);
+  });
+
+  it('reads full journals incrementally across chunk boundaries', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-fold-'));
+    tempDirs.push(dir);
+    const wirePath = join(dir, 'large.jsonl');
+    const text = 'x'.repeat(2 * 1024 * 1024 + 17);
+    await writeFile(
+      wirePath,
+      '{"type":"metadata","protocol_version":"1.5","created_at":1}\n' +
+        JSON.stringify({
+          type: 'context.append_message',
+          message: { role: 'user', content: [{ type: 'text', text }] },
+          time: 2,
+        }) +
+        '\r\n' +
+        '{"type":"permission.set_mode","mode":"auto","time":3}',
+      'utf-8',
+    );
+
+    const folded = await foldAgentWireReplay(wirePath);
+
+    expect(folded.warning).toBeUndefined();
+    expect(folded.replay[0]).toMatchObject({
+      type: 'message',
+      message: { role: 'user', content: [{ type: 'text', text }] },
+    });
+    expect(folded.replay[1]).toEqual({ type: 'permission_updated', mode: 'auto', time: 3 });
   });
 
   it('preserves valid history and reports corrupt records in the middle of a journal', async () => {

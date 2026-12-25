@@ -336,18 +336,16 @@ function meter(ratio: number, text: readonly Inline[]): Box {
   return row(bar(safeUsageRatio(ratio)), value);
 }
 
-function bar(ratio: number): TextBlock {
-  const block = new TextBlock(renderProgressBar(ratio, BAR_WIDTH));
-  Object.assign(block.style, {
-    color: themeColor(severityColor(ratioSeverity(ratio))),
-    width: BAR_WIDTH,
-    flexShrink: 0,
-    userSelect: 'none',
-  });
-  return block;
+function bar(ratio: number): Box {
+  const glyphs = new TextBlock(renderProgressBar(ratio, BAR_WIDTH));
+  glyphs.style.color = themeColor(severityColor(ratioSeverity(ratio)));
+  const box = new Box();
+  Object.assign(box.style, { width: BAR_WIDTH, flexShrink: 0, userSelect: 'none' });
+  box.append(glyphs);
+  return box;
 }
 
-function row(...cells: TextBlock[]): Box {
+function row(...cells: Element[]): Box {
   const box = new Box();
   Object.assign(box.style, { flexDirection: 'row', gap: COLUMN_GAP });
   box.append(...cells);
