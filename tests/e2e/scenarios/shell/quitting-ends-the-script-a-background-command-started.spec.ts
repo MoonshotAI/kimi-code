@@ -2,7 +2,6 @@ import { bash, say } from '@moonshot-ai/testkit/model';
 
 import { expect, scenario } from '../../support/scenario';
 
-// The script records its own process id: the Windows one where the shell keeps a second, private id.
 const SCRIPT = `if [ -r /proc/$$/winpid ]; then cat /proc/$$/winpid > script.pid; else echo $$ > script.pid; fi
 echo ready
 while :; do sleep 0.1; done

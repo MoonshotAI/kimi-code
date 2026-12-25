@@ -1794,7 +1794,7 @@ class ScenarioSession {
               try {
                 process.kill(id, 'SIGKILL');
               } catch {}
-              throw new Error(`Process ${id}, which a command recorded in ${key}, was still running after ${TIMEOUTS.wait / 1000} s; the test stopped it.`);
+              throw new Error(`Process ${id}, which a command recorded in ${key}, was still running after ${TIMEOUTS.wait / 1000} s; the test stopped it.`, { cause: error });
             }
           },
           stepOptions({ action: 'workspace.expectExited', args: [path] }, callerLocation()),

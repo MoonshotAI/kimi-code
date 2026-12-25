@@ -97,8 +97,6 @@ export class WindowsDesktop {
     };
   }
 
-  // A program the bundled shell starts loses its Windows parent, so the app's process tree misses it.
-  // Its executable inside this test home still tells whose it is.
   async leftAfterExit(launch: number, timeoutMs: number = TIMEOUTS.wait): Promise<string | undefined> {
     const last = this.samples.findLast(sample => sample.launch === launch && sample.phase === 'after-exit');
     if (!last?.shells.length) return undefined;
