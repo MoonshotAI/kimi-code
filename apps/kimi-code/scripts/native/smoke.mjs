@@ -271,3 +271,4 @@ await runExecServerSmoke();
 await runSshAskpassSmoke();
 
 console.log(`Native smoke passed: ${executablePath}`);
+process.exit();
