@@ -68,10 +68,7 @@ function createKimiConnection() {
             return;
           }
           const applied = agentStatesStore().setState(sessionId, agentId, state);
-          if (agentId !== MAIN_AGENT_ID) {
-            projectsStore().setThreadQueue(sessionId, agentId, inputs, canceledPromptIds);
-            return;
-          }
+          if (agentId !== MAIN_AGENT_ID) return;
           promptStore().setPendingCompaction(sessionId, applied.pendingCompaction);
           promptStore().settleContinueTurnStart(sessionId);
           applyMainAgentState(sessionId, applied);

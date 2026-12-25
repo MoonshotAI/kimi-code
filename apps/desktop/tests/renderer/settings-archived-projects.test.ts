@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, type App } from 'vue';
-import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
-import { clientPinia, projectsStore } from '@moonshot-ai/app-client/stores';
-import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { initClientApi, resetClientApi } from '../../src/renderer/client/client';
+import { clientPinia, projectsStore } from '../../src/renderer/client/stores';
+import { createFakeKimiWebApi } from '../../src/renderer/client/testing';
+import { createKimiI18n } from '../../src/renderer/i18n';
 import ArchivedProjects from '../../src/renderer/components/settings/ArchivedProjects.vue';
 
 let app: App | undefined;

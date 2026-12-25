@@ -31,7 +31,7 @@ import { OpenThreadLinkKey, RevealScrollKey } from '../../../src/renderer/core/c
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client';
 import { projectsStore, sessionsStore } from '../../../src/renderer/client/stores';
 import { atlasProjectFixture, createFakeKimiWebApi } from '../../../src/renderer/client/testing';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import ChatPane from '../src/chat/ChatPane.vue';
 import QuestionCard from '../src/chat/QuestionCard.vue';
 import RoleWriteTool from '../src/chat/tool-calls/RoleWriteTool.vue';

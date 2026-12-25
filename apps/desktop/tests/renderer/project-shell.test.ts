@@ -1,11 +1,11 @@
 import { computed, effectScope, nextTick, ref, shallowRef, type EffectScope } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppProjectThread, AppSession } from '@moonshot-ai/app-core/api';
+import type { AppProjectThread, AppSession } from '../../src/renderer/core/api';
 
 const fakes = vi.hoisted(() => ({ store: null as never as Record<string, unknown>, pane: null as never as Record<string, unknown>, sessions: null as never as Record<string, unknown>, revealThread: vi.fn() }));
 
-vi.mock('@moonshot-ai/app-client/stores', () => ({ projectsStore: () => fakes.store, sessionsStore: () => fakes.sessions }));
-vi.mock('@moonshot-ai/app-client/composables', async () => {
+vi.mock('../../src/renderer/client/stores', () => ({ projectsStore: () => fakes.store, sessionsStore: () => fakes.sessions }));
+vi.mock('../../src/renderer/client/composables', async () => {
   const vue = await import('vue');
   return {
     useProjectPane: () => fakes.pane,

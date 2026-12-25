@@ -8,7 +8,7 @@ import type { AppProjectThread, AppThreadCompaction } from '../../../src/rendere
 import type { ToolCall } from '../../../src/renderer/core/client/types';
 import { projectsStore, sessionsStore } from '../../../src/renderer/client/stores';
 import { atlasProjectFixture } from '../../../src/renderer/client/testing';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import { isProjectLineTool } from '../src/chat/projectTools';
 import ProjectThreadTool from '../src/chat/tool-calls/ProjectThreadTool.vue';
 

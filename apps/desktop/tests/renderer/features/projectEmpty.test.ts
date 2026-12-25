@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, reactive } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import EmptyFigure from '../src/projects/empty/EmptyFigure.vue';
 import { FIGURE_NAMES } from '../src/projects/empty/figures';
 import ProjectEmpty from '../src/projects/empty/ProjectEmpty.vue';

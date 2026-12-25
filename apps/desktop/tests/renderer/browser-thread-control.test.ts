@@ -2,11 +2,11 @@
 import { createApp, defineComponent, h, inject, nextTick, ref, type App } from 'vue';
 import { createI18n } from 'vue-i18n';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { destroyPanelSessionSnapshot, setConversationHooks, useConversations, useMainConversation, usePanelTabs } from '@moonshot-ai/app-client/composables';
-import type { BrowserTabPayload } from '@moonshot-ai/app-client/panel';
-import { agentStatesStore, connectionStore, projectsStore } from '@moonshot-ai/app-client/stores';
-import type { ConversationTurn } from '@moonshot-ai/app-core/conversation';
-import browserEn from '../../../../packages/app-i18n/src/locales/en/browser';
+import { destroyPanelSessionSnapshot, setConversationHooks, useConversations, useMainConversation, usePanelTabs } from '../../src/renderer/client/composables';
+import type { BrowserTabPayload } from '../../src/renderer/client/panel';
+import { agentStatesStore, connectionStore, projectsStore } from '../../src/renderer/client/stores';
+import type { ConversationTurn } from '../../src/renderer/core/conversation';
+import browserEn from '../../src/renderer/i18n/locales/en/browser';
 import BrowserThreadBar from '../../src/renderer/components/browser/BrowserThreadBar.vue';
 import { BrowserPageControlKey } from '../../src/renderer/components/browser/pageControl';
 import { useBrowserAutomation } from '../../src/renderer/components/browser/useBrowserAutomation';

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { inject } from 'vue';
-import { DeleteProjectDialog, DeleteThreadsDialogHost, NewProjectDialog, ProjectSettings } from '@moonshot-ai/app-components';
+import { DeleteProjectDialog, DeleteThreadsDialogHost, NewProjectDialog, ProjectSettings } from '../../features';
 import { ProjectShellKey, type ProjectSettingsTab } from './useProjectShell';
 
 defineProps<{

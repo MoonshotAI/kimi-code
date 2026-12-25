@@ -1,5 +1,5 @@
 import { nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, onUnmounted, ref, watch, type Ref } from 'vue';
-import type { RevealScroll } from '@moonshot-ai/app-core/contracts';
+import type { RevealScroll } from '../../core/contracts';
 import {
   createDomScrollAdapter,
   createScrollController,

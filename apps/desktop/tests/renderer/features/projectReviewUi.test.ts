@@ -7,7 +7,7 @@ import { initClientApi, resetClientApi } from '../../../src/renderer/client/clie
 import { resetProjectPanes } from '../../../src/renderer/client/composables';
 import { projectsStore } from '../../../src/renderer/client/stores';
 import { createFakeKimiWebApi, PROJECT_FIXTURE_ID } from '../../../src/renderer/client/testing';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 
 vi.mock('../../../src/renderer/markdown', () => ({ Markdown: { props: ['text'], template: '<div>{{ text }}</div>' } }));
 

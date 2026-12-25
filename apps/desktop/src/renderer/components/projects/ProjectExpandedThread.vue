@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { inject } from 'vue';
 import type { OpenMediaRequest } from '../../types';
-import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
-import { ProjectThreadHost } from '@moonshot-ai/app-components';
+import { isMacosDesktop } from '../../core/lib';
+import { ProjectThreadHost } from '../../features';
 import ProjectHeadLinks from './ProjectHeadLinks.vue';
 import { ProjectShellKey } from './useProjectShell';
 

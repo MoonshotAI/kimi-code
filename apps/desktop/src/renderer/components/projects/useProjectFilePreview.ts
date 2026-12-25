@@ -1,8 +1,8 @@
 import { onScopeDispose } from 'vue';
-import type { AppProjectOutput } from '@moonshot-ai/app-core/api';
-import type { FilePreviewRequest } from '@moonshot-ai/app-core/client';
-import { projectsStore } from '@moonshot-ai/app-client/stores';
-import { isWindowsPath } from '@moonshot-ai/app-core/lib';
+import type { AppProjectOutput } from '../../core/api';
+import type { FilePreviewRequest } from '../../core/client';
+import { projectsStore } from '../../client/stores';
+import { isWindowsPath } from '../../core/lib';
 import type { OpenMediaRequest } from '../../types';
 import type { ProjectShell } from './useProjectShell';
 

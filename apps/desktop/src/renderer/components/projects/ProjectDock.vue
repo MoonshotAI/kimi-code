@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, inject, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { buildApprovalBlock } from '@moonshot-ai/app-core/client';
-import { isProjectChatRequest, projectRequestThread, useApprovalActions } from '@moonshot-ai/app-client/composables';
-import { approvalsStore } from '@moonshot-ai/app-client/stores';
+import { buildApprovalBlock } from '../../core/client';
+import { isProjectChatRequest, projectRequestThread, useApprovalActions } from '../../client/composables';
+import { approvalsStore } from '../../client/stores';
 import {
   FreeSpaceDialog,
   MergeCard,
@@ -11,7 +11,7 @@ import {
   QuestionStrip,
   toUiQuestion,
   type WaitingThreadQuestion,
-} from '@moonshot-ai/app-components';
+} from '../../features';
 import { ProjectShellKey } from './useProjectShell';
 
 const shell = inject(ProjectShellKey, null);

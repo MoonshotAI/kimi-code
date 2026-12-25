@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, ref, type Component, type Ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client';
 import { projectsStore, warningsStore } from '../../../src/renderer/client/stores';
 import { resetProjectPanes, useConfirmDialog } from '../../../src/renderer/client/composables';

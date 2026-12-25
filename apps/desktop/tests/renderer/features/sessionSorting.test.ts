@@ -3,7 +3,7 @@ import { createApp, h, ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session, WorkspaceGroup } from '../../../src/renderer/core/client/types';
 import { sessionViewsStore, sessionsStore, sidebarOrderStore, workspacesStore } from '../../../src/renderer/client/stores';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import { startSessionRowDrag, useRowReorder } from '../src/composables/useSessionDrag';
 import { useSessionSorting } from '../src/sidebar/useSessionSorting';
 

@@ -1,7 +1,7 @@
-import type { ConversationTurn } from '@moonshot-ai/app-core/conversation';
-import { useConversations } from '@moonshot-ai/app-client/composables';
-import { waitForSessionExecution, type SessionExecutionState } from '@moonshot-ai/app-client/lib';
-import { agentStatesStore, approvalsStore, connectionStore, projectsStore } from '@moonshot-ai/app-client/stores';
+import type { ConversationTurn } from '../../core/conversation';
+import { useConversations } from '../../client/composables';
+import { waitForSessionExecution, type SessionExecutionState } from '../../client/lib';
+import { agentStatesStore, approvalsStore, connectionStore, projectsStore } from '../../client/stores';
 
 function awaitedApprovals(turn: ConversationTurn): string[] {
   return turn.items.flatMap(item => item.type === 'tool_call' && item.stage === 'awaiting_approval' && item.interaction_id !== undefined ? [item.interaction_id] : []);

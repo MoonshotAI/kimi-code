@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, reactive } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import ProjectRows, { type SidebarProject } from '../src/sidebar/ProjectRows.vue';
 
 const mounted: Array<() => void> = [];

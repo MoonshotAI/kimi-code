@@ -40,7 +40,7 @@ import ActivityNotice from './ActivityNotice.vue';
 import LiveCompactionRow from './LiveCompactionRow.vue';
 import CronNotice from './CronNotice.vue';
 import GoalNotice from './GoalNotice.vue';
-import { projectsStore, sessionsStore } from '@moonshot-ai/app-client/stores';
+import { projectsStore, sessionsStore } from '../../client/stores';
 import PeerIcon from './PeerIcon.vue';
 import ProjectLine from './ProjectLine.vue';
 import ProjectMessage from './ProjectMessage.vue';

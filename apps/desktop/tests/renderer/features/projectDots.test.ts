@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppProjectThread } from '../../../src/renderer/core/api';
 import { projectNewsStore } from '../../../src/renderer/client/stores';
 import { projectThreadFixture } from '../../../src/renderer/client/testing';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import ThreadMark from '../src/projects/ThreadMark.vue';
 import ThreadNotice from '../src/projects/ThreadNotice.vue';
 import ThreadRow from '../src/projects/ThreadRow.vue';

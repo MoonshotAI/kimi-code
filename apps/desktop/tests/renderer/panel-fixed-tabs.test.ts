@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-vi.mock('@moonshot-ai/app-components', async () => ({ PanelContextMenu: (await import('../../../../packages/app-components/src/panel/PanelContextMenu.vue')).default, PanelTabLabel: (await import('../../../../packages/app-components/src/panel/PanelTabLabel.vue')).default }));
+vi.mock('../../src/renderer/features', async () => ({ PanelContextMenu: (await import('../../src/renderer/features/panel/PanelContextMenu.vue')).default, PanelTabLabel: (await import('../../src/renderer/features/panel/PanelTabLabel.vue')).default }));
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../src/renderer/i18n';
 import PanelTabBar from '../../src/renderer/components/panel/PanelTabBar.vue';
 import { BrowserPageControlKey, type BrowserPageControl } from '../../src/renderer/components/browser/pageControl';
 import { panelTabContextItems } from '../../src/renderer/lib/panelTabContextMenu';
@@ -13,7 +13,7 @@ vi.mock('../../src/renderer/lib/browserOverlayMenu', () => ({ registerBrowserOve
 vi.mock('../../src/renderer/composables/useNativeTerminal', () => ({
   useNativeTerminal: () => ({ tabs: ref([]), panelTabOf: () => undefined }),
 }));
-vi.mock('@moonshot-ai/app-ui', () => {
+vi.mock('../../src/renderer/ui', () => {
   const passthrough = defineComponent({ setup: (_, { slots, attrs }) => () => h('span', attrs, slots.default?.()) });
   const icon = defineComponent({ props: ['name'], setup: (props) => () => h('i', { 'data-icon': props.name }) });
   const button = defineComponent({ props: ['label'], setup: (props, { slots, expose }) => { expose({ el: null }); return () => h('button', { 'aria-label': props.label }, slots.default?.()); } });

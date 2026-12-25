@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 import { computed, createApp, defineComponent, h, nextTick, ref } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { clientPinia, sessionShellStore } from '@moonshot-ai/app-client/stores';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
-import { getIcon, ICONS, type IconName } from '@moonshot-ai/app-ui/icons';
+import { clientPinia, sessionShellStore } from '../../src/renderer/client/stores';
+import { createKimiI18n } from '../../src/renderer/i18n';
+import { IconResolverKey } from '../../src/renderer/ui';
+import { getIcon, ICONS, type IconName } from '../../src/renderer/ui/icons/icons';
 
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/composables')>();
-  const { sessionShellStore: shell } = await import('@moonshot-ai/app-client/stores');
+vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
+  const { sessionShellStore: shell } = await import('../../src/renderer/client/stores');
   const go = (view: 'chat' | 'projects' | 'extensions') => () => { shell().mainView = view; };
   return {
     ...actual,
@@ -21,9 +21,9 @@ vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
     useWorkspaceViews: () => ({ activeWorkspaceId: ref('ws-1') }),
   };
 });
-vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/client')>();
-  const { sessionShellStore: shell } = await import('@moonshot-ai/app-client/stores');
+vi.mock('../../src/renderer/client/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/client/client')>();
+  const { sessionShellStore: shell } = await import('../../src/renderer/client/stores');
   return {
     ...actual,
     useKimiWebClient: () => ({
@@ -35,8 +35,8 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
 vi.mock('../../src/renderer/components/UserMenu.vue', () => ({ default: defineComponent({ render: () => h('div') }) }));
 vi.mock('../../src/renderer/components/UpdateIndicator.vue', () => ({ default: defineComponent({ render: () => h('div') }) }));
 vi.mock('../../src/renderer/components/DebugMenu.vue', () => ({ default: defineComponent({ render: () => h('div') }) }));
-vi.mock('@moonshot-ai/app-components', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-components')>();
+vi.mock('../../src/renderer/features', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/features')>();
   const stub = defineComponent({ render: () => h('div') });
   return { ...actual, RcDeviceSwitcher: stub, SessionListPanel: stub, SearchSessionsDialog: stub };
 });

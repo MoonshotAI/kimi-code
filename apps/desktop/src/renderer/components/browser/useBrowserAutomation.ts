@@ -1,10 +1,10 @@
 import { computed, nextTick, onMounted, onUnmounted, provide, reactive, ref, watch, watchEffect, type ComputedRef } from 'vue';
-import { BrowserLiveViewKey } from '@moonshot-ai/app-components';
-import type { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import type { usePanelTabs } from '@moonshot-ai/app-client/composables';
-import type { BrowserTabPayload } from '@moonshot-ai/app-client/panel';
-import type { SessionExecutionState } from '@moonshot-ai/app-client/lib';
-import { permissionsStore, projectsStore } from '@moonshot-ai/app-client/stores';
+import { BrowserLiveViewKey } from '../../features';
+import type { useKimiWebClient } from '../../client/client';
+import type { usePanelTabs } from '../../client/composables';
+import type { BrowserTabPayload } from '../../client/panel';
+import type { SessionExecutionState } from '../../client/lib';
+import { permissionsStore, projectsStore } from '../../client/stores';
 import { createBrowserId } from '../../../shared/browser';
 import type { BrowserAgentActivity } from '../../../shared/browser-control';
 import { BROWSER_MAIN_AGENT_ID, controllerKey } from '../../../shared/browser-run';

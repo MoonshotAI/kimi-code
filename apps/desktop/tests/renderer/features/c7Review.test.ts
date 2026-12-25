@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, h } from 'vue';
 import { expect, it, onTestFinished } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import { defaultProjectRolesFixture } from '../../../src/renderer/client/testing';
 import type { AppProjectRole } from '../../../src/renderer/core/api';
 import RoleRow from '../src/projects/RoleRow.vue';

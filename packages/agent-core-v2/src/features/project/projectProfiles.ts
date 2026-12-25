@@ -2,10 +2,7 @@ import {
   normalizeAgentProfile,
   type AgentProfile,
 } from '#/app/agentProfileCatalog/agentProfileCatalog';
-import {
-  renderSystemPromptResult,
-  skillActiveFor,
-} from '#/app/agentProfileCatalog/profile-shared';
+import { renderSystemPromptResult } from '#/app/agentProfileCatalog/profile-shared';
 
 import { PROJECT_THREAD_PROFILE } from './projectTypes';
 import { THREAD_PROJECT_TOOL_NAMES } from './threadToolNames';
@@ -46,8 +43,5 @@ export const PROJECT_THREAD_PROFILE_DEF: AgentProfile = normalizeAgentProfile({
   description: 'Dedicated Project Thread worker with full execution, MCP, built-in browser, and 1-level subagent capabilities.',
   tools: PROJECT_THREAD_TOOLS,
   subagents: ['coder', 'explore'],
-  renderSystemPrompt: (context) =>
-    renderSystemPromptResult(PROJECT_THREAD_ROLE, context, {
-      skillActive: skillActiveFor(PROJECT_THREAD_TOOLS),
-    }),
+  renderSystemPrompt: (context) => renderSystemPromptResult(PROJECT_THREAD_ROLE, context),
 });

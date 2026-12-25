@@ -35,7 +35,7 @@ import { camelKeys } from '../../../src/renderer/core/lib';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client';
 import { approvalsStore, projectNewsStore, projectsStore, sessionsStore, tasksStore } from '../../../src/renderer/client/stores';
 import { atlasProjectFixture, createFakeKimiWebApi } from '../../../src/renderer/client/testing';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import ChatPane from '../src/chat/ChatPane.vue';
 import ProjectThreadTool from '../src/chat/tool-calls/ProjectThreadTool.vue';
 import ProjectRows from '../src/sidebar/ProjectRows.vue';

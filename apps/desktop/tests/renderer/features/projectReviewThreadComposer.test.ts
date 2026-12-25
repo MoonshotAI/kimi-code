@@ -2,7 +2,7 @@
 import { createApp, h, nextTick, type App, type ComponentInternalInstance, type VNode } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { atlasProjectFixture, createFakeKimiWebApi } from '../../../src/renderer/client/testing';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 
 const toggles = vi.hoisted(() => ({ swarm: vi.fn(), plan: vi.fn(), goal: vi.fn(), command: vi.fn(), cancelMain: vi.fn(), setPermission: vi.fn(), locale: 'en' as 'en' | 'zh' }));
 

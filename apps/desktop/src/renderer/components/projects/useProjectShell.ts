@@ -1,8 +1,8 @@
 import { computed, nextTick, ref, watch, type InjectionKey, type Ref } from 'vue';
-import type { Translator } from '@moonshot-ai/app-core/contracts';
-import type { AppProjectDetail, AppProjectModelFallback, AppSession } from '@moonshot-ai/app-core/api';
-import { openProjectThread as revealThread, useProject, useProjectPane, type usePanelTabs } from '@moonshot-ai/app-client/composables';
-import { projectsStore, sessionsStore } from '@moonshot-ai/app-client/stores';
+import type { Translator } from '../../core/contracts';
+import type { AppProjectDetail, AppProjectModelFallback, AppSession } from '../../core/api';
+import { openProjectThread as revealThread, useProject, useProjectPane, type usePanelTabs } from '../../client/composables';
+import { projectsStore, sessionsStore } from '../../client/stores';
 
 export const PROJECT_PANEL_BESIDE_MIN = 800;
 

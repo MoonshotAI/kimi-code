@@ -1,6 +1,6 @@
 import { effectScope, ref } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
-import { projectsStore } from '@moonshot-ai/app-client/stores';
+import { projectsStore } from '../../src/renderer/client/stores';
 import { useProjectFilePreview } from '../../src/renderer/components/projects/useProjectFilePreview';
 
 afterEach(() => vi.restoreAllMocks());

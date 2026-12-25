@@ -3,7 +3,7 @@ import { createApp, defineComponent, h, nextTick, reactive, ref, type Component 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppProjectThread } from '../../../src/renderer/core/api';
 import { atlasProjectFixture, projectThreadFixture, projectWorktreeFixture, PROJECT_FIXTURE_NOW } from '../../../src/renderer/client/testing';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 
 vi.mock('../../../src/renderer/markdown', () => ({ Markdown: { props: ['text'], template: '<div>{{ text }}</div>' } }));
 

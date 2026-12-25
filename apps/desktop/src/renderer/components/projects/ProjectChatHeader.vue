@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { inject, nextTick, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
-import { isRoleIconId, ProjectMenu, roleColorVar, roleIconName } from '@moonshot-ai/app-components';
-import { Icon, IconButton, isImeKeyEvent, Tooltip } from '@moonshot-ai/app-ui';
+import { isMacosDesktop } from '../../core/lib';
+import { isRoleIconId, ProjectMenu, roleColorVar, roleIconName } from '../../features';
+import { Icon, IconButton, isImeKeyEvent, Tooltip } from '../../ui';
 import ProjectHeadLinks from './ProjectHeadLinks.vue';
 import { ProjectShellKey } from './useProjectShell';
 

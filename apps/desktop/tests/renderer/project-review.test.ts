@@ -1,16 +1,16 @@
 // @vitest-environment jsdom
 import { computed, createApp, effectScope, h, nextTick, ref, shallowRef, type App, type EffectScope } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DaemonApiError, type AppApprovalRequest, type AppSession, type KimiWebApi } from '@moonshot-ai/app-core/api';
-import { buildApprovalBlock } from '@moonshot-ai/app-core/client';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
-import { resetProjectPanes } from '@moonshot-ai/app-client/composables';
-import { approvalsStore, projectsStore, sessionsStore } from '@moonshot-ai/app-client/stores';
-import { atlasProjectFixture, createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
+import { DaemonApiError, type AppApprovalRequest, type AppSession, type KimiWebApi } from '../../src/renderer/core/api';
+import { buildApprovalBlock } from '../../src/renderer/core/client';
+import { createKimiI18n } from '../../src/renderer/i18n';
+import { initClientApi, resetClientApi } from '../../src/renderer/client/client';
+import { resetProjectPanes } from '../../src/renderer/client/composables';
+import { approvalsStore, projectsStore, sessionsStore } from '../../src/renderer/client/stores';
+import { atlasProjectFixture, createFakeKimiWebApi } from '../../src/renderer/client/testing';
 
-vi.mock('@moonshot-ai/app-markdown', () => ({ Markdown: { template: '<div />' }, createHistoryImageCache: () => ({}), HistoryImageCacheKey: Symbol('cache') }));
-vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
+vi.mock('../../src/renderer/markdown', () => ({ Markdown: { template: '<div />' }, createHistoryImageCache: () => ({}), HistoryImageCacheKey: Symbol('cache') }));
+vi.mock('../../src/renderer/client/client', async (importOriginal) => {
   const vue = await import('vue');
   return {
     ...(await importOriginal<Record<string, unknown>>()),

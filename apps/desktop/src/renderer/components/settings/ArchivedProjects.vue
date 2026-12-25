@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { AppProjectSummary } from '@moonshot-ai/app-core/api';
-import { useWarningActions } from '@moonshot-ai/app-client/composables';
-import { projectsStore } from '@moonshot-ai/app-client/stores';
-import { DeleteProjectDialog, RoleIcon } from '@moonshot-ai/app-components';
-import { Button, Icon } from '@moonshot-ai/app-ui';
+import type { AppProjectSummary } from '../../core/api';
+import { useWarningActions } from '../../client/composables';
+import { projectsStore } from '../../client/stores';
+import { DeleteProjectDialog, RoleIcon } from '../../features';
+import { Button, Icon } from '../../ui';
 
 defineProps<{ projects: readonly AppProjectSummary[]; formatTime: (iso: string) => string }>();
 const { t } = useI18n();
