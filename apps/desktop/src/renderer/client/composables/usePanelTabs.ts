@@ -977,7 +977,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     detailDiffPath.value = null;
   }
 
-  function openDiffDetail(root?: string, options?: OpenChangesPanelOptions & { agentId?: string }): void {
+  function openDiffDetail(root?: string, options?: OpenChangesPanelOptions): void {
     const agentId = options?.agentId;
     const existing = panelTabs.value.find((tab) => tab.type === 'diff');
     const current = existing?.payload as DiffTabPayload | undefined;
@@ -988,8 +988,8 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     if (options?.scope !== undefined) {
       const sessionId = client.activeSessionId.value;
       if (sessionId !== null) {
-        const resolvedRoot = root ?? sessionsStore().sessions.find((s) => s.id === sessionId)?.cwd;
-        changesStore().setScope(changesViewKey(sessionId, resolvedRoot), options.scope, {
+        const resolvedRoot = agentId !== undefined ? root : root ?? sessionsStore().sessions.find((s) => s.id === sessionId)?.cwd;
+        changesStore().setScope(changesViewKey(sessionId, resolvedRoot, agentId), options.scope, {
           turnNumber: options.turnNumber ?? undefined,
           turnNumbers: options.turnNumbers,
           commitSha: options.commitSha ?? undefined,

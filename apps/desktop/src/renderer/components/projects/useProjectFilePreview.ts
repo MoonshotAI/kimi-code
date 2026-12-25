@@ -1,4 +1,6 @@
 import { onScopeDispose } from 'vue';
+
+const OUTPUT_FILE_ID_PREFIX = 'output:';
 import type { AppProjectDetail, AppProjectFile, AppProjectOutput, AppProjectPin } from '../../core/api';
 import type { FilePreviewRequest } from '../../core/client';
 import { isWindowsPath } from '../../core/lib';
@@ -32,20 +34,24 @@ export function useProjectFilePreview(options: {
   function previewOutput(projectId: string, outputsDir: string, output: AppProjectOutput): void {
     const kind = /^(image|video)\//.exec(output.mimeType ?? '')?.[1] as 'image' | 'video' | undefined;
     if (kind !== undefined) void previewMedia(projectId, output, kind).catch(options.notifyError);
-    else options.openFile({ path: projectEntryPath(outputsDir, output.id.replace(/^output:/, '')) });
+    else options.openFile({ path: projectEntryPath(outputsDir, output.id.slice(OUTPUT_FILE_ID_PREFIX.length)) });
   }
 
   return ({ fileId, path }) => {
     const id = options.shell.projectId.value;
     const project = options.shell.project.value;
     if (id === undefined || project === undefined) return;
-    const entry = projectEntryOf(project, fileId);
+    const entry = projectEntryOf(project, fileId, path);
     if (entry === undefined || (entry.kind === 'pin' && entry.pin.missing === true)) {
       options.notifyMissing();
       return;
     }
     if (entry.kind === 'output') {
       previewOutput(id, project.paths.outputsDir, entry.output);
+      return;
+    }
+    if (entry.kind === 'outputs-folder') {
+      options.openFile({ path: projectEntryPath(project.paths.outputsDir, entry.relative) });
       return;
     }
     if (entry.kind === 'pin') {
@@ -70,13 +76,18 @@ export function useProjectFilePreview(options: {
 type ProjectEntry =
   | { readonly kind: 'file'; readonly file: AppProjectFile }
   | { readonly kind: 'output'; readonly output: AppProjectOutput }
+  | { readonly kind: 'outputs-folder'; readonly relative: string }
   | { readonly kind: 'pin'; readonly pin: AppProjectPin };
 
-function projectEntryOf(project: AppProjectDetail, fileId: string): ProjectEntry | undefined {
+function projectEntryOf(project: AppProjectDetail, fileId: string, path: string | undefined): ProjectEntry | undefined {
   const file = project.files.find((item) => item.id === fileId);
   if (file !== undefined) return { kind: 'file', file };
-  const output = project.outputs.find((item) => item.id === fileId);
-  if (output !== undefined) return { kind: 'output', output };
+  if (fileId.startsWith(OUTPUT_FILE_ID_PREFIX)) {
+    const relative = [fileId.slice(OUTPUT_FILE_ID_PREFIX.length), path ?? ''].filter((part) => part !== '').join('/');
+    const output = project.outputs.find((item) => item.id === `${OUTPUT_FILE_ID_PREFIX}${relative}`);
+    if (output !== undefined) return { kind: 'output', output };
+    return path === undefined || path === '' ? undefined : { kind: 'outputs-folder', relative };
+  }
   const pin = fileId.startsWith(PIN_FILE_ID_PREFIX) ? project.pins.find((item) => item.id === fileId.slice(PIN_FILE_ID_PREFIX.length)) : undefined;
   return pin === undefined ? undefined : { kind: 'pin', pin };
 }

@@ -53,5 +53,6 @@ const emit = defineEmits<{ open: [item: FileItem]; locate: [fileId: string]; men
 }
 .files-grid.is-full { --tile-gap: 12px; row-gap: 0; padding-top: 4px; }
 .files-grid.is-full > * { content-visibility: auto; contain-intrinsic-block-size: 136px; }
+.files-rows { container-type: inline-size; }
 .files-rows.is-full > * { content-visibility: auto; contain-intrinsic-block-size: 30px; }
 </style>

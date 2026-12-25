@@ -47,7 +47,6 @@ export interface ChangesViewState {
   statusVersion: number;
   missingBase: string | null;
   expandedContextByPath: Record<string, number>;
-  agentId: string | null;
 }
 
 export type ChangesCommentSide = 'old' | 'new' | 'both';
@@ -157,7 +156,6 @@ function createViewState(): ChangesViewState {
     statusVersion: 0,
     missingBase: null,
     expandedContextByPath: {},
-    agentId: null,
   };
 }
 
@@ -182,8 +180,13 @@ function sameLines(a: readonly DiffViewLine[], b: readonly DiffViewLine[]): bool
   });
 }
 
-export function changesViewKey(sessionId: string, root?: string): string {
-  return `${sessionId}\0${root ?? ''}`;
+export function changesViewKey(sessionId: string, root?: string, agentId?: string): string {
+  return agentId === undefined ? `${sessionId}\0${root ?? ''}` : `${sessionId}\0${root ?? ''}\0${agentId}`;
+}
+
+export function changesViewTarget(key: string): { root?: string; agentId?: string } {
+  const [, root = '', agentId] = key.split('\0');
+  return { ...(root === '' ? {} : { root }), ...(agentId === undefined ? {} : { agentId }) };
 }
 
 export function lacksChangeDetails(status: GitStatusEntry | null): boolean {
@@ -280,10 +283,6 @@ export const useChangesStore = defineStore('kimi.changes', () => {
 
   function collapseToken(key: string): string {
     return `${key}\0${changesScopeId(viewOf(key))}`;
-  }
-
-  function setViewAgent(key: string, agentId: string | null): void {
-    viewOf(key).agentId = agentId;
   }
 
   function setScope(
@@ -544,7 +543,6 @@ export const useChangesStore = defineStore('kimi.changes', () => {
     viewOf,
     peekView,
     isViewSeqCurrent,
-    setViewAgent,
     setScope,
     beginViewLoad,
     commitStatus,
