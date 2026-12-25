@@ -7,6 +7,7 @@ import { Notices, type NoticeWindows } from './notices';
 import { TIMEOUTS, until, WaitTimeoutError } from '@moonshot-ai/testkit/fixtures';
 import type { Locator, Page } from '@playwright/test';
 
+import { mostlyColored } from '../support/pasted-image';
 import type { DriverEvidence } from '../support/record-data';
 import {
   APPROVAL_PENDING,
@@ -55,6 +56,7 @@ import {
   type GoalControl,
   type GoalState,
   type InstallPluginOptions,
+  type PictureColor,
   type PlanModeState,
   type WorktreeRecovery,
   type ToolExpectation,
@@ -2629,6 +2631,19 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (evidence && times > 0) evidence.observed = times > 1 ? 'reply-repeated' : 'reply-found';
     if (times > 1) {
       throw new Error(`expectReply() found ${JSON.stringify(text)} ${times} times in the replies of this turn; it must appear exactly once.\n${await this.describe()}`);
+    }
+  }
+
+  async expectReplyPicture(alt: string, color: PictureColor): Promise<void> {
+    const label = `the picture ${JSON.stringify(alt)} to be shown in the reply in the color ${color.join(', ')}`;
+    const picture = this.replies().getByRole('img', { name: alt, exact: true }).filter({ visible: true });
+    const shown = async (): Promise<boolean> =>
+      (await picture.count()) === 1 && mostlyColored(await picture.screenshot({ timeout: TIMEOUTS.wait }), color);
+    if ((await this.settleConversation(label, shown)) === 'found') return;
+    try {
+      await until(label, shown, { timeoutMs: TIMEOUTS.wait });
+    } catch (cause) {
+      throw new Error(`${reasonOf(cause)}\n${await this.describe()}`, { cause });
     }
   }
 
