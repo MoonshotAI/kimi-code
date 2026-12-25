@@ -105,8 +105,21 @@ jobs:
           NIGHTLY_RESULTS_FILE: .tmp/unit-results-${{ inputs.label }}-${{ matrix.shard }}.json
         run: |
           node --version
-          $targets = @(if ($env:TESTS) { -split $env:TESTS } else { "--shard=$env:SHARD/$env:SHARDS" })
-          pnpm test @targets --testTimeout=30000 --reporter=default --reporter=json --reporter=./scripts/vitest-nightly-results.mjs "--outputFile.json=$env:RESULT"
+          function Check($when) {
+            $bash = 'C:\Program Files\Git\usr\bin\bash.exe'
+            1..3 | ForEach-Object { $out = & $bash -c 'echo ok' 2>&1 | Out-String; Write-Host "PROBE bash-check $when $_ : $($out.Trim() -replace '\r?\n', ' | ')" }
+            Get-CimInstance Win32_Process -Filter "Name='bash.exe' or Name='sh.exe'" | ForEach-Object { Write-Host "PROBE alive $when $($_.ProcessId) parent=$($_.ParentProcessId) started=$($_.CreationDate.ToString('HH:mm:ss')) $($_.CommandLine)" }
+            Write-Host "PROBE done $when $(Get-Date -Format HH:mm:ss)"
+          }
+          Check 'before'
+          pnpm test tests/scenarios/compare-new- --testTimeout=30000 --reporter=default --reporter=json "--outputFile.json=.tmp/compare-new.json"
+          $new = $LASTEXITCODE
+          Check 'after-new'
+          pnpm test tests/scenarios/compare-old- --testTimeout=30000 --reporter=default --reporter=json "--outputFile.json=$env:RESULT"
+          $old = $LASTEXITCODE
+          Check 'after-old'
+          Write-Host "PROBE exit new=$new old=$old"
+          $global:LASTEXITCODE = $new
           exit $LASTEXITCODE
       # pi-tui 的测试用 node:test 写，上面的 Vitest 不会跑到。ci.yml 只在 Linux 上跑它们，这里补上另外两个系统，只在跑全量时的第一片上跑一次。
       - name: pi-tui (node:test)
