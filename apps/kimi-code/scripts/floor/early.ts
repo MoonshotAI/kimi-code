@@ -21,6 +21,10 @@ function editsText(data: string): boolean {
 }
 
 ui.addInputListener((data) => {
+  if (data === '\u0003' && held.length === 0 && editor.getText() !== '') {
+    editor.setText('');
+    return { consume: true };
+  }
   if (data === '\u0003') {
     ui.stop();
     process.exit(130);
