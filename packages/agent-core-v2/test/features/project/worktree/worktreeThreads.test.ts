@@ -38,6 +38,8 @@ test('W-12: moving the coordinator leaves threads in their worktrees', async ({ 
   engine.lane('Unmoved').script(say('Done.'), write({ path: 'after-move.txt', content: 'x\n' }), say('Written.'));
   const { id } = await engine.create('Unmoved', { worktree: true });
   const path = worktreePath(await engine.untilStatus(id, 'idle'));
+  // The report follows the status: the coordinator is only idle for good after its turn about it.
+  await model.lane('main').waitForRequest(0);
   await coordinatorIdle(engine);
   const target = join(engine.home.root, 'moved-workspace');
   gitOutput(engine.home.workspace, 'worktree', 'add', '-q', '-b', 'moved', target);
