@@ -1,11 +1,9 @@
 <script setup lang="ts" generic="T">
 import { inject, onBeforeUnmount, onMounted, ref, shallowRef, watch, type VNode } from 'vue';
-import { useI18n } from 'vue-i18n';
-import { Button } from '../../ui';
 import { TranscriptScrollKey, type TranscriptListHandle, type TranscriptRefreshSource } from '../../core/contracts';
 import type { AnchorPath } from '../../core/lib';
-import HistoryRow from './HistoryRow.vue';
-import TranscriptRow, { type RowRenderer } from './TranscriptRow';
+import TranscriptRow from './TranscriptRow.vue';
+import type { RowRenderer } from './transcriptRowContent';
 
 const props = withDefaults(defineProps<{
   items: readonly T[];
@@ -33,7 +31,6 @@ const WARM_QUIET_MS = 300;
 const slots = defineSlots<{ default?(scope: { item: T; index: number }): VNode[] }>();
 const renderRow: RowRenderer = scope => slots.default?.(scope);
 
-const { t } = useI18n();
 const host = inject(TranscriptScrollKey, null);
 
 const stateKey = `transcript:${props.scope}`;
@@ -452,11 +449,18 @@ defineExpose({ reveal, release });
     <div ref="measure" class="transcript-measure" aria-hidden="true" />
     <template v-for="slot in view.slots" :key="slot.key">
       <div v-if="slot.gapBefore" :ref="el => registerSpacer(slot.key, el)" class="transcript-space" aria-hidden="true" />
-      <HistoryRow :ref="el => registerRow(slot.key, el)" :state="rowState(slot.key)" :data-row-key="slot.key" role="listitem" :aria-posinset="slot.index + 1" :aria-setsize="items.length" tabindex="-1">
-        <Button v-if="!renderAll && slot.index > 0" class="history-navigation history-previous" variant="secondary" size="xs" @click="navigateTo(slot.index - 1)">{{ t('conversation.historyPrevious') }}</Button>
-        <TranscriptRow :item="items[slot.index]!" :index="slot.index" :revision="rowRevision" :render="renderRow" />
-        <Button v-if="!renderAll && slot.index < items.length - 1" class="history-navigation history-next" variant="secondary" size="xs" @click="navigateTo(slot.index + 1)">{{ t('conversation.historyNext') }}</Button>
-      </HistoryRow>
+      <TranscriptRow
+        :ref="el => registerRow(slot.key, el)"
+        :data-row-key="slot.key"
+        :item="items[slot.index]!"
+        :index="slot.index"
+        :count="items.length"
+        :state="rowState(slot.key)"
+        :navigable="!renderAll"
+        :revision="rowRevision"
+        :render="renderRow"
+        :navigate="navigateTo"
+      />
     </template>
     <div v-if="view.trailing" :ref="el => registerSpacer('', el)" class="transcript-space" aria-hidden="true" />
   </div>
@@ -468,8 +472,4 @@ defineExpose({ reveal, release });
 .transcript-space { pointer-events: none; overflow-anchor: none; }
 .history-row { position: relative; }
 .history-row:focus, .history-row:focus-visible { outline: none; }
-.history-navigation { position: absolute; inset-inline-start: var(--space-1); z-index: var(--z-raised); user-select: none; }
-.history-previous { top: var(--space-1); }
-.history-next { bottom: var(--space-1); }
-.history-navigation:not(:focus) { width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 </style>

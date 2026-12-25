@@ -3,7 +3,7 @@ import { defineComponent, type PropType, type VNode } from 'vue';
 export type RowRenderer = (scope: { item: any; index: number }) => VNode[] | undefined;
 
 export default defineComponent({
-  name: 'TranscriptRow',
+  name: 'TranscriptRowContent',
   props: {
     item: { type: null as unknown as PropType<unknown>, required: true },
     index: { type: Number, required: true },
