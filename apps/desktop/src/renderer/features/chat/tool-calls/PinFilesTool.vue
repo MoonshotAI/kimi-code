@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, inject } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { titled } from '../../projects/titleSpacing';
 import { Icon } from '../../../ui';
 import type { ToolCall } from '../../../core/client/types';
 import { panelApiKey } from '../../../client/panel';
@@ -65,9 +66,9 @@ const failure = computed(() => {
   const pin = names(args.pin);
   const unpin = names(args.unpin);
   const text = pin !== '' && unpin === ''
-    ? t('projects.activity.pinFailed', { name: pin })
+    ? titled(t, 'projects.activity.pinFailed', { name: pin })
     : unpin !== '' && pin === ''
-      ? t('projects.activity.unpinFailed', { name: unpin })
+      ? titled(t, 'projects.activity.unpinFailed', { name: unpin })
       : t('projects.activity.pinsFailed');
   return { text, icon: pin === '' && unpin !== '' ? 'tower-unpin-file' : 'tower-pin-file', reason: readableReason(props.tool.resultText ?? props.tool.output?.join('\n') ?? '') };
 });

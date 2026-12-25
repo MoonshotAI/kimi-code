@@ -5,6 +5,7 @@ import { PROJECT_CHAT_SLASH_COMMANDS } from '../../core/lib';
 import { threadMentionCandidates, type ThreadMentionCandidate } from '../../client/lib';
 import { projectsStore, sessionsStore } from '../../client/stores';
 import { threadRoleName } from './threadPresentation';
+import { titled } from './titleSpacing';
 
 export const PROJECT_PERMISSION_MODES: readonly PermissionMode[] = ['yolo', 'auto'];
 
@@ -38,7 +39,7 @@ export function useProjectChatComposer(sessionId: () => string | null | undefine
       builtinCommands: PROJECT_CHAT_SLASH_COMMANDS,
       permissionModes: PROJECT_PERMISSION_MODES,
       threadMentions: projectThreadMentions(sid),
-      ...(name === undefined ? {} : { idlePlaceholder: t('composer.messageProject', { name }) }),
+      ...(name === undefined ? {} : { idlePlaceholder: titled(t, 'composer.messageProject', { name }) }),
     };
   });
 }
