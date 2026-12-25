@@ -21,7 +21,7 @@ import { TodoCard } from '../../features';
 import { WorkPill } from '../../features';
 import { WorkPanelHead } from '../../features';
 import { Icon, IconButton, isImeKeyEvent, StatusDot } from '../../ui';
-import { useApprovalActions, useConfirmDialog, useTaskActions, useGoalActions, useConversationViews, useActiveSession, useMainComposerEvents, useSessionModes } from '../../client/composables';
+import { useApprovalActions, useConfirmDialog, useTaskActions, useGoalActions, useConversationViews, useActiveSession, useMainComposerEvents, useSessionModes, type ComposerSubmitPayload } from '../../client/composables';
 import { sessionAccessStore, sessionsStore, tasksStore, warningsStore } from '../../client/stores';
 import { panelApiKey } from '../../client/panel';
 import { MobilePredictionHostKey } from '../../client/contracts';
@@ -50,6 +50,7 @@ const props = defineProps<{
   mobile?: boolean;
   statusNote?: string;
   answerPlaceholder?: string;
+  sendThrough?: (payload: ComposerSubmitPayload, send: (payload: ComposerSubmitPayload) => void) => void;
   sessionSubmitBlockedReason?: string;
   sessionSubmitBlockedTooltip?: string;
   beforeSubmit?: () => boolean;
@@ -81,7 +82,15 @@ const { controlGoal } = useGoalActions();
 const { planMode, planArmed, togglePlanMode } = useSessionModes();
 const { anyOverlayOpen } = useAppDialogs();
 const { dismissQuestion } = useApprovalActions();
-const composerEvents = useMainComposerEvents({ onDispatch: () => emit('dispatch') });
+const mainComposerEvents = useMainComposerEvents({ onDispatch: () => emit('dispatch') });
+const composerEvents = {
+  ...mainComposerEvents,
+  submit: (payload: ComposerSubmitPayload) => {
+    if (props.sendThrough === undefined) return mainComposerEvents.submit(payload);
+    emit('dispatch');
+    props.sendThrough(payload, (sent) => void mainComposerEvents.submit(sent));
+  },
+};
 const { cancelTask } = useTaskActions();
 const { pendingTaskCancellations } = storeToRefs(tasksStore());
 const goalEditing = ref(false);

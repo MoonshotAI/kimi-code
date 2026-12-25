@@ -212,6 +212,10 @@ function summarizeTurnFile(
 export function useChanges() {
   const store = changesStore();
 
+  function agentOf(sessionId: string, root: string | undefined): string | undefined {
+    return store.peekView(changesViewKey(sessionId, root))?.agentId ?? undefined;
+  }
+
   function effectiveBaseRef(key: string): string | undefined {
     const view = store.viewOf(key);
     return view.baseRef ?? view.status?.defaultBranch ?? undefined;
@@ -288,7 +292,7 @@ export function useChanges() {
       ? revision.ref ? { scope: revision.scope, ref: revision.ref } : null
       : revision.base ? { scope: revision.scope, base: revision.base } : null;
     if (wanted === null) return null;
-    const res = await api.getGitStatus(sessionId, { root, includePullRequest: false, revision: wanted }, { signal });
+    const res = await api.getGitStatus(sessionId, { root, agentId: agentOf(sessionId, root), includePullRequest: false, revision: wanted }, { signal });
     return res.revision ?? null;
   }
 
@@ -317,6 +321,7 @@ export function useChanges() {
         sessionId,
         {
           root,
+          agentId: agentOf(sessionId, root),
           includePullRequest: scope !== 'commit' && scope !== 'branch' && scope !== 'turn',
           includeUntracked: true,
           includeFileDetails: true,
@@ -480,6 +485,7 @@ export function useChanges() {
         path,
         {
           root: opts?.root,
+          agentId: agentOf(sessionId, opts?.root),
           scope: gitScope,
           ref: gitScope === 'commit' ? commitSha ?? undefined : undefined,
           base: gitScope === 'branch' ? baseRef : undefined,
@@ -504,7 +510,7 @@ export function useChanges() {
             api.getFileDiff(
               sessionId,
               path,
-              { root: opts.root, scope: side, contextLines: 0, originalPath: opts.originalPath },
+              { root: opts.root, agentId: agentOf(sessionId, opts.root), scope: side, contextLines: 0, originalPath: opts.originalPath },
               { signal },
             ).catch(() => null),
           ),
@@ -579,6 +585,7 @@ export function useChanges() {
     try {
       status = await getClientApi().getGitStatus(sessionId, {
         root,
+        agentId: agentOf(sessionId, root),
         includePullRequest: false,
         includeUntracked: true,
         includeFileDetails: true,

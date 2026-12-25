@@ -3,9 +3,8 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppProjectModelFallback, AppProjectThread } from '../../core/api';
 import type { OpenMediaRequest } from '../../core/client/types';
-import { useKimiWebClient } from '../../client/client';
 import { useProjectPane } from '../../client/composables';
-import { modelsStore, projectsStore, projectWorktreesStore } from '../../client/stores';
+import { modelsStore, projectsStore, projectWorktreesStore, warningsStore } from '../../client/stores';
 import ProjectThreadHost from './ProjectThreadHost.vue';
 import ThreadList from './ThreadList.vue';
 import { useLossChecks } from './settings/useLossChecks';
@@ -25,7 +24,6 @@ const store = projectsStore();
 const worktreesStore = projectWorktreesStore();
 const pane = useProjectPane(computed(() => props.sessionId));
 const actions = useThreadActions(() => props.sessionId);
-const client = useKimiWebClient();
 const creating = ref(false);
 provideLimitContinues(() => props.sessionId);
 
@@ -77,7 +75,7 @@ function reportFallback(fallback: AppProjectModelFallback): void {
     : used !== requested
       ? t('projects.thread.modelReplaced', { model: modelName(requested), used: modelName(used) })
       : droppedThinking === undefined ? '' : t('projects.thread.effortDropped', { model: modelName(used), effort: droppedThinking });
-  if (text !== '') client.notify({ severity: 'warning', title: text });
+  if (text !== '') warningsStore().pushWarning({ severity: 'warning', title: text });
 }
 
 async function create(): Promise<void> {

@@ -47,6 +47,7 @@ export interface ChangesViewState {
   statusVersion: number;
   missingBase: string | null;
   expandedContextByPath: Record<string, number>;
+  agentId: string | null;
 }
 
 export type ChangesCommentSide = 'old' | 'new' | 'both';
@@ -156,6 +157,7 @@ function createViewState(): ChangesViewState {
     statusVersion: 0,
     missingBase: null,
     expandedContextByPath: {},
+    agentId: null,
   };
 }
 
@@ -278,6 +280,10 @@ export const useChangesStore = defineStore('kimi.changes', () => {
 
   function collapseToken(key: string): string {
     return `${key}\0${changesScopeId(viewOf(key))}`;
+  }
+
+  function setViewAgent(key: string, agentId: string | null): void {
+    viewOf(key).agentId = agentId;
   }
 
   function setScope(
@@ -538,6 +544,7 @@ export const useChangesStore = defineStore('kimi.changes', () => {
     viewOf,
     peekView,
     isViewSeqCurrent,
+    setViewAgent,
     setScope,
     beginViewLoad,
     commitStatus,

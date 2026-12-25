@@ -28,6 +28,9 @@ import { openQuestions, questionDraft, replyToQuestion } from './projectQuestion
 import { ThreadApprovalCardKey, toUiQuestion, type ThreadApprovalResponse } from '../chat/threadInteraction';
 import { ThreadStepsKey, provideThreadSteps } from './threadSteps';
 import Composer from '../composer/Composer.vue';
+import type { ComposerThreadState } from '../composer/composerThread';
+import { THREAD_SLASH_COMMANDS } from '../../core/lib';
+import { PROJECT_PERMISSION_MODES, projectThreadMentions } from './projectComposer';
 import ModelSwitchLine from './ModelSwitchLine.vue';
 import ThreadNotice from './ThreadNotice.vue';
 import ThreadTitle from './ThreadTitle.vue';
@@ -322,6 +325,18 @@ async function onModel(model: string, effort?: ThinkingLevel): Promise<void> {
 }
 
 const permission = computed(() => props.thread.effectivePermissionMode ?? 'yolo');
+const composerThread = computed<ComposerThreadState>(() => ({
+  agentId: threadId.value,
+  modelId: modelId.value,
+  thinking: thinking.value,
+  ctxUsed: agentUsage.value?.contextTokens,
+  ctxMax: agentUsage.value?.contextLimit,
+  compacting: agentState.value?.compacting,
+  compactQueued: pendingCompaction.value !== undefined,
+  permission: permission.value,
+  queued: queued.value,
+}));
+const threadMentions = computed(() => projectThreadMentions(props.sessionId, threadId.value));
 
 function onPermission(mode: PermissionMode): void {
   if (mode === 'manual' || (mode === permission.value && props.thread.permissionMode === undefined)) return;
@@ -418,20 +433,16 @@ defineExpose({ focusComposer });
       <Composer
         ref="composerRef"
         variant="thread"
-        :target-agent-id="thread.id"
+        :thread="composerThread"
+        :builtin-commands="THREAD_SLASH_COMMANDS"
+        :permission-modes="PROJECT_PERMISSION_MODES"
+        :thread-mentions="threadMentions"
         :draft-scope-key="draftScope"
         :placeholder-text="question && acceptsOwnAnswer ? t('projects.thread.ownAnswer') : t('projects.thread.message', { title: thread.title })"
+        :answering="question !== undefined && acceptsOwnAnswer"
         :working-override="busy"
         :interrupt-armed="escArmed"
-        :model-id-override="modelId"
-        :thinking-override="thinking"
-        :ctx-used-override="agentUsage?.contextTokens"
-        :ctx-max-override="agentUsage?.contextLimit"
-        :compacting-override="agentState?.compacting"
-        :compact-queued-override="pendingCompaction !== undefined"
-        :on-select-model-override="onModel"
-        :permission-override="permission"
-        :queued-override="queued"
+        @select-model="onModel"
         @select-permission="onPermission"
         @submit="send($event, 'queue')"
         @steer="send($event, 'steer')"

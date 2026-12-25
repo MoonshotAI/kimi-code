@@ -257,6 +257,7 @@ describe('AgentProjectContextInjectionService', () => {
         providers.set(variant, provider as ContextInjectionProvider);
         return { dispose: () => {} };
       },
+      registerState: () => ({ dispose: () => {} }),
       notify: vi.fn(),
     });
     const sessionProject: ISessionProjectService = {
@@ -387,6 +388,7 @@ describe('AgentProjectContextInjectionService', () => {
           providers.set(variant, provider as ContextInjectionProvider);
           return { dispose: () => {} };
         },
+        registerState: () => ({ dispose: () => {} }),
         notify: vi.fn(),
       };
       const sessionProject: ISessionProjectService = {
