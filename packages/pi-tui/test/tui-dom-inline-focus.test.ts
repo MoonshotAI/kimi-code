@@ -1,5 +1,6 @@
 import assert from "node:assert";
 import { after, before, describe, it } from "node:test";
+import { Box as LegacyBox } from "../src/components/box.ts";
 import { ScrollView } from "../src/components/scroll-view.ts";
 import { Text } from "../src/components/text.ts";
 import { VStack } from "../src/components/v-stack.ts";
@@ -381,6 +382,28 @@ describe("TuiDomScreen inline DomComponent focus ownership, autoFocus, and right
 			assert.strictEqual(first.textArea.value, "", name);
 			tui.stop();
 		}
+	});
+
+	it("gives what is typed to the field of a component that the last frame hid, once a frame shows the component", async () => {
+		const tui = new TestTui(32, 8);
+		const panel = new InlineEditorComponent();
+		const rowless = new LegacyBox();
+		rowless.addChild(new VStack([{ component: panel, basis: 1, shrink: 0 }]));
+		tui.host.setLayoutRoot(
+			new VStack([
+				{ component: rowless, basis: 0, grow: 0, shrink: 0, maxSize: 0 },
+				{ component: new Text("viewer", 0, 0), basis: 1 },
+			]),
+		);
+		await tui.start();
+		await tui.draw();
+
+		tui.host.setLayoutRoot(new VStack([{ component: panel, basis: 1, shrink: 0 }]));
+		tui.host.setFocus(panel);
+		await tui.draw();
+		tui.terminal.sendInput("ab");
+		assert.deepStrictEqual([panel.textArea.value, panel.legacyInputs], ["ab", []]);
+		tui.stop();
 	});
 
 	it("gives the keys after the one that opened a component to its field when they arrive together", async () => {
