@@ -69,6 +69,8 @@ export default {
   thinkingSuffix: ' · 思考',
   thinkingSuffixEffort: ' · {level}',
   noArgCommand: '{cmd} 不接受任何参数',
+  unknownSkillCommand: '没有 {cmd} 这个技能，消息没有发出',
+  commandNeedsIdle: '{cmd} 不能排队，也不能插入当前回合；按回车直接运行',
   localFolderOnRemote: "本机文件夹无法发给远程项目，请改用 {'@'} 引用项目内的路径",
   pastedTextLines: '{n} 行',
   pastedTextChars: '{n} 个字符',
