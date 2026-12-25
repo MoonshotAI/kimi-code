@@ -1,4 +1,4 @@
-import { ErrorCodes, isKimiError, type PermissionMode } from '@moonshot-ai/kimi-code-sdk/lite';
+import { ErrorCodes, isKimiError } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { t, type LocalizedText } from '#/tui/i18n';
 
@@ -31,6 +31,7 @@ import { formatErrorMessage } from '../utils/event-payload';
 import { PERMISSION_MODE_DESCRIPTIONS, PERMISSION_MODE_DISPLAY_NAMES } from '../utils/permission-mode';
 import { isBlockingPromptPending } from '../tui-state';
 import { canRestoreSubmittedInput } from './resolve';
+import { setSessionPermission } from './session-permission';
 import type { SlashCommandHost } from './dispatch';
 
 const MAX_GOAL_OBJECTIVE_LENGTH = 4000;
@@ -264,13 +265,9 @@ async function queueNextGoal(
   host.state.ui.requestRender();
 }
 
-async function showGoalQueueManager(
-  host: SlashCommandHost,
-  selectedGoalId?: string,
-): Promise<void> {
-  let snapshot: GoalQueueSnapshot;
+async function loadGoalQueue(host: SlashCommandHost): Promise<GoalQueueSnapshot | undefined> {
   try {
-    snapshot = await readGoalQueue(host.requireSession());
+    return await readGoalQueue(host.requireSession());
   } catch (error) {
     host.showError(
       t({
@@ -278,8 +275,16 @@ async function showGoalQueueManager(
         zh: `加载后续目标失败：${formatErrorMessage(error)}`,
       }),
     );
-    return;
+    return undefined;
   }
+}
+
+async function showGoalQueueManager(
+  host: SlashCommandHost,
+  selectedGoalId?: string,
+): Promise<void> {
+  const snapshot = await loadGoalQueue(host);
+  if (snapshot === undefined) return;
 
   host.track('goal_queue_manage');
   host.mountEditorReplacement(
@@ -335,18 +340,8 @@ async function showGoalQueueEditDialog(
   host: SlashCommandHost,
   goalId: string,
 ): Promise<void> {
-  let snapshot: GoalQueueSnapshot;
-  try {
-    snapshot = await readGoalQueue(host.requireSession());
-  } catch (error) {
-    host.showError(
-      t({
-        en: `Failed to load upcoming goals: ${formatErrorMessage(error)}`,
-        zh: `加载后续目标失败：${formatErrorMessage(error)}`,
-      }),
-    );
-    return;
-  }
+  const snapshot = await loadGoalQueue(host);
+  if (snapshot === undefined) return;
 
   const goal = snapshot.goals.find((item) => item.id === goalId);
   if (goal === undefined) {
@@ -459,11 +454,11 @@ async function startGoalWithPermission(
   const switched =
     choice !== previousMode && (choice === 'auto' || choice === 'yolo');
   if (switched) {
-    if (!(await setPermissionForGoal(host, choice))) return;
+    if (!(await setSessionPermission(host, choice))) return;
   }
   const started = await startGoal(host, parsed, options);
   if (!started && switched) {
-    await setPermissionForGoal(host, previousMode);
+    await setSessionPermission(host, previousMode);
     return;
   }
   if (switched) {
@@ -475,22 +470,6 @@ async function startGoalWithPermission(
     );
     host.showStatus(t(PERMISSION_MODE_DESCRIPTIONS[choice]), 'warning');
   }
-}
-
-async function setPermissionForGoal(host: GoalCommandHost, mode: PermissionMode): Promise<boolean> {
-  try {
-    await host.requireSession().setPermission(mode);
-  } catch (error) {
-    host.showError(
-      t({
-        en: `Failed to set permission mode: ${formatErrorMessage(error)}`,
-        zh: `设置权限模式失败：${formatErrorMessage(error)}`,
-      }),
-    );
-    return false;
-  }
-  host.setAppState({ permissionMode: mode });
-  return true;
 }
 
 async function startGoal(

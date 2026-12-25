@@ -35,6 +35,7 @@ import type {
   ToolResultBlockData,
   TranscriptEntry,
 } from '../types';
+import { approvalResultText } from '../utils/approval-result-text';
 import { formatErrorMessage, formatErrorPayload } from '../utils/event-payload';
 import { formatCliBusinessMembershipRevokedMessage } from '../utils/business-membership';
 import { formatBackgroundAgentTranscript } from '../utils/background-agent-status';
@@ -845,28 +846,9 @@ export class SessionReplayRenderer {
       return;
     }
 
-    const { result } = record;
-    const parts: string[] = [];
-    switch (result.decision) {
-      case 'approved':
-        parts.push(
-          result.scope === 'session'
-            ? t({ en: 'Approved for session: ', zh: '已在本会话内批准：' })
-            : t({ en: 'Approved: ', zh: '已批准：' }),
-        );
-        break;
-      case 'rejected':
-        parts.push(t({ en: 'Rejected: ', zh: '已拒绝：' }));
-        break;
-      case 'cancelled':
-        parts.push(t({ en: 'Cancelled: ', zh: '已取消：' }));
-        break;
-    }
-    parts.push(record.action);
-    if (result.feedback !== undefined && result.feedback.length > 0) {
-      parts.push(t({ en: ` — "${result.feedback}"`, zh: `（反馈：${result.feedback}）` }));
-    }
-    this.host.appendTranscriptEntry(replayEntry(context, 'status', parts.join(''), 'notice'));
+    this.host.appendTranscriptEntry(
+      replayEntry(context, 'status', approvalResultText(record.action, record.result), 'notice'),
+    );
   }
 
   private renderPlanReviewResult(

@@ -7,7 +7,7 @@ import { goalStatusChip } from './goal';
 import { parseGlobOutput, parseGrepOutput, searchNoticeOnly } from './grep-output';
 import { parseReadMediaOutput, readMediaChip } from './media';
 import { nonEmptyLines } from './outcome';
-import { isSpilledToolOutput, strArg, stripSpillPointer } from './types';
+import { formatBytes, isSpilledToolOutput, strArg, stripSpillPointer } from './types';
 import { waitForChip } from './wait-for';
 
 export type ChipProvider = (toolCall: ToolCallBlockData, result: ToolResultBlockData) => string;
@@ -32,12 +32,6 @@ function fileCount(n: number, partial: boolean): string {
     en: pluralize(n, 'file', undefined, partial),
     zh: `${String(n)}${partial ? '+' : ''} 个文件`,
   });
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${String(bytes)} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 export interface EditStats {

@@ -219,6 +219,7 @@ import {
   type WorkLocation,
 } from './types';
 import { workingLabel } from './utils/activity-label';
+import { approvalResultText } from './utils/approval-result-text';
 import { hasDispose } from './utils/component-capabilities';
 import { copyWithToast } from './utils/copy-selection';
 import { isDeadTerminalError } from './utils/dead-terminal';
@@ -2588,6 +2589,18 @@ export class KimiTUI {
       this.staging.releaseRecalled(stagingIds);
       this.restoreInputText(input);
     };
+    const recoverFromConflict = (error: unknown): boolean => {
+      const recovered = this.handlePromptConflict({
+        session,
+        error,
+        entries: [entry],
+        retried: options?.occupiedRetry === true,
+        retry: resend,
+        restore: restoreInput,
+      });
+      if (recovered) this.staging.defer(stagingLease);
+      return recovered;
+    };
     if (goalActive) {
       if (runningTurnId !== undefined) this.staging.bindToTurn(stagingLease, runningTurnId);
       const request = this.trackPendingEntries(
@@ -2608,18 +2621,7 @@ export class KimiTUI {
       );
       this.staging.trackDispatch(stagingLease, request, (error) => {
         this.releaseSteerEntries([entry]);
-        const recovered = this.handlePromptConflict({
-          session,
-          error,
-          entries: [entry],
-          retried: options?.occupiedRetry === true,
-          retry: resend,
-          restore: restoreInput,
-        });
-        if (recovered) {
-          this.staging.defer(stagingLease);
-          return;
-        }
+        if (recoverFromConflict(error)) return;
         if (this.session === session) {
           this.failSessionRequest(
             t({
@@ -2639,18 +2641,7 @@ export class KimiTUI {
       session.prompt(sdkInput, { promptId }),
     );
     this.staging.trackDispatch(stagingLease, request, (error) => {
-      const recovered = this.handlePromptConflict({
-        session,
-        error,
-        entries: [entry],
-        retried: options?.occupiedRetry === true,
-        retry: resend,
-        restore: restoreInput,
-      });
-      if (recovered) {
-        this.staging.defer(stagingLease);
-        return;
-      }
+      if (recoverFromConflict(error)) return;
       if (this.session === session) {
         this.failSessionRequest(
           t({
@@ -3760,6 +3751,21 @@ export class KimiTUI {
     return this.newSessionPromise !== null;
   }
 
+  private async startSessionRuntime(session: Session): Promise<boolean> {
+    try {
+      await this.activateRuntime();
+      await this.syncRuntimeState(session);
+      return true;
+    } catch (error) {
+      this.sessionEventHandler.startSubscription();
+      const msg = formatErrorMessage(error);
+      this.showError(
+        t({ en: `Post-create setup failed: ${msg}`, zh: `会话已创建，但初始化失败：${msg}` }),
+      );
+      return false;
+    }
+  }
+
   private async lazyCreateSession(): Promise<Session | undefined> {
     const releaseResume = this.programResume.hold();
     const environmentId = this.creationEnvironment?.environmentId ?? this.options.startup.environment;
@@ -3782,17 +3788,7 @@ export class KimiTUI {
       this.resetSessionRuntime({ keepQueuedMessages: true });
       await this.setSession(session, 0);
       this.setAppState({ sessionId: session.id });
-      try {
-        await this.activateRuntime();
-        await this.syncRuntimeState(session);
-      } catch (error) {
-        this.sessionEventHandler.startSubscription();
-        const msg = formatErrorMessage(error);
-        this.showError(
-          t({ en: `Post-create setup failed: ${msg}`, zh: `会话已创建，但初始化失败：${msg}` }),
-        );
-        return undefined;
-      }
+      if (!(await this.startSessionRuntime(session))) return undefined;
       try {
         await this.refreshSkillCommands(session);
         await this.refreshPluginCommands(session);
@@ -4446,17 +4442,7 @@ export class KimiTUI {
       this.resetSessionRuntime();
       await this.setSession(session, 0);
       this.setAppState({ sessionId: session.id });
-      try {
-        await this.activateRuntime();
-        await this.syncRuntimeState(session);
-      } catch (error) {
-        this.sessionEventHandler.startSubscription();
-        const msg = formatErrorMessage(error);
-        this.showError(
-          t({ en: `Post-create setup failed: ${msg}`, zh: `会话已创建，但初始化失败：${msg}` }),
-        );
-        return;
-      }
+      if (!(await this.startSessionRuntime(session))) return;
       try {
         await this.refreshSkillCommands(this.session);
         await this.refreshPluginCommands(this.session);
@@ -4641,32 +4627,12 @@ export class KimiTUI {
       request.display.kind === 'goal_start'
     )
       return;
-    const parts: string[] = [];
-    switch (response.decision) {
-      case 'approved':
-        parts.push(
-          response.scope === 'session'
-            ? t({ en: 'Approved for session: ', zh: '已在本会话内批准：' })
-            : t({ en: 'Approved: ', zh: '已批准：' }),
-        );
-        break;
-      case 'rejected':
-        parts.push(t({ en: 'Rejected: ', zh: '已拒绝：' }));
-        break;
-      case 'cancelled':
-        parts.push(t({ en: 'Cancelled: ', zh: '已取消：' }));
-        break;
-    }
-    parts.push(request.action);
-    if (response.feedback !== undefined && response.feedback.length > 0) {
-      parts.push(t({ en: ` — "${response.feedback}"`, zh: `（反馈：${response.feedback}）` }));
-    }
     this.appendTranscriptEntry({
       id: nextTranscriptId(),
       kind: 'status',
       turnId: request.turnId === undefined ? undefined : String(request.turnId),
       renderMode: 'notice',
-      content: parts.join(''),
+      content: approvalResultText(request.action, response),
     });
   }
 

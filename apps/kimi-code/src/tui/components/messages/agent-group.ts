@@ -11,6 +11,7 @@ import { formatTokenCount } from '#/utils/usage/usage-format';
 import { CardBranchRow, showCardTexts, type CardText } from './card-header';
 import type { ToolCallComponent, ToolCallSubagentSnapshot } from './tool-call';
 import { ToolCallGroupComponent, type GroupedCall } from './tool-call-group';
+import { formatElapsed } from './tool-renderers/types';
 
 interface PhaseCounts {
   readonly done: number;
@@ -432,13 +433,6 @@ function maxElapsedSeconds(snapshots: readonly ToolCallSubagentSnapshot[]): numb
     max = max === undefined ? elapsed : Math.max(max, elapsed);
   }
   return max;
-}
-
-function formatElapsed(seconds: number): string {
-  if (seconds < 60) return `${String(seconds)}s`;
-  const minutes = Math.floor(seconds / 60);
-  const remainder = seconds % 60;
-  return `${String(minutes)}m ${String(remainder)}s`;
 }
 
 function formatTokens(n: number): string {

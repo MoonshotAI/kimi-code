@@ -26,7 +26,7 @@ import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme, type ColorToken } from '#/tui/theme';
 import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 import { printableChar } from '#/tui/utils/printable-key';
-import { SearchableList } from '#/tui/utils/searchable-list';
+import { moreBelowLabel, SearchableList } from '#/tui/utils/searchable-list';
 
 import {
   blankRow,
@@ -185,12 +185,7 @@ export class GoalQueueManagerComponent extends ElementDialog<ManagerElements> {
       const below = view.items.length - view.page.end;
       if (below > 0) {
         lines.push('');
-        lines.push(
-          currentTheme.fg(
-            'textMuted',
-            t({ en: ` ▼ ${String(below)} more`, zh: ` ▼ 还有 ${String(below)} 项` }),
-          ),
-        );
+        lines.push(currentTheme.fg('textMuted', ` ${moreBelowLabel(below)}`));
       }
     }
 
@@ -316,7 +311,7 @@ export class GoalQueueManagerComponent extends ElementDialog<ManagerElements> {
     revealRow(elements.shown[view.selectedIndex - view.page.start]?.element);
     const below = view.items.length - view.page.end;
     elements.more.hidden = this.goals.length === 0 || below <= 0;
-    elements.moreNote.text = t({ en: `▼ ${String(below)} more`, zh: `▼ 还有 ${String(below)} 项` });
+    elements.moreNote.text = moreBelowLabel(below);
   }
 
   private selectedGoal(): UpcomingGoal | undefined {

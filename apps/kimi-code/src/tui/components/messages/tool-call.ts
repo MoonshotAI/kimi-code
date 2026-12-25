@@ -90,6 +90,8 @@ import {
   dimPaddedText,
   domElementForCard,
   domElementForDetail,
+  formatBytes,
+  formatElapsed,
   indentedDimText,
   isSpilledToolOutput,
   styledToolSpan,
@@ -134,6 +136,10 @@ interface OngoingSubCall {
   readonly name: string;
   readonly args: Record<string, unknown>;
   readonly streamingArguments?: string | undefined;
+}
+
+function subToolVerb(phase: SubToolActivity['phase']): string {
+  return phase === 'ongoing' ? t({ en: 'Using', zh: '正在调用' }) : t({ en: 'Used', zh: '已调用' });
 }
 
 interface SubToolActivity {
@@ -212,19 +218,6 @@ function formatSubagentTokens(usage: TokenUsage | undefined): string | undefined
   const total = usageTotal(usage);
   if (total <= 0) return undefined;
   return `${formatTokenCount(total)} tok`;
-}
-
-function formatByteSize(bytes: number): string {
-  if (bytes < 1024) return `${String(bytes)} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
-
-function formatElapsed(seconds: number): string {
-  if (seconds < 60) return `${String(seconds)}s`;
-  const minutes = Math.floor(seconds / 60);
-  const remainder = seconds % 60;
-  return `${String(minutes)}m ${String(remainder)}s`;
 }
 
 function extractApprovedPlan(output: string): string {
@@ -2795,23 +2788,24 @@ export class ToolCallComponent extends Container implements DomComponent {
     return undefined;
   }
 
+  private subagentToolCountLabel(): string {
+    const count = this.subToolActivities.size;
+    return t({
+      en: `${String(count)} tool${count === 1 ? '' : 's'}`,
+      zh: `${String(count)} 次工具调用`,
+    });
+  }
+
   private buildSingleSubagentSummaryComponent(): ToolTextComponent {
     const ansi = this.buildSingleSubagentSummaryLine();
     return new ToolTextComponent(ansi, 0, 0, {
       paddingLeft: 2,
       prefix: { width: 2, build: () => [styledToolSpan('· ', { dim: true })] },
       build: () => {
-        const toolCount = this.subToolActivities.size;
-        const countLabel = t({
-          en: `${String(toolCount)} tool${toolCount === 1 ? '' : 's'}`,
-          zh: `${String(toolCount)} 次工具调用`,
-        });
+        const countLabel = this.subagentToolCountLabel();
         const current = this.getCurrentSubToolActivity();
         if (current === undefined) return [styledToolSpan(countLabel, { dim: true })];
-        const verb =
-          current.phase === 'ongoing'
-            ? t({ en: 'Using', zh: '正在调用' })
-            : t({ en: 'Used', zh: '已调用' });
+        const verb = subToolVerb(current.phase);
         const keyArg = extractKeyArgument(current.name, current.args, this.workspaceDir);
         const nodes: (Span | string)[] = [
           styledToolSpan(`${countLabel} · `, { dim: true }),
@@ -2830,19 +2824,12 @@ export class ToolCallComponent extends Container implements DomComponent {
   }
 
   private buildSingleSubagentSummaryLine(): string {
-    const toolCount = this.subToolActivities.size;
-    const countLabel = t({
-      en: `${String(toolCount)} tool${toolCount === 1 ? '' : 's'}`,
-      zh: `${String(toolCount)} 次工具调用`,
-    });
+    const countLabel = this.subagentToolCountLabel();
     const current = this.getCurrentSubToolActivity();
     if (current === undefined) {
       return currentTheme.dim(`  · ${countLabel}`);
     }
-    const verb =
-      current.phase === 'ongoing'
-        ? t({ en: 'Using', zh: '正在调用' })
-        : t({ en: 'Used', zh: '已调用' });
+    const verb = subToolVerb(current.phase);
     const keyArg = extractKeyArgument(current.name, current.args, this.workspaceDir);
     const nameCol = currentTheme.fg('primary', current.name);
     const argCol = keyArg ? currentTheme.dim(` (${keyArg})`) : '';
@@ -3051,7 +3038,7 @@ export class ToolCallComponent extends Container implements DomComponent {
       const startedAtMs = this.toolCall.streamingStartedAtMs;
       const elapsedSeconds =
         startedAtMs === undefined ? 0 : Math.max(0, Math.floor((Date.now() - startedAtMs) / 1000));
-      const size = formatByteSize(bytes);
+      const size = formatBytes(bytes);
       const elapsed = formatElapsed(elapsedSeconds);
       const progress =
         filePath.length > 0

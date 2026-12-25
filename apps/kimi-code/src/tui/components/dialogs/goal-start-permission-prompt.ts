@@ -1,6 +1,7 @@
 import { t } from '#/tui/i18n';
 import {
   StartPermissionPromptComponent,
+  switchToAskWhenNeededOption,
   type StartPermissionOption,
   type StartPermissionPromptOptions,
 } from './start-permission-prompt';
@@ -14,23 +15,27 @@ export interface GoalStartPermissionPromptOptions
   readonly onCancel: () => void;
 }
 
+const neverAskOption = (): StartPermissionOption => ({
+  value: 'auto',
+  label: t({ en: 'Switch to Never Ask and start', zh: '切换到「完全自动」并开始' }),
+  description: t({
+    en: 'Best if you want Kimi Code to keep working while you are away. Tools are approved automatically and questions are skipped; only plans in Plan mode wait for your review.',
+    zh: '适合离开时让 Kimi Code 继续工作。工具自动批准，不再提问，只有 Plan 模式下的计划会等你审阅。',
+  }),
+});
+
+const cancelOption = (): StartPermissionOption => ({
+  value: 'cancel',
+  label: t({ en: 'Do not start', zh: '不开始' }),
+  description: t({
+    en: 'Return to the input box with your goal command.',
+    zh: '回到输入框，目标命令会保留。',
+  }),
+});
+
 const manualOptions = (): readonly StartPermissionOption[] => [
-  {
-    value: 'auto',
-    label: t({ en: 'Switch to Never Ask and start', zh: '切换到「完全自动」并开始' }),
-    description: t({
-      en: 'Best if you want Kimi Code to keep working while you are away. Tools are approved automatically and questions are skipped; only plans in Plan mode wait for your review.',
-      zh: '适合离开时让 Kimi Code 继续工作。工具自动批准，不再提问，只有 Plan 模式下的计划会等你审阅。',
-    }),
-  },
-  {
-    value: 'yolo',
-    label: t({ en: 'Switch to Ask When Needed and start', zh: '切换到「必要时询问」并开始' }),
-    description: t({
-      en: 'Tools are approved automatically. Kimi Code may still ask you questions.',
-      zh: '工具自动批准，但 Kimi Code 仍可能向你提问。',
-    }),
-  },
+  neverAskOption(),
+  switchToAskWhenNeededOption(),
   {
     value: 'manual',
     label: t({ en: 'Start in Always Ask', zh: '保持「始终询问」并开始' }),
@@ -39,25 +44,11 @@ const manualOptions = (): readonly StartPermissionOption[] => [
       zh: '审批保持开启。Kimi Code 会在高危操作前问你，目标可能停下来等你。',
     }),
   },
-  {
-    value: 'cancel',
-    label: t({ en: 'Do not start', zh: '不开始' }),
-    description: t({
-      en: 'Return to the input box with your goal command.',
-      zh: '回到输入框，目标命令会保留。',
-    }),
-  },
+  cancelOption(),
 ];
 
 const yoloOptions = (): readonly StartPermissionOption[] => [
-  {
-    value: 'auto',
-    label: t({ en: 'Switch to Never Ask and start', zh: '切换到「完全自动」并开始' }),
-    description: t({
-      en: 'Best if you want Kimi Code to keep working while you are away. Tools are approved automatically and questions are skipped; only plans in Plan mode wait for your review.',
-      zh: '适合离开时让 Kimi Code 继续工作。工具自动批准，不再提问，只有 Plan 模式下的计划会等你审阅。',
-    }),
-  },
+  neverAskOption(),
   {
     value: 'yolo',
     label: t({ en: 'Keep Ask When Needed and start', zh: '保持「必要时询问」并开始' }),
@@ -66,14 +57,7 @@ const yoloOptions = (): readonly StartPermissionOption[] => [
       zh: '工具仍自动批准，但 Kimi Code 可能向你提问。',
     }),
   },
-  {
-    value: 'cancel',
-    label: t({ en: 'Do not start', zh: '不开始' }),
-    description: t({
-      en: 'Return to the input box with your goal command.',
-      zh: '回到输入框，目标命令会保留。',
-    }),
-  },
+  cancelOption(),
 ];
 
 export function goalStartOptions(mode: 'manual' | 'yolo'): readonly StartPermissionOption[] {

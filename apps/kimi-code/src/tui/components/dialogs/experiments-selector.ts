@@ -18,7 +18,12 @@ import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 import { printableChar } from '#/tui/utils/printable-key';
-import { renderSearchableListStatus, SearchableList } from '#/tui/utils/searchable-list';
+import {
+  moreBelowLabel,
+  renderSearchableListStatus,
+  SearchableList,
+  type SearchableListView,
+} from '#/tui/utils/searchable-list';
 import { wrapWords } from '#/tui/utils/text-width';
 
 import {
@@ -177,19 +182,11 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
       view.query.length === 0
         ? currentTheme.fg('textMuted', t({ en: '  (type to search)', zh: '  （输入即可搜索）' }))
         : '';
-    const hintParts = [t({ en: '↑↓ navigate', zh: '↑↓ 移动' })];
-    if (view.page.pageCount > 1) hintParts.push(t({ en: 'PgUp/PgDn page', zh: 'PgUp/PgDn 翻页' }));
-    hintParts.push(
-      t({ en: 'Space toggle', zh: 'Space 切换' }),
-      t({ en: 'Enter apply', zh: 'Enter 应用' }),
-      t({ en: 'Esc cancel', zh: 'Esc 取消' }),
-    );
-    if (view.query.length > 0) hintParts.push(t({ en: 'Backspace clear', zh: 'Backspace 清空' }));
 
     const lines: string[] = [
       currentTheme.fg('primary', '─'.repeat(width)),
       currentTheme.boldFg('primary', t({ en: ' Lab', zh: ' 实验室' })) + titleSuffix,
-      currentTheme.fg('textMuted', ` ${hintParts.join(' · ')}`),
+      currentTheme.fg('textMuted', ` ${this.hint(view)}`),
       '',
     ];
 
@@ -224,18 +221,24 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
       );
     } else if (view.page.end < view.items.length) {
       lines.push(
-        currentTheme.fg(
-          'textMuted',
-          t({
-            en: ` ▼ ${String(view.items.length - view.page.end)} more`,
-            zh: ` ▼ 还有 ${String(view.items.length - view.page.end)} 项`,
-          }),
-        ),
+        currentTheme.fg('textMuted', ` ${moreBelowLabel(view.items.length - view.page.end)}`),
       );
     }
     lines.push(this.renderApplyButton());
     lines.push(currentTheme.fg('primary', '─'.repeat(width)));
     return lines.map((line) => truncateToWidth(line, width, ELLIPSIS));
+  }
+
+  private hint(view: SearchableListView<SelectorItem>): string {
+    const parts = [t({ en: '↑↓ navigate', zh: '↑↓ 移动' })];
+    if (view.page.pageCount > 1) parts.push(t({ en: 'PgUp/PgDn page', zh: 'PgUp/PgDn 翻页' }));
+    parts.push(
+      t({ en: 'Space toggle', zh: 'Space 切换' }),
+      t({ en: 'Enter apply', zh: 'Enter 应用' }),
+      t({ en: 'Esc cancel', zh: 'Esc 取消' }),
+    );
+    if (view.query.length > 0) parts.push(t({ en: 'Backspace clear', zh: 'Backspace 清空' }));
+    return parts.join(' · ');
   }
 
   private apply(): void {
@@ -314,15 +317,7 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
 
   protected syncElements(elements: LabElements): void {
     const view = this.list.view();
-    const hintParts = [t({ en: '↑↓ navigate', zh: '↑↓ 移动' })];
-    if (view.page.pageCount > 1) hintParts.push(t({ en: 'PgUp/PgDn page', zh: 'PgUp/PgDn 翻页' }));
-    hintParts.push(
-      t({ en: 'Space toggle', zh: 'Space 切换' }),
-      t({ en: 'Enter apply', zh: 'Enter 应用' }),
-      t({ en: 'Esc cancel', zh: 'Esc 取消' }),
-    );
-    if (view.query.length > 0) hintParts.push(t({ en: 'Backspace clear', zh: 'Backspace 清空' }));
-    elements.hint.text = hintParts.join(' · ');
+    elements.hint.text = this.hint(view);
     elements.searchHint.hidden = view.query.length > 0;
     elements.search.hidden = view.query.length === 0;
     elements.query.textContent = view.query;
@@ -343,7 +338,7 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
     elements.tally.text =
       view.query.length > 0
         ? `${String(view.items.length)} / ${String(this.items.length)}`
-        : t({ en: `▼ ${String(more)} more`, zh: `▼ 还有 ${String(more)} 项` });
+        : moreBelowLabel(more);
     const count = this.draftChanges().length;
     Object.assign(elements.applyButton.style, {
       color: themeColor(count === 0 ? 'textDim' : 'primary'),

@@ -9,6 +9,7 @@ import { currentTheme } from '#/tui/theme';
 import {
   fitViewerLine,
   FramedScrollViewer,
+  scrollFooterItems,
   type ViewerFooterItem,
 } from './framed-scroll-viewer';
 
@@ -59,9 +60,7 @@ export class ApprovalPreviewViewer extends FramedScrollViewer {
 
   protected getFooterItems(): readonly ViewerFooterItem[] {
     return [
-      { keys: '↑↓', label: t({ en: 'line', zh: '逐行' }) },
-      { keys: 'PgUp/PgDn', label: t({ en: 'page', zh: '翻页' }) },
-      { keys: 'g/G', label: t({ en: 'top/bot', zh: '顶部/底部' }) },
+      ...scrollFooterItems(),
       {
         keys: 'Q/Esc/Ctrl+E',
         label: t({ en: 'cancel', zh: '关闭' }),

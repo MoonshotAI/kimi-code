@@ -16,6 +16,7 @@ import { DOCK_APPROVAL_ROWS } from '../constant/rendering';
 import { formatErrorMessage } from '../utils/event-payload';
 import { PERMISSION_MODE_DESCRIPTIONS, PERMISSION_MODE_DISPLAY_NAMES } from '../utils/permission-mode';
 import type { SlashCommandHost } from './dispatch';
+import { setSessionPermission } from './session-permission';
 
 const SWARM_USAGE_NOTICE: LocalizedText = {
   en: "High usage: Swarm is built for large parallel jobs and can use many times the tokens of a normal task. Start small, and run /swarm off when you're done.",
@@ -92,18 +93,7 @@ async function startSwarmWithPermission(
 }
 
 async function setPermissionForSwarm(host: SlashCommandHost, mode: PermissionMode): Promise<boolean> {
-  try {
-    await host.requireSession().setPermission(mode);
-  } catch (error) {
-    host.showError(
-      t({
-        en: `Failed to set permission mode: ${formatErrorMessage(error)}`,
-        zh: `设置权限模式失败：${formatErrorMessage(error)}`,
-      }),
-    );
-    return false;
-  }
-  host.setAppState({ permissionMode: mode });
+  if (!(await setSessionPermission(host, mode))) return false;
   host.showNotice(
     t({
       en: `Permission mode: ${t(PERMISSION_MODE_DISPLAY_NAMES[mode])}`,

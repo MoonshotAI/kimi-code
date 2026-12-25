@@ -314,20 +314,23 @@ export class BtwPanelController {
     let extraction: ExtractionResult | undefined;
     let prepared: PreparedSkillActivations | undefined;
     let lease: StagingLease | undefined;
+    const canContinue = (): boolean => {
+      if (this.cancelledAgentIds.delete(agentId)) {
+        panel.markFailed(t({ en: 'Interrupted by user', zh: '已手动中断' }));
+        return false;
+      }
+      return (
+        this.host.session === session &&
+        this.panelsByAgentId.get(agentId) === panel &&
+        panel.isRunning()
+      );
+    };
     try {
       const ingestionWait = pendingMediaIngestions(
         prompt, this.imageStore, MEDIA_INGESTION_SUBMIT_WAIT_MS,
       );
       if (ingestionWait !== undefined) await ingestionWait;
-      if (this.cancelledAgentIds.delete(agentId)) {
-        panel.markFailed(t({ en: 'Interrupted by user', zh: '已手动中断' }));
-        return;
-      }
-      if (
-        this.host.session !== session ||
-        this.panelsByAgentId.get(agentId) !== panel ||
-        !panel.isRunning()
-      ) return;
+      if (!canContinue()) return;
       extraction = extractMediaAttachments(prompt, this.imageStore);
       if (!this.host.validateMediaCapabilities(extraction)) {
         throw new Error(
@@ -339,11 +342,7 @@ export class BtwPanelController {
       }
       prepared = this.host.prepareSkillActivations(activations);
       const input = extraction.hasMedia ? extraction.parts : prompt;
-      if (this.cancelledAgentIds.delete(agentId)) {
-        panel.markFailed(t({ en: 'Interrupted by user', zh: '已手动中断' }));
-        return;
-      }
-      if (this.host.session !== session || this.panelsByAgentId.get(agentId) !== panel || !panel.isRunning()) return;
+      if (!canContinue()) return;
       lease = this.staging.create(
         [
           ...new Set([...extraction.imageAttachmentIds, ...extraction.videoAttachmentIds]),

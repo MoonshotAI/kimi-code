@@ -20,6 +20,7 @@ import { pickResultRenderer } from '../messages/tool-renderers/registry';
 import {
   fitViewerLine,
   FramedScrollViewer,
+  scrollFooterItems,
   type ViewerFooterItem,
 } from './framed-scroll-viewer';
 import { STATUS_LABEL, statusColor } from './task-output-viewer';
@@ -122,9 +123,7 @@ export class AgentActivityViewer extends FramedScrollViewer {
 
   protected getFooterItems(): readonly ViewerFooterItem[] {
     return [
-      { keys: '↑↓', label: t({ en: 'line', zh: '逐行' }) },
-      { keys: 'PgUp/PgDn', label: t({ en: 'page', zh: '翻页' }) },
-      { keys: 'g/G', label: t({ en: 'top/bot', zh: '顶部/底部' }) },
+      ...scrollFooterItems(),
       {
         keys: 'Ctrl+O',
         label: this.expanded ? t({ en: 'collapse', zh: '收起' }) : t({ en: 'expand', zh: '展开' }),

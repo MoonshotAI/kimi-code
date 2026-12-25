@@ -1426,23 +1426,22 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
     const question = this.request.data.questions[questionIdx];
     if (question === undefined) return dim(t({ en: '  esc cancel', zh: '  esc 取消' }));
 
-    const parts: string[] = [
-      t({ en: '↑↓ select', zh: '↑↓ 移动' }),
+    return this.buildChoiceHint(dim, [
       question.multi_select
         ? t({ en: `${numberHint} / ↵ toggle`, zh: `${numberHint} / ↵ 勾选` })
         : t({ en: `${numberHint} / ↵ choose`, zh: `${numberHint} / ↵ 选择` }),
-    ];
-    if (this.totalTabs() > 1) parts.push(t({ en: '←/→/tab switch', zh: '←/→/tab 切换' }));
-    parts.push(t({ en: 'esc cancel', zh: 'esc 取消' }));
-    return dim(`  ${parts.join('  ')}`);
+    ]);
   }
 
   private buildSubmitHint(dim: (text: string) => string): string {
-    const parts: string[] = [
-      t({ en: '↑↓ select', zh: '↑↓ 移动' }),
+    return this.buildChoiceHint(dim, [
       t({ en: '1/2 choose', zh: '1/2 选择' }),
       t({ en: '↵ confirm', zh: '↵ 确认' }),
-    ];
+    ]);
+  }
+
+  private buildChoiceHint(dim: (text: string) => string, actions: readonly string[]): string {
+    const parts = [t({ en: '↑↓ select', zh: '↑↓ 移动' }), ...actions];
     if (this.totalTabs() > 1) parts.push(t({ en: '←/→/tab switch', zh: '←/→/tab 切换' }));
     parts.push(t({ en: 'esc cancel', zh: 'esc 取消' }));
     return dim(`  ${parts.join('  ')}`);

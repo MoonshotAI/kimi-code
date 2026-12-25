@@ -28,7 +28,7 @@ import {
   type MouseColRegion,
   type MouseRowRegion,
 } from '#/tui/utils/mouse-hit-test';
-import { SearchableList } from '#/tui/utils/searchable-list';
+import { moreBelowLabel, SearchableList } from '#/tui/utils/searchable-list';
 
 import type { ChoiceOption } from './choice-picker';
 
@@ -450,12 +450,7 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
       const below = view.items.length - view.page.end;
       if (below > 0) {
         lines.push('');
-        lines.push(
-          currentTheme.fg(
-            'textMuted',
-            t({ en: ` ▼ ${String(below)} more`, zh: ` ▼ 还有 ${String(below)} 项` }),
-          ),
-        );
+        lines.push(currentTheme.fg('textMuted', ` ${moreBelowLabel(below)}`));
       }
     }
 
