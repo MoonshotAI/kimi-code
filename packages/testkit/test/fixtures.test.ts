@@ -1332,9 +1332,9 @@ describe('linkDirectory', () => {
 
       await expect(home.remove((error) => refusals.push(error.syscall))).rejects.toThrow(/EPERM|EACCES/u);
 
-      expect(refusals).toEqual(['unlink']);
-      expect(existsSync(join(link, 'main.c'))).toBe(true);
       expect(directoryChanges(before, await snapshotDirectory(source))).toEqual([]);
+      expect(existsSync(join(link, 'main.c'))).toBe(true);
+      expect(refusals).toEqual(['unlink']);
       await expect(rmdir(link)).rejects.toThrow(/EPERM|EACCES|ENOTDIR/u);
     } finally {
       await release();
