@@ -49,9 +49,24 @@ export const configWarningItemSchema = z.object({
 });
 export type ConfigWarningItemResponse = z.infer<typeof configWarningItemSchema>;
 
+export const cloudSecondaryModelResponseSchema = z.object({
+  version: z.number().int().min(0),
+  models: z.record(
+    z.string(),
+    z.object({
+      description: z.string(),
+      effort: z.string().optional(),
+    }),
+  ),
+  follow_main: z.boolean().optional(),
+  rule: z.string().optional(),
+});
+export type CloudSecondaryModelResponse = z.infer<typeof cloudSecondaryModelResponseSchema>;
+
 export const configResponseSchema = configFieldsSchema
   .extend({
     providers: z.record(z.string(), providerConfigResponseSchema).default({}),
+    secondary_model_cloud: cloudSecondaryModelResponseSchema.nullable().optional(),
     raw: z.record(z.string(), z.unknown()).optional(),
     warnings: z.array(configWarningItemSchema).optional(),
   })

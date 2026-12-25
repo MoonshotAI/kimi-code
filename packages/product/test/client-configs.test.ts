@@ -1017,6 +1017,16 @@ describe('client config registry', () => {
         desktop_min_version: '1.4.0',
         channels: { stable: { cli_min_version: '0.8.0', desktop_min_version: '1.2.0' } },
       },
+      secondary_model: {
+        version: 3,
+        models: {
+          ' kimi-for-coding-highspeed ': { description: 'fast', effort: 'high' },
+          inherit: 'reserved',
+          broken: 42,
+        },
+        follow_main: true,
+        rule: '  prefer fast  ',
+      },
     };
 
     for (const [name, sample] of Object.entries(samples) as [RegisteredClientConfigName, unknown][]) {

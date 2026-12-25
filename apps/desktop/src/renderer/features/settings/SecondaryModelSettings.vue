@@ -11,7 +11,7 @@ import {
   Textarea,
   Tooltip,
 } from '../../ui';
-import type { AppConfig, SecondaryModelConfigPatch } from '../../core/api';
+import type { AppCloudSecondaryModel, AppConfig, SecondaryModelConfigPatch } from '../../core/api';
 import {
   arrangeProviderModels,
   buildSecondaryModelConfig,
@@ -32,6 +32,7 @@ import SecondaryModelPicker, { type SecondaryModelGroup } from './SecondaryModel
 
 const props = defineProps<{
   config?: AppConfig['secondaryModel'];
+  cloudDefault?: AppCloudSecondaryModel | null;
   groups: SecondaryModelGroup[];
   modelInfoById: Record<string, ModelThinkingInfo>;
 }>();
@@ -98,6 +99,15 @@ const hasInvalidEmptyPool = computed(
 );
 
 const candidateCount = computed(() => items.value.length + (followMain.value ? 1 : 0));
+
+const cloudSummary = computed(() => {
+  const cloud = props.cloudDefault;
+  if (!cloud) return '';
+  const names = Object.keys(cloud.models).map((alias) => optionLabel(alias));
+  if (cloud.followMain === true) names.unshift(t('settings.secondaryModelFollowMain'));
+  const shown = names.slice(0, 2).join(' · ');
+  return names.length > 2 ? `${shown} +${names.length - 2}` : shown;
+});
 
 function emptyProvidersSummary(): string {
   if (allProviders.value.length === 1) {
@@ -557,6 +567,9 @@ onBeforeUnmount(() => {
   <section ref="sectionRef" class="sec">
     <h3 class="sec-title">{{ t('settings.secondaryModelSection') }}</h3>
     <p v-if="hosts.hosts.length > 0" class="sm-scope-hint">{{ t('settings.secondaryModelHintLocalOnly') }}</p>
+    <p v-if="cloudDefault" class="sm-scope-hint" data-testid="secondary-model-cloud-hint">
+      {{ t('settings.secondaryModelCloudHint', { models: cloudSummary }) }}
+    </p>
 
     <div class="settings-group">
       <div class="row sm-candidates-row">

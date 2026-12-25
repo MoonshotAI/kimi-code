@@ -1347,6 +1347,13 @@ export interface AppExperimentalConfig {
   desktop?: Record<string, boolean>;
 }
 
+export interface AppCloudSecondaryModel {
+  version: number;
+  models: Record<string, { description: string; effort?: string }>;
+  followMain?: boolean;
+  rule?: string;
+}
+
 export interface AppConfig {
   providers: Record<string, AppConfigProvider>;
   defaultProvider?: string;
@@ -1358,6 +1365,7 @@ export interface AppConfig {
     providers?: string[];
     rule?: string;
   } | null;
+  secondaryModelCloud?: AppCloudSecondaryModel | null;
   autoReview?: {
     model?: string;
     effort?: string;
@@ -1385,7 +1393,7 @@ export interface AppConfig {
   warnings?: readonly { domain?: string; message: string }[];
 }
 
-export type AppConfigPatch = Omit<Partial<AppConfig>, 'secondaryModel'> & {
+export type AppConfigPatch = Omit<Partial<AppConfig>, 'secondaryModel' | 'secondaryModelCloud'> & {
   secondaryModel?: SecondaryModelConfigPatch | null;
 };
 

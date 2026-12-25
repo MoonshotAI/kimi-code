@@ -19,6 +19,11 @@ export interface KimiCodeClientConfig<T> extends IDisposable {
    * and refreshes it in the background.
    */
   get(): Promise<T | undefined>;
+  /**
+   * Returns the value already held for the current Kimi Code identity without waiting for the
+   * startup fetch, and refreshes it in the background.
+   */
+  peek(): T | undefined;
 }
 
 export interface IKimiCodeClientConfigService {

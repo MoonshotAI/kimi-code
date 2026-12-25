@@ -55,10 +55,12 @@ import { toInputJsonSchema } from '#/tool/input-schema';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { subagentLabels } from '#/session/agentLifecycle/subagentMetadata';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
+import { ICloudSecondaryModelService } from '#/features/subagent/session/cloudSecondaryModel';
 import {
   resolveSubagentBinding,
   resolveSubagentTimeoutMs,
   wrapSubagentModelError,
+  type SubagentModelPool,
 } from '#/features/subagent/session/configSection';
 import { emitAgentRunSpawned, mirrorAgentRun } from '#/features/subagent/session/mirrorAgentRun';
 import { trackSubagentSpawnFailed } from '#/features/subagent/session/secondaryModelTelemetry';
@@ -117,11 +119,12 @@ function resolveSpawnBinding(
   modelCatalog: IProviderCatalogService,
   args: TowerSpawnInput,
   own: { modelAlias: string; thinkingLevel: string },
+  cloudPool?: SubagentModelPool,
 ): SubagentBinding {
   if (args.kind === 'reviewer' && args.model === undefined) {
     return { model: own.modelAlias, thinking: own.thinkingLevel, modelSource: 'inherited' };
   }
-  return resolveSubagentBinding(config, modelCatalog, own, args.model);
+  return resolveSubagentBinding(config, modelCatalog, own, args.model, cloudPool);
 }
 
 async function findCompletionReport(
@@ -160,6 +163,7 @@ export class TowerSpawnOp implements AgentCoreTool<TowerSpawnInput, TowerSpawnPr
     @IAgentLoopService private readonly profile: IAgentLoopService,
     @IConfigService private readonly config: IConfigService,
     @IProviderCatalogService private readonly modelCatalog: IProviderCatalogService,
+    @ICloudSecondaryModelService private readonly cloudSecondaryModel: ICloudSecondaryModelService,
     @IAgentToolExecutorService private readonly tasks: IAgentToolExecutorService,
   ) {
     this.callerAgentId = scopeContext.agentId;
@@ -261,15 +265,22 @@ export class TowerSpawnOp implements AgentCoreTool<TowerSpawnInput, TowerSpawnPr
       if (args.model !== undefined && own.modelAlias === undefined) {
         return timedToolReturn(ctx, failedToolReturn('Caller agent has no model bound'));
       }
+      const cloudPool = this.cloudSecondaryModel.resolvePool(this.modelCatalog)?.pool;
       let binding: SubagentBinding | undefined;
       try {
         binding =
           own.modelAlias === undefined
             ? undefined
-            : resolveSpawnBinding(this.config, this.modelCatalog, args, {
-                modelAlias: own.modelAlias,
-                thinkingLevel: own.thinkingLevel,
-              });
+            : resolveSpawnBinding(
+                this.config,
+                this.modelCatalog,
+                args,
+                {
+                  modelAlias: own.modelAlias,
+                  thinkingLevel: own.thinkingLevel,
+                },
+                cloudPool,
+              );
       } catch (error) {
         const requester = this.agentLifecycle.handleOf(this.callerAgentId);
         if (requester !== undefined) {
@@ -283,6 +294,7 @@ export class TowerSpawnOp implements AgentCoreTool<TowerSpawnInput, TowerSpawnPr
               requestedModel: args.model,
             },
             error,
+            cloudPool,
           );
         }
         return timedToolReturn(ctx, failedToolReturn(error instanceof Error ? error.message : String(error)));
@@ -621,6 +633,7 @@ export class TowerSpawnOp implements AgentCoreTool<TowerSpawnInput, TowerSpawnPr
               boundModel: binding.model,
             },
             error,
+            this.cloudSecondaryModel.resolvePool(this.modelCatalog)?.pool,
           );
         }
       }

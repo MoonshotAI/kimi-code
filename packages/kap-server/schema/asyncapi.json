@@ -2044,6 +2044,53 @@
                       "type": "object"
                     },
                     "secondary_model": {},
+                    "secondary_model_cloud": {
+                      "anyOf": [
+                        {
+                          "properties": {
+                            "follow_main": {
+                              "type": "boolean"
+                            },
+                            "models": {
+                              "additionalProperties": {
+                                "properties": {
+                                  "description": {
+                                    "type": "string"
+                                  },
+                                  "effort": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "description"
+                                ],
+                                "type": "object"
+                              },
+                              "propertyNames": {
+                                "type": "string"
+                              },
+                              "type": "object"
+                            },
+                            "rule": {
+                              "type": "string"
+                            },
+                            "version": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "version",
+                            "models"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "services": {},
                     "subagent": {},
                     "telemetry": {

@@ -485,6 +485,7 @@ export default {
   secondaryModelHintSelectAtLeastOne: '请至少选择一个候选模型',
   secondaryModelHintFollowOnly: '子智能体使用与当前会话相同的模型',
   secondaryModelHintLocalOnly: '子智能体设置仅对本机项目生效',
+  secondaryModelCloudHint: '当前使用云端默认：{models}。修改下方设置将保存为你的本地配置。',
   secondaryModelHintMulti: '主智能体根据模型描述与选择规则，为每个子智能体挑选模型',
   secondaryModelHintFixedSingle: '子智能体固定使用 {model}',
   secondaryModelEffort: '思考强度',

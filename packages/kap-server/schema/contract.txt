@@ -206,6 +206,14 @@ GET /api/v1/config response 200.data.providers{*}: object closed optional
 GET /api/v1/config response 200.data.raw: object optional
 GET /api/v1/config response 200.data.raw{*}: any optional
 GET /api/v1/config response 200.data.secondary_model: any optional
+GET /api/v1/config response 200.data.secondary_model_cloud.follow_main: boolean optional
+GET /api/v1/config response 200.data.secondary_model_cloud.models: object
+GET /api/v1/config response 200.data.secondary_model_cloud.models{*}.description: string
+GET /api/v1/config response 200.data.secondary_model_cloud.models{*}.effort: string optional
+GET /api/v1/config response 200.data.secondary_model_cloud.models{*}: object closed optional
+GET /api/v1/config response 200.data.secondary_model_cloud.rule: string optional
+GET /api/v1/config response 200.data.secondary_model_cloud.version: integer minimum=0 maximum=9007199254740991
+GET /api/v1/config response 200.data.secondary_model_cloud: object nullable closed optional
 GET /api/v1/config response 200.data.services: any optional
 GET /api/v1/config response 200.data.subagent: any optional
 GET /api/v1/config response 200.data.telemetry: boolean optional
@@ -2100,6 +2108,14 @@ POST /api/v1/config response 200<code=0>.data.providers{*}: object closed option
 POST /api/v1/config response 200<code=0>.data.raw: object optional
 POST /api/v1/config response 200<code=0>.data.raw{*}: any optional
 POST /api/v1/config response 200<code=0>.data.secondary_model: any optional
+POST /api/v1/config response 200<code=0>.data.secondary_model_cloud.follow_main: boolean optional
+POST /api/v1/config response 200<code=0>.data.secondary_model_cloud.models: object
+POST /api/v1/config response 200<code=0>.data.secondary_model_cloud.models{*}.description: string
+POST /api/v1/config response 200<code=0>.data.secondary_model_cloud.models{*}.effort: string optional
+POST /api/v1/config response 200<code=0>.data.secondary_model_cloud.models{*}: object closed optional
+POST /api/v1/config response 200<code=0>.data.secondary_model_cloud.rule: string optional
+POST /api/v1/config response 200<code=0>.data.secondary_model_cloud.version: integer minimum=0 maximum=9007199254740991
+POST /api/v1/config response 200<code=0>.data.secondary_model_cloud: object nullable closed optional
 POST /api/v1/config response 200<code=0>.data.services: any optional
 POST /api/v1/config response 200<code=0>.data.subagent: any optional
 POST /api/v1/config response 200<code=0>.data.telemetry: boolean optional
@@ -5613,6 +5629,16 @@ ws server message session_event<config>.config.providers{*}: object optional
 ws server message session_event<config>.config.raw: object optional
 ws server message session_event<config>.config.raw{*}: any optional
 ws server message session_event<config>.config.secondary_model: any optional
+ws server message session_event<config>.config.secondary_model_cloud: anyOf optional
+ws server message session_event<config>.config.secondary_model_cloud<#0>.follow_main: boolean optional
+ws server message session_event<config>.config.secondary_model_cloud<#0>.models: object
+ws server message session_event<config>.config.secondary_model_cloud<#0>.models{*}.description: string
+ws server message session_event<config>.config.secondary_model_cloud<#0>.models{*}.effort: string optional
+ws server message session_event<config>.config.secondary_model_cloud<#0>.models{*}: object optional
+ws server message session_event<config>.config.secondary_model_cloud<#0>.rule: string optional
+ws server message session_event<config>.config.secondary_model_cloud<#0>.version: integer minimum=0 maximum=9007199254740991
+ws server message session_event<config>.config.secondary_model_cloud<#0>: object
+ws server message session_event<config>.config.secondary_model_cloud<#1>: null
 ws server message session_event<config>.config.services: any optional
 ws server message session_event<config>.config.subagent: any optional
 ws server message session_event<config>.config.telemetry: boolean optional
