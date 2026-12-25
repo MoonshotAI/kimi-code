@@ -3,6 +3,14 @@ import { join } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 
 import type { LoadSessionResponse, SessionNotification } from '@agentclientprotocol/sdk';
+import {
+  ensureMainAgent,
+  getLiveSessionById,
+  IAgentLifecycleService,
+  IAgentLoopService,
+  ISessionManager,
+  ISessionMediaStore,
+} from '@moonshot-ai/agent-core-v2';
 import { agent, askUserQuestion, bash, say, thinkSigned } from '@moonshot-ai/testkit/model';
 import { homeFixtures, modelFixtures, useNetworkGuard, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, onTestFinished, test as base, vi } from 'vitest';
@@ -79,6 +87,57 @@ test.for(['session/close', 'session/delete'])('cancels a message whose image is 
   await client.send(method, { sessionId });
 
   expect(await prompt).toEqual({ stopReason: 'cancelled' });
+  expect(model.requests('main')).toEqual([]);
+});
+
+test.for(['its image is stored', 'it is handed to the agent'])('cancels a message when the session is gone before %s', T, async (step, { openEditor, model }) => {
+  const { client, openSession } = await openEditor();
+  const { id: sessionId } = await openSession();
+  const { accessor } = client.server.core;
+  const session = getLiveSessionById(accessor, sessionId)!;
+  const main = await ensureMainAgent(session);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const reached = vi.fn();
+  if (step === 'its image is stored') {
+    const store = session.accessor.get(ISessionMediaStore);
+    const put = store.put.bind(store);
+    vi.spyOn(store, 'put').mockImplementation(async (image) => {
+      const url = await put(image);
+      reached();
+      await held;
+      return url;
+    });
+  } else {
+    const loop = session.accessor.get(IAgentLifecycleService).handleOf(main.agentId)!.accessor.get(IAgentLoopService);
+    const ready = loop.ready.bind(loop);
+    vi.spyOn(loop, 'ready').mockImplementation(async () => {
+      reached();
+      await held;
+      await ready();
+    });
+  }
+  const image = { type: 'image', data: largePng(1), mimeType: 'image/png' };
+  const prompt = client.send('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'Look.' }, image] });
+  const answered = prompt.then(() => {}, () => {});
+  await vi.waitFor(() => { expect(reached).toHaveBeenCalled(); });
+
+  const manager = accessor.get(ISessionManager);
+  const close = manager.close.bind(manager);
+  const closed: Promise<void>[] = [];
+  vi.spyOn(manager, 'close').mockImplementation(async (id) => {
+    const done = close(id);
+    closed.push(done);
+    await done;
+    await answered;
+  });
+  const closing = client.send('session/close', { sessionId });
+  await client.send('session/list', {});
+  await Promise.all(closed);
+  release();
+
+  expect(await prompt).toEqual({ stopReason: 'cancelled' });
+  await closing;
   expect(model.requests('main')).toEqual([]);
 });
 
@@ -171,6 +230,7 @@ test('finishes the card of a call that a turn of the agent still runs when the s
   await writeFile(release, '');
 
   await vi.waitFor(() => { expect(reloaded()).toEqual(['completed', 'completed']); }, T);
+  await vi.waitFor(() => { expect(model.requests()).toHaveLength(4); }, T);
 });
 
 test('does not find a session that is being deleted', T, async ({ openEditor, model }) => {
