@@ -1,3 +1,4 @@
+import { appendFileSync } from 'node:fs';
 import { spawn as nodeSpawn, spawnSync, type SpawnSyncOptions } from 'node:child_process';
 
 import { windowsSystemProgram } from '#/environment/programPath';
@@ -192,14 +193,23 @@ export async function killProcessTree(tree: ProcessTree): Promise<void> {
   await runBounded(windowsSystemProgram('WindowsPowerShell', 'v1.0', 'powershell.exe'), orphanSweepArgs(killedPidsFrom(output, tree), tree.startedAtMs));
 }
 
+function probe(text: string): void {
+  const log = process.env['PROBE_LOG'];
+  if (log !== undefined) appendFileSync(log, `${text} at=${Date.now()}\n`);
+}
+
 export function killProcessTreeSync(tree: ProcessTree): void {
   if (isWindows) {
     const taskkillArgs = ['/T', '/F', '/PID', String(tree.pid)];
     const options: SpawnSyncOptions = { windowsHide: true, timeout: TASKKILL_TIMEOUT_MS };
     if (tree.shell === undefined) {
-      spawnSync(windowsSystemProgram('taskkill.exe'), taskkillArgs, { ...options, stdio: 'ignore' });
+      const began = Date.now();
+      const killed = spawnSync(windowsSystemProgram('taskkill.exe'), taskkillArgs, { ...options, stdio: 'ignore' });
+      probe(`taskkill ${tree.pid} status=${String(killed.status)} signal=${String(killed.signal)} error=${String(killed.error)} ms=${Date.now() - began}`);
       return;
     }
+    const began = Date.now();
+    probe(`shell ${tree.pid} begins`);
     const captured: SpawnSyncOptions = { ...options, stdio: ['ignore', 'pipe', 'ignore'] };
     const { args, env } = stopShellCommand(tree.shell, tree.pid);
     const stopped = spawnSync(tree.shell.path, args, { ...captured, env });
@@ -209,6 +219,7 @@ export function killProcessTreeSync(tree: ProcessTree): void {
       ...options,
       stdio: 'ignore',
     });
+    probe(`shell ${tree.pid} status=${String(stopped.status)} error=${String(stopped.error)} ms=${Date.now() - began}`);
     return;
   }
   if (tree.leaderExited === true) {
