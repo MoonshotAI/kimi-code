@@ -21,7 +21,6 @@ if (isSshAskpassEnvironment()) {
         ['zod', () => import('zod')],
         ['account', () => import('@moonshot-ai/kimi-code-account')],
         ['agent-core session', () => import('@moonshot-ai/agent-core-v2')],
-        ['klient', () => import('@moonshot-ai/klient')],
         ['sdk', () => import('@moonshot-ai/kimi-code-sdk')],
         ['tui', () => import('./tui/index')],
       ];
