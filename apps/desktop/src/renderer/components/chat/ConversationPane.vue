@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n';
 import type { ChatTurn, ConversationStatus, OpenMediaRequest, QueuedPromptView, TaskItem, TurnAttachment, UIQuestion } from '../../types';
 import type { QuestionResponse } from '../../api/types';
 import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
-import { BottomSheet, ChatPane, JumpToBottomPill, ModelSwitchLine, TurnFailedCard, useCoordinatorSwitches } from '@moonshot-ai/app-components';
+import { BottomSheet, ChatPane, JumpToBottomPill, ModelSwitchLine, openQuestions, ProjectQuestionCard, ProjectQuestionHint, questionDraft, replyToQuestion, TurnFailedCard, useCoordinatorSwitches } from '@moonshot-ai/app-components';
 import { HostNotice, resolveCompactPhase, WorkspaceIcon } from '@moonshot-ai/app-components/support';
 import { hostsStore } from '@moonshot-ai/app-client/stores';
 import { ErrorBoundary } from '@moonshot-ai/app-components';
@@ -134,7 +134,7 @@ const screenshotProps = computed(() => ({
 const projectShell = inject(ProjectShellKey, null);
 const isProjectSession = computed(() => projectShell?.projectId.value !== undefined);
 const client = useKimiWebClient();
-const { respondQuestion, respondApproval } = useApprovalActions();
+const { respondQuestion, respondApproval, dismissQuestion } = useApprovalActions();
 const { anyOverlayOpen } = useAppDialogs();
 const { debugModeEnabled, showDebugContext, toggleDebugContext } = useDebugContextOverlay();
 
@@ -400,10 +400,16 @@ function clearComposerAfterDispatch(expectedSnapshot?: ComposerDocumentSnapshot)
 }
 
 const backgroundTasks = computed(() => tasks.value.filter((t) => t.runInBackground === true));
+const askCallIds = computed(() => new Set(isProjectSession.value
+  ? [
+      ...questions.value.flatMap((q) => (q.toolCallId === undefined ? [] : [q.toolCallId])),
+      ...turns.value.flatMap((turn) => (turn.tools ?? []).filter((tool) => tool.name === 'AskUserQuestion').map((tool) => tool.id)),
+    ]
+  : []));
 const bashTasks = computed(() =>
   sortBashTasks(
     backgroundTasks.value.filter(
-      (t) => t.kind === 'bash' || (t.kind === 'tool' && !t.id.startsWith('question-')),
+      (t) => t.kind === 'bash' || (t.kind === 'tool' && !t.id.startsWith('question-') && !askCallIds.value.has(t.parentToolCallId ?? t.id)),
     ),
   ),
 );
@@ -527,6 +533,26 @@ const pendingQuestion = computed<UIQuestion | undefined>(() =>
     ? questions.value.find((question) => isProjectChatRequest(question.agentId))
     : questions.value[0],
 );
+
+const projectQuestion = computed(() => (isProjectSession.value ? pendingQuestion.value : undefined));
+const projectQuestionCard = ref<InstanceType<typeof ProjectQuestionCard> | null>(null);
+const projectQuestionShown = ref(true);
+const projectQuestionsOpen = computed(() => {
+  const q = projectQuestion.value;
+  return q === undefined ? 0 : Math.max(1, openQuestions(q, questionDraft(q.questionId).answers).length);
+});
+watch(() => projectQuestion.value?.questionId, () => { projectQuestionShown.value = true; });
+
+function sendOrReply<P extends ComposerSubmitPayload | ComposerSteerPayload>(payload: P, send: (payload: P) => void): void {
+  if (projectQuestion.value === undefined) {
+    send(payload);
+    return;
+  }
+  void replyToQuestion(projectQuestion.value, payload, respondQuestion).then((replied) => {
+    if (replied === 'answered') clearComposerAfterDispatch(payload.snapshot);
+    else if (replied === 'skipped') send(payload);
+  });
+}
 
 const questionBusyKind = computed<'answer' | 'dismiss' | undefined>(() => {
   const q = pendingQuestion.value;
@@ -704,12 +730,12 @@ function bindChatDock(el: RefArg): void {
 
 function handleComposerSubmit(payload: ComposerSubmitPayload): void {
   followAfterUserAction();
-  emit('submit', payload);
+  sendOrReply(payload, (sent) => emit('submit', sent));
 }
 
 function handleComposerSteer(payload: ComposerSteerPayload): void {
   followAfterUserAction();
-  emit('steer', payload);
+  sendOrReply(payload, (sent) => emit('steer', sent));
 }
 
 function handleComposerCommand(payload: ComposerCommandPayload): void {
@@ -1171,6 +1197,19 @@ defineExpose({ revealMessage, loadComposerForEdit, fillComposerDraft, insertComp
               <template v-if="modelSwitches.size > 0" #after-turn="{ turn }">
                 <ModelSwitchLine v-for="item in modelSwitches.get(turn.id)" :key="`${item.at}:${item.to}`" class="model-switch-line" :item="item" />
               </template>
+              <template v-if="projectQuestion" #after-turns>
+                <ProjectQuestionCard
+                  ref="projectQuestionCard"
+                  :key="projectQuestion.questionId"
+                  :question="projectQuestion"
+                  :busy-kind="questionBusyKind"
+                  :bottom-inset="dockHeight"
+                  @answer="handleQuestionAnswer"
+                  @dismiss="dismissQuestion"
+                  @reply-in-chat="focusComposer"
+                  @visible="projectQuestionShown = $event"
+                />
+              </template>
               <template v-if="supportsReplyFeedback" #assistant-reply-actions="{ turn }">
                 <TurnFeedbackActions :target="feedbackTurnTarget(sessionId, turn)" />
               </template>
@@ -1196,7 +1235,7 @@ defineExpose({ revealMessage, loadComposerForEdit, fillComposerDraft, insertComp
         :todo-done-count="todoDoneCount"
         :has-dock-work="hasDockWork"
         :todos="todos"
-        :pending-question="pendingQuestion"
+        :pending-question="isProjectSession ? undefined : pendingQuestion"
         :question-busy-kind="questionBusyKind"
         :pending-approval="pendingApproval"
         :approval-busy="approvalBusy"
@@ -1222,6 +1261,7 @@ defineExpose({ revealMessage, loadComposerForEdit, fillComposerDraft, insertComp
       >
         <template #notice>
           <HostNotice class="dock-host-notice" :host-id="activeHostId" />
+          <ProjectQuestionHint v-if="projectQuestion && !projectQuestionShown" :count="projectQuestionsOpen" @show="projectQuestionCard?.reveal()" />
           <ProjectDock v-if="isProjectSession" />
         </template>
       </ChatDock>

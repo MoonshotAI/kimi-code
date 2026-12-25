@@ -22,7 +22,9 @@ import { Icon, IconButton } from '@moonshot-ai/app-ui';
 import ActivityLine from '../chat/ActivityLine.vue';
 import ChatPane from '../chat/ChatPane.vue';
 import JumpToBottomPill from '../chat/JumpToBottomPill.vue';
-import ThreadQuestion from '../chat/ThreadQuestion.vue';
+import ProjectQuestionCard from './ProjectQuestionCard.vue';
+import ProjectQuestionHint from './ProjectQuestionHint.vue';
+import { openQuestions, questionDraft, replyToQuestion } from './projectQuestion';
 import { ThreadApprovalCardKey, toUiQuestion, type ThreadApprovalResponse } from '../chat/threadInteraction';
 import { ThreadStepsKey, provideThreadSteps } from './threadSteps';
 import Composer from '../composer/Composer.vue';
@@ -105,15 +107,16 @@ const question = computed(() => {
   const request = (approvals.questionsBySession[props.sessionId] ?? []).find(isOwnRequest);
   return request === undefined ? undefined : toUiQuestion(request);
 });
-const questionBusy = computed(() => question.value !== undefined && approvals.pendingQuestionActions[question.value.questionId] !== undefined);
 const approval = computed(() => {
   if (question.value !== undefined) return undefined;
   const request = (approvals.approvalsBySession[props.sessionId] ?? []).find(isOwnRequest);
   return request === undefined ? undefined : { id: request.approvalId, block: buildApprovalBlock(request) };
 });
 const approvalBusy = computed(() => approval.value !== undefined && approvals.pendingApprovalActions[approval.value.id] === true);
-const acceptsOwnAnswer = computed(() =>
-  question.value?.questions.length === 1 && question.value.questions[0]?.allowOther !== false);
+const acceptsOwnAnswer = computed(() => question.value?.questions.every((item) => item.allowOther !== false) === true);
+const questionCard = ref<InstanceType<typeof ProjectQuestionCard>>();
+const questionShown = ref(true);
+const questionsOpen = computed(() => (question.value === undefined ? 0 : openQuestions(question.value, questionDraft(question.value.questionId).answers).length));
 
 const folderDeleted = computed(() => props.thread.workspace?.kind === 'worktree'
   && (props.thread.workspace.link === 'missing' || props.worktree?.attention === 'missing'));
@@ -245,12 +248,11 @@ function giveBack(scope: string, payload: ComposerPayload): void {
 }
 
 async function send(payload: ComposerPayload, delivery: 'queue' | 'steer'): Promise<void> {
-  const asked = question.value;
-  if (asked !== undefined && acceptsOwnAnswer.value && payload.attachments.length === 0 && payload.text.trim() !== '') {
-    const scope = draftScope.value;
-    const outcome = await respondQuestion(asked.questionId, { answers: { [asked.questions[0]!.id]: { kind: 'other', text: payload.text.trim() } }, method: 'enter' });
-    if (outcome === 'failed') giveBack(scope, payload);
-    if (outcome !== 'already-resolved') return;
+  if (question.value !== undefined) {
+    const answerScope = draftScope.value;
+    const replied = await replyToQuestion(question.value, payload, respondQuestion);
+    if (replied === 'failed') giveBack(answerScope, payload);
+    if (replied !== 'skipped') return;
   }
   const content = buildPromptContent(payload);
   if (content.length === 0) return;
@@ -390,6 +392,7 @@ defineExpose({ focusComposer });
           <template #after-turns>
             <ActivityLine v-if="browserLine" class="thread-view-line" kind="browser" :title="browserLine.title" :suffix="browserLine.host" :target="browserLine.id" @open="emit('openBrowserTab', $event)" />
             <ActivityLine v-if="stoppedLine" class="thread-view-line" kind="stopped" :title="stoppedLine" />
+            <ProjectQuestionCard v-if="question" ref="questionCard" :key="question.questionId" :question="question" :busy-kind="approvals.pendingQuestionActions[question.questionId]" @answer="onAnswer" @dismiss="dismissQuestion" @reply-in-chat="focusComposer" @visible="questionShown = $event" />
           </template>
         </ChatPane>
       </div>
@@ -408,11 +411,8 @@ defineExpose({ focusComposer });
       <ThreadNotice v-else-if="thread.status === 'queued' && !compaction" quiet :title="t('projects.thread.waitingToStart')" :text="waitReasonText(t, locale, thread)" />
       <ThreadNotice v-else-if="setupFailed" :title="t('projects.thread.setupFailed')" :text="t('projects.thread.setupFailedBody')" />
       <ThreadNotice v-if="thread.mainFolderChanges" :title="t('projects.thread.mainFolderChanges')" :text="thread.mainFolderChanges.files.join(', ')" />
-      <div v-if="question" class="thread-view-card" role="group" :aria-label="t('projects.status.waitingOnYou')">
-        <ThreadQuestion :key="question.questionId" :question="question" :busy="questionBusy" @answer="onAnswer" />
-        <IconButton size="sm" class="thread-view-dismiss" :label="t('projects.question.dismiss')" :tooltip="t('projects.question.dismiss')" :disabled="questionBusy" @click="dismissQuestion(question.questionId)"><Icon name="close" size="sm" /></IconButton>
-      </div>
-      <component :is="approvalCard" v-else-if="approval && approvalCard" :key="approval.id" :block="approval.block" :request-id="approval.id" :busy="approvalBusy" class="dock-approval" @decide="onDecide" />
+      <ProjectQuestionHint v-if="question && !questionShown" :count="Math.max(1, questionsOpen)" @show="questionCard?.reveal()" />
+      <component :is="approvalCard" v-if="approval && approvalCard" :key="approval.id" :block="approval.block" :request-id="approval.id" :busy="approvalBusy" class="dock-approval" @decide="onDecide" />
       <Composer
         ref="composerRef"
         variant="thread"
@@ -494,9 +494,7 @@ defineExpose({ focusComposer });
 .thread-view-empty { margin: 16px 14px; color: var(--color-text-muted); }
 .thread-view-jump { position: relative; display: flex; justify-content: center; height: 0; }
 .thread-view-dock { flex: none; width: 100%; max-width: 792px; margin: 0 auto; padding: 0 2px 2px; }
-.thread-view-dock > :deep(:is(.thread-notice, .thread-view-card, .dock-approval)) { margin-inline: 14px; }
-.thread-view-card { position: relative; margin-bottom: var(--space-2); border: var(--p-hairline) solid var(--color-text-quaternary); border-radius: var(--radius-2xl); background: var(--color-composer-bg); box-shadow: var(--shadow-input); }
-.thread-view-card :deep(.tq-text) { padding-right: 44px; }
-.thread-view-dismiss { position: absolute; top: 11px; right: 10px; }
+.thread-view-dock > :deep(:is(.thread-notice, .pq-hint, .dock-approval)) { margin-inline: 14px; }
+.thread-view-dock > .pq-hint { margin-bottom: var(--space-1); }
 @container (max-width: 420px) { .thread-view-place > span { display: none; } }
 </style>
