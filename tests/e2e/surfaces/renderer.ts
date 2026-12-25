@@ -2635,11 +2635,16 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   }
 
   async expectReplyPicture(alt: string, color: PictureColor): Promise<void> {
+    const label = `the picture ${JSON.stringify(alt)} to be shown in the reply in the color ${color.join(', ')}`;
     const picture = this.replies().getByRole('img', { name: alt, exact: true }).filter({ visible: true });
-    await this.wait(`the picture ${JSON.stringify(alt)} to be shown in the reply in the color ${color.join(', ')}`, async () => {
-      if ((await picture.count()) !== 1) return undefined;
-      return mostlyColored(await picture.screenshot({ timeout: TIMEOUTS.wait }), color) ? true : undefined;
-    });
+    const shown = async (): Promise<boolean> =>
+      (await picture.count()) === 1 && mostlyColored(await picture.screenshot({ timeout: TIMEOUTS.wait }), color);
+    if ((await this.settleConversation(label, shown)) === 'found') return;
+    try {
+      await until(label, shown, { timeoutMs: TIMEOUTS.wait });
+    } catch (cause) {
+      throw new Error(`${reasonOf(cause)}\n${await this.describe()}`, { cause });
+    }
   }
 
   async expectError(text: string): Promise<void> {
