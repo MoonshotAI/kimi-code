@@ -96,7 +96,8 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   const CLOCK_STEP_MS = 0.1;
   const PASSING = '[data-worktree-create-block], .composer-placeholder-overlay, .sending-placeholder, .se .act, .msg-time, .a-time, svg';
   const SCROLLS = '.jump-pill, .conversation-toc';
-  const CHANGES = '.sif-diff-button, .chdr, .chdr ~ .cp-body';
+  const CHANGES = '.sif-diff-button';
+  const CHANGES_STATE = '.chdr-fc, .chdr ~ .cp-body .cp-empty, .chdr ~ .cp-dock';
   const ANSWERING = '.dock-approval button:disabled, .dock-question [aria-busy="true"]';
   const NO_TEXTS: readonly SampledText[] = [];
   const AREAS: readonly (readonly [name: string, selector: string])[] = [
@@ -261,7 +262,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
       }
       const own = squash([...element.childNodes].map((node) => (node.nodeType === Node.TEXT_NODE ? node.nodeValue : '')).join(' '));
       if (own !== '' && style.visibility === 'visible') texts.push({ element: numberOf(element), slot, text: own, opacity: Math.round(opacity * 100) / 100 });
-      for (const child of element.children) if (!child.matches(PASSING) && (area === 'conversation' || !child.matches(nested))) walk(child, opacity, child.getAttribute('data-session-id') ?? (child.matches(CHANGES) ? 'changes' : slot));
+      for (const child of element.children) if (!child.matches(PASSING) && (area === 'conversation' || !child.matches(nested))) walk(child, opacity, child.getAttribute('data-session-id') ?? (child.matches(CHANGES) ? 'changes' : child.matches(CHANGES_STATE) ? 'changes-state' : slot));
     };
     let above = 1;
     for (let parent = root.parentElement; parent !== null; parent = parent.parentElement) above *= opacityOf(parent, getComputedStyle(parent));
