@@ -710,6 +710,36 @@ describe("TuiDomScreen search", () => {
 		tui.stop();
 	});
 
+	it("finds no match under the ellipsis of a lineClamp or in the rows it hides, as the screen shows neither", async () => {
+		const cut = new TextBlock("abcdefgh\nnext");
+		Object.assign(cut.style, { width: 6, lineClamp: 1 });
+		const clamped = new TextBlock("one\nneedle");
+		Object.assign(clamped.style, { lineClamp: 1, flexGrow: 1 });
+		const tall = new Box();
+		Object.assign(tall.style, { width: 1, height: 3 });
+		const row = new Box();
+		row.style.flexDirection = "row";
+		row.append(clamped, tall);
+		const mounted = new Mounted();
+		mounted.box.append(cut, row);
+		const tui = new TestTui(40, 8);
+		await tui.start();
+		tui.host.setLayoutRoot(new ScrollView(mounted, { primary: true, scrollbar: "hidden" }));
+		await tui.draw();
+		assert.deepStrictEqual(tui.screen().slice(0, 4), ["abcde…", "one…", "", ""]);
+		const find = async (query: string) => {
+			tui.host.openSearch(query);
+			await tui.flush();
+			return tui.screen().join("\n").match(/\d+\/\d+|No matches/)?.[0];
+		};
+
+		assert.deepStrictEqual(
+			[await find("abcde"), await find("def"), await find("one"), await find("needle")],
+			["1/1", "No matches", "1/1", "No matches"],
+		);
+		tui.stop();
+	});
+
 	it("follows text that changes, moves and wraps again while the search is open", async () => {
 		const block = new TextBlock("alpha");
 		const legacy = new Lines("one");

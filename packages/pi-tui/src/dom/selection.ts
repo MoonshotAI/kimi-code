@@ -41,7 +41,15 @@ import {
 } from "./element.ts";
 import { childScreenRect, columnGapOf } from "./layout.ts";
 import { scrollViewComponentOf } from "./legacy-bridge.ts";
-import { inDocumentFrame, type SelectableText, selectableText, TextBlock, textSweepSymbol } from "./text.ts";
+import {
+	inDocumentFrame,
+	type RowEllipsis,
+	rowEllipsis,
+	type SelectableText,
+	selectableText,
+	TextBlock,
+	textSweepSymbol,
+} from "./text.ts";
 import { TextControl } from "./text-control.ts";
 
 export interface TextPoint {
@@ -266,27 +274,46 @@ function selectedText({ layout, ranges }: SelectableText, from: number, to: numb
 	return text;
 }
 
-function rowCount(text: SelectableText): number {
-	return text.layout.text === "" ? 0 : text.layout.lines.length;
-}
-
-function lineSpan({ layout, ranges }: SelectableText, line: number): LineSpan | undefined {
+function lineSpan({ block, layout, width, ranges }: SelectableText, line: number): LineSpan | undefined {
 	const row = layout.lines[line]!;
+	const ellipsis = rowEllipsis(block, layout, line, width);
+	const end = ellipsis?.cut ?? row.end;
 	let column = 0;
 	let span: LineSpan | undefined;
-	for (let index = layout.graphemeIndexAt(row.start); layout.graphemeStart(index) < row.end; index++) {
-		const width = layout.graphemeWidth(index);
-		if (width > 0 && isSelectable(ranges, layout.graphemeStart(index))) {
+	for (let index = layout.graphemeIndexAt(row.start); layout.graphemeStart(index) < end; index++) {
+		const cells = layout.graphemeWidth(index);
+		if (cells > 0 && isSelectable(ranges, layout.graphemeStart(index))) {
 			span ??= { start: layout.graphemeStart(index), end: 0, left: column, right: 0 };
 			span.end = layout.graphemeEnd(index);
-			span.right = column + width;
+			span.right = column + cells;
 		}
-		column += width;
+		column += cells;
 	}
+	if (ellipsis) return withEllipsis(span, ranges, ellipsis);
 	if (span || !row.hardBreak) return span;
 	const selectedBreak =
 		row.end < layout.text.length ? isSelectable(ranges, row.end) : ranges.at(-1) === layout.text.length;
 	return selectedBreak ? { start: row.end, end: row.end, left: column, right: column } : undefined;
+}
+
+/** The span of a row, which takes in the ellipsis that ends the row where the ellipsis hides selectable text. */
+function withEllipsis(
+	span: LineSpan | undefined,
+	ranges: readonly number[],
+	ellipsis: RowEllipsis,
+): LineSpan | undefined {
+	const end = selectableEnd(ranges, ellipsis.end);
+	if (end <= ellipsis.cut) return span;
+	const start = span?.start ?? nearestSelectable(ranges, ellipsis.cut)!;
+	return { start, end, left: span?.left ?? ellipsis.column, right: ellipsis.column + 1 };
+}
+
+/** The end of the selectable text before an offset, or -1 where there is none. */
+function selectableEnd(ranges: readonly number[], offset: number): number {
+	for (let index = ranges.length - 2; index >= 0; index -= 2) {
+		if (ranges[index]! < offset) return Math.min(ranges[index + 1]!, offset);
+	}
+	return -1;
 }
 
 function logicalLine(text: string, offset: number): { start: number; end: number } {
@@ -317,10 +344,17 @@ function rowCell(scope: Box, leaf: AnsiComponentElement, row: number, col: numbe
 	return { kind: "row", scope, leaf, row, col, boundary: false };
 }
 
-function endOffset({ layout }: SelectableText, point: TextPoint): number {
+function endOffset(text: SelectableText, point: TextPoint): number {
+	const { layout } = text;
 	const { length } = layout.text;
 	if (point.boundary || point.offset >= length) return Math.min(point.offset, length);
-	return layout.graphemeEnd(layout.graphemeIndexAt(point.offset));
+	return ellipsisHiding(text, point.offset)?.end ?? layout.graphemeEnd(layout.graphemeIndexAt(point.offset));
+}
+
+/** The ellipsis that hides the text at an offset: one ending the offset's row, or a lineClamp that hides its row. */
+function ellipsisHiding({ block, layout, width, rows }: SelectableText, offset: number): RowEllipsis | undefined {
+	const ellipsis = rowEllipsis(block, layout, Math.min(layout.lineIndexAt(offset), rows - 1), width);
+	return ellipsis && offset >= ellipsis.cut && offset < ellipsis.end ? ellipsis : undefined;
 }
 
 function rowWidth(leaf: AnsiComponentElement, row: number): number {
@@ -344,7 +378,7 @@ function segmentOf({ element, rect, selectable }: VisibleLeaf, y: number, scope:
 	if (element instanceof TextBlock) {
 		const text = selectableText(element, selectable);
 		const line = y - rect.y;
-		const span = line < rowCount(text) ? lineSpan(text, line) : undefined;
+		const span = line < text.rows ? lineSpan(text, line) : undefined;
 		if (!span || span.left >= rect.width) return undefined;
 		return {
 			left: rect.x + span.left,
@@ -373,7 +407,7 @@ function leafStart({ element, rect, clip, selectable }: VisibleLeaf, scope: Box)
 	const end = first + clip.height;
 	if (element instanceof TextBlock) {
 		const text = selectableText(element, selectable);
-		for (let line = first; line < Math.min(end, rowCount(text)); line++) {
+		for (let line = first; line < Math.min(end, text.rows); line++) {
 			const span = lineSpan(text, line);
 			if (span) return textBoundary(scope, element, span.start);
 		}
@@ -392,7 +426,7 @@ function leafEnd({ element, rect, clip, selectable }: VisibleLeaf, scope: Box): 
 	const end = first + clip.height;
 	if (element instanceof TextBlock) {
 		const text = selectableText(element, selectable);
-		for (let line = Math.min(end, rowCount(text)) - 1; line >= first; line--) {
+		for (let line = Math.min(end, text.rows) - 1; line >= first; line--) {
 			const span = lineSpan(text, line);
 			if (span) return textBoundary(scope, element, span.end);
 		}
@@ -454,15 +488,17 @@ function selectableIn(scope: Box, element: Element, selectable: boolean): boolea
 }
 
 function graphemeAt(text: SelectableText, rect: Rect, x: number, y: number): number | undefined {
-	const { layout } = text;
+	const { block, layout, width, rows } = text;
 	const line = y - rect.y;
-	if (line >= rowCount(text)) return undefined;
+	if (line >= rows) return undefined;
+	const ellipsis = rowEllipsis(block, layout, line, width);
+	if (ellipsis && x >= rect.x + ellipsis.column) return ellipsis.cut;
 	const row = layout.lines[line]!;
 	let left = rect.x;
 	for (let index = layout.graphemeIndexAt(row.start); layout.graphemeStart(index) < row.end; index++) {
-		const width = layout.graphemeWidth(index);
-		if (width > 0 && x < left + width) return layout.graphemeStart(index);
-		left += width;
+		const cells = layout.graphemeWidth(index);
+		if (cells > 0 && x < left + cells) return layout.graphemeStart(index);
+		left += cells;
 	}
 	return undefined;
 }
@@ -513,7 +549,7 @@ function markShownRows(box: Box, rect: Rect, top: number, bottom: number, shown:
 			markShownRows(child, placed, top, bottom, shown);
 			continue;
 		}
-		const rows = child instanceof TextBlock ? rowCount(selectableText(child, true)) : placed.height;
+		const rows = child instanceof TextBlock ? selectableText(child, true).rows : placed.height;
 		for (let y = Math.max(top, placed.y); y < Math.min(bottom, placed.y + rows); y++) {
 			if (!(child instanceof AnsiComponentElement) || showsContent(child, placed, y)) shown[y - top] = 1;
 		}
@@ -1081,13 +1117,14 @@ function highlightText(
 	buffer: CellBuffer,
 	rowShift: number,
 ): void {
-	const { layout, ranges } = text;
-	const endLine = Math.min(clip.y + clip.height - rect.y, rowCount(text));
+	const { layout, ranges, rows } = text;
+	const endLine = Math.min(clip.y + clip.height - rect.y, rows);
 	for (let line = Math.max(clip.y - rect.y, layout.lineIndexAt(from)); line < endLine; line++) {
 		const row = layout.lines[line]!;
 		if (row.start >= to) break;
+		const rowEnd = rowEllipsis(leaf, layout, line, text.width)?.cut ?? row.end;
 		let x = rect.x;
-		for (let index = layout.graphemeIndexAt(row.start); layout.graphemeStart(index) < row.end; index++) {
+		for (let index = layout.graphemeIndexAt(row.start); layout.graphemeStart(index) < rowEnd; index++) {
 			const offset = layout.graphemeStart(index);
 			if (offset >= to) break;
 			const width = layout.graphemeWidth(index);

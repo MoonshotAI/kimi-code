@@ -4,7 +4,7 @@ import type { CellBuffer } from "./cell-buffer.ts";
 import { forEachVisibleChild, type TuiDocument } from "./document.ts";
 import { Box, type Element, layoutSymbol, type Rect } from "./element.ts";
 import { Image } from "./image.ts";
-import { inDocumentFrame, selectableText, TextBlock, textSweepSymbol } from "./text.ts";
+import { inDocumentFrame, rowEllipsis, selectableText, TextBlock, textSweepSymbol } from "./text.ts";
 
 /**
  * Text of a leaf that a highlight covers, wherever the leaf is laid out: UTF-16 offsets into the text of a TextBlock, or
@@ -68,10 +68,9 @@ function paintLeaf(element: Element, rect: Rect, clip: Rect, bound: Rect, paint:
 
 /** Paints the ranges over the graphemes of a TextBlock, at the cells paintText puts them in. */
 function paintText(block: TextBlock, ranges: readonly HighlightRange[], rect: Rect, clip: Rect, paint: Paint): void {
-	const { layout } = selectableText(block, true);
+	const { layout, rows } = selectableText(block, true);
 	if (layout.text === "") return;
-	const ellipsis = block[layoutSymbol].style.textOverflow === "ellipsis";
-	const endLine = Math.min(layout.lines.length, clip.y + clip.height - rect.y);
+	const endLine = Math.min(rows, clip.y + clip.height - rect.y);
 	let index = Math.max(0, clip.y - rect.y);
 	if (index >= endLine) return;
 	const firstStart = layout.lines[index]!.start;
@@ -80,13 +79,12 @@ function paintText(block: TextBlock, ranges: readonly HighlightRange[], rect: Re
 	for (; index < endLine && next < ranges.length; index++) {
 		const line = layout.lines[index]!;
 		if (ranges[next]!.start >= line.end) continue;
-		const cut = ellipsis && line.width > rect.width ? rect.width - 1 : Number.POSITIVE_INFINITY;
+		const shownEnd = rowEllipsis(block, layout, index, rect.width)?.cut ?? line.end;
 		const y = rect.y + index;
 		let x = 0;
-		for (let grapheme = layout.graphemeIndexAt(line.start); layout.graphemeStart(grapheme) < line.end; grapheme++) {
+		for (let grapheme = layout.graphemeIndexAt(line.start); layout.graphemeStart(grapheme) < shownEnd; grapheme++) {
 			const width = layout.graphemeWidth(grapheme);
 			if (width === 0) continue;
-			if (x + width > cut) break;
 			const offset = layout.graphemeStart(grapheme);
 			while (next < ranges.length && ranges[next]!.end <= offset) next++;
 			for (let covering = next; covering < ranges.length && ranges[covering]!.start <= offset; covering++) {

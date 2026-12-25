@@ -341,6 +341,105 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 		}
 	});
 
+	it("sends the pointer events over the ellipsis of a lineClamp to the text it cuts, and none over the rows it hides to the spans in them, as Chrome does", async () => {
+		const screen = new Screen(12, 3);
+		const command = new Span("npm test\nnpm run lint");
+		const text = block("");
+		text.append(command);
+		Object.assign(text.style, { lineClamp: 1, flexGrow: 1 });
+		const tall = new Box();
+		Object.assign(tall.style, { width: 1, height: 3 });
+		const names = new Map<Element, string>([
+			[command, "command"],
+			[text, "text"],
+		]);
+		const clicks: string[] = [];
+		try {
+			await screen.show(new VStack([{ component: mounted(row(text, tall)), basis: 3, shrink: 0 }]));
+			assert.deepStrictEqual(screen.tui.screen(), ["npm test…", "", ""]);
+			const hover = hovers(command);
+			record(clicks, "root", screen.root, names, { types: ["click"] });
+
+			await screen.input(move([2, 1]), move([8, 0]), move([9, 0]), move([4, 2]));
+			assert.deepStrictEqual(hover, ["enter", "leave"]);
+			for (const cell of [[8, 0], [2, 1], [9, 0]] as const) await screen.click(cell);
+			assert.deepStrictEqual(clicks, ["root click command 8,0 1", "root click text 2,1 1", "root click text 9,0 1"]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("lights the ellipsis of a lineClamp with the text it cuts while a press on the ellipsis holds that text", async () => {
+		const screen = new Screen(12, 2);
+		const command = new Span("npm test\nnpm run lint");
+		command.addEventListener("pointerdown", () => (command.style.backgroundColor = rgbColor(200, 0, 0)));
+		command.addEventListener("pointerup", () => (command.style.backgroundColor = undefined));
+		const text = block("");
+		text.append(command);
+		text.style.lineClamp = 1;
+		const looks = () => [0, 7, 8, 9].map((x) => screen.tui.cell(x, 0).bg.toString(16));
+		try {
+			await screen.show(new VStack([{ component: mounted(column(text)), basis: 2, shrink: 0 }]));
+			const [idle] = looks();
+			await screen.input(press([8, 0]));
+			assert.deepStrictEqual(looks(), ["c80000", "c80000", "c80000", idle]);
+			await screen.input(release([8, 0]));
+			assert.deepStrictEqual(looks(), [idle, idle, idle, idle]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("gives the ellipsis of a row to the last thing the row shows, as Chrome does: the span a cut ends in or right after, plain text, or the line break a lineClamp stops at", async () => {
+		const screen = new Screen(12, 5);
+		const cutAfter = new Span("aaaaaaaaa");
+		const cutBefore = new Span("bbbbb");
+		const afterSpan = block("");
+		afterSpan.append(cutAfter, cutBefore);
+		const afterPlain = block("ccccccccc");
+		afterPlain.append(new Span("bbbbb"));
+		for (const cut of [afterSpan, afterPlain]) {
+			Object.assign(cut.style, { width: 10, flexShrink: 0, textWrap: "nowrap", textOverflow: "ellipsis" });
+		}
+		const shown = new Span("npm test");
+		const plainBreak = block("");
+		plainBreak.append(shown, "\nnpm run lint");
+		const spanBreak = block("");
+		const breakSpan = new Span("\nnpm run lint");
+		spanBreak.append(new Span("npm test"), breakSpan);
+		const inside = new Span("abcdefgh\nnext");
+		const cutClamp = block("");
+		cutClamp.append(inside);
+		cutClamp.style.width = 6;
+		for (const clamped of [plainBreak, spanBreak, cutClamp]) clamped.style.lineClamp = 1;
+		const names = new Map<Element, string>([
+			[cutAfter, "a"],
+			[cutBefore, "b"],
+			[afterPlain, "plain"],
+			[plainBreak, "plain break"],
+			[breakSpan, "break span"],
+			[inside, "inside"],
+		]);
+		const clicks: string[] = [];
+		try {
+			const content = column(afterSpan, afterPlain, plainBreak, spanBreak, cutClamp);
+			await screen.show(new VStack([{ component: mounted(content), basis: 5, shrink: 0 }]));
+			assert.deepStrictEqual(screen.tui.screen(), ["aaaaaaaaa…", "ccccccccc…", "npm test…", "npm test…", "abcde…"]);
+			record(clicks, "root", screen.root, names, { types: ["click"] });
+
+			for (const cell of [[9, 0], [9, 1], [8, 2], [8, 3], [5, 4]] as const) await screen.click(cell);
+			assert.deepStrictEqual(clicks, [
+				"root click a 9,0 1",
+				"root click plain 9,1 1",
+				"root click plain break 8,2 1",
+				"root click break span 8,3 1",
+				"root click inside 5,4 1",
+			]);
+		} finally {
+			screen.stop();
+		}
+	});
+
 	it("sends the moves and the release of a press to whatever is under the pointer, in the top layer or not, as Chrome does without pointer capture", async () => {
 		const screen = new Screen(20, 6);
 		const text = block("drag over the menu");

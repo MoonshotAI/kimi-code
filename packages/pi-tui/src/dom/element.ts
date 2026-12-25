@@ -323,8 +323,24 @@ export interface TextBlockStyle extends FlexItemStyle, CharStyle {
 	 * ScrollView whose overflowX is "auto" scrolls to its end instead; see there.
 	 */
 	textWrap?: "wrap" | "nowrap";
-	/** "ellipsis" ends a row cut at the right edge with …, as CSS text-overflow: ellipsis does. */
+	/**
+	 * "ellipsis" ends a row cut at the right edge with …, as CSS text-overflow: ellipsis does. As in Chrome, the …
+	 * belongs to the text its row shows last: it takes the style of that text and the pointer events over it. It stands
+	 * for the rest of the row, which a selection that reaches it copies, and a search finds no match under it.
+	 */
 	textOverflow?: "clip" | "ellipsis";
+	/**
+	 * Shows at most this many rows of the text, as CSS line-clamp does. When more text follows the last row shown, that
+	 * row ends with an ellipsis, …, cut to leave room for it where it is too wide, and the text after it is neither
+	 * painted nor measured: the block is only as tall as the rows it shows, and as wide as them where its content sets
+	 * its width. The ellipsis follows the rules of the one of textOverflow, and belongs to the line break the row ends
+	 * at where the row keeps all its text, as in Chrome. It stands for all the text it hides, which a selection that
+	 * reaches it, or goes past the block, copies. Spans in the rows it hides get no pointer events.
+	 *
+	 * Unlike CSS, which sizes the block as if there were no ellipsis, the ellipsis counts toward the width the content
+	 * sets: a row that fits keeps its text whole, with the ellipsis after it.
+	 */
+	lineClamp?: number;
 }
 
 export interface SpanStyle extends CharStyle {
@@ -465,7 +481,7 @@ const OBSERVED_WITHIN = 2048;
 export class LayoutNode {
 	parent: Element | null = null;
 	children: readonly Element[] = NO_CHILDREN;
-	readonly style: ScrollStyle & CharStyle & Pick<TextBlockStyle, "textWrap" | "textOverflow"> = {};
+	readonly style: ScrollStyle & CharStyle & Pick<TextBlockStyle, "textWrap" | "textOverflow" | "lineClamp"> = {};
 	/** Relative to the parent's top left corner, as if the parent did not scroll; EMPTY_RECT while not laid out. */
 	rect: Rect = EMPTY_RECT;
 	/**
