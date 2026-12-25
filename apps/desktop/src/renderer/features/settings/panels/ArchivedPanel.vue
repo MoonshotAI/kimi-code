@@ -129,11 +129,11 @@ function archiveTime(iso: string): string {
     <p v-else class="panel-desc panel-desc--standalone">{{ t('settings.archivedDesc') }}</p>
 
     <div class="archive-toolbar">
-      <label class="archive-search-field">
+      <label class="settings-search-field">
         <Icon name="search" size="md" />
         <input
           v-model="archiveQuery"
-          class="archive-search"
+          class="settings-search-input archive-search"
           type="search"
           :aria-label="t('settings.archivedSearch')"
           :placeholder="t('settings.archivedSearch')"
@@ -205,6 +205,7 @@ function archiveTime(iso: string): string {
   </section>
 </template>
 
+<style scoped src="../search-field.css"></style>
 <style scoped>
 .panel-desc {
   margin: 0;
@@ -222,37 +223,6 @@ function archiveTime(iso: string): string {
   gap: var(--space-2);
   min-height: var(--space-8);
   margin-bottom: var(--space-4);
-}
-.archive-search-field {
-  display: flex;
-  flex: 1 1 auto;
-  align-items: center;
-  gap: var(--space-1-5);
-  min-width: 0;
-  height: var(--space-8);
-  padding: 0 10px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  background: var(--color-hover);
-  color: var(--color-text-faint);
-  font-size: var(--text-base);
-  line-height: 20px;
-  transition: border-color var(--duration-fast) var(--ease-out);
-}
-.archive-search-field:focus-within {
-  border-color: var(--color-accent);
-}
-.archive-search {
-  width: 100%;
-  min-width: 0;
-  border: none;
-  outline: none;
-  background: transparent;
-  font: inherit;
-  color: var(--color-text);
-}
-.archive-search::placeholder {
-  color: var(--color-text-faint);
 }
 .archive-sort,
 .archive-ws {
@@ -350,6 +320,6 @@ function archiveTime(iso: string): string {
 }
 @media (max-width: 640px) {
   .archive-toolbar { flex-direction: column; align-items: stretch; }
-  .archive-search-field { min-width: 0; }
+  .settings-search-field { min-width: 0; }
 }
 </style>
