@@ -5826,6 +5826,9 @@
           "branch": {
             "type": "string"
           },
+          "full_content": {
+            "type": "string"
+          },
           "outcome": {
             "$ref": "#/components/schemas/GetSessionsThreadsResponseOkPendingMessageReportOutcome"
           },
@@ -6616,6 +6619,9 @@
           },
           "title": {
             "minLength": 1,
+            "type": "string"
+          },
+          "turn_intro": {
             "type": "string"
           },
           "turn_progress": {
@@ -30101,6 +30107,9 @@
                             },
                             "title": {
                               "minLength": 1,
+                              "type": "string"
+                            },
+                            "turn_intro": {
                               "type": "string"
                             },
                             "turn_progress": {

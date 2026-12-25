@@ -361,6 +361,7 @@ export function toWireProjectThread(
     last_summary: thread.lastSummary,
     wait_reason: thread.waitReason === undefined ? undefined : toWireWaitReason(thread.waitReason),
     last_turn: thread.lastTurn === undefined ? undefined : toWireTurnEnd(thread.lastTurn),
+    turn_intro: thread.turnIntro,
     turn_progress: thread.turnProgress?.map((item) => ({ ...item })),
     wrap_up:
       thread.wrapUp === undefined
@@ -395,6 +396,7 @@ export function toWireMessageReport(
     step_count: report.stepCount,
     turn_number: report.turnNumber,
     branch: report.branch,
+    ...(report.fullContent === undefined ? {} : { full_content: report.fullContent }),
   };
 }
 

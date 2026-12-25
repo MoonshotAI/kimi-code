@@ -3,7 +3,7 @@ import type { ChatTurn, ContextCue, TaskNotification, ToolCall, TurnBlock, TurnF
 import type { ConversationRequestDebug } from '@moonshot-ai/app-core/conversation';
 import { isNotifyUserTool, normalizeToolName } from '@moonshot-ai/app-core/lib';
 import { isProjectLineTool, projectToolKind, sentMessage, type ProjectLineScope } from './chat/projectTools';
-import { stripAttachmentLinks } from '@moonshot-ai/app-composer/model';
+import { mayContainThreadLink, parseMentionLinks, stripAttachmentLinks } from '@moonshot-ai/app-composer/model';
 import { skillActivationsBubbleText } from '@moonshot-ai/app-composer/features/mention';
 
 export function userTurnDisplayText(turn: ChatTurn): string {
@@ -217,8 +217,13 @@ export function assistantRenderBlocks(turn: ChatTurn, options?: AssistantRenderO
   };
 
   const hasText = blocks.some((block) => block.kind === 'text' && block.text.trim().length > 0);
+  const steps: ToolCall[] = [];
 
   blocks.forEach((block, sourceIndex) => {
+    if (block.kind === 'tool' && options?.project !== undefined && projectToolKind(block.tool) === 'turnprogress') {
+      if (options.keepOrderAfterLines !== true) steps.push(block.tool);
+      return;
+    }
     if (block.kind === 'tool' && isProjectLineTool(block.tool, options?.project)) {
       const kind = projectToolKind(block.tool);
       if (kind === 'wrapup' && hasText) return;
@@ -280,6 +285,7 @@ export function assistantRenderBlocks(turn: ChatTurn, options?: AssistantRenderO
 
   flushRun();
   flushNotifications();
+  if (steps.length > 0) rendered.push({ kind: 'project', tools: steps, sourceIndex: Number.MAX_SAFE_INTEGER });
   return rendered;
 }
 
@@ -426,6 +432,18 @@ export function turnToMarkdown(turn: ChatTurn): string {
   return parts.join('\n\n');
 }
 
+function threadLinksAsNames(text: string): string {
+  if (!mayContainThreadLink(text)) return text;
+  let out = '';
+  let cursor = 0;
+  for (const match of parseMentionLinks(text)) {
+    if (match.attrs.kind !== 'thread') continue;
+    out += text.slice(cursor, match.start) + match.attrs.name;
+    cursor = match.end;
+  }
+  return out + text.slice(cursor);
+}
+
 export function turnTocTitle(turn: ChatTurn, t: (key: string) => string): string {
   if (turn.role === 'compaction') {
     return t(turn.compaction?.error === undefined ? 'conversation.compactedPlain' : 'conversation.compactionFailed');
@@ -435,7 +453,7 @@ export function turnTocTitle(turn: ChatTurn, t: (key: string) => string): string
     if (turn.skillActivations && turn.skillActivations.length > 0)
       return turn.skillActivations.map((act) => `/${act.name}`).join(' ');
     if (turn.pluginCommand) return `/${turn.pluginCommand.pluginId}:${turn.pluginCommand.commandName}`;
-    const text = stripAttachmentLinks(turn.text).trim().replaceAll(/\s+/g, ' ');
+    const text = threadLinksAsNames(stripAttachmentLinks(turn.text)).trim().replaceAll(/\s+/g, ' ');
     return text.length > 0 ? text : 'user';
   }
   const text = (turn.text || turn.thinking || '').trim().replaceAll(/\s+/g, ' ');

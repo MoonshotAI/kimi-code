@@ -179,12 +179,16 @@ export function useProjectTranscript(options: {
 
   const isHidden = (turn: ChatTurn): boolean => relevant.value && (isMerged(turn) || isEmptyForward(turn));
 
-  function gapStyle(turn: ChatTurn, index: number): { paddingTop: string } | undefined {
-    if (!relevant.value || index === 0) return undefined;
+  function previousOf(index: number): ChatTurn | undefined {
     const turns = options.turns();
     let before = index - 1;
     while (before > 0 && isHidden(turns[before]!)) before -= 1;
-    const previous = turns[before];
+    return turns[before];
+  }
+
+  function gapStyle(turn: ChatTurn, index: number): { paddingTop: string } | undefined {
+    if (!relevant.value || index === 0) return undefined;
+    const previous = previousOf(index);
     if (previous === undefined) return undefined;
     const top = linesOf(turn).top;
     const bottom = linesOf(previous).bottom;
@@ -195,6 +199,12 @@ export function useProjectTranscript(options: {
     if (apart(top) && previous.role === 'user') return { paddingTop: '12px' };
     if (turn.role === 'user') return { paddingTop: '18px' };
     return { paddingTop: turn.role === 'assistant' && top === 'text' && bottom === 'line' ? '4px' : '14px' };
+  }
+
+  function followsCard(turn: ChatTurn, index: number): boolean {
+    if (!relevant.value || index === 0 || turn.role !== 'assistant') return false;
+    const previous = previousOf(index);
+    return previous !== undefined && linesOf(previous).bottom === 'box';
   }
 
   function resolve(reference: string): { turnId: string; messageId: string } | undefined {
@@ -236,6 +246,7 @@ export function useProjectTranscript(options: {
     isMerged,
     isHidden,
     gapStyle,
+    followsCard,
     resolve,
     groupOf: (turn: ChatTurn): readonly ChatTurn[] | undefined => groups.value.leaders.get(turn),
     isBrief: (turn: ChatTurn): boolean => options.threadId() !== undefined && options.turns()[0] === turn,

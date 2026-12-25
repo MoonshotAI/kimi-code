@@ -321,5 +321,5 @@ function leaveTo(where: 'openThread' | 'viewChanges', threadId: string): void {
 </style>
 
 <style>
-.ui-menu.project-worktree-menu { width: 180px; z-index: var(--z-modal-dropdown); }
+.ui-menu.project-worktree-menu { width: max-content; min-width: 180px; max-width: min(320px, calc(100vw - 16px)); z-index: var(--z-modal-dropdown); }
 </style>
