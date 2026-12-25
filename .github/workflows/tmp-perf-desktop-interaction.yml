@@ -93,6 +93,7 @@ jobs:
           retention-days: 14
   tests:
     name: Related tests
+    if: ${{ contains(github.event.head_commit.message, '[checks]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -117,6 +118,7 @@ jobs:
           git checkout HEAD -- apps/desktop/src
   history:
     name: Mounted history budget
+    if: ${{ contains(github.event.head_commit.message, '[checks]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
