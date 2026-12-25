@@ -177,7 +177,7 @@ function sigtermIgnoringProcess(): {
 }
 async function processContext(
   proc: IHostProcess,
-  task?: { bashTaskTimeoutS?: number; killGracePeriodMs?: number; bashAutoBackgroundOnTimeout?: boolean },
+  task?: { bashTaskTimeoutS?: number; killGracePeriodMs?: number },
 ): Promise<TestAgentContext> {
   return openTestAgent(
     execEnvServices({ processRunner: { spawn: async () => proc } }),
@@ -608,25 +608,6 @@ describe('AgentTaskService', () => {
       expect(ctx.get(IAgentTaskService).getTask(handler.taskId)?.status).toBe('running');
       expect(pending.killSpy).not.toHaveBeenCalled();
       await ctx.get(IAgentTaskService).stop(handler.taskId);
-    } finally {
-      await ctx.dispose();
-    }
-  });
-
-  it('kills a foreground task on timeout when auto-background is not enabled', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const pending = pendingProcess();
-    const ctx = await processContext(pending.proc, { bashAutoBackgroundOnTimeout: false });
-    try {
-      const handler = startBashTask(ctx, { command: 'sleep', description: 'demo', run_in_background: false, timeout: 1 });
-      await pending.started;
-      await vi.advanceTimersByTimeAsync(999);
-      expect(ctx.get(IAgentTaskService).getTask(handler.taskId)?.status).toBe('running');
-      expect(pending.killSpy).not.toHaveBeenCalled();
-      await vi.advanceTimersByTimeAsync(1);
-      expect(pending.killSpy).toHaveBeenCalledWith('SIGTERM');
-      await handler.wait();
-      expect(ctx.get(IAgentTaskService).getTask(handler.taskId)?.status).toBe('timed_out');
     } finally {
       await ctx.dispose();
     }

@@ -49,9 +49,8 @@
 - `timeout`：超时时间（毫秒）；前台默认 60 秒、最长 5 分钟
 - `run_in_background`：是否以后台任务运行；后台任务默认无超时（传入 `timeout` 秒数可设置后台限时，最长 24 小时）
 - `description`：后台任务描述，`run_in_background=true` 时必填
-- `disable_timeout`：兼容保留参数；后台任务默认已无超时，设 `true` 仅用于覆盖配置的 `bash_task_timeout_s` 超时限制
 
-前台模式会阻塞当前轮次，直到命令结束或超时；命令运行期间，TUI 会把 stdout 和 stderr 流式显示在正在运行的 `Bash` 工具卡片中。前台命令超时后默认不会被终止，而是转为后台任务继续运行（后台默认无超时）；如需恢复超时即终止的行为，将 `[background]` 的 [`bash_auto_background_on_timeout`](../configuration/config-files.md#background) 设为 `false`。如需给后台任务设置默认超时，可通过 [`bash_task_timeout_s`](../configuration/config-files.md#background) 配置秒数（缺省或 `0` = 无超时）。后台模式立即返回任务 ID，任务结束时自动通知 Agent。每次执行都会在子进程环境中注入当前会话的 `KIMI_CODE_SESSION_ID` 与所属工作区的 `KIMI_CODE_WORKSPACE_ID`。stdin 始终被关闭，交互式命令会立即收到 EOF。任务被停止或命中显式配置的后台超时时采用两阶段终止策略（SIGTERM → 5 秒宽限期 → SIGKILL），确保进程可靠结束。在 macOS 和 Linux 上，命令用 `&` 或 `nohup` 留下的进程可以在会话期间继续运行，关闭、归档或删除会话以及退出 Kimi Code 时会以同样的方式结束；把 [`keep_alive_on_exit`](../configuration/config-files.md#background) 设为 `true` 可保留它们。Windows 平台默认使用 Git Bash。
+前台模式会阻塞当前轮次，直到命令结束或超时；命令运行期间，TUI 会把 stdout 和 stderr 流式显示在正在运行的 `Bash` 工具卡片中。前台命令超时后会转为后台任务继续运行而非终止（后台默认无超时）。如需给后台任务设置默认超时，可通过 [`bash_task_timeout_s`](../configuration/config-files.md#background) 配置秒数（缺省或 `0` = 无超时）。后台模式立即返回任务 ID，任务结束时自动通知 Agent。每次执行都会在子进程环境中注入当前会话的 `KIMI_CODE_SESSION_ID` 与所属工作区的 `KIMI_CODE_WORKSPACE_ID`。stdin 始终被关闭，交互式命令会立即收到 EOF。任务被停止或命中显式配置的后台超时时采用两阶段终止策略（SIGTERM → 5 秒宽限期 → SIGKILL），确保进程可靠结束。在 macOS 和 Linux 上，命令用 `&` 或 `nohup` 留下的进程可以在会话期间继续运行，关闭、归档或删除会话以及退出 Kimi Code 时会以同样的方式结束；把 [`keep_alive_on_exit`](../configuration/config-files.md#background) 设为 `true` 可保留它们。Windows 平台默认使用 Git Bash。
 
 ## 网络类
 
@@ -135,7 +134,9 @@ Agent 任务默认 2 小时超时，可通过 `config.toml` 的 `[subagent] time
 
 swarm mode 开启期间，`AgentSwarm` 会自动放行。权限规则只能按工具名 `AgentSwarm` 匹配，不支持 `AgentSwarm(swarm)` 这类参数模式。
 
-默认情况下，本工具会逐步提升并发且不设上限：立即启动 5 个 subagent，之后每 700 毫秒再启动 1 个。将 `KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY` 设为正整数可限制同时运行的 subagent 数量，不设置则不限制。若设置为非正整数的值，本次 AgentSwarm 调用会立即失败。
+`AgentSwarm` 先启动 1 个 subagent，让后续请求可以复用已缓存的提示词前缀。它首次收到模型流式输出时立即启动第 2 个；若提前失败则立即启动后续 subagent；若 10 秒内未收到输出也未结束，则在第 10 秒启动第 2 个。之后每 700 毫秒再启动 1 个。即使在预热期间遇到供应商限流，`AgentSwarm` 也会切换到重试调度。
+
+将 `KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY` 设为正整数可限制同时运行的 subagent 数量，不设置则不限制。若设置为非正整数的值，本次 `AgentSwarm` 调用会立即失败。
 
 **`AskUserQuestion`** 以结构化多选题的形式向用户提问，适用于需要消歧或选择方案的场景。`questions` 参数接受 1–4 道题，每道题需提供 `question`（以 `?` 结尾）、`options`（2–4 个选项，每项含 `label` 和 `description`）以及可选的 `header`（最多 12 字符）和 `multi_select`（默认 false）。系统自动附加 "其他" 选项。在 Kimi Code for VS Code 中，包含多道题的提问支持 Back 导航，并在题目之间切换时保留已选择或自定义的答案。`background` 为 true 时启动后台问题任务并立即返回任务 ID；问题在本轮结束后仍保持待答，用户作答后答案会以通知形式直接送回 Agent。宿主未实现交互式提问能力时返回失败提示，Agent 应改为在文本回复中直接提问。
 

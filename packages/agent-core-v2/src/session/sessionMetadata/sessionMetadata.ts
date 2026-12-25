@@ -29,6 +29,7 @@ export interface SessionMeta {
   readonly cwd?: string;
   readonly environmentId?: string;
   readonly environmentCwd?: string;
+  readonly additionalDirs?: readonly string[];
   readonly forkedFrom?: string;
   readonly agents?: Readonly<Record<string, AgentMeta>>;
   readonly custom?: Record<string, unknown>;

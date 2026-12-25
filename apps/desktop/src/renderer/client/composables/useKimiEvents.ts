@@ -38,7 +38,6 @@ import { useOptimisticPrompts } from './useOptimisticPrompts';
 import { usePinnedOrdering } from './usePinnedOrdering';
 import { useSessionHost } from './useSessionHost';
 import { useSessionMutations } from './useSessionMutations';
-import { useSessionNavigation } from './useSessionSelection';
 import { useSessionWorkReconcile } from './useSessionWorkReconcile';
 import { useSideChat } from './useSideChat';
 import { useWorkspaceLifecycle } from './useWorkspaceLifecycle';
@@ -66,7 +65,7 @@ function createKimiEvents() {
   const { reconcileSessionWorkAfterReconnect } = useSessionWorkReconcile();
   const { refreshSkillsForRoots, hasFailedSkillsRefresh, forgetWorkspaceSkillRoots } = useWorkspaceSkillsRefresh();
   const { loadHostSessions, loadActiveHostModels, refreshActiveHostWorkspace } = useHostWorkspaceRefresh();
-  const { applyWorkspaceEvent } = useWorkspaceLifecycle(useSessionNavigation());
+  const { applyWorkspaceEvent } = useWorkspaceLifecycle();
 
   function applyEvent(event: ReturnType<typeof toAppEvent>, sessionId: string): void {
     if (event.type === 'sessionDeleted') {

@@ -26,7 +26,7 @@ import { openUrl } from '#/utils/open-url';
 
 import { CLICK_GUARD_MS } from './constant/terminal';
 import { currentTheme } from './theme';
-import { copySelection } from './utils/copy-selection';
+import { copySelection, copySelectionWithToast } from './utils/copy-selection';
 
 export type ActiveTuiRenderer = TuiMainScreen | TuiAltScreen | TuiDomScreen;
 
@@ -100,11 +100,14 @@ export function createInteractiveTui(options: InteractiveTuiOptions): ActiveTuiR
           .catch(() => {});
       },
       scrollToEndIndicator: () => currentTheme.fg('primary', ' ↓ Jump to bottom '),
-      copySelection,
+      copySelection: (text) =>
+        screen instanceof TuiDomScreen ? copySelectionWithToast(screen, text) : copySelection(text),
     };
-    return options.tuiDom === true
-      ? new TuiDomScreen(options.terminal, { ...fullscreenOptions, colorMode: CHALK_COLOR_MODES[chalk.level] })
-      : new TuiAltScreen(options.terminal, undefined, undefined, fullscreenOptions);
+    const screen =
+      options.tuiDom === true
+        ? new TuiDomScreen(options.terminal, { ...fullscreenOptions, colorMode: CHALK_COLOR_MODES[chalk.level] })
+        : new TuiAltScreen(options.terminal, undefined, undefined, fullscreenOptions);
+    return screen;
   }
   return new TuiMainScreen(options.terminal);
 }
@@ -545,7 +548,7 @@ class PersistentOverlayRegistry {
     const ops = this.ensureBoundOps(next);
     const stack = this.getStack(next);
     for (const record of this.entries) {
-      if (record.disposed) continue;
+      if (record.disposed || record.attachedRenderer === next) continue;
       record.liveHandle = ops.rawShowOverlay(record.component, record.options);
       const entry: TrackedOverlayEntry = { persistent: true, record };
       stack.push(entry);

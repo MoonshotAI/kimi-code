@@ -48,6 +48,7 @@ import type {
   AppMcpEntryContent,
   AppMcpParseResult,
   AppMcpServerLocator,
+  AppExportedPluginPackage,
   AppPluginCapabilities,
   AppPluginDiagnosticReportInput,
   AppPluginFsEntry,
@@ -135,6 +136,7 @@ import type {
   SessionGroupsPage,
   SessionsPage,
   BatchSessionResponse,
+  GitChangeScope,
   GitStatusEntry,
   GitStatusQuery,
   GitStatusBatchResult,
@@ -157,7 +159,7 @@ import type {
   SuggestFilesResult,
 } from '../types';
 import type { RcDeviceList } from '../../lib/rcDevicesApi';
-import { DaemonHttpClient, FORK_TIMEOUT_MS, type RestQuery } from './http';
+import { DaemonHttpClient, FORK_TIMEOUT_MS, type DaemonRequestOptions, type RestQuery } from './http';
 import { DaemonApiError, FileTooLargeError, isDaemonApiError } from '../errors';
 
 const HOST_READ_MAX_BYTES = 10_485_760;
@@ -318,6 +320,7 @@ import type {
   WirePluginMarketplaceResponse,
   WirePluginMcpToolCallResponse,
   WirePluginNetFetchResponse,
+  WirePluginPackageExportResponse,
   WirePluginSummary,
   WirePluginUiGovernance,
   WirePluginWorktreeCheckMergedResponse,
@@ -357,6 +360,10 @@ import type {
 } from './wire';
 import { DaemonEventSocket } from './ws';
 import type { ConversationTurnsPage } from '../../conversation/types';
+
+function cloudRead(options?: ReadRequestOptions): DaemonRequestOptions {
+  return { signal: options?.signal, cloud: options?.background ?? true };
+}
 
 function nonEmpty(value: string | undefined): string | undefined {
   return value === undefined || value.length === 0 ? undefined : value;
@@ -457,6 +464,7 @@ export interface DaemonKimiWebApiOptions {
   tracer?: Tracer;
   credentialStore?: CredentialStore;
   includeHosts?: boolean;
+  reachable?: Promise<void>;
 }
 
 export class DaemonKimiWebApi implements KimiWebApi {
@@ -470,6 +478,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
       identity: opts.identity,
       tracer: this.tracer,
       credentialStore: opts.credentialStore,
+      reachable: opts.reachable,
     });
   }
 
@@ -1779,6 +1788,21 @@ export class DaemonKimiWebApi implements KimiWebApi {
     };
   }
 
+  async exportPluginPackage(pluginId: string): Promise<AppExportedPluginPackage> {
+    const data = await this.http.get<WirePluginPackageExportResponse>(
+      `/plugins/${encodeURIComponent(pluginId)}/package`,
+      undefined,
+      { timeoutMs: 60_000 },
+    );
+    return {
+      pluginId: data.plugin_id,
+      version: data.version,
+      fileName: data.file_name,
+      zipBase64: data.zip_base64,
+      sizeBytes: data.size_bytes,
+    };
+  }
+
   getPluginAssetUrl(assetToken: string, assetPath: string): string {
     const cleanPath = assetPath.replace(/^\/+/, '');
     return buildRestUrl(
@@ -2107,6 +2131,16 @@ export class DaemonKimiWebApi implements KimiWebApi {
     if (input?.paths !== undefined) body['paths'] = input.paths;
     if (input?.includePullRequest !== undefined) body['include_pull_request'] = input.includePullRequest;
     if (input?.includeUntracked !== undefined) body['include_untracked'] = input.includeUntracked;
+    if (input?.includeFileDetails !== undefined) body['include_file_details'] = input.includeFileDetails;
+    if (input?.includeRepoOperation !== undefined) body['include_repo_operation'] = input.includeRepoOperation;
+    if (input?.commitLimit !== undefined) body['commit_limit'] = input.commitLimit;
+    if (input?.includeRefs !== undefined) body['include_refs'] = input.includeRefs;
+    if (input?.revision !== undefined) {
+      const revision: Record<string, unknown> = { scope: input.revision.scope };
+      if (input.revision.ref !== undefined) revision['ref'] = input.revision.ref;
+      if (input.revision.base !== undefined) revision['base'] = input.revision.base;
+      body['revision'] = revision;
+    }
     const data = await this.http.post<WireGitStatusResult>(
       `/sessions/${encodeURIComponent(sessionId)}/fs:git_status`,
       body,
@@ -2162,17 +2196,27 @@ export class DaemonKimiWebApi implements KimiWebApi {
   async getFileDiff(
     sessionId: string,
     path: string,
-    input?: { root?: string },
+    input?: { root?: string; scope?: GitChangeScope; ref?: string; base?: string; contextLines?: number; originalPath?: string },
     options?: ReadRequestOptions,
-  ): Promise<{ path: string; diff: string; truncated: boolean }> {
+  ): Promise<{ path: string; diff: string; truncated: boolean; binary?: boolean }> {
     const body: Record<string, unknown> = { path };
     if (input?.root !== undefined) body['root'] = input.root;
+    if (input?.scope !== undefined) body['scope'] = input.scope;
+    if (input?.ref !== undefined) body['ref'] = input.ref;
+    if (input?.base !== undefined) body['base'] = input.base;
+    if (input?.contextLines !== undefined) body['context_lines'] = input.contextLines;
+    if (input?.originalPath !== undefined) body['original_path'] = input.originalPath;
     const data = await this.http.post<WireDiffResult>(
       `/sessions/${encodeURIComponent(sessionId)}/fs:diff`,
       body,
       { ...options, background: options?.background ?? true },
     );
-    return { path: data.path, diff: data.diff, truncated: data.truncated ?? false };
+    return {
+      path: data.path,
+      diff: data.diff,
+      truncated: data.truncated ?? false,
+      ...(data.binary !== undefined ? { binary: data.binary } : {}),
+    };
   }
 
   getFileDownloadUrl(
@@ -2828,7 +2872,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     const data = await this.http.get<{ name: string; config: unknown }>(
       `/client-configs/${encodeURIComponent(name)}`,
       undefined,
-      { ...options, background: options?.background ?? true },
+      cloudRead(options),
     );
     return data.config ?? null;
   }
@@ -2841,7 +2885,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     const data = await this.http.get<{ name: string; item: AppResourceConfigItem | null }>(
       `/resource-configs/${encodeURIComponent(name)}`,
       { client_version: clientVersion },
-      { ...options, background: options?.background ?? true },
+      cloudRead(options),
     );
     return data.item ?? null;
   }

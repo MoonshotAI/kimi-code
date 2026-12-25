@@ -1,11 +1,14 @@
 import { createWriteStream } from 'node:fs';
-import { chmod, mkdir, readdir, stat } from 'node:fs/promises';
+import { chmod, mkdir, readdir, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
 import { type Entry, fromBuffer as yauzlFromBuffer } from 'yauzl';
+import { ZipFile } from 'yazl';
 
 import { Error2, ErrorCodes } from '#/errors';
+
+export const PLUGIN_EXPORT_MAX_BYTES = 20 * 1024 * 1024;
 
 const HTML_PREFIX_RE = /^(?:<!doctype\s+html\b|<html\b|<head\b|<body\b|<meta\b|<title\b|<script\b|<!--[\s\S]*?<html\b)/i;
 
@@ -205,4 +208,120 @@ async function isFile(p: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+export function shouldSkipPluginExportEntry(name: string): boolean {
+  if (
+    name === '.git' ||
+    name === 'node_modules' ||
+    name === '.DS_Store' ||
+    name === 'ui-secrets.json'
+  ) {
+    return true;
+  }
+  if (name === '.env') return true;
+  if (name.startsWith('.env.') && name !== '.env.example') return true;
+  return false;
+}
+
+function isWithinDirectory(candidate: string, root: string): boolean {
+  const rel = path.relative(root, candidate);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+export async function packPluginDirectoryToZip(
+  rootDir: string,
+  maxBytes = PLUGIN_EXPORT_MAX_BYTES,
+): Promise<Buffer> {
+  const rootReal = await realpath(rootDir);
+  const files: Array<{
+    readonly realPath: string;
+    readonly zipPath: string;
+    readonly mode: number;
+    readonly mtime: Date;
+  }> = [];
+
+  async function walk(
+    currentDir: string,
+    relPrefix: string,
+    activeAncestors: ReadonlySet<string>,
+  ): Promise<void> {
+    const entries = (await readdir(currentDir, { withFileTypes: true })).toSorted((a, b) =>
+      a.name.localeCompare(b.name),
+    );
+    for (const entry of entries) {
+      if (shouldSkipPluginExportEntry(entry.name)) continue;
+      const lexicalPath = path.join(currentDir, entry.name);
+      const zipPath = relPrefix.length > 0 ? `${relPrefix}/${entry.name}` : entry.name;
+      const targetReal = await realpath(lexicalPath).catch(() => undefined);
+      if (targetReal === undefined || !isWithinDirectory(targetReal, rootReal)) {
+        continue;
+      }
+      const targetStat = await stat(targetReal).catch(() => undefined);
+      if (targetStat === undefined) continue;
+      if (targetStat.isDirectory()) {
+        if (activeAncestors.has(targetReal)) continue;
+        const nextAncestors = new Set(activeAncestors);
+        nextAncestors.add(targetReal);
+        await walk(lexicalPath, zipPath, nextAncestors);
+      } else if (targetStat.isFile()) {
+        files.push({
+          realPath: targetReal,
+          zipPath,
+          mode: targetStat.mode,
+          mtime: targetStat.mtime,
+        });
+      }
+    }
+  }
+
+  await walk(rootReal, '', new Set([rootReal]));
+
+  const zip = new ZipFile();
+  for (const item of files) {
+    zip.addFile(item.realPath, item.zipPath, {
+      mtime: item.mtime,
+      mode: item.mode,
+    });
+  }
+  zip.end();
+
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+
+  await new Promise<void>((resolve, reject) => {
+    const stream = zip.outputStream;
+    let settled = false;
+    const fail = (err: Error): void => {
+      if (settled) return;
+      settled = true;
+      (stream as NodeJS.ReadableStream & { destroy?: () => void }).destroy?.();
+      reject(err);
+    };
+    zip.on('error', (err: Error) => fail(err));
+    stream.on('data', (chunk: Buffer | Uint8Array) => {
+      if (settled) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buf.byteLength;
+      if (totalBytes > maxBytes) {
+        fail(
+          new Error2(
+            ErrorCodes.FS_TOO_LARGE,
+            `Exported plugin package exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB limit`,
+            { details: { maxBytes } },
+          ),
+        );
+        return;
+      }
+      chunks.push(buf);
+    });
+    stream.on('error', (err: Error) => fail(err));
+    stream.on('end', () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    });
+  });
+
+  return Buffer.concat(chunks, totalBytes);
 }

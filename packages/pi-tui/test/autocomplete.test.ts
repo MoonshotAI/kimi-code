@@ -55,6 +55,16 @@ const getSuggestions = (
 ) => provider.getSuggestions(lines, cursorLine, cursorCol, { signal: new AbortController().signal, force });
 
 describe("CombinedAutocompleteProvider", () => {
+	it("lists the home directory for ~\\ on Windows", { skip: sep !== "\\" }, async () => {
+		const provider = new CombinedAutocompleteProvider([], tmpdir());
+		const values = async (line: string) =>
+			(await getSuggestions(provider, [line], 0, line.length, true))?.items.map((item) => item.value);
+
+		const listed = await values("~\\");
+		assert.ok(listed && listed.length > 0);
+		assert.deepStrictEqual(listed, await values("~/"));
+	});
+
 	describe("extractPathPrefix", () => {
 		it("extracts / from 'hey /' when forced", async () => {
 			const provider = new CombinedAutocompleteProvider([], "/tmp");

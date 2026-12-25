@@ -7,6 +7,7 @@ export interface HostFileStat {
   readonly isSymbolicLink?: boolean;
   readonly size: number;
   readonly mtimeMs?: number;
+  readonly dev?: number;
   readonly ino?: number;
   readonly mode?: number;
 }

@@ -1,3 +1,4 @@
+import { watch } from 'vue';
 import {
   buildAgentErrorNotice,
   isBusinessMembershipRevokedCode,
@@ -79,6 +80,30 @@ function createMainTurnLifecycle() {
   const { scheduleSessionRowRefresh } = useSessionMutations();
   const { isLocalManagedSession } = useSessionHost();
   const { confirm } = useConfirmDialog();
+
+  const promptedUnavailableModels = new Map<string, string>();
+
+  function maybePromptUnavailableModel(sessionId: string, model: string): void {
+    if (sessionId !== sessionsStore().activeSessionId) return;
+    if (promptedUnavailableModels.get(sessionId) === model) return;
+    promptedUnavailableModels.set(sessionId, model);
+    void confirm({
+      title: t('warnings.modelUnavailable.title'),
+      message: t('warnings.modelUnavailable.message', { model }),
+      confirmLabel: t('warnings.modelUnavailable.change'),
+      variant: 'primary',
+      action: () => openModelPicker(sessionId),
+    });
+  }
+
+  watch(
+    () => sessionsStore().activeSessionId,
+    (sessionId) => {
+      if (sessionId === undefined) return;
+      const model = sessionRuntimeStore().unavailableModelBySession[sessionId];
+      if (model !== undefined) maybePromptUnavailableModel(sessionId, model);
+    },
+  );
 
   const failedCompactionSettled = new Set<string>();
   const failedCompactionErrorDue = new Set<string>();
@@ -223,14 +248,11 @@ function createMainTurnLifecycle() {
       }
     }
     if (notice.code === 'model.not_configured') {
+      if (sessionRuntimeStore().unavailableModelBySession[sessionId] === undefined) {
+        promptedUnavailableModels.delete(sessionId);
+      }
       sessionRuntimeStore().unavailableModelBySession = { ...sessionRuntimeStore().unavailableModelBySession, [sessionId]: notice.title };
-      void confirm({
-        title: t('warnings.modelUnavailable.title'),
-        message: t('warnings.modelUnavailable.message', { model: notice.title }),
-        confirmLabel: t('warnings.modelUnavailable.change'),
-        variant: 'primary',
-        action: () => openModelPicker(sessionId),
-      });
+      maybePromptUnavailableModel(sessionId, notice.title);
       return;
     }
     if (notice.code === 'compaction.cancelled') {

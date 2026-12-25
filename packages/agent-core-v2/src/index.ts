@@ -199,6 +199,7 @@ import '#/features/providerCatalog/catalog/model/errors';
 export {
   MODEL_CATALOG_SECTION,
   ModelCatalogConfigSchema,
+  refreshesModelCatalogOnStart,
   type ModelCatalogConfig,
 } from '#/features/providerCatalog/config/configSection';
 export * from '#/features/providerCatalog/config/kosongConfig';
@@ -293,6 +294,8 @@ export * from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 export * from '#/session/sessionAgentProfileCatalog/agentProfileCatalogSeed';
 export * from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalogService';
 export * from '#/session/sessionInstructions/instructionsProvider';
+export * from '#/session/additionalDirs/additionalDirs';
+export * from '#/session/additionalDirs/sessionWarnings';
 export * from '#/session/projectInfo/projectInfo';
 export * from '#/session/workdir/workdir';
 export * from '#/project/projectDirs/projectDirs';
@@ -566,8 +569,8 @@ export * from '#/features/auth/authService';
 export * from '#/app/businessSystemPrompt/businessSystemPrompt';
 export * from '#/app/businessSystemPrompt/businessSystemPromptService';
 export * from '#/features/feedback/feedback';
-export * from '#/app/region/region';
-export * from '#/app/region/regionService';
+export * from '#/features/serviceRegion/serviceRegion';
+export * from '#/features/serviceRegion/service';
 export * from '#/features/web/config/configSection';
 export * from '#/features/web/app/webSearch/webSearch';
 export * from '#/features/web/app/webSearch/webSearchService';
@@ -620,6 +623,7 @@ export * from '#/agent/contextMemory/loopEventFold';
 export * from '#/agent/contextMemory/messageId';
 export * from '#/agent/contextMemory/types';
 export * from '#/features/reminder/reminderService';
+export * from '#/features/reminder/hashStateFold';
 export * from '#/features/reminder/systemReminder';
 export * from '#/features/reminder/types';
 export * from '#/features/dateChange/dateChange';
@@ -631,6 +635,8 @@ export * from '#/features/tokenCounting/flag';
 export * from '#/features/plugin/agent/agentPlugin';
 export * from '#/features/plugin/agent/agentPluginOps';
 export * from '#/features/plugin/agent/agentPluginService';
+export * from '#/features/plugin/agent/pluginInstructionsReminder';
+export * from '#/features/skill/skillsCatalogReminder';
 export * from '#/agent/changeNotifier/changeNotifier';
 export * from '#/agent/changeNotifier/changeNotifierOps';
 export * from '#/agent/changeNotifier/changeNotifierService';
@@ -703,8 +709,12 @@ export * from '#/agent/profile/missingModel';
 export * from '#/agent/profile/profile';
 export * from '#/agent/profile/profileService';
 export * from '#/agent/profile/context';
+export * from '#/agent/environmentBinding/environmentSnapshotReminder';
+export * from '#/agent/environmentBinding/workspaceDirsReminder';
+export * from '#/agent/agentsMdReminder/agentsMdContextReminder';
 export * from '#/agent/prompt/messageContent';
 export * from '#/agent/prompt/promptEvents';
+export * from '#/agent/prompt/mentionTag';
 export * from '#/agent/prompt/promptMetadataText';
 export * from '#/agent/replayBuilder/types';
 export * from '#/agent/replayBuilder/fold';

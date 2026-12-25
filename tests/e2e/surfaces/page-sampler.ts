@@ -60,6 +60,7 @@ export interface PageSample {
   readonly wheeled: number;
   readonly searches: number;
   readonly sends: number;
+  readonly answering: boolean;
   readonly rows: readonly SampledRow[];
   readonly areas: readonly SampledArea[];
 }
@@ -95,6 +96,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   const PASSING = '[data-worktree-create-block], .composer-placeholder-overlay, .sending-placeholder, .se .act, .msg-time, .a-time, svg';
   const SCROLLS = '.jump-pill, .conversation-toc';
   const CHANGES = '.sif-diff-button';
+  const ANSWERING = '.dock-approval button:disabled, .dock-question [aria-busy="true"]';
   const NO_TEXTS: readonly SampledText[] = [];
   const AREAS: readonly (readonly [name: string, selector: string])[] = [
     ['popup', '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], .ui-menu-floating'],
@@ -216,12 +218,13 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
 
   const endless = (animation: Animation): boolean => animation.effect?.getComputedTiming().iterations === Infinity;
   const targetOf = (animation: Animation): Element | null => (animation.effect instanceof KeyframeEffect ? animation.effect.target : null);
+  const onElement = (animation: Animation): boolean => animation.effect instanceof KeyframeEffect && animation.effect.pseudoElement === null;
 
   const readTexts = (root: Element): readonly SampledText[] => {
     const texts: SampledText[] = [];
     const area = areaOf(root);
     const nested = AREAS.filter(([name]) => name !== area).map(([, selector]) => selector).join(', ');
-    const pulsing = new Set(document.getAnimations().filter(endless).map(targetOf));
+    const pulsing = new Set(document.getAnimations().filter((animation) => endless(animation) && onElement(animation)).map(targetOf));
     const walk = (element: Element, above: number, slot: string): void => {
       const style = getComputedStyle(element);
       if (style.display === 'none') return;
@@ -330,6 +333,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
       wheeled: Math.round(wheeled),
       searches,
       sends,
+      answering: [...document.querySelectorAll(ANSWERING)].some((element) => element.getClientRects().length > 0),
       rows,
       areas: sampleAreas(),
     };

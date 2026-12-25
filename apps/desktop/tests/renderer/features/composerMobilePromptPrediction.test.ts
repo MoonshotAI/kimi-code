@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick, type App, type Ref } from 'vue';
+import { createApp, h, nextTick, provide, ref as vueRef, type App, type Ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 interface PredictionStub {
@@ -19,6 +19,55 @@ const clientState = vi.hoisted(() => ({
   acceptPromptPrediction: vi.fn(),
 }));
 
+vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables')>()),
+    useSessionModes: () => ({
+      planMode: vue.ref(false),
+      planArmed: vue.ref(false),
+      swarmMode: vue.ref(false),
+      towerMode: vue.ref(false),
+      goalMode: vue.ref(false),
+      toggleGoalMode: vi.fn(),
+      togglePlanMode: vi.fn(),
+      toggleSwarmMode: vi.fn(),
+      toggleTowerMode: vi.fn(),
+    }),
+    useSessionPermission: () => ({ setPermission: vi.fn() }),
+    useConversationStatus: () => ({ status: vue.ref({}) }),
+    useModelProvider: () => ({ models: vue.ref([]), recentModelIds: vue.ref([]) }),
+    useActiveSkills: () => ({ skills: vue.ref([]), skillsLoaded: vue.ref(true) }),
+    useModelSwitching: () => ({ setThinking: vi.fn(), selectModel: vi.fn() }),
+    useQueuedPrompts: () => ({ queued: vue.ref([]) }),
+    usePromptPipeline: () => ({ uploadImage: vi.fn() }),
+    useChatGate: () => ({ chatGateVerdict: vue.ref(null) }),
+    usePromptPrediction: () => ({
+      promptPrediction: clientState.promptPrediction,
+      promptPredictionHasTurn: vue.ref(true),
+      acceptPromptPrediction: clientState.acceptPromptPrediction,
+      handlePromptPredictionInput: vi.fn(),
+      handlePromptPredictionSubmit: vi.fn(),
+    }),
+    useSessionActivity: () => ({
+      activity: clientState.activity,
+      working: vue.ref(false),
+      isStartingFirstPrompt: vue.ref(false),
+      inFlight: vue.ref(false),
+    }),
+    useActiveSession: () => ({ activeSessionEnvironment: vue.ref('local'), activeSessionId: clientState.activeSessionId }),
+    useConversationViews: () => ({ goal: vue.ref(null), activationBadges: vue.ref([]) }),
+  };
+});
+vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/stores')>()),
+    configStore: () => vue.reactive({ experimentalFlags: vue.ref({ prompt_prediction: true }) }),
+    warningsStore: () => vue.reactive({ pushWarning: vi.fn() }),
+    modeStore: () => vue.reactive({ thinking: vue.ref('high') }),
+  };
+});
 vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const vue = await import('vue');
@@ -27,48 +76,11 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
   clientState.activity = vue.ref('idle');
   return {
     ...actual,
-    useKimiWebClient: () => ({
-      activeSessionId: clientState.activeSessionId,
-      activity: clientState.activity,
-      working: vue.ref(false),
-      activeSessionEnvironment: vue.ref('local'),
-      isStartingFirstPrompt: vue.ref(false),
-      inFlight: vue.ref(false),
-      queued: vue.ref([]),
-      uploadImage: vi.fn(),
-      status: vue.ref({}),
-      thinking: vue.ref('high'),
-      planMode: vue.ref(false),
-      planArmed: vue.ref(false),
-      swarmMode: vue.ref(false),
-      towerMode: vue.ref(false),
-      goalMode: vue.ref(false),
-      goal: vue.ref(null),
-      activationBadges: vue.ref([]),
-      models: vue.ref([]),
-      recentModelIds: vue.ref([]),
-      skills: vue.ref([]),
-      skillsLoaded: vue.ref(true),
-      chatGateVerdict: vue.ref(null),
-      experimentalFlags: vue.ref({ prompt_prediction: true }),
-      promptPrediction: clientState.promptPrediction,
-      promptPredictionHasTurn: vue.ref(true),
-      acceptPromptPrediction: clientState.acceptPromptPrediction,
-      handlePromptPredictionInput: vi.fn(),
-      handlePromptPredictionSubmit: vi.fn(),
-      notify: vi.fn(),
-      toggleGoalMode: vi.fn(),
-      togglePlanMode: vi.fn(),
-      toggleSwarmMode: vi.fn(),
-      toggleTowerMode: vi.fn(),
-      setThinking: vi.fn(),
-      setPermission: vi.fn(),
-      selectModel: vi.fn(),
-    }),
   };
 });
 
 import { createKimiI18n } from '../../../src/renderer/i18n';
+import { MobilePredictionHostKey } from '../../../src/renderer/client/contracts';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client';
 import { createFakeKimiWebApi, showOnlyWorkspace } from '../../../src/renderer/client/testing';
 import Composer from '../../../src/renderer/features/composer/Composer.vue';
@@ -209,6 +221,41 @@ describe('mobile prompt prediction', () => {
     expect(editorDom().getAttribute('aria-placeholder')).toBe('输入消息…');
   });
 
+  it('teleports the chip into the dock host above the workbar when provided', async () => {
+    mobileViewport = true;
+    Object.defineProperty(window.navigator, 'userAgent', {
+      configurable: true,
+      value: IPHONE_UA,
+    });
+    clientState.promptPrediction.value = makePrediction('合了吧');
+    const outer = document.createElement('div');
+    const hostEl = document.createElement('div');
+    hostEl.className = 'dock-pred-host';
+    const workbar = document.createElement('div');
+    workbar.className = 'dock-workbar';
+    outer.append(hostEl, workbar);
+    document.body.append(outer);
+
+    app = createApp({
+      setup() {
+        provide(MobilePredictionHostKey, vueRef(hostEl));
+        return () => h(Composer, {
+          onSubmit: (payload: { text: string }) => { submits.push(payload.text); },
+        });
+      },
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    await nextTick();
+
+    expect(hostEl.querySelector('.m-pred-chip')?.textContent).toContain('合了吧');
+    expect(hostEl.nextElementSibling).toBe(workbar);
+
+    app.unmount();
+    app = undefined;
+    outer.remove();
+  });
+
   it('fills the editor without submitting when the chip is clicked', async () => {
     mobileViewport = true;
     clientState.promptPrediction.value = makePrediction('跑一下测试');
@@ -224,6 +271,7 @@ describe('mobile prompt prediction', () => {
     expect(editorDom().textContent).toBe('跑一下测试');
     expect(chip()).toBeNull();
     expect(submits).toEqual([]);
+    expect(document.activeElement).toBe(document.body);
   });
 
   it('stops showing a dismissed prediction when the editor gains focus, and shows the next prediction', async () => {

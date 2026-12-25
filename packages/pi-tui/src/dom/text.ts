@@ -8,6 +8,7 @@ import {
 	boxAround,
 	type CanvasHooks,
 	type CharStyle,
+	type Cursor,
 	dropLostFocus,
 	Element,
 	hooksSymbol,
@@ -19,6 +20,7 @@ import {
 	type Rect,
 	rootOf,
 	type SpanStyle,
+	selectableWithin,
 	styleChangedSymbol,
 	type TextBlockStyle,
 } from "./element.ts";
@@ -31,7 +33,9 @@ interface RunStyle {
 	readonly bg: number;
 	readonly attrs: number;
 	readonly link: string;
+	readonly href: string;
 	readonly userSelect: BoxStyle["userSelect"];
+	readonly cursor: Cursor | undefined;
 }
 
 // A class rather than an object literal: V8 shares hidden classes between literals that have as many properties and
@@ -97,7 +101,7 @@ class BlockContent implements CanvasHooks {
 	}
 }
 
-const UNSTYLED: RunStyle = { fg: 0, bg: 0, attrs: 0, link: "", userSelect: undefined };
+const UNSTYLED: RunStyle = { fg: 0, bg: 0, attrs: 0, link: "", href: "", userSelect: undefined, cursor: undefined };
 
 export const TEXT_ATTRIBUTES: readonly (readonly [keyof TextAttributes, number])[] = [
 	["bold", CellAttr.Bold],
@@ -113,7 +117,7 @@ export const TAB_WIDTH = 3;
 
 function resolveStyle(
 	outer: RunStyle,
-	style: CharStyle & Pick<BoxStyle, "userSelect">,
+	style: CharStyle & Pick<BoxStyle, "userSelect" | "cursor">,
 	href: string | undefined,
 ): RunStyle {
 	let attrs = outer.attrs;
@@ -125,17 +129,21 @@ function resolveStyle(
 	const bg =
 		style.backgroundColor === undefined ? outer.bg : backgroundOver(cellColor(style.backgroundColor), outer.bg);
 	const link = href ? linkOpening(href) : outer.link;
+	const url = href || outer.href;
 	const userSelect = style.userSelect ?? outer.userSelect;
+	const cursor = href ? (style.cursor ?? "auto") : (style.cursor ?? outer.cursor);
 	if (
 		fg === outer.fg &&
 		bg === outer.bg &&
 		attrs === outer.attrs &&
 		link === outer.link &&
-		userSelect === outer.userSelect
+		url === outer.href &&
+		userSelect === outer.userSelect &&
+		cursor === outer.cursor
 	) {
 		return outer;
 	}
-	return { fg, bg, attrs, link, userSelect };
+	return { fg, bg, attrs, link, href: url, userSelect, cursor };
 }
 
 function linkOpening(url: string): string {
@@ -444,6 +452,7 @@ class RowCells implements ParsedLine {
 	bg = new Uint32Array(0);
 	attrs = new Uint8Array(0);
 	readonly links: string[] = [];
+	readonly hrefs: string[] = [];
 	readonly cursorColumn = null;
 
 	reserve(width: number): void {
@@ -454,17 +463,19 @@ class RowCells implements ParsedLine {
 		this.attrs = new Uint8Array(size);
 	}
 
-	set(x: number, char: string, fg: number, bg: number, attrs: number, link: string): void {
+	set(x: number, char: string, fg: number, bg: number, attrs: number, link: string, href: string): void {
 		this.chars[x] = char;
 		this.fg[x] = fg;
 		this.bg[x] = bg;
 		this.attrs[x] = attrs;
 		this.links[x] = link;
+		this.hrefs[x] = href;
 	}
 
 	setGrapheme(x: number, grapheme: string, width: number, style: RunStyle): void {
-		this.set(x, grapheme, style.fg, style.bg, style.attrs, style.link);
-		for (let cell = 1; cell < width; cell++) this.set(x + cell, CONTINUATION, style.fg, style.bg, style.attrs, style.link);
+		const { fg, bg, attrs, link, href } = style;
+		this.set(x, grapheme, fg, bg, attrs, link, href);
+		for (let cell = 1; cell < width; cell++) this.set(x + cell, CONTINUATION, fg, bg, attrs, link, href);
 	}
 }
 
@@ -512,7 +523,7 @@ function paintText(content: BlockContent, layout: TextLayout, context: PaintCont
 			}
 		}
 		row.width = fill === 0 ? x : Math.max(x, context.width);
-		for (let cell = x; cell < row.width; cell++) row.set(cell, SPACE, 0, fill, 0, "");
+		for (let cell = x; cell < row.width; cell++) row.set(cell, SPACE, 0, fill, 0, "", "");
 		context.writeLine(row, 0, y);
 	}
 }
@@ -572,12 +583,48 @@ export function isTextSelectable(block: TextBlock, renderedOffset: number): bool
 	const content = block[contentSymbol];
 	if (content.stale) flatten(content);
 	const own = content.runs[runIndexAt(content.runs, renderedOffset)]?.style.userSelect;
-	if (own !== undefined) return own !== "none";
-	for (let parent = block.parent; parent; parent = parent.parent) {
-		const inherited = parent[layoutSymbol].style.userSelect;
-		if (inherited !== undefined) return inherited !== "none";
-	}
-	return true;
+	return own !== undefined ? own !== "none" : selectableWithin(block.parent);
+}
+
+export interface TextHit {
+	readonly onText: boolean;
+	readonly cursor: Cursor | undefined;
+	readonly hasLink: boolean;
+	readonly selectable: boolean;
+}
+
+const OFF_TEXT: TextHit = { onText: false, cursor: undefined, hasLink: false, selectable: false };
+
+export function textCursorAt(block: TextBlock, localX: number, localY: number): TextHit {
+	const { width } = block.getBoundingClientRect();
+	if (width <= 0 || localX < 0 || localX >= width || localY < 0) return OFF_TEXT;
+	return withTemporaryText(() => {
+		const content = block[contentSymbol];
+		const layout = layOut(content, width);
+		const row = layout.lines[localY];
+		if (localY < 0 || localY >= layout.lines.length || !row) return OFF_TEXT;
+		const ellipsis = block[layoutSymbol].style.textOverflow === "ellipsis" && row.width > width;
+		const cut = ellipsis ? width - 1 : width;
+		let x = 0;
+		for (let index = layout.graphemeIndexAt(row.start); layout.graphemeStart(index) < row.end; index++) {
+			const gWidth = layout.graphemeWidth(index);
+			if (ellipsis && x + gWidth > cut) {
+				if (localX !== x || cut < 0) return OFF_TEXT;
+				return hitAt(content, layout.graphemeStart(index), block);
+			}
+			if (!ellipsis && x + gWidth > width) return OFF_TEXT;
+			if (localX < x + gWidth) return hitAt(content, layout.graphemeStart(index), block);
+			x += gWidth;
+		}
+		return OFF_TEXT;
+	});
+}
+
+function hitAt(content: BlockContent, offset: number, block: TextBlock): TextHit {
+	const run = content.runs[runIndexAt(content.runs, offset)]?.style;
+	if (!run) return OFF_TEXT;
+	const selectable = run.userSelect !== undefined ? run.userSelect !== "none" : selectableWithin(block.parent);
+	return { onText: true, cursor: run.cursor, hasLink: run.href !== "", selectable };
 }
 
 /**

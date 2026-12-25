@@ -10,6 +10,8 @@ import {
   NETWORK_GUARD_PRELOAD,
   networkGuardEnv,
   readNetworkViolations,
+  STALL_PRELOAD,
+  stallWatchEnv,
   TIMEOUTS,
   until,
   WaitTimeoutError,
@@ -90,6 +92,7 @@ const TERMINAL_SIZES: Readonly<Record<WindowSize, { readonly columns: number; re
   normal: { columns: 120, rows: 40 },
   narrow: { columns: 60, rows: 40 },
   tall: { columns: 120, rows: 60 },
+  small: { columns: 80, rows: 24 },
 };
 const COLUMNS = TERMINAL_SIZES.normal.columns;
 const ROWS = TERMINAL_SIZES.normal.rows;
@@ -321,6 +324,7 @@ const MOVED_TO_BACKGROUND = 'to background. /tasks to view.';
 const NOT_MOVED = ['No foreground task running.', 'Task already finished.', 'Command already finished.', 'Command is still starting', 'Task is still starting', 'Task cannot be moved to background', 'Tasks cannot be moved to background'];
 const COMPACTION_DONE = 'Compaction complete';
 const COMPACTION_CANCELLED = 'Compaction cancelled';
+const COMPACTION_RUNNING = 'Compacting…';
 const NEW_SESSION_NOTICE = 'Started a new session (';
 const SESSIONS_COMMAND = '/sessions';
 const FORK_COMMAND = '/fork';
@@ -2079,6 +2083,19 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     }
   }
 
+  async startCompaction(): Promise<void> {
+    const before = await this.read();
+    if (!this.turnOver(before)) throw this.failure('startCompaction() needs an idle product: a turn is running, a message is queued or an approval is pending.', before);
+    this.queued = [];
+    await this.command(COMPACT_COMMAND);
+    const outcome = await this.wait('the CLI to start compacting the context', (screen) => {
+      if (this.appeared(before, screen, (shown) => compactionNotices(shown, COMPACTION_CANCELLED))) return 'cancelled' as const;
+      if (this.appeared(before, screen, (shown) => compactionNotices(shown, COMPACTION_DONE))) return 'done' as const;
+      return !this.turnOver(screen) && screen.viewport.some((row) => row.includes(COMPACTION_RUNNING)) ? ('running' as const) : undefined;
+    });
+    if (outcome !== 'running') throw this.failure(`startCompaction() found the compaction already ${outcome}; hold the reply of the compaction lane so it is still running.`, await this.read());
+  }
+
   async compact(instruction?: string): Promise<void> {
     const before = await this.read();
     if (!this.turnOver(before)) throw this.failure('compact() needs an idle product: a turn is running, a message is queued or an approval is pending.', before);
@@ -3614,6 +3631,16 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     this.queued = this.queued.filter((message) => message.text !== text);
   }
 
+  async expectQueued(text: string): Promise<void> {
+    let queued: string[] = [];
+    const settled = await this.settle(`the queue to hold only ${JSON.stringify(text)}`, (current) => {
+      queued = queuedMessages(current);
+      return queued.length === 1 && queued[0] === text ? current : undefined;
+    });
+    if ('over' in settled) throw this.failure(`expectQueued() expected only ${JSON.stringify(text)} to wait in the queue, but it holds ${JSON.stringify(queued)}.`, settled.over);
+    if (userMessages(settled.found, text) > 0) throw this.failure(`expectQueued() found ${JSON.stringify(text)} waiting in the queue, but the conversation shows it too.`, settled.found);
+  }
+
   approve(options?: ApproveOptions): Promise<void> {
     if (options?.for === 'session') return this.answerApproval('approve()', APPROVE_FOR_SESSION_CHOICE, APPROVED_FOR_SESSION);
     return this.answerApproval('approve()', APPROVE_ONCE_CHOICE, APPROVED);
@@ -3733,6 +3760,34 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     }
     this.write(choice.key);
     await this.submitAnswer(option);
+  }
+
+  async answerEach(options: readonly string[]): Promise<void> {
+    const { dialog, screen } = await this.pendingQuestion('answerEach()');
+    if (dialog.questions !== options.length) {
+      throw this.failure(`answerEach() got ${options.length} answers, but the model asked ${dialog.questions} questions; give one answer for each question.`, screen);
+    }
+    let shown = dialog;
+    for (const [index, option] of options.entries()) {
+      const offered = shown.options.slice(0, -1);
+      const choice = shown.singleChoice ? offered.find((candidate) => candidate.label === option) : undefined;
+      if (choice === undefined) {
+        throw this.failure(`answerEach() found no single choice ${JSON.stringify(option)} at question ${index + 1}. It offers: ${offered.map((candidate) => JSON.stringify(candidate.label)).join(', ')}.`, await this.read());
+      }
+      this.write(choice.key);
+      shown = await this.wait(`the dialog to go on from the question answered with ${JSON.stringify(option)}`, (current) => {
+        const now = questionDialog(current);
+        if (now === undefined || now.review !== (index === options.length - 1)) return undefined;
+        return now.options.some((candidate) => candidate.label === option) ? undefined : now;
+      });
+    }
+    const review = await this.wait('the review to show every answer', (current) =>
+      options.every((option) => reviewShows(questionDialog(current), option)) ? current : undefined,
+    );
+    this.write(KEYS.enter);
+    await this.wait('the transcript to record every answer', (current) =>
+      options.every((option) => this.appeared(review, current, (now) => collectedAnswers(now, option))) ? true : undefined,
+    );
   }
 
   async answerSeveral(options: readonly string[]): Promise<void> {
@@ -4192,7 +4247,8 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     });
     if (login === 'already') throw this.failure(`signIn() found someone signed in already: the CLI answered ${JSON.stringify(ALREADY_LOGGED_IN)} instead of starting a sign-in`, await this.read());
     if (this.browser !== undefined) {
-      await this.wait(`the CLI to open ${login.verificationUrl} in the browser`, () => (this.browser?.opened().includes(login.verificationUrl) === true ? true : undefined));
+      const { problem } = await this.wait(`the CLI to open ${login.verificationUrl} in the browser`, () => this.browser?.outcomeOf(login.verificationUrl));
+      if (problem !== undefined) throw this.failure(`signIn() saw the CLI start a sign-in, but the stand-in browser did not open ${login.verificationUrl}. ${problem}`, await this.read());
     }
     if (ending === 'cancelled') {
       await this.wait(`the CLI to show ${JSON.stringify(LOGIN_CANCEL_HINT)}`, (screen) => (screen.viewport.some((row) => row.includes(LOGIN_CANCEL_HINT)) ? true : undefined));
@@ -5119,7 +5175,7 @@ export async function startTui({ home, reopen, variant, workspaceTrust, kimiAcco
   const launch = secondTerminal === undefined ? (reopen?.launch ?? 1) : 'second-terminal';
   const networkLog = join(home.root, `tui-network-${launch}.log`);
   const launcher = join(home.root, `tui-launch-${launch}.sh`);
-  const preloads = [...(command.imports ?? []), NETWORK_GUARD_PRELOAD.href].flatMap((specifier) => ['--import', specifier]);
+  const preloads = [...(command.imports ?? []), NETWORK_GUARD_PRELOAD.href, STALL_PRELOAD.href].flatMap((specifier) => ['--import', specifier]);
   const cliArgs = reopen === undefined ? given : reopenArgs(reopen);
   const args = [...preloads, command.entry, ...cliArgs];
   const { spawn } = await loadNodePty();
@@ -5143,7 +5199,7 @@ export async function startTui({ home, reopen, variant, workspaceTrust, kimiAcco
     cols: TERMINAL_SIZES[size].columns,
     rows: TERMINAL_SIZES[size].rows,
     cwd: home.workspace,
-    env: { ...env, ...command.env, ...networkGuardEnv(networkLog, offlineStubs()) },
+    env: { ...env, ...command.env, ...networkGuardEnv(networkLog, offlineStubs()), ...stallWatchEnv(home.root, 'terminal') },
   };
   const cast = recordMode() === 'off' ? undefined : new CastRecorder({ cols: options.cols, rows: options.rows, type: TERMINAL_NAME });
   let exitMarker: string | undefined;

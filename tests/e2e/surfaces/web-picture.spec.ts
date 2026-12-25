@@ -1,9 +1,10 @@
+import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import { expect, test, type Page } from '@playwright/test';
 
 import { PageObserver } from './page-observer';
 import { pictureProblems, type PictureEvent } from './page-rules';
 import type { PageSample, SampledArea, SampledRow, SampledText } from './page-sampler';
-import { reach } from './reach';
+import { DRIVER_SCROLL, press, reach } from './reach';
 
 const written = (...texts: readonly string[]): readonly SampledText[] => texts.map((text, element) => ({ element, slot: '', text, opacity: 1 }));
 function row(position: number, kind: string, top: number, height: number, more: Partial<SampledRow> = {}): SampledRow {
@@ -16,7 +17,7 @@ function frame(more: Partial<PageSample> = {}): PageSample {
   return {
     document: 1, at: clock, settled: true, placed: true, restless: false, path: '/sessions/a', composer: '', composerTop: 700, room: 200, covered: false, cover: '', conversation: true,
     width: 900, outer: 900, height: 800, window: '1280 900', frames: Math.round(clock / 16), acted: 0, commands: 0, inputs: 0, following: (more.scrollRange ?? 0) - (more.scrollTop ?? 0) <= 2, scrollTop: 0, scrollRange: 0, size: more.rows?.at(-1)?.position ?? 0,
-    working: '', waiting: '', queued: [], wheeled: 0, searches: 0, sends: 0, rows: [], areas: [], ...more,
+    working: '', waiting: '', queued: [], wheeled: 0, searches: 0, sends: 0, answering: false, rows: [], areas: [], ...more,
   };
 }
 
@@ -33,6 +34,12 @@ const followed = [...asked, row(3, 'user', 280, 80)];
 const dockAt = (top: number): readonly SampledArea[] => [{ ...area('dock', []), top }];
 
 const page = [area('sidebar', sessions('One')), area('header', written('One')), area('input', written('Send')), area('dock', written('main'))];
+const card = written('Run command?', 'rm a', 'Reject');
+const nextCard = card.map((item) => ({ ...item, element: item.element + 10 }));
+const asks = (acts: number, wait: number, more: Partial<PageSample> = {}): PageSample => { clock += wait; return frame({ rows: asked, working: 'Working…', areas: [area('dock', card, acts)], ...more }); };
+const asksAgain = (acts: number, wait: number): PageSample => asks(acts, wait, { areas: [area('dock', nextCard, acts)] });
+const answers = (acts: number, wait: number): PageSample => asks(acts, wait, { answering: true });
+const leaves = (acts: number, wait: number): PageSample => asks(acts, wait, { areas: [area('dock', [], acts)] });
 const without = (name: string): readonly SampledArea[] => page.filter((item) => item.name !== name);
 const half = [asked[0]!, row(2, 'assistant', 80, 200, { texts: written('First half.', 'Second half.') })];
 const scrolledUp = (by: number, more: Partial<PageSample> = {}): PageSample => frame({ rows: lower(asked, by), scrollTop: 1500 - by, scrollRange: 1500, ...more });
@@ -174,6 +181,7 @@ const steady: Record<string, readonly PictureEvent[]> = {
   'steps that close a moment after the user closed them': [frame({ rows: [asked[0]!, row(2, 'assistant', 80, 100, { texts: written('Read', 'a.txt', 'Run') })], working: 'Working…', areas: [area('conversation', [], 1)], at: clock + 5000 }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 100, { texts: written('Read', 'a.txt', 'Run') })], working: 'Working…', areas: [area('conversation', [], 2)], at: clock + 5016 }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 20, { texts: written('Ran') })], working: 'Working…', areas: [area('conversation', [], 2)], at: clock + 5100 }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 20, { texts: written('Ran') })], working: 'Working…', areas: [area('conversation', [], 2)], at: clock + 7000 })],
   'a message that takes a moment to reach the queue of a running turn': [frame({ rows: asked, working: 'Working…', composer: 'next' }), frame({ rows: asked, working: 'Working…', sends: 1 }), frame({ rows: asked, working: 'Working…', sends: 1, queued: ['next'] })],
   'two approval cards in a row that share their buttons': [frame({ areas: [area('dock', written('Run command?', 'rm a', 'Reject'))] }), frame({ areas: [area('dock', [])] }), frame({ areas: [area('dock', written('Run command?', 'rm b', 'Reject'))] })],
+  'the same command asked again after a slow computer took the first answer': [asks(0, 0), answers(1, 0), answers(1, 2000), leaves(1, 0), asksAgain(1, 6900)],
   'a search that waits for the typing to stop before it moves the conversation': [scrolledUp(300), scrolledUp(300, { searches: 1 }), ...later([scrolledUp(305, { searches: 1 }), scrolledUp(310, { searches: 1 })], 30)],
   'a message sent from just above the end, which the page scrolls down to slowly': [scrolledUp(30), ...arriving(20), ...later([{ ...arriving(12)[0]!, settled: false }], 8), ...later([{ ...arriving(8)[0]!, settled: false }], 16), ...later(arriving(5), 24), ...later(arriving(0), 32)],
   'a new conversation that has no session info until its first message': [frame({ rows: [], areas: [...page, area('info', written('Tokens'))] }), frame({ rows: [], areas: without('header') }), frame({ rows: asked, areas: [...page, area('info', written('Tokens'))] })],
@@ -260,6 +268,11 @@ const broken: Record<string, readonly [rule: string, events: readonly PictureEve
   'session info that blinks beside its messages': ['flash', [frame({ rows: asked, areas: [...page, area('info', written('Tokens'))] }), frame({ rows: asked, areas: page }), frame({ rows: asked, areas: [...page, area('info', written('Tokens'))] })]],
   'session info that blinks before the first message': ['flash', [frame({ rows: [], areas: [...page, area('info', written('Tokens'))] }), frame({ rows: [], areas: page }), frame({ rows: [], areas: [...page, area('info', written('Tokens'))] })]],
   'a goal status that changes and comes back after one typed command': ['flash', [frame({ rows: asked, sends: 1, areas: [area('dock', written('Active'))] }), frame({ rows: asked, sends: 1, areas: [area('dock', written('Paused'))] }), frame({ rows: asked, sends: 1, areas: [area('dock', written('Active'))] })]],
+  'an approval card that blinks before anyone answers it': ['flash', [asks(0, 0), leaves(0, 0), asks(0, 0)]],
+  'an approval card that blinks long after the pointer passed over it': ['flash', [asks(0, 0), asks(1, 0), asks(1, 2000), leaves(1, 0), asks(1, 0)]],
+  'an approval card that blinks while its answer is still on the way': ['flash', [asks(0, 0), answers(1, 0), answers(1, 2000), leaves(1, 0), answers(1, 0)]],
+  'the second of two identical approval cards that blinks': ['flash', [asks(0, 0), answers(1, 0), answers(1, 2000), leaves(1, 0), asksAgain(1, 6900), leaves(1, 2000), asksAgain(1, 0)]],
+  'an answered approval card that shows up again': ['flash', [asks(0, 0), answers(1, 0), answers(1, 2000), leaves(1, 0), asks(1, 200), leaves(1, 0)]],
   'a permission mode that blinks before the first message': ['flash', [frame({ rows: [], areas: [area('input', written('Always Ask'))] }), frame({ rows: [], areas: [area('input', written('Send'))] }), frame({ rows: [], areas: [area('input', written('Always Ask'))] })]],
   'a permission mode that blinks beside its messages': ['flash', [frame({ rows: asked, areas: [area('input', written('Always Ask'))] }), frame({ rows: asked, areas: [area('input', written('Send'))] }), frame({ rows: asked, areas: [area('input', written('Always Ask'))] })]],
   'a header that blinks before the first message': ['flash', [frame({ rows: [], areas: page }), frame({ rows: [], areas: without('header') }), frame({ rows: [], areas: page })]],
@@ -322,7 +335,7 @@ async function watch(page: Page, steps: string): Promise<readonly string[]> {
   await page.goto(`data:text/html,${encodeURIComponent(CONVERSATION.replace('STEPS', steps))}`);
   await expect.poll(() => observer.describe()).toContain('Plan the trip.');
   await page.getByRole('button', { name: 'Go' }).click();
-  await expect(page.locator('output')).toHaveText('done');
+  await expect(page.locator('output')).toHaveText('done', { timeout: 20_000 });
   return observer.problems();
 }
 
@@ -355,6 +368,55 @@ test('the page observer sees text outside the conversation that leaves and comes
   expect(problems[0]).toContain('(flash)');
   expect(problems[0]).toContain('Trip plan');
 });
+
+const cardThatFadesIn = (steps: string): string => `
+  const card = document.createElement('p');
+  card.textContent = 'Ran 1 command';
+  const show = () => list.querySelector('[role="listitem"]:last-child').append(card);
+  const frame = () => new Promise((done) => requestAnimationFrame(done));
+  const fadeIn = (fill = 'none') => card.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 600, fill });
+  const frames = async (count) => { for (let shown = 0; shown < count; shown += 1) await frame(); };
+  const startLater = async (fill) => { const fade = fadeIn(fill); fade.startTime = document.timeline.currentTime + 60_000; await frames(10); fade.startTime = document.timeline.currentTime; };
+  document.querySelector('button').onclick = async () => {
+    await frames(20);
+    ${steps}
+    await Promise.all(card.getAnimations().map(({ finished }) => finished));
+    await frame();
+    await frame();
+    document.querySelector('output').textContent = 'done';
+  };`;
+
+test('the page observer accepts a card that stays hidden until its fade-in starts', async ({ page }) => {
+  expect(await watch(page, cardThatFadesIn("show(); await startLater('backwards');"))).toEqual([]);
+});
+
+for (const [name, steps] of [
+  ['is shown before it fades in', 'show(); await frames(10); fadeIn();'],
+  ['is fully shown until its fade-in starts', 'show(); await startLater();'],
+  ['fades in twice', 'show(); await fadeIn().finished; await frames(10); fadeIn();'],
+] as const) {
+  test(`the page observer sees a card that ${name}`, async ({ page }) => {
+    expect((await watch(page, cardThatFadesIn(steps))).join('\n')).toContain('(dim)');
+  });
+}
+
+for (const [name, endless, seen] of [
+  ['a card that fades while a dot beside its text keeps pulsing', "{ duration: 200, iterations: Infinity, pseudoElement: '::after' }", true],
+  ['a card that keeps pulsing itself', '{ duration: 200, iterations: Infinity }', false],
+] as const) {
+  test(`the page observer ${seen ? 'sees' : 'accepts'} ${name}`, async ({ page }) => {
+    const problems = await watch(page, cardThatFadesIn(`
+      const style = document.createElement('style');
+      style.textContent = 'p::after { content: ""; }';
+      document.head.append(style);
+      show();
+      const pulse = card.animate([{ opacity: 1 }, { opacity: 0.2 }], ${endless});
+      while (pulse.currentTime === null || pulse.currentTime < 600) { card.dataset.beat = pulse.currentTime; await frame(); }
+      ${seen ? 'await fadeIn().finished;' : ''}
+      pulse.cancel();`));
+    expect(problems.join('\n')).toEqual(seen ? expect.stringContaining('(dim)') : '');
+  });
+}
 
 const messageWithPicture = (text: string, input: string): string => `
   const sizes = (count) => { for (const row of list.children) row.setAttribute('aria-setsize', String(count)); };
@@ -458,4 +520,43 @@ test('reaching for something that is still moving leaves the page where it is', 
   await page.goto(`data:text/html,${encodeURIComponent(MOVING_BUTTON)}`);
   await (await reach(page.locator('#target'))).click();
   await expect(page.locator('output')).toHaveText('800');
+});
+
+const BUTTON_THAT_MOVES_ONCE_REACHED = `<body style="margin:0"><output></output><div class="chat-scroll" style="height:400px;overflow:auto"><div style="height:900px"></div><button id="target">Details</button><div style="height:900px"></div></div><script>
+  const scroll = document.querySelector('.chat-scroll');
+  const button = document.querySelector('#target');
+  scroll.scrollTop = 800;
+  button.scrollIntoViewIfNeeded = () => { button.animate([{ transform: 'translateY(0)' }, { transform: 'translateY(60px)' }], { duration: 600, fill: 'forwards' }); };
+  button.addEventListener('click', () => { document.querySelector('output').textContent = String(scroll.scrollTop); });
+</script></body>`;
+
+test('pressing something that starts to move once it is reached leaves the page where it is', async ({ page }) => {
+  await page.goto(`data:text/html,${encodeURIComponent(BUTTON_THAT_MOVES_ONCE_REACHED)}`);
+  await press((await page.locator('#target').elementHandle())!);
+  await expect(page.locator('output')).toHaveText('800');
+});
+
+const COVERED_BUTTON = `<body style="margin:0"><output></output><div class="chat-scroll" style="height:400px;overflow:auto"><div style="height:900px"></div><button id="target">Details</button><div style="height:900px"></div></div><div style="position:fixed;top:300px;left:0;right:0;height:200px;background:white"></div><script>
+  const scroll = document.querySelector('.chat-scroll');
+  let announced = 0;
+  scroll.scrollTop = 550;
+  addEventListener('${DRIVER_SCROLL}', () => { announced += 1; });
+  document.querySelector('#target').addEventListener('click', () => { document.querySelector('output').textContent = 'pressed after ' + announced + ' announced scroll'; });
+</script></body>`;
+
+test('pressing something under the input area brings it out and announces the scroll', async ({ page }) => {
+  await page.goto(`data:text/html,${encodeURIComponent(COVERED_BUTTON)}`);
+  await press((await page.locator('#target').elementHandle())!);
+  await expect(page.locator('output')).toHaveText('pressed after 1 announced scroll');
+});
+
+const BUTTON_THAT_CAN_GO = `<body style="margin:0"><button id="target">Details</button><button onclick="document.querySelector('#target').remove()">Remove</button></body>`;
+
+test('pressing something that is gone from the page fails at once', async ({ page }) => {
+  await page.goto(`data:text/html,${encodeURIComponent(BUTTON_THAT_CAN_GO)}`);
+  const button = (await page.locator('#target').elementHandle())!;
+  await page.getByRole('button', { name: 'Remove' }).click();
+  const started = Date.now();
+  await expect(press(button)).rejects.toThrow('not attached');
+  expect(Date.now() - started).toBeLessThan(TIMEOUTS.wait / 2);
 });

@@ -1,5 +1,6 @@
 import { createDecorator } from '#/_base/di/instantiation';
 import type { IDisposable } from '#/_base/di/lifecycle';
+import type { Event } from '#/_base/event';
 import { Error2, isError2, type Error2Options } from '#/_base/errors/errors';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import type { AgentTaskInfo } from '#/features/task/agent/types';
@@ -144,6 +145,13 @@ export interface LoopSuspensionBarrier {
   cancel(promptId: string | undefined, reason?: unknown): boolean;
   settled(): Promise<void>;
 }
+
+export interface LoopSteerCheck {
+  applies(message: UserMessage): boolean;
+  allows(message: UserMessage): Promise<boolean>;
+}
+
+export type QueuedSteerState = 'checking' | 'refused';
 
 export interface LoopCancelTarget {
   readonly turnId?: number;
@@ -295,6 +303,12 @@ export interface IAgentLoopService extends EffectiveProfileReader {
   canDispatchImmediately(): boolean;
 
   registerSuspensionBarrier(barrier: LoopSuspensionBarrier): IDisposable;
+
+  registerSteerCheck(check: LoopSteerCheck): IDisposable;
+
+  readonly onDidChangeQueuedSteers: Event<void>;
+
+  queuedSteerState(promptId: string): QueuedSteerState | undefined;
 
   cancel(target?: LoopCancelTarget, reason?: unknown, options?: LoopCancelOptions): boolean;
 

@@ -58,6 +58,7 @@ export async function withColdSessionMeta<T>(
             cwd,
             environmentId: next.environmentId,
             environmentCwd: next.environmentCwd,
+            additionalDirs: next.additionalDirs,
             title: next.title,
             lastPrompt: next.lastPrompt,
             createdAt: next.createdAt,

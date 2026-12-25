@@ -1,3 +1,5 @@
+import { sshMultiplexArgs } from '@moonshot-ai/kap-server/ssh-options';
+
 import { readTerminalProcesses, terminalActivityOf, type ProcessEntry } from './processes';
 import {
   normalizeTerminalSshTarget,
@@ -129,7 +131,7 @@ function shQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-function buildSshTerminalArgs(ssh: NativeTerminalSshTarget, cwd: string | undefined): string[] {
+function buildSshTerminalArgs(ssh: NativeTerminalSshTarget, cwd: string | undefined, platform: NodeJS.Platform): string[] {
   const args = [
     '-t',
     '-o',
@@ -138,6 +140,7 @@ function buildSshTerminalArgs(ssh: NativeTerminalSshTarget, cwd: string | undefi
     'ServerAliveCountMax=3',
     '-o',
     'StrictHostKeyChecking=accept-new',
+    ...sshMultiplexArgs({ platform }),
   ];
   if (ssh.identityFile !== undefined && ssh.identityFile !== '') {
     args.push('-i', ssh.identityFile, '-o', 'IdentitiesOnly=yes');
@@ -223,7 +226,7 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
       const spawn = await loadSpawn();
       const ssh = normalizeTerminalSshTarget(options.ssh);
       const file = ssh !== undefined ? resolveSshExecutable(platform, env, pathExists) : resolveDefaultShell(platform, env, pathExists);
-      const args = ssh !== undefined ? buildSshTerminalArgs(ssh, options.cwd) : [];
+      const args = ssh !== undefined ? buildSshTerminalArgs(ssh, options.cwd, platform) : [];
       const spawnCwd = ssh !== undefined ? homeDir : resolveCwd(options.cwd);
       const reportedCwd = ssh !== undefined ? (options.cwd && options.cwd !== '' ? options.cwd : '~') : spawnCwd;
       const cols = clampDimension(options.cols, DEFAULT_COLS);

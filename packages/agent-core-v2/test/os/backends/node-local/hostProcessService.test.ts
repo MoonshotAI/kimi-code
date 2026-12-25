@@ -25,6 +25,8 @@ async function collect(stream: Readable): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
+const TASKKILL = 'C:\\Windows\\System32\\taskkill.exe';
+
 describe('HostProcessService', () => {
   let disposables: DisposableStore;
   let ix: TestInstantiationService;
@@ -293,6 +295,7 @@ describe('HostProcessService on Windows', () => {
   beforeEach(() => {
     savedPlatform = process.platform;
     Object.defineProperty(process, 'platform', { value: 'win32' });
+    vi.stubEnv('SystemRoot', 'C:\\Windows');
     spawnedCommands = [];
     nativeSpawnOptions = [];
     crossSpawnCalls = [];
@@ -330,7 +333,7 @@ describe('HostProcessService on Windows', () => {
       },
       spawn: (command: string, args: readonly string[], options: { shell?: boolean; windowsHide?: boolean }) => {
         spawnedCommands.push([command, ...args].join(' '));
-        if (command !== 'taskkill') nativeSpawnOptions.push(options);
+        if (command !== TASKKILL) nativeSpawnOptions.push(options);
         const child = Object.assign(new EventEmitter(), {
           pid: 4242,
           stdin: new PassThrough(),
@@ -339,7 +342,7 @@ describe('HostProcessService on Windows', () => {
           kill: vi.fn(() => true),
           unref: vi.fn(),
         });
-        if (command === 'taskkill') taskkills.push(child);
+        if (command === TASKKILL) taskkills.push(child);
         else queueMicrotask(() => child.emit('spawn'));
         return child;
       },
@@ -350,6 +353,7 @@ describe('HostProcessService on Windows', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
     vi.doUnmock('cross-spawn');
     vi.doUnmock('node:child_process');
     vi.resetModules();
@@ -365,7 +369,7 @@ describe('HostProcessService on Windows', () => {
     proc.forceKillSync?.();
 
     expect(syncSpawns).toEqual([
-      { command: 'taskkill', args: ['/T', '/F', '/PID', '4242'], options: expect.objectContaining({ timeout: 5_000, windowsHide: true }) },
+      { command: TASKKILL, args: ['/T', '/F', '/PID', '4242'], options: expect.objectContaining({ timeout: 5_000, windowsHide: true }) },
     ]);
     crossSpawnChild?.emit('exit', 1);
     proc.forceKillSync?.();
@@ -439,7 +443,7 @@ describe('HostProcessService on Windows', () => {
     await vi.advanceTimersByTimeAsync(5_000);
     await kill;
 
-    const sweep = spawnedCommands.find((command) => command.startsWith('powershell.exe'))!;
+    const sweep = spawnedCommands.find((command) => command.startsWith('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe '))!;
     const killed = /\$killed = @\(([\d,]+)\)/.exec(sweep)![1]!.split(',').map(Number);
     expect(killed.toSorted((a, b) => a - b)).toEqual([4242, 5001]);
   });
@@ -456,7 +460,7 @@ describe('HostProcessService on Windows', () => {
 
     await vi.advanceTimersByTimeAsync(5_000);
 
-    expect(spawnedCommands).toContain('taskkill /T /F /PID 4242');
+    expect(spawnedCommands).toContain(`${TASKKILL} /T /F /PID 4242`);
     expect(killed).toBe(true);
     expect(taskkills).toHaveLength(1);
     expect(taskkills[0]?.kill).toHaveBeenCalled();

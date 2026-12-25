@@ -6,25 +6,16 @@ export const DEFAULT_AGENT_PROFILE_NAME = 'agent';
 export interface AgentProfilePromptPrefixContext {
   readonly cwd: string;
   readonly process: IHostProcessService;
+  readonly environmentId: string;
   readonly log?: ILogger;
 }
 
 export interface AgentProfileContext {
   readonly cwd?: string;
-  readonly cwdListing?: string;
-  readonly agentsMd?: string;
-  readonly additionalDirsInfo?: string;
-  readonly osKind?: string;
-  readonly shellName?: string;
-  readonly shellPath?: string;
-  readonly skills?: string;
-  readonly skillActive?: boolean;
-  readonly pluginSections?: string;
-  readonly organizationInstructions?: string;
   readonly productName?: string;
   readonly replyRendering?: string;
   readonly builtinInstructions?: string;
-  readonly [key: string]: unknown;
+  readonly organizationInstructions?: string;
 }
 
 export interface EnvironmentDisclosureSnapshot {

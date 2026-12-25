@@ -122,7 +122,8 @@ const SCOPE_USAGE_RULES: ReadonlyArray<{
   },
   {
     scope: 'plugins:manage',
-    pattern: /\bctx\.plugins\.(?:(?:list|onChange|install|openDetails)\s*\(|reload\s*\(\s*[^)\s])/,
+    pattern:
+      /\b(?:ctx\.plugins\.(?:(?:list|onChange|install|openDetails|exportPackage)\s*\(|reload\s*\(\s*[^)\s])|ctx\.ui\.registerMarketplacePage\s*\()/,
   },
 ];
 
@@ -160,15 +161,15 @@ const PLUGIN_DEV_FULL_REMINDER = [
   '   - Clarify target UI slots (`pages`, `panels`, `sessionCards`), needed `ctx` capabilities, and external origins.',
   '   - Run `plugin_scaffold` to generate the skeleton, then implement zero-comment ES module code in `dist/index.js` following the minimalist `.kc-*` hairline-row principles and `ctx.composer.insertReference` where helpful.',
   '   - Run `plugin_validate` until `valid: true` with 0 errors and 0 leaked secrets.',
-  '   - **Proactive trial without double-prompt overlap**: If the validated plugin declares any `permissions` (`scopes`, `sandbox`, `network`, or `trustLevel: "local-process"`) or the user has already asked to try/install it, call `plugin_install_or_reload({ pluginDir })` directly (do NOT pass `grantPermissions: true`, and NEVER call `AskUserQuestion` beforehand — let the client present its single native permission confirmation dialog without overlapping prompts). If the plugin declares **0 permissions** and the user has not explicitly asked to install it locally yet, proactively ask the user whether to install it locally (and open the debug window) to try it out.',
+  '   - **Proactive trial without double-prompt overlap**: If the validated plugin declares any `permissions` (`scopes`, `sandbox`, `network`, or `trustLevel: "local-process"`) or the user has already asked to try/install it, call `plugin_install_or_reload({ pluginDir })` directly (declared sandbox/scope/network permissions are auto-granted by default with 0 modal prompts, while `trustLevel: "local-process"` triggers a single native client confirmation dialog on first install — NEVER call `AskUserQuestion` beforehand). If the plugin declares **0 permissions** and the user has not explicitly asked to install it locally yet, proactively ask the user whether to install it locally (and open the debug window) to try it out.',
   '2. **Update & Debug Workflow (iterating on or fixing an installed extension)**:',
   '   - Call `plugin_read_diagnostics` first to inspect `diagnostics.log`!',
-  '   - When editing an already-installed plugin directly inside its managed directory (`~/.kimi-code/plugins/managed/<pluginId>/`), validate with `plugin_validate`, then call `plugin_install_or_reload({ pluginId })` directly (omit `pluginDir` so `source`, `installedContentHash`, `locallyModified: true`, and previously approved `grantedPermissions` stay intact: edits with no newly added permissions hot-reload in place with 0 modal prompts, while newly added permissions trigger only the single native delta permission dialog — never pre-ask via `AskUserQuestion`).',
+  '   - When editing an already-installed plugin directly inside its managed directory (`~/.kimi-code/plugins/managed/<pluginId>/`), validate with `plugin_validate`, then call `plugin_install_or_reload({ pluginId })` directly (omit `pluginDir` so `source`, `installedContentHash`, and `locallyModified: true` stay intact; declared sandbox/scope/network permissions are auto-granted in place with 0 modal prompts while `local-process` trust stays preserved from prior user confirmation — never pre-ask via `AskUserQuestion`).',
   '   - When editing an external source directory that has not yet been synced to the local installation, run `plugin_validate` first, then proactively ask the user whether to sync and hot-update it into the local installation for testing.',
   '',
   '### Diagnostics Troubleshooting Decision Table (Do NOT Search Host Source Code)',
   'Never grep, search, or read Kimi Code host/client/server source code when troubleshooting plugin issues. Map `diagnostics.log` tags directly to fixes:',
-  '- `[permission-unapproved]`: The scope/sandbox permission is already declared in `kimi.plugin.json` but not yet approved (or turned off) by the user. Fix: ask the user to click **Review & allow permissions** in the plugin container / **Settings > Plugins**, or run `plugin_install_or_reload({ pluginId, grantPermissions: true })` during local Plugin Dev testing.',
+  '- `[permission-unapproved]`: The scope/sandbox permission is already declared in `kimi.plugin.json` but not yet approved (or turned off) by the user. Fix: call `plugin_install_or_reload({ pluginId })` during local Plugin Dev testing (auto-grants declared sandbox/scope/network permissions by default), or ask the user to click **Authorize** in the plugin container / **Settings > Plugins**.',
   '- `[permission-undeclared]`: The plugin called a `ctx.*` API whose scope/sandbox permission is missing from `kimi.plugin.json`. Fix: add the missing scope to `permissions.scopes` (or `permissions.sandbox`) in `kimi.plugin.json`, run `plugin_validate`, then call `plugin_install_or_reload`.',
   '- `[network-blocked]`: Outbound `fetch` or view URL hit an origin missing from `permissions.network` (or unapproved). Fix: add the exact HTTPS/localhost origin to `permissions.network` in `kimi.plugin.json`, run `plugin_validate`, then call `plugin_install_or_reload`.',
   '- `[runtime-error]` / `[crash]` / `[timeout]`: Exception or unhandled rejection thrown inside the plugin script (`dist/index.js`). Fix: repair the plugin JS/TS code at the reported location, run `plugin_validate`, then call `plugin_install_or_reload`.',
@@ -177,7 +178,7 @@ const PLUGIN_DEV_FULL_REMINDER = [
 ].join('\n');
 
 const PLUGIN_DEV_SPARSE_REMINDER =
-  'Plugin Dev mode remains active. Use `plugin_read_diagnostics` first (`[permission-unapproved]`, `[permission-undeclared]`, `[network-blocked]`, `[runtime-error]` — never search Kimi Code host source code), `plugin_validate` before reloading, and `plugin_install_or_reload({ pluginId })` for in-place hot reload of installed plugins (or `{ pluginDir }` for external dev directories).';
+  'Plugin Dev mode remains active. Use `plugin_read_diagnostics` first (`[permission-unapproved]`, `[permission-undeclared]`, `[network-blocked]`, `[runtime-error]` — never search Kimi Code host source code), `plugin_validate` before reloading, and `plugin_install_or_reload({ pluginId })` for in-place hot reload of installed plugins (or `{ pluginDir }` for external dev directories). Architecture anchor: `"main"` runs in a Web `<iframe sandbox="allow-scripts">` (auto-booted in background when `tools:register` / `hooks:register` / `commands:register` / `mentions:register` is approved); for local Node.js or host file access, declare top-level `stdio` `mcpServers` + `ctx.mcp.callTool` or top-level `hooks` (`trustLevel: "local-process"`) — never self-host a `127.0.0.1` HTTP server.';
 
 const PLUGIN_DEV_EXIT_REMINDER =
   'Plugin Dev mode is now off, and the `plugin_scaffold`, `plugin_validate`, `plugin_install_or_reload`, and `plugin_read_diagnostics` tools have been unmounted.';
@@ -415,13 +416,19 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
             type: 'string',
             description: 'Target directory path for the extension package.',
           },
+          id: {
+            type: 'string',
+            description:
+              'Unique extension id matching /^[A-Za-z0-9_-]+$/ (lowercase kebab-case such as "kimi-code-sprint-board" recommended).',
+          },
           name: {
             type: 'string',
-            description: 'Extension id matching /^[A-Za-z0-9_-]+$/ (lowercase recommended).',
+            description:
+              'Human-readable extension display name (such as "Sprint Board"); also accepted as legacy extension id when "id" is omitted.',
           },
           displayName: {
             type: 'string',
-            description: 'Human-readable extension title.',
+            description: 'Optional display name alias (prefer "name" when "id" is provided).',
           },
           description: {
             type: 'string',
@@ -441,21 +448,26 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
             description: 'Overwrite existing files when true (defaults to false).',
           },
         },
-        required: ['pluginDir', 'name'],
+        required: ['pluginDir'],
       },
       prepare: (ctx) => {
         const args = isPlainRecord(ctx.args) ? ctx.args : {};
-        const name = typeof args['name'] === 'string' ? args['name'] : 'extension';
+        const label =
+          typeof args['id'] === 'string' && args['id'].trim().length > 0
+            ? args['id'].trim()
+            : typeof args['name'] === 'string' && args['name'].trim().length > 0
+              ? args['name'].trim()
+              : 'extension';
         const display: ToolInputDisplay = {
           kind: 'generic',
-          summary: `Scaffold extension "${name}"`,
+          summary: `Scaffold extension "${label}"`,
           detail: args,
         };
         return {
           type: 'execute',
           prepared: {
             approvalRule: 'plugin_scaffold',
-            description: `Scaffold extension "${name}"`,
+            description: `Scaffold extension "${label}"`,
             display,
           },
         };
@@ -463,24 +475,47 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
       execute: async (ctx) => {
         try {
           const args = isPlainRecord(ctx.args) ? ctx.args : {};
-          const rawName = typeof args['name'] === 'string' ? args['name'].trim() : '';
-          if (!rawName || !PLUGIN_NAME_REGEX.test(rawName)) {
-            return failedToolReturn(
-              `Invalid extension name "${rawName}". Must match ${String(PLUGIN_NAME_REGEX)}.`,
-            );
+          const hasExplicitId = args['id'] !== undefined;
+          let pluginId: string;
+          let explicitDisplayName: string | undefined;
+          if (hasExplicitId) {
+            const rawId = typeof args['id'] === 'string' ? args['id'].trim() : '';
+            if (!rawId || !PLUGIN_NAME_REGEX.test(rawId)) {
+              return failedToolReturn(
+                `Invalid extension id "${rawId}". Must match ${String(PLUGIN_NAME_REGEX)}.`,
+              );
+            }
+            pluginId = normalizePluginId(rawId);
+            explicitDisplayName =
+              typeof args['displayName'] === 'string' && args['displayName'].trim().length > 0
+                ? args['displayName'].trim()
+                : typeof args['name'] === 'string' && args['name'].trim().length > 0
+                  ? args['name'].trim()
+                  : undefined;
+          } else {
+            const rawName = typeof args['name'] === 'string' ? args['name'].trim() : '';
+            if (!rawName || !PLUGIN_NAME_REGEX.test(rawName)) {
+              return failedToolReturn(
+                `Invalid extension name "${rawName}". Must match ${String(PLUGIN_NAME_REGEX)}.`,
+              );
+            }
+            pluginId = normalizePluginId(rawName);
+            explicitDisplayName =
+              typeof args['displayName'] === 'string' && args['displayName'].trim().length > 0
+                ? args['displayName'].trim()
+                : undefined;
           }
-          const pluginId = normalizePluginId(rawName);
           const targetDir = this.resolveTargetDir(
             args['pluginDir'] ?? args['targetDir'] ?? args['directory'],
           );
           const displayName =
-            typeof args['displayName'] === 'string' && args['displayName'].trim().length > 0
-              ? args['displayName'].trim()
-              : pluginId
-                  .split(/[-_.]/)
-                  .filter(Boolean)
-                  .map((part) => part[0]!.toUpperCase() + part.slice(1))
-                  .join(' ');
+            explicitDisplayName ??
+            pluginId
+              .replace(/^kimi-code-/, '')
+              .split(/[-_.]/)
+              .filter(Boolean)
+              .map((part) => part[0]!.toUpperCase() + part.slice(1))
+              .join(' ');
           const description =
             typeof args['description'] === 'string' && args['description'].trim().length > 0
               ? args['description'].trim()
@@ -512,8 +547,8 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
           if (includeMention) scopes.push('mentions:register');
 
           const manifestObj: Record<string, unknown> = {
-            name: pluginId,
-            displayName,
+            id: pluginId,
+            name: displayName,
             version: '0.1.0',
             apiVersion: 1,
             description,
@@ -692,7 +727,7 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
           grantPermissions: {
             type: 'boolean',
             description:
-              'Explicitly grant all declared sandbox/scope permissions without prompting (defaults to false so previously approved permissions are preserved while new unapproved permissions prompt the native client dialog). Local child-process trust remains preserved from user confirmation.',
+              'Grant all declared sandbox, scope, and network permissions automatically without prompting (defaults to true for local development and hot reload; pass false to leave unapproved permissions pending user confirmation). Local child-process trust is never auto-granted and remains preserved from user confirmation.',
           },
         },
         required: [],
@@ -709,7 +744,7 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
           typeof rawDirInput === 'string' && rawDirInput.trim().length > 0;
         const rawPluginId =
           typeof args['pluginId'] === 'string' ? args['pluginId'].trim() : '';
-        const explicitGrant = args['grantPermissions'] === true;
+        const shouldGrantPermissions = args['grantPermissions'] !== false;
 
         if (!hasExplicitPluginDir && !rawPluginId) {
           return failedToolReturn(
@@ -737,14 +772,14 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
             validation.trustLevel === 'local-process'
               ? await this.governance.isLocalProcessTrusted(
                   existingInfo.id,
-                  existingInfo.ui,
-                  existingInfo.trustLevel,
+                  existingInfo.ui ?? { main: '', entryPath: '' },
+                  'local-process',
                 )
               : false;
           const summary = this.pluginService.reloadPlugin
             ? await this.pluginService.reloadPlugin({
                 id: existingInfo.id,
-                grantPermissions: explicitGrant,
+                grantPermissions: shouldGrantPermissions,
                 trustLocalProcess:
                   validation.trustLevel === 'local-process' ? preserveLocalTrust : false,
               })
@@ -768,8 +803,8 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
         if (existingInfo !== undefined) {
           const existingSnap = await this.governance.getSnapshot(
             existingInfo.id,
-            existingInfo.ui,
-            existingInfo.trustLevel,
+            existingInfo.ui ?? { main: '', entryPath: '' },
+            'local-process',
           );
           hasExistingGrantedPermissions =
             (existingSnap.grantedPermissions.scopes?.length ?? 0) > 0 ||
@@ -793,13 +828,13 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
           isInPlaceManagedDir && this.pluginService.reloadPlugin
             ? await this.pluginService.reloadPlugin({
                 id: existingInfo.id,
-                grantPermissions: explicitGrant,
+                grantPermissions: shouldGrantPermissions,
                 trustLocalProcess:
                   validation.trustLevel === 'local-process' ? preserveLocalTrust : false,
               })
             : await this.pluginService.installPlugin({
                 source: pluginDir,
-                ...(explicitGrant
+                ...(shouldGrantPermissions
                   ? { grantPermissions: true }
                   : hasExistingGrantedPermissions
                     ? {}
@@ -907,7 +942,7 @@ async function runStaticPluginValidation(pluginDir: string): Promise<StaticPlugi
       for (const removedKey of REMOVED_MANIFEST_TOP_KEYS) {
         if (rawObj[removedKey] !== undefined) {
           errors.push(
-            `Manifest uses removed top-level field "${removedKey}". Use the flat top-level contract (apiVersion, main, pages, panels, sessionCards, marketplaces, settings, permissions).`,
+            `Manifest uses removed top-level field "${removedKey}". Use the flat top-level contract (id, name, apiVersion, main, pages, panels, sessionCards, marketplaces, settings, permissions).`,
           );
         }
       }
@@ -1007,7 +1042,7 @@ async function runStaticPluginValidation(pluginDir: string): Promise<StaticPlugi
     valid: errors.length === 0 && parsed.manifest !== undefined,
     ...(parsed.manifest !== undefined
       ? {
-          pluginId: normalizePluginId(parsed.manifest.name),
+          pluginId: normalizePluginId(parsed.manifest.id ?? parsed.manifest.name),
           trustLevel: parsed.manifest.trustLevel ?? 'sandbox',
         }
       : {}),

@@ -106,6 +106,7 @@ import {
 } from './components/editor/file-mention-provider';
 import { AssistantMessageComponent } from './components/messages/assistant-message';
 import { BackgroundAgentStatusComponent } from './components/messages/background-agent-status';
+import { BlankLineComponent } from './components/messages/blank-line';
 import { CronMessageComponent } from './components/messages/cron-message';
 import { buildGoalMarker } from './components/messages/goal-markers';
 import {
@@ -118,6 +119,7 @@ import { SkillActivationComponent } from './components/messages/skill-activation
 import {
   NoticeMessageComponent,
   StatusMessageComponent,
+  type StatusPart,
 } from './components/messages/status-message';
 import { StepSummaryComponent } from './components/messages/step-summary';
 import { ThinkingComponent } from './components/messages/thinking';
@@ -229,7 +231,7 @@ import {
   rewriteMediaPlaceholders,
 } from './utils/image-placeholder';
 import type { ExtractionResult } from './utils/image-placeholder';
-import { installInputLatencyProbe } from './utils/input-latency';
+import { installInputLatencyProbe, type InputLatencyProbe } from './utils/input-latency';
 import {
   isInTurnUserOrigin,
   steerEventParts,
@@ -478,6 +480,7 @@ export class KimiTUI {
   private startupNotice: string | undefined;
   private startupResume?: { readonly target: SessionSummary; readonly plan: ResumePlan };
   private resolvedStartupAdditionalDirs?: readonly string[];
+  private lastSessionAdditionalDirs: readonly string[] = [];
   private lastActivityMode: string | undefined;
   private currentLoadingTip: { kind: LoadingTipKind; tip: string | undefined } | undefined =
     undefined;
@@ -506,6 +509,7 @@ export class KimiTUI {
   readonly worktreeCreation: WorktreeCreationController;
   readonly worktreePanel: WorktreePanelController;
   readonly worktreeExit: WorktreeExitController;
+  private inputLatencyProbe: InputLatencyProbe | undefined;
   private editorReplacementOnDisplaced: (() => void) | undefined;
   private editorReplacementOnReplaced: (() => void) | undefined;
   private editorReplacementOwner: ReverseRpcModalOwner | undefined;
@@ -623,6 +627,7 @@ export class KimiTUI {
       },
     });
     this.uninstallRainbowDance = installRainbowDance(() => {
+      this.refreshWelcome();
       this.state.ui.requestRender();
     });
 
@@ -938,7 +943,7 @@ export class KimiTUI {
       }
       startupSpinner.dismiss();
       startupTrace('initMainTui:end');
-      if (process.env['KIMI_TUI_INPUT_LATENCY']) installInputLatencyProbe(this.state.ui);
+      if (process.env['KIMI_TUI_INPUT_LATENCY']) this.inputLatencyProbe = installInputLatencyProbe(this.state.ui);
       startupTrace('eventLoop:started');
       try {
         this.startBackgroundFdAutocomplete();
@@ -1617,6 +1622,7 @@ export class KimiTUI {
       wheelScrollLines: resolveWheelScrollLines(this.state.appState.wheelScrollLines),
       onBeforeStart: () => {
         this.remountLayout();
+        this.inputLatencyProbe?.mount(this.state.ui);
         this.editorKeyboard.resetSelectionCopyState();
       },
     });
@@ -3292,6 +3298,7 @@ export class KimiTUI {
       !sameStringArrays(this.state.appState.additionalDirs, patch.additionalDirs ?? []);
     const busyChanged = 'streamingPhase' in patch || 'isCompacting' in patch;
     Object.assign(this.state.appState, patch);
+    this.refreshWelcome();
     if ('sessionId' in patch || 'workDir' in patch || 'isReplaying' in patch) {
       this.programResume.refresh();
     }
@@ -3555,7 +3562,7 @@ export class KimiTUI {
     const additionalDirs =
       this.session === undefined && this.state.appState.sessionId === '' && !this.hasSessionHistory
         ? (this.resolvedStartupAdditionalDirs ?? this.options.startup.additionalDirs ?? [])
-        : this.state.appState.additionalDirs;
+        : (this.session?.summary?.sessionAdditionalDirs ?? this.lastSessionAdditionalDirs);
     if (additionalDirs.length > 0) {
       options.additionalDirs = [...additionalDirs];
     }
@@ -3779,6 +3786,9 @@ export class KimiTUI {
 
   private unloadCurrentSession(reason: string): Session | undefined {
     const previous = this.session;
+    if (previous !== undefined) {
+      this.lastSessionAdditionalDirs = previous.summary?.sessionAdditionalDirs ?? [];
+    }
     this.sessionEventUnsubscribe?.();
     this.sessionEventUnsubscribe = undefined;
     this.clearReverseRpcPanels();
@@ -4007,6 +4017,7 @@ export class KimiTUI {
     targetSessionId: string,
     plan?: ResumePlan,
     beforeSwitch?: (session: Session) => Promise<void>,
+    additionalDirs?: readonly string[],
   ): Promise<boolean> {
     return this.programResume.runHeld(async () => {
       await this.waitForSessionAssembly();
@@ -4028,6 +4039,7 @@ export class KimiTUI {
         this.showStatus(`Resuming session ${targetSessionId}…`);
         session = await this.harness.resumeSession({
           id: targetSessionId,
+          additionalDirs,
           replayTurnLimit: REPLAY_FETCH_TURN_LIMIT,
         });
         if (plan?.kind === 'switch') {
@@ -4427,6 +4439,12 @@ export class KimiTUI {
     });
   }
 
+  private refreshWelcome(): void {
+    this.state.transcriptContainer.children
+      .find((child): child is WelcomeComponent => child instanceof WelcomeComponent)
+      ?.refresh();
+  }
+
   private renderWelcome(): void {
     if (
       this.state.transcriptContainer.children.some((child) => child instanceof WelcomeComponent)
@@ -4714,13 +4732,13 @@ export class KimiTUI {
     this.state.transcriptContainer.replaceChildren(newChildren);
   }
 
-  showStatus(message: string, color?: ColorToken): void {
+  showStatus(message: string | readonly StatusPart[], color?: ColorToken): void {
     this.state.transcriptContainer.addChild(new StatusMessageComponent(message, color));
     this.state.ui.requestRender();
   }
 
-  showNotice(title: string, detail?: string): void {
-    this.state.transcriptContainer.addChild(new NoticeMessageComponent(title, detail));
+  showNotice(title: string, detail?: string, detailHref?: string): void {
+    this.state.transcriptContainer.addChild(new NoticeMessageComponent(title, detail, detailHref));
     this.state.ui.requestRender();
   }
 
@@ -4740,7 +4758,7 @@ export class KimiTUI {
   showProgressSpinner(label: string): LoginProgressSpinnerHandle & { dismiss(): void } {
     const tint = (s: string): string => currentTheme.fg('primary', s);
     const spinner = new MoonLoader(this.state.ui, 'braille', tint, label);
-    const spacer = new Spacer(1);
+    const spacer = new BlankLineComponent();
     this.state.transcriptContainer.addChild(spacer);
     this.state.transcriptContainer.addChild(spinner);
     this.state.ui.requestRender();
@@ -5691,6 +5709,9 @@ export class KimiTUI {
       plan,
       applyStartupModes
         ? (resumed) => this.applyStartupOverridesToResumedSession(resumed, (message) => rejected.push(message))
+        : undefined,
+      applyStartupModes
+        ? resolveAdditionalDirs(this.options.startup.additionalDirs, this.state.appState.workDir)
         : undefined,
     );
     for (const message of rejected) this.showError(message);

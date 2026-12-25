@@ -576,7 +576,7 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 
 	// Expand home directory (~/) to actual home path
 	private expandHomePath(path: string): string {
-		if (path.startsWith("~/")) {
+		if (path.startsWith("~/") || (path.startsWith("~\\") && sep === "\\")) {
 			const expandedPath = join(homedir(), path.slice(2));
 			// Preserve trailing slash if original path had one
 			return path.endsWith("/") && !expandedPath.endsWith("/") ? `${expandedPath}/` : expandedPath;

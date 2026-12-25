@@ -13,7 +13,7 @@ import { MarkdownRender, enableKatex, enableMermaid, languageMap } from 'markstr
 import { ensureMarkdownWorkers } from './lib/markdownWorkers';
 import { useIsDark } from '../core/composables';
 import { HistoryStateKey, OpenFileLinkKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, PinScrollKey, ResolveImageKey } from '../core/contracts';
-import { fileUrlPath, hasDesktopBridge, isAbsoluteLocalPath } from '../core/lib';
+import { fileUrlPath, hasDesktopBridge, isAbsoluteLocalPath, isHomePathInput } from '../core/lib';
 import { classifyMentionHref, decodeSessionMention, decodeSkillMention, mentionActionLine, mentionActionPath, mentionActionSuffix, unescapeLinkDest, unescapeRenderedLinkText } from '../editor/model';
 import { mentionHrefToPath, mentionIconSvg, truncateMentionName } from '../editor/features/mention';
 import { collectFilePathAliases, findFilePathLinks, isRelativeLinkCandidate, type FilePathResolution } from './lib/filePathLinks';
@@ -22,6 +22,7 @@ import Frontmatter from './Frontmatter.vue';
 import { configureMarkdownIt } from './lib/inlineMath';
 import { markdownRenderPlan } from './lib/markdownPerformance';
 import { splitDiffFences } from './lib/codeFences';
+import { imagePlacements, type ImagePlacement } from './lib/imagePlacement';
 import { imageSources, rewriteImageSources } from './lib/imageSources';
 import { MARKDOWN_CODE_THEME, MARKDOWN_CODE_THEME_DARK } from './lib/codeTheme';
 import { isMarkdownCodeHeader, markdownFenceSources } from './lib/codePreview';
@@ -201,6 +202,7 @@ const pendingImages = new Set<string>();
 const staleImages = new Set<string>();
 
 const images = computed(() => imageSources(markdownBody.value));
+const placements = computed(() => imagePlacements(markdownBody.value, images.value));
 
 function isDirectImage(url: string): boolean {
   return url.startsWith('blob:') || /^data:image\/(?:png|gif|jpe?g|webp|avif|bmp);base64,/i.test(url);
@@ -231,8 +233,8 @@ function queueImageResolution(): void {
   const resolveImage = resolveImageFn.value;
   if (!resolveImage) return;
   const epoch = imageResolutionEpoch;
-  for (const { src } of images.value) {
-    if (!src || !isLocalImageSrc(src)) continue;
+  for (const [index, { src }] of images.value.entries()) {
+    if (!src || placements.value[index] === 'code' || !isLocalImageSrc(src)) continue;
     if (resolvedImages.has(src) && !staleImages.has(src)) continue;
     if (pendingImages.has(src)) continue;
     pendingImages.add(src);
@@ -264,11 +266,11 @@ watch(resolveImageFn, () => {
   queueImageResolution();
 })
 
-function rewriteImageSrcs(text: string): string {
+function rewriteImageSrcs(text: string, shown: readonly ImagePlacement[]): string {
   const resolveImage = resolveImageFn.value;
   if (!resolveImage) return text;
   const sub = (src: string, index: number): string | null => {
-    if (!isLocalImageSrc(src)) return null;
+    if (!shown.includes(placements.value[index]!) || !isLocalImageSrc(src)) return null;
     const resolved = resolvedImages.get(src);
     if (resolved === undefined) return pendingImageSrc(index);
     // Raw HTML bypasses the custom Markdown image node and needs its real URL.
@@ -307,7 +309,7 @@ function localImagePath(src: string): string | undefined {
   const filePath = fileUrlPath(src);
   if (filePath !== null) return filePath;
   const path = decodeImageSrc(src);
-  if (path === '~' || path.startsWith('~/')) return undefined;
+  if (isHomePathInput(path)) return undefined;
   return isAbsoluteLocalPath(path) || !/^[a-z][a-z\d+.-]*:/i.test(path) ? path : undefined;
 }
 
@@ -655,8 +657,8 @@ interface CodePreview {
   plan: ReturnType<typeof markdownRenderPlan>;
 }
 const codePreviews = shallowRef<CodePreview[]>([]);
-const displayBody = computed(() => rewriteImageSrcs(markdownBody.value));
-const previewSources = computed(() => props.streaming ? [] : markdownFenceSources(displayBody.value));
+const displayBody = computed(() => rewriteImageSrcs(markdownBody.value, ['text']));
+const previewSources = computed(() => props.streaming ? [] : markdownFenceSources(rewriteImageSrcs(markdownBody.value, ['text', 'preview'])));
 const previewedCode = reactive(new Set<number>());
 let nextPreviewId = 0;
 
@@ -753,6 +755,7 @@ function scheduleFileLinkProcessing(): void {
 
 watch(() => props.text, scheduleFileLinkProcessing);
 watch(() => props.streaming, scheduleFileLinkProcessing);
+watch(previewSources, scheduleFileLinkProcessing);
 watch(() => props.resolveFilePath, refreshFileLinkResolutions);
 watch(
   () => [

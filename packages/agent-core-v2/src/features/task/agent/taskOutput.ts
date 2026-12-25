@@ -16,7 +16,7 @@ import type { AgentTaskInfo } from './types';
 import type { AgentTaskOutputSnapshot, AgentTaskOutputTail } from './task';
 import type { ToolOutput, ToolOutputStore } from '@moonshot-ai/core/tool/types';
 
-const QUESTION_ANSWER_INLINE_BYTES = 16_000;
+export const QUESTION_ANSWER_INLINE_BYTES = 16_000;
 export const INLINE_OUTPUT_BYTES = 2_048;
 
 export interface AgentTaskNotification extends Record<string, unknown> {

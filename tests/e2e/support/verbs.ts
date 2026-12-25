@@ -256,6 +256,7 @@ export const VERBS = {
   queue: { on: ['tui', 'desktop', 'web'], absentBecause: NO_QUEUE_OVER_ACP, checksInterface: false },
   steer: { on: SURFACES, checksInterface: false },
   steerQueued: { on: ['tui', 'desktop', 'web'], absentBecause: NO_QUEUE_OVER_ACP, checksInterface: false },
+  expectQueued: { on: ['tui', 'desktop', 'web'], absentBecause: NO_QUEUE_OVER_ACP, checksInterface: true },
   background: { on: ['tui', 'desktop', 'web'], absentBecause: NO_BACKGROUNDING_OVER_ACP, checksInterface: false },
   expectTask: { on: ['tui', 'desktop', 'web'], absentBecause: TASK_LIST_OVER_ACP, checksInterface: true },
   openTask: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_KEEPS_A_TASK_OPEN, checksInterface: false },
@@ -267,6 +268,17 @@ export const VERBS = {
   expectComposerLayout: { on: ['desktop', 'web'], absentBecause: ONLY_THE_DOCK_HAS_WORK_PILLS, checksInterface: true },
   expectTurnChanges: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_TURN_CHANGES, checksInterface: true },
   expectGitChanges: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
+  selectChangesScope: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: false },
+  expandUnchangedLines: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
+  startChangesComment: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: false },
+  expectChangesComment: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
+  sendChangesComment: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: false },
+  compareChangesWith: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
+  expectChangesKeptAcrossTabs: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
+  refreshChanges: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
+  expectChangesFreshness: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
+  expectCommitButtonsBesideTree: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
+  expectChangesLayout: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
   stopTask: { on: ['tui', 'desktop', 'web'], absentBecause: NO_TASK_STOP_OVER_ACP, checksInterface: false },
   approve: { on: SURFACES, checksInterface: false },
   reject: { on: SURFACES, checksInterface: false },
@@ -278,6 +290,7 @@ export const VERBS = {
   expectPlanReview: { on: SURFACES, checksInterface: true },
   answer: { on: SURFACES, checksInterface: false },
   answerSeveral: { on: SURFACES, checksInterface: false },
+  answerEach: { on: SURFACES, checksInterface: false },
   answerOther: { on: ['tui', 'desktop', 'web'], absentBecause: NO_FREE_TEXT_OVER_ACP, checksInterface: false },
   dismissQuestion: { on: SURFACES, checksInterface: false },
   setPermissionMode: { on: SURFACES, checksInterface: false },
@@ -375,6 +388,7 @@ export const VERBS = {
   sendTreeFile: { on: ['desktop', 'web'], absentBecause: 'Only the app and Web can add a file to chat from the project tree.', checksInterface: false },
   addWorkspace: { on: ['web'], absentBecause: PROJECTS_ON_THE_WEB, checksInterface: false },
   compact: { on: SURFACES, checksInterface: false },
+  startCompaction: { on: ['tui', 'desktop', 'web'], absentBecause: NO_QUEUE_OVER_ACP, checksInterface: false },
   resize: { on: ['tui', 'web'], absentBecause: NO_WINDOW_TO_RESIZE, checksInterface: false },
   reloadPage: { on: ['web'], absentBecause: NO_PAGE_TO_RELOAD, checksInterface: false },
   expectTranscript: { on: SURFACES, checksInterface: true },
@@ -627,6 +641,18 @@ export interface GitFileChange extends FileChange {
 
 export type GitChanges = Readonly<Record<string, GitFileChange>>;
 
+export type ChangesScope = 'uncommitted' | 'staged' | 'unstaged' | 'branch';
+
+export type ChangesFreshness = 'current' | 'outdated';
+
+export type ChangesCommentLines = string | { readonly from: string; readonly to: string };
+
+export type ChangesBaseAnswer = 'found' | 'not found';
+
+export type ChangesCommentPlace = 'line gone' | { readonly path: string; readonly line: string };
+
+export type ChangesWidth = 'narrow' | 'wide';
+
 export function changedLinesOf({ added, removed }: FileChange): ChangedLines {
   return { added: added ?? [], removed: removed ?? [] };
 }
@@ -694,7 +720,7 @@ export interface ApproveOptions {
 
 export type PermissionMode = 'manual' | 'yolo' | 'auto';
 
-export type WindowSize = 'normal' | 'narrow' | 'tall';
+export type WindowSize = 'normal' | 'narrow' | 'tall' | 'small';
 
 export type BrowserControl = 'on' | 'off';
 export type PageDialogAnswerer = 'agent' | 'user';
@@ -790,6 +816,7 @@ interface VerbSignatures {
   queue(text: string): Promise<void>;
   steer(text: string): Promise<void>;
   steerQueued(): Promise<void>;
+  expectQueued(text: string): Promise<void>;
   background(): Promise<void>;
   expectTask(expectation: TaskExpectation, control?: Control<readonly string[]>): Promise<void>;
   openTask(description: string): Promise<void>;
@@ -801,6 +828,17 @@ interface VerbSignatures {
   expectComposerLayout(): Promise<void>;
   expectTurnChanges(files: TurnChanges, control?: Control<TurnChanges>): Promise<void>;
   expectGitChanges(files: GitChanges, control?: Control<GitChanges>): Promise<void>;
+  selectChangesScope(scope: ChangesScope): Promise<void>;
+  expandUnchangedLines(path: string, lines: readonly string[]): Promise<void>;
+  startChangesComment(path: string, lines: ChangesCommentLines, text: string): Promise<void>;
+  expectChangesComment(text: string, place: ChangesCommentPlace): Promise<void>;
+  sendChangesComment(message: string): Promise<void>;
+  compareChangesWith(ref: string, answer: ChangesBaseAnswer): Promise<void>;
+  expectChangesKeptAcrossTabs(path: string): Promise<void>;
+  refreshChanges(outcome: ChangesFreshness): Promise<void>;
+  expectChangesFreshness(state: ChangesFreshness): Promise<void>;
+  expectCommitButtonsBesideTree(subject: string): Promise<void>;
+  expectChangesLayout(width: ChangesWidth): Promise<void>;
   stopTask(description: string): Promise<void>;
   approve(options?: ApproveOptions): Promise<void>;
   reject(): Promise<void>;
@@ -812,6 +850,7 @@ interface VerbSignatures {
   expectPlanReview(text: string, control?: Control<readonly string[]>): Promise<void>;
   answer(option: string): Promise<void>;
   answerSeveral(options: readonly string[]): Promise<void>;
+  answerEach(options: readonly string[]): Promise<void>;
   answerOther(text: string): Promise<void>;
   dismissQuestion(): Promise<void>;
   setPermissionMode(mode: PermissionMode): Promise<void>;
@@ -901,6 +940,7 @@ interface VerbSignatures {
   sendTreeFile(path: string, text: string): Promise<void>;
   addWorkspace(): Promise<void>;
   compact(instruction?: string): Promise<void>;
+  startCompaction(): Promise<void>;
   resize(size: WindowSize): Promise<void>;
   reloadPage(): Promise<void>;
   expectTranscript(text: string, expectedCount?: 0 | 1): Promise<void>;

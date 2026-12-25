@@ -1,3 +1,7 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import type { ModelCapability } from '@moonshot-ai/core/llm/request';
 import { call, reply, say } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -135,14 +139,6 @@ import { TomlAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDo
 import { stubBootstrap } from '../bootstrap/stubs';
 import { stubLog } from '../../_base/log/stubs';
 
-const TEST_OS_ENV = {
-  osKind: 'Linux',
-  osArch: 'x86_64',
-  osVersion: 'test',
-  shellName: 'bash',
-  shellPath: '/bin/bash',
-} as const;
-
 const pinnedHostClock: IHostClock = {
   _serviceBrand: undefined,
   now: () => new Date(),
@@ -233,7 +229,6 @@ describe('Agent config', () => {
     });
 
     profile.useProfile(resolvedProfile, {
-      osEnv: TEST_OS_ENV,
       cwd: process.cwd(),
     });
 
@@ -244,32 +239,28 @@ describe('Agent config', () => {
     `);
   });
 
-  it('useProfile passes additionalDirsInfo to profile system prompts', async () => {
+  it('useProfile passes replyRendering to profile system prompts', async () => {
     const resolvedProfile: ResolvedAgentProfile = normalizeAgentProfile({
       name: 'context-profile',
       systemPrompt: (context) =>
-        `Prompt with additional dirs: ${context['additionalDirsInfo'] ?? 'none'}`,
+        `Prompt with reply rendering: ${context.replyRendering ?? 'none'}`,
       tools: ['Read'],
     });
 
     profile.useProfile(resolvedProfile, {
-      osEnv: TEST_OS_ENV,
       cwd: process.cwd(),
-      cwdListing: 'cwd listing',
-      agentsMd: 'agents md',
-      additionalDirsInfo: '### /extra\nextra-file.txt',
+      replyRendering: 'CUSTOM_RENDERING',
     });
 
     expect(profile.data().systemPrompt).toBe(
-      'Prompt with additional dirs: ### /extra\nextra-file.txt',
+      'Prompt with reply rendering: CUSTOM_RENDERING',
     );
 
     profile.useProfile(resolvedProfile, {
-      osEnv: TEST_OS_ENV,
       cwd: process.cwd(),
     });
 
-    expect(profile.data().systemPrompt).toBe('Prompt with additional dirs: none');
+    expect(profile.data().systemPrompt).toBe('Prompt with reply rendering: none');
   });
 
   it('restores config and active tools through activated handlers', async () => {
@@ -407,10 +398,9 @@ describe('Agent config', () => {
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 0, "step": 1, "outcome": { "type": "continue" }, "timing": {}, "llmTiming": {} } }
       [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-1>", "turnId": "0", "step": 1, "finishReason": "tool_use", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "testkit-0", "providerFinishReason": "tool_calls", "rawFinishReason": "tool_calls", "provider": "test-provider", "protocol": "openai", "model": "mock-model" }, "time": "<time>" }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.started", "turnId": 0, "step": 2, "stepId": "<uuid-4>" } }
-      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "prompt.reminded", "message": { "role": "user", "content": [ { "type": "text", "text": "<date-reminder>" } ], "attributes": { "origin": { "kind": "injection", "variant": "date_change", "disclosure": { "kind": "date", "renderGeneration": 2, "localDate": "<date>", "timeZone": "<time-zone>" } } } } } }
-      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 0, "step": 2, "source": "remind", "message": { "role": "user", "content": [ { "type": "text", "text": "<date-reminder>" } ], "attributes": { "origin": { "kind": "injection", "variant": "date_change", "disclosure": { "kind": "date", "renderGeneration": 2, "localDate": "<date>", "timeZone": "<time-zone>" } } } } } }
-      [emit] context.spliced             { "time": "<time>", "agentId": "main", "start": 3, "deleteCount": 0, "messages": [ { "role": "user", "content": [ { "type": "text", "text": "<date-reminder>" } ], "origin": { "kind": "injection", "variant": "date_change", "disclosure": { "kind": "date", "renderGeneration": 2, "localDate": "<date>", "timeZone": "<time-zone>" } } } ] }
-      [wire] context.append_message      { "agentId": "main", "message": { "role": "user", "content": [ { "type": "text", "text": "<date-reminder>" } ], "toolCalls": [], "origin": { "kind": "injection", "variant": "date_change", "disclosure": { "kind": "date", "renderGeneration": 2, "localDate": "<date>", "timeZone": "<time-zone>" } } }, "time": "<time>" }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 0, "step": 2, "source": "remind", "message": { "role": "user", "content": [ { "type": "text", "text": "<date-reminder>" } ], "attributes": { "origin": { "kind": "injection", "variant": "date_change", "disclosure": { "kind": "date", "renderGeneration": 0, "localDate": "<date>", "timeZone": "<time-zone>" } } } } } }
+      [emit] context.spliced             { "time": "<time>", "agentId": "main", "start": 3, "deleteCount": 0, "messages": [ { "role": "user", "content": [ { "type": "text", "text": "<date-reminder>" } ], "origin": { "kind": "injection", "variant": "date_change", "disclosure": { "kind": "date", "renderGeneration": 0, "localDate": "<date>", "timeZone": "<time-zone>" } } } ] }
+      [wire] context.append_message      { "agentId": "main", "message": { "role": "user", "content": [ { "type": "text", "text": "<date-reminder>" } ], "toolCalls": [], "origin": { "kind": "injection", "variant": "date_change", "disclosure": { "kind": "date", "renderGeneration": 0, "localDate": "<date>", "timeZone": "<time-zone>" } } }, "time": "<time>" }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.started", "provider": "openai", "model": "mock-model", "thinkingEffort": "off", "systemPromptHash": "ec9c34379c88babbc468ef2f3e0e08cd2f422c8c4a910664fb8bb394d703a575", "toolsHash": "<tools-hash>", "messageCount": 4, "turnId": 0, "step": 2 } }
       [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.begin", "uuid": "<uuid-4>", "turnId": "0", "step": 2 }, "time": "<time>" }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.requested", "provider": "openai", "model": "mock-model", "thinkingEffort": "off", "systemPromptHash": "ec9c34379c88babbc468ef2f3e0e08cd2f422c8c4a910664fb8bb394d703a575", "toolsHash": "<tools-hash>", "messageCount": 4, "kind": "loop", "modelAlias": "mock-model", "turnStep": "0.2", "attempt": "1", "turnId": 0, "step": 2 } }
@@ -482,6 +472,30 @@ describe('Agent config', () => {
         assistant: text "Still using the original turn config."
         user: text "Start a fresh turn"
     `);
+  });
+});
+
+describe('ConfigService startup', () => {
+  it('has the settings of a file saved with a byte order mark before the first load ends', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'kimi-cfg-bom-'));
+    const disposables = new DisposableStore();
+    try {
+      await writeFile(join(home, 'config.toml'), '\uFEFF[cron]\ndisabled = true\n');
+      const ix = disposables.add(configContainer());
+      ix.stub(ILogService, stubLog());
+      ix.stub(IBootstrapService, stubBootstrap(home));
+      ix.stub(IFileSystemStorageService, new InMemoryStorageService());
+      ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
+      ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+      ix.set(IConfigService, new SyncDescriptor(ConfigService));
+      const config = ix.get(IConfigService);
+
+      expect(config.get<CronConfig>('cron').disabled).toBe(true);
+      await config.ready;
+    } finally {
+      disposables.dispose();
+      await rm(home, { recursive: true, force: true });
+    }
   });
 });
 
@@ -2114,25 +2128,6 @@ describe('task config section', () => {
     await config.ready;
     return { config, disposables };
   }
-
-  it.each([
-    { legacy: false, current: undefined, expected: false },
-    { legacy: false, current: true, expected: true },
-    { legacy: true, current: false, expected: false },
-  ])('merges foreground timeout settings (background=$legacy, task=$current)', async ({ legacy, current, expected }) => {
-    const { config, disposables } = await createTaskConfig({}, [
-      '[background]',
-      `bash_auto_background_on_timeout = ${legacy}`,
-      '[task]',
-      'bash_task_timeout_s = 0',
-      current === undefined ? '' : `bash_auto_background_on_timeout = ${current}`,
-    ].join('\n'));
-    try {
-      expect(resolveAgentTaskConfig(config)).toEqual({ bashAutoBackgroundOnTimeout: expected, bashTaskTimeoutS: 0 });
-    } finally {
-      disposables.dispose();
-    }
-  });
 
   it('parses print policy fields and merges legacy background with task overrides', async () => {
     const { config, disposables } = await createTaskConfig(

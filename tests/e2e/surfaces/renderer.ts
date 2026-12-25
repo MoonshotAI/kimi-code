@@ -64,6 +64,12 @@ import {
   type ProviderEdit,
   type FeedbackOptions,
   type FileChange,
+  type ChangesBaseAnswer,
+  type ChangesCommentLines,
+  type ChangesCommentPlace,
+  type ChangesFreshness,
+  type ChangesScope,
+  type ChangesWidth,
   type GitChanges,
   type GitFileStatus,
   type ReplyFeedback,
@@ -73,7 +79,7 @@ import {
 } from '../support/verbs';
 import { mismatch, observe, ObservedMismatch, sameRows } from './observation';
 import { MissingPlugin, PLUGIN_ROW, PLUGIN_ROW_NAME, readPlugins, type PluginView } from './plugin-list';
-import { reach } from './reach';
+import { press, reach } from './reach';
 import { terminalPrompt, waitForTerminalEcho } from './terminal-echo';
 import { visibleTexts } from './visible-text';
 import { type SessionRowReading, type SessionTarget, waitForSessionBadge, waitForSessionTitles, waitForSidebarSessions } from './session-list';
@@ -206,14 +212,60 @@ const TURN_FILE_STATS = '.tf-add, .tf-del';
 const TURN_DIFF_TAB = 'Turn Diff';
 const CHANGES_TAB = 'Changes';
 const CHANGES_SHORTCUT = 'Control+Shift+G';
-const CHANGES_LIST_MODE = 'List';
-const CHANGES_COUNT = '.dv-change-count';
-const CHANGES_ROW = 'button.ch-row';
-const CHANGES_BADGE = '.badge';
-const CHANGES_PATH = '.fpath';
-const CHANGES_CLEAN = 'Working tree clean, no changes';
-const CHANGES_BACK = 'Back';
-const GIT_BADGES: { readonly [S in GitFileStatus]: string } = { added: '+', modified: 'M', deleted: '−' };
+const CHANGES_COUNT = '.chdr-fc';
+const CHANGES_FILE = '.cfc[data-path]';
+const CHANGES_STATUS = '.cfc-stg';
+const CHANGES_EXPAND = 'Expand';
+const CHANGES_ADDED = '.cdl-row.is-add .cdl-code, .cdl-code.is-add';
+const CHANGES_REMOVED = '.cdl-row.is-del .cdl-code, .cdl-code.is-del';
+const CHANGES_CLEAN = 'Working tree clean';
+const CHANGES_TOTALS = '.chdr-tot';
+const CHANGES_SCOPE_BUTTON = '.chdr-scope';
+const CHANGES_SCOPES: { readonly [S in ChangesScope]: string } = { uncommitted: 'Uncommitted', staged: 'Staged', unstaged: 'Unstaged', branch: 'Branch' };
+const CHANGES_CONTEXT = '.cdl-row.is-context .cdl-code, .cdl-code.is-context.cdl-left';
+const CHANGES_SPLIT_ROW = '.cdl-srow';
+const CHANGES_UNIFIED_ROW = '.cdl-row';
+const CHANGES_ROW = '.cdl-row, .cdl-srow';
+const CHANGES_GAP = /^\d+ unchanged lines?$/;
+const CHANGES_REFRESH = 'Refresh';
+const CHANGES_REFRESHING = '.ctb-spin';
+const CHANGES_REFRESHED = 'Changes refreshed';
+const CHANGES_LIST = '.cp-list';
+const CHANGES_CARD_GAP = 12;
+const JUMP_TO_FILE = 'Jump to file';
+const JUMP_LIST = '#changes-jump-list';
+const CHANGES_OUTDATED = 'Could not update. These changes may be out of date.';
+const COMMENT_ON_LINE = /^Comment on (?:deleted )?line \d+$/;
+const COMMENT_BOX = '.ccb';
+const COMMENT_RANGE = /(?:Lines|Old lines) \S+/;
+const ADD_COMMENT = /^Comment/;
+const CHANGES_BASE_BUTTON = '.chdr-base';
+const CHANGES_BASE_SEARCH = 'Search branches or type a ref';
+const OPEN_FILE_IN_TAB = 'Open in a tab';
+const COMMENTED_CODE = ':is(.cdl-row, .cdl-srow):has(+ .ccb) .cdl-code:not(.cdl-left)';
+const COMMENT_LINE_GONE = 'This line is no longer in the diff. Your comment is kept.';
+const CHANGES_TREE = 'File tree';
+const CHANGES_BODY = '.cp-body';
+const CHANGES_VIEW = '.cp';
+const CHANGES_COMPACT_BELOW = 520;
+const CHANGES_WIDE_FROM = 1000;
+const FULL_WINDOW_FROM = 1440;
+const COLLAPSE_SIDEBAR = 'Collapse sidebar';
+const EXPAND_SIDEBAR = 'Expand sidebar';
+const SESSION_SIDEBAR = 'aside.side';
+const CHANGES_TREE_OVERLAY = '.cp-tree-frame.is-overlay';
+const CHANGES_OPTIONS = 'Display options';
+const CHANGES_OPTIONS_MENU = '.ctb-display-menu';
+const CHANGES_LAYOUTS = /^Auto by width/;
+const PICK_COMMIT = 'Commit…';
+const COMMIT_CARD = '.ccm';
+const COPY_COMMIT_SHA = 'Copy SHA';
+const SHOW_FILE_TREE = 'Show file tree';
+const WORD_WRAP = 'Word wrap';
+const DETAIL_PANEL_DIVIDER = 'Resize preview panel width';
+const EXPAND_DETAIL_PANEL = 'Expand panel';
+const COLLAPSE_DETAIL_PANEL = 'Restore panel';
+const GIT_BADGES: { readonly [S in GitFileStatus]: string } = { added: 'A', modified: 'M', deleted: 'D' };
 const ARCHIVED_TITLE = 'Archived sessions';
 const ARCHIVED_ROW = '.archive-row';
 const ARCHIVED_NAME = '.archive-name';
@@ -224,6 +276,7 @@ const SEARCH_DIALOG = 'Search sessions and projects';
 const SEARCH_RESULT_TITLE = '.sd-title';
 const COMPACT_COMMAND = '/compact';
 const COMPACTED = /^Context compacted/;
+const COMPACTING = 'Compacting context…';
 const COMPACTION_FAILED = 'Context compaction failed';
 const RELOAD_COMMAND = '/reload';
 const RELOAD_LABEL = 'reload';
@@ -248,6 +301,7 @@ const COMMITTED_BUBBLE = '[data-turn-id]:not([data-turn-id=""], [data-turn-id^="
 const RUNNING_STEER_TIP = 'Messages sent while running now steer into the current turn by default.';
 const QUESTION_MAIN = /^(?:Submit|Next question)$/;
 const QUESTION_STEPS = /^(?:Next question|Back)$/;
+const NEXT_QUESTION = 'Next question';
 const SUBMIT = 'Submit';
 const SEND = 'Send ↵';
 const UNDO_MESSAGE = 'Undo message';
@@ -487,6 +541,16 @@ function quoted(value: string): string {
   return `"${value.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
 }
 
+function coveredControls(controls: Locator): Promise<string[]> {
+  return controls.evaluateAll((items) =>
+    items
+      .filter((item) => {
+        const box = item.getBoundingClientRect();
+        return !item.contains(item.ownerDocument.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+      })
+      .map((item) => item.getAttribute('aria-label') ?? item.textContent?.trim() ?? ''));
+}
+
 function startingWith(text: string): RegExp {
   return new RegExp(`^${containing(text).source}`);
 }
@@ -577,6 +641,10 @@ export async function diffChanges(scope: Locator): Promise<ChangedLines | undefi
     }
     return added.length || removed.length ? { added, removed } : undefined;
   });
+}
+
+async function cardChangesShown(card: Locator): Promise<ChangedLines> {
+  return { added: await card.locator(CHANGES_ADDED).allTextContents(), removed: await card.locator(CHANGES_REMOVED).allTextContents() };
 }
 
 function occurrences(texts: readonly string[], text: string): number {
@@ -1197,35 +1265,458 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
 
   async expectGitChanges(files: GitChanges, control?: Control<GitChanges>): Promise<void> {
     const verb = 'expectGitChanges()';
+    const panel = await this.openChanges(verb);
+    const wanted = wantedGitList(files);
+    const alternative = control && wantedGitList(control.against);
+    await observe(`the Changes view to show ${describeGitList(wanted)}`, {
+      read: () => this.gitListReading(panel),
+      matches: list => JSON.stringify(list) === JSON.stringify(wanted),
+      alternative: control && (list => JSON.stringify(list) === JSON.stringify(alternative)),
+      waitForRefresh: true,
+      difference: async list => `${verb} wanted the Changes view to show ${describeGitList(wanted)}, but it shows ${describeGitList(list)}.\n${await this.describe()}`,
+    });
+    for (const [path, change] of Object.entries(files)) {
+      const card = panel.locator(`${CHANGES_FILE}[data-path=${JSON.stringify(path)}]`);
+      await card.scrollIntoViewIfNeeded({ timeout: TIMEOUTS.wait });
+      const expand = card.getByRole('button', { name: `${CHANGES_EXPAND} ${path.split('/').at(-1) ?? path}`, exact: true, expanded: false });
+      if ((await expand.count()) > 0) await this.press(verb, CHANGES_EXPAND, expand);
+      await this.expectDiff(verb, `the Changes diff of ${JSON.stringify(path)}`, card, path, change, control?.against[path], true, cardChangesShown);
+    }
+    if (!wanted.clean) {
+      const lines = Object.values(files).map(changedLinesOf);
+      const total = (side: keyof ChangedLines): number => lines.reduce((sum, change) => sum + change[side].length, 0);
+      const totals = `+${total('added')} −${total('removed')}`;
+      await this.wait(`the Changes view to count ${totals} in all`, async () =>
+        squashed((await panel.locator(CHANGES_TOTALS).locator('span').allTextContents()).join(' ')) === squashed(totals) ? true : undefined);
+    }
+  }
+
+  async selectChangesScope(scope: ChangesScope): Promise<void> {
+    const verb = 'selectChangesScope()';
+    const panel = await this.openChanges(verb);
+    const name = CHANGES_SCOPES[scope];
+    const button = panel.locator(CHANGES_SCOPE_BUTTON);
+    await this.press(verb, 'the scope button', button);
+    await this.press(verb, name, this.page.getByRole('menuitemradio', { name: startingWith(name) }));
+    await this.wait(`the Changes view to switch to ${name}`, async () => (squashed((await button.textContent()) ?? '').startsWith(name) ? true : undefined));
+  }
+
+  async expandUnchangedLines(path: string, lines: readonly string[]): Promise<void> {
+    const verb = 'expandUnchangedLines()';
+    const panel = await this.openChanges(verb);
+    const card = panel.locator(`${CHANGES_FILE}[data-path=${JSON.stringify(path)}]`);
+    const label = lines.length === 1 ? '1 unchanged line' : `${lines.length} unchanged lines`;
+    const context = async (): Promise<string[]> => card.locator(CHANGES_CONTEXT).allTextContents();
+    const button = card.getByRole('button', { name: label, exact: true });
+    const gaps = async (): Promise<string[]> => (await card.getByRole('button', { name: CHANGES_GAP }).allTextContents()).map(squashed);
+    const before = await gaps();
+    await this.press(verb, JSON.stringify(label), button);
+    let shown: string[] = [];
+    try {
+      await until(
+        `the diff of ${JSON.stringify(path)} to show its ${label}`,
+        async () => {
+          shown = await context();
+          return (await button.count()) === 0 && lines.every((line) => shown.includes(line)) ? true : undefined;
+        },
+        { timeoutMs: TIMEOUTS.wait },
+      );
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError)) throw cause;
+      const missing = lines.filter((line) => !shown.includes(line));
+      throw new Error(`${verb} pressed ${JSON.stringify(label)} in ${JSON.stringify(path)}, but it still hides ${JSON.stringify(missing)}.\n${await this.describe()}`, { cause });
+    }
+    const others = before.filter((gap) => gap !== label);
+    const left = await gaps();
+    if (JSON.stringify(left) !== JSON.stringify(others)) {
+      throw new Error(`${verb} pressed ${JSON.stringify(label)} in ${JSON.stringify(path)}, and the other folded parts changed from ${JSON.stringify(others)} to ${JSON.stringify(left)}.\n${await this.describe()}`);
+    }
+  }
+
+  async startChangesComment(path: string, lines: ChangesCommentLines, text: string): Promise<void> {
+    const verb = 'startChangesComment()';
+    const panel = await this.openChanges(verb);
+    const line = typeof lines === 'string' ? lines : lines.from;
+    const row = this.changesRow(panel, path, line);
+    const box = panel.locator(COMMENT_BOX);
+    try {
+      await row.hover({ timeout: TIMEOUTS.wait });
+    } catch (cause) {
+      throw new Error(`${verb} found no line ${JSON.stringify(line)} in the diff of ${JSON.stringify(path)}: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
+    }
+    const button = row.getByRole('button', { name: COMMENT_ON_LINE }).last();
+    if (typeof lines === 'string') await this.press(verb, `the comment button on ${JSON.stringify(line)}`, button);
+    else await this.dragCommentButton(verb, button, this.changesRow(panel, path, lines.to), lines.to);
+    await this.wait('the comment box to open', async () => ((await box.getByRole('textbox').isVisible()) ? true : undefined));
+    await box.getByRole('textbox').pressSequentially(text, { timeout: TIMEOUTS.wait });
+  }
+
+  private async dragCommentButton(verb: string, button: Locator, last: Locator, to: string): Promise<void> {
+    const [from, end] = [await button.boundingBox(), (await last.count()) === 0 ? null : await last.boundingBox()];
+    if (from === null || end === null) throw new Error(`${verb} found no line ${JSON.stringify(to)} on the screen to drag the comment button to.\n${await this.describe()}`);
+    await this.page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await this.page.mouse.down();
+    await this.page.mouse.move(from.x + from.width / 2, end.y + end.height / 2, { steps: 8 });
+    await this.page.mouse.up();
+    await this.wait('the comment box to name a range of lines', async () => ((await this.page.locator(COMMENT_BOX).getByText(COMMENT_RANGE).count()) > 0 ? true : undefined));
+  }
+
+  async sendChangesComment(message: string): Promise<void> {
+    const verb = 'sendChangesComment()';
+    const panel = await this.openChanges(verb);
+    const box = panel.locator(COMMENT_BOX);
+    if ((await box.count()) === 0) throw new Error(`${verb} found no comment to send in the Changes view.\n${await this.describe()}`);
+    await this.assertEmptyInput(verb);
+    await this.press(verb, 'the button that attaches the comment', box.getByRole('button', { name: ADD_COMMENT }));
+    await this.wait('the message input to hold the comment', async () => ((await this.composerText()) !== '' && (await box.count()) === 0 ? true : undefined));
+    const before = await this.conversationSize();
+    const held = await this.composerText();
+    const input = await this.composer().boundingBox();
+    if (input === null) throw new Error(`${verb} found no message input on the screen.\n${await this.describe()}`);
+    await this.composer().click({ position: { x: input.width - 4, y: input.height - 4 }, timeout: TIMEOUTS.wait });
+    await this.page.keyboard.press('End');
+    await this.page.keyboard.type(message);
+    if (!(await this.composerText()).includes(held)) throw new Error(`${verb} typed the message, and the comment left the message input.\n${await this.describe()}`);
+    await this.pressSend();
+    await this.wait('the comment and its message to appear in the conversation', async () => ((await this.conversationSize()) > before ? true : undefined));
+    this.steered = [];
+  }
+
+  async compareChangesWith(ref: string, answer: ChangesBaseAnswer): Promise<void> {
+    const verb = 'compareChangesWith()';
+    const panel = await this.openChanges(verb);
+    const button = panel.locator(CHANGES_BASE_BUTTON);
+    if ((await button.count()) === 0) throw new Error(`${verb} needs the branch scope: the Changes view shows no base to change.\n${await this.describe()}`);
+    const base = async (): Promise<string> => squashed((await button.textContent()) ?? '');
+    const before = await base();
+    await this.press(verb, 'the base button', button);
+    const search = this.page.getByPlaceholder(CHANGES_BASE_SEARCH, { exact: true });
+    await search.fill(ref, { timeout: TIMEOUTS.wait });
+    await search.press('Enter');
+    const problem = this.page.getByRole('status').getByText(`No branch, tag or commit named “${ref}”.`, { exact: true });
+    const said = await this.wait(`the Changes view to answer whether ${JSON.stringify(ref)} exists`, async () => {
+      if ((await problem.count()) > 0) return 'not found' as const;
+      return (await search.count()) === 0 ? ('found' as const) : undefined;
+    });
+    if (said !== answer) throw new Error(`${verb} wanted ${JSON.stringify(ref)} to be ${answer}, but the Changes view says it is ${said}.\n${await this.describe()}`);
+    if (answer === 'not found') {
+      const kept = await search.inputValue();
+      if (kept !== ref) throw new Error(`${verb} wanted the menu to keep ${JSON.stringify(ref)}, but it holds ${JSON.stringify(kept)}.\n${await this.describe()}`);
+      await search.press('Escape');
+      await search.press('Escape');
+      await this.wait('the base menu to close', async () => ((await search.count()) === 0 ? true : undefined));
+    }
+    const wanted = answer === 'found' ? ref : before;
+    await this.wait(`the Changes view to compare with ${wanted}`, async () => ((await base()).endsWith(wanted) ? true : undefined));
+  }
+
+  async expectChangesKeptAcrossTabs(path: string): Promise<void> {
+    const verb = 'expectChangesKeptAcrossTabs()';
+    const panel = await this.openChanges(verb);
+    const card = panel.locator(`${CHANGES_FILE}[data-path=${JSON.stringify(path)}]`);
+    if ((await card.count()) === 0) throw new Error(`${verb} found no ${JSON.stringify(path)} in the Changes view.\n${await this.describe()}`);
+    const name = path.split('/').at(-1) ?? path;
+    const tree = panel.getByRole('complementary', { name: CHANGES_TREE, exact: true });
+    const filter = tree.getByRole('textbox');
+    const box = panel.locator(COMMENT_BOX).getByRole('textbox');
+    const fold = card.getByRole('button', { name: `Collapse ${name}`, exact: true });
+    const other = panel.getByRole('tab', { name, exact: true });
+    const fileShown = async (): Promise<true | undefined> => ((await panel.locator(CHANGES_LIST).count()) === 0 ? true : undefined);
+
+    await this.press(verb, OPEN_FILE_IN_TAB, card.getByRole('button', { name: OPEN_FILE_IN_TAB, exact: true }));
+    await this.wait(`the tab of ${JSON.stringify(path)} to open`, fileShown);
+    await this.openChanges(verb);
+    await this.press(verb, `Collapse ${name}`, fold);
+    const treeWasOpen = await tree.isVisible();
+    if (!treeWasOpen) await this.toggleChangesTree(verb, panel);
+    await this.wait('the file tree to slide all the way into the panel', async () => ((await this.isInside(panel, tree)) ? true : undefined));
+    await filter.fill(name, { timeout: TIMEOUTS.wait });
+    const reading = async (): Promise<string> =>
+      JSON.stringify({
+        tree: await tree.boundingBox(),
+        filter: (await filter.count()) > 0 ? await filter.inputValue() : null,
+        folded: (await fold.count()) === 0,
+        card: await card.boundingBox(),
+        comment: (await box.count()) > 0 ? await box.inputValue() : null,
+      });
+    let before = '';
+    await this.wait('the file tree to stop moving', async () => {
+      const last = before;
+      before = await reading();
+      return before === last ? true : undefined;
+    });
+
+    await this.press(verb, `the tab of ${JSON.stringify(path)}`, other);
+    await this.wait(`the tab of ${JSON.stringify(path)} to show`, fileShown);
+    await this.openChanges(verb);
+    const after = await reading();
+    if (after !== before) throw new Error(`${verb} left the Changes view as ${before}, but it came back as ${after}.\n${await this.describe()}`);
+
+    await filter.fill('', { timeout: TIMEOUTS.wait });
+    if (!treeWasOpen) await this.toggleChangesTree(verb, panel);
+    await this.press(verb, `Expand ${name}`, card.getByRole('button', { name: `Expand ${name}`, exact: true }));
+    await this.press(verb, CLOSE_TAB, this.panelTabClose(other));
+  }
+
+  private async isInside(area: Locator, part: Locator): Promise<boolean> {
+    const [outer, inner] = [await area.boundingBox(), await part.boundingBox()];
+    return outer !== null && inner !== null && inner.x >= outer.x - 0.1 && inner.x + inner.width <= outer.x + outer.width + 0.1;
+  }
+
+  async expectChangesComment(text: string, place: ChangesCommentPlace): Promise<void> {
+    const verb = 'expectChangesComment()';
+    const panel = await this.openChanges(verb);
+    const box = panel.locator(COMMENT_BOX);
+    const wanted = place === 'line gone' ? `a note that the line is gone` : `the line ${JSON.stringify(place.line)} of ${JSON.stringify(place.path)}`;
+    let shown = 'no comment box';
+    try {
+      await until(
+        `the comment ${JSON.stringify(text)} to stay open with ${wanted}`,
+        async () => {
+          if ((await box.count()) !== 1) {
+            shown = 'no comment box';
+            return undefined;
+          }
+          const held = await box.getByRole('textbox').inputValue({ timeout: TIMEOUTS.wait });
+          const gone = (await box.getByText(COMMENT_LINE_GONE, { exact: true }).count()) > 0;
+          const above = (await panel.locator(COMMENTED_CODE).allTextContents()).at(-1) ?? null;
+          shown = `${JSON.stringify(held)} ${gone ? 'with a note that the line is gone' : `under ${JSON.stringify(above)}`}`;
+          if (held !== text) return undefined;
+          if (place === 'line gone') return gone ? true : undefined;
+          return !gone && above === place.line && (await panel.locator(`${CHANGES_FILE}[data-path=${JSON.stringify(place.path)}]`).locator(COMMENT_BOX).count()) === 1 ? true : undefined;
+        },
+        { timeoutMs: TIMEOUTS.wait },
+      );
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError)) throw cause;
+      throw new Error(`${verb} wanted the comment ${JSON.stringify(text)} with ${wanted}, but the Changes view shows ${shown}.\n${await this.describe()}`, { cause });
+    }
+  }
+
+  async refreshChanges(outcome: ChangesFreshness): Promise<void> {
+    const verb = 'refreshChanges()';
+    const panel = await this.openChanges(verb);
+    const refreshed = panel.getByRole('status').getByText(CHANGES_REFRESHED, { exact: true });
+    if ((await refreshed.count()) > 0) await this.wait('the check mark of the last refresh to go away', async () => ((await refreshed.count()) === 0 ? true : undefined));
+    await this.press(verb, CHANGES_REFRESH, panel.getByRole('button', { name: CHANGES_REFRESH, exact: true }));
+    const said = await this.wait('the refresh of the Changes view to end', async () => {
+      if ((await refreshed.count()) > 0) return 'current' as const;
+      return (await panel.locator(CHANGES_REFRESHING).count()) === 0 && (await this.changesOutdated(panel)) ? ('outdated' as const) : undefined;
+    });
+    if (said !== outcome || (await this.changesOutdated(panel)) !== (outcome === 'outdated')) {
+      throw new Error(`${verb} wanted the refresh to end ${outcome}, but it ended ${said}.\n${await this.describe()}`);
+    }
+  }
+
+  async expectChangesFreshness(state: ChangesFreshness): Promise<void> {
+    const verb = 'expectChangesFreshness()';
+    const panel = await this.openChanges(verb);
+    const wanted = state === 'outdated';
+    try {
+      await until(`the Changes view to be ${state}`, async () => ((await this.changesOutdated(panel)) === wanted ? true : undefined), { timeoutMs: TIMEOUTS.wait });
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError)) throw cause;
+      throw new Error(`${verb} wanted the Changes view to ${wanted ? 'warn' : 'stop warning'} that it may be out of date, but it ${wanted ? 'shows no warning' : 'still warns'}.\n${await this.describe()}`, { cause });
+    }
+  }
+
+  private async changesOutdated(panel: Locator): Promise<boolean> {
+    return (await panel.getByRole('alert').getByText(CHANGES_OUTDATED, { exact: true }).count()) > 0;
+  }
+
+  private changesRow(panel: Locator, path: string, line: string): Locator {
+    const code = this.page.locator('.cdl-code').filter({ hasText: new RegExp(`^${line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) });
+    return panel.locator(`${CHANGES_FILE}[data-path=${JSON.stringify(path)}]`).locator(CHANGES_ROW).filter({ has: code }).first();
+  }
+
+  async expectChangesLayout(width: ChangesWidth): Promise<void> {
+    const verb = 'expectChangesLayout()';
+    const panel = await this.openChanges(verb);
+    if ((await panel.locator(CHANGES_FILE).count()) === 0) {
+      throw new Error(`${verb} needs a changed file with an open diff in the Changes view.\n${await this.describe()}`);
+    }
+    if (width === 'wide') await this.expectWideChanges(verb, panel);
+    else await this.expectNarrowChanges(verb, panel);
+  }
+
+  private async windowWidth(verb: string): Promise<number> {
+    const box = await this.page.locator('html').boundingBox();
+    if (box === null) throw new Error(`${verb} could not measure the window.\n${await this.describe()}`);
+    return box.width;
+  }
+
+  private async changesWidth(verb: string, panel: Locator): Promise<number> {
+    const box = await panel.locator(CHANGES_VIEW).boundingBox();
+    if (box === null) throw new Error(`${verb} found no Changes view on the screen.\n${await this.describe()}`);
+    return box.width;
+  }
+
+  private async toggleChangesTree(verb: string, panel: Locator): Promise<void> {
+    const fullWindow = (await this.windowWidth(verb)) >= FULL_WINDOW_FROM;
+    if (fullWindow || (await this.changesWidth(verb, panel)) >= CHANGES_COMPACT_BELOW) {
+      await this.press(verb, CHANGES_TREE, panel.getByRole('button', { name: CHANGES_TREE, exact: true }));
+      return;
+    }
+    await this.pickShowFileTree(verb, panel);
+  }
+
+  private async pickShowFileTree(verb: string, panel: Locator): Promise<void> {
+    const menu = await this.openChangesOptions(verb, panel);
+    await this.press(verb, SHOW_FILE_TREE, menu.getByRole('menuitemcheckbox', { name: SHOW_FILE_TREE, exact: true }));
+  }
+
+  private async expectWideChanges(verb: string, panel: Locator): Promise<void> {
+    await this.press(verb, EXPAND_DETAIL_PANEL, panel.getByRole('button', { name: EXPAND_DETAIL_PANEL, exact: true }));
+    await this.wait('the right panel to expand', async () => ((await panel.getByRole('button', { name: COLLAPSE_DETAIL_PANEL, exact: true }).isVisible()) ? true : undefined));
+    const collapse = this.page.getByRole('button', { name: COLLAPSE_SIDEBAR, exact: true });
+    const sidebar = (await collapse.isVisible()) ? ((await this.page.locator(SESSION_SIDEBAR).boundingBox())?.width ?? 0) : 0;
+    const sidebarInTheWay = (await this.windowWidth(verb)) - sidebar < CHANGES_WIDE_FROM;
+    if (sidebarInTheWay) {
+      await this.press(verb, COLLAPSE_SIDEBAR, collapse);
+      await this.wait(`the Changes view to be at least ${String(CHANGES_WIDE_FROM)} pixels wide without the sidebar`, async () => ((await this.changesWidth(verb, panel)) >= CHANGES_WIDE_FROM ? true : undefined));
+    }
+    const tree = panel.getByRole('complementary', { name: CHANGES_TREE, exact: true });
+    await this.wait('the wide Changes view to show both sides of the diff beside the file tree', async () =>
+      (await panel.locator(CHANGES_SPLIT_ROW).count()) > 0 && (await tree.isVisible()) && (await panel.locator(CHANGES_TREE_OVERLAY).count()) === 0 ? true : undefined);
+    await this.wait('the wide Changes toolbar to show the layout and word wrap controls', async () =>
+      (await panel.getByRole('tablist', { name: CHANGES_LAYOUTS }).isVisible()) && (await panel.getByRole('button', { name: WORD_WRAP, exact: true }).isVisible()) ? true : undefined);
+    const menu = await this.openChangesOptions(verb, panel);
+    const repeated = await menu.getByRole('menuitemcheckbox', { name: new RegExp(`^(?:${WORD_WRAP}|${SHOW_FILE_TREE})$`) }).allTextContents();
+    if (repeated.length > 0) throw new Error(`${verb} found options in the display menu that the wide toolbar already shows: ${JSON.stringify(repeated.map(squashed))}.\n${await this.describe()}`);
+    await this.closeChangesOptions(panel);
+    await this.pickFileInTree(verb, panel, tree, panel.locator(CHANGES_FILE).first());
+    await this.pickFileInTree(verb, panel, tree, panel.locator(CHANGES_FILE).last());
+    await this.expectExactFindShortcut(verb, panel);
+    await this.press(verb, COLLAPSE_DETAIL_PANEL, panel.getByRole('button', { name: COLLAPSE_DETAIL_PANEL, exact: true }));
+    if (sidebarInTheWay) await this.press(verb, EXPAND_SIDEBAR, this.page.getByRole('button', { name: EXPAND_SIDEBAR, exact: true }));
+  }
+
+  private async pickFileInTree(verb: string, panel: Locator, tree: Locator, card: Locator): Promise<void> {
+    const list = panel.locator(CHANGES_LIST);
+    const path = (await card.getAttribute('data-path')) ?? '';
+    const place = async (): Promise<{ top: number; bottom: number; height: number } | undefined> => {
+      const [view, at] = [await list.boundingBox(), await card.boundingBox()];
+      return view === null || at === null ? undefined : { top: at.y - view.y, bottom: at.y + at.height - view.y, height: view.height };
+    };
+    await this.press(verb, `${path} in the file tree`, tree.locator(`[data-tip="${path}"]`));
+    await this.wait(`the card of ${path} to stop at the top of the Changes view, or whole at its end`, async () => {
+      const now = await place();
+      if (now === undefined) return undefined;
+      return Math.abs(now.top - CHANGES_CARD_GAP) <= 1 || (now.top > CHANGES_CARD_GAP && now.bottom <= now.height) ? true : undefined;
+    });
+  }
+
+  private async expectExactFindShortcut(verb: string, panel: Locator): Promise<void> {
+    const matches = panel.locator(JUMP_LIST);
+    const input = panel.getByRole('combobox', { name: JUMP_TO_FILE, exact: true });
+    await this.page.keyboard.press('ControlOrMeta+F');
+    await this.wait('Jump to file to open', async () => ((await matches.isVisible()) ? true : undefined));
+    await input.press('Escape', { timeout: TIMEOUTS.wait });
+    await this.wait('Jump to file to close', async () => ((await matches.count()) === 0 ? true : undefined));
+    await panel.locator(CHANGES_FILE).last().hover({ timeout: TIMEOUTS.wait });
+    await this.page.keyboard.press('ControlOrMeta+Shift+F');
+    if ((await matches.count()) > 0) throw new Error(`${verb} pressed the find shortcut together with Shift, and it opened Jump to file.\n${await this.describe()}`);
+  }
+
+  private async expectNarrowChanges(verb: string, panel: Locator): Promise<void> {
+    await this.narrowDetailPanel(panel);
+    const tree = panel.locator(CHANGES_TREE_OVERLAY);
+    await this.wait('the narrow Changes view to show a unified diff without the file tree', async () =>
+      (await panel.locator(CHANGES_UNIFIED_ROW).count()) > 0 && (await panel.locator(CHANGES_SPLIT_ROW).count()) === 0 && (await panel.getByRole('complementary', { name: CHANGES_TREE, exact: true }).count()) === 0 ? true : undefined);
+
+    const openTree = (): Promise<void> => this.openTreeOverlay(verb, panel);
+    const treeGone = (how: string): Promise<true> => this.wait(`the file tree to close after ${how}`, async () => ((await tree.count()) === 0 ? true : undefined));
+
+    await openTree();
+    const menu = await this.openChangesOptions(verb, panel);
+    const covered = await coveredControls(menu.getByRole('menuitemcheckbox'));
+    if (covered.length > 0) throw new Error(`${verb} found display options covered by the file tree: ${JSON.stringify(covered)}.\n${await this.describe()}`);
+    await this.closeChangesOptions(panel);
+    if ((await tree.count()) === 0) throw new Error(`${verb} opened and closed the display options, and the file tree closed with them.\n${await this.describe()}`);
+    await tree.getByRole('textbox').press('Escape', { timeout: TIMEOUTS.wait });
+    await treeGone('Esc');
+    await openTree();
+    await this.press(verb, 'the first file of the tree', tree.locator('button:not([aria-expanded])').first());
+    await treeGone('picking a file');
+
+    await this.pickCommit(verb, panel, this.page.getByRole('option').first());
+    await this.wait('the commit card to show', async () => ((await panel.locator(COMMIT_CARD).isVisible()) ? true : undefined));
+    await openTree();
+    await this.wait('the file tree to start at the top of the Changes view, over the commit card', async () => {
+      const [body, over, card] = [await panel.locator(CHANGES_BODY).boundingBox(), await tree.boundingBox(), await panel.locator(COMMIT_CARD).boundingBox()];
+      if (body === null || over === null || card === null) return undefined;
+      return Math.abs(over.y - body.y) <= 1 && Math.abs(over.height - body.height) <= 1 && over.x < card.x + card.width ? true : undefined;
+    });
+    await tree.getByRole('textbox').press('Escape', { timeout: TIMEOUTS.wait });
+    await treeGone('Esc');
+    await this.selectChangesScope('uncommitted');
+  }
+
+  async expectCommitButtonsBesideTree(subject: string): Promise<void> {
+    const verb = 'expectCommitButtonsBesideTree()';
+    const panel = await this.openChanges(verb);
+    await this.narrowDetailPanel(panel);
+    await this.pickCommit(verb, panel, this.page.getByRole('option').filter({ hasText: subject }), JSON.stringify(subject));
+    const card = panel.locator(COMMIT_CARD);
+    await this.press(verb, 'the commit card', card.getByRole('button', { name: subject, exact: true }));
+    const copy = card.getByRole('button', { name: COPY_COMMIT_SHA, exact: true });
+    await this.wait('the commit card to expand', async () => ((await copy.isVisible()) ? true : undefined));
+    await this.openTreeOverlay(verb, panel);
+    const tree = panel.locator(CHANGES_TREE_OVERLAY);
+    const covered = await coveredControls(card.getByRole('button'));
+    if (covered.length > 0) throw new Error(`${verb} found commit card buttons covered by the file tree: ${JSON.stringify(covered)}.\n${await this.describe()}`);
+    for (const button of await card.getByRole('button').all()) await button.click({ trial: true, timeout: TIMEOUTS.wait });
+    await tree.getByRole('textbox').press('Escape', { timeout: TIMEOUTS.wait });
+    await this.wait('the file tree to close after Esc', async () => ((await tree.count()) === 0 ? true : undefined));
+  }
+
+  private async pickCommit(verb: string, panel: Locator, option: Locator, name = 'at the top of the list'): Promise<void> {
+    await this.press(verb, 'the scope button', panel.locator(CHANGES_SCOPE_BUTTON));
+    await this.press(verb, PICK_COMMIT, this.page.getByRole('menuitemradio', { name: startingWith(PICK_COMMIT) }));
+    await this.press(verb, `the commit ${name}`, option);
+  }
+
+  private async narrowDetailPanel(panel: Locator): Promise<void> {
+    const divider = panel.getByRole('separator', { name: DETAIL_PANEL_DIVIDER, exact: true });
+    await divider.focus({ timeout: TIMEOUTS.wait });
+    await this.wait('the right panel to shrink to its narrowest width', async () => {
+      if ((await divider.getAttribute('aria-valuenow')) === (await divider.getAttribute('aria-valuemin'))) return true;
+      await this.page.keyboard.press('Shift+ArrowRight');
+      return undefined;
+    });
+  }
+
+  private async openTreeOverlay(verb: string, panel: Locator): Promise<void> {
+    await this.pickShowFileTree(verb, panel);
+    await this.wait('the file tree to open over the diff', async () => ((await panel.locator(CHANGES_TREE_OVERLAY).isVisible()) ? true : undefined));
+  }
+
+  private async openChangesOptions(verb: string, panel: Locator): Promise<Locator> {
+    await this.press(verb, CHANGES_OPTIONS, panel.getByRole('button', { name: CHANGES_OPTIONS, exact: true }));
+    const menu = this.page.locator(CHANGES_OPTIONS_MENU);
+    await this.wait('the display options to open', async () => ((await menu.isVisible()) ? true : undefined));
+    return menu;
+  }
+
+  private async closeChangesOptions(panel: Locator): Promise<void> {
+    await panel.getByRole('button', { name: CHANGES_OPTIONS, exact: true }).click({ timeout: TIMEOUTS.wait });
+    await this.wait('the display options to close', async () => ((await this.page.locator(CHANGES_OPTIONS_MENU).count()) === 0 ? true : undefined));
+  }
+
+  private async openChanges(verb: string): Promise<Locator> {
     const panel = this.page.getByRole('complementary', { name: DETAIL_PANEL });
     const tab = panel.getByRole('tab', { name: CHANGES_TAB, exact: true });
-    if ((await tab.count()) > 0) {
-      throw new Error(`${verb} opens the Changes view itself to make it read the working tree again, but a Changes tab is already open.\n${await this.describe()}`);
-    }
-    await this.focusComposer(verb);
-    await this.page.keyboard.press(CHANGES_SHORTCUT);
-    try {
-      await this.wait('the Changes tab to open', async () => ((await panel.getByRole('tab', { name: CHANGES_TAB, exact: true, selected: true }).count()) > 0 ? true : undefined));
-      const listMode = panel.getByRole('tab', { name: CHANGES_LIST_MODE, exact: true });
-      if ((await listMode.getAttribute('aria-selected', { timeout: TIMEOUTS.wait })) !== 'true') await this.press(verb, CHANGES_LIST_MODE, listMode);
-      const wanted = wantedGitList(files);
-      const alternative = control && wantedGitList(control.against);
-      await observe(`the Changes view to show ${describeGitList(wanted)}`, {
-        read: () => this.gitListReading(panel),
-        matches: list => JSON.stringify(list) === JSON.stringify(wanted),
-        alternative: control && (list => JSON.stringify(list) === JSON.stringify(alternative)),
-        waitForRefresh: true,
-        difference: async list => `${verb} wanted the Changes view to show ${describeGitList(wanted)}, but it shows ${describeGitList(list)}.\n${await this.describe()}`,
-      });
-      for (const [path, change] of Object.entries(files)) {
-        await this.press(verb, path, panel.locator(CHANGES_ROW).filter({ has: this.page.getByText(path, { exact: true }) }));
-        await this.expectDiff(verb, `the Changes diff of ${JSON.stringify(path)}`, panel, path, change, control?.against[path], true);
-        await this.press(verb, CHANGES_BACK, panel.getByRole('button', { name: CHANGES_BACK, exact: true }));
-        await this.wait('the Changes list to come back', async () => ((await panel.locator(CHANGES_ROW).count()) > 0 ? true : undefined));
+    const selected = panel.getByRole('tab', { name: CHANGES_TAB, exact: true, selected: true });
+    if ((await selected.count()) === 0) {
+      if ((await tab.count()) > 0) {
+        await this.press(verb, CHANGES_TAB, tab.first());
+      } else {
+        await this.focusComposer(verb);
+        await this.page.keyboard.press(CHANGES_SHORTCUT);
       }
-    } finally {
-      if ((await tab.count()) > 0) await this.press(verb, CLOSE_TAB, this.panelTabClose(tab.first()));
+      await this.wait('the Changes tab to open', async () => ((await selected.count()) > 0 ? true : undefined));
     }
+    return panel;
   }
 
   private async turnCardReading(): Promise<TurnCardReading | null> {
@@ -1243,12 +1734,10 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   }
 
   private async gitListReading(panel: Locator): Promise<GitListReading> {
-    const files: string[] = [];
-    for (const row of await panel.locator(CHANGES_ROW).all()) {
-      const badge = (await row.locator(CHANGES_BADGE).allTextContents()).join('');
-      const path = (await row.locator(CHANGES_PATH).allTextContents()).join('');
-      files.push(`${badge} ${path}`);
-    }
+    const files = await panel.locator(CHANGES_FILE).evaluateAll(
+      (cards, status) => cards.map((card) => `${[...card.querySelectorAll(status)].map((badge) => badge.textContent ?? '').join('')} ${card.getAttribute('data-path') ?? '?'}`),
+      CHANGES_STATUS,
+    );
     return {
       count: squashed((await panel.locator(CHANGES_COUNT).allTextContents()).join('')),
       files: files.toSorted(),
@@ -1258,13 +1747,14 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
 
   private async expectDiff(
     verb: string, label: string, panel: Locator, path: string, change: FileChange, alternative: FileChange | undefined, waitForRefresh: boolean,
+    read: (scope: Locator) => Promise<ChangedLines | undefined> = diffChanges,
   ): Promise<void> {
     const wanted = changedLinesOf(change);
     const matches = (lines: ChangedLines, expected: ChangedLines) => sameRows(lines.added, expected.added) && sameRows(lines.removed, expected.removed);
     await observe(`${label} to show its changed lines`, {
       read: async () => {
         if ((await panel.getByText(endingInPath(path)).count()) === 0) return undefined;
-        return diffChanges(panel);
+        return read(panel);
       },
       matches: lines => matches(lines, wanted),
       alternative: alternative && (lines => matches(lines, changedLinesOf(alternative))),
@@ -1495,7 +1985,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   async steerQueued(): Promise<void> {
     await this.assertTurnRunning('steerQueued()');
     await this.assertEmptyInput('steerQueued()');
-    const queued = (await this.queuePanel().getByRole('button').allTextContents()).map((text) => text.trim()).filter((text) => text !== '' && text !== 'Remove');
+    const queued = await this.queuedTexts();
     if (queued.length !== 1) {
       throw new Error(
         `steerQueued() needs exactly one message in the queue, but ${queued.length} wait there: with several queued, Ctrl+S on the terminal UI steers them all into the turn while Desktop and Web steer only the first.\n${await this.describe()}`,
@@ -1506,6 +1996,23 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.press('steerQueued()', 'the message input', this.composer());
     await this.page.keyboard.press('ControlOrMeta+s');
     await this.waitForSteer('steerQueued()', latest, text);
+  }
+
+  async expectQueued(text: string): Promise<void> {
+    let queued: string[] = [];
+    let sent = 0;
+    const settled = await this.settle(`the queue to hold only ${JSON.stringify(text)}`, async () => {
+      queued = await this.queuedTexts();
+      if (queued.length !== 1 || queued[0] !== text || !(await this.queuedMessage(text).isVisible())) return false;
+      sent = await this.userMessages(1, text).count();
+      return true;
+    });
+    if (settled === 'over') {
+      throw new Error(`expectQueued() expected only ${JSON.stringify(text)} to wait in the queue, but it holds ${JSON.stringify(queued)}.\n${await this.describe()}`);
+    }
+    if (sent > 0) {
+      throw new Error(`expectQueued() found ${JSON.stringify(text)} waiting in the queue, but the conversation shows it too.\n${await this.describe()}`);
+    }
   }
 
   approve(options?: ApproveOptions): Promise<void> {
@@ -1606,6 +2113,30 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const recorded = await this.collectedAnswers(option);
     await this.press('answer()', option, choice);
     await this.submitAnswer('answer()', card, option, recorded);
+  }
+
+  async answerEach(options: readonly string[]): Promise<void> {
+    const card = await this.pendingQuestion('answerEach()');
+    const last = options.at(-1)!;
+    const recorded = await Promise.all(options.map((option) => this.collectedAnswers(option)));
+    for (const [index, option] of options.entries()) {
+      const next = card.getByRole('button', { name: NEXT_QUESTION, exact: true });
+      if ((await next.count()) !== (option === last ? 0 : 1)) {
+        throw new Error(`answerEach() got ${options.length} answers, but at question ${index + 1} the card shows ${option === last ? 'more' : 'no more'} questions; give one answer for each question.\n${await this.describe()}`);
+      }
+      const choice = card.getByText(option, { exact: true });
+      if ((await choice.count()) !== 1) {
+        throw new Error(`answerEach() found no option ${JSON.stringify(option)} at question ${index + 1}. The card shows:\n${await this.cardLines(card)}\n${await this.describe()}`);
+      }
+      await this.press('answerEach()', option, choice);
+      if (option === last) break;
+      await this.press('answerEach()', NEXT_QUESTION, next);
+      await this.wait(`the card to go on from the question answered with ${JSON.stringify(option)}`, async () => ((await choice.count()) === 0 ? true : undefined));
+    }
+    await this.submitAnswer('answerEach()', card, last, recorded.at(-1)!);
+    for (const [index, option] of options.entries()) {
+      await this.wait(`the conversation to record the answer ${JSON.stringify(option)}`, async () => ((await this.collectedAnswers(option)) > recorded[index]! ? true : undefined));
+    }
   }
 
   async answerSeveral(options: readonly string[]): Promise<void> {
@@ -2249,22 +2780,42 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     }
   }
 
-  async compact(instruction?: string): Promise<void> {
+  async startCompaction(): Promise<void> {
+    const { ended } = await this.submitCompact('startCompaction()');
+    const outcome = await this.wait('the conversation to show Compacting context…', async () => {
+      const over = await ended();
+      if (over !== undefined) return over;
+      return (await this.page.getByRole('status').filter({ hasText: COMPACTING }).isVisible()) && !(await this.idle()) ? ('running' as const) : undefined;
+    });
+    if (outcome !== 'running') throw new Error(`startCompaction() found the compaction already ${outcome}; hold the reply of the compaction lane so it is still running.\n${await this.describe()}`);
+  }
+
+  private async submitCompact(verb: string, instruction?: string): Promise<{ readonly ended: () => Promise<'failed' | 'compacted' | undefined> }> {
     if (!(await this.idle())) {
-      throw new Error(`compact() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+      throw new Error(`${verb} needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
     }
     const compacted = this.conversation().getByText(COMPACTED);
     const before = await compacted.count();
     const failed = this.conversation().getByText(COMPACTION_FAILED);
     const failedBefore = await failed.count();
-    await this.press('compact()', 'the message input', this.composer());
+    await this.press(verb, 'the message input', this.composer());
     await this.page.keyboard.type(COMPACT_COMMAND);
     await this.page.keyboard.press('Enter');
     if (instruction !== undefined) await this.page.keyboard.type(instruction);
     await this.page.keyboard.press('Enter');
+    return {
+      ended: async () => {
+        if ((await failed.count()) > failedBefore) return 'failed';
+        return (await compacted.count()) > before ? 'compacted' : undefined;
+      },
+    };
+  }
+
+  async compact(instruction?: string): Promise<void> {
+    const { ended } = await this.submitCompact('compact()', instruction);
     const outcome = await this.wait(`the conversation to show Context compacted, or a ${COMPACTION_FAILED} divider`, async () => {
-      if ((await failed.count()) > failedBefore) return 'failed' as const;
-      return (await compacted.count()) > before && (await this.idle()) ? ('compacted' as const) : undefined;
+      const over = await ended();
+      return over === 'compacted' && !(await this.idle()) ? undefined : over;
     });
     if (outcome === 'failed') throw new Error(`compact() saw the compaction fail.\n${await this.describe()}`);
   }
@@ -4558,6 +5109,11 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       .last();
   }
 
+  private async queuedTexts(): Promise<string[]> {
+    const labels = await this.queuePanel().getByRole('button').allTextContents();
+    return labels.map((label) => label.trim()).filter((label) => label !== '' && label !== 'Remove');
+  }
+
   private queuedMessage(text: string): Locator {
     return this.queuePanel().getByRole('button', { name: text, exact: true });
   }
@@ -4869,7 +5425,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   private async setDetails(details: CardHandle, open: boolean): Promise<void> {
     const wanted = String(open);
     if ((await details.getAttribute('aria-expanded')) === wanted) return;
-    await (await reach(details)).click({ timeout: TIMEOUTS.wait });
+    await press(details);
     await until(`the details of a command to ${open ? 'open' : 'close'}`, async () => ((await details.getAttribute('aria-expanded')) === wanted ? true : undefined), {
       timeoutMs: TIMEOUTS.wait,
     });
@@ -4891,7 +5447,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const failures: string[] = [];
     for (const head of await folded.elementHandles()) {
       try {
-        await (await reach(head)).click({ timeout: TIMEOUTS.wait });
+        await press(head);
       } catch (error) {
         failures.push(`expanding a tool group: ${reasonOf(error)}`);
       }

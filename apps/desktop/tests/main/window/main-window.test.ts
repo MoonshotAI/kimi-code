@@ -249,7 +249,12 @@ vi.mock('electron', () => {
     shell: { openExternal: vi.fn() },
   };
 });
-vi.mock('../../../src/main/server/connect', () => ({ connect: mocks.connect }));
+vi.mock('../../../src/main/server/connect', () => ({
+  connect: mocks.connect,
+  isRendererSettled: () => true,
+  onRendererSettled: vi.fn(),
+  showWhenServerStalls: vi.fn(),
+}));
 vi.mock('../../../src/main/browser/downloads', () => ({ installDownloadHandler: mocks.installDownloadHandler }));
 vi.mock('../../../src/main/shell/external-links', () => ({ installExternalLinkGuard: mocks.installExternalLinkGuard }));
 vi.mock('../../../src/main/app/permissions', () => ({ installPermissionHandler: mocks.installPermissionHandler }));
@@ -615,11 +620,9 @@ describe('window lifecycle telemetry', () => {
     win.webContents.emit('did-finish-load');
     expect(phases()).toEqual(['window_shown', 'renderer_loaded', 'renderer_ready']);
 
-    for (const call of mocks.trackDesktopEvent.mock.calls) {
-      if (call[0] === 'startup_timing') {
-        expect((call[1] as { duration_ms: number }).duration_ms).toEqual(expect.any(Number));
-      }
-    }
+    expect(mocks.trackDesktopEvent.mock.calls.filter((call) => call[0] === 'startup_timing').map((call) => call[1])).toEqual(
+      ['window_shown', 'renderer_loaded', 'renderer_ready'].map((phase) => ({ phase, duration_ms: expect.any(Number), engine_process: 'inline' })),
+    );
   });
 
   it('ignores transient data: pages when reporting renderer_loaded', async () => {

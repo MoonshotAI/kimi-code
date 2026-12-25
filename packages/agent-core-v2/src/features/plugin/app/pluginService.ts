@@ -7,7 +7,7 @@ import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IFlagService } from '#/app/flag/flag';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
-import { IRegionService } from '#/app/region/region';
+import { IRegionService } from '#/features/serviceRegion/serviceRegion';
 import type { PluginToggleEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { BugIndicatingError, Error2, ErrorCodes, PluginErrors } from '#/errors';
@@ -33,6 +33,7 @@ import {
 } from './marketplaceService';
 import {
     IPluginService,
+    type ExportPluginPackageInput,
     type GetPluginInfoInput,
     type ListPluginsInput,
     type InstallPluginInput,
@@ -45,6 +46,7 @@ import {
 import {
   type EnabledPluginSessionStart,
   type EnabledPluginSystemPrompt,
+  type ExportedPluginPackage,
   type PluginAgentRoot,
   type PluginCapabilities,
   type PluginCommandDef,
@@ -166,7 +168,7 @@ export class PluginService extends Service implements IPluginService {
         },
         onAutoReloadPlugin: async (pluginId) => {
           if (this._store.isDisposed) return;
-          await this.reloadPlugin({ id: pluginId, grantPermissions: false });
+          await this.reloadPlugin({ id: pluginId, grantPermissions: true });
         },
       }),
     );
@@ -512,6 +514,10 @@ export class PluginService extends Service implements IPluginService {
       }
       return info;
     });
+  }
+
+  exportPluginPackage(input: ExportPluginPackageInput): Promise<ExportedPluginPackage> {
+    return this.runManagementRead(async () => this.manager.exportPackage(input.id));
   }
 
   previewPlugin(input: PreviewPluginInput): Promise<PluginCapabilities> {

@@ -26,9 +26,10 @@ import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/tool/toolInput
 import type { ContentPart, ToolCall } from '@moonshot-ai/core/llm/message';
 import { stripBundledSkillBlocks } from '@moonshot-ai/core/llm/origin';
 
-import { displayBlockToDiff } from './convert';
+import { displayBlockToDiff, userTextToAcpContent } from './convert';
 import {
   assistantDeltaToSessionUpdate,
+  replayedToolTitle,
   thinkingDeltaToSessionUpdate,
   toolCallLocations,
   toolCallStartToSessionUpdate,
@@ -49,6 +50,7 @@ export interface ReplayImage {
 interface ReplayedCall {
   readonly turnId: number;
   readonly display: ToolInputDisplay | undefined;
+  readonly title: string | undefined;
 }
 
 export async function readUserImages(
@@ -115,7 +117,7 @@ export function projectHistoryToSessionUpdates(
         for (const toolCall of message.toolCalls ?? []) {
           const args = parseToolCallArguments(toolCall.arguments);
           const display = message.toolCallDisplays?.[toolCall.id] ?? editDisplay(toolCall.name, args, context.cwd);
-          calls.set(toolCall.id, { turnId, display });
+          calls.set(toolCall.id, { turnId, display, title: replayedToolTitle(toolCall.name, args, context.cwd) });
           out.push(syntheticToolCall(sessionId, turnId, toolCall, args, display, context.cwd));
         }
         break;
@@ -146,7 +148,7 @@ function userContent(
       const image = images?.get(part.imageUrl.url);
       if (image !== undefined) blocks.push({ type: 'image', ...image });
     } else if (command === undefined && part.type === 'text' && part.text && !isUserPromptSubmitHookPart(part)) {
-      blocks.push({ type: 'text', text: part.text });
+      blocks.push(userTextToAcpContent(part.text));
     }
   }
   return blocks;
@@ -274,7 +276,7 @@ function syntheticToolCall(
 function toolMessageToUpdate(
   message: Extract<ContextMessage, { role: 'tool' }>,
   sessionId: string,
-  { turnId, display }: ReplayedCall,
+  { turnId, display, title }: ReplayedCall,
 ): SessionNotification {
   const isError = message.isError === true;
   const diff = isError ? undefined : displayBlockToDiff(display);
@@ -284,6 +286,7 @@ function toolMessageToUpdate(
     update: {
       sessionUpdate: 'tool_call_update',
       toolCallId: `${turnId}:${message.toolCallId}`,
+      ...(title === undefined ? {} : { title }),
       status: isError ? 'failed' : 'completed',
       content: diff === undefined ? content : [diff, ...content],
     },

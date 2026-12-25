@@ -1,14 +1,13 @@
 name: E2E
 
-# Every push to main runs the user scenarios. The driver self-tests, which check
-# the tests' own verbs and take well over half of the case time, run there only
-# when the push changes more of the suite than its scenarios, testkit or this
-# file, or when its changes cannot be read. Otherwise the nightly run is the
-# next to run them. The gate
-# decides, and its self_tests output also picks how many shards Desktop and Web
-# take. scripts/test-infra/plan.mjs reads both lists, and the scripts that look
-# back at main pushes tell the two kinds apart by the gate step that says the
-# self-tests were left out.
+# Main runs E2E on a schedule rather than on every push: the whole suite at
+# 04:07 Beijing time, and only the Linux user scenarios at 13:35 and 18:35
+# Beijing time. Daytime runs leave out the driver self-tests, Windows, macOS
+# and the nightly extras. The gate tells them apart with its nightly and
+# daytime outputs, and its self_tests output also picks how many shards
+# Desktop and Web take. scripts/test-infra/plan.mjs reads those lists, and
+# scripts that look back at earlier runs tell a scenario-only run apart by
+# the gate step that says the self-tests were left out.
 # A pull request runs the suite only when it is ready for review and either
 # carries the e2e label or changes the suite itself, so the shared runner pool
 # is not spent on every push of every PR. It leaves out the self-tests when the
@@ -25,12 +24,14 @@ name: E2E
 # limit. GitHub cancels a job at its limit and then skips the uploads, so every
 # finished case would be lost. Playwright stops by itself instead: the job fails
 # and still uploads the finished cases, the failures and the report.
-# main-status.yml watches the push runs: it reruns the failed jobs of a red one
-# once, and tells the Feishu group when a surface stays red. For that card, a
-# red push run uploads its failed cases.
+# A daytime run that fails in build or any Linux surface posts the failed jobs
+# and cases to Feishu from its own notify job, and posts nothing when they
+# pass. It writes no nightly record or scorecard and changes none of the
+# nightly history. main-status.yml watches CI on main pushes only.
 # The Windows jobs run on those pull requests, on manual runs that ask for them
-# and every night, not on pushes to main, so each merge does not take another
-# ten runners. They start only after every Linux job has ended, and not at all
+# and every night, not on main schedules, so a scheduled run does not take
+# another ten runners. They start only after every Linux job has ended, and
+# not at all
 # when one of those failed: the Linux failure has to be fixed first, and the
 # fix needs a new Windows run anyway. Rerunning the failed jobs starts them once
 # Linux passes. Nightly runs and manual runs with the notify input use the
@@ -45,20 +46,21 @@ name: E2E
 # cannot drop rows from a matrix written in place.
 # The macOS jobs run every night, on manual runs with the macos input and on
 # pull requests that carry the e2e-macos label, which also runs the rest of
-# the suite; they stay off pushes to main and other pull requests. The
+# the suite; they stay off daytime schedules and other pull requests. The
 # organization runs at most five macOS jobs at once, and the release, canary
 # and desktop builds need them too. Those builds run in the Beijing day and
 # evening, well before 04:07, so the nightly run starts up to five macOS jobs
 # at once, while any other run starts at most three and leaves two for them.
-# The macOS Desktop suite took more than an hour in two shards.
-# Run it in three shards and keep Web in two.
+# The macOS Desktop suite took more than an hour in two shards, so it runs in
+# three. In two shards the Web suite ran into its 105-minute limit on a slow
+# machine, and its first shard is the heaviest, so it runs in four.
 # Every night at 04:07 Beijing time the whole suite runs on main. The few
 # minutes past the hour keep it off the top of the hour, when GitHub delays
 # and sometimes drops scheduled runs. If any job does not pass, the notify
 # job posts the failed jobs and cases to the team's Feishu group, with, for
 # each job that did not pass, the commits since the last run on main in which
-# that job passed: a recent fully passing push run or one of the last fourteen
-# nightly runs, whichever is newer, since pushes run no Windows or macOS jobs.
+# that job passed: an earlier fully passing push run or one of the last
+# fourteen 04:07 nightly runs, whichever is newer.
 # A job with a failed self-test only counts runs that ran the self-tests.
 # The card first says whether the driver checks can be trusted, then how the
 # user scenarios did, and marks a failed scenario whose verbs also failed their
@@ -74,15 +76,15 @@ name: E2E
 # notify_run_id skips the suite and posts a card marked as a test about that
 # earlier run, which checks the webhook, the signature and the card in a minute.
 # The engine-random job runs only every night and on full manual runs, never on
-# pushes or pull requests. It needs no E2E build: it runs the engine's random
-# operation sequences for twenty minutes per protocol. The UTC day selects
-# the weekly rotation, then the run number starts fresh exploration. It
-# shrinks the first failure it finds and replays it three times.
+# daytime schedules or pull requests. It needs no E2E build: it runs the
+# engine's random operation sequences for twenty minutes per protocol. The
+# UTC day selects the weekly rotation, then the run number starts fresh
+# exploration. It shrinks the first failure it finds and replays it three times.
 # Its failures reach the same Feishu card as the surface jobs.
-# The perf job runs every night and on full manual runs, never on pushes or pull
-# requests. On one runner it starts the build and the last release on npm in
-# turns, through --version, --print, web and acp, and compares how long each
-# takes. Then it runs a long session on the build, and compares its late turns
+# The perf job runs every night and on full manual runs, never on daytime
+# schedules or pull requests. On one runner it starts the build and the last
+# release on npm in turns, through --version, --print, web and acp, and
+# compares how long each takes. Then it runs a long session on the build, and compares its late turns
 # with its early ones and reopening it with reopening shorter sessions. It
 # hands every number to the scorecard as nightly-metrics-perf and fails only
 # when one of those ratios crosses its limit, never on a number alone. The
@@ -103,7 +105,11 @@ name: E2E
 # so queueing across midnight cannot split the sample. Each selected case
 # runs three times on Linux: TUI and ACP in one job, Desktop and Web in one
 # each. It looks for cases that pass or fail by timing, which a single run
-# rarely shows. A case fails the job when any of its three runs fails; the
+# rarely shows. The Desktop jobs run an unpackaged build, which keeps the
+# engine in its own utility process like the Canary build. One more Desktop
+# job runs the same cases with the engine in the main process
+# (E2E_DESKTOP_ENGINE_PROCESS=inline), as the stable build does, so the whole
+# Desktop suite runs in that mode once a week. A case fails the job when any of its three runs fails; the
 # card lists those cases in a part of their own, without the commits since
 # the job last passed, because the files differ from night to night. It has
 # no reruns.
@@ -115,7 +121,7 @@ name: E2E
 # other unit tests.
 # The code-coverage jobs run every night and on manual runs with the notify
 # input, on Linux only. They run the TUI, ACP and Web scenarios from source,
-# TUI in two parts and Web in four, with every product process writing
+# TUI in three parts and Web in four, with every product process writing
 # V8 coverage, and each keyboard, terminal and editor variant on a tenth of
 # the suite. Each variant visits all 20 native partitions in ten UTC days.
 # A product process writes about 30 MB of raw coverage, so each job runs its
@@ -194,28 +200,27 @@ on:
         default: false
   schedule:
     - cron: '7 20 * * *'
-  push:
-    branches: [main]
+    - cron: '35 5 * * *'
+    - cron: '35 10 * * *'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled, closed]
 
 permissions:
   contents: read
 
-# Pushes to main share one group and cancel its running or queued run, so
-# main E2E runs only the latest push. A manual run on another branch cancels
-# the manual run still going on that branch. Nightly runs, manual runs on main
-# and manual runs with the notify input (test cards included) each get a group
-# with their run_id, so they never cancel or push out one another or a main
-# push run. Adding a label other than
-# e2e, e2e-macos or e2e-recordings gets a throwaway group so it cannot
-# cancel a running suite.
+# Runs on a pull request and manual runs on the same non-main branch share
+# the branch group and cancel whichever ran before, so one branch never runs
+# two full suites at once. Scheduled runs, manual runs on main and manual
+# runs with the notify input (test cards included) each get a group with
+# their run_id, so they never cancel or push out one another or a pull
+# request run. Adding a label other than e2e, e2e-macos or e2e-recordings
+# gets a throwaway group so it cannot cancel a running suite.
 # Merging or closing a pull request starts a run that skips every job. It
-# joins the pull request's group, so it stops the suite still running or
-# queued there and frees those runners.
+# joins the branch's group, so it stops the suite still running or queued
+# there and frees those runners.
 concurrency:
-  group: e2e-${{ github.event.pull_request.number || github.ref }}-${{ (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && !inputs.notify && inputs.notify_run_id == '') && 'manual' || (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || inputs.notify_run_id != '') && github.run_id || (github.event.action == 'labeled' && github.event.label.name != 'e2e' && github.event.label.name != 'e2e-macos' && github.event.label.name != 'e2e-recordings') && github.run_id || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && !inputs.notify && inputs.notify_run_id == '') }}
+  group: e2e-${{ github.event.pull_request.head.ref || github.ref_name }}-${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || inputs.notify || inputs.notify_run_id != '')) || (github.event.action == 'labeled' && github.event.label.name != 'e2e' && github.event.label.name != 'e2e-macos' && github.event.label.name != 'e2e-recordings')) && github.run_id || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && !inputs.notify && inputs.notify_run_id == '') }}
 
 # Run records and the case catalog name the commit under test. On a pull
 # request that is its head, not the merge commit GitHub builds for the run.
@@ -238,9 +243,12 @@ jobs:
     permissions:
       pull-requests: read
       contents: read
+      actions: read
     outputs:
       run: ${{ steps.decide.outputs.run }}
       self_tests: ${{ steps.decide.outputs.self_tests }}
+      nightly: ${{ steps.decide.outputs.nightly }}
+      daytime: ${{ steps.decide.outputs.daytime }}
       macos: ${{ steps.decide.outputs.macos }}
       day: ${{ steps.decide.outputs.day }}
       linux: ${{ steps.scope.outputs.linux }}
@@ -261,7 +269,7 @@ jobs:
           HAS_RECORDINGS_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'e2e-recordings') }}
           MACOS_INPUT: ${{ inputs.macos }}
           PR: ${{ github.event.pull_request.number }}
-          BEFORE: ${{ github.event.before }}
+          SCHEDULE: ${{ github.event.schedule }}
           SHA: ${{ github.sha }}
           REPO: ${{ github.repository }}
           NOTIFY_RUN_ID: ${{ inputs.notify_run_id }}
@@ -279,30 +287,41 @@ jobs:
             [[ -n "$1" ]] && grep -qvE '^tests/e2e/scenarios/' <<<"$1"
           }
           echo "day=$(( $(date -u +%s) / 86400 ))" >> "$GITHUB_OUTPUT"
+          nightly=false
+          daytime=false
+          if [[ -z "$NOTIFY_RUN_ID" ]]; then
+            if [[ "$EVENT" == schedule ]]; then
+              if [[ "${SCHEDULE:-}" == '7 20 * * *' ]]; then nightly=true; else daytime=true; fi
+            elif [[ "${NOTIFY:-}" == true ]]; then
+              nightly=true
+            fi
+          fi
+          echo "nightly=$nightly" >> "$GITHUB_OUTPUT"
+          echo "daytime=$daytime" >> "$GITHUB_OUTPUT"
           if [[ -n "$NOTIFY_RUN_ID" ]]; then
             echo "run=false" >> "$GITHUB_OUTPUT"
             echo "macos=false" >> "$GITHUB_OUTPUT"
+            echo "self_tests=false" >> "$GITHUB_OUTPUT"
             echo "E2E skipped: this run only posts a test card to Feishu about run $NOTIFY_RUN_ID." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          if [[ "$EVENT" == schedule || "$MACOS_INPUT" == true || "$HAS_MACOS_LABEL" == true ]]; then
-            echo "macos=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "macos=false" >> "$GITHUB_OUTPUT"
+          macos=false
+          if [[ ( "$EVENT" == schedule && "$daytime" != true ) || "$MACOS_INPUT" == true || "$HAS_MACOS_LABEL" == true ]]; then
+            macos=true
           fi
+          echo "macos=$macos" >> "$GITHUB_OUTPUT"
           self_tests=true
           # Cases named one by one may be self-tests, so those runs keep them.
-          if [[ "$EVENT" == workflow_dispatch && "$NOTIFY" != true && "$FULL" != true && -z "${CASES// }" ]]; then
+          if [[ "$daytime" == true || ( "$EVENT" == workflow_dispatch && "${NOTIFY:-}" != true && "${FULL:-}" != true && "${CASES:-}" =~ ^[[:space:]]*$ ) ]]; then
             self_tests=false
           fi
-          if [[ "$EVENT" == push ]]; then
-            # GitHub lists at most 300 files here and does not say when it stops.
-            if ! files=$(gh api "repos/$REPO/compare/$BEFORE...$SHA" --jq 'if .status == "ahead" and (.files | length) > 0 and (.files | length) < 300 then .files[] | .filename, (.previous_filename // empty) else error("no complete list of changed files") end') || [[ -z "$files" ]]; then
-              echo "### 主线 E2E · 全部执行（读不到完整的改动列表）" >> "$GITHUB_STEP_SUMMARY"
-            elif reaches_self_tests "$(suite_files "$files")"; then
-              echo "### 主线 E2E · 全部执行（E2E 套件、工作流或相关 testkit 变更）" >> "$GITHUB_STEP_SUMMARY"
-            else
-              self_tests=false
+          if [[ "$daytime" == true ]]; then
+            last_sha=$(timeout 20 gh api "repos/$REPO/actions/workflows/e2e.yml/runs?status=completed&per_page=20" --jq '[.workflow_runs[] | select(.conclusion != "cancelled" and .conclusion != "skipped")][0].head_sha // empty' 2>/dev/null || true)
+            if [[ -n "$last_sha" && "$last_sha" == "$SHA" ]]; then
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              echo "self_tests=$self_tests" >> "$GITHUB_OUTPUT"
+              echo "### 白天定时 E2E · 跳过（最近一次已完成且未取消的运行已在提交 $SHA 上跑过）" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
             fi
           fi
           if [[ "$EVENT" != pull_request || "$HAS_LABEL" == true || "$HAS_MACOS_LABEL" == true || "$HAS_RECORDINGS_LABEL" == true ]]; then
@@ -314,6 +333,8 @@ jobs:
               if [[ "$HAS_MACOS_LABEL" == true ]]; then labels+=(e2e-macos); fi
               if [[ "$HAS_RECORDINGS_LABEL" == true ]]; then labels+=(e2e-recordings); fi
               echo "### PR E2E · 已选中（标签 ${labels[*]}）" >> "$GITHUB_STEP_SUMMARY"
+            elif [[ "$daytime" == true ]]; then
+              echo "### 白天定时 E2E · 只跑 Linux 用户场景" >> "$GITHUB_STEP_SUMMARY"
             fi
             exit 0
           fi
@@ -323,12 +344,12 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
             echo "### PR E2E · 已选中（E2E 套件、工作流或相关 testkit 变更）" >> "$GITHUB_STEP_SUMMARY"
           elif [[ -n "$files" ]]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
             self_tests=false
+            echo "run=true" >> "$GITHUB_OUTPUT"
             echo "### PR E2E · 已选中（套件里只改了场景，要连驱动自测一起跑就加 \`e2e\` 标签）" >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "### PR E2E · 仅选测，实际执行 0 项" >> "$GITHUB_STEP_SUMMARY"
             echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "### PR E2E · 仅选测，实际执行 0 项" >> "$GITHUB_STEP_SUMMARY"
             echo "E2E skipped: this pull request does not change the E2E suite or the parts of testkit it loads. Add the \`e2e\` label to run it, or \`e2e-macos\` to run it on macOS as well." >> "$GITHUB_STEP_SUMMARY"
           fi
           echo "self_tests=$self_tests" >> "$GITHUB_OUTPUT"
@@ -339,7 +360,7 @@ jobs:
         shell: bash
         env:
           EVENT: ${{ github.event_name }}
-          NOTIFY: ${{ inputs.notify }}
+          NIGHTLY: ${{ steps.decide.outputs.nightly }}
           SURFACE: ${{ inputs.surface }}
           SYSTEM: ${{ inputs.system }}
           CASES: ${{ inputs.cases }}
@@ -362,16 +383,20 @@ jobs:
               { "surface": "desktop", "shard": 1, "shards": 3 },
               { "surface": "desktop", "shard": 2, "shards": 3 },
               { "surface": "desktop", "shard": 3, "shards": 3 },
-              { "surface": "web", "shard": 1, "shards": 2, "extraProjects": "--project=web-insecure" },
-              { "surface": "web", "shard": 2, "shards": 2, "extraProjects": "--project=web-insecure", "savePnpmStore": true },
+              { "surface": "web", "shard": 1, "shards": 4, "extraProjects": "--project=web-insecure" },
+              { "surface": "web", "shard": 2, "shards": 4, "extraProjects": "--project=web-insecure", "savePnpmStore": true },
+              { "surface": "web", "shard": 3, "shards": 4, "extraProjects": "--project=web-insecure" },
+              { "surface": "web", "shard": 4, "shards": 4, "extraProjects": "--project=web-insecure" },
               { "surface": "tui", "shard": 1, "shards": 1 },
               { "surface": "acp", "shard": 1, "shards": 1 }
             ]
         run: |
           set -euo pipefail
           surface=all system=both cases='' extras=false
-          if [[ "$EVENT" == schedule || "$NOTIFY" == true ]]; then
+          if [[ "$NIGHTLY" == true ]]; then
             extras=true
+          elif [[ "$EVENT" == schedule ]]; then
+            system=linux
           elif [[ "$EVENT" == workflow_dispatch ]]; then
             surface=$SURFACE system=$SYSTEM
             if [[ -n "${CASES// }" ]]; then
@@ -471,7 +496,7 @@ jobs:
         continue-on-error: true
         env:
           E2E_RUN_MACOS: ${{ needs.gate.outputs.macos }}
-          E2E_REPEAT_DAY: ${{ (github.event_name == 'schedule' || inputs.notify) && needs.gate.outputs.day || '' }}
+          E2E_REPEAT_DAY: ${{ needs.gate.outputs.nightly == 'true' && needs.gate.outputs.day || '' }}
           E2E_SCENARIOS_ONLY: ${{ needs.gate.outputs.self_tests == 'false' && '1' || '' }}
         run: node scripts/e2e-catalog.mjs --out "${{ runner.temp }}/e2e-catalog/catalog.json"
       - uses: actions/upload-artifact@v7
@@ -504,7 +529,7 @@ jobs:
     needs: [gate, build]
     if: contains(needs.gate.outputs.linux, 'tui')
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 75 || 60 }}
+    timeout-minutes: ${{ (needs.gate.outputs.nightly == 'true' || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 75 || 60 }}
     strategy:
       fail-fast: false
       matrix:
@@ -549,7 +574,7 @@ jobs:
           path: tests/e2e/test-results/
           retention-days: 7
       - name: Rerun each failed case five times on this commit to see whether it fails every time
-        if: ${{ failure() && steps.suite.outcome == 'failure' && (github.event_name == 'schedule' || inputs.notify) }}
+        if: ${{ failure() && steps.suite.outcome == 'failure' && needs.gate.outputs.nightly == 'true' }}
         timeout-minutes: 15
         run: node scripts/e2e-rerun-failures.mjs --results "${{ runner.temp }}/e2e-results.json"
         env:
@@ -577,7 +602,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || inputs.notify || (github.event_name == 'push' && failure())) }}
+        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || inputs.notify) }}
         continue-on-error: ${{ github.event_name == 'pull_request' }}
         with:
           name: e2e-results-${{ matrix.artifact }}
@@ -589,7 +614,7 @@ jobs:
     needs: [gate, build]
     if: contains(needs.gate.outputs.linux, 'acp')
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 75 || 60 }}
+    timeout-minutes: ${{ (needs.gate.outputs.nightly == 'true' || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 75 || 60 }}
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
@@ -612,7 +637,7 @@ jobs:
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
           E2E_PROGRESS_SOURCE: e2e-results-acp
           # Reuse compiled modules only within this job. Keep nightly timings and recording runs cold.
-          NODE_COMPILE_CACHE: ${{ (github.event_name == 'push' || github.event_name == 'pull_request') && env.E2E_RECORD == 'failure' && format('{0}/acp-compile-{1}-{2}', runner.temp, github.run_id, github.run_attempt) || '' }}
+          NODE_COMPILE_CACHE: ${{ github.event_name == 'pull_request' && env.E2E_RECORD == 'failure' && format('{0}/acp-compile-{1}-{2}', runner.temp, github.run_id, github.run_attempt) || '' }}
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
@@ -627,7 +652,7 @@ jobs:
           path: tests/e2e/test-results/
           retention-days: 7
       - name: Rerun each failed case five times on this commit to see whether it fails every time
-        if: ${{ failure() && steps.suite.outcome == 'failure' && (github.event_name == 'schedule' || inputs.notify) }}
+        if: ${{ failure() && steps.suite.outcome == 'failure' && needs.gate.outputs.nightly == 'true' }}
         timeout-minutes: 15
         run: node scripts/e2e-rerun-failures.mjs --results "${{ runner.temp }}/e2e-results.json"
         env:
@@ -655,7 +680,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || inputs.notify || (github.event_name == 'push' && failure())) }}
+        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || inputs.notify) }}
         continue-on-error: ${{ github.event_name == 'pull_request' }}
         with:
           name: e2e-results-acp
@@ -669,7 +694,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       E2E_DESKTOP_SOFTWARE_RENDERING: '1'
-    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 75 || 60 }}
+    timeout-minutes: ${{ (needs.gate.outputs.nightly == 'true' || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 75 || 60 }}
     strategy:
       fail-fast: false
       matrix:
@@ -721,7 +746,7 @@ jobs:
           path: tests/e2e/test-results/
           retention-days: 7
       - name: Rerun each failed case five times on this commit to see whether it fails every time
-        if: ${{ failure() && steps.suite.outcome == 'failure' && (github.event_name == 'schedule' || inputs.notify) }}
+        if: ${{ failure() && steps.suite.outcome == 'failure' && needs.gate.outputs.nightly == 'true' }}
         timeout-minutes: 15
         run: xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" node scripts/e2e-rerun-failures.mjs --results "${{ runner.temp }}/e2e-results.json"
         env:
@@ -748,7 +773,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || inputs.notify || (github.event_name == 'push' && failure())) }}
+        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || inputs.notify) }}
         continue-on-error: ${{ github.event_name == 'pull_request' }}
         with:
           name: e2e-results-desktop-${{ matrix.shard }}
@@ -760,7 +785,7 @@ jobs:
     needs: [gate, build]
     if: contains(needs.gate.outputs.linux, 'web')
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 75 || 60 }}
+    timeout-minutes: ${{ (needs.gate.outputs.nightly == 'true' || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 75 || 60 }}
     strategy:
       fail-fast: false
       matrix:
@@ -802,7 +827,7 @@ jobs:
           path: tests/e2e/test-results/
           retention-days: 7
       - name: Rerun each failed case five times on this commit to see whether it fails every time
-        if: ${{ failure() && steps.suite.outcome == 'failure' && (github.event_name == 'schedule' || inputs.notify) }}
+        if: ${{ failure() && steps.suite.outcome == 'failure' && needs.gate.outputs.nightly == 'true' }}
         timeout-minutes: 15
         run: node scripts/e2e-rerun-failures.mjs --results "${{ runner.temp }}/e2e-results.json"
         env:
@@ -830,7 +855,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || inputs.notify || (github.event_name == 'push' && failure())) }}
+        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || inputs.notify) }}
         continue-on-error: ${{ github.event_name == 'pull_request' }}
         with:
           name: e2e-results-web-${{ matrix.shard }}
@@ -841,7 +866,7 @@ jobs:
     name: Windows ${{ matrix.surface }} after Linux (optional${{ matrix.shards > 1 && format(', {0}/{1}', matrix.shard, matrix.shards) || '' }})
     needs: [gate, build, tui, acp, desktop, web]
     if: >-
-      ${{ !cancelled() && github.event_name != 'push' && github.event_name != 'schedule' && !inputs.notify &&
+      ${{ !cancelled() && needs.gate.outputs.nightly != 'true' &&
       needs.build.result == 'success' && needs.gate.outputs.windows != '[]' &&
       !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: windows-latest
@@ -932,7 +957,7 @@ jobs:
           path: tests/e2e/test-results/
           retention-days: 7
       - name: Rerun each failed case five times on this commit to see whether it fails every time
-        if: ${{ failure() && steps.suite.outcome == 'failure' && (github.event_name == 'schedule' || inputs.notify) }}
+        if: ${{ failure() && steps.suite.outcome == 'failure' && needs.gate.outputs.nightly == 'true' }}
         timeout-minutes: 15
         run: node scripts/e2e-rerun-failures.mjs --results "${{ runner.temp }}/e2e-results.json"
         env:
@@ -970,7 +995,7 @@ jobs:
   windows-nightly:
     name: Windows ${{ matrix.surface }} (optional${{ matrix.shards > 1 && format(', {0}/{1}', matrix.shard, matrix.shards) || '' }})
     needs: [gate, build]
-    if: ${{ github.event_name == 'schedule' || inputs.notify }}
+    if: ${{ needs.gate.outputs.nightly == 'true' }}
     runs-on: windows-latest
     timeout-minutes: 90
     env: *windows-env
@@ -982,7 +1007,7 @@ jobs:
     needs: [gate, build]
     if: needs.gate.outputs.macos == 'true'
     runs-on: macos-15
-    timeout-minutes: 100
+    timeout-minutes: 125
     strategy:
       fail-fast: false
       max-parallel: ${{ github.event_name == 'schedule' && 5 || 3 }}
@@ -1036,7 +1061,7 @@ jobs:
         run: pnpm --filter @moonshot-ai/e2e exec playwright test ${{ needs.gate.outputs.filter }} --project=${{ matrix.surface }} ${{ matrix.extraProjects }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
         env:
           TESTKIT_CLI_BUILD: dist
-          E2E_SUITE_MINUTES: '80'
+          E2E_SUITE_MINUTES: '105'
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
           E2E_PROGRESS_SOURCE: e2e-results-macos-${{ matrix.surface }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
@@ -1053,7 +1078,7 @@ jobs:
           path: tests/e2e/test-results/
           retention-days: 7
       - name: Rerun each failed case five times on this commit to see whether it fails every time
-        if: ${{ failure() && steps.suite.outcome == 'failure' && (github.event_name == 'schedule' || inputs.notify) }}
+        if: ${{ failure() && steps.suite.outcome == 'failure' && needs.gate.outputs.nightly == 'true' }}
         timeout-minutes: 15
         run: node scripts/e2e-rerun-failures.mjs --results "${{ runner.temp }}/e2e-results.json"
         env:
@@ -1213,7 +1238,7 @@ jobs:
   windows-unit:
     name: Windows unit tests
     needs: [gate, build]
-    if: ${{ !cancelled() && needs.gate.outputs.run == 'true' && (github.event_name == 'schedule' || inputs.notify) }}
+    if: ${{ !cancelled() && needs.gate.outputs.nightly == 'true' }}
     uses: ./.github/workflows/unit-tests.yml
     with:
       os: windows-latest
@@ -1223,7 +1248,7 @@ jobs:
   macos-unit:
     name: macOS unit tests
     needs: [gate, macos]
-    if: ${{ !cancelled() && needs.gate.outputs.macos == 'true' && (github.event_name == 'schedule' || inputs.notify) }}
+    if: ${{ !cancelled() && needs.gate.outputs.macos == 'true' && needs.gate.outputs.nightly == 'true' }}
     uses: ./.github/workflows/unit-tests.yml
     with:
       os: macos-15
@@ -1233,7 +1258,7 @@ jobs:
   node-unit:
     name: Linux unit tests on the latest LTS Node
     needs: gate
-    if: ${{ needs.gate.outputs.run == 'true' && (github.event_name == 'schedule' || inputs.notify) }}
+    if: ${{ needs.gate.outputs.nightly == 'true' }}
     uses: ./.github/workflows/unit-tests.yml
     with:
       os: ubuntu-latest
@@ -1244,21 +1269,22 @@ jobs:
   unit-coverage:
     name: Unit test coverage
     needs: gate
-    if: ${{ needs.gate.outputs.run == 'true' && (github.event_name == 'schedule' || inputs.notify) }}
+    if: ${{ needs.gate.outputs.nightly == 'true' }}
     uses: ./.github/workflows/unit-coverage.yml
 
   code-coverage:
     name: E2E code coverage (${{ matrix.name }})
     needs: [gate, build]
-    if: ${{ github.event_name == 'schedule' || inputs.notify }}
+    if: ${{ needs.gate.outputs.nightly == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: TUI 1/2, id: tui-1, projects: '--project=tui', first: 1, last: 8, of: 16, variants: 'tui-kitty tui-dom' }
-          - { name: TUI 2/2, id: tui-2, projects: '--project=tui', first: 9, last: 16, of: 16, variants: 'tui-regular' }
+          - { name: TUI 1/3, id: tui-1, projects: '--project=tui', first: 1, last: 5, of: 16 }
+          - { name: TUI 2/3, id: tui-2, projects: '--project=tui', first: 6, last: 11, of: 16, variants: 'tui-kitty' }
+          - { name: TUI 3/3, id: tui-3, projects: '--project=tui', first: 12, last: 16, of: 16, variants: 'tui-dom tui-regular' }
           - { name: ACP, id: acp, projects: '--project=acp', first: 1, last: 16, of: 16, variants: 'acp-bare' }
           - { name: Web 1/4, id: web-1, projects: '--project=web --project=web-insecure', first: 1, last: 4, of: 16, browser: true }
           - { name: Web 2/4, id: web-2, projects: '--project=web --project=web-insecure', first: 5, last: 8, of: 16, browser: true }
@@ -1315,8 +1341,8 @@ jobs:
 
   code-coverage-report:
     name: E2E code coverage report
-    needs: [code-coverage, unit-coverage]
-    if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.notify) }}
+    needs: [gate, code-coverage, unit-coverage]
+    if: ${{ !cancelled() && needs.gate.outputs.nightly == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -1341,7 +1367,7 @@ jobs:
       - name: Sort each product file by whether E2E and the unit tests called a function in it
         run: >-
           node scripts/e2e-code-coverage.mjs report
-          --e2e "$RUNNER_TEMP/e2e-code-coverage" --jobs tui-1,tui-2,acp,web-1,web-2,web-3,web-4
+          --e2e "$RUNNER_TEMP/e2e-code-coverage" --jobs tui-1,tui-2,tui-3,acp,web-1,web-2,web-3,web-4
           --unit-summary "$RUNNER_TEMP/unit-coverage/coverage-summary.json"
           --metrics-out "$RUNNER_TEMP/nightly-metrics/metrics.json"
           --list-out "$RUNNER_TEMP/e2e-code-coverage-report/classes.tsv"
@@ -1365,7 +1391,7 @@ jobs:
   repeat:
     name: Repeat cases three times (optional, ${{ matrix.name }})
     needs: [gate, build]
-    if: ${{ github.event_name == 'schedule' || inputs.notify }}
+    if: ${{ needs.gate.outputs.nightly == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -1376,6 +1402,7 @@ jobs:
         include:
           - { name: tui and acp, artifact: repeat-tui-acp, projects: '--project=tui --project=acp', build: e2e-cli, into: apps/kimi-code }
           - { name: desktop, artifact: repeat-desktop, projects: '--project=desktop', build: e2e-desktop, into: apps/desktop }
+          - { name: desktop inline engine, artifact: repeat-desktop-inline-engine, projects: '--project=desktop', build: e2e-desktop, into: apps/desktop, engine: inline }
           - { name: web, artifact: repeat-web, projects: '--project=web', build: e2e-cli, into: apps/kimi-code }
     steps:
       - uses: actions/checkout@v6
@@ -1390,21 +1417,21 @@ jobs:
           name: ${{ matrix.build }}
           path: ${{ matrix.into }}
       - uses: actions/download-artifact@v8
-        if: ${{ matrix.name == 'desktop' }}
+        if: ${{ startsWith(matrix.name, 'desktop') }}
         with:
           name: e2e-cli
           path: apps/kimi-code
       - name: Install a virtual display and the libraries Electron needs
-        if: ${{ matrix.name == 'desktop' }}
+        if: ${{ startsWith(matrix.name, 'desktop') }}
         run: bash scripts/test-infra/install-desktop-deps.sh
       - name: Download the Electron binary before parallel cases start it
-        if: ${{ matrix.name == 'desktop' }}
+        if: ${{ startsWith(matrix.name, 'desktop') }}
         run: pnpm --filter kimi-code-app exec node -e "require('electron')"
       - name: Install Chromium for Web and the Desktop external server setup
-        if: ${{ matrix.name == 'web' || matrix.name == 'desktop' }}
+        if: ${{ matrix.name == 'web' || startsWith(matrix.name, 'desktop') }}
         run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium
       - name: Install the ffmpeg build Playwright records the Desktop videos with
-        if: ${{ matrix.name == 'desktop' && env.E2E_RECORD == 'on' }}
+        if: ${{ startsWith(matrix.name, 'desktop') && env.E2E_RECORD == 'on' }}
         run: pnpm --filter @moonshot-ai/e2e exec playwright install ffmpeg
       - name: Run each case in tonight's seventh of the scenario files three times (${{ matrix.projects }})
         run: |
@@ -1412,12 +1439,13 @@ jobs:
           mapfile -t patterns < "$RUNNER_TEMP/repeat-patterns"
           read -ra projects <<<"$PROJECTS"
           display=()
-          if [[ "$SURFACE" == desktop ]]; then display=(xvfb-run --auto-servernum "--server-args=-screen 0 1920x1080x24"); fi
+          if [[ "$SURFACE" == desktop* ]]; then display=(xvfb-run --auto-servernum "--server-args=-screen 0 1920x1080x24"); fi
           "${display[@]}" pnpm --filter @moonshot-ai/e2e exec playwright test "${projects[@]}" --repeat-each=3 "${patterns[@]}"
         env:
           UTC_DAY: ${{ needs.gate.outputs.day }}
           SURFACE: ${{ matrix.name }}
           PROJECTS: ${{ matrix.projects }}
+          E2E_DESKTOP_ENGINE_PROCESS: ${{ matrix.engine }}
           TESTKIT_CLI_BUILD: dist
           E2E_SUITE_MINUTES: '45'
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
@@ -1466,8 +1494,8 @@ jobs:
 
   artifacts:
     name: Release artifacts (${{ matrix.label }})
-    needs: build
-    if: ${{ github.event_name == 'schedule' || inputs.notify || inputs.artifacts }}
+    needs: [gate, build]
+    if: ${{ needs.gate.outputs.nightly == 'true' || inputs.artifacts }}
     strategy:
       fail-fast: false
       matrix:
@@ -1486,7 +1514,7 @@ jobs:
   macos-artifacts:
     name: Release artifacts (macOS)
     needs: [gate, build, macos]
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.gate.outputs.macos == 'true' && (github.event_name == 'schedule' || inputs.notify || inputs.artifacts) }}
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.gate.outputs.macos == 'true' && (needs.gate.outputs.nightly == 'true' || inputs.artifacts) }}
     uses: ./.github/workflows/release-artifacts.yml
     with:
       os: macos-15
@@ -1497,7 +1525,7 @@ jobs:
   notify:
     name: Notify Feishu about nightly failures
     needs: [gate, build, tui, acp, desktop, web, windows, windows-nightly, macos, engine-random, perf, interaction, windows-unit, macos-unit, node-unit, unit-coverage, code-coverage, code-coverage-report, repeat, artifacts, macos-artifacts]
-    if: ${{ always() && (github.event_name == 'schedule' || inputs.notify || inputs.notify_run_id != '') }}
+    if: ${{ always() && (needs.gate.outputs.nightly == 'true' || (needs.gate.outputs.daytime == 'true' && needs.gate.outputs.run == 'true') || inputs.notify_run_id != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -1522,7 +1550,7 @@ jobs:
           github-token: ${{ inputs.notify_run_id != '' && github.token || '' }}
       - name: Download the metrics each job handed in
         id: metrics
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && needs.gate.outputs.daytime != 'true' }}
         uses: actions/download-artifact@v8
         with:
           pattern: nightly-metrics-*
@@ -1530,7 +1558,7 @@ jobs:
           run-id: ${{ inputs.notify_run_id || github.run_id }}
           github-token: ${{ inputs.notify_run_id != '' && github.token || '' }}
       - name: Download the case catalog for this run
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && needs.gate.outputs.daytime != 'true' }}
         continue-on-error: true
         uses: actions/download-artifact@v8
         with:
@@ -1539,7 +1567,7 @@ jobs:
           run-id: ${{ inputs.notify_run_id || github.run_id }}
           github-token: ${{ inputs.notify_run_id != '' && github.token || '' }}
       - name: Score the night and post the jobs and cases that did not pass to Feishu
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && needs.gate.outputs.daytime != 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
           FEISHU_E2E_WEBHOOK: ${{ !inputs.notify_dry_run && secrets.FEISHU_E2E_WEBHOOK || '' }}
@@ -1557,8 +1585,19 @@ jobs:
           if [[ -n "$NOTIFY_RUN_ID" ]]; then args+=(--run-id "$NOTIFY_RUN_ID" --rehearsal); fi
           if [[ "$NOTIFY_DRY_RUN" == true ]]; then args+=(--dry-run); fi
           node scripts/e2e-nightly-notify.mjs "${args[@]}"
+      - name: Post daytime E2E failures to Feishu
+        if: ${{ !cancelled() && needs.gate.outputs.daytime == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FEISHU_E2E_WEBHOOK: ${{ secrets.FEISHU_E2E_WEBHOOK }}
+          FEISHU_E2E_SECRET: ${{ secrets.FEISHU_E2E_SECRET }}
+          RESULTS_DOWNLOAD: ${{ steps.results.outcome }}
+        run: |
+          args=(--daytime --results-dir "$RUNNER_TEMP/e2e-results" --run-id "$GITHUB_RUN_ID")
+          if [[ "$RESULTS_DOWNLOAD" != success ]]; then args+=(--results-download-failed); fi
+          node scripts/e2e-nightly-notify.mjs "${args[@]}"
       - name: Keep tonight's record for the next nights to compare against
-        if: ${{ !cancelled() && github.event_name == 'schedule' }}
+        if: ${{ !cancelled() && needs.gate.outputs.nightly == 'true' && github.event_name == 'schedule' }}
         uses: actions/upload-artifact@v7
         with:
           name: nightly-record
@@ -1567,7 +1606,7 @@ jobs:
           retention-days: 90
           overwrite: true
       - name: Keep tonight's scorecard
-        if: ${{ !cancelled() && github.event_name == 'schedule' }}
+        if: ${{ !cancelled() && needs.gate.outputs.nightly == 'true' && github.event_name == 'schedule' }}
         uses: actions/upload-artifact@v7
         with:
           name: nightly-scorecard
@@ -1576,13 +1615,13 @@ jobs:
           retention-days: 90
           overwrite: true
       - name: Show recent main push job durations separately from the nightly verdict
-        if: ${{ !cancelled() && (github.event_name == 'schedule' || (inputs.notify && inputs.notify_dry_run && !inputs.notify_run_id)) }}
+        if: ${{ !cancelled() && needs.gate.outputs.nightly == 'true' && (github.event_name == 'schedule' || (inputs.notify && inputs.notify_dry_run && !inputs.notify_run_id)) }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/test-infra/push-budget.mjs "$RUNNER_TEMP/e2e-catalog/catalog.json" "$RUNNER_TEMP/push-budget.json"
       - name: Keep the first-attempt samples behind the duration summary
-        if: ${{ !cancelled() && (github.event_name == 'schedule' || (inputs.notify && inputs.notify_dry_run && !inputs.notify_run_id)) }}
+        if: ${{ !cancelled() && needs.gate.outputs.nightly == 'true' && (github.event_name == 'schedule' || (inputs.notify && inputs.notify_dry_run && !inputs.notify_run_id)) }}
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:

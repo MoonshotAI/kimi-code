@@ -46,7 +46,7 @@ export { default as ChatPane } from './chat/ChatPane.vue';
 export { default as TurnFailedCard } from './chat/TurnFailedCard.vue';
 export { default as ConversationToc, type ConversationTocItem } from './chat/ConversationToc.vue';
 export { default as CronNotice } from './chat/CronNotice.vue';
-export { default as DiffView } from './chat/DiffView.vue';
+export { default as ChangesPanel } from './changes/ChangesPanel.vue';
 export { default as MediaLightbox } from './chat/MediaLightbox.vue';
 export { default as FileContextMenuHost } from './chat/FileContextMenuHost.vue';
 export {
@@ -165,6 +165,7 @@ export { default as PluginDeepLinkInstallDialog } from './plugins/PluginDeepLink
 export { default as PluginPermissionDialog } from './plugins/PluginPermissionDialog.vue';
 export { default as PluginQuickActionsMenu } from './plugins/PluginQuickActionsMenu.vue';
 export { default as PluginRuntimePermissionHost } from './plugins/PluginRuntimePermissionHost.vue';
+export { default as PluginSandboxStatusGate } from './plugins/PluginSandboxStatusGate.vue';
 export { default as PluginUiGovernanceSection } from './plugins/PluginUiGovernanceSection.vue';
 export { default as SessionInfoPluginCards } from './plugins/SessionInfoPluginCards.vue';
 export {

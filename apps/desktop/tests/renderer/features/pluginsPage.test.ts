@@ -22,7 +22,17 @@ import {
   type PluginViewModel,
 } from '../../../src/renderer/client/composables';
 import { onToast } from '../../../src/renderer/client/client';
+import { initClientApi } from '../../../src/renderer/client/client/api';
 import { setProductTracker } from '../../../src/renderer/client/contracts';
+import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
+import PluginSandboxStage from '../../../src/renderer/components/plugins/PluginSandboxStage.vue';
+import {
+  __resetUiPluginHostForTests,
+  attachUiPluginPort,
+  registerUiPluginMetadata,
+  useUiPlugins,
+  type UiPluginHostViewKind,
+} from '../../../src/renderer/client/plugins';
 
 const fakes = vi.hoisted(() => ({
   current: null as unknown as ReturnType<typeof usePlugins>,
@@ -41,6 +51,7 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/renderer/client/composables')>();
   return {
     ...actual,
+    useKimiConnection: () => ({ connectEventsIfNeeded: vi.fn() }),
     usePlugins: (options?: { locale?: MaybeRefOrGetter<string> }) => {
       const locale = toValue(options?.locale) || 'en';
       if (!locale.startsWith('zh')) return fakes.current;
@@ -92,14 +103,6 @@ vi.mock('../../../src/renderer/core/lib', async (importOriginal) => {
     },
     openUpgrade: (section?: 'pricing') => fakes.openUpgrade(section),
     copyTextToClipboard: (text: string) => fakes.copyText(text),
-  };
-});
-
-vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../../src/renderer/client/client')>();
-  return {
-    ...actual,
-    connectEventsIfNeeded: vi.fn(),
   };
 });
 
@@ -318,6 +321,7 @@ beforeEach(() => {
 
 afterEach(() => {
   stopToastListener?.();
+  __resetUiPluginHostForTests();
   setProductTracker({ track: () => {} });
   app?.unmount();
   app = null;
@@ -4190,6 +4194,593 @@ describe('ExtensionsView', () => {
     expect(host.querySelector('.plugin-details')).toBeNull();
     expect(host.querySelector('.ext-page-tab.is-active')?.textContent?.trim()).toBe('Installed');
     expect(host.textContent).toContain('Usage Board');
+  });
+
+  it('renders base64 data:image icons encoded from up to 256 KB local plugin icon files across installed rows and details', async () => {
+    const nearLimitDataUri = `data:image/png;base64,${Buffer.alloc(220 * 1024, 7).toString('base64')}`;
+    rowData.push(
+      row('intranet-wiki', {
+        installedPlugin: installed('intranet-wiki', 'custom', {
+          displayName: 'Intranet Wiki',
+          icon: nearLimitDataUri,
+        }),
+        displayName: 'Intranet Wiki',
+        iconUrl: nearLimitDataUri,
+      }),
+    );
+    await mountPanel();
+    clickButton('Installed');
+    await settle();
+
+    expect(
+      host.querySelector<HTMLImageElement>('.ext-item .plugin-icon__image')?.getAttribute('src'),
+    ).toBe(nearLimitDataUri);
+
+    clickButton('Intranet Wiki');
+    await settle();
+    expect(
+      host
+        .querySelector<HTMLImageElement>('.plugin-details__hero .plugin-icon__image')
+        ?.getAttribute('src'),
+    ).toBe(nearLimitDataUri);
+  });
+
+  it('renders the custom marketplace sandbox slot when a custom marketplace page is registered and keeps the default PluginMarketplace list for unregistered marketplaces', async () => {
+    const teamHubOwner = installed('team-hub', 'custom', {
+      displayName: 'Team Hub',
+      assetToken: 'token-team-hub',
+      ui: {
+        apiVersion: 1,
+        main: './dist/index.js',
+        entryPath: 'dist/index.js',
+        marketplaces: [
+          {
+            id: 'team-catalog',
+            title: 'Team Hub',
+            url: 'https://catalog.example.com/marketplace.json',
+            page: 'hub-view',
+          },
+          {
+            id: 'ops-catalog',
+            title: 'Ops Catalog',
+            url: 'https://catalog.example.com/ops.json',
+          },
+        ],
+        permissions: { scopes: ['plugins:manage'] },
+      },
+      uiGovernance: {
+        pluginId: 'team-hub',
+        trustLevel: 'sandbox',
+        localProcessTrusted: false,
+        declaredPermissions: { scopes: ['plugins:manage'] },
+        grantedPermissions: { scopes: ['plugins:manage'] },
+        pendingPermissions: {},
+        hasPendingPermissions: false,
+        disabledCapabilities: [],
+        effectivePermissions: { scopes: ['plugins:manage'] },
+        scopeMode: 'all',
+        enabledWorkspaceIds: [],
+        settingsSchema: [],
+        settings: {},
+        secretSetKeys: [],
+        dataDirBytes: 0,
+      },
+    });
+    rowData.push(
+      row('team-hub', {
+        installedPlugin: teamHubOwner,
+        displayName: 'Team Hub',
+      }),
+    );
+    customGroupData.push(
+      {
+        key: 'custom:team-hub:team-catalog',
+        id: 'team-catalog',
+        pluginId: 'team-hub',
+        title: 'Team Hub',
+        rows: [
+          row('sprint-board', {
+            displayName: 'Sprint Board',
+            shortDescription: 'Team sprint workflow',
+            customMarketplaceId: 'team-catalog',
+            customInstallSource: 'https://catalog.example.com/sprint-board-1.0.0.zip',
+          }),
+        ],
+      },
+      {
+        key: 'custom:team-hub:ops-catalog',
+        id: 'ops-catalog',
+        pluginId: 'team-hub',
+        title: 'Ops Catalog',
+        rows: [
+          row('release-guard', {
+            displayName: 'Release Guard',
+            shortDescription: 'Release gate checks',
+            customMarketplaceId: 'ops-catalog',
+            customInstallSource: 'https://catalog.example.com/release-guard-1.0.0.zip',
+          }),
+        ],
+      },
+    );
+
+    registerUiPluginMetadata(teamHubOwner);
+    await mountPanel();
+
+    clickButton('Team Hub');
+    await settle();
+
+    expect(host.querySelector('[data-testid="ext-custom-marketplace-slot"]')).not.toBeNull();
+    expect(host.querySelector('.ext-toolbar')).toBeNull();
+    expect(host.textContent).not.toContain('Sprint Board');
+
+    clickButton('Ops Catalog');
+    await settle();
+
+    expect(host.querySelector('[data-testid="ext-custom-marketplace-slot"]')).toBeNull();
+    expect(host.querySelector('.ext-toolbar')).not.toBeNull();
+    expect(host.textContent).toContain('Release Guard');
+  });
+
+  it('shows the pending permission upgrade banner on a runtime custom marketplace tab before approval and activates registerMarketplacePage in place with non-zero stage bounds once approved', async () => {
+    const upgradedHubOwner = installed('team-hub', 'custom', {
+      displayName: 'Team Hub',
+      version: '2.3.0',
+      assetToken: 'token-team-hub',
+      ui: {
+        apiVersion: 1,
+        main: './dist/index.js',
+        entryPath: 'dist/index.js',
+        marketplaces: [
+          {
+            id: 'team-catalog',
+            title: 'Team Hub',
+            url: 'https://catalog.example.com/marketplace.json',
+          },
+        ],
+        permissions: {
+          network: ['https://catalog.example.com'],
+          scopes: ['plugins:manage', 'session:write'],
+        },
+      },
+      uiGovernance: {
+        pluginId: 'team-hub',
+        trustLevel: 'sandbox',
+        localProcessTrusted: false,
+        declaredPermissions: {
+          network: ['https://catalog.example.com'],
+          scopes: ['plugins:manage', 'session:write'],
+        },
+        grantedPermissions: { scopes: ['plugins:manage'] },
+        pendingPermissions: {
+          network: ['https://catalog.example.com'],
+          scopes: ['session:write'],
+        },
+        hasPendingPermissions: true,
+        disabledCapabilities: [],
+        effectivePermissions: { scopes: ['plugins:manage'] },
+        scopeMode: 'all',
+        enabledWorkspaceIds: [],
+        settingsSchema: [],
+        settings: {},
+        secretSetKeys: [],
+        dataDirBytes: 0,
+      },
+    });
+
+    let currentSummary: AppPluginSummary = upgradedHubOwner;
+    const realShelf = (await import('../../../src/renderer/client/composables/plugins/usePlugins')).usePlugins();
+    realShelf.state.uiPluginsEnabled = true;
+    realShelf.state.loaded = true;
+    realShelf.state.installed = [currentSummary];
+
+    initClientApi(
+      createFakeKimiWebApi({
+        getPluginAssetUrl: (token, assetPath) =>
+          `http://127.0.0.1:4173/api/v1/plugin-assets/${token}/${assetPath}`,
+        updatePluginGovernance: vi.fn(async () => {
+          const approvedGov = {
+            ...currentSummary.uiGovernance!,
+            grantedPermissions: {
+              network: ['https://catalog.example.com'],
+              scopes: ['plugins:manage' as const, 'session:write' as const],
+            },
+            pendingPermissions: {},
+            hasPendingPermissions: false,
+            effectivePermissions: {
+              network: ['https://catalog.example.com'],
+              scopes: ['plugins:manage' as const, 'session:write' as const],
+            },
+          };
+          currentSummary = { ...currentSummary, uiGovernance: approvedGov };
+          const rowIdx = rowData.findIndex((r) => r.id === 'team-hub');
+          if (rowIdx >= 0) {
+            rowData[rowIdx] = { ...rowData[rowIdx]!, installedPlugin: currentSummary };
+          }
+          plugins.state.installed = [currentSummary];
+          realShelf.state.installed = [currentSummary];
+          return approvedGov;
+        }),
+        listPluginsState: vi.fn(async () => ({
+          plugins: [currentSummary],
+          uiPluginsEnabled: true,
+        })),
+      }),
+    );
+
+    rowData.push(
+      row('team-hub', {
+        installedPlugin: upgradedHubOwner,
+        displayName: 'Team Hub',
+      }),
+    );
+    customGroupData.push({
+      key: 'custom:team-hub:team-catalog',
+      id: 'team-catalog',
+      pluginId: 'team-hub',
+      title: 'Team Hub',
+      rows: [
+        row('sprint-board', {
+          displayName: 'Sprint Board',
+          shortDescription: 'Team sprint workflow',
+          customMarketplaceId: 'team-catalog',
+          customInstallSource: 'https://catalog.example.com/sprint-board-1.0.0.zip',
+        }),
+      ],
+    });
+
+    registerUiPluginMetadata(upgradedHubOwner);
+
+    const slotEl = ref<HTMLElement | null>(null);
+    const activeHostView = ref<{
+      pluginId: string;
+      viewKind: UiPluginHostViewKind;
+      viewId: string;
+    } | null>(null);
+
+    plugins = makePlugins(rowData);
+    plugins.state.uiPluginsEnabled = true;
+    plugins.state.installed = [upgradedHubOwner];
+    let mountedInSandbox = 0;
+    const channel = new MessageChannel();
+
+    authorization = makeAuthorization();
+    fakes.current = plugins;
+    fakes.skills = makeSkills();
+    fakes.authorization = authorization;
+
+    const origGetRect = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.classList?.contains('ext-custom-marketplace-slot')) {
+        return {
+          x: 200,
+          y: 120,
+          top: 120,
+          left: 200,
+          right: 920,
+          bottom: 720,
+          width: 720,
+          height: 600,
+          toJSON: () => ({}),
+        } as DOMRect;
+      }
+      return origGetRect.call(this);
+    });
+
+    try {
+      app = createApp({
+        render: () =>
+          h('div', [
+            h(ExtensionsView, {
+              onMarketplaceSlotChange: (el: HTMLElement | null) => {
+                slotEl.value = el;
+              },
+              onMarketplaceHostViewChange: (
+                view: { pluginId: string; viewKind: 'marketplacePage'; viewId: string } | null,
+              ) => {
+                activeHostView.value = view;
+              },
+            }),
+            h(PluginSandboxStage, {
+              pageHostSlotEl: null,
+              panelHostSlotEl: null,
+              marketplaceHostSlotEl: slotEl.value,
+              activeHostView: activeHostView.value,
+            }),
+          ]),
+      });
+      app.use(createKimiI18n({ locale: 'zh' }));
+      app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
+      app.mount(host);
+      await settle();
+
+      clickButton('Team Hub');
+      await settle();
+
+      const banner = host.querySelector('[data-testid="custom-marketplace-pending-permissions-banner"]');
+      expect(banner).not.toBeNull();
+      expect(banner?.textContent).toContain('该集市插件请求新增权限以启用完整集市功能');
+      expect(host.textContent).toContain('Sprint Board');
+      expect(host.querySelector('[data-testid="ext-custom-marketplace-slot"]')).toBeNull();
+
+      host
+        .querySelector<HTMLButtonElement>('[data-testid="custom-marketplace-pending-permissions-btn"]')!
+        .click();
+
+      const uiPlugins = useUiPlugins();
+      await vi.waitFor(() => {
+        expect(uiPlugins.pendingRuntimePermissionRequest.value?.pluginId).toBe('team-hub');
+      });
+      uiPlugins.pendingRuntimePermissionRequest.value!.resolve(true);
+
+      await vi.waitFor(() => {
+        expect(uiPlugins.hostFrames.value.some((f) => f.pluginId === 'team-hub')).toBe(true);
+      });
+
+      const sandboxRoot = { innerHTML: '' };
+      channel.port2.addEventListener('message', (ev: MessageEvent) => {
+        const msg = ev.data as Record<string, unknown> | undefined;
+        if (msg?.type === 'callback.invoke' && msg.kind === 'ui.mount') {
+          mountedInSandbox += 1;
+          sandboxRoot.innerHTML = '<section>Approved Team Hub Ready</section>';
+          channel.port2.postMessage({
+            type: 'callback.result',
+            id: msg.id,
+            ok: true,
+            result: true,
+          });
+        }
+      });
+      channel.port2.start();
+      attachUiPluginPort(
+        {
+          pluginId: 'team-hub',
+          displayName: 'Team Hub',
+          version: '2.3.0',
+          assetToken: 'token-team-hub',
+          manifest: upgradedHubOwner.ui,
+          declaredPermissions: upgradedHubOwner.ui?.permissions,
+          effectivePermissions: {
+            network: ['https://catalog.example.com'],
+            scopes: ['plugins:manage', 'session:write'],
+          },
+        },
+        channel.port1,
+      );
+
+      channel.port2.postMessage({
+        type: 'rpc.request',
+        id: 'rpc_reg_mp_1',
+        method: 'ui.registerMarketplacePage',
+        params: {
+          marketplaceId: 'team-catalog',
+          hasMount: true,
+        },
+      });
+
+      await vi.waitFor(() => {
+        expect(
+          host.querySelector('[data-testid="custom-marketplace-pending-permissions-banner"]'),
+        ).toBeNull();
+        expect(host.querySelector('[data-testid="ext-custom-marketplace-slot"]')).not.toBeNull();
+        expect(host.querySelector('.ext-toolbar')).toBeNull();
+        expect(mountedInSandbox).toBe(1);
+        expect(sandboxRoot.innerHTML).toContain('Approved Team Hub Ready');
+      });
+
+      const stageIframe = host.querySelector<HTMLIFrameElement>(
+        'iframe[data-plugin-host-frame="team-hub"]',
+      );
+      expect(stageIframe).not.toBeNull();
+      expect(stageIframe?.getAttribute('style')).toContain('width: 720px');
+      expect(stageIframe?.getAttribute('style')).toContain('height: 600px');
+    } finally {
+      channel.port1.close();
+      channel.port2.close();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('automatically switches from the fallback list to the custom marketplace slot and mounts with non-zero bounds when async activate(ctx) registers after the user has already opened the tab', async () => {
+    initClientApi(
+      createFakeKimiWebApi({
+        getPluginAssetUrl: (token, assetPath) => `http://127.0.0.1:4173/api/v1/plugin-assets/${token}/${assetPath}`,
+      }),
+    );
+
+    const asyncHubOwner = installed('team-hub', 'custom', {
+      displayName: 'Team Hub',
+      version: '2.3.0',
+      assetToken: 'token-team-hub',
+      ui: {
+        apiVersion: 1,
+        main: './dist/index.js',
+        entryPath: 'dist/index.js',
+        marketplaces: [
+          {
+            id: 'team-catalog',
+            title: 'Team Hub',
+            url: 'https://catalog.example.com/marketplace.json',
+          },
+        ],
+        permissions: { scopes: ['plugins:manage'] },
+      },
+      uiGovernance: {
+        pluginId: 'team-hub',
+        trustLevel: 'sandbox',
+        localProcessTrusted: false,
+        declaredPermissions: { scopes: ['plugins:manage'] },
+        grantedPermissions: { scopes: ['plugins:manage'] },
+        pendingPermissions: {},
+        hasPendingPermissions: false,
+        disabledCapabilities: [],
+        effectivePermissions: { scopes: ['plugins:manage'] },
+        scopeMode: 'all',
+        enabledWorkspaceIds: [],
+        settingsSchema: [],
+        settings: {},
+        secretSetKeys: [],
+        dataDirBytes: 0,
+      },
+    });
+
+    rowData.push(
+      row('team-hub', {
+        installedPlugin: asyncHubOwner,
+        displayName: 'Team Hub',
+      }),
+    );
+    customGroupData.push({
+      key: 'custom:team-hub:team-catalog',
+      id: 'team-catalog',
+      pluginId: 'team-hub',
+      title: 'Team Hub',
+      rows: [
+        row('sprint-board', {
+          displayName: 'Sprint Board',
+          shortDescription: 'Team sprint workflow',
+          customMarketplaceId: 'team-catalog',
+          customInstallSource: 'https://catalog.example.com/sprint-board-1.0.0.zip',
+        }),
+      ],
+    });
+
+    registerUiPluginMetadata(asyncHubOwner);
+
+    const slotEl = ref<HTMLElement | null>(null);
+    const activeHostView = ref<{
+      pluginId: string;
+      viewKind: UiPluginHostViewKind;
+      viewId: string;
+    } | null>(null);
+
+    plugins = makePlugins(rowData);
+    plugins.state.uiPluginsEnabled = true;
+    authorization = makeAuthorization();
+    fakes.current = plugins;
+    fakes.skills = makeSkills();
+    fakes.authorization = authorization;
+
+    const origGetRect = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.classList?.contains('ext-custom-marketplace-slot')) {
+        return {
+          x: 200,
+          y: 118,
+          top: 118,
+          left: 200,
+          right: 960,
+          bottom: 758,
+          width: 760,
+          height: 640,
+          toJSON: () => ({}),
+        } as DOMRect;
+      }
+      return origGetRect.call(this);
+    });
+
+    const channel = new MessageChannel();
+    const activateGate = Promise.withResolvers<void>();
+    let mountedCount = 0;
+
+    try {
+      app = createApp({
+        render: () =>
+          h('div', [
+            h(ExtensionsView, {
+              onMarketplaceSlotChange: (el: HTMLElement | null) => {
+                slotEl.value = el;
+              },
+              onMarketplaceHostViewChange: (
+                view: { pluginId: string; viewKind: 'marketplacePage'; viewId: string } | null,
+              ) => {
+                activeHostView.value = view;
+              },
+            }),
+            h(PluginSandboxStage, {
+              pageHostSlotEl: null,
+              panelHostSlotEl: null,
+              marketplaceHostSlotEl: slotEl.value,
+              activeHostView: activeHostView.value,
+            }),
+          ]),
+      });
+      app.use(createKimiI18n({ locale: 'en' }));
+      app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
+      app.mount(host);
+      await settle();
+
+      clickButton('Team Hub');
+      await settle();
+
+      expect(host.querySelector('[data-testid="ext-custom-marketplace-slot"]')).toBeNull();
+      expect(host.querySelector('.ext-toolbar')).not.toBeNull();
+      expect(host.textContent).toContain('Sprint Board');
+
+      const sandboxRoot = { innerHTML: '' };
+      channel.port2.addEventListener('message', (ev: MessageEvent) => {
+        const msg = ev.data as Record<string, unknown> | undefined;
+        if (msg?.type === 'callback.invoke' && msg.kind === 'ui.mount') {
+          mountedCount += 1;
+          sandboxRoot.innerHTML = '<section>Late Async Marketplace Mounted</section>';
+          channel.port2.postMessage({
+            type: 'callback.result',
+            id: msg.id,
+            ok: true,
+            result: true,
+          });
+        }
+      });
+      channel.port2.start();
+      attachUiPluginPort(
+        {
+          pluginId: 'team-hub',
+          displayName: 'Team Hub',
+          version: '2.3.0',
+          assetToken: 'token-team-hub',
+          manifest: asyncHubOwner.ui,
+          declaredPermissions: { scopes: ['plugins:manage'] },
+          effectivePermissions: { scopes: ['plugins:manage'] },
+        },
+        channel.port1,
+      );
+
+      const asyncActivateTask = (async () => {
+        await activateGate.promise;
+        channel.port2.postMessage({
+          type: 'rpc.request',
+          id: 'rpc_reg_mp_late',
+          method: 'ui.registerMarketplacePage',
+          params: {
+            marketplaceId: 'team-catalog',
+            hasMount: true,
+          },
+        });
+      })();
+
+      activateGate.resolve();
+      await asyncActivateTask;
+
+      await vi.waitFor(() => {
+        expect(host.querySelector('[data-testid="ext-custom-marketplace-slot"]')).not.toBeNull();
+        expect(host.querySelector('.ext-toolbar')).toBeNull();
+        expect(mountedCount).toBe(1);
+        expect(sandboxRoot.innerHTML).toContain('Late Async Marketplace Mounted');
+      });
+
+      const stageIframe = host.querySelector<HTMLIFrameElement>(
+        'iframe[data-plugin-host-frame="team-hub"]',
+      );
+      expect(stageIframe?.getAttribute('style')).toContain('width: 760px');
+      expect(stageIframe?.getAttribute('style')).toContain('height: 640px');
+    } finally {
+      channel.port1.close();
+      channel.port2.close();
+      vi.restoreAllMocks();
+    }
   });
 
 });

@@ -856,6 +856,16 @@ describe('AgentPermissionPolicyService chain', () => {
     );
   });
 
+  it.each([
+    ['cat secrets/.env', 'user-configured-deny'],
+    ['cat secrets/key', 'managed-rule'],
+    ['cat secrets/.cache', 'managed-rule'],
+  ])('does not let a managed ask rule soften what the user denies: %s', async (command, policyName) => {
+    managedRules = [{ decision: 'ask', scope: 'managed', pattern: 'Bash(cat secrets/*)' }];
+    rules.push({ decision: 'deny', scope: 'user', pattern: 'Bash(cat secrets/.env)' }, { decision: 'deny', scope: 'user', pattern: 'Bash(cat secrets/key)' });
+    await expect(evaluate({ toolName: 'Bash', args: { command, timeout: 60 } })).resolves.toMatchObject({ policyName });
+  });
+
   it('lets allow rules and exact session approvals bypass dangerous command guards in manual mode', async () => {
     rules.push({ decision: 'allow', scope: 'user', pattern: 'Bash(rm *)' });
     sessionApprovalRulePatterns.push('Bash(shutdown -h now)');
@@ -1828,7 +1838,7 @@ function policyContext(input: PolicyContextInput): PermissionPolicyContext {
       matchesRule:
         subject === undefined
           ? undefined
-          : (ruleArgs) => matchesRuleSubject(input.toolName, ruleArgs, subject),
+          : (ruleArgs, decision) => matchesRuleSubject(input.toolName, ruleArgs, subject, decision),
     },
   };
 }
@@ -1859,15 +1869,15 @@ function ruleSubject(toolName: string, args: Record<string, unknown>): string | 
   }
 }
 
-function matchesRuleSubject(toolName: string, ruleArgs: string, subject: string): boolean {
+function matchesRuleSubject(toolName: string, ruleArgs: string, subject: string, decision?: PermissionRule['decision']): boolean {
   switch (toolName) {
     case 'Read':
     case 'ReadMediaFile':
     case 'Write':
     case 'Edit':
-      return matchesPathRuleSubject(ruleArgs, subject, { cwd: '/workspace', pathClass: 'posix' });
+      return matchesPathRuleSubject(ruleArgs, subject, { cwd: '/workspace', pathClass: 'posix' }, decision);
     default:
-      return matchesGlobRuleSubject(ruleArgs, subject);
+      return matchesGlobRuleSubject(ruleArgs, subject, decision);
   }
 }
 

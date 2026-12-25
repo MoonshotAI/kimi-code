@@ -657,7 +657,7 @@ describe('DaemonKimiWebApi.exportSession', () => {
     vi.mocked(fetch).mockResolvedValue(
       new Response(
         JSON.stringify({ code: 41301, msg: 'export too large', request_id: 'req_server' }),
-        { status: 200, headers: { 'content-type': 'application/json' } },
+        { status: 413, headers: { 'content-type': 'application/json' } },
       ),
     );
 
@@ -995,6 +995,62 @@ describe('DaemonKimiWebApi MCP entries', () => {
     expect(saved[0]?.configPath).toBe('/repo/.mcp.json');
     expect(toggled.enabled).toBe(false);
     expect(tracedRequests.slice(firstTrace, firstTrace + 3).map((item) => item.body)).toEqual([undefined, undefined, undefined]);
+  });
+});
+
+describe('DaemonKimiWebApi before the server is reachable', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn(async () => envelope({})));
+  });
+
+  function gatedApi(): { api: DaemonKimiWebApi; open: () => void } {
+    let open: () => void = () => {};
+    const reachable = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const api = new DaemonKimiWebApi({
+      origin: 'http://daemon.test',
+      identity: { clientId: 'web_test', clientName: 'test', clientVersion: '0.0.0', clientUiMode: 'test' },
+      reachable,
+    });
+    return { api, open };
+  }
+
+  it('holds requests back, then sends them all once the server is reachable', async () => {
+    const { api, open } = gatedApi();
+    const reads = Promise.all([api.getHealth(), api.getMeta()]);
+    await Promise.resolve();
+    expect(fetch).not.toHaveBeenCalled();
+
+    open();
+    await reads;
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('starts the request timeout only when the request is actually sent', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    try {
+      const { api, open } = gatedApi();
+      const read = api.getHealth();
+      await Promise.resolve();
+      expect(timeout).not.toHaveBeenCalled();
+
+      open();
+      await read;
+      expect(timeout).toHaveBeenCalled();
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  it('sends later requests straight away', async () => {
+    const { api, open } = gatedApi();
+    open();
+    await api.getHealth();
+    vi.mocked(fetch).mockClear();
+
+    void api.getHealth();
+    expect(fetch).toHaveBeenCalledOnce();
   });
 });
 
@@ -1735,8 +1791,6 @@ const BACKGROUND_READS: Array<{
   body?: unknown;
 }> = [
   { name: 'warnings', call: (api, options) => api.getSessionWarnings('sess/1', options), data: { warnings: [] }, path: '/sessions/sess%2F1/warnings' },
-  { name: 'client config', call: (api, options) => api.getClientConfig('model_switch_confirm', options), data: { name: 'model_switch_confirm', config: null }, path: '/client-configs/model_switch_confirm' },
-  { name: 'resource config item', call: (api, options) => api.getResourceConfigItem('desktop_announcement', '1.7.1', options), data: { name: 'desktop_announcement', item: null }, path: '/resource-configs/desktop_announcement?client_version=1.7.1' },
   { name: 'skills', call: (api, options) => api.listSkills('sess/1', options), data: { skills: [] }, path: '/sessions/sess%2F1/skills' },
   { name: 'workspace skills', call: (api, options) => api.listSkillsForWorkspace('ws/1', options), data: { skills: [] }, path: '/workspaces/ws%2F1/skills' },
   { name: 'workspace trust', call: (api, options) => api.getWorkspaceTrust('ws/1', options), data: { trusted: true }, path: '/workspaces/ws%2F1/trust' },
@@ -1760,6 +1814,16 @@ const MIXED_READS: Array<{
   { name: 'workspace branches', call: (api, options) => api.getWorkspaceGitBranches('ws/1', options), data: { is_repo: true, dirty: false, remotes: [], branches: [] }, url: 'http://daemon.test/api/v1/workspaces/ws%2F1/git/branches' },
   { name: 'worktrees', call: (api, options) => api.listWorktrees(undefined, options), data: { items: [] }, url: 'http://daemon.test/api/v1/worktrees' },
   { name: 'worktree sizes', call: (api, options) => api.listWorktrees({ refreshSizes: true }, options), data: { items: [] }, url: 'http://daemon.test/api/v1/worktrees?refresh=sizes' },
+];
+
+const CLOUD_READS: Array<{
+  name: string;
+  call: (api: DaemonKimiWebApi, options?: ReadRequestOptions) => Promise<unknown>;
+  data: unknown;
+  path: string;
+}> = [
+  { name: 'client config', call: (api, options) => api.getClientConfig('model_switch_confirm', options), data: { name: 'model_switch_confirm', config: null }, path: '/client-configs/model_switch_confirm' },
+  { name: 'resource config item', call: (api, options) => api.getResourceConfigItem('desktop_announcement', '1.7.1', options), data: { name: 'desktop_announcement', item: null }, path: '/resource-configs/desktop_announcement?client_version=1.7.1' },
 ];
 
 describe('DaemonKimiWebApi background admission', () => {
@@ -1867,6 +1931,65 @@ describe('DaemonKimiWebApi background admission', () => {
     secondResponse.resolve(envelope({ warnings: [] }));
     await Promise.all([first, second]);
     expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it.each(CLOUD_READS)('queues $name apart from background reads', async ({ call, data, path }) => {
+    const firstResponse = deferredResponse();
+    const secondResponse = deferredResponse();
+    vi.mocked(fetch)
+      .mockImplementationOnce(() => firstResponse.promise)
+      .mockImplementationOnce(() => secondResponse.promise)
+      .mockImplementation(async (url) => {
+        const pathname = new URL(url instanceof Request ? url.url : String(url)).pathname;
+        return envelope(pathname.endsWith('/trust') ? { trusted: true } : data);
+      });
+    const api = createApi();
+    const first = call(api);
+    const second = call(api);
+    const third = call(api);
+    await flushRequests();
+    expect(fetch).toHaveBeenCalledTimes(2);
+
+    await expect(api.getWorkspaceTrust('ws/1')).resolves.toMatchObject({ trusted: true });
+    await expect(api.getWorkspaceTrust('ws/2')).resolves.toMatchObject({ trusted: true });
+    await expect(api.getWorkspaceTrust('ws/3')).resolves.toMatchObject({ trusted: true });
+    expect(fetch).toHaveBeenCalledTimes(5);
+
+    await call(api, { background: false });
+    expect(fetch).toHaveBeenCalledTimes(6);
+    expect(vi.mocked(fetch).mock.calls[5]?.[0]).toBe(`http://daemon.test/api/v1${path}`);
+
+    firstResponse.resolve(envelope(data));
+    secondResponse.resolve(envelope(data));
+    await Promise.all([first, second, third]);
+    expect(fetch).toHaveBeenCalledTimes(7);
+    expect(vi.mocked(fetch).mock.calls[6]?.[0]).toBe(`http://daemon.test/api/v1${path}`);
+  });
+
+  it.each(CLOUD_READS)('does not hold $name behind two background reads', async ({ call, data }) => {
+    const firstResponse = deferredResponse();
+    const secondResponse = deferredResponse();
+    vi.mocked(fetch)
+      .mockImplementationOnce(() => firstResponse.promise)
+      .mockImplementationOnce(() => secondResponse.promise)
+      .mockImplementation(async () => envelope(data));
+    const api = createApi();
+    const first = api.getSessionWarnings('blocking-1');
+    const second = api.getSessionWarnings('blocking-2');
+    await flushRequests();
+    expect(fetch).toHaveBeenCalledTimes(2);
+
+    await call(api);
+    expect(fetch).toHaveBeenCalledTimes(3);
+
+    const controller = new AbortController();
+    controller.abort();
+    await expect(call(api, { signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(fetch).toHaveBeenCalledTimes(3);
+
+    firstResponse.resolve(envelope({ warnings: [] }));
+    secondResponse.resolve(envelope({ warnings: [] }));
+    await Promise.all([first, second]);
   });
 
   it('shares the same two-slot FIFO across background reads', async () => {
@@ -1983,6 +2106,113 @@ describe('DaemonKimiWebApi.mkdirFs', () => {
     expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe(
       'http://daemon.test/api/v1/sessions/sess%2F9:continue',
     );
+  });
+});
+
+describe('DaemonKimiWebApi changes review queries', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn());
+  });
+
+  it('serializes detailed git status options and maps file, commit, ref and revision payloads', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(envelope({
+      branch: 'feat/changes',
+      ahead: 1,
+      behind: 0,
+      entries: { 'a.ts': 'modified' },
+      additions: 3,
+      deletions: 1,
+      pullRequest: null,
+      files: [{
+        path: 'a.ts',
+        index_status: 'modified',
+        worktree_status: 'modified',
+        renamed_from: 'old.ts',
+        staged_stats: { additions: 2, deletions: 1 },
+        unstaged_stats: { additions: 1, deletions: 0 },
+      }],
+      operation: { kind: 'rebase', step: 2, total: 5 },
+      commits: [{
+        sha: 'a'.repeat(40),
+        short_sha: 'aaaaaaa',
+        parents: ['b'.repeat(40)],
+        author: 'Ada',
+        email: 'ada@example.com',
+        date: '2026-12-01T00:00:00Z',
+        subject: 'feat: panel',
+        body: 'details',
+        local: true,
+      }],
+      refs: [{ name: 'main', full_name: 'refs/heads/main', kind: 'local', sha: 'b'.repeat(40), is_head: false }],
+      default_branch: 'origin/main',
+      revision: {
+        files: [{ path: 'a.ts', index_status: 'added', worktree_status: 'unchanged' }],
+        additions: 4,
+        deletions: 0,
+        merge_base: 'c'.repeat(40),
+        base: 'origin/main',
+      },
+    }));
+
+    const api = createApi();
+    const status = await api.getGitStatus('sess/1', {
+      root: '/repo',
+      includePullRequest: false,
+      includeFileDetails: true,
+      includeRepoOperation: true,
+      commitLimit: 50,
+      includeRefs: true,
+      revision: { scope: 'branch', base: 'origin/main' },
+    });
+
+    expect(vi.mocked(fetch).mock.calls[0]?.[1]).toMatchObject({
+      method: 'POST',
+      body: JSON.stringify({
+        root: '/repo',
+        include_pull_request: false,
+        include_file_details: true,
+        include_repo_operation: true,
+        commit_limit: 50,
+        include_refs: true,
+        revision: { scope: 'branch', base: 'origin/main' },
+      }),
+    });
+    expect(status.files?.[0]).toEqual({
+      path: 'a.ts',
+      indexStatus: 'modified',
+      worktreeStatus: 'modified',
+      renamedFrom: 'old.ts',
+      stagedStats: { additions: 2, deletions: 1 },
+      unstagedStats: { additions: 1, deletions: 0 },
+    });
+    expect(status.operation).toEqual({ kind: 'rebase', step: 2, total: 5 });
+    expect(status.commits?.[0]).toMatchObject({ shortSha: 'aaaaaaa', author: 'Ada', local: true });
+    expect(status.refs?.[0]).toMatchObject({ name: 'main', fullName: 'refs/heads/main', isHead: false });
+    expect(status.defaultBranch).toBe('origin/main');
+    expect(status.revision).toMatchObject({
+      mergeBase: 'c'.repeat(40),
+      base: 'origin/main',
+      files: [{ path: 'a.ts', indexStatus: 'added', worktreeStatus: 'unchanged' }],
+    });
+  });
+
+  it('serializes scoped diff options and preserves the binary flag', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(envelope({ path: 'logo.png', diff: 'Binary files differ\n', truncated: false, binary: true }));
+
+    const api = createApi();
+    const result = await api.getFileDiff('sess/1', 'logo.png', {
+      root: '/repo',
+      scope: 'commit',
+      ref: 'abc1234',
+      contextLines: 0,
+      originalPath: 'old-logo.png',
+    });
+
+    expect(vi.mocked(fetch).mock.calls[0]?.[1]).toMatchObject({
+      method: 'POST',
+      body: JSON.stringify({ path: 'logo.png', root: '/repo', scope: 'commit', ref: 'abc1234', context_lines: 0, original_path: 'old-logo.png' }),
+    });
+    expect(result).toEqual({ path: 'logo.png', diff: 'Binary files differ\n', truncated: false, binary: true });
   });
 });
 
