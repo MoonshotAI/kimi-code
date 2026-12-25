@@ -63,6 +63,9 @@ onBeforeUnmount(() => {
 .settings-subpage-head {
   margin-bottom: var(--space-6);
 }
+.settings-subpage-head:has(.settings-subpage-desc) {
+  margin-bottom: var(--space-4);
+}
 .settings-subpage-headline {
   display: flex;
   align-items: center;
@@ -99,10 +102,10 @@ onBeforeUnmount(() => {
   margin-left: var(--space-1-5);
 }
 .settings-subpage-desc {
-  margin: var(--space-1) 0 0;
+  margin: var(--space-4) 0 0;
   font-family: var(--font-ui);
-  font-size: var(--text-sm);
-  line-height: var(--leading-normal);
-  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: 18px;
+  color: var(--color-text-faint);
 }
 </style>

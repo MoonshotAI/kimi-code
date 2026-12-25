@@ -38,7 +38,7 @@ import {
   type SettingsTab,
 } from '../../lib/settingsTabs';
 import { track } from '../../lib/track';
-import { Dialog, Icon, IconButton } from '../../ui';
+import { Dialog, Icon, IconButton, SelectCheckPlacementKey } from '../../ui';
 import type { ShortcutActionId } from '../../../shared/action-ids';
 import type { BrowserSettingsSection } from '../../../shared/browser-data';
 import BrowserSettingsTab from '../browser/BrowserSettingsTab.vue';
@@ -173,6 +173,7 @@ const pageTitle = computed(() => {
 
 const pageActionsRef = ref<HTMLElement | null>(null);
 provide(SettingsPageActionsKey, pageActionsRef);
+provide(SelectCheckPlacementKey, 'end');
 const subpageDepth = ref(0);
 provide(SettingsSubpageDepthKey, subpageDepth);
 const subpageOpen = computed(() => subpageDepth.value > 0);
@@ -566,6 +567,18 @@ defineExpose({ confirmDiscard });
 }
 .body :deep(.ui-input:not(.has-error)) {
   border-color: color-mix(in srgb, var(--color-text) 14.4%, transparent);
+}
+.body :deep(.ui-textarea) {
+  background: transparent;
+  box-shadow: none;
+}
+.body :deep(.ui-textarea:not(.has-error):not(:focus)),
+.body :deep(.ui-textarea:hover:not(:disabled):not(:focus):not(.has-error)) {
+  border-color: color-mix(in srgb, var(--color-text) 14.4%, transparent);
+}
+.body :deep(.ui-textarea:focus:not(.has-error)) {
+  border-color: var(--color-accent);
+  box-shadow: none;
 }
 .body :deep(.ui-badge--sm) {
   height: 20px;

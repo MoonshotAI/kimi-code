@@ -1,10 +1,18 @@
+<script lang="ts">
+import type { InjectionKey } from 'vue';
+
+export const SelectCheckPlacementKey: InjectionKey<'start' | 'end'> = Symbol('SelectCheckPlacement');
+</script>
+
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, useAttrs, watch } from 'vue';
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, useAttrs, watch } from 'vue';
 import Icon from './Icon.vue';
 import { computeSelectMenuLayout, shouldBlockBehindScroll } from '../../lib/selectMenu';
 import { trackMenuSurface } from '../../composables/menuStack';
 
 defineOptions({ inheritAttrs: false });
+
+const checkPlacement = inject(SelectCheckPlacementKey, 'start');
 
 type SelectOption = {
   value: string;
@@ -299,6 +307,7 @@ onUnmounted(() => {
         :id="listboxId"
         ref="listRef"
         class="ui-select__menu"
+        :class="{ 'ui-select__menu--check-end': checkPlacement === 'end' }"
         :style="menuStyle"
         role="listbox"
         @pointerdown="onMenuPointerDown"
@@ -453,4 +462,8 @@ onUnmounted(() => {
 .ui-select__check { flex: none; color: transparent; }
 .ui-select__trailing { flex: none; margin-left: auto; color: var(--color-text-faint); }
 .ui-select__option.is-selected .ui-select__check { color: var(--color-accent); }
+.ui-select__menu--check-end .ui-select__check { order: 1; margin-left: auto; }
+.ui-select__menu--check-end .ui-select__trailing { order: 2; margin-left: 0; }
+.ui-select__menu--check-end .ui-select__option.is-selected { background: var(--color-selected); }
+.ui-select__menu--check-end .ui-select__option.is-selected .ui-select__check { color: var(--color-text); }
 </style>
