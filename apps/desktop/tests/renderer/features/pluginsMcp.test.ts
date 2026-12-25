@@ -14,7 +14,8 @@ const fakes = vi.hoisted(() => ({
   workspaces: [
     { id: 'p-1', name: 'KC 项目 1', root: '/work/kimi-code' },
     { id: 'p-ssh', name: 'remote-box', root: '/srv/app', hostId: 'ssh-1' },
-  ],
+  ] as { id: string; name: string; root: string; hostId?: string }[],
+  activeWorkspaceId: null as string | null,
   track: vi.fn(),
   toast: vi.fn(),
 }));
@@ -24,7 +25,10 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
   return {
     ...actual,
     useKimiConnection: () => ({ connectEventsIfNeeded: vi.fn() }),
-    useWorkspaceViews: () => ({ workspacesView: computed(() => fakes.workspaces) }),
+    useWorkspaceViews: () => ({
+      workspacesView: computed(() => fakes.workspaces),
+      visibleWorkspace: computed(() => fakes.workspaces.find((item) => item.id === fakes.activeWorkspaceId) ?? null),
+    }),
   };
 });
 
@@ -186,6 +190,28 @@ async function refreshMcpTab(): Promise<void> {
   await settle();
 }
 
+async function chooseFirstProjectScope(): Promise<void> {
+  host.querySelector<HTMLButtonElement>('.ext-scope__trigger')!.click();
+  await settle();
+  [...document.body.querySelectorAll<HTMLElement>('.ext-scope__menu .ui-menu-item')][1]!.click();
+  await settle();
+  [...document.body.querySelectorAll<HTMLElement>('.ext-scope__submenu .ui-menu-item')][0]!.click();
+  await settle();
+}
+
+async function readTooltip(element: HTMLElement): Promise<string | undefined> {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+  try {
+    document.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 10, clientY: 10 }));
+    element.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 24, clientY: 18 }));
+    vi.advanceTimersByTime(200);
+  } finally {
+    vi.useRealTimers();
+  }
+  await settle();
+  return document.querySelector('.ui-tip__bubble')?.textContent ?? undefined;
+}
+
 async function typeJson(value: string): Promise<void> {
   const textarea = dialog()!.querySelector<HTMLTextAreaElement>('textarea')!;
   textarea.value = value;
@@ -205,6 +231,7 @@ beforeEach(() => {
     }
   });
   vi.clearAllMocks();
+  fakes.activeWorkspaceId = null;
   vi.stubGlobal('ResizeObserver', class {
     observe(): void {}
     unobserve(): void {}
@@ -360,14 +387,9 @@ describe('ExtensionsView MCP tab', () => {
     await openMcpTab();
     apiMock.listMcpEntries.mockClear();
 
-    host.querySelector<HTMLButtonElement>('.ext-scope__trigger')!.click();
-    await settle();
-    [...document.body.querySelectorAll<HTMLElement>('.ext-scope__menu .ui-menu-item')][1]!.click();
-    await settle();
-    [...document.body.querySelectorAll<HTMLElement>('.ext-scope__submenu .ui-menu-item')][0]!.click();
-    await settle();
+    await chooseFirstProjectScope();
 
-    expect(apiMock.listMcpEntries).toHaveBeenCalledWith({ sources: ['custom'], scopes: ['project'], projectId: 'p-1' });
+    expect(apiMock.listMcpEntries).toHaveBeenCalledWith({ sources: ['custom'], scopes: ['project', 'global'], projectId: 'p-1' });
     expect(group('custom')?.querySelector('.ext-group-title')?.textContent?.trim()).toBe('自定义服务器');
     expect(group('custom')?.textContent).toContain('proj-pg');
     expect(group('custom')?.textContent).not.toContain('linear');
@@ -412,7 +434,7 @@ describe('ExtensionsView MCP tab', () => {
     expect(rowByTitle('pg').querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('false');
   });
 
-  it('marks a custom server overridden by a managed server and disables its switch while keeping the menu', async () => {
+  it('marks a custom server overridden by an enterprise server, hides its switch, and keeps the menu', async () => {
     apiMock.listMcpEntries.mockImplementation(async (query?: AppMcpEntriesQuery) =>
       query?.sources?.includes('custom')
         ? [entry({ name: 'pg', overriddenBy: { source: 'managed' } })]
@@ -422,13 +444,14 @@ describe('ExtensionsView MCP tab', () => {
     await openMcpTab();
 
     const customRow = group('custom')!.querySelector<HTMLElement>('.ext-item')!;
-    expect(customRow.querySelector('.ext-status-badge--muted')?.textContent).toContain('已被覆盖');
-    const toggle = customRow.querySelector<HTMLButtonElement>('[role="switch"]')!;
-    expect(toggle.getAttribute('aria-checked')).toBe('false');
-    expect(toggle.disabled).toBe(true);
-    toggle.click();
-    await settle();
-    expect(apiMock.setMcpEntryEnabled).not.toHaveBeenCalled();
+    const badge = customRow.querySelector<HTMLElement>('.ext-status-badge--muted')!;
+    expect(badge.textContent).toContain('已被覆盖');
+    expect(
+      [...customRow.querySelectorAll<HTMLButtonElement>('.ext-item__actions button')]
+        .map((item) => item.getAttribute('aria-label')),
+    ).toEqual(['更多操作']);
+
+    expect(await readTooltip(badge)).toBe('当前生效的是企业版本');
 
     customRow.querySelector<HTMLButtonElement>('[aria-label="更多操作"]')!.click();
     await settle();
@@ -745,8 +768,18 @@ describe('ExtensionsView MCP tab', () => {
 
     expect(dialog()).toBeNull();
     const confirm = () => [...document.body.querySelectorAll<HTMLElement>('[role="dialog"]')]
-      .find((item) => item.textContent?.includes('覆盖同名 MCP 服务器'));
-    expect(confirm()?.textContent).toContain('pg');
+      .find((item) => item.textContent?.includes('替换同名 MCP 服务器'));
+    expect(confirm()?.textContent).toContain('全局已有名为「pg」的 MCP 服务器，替换后原来的配置会被覆盖');
+    expect(
+      [...confirm()!.querySelectorAll<HTMLElement>('.ext-same-name__item')].map((item) => [
+        item.querySelector('.ext-same-name__label')?.textContent?.trim(),
+        item.querySelector('.ext-same-name__name')?.textContent?.trim(),
+        item.querySelector('.ext-same-name__meta')?.textContent?.trim(),
+      ]),
+    ).toEqual([
+      ['将添加', 'pg', '全局｜自定义｜本地｜npx'],
+      ['将被替换', 'pg', '全局｜自定义｜本地｜npx -y pg'],
+    ]);
 
     [...confirm()!.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === '取消')!.click();
     await settle();
@@ -756,7 +789,7 @@ describe('ExtensionsView MCP tab', () => {
     dialogButton('保存').click();
     await vi.advanceTimersByTimeAsync(10);
     await settle();
-    [...confirm()!.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === '覆盖')!.click();
+    [...confirm()!.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === '替换')!.click();
     await settle();
 
     expect(apiMock.saveMcpEntries).toHaveBeenLastCalledWith(
@@ -1216,5 +1249,123 @@ describe('ExtensionsView MCP tab', () => {
     expect(dialog()).toBeNull();
     expect(group('custom')?.textContent).not.toContain('pg');
     expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ title: '已删除服务器 pg' }));
+  });
+
+  it('warns before adding a global server whose name exists in the current project and saves on confirm', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    fakes.activeWorkspaceId = 'p-1';
+    apiMock.listMcpEntries.mockImplementation(async (query?: AppMcpEntriesQuery) => {
+      if (!query?.sources?.includes('custom')) return fixedEntries();
+      const global = [entry({ name: 'linear', transport: 'http', summary: 'https://mcp.example.com/linear' })];
+      if (query.projectId !== 'p-1') return global;
+      return [
+        ...global,
+        entry({ name: 'docs', scope: 'project', projectId: 'p-1', projectDir: '/work/kimi-code', enabled: false }),
+      ];
+    });
+    await mountView();
+    await openMcpTab();
+    await openAddMcpDialog();
+
+    const payload = '{"mcpServers":{"docs":{"command":"npx","args":["-y","docs"]}}}';
+    await typeJson(payload);
+    dialogButton('保存').click();
+    await vi.advanceTimersByTimeAsync(10);
+    await settle();
+
+    const confirm = () => [...document.body.querySelectorAll<HTMLElement>('[role="dialog"]')]
+      .find((item) => item.textContent?.includes('已存在同名 MCP 服务器'));
+    expect(confirm()?.textContent)
+      .toContain('「KC 项目 1」项目中存在同名 MCP，在该项目会话中当前同名全局 MCP 将被项目 MCP 覆盖');
+
+    [...confirm()!.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === '取消')!.click();
+    await settle();
+    expect(dialog()?.querySelector('textarea')?.value).toBe(payload);
+
+    dialogButton('保存').click();
+    await vi.advanceTimersByTimeAsync(10);
+    await settle();
+    [...confirm()!.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === '继续添加')!.click();
+    await settle();
+
+    expect(apiMock.saveMcpEntries).toHaveBeenCalledWith(
+      { scope: 'global' },
+      'create',
+      [{ name: 'docs', entry: { command: 'npx', args: ['-y', 'docs'] } }],
+      undefined,
+    );
+    expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'success', title: '已保存' }));
+  });
+
+  it('keeps the last entry when one JSON repeats a server name', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await mountView();
+    await openMcpTab();
+    await openAddMcpDialog();
+
+    await typeJson('{"mcpServers":{"docs":{"command":"first"},"docs":{"command":"last"}}}');
+    dialogButton('保存').click();
+    await vi.advanceTimersByTimeAsync(10);
+    await settle();
+
+    expect(apiMock.saveMcpEntries).toHaveBeenCalledWith(
+      { scope: 'global' },
+      'create',
+      [{ name: 'docs', entry: { command: 'last' } }],
+      undefined,
+    );
+    expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'success', title: '已保存' }));
+  });
+
+  it('shows an info hint on a global server shadowed by the current project and keeps its switch usable', async () => {
+    fakes.activeWorkspaceId = 'p-1';
+    apiMock.listMcpEntries.mockImplementation(async (query?: AppMcpEntriesQuery) => {
+      if (!query?.sources?.includes('custom')) return fixedEntries();
+      const global = [entry({ name: 'docs', transport: 'http', summary: 'https://global.example.com/mcp' })];
+      if (query.projectId !== 'p-1') return global;
+      return [
+        ...global,
+        entry({ name: 'docs', scope: 'project', projectId: 'p-1', projectDir: '/work/kimi-code', transport: 'http' }),
+      ];
+    });
+    apiMock.setMcpEntryEnabled.mockResolvedValue(entry({ name: 'docs', enabled: false }));
+    await mountView();
+    await openMcpTab();
+
+    const row = rowByTitle('docs');
+    const info = row.querySelector<HTMLElement>('.ext-override-info')!;
+    expect(info.getAttribute('aria-label'))
+      .toBe('「KC 项目 1」项目中存在同名 MCP，在该项目会话中当前同名全局 MCP 将被项目 MCP 覆盖');
+    expect(await readTooltip(info))
+      .toBe('「KC 项目 1」项目中存在同名 MCP，在该项目会话中当前同名全局 MCP 将被项目 MCP 覆盖');
+
+    const toggle = row.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    expect(toggle.disabled).toBe(false);
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    toggle.click();
+    await settle();
+    expect(apiMock.setMcpEntryEnabled).toHaveBeenCalledWith({ scope: 'global' }, 'docs', false);
+  });
+
+  it('shows an info hint after the source tag on a project server overriding an enabled global one', async () => {
+    apiMock.listMcpEntries.mockImplementation(async (query?: AppMcpEntriesQuery) => {
+      if (!query?.sources?.includes('custom')) return fixedEntries();
+      if (query.projectId !== 'p-1') return globalEntries();
+      return [
+        ...globalEntries(),
+        entry({ name: 'pg', scope: 'project', projectId: 'p-1', projectDir: '/work/kimi-code', summary: 'npx -y project-pg' }),
+      ];
+    });
+    await mountView();
+    await openMcpTab();
+    await chooseFirstProjectScope();
+
+    const title = rowByTitle('pg').querySelector<HTMLElement>('.ext-item__title')!;
+    expect(
+      [...title.querySelectorAll<HTMLElement>('.ext-item__name, .ext-source, .ext-override-info')]
+        .map((item) => item.className),
+    ).toEqual(['ext-item__name', 'ext-source', 'ext-override-info']);
+    expect(await readTooltip(title.querySelector<HTMLElement>('.ext-override-info')!))
+      .toBe('在该项目中会覆盖同名全局 MCP');
   });
 });

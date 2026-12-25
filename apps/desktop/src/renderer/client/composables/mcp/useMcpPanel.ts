@@ -3,6 +3,7 @@ import { useKimiI18n } from '../../../i18n';
 import type { AppMcpEntry, AppMcpEntryTransport } from '../../../core/api';
 import { customMcpAuthStateKey, type McpAuthorizationTarget, type McpAuthorizationViewState, type useMcpAuthorization } from './useMcpAuthorization';
 import { mcpEntryKey, mcpTargetOf } from './useMcpEntries';
+import { mcpTransportLabel } from './mcpPresentation';
 import { isMcpAuthAuthorized, isMcpAuthCancellable, isMcpAuthVisible, type McpAuthErrorKind } from './mcpAuthPresentation';
 import { useMcpAuthFlow, type McpAuthOutcome } from './useMcpAuthFlow';
 import { itemProjectLabel, matchesItemQuery } from '../plugins/itemUtils';
@@ -41,6 +42,9 @@ export function useMcpPanel(options: {
   busy: () => Record<string, boolean> | undefined;
   projectId: () => string | null;
   projectNameOf: () => ((projectId: string | undefined) => string | undefined) | undefined;
+  enabledGlobalNames: () => ReadonlySet<string>;
+  enabledProjectNames: () => ReadonlySet<string>;
+  shadowProjectId: () => string | null;
   authorization: ReturnType<typeof useMcpAuthorization>;
   onEdit: (entry: AppMcpEntry) => void;
   onDelete: (entry: AppMcpEntry) => void;
@@ -86,13 +90,24 @@ export function useMcpPanel(options: {
   }
 
   function transportLabel(transport: AppMcpEntryTransport): string {
-    if (transport === 'stdio') return t('plugins.mcp.transportStdio');
-    if (transport === 'sse') return t('plugins.mcp.transportSse');
-    return t('plugins.mcp.transportHttp');
+    return mcpTransportLabel(transport, t);
   }
 
   function projectLabel(entry: AppMcpEntry): string {
     return itemProjectLabel(entry, options.projectNameOf());
+  }
+
+  function overrideHint(entry: AppMcpEntry): string | undefined {
+    if (entry.source !== 'custom' || entry.overriddenBy !== undefined) return undefined;
+    if (entry.scope === 'global' && options.enabledProjectNames().has(entry.name)) {
+      const projectId = options.shadowProjectId();
+      const name = (projectId === null ? undefined : options.projectNameOf()?.(projectId)) ?? projectId ?? '';
+      return t('plugins.mcp.shadowedByProject', { project: name });
+    }
+    if (entry.scope === 'project' && options.enabledGlobalNames().has(entry.name)) {
+      return t('plugins.mcp.overridesGlobal');
+    }
+    return undefined;
   }
 
   function authStateKeyOf(entry: AppMcpEntry): string {
@@ -236,6 +251,7 @@ export function useMcpPanel(options: {
     displayName,
     transportLabel,
     projectLabel,
+    overrideHint,
     authState,
     authVisible,
     isMcpAuthAuthorized,

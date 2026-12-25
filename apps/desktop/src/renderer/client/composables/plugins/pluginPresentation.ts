@@ -1,6 +1,15 @@
 import type { AppPluginSummary } from '../../../core/api';
+import type { IconName } from '../../../ui/icons/icons';
 import type { PluginInstallConflict, PluginViewModel } from './usePlugins';
 import { classifyPluginSourceType, pluginOriginOf, type PluginSourceType } from './pluginsTelemetry';
+
+export interface SameNameCompareEntry {
+  label: string;
+  name: string;
+  meta: string;
+  icon: IconName;
+  iconUrl?: string;
+}
 
 export function matchesPluginSearch(row: PluginViewModel, search: string): boolean {
   const query = search.trim().toLocaleLowerCase();
@@ -88,6 +97,20 @@ export function formatPluginOverwriteMeta(side: PluginOverwriteSide, t: Translat
   })();
   if (side.version === undefined || side.version === '') return source;
   return t('plugins.addPluginOverwriteVersionSource', { version: formatPluginVersion(side.version), source });
+}
+
+export function pluginOverwriteItems(comparison: PluginOverwriteComparison, t: Translate): SameNameCompareEntry[] {
+  const toEntry = (label: string, side: PluginOverwriteSide): SameNameCompareEntry => ({
+    label,
+    name: side.name,
+    meta: formatPluginOverwriteMeta(side, t),
+    icon: 'plugin',
+    ...(side.iconUrl === undefined ? {} : { iconUrl: side.iconUrl }),
+  });
+  return [
+    toEntry(t('plugins.addPluginOverwriteIncoming'), comparison.incoming),
+    toEntry(t('plugins.addPluginOverwriteExisting'), comparison.existing),
+  ];
 }
 
 export function shouldOpenMcpAfterInstall(
