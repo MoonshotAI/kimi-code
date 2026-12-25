@@ -126,7 +126,11 @@ export function replyTarget(history: readonly ContextMessage[], index: number, a
   const before = history.slice(0, index);
   const messages = before.slice(before.findLastIndex(isFromUser) + 1);
   const question = standingQuestion(messages);
-  if (question === undefined) return endOf(lastProse(messages), REPLY_TO_MAX_CHARS);
+  if (question === undefined) {
+    const ask = plainQuestion(messages);
+    const text = endOf(lastProse(messages), REPLY_TO_MAX_CHARS - (ask?.length ?? 0));
+    return ask === undefined || text?.includes(ask) === true ? text : [text, ask].filter(Boolean).join('\n\n');
+  }
   const { ask, options } = question;
   const room = REPLY_TO_MAX_CHARS - ask.length;
   const next = messages.findIndex((message, at) => at > question.index && cameIn(message));
@@ -143,13 +147,25 @@ interface StandingQuestion {
   readonly options: readonly string[];
 }
 
-/** The last question with options, unless a later WrapUp of the same turn left it out. */
-function standingQuestion(messages: readonly ContextMessage[]): StandingQuestion | undefined {
-  const calls = new Set(
+/** The question without options that the last turn closed with; the user reads it under the recap. */
+function plainQuestion(messages: readonly ContextMessage[]): string | undefined {
+  const turn = messages.slice(messages.findLastIndex(cameIn) + 1);
+  const calls = wrapUpCalls(turn);
+  const last = turn.findLast((message) => message.role === 'tool' && calls.has(message.toolCallId) && acceptedWrapUp(message) !== undefined);
+  return last === undefined ? undefined : acceptedWrapUp(last)?.ask;
+}
+
+function wrapUpCalls(messages: readonly ContextMessage[]): ReadonlySet<string> {
+  return new Set(
     messages.flatMap((message) =>
       message.role === 'assistant' ? message.toolCalls.flatMap((call) => (call.name === 'WrapUp' ? [call.id] : [])) : [],
     ),
   );
+}
+
+/** The last question with options, unless a later WrapUp of the same turn left it out. */
+function standingQuestion(messages: readonly ContextMessage[]): StandingQuestion | undefined {
+  const calls = wrapUpCalls(messages);
   let leftOut = false;
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index]!;
