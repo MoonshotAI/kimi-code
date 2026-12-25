@@ -23,7 +23,7 @@ export interface IThreadStopTool extends NativeAgentTool<ThreadStopInput> {
 export const IThreadStopTool = createDecorator<IThreadStopTool>('projectThreadStopTool');
 
 const DESCRIPTION =
-  'Stop a Project Thread: its running turn ends and it stays stopped (or done) until it gets a new message. Its folder and work are kept.';
+  'Stop a Project Thread: its running turn ends and it stays stopped (or done) until it gets a new message. Its folder and work are kept. Not for redirecting: to give a working thread new instructions, send them with delivery "steer".';
 
 export class ThreadStopTool implements IThreadStopTool {
   declare readonly _serviceBrand: undefined;

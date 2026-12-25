@@ -22,7 +22,7 @@ export const SendMessageInputSchema = z.object({
   delivery: z
     .enum(['turn', 'steer'])
     .optional()
-    .describe('Delivery timing when target is busy: "turn" queues cleanly at turn boundary (default, cache-friendly); "steer" injects between steps for urgent redirection.'),
+    .describe('"steer" reaches a working thread at its next step and keeps its work: use it to correct, add to or redirect what it is doing. "turn" (default) waits until its turn ends: use it for a separate follow-up.'),
 });
 
 export type SendMessageInput = z.infer<typeof SendMessageInputSchema>;

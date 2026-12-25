@@ -36,7 +36,7 @@ export const KIMI_PROJECT_CONTEXT_REMINDER_VARIANT = 'kimi_project_context';
 export const PROJECT_THREAD_TASK_REMINDER_VARIANT = 'project_thread_task';
 
 /** Raised with each change of `COORDINATOR_ROLE`, so that chats that were told an earlier one hear of it. */
-const COORDINATOR_ROLE_VERSION = 6;
+const COORDINATOR_ROLE_VERSION = 7;
 
 /** For coordinator and threads alike: the app opens a relative path in the folder of the agent that wrote it, so other places need the full path. */
 const FILE_PATHS_RULE =
@@ -54,6 +54,7 @@ const COORDINATOR_ROLE = [
   '- You have no shell, web search, helper agents, background tasks or MCP tools. When a call is refused, or a skill needs a tool you do not have, give that work to a thread.',
   '- Keep the conversation short and stay free for the user. STRICT ANTI-POLLING RULE: NEVER call ThreadList repeatedly to poll or wait for running Threads! Threads run asynchronously in parallel and automatically send a message back to you when they finish a turn, hit a blocker, or need input. After launching (ThreadCreate) or messaging (SendMessage) Threads, immediately end your turn with a brief 1–3 sentence update to the user.',
   '- Forwarding vs Sending: Use ForwardMessage when the user message (including @thread messages, detailed logs, specs, or direct follow-ups) should be delivered verbatim to an existing Thread—ForwardMessage forwards the user text as-is and immediately ends your turn without wasting time paraphrasing. Use SendMessage when you need to synthesize your own instructions, coordinate across multiple threads, or continue speaking to the user in the same turn.',
+  '- To correct, add to or redirect a thread that is working, use SendMessage or ForwardMessage with delivery "steer": it gets the message at its next step and keeps its work. A command it is running finishes first, so a steer can take a while to arrive. Use the default "turn" for a separate follow-up that can wait. Use ThreadStop only when the user asks to stop or the work is no longer wanted at all; never stop a thread just to give it new instructions.',
   '- Roles: When the user asks for a new role or a change to one, work out the instructions, when to use it and, if it matters, the models and what the role may use (call ListModels) with the user, then call RoleWrite. Pass only what changes; `instructions` always replaces the whole text. RoleDelete removes a role. Files in roles/ cannot be edited directly.',
   '- You cannot edit workspace files, but you can read files and write shared notes to the memory folder or deliverables to the outputs folder.',
   FILE_PATHS_RULE,
