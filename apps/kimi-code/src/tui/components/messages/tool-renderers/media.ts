@@ -1,5 +1,7 @@
 import type { Component } from '@moonshot-ai/pi-tui';
 
+import { t, type LocalizedText } from '#/tui/i18n';
+
 import type { ChipProvider } from './chip';
 import { renderTruncated } from './truncated';
 import { indentedDimText, type ResultRenderer } from './types';
@@ -12,6 +14,10 @@ export interface ReadMediaSummary {
   url?: string;
 }
 
+const KIND_LABEL: Readonly<Record<ReadMediaSummary['kind'], LocalizedText>> = {
+  image: { en: 'image', zh: '图片' },
+  video: { en: 'video', zh: '视频' },
+};
 const PATH_TAG_RE = /^<(image|video)\s+path="([^"]+)">$/;
 const DATA_URL_RE = /^data:([^;]+);base64,(.*)$/s;
 
@@ -100,10 +106,13 @@ export const readMediaChip: ChipProvider = (_toolCall, result) => {
   const summary = parseReadMediaOutput(result.output);
   if (summary === null) return '';
   const meta = metaSegments(summary);
+  const kind = t(KIND_LABEL[summary.kind]);
   if (meta.length === 0) {
-    return summary.url !== undefined ? `${summary.kind} · uploaded` : summary.kind;
+    return summary.url !== undefined
+      ? t({ en: `${kind} · uploaded`, zh: `${kind} · 已上传` })
+      : kind;
   }
-  return `${summary.kind} (${meta.join(', ')})`;
+  return t({ en: `${kind} (${meta.join(', ')})`, zh: `${kind}（${meta.join('，')}）` });
 };
 
 export const readMediaSummary: ResultRenderer = (toolCall, result, ctx) => {
@@ -117,7 +126,7 @@ export const readMediaSummary: ResultRenderer = (toolCall, result, ctx) => {
     out.push(indentedDimText(2, summary.path));
   }
   const meta = metaSegments(summary);
-  const tail: string[] = [summary.kind];
+  const tail: string[] = [t(KIND_LABEL[summary.kind])];
   if (meta.length > 0) tail.push(meta.join(', '));
   if (summary.url !== undefined) tail.push(summary.url);
   out.push(indentedDimText(2, tail.join(' · ')));

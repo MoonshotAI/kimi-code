@@ -1,5 +1,6 @@
 import { fuzzyFilter, Key, matchesKey } from '@moonshot-ai/pi-tui';
 
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 
 import { pageView, type PageView } from './paging';
@@ -193,10 +194,13 @@ export function renderSearchableListStatus(
 ): string[] {
   const lines: string[] = [];
   if (searchable && view.query.length > 0) {
-    lines.push(currentTheme.fg('primary', ' Search: ') + currentTheme.fg('text', view.query));
+    lines.push(
+      currentTheme.fg('primary', t({ en: ' Search: ', zh: ' 搜索：' })) +
+        currentTheme.fg('text', view.query),
+    );
   }
   if (view.items.length === 0) {
-    lines.push(currentTheme.fg('textMuted', '   No matches'));
+    lines.push(currentTheme.fg('textMuted', t({ en: '   No matches', zh: '   没有匹配项' })));
   }
   return lines;
 }
