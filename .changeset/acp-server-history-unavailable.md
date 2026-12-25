@@ -2,4 +2,4 @@
 "@moonshot-ai/acp-server": patch
 ---
 
-Send a message in `session/load` when the history cannot be read, instead of replaying nothing.
+Send a warning in `session/load` when all or some of the earlier messages of a restored session cannot be read back.

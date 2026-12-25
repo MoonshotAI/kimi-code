@@ -2,13 +2,13 @@ import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { SessionNotification } from '@agentclientprotocol/sdk';
-import { getLiveSessionById, IAgentLifecycleService, IAgentLoopService } from '@moonshot-ai/agent-core-v2';
+import { getLiveSessionById, IAgentLifecycleService, IAgentLoopService, IWireService, type IAgentScopeHandle } from '@moonshot-ai/agent-core-v2';
 import { bash, httpError, read, say } from '@moonshot-ai/testkit/model';
 import { homeFixtures, modelFixtures, useNetworkGuard, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, onTestFinished, test as base, vi } from 'vitest';
 
-import { createTestClient } from './_helpers/acpClient';
-import { editorFixtures, type EditorFixtures, type SessionUpdate } from './_helpers/editor';
+import { createTestClient, type TestClient } from './_helpers/acpClient';
+import { editorFixtures, type EditorFixtures, type EditorSession, type SessionUpdate } from './_helpers/editor';
 
 useNetworkGuard();
 
@@ -28,10 +28,17 @@ async function shownAfterReopening(homeDir: string, workspace: string, sessionId
 
 function shown(updates: readonly SessionUpdate[]): string[] {
   return updates.flatMap((update) => {
+    if (update.sessionUpdate === 'notice') return [`notice: ${update.title}: ${update.description}`];
     if (update.sessionUpdate === 'tool_call_update') return [`tool: ${update.status}`];
     if (update.sessionUpdate !== 'user_message_chunk' && update.sessionUpdate !== 'agent_message_chunk') return [];
     return update.content.type === 'text' ? [`${update.sessionUpdate === 'user_message_chunk' ? 'user' : 'agent'}: ${update.content.text}`] : [];
   });
+}
+
+async function shownByLoading(client: TestClient, session: EditorSession, workspace: string): Promise<string[]> {
+  const seen = session.updates().length;
+  await client.send('session/load', { sessionId: session.id, cwd: workspace, mcpServers: [] });
+  return shown(session.updates().slice(seen));
 }
 
 test('replays the whole conversation of a compacted session', { timeout: 30_000 }, async ({ openEditor, model, testHome }) => {
@@ -95,24 +102,26 @@ test('replays the conversation once after a compaction that failed', { timeout: 
   expect(await shownAfterReopening(testHome.dataDir, testHome.workspace, session.id)).toEqual(['user: What does it do?', 'agent: It parses.']);
 });
 
-test('says that the earlier messages cannot be shown when they cannot be read, and lets the conversation go on', { timeout: 30_000 }, async ({ openEditor, model, testHome }) => {
-  const { client, openSession } = await openEditor();
+const editors = [
+  { shows: 'a notice', capabilities: { session: { notices: {} } }, warning: (title: string, text: string) => `notice: ${title}: ${text}` },
+  { shows: 'a message', capabilities: {}, warning: (_title: string, text: string) => `agent: \n\nWarning: ${text}\n\n` },
+];
+
+function agentOf(client: TestClient, sessionId: string): IAgentScopeHandle {
+  return getLiveSessionById(client.server.core.accessor, sessionId)!.accessor.get(IAgentLifecycleService).handleOf('main')!;
+}
+
+test.for(editors)('says with $shows that the earlier messages cannot be shown, and lets the conversation go on', { timeout: 30_000 }, async ({ capabilities, warning }, { openEditor, model, testHome }) => {
+  const { client, openSession } = await openEditor({ capabilities });
   const session = await openSession();
   model.script(say('Blue it is.'));
   await session.prompt('My colour is blue.');
-  const loop = getLiveSessionById(client.server.core.accessor, session.id)!.accessor
-    .get(IAgentLifecycleService).handleOf('main')!.accessor.get(IAgentLoopService);
-  const load = async (): Promise<string[]> => {
-    const seen = session.updates().length;
-    await client.send('session/load', { sessionId: session.id, cwd: testHome.workspace, mcpServers: [] });
-    return shown(session.updates().slice(seen));
-  };
-  const broken = vi.spyOn(loop, 'history').mockImplementation(() => { throw new RangeError('Invalid string length'); });
+  const broken = vi.spyOn(agentOf(client, session.id).accessor.get(IAgentLoopService), 'history').mockImplementation(() => { throw new RangeError('Invalid string length'); });
 
-  const notice = await load();
+  const notice = await shownByLoading(client, session, testHome.workspace);
   broken.mockRestore();
 
-  expect(notice).toEqual([expect.stringMatching(/^agent: .*earlier messages.*could not be shown.*continue/)]);
+  expect(notice).toEqual([warning('Earlier messages not shown', 'The earlier messages of this session could not be shown here. You can still continue the session.')]);
   model.script(say('Still blue.'));
   await session.prompt('Which colour?');
   const sent = JSON.stringify(model.requests('main').at(-1)!.body);
@@ -120,7 +129,29 @@ test('says that the earlier messages cannot be shown when they cannot be read, a
   expect(sent).toContain('Blue it is.');
   expect(sent).not.toContain('could not be shown');
   const conversation = ['user: My colour is blue.', 'agent: Blue it is.', 'user: Which colour?', 'agent: Still blue.'];
-  expect(await load()).toEqual(conversation);
+  expect(await shownByLoading(client, session, testHome.workspace)).toEqual(conversation);
+  await client.close();
+  expect(await shownAfterReopening(testHome.dataDir, testHome.workspace, session.id)).toEqual(conversation);
+});
+
+test.for(editors)('says with $shows that only the messages from before a compaction are missing', { timeout: 30_000 }, async ({ capabilities, warning }, { openEditor, model, testHome }) => {
+  const { client, openSession } = await openEditor({ capabilities });
+  const session = await openSession();
+  model.script(say('It parses.'), say('It is fast.'));
+  model.lane('compaction').script(say('Summary.'));
+  await session.prompt('What does it do?');
+  await session.prompt('/compact');
+  await session.prompt('Is it fast?');
+  const broken = vi.spyOn(agentOf(client, session.id).accessor.get(IWireService), 'readJournal').mockImplementation(() => { throw new Error('EIO: i/o error, read'); });
+
+  const partial = await shownByLoading(client, session, testHome.workspace);
+  broken.mockRestore();
+
+  expect(partial[0]).toBe(warning('Some earlier messages not shown', 'Some earlier messages of this session could not be shown here. You can still continue the session.'));
+  expect(partial).not.toContain('agent: It parses.');
+  expect(partial.slice(-2)).toEqual(['user: Is it fast?', 'agent: It is fast.']);
+  const conversation = ['user: What does it do?', 'agent: It parses.', 'user: Is it fast?', 'agent: It is fast.'];
+  expect(await shownByLoading(client, session, testHome.workspace)).toEqual(conversation);
   await client.close();
   expect(await shownAfterReopening(testHome.dataDir, testHome.workspace, session.id)).toEqual(conversation);
 });
