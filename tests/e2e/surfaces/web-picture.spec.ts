@@ -330,8 +330,8 @@ const CONVERSATION = `
     </script>
   </body>`;
 
-async function watch(page: Page, steps: string): Promise<readonly string[]> {
-  const observer = await PageObserver.attach(page.context());
+async function watch(page: Page, steps: string, watching?: PageObserver): Promise<readonly string[]> {
+  const observer = watching ?? (await PageObserver.attach(page.context()));
   await page.goto(`data:text/html,${encodeURIComponent(CONVERSATION.replace('STEPS', steps))}`);
   await expect.poll(() => observer.describe()).toContain('Plan the trip.');
   await page.getByRole('button', { name: 'Go' }).click();
@@ -363,7 +363,9 @@ test('the page observer sees a conversation that fades out without any change to
 });
 
 test('the page observer sees text outside the conversation that leaves and comes back', async ({ page }) => {
-  const problems = await watch(page, "const title = document.createElement('header'); title.className = 'chat-header'; title.textContent = 'Trip plan'; document.body.prepend(title); inFrames(() => {}, () => { title.textContent = 'New session'; }, () => { title.textContent = 'Trip plan'; });");
+  const observer = await PageObserver.attach(page.context());
+  const problems = await watch(page, "const title = document.createElement('header'); title.className = 'chat-header'; title.textContent = 'Trip plan'; document.body.prepend(title); const steps = []; const step = (text) => { title.textContent = text; steps.push(`${Math.round(performance.now())} ms: ${text}`); document.body.dataset.steps = steps.join(', '); }; inFrames(() => {}, () => step('New session'), () => step('Trip plan'));", observer);
+  if (problems.length !== 1) await test.info().attach('what the page showed and what was read', { body: `shown: ${await page.locator('body').getAttribute('data-steps')}\nread:\n${observer.readings()}`, contentType: 'text/plain' });
   expect(problems).toHaveLength(1);
   expect(problems[0]).toContain('(flash)');
   expect(problems[0]).toContain('Trip plan');
@@ -422,7 +424,28 @@ test('the page observer accepts a card that stays hidden until its fade-in start
   expect(await watch(page, cardThatFadesIn("show(); await startLater('backwards');"))).toEqual([]);
 });
 
+const readAsNotStarted = `
+  await frame();
+  show();
+  const fade = fadeIn();
+  await fade.ready;
+  await frame();
+  const styleOf = window.getComputedStyle;
+  Object.defineProperty(fade, 'currentTime', { configurable: true, value: -0.05 });
+  window.getComputedStyle = (element) => (element === card ? new Proxy(styleOf(card), { get: (style, name) => (name === 'opacity' ? '1' : style[name]) }) : styleOf(element));
+  await frame();
+  delete fade.currentTime;
+  window.getComputedStyle = styleOf;`;
+
+test('the page observer accepts a card whose fade-in is read as not started, because the clock of the page is rounded down', async ({ page }) => {
+  expect(await watch(page, cardThatFadesIn(readAsNotStarted))).toEqual([]);
+});
+
 for (const [name, steps] of [
+  ['is drawn once before its fade-in starts', 'await frame(); show(); fadeIn().startTime = document.timeline.currentTime + 0.05;'],
+  ['is drawn once because its fade-in has a tiny delay', 'await frame(); show(); card.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 600, delay: 0.05 });'],
+  ['is drawn once because its fade-in is put off a little after it started', 'await frame(); show(); const fade = fadeIn(); await fade.ready; await frame(); fade.startTime = document.timeline.currentTime + 0.05;'],
+  ['is drawn once because its fade-in is put off by more than the rounding', 'await frame(); show(); const fade = fadeIn(); await fade.ready; await frame(); fade.startTime = document.timeline.currentTime + 5;'],
   ['is shown before it fades in', 'show(); await frames(10); fadeIn();'],
   ['is fully shown until its fade-in starts', 'show(); await startLater();'],
   ['fades in twice', 'show(); await fadeIn().finished; await frames(10); fadeIn();'],
