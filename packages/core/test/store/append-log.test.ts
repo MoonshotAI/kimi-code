@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { mkdtempSync, rmSync, appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, renameSync, rmSync, appendFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -322,6 +322,57 @@ describe('AppendLogStore', () => {
     await record.flush();
 
     expect(await collect<Rec>(SCOPE, KEY)).toEqual([{ n: 1 }, { n: 2 }, { n: 3 }]);
+  });
+
+  describe('on a real disk', () => {
+    let root: string;
+    let home: string;
+    let files: FileStorageService;
+
+    beforeEach(() => {
+      root = mkdtempSync(join(tmpdir(), 'append-log-recovery-'));
+      home = join(root, 'home');
+      mkdirSync(join(root, 'drive'));
+      symlinkSync(join(root, 'drive'), home, 'junction');
+      files = new FileStorageService(home);
+      record = appendLog(files);
+    });
+
+    afterEach(() => {
+      rmSync(root, { recursive: true, force: true });
+    });
+
+    it('saves its records once a data folder that was gone is back', async () => {
+      record.append<Rec>('', KEY, { n: 1 });
+      await record.flush();
+
+      renameSync(join(root, 'drive'), join(root, 'unplugged'));
+      record.append<Rec>('', KEY, { n: 2 });
+      await expect(record.flush()).rejects.toThrow();
+      renameSync(join(root, 'unplugged'), join(root, 'drive'));
+
+      record.append<Rec>('', KEY, { n: 3 });
+      await record.flush();
+      expect(await collect<Rec>('', KEY)).toEqual([{ n: 1 }, { n: 2 }, { n: 3 }]);
+    });
+
+    it('saves its records when another process wrote to the log after a failed write', async () => {
+      record.append<Rec>('', KEY, { n: 1 });
+      await record.flush();
+
+      const append = files.append.bind(files);
+      files.append = async () => {
+        throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' });
+      };
+      record.append<Rec>('', KEY, { n: 2 });
+      await expect(record.flush()).rejects.toThrow('no space left on device');
+      files.append = append;
+      appendFileSync(join(home, KEY), '{"n":100}\n');
+
+      record.append<Rec>('', KEY, { n: 3 });
+      await record.flush();
+      expect(await collect<Rec>('', KEY)).toEqual(expect.arrayContaining([{ n: 1 }, { n: 2 }, { n: 3 }, { n: 100 }]));
+    });
   });
 
   it('rewrite atomically replaces the whole log', async () => {
