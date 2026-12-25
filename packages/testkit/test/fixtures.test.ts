@@ -58,7 +58,7 @@ import { programStandIn } from '#/fixtures/program-stand-in';
 import { repoPath } from '#/fixtures/repo';
 import { contentDigest, directoryChanges, snapshotDirectory } from '#/fixtures/snapshot';
 import { systemBrowserEnv } from '#/fixtures/system-browser';
-import { TIMEOUTS } from '#/fixtures/timeouts';
+import { TIMEOUTS, timeoutsFor } from '#/fixtures/timeouts';
 import { deferred, gate, until, waitForEvent } from '#/fixtures/wait';
 import { zipArchive, zipDirectory } from '#/fixtures/zip';
 import { fakeModelConfig } from '#/model/provider-config';
@@ -110,6 +110,25 @@ async function holdPathDeepIn(home: TestHome): Promise<HeldPath> {
     },
   };
 }
+
+describe('timeoutsFor', () => {
+  it('doubles every limit on Windows and leaves the other platforms alone', () => {
+    expect(timeoutsFor('linux')).toEqual({ wait: 10_000, request: 10_000, frame: 10_000, server: 30_000 });
+    expect(timeoutsFor('darwin')).toEqual(timeoutsFor('linux'));
+    expect(timeoutsFor('win32')).toEqual({ wait: 20_000, request: 20_000, frame: 20_000, server: 60_000 });
+  });
+
+  it('gives Windows the limits of the other platforms when TESTKIT_TIMEOUT_FACTOR is 1', () => {
+    expect(timeoutsFor('win32', '1')).toEqual(timeoutsFor('linux'));
+    expect(timeoutsFor('linux', '1')).toEqual(timeoutsFor('linux'));
+    expect(timeoutsFor('win32', '')).toEqual(timeoutsFor('win32'));
+  });
+
+  it('rejects any other factor, so the switch cannot lengthen a limit', () => {
+    expect(() => timeoutsFor('win32', '3')).toThrow('TESTKIT_TIMEOUT_FACTOR is "3"; set it to 1');
+    expect(() => timeoutsFor('linux', '2')).toThrow('TESTKIT_TIMEOUT_FACTOR is "2"; set it to 1');
+  });
+});
 
 describe('bashPathOf', () => {
   it('spells a Windows path the way Git Bash prints the working directory', () => {
