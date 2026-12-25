@@ -1769,6 +1769,11 @@ GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.d
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#7>.report.branch: string optional
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#7>.report.full_content: string optional
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#7>.report.outcome: enum "blocked"|"completed"|"failed"|"interrupted"|"stopped"
+GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#7>.report.pins: array optional
+GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#7>.report.pins[].kind: enum "file"|"folder"
+GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#7>.report.pins[].name: string
+GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#7>.report.pins[].path: string
+GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#7>.report.pins[]: object closed
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#7>.report.reason: string optional
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#7>.report.status: enum "done"|"failed"|"idle"|"interrupted"|"queued"|"stopped"|"waiting_on_you"|"working"
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#7>.report.step_count: integer minimum=0 maximum=9007199254740991 optional
@@ -2140,6 +2145,11 @@ GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_mess
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].report.branch: string optional
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].report.full_content: string optional
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].report.outcome: enum "blocked"|"completed"|"failed"|"interrupted"|"stopped"
+GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].report.pins: array optional
+GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].report.pins[].kind: enum "file"|"folder"
+GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].report.pins[].name: string
+GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].report.pins[].path: string
+GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].report.pins[]: object closed
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].report.reason: string optional
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].report.status: enum "done"|"failed"|"idle"|"interrupted"|"queued"|"stopped"|"waiting_on_you"|"working"
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].report.step_count: integer minimum=0 maximum=9007199254740991 optional
@@ -6727,6 +6737,11 @@ ws server message item.item<user_message>.origin<#7>.recipients[]: string minLen
 ws server message item.item<user_message>.origin<#7>.report.branch: string optional
 ws server message item.item<user_message>.origin<#7>.report.full_content: string optional
 ws server message item.item<user_message>.origin<#7>.report.outcome: enum "blocked"|"completed"|"failed"|"interrupted"|"stopped"
+ws server message item.item<user_message>.origin<#7>.report.pins: array optional
+ws server message item.item<user_message>.origin<#7>.report.pins[].kind: enum "file"|"folder"
+ws server message item.item<user_message>.origin<#7>.report.pins[].name: string
+ws server message item.item<user_message>.origin<#7>.report.pins[].path: string
+ws server message item.item<user_message>.origin<#7>.report.pins[]: object
 ws server message item.item<user_message>.origin<#7>.report.reason: string optional
 ws server message item.item<user_message>.origin<#7>.report.status: enum "done"|"failed"|"idle"|"interrupted"|"queued"|"stopped"|"waiting_on_you"|"working"
 ws server message item.item<user_message>.origin<#7>.report.step_count: integer minimum=0 maximum=9007199254740991 optional
@@ -7441,6 +7456,11 @@ ws server message turns.turns[].items[]<user_message>.origin<#7>.recipients[]: s
 ws server message turns.turns[].items[]<user_message>.origin<#7>.report.branch: string optional
 ws server message turns.turns[].items[]<user_message>.origin<#7>.report.full_content: string optional
 ws server message turns.turns[].items[]<user_message>.origin<#7>.report.outcome: enum "blocked"|"completed"|"failed"|"interrupted"|"stopped"
+ws server message turns.turns[].items[]<user_message>.origin<#7>.report.pins: array optional
+ws server message turns.turns[].items[]<user_message>.origin<#7>.report.pins[].kind: enum "file"|"folder"
+ws server message turns.turns[].items[]<user_message>.origin<#7>.report.pins[].name: string
+ws server message turns.turns[].items[]<user_message>.origin<#7>.report.pins[].path: string
+ws server message turns.turns[].items[]<user_message>.origin<#7>.report.pins[]: object
 ws server message turns.turns[].items[]<user_message>.origin<#7>.report.reason: string optional
 ws server message turns.turns[].items[]<user_message>.origin<#7>.report.status: enum "done"|"failed"|"idle"|"interrupted"|"queued"|"stopped"|"waiting_on_you"|"working"
 ws server message turns.turns[].items[]<user_message>.origin<#7>.report.step_count: integer minimum=0 maximum=9007199254740991 optional

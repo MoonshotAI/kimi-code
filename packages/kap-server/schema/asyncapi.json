@@ -4106,6 +4106,32 @@
                             ],
                             "type": "string"
                           },
+                          "pins": {
+                            "items": {
+                              "properties": {
+                                "kind": {
+                                  "enum": [
+                                    "file",
+                                    "folder"
+                                  ],
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "path": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "name",
+                                "path",
+                                "kind"
+                              ],
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
                           "reason": {
                             "type": "string"
                           },
