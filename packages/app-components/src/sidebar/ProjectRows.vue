@@ -171,7 +171,7 @@ defineExpose({ startRename });
           data-testid="new-project"
           @click.stop="emit('new')"
         >
-          <Icon name="plus" size="sm" />
+          <Icon name="tower-new-project" size="sm" />
         </IconButton>
         <IconButton
           v-if="projects.length > 0"

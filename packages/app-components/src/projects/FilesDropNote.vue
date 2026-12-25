@@ -9,7 +9,7 @@ const { t } = useI18n();
 
 <template>
   <div class="files-drop" :class="{ 'is-compact': compact }">
-    <span><Icon name="plus" size="sm" />{{ t('projectDetails.files.drop') }}</span>
+    <span><Icon name="tower-add-file" size="sm" />{{ t('projectDetails.files.drop') }}</span>
   </div>
 </template>
 

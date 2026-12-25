@@ -27,7 +27,7 @@ export default {
     restore: 'Restore',
     back: 'All Tower Projects',
     loadFailed: 'Couldn’t load your projects.',
-    retry: 'Try again',
+    retry: 'Retry now',
   },
   pane: {
     threads: 'Threads',
@@ -114,7 +114,7 @@ export default {
     steps: 'Steps',
     continue: 'Continue',
     continueAll: 'Continue all',
-    retry: 'Try again',
+    retry: 'Retry now',
     failed: 'This thread couldn’t finish',
     stoppedByYou: 'You stopped this thread',
     stoppedByCoordinator: 'The coordinator stopped this thread',

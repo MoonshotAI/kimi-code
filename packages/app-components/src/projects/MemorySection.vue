@@ -37,7 +37,7 @@ const rows = computed(() =>
         :title="t('projectDetails.memory.add')"
         @click="emit('add')"
       >
-        <Icon name="plus" size="sm" />
+        <Icon name="tower-add-note" size="sm" />
       </IconButton>
     </template>
     <div v-for="row in rows" :key="row.file" class="dt-row" :title="row.file">

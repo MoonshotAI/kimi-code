@@ -43,17 +43,17 @@ const tooLate = computed(() => {
   const { resolved, already_resolved: alreadyResolved } = projectToolResult(props.tool);
   return kind.value === 'resolvethreadinteraction' && resolved === false && alreadyResolved === true;
 });
-const line = computed<{ kind: ActivityKind; title: string } | undefined>(() => {
+const line = computed<{ kind: ActivityKind; title: string; icon?: string } | undefined>(() => {
   switch (kind.value) {
     case 'threadcreate':
-      if (many.value) return { kind: 'started', title: running.value ? 'projects.activity.startingMany' : 'projects.activity.startedMany' };
-      return { kind: 'started', title: running.value ? 'projects.activity.starting' : 'projects.activity.started' };
+      if (many.value) return { kind: 'started', icon: 'tower-start-thread', title: running.value ? 'projects.activity.startingMany' : 'projects.activity.startedMany' };
+      return { kind: 'started', icon: 'tower-start-thread', title: running.value ? 'projects.activity.starting' : 'projects.activity.started' };
     case 'threadstop':
-      return { kind: 'stopped', title: running.value ? 'projects.activity.stopping' : 'projects.activity.stopped' };
+      return { kind: 'stopped', icon: 'tower-stop-thread', title: running.value ? 'projects.activity.stopping' : 'projects.activity.stopped' };
     case 'threadcompact':
       return compaction.value.failed
         ? { kind: 'failed', title: 'projects.activity.compactFailed' }
-        : { kind: 'compacted', title: compaction.value.running ? 'projects.activity.compacting' : 'projects.activity.compacted' };
+        : { kind: 'compacted', icon: 'tower-compact-context', title: compaction.value.running ? 'projects.activity.compacting' : 'projects.activity.compacted' };
     case 'resolvethreadinteraction':
       return { kind: 'answered', title: tooLate.value ? 'projects.activity.answeredTooLate' : answerTitle(str(args.value.decision)) };
     default:
@@ -61,10 +61,10 @@ const line = computed<{ kind: ActivityKind; title: string } | undefined>(() => {
   }
 });
 const lineIcon = computed(() => {
-  if (kind.value !== 'resolvethreadinteraction') return undefined;
+  if (kind.value !== 'resolvethreadinteraction') return line.value?.icon;
   if (tooLate.value) return 'clock';
   const decision = str(args.value.decision);
-  return decision === 'approved' ? 'check' : decision === 'rejected' ? 'ban' : undefined;
+  return decision === 'approved' ? 'tower-approve' : decision === 'rejected' ? 'tower-reject' : 'tower-answer-thread';
 });
 const lineStatus = computed<'running' | 'error' | undefined>(() => {
   if (kind.value === 'threadcompact') return compaction.value.failed ? 'error' : compaction.value.running ? 'running' : undefined;
@@ -114,7 +114,7 @@ const body = computed(() => {
 const quiet = computed(() => {
   if (kind.value === 'threadconfigure') return { icon: 'sliders', text: t('projects.activity.configured', { name: first.value.title }) };
   if (kind.value === 'listmodels') return { icon: 'model', text: t('projects.activity.listedModels') };
-  return { icon: 'list', text: t('projects.activity.listed') };
+  return { icon: 'tower-check-threads', text: t('projects.activity.listed') };
 });
 
 const failure = computed(() => {
@@ -122,13 +122,13 @@ const failure = computed(() => {
   const reason = (props.tool.resultText ?? props.tool.output?.join('\n') ?? '').trim();
   switch (kind.value) {
     case 'threadcreate':
-      return { icon: 'thread', text: name ? t('projects.activity.startFailed', { name }) : t('projects.activity.startFailedOne'), reason };
+      return { icon: 'tower-start-thread', text: name ? t('projects.activity.startFailed', { name }) : t('projects.activity.startFailedOne'), reason };
     case 'threadstop':
-      return { icon: 'stop', text: t('projects.activity.stopFailed', { name }), reason };
+      return { icon: 'tower-stop-thread', text: t('projects.activity.stopFailed', { name }), reason };
     case 'resolvethreadinteraction':
-      return { icon: 'message', text: t('projects.activity.answerFailed', { name }), reason };
+      return { icon: 'tower-answer-thread', text: t('projects.activity.answerFailed', { name }), reason };
     case 'rolewrite':
-      return { icon: 'user', text: t('projects.activity.roleWriteFailed', { name }), reason };
+      return { icon: str(args.value.role) === undefined ? 'tower-add-role' : 'pencil', text: t('projects.activity.roleWriteFailed', { name }), reason };
     case 'roledelete':
       return { icon: 'trash', text: t('projects.activity.roleDeleteFailed', { name }), reason };
     default:
@@ -188,6 +188,7 @@ function openThread(id: string): void {
     :kind="line.kind"
     :title="line.title"
     :name="t('projects.message.threads', { n: threads.length }, threads.length)"
+    :icon="lineIcon"
     :status="lineStatus"
     :open="open"
     @toggle="toggle"

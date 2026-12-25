@@ -27,7 +27,7 @@ export default {
     restore: '恢复',
     back: '全部 Tower 项目',
     loadFailed: '无法加载你的项目。',
-    retry: '重试',
+    retry: '立即重试',
   },
   pane: {
     threads: '线程',
@@ -114,7 +114,7 @@ export default {
     steps: '步骤',
     continue: '继续',
     continueAll: '全部继续',
-    retry: '重试',
+    retry: '立即重试',
     failed: '这个线程未能完成',
     stoppedByYou: '你停止了这个线程',
     stoppedByCoordinator: '协调者停止了这个线程',

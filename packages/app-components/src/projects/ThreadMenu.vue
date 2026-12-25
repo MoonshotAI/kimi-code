@@ -58,11 +58,11 @@ defineExpose({ show, close });
     <Transition name="ui-menu-pop">
       <Menu v-if="open && thread" ref="menuRef" class="ui-menu-floating thread-menu" :style="menuStyle" @click.stop @keydown="onMenuKeydown($event, closeToOrigin)">
         <MenuItem v-if="props.renamable" @click="act('rename')"><Icon name="pencil" size="sm" />{{ t('projects.thread.rename') }}</MenuItem>
-        <MenuItem v-if="running" @click="act('stop')"><Icon name="stop" size="sm" />{{ t('projects.thread.stop') }}</MenuItem>
-        <MenuItem v-if="thread.status === 'failed' || canRetryWait(thread)" @click="act('retry')"><Icon name="refresh" size="sm" />{{ t('projects.thread.retry') }}</MenuItem>
-        <MenuItem v-if="thread.status === 'interrupted' || thread.status === 'stopped'" @click="act('continue')"><Icon name="play" size="sm" />{{ t('projects.thread.continue') }}</MenuItem>
-        <MenuItem v-if="thread.status === 'done'" @click="act('reopen')"><Icon name="undo" size="sm" />{{ t('projects.thread.reopen') }}</MenuItem>
-        <MenuItem v-else @click="act('markDone')"><Icon name="check" size="sm" />{{ t('projects.thread.markDone') }}</MenuItem>
+        <MenuItem v-if="running" @click="act('stop')"><Icon name="tower-stop-thread" size="sm" />{{ t('projects.thread.stop') }}</MenuItem>
+        <MenuItem v-if="thread.status === 'failed' || canRetryWait(thread)" @click="act('retry')"><Icon name="tower-retry-thread" size="sm" />{{ t('projects.thread.retry') }}</MenuItem>
+        <MenuItem v-if="thread.status === 'interrupted' || thread.status === 'stopped'" @click="act('continue')"><Icon name="tower-continue-thread" size="sm" />{{ t('projects.thread.continue') }}</MenuItem>
+        <MenuItem v-if="thread.status === 'done'" @click="act('reopen')"><Icon name="tower-reopen-thread" size="sm" />{{ t('projects.thread.reopen') }}</MenuItem>
+        <MenuItem v-else @click="act('markDone')"><Icon name="tower-mark-done" size="sm" />{{ t('projects.thread.markDone') }}</MenuItem>
         <MenuItem separator />
         <MenuItem danger @click="act('delete')"><Icon name="trash" size="sm" />{{ t('projects.thread.delete') }}</MenuItem>
       </Menu>

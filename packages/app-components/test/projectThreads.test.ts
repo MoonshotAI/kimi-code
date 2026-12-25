@@ -163,7 +163,7 @@ describe('thread list', () => {
     button(host, 'More').click();
     await nextTick();
     const items = () => [...document.querySelectorAll<HTMLElement>('.thread-menu [role=menuitem]')];
-    expect(items().map((item) => item.textContent.trim())).toEqual(['Try again', 'Mark done', 'Delete']);
+    expect(items().map((item) => item.textContent.trim())).toEqual(['Retry now', 'Mark done', 'Delete']);
     items()[0]!.click();
     expect(events).toEqual([['retry', 'x']]);
   });

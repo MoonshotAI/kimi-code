@@ -45,6 +45,8 @@ const name = computed(() => str(result.value.name) ?? str(args.value.name) ?? st
 const title = computed(() =>
   deleted.value ? 'projects.activity.roleDeleted' : created.value ? 'projects.activity.roleAdded' : 'projects.activity.roleChanged');
 
+const icon = computed(() => (deleted.value ? 'trash' : created.value ? 'tower-add-role' : 'pencil'));
+
 function splitAdded(before: string, after: string): Pick<FieldChange, 'kept' | 'added' | 'rest'> {
   let head = 0;
   while (head < before.length && before[head] === after[head]) head += 1;
@@ -93,8 +95,8 @@ function edit(): void {
 </script>
 
 <template>
-  <ActivityLine v-if="!expandable" kind="role" :title="title" :name="name" :icon="deleted ? 'trash' : undefined" :status="tool.status === 'running' ? 'running' : undefined" />
-  <ActivityLine v-else kind="role" :title="title" :name="name" :status="tool.status === 'running' ? 'running' : undefined" :open="open" @toggle="open = !open">
+  <ActivityLine v-if="!expandable" kind="role" :title="title" :name="name" :icon="icon" :status="tool.status === 'running' ? 'running' : undefined" />
+  <ActivityLine v-else kind="role" :title="title" :name="name" :icon="icon" :status="tool.status === 'running' ? 'running' : undefined" :open="open" @toggle="open = !open">
     <p v-if="created && purpose">{{ purpose }}</p>
     <template v-else>
       <section v-for="change in changes" :key="change.field" class="role-change">

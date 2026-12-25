@@ -36,12 +36,13 @@ async function continueAll(): Promise<void> {
 </script>
 
 <template>
-  <ThreadNotice v-if="wait" quiet :title="wait.title" :text="wait.text" :action="wait.action" :busy="retrying" @act="retryCoordinator" />
+  <ThreadNotice v-if="wait" quiet :icon="wait.icon" :title="wait.title" :text="wait.text" :action="wait.action" action-icon="tower-retry-thread" :busy="retrying" @act="retryCoordinator" />
   <ThreadNotice
     v-if="interrupted > 0"
     :title="t('projects.notice.interruptedTitle', { n: interrupted }, interrupted)"
     :text="t('projects.notice.interruptedBody', interrupted)"
     :action="t('projects.thread.continueAll')"
+    action-icon="tower-continue-thread"
     :busy="busy"
     @act="continueAll"
   />
@@ -50,6 +51,7 @@ async function continueAll(): Promise<void> {
     :title="t('projects.notice.diskTitle')"
     :text="t('projects.notice.diskBody', { n: waitingForDisk }, waitingForDisk)"
     :action="t('projects.notice.freeUpSpace')"
+    action-icon="tower-free-up-space"
     @act="emit('freeUpSpace')"
   />
 </template>

@@ -114,10 +114,10 @@ function openPeer(): void {
 
 <template>
   <div v-if="message.forwarded" class="pm-forwarded" :data-message-id="message.id" :data-block-key="`message:${message.id}`">
-    <button type="button" class="pm-label" :disabled="linked === false" @click="emit('openPeer', COORDINATOR, message.id)">{{ t('projects.message.forwardedFrom') }}</button>
+    <button type="button" class="pm-label" :disabled="linked === false" @click="emit('openPeer', COORDINATOR, message.id)"><Icon name="tower-forwarded-message" size="sm" />{{ t('projects.message.forwardedFrom') }}</button>
     <div class="pm-bubble" :class="{ 'is-marked': highlight }" @copy="copyBubble"><template v-if="mention"><span class="mention-pill mention-thread" data-mention-kind="thread" :data-mention-name="mention"><span class="mention-pill-icon" aria-hidden="true" v-html="mentionIconSvg('thread', '', mention)" /><span class="mention-pill-name">{{ mention }}</span></span>{{ message.body.slice(mention.length + 1) }}</template><template v-else>{{ message.body }}</template></div>
     <div v-if="message.queued" class="pm-receipt">
-      <span class="pm-queue">{{ t('projects.message.queued') }}<button type="button" class="pm-now" @click="emit('sendNow', message.id)">{{ t('projects.message.sendNow') }}</button></span>
+      <span class="pm-queue"><span class="pm-queue-label"><Icon name="tower-queued-message" size="sm" />{{ t('projects.message.queued') }}</span><button type="button" class="pm-now" @click="emit('sendNow', message.id)"><Icon name="tower-send-now" size="sm" />{{ t('projects.message.sendNow') }}</button></span>
     </div>
   </div>
   <div
@@ -129,7 +129,7 @@ function openPeer(): void {
     :data-direction="message.direction"
   >
     <div class="pm-head">
-      <PeerIcon :agent="peerId" tile />
+      <PeerIcon :agent="peerId" :icon="isGroup ? 'tower-report-landed' : 'tower-message-to-several'" tile />
       <span class="pm-dir">{{ directionLabel }}</span>
       <button v-if="canOpenPeer" type="button" class="pm-name" :title="peerName" @click="openPeer">{{ peerName }}</button>
       <button v-else-if="recipientIds.length > 0" type="button" class="pm-name pm-many" :aria-expanded="namesOpen" @click="namesOpen = !namesOpen">
@@ -138,8 +138,8 @@ function openPeer(): void {
       <span v-else class="pm-name" :title="peerName">{{ peerName }}</span>
       <span v-if="message.withYourMessage" class="pm-state">{{ t('projects.message.withYourMessage') }}</span>
       <span class="pm-end">
-        <span v-if="queuedIds.size > 0" class="pm-queue">{{ t('projects.message.queuedCount', { n: queuedIds.size }) }}</span>
-        <span v-else-if="message.queued" class="pm-queue">{{ t('projects.message.queued') }}<button type="button" class="pm-now" @click="emit('sendNow', message.id)">{{ t('projects.message.sendNow') }}</button></span>
+        <span v-if="queuedIds.size > 0" class="pm-queue"><span class="pm-queue-label"><Icon name="tower-queued-message" size="sm" />{{ t('projects.message.queuedCount', { n: queuedIds.size }) }}</span></span>
+        <span v-else-if="message.queued" class="pm-queue"><span class="pm-queue-label"><Icon name="tower-queued-message" size="sm" />{{ t('projects.message.queued') }}</span><button type="button" class="pm-now" @click="emit('sendNow', message.id)"><Icon name="tower-send-now" size="sm" />{{ t('projects.message.sendNow') }}</button></span>
         <span v-if="stamp" class="pm-time">{{ stamp }}</span>
       </span>
     </div>
@@ -147,7 +147,7 @@ function openPeer(): void {
       <template v-for="id in recipientIds" :key="id">
         <PeerIcon :agent="id" />
         <button type="button" class="pm-name" @click="emit('openPeer', id, message.id)">{{ threadTitles?.[id] ?? id }}</button>
-        <span class="pm-queue">{{ queuedIds.has(id) ? t('projects.message.queued') : '' }}</span>
+        <span class="pm-queue"><span v-if="queuedIds.has(id)" class="pm-queue-label"><Icon name="tower-queued-message" size="sm" />{{ t('projects.message.queued') }}</span></span>
       </template>
     </div>
     <div v-if="reports" class="pm-subs">
@@ -230,11 +230,14 @@ button.pm-name:hover, .pm-label:not(:disabled):hover { text-decoration: underlin
   .pm, .pm-sub, .pm-bubble { transition: none; }
 }
 .pm-queue { flex: none; display: inline-flex; gap: 10px; color: var(--color-text-muted); font-size: var(--text-sm); }
+.pm-queue-label, .pm-queue .pm-now { align-items: center; gap: 4px; }
+.pm-queue-label { display: inline-flex; }
+.pm-queue :deep(.kw-icon) { flex: none; }
 .pm-now { display: none; }
-:is(.pm, .pm-forwarded):is(:hover, :focus-within) .pm-now { display: inline; }
+:is(.pm, .pm-forwarded):is(:hover, :focus-within) .pm-now { display: inline-flex; }
 .pm-queue .pm-now { padding: 0; border: 0; background: none; color: var(--color-link); font: inherit; cursor: pointer; }
 @media (hover: none) {
-  .pm-now { display: inline; }
+  .pm-now { display: inline-flex; }
   .pm-queue .pm-now { position: relative; }
   .pm-now::before { content: ''; position: absolute; inset: -11px; }
 }
@@ -242,7 +245,7 @@ button.pm-name:hover, .pm-label:not(:disabled):hover { text-decoration: underlin
 .pm-names { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: var(--space-2); line-height: 26px; }
 .pm-names > .pm-name { justify-self: start; max-width: 100%; font-weight: 450; }
 .pm-forwarded { display: flex; flex-direction: column; align-items: flex-end; max-width: min(568px, 88%); margin-left: auto; color: var(--color-text); font-size: var(--text-base); line-height: var(--leading-normal); }
-.pm-label { margin-bottom: 5px; padding: 0; border: 0; background: none; color: var(--color-text-muted); font: inherit; font-size: var(--text-sm); line-height: 20px; cursor: pointer; }
+.pm-label { display: inline-flex; align-items: center; gap: 4px; margin-bottom: 5px; padding: 0; border: 0; background: none; color: var(--color-text-muted); font: inherit; font-size: var(--text-sm); line-height: 20px; cursor: pointer; }
 .pm-label:disabled { cursor: default; }
 .pm-label:not(:disabled):hover { color: var(--color-text); }
 .pm-bubble { padding: 10px 12px; border-radius: var(--radius-lg); background: var(--color-user-bubble-bg); overflow-wrap: anywhere; white-space: pre-wrap; }

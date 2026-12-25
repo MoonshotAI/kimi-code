@@ -33,7 +33,7 @@ import ThreadNotice from './ThreadNotice.vue';
 import ThreadTitle from './ThreadTitle.vue';
 import { provideLimitContinues } from './limitContinues';
 import { switchesByTurn } from './modelSwitches';
-import { retryableWait, threadPlace, waitReasonText } from './threadPresentation';
+import { retryableWait, threadPlace, waitReasonIcon, waitReasonText } from './threadPresentation';
 import { useThreadActions } from './useThreadActions';
 import { useThreadCommands } from './useThreadCommands';
 
@@ -78,6 +78,7 @@ const threadId = computed(() => props.thread.id);
 const limitContinues = provideLimitContinues(() => props.sessionId);
 const wait = computed(() =>
   (props.thread.status === 'queued' ? retryableWait(t, locale.value, props.thread.waitReason, limitContinues.value) : undefined));
+const queuedIcon = computed(() => waitReasonIcon(props.thread));
 const draftScope = computed(() => `project-thread:${props.sessionId}:${threadId.value}`);
 const threads = computed(() => store.threadsFor(props.sessionId));
 const roles = computed(() => props.roles ?? []);
@@ -401,14 +402,14 @@ defineExpose({ focusComposer });
     <div class="thread-view-jump"><JumpToBottomPill :show="showJump" @click="panelScroll.follow()" /></div>
 
     <div ref="dockRef" class="thread-view-dock">
-      <ThreadNotice v-if="folderDeleted" :title="t('projects.thread.folderDeleted')" :action="working || thread.status === 'queued' ? undefined : t('projects.thread.continueInNewWorktree')" :busy="reopening" @act="continueInNewWorktree">
+      <ThreadNotice v-if="folderDeleted" :title="t('projects.thread.folderDeleted')" :action="working || thread.status === 'queued' ? undefined : t('projects.thread.continueInNewWorktree')" action-icon="tower-continue-in-worktree" :busy="reopening" @act="continueInNewWorktree">
         <i18n-t v-if="branch" keypath="projects.thread.folderDeletedBody" scope="global"><template #branch><code>{{ branch }}</code></template></i18n-t>
         <template v-else>{{ t('projects.thread.folderDeletedNoBranch') }}</template>
       </ThreadNotice>
-      <ThreadNotice v-else-if="thread.status === 'failed'" :title="t('projects.thread.failed')" :text="thread.lastTurn?.reason" :action="t('projects.thread.retry')" @act="actions.retry(thread.id)" />
-      <ThreadNotice v-else-if="thread.status === 'interrupted'" :title="t('projects.thread.interruptedTitle')" :text="t('projects.thread.interruptedBody')" :action="t('projects.thread.continue')" @act="actions.continueAll([thread.id])" />
-      <ThreadNotice v-else-if="wait" quiet :title="wait.title" :text="wait.text" :action="wait.action" @act="actions.retry(thread.id)" />
-      <ThreadNotice v-else-if="thread.status === 'queued' && !compaction" quiet :title="t('projects.thread.waitingToStart')" :text="waitReasonText(t, locale, thread)" />
+      <ThreadNotice v-else-if="thread.status === 'failed'" :title="t('projects.thread.failed')" :text="thread.lastTurn?.reason" :action="t('projects.thread.retry')" action-icon="tower-retry-thread" @act="actions.retry(thread.id)" />
+      <ThreadNotice v-else-if="thread.status === 'interrupted'" :title="t('projects.thread.interruptedTitle')" :text="t('projects.thread.interruptedBody')" :action="t('projects.thread.continue')" action-icon="tower-continue-thread" @act="actions.continueAll([thread.id])" />
+      <ThreadNotice v-else-if="wait" quiet :icon="wait.icon" :title="wait.title" :text="wait.text" :action="wait.action" action-icon="tower-retry-thread" @act="actions.retry(thread.id)" />
+      <ThreadNotice v-else-if="thread.status === 'queued' && !compaction" quiet :icon="queuedIcon" :title="t('projects.thread.waitingToStart')" :text="waitReasonText(t, locale, thread)" />
       <ThreadNotice v-else-if="setupFailed" :title="t('projects.thread.setupFailed')" :text="t('projects.thread.setupFailedBody')" />
       <ThreadNotice v-if="thread.mainFolderChanges" :title="t('projects.thread.mainFolderChanges')" :text="thread.mainFolderChanges.files.join(', ')" />
       <ProjectQuestionHint v-if="question && !questionShown" :count="Math.max(1, questionsOpen)" @show="questionCard?.reveal()" />
