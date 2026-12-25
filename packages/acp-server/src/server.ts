@@ -96,6 +96,7 @@ export interface AcpServerOptions {
   readonly resolveTodos?: (sessionId: string) => readonly TodoItem[];
   readonly resolveMainAgentBus: (sessionId: string) => IEventBus | undefined;
   readonly resolveTranscript?: (sessionId: string) => Promise<readonly ContextMessage[] | undefined>;
+  readonly closeOutdatedSession?: (sessionId: string) => Promise<void>;
   readonly slashCommands?: SlashCommandsResolver;
   readonly agentProfile?: string;
 }
@@ -118,6 +119,7 @@ export class AcpServer {
   private readonly resolveTodos: AcpServerOptions['resolveTodos'];
   private readonly resolveMainAgentBus: AcpServerOptions['resolveMainAgentBus'];
   private readonly resolveTranscript: AcpServerOptions['resolveTranscript'];
+  private readonly closeOutdatedSession: AcpServerOptions['closeOutdatedSession'];
   private readonly resolveSlashCommands: (
     session: SessionHandle,
   ) => Promise<ReadonlyArray<AvailableCommand> | SlashCommandsSnapshot>;
@@ -141,6 +143,7 @@ export class AcpServer {
     this.resolveTodos = opts.resolveTodos;
     this.resolveMainAgentBus = opts.resolveMainAgentBus;
     this.resolveTranscript = opts.resolveTranscript;
+    this.closeOutdatedSession = opts.closeOutdatedSession;
     this.agentProfile = opts.agentProfile;
     const slashCommands = opts.slashCommands;
     this.resolveSlashCommands =
@@ -404,7 +407,7 @@ export class AcpServer {
         `Unknown modeId: ${params.modeId}`,
       );
     }
-    await acpSession.setMode(params.modeId);
+    await acpSession.setMode(params.modeId).catch(rethrowSessionBusy);
   }
 
   async setSessionConfigOption(
@@ -426,11 +429,11 @@ export class AcpServer {
         if (!isAcpModeId(value)) {
           throw RequestError.invalidParams({ modeId: value }, `Unknown modeId: ${String(value)}`);
         }
-        await acpSession.setMode(value);
+        await acpSession.setMode(value).catch(rethrowSessionBusy);
         break;
       }
       case 'thinking': {
-        const accepted = await acpSession.setThinking(String(value));
+        const accepted = await acpSession.setThinking(String(value)).catch(rethrowSessionBusy);
         if (!accepted) {
           throw RequestError.invalidParams(
             { configId: params.configId, value },
@@ -464,7 +467,7 @@ export class AcpServer {
     try {
       await acpSession.setModel(modelId);
     } catch (error) {
-      if (await acpSession.offersModel(modelId)) throw error;
+      if (await acpSession.offersModel(modelId)) rethrowSessionBusy(error);
       throw RequestError.invalidParams({ modelId }, `Unknown modelId: ${modelId}`);
     }
   }
@@ -474,6 +477,7 @@ export class AcpServer {
     await this.assertSessionDirectory(sessionId, params.cwd);
     const saved = (await this.klient.global.sessions.get(sessionId))?.additionalDirs;
     await assertAdditionalDirectories(params.additionalDirectories, saved);
+    await this.closeOutdatedSession?.(sessionId).catch(rethrowSessionBusy);
     const restored = await this.klient.session(sessionId).restore({
       mcpServers: acpMcpServersToConfigRecord(params.mcpServers),
       additionalDirs: params.additionalDirectories ?? [],
