@@ -122,7 +122,9 @@ function hasAnyToolbarMenuOpen(): boolean {
 }
 
 function toggleDropdown(targetSid?: string): void {
-  const opening = !dropdownOpen.value;
+  const opening = nativeModelMenu?.available && !isMobile.value && modelPillRef.value !== null
+    ? !nativeModelMenu.open.value
+    : !dropdownOpen.value;
   if (opening) void refreshAllProviders();
   if (nativeModelMenu?.available && !isMobile.value && modelPillRef.value !== null) {
     closePermDropdown();
@@ -748,8 +750,8 @@ function clampPermissionMenuToViewport(): void {
 }
 
 function onViewportResize(): void {
-  if (!isMobile.value) closeDropdown();
-  closePermDropdown();
+  if (!isMobile.value && !nativeModelMenu?.open.value) closeDropdown();
+  if (!nativePermissionMenu?.open.value) closePermDropdown();
   contextUsage.value?.close();
 }
 

@@ -458,3 +458,40 @@ it('registers a menu when native randomUUID is unavailable', async () => {
   expect(menu.open.value).toBe(true);
   scope.stop();
 });
+
+it('reopens immediately when toggled during a pending close and ignores the old close callback', async () => {
+  const { registerBrowserOverlayMenu } = await import('../../src/renderer/lib/browserOverlayMenu');
+  const onClose = vi.fn();
+  const scope = effectScope();
+  const menu = scope.run(() =>
+    registerBrowserOverlayMenu({
+      id: 'composer-reopen-during-close',
+      modelMenu: () => ({ models: [], recentModels: [], providerModels: [], providers: [], activeProvider: '', activeProviderLabel: '' }),
+      items: () => [],
+      onSelect: vi.fn(),
+      onClose,
+    }),
+  )!;
+  const trigger = { getBoundingClientRect: () => ({ x: 10, y: 100, width: 120, height: 32 }) } as HTMLElement;
+
+  menu.toggle(trigger);
+  const firstMenuId = openMenu.mock.lastCall![0].menuId as string;
+  expect(menu.open.value).toBe(true);
+
+  menu.close();
+  expect(menu.open.value).toBe(false);
+
+  menu.toggle(trigger);
+  const secondMenuId = openMenu.mock.lastCall![0].menuId as string;
+  expect(secondMenuId).not.toBe(firstMenuId);
+  expect(menu.open.value).toBe(true);
+
+  closedListener?.({ menuId: firstMenuId, reason: 'dismiss' });
+  expect(menu.open.value).toBe(true);
+  expect(onClose).not.toHaveBeenCalled();
+
+  closedListener?.({ menuId: secondMenuId, reason: 'escape' });
+  expect(menu.open.value).toBe(false);
+  expect(onClose).toHaveBeenCalledOnce();
+  scope.stop();
+});
