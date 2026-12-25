@@ -62,6 +62,7 @@ const workspaceName = computed(() => visibleWorkspace.value?.name);
 const {
   activeSessionTitle: sessionTitle,
   activeSessionPinned: pinned,
+  activeSessionPinnable: pinnable,
   activeSessionArchived: archived,
 } = useSessionViews();
 const readOnlyBadgeVisible = computed(() => sessionAccessStore().isReadOnly(sessionId.value));
@@ -93,7 +94,7 @@ const nativeMenu = registerBrowserOverlayMenu({
     const items: BrowserOverlayMenuItem[] = [
     ...(sessionId.value ? [
       { kind: 'item' as const, id: 'rename', label: t('header.renameSession'), icon: 'pencil' },
-      ...(!archived.value ? [{ kind: 'item' as const, id: 'pin', label: t(pinned.value ? 'header.unpinSession' : 'header.pinSession'), icon: pinned.value ? 'unpin' : 'pin' }] : []),
+      ...(!archived.value && pinnable.value ? [{ kind: 'item' as const, id: 'pin', label: t(pinned.value ? 'header.unpinSession' : 'header.pinSession'), icon: pinned.value ? 'unpin' : 'pin' }] : []),
       ...(props.forkEnabled ? [{ kind: 'item' as const, id: 'fork', label: t('header.forkSession'), icon: 'git-fork' }] : []),
       { kind: 'separator' as const },
     ] : []),
@@ -386,7 +387,7 @@ const isDev = import.meta.env.DEV;
             <Icon name="pencil" size="sm" />
             {{ t('header.renameSession') }}
           </MenuItem>
-          <MenuItem v-if="!archived" @click="togglePin">
+          <MenuItem v-if="!archived && pinnable" @click="togglePin">
             <Icon :name="pinned ? 'unpin' : 'pin'" size="sm" />
             {{ pinned ? t('header.unpinSession') : t('header.pinSession') }}
           </MenuItem>

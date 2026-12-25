@@ -168,6 +168,10 @@ const COLOR_VARS: Record<AppProjectColor, string> = {
   grey: 'var(--color-role-grey)',
 };
 
+export function projectIconName(id: string | undefined): string {
+  return isRoleIconId(id) ? roleIconName(id) : 'folder-closed';
+}
+
 export function roleColorVar(color: string | undefined): string {
   return COLOR_VARS[ROLE_COLORS.find((c) => c === color) ?? 'grey'];
 }

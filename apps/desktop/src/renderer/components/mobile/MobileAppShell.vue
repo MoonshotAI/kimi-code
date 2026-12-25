@@ -41,6 +41,7 @@ const props = withDefaults(
     userAvatar?: string;
     addProjectError?: string | null;
     allowForkAndSideChat?: boolean;
+    allowPin?: boolean;
     addWorkspaces: (paths: string[]) => Promise<boolean>;
     browseFs: (path: string | undefined, signal: AbortSignal) => Promise<FsBrowseResult>;
     searchFs: (root: string, query: string, signal: AbortSignal) => Promise<{ path: string; label: string }[]>;
@@ -56,6 +57,7 @@ const props = withDefaults(
     userAvatar: '',
     addProjectError: null,
     allowForkAndSideChat: true,
+    allowPin: true,
   },
 );
 
@@ -362,7 +364,8 @@ const wsMenuMode = ref<'menu' | 'rename'>('menu');
 const wsRenameValue = ref('');
 
 const wsMenuTarget = computed(() =>
-  props.groups.find((g) => g.workspace.id === wsMenuId.value)?.workspace,
+  [...props.groups, ...props.pinnedEntries.flatMap((e) => (e.kind === 'workspace' ? [e.group] : []))]
+    .find((g) => g.workspace.id === wsMenuId.value)?.workspace,
 );
 
 const wsMenuTargetPinned = computed(() =>
@@ -609,6 +612,7 @@ defineExpose({ openAddProject });
         :show-back="!isWideMobile"
         :can-manage-session="Boolean(activeId)"
         :pinned="pinnedIds.includes(activeId)"
+        :allow-pin="allowPin"
         :allow-fork-and-side-chat="allowForkAndSideChat"
         @back="backToList()"
         @set-permission="(m) => emit('setPermission', m)"

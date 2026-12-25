@@ -55,6 +55,11 @@ describe('sidebar order', () => {
     expect([next.projectOrder, next.sessionOrder, next.pageOrder, next.workspaceOrder]).toEqual(['name', 'waiting', 'created', 'name']);
   });
 
+  it('remembers that the Tower Projects are folded', () => {
+    fresh().setProjectsCollapsed(true);
+    expect(fresh().projectsCollapsed).toBe(true);
+  });
+
   it('turns manual on after a drag, starting from what was shown', () => {
     const store = fresh();
     store.move('projects', ['a', 'b', 'c'], 'c', 'a', 'before');

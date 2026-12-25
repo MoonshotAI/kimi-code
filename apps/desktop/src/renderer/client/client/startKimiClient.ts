@@ -13,6 +13,7 @@ import { useSessionWorktreeSync } from '../composables/useSessionWorktreeSync';
 import { useMainAgentState } from '../composables/useMainAgentState';
 import { useWorkspaceFiles } from '../composables/useWorkspaceFiles';
 import { useWorkspaceLoader } from '../composables/useWorkspaceLoader';
+import { useTowerOnlyFolders } from '../composables/useTowerOnlyFolders';
 import { useWorkspaceRecency } from '../composables/useWorkspaceRecency';
 import { usePageEvents } from '../composables/usePageEvents';
 import { useOnboarding } from '../composables/useOnboarding';
@@ -45,6 +46,7 @@ const { followOnboarding } = useOnboarding();
 const { observeSessionMoves } = useWorkspaceFiles();
 const { observeUnseenWorkspaces } = useWorkspaceLoader();
 const { observeWorkspaceRecency, observeWorkspaceOrder } = useWorkspaceRecency();
+const { observeTowerOnlyFolders } = useTowerOnlyFolders();
 const { observeSessionWorktrees } = useSessionWorktreeSync();
 
 const { observePromptPrediction } = usePromptPrediction();
@@ -104,7 +106,7 @@ export function startKimiClient(): () => void {
   if (stopKimiClient !== null) return stopKimiClient;
   for (const key of LEGACY_PREFERENCE_KEYS) safeRemove(key);
   const stopPageEvents = listenToPageEvents();
-  const stopObservers = [observeSessionMoves(), observeUnseenWorkspaces(), observeWorkspaceRecency()];
+  const stopObservers = [observeSessionMoves(), observeUnseenWorkspaces(), observeWorkspaceRecency(), observeTowerOnlyFolders()];
   const stopFollowingOnboarded = followOnboarding();
   const uninstallStoreHooks = installStoreHooks();
   sessionViewsStore().ensureSessionTimeClock();

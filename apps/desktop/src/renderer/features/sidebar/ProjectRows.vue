@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onUpdated, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppProjectColor } from '../../core/api';
 import type { DropPosition } from '../../core/lib';
@@ -56,6 +56,22 @@ const localRenamingId = ref<string | null>(null);
 const renameValue = ref('');
 const listRef = ref<HTMLElement | null>(null);
 const toggledAt = ref<number>();
+const moreAbove = ref(false);
+const moreBelow = ref(false);
+
+function updateScrollState(): void {
+  const el = listRef.value;
+  moreAbove.value = el !== null && el.scrollTop > 0;
+  moreBelow.value = el !== null && el.scrollTop + el.clientHeight < el.scrollHeight - 1;
+}
+
+const listObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(updateScrollState) : undefined;
+watch(listRef, (el) => {
+  listObserver?.disconnect();
+  if (el) listObserver?.observe(el);
+}, { flush: 'post' });
+onUpdated(updateScrollState);
+onBeforeUnmount(() => listObserver?.disconnect());
 
 function toggleCollapsed(): void {
   toggledAt.value = performance.now();
@@ -155,7 +171,7 @@ defineExpose({ startRename });
 </script>
 
 <template>
-  <section class="project-section" :aria-label="t('projects.sidebar.title')">
+  <section class="project-section" :class="{ 'more-above': moreAbove, 'more-below': moreBelow }" :aria-label="t('projects.sidebar.title')">
     <SidebarSectionHeader
       :title="t('projects.sidebar.title')"
       :collapsed="collapsed === true"
@@ -191,6 +207,7 @@ defineExpose({ startRename });
       <div
         ref="listRef"
         class="project-list"
+        @scroll="updateScrollState"
         @dragover="onDragOver"
         @drop="onDrop"
         @dragleave="onDragLeave"
@@ -282,13 +299,35 @@ defineExpose({ startRename });
 
 <style scoped>
 .project-section {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   padding-bottom: var(--space-3);
 }
+.project-section > :deep(.fold) { position: relative; flex: 0 1 auto; min-height: 0; }
+.project-section > :deep(.fold)::before,
+.project-section > :deep(.fold)::after {
+  content: '';
+  position: absolute;
+  left: calc(var(--sb-inset) * -1);
+  right: calc(var(--sb-inset) * -1);
+  z-index: var(--z-raised);
+  border-top: var(--p-hairline) solid var(--color-line);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-slow) var(--ease-out);
+}
+.project-section > :deep(.fold)::before { top: 0; }
+.project-section > :deep(.fold)::after { bottom: 0; }
+.project-section.more-above > :deep(.fold)::before,
+.project-section.more-below > :deep(.fold)::after { opacity: 1; }
+.project-section > :deep(.fold > .fold-inner) { display: flex; flex-direction: column; }
 .project-new,
 .project-sort {
   color: var(--color-text-muted);
 }
 .project-list {
+  min-height: 0;
   max-height: 40vh;
   overflow-y: auto;
   scrollbar-width: none;

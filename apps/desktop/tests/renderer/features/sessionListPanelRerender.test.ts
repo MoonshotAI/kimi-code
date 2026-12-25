@@ -56,6 +56,7 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
     projectActions: () => fakes.projects,
     useWorkspaceViews: () => ({ activeWorkspaceId: toRef(() => fakes.workspaceViews.activeWorkspaceId) }),
     useSessionViews: () => ({
+      allWorkspaceGroups: computed(() => fakes.views.workspaceGroups),
       workspaceGroups: computed(() => fakes.views.workspaceGroups),
       unpinnedWorkspaceGroups: computed(() => fakes.views.unpinnedWorkspaceGroups),
       pinnedWorkspaceGroups: computed(() => fakes.views.pinnedWorkspaceGroups),
