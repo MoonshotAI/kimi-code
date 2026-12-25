@@ -1759,8 +1759,12 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   private async narrowDetailPanel(panel: Locator): Promise<void> {
     const divider = panel.getByRole('separator', { name: DETAIL_PANEL_DIVIDER, exact: true });
     await divider.focus({ timeout: TIMEOUTS.wait });
+    const aside = this.page.getByRole('complementary', { name: DETAIL_PANEL });
     await this.wait('the right panel to shrink to its narrowest width', async () => {
-      if ((await divider.getAttribute('aria-valuenow')) === (await divider.getAttribute('aria-valuemin'))) return true;
+      const now = await divider.getAttribute('aria-valuenow');
+      const box = await aside.boundingBox();
+      if (box === null || Math.abs(box.width - Number(now)) > 1) return undefined;
+      if (now === (await divider.getAttribute('aria-valuemin'))) return true;
       await this.page.keyboard.press('Shift+ArrowRight');
       return undefined;
     });
