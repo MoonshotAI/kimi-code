@@ -309,7 +309,7 @@ describe('/api/v1/meta ui_plugins channel gating', () => {
     expect(canaryMeta.data.experimental_flags?.['ui_plugins']).toBe(true);
     expect(canaryMeta.data.experimental_features?.find((f) => f.id === 'ui_plugins')).toMatchObject({
       id: 'ui_plugins',
-      stage: 'experimental',
+      stage: 'canary',
       effect_timing: 'immediate',
       enabled: true,
       active: true,

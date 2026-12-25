@@ -26,7 +26,7 @@ import { stubLog } from '../../../_base/log/stubs';
 import { stubBootstrap, stubClientIdentity } from '../../../app/bootstrap/stubs';
 import { registerTestConfigService } from '../../../app/config/stubs';
 
-describe('ui_plugins channel gating', () => {
+describe('ui_plugins canary stage gating', () => {
   let disposables: DisposableStore;
 
   beforeEach(() => {
@@ -74,6 +74,7 @@ describe('ui_plugins channel gating', () => {
   it.each([
     ['desktop', 'desktop', '1.8.0'],
     ['web', 'cli', '2.11.0'],
+    ['tui', 'cli', '2.11.0'],
   ] as const)(
     'hides ui_plugins from %s Stable (%s %s) and forces it off even when shared config.toml enables it',
     async (surface, profile, version) => {
@@ -101,6 +102,7 @@ describe('ui_plugins channel gating', () => {
       expect(flags.explainAll().map((feature) => feature.id)).not.toContain(UI_PLUGINS_FLAG_ID);
       expect(flags.explain(UI_PLUGINS_FLAG_ID)).toMatchObject({
         id: UI_PLUGINS_FLAG_ID,
+        stage: 'canary',
         enabled: false,
         active: false,
         source: 'default',
@@ -113,7 +115,7 @@ describe('ui_plugins channel gating', () => {
     ['desktop', '1.8.0', '1'],
     ['web', '2.11.0', 'true'],
   ] as const)(
-    'honors explicit KIMI_CODE_EXPERIMENTAL_UI_PLUGINS escape hatch on %s Stable (%s) without exposing a Lab toggle',
+    'honors explicit KIMI_CODE_EXPERIMENTAL_UI_PLUGINS escape hatch on %s Stable (%s) without exposing a catalog entry',
     (surface, version, envValue) => {
       const { flags } = makeFlags({
         version,
@@ -125,6 +127,7 @@ describe('ui_plugins channel gating', () => {
       expect(flags.enabledIds()).toContain(UI_PLUGINS_FLAG_ID);
       expect(flags.explain(UI_PLUGINS_FLAG_ID)).toMatchObject({
         id: UI_PLUGINS_FLAG_ID,
+        stage: 'canary',
         enabled: true,
         active: true,
         source: 'env',
@@ -142,7 +145,7 @@ describe('ui_plugins channel gating', () => {
     ['local desktop dev', 'desktop', 'desktop', '1.8.0', { KIMI_DESKTOP_DEV_SUPERVISOR: '1' }],
     ['local web dev', 'web', 'cli', '2.11.0', { KIMI_CODE_DEV_SERVER: '1' }],
   ] as const)(
-    'enables and exposes ui_plugins by default on %s while respecting config and env opt-outs',
+    'enables ui_plugins as stage "canary" by default on %s, excludes it from user experiment exposedIds, and respects debug opt-outs',
     async (_label, surface, profile, version, extraEnv) => {
       const { bootstrap, config, flags } = makeFlags({
         version,
@@ -153,11 +156,11 @@ describe('ui_plugins channel gating', () => {
       expect(isPreReleaseOrDevBootstrap(bootstrap)).toBe(true);
       expect(flags.enabled(UI_PLUGINS_FLAG_ID)).toBe(true);
       expect(flags.snapshot()[UI_PLUGINS_FLAG_ID]).toBe(true);
-      expect(flags.exposedIds()).toContain(UI_PLUGINS_FLAG_ID);
+      expect(flags.exposedIds()).not.toContain(UI_PLUGINS_FLAG_ID);
       expect(flags.explainAll()).toContainEqual(
         expect.objectContaining({
           id: UI_PLUGINS_FLAG_ID,
-          stage: 'experimental',
+          stage: 'canary',
           effectTiming: 'immediate',
           env: UI_PLUGINS_FLAG_ENV,
           enabled: true,
@@ -171,10 +174,10 @@ describe('ui_plugins channel gating', () => {
       });
       expect(flags.enabled(UI_PLUGINS_FLAG_ID)).toBe(false);
       expect(flags.snapshot()[UI_PLUGINS_FLAG_ID]).toBe(false);
-      expect(flags.exposedIds()).not.toContain(UI_PLUGINS_FLAG_ID);
       expect(flags.explainAll()).toContainEqual(
         expect.objectContaining({
           id: UI_PLUGINS_FLAG_ID,
+          stage: 'canary',
           enabled: false,
           active: false,
           source: 'config',
@@ -193,6 +196,7 @@ describe('ui_plugins channel gating', () => {
       });
       expect(envDisabled.flags.enabled(UI_PLUGINS_FLAG_ID)).toBe(false);
       expect(envDisabled.flags.explain(UI_PLUGINS_FLAG_ID)).toMatchObject({
+        stage: 'canary',
         enabled: false,
         active: false,
         source: 'env',

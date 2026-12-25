@@ -567,7 +567,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
     expect(hints()).toHaveLength(1);
   }, 60_000);
 
-  it('hides settings-lab-ui-plugins-switch on Stable and shows it enabled by default on Canary', async () => {
+  it('omits canary-stage ui_plugins from Settings > Lab even when present in experimentalFeatures', async () => {
     vi.stubGlobal('kimiDesktop', undefined);
     const setConfig = vi.fn().mockResolvedValue({ providers: {} });
     const getMeta = vi.fn().mockResolvedValue(null);
@@ -604,10 +604,21 @@ describe('SettingsDialog Lab two-tier layout', () => {
         active: false,
         source: 'default',
       },
+      {
+        id: 'ui_plugins',
+        title: 'UI extensions',
+        description: 'Enable sandboxed UI plugin extensions',
+        env: 'KIMI_CODE_EXPERIMENTAL_UI_PLUGINS',
+        stage: 'canary',
+        effectTiming: 'immediate',
+        enabled: true,
+        active: true,
+        source: 'default',
+      },
     ];
     configStore().experimentalFlags = {
       tower: false,
-      ui_plugins: false,
+      ui_plugins: true,
     };
 
     const host = document.createElement('div');
@@ -634,40 +645,12 @@ describe('SettingsDialog Lab two-tier layout', () => {
       .click();
     await flush();
 
+    const labPanel = [...document.querySelectorAll<HTMLElement>('section.panel')].find(
+      (el) => el.style.display !== 'none',
+    )!;
     expect(document.querySelector('[data-testid="settings-lab-ui-plugins-switch"]')).toBeNull();
-
-    configStore().experimentalFeatures = [
-      ...configStore().experimentalFeatures,
-      {
-        id: 'ui_plugins',
-        title: 'UI extensions',
-        description: 'Enable sandboxed UI plugin extensions',
-        env: 'KIMI_CODE_EXPERIMENTAL_UI_PLUGINS',
-        stage: 'experimental',
-        effectTiming: 'immediate',
-        enabled: true,
-        active: true,
-        source: 'default',
-      },
-    ];
-    configStore().experimentalFlags = {
-      tower: false,
-      ui_plugins: true,
-    };
-    await flush();
-
-    const uiPluginsSwitch = document.querySelector<HTMLButtonElement>(
-      '[data-testid="settings-lab-ui-plugins-switch"]',
-    );
-    expect(uiPluginsSwitch).not.toBeNull();
-    expect(uiPluginsSwitch!.getAttribute('aria-checked')).toBe('true');
-
-    uiPluginsSwitch!.click();
-    await vi.waitFor(() => expect(uiPluginsSwitch!.getAttribute('aria-checked')).toBe('false'));
-    expect(setConfig).toHaveBeenCalledWith({
-      experimental: { desktop: { ui_plugins: false } },
-    });
-    expect(configStore().experimentalFlags['ui_plugins']).toBe(false);
+    expect(labPanel.textContent).not.toContain('UI 扩展');
+    expect(labPanel.textContent).not.toContain('UI Extensions');
   }, 60_000);
 });
 

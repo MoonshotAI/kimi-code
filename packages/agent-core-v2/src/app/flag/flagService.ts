@@ -317,16 +317,28 @@ export class FlagService extends Disposable implements IFlagService {
     return { profile, enabled: false, source: 'default', env: MASTER_ENV, configValue: undefined };
   }
 
+  private resolveEffectiveStage(def: FlagDefinitionInput): ExperimentalStage {
+    const surfaceStage = def.stages[this.surface];
+    if (surfaceStage !== undefined) return surfaceStage;
+    const declaredStages = Object.values(def.stages).filter(
+      (stage): stage is ExperimentalStage => stage !== undefined,
+    );
+    if (declaredStages.length > 0 && declaredStages.every((stage) => stage === 'canary')) {
+      return 'canary';
+    }
+    return 'experimental';
+  }
+
   enabled(id: FlagId): boolean {
     const def = this.registry.get(id);
     if (def === undefined) return false;
-    return this.evaluate(def, def.stages[this.surface] ?? 'experimental').enabled;
+    return this.evaluate(def, this.resolveEffectiveStage(def)).enabled;
   }
 
   explain(id: FlagId): ExperimentalFeatureState | undefined {
     const def = this.registry.get(id);
     if (def === undefined) return undefined;
-    const stage = def.stages[this.surface] ?? 'experimental';
+    const stage = this.resolveEffectiveStage(def);
     const resolved = this.evaluate(def, stage);
     return this.state(def, stage, resolved.enabled, resolved.source, resolved.env, resolved.configValue);
   }
@@ -349,10 +361,9 @@ export class FlagService extends Disposable implements IFlagService {
   }
 
   private isVisibleInSurfaceCatalog(def: FlagDefinitionInput): boolean {
-    if (def.stages[this.surface] === undefined) return false;
-    if (def.channelPolicy === 'canary-only-default-on' && !this.isPreReleaseOrDevChannel) {
-      return false;
-    }
+    const stage = def.stages[this.surface];
+    if (stage === undefined) return false;
+    if (stage === 'canary' && !this.isPreReleaseOrDevChannel) return false;
     return true;
   }
 
@@ -361,7 +372,7 @@ export class FlagService extends Disposable implements IFlagService {
       .list()
       .filter((def) => {
         const stage = def.stages[this.surface];
-        return stage !== undefined && stage !== 'ga' && this.isVisibleInSurfaceCatalog(def);
+        return stage !== undefined && stage !== 'ga' && stage !== 'canary';
       })
       .filter((def) => this.enabled(def.id))
       .filter((def) => def.isExposed?.(this) ?? true)
@@ -390,7 +401,10 @@ export class FlagService extends Disposable implements IFlagService {
     if (envOverride !== undefined) {
       return { enabled: envOverride, source: 'env', env: def.env, configValue };
     }
-    if (def.channelPolicy === 'canary-only-default-on') {
+    if (stage === 'ga') {
+      return { enabled: true, source: 'default', env: def.env, configValue };
+    }
+    if (stage === 'canary') {
       if (!this.isPreReleaseOrDevChannel) {
         return { enabled: false, source: 'default', env: def.env, configValue };
       }
@@ -398,9 +412,6 @@ export class FlagService extends Disposable implements IFlagService {
         return { enabled: configValue, source: 'config', env: def.env, configValue };
       }
       return { enabled: true, source: 'default', env: def.env, configValue: undefined };
-    }
-    if (stage === 'ga') {
-      return { enabled: true, source: 'default', env: def.env, configValue };
     }
     if (stage === 'beta') {
       const beta = this.betaState();

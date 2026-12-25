@@ -2106,7 +2106,7 @@ export interface ServerExperimentalFeature {
   id: string;
   title: string;
   description: string;
-  stage: 'experimental' | 'beta' | 'ga';
+  stage: 'experimental' | 'beta' | 'canary' | 'ga';
   effectTiming: 'immediate' | 'next-session' | 'restart';
   env: string;
   enabled: boolean;
