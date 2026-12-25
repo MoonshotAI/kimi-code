@@ -35,7 +35,6 @@ const settings = useProjectSettings();
 const { projectId, project, overlay, error, patch, pickFolder } = settings;
 const knownFolders = useLocalProjectFolders();
 const canChooseFolder = computed(() => pickFolder !== undefined || knownFolders.value.length > 0);
-const dirMenu = ref<InstanceType<typeof ProjectFolderMenu> | null>(null);
 const fixMenu = ref<InstanceType<typeof ProjectFolderMenu> | null>(null);
 const store = projectWorktreesStore();
 const projects = projectsStore();
@@ -124,10 +123,9 @@ async function run(work: () => Promise<unknown>): Promise<void> {
   }
 }
 
-/** Without a path, asks with the system's folder dialog. */
-function changeFolder(chosen?: string): Promise<void> {
+function changeFolder(): Promise<void> {
   return run(async () => {
-    const path = chosen ?? (await pickFolder?.());
+    const path = await pickFolder?.();
     if (path) await save({ dir: path });
   });
 }
@@ -296,24 +294,9 @@ onMounted(load);
                 {{ outside > 0 ? t('projectWorktrees.folder.stay', { n: outside }, outside) : t('projectWorktrees.folder.note') }}
               </div>
             </div>
-            <Button
-              class="ps-small-button ps-row-button"
-              variant="secondary"
-              :disabled="!canChooseFolder || busy"
-              aria-haspopup="dialog"
-              :aria-expanded="dirMenu?.open === true"
-              @click="dirMenu?.toggle($event)"
-            >
+            <Button class="ps-small-button ps-row-button" variant="secondary" :disabled="!pickFolder || busy" @click="changeFolder()">
               {{ t('projectWorktrees.folder.change') }}
             </Button>
-            <ProjectFolderMenu
-              ref="dirMenu"
-              :current="folder"
-              :label="t('projectWorktrees.folder.change')"
-              :can-add="pickFolder !== undefined"
-              @choose="changeFolder"
-              @add="changeFolder()"
-            />
           </div>
           <div class="line" data-reuse>
             <div class="ps-main">
