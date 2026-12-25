@@ -302,7 +302,7 @@ describe('applyPrintBackgroundPolicy', () => {
       await applyPrintBackgroundPolicy(input);
       expect(input.turnEndings.next).not.toHaveBeenCalled();
       expect(input.drain).not.toHaveBeenCalled();
-      expect(input.suppressTaskNotifications).toHaveBeenCalledOnce();
+      expect(input.suppressTaskNotifications).toHaveBeenCalledExactlyOnceWith({ onRestore: false });
     });
 
     it.each([

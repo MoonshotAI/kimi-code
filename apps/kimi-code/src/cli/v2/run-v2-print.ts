@@ -726,9 +726,9 @@ async function runNativeTurn(
           ceilingS: taskConfig?.printWaitCeilingS ?? PRINT_WAIT_CEILING_S_DEFAULT,
           maxTurns: taskConfig?.printMaxTurns ?? PRINT_MAX_TURNS_DEFAULT,
           countPending: () => countPendingBackgroundTasks(session),
-          suppressTaskNotifications: () => {
+          suppressTaskNotifications: (options) => {
             const active = agent.accessor.get(IAgentTaskService).list(true);
-            loop.suppressTaskNotifications(active.map((task) => task.taskId), { onRestore: true });
+            loop.suppressTaskNotifications(active.map((task) => task.taskId), options);
           },
           drain: () => drainBackgroundTasks(session, taskConfig?.printWaitCeilingS),
           turnEndings,
@@ -989,7 +989,7 @@ export interface PrintBackgroundPolicyInput {
   readonly ceilingS: number;
   readonly maxTurns: number;
   readonly countPending: () => number;
-  readonly suppressTaskNotifications?: () => void;
+  readonly suppressTaskNotifications?: (options: { readonly onRestore: boolean }) => void;
   readonly drain: () => Promise<void>;
   readonly turnEndings: PrintTurnEndings;
   readonly skipTurnId: number;
@@ -1011,7 +1011,7 @@ export async function applyPrintBackgroundPolicy(
   let turnEnded = true;
   for (;;) {
     if ((turnEnded || input.turnActive?.() !== true) && (await input.readerGone?.()) === true) {
-      input.suppressTaskNotifications?.();
+      input.suppressTaskNotifications?.({ onRestore: false });
       return;
     }
     if (input.turnActive?.() === true) {
@@ -1037,7 +1037,7 @@ export async function applyPrintBackgroundPolicy(
         return;
       }
       if (ended !== null && (await input.readerGone?.()) === true) {
-        input.suppressTaskNotifications?.();
+        input.suppressTaskNotifications?.({ onRestore: false });
         return;
       }
     }
@@ -1066,7 +1066,7 @@ export async function applyPrintBackgroundPolicy(
     }
 
     if (input.mode !== 'steer') {
-      input.suppressTaskNotifications?.();
+      input.suppressTaskNotifications?.({ onRestore: true });
       if (input.mode === 'drain') await input.drain();
       return;
     }

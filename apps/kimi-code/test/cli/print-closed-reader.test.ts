@@ -89,6 +89,11 @@ test('kimi -p ends after the turn when the reader has gone, however long a backg
   const run = await runPrint(testHome, ['-p', 'Start the long job.'], { stdout: 'is gone' });
   expect({ code: run.code, signal: run.signal }, run.stderr).toEqual({ code: 0, signal: null });
   expect(model.requests('main')).toHaveLength(2);
+
+  model.script(say('It was stopped.'));
+  const next = await runPrint(testHome, ['-c', '-p', 'Is it still running?']);
+  expect(next.code, next.stderr).toBe(0);
+  expect(model.requests('main')[2]!.texts('user').join('\n')).toMatch(/Long job[^\n]* was stopped/);
 });
 
 for (const format of ['text', 'stream-json'] as const) {
