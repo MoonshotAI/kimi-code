@@ -24,9 +24,6 @@ patchedDependencies:
   playwright-core@1.63.0:
     hash: 9a0ec865e51f202635c57bedafbb16334c2b942fa80a3d8d14eeb929249f46e7
     path: patches/playwright-core@1.63.0.patch
-  zod@4.3.6:
-    hash: 5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458
-    path: patches/zod@4.3.6.patch
 
 importers:
 
@@ -127,7 +124,7 @@ importers:
     dependencies:
       '@modelcontextprotocol/sdk':
         specifier: ^1.29.0
-        version: 1.29.0(zod@4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458))
+        version: 1.29.0(zod@4.3.6)
       '@toon-format/toon':
         specifier: 4.1.1
         version: 4.1.1
@@ -356,7 +353,7 @@ importers:
         version: 3.3.1
       zod:
         specifier: 4.3.6
-        version: 4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)
+        version: 4.3.6
 
   apps/kimi-code:
     devDependencies:
@@ -470,7 +467,7 @@ importers:
         version: 3.3.1
       zod:
         specifier: 4.3.6
-        version: 4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)
+        version: 4.3.6
     optionalDependencies:
       '@mariozechner/clipboard':
         specifier: ^0.3.9
@@ -769,7 +766,7 @@ importers:
         version: 4.1.2
       zod:
         specifier: 4.3.6
-        version: 4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)
+        version: 4.3.6
     devDependencies:
       '@moonshot-ai/testkit':
         specifier: workspace:^
@@ -782,7 +779,7 @@ importers:
     dependencies:
       '@agentclientprotocol/sdk':
         specifier: 1.5.0
-        version: 1.5.0(zod@4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458))
+        version: 1.5.0(zod@4.3.6)
       '@moonshot-ai/agent-core-v2':
         specifier: workspace:^
         version: link:../agent-core-v2
@@ -807,16 +804,16 @@ importers:
         version: 9.3.0
       '@anthropic-ai/sdk':
         specifier: ^0.95.2
-        version: 0.95.2(zod@4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458))
+        version: 0.95.2(zod@4.3.6)
       '@google/genai':
         specifier: ^1.49.0
-        version: 1.49.0(@modelcontextprotocol/sdk@1.29.0(zod@4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)))
+        version: 1.49.0(@modelcontextprotocol/sdk@1.29.0(zod@4.3.6))
       '@jsquash/webp':
         specifier: ^1.5.0
         version: 1.5.0
       '@modelcontextprotocol/sdk':
         specifier: ^1.29.0
-        version: 1.29.0(zod@4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458))
+        version: 1.29.0(zod@4.3.6)
       '@moonshot-ai/core':
         specifier: workspace:^
         version: link:../core
@@ -864,7 +861,7 @@ importers:
         version: 0.18.12
       openai:
         specifier: ^6.34.0
-        version: 6.34.0(ws@8.20.0)(zod@4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458))
+        version: 6.34.0(ws@8.20.0)(zod@4.3.6)
       pathe:
         specifier: ^2.0.3
         version: 2.0.3
@@ -912,7 +909,7 @@ importers:
         version: 3.3.1
       zod:
         specifier: 4.3.6
-        version: 4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)
+        version: 4.3.6
     devDependencies:
       '@moonshot-ai/testkit':
         specifier: workspace:^
@@ -967,13 +964,13 @@ importers:
     dependencies:
       '@anthropic-ai/sdk':
         specifier: ^0.95.2
-        version: 0.95.2(zod@4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458))
+        version: 0.95.2(zod@4.3.6)
       '@aws/bedrock-token-generator':
         specifier: ^1.1.0
         version: 1.1.0
       '@google/genai':
         specifier: ^1.49.0
-        version: 1.49.0(@modelcontextprotocol/sdk@1.29.0(zod@4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)))
+        version: 1.49.0(@modelcontextprotocol/sdk@1.29.0(zod@4.3.6))
       '@noble/hashes':
         specifier: ^2.0.0
         version: 2.4.0
@@ -985,7 +982,7 @@ importers:
         version: 3.0.1(ajv@8.18.0)
       openai:
         specifier: ^6.34.0
-        version: 6.34.0(ws@8.20.0)(zod@4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458))
+        version: 6.34.0(ws@8.20.0)(zod@4.3.6)
       pathe:
         specifier: ^2.0.3
         version: 2.0.3
@@ -1061,7 +1058,7 @@ importers:
         version: 8.20.0
       zod:
         specifier: 4.3.6
-        version: 4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)
+        version: 4.3.6
     devDependencies:
       '@moonshot-ai/testkit':
         specifier: workspace:^
@@ -1092,7 +1089,7 @@ importers:
         version: link:../core
       zod:
         specifier: 4.3.6
-        version: 4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)
+        version: 4.3.6
     devDependencies:
       '@moonshot-ai/kap-server':
         specifier: workspace:^
@@ -1120,7 +1117,7 @@ importers:
         version: 1.6.1
       zod:
         specifier: 4.3.6
-        version: 4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)
+        version: 4.3.6
     devDependencies:
       '@moonshot-ai/testkit':
         specifier: workspace:^
@@ -1139,14 +1136,14 @@ importers:
         version: 3.3.1
       zod:
         specifier: 4.3.6
-        version: 4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)
+        version: 4.3.6
     devDependencies:
       '@anthropic-ai/sdk':
         specifier: ^0.95.2
-        version: 0.95.2(zod@4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458))
+        version: 0.95.2(zod@4.3.6)
       '@google/genai':
         specifier: ^1.49.0
-        version: 1.49.0(@modelcontextprotocol/sdk@1.29.0(zod@4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)))
+        version: 1.49.0(@modelcontextprotocol/sdk@1.29.0(zod@4.3.6))
       '@moonshot-ai/agent-core-v2':
         specifier: workspace:^
         version: link:../agent-core-v2
@@ -1176,7 +1173,7 @@ importers:
         version: 1.6.1
       openai:
         specifier: ^6.34.0
-        version: 6.34.0(ws@8.20.0)(zod@4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458))
+        version: 6.34.0(ws@8.20.0)(zod@4.3.6)
 
   packages/pi-tui:
     dependencies:
@@ -1210,7 +1207,7 @@ importers:
         version: 7.7.4
       zod:
         specifier: 4.3.6
-        version: 4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)
+        version: 4.3.6
     devDependencies:
       '@moonshot-ai/testkit':
         specifier: workspace:^
@@ -1260,7 +1257,7 @@ importers:
         version: 3.2.0
       '@modelcontextprotocol/sdk':
         specifier: ^1.29.0
-        version: 1.29.0(zod@4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458))
+        version: 1.29.0(zod@4.3.6)
       '@vscode/ripgrep':
         specifier: 1.18.0
         version: 1.18.0
@@ -1279,16 +1276,16 @@ importers:
     devDependencies:
       '@anthropic-ai/sdk':
         specifier: ^0.95.2
-        version: 0.95.2(zod@4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458))
+        version: 0.95.2(zod@4.3.6)
       '@google/genai':
         specifier: ^1.49.0
-        version: 1.49.0(@modelcontextprotocol/sdk@1.29.0(zod@4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)))
+        version: 1.49.0(@modelcontextprotocol/sdk@1.29.0(zod@4.3.6))
       '@types/ws':
         specifier: ^8.18.0
         version: 8.18.1
       openai:
         specifier: ^6.34.0
-        version: 6.34.0(ws@8.20.0)(zod@4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458))
+        version: 6.34.0(ws@8.20.0)(zod@4.3.6)
 
   packages/tree-sitter-bash:
     devDependencies:
@@ -1327,7 +1324,7 @@ importers:
     devDependencies:
       '@agentclientprotocol/sdk':
         specifier: 1.5.0
-        version: 1.5.0(zod@4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458))
+        version: 1.5.0(zod@4.3.6)
       '@moonshot-ai/pi-tui':
         specifier: workspace:^
         version: link:../../packages/pi-tui
@@ -11665,9 +11662,9 @@ packages:
 
 snapshots:
 
-  '@agentclientprotocol/sdk@1.5.0(zod@4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458))':
+  '@agentclientprotocol/sdk@1.5.0(zod@4.3.6)':
     dependencies:
-      zod: 4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)
+      zod: 4.3.6
 
   '@algolia/abtesting@1.18.1':
     dependencies:
@@ -11797,12 +11794,12 @@ snapshots:
 
   '@antfu/utils@9.3.0': {}
 
-  '@anthropic-ai/sdk@0.95.2(zod@4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458))':
+  '@anthropic-ai/sdk@0.95.2(zod@4.3.6)':
     dependencies:
       json-schema-to-ts: 3.1.1
       standardwebhooks: 1.0.0
     optionalDependencies:
-      zod: 4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)
+      zod: 4.3.6
 
   '@arethetypeswrong/cli@0.18.2':
     dependencies:
@@ -13219,14 +13216,14 @@ snapshots:
 
   '@fontsource-variable/schibsted-grotesk@5.3.0': {}
 
-  '@google/genai@1.49.0(@modelcontextprotocol/sdk@1.29.0(zod@4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)))':
+  '@google/genai@1.49.0(@modelcontextprotocol/sdk@1.29.0(zod@4.3.6))':
     dependencies:
       google-auth-library: 10.6.2
       p-retry: 4.6.2
       protobufjs: 7.6.6
       ws: 8.20.0
     optionalDependencies:
-      '@modelcontextprotocol/sdk': 1.29.0(zod@4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458))
+      '@modelcontextprotocol/sdk': 1.29.0(zod@4.3.6)
     transitivePeerDependencies:
       - bufferutil
       - supports-color
@@ -13541,7 +13538,7 @@ snapshots:
     dependencies:
       '@jimp/types': 1.6.1
       '@jimp/utils': 1.6.1
-      zod: 4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)
+      zod: 4.3.6
 
   '@jimp/plugin-blur@1.6.1':
     dependencies:
@@ -13553,7 +13550,7 @@ snapshots:
   '@jimp/plugin-circle@1.6.1':
     dependencies:
       '@jimp/types': 1.6.1
-      zod: 4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)
+      zod: 4.3.6
 
   '@jimp/plugin-color@1.6.1':
     dependencies:
@@ -13561,7 +13558,7 @@ snapshots:
       '@jimp/types': 1.6.1
       '@jimp/utils': 1.6.1
       tinycolor2: 1.6.0
-      zod: 4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)
+      zod: 4.3.6
     transitivePeerDependencies:
       - supports-color
 
@@ -13572,7 +13569,7 @@ snapshots:
       '@jimp/plugin-resize': 1.6.1
       '@jimp/types': 1.6.1
       '@jimp/utils': 1.6.1
-      zod: 4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)
+      zod: 4.3.6
     transitivePeerDependencies:
       - supports-color
 
@@ -13582,7 +13579,7 @@ snapshots:
       '@jimp/plugin-crop': 1.6.1
       '@jimp/plugin-resize': 1.6.1
       '@jimp/types': 1.6.1
-      zod: 4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)
+      zod: 4.3.6
     transitivePeerDependencies:
       - supports-color
 
@@ -13591,7 +13588,7 @@ snapshots:
       '@jimp/core': 1.6.1
       '@jimp/types': 1.6.1
       '@jimp/utils': 1.6.1
-      zod: 4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)
+      zod: 4.3.6
     transitivePeerDependencies:
       - supports-color
 
@@ -13599,7 +13596,7 @@ snapshots:
     dependencies:
       '@jimp/types': 1.6.1
       '@jimp/utils': 1.6.1
-      zod: 4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)
+      zod: 4.3.6
 
   '@jimp/plugin-dither@1.6.1':
     dependencies:
@@ -13609,12 +13606,12 @@ snapshots:
     dependencies:
       '@jimp/types': 1.6.1
       '@jimp/utils': 1.6.1
-      zod: 4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)
+      zod: 4.3.6
 
   '@jimp/plugin-flip@1.6.1':
     dependencies:
       '@jimp/types': 1.6.1
-      zod: 4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)
+      zod: 4.3.6
 
   '@jimp/plugin-hash@1.6.1':
     dependencies:
@@ -13634,7 +13631,7 @@ snapshots:
   '@jimp/plugin-mask@1.6.1':
     dependencies:
       '@jimp/types': 1.6.1
-      zod: 4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)
+      zod: 4.3.6
 
   '@jimp/plugin-print@1.6.1':
     dependencies:
@@ -13647,20 +13644,20 @@ snapshots:
       parse-bmfont-binary: 1.0.6
       parse-bmfont-xml: 1.1.6
       simple-xml-to-json: 1.2.7
-      zod: 4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)
+      zod: 4.3.6
     transitivePeerDependencies:
       - supports-color
 
   '@jimp/plugin-quantize@1.6.1':
     dependencies:
       image-q: 4.0.0
-      zod: 4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)
+      zod: 4.3.6
 
   '@jimp/plugin-resize@1.6.1':
     dependencies:
       '@jimp/core': 1.6.1
       '@jimp/types': 1.6.1
-      zod: 4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)
+      zod: 4.3.6
     transitivePeerDependencies:
       - supports-color
 
@@ -13671,7 +13668,7 @@ snapshots:
       '@jimp/plugin-resize': 1.6.1
       '@jimp/types': 1.6.1
       '@jimp/utils': 1.6.1
-      zod: 4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)
+      zod: 4.3.6
     transitivePeerDependencies:
       - supports-color
 
@@ -13682,13 +13679,13 @@ snapshots:
       '@jimp/plugin-hash': 1.6.1
       '@jimp/types': 1.6.1
       '@jimp/utils': 1.6.1
-      zod: 4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)
+      zod: 4.3.6
     transitivePeerDependencies:
       - supports-color
 
   '@jimp/types@1.6.1':
     dependencies:
-      zod: 4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)
+      zod: 4.3.6
 
   '@jimp/utils@1.6.1':
     dependencies:
@@ -13847,7 +13844,7 @@ snapshots:
 
   '@microsoft/tsdoc@0.16.0': {}
 
-  '@modelcontextprotocol/sdk@1.29.0(zod@4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458))':
+  '@modelcontextprotocol/sdk@1.29.0(zod@4.3.6)':
     dependencies:
       '@hono/node-server': 1.19.14(hono@4.12.14)
       ajv: 8.18.0
@@ -13864,8 +13861,8 @@ snapshots:
       json-schema-typed: 8.0.2
       pkce-challenge: 5.0.1
       raw-body: 3.0.2
-      zod: 4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)
-      zod-to-json-schema: 3.25.2(zod@4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458))
+      zod: 4.3.6
+      zod-to-json-schema: 3.25.2(zod@4.3.6)
     transitivePeerDependencies:
       - supports-color
 
@@ -20047,7 +20044,7 @@ snapshots:
 
   mutation-server-protocol@0.4.1:
     dependencies:
-      zod: 4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)
+      zod: 4.3.6
 
   mutation-testing-elements@3.7.3: {}
 
@@ -20260,10 +20257,10 @@ snapshots:
       is-docker: 2.2.1
       is-wsl: 2.2.0
 
-  openai@6.34.0(ws@8.20.0)(zod@4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)):
+  openai@6.34.0(ws@8.20.0)(zod@4.3.6):
     optionalDependencies:
       ws: 8.20.0
-      zod: 4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)
+      zod: 4.3.6
 
   openapi-types@12.1.3: {}
 
@@ -21481,7 +21478,7 @@ snapshots:
       '@babel/plugin-transform-typescript': 7.29.7(@babel/core@7.29.0)
       '@babel/preset-typescript': 7.29.7(@babel/core@7.29.0)
       '@dotenvx/dotenvx': 1.75.1
-      '@modelcontextprotocol/sdk': 1.29.0(zod@4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458))
+      '@modelcontextprotocol/sdk': 1.29.0(zod@4.3.6)
       '@types/validate-npm-package-name': 4.0.2
       browserslist: 4.28.2
       commander: 14.0.3
@@ -21508,8 +21505,8 @@ snapshots:
       ts-morph: 26.0.0
       tsconfig-paths: 4.2.0
       validate-npm-package-name: 7.0.2
-      zod: 4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)
-      zod-to-json-schema: 3.25.2(zod@4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458))
+      zod: 4.3.6
+      zod-to-json-schema: 3.25.2(zod@4.3.6)
     transitivePeerDependencies:
       - '@cfworker/json-schema'
       - '@types/node'
@@ -23038,11 +23035,11 @@ snapshots:
       '@yuku-toolchain/types': 0.19.0
       yuku-core: 0.19.0
 
-  zod-to-json-schema@3.25.2(zod@4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)):
+  zod-to-json-schema@3.25.2(zod@4.3.6):
     dependencies:
-      zod: 4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458)
+      zod: 4.3.6
 
-  zod@4.3.6(patch_hash=5d499fb9f6acf1c8ebada1fa440910e9d5c42a77cfac4d5530e6638dce329458): {}
+  zod@4.3.6: {}
 
   zustand@5.0.14(@types/react@19.2.14)(immer@11.1.11)(react@19.2.5)(use-sync-external-store@1.6.0(react@19.2.5)):
     optionalDependencies:
