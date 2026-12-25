@@ -97,21 +97,30 @@ function handedBackResult(operation: BrowserOperationResultEvent['operation'], m
   return refusal(formatBrowserToolResult({ ok: false, operation, error: { code: 'BROWSER_HANDED_BACK', message } }));
 }
 
-export async function runHeldBrowserTool(
-  request: DesktopBrowserToolRequest & { readonly agentId: string },
-  run: () => Promise<DesktopBrowserToolResult>,
-): Promise<DesktopBrowserToolResult> {
+export type HeldBrowserToolRequest = DesktopBrowserToolRequest & { readonly agentId: string };
+
+export async function holdBeforeBrowserTool(request: HeldBrowserToolRequest): Promise<DesktopBrowserToolResult | undefined> {
   const { sessionId, agentId, signal } = request;
   const operation = browserOperationOf(request.args);
   const held = await browserControlOwnership.waitForHandBack(sessionId, request.run, agentId, signal);
   if (held === 'handed_back' && operation !== 'unknown' && operation !== 'browser.create_tab' && browserOperationActs(operation)) {
     return handedBackResult(operation, HANDED_BACK_SKIPPED);
   }
-  const result = await run();
+  return undefined;
+}
+
+export async function holdAfterBrowserTool<R extends { readonly takenOver?: boolean }>(request: HeldBrowserToolRequest, result: R): Promise<Omit<R, 'takenOver'> | DesktopBrowserToolResult> {
   if (result.takenOver !== true) return result;
   const { takenOver: _takenOver, ...refused } = result;
-  const outcome = await browserControlOwnership.waitForHandBack(sessionId, request.run, agentId, signal);
-  return outcome === 'handed_back' || outcome === 'free' ? handedBackResult(operation, HANDED_BACK_INTERRUPTED) : refused;
+  const outcome = await browserControlOwnership.waitForHandBack(request.sessionId, request.run, request.agentId, request.signal);
+  return outcome === 'handed_back' || outcome === 'free' ? handedBackResult(browserOperationOf(request.args), HANDED_BACK_INTERRUPTED) : refused;
+}
+
+export async function runHeldBrowserTool(
+  request: HeldBrowserToolRequest,
+  run: () => Promise<DesktopBrowserToolResult>,
+): Promise<DesktopBrowserToolResult> {
+  return await holdBeforeBrowserTool(request) ?? holdAfterBrowserTool(request, await run());
 }
 
 export async function runDesktopBrowserTool(access: DesktopBrowserAccess, request: DesktopBrowserToolRequest): Promise<DesktopBrowserToolResult> {
