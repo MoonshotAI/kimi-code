@@ -4,13 +4,14 @@ import { scheduler } from 'node:timers/promises';
 import { gzipSync } from 'node:zlib';
 
 import { LONG_SESSION_NOTES, longSessionNotes, runTurns } from '@moonshot-ai/testkit/kap';
-import { grep, paced, read, say } from '@moonshot-ai/testkit/model';
+import { bash, edit, grep, paced, read, say, write } from '@moonshot-ai/testkit/model';
 import type { CDPSession, Page } from '@playwright/test';
 import { expect, it } from 'vitest';
 
 import { input, withRenderer } from './browser';
 import { record, summarize, usage, type Injection } from './feel';
 import { current, seed, withSession, type Session } from './fixture';
+import { screenshots } from './images';
 
 const lengths = (process.env['FEEL_TURNS'] ?? '2,10,30,80').split(',').map(Number);
 const rounds = Number(process.env['FEEL_ROUNDS'] ?? 3);
@@ -60,6 +61,77 @@ function streamed() {
   const text = `Starting the review now.\n\n${Array.from({ length: 11 }, (_, i) => section(100 + i)).join('\n\n')}\n\n${finalLine}`;
   return paced(20, say(text.match(/[\s\S]{1,14}/g)!));
 }
+
+interface Scene {
+  readonly turn?: typeof pastTurn;
+  readonly prepare?: (session: Session) => Promise<void>;
+  readonly open?: (page: Page, session: Session) => Promise<void>;
+  readonly reply?: typeof streamed;
+}
+
+const sources = (turn: number, word: string) => Array.from({ length: 40 }, (_, i) => `export const setting${turn}_${i} = resolve('${word}', { retries: ${i}, timeout: ${i * 100} });`).join('\n');
+
+function workingTurn(turn: number) {
+  const path = `module-${turn}.ts`;
+  return {
+    prompt: `Change part ${turn} of the module and run its checks.`,
+    steps: [
+      write({ path, content: `${sources(turn, 'before')}\n` }, { text: `Writing part ${turn}.` }),
+      read(path),
+      edit({ path, old_string: sources(turn, 'before'), new_string: sources(turn, 'after') }, { text: 'Updating the settings.' }),
+      bash({ command: `for i in {1..300}; do echo "check ${turn} case $i passed in 12 ms"; done`, description: 'Run the checks' }, { text: 'Running the checks.' }),
+      say(`${section(turn)}\n\n${section(turn + 1).replace(code(turn + 1, 8 + ((turn + 1) % 8)), code(turn + 1, 120))}`),
+    ],
+  };
+}
+
+function picturedTurn(turn: number) {
+  const past = pastTurn(turn);
+  return { ...past, steps: [...past.steps.slice(0, -1), say(`${section(turn)}\n\n![Screenshot ${turn}](shots/screen-${turn % 7}.png)\n\n${section(turn + 1)}`)] };
+}
+
+const backgroundPrompts = ['Audit the storage layer', 'Audit the network layer', 'Audit the settings page'];
+
+const scenes: Record<string, Scene> = {
+  base: {},
+  tools: { turn: workingTurn },
+  images: {
+    turn: picturedTurn,
+    prepare: async ({ home }) => {
+      await mkdir(join(home.workspace, 'shots'));
+      await Promise.all(screenshots(true).map((data, i) => writeFile(join(home.workspace, 'shots', `screen-${i}.png`), data)));
+    },
+  },
+  sidebar: { prepare: async session => { for (let i = 0; i < 150; i++) await seed(session, `Older task ${i + 1}`, 'Done.'); } },
+  parallel: {
+    open: async (_, { server, model }) => {
+      for (const prompt of backgroundPrompts) {
+        const text = Array.from({ length: 30 }, (__, i) => section(300 + i)).join('\n\n').slice(0, 28_000);
+        model.scriptFor(prompt, paced(30, say(text.match(/[\s\S]{1,14}/g)!)));
+        const { id } = await server.createSession({ title: prompt });
+        await server.prompt(id, prompt);
+      }
+    },
+  },
+  terminal: {
+    open: async page => {
+      await page.getByRole('button', { name: 'Open terminal', exact: true }).click();
+      const screen = page.getByRole('region', { name: 'Terminal', exact: true }).locator('.terminal-host:visible');
+      await screen.waitFor();
+      await scheduler.wait(2000);
+      await screen.click();
+      await page.keyboard.type('for i in $(seq 1 6000); do echo "module $i passed"; sleep 0.02; done');
+      await page.keyboard.press('Enter');
+    },
+  },
+  long: {
+    reply: () => {
+      const start = `Starting the review now.\n\n${Array.from({ length: 50 }, (_, i) => section(200 + i)).join('\n\n')}\n\n`;
+      const rest = `${Array.from({ length: 11 }, (_, i) => section(100 + i)).join('\n\n')}\n\n${finalLine}`;
+      return paced(20, say([...start.match(/[\s\S]{1,1000}/g)!, ...rest.match(/[\s\S]{1,14}/g)!]));
+    },
+  },
+};
 
 async function measure(page: Page, devtools: CDPSession, file: string, act: () => Promise<void>, text = '') {
   await devtools.send('Performance.enable');
@@ -130,23 +202,26 @@ async function wheel(page: Page, devtools: CDPSession, ticks: number, deltaY: nu
   await Promise.all(sent);
 }
 
-async function scrollUp(page: Page, devtools: CDPSession) {
-  if (!oneGesture) return wheel(page, devtools, 150, -60);
+async function swipe(page: Page, devtools: CDPSession, yDistance: number, speed: number) {
   const box = await page.locator('.panes.chat-scroll').boundingBox();
   if (!box) throw new Error('No conversation to scroll');
   const point = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 3) };
   await page.mouse.move(point.x, point.y);
-  await devtools.send('Input.synthesizeScrollGesture', { ...point, yDistance: 9000, speed: 3600, gestureSourceType: 'mouse', preventFling: true });
+  await devtools.send('Input.synthesizeScrollGesture', { ...point, yDistance, speed, gestureSourceType: 'mouse', preventFling: true });
+}
+
+function scrollUp(page: Page, devtools: CDPSession) {
+  return oneGesture ? swipe(page, devtools, 9000, 3600) : wheel(page, devtools, 150, -60);
 }
 
 async function toBottom(page: Page, devtools: CDPSession) {
   await expect.poll(async () => {
-    await wheel(page, devtools, 4, 4000);
+    await (oneGesture ? swipe(page, devtools, -16_000, 32_000) : wheel(page, devtools, 4, 4000));
     return page.locator('.panes.chat-scroll').evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight);
   }).toBeLessThan(4);
 }
 
-async function journey(page: Page, session: Session, id: string, turns: number, name: string) {
+async function journey(page: Page, session: Session, id: string, turns: number, name: string, scene: Scene = {}) {
   const { model, server } = session;
   await page.locator(`[data-session-id="${id}"] .t`).click();
   await page.waitForURL(url => url.pathname.includes(id) || url.hash.includes(id));
@@ -157,6 +232,7 @@ async function journey(page: Page, session: Session, id: string, turns: number, 
     phases[phase] = await measure(page, devtools, `${name}-${phase}`, act, text);
   };
   try {
+    await scene.open?.(page, session);
     await scheduler.wait(1500);
     await run('rest', () => scheduler.wait(2000));
     await input(page).click();
@@ -169,7 +245,7 @@ async function journey(page: Page, session: Session, id: string, turns: number, 
 
     const before = model.requests('main').length;
     const steps = Array.from({ length: liveSteps }, (_, i) => read(LONG_SESSION_NOTES, { text: `Step ${i + 1} reads the notes again.` }));
-    model.script(...steps.map(step => paced(30, step)), streamed());
+    model.script(...steps.map(step => paced(30, step)), scene.reply?.() ?? streamed());
     await input(page).click();
     await page.keyboard.insertText('Review everything once more.');
     await run('steps', async () => {
@@ -215,13 +291,13 @@ async function prepare(session: Session) {
   for (let i = 0; i < 12; i++) await seed(session, `Earlier task ${i + 1}`, 'Done.');
 }
 
-async function visit(session: Session, side: string, entry: string, turns: number, round: number) {
+async function visit(session: Session, side: string, entry: string, turns: number, round: number, scene: Scene = {}) {
   const { server, model } = session;
   const { id } = await server.createSession({ title: `Review round ${round + 1} ${side}` });
-  await runTurns(server, model, { sessionId: id, from: 1, to: turns, turn: pastTurn });
+  await runTurns(server, model, { sessionId: id, from: 1, to: turns, turn: scene.turn ?? pastTurn });
   await server.restart();
   const name = `${side}-${turns}-${round}`;
-  const { phases, viewport } = await withRenderer({ ...session, entry }, page => journey(page, session, id, turns, name));
+  const { phases, viewport } = await withRenderer({ ...session, entry }, page => journey(page, session, id, turns, name, scene));
   if (directory) await writeFile(join(directory, `${name}.json`), JSON.stringify({ label: side, turns, round, injection, viewport, platform: process.platform, phases }));
   for (const [phase, { raw, ...row }] of Object.entries(phases)) {
     const shown = Object.fromEntries(Object.entries(row).map(([key, value]) => [key, Math.round(value * 10) / 10]));
@@ -252,7 +328,23 @@ it.skipIf(process.env['FEEL_ENV'] !== 'compare')('feels the same with the test a
   }
 }, 40 * 60_000);
 
-it.skipIf(process.env['FEEL_ENV'] === 'compare')('types, scrolls and follows a reply in conversations of several lengths', async () => {
+it.skipIf(process.env['FEEL_SCENES'] === undefined)('compares kinds of work with a plain conversation', async () => {
+  if (directory) await mkdir(directory, { recursive: true });
+  const names = process.env['FEEL_SCENES']!.split(',');
+  for (let round = 0; round < rounds; round++) {
+    for (const name of round % 2 ? names.toReversed() : names) {
+      const scene = scenes[name]!;
+      await withSession(current, async session => {
+        await prepare(session);
+        await scene.prepare?.(session);
+        await visit(session, name, current, lengths[0]!, round, scene);
+        for (const prompt of name === 'parallel' ? backgroundPrompts : []) expect(session.model.lane(`first user text includes ${JSON.stringify(prompt)}`).requests()[0]?.state).toMatch(/^(?:streaming|finished)$/);
+      }, { maxContextSize: 8_000_000, permission: 'yolo' }, userDefaults);
+    }
+  }
+}, 70 * 60_000);
+
+it.skipIf(process.env['FEEL_ENV'] === 'compare' || process.env['FEEL_SCENES'] !== undefined)('types, scrolls and follows a reply in conversations of several lengths', async () => {
   if (directory) await mkdir(directory, { recursive: true });
   for (const turns of lengths) {
     await withSession(current, async session => {

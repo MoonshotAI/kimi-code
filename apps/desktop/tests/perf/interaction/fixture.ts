@@ -4,6 +4,10 @@ import { createFakeModel, fakeModelConfig, say, type FakeModel, type FakeProvide
 
 import { offlineStubs } from '../../../../../tests/e2e/surfaces/offline';
 
+export interface WorkloadOptions extends FakeProviderOptions {
+  readonly permission?: 'yolo';
+}
+
 export interface Workload {
   readonly entry: string;
   readonly emitted: ReadonlyMap<number, readonly number[]>;
@@ -18,7 +22,7 @@ export interface Session extends Workload {
 
 export const current = kimiCliCommand('dist').entry;
 
-export async function withWorkload<T>(entry: string, run: (session: Workload) => Promise<T>, config: FakeProviderOptions = {}): Promise<T> {
+export async function withWorkload<T>(entry: string, run: (session: Workload) => Promise<T>, config: WorkloadOptions = {}): Promise<T> {
   const home = await createTestHome('interaction');
   const emitted = new Map<number, number[]>();
   const model = createFakeModel({
@@ -30,7 +34,8 @@ export async function withWorkload<T>(entry: string, run: (session: Workload) =>
   });
   try {
     await model.listen();
-    await writeKimiConfig(home.dataDir, fakeModelConfig(model, config));
+    const { permission, ...provider } = config;
+    await writeKimiConfig(home.dataDir, { ...fakeModelConfig(model, provider), defaultPermissionMode: permission });
     const result = await run({ home, model, emitted, entry });
     model.verify();
     return result;
@@ -43,7 +48,7 @@ export async function withWorkload<T>(entry: string, run: (session: Workload) =>
   }
 }
 
-export async function withSession<T>(entry: string, run: (session: Session) => Promise<T>, config: FakeProviderOptions = {}, env?: Session['env']) {
+export async function withSession<T>(entry: string, run: (session: Session) => Promise<T>, config: WorkloadOptions = {}, env?: Session['env']) {
   return withWorkload(entry, async workload => {
     const server = await KapProcess.start({
       home: workload.home,
