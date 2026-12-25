@@ -399,10 +399,10 @@ onUnmounted(() => {
 .sc-search {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1-5);
   height: var(--space-8);
-  padding: 0 var(--space-3);
-  margin-bottom: var(--space-3);
+  padding: 0 var(--space-3) 0 var(--space-2);
+  margin-bottom: var(--space-4);
   border: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
   border-radius: var(--radius-md);
   background: transparent;
@@ -412,7 +412,6 @@ onUnmounted(() => {
 }
 .sc-search:focus-within {
   border-color: var(--color-accent);
-  box-shadow: var(--p-focus-ring);
   color: var(--color-text-muted);
 }
 .sc-search input {
@@ -449,9 +448,9 @@ onUnmounted(() => {
   min-width: 148px;
   height: var(--space-8);
   padding: 0 var(--space-3);
-  border: var(--p-hairline) solid var(--color-accent);
+  border: 1px solid var(--color-accent);
   border-radius: var(--radius-md);
-  background: var(--color-surface-overlay);
+  background: var(--color-hover);
   color: var(--color-text);
   font-size: var(--text-base);
   line-height: 20px;
@@ -500,9 +499,13 @@ onUnmounted(() => {
   opacity: 1;
   pointer-events: auto;
 }
+.sc-actions :deep(.kw-icon) {
+  width: 18px;
+  height: 18px;
+}
 .sc-footer {
   display: flex;
-  justify-content: flex-end;
+  justify-content: flex-start;
   padding-top: var(--space-4);
 }
 </style>

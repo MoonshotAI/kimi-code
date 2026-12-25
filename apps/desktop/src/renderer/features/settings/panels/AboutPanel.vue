@@ -155,7 +155,7 @@ const checkResultText = computed(() => {
         :description="checkResultText || t('settings.checkUpdateHint')"
       >
         <template #trail>
-          <Button variant="secondary" size="xs" :disabled="checkingUpdate" @click="onCheckUpdate">
+          <Button variant="secondary" size="md" :disabled="checkingUpdate" @click="onCheckUpdate">
             {{ checkingUpdate ? t('settings.updateChecking') : t('settings.checkUpdateBtn') }}
           </Button>
         </template>
@@ -218,7 +218,7 @@ const checkResultText = computed(() => {
         :description="t('settings.exportLogHint')"
       >
         <template #trail>
-          <Button variant="secondary" size="xs" @click="exportLog">{{ t('settings.exportLogBtn') }}</Button>
+          <Button variant="secondary" size="md" @click="exportLog">{{ t('settings.exportLogBtn') }}</Button>
         </template>
       </SettingsRow>
     </SettingsSection>
@@ -249,7 +249,7 @@ const checkResultText = computed(() => {
             :tooltip="t('settings.userAgreement')"
             @click="openAgreement(USER_AGREEMENT_URL)"
           >
-            <Icon name="external-arrow" />
+            <Icon class="about-ext-icon" name="external-arrow" />
           </IconButton>
         </template>
       </SettingsRow>
@@ -261,7 +261,7 @@ const checkResultText = computed(() => {
             :tooltip="t('settings.privacyPolicy')"
             @click="openAgreement(PRIVACY_POLICY_URL)"
           >
-            <Icon name="external-arrow" />
+            <Icon class="about-ext-icon" name="external-arrow" />
           </IconButton>
         </template>
       </SettingsRow>
@@ -305,4 +305,5 @@ const checkResultText = computed(() => {
   box-shadow: var(--p-focus-ring);
 }
 .about-check { color: var(--color-success); }
+.about-ext-icon { width: 18px; height: 18px; }
 </style>
