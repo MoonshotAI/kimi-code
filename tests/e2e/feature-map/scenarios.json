@@ -95,6 +95,7 @@
     {"file": "config/disabled-project-skill-falls-back-to-extra-directory.spec.ts", "features": ["L16", "G10", "G34"]},
     {"file": "config/disabled-skill-name-blocks-all-copies.spec.ts", "features": ["G34"]},
     {"file": "config/skill-added-while-open-runs-after-reload.spec.ts", "features": ["T23", "T68"]},
+    {"file": "config/skill-arguments-reach-the-model-as-typed.spec.ts", "features": ["18", "A26", "K110", "T68"]},
     {"file": "config/product-skills-can-be-turned-off.spec.ts", "features": ["G02"]},
     {"file": "config/edited-project-instructions-reach-the-open-session.spec.ts", "features": ["G32"]},
     {"file": "config/external-config-changes-reach-the-session.spec.ts", "features": ["G32"]},

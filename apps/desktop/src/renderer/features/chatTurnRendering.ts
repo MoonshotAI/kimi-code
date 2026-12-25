@@ -11,7 +11,6 @@ export function userTurnDisplayText(turn: ChatTurn): string {
   }
   const skill = turn.skillActivation;
   if (skill !== undefined && !skillActivationHasPill(skill)) {
-    // The arguments of a skill say nothing about which skill ran: show its pill before them, as the bubble does.
     const pill = serializeMention({ kind: 'skill', name: skill.name, path: skill.path ?? '' });
     return skill.args ? `${pill} ${skill.args}` : pill;
   }

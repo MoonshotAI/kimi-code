@@ -35,7 +35,6 @@ export function skillActivationEditText(
   }
   const args = act.args ?? '';
   if (act.name.includes(' ') || (act.path !== undefined && act.path !== opts.defaultPath)) {
-    // `/skill:name` can express neither a spaced name nor a variant's path; only a pill can.
     if (!opts.revivePill) return null;
     const linked = serializeMention({ kind: 'skill', name: act.name, path: act.path ?? '' });
     return args.length > 0 ? `${linked} ${args}` : linked;
@@ -43,9 +42,6 @@ export function skillActivationEditText(
   return `/skill:${act.name}${args.length > 0 ? ` ${args}` : ''}`;
 }
 
-// The pill that opens a message is how the user picked the skill. The skill
-// fills `$0`, `$1` and its named arguments from what follows, as it does after
-// a typed `/skill:name`.
 export function skillArgsAfterLeadingPill(args: string | undefined, skill: SkillRef): string | undefined {
   if (args === undefined) return undefined;
   const [first] = parseMentionLinks(args);

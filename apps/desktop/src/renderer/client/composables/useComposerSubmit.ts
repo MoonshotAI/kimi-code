@@ -12,6 +12,7 @@ import {
 } from '../lib';
 import type { useComposerAttachments } from './useComposerAttachments';
 import type { useSubmitDecision } from './useSubmitDecision';
+import type { CommandPayload } from './useComposerCommands';
 
 export interface ComposerSubmitPayload {
   text: string;
@@ -34,19 +35,7 @@ export interface ComposerSteerPayload {
   skills?: { name: string; path?: string }[];
 }
 
-export interface ComposerCommandPayload {
-  cmd: string;
-  attachments: PromptAttachment[];
-  restoreText?: string;
-  skillName?: string;
-  skillPath?: string;
-  skillPicked?: boolean;
-  restoreEntries?: AttachmentEntry[];
-  snapshot?: ComposerDocumentSnapshot;
-  editText?: string;
-  delivery?: 'steer' | 'queue';
-  preserveDraft?: boolean;
-}
+export type ComposerCommandPayload = CommandPayload;
 
 type AttachmentParts = Pick<
   ReturnType<typeof useComposerAttachments>,
