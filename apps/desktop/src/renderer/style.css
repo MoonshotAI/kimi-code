@@ -1,4 +1,4 @@
-@import '@moonshot-ai/app-ui/style.css';
+@import './ui/style.css';
 
 /* ---- Minimal reset (replaces Tailwind preflight) ----
    Just enough normalization so UA defaults don't leak through; the app's own
@@ -486,7 +486,6 @@ body {
   --anim-rive-spin: 416.7ms;
   --anim-leftbar: 533.3ms;
   --anim-leftbar-shrink: 200ms;
-  --anim-ext-plug: 480ms;
 }
 
 /* Sidebar toggle: on hover the divider shrinks and the arrow flies in. */
@@ -631,21 +630,6 @@ button:hover #af-p1 {
   76% { transform: rotate(84.2633deg) scale(1.09046); }
   88% { transform: rotate(88.52deg) scale(1.04535); }
   100% { transform: rotate(90deg); }
-}
-
-/* Plugins sidebar entry: on hover the plug nudges forward along its 45°
-   axis with a slight swell, holds briefly, then settles back. */
-#ext-plug {
-  transform-box: view-box;
-  transform-origin: 12px 12px;
-}
-.extensions-entry:hover #ext-plug {
-  animation: ext-plug-push var(--anim-ext-plug) linear 1 forwards;
-}
-@keyframes ext-plug-push {
-  0% { transform: translate(0, 0) scale(1); animation-timing-function: cubic-bezier(0.2, 0.9, 0.2, 1); }
-  16%, 74% { transform: translate(1.5px, -1.5px) scale(1.055); animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
-  100% { transform: translate(0, 0) scale(1); }
 }
 
 html[data-menu-open],

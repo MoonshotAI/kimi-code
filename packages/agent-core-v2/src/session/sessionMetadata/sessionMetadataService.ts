@@ -4,10 +4,11 @@ import { ILogService } from '#/_base/log/log';
 import { Error2, ErrorCodes } from '#/errors';
 import { defineState } from '#/state/state';
 import { ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
-import { buildSessionSummary } from '#/app/sessionIndex/sessionIndexSource';
+import { buildSessionSummary, parseAdditionalDirs } from '#/app/sessionIndex/sessionIndexSource';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { initialVisibility, parseClientKind, parseVisibility, type VisibilityClientKind } from '#/app/clientKind/clientKind';
 import { IProjectService } from '#/app/project/project';
+import { ISessionAdmission } from '#/app/sessionAdmission/sessionAdmission';
 import { sessionIndexLine } from '#/app/project/projectAlias';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
@@ -88,6 +89,7 @@ export class SessionMetadata extends Service implements ISessionMetadata {
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IProjectService private readonly projects: IProjectService,
     @IAppendLogStore private readonly appendLogStore: IAppendLogStore,
+    @ISessionAdmission private readonly admission: ISessionAdmission,
   ) {
     super();
     this._register({
@@ -287,6 +289,7 @@ export class SessionMetadata extends Service implements ISessionMetadata {
       shouldWrite: () => {
         const existing = this.data.agents?.[agentId];
         if (existing !== undefined && agentMetaEquals(existing, meta)) return false;
+        if (this.admission.isLockLeaseSuspended(this.ctx.sessionId)) return false;
         if (this.sessionLocks.tryHold(this.ctx.sessionId)) return true;
         this.log.warn(
           'session metadata agent registration skipped; session is in use by another client',
@@ -320,6 +323,7 @@ export class SessionMetadata extends Service implements ISessionMetadata {
     const write = async () => {
       await this.ready;
       if (this.disposed) return options?.onDisposed?.();
+      if (this.admission.isLockLeaseSuspended(this.ctx.sessionId)) return undefined;
       if (options?.shouldWrite?.() === false) return;
       this.sessionLocks.hold(this.ctx.sessionId);
       const lease = this.sessionLocks.lease(this.ctx.sessionId);
@@ -356,6 +360,7 @@ export class SessionMetadata extends Service implements ISessionMetadata {
           cwd: this.effectiveCwd,
           environmentId: this.data.environmentId,
           environmentCwd: this.data.environmentCwd,
+          additionalDirs: this.data.additionalDirs,
           title: this.data.title,
           lastPrompt: this.data.lastPrompt,
           createdAt: this.data.createdAt,
@@ -476,6 +481,7 @@ export function normalizeSessionMeta(raw: SessionMeta, sessionId: string): Sessi
     createdAt: toEpochMs(legacyCreatedAt),
     updatedAt: toEpochMs(legacyUpdatedAt),
     archived: clean.archived === true,
+    additionalDirs: parseAdditionalDirs(clean.additionalDirs),
     clientKind: parseClientKind(clean.clientKind),
     visibility: parseVisibility(clean.visibility),
     kimiProjectId: typeof clean.kimiProjectId === 'string' && clean.kimiProjectId.length > 0 ? clean.kimiProjectId : undefined,

@@ -423,7 +423,8 @@ describe('progressive tool disclosure end-to-end', () => {
           const secondWire = model.requests('main')[1]!;
           expect(secondWire.view.tools).toEqual(firstTools);
           expect(toolNames(secondWire.view.tools)).not.toContain('select_tools');
-          expect(viewText(secondWire)).toContain(`<tools_added>\n${MCP_ALPHA}\n</tools_added>`);
+          expect(viewText(secondWire)).toContain(`<tools_unavailable>\n${MCP_ALPHA}\n</tools_unavailable>`);
+          expect(viewText(secondWire)).not.toContain('<tools_added>');
           expect(viewText(secondWire)).toContain('The available tools changed during this session.');
           expect(viewText(secondWire)).not.toContain('Use the select_tools tool');
         } finally {
@@ -1217,7 +1218,8 @@ describe('runtime MCP server lifecycle', () => {
         const staticRequest = model.requests('main')[1]!;
         expect(staticRequest.view.tools).toEqual(frozenTools);
         expect(toolNames(staticRequest.view.tools)).not.toContain('mcp__late__echo');
-        expect(viewText(staticRequest)).toContain('<tools_added>\nmcp__late__echo\n</tools_added>');
+        expect(viewText(staticRequest)).toContain('<tools_unavailable>\nmcp__late__echo\n</tools_unavailable>');
+        expect(viewText(staticRequest)).not.toContain('<tools_added>');
         expect(viewText(staticRequest)).toContain('Do not call select_tools.');
 
         await manager.markRemoved('boot');

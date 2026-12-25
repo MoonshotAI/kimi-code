@@ -257,8 +257,8 @@ entries:
     promise: keeps
     coverage:
       - kind: engine
-        test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
-        case: keeps the tool list when the subagent model pool changes between turns, and announces the new pool without resending the Agent description
+        test: packages/agent-core-v2/test/integration/conversation/stable-tools.test.ts
+        case: the subagents get another model
       - kind: engine
         test: packages/agent-core-v2/test/harness/subagent-resume.test.ts
         case: resumes a child with its own history and original model after the default changes
@@ -268,22 +268,22 @@ entries:
     promise: keeps
     coverage:
       - kind: engine
-        test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
-        case: keeps the Read tool description when the Read limits change between turns, without a description reminder
+        test: packages/agent-core-v2/test/integration/conversation/stable-tools.test.ts
+        case: the limits for reading files change
       - kind: engine
-        test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
-        case: keeps the tool list when a tool is disabled and enabled again in the configuration
+        test: packages/agent-core-v2/test/integration/conversation/stable-tools.test.ts
+        case: a tool the user turned off stays in the list but does not run until it is turned on again
 
   - id: B12
     operation: A catalog refresh changes thinking support, the context window, or image/video input without changing the tool list
     promise: keeps
     coverage:
       - kind: engine
-        test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
-        case: keeps the prefix when a model catalog refresh changes the thinking support or the context window of the session model
+        test: packages/agent-core-v2/test/integration/conversation/stable-tools.test.ts
+        case: a smaller context window shortens the answers the model may give
       - kind: engine
-        test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
-        case: keeps the tool list when a model catalog refresh gives the session model
+        test: packages/agent-core-v2/test/integration/conversation/stable-tools.test.ts
+        case: the model learns to see pictures
 
   - id: B13
     operation: A catalog refresh adds select_tools to the session model's tool list
@@ -293,8 +293,8 @@ entries:
       reason: a model catalog refresh added a tool to the request
     coverage:
       - kind: engine
-        test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
-        case: breaks the prefix once when a catalog refresh adds select_tools for dynamically_loaded_tools
+        test: packages/agent-core-v2/test/integration/conversation/stable-tools.test.ts
+        case: a model that learns to load tools gets one more tool, and only once
 
   - id: C1
     operation: An MCP server adds a tool in the middle of a session
@@ -368,8 +368,8 @@ entries:
     promise: keeps
     coverage:
       - kind: engine
-        test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
-        case: keeps the tool list when a user tool is registered or removed between turns, and tells the model each time
+        test: packages/agent-core-v2/test/integration/conversation/stable-tools.test.ts
+        case: the client brings tools and takes one away
 
   - id: C10
     operation: External hooks block a tool call, change what it returns or add context to a prompt, then the conversation goes on across a restart
@@ -594,6 +594,11 @@ sources:
     name: agent-media-tools
     affects: request
     entries: [B3, B13, C8]
+
+  - kind: resolver
+    name: bash-tool-schema
+    affects: request
+    gap: Removes the deprecated disable_timeout field from persisted Bash schemas on resume; new sessions already lack this field. No dedicated cache scenario exercises the one-time legacy schema rewrite.
 
   - kind: resolver
     name: agent-request-metadata

@@ -112,7 +112,8 @@ export function readTodoItems(handle: IAgentScopeHandle): TodoItemState[] {
 }
 
 export function readQueueItems(handle: IAgentScopeHandle): QueuedInput[] {
-  const loop = optionalService(handle, IAgentLoopService)?.loop;
+  const service = optionalService(handle, IAgentLoopService);
+  const loop = service?.loop;
   if (loop === undefined) return [];
   return loop.state.inbox.normal.flatMap((message): QueuedInput[] => {
     const promptId = text(message.attributes?.promptId);
@@ -129,6 +130,7 @@ export function readQueueItems(handle: IAgentScopeHandle): QueuedInput[] {
     const clientMetadata = (user ?? activated)?.clientMetadata?.[0];
     const userMessageId = text(typeof message.attributes?.userMessageId === 'string' ? message.attributes.userMessageId : undefined);
     const createdAt = text(typeof message.attributes?.createdAt === 'string' ? message.attributes.createdAt : undefined);
+    const steer = service?.queuedSteerState?.(promptId);
     return [{
       prompt_id: promptId,
       user_message_id: userMessageId ?? promptId,
@@ -138,6 +140,7 @@ export function readQueueItems(handle: IAgentScopeHandle): QueuedInput[] {
       ...(skills === undefined || skills.length === 0 ? {} : { skills }),
       ...(clientMetadata === undefined ? {} : { client_metadata: clientMetadata }),
       created_at: createdAt ?? new Date().toISOString(),
+      ...(steer === undefined ? {} : { steer }),
     }];
   });
 }

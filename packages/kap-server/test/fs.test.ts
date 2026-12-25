@@ -3,14 +3,14 @@ import { Error2, ErrorCodes, IEnvironmentService, ISessionContext, ISessionManag
 import { encodeWorkDirKey } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { IProjectPermissionRulesService } from '@moonshot-ai/agent-core-v2/agent/permissionRules/projectPermissionRules';
 import { IProjectPersistence } from '@moonshot-ai/agent-core-v2/app/project/projectPersistence';
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join, sep } from 'node:path';
 import { HostFileSystem } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostFsService';
 import { HostProcessService } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostProcessService';
 import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
 import type { EnvironmentCapability } from '@moonshot-ai/agent-core-v2/environment/environment';
-import { createGitRepository, createGitWorktree, removeDirectory, shortPathOf, slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { createGitRepository, createGitWorktree, gitOutput, programStandIn, removeDirectory, shortPathOf, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { ErrorCode } from '../src/protocol/error-codes';
 import { sendMappedError } from '../src/routes/fs';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -39,6 +39,21 @@ interface FsEntryWire {
   etag?: string;
   mime?: string;
   is_directory?: boolean;
+}
+
+const ACCESS_DENIED = process.platform === 'win32' ? 'EPERM' : 'EACCES';
+
+async function denyAccess(path: string): Promise<() => Promise<void>> {
+  if (process.platform !== 'win32') {
+    const { mode } = await stat(path);
+    await chmod(path, 0o000);
+    return () => chmod(path, mode);
+  }
+  const user = execFileSync('whoami', { encoding: 'utf8' }).trim();
+  execFileSync('icacls', [path, '/deny', `${user}:(RX)`]);
+  return async () => {
+    execFileSync('icacls', [path, '/remove:d', user]);
+  };
 }
 
 const directoryLinkTypes = process.platform === 'win32' ? (['dir', 'junction'] as const) : (['dir'] as const);
@@ -336,17 +351,18 @@ describe('server-v2 /api/v1 fs routes', () => {
     expect(body.code).toBe(ErrorCode.FS_IS_DIRECTORY);
   });
 
-  it.skipIf(process.platform === 'win32')('fs:read maps a permission-denied host error to FS_PERMISSION_DENIED', async () => {
+  it('fs:read maps a permission-denied host error to FS_PERMISSION_DENIED', async () => {
     if (process.getuid?.() === 0) return;
     const file = join(work!, 'locked.txt');
     await writeFile(file, 'secret');
-    await chmod(file, 0o000);
+    const allowAccess = await denyAccess(file);
     try {
+      await expect(readFile(file)).rejects.toMatchObject({ code: ACCESS_DENIED });
       const id = await createSession();
       const body = await postFs<null>(id, 'read', { path: 'locked.txt' });
       expect(body.code).toBe(ErrorCode.FS_PERMISSION_DENIED);
     } finally {
-      await chmod(file, 0o644);
+      await allowAccess();
     }
   });
 
@@ -653,6 +669,29 @@ describe('server-v2 /api/v1 fs routes', () => {
     expect(body.code).toBe(ErrorCode.SESSION_NOT_FOUND);
   });
 
+  it('searches without starting an rg or fd that lies in the project folder', async () => {
+    const outside = await mkdtemp(join(tmpdir(), 'kimi-server-v2-started-'));
+    onTestFinished(() => removeDirectory(outside));
+    const started = join(outside, 'started.txt');
+    for (const name of ['rg', 'fd', 'fdfind']) {
+      await programStandIn(work!, name, `import { appendFileSync } from 'node:fs'; appendFileSync(${JSON.stringify(started)}, '${name}\\n');`);
+    }
+    await writeFile(join(work!, 'notes.txt'), 'a needle here');
+    const id = await createSession();
+
+    const found = await postFs<{ files: Array<{ path: string }> }>(id, 'grep', { pattern: 'needle here' });
+    const suggestion = await fetch(`${base}/api/v1/fs:suggest`, {
+      method: 'POST',
+      headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ roots: [work], query: 'notes' }),
+    } as never);
+    const suggested = (await suggestion.json()) as Envelope<{ items: Array<{ path: string }> }>;
+
+    expect(found.data.files.map((file) => file.path)).toEqual(['notes.txt']);
+    expect(suggested.data.items.map((item) => item.path)).toContain('notes.txt');
+    await expect(readFile(started, 'utf8')).rejects.toThrow('ENOENT');
+  }, 60_000);
+
   it('fs:grep finds matching lines', async () => {
     await writeFile(join(work!, 'a.txt'), 'hello world\nfoo bar\n');
     const id = await createSession();
@@ -669,7 +708,31 @@ describe('server-v2 /api/v1 fs routes', () => {
     const id = await createSession();
     const body = await postFs<null>(id, 'git_status', {});
     expect(body.code).toBe(ErrorCode.FS_GIT_UNAVAILABLE);
+    expect(body.details).toEqual({ reason: 'not_a_repository' });
   });
+
+  it('fs:git_status keeps the code and names the reason when git cannot read the repository', async () => {
+    git(work!, 'init', '-b', 'main');
+    await writeFile(join(work!, 'a.txt'), 'one\n');
+    git(work!, 'add', '-A');
+    await writeFile(join(work!, '.git', 'index'), 'broken');
+    const id = await createSession();
+    const body = await postFs<null>(id, 'git_status', {});
+    expect(body.code).toBe(ErrorCode.FS_GIT_UNAVAILABLE);
+    expect(body.details).toEqual({ reason: 'git_failed' });
+  });
+
+  it.runIf(process.platform === 'win32')('fs:git_status runs the installed Git in a folder that holds its own git.exe', async () => {
+    git(work!, 'init', '-b', 'main');
+    await copyFile(join(process.env['SystemRoot']!, 'System32', 'hostname.exe'), join(work!, 'git.exe'));
+    const id = await createWorkspaceSession(work!, []);
+
+    const status = await postFs<{ branch: string; entries: Record<string, string> }>(id, 'git_status', { root: work, include_untracked: true });
+
+    expect(status.code).toBe(0);
+    expect(status.data.branch).toBe('main');
+    expect(status.data.entries).toEqual({ 'git.exe': 'untracked' });
+  }, 20000);
 
   it('fs:git_status selects and scopes an additional root', async () => {
     const extra = await mkdtemp(join(tmpdir(), 'kimi-server-v2-fs-extra-'));
@@ -772,6 +835,88 @@ describe('server-v2 /api/v1 fs routes', () => {
     expect(prBatch.data.statuses).toEqual({
       [work!]: { pull_request_status: status.data.pull_request_status },
     });
+  }, 20000);
+
+  it('serves read-only changes review details, revision file lists and scoped diffs on demand', async () => {
+    await createGitRepository(work!, { files: { 'a.txt': 'one\ntwo\nthree\n' } });
+    git(work!, 'branch', 'base-ref');
+    git(work!, 'checkout', '-q', '-b', 'feature');
+    await writeFile(join(work!, 'a.txt'), 'one\nTWO\nthree\n');
+    git(work!, 'add', 'a.txt');
+    gitOutput(work!, 'commit', '-m', 'feat: second');
+    const headSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: work! }).toString().trim();
+
+    await writeFile(join(work!, 'a.txt'), 'one\nTWO\nthree\nstaged\n');
+    git(work!, 'add', 'a.txt');
+    await writeFile(join(work!, 'a.txt'), 'one\nTWO\nthree\nstaged\nunstaged\n');
+    const id = await createSession();
+
+    const plain = await postFs<Record<string, unknown>>(id, 'git_status', { include_pull_request: false });
+    expect(plain.code).toBe(0);
+    expect(plain.data).not.toHaveProperty('files');
+    expect(plain.data).not.toHaveProperty('commits');
+    expect(plain.data).not.toHaveProperty('refs');
+    expect(plain.data).not.toHaveProperty('operation');
+    expect(plain.data).not.toHaveProperty('revision');
+
+    const detailed = await postFs<{
+      branch: string;
+      files?: Array<{ path: string; index_status: string; worktree_status: string; staged_stats?: { additions: number; deletions: number }; unstaged_stats?: { additions: number; deletions: number } }>;
+      operation?: unknown;
+      commits?: Array<{ sha: string; short_sha: string; subject: string }>;
+      refs?: Array<{ name: string; full_name: string; kind: string }>;
+    }>(id, 'git_status', {
+      include_pull_request: false,
+      include_file_details: true,
+      include_repo_operation: true,
+      commit_limit: 5,
+      include_refs: true,
+    });
+    expect(detailed.code).toBe(0);
+    expect(detailed.data.branch).toBe('feature');
+    expect(detailed.data.operation).toBeNull();
+    expect(detailed.data.files).toEqual([
+      {
+        path: 'a.txt',
+        index_status: 'modified',
+        worktree_status: 'modified',
+        staged_stats: { additions: 1, deletions: 0 },
+        unstaged_stats: { additions: 1, deletions: 0 },
+        uncommitted_stats: { additions: 2, deletions: 0 },
+      },
+    ]);
+    expect(detailed.data.commits?.[0]).toMatchObject({ sha: headSha, subject: 'feat: second' });
+    expect(detailed.data.refs?.map((ref) => ref.name).toSorted()).toEqual(['base-ref', 'feature', 'main']);
+
+    const commitRevision = await postFs<{
+      revision?: { files: Array<{ path: string; index_status: string }>; commit?: { sha: string; subject: string } };
+    }>(id, 'git_status', { revision: { scope: 'commit', ref: headSha } });
+    expect(commitRevision.code).toBe(0);
+    expect(commitRevision.data.revision?.commit).toMatchObject({ sha: headSha, subject: 'feat: second' });
+    expect(commitRevision.data.revision?.files).toMatchObject([{ path: 'a.txt', index_status: 'modified' }]);
+
+    const branchRevision = await postFs<{
+      revision?: { merge_base?: string; base?: string; files: Array<{ path: string }> };
+    }>(id, 'git_status', { revision: { scope: 'branch', base: 'base-ref' } });
+    expect(branchRevision.code).toBe(0);
+    expect(branchRevision.data.revision?.merge_base).toBe(
+      execFileSync('git', ['rev-parse', 'base-ref'], { cwd: work! }).toString().trim(),
+    );
+    expect(branchRevision.data.revision?.files.map((file) => file.path)).toEqual(['a.txt']);
+
+    const stagedDiff = await postFs<{ diff: string }>(id, 'diff', { path: 'a.txt', scope: 'staged' });
+    const unstagedDiff = await postFs<{ diff: string }>(id, 'diff', { path: 'a.txt', scope: 'unstaged' });
+    const commitDiff = await postFs<{ diff: string }>(id, 'diff', { path: 'a.txt', scope: 'commit', ref: headSha });
+    const branchDiff = await postFs<{ diff: string }>(id, 'diff', { path: 'a.txt', scope: 'branch', base: 'base-ref' });
+
+    expect(stagedDiff.data.diff).toContain('+staged');
+    expect(stagedDiff.data.diff).not.toContain('+unstaged');
+    expect(unstagedDiff.data.diff).toContain('+unstaged');
+    expect(unstagedDiff.data.diff).not.toContain('+staged');
+    expect(commitDiff.data.diff).toContain('+TWO');
+    expect(commitDiff.data.diff).not.toContain('+staged');
+    expect(branchDiff.data.diff).toContain('+TWO');
+    expect(branchDiff.data.diff).toContain('+unstaged');
   }, 20000);
 
   it('tells a directory that no longer exists apart from one that is not a repository', async () => {
@@ -936,6 +1081,159 @@ describe('server-v2 /api/v1 fs routes', () => {
     expect(body.code).toBe(ErrorCode.VALIDATION_FAILED);
   });
 
+  it.each([
+    { action: 'list', body: { depth: 0 }, path: 'depth' },
+    { action: 'list', body: { limit: 1001 }, path: 'limit' },
+    { action: 'read', body: {}, path: 'path' },
+    { action: 'read', body: { path: 'a.txt', length: 10_485_761 }, path: 'length' },
+    { action: 'list_many', body: { paths: [] }, path: 'paths' },
+    { action: 'stat', body: { path: '' }, path: 'path' },
+    { action: 'stat_many', body: { paths: ['a.txt', ''] }, path: 'paths.1' },
+    { action: 'mkdir', body: { path: 'new', recursive: 'yes' }, path: 'recursive' },
+    { action: 'search', body: { query: 'a', limit: 0 }, path: 'limit' },
+    { action: 'grep', body: { pattern: '' }, path: 'pattern' },
+    { action: 'git_status', body: { root: '' }, path: 'root' },
+    { action: 'git_status:batch', body: { roots: Array.from({ length: 33 }, (_, index) => `r${index}`) }, path: 'roots' },
+    { action: 'pull_request', body: { root: 1 }, path: 'root' },
+    { action: 'pull_request:batch', body: {}, path: 'roots' },
+    { action: 'diff', body: {}, path: 'path' },
+    { action: 'open', body: {}, path: 'path' },
+    { action: 'open-in', body: { path: 'a.txt', app_id: 'no-such-app' }, path: 'app_id' },
+    { action: 'reveal', body: { path: '' }, path: 'path' },
+  ])('fs:$action names the field that a client sent wrong ($path)', async ({ action, body, path }) => {
+    await writeFile(join(work!, 'a.txt'), 'hello');
+    const id = await createSession();
+    const rejected = await postFs<null>(id, action, body);
+    expect(rejected.code).toBe(ErrorCode.VALIDATION_FAILED);
+    expect(rejected.data).toBeNull();
+    expect(rejected.msg).toMatch(new RegExp(`^${path}: .+`));
+    expect(rejected.details).toEqual([expect.objectContaining({ path })]);
+    expect(await readdir(work!)).toEqual(['a.txt']);
+  });
+
+  it('fs:list_many lists every requested directory and reports the ones it could not list', async () => {
+    await mkdir(join(work!, 'one'));
+    await mkdir(join(work!, 'two'));
+    await writeFile(join(work!, 'one', 'a.txt'), 'a');
+    await writeFile(join(work!, 'one', 'b.txt'), 'b');
+    await writeFile(join(work!, 'two', 'c.txt'), 'c');
+    const id = await createSession();
+    const listed = await postFs<{
+      results: Record<string, FsEntryWire[]>;
+      truncated_paths?: string[];
+      partial_errors?: Record<string, { code: number; msg: string }>;
+    }>(id, 'list_many', { paths: ['one', 'two', 'gone'], limit: 1 });
+    expect(listed.code).toBe(0);
+    expect(Object.fromEntries(Object.entries(listed.data.results).map(([path, items]) => [path, items.map((item) => item.path)]))).toEqual({
+      one: ['one/a.txt'],
+      two: ['two/c.txt'],
+    });
+    expect(listed.data.truncated_paths).toEqual(['one']);
+    expect(Object.entries(listed.data.partial_errors ?? {}).map(([path, error]) => [path, error.code])).toEqual([
+      ['gone', ErrorCode.FS_PATH_NOT_FOUND],
+    ]);
+    expect((await postFs<null>(id, 'list_many', { paths: ['one', '../outside'] })).code).toBe(ErrorCode.FS_PATH_ESCAPES_SESSION);
+  });
+
+  it('fs:list returns names in the requested order and says when more entries were left out', async () => {
+    for (const name of ['b.txt', 'a.txt', 'c.txt']) await writeFile(join(work!, name), name);
+    await mkdir(join(work!, 'z-dir'));
+    const id = await createSession();
+    const names = async (body: object) => {
+      const listed = await postFs<{ items: FsEntryWire[]; truncated: boolean }>(id, 'list', body);
+      expect(listed.code).toBe(0);
+      return { names: listed.data.items.map((item) => item.name), truncated: listed.data.truncated };
+    };
+    expect(await names({})).toEqual({ names: ['z-dir', 'a.txt', 'b.txt', 'c.txt'], truncated: false });
+    expect(await names({ sort: 'name_asc' })).toEqual({ names: ['a.txt', 'b.txt', 'c.txt', 'z-dir'], truncated: false });
+    expect(await names({ sort: 'name_desc', limit: 2 })).toEqual({ names: ['z-dir', 'c.txt'], truncated: true });
+  });
+
+  it('fs:read refuses a file above the size limit and binary content asked for as text', async () => {
+    await writeFile(join(work!, 'huge.log'), Buffer.alloc(10 * 1024 * 1024 + 1, 'a'));
+    const image = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02, 0xff]);
+    await writeFile(join(work!, 'image.png'), image);
+    const id = await createSession();
+    const huge = await postFs<null>(id, 'read', { path: 'huge.log' });
+    expect(huge.code).toBe(ErrorCode.FS_TOO_LARGE);
+    expect(huge.msg).toContain('huge.log');
+    expect((await postFs<null>(id, 'read', { path: 'image.png', encoding: 'utf-8' })).code).toBe(ErrorCode.FS_IS_BINARY);
+    const auto = await postFs<{ content: string; encoding: string; is_binary: boolean }>(id, 'read', { path: 'image.png' });
+    expect(auto.data).toMatchObject({ encoding: 'base64', is_binary: true, content: image.toString('base64') });
+  });
+
+  it('fs:mkdir refuses a directory whose parent does not exist unless parents are requested', async () => {
+    const id = await createSession();
+    expect((await postFs<null>(id, 'mkdir', { path: 'missing/child' })).code).toBe(ErrorCode.FS_PATH_NOT_FOUND);
+    expect(await readdir(work!)).toEqual([]);
+    const made = await postFs<FsEntryWire>(id, 'mkdir', { path: 'missing/child', recursive: true });
+    expect(made.data).toMatchObject({ path: 'missing/child', kind: 'directory' });
+    expect((await stat(join(work!, 'missing', 'child'))).isDirectory()).toBe(true);
+  });
+
+  it('resumes an interrupted download and skips a file the client already has', async () => {
+    await writeFile(join(work!, 'data.bin'), '0123456789');
+    const id = await createSession();
+    const url = `${base}/api/v1/sessions/${id}/fs/data.bin:download`;
+    const download = (headers: Record<string, string>) =>
+      fetch(url, { headers: authHeaders(server as RunningServer, headers) } as never);
+
+    const full = await download({});
+    expect(full.status).toBe(200);
+    expect(full.headers.get('content-length')).toBe('10');
+    expect(await full.text()).toBe('0123456789');
+    const etag = full.headers.get('etag')!;
+    expect(etag).not.toBe('');
+
+    for (const [range, contentRange, text] of [
+      ['bytes=4-', 'bytes 4-9/10', '456789'],
+      ['bytes=2-3', 'bytes 2-3/10', '23'],
+      ['bytes=-3', 'bytes 7-9/10', '789'],
+      ['bytes=8-99', 'bytes 8-9/10', '89'],
+    ] as const) {
+      const part = await download({ range });
+      expect(part.status, range).toBe(206);
+      expect(part.headers.get('content-range'), range).toBe(contentRange);
+      expect(part.headers.get('content-length'), range).toBe(String(text.length));
+      expect(await part.text(), range).toBe(text);
+    }
+
+    const cached = await download({ 'if-none-match': etag });
+    expect(cached.status).toBe(304);
+    expect(cached.headers.get('etag')).toBe(etag);
+    expect(await cached.text()).toBe('');
+
+    await writeFile(join(work!, 'data.bin'), 'changed content');
+    const changed = await download({ 'if-none-match': etag });
+    expect(changed.status).toBe(200);
+    expect(await changed.text()).toBe('changed content');
+  });
+
+  it('answers a file link without the download action with an error instead of the file', async () => {
+    await writeFile(join(work!, 'a.txt'), 'hello');
+    const id = await createSession();
+    const res = await fetch(`${base}/api/v1/sessions/${id}/fs/a.txt`, { headers: authHeaders(server as RunningServer) } as never);
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as Envelope<null>).code).toBe(ErrorCode.VALIDATION_FAILED);
+  });
+
+  it.each([
+    [ErrorCodes.FS_TOO_MANY_RESULTS, ErrorCode.FS_TOO_MANY_RESULTS],
+    [ErrorCodes.FS_GREP_TIMEOUT, ErrorCode.FS_GREP_TIMEOUT],
+    [ErrorCodes.OS_FS_NOT_FOUND, ErrorCode.FS_PATH_NOT_FOUND],
+    [ErrorCodes.OS_FS_NOT_DIRECTORY, ErrorCode.FS_PATH_NOT_FOUND],
+    [ErrorCodes.OS_FS_IS_DIRECTORY, ErrorCode.FS_IS_DIRECTORY],
+    [ErrorCodes.OS_FS_ALREADY_EXISTS, ErrorCode.FS_ALREADY_EXISTS],
+    [ErrorCodes.WIRE_VERSION_TOO_LOW, ErrorCode.WIRE_VERSION_TOO_LOW],
+    [ErrorCodes.INTERNAL, ErrorCode.INTERNAL_ERROR],
+  ])('reports %s from the file service as protocol code %i', async (thrown, code) => {
+    const id = await createSession();
+    const failing = vi.spyOn(ProjectFsService.prototype, 'stat').mockRejectedValue(new Error2(thrown, 'the file service failed'));
+    onTestFinished(() => failing.mockRestore());
+    const body = await postFs<null>(id, 'stat', { path: 'a.txt' });
+    expect({ code: body.code, msg: body.msg, data: body.data }).toEqual({ code, msg: 'the file service failed', data: null });
+  });
+
   it('maps an unknown session to SESSION_NOT_FOUND', async () => {
     const body = await postFs<null>('does-not-exist', 'stat', { path: 'a.txt' });
     expect(body.code).toBe(ErrorCode.SESSION_NOT_FOUND);
@@ -1075,16 +1373,17 @@ describe('server-v2 /api/v1 fs routes', () => {
     expect(missing.code).toBe(ErrorCode.FS_PATH_NOT_FOUND);
   });
 
-  it.skipIf(process.platform === 'win32')('workspace fs:list maps permission errors to FS_PERMISSION_DENIED', async () => {
+  it('workspace fs:list maps permission errors to FS_PERMISSION_DENIED', async () => {
     if (process.getuid?.() === 0) return;
     const blocked = join(work!, 'blocked');
     await mkdir(blocked);
-    await chmod(blocked, 0o000);
+    const allowAccess = await denyAccess(blocked);
     try {
+      await expect(readdir(blocked)).rejects.toMatchObject({ code: ACCESS_DENIED });
       const body = await postWorkspaceList<null>({ workspace: blocked });
       expect(body.code).toBe(ErrorCode.FS_PERMISSION_DENIED);
     } finally {
-      await chmod(blocked, 0o755);
+      await allowAccess();
     }
   });
 

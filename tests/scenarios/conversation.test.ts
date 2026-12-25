@@ -72,7 +72,7 @@ describe('conversation over KAP', () => {
     expect(model.request(0)).toMatchObject({ lane: 'main', firstUserText: 'hi', metadata: { agentRole: 'main', stepReason: 'turn_start' } });
   });
 
-  test('reports the model behind each step in the step metrics of its last item', async ({ kap, model }) => {
+  test('reports the provider, protocol, and model behind each step in its last item', async ({ kap, model }) => {
     model.script(bash('echo hi'), say('done'));
     const session = await kap.createSession();
 
@@ -82,8 +82,8 @@ describe('conversation over KAP', () => {
     const items = (await kap.turns(session.id))[0]?.items ?? [];
     const debugged = items.filter((item) => item['debug'] !== undefined).map((item) => [item.type, item['debug']]);
     expect(debugged).toEqual([
-      ['tool_call', expect.objectContaining({ provider: 'openai', model: 'testkit-model' })],
-      ['assistant_message', expect.objectContaining({ provider: 'openai', model: 'testkit-model' })],
+      ['tool_call', expect.objectContaining({ provider: 'testkit', protocol: 'openai', model: 'testkit-model' })],
+      ['assistant_message', expect.objectContaining({ provider: 'testkit', protocol: 'openai', model: 'testkit-model' })],
     ]);
   });
 
@@ -892,7 +892,7 @@ describe('conversation over KAP', () => {
     expect(await kap.turns(forked.id)).toEqual(forkedBeforeRestart);
   });
 
-  test('fails the turn on a model error that cannot be retried', async ({ kap, model }) => {
+  test('fails the turn on a model error that cannot be retried, and no longer reports it once the turn is undone', async ({ kap, model }) => {
     model.script(httpError(400, { message: 'testkit rejects this request' }));
     const session = await kap.createSession();
 
@@ -904,6 +904,9 @@ describe('conversation over KAP', () => {
     const [turn] = await kap.turns(session.id);
     expect(turn).toMatchObject({ outcome: 'failed' });
     expect(JSON.stringify(turn?.['error'])).toContain('testkit rejects this request');
+
+    await kap.undo(session.id, turn!.turn_id);
+    expect((await kap.session(session.id)).last_turn_outcome).toBeUndefined();
   });
 
   test('continues an interrupted or failed turn and refuses when nothing is left to continue or a turn is running', async ({ kap, model }) => {
@@ -980,7 +983,7 @@ describe('conversation over KAP', () => {
     expect(await kap.turns(session.id)).toHaveLength(2);
   });
 
-  test('tells a resumed session about a project folder added while it was closed, with its skills and skill root', async ({ kap, model }) => {
+  test('tells a resumed session about a project folder added while it was closed, with its skills', async ({ kap, model }) => {
     const app = join(kap.home.workspace, 'app');
     const lib = join(kap.home.workspace, 'lib');
     for (const dir of [app, lib]) await mkdir(join(dir, '.git'), { recursive: true });
@@ -1001,13 +1004,14 @@ describe('conversation over KAP', () => {
     const libRoot = await realpath(join(lib, '.agents', 'skills'));
     expect(model.request(0).view.system).not.toContain(slashPathOf(libRoot));
     const reminders = model.request(1).remindersSinceReply;
-    const skillListings = reminders.filter((text) => text.includes('The skill catalog changed'));
-    const dirChanges = reminders.filter((text) => text.includes('Project directory configuration changed.'));
+    const libRealPath = slashPathOf(await realpath(lib));
+    const skillListings = reminders.filter((text) => text.includes('- lib-helper:'));
     expect(skillListings).toHaveLength(1);
-    expect(dirChanges).toHaveLength(1);
     expect(skillListings[0]).toContain('- lib-helper: Helps with the lib folder');
-    expect(skillListings[0]).toContain(`- \`${slashPathOf(libRoot)}\``);
-    expect(dirChanges[0]).toContain(`Added directories: ${slashPathOf(await realpath(lib))}.`);
+    expect(skillListings[0]).toContain(`Workspace: ${libRealPath}`);
+    const dirChanges = reminders.filter((text) => text.includes('Project directory configuration changed.'));
+    expect(dirChanges).toHaveLength(1);
+    expect(dirChanges[0]).toContain(`Added directories: ${libRealPath}.`);
   });
 
   test('routes subagent requests to their own lane', async ({ kap, model }) => {

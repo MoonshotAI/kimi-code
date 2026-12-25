@@ -1,11 +1,13 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FileEditService } from '#/app/edit/fileEditService';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
+import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { HostFsError } from '#/os/interface/hostFsErrors';
 
 import { RemoteExecConnection } from '#/remote/client/connection';
@@ -16,6 +18,7 @@ import {
   FS_READ_DIRECTORY_METHOD,
   FS_READ_FILE_WHOLE_MAX_BYTES,
   FS_WALK_METHOD,
+  MAX_IN_FLIGHT_CALLS,
 } from '#/remote/protocol/methods';
 import {
   connectInProcess,
@@ -339,6 +342,212 @@ describe('fs protocol semantics', () => {
       readdir.mockRestore();
       await rm(dir, { recursive: true, force: true });
       await rm(smallDir, { recursive: true, force: true });
+    }
+  });
+});
+
+const backends: ReadonlyArray<readonly [string, () => Promise<{ fs: IHostFileSystem; close(): Promise<void> }>]> = [
+  ['local', async () => ({ fs: new HostFileSystem(), close: async () => {} })],
+  ['remote', async () => {
+    const { connection, loopback } = await connectInProcess();
+    return {
+      fs: new RemoteFileSystem(connection),
+      close: async () => {
+        connection.close();
+        await loopback.host.done;
+      },
+    };
+  }],
+];
+
+describe.each(backends)('file operations on a %s machine', (_name, open) => {
+  let fs: IHostFileSystem;
+  let close: () => Promise<void>;
+  let dir: string;
+
+  beforeEach(async () => {
+    ({ fs, close } = await open());
+    dir = await realpath(await mkdtemp(join(tmpdir(), 'host-fs-contract-')));
+  });
+
+  afterEach(async () => {
+    await close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('creates, extends, moves and deletes files on disk', async () => {
+    await fs.mkdir(join(dir, 'a/b'), { recursive: true });
+    await fs.writeText(join(dir, 'a/b/note.txt'), 'first\n');
+    await fs.appendText(join(dir, 'a/b/note.txt'), 'second é\n');
+    expect(await readFile(join(dir, 'a/b/note.txt'), 'utf8')).toBe('first\nsecond é\n');
+
+    await fs.rename!(join(dir, 'a/b/note.txt'), join(dir, 'moved.txt'));
+    expect(await readdir(join(dir, 'a/b'))).toEqual([]);
+    expect(await fs.readText(join(dir, 'moved.txt'))).toBe('first\nsecond é\n');
+
+    await symlink(join(dir, 'moved.txt'), join(dir, 'link.txt'));
+    expect(slashPathOf(await fs.realpath(join(dir, 'link.txt')))).toBe(slashPathOf(join(dir, 'moved.txt')));
+
+    await fs.remove(join(dir, 'a'));
+    await fs.remove(join(dir, 'never-existed'));
+    expect((await readdir(dir)).toSorted()).toEqual(['link.txt', 'moved.txt']);
+  });
+
+  it('keeps the first file when two writers create the same path exclusively', async () => {
+    const path = join(dir, 'lock');
+    await expect(fs.createExclusive(path, Buffer.from('first'))).resolves.toBe(true);
+    await expect(fs.createExclusive(path, Buffer.from('second'))).resolves.toBe(false);
+    expect(await readFile(path, 'utf8')).toBe('first');
+    await expect(fs.createExclusive(join(dir, 'missing/lock'), Buffer.from('x')))
+      .rejects.toMatchObject({ name: 'HostFsError', code: 'os.fs.not_found', details: { op: 'create' } });
+  });
+
+  it('names the reason, the operation and the path when a file operation fails', async () => {
+    const file = join(dir, 'file.txt');
+    const folder = join(dir, 'folder');
+    const missing = join(dir, 'missing/child.txt');
+    const inFile = join(file, 'child');
+    await writeFile(file, 'keep me');
+    await mkdir(folder);
+    await writeFile(join(folder, 'inner.txt'), 'inner');
+    const failures: Array<readonly [string, string, string, () => Promise<unknown>]> = [
+      ['os.fs.is_directory', 'write', folder, () => fs.writeText(folder, 'x')],
+      ['os.fs.not_found', 'write', missing, () => fs.writeText(missing, 'x')],
+      ['os.fs.is_directory', 'append', folder, () => fs.appendText(folder, 'x')],
+      ['os.fs.already_exists', 'mkdir', folder, () => fs.mkdir(folder)],
+      ['os.fs.not_found', 'mkdir', missing, () => fs.mkdir(missing)],
+      ['os.fs.not_found', 'rename', missing, () => fs.rename!(missing, join(dir, 'target'))],
+      ['os.fs.not_found', 'realpath', missing, () => fs.realpath(missing)],
+      ['os.fs.not_found', 'stat', missing, () => fs.stat(missing)],
+      ['os.fs.not_found', 'lstat', missing, () => fs.lstat(missing)],
+      ['os.fs.not_directory', 'readdir', file, () => fs.readdir(file)],
+      ['os.fs.is_directory', 'read', folder, () => fs.readText(folder)],
+    ];
+    if (process.platform !== 'win32') {
+      failures.push(
+        ['os.fs.not_directory', 'write', inFile, () => fs.writeBytes(inFile, new Uint8Array([1]))],
+        ['os.fs.not_directory', 'remove', inFile, () => fs.remove(inFile)],
+      );
+    }
+    const observed: unknown[] = [];
+    for (const [, , , run] of failures) {
+      const error = await run().then(() => undefined, (reason: unknown) => reason) as HostFsError;
+      observed.push([error.name, error.code, error.details?.['op'], error.details?.['path']]);
+    }
+
+    expect(observed).toEqual(failures.map(([code, op, path]) => ['HostFsError', code, op, path]));
+    expect(await readFile(file, 'utf8')).toBe('keep me');
+    expect(await readdir(folder)).toEqual(['inner.txt']);
+  });
+
+  it.each([
+    ['valid text in every UTF-8 width', [...Buffer.from('a é € 🙂 z')], 'a é € 🙂 z'],
+    ['a stray continuation byte and an overlong lead', [0x61, 0x80, 0xc0, 0x62], 'ab'],
+    ['a two-byte sequence cut short', [0x61, 0xc3, 0x62], 'ab'],
+    ['a three-byte sequence cut short', [0xe2, 0x82, 0x62], 'b'],
+    ['an encoded surrogate half', [0x61, 0xed, 0xa0, 0x80, 0x62], 'ab'],
+    ['a four-byte sequence cut short', [0x61, 0xf0, 0x9f, 0x99, 0x62], 'ab'],
+    ['a code point beyond the Unicode range', [0x61, 0xf4, 0x90, 0x80, 0x80, 0x62], 'ab'],
+    ['bytes that never occur in UTF-8', [0x61, 0xf5, 0xff, 0x62], 'ab'],
+  ])('drops only the undecodable bytes of %s when asked to ignore them', async (_label, bytes, expected) => {
+    const path = join(dir, 'bytes.txt');
+    await writeFile(path, Buffer.from(bytes));
+    await expect(fs.readText(path, { errors: 'ignore' })).resolves.toBe(expected);
+  });
+
+  it('refuses to decode invalid bytes in strict mode', async () => {
+    const path = join(dir, 'bytes.txt');
+    await writeFile(path, Buffer.from([0x61, 0xff, 0x62]));
+    await expect(fs.readText(path, { errors: 'strict' })).rejects.toThrow();
+  });
+});
+
+describe('fs requests the executor refuses', () => {
+  it('rejects unsafe or malformed requests without touching the disk and keeps serving', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'remote-exec-refused-'));
+    const loopback = createInProcessLoopback();
+    const raw = new RawClient(loopback);
+    try {
+      const file = join(dir, 'file.txt');
+      await writeFile(file, 'original');
+      const data = Buffer.from('changed').toString('base64');
+      const refusals: ReadonlyArray<readonly [string, unknown, number, RegExp]> = [
+        ['fs/writeFile', undefined, -32602, /params must be an object/],
+        ['fs/writeFile', [file], -32602, /params must be an object/],
+        ['fs/writeFile', { path: '', dataBase64: data, mode: 'truncate' }, -32602, /path must be a non-empty string/],
+        ['fs/writeFile', { path: 'file.txt', dataBase64: data, mode: 'truncate' }, -32600, /path must be an absolute/],
+        ['fs/writeFile', { path: file, mode: 'truncate' }, -32602, /dataBase64 must be a string/],
+        ['fs/writeFile', { path: file, dataBase64: data }, -32602, /mode must be truncate, append or exclusive/],
+        ['fs/createDirectory', { path: join(dir, 'x'), recursive: 'yes' }, -32602, /recursive must be a boolean/],
+        ['fs/rename', { from: file, to: 'elsewhere' }, -32600, /to must be an absolute/],
+        ['fs/remove', { path: '..' }, -32600, /path must be an absolute/],
+        ['fs/readFile', { path: file, offset: -1 }, -32602, /offset must be an integer/],
+        ['fs/readFile', { path: file, maxBytes: 1.5 }, -32602, /maxBytes must be an integer/],
+        ['fs/walk', { path: dir, ignore: [1] }, -32602, /ignore must be an array of strings/],
+        ['fs/unknown', { path: file }, -32601, /unknown method fs\/unknown/],
+        ['initialize', { clientName: 'again', clientVersion: '1' }, -32600, /already initialized/],
+      ];
+      await raw.handshake();
+      const errors: Array<{ code: number; message: string }> = [];
+      for (const [index, [method, params]] of refusals.entries()) {
+        raw.send({ id: index + 10, method, params });
+        errors.push((await raw.nextResponse(index + 10))['error'] as { code: number; message: string });
+      }
+
+      expect(errors.map((error) => error.code)).toEqual(refusals.map(([, , code]) => code));
+      for (const [index, [, , , message]] of refusals.entries()) expect(errors[index]!.message).toMatch(message);
+      expect(await readdir(dir)).toEqual(['file.txt']);
+      expect(await readFile(file, 'utf8')).toBe('original');
+
+      raw.send({ id: 99, method: 'ping' });
+      expect((await raw.nextResponse(99))['result']).toEqual({});
+    } finally {
+      loopback.clientInput.end();
+      await loopback.host.done;
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('marks the end of a file instead of failing when reading at or past it', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'remote-exec-eof-'));
+    const loopback = createInProcessLoopback();
+    const raw = new RawClient(loopback);
+    try {
+      const file = join(dir, 'file.txt');
+      await writeFile(file, 'abcdef');
+      await raw.handshake();
+      raw.send({ id: 2, method: 'fs/readFile', params: { path: file, offset: 2, maxBytes: 3 } });
+      raw.send({ id: 3, method: 'fs/readFile', params: { path: file, offset: 2 } });
+      raw.send({ id: 4, method: 'fs/readFile', params: { path: file, offset: 6 } });
+      raw.send({ id: 5, method: 'fs/readFile', params: { path: file, offset: 60 } });
+
+      expect((await raw.nextResponse(2))['result']).toEqual({ dataBase64: Buffer.from('cde').toString('base64'), eof: false });
+      expect((await raw.nextResponse(3))['result']).toEqual({ dataBase64: Buffer.from('cdef').toString('base64'), eof: true });
+      expect((await raw.nextResponse(4))['result']).toEqual({ dataBase64: '', eof: true });
+      expect((await raw.nextResponse(5))['result']).toEqual({ dataBase64: '', eof: true });
+    } finally {
+      loopback.clientInput.end();
+      await loopback.host.done;
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('answers every request of a burst larger than the number it runs at once', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'remote-exec-burst-'));
+    const { connection, loopback } = await connectInProcess();
+    try {
+      const count = MAX_IN_FLIGHT_CALLS + 40;
+      await writeFile(join(dir, 'file.txt'), 'abc');
+      const fs = new RemoteFileSystem(connection);
+      const results = await Promise.all(Array.from({ length: count }, (_, index) =>
+        fs.stat(join(dir, index % 2 === 0 ? 'file.txt' : 'absent.txt')).then((stat) => stat.size, (error: unknown) => (error as HostFsError).code)));
+
+      expect(results).toEqual(Array.from({ length: count }, (_, index) => index % 2 === 0 ? 3 : 'os.fs.not_found'));
+      await expect(fs.stat(join(dir, 'file.txt'))).resolves.toMatchObject({ size: 3 });
+    } finally {
+      connection.close();
+      await loopback.host.done;
+      await rm(dir, { recursive: true, force: true });
     }
   });
 });

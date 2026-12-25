@@ -5,7 +5,7 @@ import {
   MANAGED_CONFIG_SECTIONS,
   readUserManagedConfigShape,
 } from '@moonshot-ai/agent-core-v2/features/auth/managedConfigShape';
-import type { ManagedKimiConfigShape } from '@moonshot-ai/kimi-code-account';
+import type { ManagedKimiConfigShape } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/managedModels';
 
 import type { KimiAuthConfigStore } from '#/auth';
 import { invalidConfigForUpdateError } from '#/config/index';

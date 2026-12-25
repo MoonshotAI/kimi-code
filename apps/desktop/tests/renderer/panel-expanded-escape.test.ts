@@ -2,53 +2,49 @@
 import { createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
 import { createPinia } from 'pinia';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey, openDialogCount, openMenuCount } from '@moonshot-ai/app-ui';
+import { createKimiI18n } from '../../src/renderer/i18n';
+import { IconResolverKey, openDialogCount, openMenuCount } from '../../src/renderer/ui';
 
 const isMobile = ref(false);
 
-vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/client')>();
+vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
+  const vue = await import('vue');
+  const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
   return {
     ...actual,
-    useKimiWebClient: () => ({
-      activeSessionId: ref('session-1'),
-      status: ref({ cwd: '/workspace' }),
-      turns: ref([]),
+    useConfirmDialog: () => ({ confirm: vi.fn(async () => true), isConfirmOpen: ref(false) }),
+    useIsMobile: () => isMobile,
+    useConversationStatus: () => ({ status: ref({ cwd: '/workspace' }) }),
+    useSideChat: () => ({
       sideChatRunningOf: () => false,
       sideChatSendingOf: () => false,
       sideChatTurnsOf: () => [],
       sideChatTargetsOfSession: () => [],
       closeSideChat: vi.fn(),
       openSideChatOn: vi.fn(async () => ({ target: null, sent: false })),
-      startSessionAndOpenSideChat: vi.fn(async () => null),
+    }),
+    usePromptPipeline: () => ({ startSessionAndOpenSideChat: vi.fn(async () => null) }),
+    useMainTranscript: () => ({ turns: vue.ref([]) }),
+    useConversations: () => ({
       auxiliaryConversations: {
         getEntry: vi.fn(() => undefined),
         activate: vi.fn(),
         deactivate: vi.fn(),
         loadOlder: vi.fn(async () => {}),
       },
-      activeAppTasks: ref([]),
     }),
+    useTaskViews: () => ({ activeAppTasks: vue.ref([]) }),
+    useActiveSession: () => ({ activeSessionId: vue.ref('session-1') }),
   };
 });
 
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/composables')>();
-  return {
-    ...actual,
-    useConfirmDialog: () => ({ confirm: vi.fn(async () => true), isConfirmOpen: ref(false) }),
-    useIsMobile: () => isMobile,
-  };
-});
-
-vi.mock('@moonshot-ai/app-core/composables', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-core/composables')>();
+vi.mock('../../src/renderer/core/composables', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/core/composables')>();
   return { ...actual, useAppearance: () => ({ fontScale: ref('medium') }) };
 });
 
-vi.mock('@moonshot-ai/app-markdown', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@moonshot-ai/app-markdown')>()),
+vi.mock('../../src/renderer/markdown', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/renderer/markdown')>()),
   Markdown: { render: () => null },
 }));
 
@@ -89,17 +85,17 @@ vi.mock('../../src/renderer/components/panel/panelAdapters', () => ({
   panelTabProps: () => ({}),
 }));
 
-import { usePanelTabs } from '@moonshot-ai/app-client/composables';
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { initClientApi } from '@moonshot-ai/app-client/client';
-import { createFakeKimiWebApi, showOnlyWorkspace } from '@moonshot-ai/app-client/testing';
+import { usePanelTabs } from '../../src/renderer/client/composables';
+import { panelApiKey } from '../../src/renderer/client/panel';
+import { initClientApi } from '../../src/renderer/client/client';
+import { createFakeKimiWebApi, showOnlyWorkspace } from '../../src/renderer/client/testing';
 import PanelTabs from '../../src/renderer/components/panel/PanelTabs.vue';
 import ApprovalCard from '../../src/renderer/components/chat/ApprovalCard.vue';
 import { usePanelExpandedEscape } from '../../src/renderer/composables/usePanelExpandedEscape';
 import { openBrowserOverlayDialogCount } from '../../src/renderer/lib/browserOverlayDialog';
-import { destroyTableSelections, ensureTableSelection } from '../../../../packages/app-markdown/src/lib/tableSelection';
-import { ensureLinkTooltip, hideLinkTooltipIfAnchorWithin } from '../../../../packages/app-markdown/src/lib/linkTooltip';
-import { startMentionTooltip } from '@moonshot-ai/app-composer/transcript';
+import { destroyTableSelections, ensureTableSelection } from '../../src/renderer/markdown/lib/tableSelection';
+import { ensureLinkTooltip, hideLinkTooltipIfAnchorWithin } from '../../src/renderer/markdown/lib/linkTooltip';
+import { startMentionTooltip } from '../../src/renderer/editor/transcript';
 
 const PLAN_BLOCK = {
   kind: 'plan_review' as const,

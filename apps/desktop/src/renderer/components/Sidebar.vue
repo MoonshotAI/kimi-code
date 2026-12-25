@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
+import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import { serverEndpointLabel } from '../api/config';
 import {
@@ -10,33 +11,32 @@ import {
   type BackendName,
   type DevBackendState,
 } from '../api/devBackend';
-import { logWarn } from '@moonshot-ai/app-core/lib';
+import { logWarn } from '../core/lib';
 import {
   openTabAttention,
   canDropWorkspaceFolders,
   extractDroppedFolderPaths,
   looksLikeFolderDrag,
-} from '@moonshot-ai/app-core/lib';
-import { SearchSessionsDialog } from '@moonshot-ai/app-components';
+} from '../core/lib';
+import { SearchSessionsDialog } from '../features';
 import UpdateIndicator from './UpdateIndicator.vue';
 import DebugMenu from './DebugMenu.vue';
 import UserMenu from './UserMenu.vue';
 import HistoryNavButtons from './window/HistoryNavButtons.vue';
-import { PluginQuickActionsMenu, RcDeviceSwitcher, SessionListPanel, useAnchoredMenu } from '@moonshot-ai/app-components';
-import { hasCustomTitleBar, hasDesktopBridge, isLinuxDesktop, isMacosDesktop } from '@moonshot-ai/app-core/lib';
+import { PluginQuickActionsMenu, RcDeviceSwitcher, SessionListPanel, useAnchoredMenu } from '../features';
+import { hasCustomTitleBar, hasDesktopBridge, isLinuxDesktop, isMacosDesktop } from '../core/lib';
 import type { WorkspaceView } from '../types';
 import { useVibrancy } from '../composables/useVibrancy';
 import { resolvePluginIcon, useFailedIconUrls } from '../composables/usePluginIcons';
-import { useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/composables';
+import { useSessionMentions, useSidebarTabs } from '../core/composables';
 import { resolvedBindingKeys, shortcutTooltip } from '../composables/useShortcuts';
 import { canOpenDirectoryInNative, openDirectoryInNative } from '../lib/nativeOpenIn';
-import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { useExtensionsNavigation, useProjectsNavigation, useSessionViews, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
-import { useUiPlugins, type UiPluginPageEntry } from '@moonshot-ai/app-client/plugins';
-import { sessionViewsStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
-import { track } from '@moonshot-ai/app-client/contracts';
+import { useExtensionsNavigation, useSessionViews, useWorkspaceViews, useSidebarSessionLists, useProjectsNavigation } from '../client/composables';
+import { useUiPlugins, type UiPluginPageEntry } from '../client/plugins';
+import { sessionViewsStore, sessionsStore, workspacesStore, sessionListStore, configStore, warningsStore, sessionShellStore } from '../client/stores';
+import { track } from '../client/contracts';
 import type { SessionCreatedSource } from '../../shared/track-events';
-import { Icon, IconButton, Kbd, Menu, MenuItem, Pill, SegmentedControl } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, Kbd, Menu, MenuItem, Pill, SegmentedControl } from '../ui';
 
 const { t } = useI18n();
 
@@ -102,8 +102,11 @@ const emit = defineEmits<{
   collapse: [];
   navigate: [direction: 'back' | 'forward'];
 }>();
-
-const client = useKimiWebClient();
+const { mainView } = storeToRefs(sessionShellStore());
+const { backend } = storeToRefs(configStore());
+const { pushWarning } = warningsStore();
+const { flatSessions, doneSessions } = useSidebarSessionLists();
+const { loadAllSessions, ensureDoneSessions } = sessionListStore();
 const sessionViews = sessionViewsStore();
 const workspaces = workspacesStore();
 const sessionStore = sessionsStore();
@@ -140,9 +143,6 @@ const {
 const unreadBySession = computed(() => sessionViews.unreadBySession);
 const { activeWorkspaceId } = useWorkspaceViews();
 const activeId = computed(() => sessionStore.activeSessionId ?? '');
-const flatSessions = client.flatSessions;
-const doneSessions = client.doneSessions;
-const backend = client.backend;
 
 const panelRef = ref<InstanceType<typeof SessionListPanel> | null>(null);
 
@@ -153,7 +153,7 @@ const settingsTooltip = computed(() => shortcutTooltip(t('settings.title'), 'ope
 const collapseTooltip = computed(() => shortcutTooltip(t('sidebar.collapseSidebar'), 'toggleSidebar'));
 
 function openSearch(): void {
-  void client.loadAllSessions();
+  void loadAllSessions();
   showSearch.value = true;
 }
 
@@ -173,7 +173,7 @@ function onSearchButtonClick(): void {
 const { openExtensions, closeExtensions } = useExtensionsNavigation();
 
 function onExtensionsClick(): void {
-  if (client.mainView.value === 'extensions') {
+  if (mainView.value === 'extensions') {
     closeExtensions();
     return;
   }
@@ -254,7 +254,7 @@ const statusTabOptions = computed(() => [
 function setStatusTab(tab: string): void {
   if (!sidebarTabs.value) return;
   statusTab.value = tab as 'open' | 'done' | 'workspaces';
-  if (tab === 'done') void client.ensureDoneSessions();
+  if (tab === 'done') void ensureDoneSessions();
 }
 
 function selectSibling(delta: 1 | -1): void {
@@ -287,7 +287,7 @@ const canOpenWorkspaceDirectory = computed(() => canOpenDirectoryInNative());
 
 async function onOpenWorkspaceDirectory(path: string): Promise<void> {
   const opened = await openDirectoryInNative(path);
-  if (!opened) client.notify({ severity: 'warning', title: t('sidebar.openDirectoryFailed') });
+  if (!opened) pushWarning({ severity: 'warning', title: t('sidebar.openDirectoryFailed') });
 }
 
 function revealPinnedSection(): void {
@@ -473,12 +473,12 @@ function onLogoClick(): void {
         </button>
         <button
           class="search extensions-entry"
-          :class="{ 'is-active': client.mainView.value === 'extensions' }"
+          :class="{ 'is-active': mainView === 'extensions' }"
           type="button"
-          :aria-current="client.mainView.value === 'extensions' ? 'page' : undefined"
+          :aria-current="mainView === 'extensions' ? 'page' : undefined"
           @click.stop="onExtensionsClick"
         >
-          <Icon class="search-icon" name="plugin" />
+          <Icon class="search-icon" name="layout-grid" />
           <span class="search-input">{{ t('sidebar.extensions') }}</span>
         </button>
         <button
@@ -1040,6 +1040,6 @@ function onLogoClick(): void {
 }
 </style>
 
-<style scoped src="@moonshot-ai/app-components/sidebar-row-button.css"></style>
+<style scoped src="../features/sidebar/sidebar-row-button.css"></style>
 
-<style scoped src="@moonshot-ai/app-components/drop-card.css"></style>
+<style scoped src="../features/lib/drop-card.css"></style>

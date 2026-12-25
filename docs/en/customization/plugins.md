@@ -68,7 +68,7 @@ Git checkouts run non-interactively (`GIT_TERMINAL_PROMPT=0` and SSH `BatchMode=
 ### Notes
 
 - Plugin changes apply after `/reload` or in new sessions. After installing, enabling/disabling, or removing a plugin, run `/reload` or `/new`; the current session will not update.
-- Local installations are copied to `$KIMI_CODE_HOME/plugins/managed/<id>/`, and the CLI always runs from this managed copy. Editing the original source directory after installation has no effect; you must reinstall.
+- Local installations are copied to `$KIMI_CODE_HOME/plugins/managed/<id>/`, and the CLI always runs from this managed copy. Editing the original source directory after installation has no effect; you must reinstall. On Windows, if a session is using the plugin during an update, the new version goes into a sibling `<id>~…` folder, and a later update or removal cleans up the old one.
 - Removing a plugin only deletes the installation record; the managed copy and original source files remain on disk.
 - Plugins are currently installed per-user and apply to all projects; project-level installation scope is not yet supported.
 
@@ -329,7 +329,7 @@ Use `systemPrompt` for a short inline instruction, or `systemPromptPath` to keep
 }
 ```
 
-The built-in agent prompt includes instructions from enabled plugins automatically. A custom `SYSTEM.md` or agent file owns its template, so include `${plugin_sections}` where plugin-contributed instructions should appear. If the custom template includes `${base_prompt}` and that effective default already contains the plugin block, do not add `${plugin_sections}` again. See [Custom agents and SYSTEM.md](./agents.md#overriding-the-main-agents-system-prompt-with-systemmd) for the complete variable table.
+Instructions from enabled plugins are delivered to the main agent as `<system-reminder>` messages, independently of the system prompt template. Custom `SYSTEM.md` and agent file templates only expand `${base_prompt}`; `${plugin_sections}` is not a template variable and stays literal text, so do not add it to custom prompts. See [Custom agents and SYSTEM.md](./agents.md#overriding-the-main-agents-system-prompt-with-systemmd) for the supported variable.
 
 ### Size limits
 

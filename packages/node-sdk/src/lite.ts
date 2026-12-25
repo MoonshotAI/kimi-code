@@ -42,6 +42,7 @@ export {
 } from '#/errors';
 
 export {
+  configureDiagnosticLogs,
   flushDiagnosticLogs,
   flushDiagnosticLogsSync,
   log,
@@ -70,6 +71,7 @@ export {
 export { PluginAvailabilityStore } from '@moonshot-ai/agent-core-v2/features/plugin/app/availability';
 export { resolveConfigPath, resolveKimiHome } from '@moonshot-ai/agent-core-v2/app/bootstrap/bootstrap';
 export { formatApprovalReviewTitle } from '@moonshot-ai/agent-core-v2/features/interaction/approval';
+export { DEFAULT_INIT_PROMPT } from '@moonshot-ai/agent-core-v2/features/sessionInit/profile/init';
 export { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 export type { LogContext, LogLevel, LogPayload, Logger } from '#/logging/index';
 

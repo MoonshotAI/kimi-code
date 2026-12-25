@@ -111,10 +111,10 @@ describe('server-v2 OpenAPI', () => {
       asRecord(asRecord(asRecord(asRecord(requestBody(action))['content'])['application/json'])['schema']);
 
     expect(requestBody('undo')).toMatchObject({ required: true });
-    for (const action of ['fork', 'compact', 'cancel', 'wait', 'delete']) {
+    for (const action of ['fork', 'compact', 'cancel', 'wait', 'delete', 'takeover']) {
       expect(requestBody(action)).toMatchObject({ required: false });
     }
-    for (const action of ['continue', 'btw', 'restore', 'archive', 'reload', 'takeover']) {
+    for (const action of ['continue', 'btw', 'restore', 'archive', 'reload']) {
       expect(requestBody(action)).toBeUndefined();
     }
 
@@ -124,6 +124,11 @@ describe('server-v2 OpenAPI', () => {
     expect(cancelProps['agent_id']).toMatchObject({ type: 'string' });
     expect(cancelProps['include_background']).toMatchObject({ type: 'boolean' });
     expect(asRecord(bodySchema('delete')['properties'])['remove_worktree']).toMatchObject({ type: 'boolean' });
+    const takeoverSchema = bodySchema('takeover');
+    expect(takeoverSchema['required']).toBeUndefined();
+    const takeoverProps = asRecord(takeoverSchema['properties']);
+    expect(takeoverProps['mode']).toMatchObject({ type: 'string', enum: ['graceful', 'kill_background', 'cancel'] });
+    expect(takeoverProps['request_id']).toMatchObject({ type: 'string', minLength: 1 });
   });
 
   it('documents the data :undo returns when the requested turns cannot be undone', async () => {
@@ -158,7 +163,7 @@ describe('server-v2 OpenAPI', () => {
     expect(content['multipart/form-data']).toBeDefined();
   });
 
-  it('describes session export as a ZIP or JSON error envelope', async () => {
+  it('describes session export as a ZIP with JSON errors under their HTTP statuses', async () => {
     const doc = await fetchOpenApi();
     const exportOp = operation(doc, '/api/v1/sessions/{session_id}/export', 'post');
     const responses = asRecord(exportOp['responses']);
@@ -166,19 +171,20 @@ describe('server-v2 OpenAPI', () => {
     const content = asRecord(response['content']);
     const headers = asRecord(response['headers']);
     const zipSchema = asRecord(asRecord(content['application/zip'])['schema']);
-    const errorSchema = asRecord(asRecord(content['application/json'])['schema']);
-    const errorProperties = asRecord(errorSchema['properties']);
 
     expect(zipSchema).toMatchObject({ type: 'string', format: 'binary' });
-    expect(errorProperties).toMatchObject({
-      code: expect.any(Object),
-      msg: expect.any(Object),
-      data: expect.any(Object),
-      request_id: expect.any(Object),
-    });
+    expect(content['application/json']).toBeUndefined();
     expect(headers['content-disposition']).toBeDefined();
     expect(headers['content-length']).toBeDefined();
     expect(headers['cache-control']).toBeDefined();
+
+    for (const [status, code] of [['400', 40001], ['404', 40401], ['500', 50001]] as const) {
+      const errorContent = asRecord(asRecord(responses[status])['content']);
+      const errorSchema = asRecord(asRecord(errorContent['application/json'])['schema']);
+      expect(errorSchema, `HTTP ${status}`).toMatchObject({
+        properties: { code: { enum: [code] }, data: { nullable: true } },
+      });
+    }
   });
 
   it('documents raw download failures with HTTP error statuses', async () => {

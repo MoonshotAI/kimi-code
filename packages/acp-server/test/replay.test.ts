@@ -229,6 +229,21 @@ describe('projectHistoryToSessionUpdates replays what the user saw', () => {
     expect(userTexts(messages)).toEqual(['/skill:review src/a.ts', '/init', '/acme:deploy prod']);
   });
 
+  it.each([
+    { attached: '/Users/me/notes.md', shown: '/skill:review src/a.ts /Users/me/notes.md' },
+    { attached: '/skill:review src/a.ts now', shown: '/skill:review src/a.ts now' },
+  ])('shows the slash skill once when the text after it is $attached', ({ attached, shown }) => {
+    const messages: ContextMessage[] = [
+      {
+        role: 'user',
+        content: [{ type: 'text', text: 'Skill body' }, { type: 'text', text: attached }],
+        origin: { kind: 'skill_activation', activationId: 's1', skillName: 'review', skillArgs: 'src/a.ts', skillSource: 'project', trigger: 'user-slash' },
+      },
+    ];
+
+    expect(userTexts(messages)).toEqual([shown]);
+  });
+
   it('keeps the text the user attached to a slash skill after the command', () => {
     const messages: ContextMessage[] = [
       {
@@ -339,6 +354,24 @@ describe('projectHistoryToSessionUpdates replays what the user saw', () => {
     const cwd = resolve('/work');
     expect(locations(cwd)).toEqual([[{ path: resolve(cwd, 'notes/a.txt') }], [{ path: '/elsewhere/b.txt' }], undefined, undefined, undefined]);
     expect(locations()).toEqual([undefined, [{ path: '/elsewhere/b.txt' }], undefined, undefined, undefined]);
+  });
+
+  it.each([
+    ['D:/work/app', 'D:\\work\\app'],
+    ['//server/share/app', '\\\\server\\share\\app'],
+    ['/home/dev/app', '/home/dev/app'],
+  ])('names the project %s that a search covered as %s, the way its own system writes it', (cwd, shown) => {
+    const messages: ContextMessage[] = [
+      {
+        role: 'assistant',
+        content: [],
+        toolCalls: [{ type: 'function', id: 'g1', name: 'Grep', arguments: '{"pattern":"two"}' }],
+      },
+      { role: 'tool', toolCallId: 'g1', content: [{ type: 'text', text: 'No matches found' }] },
+    ];
+
+    expect(projectHistoryToSessionUpdates(SESSION_ID, messages, { cwd }).at(-1)?.update)
+      .toMatchObject({ sessionUpdate: 'tool_call_update', title: `Searching for 'two' in ${shown}` });
   });
 
   it('locates a file tool call from the display it recorded, as the live card does', () => {

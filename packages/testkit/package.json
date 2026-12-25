@@ -1,6 +1,6 @@
 {
   "name": "@moonshot-ai/testkit",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "private": true,
   "description": "Shared test toolkit: a protocol-level fake model, a KAP driver, and test fixtures.",
   "license": "MIT",
@@ -57,6 +57,7 @@
   "dependencies": {
     "@fastify/busboy": "3.2.0",
     "@modelcontextprotocol/sdk": "^1.29.0",
+    "@vscode/ripgrep": "1.18.0",
     "ajv": "^8.18.0",
     "ajv-formats": "^3.0.1",
     "smol-toml": "^1.6.1",

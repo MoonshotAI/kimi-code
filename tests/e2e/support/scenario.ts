@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, normalize, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -13,6 +13,7 @@ import {
   installCorpus,
   installKimiCliSession,
   installNewerReleaseSession,
+  installedCorpusText,
   type KimiCliSession,
   latestRichCorpus,
   recipeOf,
@@ -23,10 +24,12 @@ import {
   RICH_CONTINUE_ANSWER,
   RICH_CONTINUE_PROMPT,
   RICH_FINAL_ANSWER,
+  TOOL_INTERACTIVE_LAST_ANSWER,
   mergeKimiConfig,
   productRecords,
   snapshotDirectory,
   stopLeftoverProcesses,
+  stallLogs,
   startFakeMcpHttpServer,
   startBrowserSite,
   fakeMcpServer,
@@ -46,14 +49,16 @@ import {
   runGit,
   type TestHome,
   until,
+  watchDisk,
+  type DiskWatch,
 } from '@moonshot-ai/testkit/fixtures';
 import { fakeModelConfig, historyFeatures, startFakeModel, type BuiltInLaneName, type FakeModel, type FakeProviderOptions, type RequestFacts } from '@moonshot-ai/testkit/model';
-import { startKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
+import { startKimiServices, type KimiServices, type KimiServicesOptions } from '@moonshot-ai/testkit/services';
 import { expect, test as base, type TestInfo } from '@playwright/test';
 
 import { startAcp } from '../surfaces/acp';
 import { startDesktop } from '../surfaces/desktop';
-import { clockFileOf, userBinOf } from '../surfaces/environment';
+import { clockFileOf, cronClockFileOf, userBinOf } from '../surfaces/environment';
 import { hostedClipboard } from '../surfaces/clipboard';
 import { startTui } from '../surfaces/tui';
 import { startWeb, type DesktopServer } from '../surfaces/web';
@@ -67,7 +72,7 @@ import { HeldCommand, type HeldExit } from './held-command';
 import { CLEANUP_ERROR, CLOSING_TITLE, DEFINED_AT, EXCLUSIONS, fullRequests, plainValue, RECORD_DATA, requestSummaries, scenarioLocation, SELF_TEST, type ActionCall, type CheckSource, type ClosingChecks, type DiskChange, type RecordData, type SelfTestTarget, type SourceLocation, type StepRequests } from './record-data';
 import { keepsRecordings, PRODUCT_LOG, recordMode, type Recording, type RecordingStart } from './replay';
 import { REBUILD_COVERAGE, rebuildCoverage, uncomparedRebuilds, type Rebuild } from './rebuilds';
-import { CLOCK_TITLE, CONFIG_TITLE, DISK_TITLES, FREE_SERVER_FOLDER_TITLE, GIT_TITLE, MCP_TITLES, SECOND_CLIENT_PREFIX, SECOND_CLIENT_TITLE, SECOND_TERMINAL_PREFIX, SECOND_TERMINAL_TITLE, STEP_TITLES } from './steps';
+import { CLOCK_TITLE, CONFIG_TITLE, DISK_TITLES, FREE_SERVER_FOLDER_TITLE, GIT_TITLE, IDLE_SESSIONS_RELEASED_TITLE, MCP_TITLES, SECOND_CLIENT_PREFIX, SECOND_CLIENT_TITLE, SECOND_TERMINAL_PREFIX, SECOND_TERMINAL_TITLE, SESSION_IN_USE_TITLE, STEP_TITLES } from './steps';
 import {
   type FeedbackOptions,
   absenceReason,
@@ -115,12 +120,13 @@ import {
 export { referencedSession } from './session-reference';
 export { feedbackArchive } from './feedback-archive';
 export { occupyImportedSession } from './imported-session';
+export { busyTerminal, desktopTakenOver, HELD_CLOSE, holdNextClose, ON_DESKTOP, ON_WEB, TERMINAL_AND_WEB, webTakenOver } from './takeover';
 export { expect };
 export { expectCompactionChain, expectSummary, expectTrailingStub } from './compaction-cache';
-export { KIMI, PROTOCOLS, type ProtocolCase } from './protocols';
+export { KIMI, PROTOCOLS, RESPONSES, type ProtocolCase } from './protocols';
 export type { SecondTerminal };
 
-export { mp4Video, solidPng } from '@moonshot-ai/testkit/fixtures';
+export { mp4Video, solidPng, TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 export { offersPluginSkill, publishPlugin, type MarketplacePlugin } from './plugins';
 export const localPageUrl = (path: string): string => pathToFileURL(path).href;
 
@@ -163,6 +169,7 @@ export interface ScenarioOptions {
   readonly ripgrep?: true;
   readonly signedOutGh?: true;
   readonly workspace?: Readonly<Record<string, string | Uint8Array>>;
+  readonly folderLinks?: Readonly<Record<string, string>>;
   readonly homeFiles?: Readonly<Record<string, string>>;
   readonly releasedSession?: true | string;
   readonly newerReleaseSession?: string;
@@ -175,11 +182,14 @@ export interface ScenarioOptions {
   readonly configFile?: KimiConfigFileFormat;
   readonly mcp?: Readonly<Record<string, ScenarioMcpServer>>;
   readonly kimiAccount?: true | 'only';
+  readonly accountWeb?: Required<Pick<KimiServicesOptions, 'searchResults' | 'webPages'>>;
   readonly workspaceTrust?: SurfaceLaunch['workspaceTrust'];
   readonly args?: readonly string[];
   readonly terminalLagMs?: number;
   readonly sessionLoadLagMs?: number;
+  readonly serverMessageGapMs?: number;
   readonly clipboard?: true;
+  readonly copyOnSelect?: false;
   readonly windowsConsole?: true;
   readonly windowsClipboard?: string;
   readonly localPages?: true;
@@ -246,6 +256,8 @@ export interface ScenarioContext<S extends Surface> {
   readonly freeServerFolder: () => Promise<void>;
   readonly secondClient: () => Promise<SecondClient>;
   readonly secondTerminal: () => Promise<SecondTerminal>;
+  readonly idleSessionsReleased: () => Promise<void>;
+  readonly sessionInUse: () => Promise<void>;
 }
 
 export type ScenarioBody<S extends Surface> = (context: ScenarioContext<S>) => Promise<void>;
@@ -267,6 +279,8 @@ interface RunningContext {
   readonly freeServerFolder: () => Promise<void>;
   readonly secondClient: () => Promise<SecondClient>;
   readonly secondTerminal: () => Promise<SecondTerminal>;
+  readonly idleSessionsReleased: () => Promise<void>;
+  readonly sessionInUse: () => Promise<void>;
 }
 
 type RunningBody = (context: RunningContext) => Promise<void>;
@@ -436,7 +450,7 @@ function assertToolExpectation(expectation: ToolExpectation): void {
   }
 }
 
-function lineCheck(verb: 'scrollBack' | 'scrollDown' | 'expectWindowTitle' | 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerSeveral' | 'answerOther' | 'compact' | 'forkAfter' | 'logOutOfProvider' | 'switchModel' | 'switchModelForSession' | 'setSubagentModel' | 'installPlugin' | 'setPluginEnabled' | 'uninstallPlugin' | 'btw' | 'searchSession' | 'runInTerminal' | 'expectTerminal' | 'quoteTerminalOutput' | 'runShell' | 'expectShellOutput' | 'expectPageDialog' | 'answerPageDialog' | 'closeBrowserTab' | 'setSitePermission' | 'copyFromLinkedPage' | 'expectSubagents' | 'expectSubagentConversation' | 'openTask' | 'expectTaskPanel'): (text: string) => void {
+function lineCheck(verb: 'scrollBack' | 'scrollDown' | 'expectWindowTitle' | 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerSeveral' | 'answerEach' | 'answerOther' | 'compact' | 'forkAfter' | 'logOutOfProvider' | 'switchModel' | 'switchModelForSession' | 'setSubagentModel' | 'installPlugin' | 'setPluginEnabled' | 'uninstallPlugin' | 'btw' | 'searchSession' | 'runInTerminal' | 'expectTerminal' | 'quoteTerminalOutput' | 'runShell' | 'expectShellOutput' | 'expectPageDialog' | 'answerPageDialog' | 'closeBrowserTab' | 'setSitePermission' | 'copyFromLinkedPage' | 'expectSubagents' | 'expectSubagentConversation' | 'openTask' | 'expectTaskPanel'): (text: string) => void {
   return (text) => {
     if (!/^[ -~]+$/.test(text) || text !== text.trim()) {
       throw new Error(`${verb}() takes one line of printable ASCII without surrounding spaces, got ${JSON.stringify(text)}`);
@@ -494,7 +508,7 @@ function assertObjective(objective: string): void {
   }
 }
 
-function workspaceFileCheck(verb: 'dropFile' | 'mention' | 'mentionBy' | 'attach' | 'pasteImage' | 'addAttachment' | 'removeAttachment' | 'sendFeedback' | 'expectTurnChanges' | 'expectGitChanges' | 'previewTreeFile' | 'sendTreeFile'): (path: string) => void {
+function workspaceFileCheck(verb: 'dropFile' | 'mention' | 'mentionBy' | 'attach' | 'pasteImage' | 'addAttachment' | 'removeAttachment' | 'sendFeedback' | 'expectTurnChanges' | 'expectGitChanges' | 'expandUnchangedLines' | 'previewTreeFile' | 'sendTreeFile'): (path: string) => void {
   return (path) => {
     if (!/^[!-~]+$/.test(path) || workspaceKey(path) !== path || path.endsWith('/')) {
       throw new Error(`${verb}() takes a file as a normalized path relative to the workspace, without spaces, like "src/app.ts", got ${JSON.stringify(path)}`);
@@ -586,6 +600,31 @@ function assertFeedbackOptions(_text: string, options?: FeedbackOptions): void {
   if (new Set(names).size !== names.length) throw new Error(`sendFeedback() needs media with distinct file names, so each one names a single picked file. Got ${JSON.stringify(media)}`);
 }
 
+function assertTyped(text: string): void {
+  if (!text.split('\n').every((line) => /^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u.test(line))) {
+    throw new Error(`typeInComposer() takes printable text; its lines are joined by "\\n" and none is empty. Got ${JSON.stringify(text)}`);
+  }
+  if (/^!|(^|\s)[/@]/.test(text)) {
+    throw new Error(`typeInComposer() cannot type a leading "!" or a word that starts with "/" or "@": the product opens shell mode or a menu for those. Got ${JSON.stringify(text)}`);
+  }
+}
+
+function assertPressed(key: string, times = 1): void {
+  if (!Number.isInteger(times) || times < 1) throw new Error(`pressInComposer() presses ${key} a whole number of times, at least once, got ${times}`);
+}
+
+function assertPastedBlock(text: string): void {
+  if (!text.split('\n').every((line) => /^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*$/u.test(line))) {
+    throw new Error(`pasteBlock() takes printable lines joined by "\\n", got ${JSON.stringify(text)}`);
+  }
+}
+
+function assertSelected(text: string): void {
+  if (!/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]{2,}$/u.test(text)) {
+    throw new Error(`selectInComposer() drags over two or more printable characters on one line, got ${JSON.stringify(text)}`);
+  }
+}
+
 function assertPastedImage(path: string, text: string): void {
   imageFileCheck('pasteImage', 'pastes')(path);
   promptCheck('pasteImage')(text);
@@ -621,6 +660,10 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
     promptCheck('send')(text);
   },
   followSessionLink: promptCheck('openSession'),
+  commentOnReply: (word, comment) => {
+    promptCheck('send')(word);
+    promptCheck('send')(comment);
+  },
   quoteReply: (word, text) => {
     promptCheck('send')(word);
     promptCheck('send')(text);
@@ -630,6 +673,10 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   sendWhileInUse: (text) => promptCheck('sendWhileInUse')(text),
   pasteWindowsImage: promptCheck('pasteImage'),
   pasteImage: assertPastedImage,
+  typeInComposer: assertTyped,
+  pressInComposer: assertPressed,
+  pasteBlock: assertPastedBlock,
+  selectInComposer: assertSelected,
   previewTreeFile: workspaceFileCheck('previewTreeFile'),
   sendTreeFile: (path, text) => {
     workspaceFileCheck('sendTreeFile')(path);
@@ -698,6 +745,10 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
     if (options.length < 2 || new Set(options).size !== options.length) throw new Error(`answerSeveral() takes at least two different options, got ${JSON.stringify(options)}`);
     options.forEach(lineCheck('answerSeveral'));
   },
+  answerEach: (options) => {
+    if (options.length < 2 || new Set(options).size !== options.length) throw new Error(`answerEach() takes one different option for each of at least two questions, got ${JSON.stringify(options)}`);
+    options.forEach(lineCheck('answerEach'));
+  },
   answerOther: lineCheck('answerOther'),
   undo: (prompt) => {
     if (prompt !== undefined) promptCheck('undo')(prompt);
@@ -711,6 +762,10 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   expectApproval: assertApprovalExpectation,
   expectTurnChanges: assertTurnChanges,
   expectGitChanges: assertGitChanges,
+  expandUnchangedLines: (path, lines) => {
+    workspaceFileCheck('expandUnchangedLines')(path);
+    if (lines.length === 0) throw new Error('expandUnchangedLines() needs the unchanged lines to reveal, got none');
+  },
   expectTodos: assertTodos,
   openTask: lineCheck('openTask'),
   sendFeedback: assertFeedbackOptions,
@@ -778,9 +833,19 @@ function serverFolderOf(home: TestHome): string {
   return join(home.dataDir, 'server', 'instances');
 }
 
+async function heldSessions(home: TestHome): Promise<string[]> {
+  const names = await readdir(join(home.dataDir, 'locks', 'sessions'));
+  return names.filter((name) => name.endsWith('.lock'));
+}
+
 function timeOf(time: string): string {
   if (Number.isNaN(Date.parse(time))) throw new Error(`A clock time must be an ISO-8601 time like 2030-01-01T12:00:00Z, got ${JSON.stringify(time)}`);
   return time;
+}
+
+async function setClock(home: TestHome, time: string): Promise<void> {
+  await writeFile(clockFileOf(home), timeOf(time));
+  await writeFile(cronClockFileOf(home), String(Date.parse(time)));
 }
 
 function problemOf(error: unknown): string {
@@ -810,6 +875,7 @@ class ScenarioSession {
   private desktopCommands = 0;
   private readonly declared = new Map<string, string | undefined>();
   private home: TestHome | undefined;
+  private diskWatch: DiskWatch | undefined;
   private model: FakeModel | undefined;
   private kimi: KimiServices | undefined;
   private site: BrowserSite | undefined;
@@ -847,6 +913,7 @@ class ScenarioSession {
   private noRequestAfterRebuild: string | undefined;
   private terminalLagMs: number | undefined;
   private sessionLoadLagMs: number | undefined;
+  private serverMessageGapMs: number | undefined;
   private serverToken: SurfaceLaunch['serverToken'];
   private externalServer: DesktopServer | undefined;
   private withoutProject: true | undefined;
@@ -879,6 +946,7 @@ class ScenarioSession {
     this.noRequestAfterRebuild = options.noRequestAfterRebuild;
     this.terminalLagMs = options.terminalLagMs;
     this.sessionLoadLagMs = options.sessionLoadLagMs;
+    this.serverMessageGapMs = options.serverMessageGapMs;
     this.serverToken = options.serverToken;
     this.withoutProject = options.withoutProject;
     this.serverFolderTaken = options.serverFolderTaken;
@@ -887,6 +955,7 @@ class ScenarioSession {
     this.workspaceTrust = options.workspaceTrust;
     const home = await createTestHome(`e2e-${this.surface}`);
     this.home = home;
+    this.diskWatch = watchDisk(home.root);
     if (this.surface === 'desktop' && process.platform === 'win32') this.windowsDesktop = new WindowsDesktop(home.root);
     const site = options.browserSite === true ? await startBrowserSite() : undefined;
     this.site = site;
@@ -896,6 +965,9 @@ class ScenarioSession {
       seedFiles(home.home, options.homeFiles ?? {}),
       seedFiles(join(home.root, OUTSIDE_FOLDER), options.outsideFiles ?? {}),
     ]);
+    for (const [link, folder] of Object.entries(options.folderLinks ?? {})) {
+      await symlink(join(home.workspace, workspaceKey(folder)), join(home.workspace, workspaceKey(link)), 'junction');
+    }
     if (options.ripgrep) {
       const { rgPath } = await import('@vscode/ripgrep');
       const bin = userBinOf(home);
@@ -910,7 +982,7 @@ class ScenarioSession {
     this.gitWorkspace = options.git !== undefined;
     const model = await startFakeModel({ requirePromptCacheKey: true, checkFileReferences: true, spacedArguments: true, serviceStreams: true, roleOf: compactionRoleOf });
     this.model = model;
-    const kimi = options.kimiAccount === undefined ? undefined : await startKimiServices({ accessToken: SIGNED_IN_TOKEN, model });
+    const kimi = options.kimiAccount === undefined ? undefined : await startKimiServices({ accessToken: SIGNED_IN_TOKEN, model, ...options.accountWeb });
     this.kimi = kimi;
     this.kimiOnly = options.kimiAccount === 'only';
     const defaults = mergeKimiConfig(this.kimiOnly ? {} : fakeModelConfig(model, options.provider), kimi === undefined ? {} : NO_AUTO_TITLES);
@@ -918,7 +990,8 @@ class ScenarioSession {
     this.configuredModel = configuredModelOf(config);
     await writeKimiConfig(home.dataDir, config, options.configFile);
     await this.startMcpServers(home, options.mcp);
-    if (options.clock !== undefined) await writeFile(clockFileOf(home), timeOf(options.clock));
+    if (options.clock !== undefined) await setClock(home, options.clock);
+    if (options.copyOnSelect === false) await writeFile(join(home.dataDir, 'tui.toml'), 'copy_on_select = false\n');
     if (options.serverFolderTaken !== undefined) {
       const folder = serverFolderOf(home);
       await mkdir(dirname(folder), { recursive: true });
@@ -993,7 +1066,7 @@ class ScenarioSession {
           CLOCK_TITLE(time),
           async () => {
             if (options.clock === undefined) throw new Error('clock() moves the clock of the machine; give the scenario a starting time with the clock option.');
-            await writeFile(clockFileOf(home), timeOf(time));
+            await setClock(home, time);
           },
           stepOptions({ action: 'clock', args: [time] }, callerLocation()),
         ),
@@ -1029,6 +1102,18 @@ class ScenarioSession {
         ),
       secondClient: () => base.step(SECOND_CLIENT_TITLE, () => this.openSecondClient(), stepOptions({ action: 'secondClient' }, callerLocation())),
       secondTerminal: () => base.step(SECOND_TERMINAL_TITLE, () => this.openSecondTerminal(), stepOptions({ action: 'secondTerminal' }, callerLocation())),
+      idleSessionsReleased: () =>
+        base.step(
+          IDLE_SESSIONS_RELEASED_TITLE,
+          () => until('every client to let go of its idle sessions', async () => ((await heldSessions(home)).length === 0 ? true : undefined)).then(() => undefined),
+          stepOptions({ action: 'idleSessionsReleased' }, callerLocation()),
+        ),
+      sessionInUse: () =>
+        base.step(
+          SESSION_IN_USE_TITLE,
+          () => until('a client to hold a session', async () => ((await heldSessions(home)).length > 0 ? true : undefined)).then(() => undefined),
+          stepOptions({ action: 'sessionInUse' }, callerLocation()),
+        ),
     };
   }
 
@@ -1183,6 +1268,7 @@ class ScenarioSession {
       }
       clean = passed;
     } finally {
+      this.diskWatch?.stop();
       let left: string[] = [];
       try {
         const { driver } = this;
@@ -1308,6 +1394,9 @@ class ScenarioSession {
         `${verb}() does not exist on ${this.surface}: ${absenceReason(verb, this.surface)} Leave ${this.surface} out of the scenario with except or onlyOn.`,
       );
     }
+    if (verb === 'selectInComposer' && this.options.copyOnSelect !== false) {
+      throw new Error('selectInComposer() drags the mouse, and by default the terminal UI copies what a drag selects, which overwrites the system clipboard. Give the scenario copyOnSelect: false.');
+    }
     if (verb === 'reopenOnAnotherPort') {
       await this.reopenOnAnotherPort();
       return;
@@ -1366,7 +1455,7 @@ class ScenarioSession {
     if (verb === 'quoteReply' || verb === 'pasteSessionLink') this.conversation.lastPrompt = String(args[1]);
     if (verb === 'pasteWindowsImage') this.conversation.lastPrompt = String(args[0]);
     if (verb === 'mention' || verb === 'attach' || verb === 'pasteImage' || verb === 'sendTreeFile') this.conversation.lastPrompt = String(args[1]);
-    if (verb === 'undo') this.conversation.lastPrompt = undefined;
+    if (verb === 'undo' || verb === 'commentOnReply') this.conversation.lastPrompt = undefined;
     if (verb === 'renameListedSession') {
       this.conversation = this.conversations.find((conversation) => conversation.title === args[0]) ?? {};
       this.conversation.title = String(args[1]);
@@ -1429,7 +1518,7 @@ class ScenarioSession {
     return { ...diagnostic, name: `launch-${this.launches}-${diagnostic.name}` };
   }
 
-  private launchOptions(): Pick<SurfaceLaunch, 'variant' | 'editorMcpServers' | 'mcpAuthorization' | 'kimiAccount' | 'terminalLagMs' | 'sessionLoadLagMs' | 'configuredModel' | 'serverToken' | 'withoutProject' | 'serverFolderTaken'> {
+  private launchOptions(): Pick<SurfaceLaunch, 'variant' | 'editorMcpServers' | 'mcpAuthorization' | 'kimiAccount' | 'terminalLagMs' | 'sessionLoadLagMs' | 'serverMessageGapMs' | 'configuredModel' | 'serverToken' | 'withoutProject' | 'serverFolderTaken'> {
     const kimi = this.kimi;
     return {
       ...(this.variant === undefined ? {} : { variant: this.variant }),
@@ -1440,6 +1529,7 @@ class ScenarioSession {
       ...(this.mcpAuthorization === undefined ? {} : { mcpAuthorization: this.mcpAuthorization }),
       ...(this.terminalLagMs === undefined ? {} : { terminalLagMs: this.terminalLagMs }),
       ...(this.sessionLoadLagMs === undefined ? {} : { sessionLoadLagMs: this.sessionLoadLagMs }),
+      ...(this.serverMessageGapMs === undefined ? {} : { serverMessageGapMs: this.serverMessageGapMs }),
       ...(this.configuredModel === undefined ? {} : { configuredModel: this.configuredModel }),
       ...(this.serverToken === undefined ? {} : { serverToken: this.serverToken }),
       ...(this.withoutProject === undefined ? {} : { withoutProject: this.withoutProject }),
@@ -1667,7 +1757,7 @@ class ScenarioSession {
           async () => {
             const key = workspaceKey(path);
             await seedFiles(root, { [key]: content });
-            this.declared.set(key, contentDigest(content));
+            if (!this.gitWorkspace || !key.startsWith('.git/')) this.declared.set(key, contentDigest(content));
           },
           stepOptions({ action: 'workspace.write', args: [path, content] }, callerLocation()),
         ),
@@ -1803,6 +1893,7 @@ class ScenarioSession {
       requests: this.model === undefined ? [] : requestSummaries(this.model),
       setup: {
         workspace: Object.keys(options.workspace ?? {}),
+        folderLinks: options.folderLinks ?? {},
         homeFiles: Object.keys(options.homeFiles ?? {}),
         outsideFiles: Object.keys(options.outsideFiles ?? {}),
         git: options.git === undefined ? null : { branches: Object.keys(options.git.branches ?? {}) },
@@ -1813,6 +1904,7 @@ class ScenarioSession {
           Object.fromEntries(Object.entries(options.mcp ?? {}).map(([name, server]) => [name, { ...server, tools: server.tools.map((tool) => tool.name) }])),
         ),
         kimiAccount: options.kimiAccount ?? null,
+        accountWeb: plainValue(options.accountWeb ?? null),
         workspaceTrust: options.workspaceTrust ?? null,
         args: options.args ?? null,
         kimiCliSession: options.kimiCliSession === undefined ? null : true,
@@ -1983,6 +2075,7 @@ class ScenarioSession {
       await this.diagnostics.attach(testInfo, 'network-guard', { body: violations.join('\n'), contentType: 'text/plain' });
     }
     if (home === undefined) return;
+    for (const { name, path } of await stallLogs(home.root)) await this.diagnostics.attach(testInfo, `${PRODUCT_LOG}${name}`, { path, contentType: 'text/plain' });
     for (const record of await productRecords(home)) {
       if ('path' in record) await this.diagnostics.attach(testInfo, record.name, { path: record.path, contentType: 'text/plain' });
       else await this.diagnostics.attach(testInfo, record.name, { body: record.body, contentType: 'text/plain' });
@@ -2059,6 +2152,14 @@ function assertScenarioOptions(title: string, options: ScenarioOptions): void {
       throw new Error(`Scenario "${title}" sets sessionLoadLagMs to ${options.sessionLoadLagMs}; give a whole number of milliseconds above 0.`);
     }
   }
+  if (options.serverMessageGapMs !== undefined) {
+    if (options.onlyOn?.length !== 1 || options.onlyOn[0] !== 'web') {
+      throw new Error(`Scenario "${title}" sets serverMessageGapMs, which only the Web driver applies to what the server sends the page; limit the scenario to Web.`);
+    }
+    if (!Number.isInteger(options.serverMessageGapMs) || options.serverMessageGapMs <= 0) {
+      throw new Error(`Scenario "${title}" sets serverMessageGapMs to ${options.serverMessageGapMs}; give a whole number of milliseconds above 0.`);
+    }
+  }
   if (options.workspaceTrust !== undefined) {
     const { on, elsewhere } = TRUST_PROMPTS[options.workspaceTrust];
     const outside = SURFACES.filter((surface) => notApplicableReason(options, surface) === undefined && !on.includes(surface));
@@ -2083,6 +2184,9 @@ function assertScenarioOptions(title: string, options: ScenarioOptions): void {
   }
   if (options.kimiAccount === 'only' && options.provider !== undefined) {
     throw new Error(`Scenario "${title}" makes the Kimi account the only provider, so the product has no configured provider; the account's model takes the place of provider.`);
+  }
+  if (options.accountWeb !== undefined && options.kimiAccount === undefined) {
+    throw new Error(`Scenario "${title}" declares accountWeb, the search results and pages of the Kimi account, without the kimiAccount option.`);
   }
   if (options.noRequestAfterRebuild?.trim() === '') {
     throw new Error(`Scenario "${title}" gives noRequestAfterRebuild without a reason.`);
@@ -2217,6 +2321,18 @@ async function installReleasedSession(home: TestHome, version: true | string): P
   await installCorpus(corpus, home);
   const id = corpus.manifest.sessionId;
   const recipe = recipeOf(corpus);
+  if (recipe === 'interactive-tools') {
+    const stateFile = Object.keys(corpus.manifest.files).find((name) => name.startsWith('sessions/') && name.split('/').length === 4 && name.endsWith('/state.json'));
+    if (stateFile === undefined) throw new Error(`Corpus ${corpus.version} has no session state.json`);
+    const state = JSON.parse(await installedCorpusText(corpus, stateFile, home)) as { title?: string };
+    return {
+      id,
+      title: state.title || id,
+      lastAnswer: TOOL_INTERACTIVE_LAST_ANSWER,
+      continuePrompt: RICH_CONTINUE_PROMPT,
+      continueAnswer: RICH_CONTINUE_ANSWER,
+    };
+  }
   return {
     id,
     title: recipe === 'rich' ? id : RELEASED_PROMPT,

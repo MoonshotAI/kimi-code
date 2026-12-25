@@ -1,15 +1,15 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp, nextTick, type App } from 'vue';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import type { PanelTab } from '@moonshot-ai/app-client/composables';
-import { __resetPluginsForTests, usePlugins } from '@moonshot-ai/app-client/composables';
+import { createKimiI18n } from '../../src/renderer/i18n';
+import type { PanelTab } from '../../src/renderer/client/composables';
+import { __resetPluginsForTests, usePlugins } from '../../src/renderer/client/composables';
 import {
   __resetUiPluginHostForTests,
   registerUiPluginMetadata,
-} from '@moonshot-ai/app-client/plugins';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
-import { getIcon, type IconName } from '@moonshot-ai/app-ui/icons';
+} from '../../src/renderer/client/plugins';
+import { IconResolverKey } from '../../src/renderer/ui';
+import { getIcon, type IconName } from '../../src/renderer/ui/icons/icons';
 
 import SessionInfoTabs from '../../src/renderer/components/chat/SessionInfoTabs.vue';
 import PanelLauncher from '../../src/renderer/components/panel/PanelLauncher.vue';

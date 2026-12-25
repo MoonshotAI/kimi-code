@@ -904,12 +904,12 @@ describe('WorktreeService', () => {
       expect(listing.worktrees.map((worktree) => worktree.name)).toEqual(['inside']);
     });
 
-    it.skipIf(isWindows)('resolves symlinked paths to the realpath git records', async () => {
+    it('resolves symlinked paths to the realpath git records', async () => {
       const link = join(root, 'repo-link');
-      symlinkSync(repo, link);
+      symlinkSync(repo, link, isWindows ? 'junction' : undefined);
       const created = await service.create({ cwd: link, name: 'via-link' });
 
-      expect(created.worktree.path).toBe(join(kimiDir(), 'via-link'));
+      expect(created.worktree.path).toBe(slashPathOf(join(kimiDir(), 'via-link')));
       expect(await service.list(link)).toEqual(await service.list(repo));
     });
 

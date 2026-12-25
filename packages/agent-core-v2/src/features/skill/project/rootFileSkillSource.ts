@@ -37,7 +37,7 @@ export const IProjectRootSkillSource: ServiceIdentifier<IProjectRootSkillSource>
   createDecorator<IProjectRootSkillSource>('workspaceRootSkillSource');
 
 export function projectSkillWorkDirs(projectDirs: IProjectDirs, cwd: string): readonly string[] {
-  return [projectDirs.primary, cwd, ...projectDirs.sharedAdditionalDirs];
+  return [projectDirs.primary, cwd, ...projectDirs.additionalDirs];
 }
 
 export class ProjectRootSkillSource extends Disposable implements IProjectRootSkillSource {

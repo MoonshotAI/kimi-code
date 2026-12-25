@@ -29,6 +29,7 @@ import {
   ISessionMessagingService,
   ISessionMetadata,
   ISessionThreadsService,
+  ISessionStateService,
   IProjectService,
   IProjectStoreService,
   followSessionLifecycles,
@@ -39,6 +40,7 @@ import {
   getLiveSessionById,
   missingConfiguredModelAlias,
   resumeSessionById,
+  sessionMetadataDataKey,
   interactions,
   toDisposable,
 } from '@moonshot-ai/agent-core-v2';
@@ -87,6 +89,8 @@ import { ensureMainAgent, MAIN_AGENT_ID } from '../../mainAgent';
 import { SessionAgentFeed } from './sessionAgentFeed';
 import { SessionTaskFeed } from './sessionTaskFeed';
 import { toTaskMessage } from './taskState';
+import { toWireLockHolder } from '../../sessionLockWire';
+import type { SessionAccessChangedPayload } from '@moonshot-ai/agent-core-v2/project/sessionLifecycle/sessionLifecycleEvents';
 
 export type EventEnvelope = PushEvent & { readonly event_created_at: string };
 
@@ -157,6 +161,16 @@ function releaseConversation(subscription: AgentSubscription): void {
   subscription.generation += 1;
   subscription.conversation?.listener.dispose();
   subscription.conversation = undefined;
+}
+
+function isAgentRegistered(session: ISessionScopeHandle, agentId: string): boolean {
+  try {
+    const states: ISessionStateService | undefined = session.accessor.get(ISessionStateService);
+    if (!states?.has(sessionMetadataDataKey)) return false;
+    return states.get(sessionMetadataDataKey)?.agents?.[agentId] !== undefined;
+  } catch {
+    return false;
+  }
 }
 
 const AGENT_STATE_CONFIG_DOMAINS = new Set(['models', 'providers']);
@@ -559,6 +573,7 @@ export class SessionEventBroadcaster {
       },
       undefined,
       this.opts.logger,
+      (agentId) => isAgentRegistered(session, agentId),
     );
     state.tasks = tasks;
     state.agents = agentStates;
@@ -796,6 +811,21 @@ export class SessionEventBroadcaster {
 
   private onCoreEvent(event: Event2<any>): void {
     const corePayload = (event as { readonly payload?: unknown }).payload;
+    if (event.type === 'event.session.access_changed') {
+      const payload = sessionAccessChangedPayload(corePayload);
+      if (payload === undefined) return;
+      this.enqueueGlobal(event.type, () => {
+        const holder = toWireLockHolder(payload.holder);
+        return {
+          type: 'event.session.access_changed',
+          session_id: payload.sessionId,
+          writable: payload.writable,
+          ...(payload.reason === undefined ? {} : { reason: payload.reason }),
+          ...(holder === undefined ? {} : { holder }),
+        };
+      });
+      return;
+    }
     if (event.type === 'event.session.created') {
       const payload = sessionCreatedPayload(corePayload);
       if (payload === undefined) return;
@@ -1305,4 +1335,11 @@ function modelCatalogChangedPayload(
   const parsed = modelCatalogChangedPayloadSchema.safeParse(payload);
   if (!parsed.success) return undefined;
   return parsed.data;
+}
+
+function sessionAccessChangedPayload(value: unknown): SessionAccessChangedPayload | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const raw = value as Partial<SessionAccessChangedPayload>;
+  if (typeof raw.sessionId !== 'string' || typeof raw.writable !== 'boolean') return undefined;
+  return raw as SessionAccessChangedPayload;
 }

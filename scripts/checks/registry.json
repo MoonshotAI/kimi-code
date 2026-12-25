@@ -33,12 +33,17 @@
     {
       "run": "node scripts/checks/app-boundaries.mjs",
       "in": "package.json#scripts.lint:checks",
-      "why": "Desktop and Web UI must compose business hooks instead of calling API or IPC directly, Pinia stores must stay isolated, app-* packages must not self-import barrels or create new runtime cycles, and the legacy useKimiWebClient facade may only lose lines and fields; this check freezes existing violations per file so refactoring only ratchets them down."
+      "why": "Desktop and Web UI must compose business hooks instead of calling API or IPC directly, Pinia stores must stay isolated and must not call the API, and app-* packages must not self-import barrels or create new runtime cycles; this check freezes existing violations per file so refactoring only ratchets them down."
     },
     {
       "run": "node scripts/checks/contract-boundaries.mjs",
       "in": "package.json#scripts.lint:checks",
-      "why": "@moonshot-ai/kap-server/contract is the single pure-zod source of truth for KAP REST/WS DTOs; its runtime closure must stay free of fastify, node:* and engine code, and browser/SDK consumers must import it with import type only so server code never enters client bundles."
+      "why": "@moonshot-ai/agent-core-v2/protocol is the single pure-zod source of truth for KAP REST/WS DTOs, re-exported as @moonshot-ai/kap-server/contract; its runtime closure must stay free of fastify, node:* and engine code, and browser/SDK consumers must import it with import type only so server code never enters client bundles."
+    },
+    {
+      "run": "node scripts/checks/protocol-browser-bundle.mjs",
+      "in": "package.json#scripts.lint:checks",
+      "why": "Browser clients and SDKs load @moonshot-ai/agent-core-v2/protocol as it is, so its browser bundle must leave nothing to import: no node:* module and no engine code, whether it comes from a protocol file or from a dependency."
     },
     {
       "run": "node scripts/checks/test-doubles.mjs",
@@ -51,6 +56,31 @@
       "why": "Freeze existing fixed waits per test file so new tests synchronize on observable signals."
     },
     {
+      "run": "node scripts/checks/engine-deep-imports.mjs --advisory",
+      "in": "package.json#scripts.lint:checks",
+      "why": "Freeze imports of @moonshot-ai/agent-core-v2 internal paths per host file so hosts converge on the engine's declared entries and the ./* wildcard export can close."
+    },
+    {
+      "run": "node scripts/checks/route-engine-access.mjs --advisory",
+      "in": "package.json#scripts.lint:checks",
+      "why": "Freeze accessor.get() calls per KAP route file so product logic moves out of HTTP routes into operations every host can call, instead of growing inside them."
+    },
+    {
+      "run": "node scripts/checks/kap-operation-ledger.mjs --advisory",
+      "in": "package.json#scripts.lint:checks",
+      "why": "Every KAP operation is classified as a harness capability, a network-only concern or a host addition, with its migration status, so no operation is left without an owner while routes move into harness operations."
+    },
+    {
+      "run": "node scripts/checks/tui-dom-cursors.mjs",
+      "in": "package.json#scripts.lint:checks",
+      "why": "Reject hand-drawn inverse fake cursors on TuiDomScreen elements with zero tolerance so text inputs use native Input or TextArea hardware cursor positioning for system IME candidate windows, and freeze legacy render(width) cursor markers per file so they only ratchet down until TuiAltScreen is retired."
+    },
+    {
+      "run": "node scripts/checks/spans-from-ansi.mjs",
+      "in": "package.json#scripts.lint:checks",
+      "why": "New elements color their text with theme tokens (themeColor) so they follow theme switches; spansFromAnsi parses chalk-styled strings back into spans only for the callers that have not moved to tokens yet, and it is deleted once the last of them has. This check freezes its calls per file in apps/kimi-code/src and packages/pi-tui/src, outside its definition, fails on a call in a new file, a higher count, or spansFromAnsi imported or exported under another name, and asks to lower the baseline when calls go away."
+    },
+    {
       "run": "node scripts/checks/process-env-writes.mjs",
       "in": "package.json#scripts.lint:checks",
       "why": "The testkit preset restores only what vi.stubEnv set, before and after every test, so a direct write to process.env in a Vitest test leaks into the later tests of its file; this check rejects every direct write in Vitest tests so they use vi.stubEnv."
@@ -58,7 +88,7 @@
     {
       "run": "node scripts/checks/ui-colors.mjs",
       "in": "package.json#scripts.lint:checks",
-      "why": "The team bans the high-saturation colors #FF3849, #FF9500 and #16C456; this check rejects them (including RGB equivalents, alpha variants and SVG fills) with zero baseline, rejects undefined or dynamically concatenated --color-* references, and freezes legacy hardcoded chromatic colors and private color tokens per file so new UI code uses the shared semantic tokens in packages/app-ui/src/style.css."
+      "why": "The team bans the high-saturation colors #FF3849, #FF9500 and #16C456; this check rejects them (including RGB equivalents, alpha variants and SVG fills) with zero baseline, rejects undefined or dynamically concatenated --color-* references, and freezes legacy hardcoded chromatic colors and private color tokens per file so new UI code uses the shared semantic tokens in apps/desktop/src/renderer/ui/style.css."
     },
     {
       "run": "node scripts/checks/cache-check-optouts.mjs",

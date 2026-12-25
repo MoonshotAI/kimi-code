@@ -2,6 +2,7 @@ name: Unit tests
 
 # 在指定系统上跑 Vitest 单测：不填 tests 时按 shards 把全量分到几台 runner 上，填了就只跑这些文件。
 # os 是 runner 的标签，label 是它在 artifact 名字里的写法；node 不填时用 .nvmrc 的版本，填了就换成这个版本，用来测新版 Node。
+# cli 是同一次运行里构建好的 CLI 的 artifact 名：填了，启动 CLI 的用例就跑用户装到的那份构建，每次启动也不用再编译源码；不填就从源码启动。
 # desktop-ci 的手动触发和 E2E 的每晚运行都调用它：每晚在 Windows、macOS 上各跑一遍，在 Linux 上用最新的 LTS 版 Node 跑一遍。
 # 每片上传两份结果：Vitest 的 JSON 报告（vitest-<label>-n），方便逐条比对；
 # scripts/vitest-nightly-results.mjs 写的失败用例（e2e-results-unit-<label>-n），E2E 夜跑的飞书通知从 e2e-results-* 里读它。
@@ -23,6 +24,9 @@ on:
       shards:
         type: string
         default: '6'
+      cli:
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -48,6 +52,11 @@ jobs:
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v8
+        if: inputs.cli != ''
+        with:
+          name: ${{ inputs.cli }}
+          path: apps/kimi-code
       - uses: ./.github/actions/setup-windows-test-bash
         if: runner.os == 'Windows'
         timeout-minutes: 5
@@ -88,6 +97,7 @@ jobs:
         shell: pwsh
         env:
           NODE_OPTIONS: ${{ inputs.node != '' && '--no-experimental-webstorage --disable-warning=DEP0205' || '' }}
+          TESTKIT_CLI_BUILD: ${{ inputs.cli != '' && 'dist' || '' }}
           TESTS: ${{ inputs.tests }}
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
@@ -98,6 +108,11 @@ jobs:
           $targets = @(if ($env:TESTS) { -split $env:TESTS } else { "--shard=$env:SHARD/$env:SHARDS" })
           pnpm test @targets --testTimeout=30000 --reporter=default --reporter=json --reporter=./scripts/vitest-nightly-results.mjs "--outputFile.json=$env:RESULT"
           exit $LASTEXITCODE
+      # pi-tui 的测试用 node:test 写，上面的 Vitest 不会跑到。ci.yml 只在 Linux 上跑它们，这里补上另外两个系统，只在跑全量时的第一片上跑一次。
+      - name: pi-tui (node:test)
+        if: ${{ !cancelled() && runner.os != 'Linux' && inputs.tests == '' && matrix.shard == 1 }}
+        timeout-minutes: 5
+        run: pnpm --filter @moonshot-ai/pi-tui test
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:

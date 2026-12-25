@@ -1,26 +1,27 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import type { ConversationStatus, PermissionMode } from '../../types';
 import type { ManagedUserInfo, ManagedWorkspace, ThinkingLevel } from '../../api/types';
 import { showWorkspaceSwitchFailureToast } from '../../lib/workspaceSwitchToast';
-import type { ColorScheme, FontScale } from '@moonshot-ai/app-client/client';
-import { toast, useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { effortSwitchStore } from '@moonshot-ai/app-client/stores';
-import { runningSendModeOptions, useAccount, useActivityRunFolding, useBrowserTabTitle, useConfirmDialog, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client/composables';
+import type { ColorScheme, FontScale } from '../../client/client';
+import { toast } from '../../client/client';
+import { effortSwitchStore, warningsStore, authStore } from '../../client/stores';
+import { runningSendModeOptions, useAccount, useActivityRunFolding, useBrowserTabTitle, useConfirmDialog, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey, useManagedAccount } from '../../client/composables';
 import {
   isRcLocation,
   managedWorkspaceDisplayName,
   quotaUsageRows,
   usagePercent,
-} from '@moonshot-ai/app-core/lib';
-import { BottomSheet, BrowserTabTitleSetting, KimiCodeWordmark, ProvidersPanel } from '@moonshot-ai/app-components';
+} from '../../core/lib';
+import { BottomSheet, BrowserTabTitleSetting, KimiCodeWordmark, ProvidersPanel } from '../../features';
 import LanguageSwitcher from '../settings/LanguageSwitcher.vue';
 import PlanUsageCard from '../settings/PlanUsageCard.vue';
 import QuotaResetCardsSection from '../settings/QuotaResetCardsSection.vue';
 import QuotaResetHistoryPage from '../settings/QuotaResetHistoryPage.vue';
 import { useQuotaResetCards } from '../../composables/useQuotaResetCards';
-import { Avatar, Button, Icon, Spinner, Switch } from '@moonshot-ai/app-ui';
+import { Avatar, Button, Icon, Spinner, Switch } from '../../ui';
 
 const { t, locale } = useI18n();
 const { isConfirmOpen } = useConfirmDialog();
@@ -40,8 +41,17 @@ const tabTitleSummary = computed(() =>
 function onRunningSendModeChange(mode: RunningSendMode): void {
   setRunningSendMode(mode);
 }
-
-const client = useKimiWebClient();
+const { switchManagedWorkspace, getUsage } = useManagedAccount();
+const {
+  managedMembership,
+  managedWorkspaces,
+  managedWorkspacesLoading,
+  managedWorkspacesError,
+  hasBusinessWorkspace,
+  switchingWorkspaceKey,
+} = storeToRefs(authStore());
+const { probeMembership, reloadManagedWorkspaces } = authStore();
+const { pushWarning } = warningsStore();
 const effortSwitchConfirmPending = computed(() => effortSwitchStore().pending);
 
 const props = withDefaults(
@@ -176,7 +186,7 @@ function refreshHomeUsage(): void {
   const seq = ++usageSeq;
   void (async () => {
     try {
-      const res = await client.getUsage();
+      const res = await getUsage();
       if (seq !== usageSeq) return;
       if (res.kind === 'ok') {
         const rows = quotaUsageRows(res.quota);
@@ -201,7 +211,7 @@ watch(
 const mobilePlanUsageCardRef = ref<InstanceType<typeof PlanUsageCard> | null>(null);
 const mobileQuotaResetPlanUnsupported = computed(
   () =>
-    client.managedMembership?.value === 'free' ||
+    managedMembership.value === 'free' ||
     mobilePlanUsageCardRef.value?.isFreeAccountError === true,
 );
 const mobileQuotaResetAccountKey = computed(
@@ -232,7 +242,7 @@ const sheetCloseOnEsc = computed(
 );
 
 const mobileWorkspaceQuery = ref('');
-const showMobileWorkspaceSearch = computed(() => client.managedWorkspaces.value.length > 3);
+const showMobileWorkspaceSearch = computed(() => managedWorkspaces.value.length > 3);
 
 watch(
   () => props.modelValue,
@@ -241,8 +251,8 @@ watch(
       mobileWorkspaceQuery.value = '';
       return;
     }
-    if (signedIn.value && client.switchingWorkspaceKey.value === null) {
-      void client.probeManagedMembership();
+    if (signedIn.value && switchingWorkspaceKey.value === null) {
+      void probeMembership();
     }
   },
   { immediate: true },
@@ -253,7 +263,7 @@ watch(showMobileWorkspaceSearch, (visible) => {
 });
 
 const filteredMobileWorkspaces = computed(() => {
-  const all = client.managedWorkspaces.value;
+  const all = managedWorkspaces.value;
   if (!showMobileWorkspaceSearch.value) return all;
   const query = mobileWorkspaceQuery.value.trim().toLowerCase();
   if (!query) return all;
@@ -271,13 +281,13 @@ function mobileWorkspaceSublabel(item: ManagedWorkspace): string {
 }
 
 async function onMobileSelectWorkspace(item: ManagedWorkspace): Promise<void> {
-  if (item.disabled || client.switchingWorkspaceKey.value !== null) return;
+  if (item.disabled || switchingWorkspaceKey.value !== null) return;
   if (item.current) return;
   const target =
     item.kind === 'personal'
       ? ({ kind: 'personal' } as const)
       : ({ kind: 'business', businessId: item.businessId } as const);
-  const res = await client.switchManagedWorkspace(target, item.name);
+  const res = await switchManagedWorkspace(target, item.name);
   if (res.ok) {
     emit('update:modelValue', false);
     toast({
@@ -286,7 +296,7 @@ async function onMobileSelectWorkspace(item: ManagedWorkspace): Promise<void> {
       title: t('account.switchSuccessToast', { name: managedWorkspaceDisplayName(item, t) }),
     });
     if (res.warning) {
-      client.notify({ severity: 'warning', title: res.warning });
+      pushWarning({ severity: 'warning', title: res.warning });
     }
     return;
   }
@@ -364,7 +374,7 @@ function onLogout(): void {
               <Icon class="pref-chev" name="chevron-right" size="sm" aria-hidden="true" />
             </button>
           </template>
-          <template v-if="client.hasBusinessWorkspace.value">
+          <template v-if="hasBusinessWorkspace">
             <div class="pref-inset-sep" />
             <button type="button" class="pref-row pref-line-btn pref-workspace-entry" @click="view = 'account'">
               <span class="pref-row-main row-inline">{{ t('account.workspaceSection') }}</span>
@@ -415,7 +425,7 @@ function onLogout(): void {
               v-if="!rcMode"
               type="button"
               class="srow acct out"
-              :disabled="client.switchingWorkspaceKey.value !== null"
+              :disabled="switchingWorkspaceKey !== null"
               @click="onLogout"
             >
               <span class="srow-main">
@@ -430,7 +440,7 @@ function onLogout(): void {
           </button>
         </div>
 
-        <template v-if="signedIn && client.hasBusinessWorkspace.value">
+        <template v-if="signedIn && hasBusinessWorkspace">
           <div class="group-title">{{ t('account.workspaceSection') }}</div>
           <div class="card">
             <div v-if="showMobileWorkspaceSearch" class="srow read-only mobile-ws-search-row">
@@ -448,7 +458,7 @@ function onLogout(): void {
                 :key="ws.key"
                 type="button"
                 class="srow mobile-ws-row"
-                :disabled="ws.disabled || client.switchingWorkspaceKey.value !== null"
+                :disabled="ws.disabled || switchingWorkspaceKey !== null"
                 @click="void onMobileSelectWorkspace(ws)"
               >
                 <Avatar
@@ -465,11 +475,11 @@ function onLogout(): void {
                   <span class="srow-label">{{ managedWorkspaceDisplayName(ws, t) }}</span>
                   <span class="srow-sub">{{ mobileWorkspaceSublabel(ws) }}</span>
                 </span>
-                <Spinner v-if="client.switchingWorkspaceKey.value === ws.key" size="sm" />
+                <Spinner v-if="switchingWorkspaceKey === ws.key" size="sm" />
                 <Icon v-else-if="ws.current" name="check" size="sm" />
               </button>
             </template>
-            <div v-else-if="client.managedWorkspacesLoading.value" class="srow read-only">
+            <div v-else-if="managedWorkspacesLoading" class="srow read-only">
               <Spinner size="sm" />
               <span class="srow-main">
                 <span class="srow-sub">{{ t('account.loadingWorkspaces') }}</span>
@@ -480,11 +490,11 @@ function onLogout(): void {
                 <span class="srow-sub">{{ t('account.noMatchingWorkspaces') }}</span>
               </span>
             </div>
-            <div v-if="client.managedWorkspacesError.value && !client.managedWorkspacesLoading.value" class="srow read-only">
+            <div v-if="managedWorkspacesError && !managedWorkspacesLoading" class="srow read-only">
               <span class="srow-main">
                 <span class="srow-sub">{{ t('account.loadWorkspacesFailed') }}</span>
               </span>
-              <Button variant="secondary" :disabled="client.switchingWorkspaceKey.value !== null" @click="void client.reloadManagedWorkspaces()">
+              <Button variant="secondary" :disabled="switchingWorkspaceKey !== null" @click="void reloadManagedWorkspaces()">
                 {{ t('account.retryWorkspaces') }}
               </Button>
             </div>
@@ -496,7 +506,7 @@ function onLogout(): void {
       <div v-if="view === 'usage'" class="pref-usage-sub">
         <PlanUsageCard
           ref="mobilePlanUsageCardRef"
-          :on-fetch-usage="client.getUsage"
+          :on-fetch-usage="getUsage"
           :active="modelValue && view === 'usage'"
         />
         <QuotaResetCardsSection

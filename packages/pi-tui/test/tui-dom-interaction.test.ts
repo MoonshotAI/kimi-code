@@ -22,8 +22,6 @@ const KEYS = {
 	pageDown: "\x1b[6~",
 	top: "\x1b[1;5H",
 	bottom: "\x1b[1;5F",
-	previousPrompt: "\x1b[1;6A",
-	nextPrompt: "\x1b[1;6B",
 	search: "\x06",
 	up: "\x1b[A",
 	down: "\x1b[B",
@@ -262,7 +260,7 @@ describe("TuiDomScreen interaction", () => {
 	before(() => setCapabilities({ images: null, trueColor: true, hyperlinks: true }));
 	after(() => resetCapabilitiesCache());
 
-	it("scrolls with page keys, the wheel and prompt jumps as TuiAltScreen does", async () => {
+	it("scrolls with page keys and the wheel as TuiAltScreen does", async () => {
 		const pair = new Pair();
 		try {
 			await pair.step("first frame", () => {});
@@ -285,10 +283,6 @@ describe("TuiDomScreen interaction", () => {
 			await pair.input("wheel up over the log past its top", ...Array.from({ length: 4 }, () => wheel("up", 5, 12)));
 			await pair.step("one line per wheel event", (side) => side.tui.setWheelScrollLines(1));
 			await pair.input("wheel up by one line", wheel("up", 5, 5));
-
-			await pair.input("previous prompt", KEYS.previousPrompt);
-			await pair.input("previous prompt again", KEYS.previousPrompt);
-			await pair.input("next prompt", KEYS.nextPrompt);
 		} finally {
 			pair.stop();
 		}
@@ -350,26 +344,61 @@ describe("TuiDomScreen interaction", () => {
 			assert.strictEqual(pair.alt.records.copied.length, copies);
 			await pair.step("copy the selection", (side) => void side.tui.copyActiveSelectionToClipboard());
 			assert.strictEqual(pair.alt.records.copied.length, copies + 1);
-
-			await pair.step("the clipboard finishes the copies", (side) => {
-				for (const finish of side.records.pendingCopies.splice(0)) finish();
-			});
-			assert.ok(screenOf(pair.alt).some((line) => line.includes("Copied!")));
-			await pair.until("the copy flashes expire", (screen) => !screen.some((line) => line.includes("Copied!")));
 		} finally {
 			pair.stop();
 		}
 	});
 
-	it("copies a selection with OSC 52 without a copySelection handler as TuiAltScreen does", async () => {
-		const pair = new Pair(false);
+	it("copies a selection with OSC 52 without a copySelection handler, and tells nothing of it", async () => {
+		const dom = createSide("dom", false);
 		try {
-			await pair.step("first frame", () => {});
-			await pair.input("select and copy", press(3, 3), drag(12, 5), release(12, 5));
-			assert.ok(pair.alt.terminal.writes.some((write) => write.includes("\x1b]52;c;")));
-			assert.ok(screenOf(pair.alt).some((line) => line.includes("Copied!")));
+			dom.tui.renderNow();
+			dom.terminal.sendInput(press(3, 3));
+			dom.terminal.sendInput(drag(12, 5));
+			dom.terminal.sendInput(release(12, 5));
+			dom.tui.renderNow();
+			await dom.terminal.flush();
+			assert.deepStrictEqual(observe(dom).clipboardWrites, [
+				Buffer.from("prompt 7\nanswer 7: alpha beta-gamma /usr/bin\nsee example").toString("base64"),
+			]);
+			assert.ok(!screenOf(dom).some((line) => line.includes("Copied!")));
 		} finally {
-			pair.stop();
+			dom.tui.stop();
+		}
+	});
+
+	it("tells nothing of a copy the copySelection handler finished or failed", async () => {
+		const terminal = new RecordingTerminal(COLUMNS, ROWS, { matchVisibleWidth: true });
+		const results: (boolean | string)[] = [true, "Clipboard unavailable", false];
+		const copied: string[] = [];
+		const copies: Promise<boolean | string>[] = [];
+		const tui = new TuiDomScreen(terminal, {
+			copySelection: (text) => {
+				const copy = Promise.resolve(results[copied.push(text) - 1]!);
+				copies.push(copy);
+				return copy;
+			},
+		});
+		tui.setLayoutRoot(new Text("copy me", 0, 0));
+		tui.start();
+		try {
+			tui.renderNow();
+			results.forEach(() => {
+				for (const data of [press(1, 1), drag(5, 1), release(5, 1)]) terminal.sendInput(data);
+			});
+			await Promise.all(copies);
+			tui.renderNow();
+			await terminal.flush();
+			assert.deepStrictEqual(copied, ["copy", "copy", "copy"]);
+			assert.deepStrictEqual(
+				terminal
+					.getViewport()
+					.map((line) => line.trimEnd())
+					.filter((line) => line !== ""),
+				["copy me"],
+			);
+		} finally {
+			tui.stop();
 		}
 	});
 
@@ -417,6 +446,31 @@ describe("TuiDomScreen interaction", () => {
 		}
 	});
 
+	it("closes the search with the first Escape while text is selected, and only while it has the focus, as TuiAltScreen does", async () => {
+		const pair = new Pair();
+		const searching = () => [pair.alt, pair.dom].map((side) => screenOf(side).some((line) => line.includes("↓ Next")));
+		try {
+			await pair.step("first frame", () => {});
+			await pair.input("open search", KEYS.search);
+			await pair.input("type a query", "alpha");
+			await pair.input("select transcript text", press(2, 7), drag(5, 8), release(5, 8));
+			assert.strictEqual(pair.dom.tui.hasActiveSelection(), true);
+			await pair.input("close search over the selection", KEYS.escape);
+			assert.deepStrictEqual(searching(), [false, false]);
+			assert.strictEqual(pair.dom.tui.hasActiveSelection(), true);
+
+			await pair.input("open search again", KEYS.search);
+			for (const side of [pair.alt, pair.dom]) {
+				side.tui.setFocus(side.fixture.slider);
+				side.terminal.sendInput(KEYS.escape);
+				await side.terminal.waitForRender();
+			}
+			assert.deepStrictEqual(searching(), [true, true]);
+		} finally {
+			pair.stop();
+		}
+	});
+
 	it("takes the pointer over the search box as TuiAltScreen does", async () => {
 		const pair = new Pair();
 		const platform = Object.getOwnPropertyDescriptor(process, "platform");
@@ -442,7 +496,19 @@ describe("TuiDomScreen interaction", () => {
 			await pair.input("click in the query", press(input.x + 4, input.y), release(input.x + 4, input.y));
 			await pair.input("type at the caret", "X");
 			assert.ok(screenOf(pair.alt).some((line) => line.includes("│ alXpha")));
-			await pair.step("focus another component", (side) => side.tui.setFocus(side.fixture.slider));
+			for (const side of [pair.alt, pair.dom]) {
+				side.tui.setFocus(side.fixture.slider);
+				side.tui.renderNow();
+			}
+			await Promise.all([pair.alt.terminal.flush(), pair.dom.terminal.flush()]);
+			assert.deepStrictEqual(screenOf(pair.dom), screenOf(pair.alt));
+			assert.deepStrictEqual(observe(pair.dom), observe(pair.alt));
+			assert.strictEqual(observe(pair.dom).focus, "slider");
+			// Unlike legacy Input, native DOM Input hides its block cursor when unfocused.
+			assert.strictEqual(
+				cellsOf(pair.dom, input.y - 1).some((cell) => cell.inverse),
+				false,
+			);
 			await pair.input("click in the query again", press(input.x + 2, input.y), release(input.x + 2, input.y));
 			await pair.input("type at the new caret", "Y");
 			assert.ok(screenOf(pair.alt).some((line) => line.includes("│ YalXpha")));
@@ -469,19 +535,20 @@ describe("TuiDomScreen interaction", () => {
 		}
 	});
 
-	it("shows and expires flash messages as TuiAltScreen does", async () => {
-		const pair = new Pair();
+	it("flashes no messages, and shows no overlays but the search box", async () => {
+		const dom = createSide("dom", true);
 		try {
-			await pair.step("first frame", () => {});
-			await pair.step("flash", (side) => {
-				side.tui.flash("Saved", 400);
-				side.tui.flash("Still here", 60_000);
-			});
-			assert.ok(screenOf(pair.alt).some((line) => line.includes("Saved")));
-			await pair.until("the short flash expires", (screen) => !screen.some((line) => line.includes("Saved")));
-			assert.ok(screenOf(pair.alt).some((line) => line.includes("Still here")));
+			assert.throws(() => dom.tui.flash("Saved", 400), /TuiDomScreen flashes no messages/);
+			assert.throws(
+				() => dom.tui.showOverlay(new Text("panel", 0, 0), { nonCapturing: true, anchor: "top-right" }),
+				/TuiDomScreen draws no overlays/,
+			);
+			assert.strictEqual(dom.tui.hasOverlay(), false);
+			dom.tui.renderNow();
+			dom.tui.openSearch();
+			assert.strictEqual(dom.tui.hasOverlay(), true);
 		} finally {
-			pair.stop();
+			dom.tui.stop();
 		}
 	});
 });

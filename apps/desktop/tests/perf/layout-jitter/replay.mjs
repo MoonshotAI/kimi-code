@@ -1,11 +1,11 @@
 import { createApp, h, ref } from 'vue';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
-import { getIcon } from '@moonshot-ai/app-ui/icons';
+import { IconResolverKey } from '../../../src/renderer/ui';
+import { getIcon } from '../../../src/renderer/ui/icons/icons';
 import { createPinia } from 'pinia';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { pendingPromptTurn } from '@moonshot-ai/app-core/client';
-import { setKimiClientDeps, initClientApi } from '@moonshot-ai/app-client/client';
-import { useTurnFolding, useAppDialogs } from '@moonshot-ai/app-client/composables';
+import { createKimiI18n } from '../../../src/renderer/i18n';
+import { pendingPromptTurn } from '../../../src/renderer/core/client';
+import { setKimiClientDeps, initClientApi } from '../../../src/renderer/client/client';
+import { useTurnFolding, useAppDialogs } from '../../../src/renderer/client/composables';
 import ConversationPane from '../../../src/renderer/components/chat/ConversationPane.vue';
 import { turns, tasks, sessionId, status, setOlderPages, loads } from './client.mjs';
 import '../../../src/renderer/style.css';

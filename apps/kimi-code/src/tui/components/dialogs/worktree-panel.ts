@@ -32,6 +32,7 @@ import {
   choiceLine,
   fadeUnlessFocused,
   indented,
+  multiLine,
   PointerPressTracker,
   ruledFoot,
   ruledHead,
@@ -40,6 +41,7 @@ import {
   singleLine,
   span,
 } from './dialog-elements';
+import { KeyHints } from './key-hints';
 import { truncatePathLeft } from './session-picker';
 
 export type WorktreePanelRow =
@@ -98,7 +100,7 @@ export function suggestWorktreeName(query: string): string | undefined {
 interface HeadElements {
   readonly box: Box;
   readonly searchHint: Span;
-  readonly hint: TextBlock;
+  readonly hint: KeyHints;
   readonly notice: Box;
   readonly search: Box;
   readonly query: Span;
@@ -303,14 +305,14 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
       span(`  ${this.opts.repoName}`, { color: themeColor('textMuted') }),
       searchHint,
     );
-    const hint = singleLine('', { color: themeColor('textMuted') });
+    const hint = new KeyHints('textMuted', { paddingLeft: 1 });
     const query = span('', { color: themeColor('text') });
     const searchLine = singleLine('');
     searchLine.append(span('Search: ', { color: themeColor('primary') }), query);
     const search = indented(1, searchLine);
     const notice = new Box();
     const box = ruledHead();
-    box.append(indented(1, title), indented(1, hint), notice, blankRow(), search);
+    box.append(indented(1, title), hint.element, notice, blankRow(), search);
     this.head = { box, searchHint, hint, notice, search, query, shownNotice: undefined };
     this.updateParts();
     return box;
@@ -412,7 +414,7 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
     const view = this.list.view();
     if (head !== undefined) {
       head.searchHint.hidden = view.query.length > 0;
-      head.hint.textContent = hintText(view.query);
+      head.hint.text = hintText(view.query);
       head.search.hidden = view.query.length === 0;
       head.query.textContent = view.query;
       if (head.shownNotice !== this.notice) {
@@ -660,7 +662,7 @@ function noticeRows(notice: WorktreePanelNotice | undefined): Box[] {
   if (notice === undefined) return [];
   return notice.text
     .split('\n')
-    .map((line) => (line === '' ? blankRow() : indented(1, singleLine(line, { color: themeColor(notice.tone) }))));
+    .map((line) => (line === '' ? blankRow() : indented(1, multiLine(line, { color: themeColor(notice.tone) }))));
 }
 
 function rowName(row: WorktreePanelRow, repoName: string): string {

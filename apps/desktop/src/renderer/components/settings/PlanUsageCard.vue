@@ -10,10 +10,10 @@ import {
   quotaUsageRows,
   usagePercent,
   usageSeverity,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 import { track } from '../../lib/track';
-import { PlanUpgradeCard } from '@moonshot-ai/app-components';
-import { Button, Spinner, Tooltip } from '@moonshot-ai/app-ui';
+import PlanUpgradeCard from '../../features/settings/PlanUpgradeCard.vue';
+import { Button, Spinner, Tooltip } from '../../ui';
 
 const props = defineProps<{
   onFetchUsage: () => Promise<ManagedQuotaResult>;
@@ -182,9 +182,9 @@ defineExpose({
   </template>
 </template>
 
-<style scoped src="@moonshot-ai/app-components/settings-common.css"></style>
+<style scoped src="../../features/settings/settings-common.css"></style>
 
-<style scoped src="@moonshot-ai/app-components/plan-usage.css"></style>
+<style scoped src="../../features/settings/plan-usage.css"></style>
 
 <style scoped>
 .pu-legend {

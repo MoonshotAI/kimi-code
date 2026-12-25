@@ -3,21 +3,16 @@ import {
   type ModelAlias,
 } from '@moonshot-ai/kimi-code-sdk/lite';
 import {
-  colorToHex,
-  CURSOR_MARKER,
   fuzzyFilter,
   Key,
   matchesKey,
-  parseColor,
   visibleWidth,
-  type Component,
-  type Focusable,
   type TuiDomScreen,
 } from '@moonshot-ai/pi-tui';
 import {
-  AnsiComponentElement,
   Box,
   Dialog,
+  Input,
   renderElementToAnsiLines,
   ScrollView,
   TextBlock,
@@ -25,18 +20,15 @@ import {
   withAlpha,
   type Element,
   type Span,
-  type StyleColor,
   type Theme as DocumentTheme,
+  type TuiKeyboardEvent,
   type TuiPointerEvent,
 } from '@moonshot-ai/pi-tui/dom';
 
 import { currentTheme, type ColorPalette } from '#/tui/theme';
-import { contrastingTextColor } from '#/tui/theme/color-mix';
 import { documentTheme } from '#/tui/theme/dom-color';
 import { POINTER_TEXT_ALPHA } from '#/tui/theme/theme';
 import type { TUIState } from '#/tui/tui-state';
-import { printableChar } from '#/tui/utils/printable-key';
-import { cleanPastedText, isPrintableText, removeLastGrapheme } from '#/tui/utils/searchable-list';
 
 import { singleLine, span } from './dialog-elements';
 import {
@@ -53,8 +45,6 @@ import {
 import type { TabbedModelSelectorOptions } from './tabbed-model-selector';
 
 const DEFAULT_TITLE = 'Select a model';
-const BRACKET_PASTE_START = '\u001B[200~';
-const BRACKET_PASTE_END = '\u001B[201~';
 const DOUBLE_CLICK_WINDOW_MS = 480;
 const WIDE_DIALOG_THRESHOLD = 80;
 const COMPACT_HEIGHT_THRESHOLD = 22;
@@ -74,8 +64,6 @@ const DEFAULT_PAGE_STEP = 8;
 const CURRENT_LABEL = '  ● current ';
 const MIN_NAME_COLUMNS = 18;
 const MIN_CURRENT_NAME_COLUMNS = 7;
-
-const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 const HOVER_BG = withAlpha(themeColor('text'), POINTER_TEXT_ALPHA.hovered);
 const PRESS_BG = withAlpha(themeColor('text'), POINTER_TEXT_ALPHA.pressed);
@@ -189,29 +177,6 @@ function spacerRow(height = 1): Box {
   const row = new Box();
   Object.assign(row.style, { height, flexShrink: 0, userSelect: 'none' });
   return row;
-}
-
-function tailFittingWidth(text: string, maxCols: number): string {
-  if (maxCols <= 0) return '';
-  if (visibleWidth(text) <= maxCols) return text;
-  const segments = Array.from(GRAPHEME_SEGMENTER.segment(text), (entry) => entry.segment);
-  let width = 0;
-  let start = segments.length;
-  while (start > 0) {
-    const segWidth = visibleWidth(segments[start - 1]!);
-    if (width + segWidth > maxCols) break;
-    width += segWidth;
-    start--;
-  }
-  return segments.slice(start).join('');
-}
-
-function primaryForeground(host: TuiDomScreen): StyleColor {
-  const colors = host.document.theme?.colors;
-  if (colors?.['onPrimary'] !== undefined) return themeColor('onPrimary');
-  const primary = colors?.['primary'];
-  const hex = primary !== undefined ? colorToHex(primary) : currentTheme.palette.primary;
-  return parseColor(contrastingTextColor(hex));
 }
 
 function computeDialogWidth(cols: number): number {
@@ -341,7 +306,7 @@ class ProviderTabBar extends Box {
           onPaint: (look) => {
             if (tab.key === this.activeKey) {
               el.style.backgroundColor = themeColor('primary');
-              el.style.color = primaryForeground(this.host);
+              el.style.color = themeColor('primaryForeground');
               el.style.bold = true;
               return;
             }
@@ -923,7 +888,6 @@ class ThinkingWorkbench extends Box {
 }
 
 class DialogFooterBar extends Box {
-  private readonly host: TuiDomScreen;
   private readonly hints = new Box();
   private readonly sessionBtn: TextBlock;
   private readonly applyBtn: TextBlock;
@@ -931,9 +895,8 @@ class DialogFooterBar extends Box {
   private readonly applyCtrl: ButtonControl;
   private hasModel = true;
 
-  constructor(host: TuiDomScreen, onCommitSelected: (sessionOnly: boolean) => void) {
+  constructor(onCommitSelected: (sessionOnly: boolean) => void) {
     super();
-    this.host = host;
 
     Object.assign(this.style, {
       flexDirection: 'row',
@@ -995,7 +958,7 @@ class DialogFooterBar extends Box {
         }
         this.applyBtn.style.backgroundColor =
           look === 'pressed' ? CTA_PRESS_BG : look === 'hovered' ? CTA_HOVER_BG : CTA_IDLE_BG;
-        this.applyBtn.style.color = primaryForeground(this.host);
+        this.applyBtn.style.color = themeColor('primaryForeground');
         this.applyBtn.style.bold = true;
       },
     });
@@ -1045,9 +1008,7 @@ class DialogFooterBar extends Box {
 
 const shownModelPickers = new WeakMap<TuiDomScreen, ModelPickerDialog>();
 
-export class ModelPickerDialog implements Component, Focusable {
-  focused = false;
-  readonly capturesViewportInput = true;
+export class ModelPickerDialog {
   private readonly host: TuiDomScreen;
   private readonly state: Pick<TUIState, 'activeDialog'>;
   private readonly opts: ModelPickerDialogOptions;
@@ -1055,6 +1016,7 @@ export class ModelPickerDialog implements Component, Focusable {
   private readonly tabs: readonly ProviderTab[];
   private readonly providerCount: number;
   private readonly thinkingOverrides = new Map<string, string>();
+  private readonly tabSelections = new Map<ProviderTab['key'], string>();
   private readonly dialog = new Dialog();
   private readonly headerBox = new Box();
   private readonly titleText: TextBlock;
@@ -1062,9 +1024,7 @@ export class ModelPickerDialog implements Component, Focusable {
   private readonly warningText: TextBlock;
   private readonly afterTitleSpacer = spacerRow(1);
   private readonly searchRow = new Box();
-  private readonly searchInputWrap = new Box();
-  private readonly searchInputLine: TextBlock;
-  private readonly searchCursorAnchor: AnsiComponentElement;
+  private readonly searchInput = new Input();
   private readonly searchCountText: TextBlock;
   private readonly clearBtn: TextBlock;
   private readonly searchTabSpacer = spacerRow(1);
@@ -1083,12 +1043,8 @@ export class ModelPickerDialog implements Component, Focusable {
   private query = '';
   private selectedIndex = 0;
   private selectedAlias: string;
-  private inPaste = false;
-  private pasteBuffer = '';
-  private previousFocus: Component | null = null;
   private disposeEffect: (() => void) | undefined;
   private autoAssignedTheme: DocumentTheme | undefined;
-  private lastDocTheme: DocumentTheme | null = null;
   private lastPalette: ColorPalette | undefined;
   private lastCols = 0;
   private lastRows = 0;
@@ -1113,11 +1069,13 @@ export class ModelPickerDialog implements Component, Focusable {
         : undefined;
     this.activeTabKey = requestedTab?.key ?? 'all';
 
+    this.seedTabSelections();
     const initialPool = this.itemsForTab(this.activeTabKey);
-    const candidate = opts.selectedValue ?? opts.currentValue;
-    const foundIdx = initialPool.findIndex((item) => item.alias === candidate);
-    this.selectedIndex = Math.max(0, foundIdx);
+    this.selectedIndex = this.resolveTabSelection(this.activeTabKey, initialPool);
     this.selectedAlias = initialPool[this.selectedIndex]?.alias ?? '';
+    if (this.selectedAlias.length > 0) {
+      this.tabSelections.set(this.activeTabKey, this.selectedAlias);
+    }
 
     this.dialog.closeOnOutsideClick = true;
     this.dialog.style.flexDirection = 'column';
@@ -1201,34 +1159,33 @@ export class ModelPickerDialog implements Component, Focusable {
       flexShrink: 0,
       userSelect: 'none',
     });
-    Object.assign(this.searchInputWrap.style, {
-      flexDirection: 'row',
+    this.searchInput.autoFocus = true;
+    this.searchInput.placeholder = 'Search models';
+    Object.assign(this.searchInput.style, {
       flexGrow: 1,
       flexShrink: 1,
       minWidth: 0,
-      height: 1,
-      position: 'relative',
-      userSelect: 'none',
+      color: themeColor('textStrong'),
+      placeholderColor: TEXT_MUTED_UI,
     });
-    this.searchInputLine = singleLine('', {
-      flexGrow: 1,
-      flexShrink: 1,
-      minWidth: 0,
-      userSelect: 'none',
+    this.searchInput.addEventListener('paste', (event) => {
+      if (this.searchInput.selectionStart !== 0) return;
+      const singleLineText = event.text.replace(/[\r\n]+/g, '');
+      const trimmed = singleLineText.replace(/^\s+/, '');
+      if (trimmed === singleLineText) return;
+      event.preventDefault();
+      if (trimmed.length === 0 && this.searchInput.selectionEnd === 0) return;
+      this.searchInput.setRangeText(
+        trimmed,
+        this.searchInput.selectionStart,
+        this.searchInput.selectionEnd,
+        'end',
+      );
+      this.setSearchQuery(this.searchInput.value.trimStart());
     });
-    this.searchCursorAnchor = new AnsiComponentElement({
-      render: () => [this.focused ? CURSOR_MARKER : ''],
-      invalidate: () => {},
+    this.searchInput.addEventListener('input', () => {
+      this.setSearchQuery(this.searchInput.value.trimStart());
     });
-    Object.assign(this.searchCursorAnchor.style, {
-      position: 'absolute',
-      top: 0,
-      left: 0,
-      width: 1,
-      height: 1,
-      userSelect: 'none',
-    });
-    this.searchInputWrap.append(this.searchInputLine, this.searchCursorAnchor);
     this.searchCountText = singleLine('', {
       color: TEXT_MUTED_UI,
       flexShrink: 0,
@@ -1240,7 +1197,10 @@ export class ModelPickerDialog implements Component, Focusable {
       userSelect: 'none',
     });
     bindButton(this.clearBtn, {
-      onClick: () => this.clearSearchQuery(),
+      onClick: () => {
+        this.clearSearchQuery();
+        this.searchInput.focus();
+      },
       onPaint: (look) => {
         this.clearBtn.style.backgroundColor =
           look === 'pressed' ? PRESS_BG : look === 'hovered' ? HOVER_BG : undefined;
@@ -1252,7 +1212,7 @@ export class ModelPickerDialog implements Component, Focusable {
               : TEXT_SECONDARY;
       },
     });
-    this.searchRow.append(this.searchInputWrap, this.searchCountText, this.clearBtn);
+    this.searchRow.append(this.searchInput, this.searchCountText, this.clearBtn);
 
     this.tabBar = new ProviderTabBar(host, (tabKey) => this.switchTab(tabKey));
     const showTabs = this.providerCount > 1;
@@ -1295,13 +1255,22 @@ export class ModelPickerDialog implements Component, Focusable {
     const showThinking = opts.thinkingControl !== false;
     this.workbench.hidden = !showThinking;
 
-    this.footerBar = new DialogFooterBar(host, (sessionOnly) =>
+    this.footerBar = new DialogFooterBar((sessionOnly) =>
       this.commitSelected(sessionOnly && this.opts.onSessionOnlySelect !== undefined),
     );
 
     this.footerBox.append(this.afterListSpacer, this.workbench, this.beforeFooterSpacer, this.footerBar);
 
     this.dialog.append(this.headerBox, this.list, this.footerBox);
+    this.dialog.addEventListener('focus', () => {
+      if (this.isOpen) this.searchInput.focus();
+    });
+    this.dialog.addEventListener('keydown', (event) => this.handleKeyDown(event));
+    this.dialog.addEventListener('cancel', (event) => {
+      if (event.reason === 'escape' && this.clearSearchQuery()) {
+        event.preventDefault();
+      }
+    });
     this.dialog.addEventListener('close', () => this.handleDialogClosed());
   }
 
@@ -1317,18 +1286,16 @@ export class ModelPickerDialog implements Component, Focusable {
       this.autoAssignedTheme = documentTheme(currentTheme.palette);
       host.document.theme = this.autoAssignedTheme;
     }
-    this.lastDocTheme = host.document.theme;
     this.lastPalette = currentTheme.palette;
     this.lastCols = host.terminal.columns || DEFAULT_FALLBACK_COLS;
     this.lastRows = host.terminal.rows || DEFAULT_FALLBACK_ROWS;
 
     host.resetTextSelection();
     if (state.activeDialog === null) state.activeDialog = 'model';
-    this.previousFocus = host.getFocusedComponent();
+    this.seedTabSelections();
     host.document.root.append(this.dialog);
     this.syncUI({ revealTab: true, revealRow: true, resetScroll: true });
     this.dialog.showModal();
-    host.setFocus(this);
     this.disposeEffect = host.addLayoutEffect(() => this.syncLayout());
     host.requestRender();
   }
@@ -1337,154 +1304,108 @@ export class ModelPickerDialog implements Component, Focusable {
     this.dialog.close();
   }
 
-  render(): string[] {
-    return [];
-  }
-
-  invalidate(): void {}
-
-  handleInput(data: string): void {
-    if (this.inPaste || data.includes(BRACKET_PASTE_START)) {
-      this.handleBracketedPaste(data);
-      return;
-    }
-    if (!data.startsWith('\u001B') && data.length > 1 && !isPrintableText(data)) {
-      for (const { segment } of GRAPHEME_SEGMENTER.segment(data)) {
-        if (this.closed) break;
-        this.handleSingleInput(segment);
+  private handleKeyDown(event: TuiKeyboardEvent): void {
+    const { sequence } = event;
+    if (matchesKey(sequence, Key.ctrl('c'))) {
+      if (this.searchInput.selectionStart < this.searchInput.selectionEnd) {
+        return;
       }
-      return;
-    }
-    this.handleSingleInput(data);
-  }
-
-  private handleSingleInput(data: string): void {
-    if (matchesKey(data, Key.ctrl('c'))) {
-      this.close();
-      return;
-    }
-    if (matchesKey(data, Key.escape)) {
+      event.preventDefault();
       if (this.host.hasActiveSelection()) {
+        void this.host.copyActiveSelectionToClipboard();
         this.host.resetTextSelection();
         this.host.requestRender();
         return;
       }
-      if (this.clearSearchQuery()) return;
       this.close();
       return;
     }
-    if (this.providerCount > 1) {
-      if (matchesKey(data, Key.tab)) {
-        this.stepTab(1);
-        return;
-      }
-      if (matchesKey(data, Key.shift('tab'))) {
-        this.stepTab(-1);
-        return;
-      }
+    if (matchesKey(sequence, Key.tab)) {
+      event.preventDefault();
+      if (this.providerCount > 1) this.stepTab(1);
+      return;
+    }
+    if (matchesKey(sequence, Key.shift('tab'))) {
+      event.preventDefault();
+      if (this.providerCount > 1) this.stepTab(-1);
+      return;
     }
 
     const choices = this.filteredChoices();
     const count = choices.length;
-    if (matchesKey(data, Key.up)) {
+    if (matchesKey(sequence, Key.up)) {
+      event.preventDefault();
       if (count > 0) this.moveSelectionTo((this.selectedIndex - 1 + count) % count, true);
       return;
     }
-    if (matchesKey(data, Key.down)) {
+    if (matchesKey(sequence, Key.down)) {
+      event.preventDefault();
       if (count > 0) this.moveSelectionTo((this.selectedIndex + 1) % count, true);
       return;
     }
-    if (matchesKey(data, Key.pageUp)) {
+    if (matchesKey(sequence, Key.pageUp)) {
+      event.preventDefault();
       if (count > 0) {
         const step = Math.max(1, (this.list.clientHeight || DEFAULT_PAGE_STEP) - 1);
         this.moveSelectionTo(Math.max(0, this.selectedIndex - step), true);
       }
       return;
     }
-    if (matchesKey(data, Key.pageDown)) {
+    if (matchesKey(sequence, Key.pageDown)) {
+      event.preventDefault();
       if (count > 0) {
         const step = Math.max(1, (this.list.clientHeight || DEFAULT_PAGE_STEP) - 1);
         this.moveSelectionTo(Math.min(count - 1, this.selectedIndex + step), true);
       }
       return;
     }
-    if (matchesKey(data, Key.home)) {
+    if (matchesKey(sequence, Key.home)) {
+      event.preventDefault();
       if (count > 0) this.moveSelectionTo(0, true);
       return;
     }
-    if (matchesKey(data, Key.end)) {
+    if (matchesKey(sequence, Key.end)) {
+      event.preventDefault();
       if (count > 0) this.moveSelectionTo(count - 1, true);
       return;
     }
     if (this.opts.thinkingControl !== false) {
-      if (matchesKey(data, Key.left)) {
+      if (matchesKey(sequence, Key.left)) {
+        event.preventDefault();
         this.stepEffort(-1);
         return;
       }
-      if (matchesKey(data, Key.right)) {
+      if (matchesKey(sequence, Key.right)) {
+        event.preventDefault();
         this.stepEffort(1);
         return;
       }
     }
-    if (matchesKey(data, Key.enter)) {
+    if (matchesKey(sequence, Key.enter)) {
+      event.preventDefault();
       this.commitSelected(false);
       return;
     }
-    if (matchesKey(data, Key.alt('s')) && this.opts.onSessionOnlySelect !== undefined) {
+    if (matchesKey(sequence, Key.alt('s')) && this.opts.onSessionOnlySelect !== undefined) {
+      event.preventDefault();
       this.commitSelected(true);
       return;
     }
-    if (matchesKey(data, Key.backspace)) {
-      if (this.query.length > 0) {
-        this.setSearchQuery(removeLastGrapheme(this.query));
-      }
-      return;
+    if (
+      this.searchInput.value.length === 0 &&
+      event.key === ' ' &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.metaKey
+    ) {
+      event.preventDefault();
     }
-    if (matchesKey(data, Key.ctrl('u'))) {
-      this.clearSearchQuery();
-      return;
-    }
-    if (matchesKey(data, Key.ctrl('w'))) {
-      if (this.query.length > 0) {
-        this.setSearchQuery(this.query.replace(/\S+\s*$/, ''));
-      }
-      return;
-    }
-
-    const printable = printableChar(data);
-    if (isPrintableText(printable)) {
-      if (printable === ' ' && this.query.length === 0) return;
-      this.setSearchQuery(this.query + printable);
-    }
-  }
-
-  private handleBracketedPaste(data: string): void {
-    let chunk = data;
-    if (!this.inPaste) {
-      const startIndex = chunk.indexOf(BRACKET_PASTE_START);
-      const prefix = chunk.slice(0, startIndex);
-      if (prefix.length > 0) this.handleInput(prefix);
-      this.inPaste = true;
-      this.pasteBuffer = '';
-      chunk = chunk.slice(startIndex + BRACKET_PASTE_START.length);
-    }
-    this.pasteBuffer += chunk;
-    const endIndex = this.pasteBuffer.indexOf(BRACKET_PASTE_END);
-    if (endIndex === -1) return;
-    const pasted = cleanPastedText(this.pasteBuffer.slice(0, endIndex));
-    const remaining = this.pasteBuffer.slice(endIndex + BRACKET_PASTE_END.length);
-    this.inPaste = false;
-    this.pasteBuffer = '';
-    if (pasted.length > 0) {
-      const next = (this.query + pasted).replace(/^\s+/, '');
-      if (next !== this.query) this.setSearchQuery(next);
-    }
-    if (remaining.length > 0) this.handleInput(remaining);
   }
 
   private setSearchQuery(nextQuery: string): void {
+    const changed = nextQuery !== this.query;
     this.query = nextQuery;
-    if (nextQuery.length > 0) {
+    if (changed && nextQuery.length > 0) {
       const matches = this.filteredChoices();
       this.selectedIndex = 0;
       if (matches[0] !== undefined) this.selectedAlias = matches[0].alias;
@@ -1493,7 +1414,8 @@ export class ModelPickerDialog implements Component, Focusable {
   }
 
   private clearSearchQuery(): boolean {
-    if (this.query.length === 0) return false;
+    if (this.query.length === 0 && this.searchInput.value.length === 0) return false;
+    this.searchInput.value = '';
     this.query = '';
     this.syncUI({ revealRow: true, resetScroll: true });
     return true;
@@ -1530,13 +1452,51 @@ export class ModelPickerDialog implements Component, Focusable {
     return segments.includes(draft) ? draft : segments[0]!;
   }
 
+  private seedTabSelections(): void {
+    const candidate = this.opts.selectedValue ?? this.opts.currentValue;
+    if (candidate.length === 0) return;
+    for (const tab of this.tabs) {
+      if (
+        !this.tabSelections.has(tab.key) &&
+        this.itemsForTab(tab.key).some((item) => item.alias === candidate)
+      ) {
+        this.tabSelections.set(tab.key, candidate);
+      }
+    }
+  }
+
+  private resolveTabSelection(tabKey: ProviderTab['key'], choices: readonly ModelItem[]): number {
+    if (choices.length === 0) return 0;
+    const remembered = this.tabSelections.get(tabKey);
+    if (remembered !== undefined) {
+      const rememberedIdx = choices.findIndex((item) => item.alias === remembered);
+      if (rememberedIdx >= 0) return rememberedIdx;
+    }
+    const candidate = this.opts.selectedValue ?? this.opts.currentValue;
+    if (candidate.length > 0) {
+      const candidateIdx = choices.findIndex((item) => item.alias === candidate);
+      if (candidateIdx >= 0) return candidateIdx;
+    }
+    return 0;
+  }
+
   private switchTab(tabKey: ProviderTab['key']): void {
     if (tabKey === this.activeTabKey) return;
+    if (
+      this.query.length === 0 &&
+      this.selectedAlias.length > 0 &&
+      this.filteredChoices().some((item) => item.alias === this.selectedAlias)
+    ) {
+      this.tabSelections.set(this.activeTabKey, this.selectedAlias);
+    }
     this.activeTabKey = tabKey;
     const choices = this.filteredChoices();
-    if (choices.length > 0 && !choices.some((item) => item.alias === this.selectedAlias)) {
-      this.selectedIndex = 0;
-      this.selectedAlias = choices[0]!.alias;
+    if (choices.length > 0) {
+      this.selectedIndex = this.resolveTabSelection(tabKey, choices);
+      this.selectedAlias = choices[this.selectedIndex]!.alias;
+      if (this.query.length === 0) {
+        this.tabSelections.set(tabKey, this.selectedAlias);
+      }
     }
     this.syncUI({ revealTab: true, revealRow: true, resetScroll: true });
   }
@@ -1553,6 +1513,7 @@ export class ModelPickerDialog implements Component, Focusable {
     if (choices.length === 0) return;
     const clamped = Math.max(0, Math.min(choices.length - 1, nextIndex));
     const chosen = choices[clamped]!;
+    this.tabSelections.set(this.activeTabKey, chosen.alias);
     if (clamped === this.selectedIndex && chosen.alias === this.selectedAlias) {
       if (reveal) this.syncUI({ selectionOnly: true, revealRow: true });
       return;
@@ -1589,7 +1550,7 @@ export class ModelPickerDialog implements Component, Focusable {
     };
     this.settled = true;
     this.dialog.close();
-    this.teardownAndRestoreFocus();
+    this.teardown();
     if (sessionOnly && this.opts.onSessionOnlySelect !== undefined) {
       this.opts.onSessionOnlySelect(payload);
       return;
@@ -1624,38 +1585,12 @@ export class ModelPickerDialog implements Component, Focusable {
     const selectedItem = choices[this.selectedIndex];
     const activeEffort = selectedItem !== undefined ? this.effectiveEffort(selectedItem) : 'off';
 
-    const showHwCursor = this.host.getShowHardwareCursor();
-    if (this.query.length > 0) {
+    if (this.searchInput.value.length > 0) {
       this.searchRow.style.paddingRight = 2;
-      const countLabel = `${String(choices.length)} / ${String(scopeTotal)} `;
-      this.searchCountText.textContent = countLabel;
+      this.searchCountText.textContent = `${String(choices.length)} / ${String(scopeTotal)} `;
       this.clearBtn.hidden = false;
-      const inputBudget = Math.max(1, dialogWidth - 2 - 3 - 2 - visibleWidth(countLabel) - 7);
-      const shownQuery = tailFittingWidth(this.query, Math.max(0, inputBudget - 1));
-      this.searchCursorAnchor.style.left = visibleWidth(shownQuery);
-      if (showHwCursor) {
-        this.searchInputLine.replaceChildren(
-          span(shownQuery, { color: themeColor('textStrong'), userSelect: 'none' }),
-        );
-      } else {
-        this.searchInputLine.replaceChildren(
-          span(shownQuery, { color: themeColor('textStrong'), userSelect: 'none' }),
-          span(' ', { inverse: true, color: themeColor('text'), userSelect: 'none' }),
-        );
-      }
     } else {
       this.searchRow.style.paddingRight = 3;
-      this.searchCursorAnchor.style.left = 0;
-      if (showHwCursor) {
-        this.searchInputLine.replaceChildren(
-          span('Search models', { color: TEXT_MUTED_UI, userSelect: 'none' }),
-        );
-      } else {
-        this.searchInputLine.replaceChildren(
-          span('S', { inverse: true, color: themeColor('text'), userSelect: 'none' }),
-          span('earch models', { color: TEXT_MUTED_UI, userSelect: 'none' }),
-        );
-      }
       this.searchCountText.textContent = `${String(choices.length)} ${choices.length === 1 ? 'model' : 'models'}`;
       this.clearBtn.hidden = true;
     }
@@ -1741,10 +1676,6 @@ export class ModelPickerDialog implements Component, Focusable {
 
   private syncLayout(): void {
     if (this.closed) return;
-    if (this.host.getFocusedComponent() !== this) {
-      this.dialog.close();
-      return;
-    }
     const cols = this.host.terminal.columns || DEFAULT_FALLBACK_COLS;
     const rows = this.host.terminal.rows || DEFAULT_FALLBACK_ROWS;
     if (cols !== this.lastCols || rows !== this.lastRows) {
@@ -1759,26 +1690,21 @@ export class ModelPickerDialog implements Component, Focusable {
     ) {
       this.autoAssignedTheme = documentTheme(currentTheme.palette);
       this.host.document.theme = this.autoAssignedTheme;
-    }
-    if (this.host.document.theme !== this.lastDocTheme || currentTheme.palette !== this.lastPalette) {
-      this.lastDocTheme = this.host.document.theme;
       this.lastPalette = currentTheme.palette;
-      this.tabBar.refreshStyles();
-      this.footerBar.refreshStyles();
     }
     this.tabBar.syncAfterLayout();
     this.list.syncAfterLayout();
   }
 
   private handleDialogClosed(): void {
-    this.teardownAndRestoreFocus();
+    this.teardown();
     if (!this.settled) {
       this.settled = true;
       this.opts.onCancel();
     }
   }
 
-  private teardownAndRestoreFocus(): void {
+  private teardown(): void {
     if (this.closed) return;
     this.closed = true;
     this.disposeEffect?.();
@@ -1790,9 +1716,6 @@ export class ModelPickerDialog implements Component, Focusable {
       this.state.activeDialog = null;
     }
     this.dialog.remove();
-    if (this.host.getFocusedComponent() === this) {
-      this.host.setFocus(this.previousFocus);
-    }
     this.host.requestRender();
   }
 }

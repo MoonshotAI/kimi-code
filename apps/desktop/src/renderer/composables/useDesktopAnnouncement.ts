@@ -1,5 +1,5 @@
 import { shallowRef } from 'vue';
-import type { DesktopAnnouncement, DesktopAnnouncementButton } from '@moonshot-ai/app-core/api';
+import type { DesktopAnnouncement, DesktopAnnouncementButton } from '../core/api';
 import { getKimiWebApi } from '../api';
 import { preloadAnnouncementMedia } from '../lib/desktopAnnouncement';
 import { track } from '../lib/track';
@@ -10,6 +10,7 @@ export interface DesktopAnnouncementDeps {
   enabled: boolean;
   clientVersion: string;
   openExternal: (url: string) => void;
+  openInternalPage: (link: string) => boolean;
   inBusinessWorkspace: () => Promise<boolean | null>;
 }
 
@@ -53,8 +54,10 @@ export function useDesktopAnnouncement(deps: DesktopAnnouncementDeps) {
       announcement_id: announcement.popup_id,
       button_action: button.action,
     });
+    const internalLink = button.action === 'internal_page' ? button.link : undefined;
     if (button.action === 'link' && button.link !== undefined) deps.openExternal(button.link);
     close('button');
+    if (internalLink !== undefined) deps.openInternalPage(internalLink);
   }
 
   function dismiss(): void {

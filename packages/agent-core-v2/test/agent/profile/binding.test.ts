@@ -149,32 +149,21 @@ describe('AgentProfileService.bind', () => {
     expect(svc.getSystemPrompt()).toContain('Kimi Code CLI');
   });
 
-  it('keeps VCS metadata and node_modules collapsed and omits .DS_Store in the bound system prompt directory listing', async () => {
+  it('keeps directory listing out of the bound system prompt', async () => {
     const workDir = await mkdtemp(join(tmpdir(), 'kimi-bind-work-'));
     try {
-      await mkdir(join(workDir, '.git', 'objects'), { recursive: true });
-      await mkdir(join(workDir, 'node_modules', '.bin'), { recursive: true });
       await mkdir(join(workDir, 'src'), { recursive: true });
       await writeFile(join(workDir, 'src', 'index.ts'), 'export {};\n', 'utf-8');
-      await writeFile(join(workDir, 'src', '.DS_Store'), '', 'utf-8');
       await writeFile(join(workDir, 'package.json'), '{"name":"example-app"}\n', 'utf-8');
-      await writeFile(join(workDir, '.DS_Store'), '', 'utf-8');
 
       ctx = await openTestAgent(hostEnvironmentServices(homeDir), { cwd: workDir });
       const svc = ctx.get(IAgentLoopService);
       await svc.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
 
       const prompt = svc.getSystemPrompt();
-      expect(prompt).toContain('The directory listing of current working directory is:');
-      const listingMatch = /The directory listing of current working directory is:\n\n```\n([\s\S]*?)\n```/.exec(
-        prompt,
-      );
-      expect(listingMatch?.[1]).toBe(
-        ['├── .git/', '├── node_modules/', '├── src/', '│   └── index.ts', '└── package.json'].join('\n'),
-      );
-      expect(listingMatch?.[1]).not.toContain('objects/');
-      expect(listingMatch?.[1]).not.toContain('.bin/');
-      expect(listingMatch?.[1]).not.toContain('.DS_Store');
+      expect(prompt).not.toContain('The directory listing of current working directory is:');
+      expect(prompt).not.toContain('package.json');
+      expect(prompt).not.toContain(workDir);
     } finally {
       await rm(workDir, { recursive: true, force: true });
     }
@@ -589,7 +578,7 @@ describe('AgentProfileService.bind', () => {
       const svc = ctx.get(IAgentLoopService);
       await ctx.get(IAgentLoopService).bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
       const bound = svc.getSystemPrompt();
-      expect(bound).toContain('v1 instructions');
+      expect(bound).not.toContain('v1 instructions');
 
       await writeFile(join(workDir, 'AGENTS.md'), 'v2 instructions', 'utf-8');
 
@@ -620,7 +609,7 @@ describe('AgentProfileService.bind', () => {
     const svc = ctx.get(IAgentLoopService);
     await ctx.get(IAgentLoopService).bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
     const before = svc.getSystemPrompt();
-    expect(before).toContain('v1 instructions');
+    expect(before).not.toContain('v1 instructions');
     await ctx.get(IWireService).flush();
     const configUpdates = () =>
       persistence.records.filter(
@@ -1277,7 +1266,7 @@ describe('AgentToolPolicyService.setSessionDisabledTools', () => {
     const { profile, toolPolicy } = profileServices(ctx);
     await ctx.get(IAgentLoopService).bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
     const before = profile.getSystemPrompt();
-    expect(before).toContain(skillMarker);
+    expect(before).not.toContain(skillMarker);
 
     await toolPolicy.setSessionDisabledTools(['Skill']);
 
@@ -1304,7 +1293,7 @@ describe('AgentToolPolicyService.setSessionDisabledTools', () => {
     await ctx.get(IAgentLoopService).bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
 
     expect(toolPolicy.isToolActive('Skill')).toBe(false);
-    expect(profile.getSystemPrompt()).toContain(skillMarker);
+    expect(profile.getSystemPrompt()).not.toContain(skillMarker);
   });
 
   it('keeps the skill listing frozen when global tool policy changes at runtime', async () => {
@@ -1324,7 +1313,7 @@ describe('AgentToolPolicyService.setSessionDisabledTools', () => {
     const { profile, toolPolicy } = profileServices(ctx);
     await ctx.get(IAgentLoopService).bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
     const before = profile.getSystemPrompt();
-    expect(before).toContain(skillMarker);
+    expect(before).not.toContain(skillMarker);
 
     await ctx
       .get(IConfigService)
@@ -1457,11 +1446,11 @@ describe('AgentToolPolicyService executor enforcement', () => {
     expect(svc.isToolDenied('UnregisteredTool')).toBe(true);
   });
 
-  it('applies the workspace gate in the prompt projection (skillActive)', async () => {
+  it('applies the workspace gate to tool policy without projecting skillActive into prompt context', async () => {
     registerAgentProfile({
       name: 'gate-skill-active',
       tools: ['Read', 'Skill'],
-      systemPrompt: (context) => `skill-active:${String(context.skillActive)}`,
+      systemPrompt: () => 'gate-skill-active prompt',
     });
     ctx = await openTestAgent(
       hostEnvironmentServices(homeDir),
@@ -1474,7 +1463,8 @@ describe('AgentToolPolicyService executor enforcement', () => {
     const profileService = ctx.get(IAgentLoopService);
     await ctx.get(IAgentLoopService).bindProfile({ profile: 'gate-skill-active', model: MOCK_MODEL });
 
-    expect(profileService.data().systemPrompt).toBe('skill-active:false');
+    expect(ctx.get(IAgentToolPolicyService).isToolActive('Skill')).toBe(false);
+    expect(profileService.data().systemPrompt).toBe('gate-skill-active prompt');
   });
 
   it('does not reject select_tools, the policy-gated disclosure loading entry', async () => {
@@ -1800,12 +1790,8 @@ describe('change-notifier belief seeding', () => {
       hostEnvironmentServices(homeDir),
       agentService(IAgentChangeNotifierService, {
         _serviceBrand: undefined,
-        notifyAgentsMdChanges: async () => {},
-        notifySubagentChanges: async () => {},
-        notifyWorkspaceDirsChanges: async () => {},
         notifyAllChanges: async () => {},
         prepareForReload: () => ({
-          previousSubagentNames: [],
           restoreAfterFailure: async () => {},
         }),
         seedBeliefs,

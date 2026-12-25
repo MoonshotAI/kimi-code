@@ -5,9 +5,9 @@ import type { QuotaResetCardsController } from '../../composables/useQuotaResetC
 import {
   formatQuotaResetCardRowTitle,
   formatQuotaResetTimestamp,
-} from '@moonshot-ai/app-core/lib';
-import { SettingsSubpage } from '@moonshot-ai/app-components';
-import { Button, Spinner, StatusDot } from '@moonshot-ai/app-ui';
+} from '../../core/lib';
+import SettingsSubpage from '../../features/settings/SettingsSubpage.vue';
+import { Button, Spinner, StatusDot } from '../../ui';
 
 withDefaults(
   defineProps<{
@@ -114,9 +114,9 @@ function statusLabel(card: QuotaResetCard): string {
   </component>
 </template>
 
-<style scoped src="@moonshot-ai/app-components/settings-common.css"></style>
+<style scoped src="../../features/settings/settings-common.css"></style>
 
-<style scoped src="@moonshot-ai/app-components/plan-usage.css"></style>
+<style scoped src="../../features/settings/plan-usage.css"></style>
 
 <style scoped>
 .pu-hint {

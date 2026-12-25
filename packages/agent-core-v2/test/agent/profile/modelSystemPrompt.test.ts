@@ -67,10 +67,6 @@ function recordingTelemetry(events: { event: string; properties: unknown }[]): I
   } as ITelemetryService;
 }
 
-function runtimeContextOf(systemPrompt: string): string {
-  return systemPrompt.slice(systemPrompt.indexOf('# Environment\n'));
-}
-
 describe('model system prompt', () => {
   let homeDir: string;
   let ctx: TestAgentContext | undefined;
@@ -114,7 +110,7 @@ describe('model system prompt', () => {
             override: true,
             tools: builtin.tools,
             renderSystemPrompt: (context) =>
-              renderPromptTemplateResult(template, context, { skillActive: true }, (base) =>
+              renderPromptTemplateResult(template, context, (base) =>
                 builtin.renderSystemPrompt(base),
               ),
           }),
@@ -127,7 +123,7 @@ describe('model system prompt', () => {
     return events.filter((entry) => entry.event === 'model_system_prompt_applied');
   }
 
-  it('uses the cloud built-in instructions verbatim ahead of the local runtime context', async () => {
+  it('uses the cloud built-in instructions verbatim without a local runtime context suffix', async () => {
     const events: { event: string; properties: unknown }[] = [];
     const loop = await open(
       { 'first-wire': 'You are ${product_name} from the cloud.\r\n' },
@@ -137,10 +133,9 @@ describe('model system prompt', () => {
     await loop.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: 'first-model' });
 
     const prompt = loop.getSystemPrompt();
-    expect(prompt).toBe(
-      `You are \${product_name} from the cloud.\n\n${runtimeContextOf(prompt)}`,
-    );
-    expect(runtimeContextOf(prompt)).toContain('The directory listing of current working directory is:');
+    expect(prompt).toBe('You are ${product_name} from the cloud.');
+    expect(prompt).not.toContain('# Environment');
+    expect(prompt).not.toContain('The directory listing of current working directory is:');
     expect(events).toContainEqual({
       event: 'model_system_prompt_applied',
       properties: { model: 'first-model', config_version: 7 },
@@ -184,7 +179,7 @@ describe('model system prompt', () => {
 
     await loop.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: 'first-model' });
 
-    expect(loop.getSystemPrompt()).toMatch(/^Custom main agent\.\n\nCLOUD INSTRUCTIONS\n\n# Environment\n/);
+    expect(loop.getSystemPrompt()).toBe('Custom main agent.\n\nCLOUD INSTRUCTIONS');
     expect(appliedEvents(events)).toHaveLength(1);
   });
 

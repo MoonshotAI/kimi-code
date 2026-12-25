@@ -1,6 +1,6 @@
 {
   "name": "@moonshot-ai/agent-core-v2",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "private": true,
   "description": "The unified agent engine for Kimi (v2 — DI Scope architecture)",
   "license": "MIT",
@@ -42,6 +42,14 @@
     "./remote/server": {
       "types": "./src/remote/server/index.ts",
       "default": "./src/remote/server/index.ts"
+    },
+    "./protocol": {
+      "types": "./src/kap/protocol/index.ts",
+      "default": "./src/kap/protocol/index.ts"
+    },
+    "./protocol/*": {
+      "types": "./src/kap/protocol/*.ts",
+      "default": "./src/kap/protocol/*.ts"
     },
     "./package.json": {
       "types": "./package.json",
@@ -114,6 +122,7 @@
     "@types/tar": "^7.0.87",
     "@types/yauzl": "^2.10.3",
     "@types/yazl": "^2.4.6",
+    "@vscode/ripgrep": "1.18.0",
     "fast-check": "4.11.0",
     "sinon": "^22.0.0",
     "ts-morph": "^28.0.0",

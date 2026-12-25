@@ -1,12 +1,12 @@
 import {
   ErrorCodes,
   IAgentChangeNotifierService,
+  ISessionAdditionalDirs,
   IAgentLoopService,
   IAgentFullCompactionService,
   ISessionThreadsService,
   IAgentLifecycleService,
   IAgentPluginService,
-  IAgentTaskService,
   IAuthSummaryService,
   IBootstrapService,
   IConfigService,
@@ -27,13 +27,13 @@ import {
   IProjectService,
   IProjectStoreService,
   IWireService,
-  closeSessionById,
   drainSessionMetadataWrites,
   followSessionLifecycles,
   getLiveSessionById,
   getOrRestoreAgent,
   programForSession,
   reloadOnStale,
+  reopenSessionById,
   reloadProgramForSession,
   resumeSessionById,
   setSessionArchived,
@@ -45,10 +45,12 @@ import {
   type ISessionScopeHandle,
   type Scope,
   type SessionSummary,
+  sessionWarnings,
 } from '@moonshot-ai/agent-core-v2';
 import type { ServerResponse } from 'node:http';
 import { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
-import { ISessionLockService } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
+import { ISessionTakeoverService } from '@moonshot-ai/agent-core-v2/app/sessionTakeover/sessionTakeover';
+import { collectDetachedTaskRefs } from '@moonshot-ai/agent-core-v2/features/task/agent/detachedTasks';
 import { IAtomicDocumentStore } from '@moonshot-ai/agent-core-v2/persistence/interface/atomicDocumentStore';
 import { ISessionRunGate } from '@moonshot-ai/agent-core-v2/session/sessionActivity/sessionRunGate';
 import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
@@ -86,6 +88,8 @@ import {
   sessionContinueResponseSchema,
   sessionWarningsResponseSchema,
   startBtwSessionResponseSchema,
+  takeoverSessionBodySchema,
+  takeoverSessionRequestSchema,
   takeoverSessionResponseSchema,
   undoSessionRequestSchema,
   undoSessionResponseSchema,
@@ -95,6 +99,7 @@ import {
   waitSessionResponseSchema,
   type SessionAction,
 } from '../protocol/rest-session';
+import { toWireLockHolder, toWireTakeoverResponse } from '../transport/sessionLockWire';
 import {
   sessionSchema,
   type Session,
@@ -177,6 +182,7 @@ const sessionActionRequestSchema = z.preprocess(
     reason: cancelPromptPredictionRequestSchema.shape.reason,
     remove_worktree: z.boolean().optional(),
     delete_branch: z.boolean().optional(),
+    ...takeoverSessionBodySchema.shape,
   }),
 );
 
@@ -433,7 +439,7 @@ export function registerSessionsRoutes(
         );
         return;
       }
-      reply.send(okEnvelope(session, req.id));
+      reply.send(okEnvelope({ ...session, session_access: session.session_access ?? sessionAccessWire(core, session_id) }, req.id));
     },
   );
   app.get(
@@ -645,17 +651,11 @@ export function registerSessionsRoutes(
       try {
         const agent = await ensureMainAgent(session);
         const loop = agent.accessor.get(IAgentLoopService);
-        const agentsMdWarning = loop.getAgentsMdWarning();
-        const warnings = [
-          ...(agentsMdWarning === undefined
-            ? []
-            : [{ code: 'agents-md-oversized', message: agentsMdWarning, severity: 'warning' as const }]),
-          ...loop.getManagedFallbackWarnings().map((message) => ({
-            code: 'managed-policy-fallback',
-            message,
-            severity: 'warning' as const,
-          })),
-        ];
+        const warnings = sessionWarnings({
+          agentsMd: loop.getAgentsMdWarning(),
+          missingDirs: session.accessor.get(ISessionAdditionalDirs).missingWarning,
+          managedFallbacks: loop.getManagedFallbackWarnings(),
+        });
         reply.send(okEnvelope({ warnings }, req.id));
       } catch (error) {
         sendMappedError(reply, req, error);
@@ -713,7 +713,7 @@ const sessionActions: ActionTable<SessionAction, SessionActionExtra> = {
   archive: { handle: archiveSessionAction },
   delete: { body: deleteSessionRequestSchema, handle: deleteSessionAction },
   reload: { handle: reloadSessionAction },
-  takeover: { handle: takeoverSessionAction },
+  takeover: { body: takeoverSessionRequestSchema, handle: takeoverSessionAction },
 };
 
 async function readWaitSnapshot(
@@ -1039,14 +1039,9 @@ async function cancelSessionAction(
         if (handle !== undefined) handles.push(handle);
       }
     }
-    for (const handle of handles) {
-      const taskService = handle.accessor.get(IAgentTaskService);
-      for (const task of taskService.list(true)) {
-        if (task.detached) {
-          await taskService.stopByUser(task.taskId);
-          cancelled = true;
-        }
-      }
+    for (const ref of collectDetachedTaskRefs(handles)) {
+      await ref.service.stopByUser(ref.task.taskId);
+      cancelled = true;
     }
   }
 
@@ -1239,15 +1234,34 @@ async function archiveSessionAction(ctx: SessionActionCtx): Promise<void> {
   reply.send(okEnvelope({ archived: true }, req.id));
 }
 
-async function takeoverSessionAction(ctx: SessionActionCtx): Promise<void> {
-  const { core, req, reply, id } = ctx;
+async function takeoverSessionAction(
+  ctx: SessionActionCtx<z.infer<typeof takeoverSessionRequestSchema>>,
+): Promise<void> {
+  const { core, req, reply, id, body } = ctx;
   const summary = await core.accessor.get(ISessionManager).status(id);
   if (summary === undefined) {
     throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
   }
-  core.accessor.get(ISessionLockService).takeover(id);
-  requestLog(req)?.info({ session_id: id, action: 'takeover' }, 'session action completed');
-  reply.send(okEnvelope({ taken_over: true }, req.id));
+  const abort = new AbortController();
+  const onAborted = () => abort.abort();
+  req.raw?.once('aborted', onAborted);
+  try {
+    const result = await core.accessor.get(ISessionTakeoverService).takeover(id, {
+      mode: body.mode,
+      ...(body.request_id === undefined ? {} : { requestId: body.request_id }),
+      signal: abort.signal,
+    });
+    const access = core.accessor.get(ISessionTakeoverService).sessionAccess(id);
+    requestLog(req)?.info({ session_id: id, action: 'takeover', status: result.status }, 'session action completed');
+    reply.send(
+      okEnvelope(
+        takeoverSessionResponseSchema.parse(toWireTakeoverResponse(result, access.holder)),
+        req.id,
+      ),
+    );
+  } finally {
+    req.raw?.off('aborted', onAborted);
+  }
 }
 
 async function deleteSessionAction(
@@ -1314,10 +1328,7 @@ async function reloadSessionAction(ctx: SessionActionCtx): Promise<void> {
     await reloadGuard?.restoreAfterFailure();
     throw error;
   }
-  if (live !== undefined) {
-    await closeSessionById(core.accessor, id);
-  }
-  const handle = await resumeSessionById(core.accessor, id);
+  const handle = await reopenSessionById(core.accessor, id);
   if (handle === undefined) {
     throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
   }
@@ -1326,7 +1337,7 @@ async function reloadSessionAction(ctx: SessionActionCtx): Promise<void> {
   if (main !== undefined) {
     await main
       .accessor.get(IAgentChangeNotifierService)
-      .notifyAllChanges({ previousSubagentNames: reloadGuard?.previousSubagentNames });
+      .notifyAllChanges();
     main.accessor.get(IAgentLoopService).flushReminders();
   }
   const session = await toLiveWireSession(core, handle);
@@ -1418,11 +1429,23 @@ async function toLiveWireSession(core: Scope, session: ISessionScopeHandle): Pro
   const meta = await metadata.read();
   const { workspaceId } = session.accessor.get(ISessionContext);
   const workspaceRoot = await workspaceRootOf(core, workspaceId);
-  return toWireSession(
-    { ...meta, projectId: workspaceId, workspaceRoot },
-    metadata.effectiveCwd,
-    resolveSessionFacts(core, meta.id),
-  );
+  return {
+    ...toWireSession(
+      { ...meta, projectId: workspaceId, workspaceRoot },
+      metadata.effectiveCwd,
+      resolveSessionFacts(core, meta.id),
+    ),
+    session_access: sessionAccessWire(core, meta.id),
+  };
+}
+
+function sessionAccessWire(core: Scope, sessionId: string) {
+  const access = core.accessor.get(ISessionTakeoverService).sessionAccess(sessionId);
+  const holder = toWireLockHolder(access.holder);
+  return {
+    writable: access.writable,
+    ...(holder === undefined ? {} : { holder }),
+  };
 }
 
 export interface SessionFacts {

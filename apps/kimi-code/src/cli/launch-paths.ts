@@ -1,6 +1,8 @@
 import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
+import { homeRelativePath } from '@moonshot-ai/agent-core-v2/_base/utils/paths';
 import { resolve } from 'pathe';
 
 import type { CLIOptions } from './options';
@@ -25,7 +27,7 @@ export function resolveAdditionalDirs(
 }
 
 function resolveFrom(base: string, path: string): string {
-  return path === '~' || path.startsWith('~/') ? path : resolve(base, path);
+  return homeRelativePath(path, homedir()) === undefined ? resolve(base, path) : path;
 }
 
 function findCheckoutRoot(dir: string): string | undefined {

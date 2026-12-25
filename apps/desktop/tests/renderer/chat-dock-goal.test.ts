@@ -1,54 +1,43 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
-import type { AppGoal } from '@moonshot-ai/app-core/api';
+import { createKimiI18n } from '../../src/renderer/i18n';
+import { IconResolverKey } from '../../src/renderer/ui';
+import type { AppGoal } from '../../src/renderer/core/api';
 
 const goal = ref<AppGoal | null>(null);
 const controlGoal = vi.fn();
 const confirm = vi.fn(async (_options: { message: string; confirmLabel: string; cancelLabel: string }) => false);
 
-vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/client')>();
+vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
+  const vue = await import('vue');
+  const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
   return {
     ...actual,
-    useKimiWebClient: () => ({
-      goal,
-      planMode: ref(false),
-      planArmed: ref(false),
-      status: ref({ cwd: '/workspace' }),
-      activeSessionId: ref('s1'),
-      activeSessionWorktree: ref(undefined),
-      controlGoal,
-      togglePlanMode: vi.fn(),
-    }),
-  };
-});
-
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/composables')>();
-  return {
-    ...actual,
+    useSessionModes: () => ({ planMode: vue.ref(false), planArmed: vue.ref(false), togglePlanMode: vi.fn() }),
     useConfirmDialog: () => ({ confirm, isConfirmOpen: ref(false) }),
     useAppDialogs: () => ({ anyOverlayOpen: ref(false) }),
+    useConversationStatus: () => ({ status: ref({ cwd: '/workspace' }) }),
+    useGoalActions: () => ({ controlGoal }),
+    useConversationViews: () => ({ goal }),
+    useActiveSession: () => ({ activeSessionWorktree: vue.ref(undefined), activeSessionId: ref('s1') }),
   };
 });
 
-vi.mock('@moonshot-ai/app-core', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-core')>();
+vi.mock('../../src/renderer/core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/core')>();
   return { ...actual, useAppearance: () => ({ fontScale: ref('medium') }) };
 });
 
-vi.mock('@moonshot-ai/app-components', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-components')>();
+vi.mock('../../src/renderer/features', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/features')>();
   const vue = await import('vue');
   return { ...actual, Composer: { render: () => vue.h('div', { class: 'composer-stub' }) } };
 });
 
-vi.mock('@moonshot-ai/app-markdown', () => ({ Markdown: { render: () => null } }));
+vi.mock('../../src/renderer/markdown', () => ({ Markdown: { render: () => null } }));
 
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
+import { panelApiKey } from '../../src/renderer/client/panel';
 import DesktopChatDock from '../../src/renderer/components/chat/ChatDock.vue';
 
 let app: App | null = null;

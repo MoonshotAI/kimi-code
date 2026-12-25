@@ -1,15 +1,15 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { computed, nextTick, ref } from 'vue';
-import type { AppPluginSummary, AppSession } from '@moonshot-ai/app-core/api';
+import type { AppPluginSummary, AppSession } from '../../src/renderer/core/api';
 import {
   getClientApi,
   initClientApi,
   resetClientApi,
   resetKimiClientDeps,
   setKimiClientDeps,
-} from '@moonshot-ai/app-client/client';
-import { __resetPluginsForTests, usePlugins } from '@moonshot-ai/app-client/composables';
+} from '../../src/renderer/client/client';
+import { __resetPluginsForTests, usePlugins } from '../../src/renderer/client/composables';
 import {
   __resetUiPluginHostForTests,
   closePluginPage,
@@ -17,18 +17,18 @@ import {
   registerUiPluginMetadata,
   teardownUiPlugin,
   useUiPlugins,
-} from '@moonshot-ai/app-client/plugins';
+} from '../../src/renderer/client/plugins';
 import {
   sessionListStore,
   sessionShellStore,
   sessionsStore,
   warningsStore,
-} from '@moonshot-ai/app-client/stores';
+} from '../../src/renderer/client/stores';
 import {
   checkOperationFailures,
   createFakeKimiWebApi,
   createWorkspaceRig,
-} from '@moonshot-ai/app-client/testing';
+} from '../../src/renderer/client/testing';
 
 beforeEach(() => {
   checkOperationFailures(warningsStore());

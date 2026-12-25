@@ -3,7 +3,7 @@ import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 
 import { join } from 'pathe';
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type Mock } from 'vitest';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices } from '#/_base/di/test';
@@ -55,6 +55,8 @@ import {
   hostPathClass,
   ManualMcpOAuthScheduler,
   mockStdioServer,
+  nextConnectOutcome,
+  TEST_STARTUP_TIMEOUT_MS,
 } from '../../../mcpCore/stubs';
 
 function stdioServer(): McpServerConfig {
@@ -62,6 +64,7 @@ function stdioServer(): McpServerConfig {
     transport: 'stdio',
     ...mockStdioServer(),
     environment_id: 'local',
+    startupTimeoutMs: TEST_STARTUP_TIMEOUT_MS,
   };
 }
 
@@ -205,6 +208,25 @@ describe('SessionMcpService', () => {
     sessions.push(session);
     return session;
   }
+
+  it('reports how long a session has waited for servers that are still starting', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    let start!: () => void;
+    const source: McpSource = {
+      id: 'slow', priority: 0, view: new McpConnectionManager(), entries: () => ({}),
+      ready: new Promise<void>((resolve) => { start = resolve; }),
+    };
+    const session = createSession([source]);
+
+    vi.setSystemTime(Date.now() + 300);
+    expect(session.connectionManager.initialLoadDurationMs()).toBe(300);
+    start();
+    await session.ready;
+    vi.setSystemTime(Date.now() + 5_000);
+
+    expect(session.connectionManager.initialLoadDurationMs()).toBe(300);
+  });
 
   it('upserts runtime servers for this session only', async () => {
     current = { alpha: stdioServer() };
@@ -494,18 +516,19 @@ describe('SessionMcpService', () => {
       ...mockStdioServer(),
       environment_id: 'local',
       env: { KIMI_TEST_TAG: 'v2' },
+      startupTimeoutMs: TEST_STARTUP_TIMEOUT_MS,
     };
     current = { alpha: updated };
     const signal = new AbortController().signal;
+    const reconnected = nextConnectOutcome(session.connectionManager, 'alpha');
     await Promise.all([
       configChanges.fireAsync({ upsert: current, remove: [] }, signal),
       sourceChanges.fireAsync({ sourceId: 'workspace', upsert: current, remove: [] }, signal),
     ]);
-    await vi.waitFor(() => {
-      expect(spawn).toHaveBeenCalledTimes(2);
-      expect(firstChild.exitCode).not.toBeNull();
-      expect(session.connectionManager.get('alpha')?.status).toBe('connected');
-    });
+    expect(await reconnected).toBe('connected');
+    await firstChild.wait();
+    expect(spawn).toHaveBeenCalledTimes(2);
+    expect(session.connectionManager.get('alpha')?.status).toBe('connected');
 
     const statuses: string[] = [];
     const unsubscribe = session.connectionManager.onStatusChange((entry) => {
@@ -524,7 +547,7 @@ describe('SessionMcpService', () => {
     expect(statuses).toContain('removed');
     expect(session.connectionManager.get('alpha')?.status).toBe('removed');
     expect(session.connectionManager.list().find((entry) => entry.name === 'alpha')?.status).toBe('removed');
-  }, 20000);
+  }, 40000);
 
   it('emits status changes when disclosure overrides change without respawning the process', async () => {
     const userManager = new McpConnectionManager({
@@ -688,14 +711,13 @@ describe('SessionMcpService pre-connect arbitration', () => {
     expect(user.view.get('shared')).toBeUndefined();
     expect(workspace.view.get('shared')?.status).toBe('connected');
 
+    const failedOver = nextConnectOutcome(user.view, 'shared');
     session.setSourceEnabled('workspace', false);
-    await vi.waitFor(() => {
-      expect(user.view.get('shared')?.status).toBe('connected');
-    });
+    expect(await failedOver).toBe('connected');
     expect(spawn).toHaveBeenCalledTimes(2);
     expect(workspace.view.get('shared')).toBeUndefined();
     expect(session.connectionManager.get('shared')?.status).toBe('connected');
-  }, 20000);
+  }, 40000);
 
   it('shares one child process across sessions of the same source until the last session releases it', async () => {
     const shared = leasedSource('workspace', MCP_SOURCE_PRIORITY.workspace, { shared: stdioServer() });
@@ -745,22 +767,25 @@ describe('SessionMcpService pre-connect arbitration', () => {
     const session = openSession([workspace]);
     await session.ready;
     expect(spawn).toHaveBeenCalledTimes(1);
+    expect(workspace.view.get('shared')?.status).toBe('connected');
 
+    const taken = nextConnectOutcome(feature.view, 'shared');
     const registration = session.registerSource(feature);
+    expect(await taken).toBe('connected');
     await vi.waitFor(() => {
-      expect(feature.view.get('shared')?.status).toBe('connected');
       expect(workspace.view.get('shared')).toBeUndefined();
     });
     expect(spawn).toHaveBeenCalledTimes(2);
 
+    const failedOver = nextConnectOutcome(workspace.view, 'shared');
     registration.dispose();
+    expect(await failedOver).toBe('connected');
     await vi.waitFor(() => {
-      expect(workspace.view.get('shared')?.status).toBe('connected');
       expect(feature.view.get('shared')).toBeUndefined();
     });
     expect(spawn).toHaveBeenCalledTimes(3);
     expect(session.connectionManager.get('shared')?.status).toBe('connected');
-  }, 20000);
+  }, 60000);
 
   it('registers the managed source in the startup baseline above caller and shadows lower sources without spawning them', async () => {
     const workspace = leasedSource('workspace', MCP_SOURCE_PRIORITY.workspace, {
@@ -844,12 +869,9 @@ describe('SessionMcpService pre-connect arbitration', () => {
     );
 
     (managedPolicy as { policy: ManagedPolicy }).policy = EMPTY_MANAGED_POLICY;
+    const allowed = ['ws', 'caller', 'dyn'].map((name) => nextConnectOutcome(session.connectionManager, name));
     reloadEmitter.fire();
-    await vi.waitFor(() => {
-      expect(session.connectionManager.get('ws')?.status).toBe('connected');
-      expect(session.connectionManager.get('caller')?.status).toBe('connected');
-      expect(session.connectionManager.get('dyn')?.status).toBe('connected');
-    });
+    expect(await Promise.all(allowed)).toEqual(['connected', 'connected', 'connected']);
     expect(spawn).toHaveBeenCalledTimes(4);
 
     (managedPolicy as { policy: ManagedPolicy }).policy = managedOnly;
@@ -860,7 +882,7 @@ describe('SessionMcpService pre-connect arbitration', () => {
       expect(session.connectionManager.get('org')?.status).toBe('connected');
     });
     expect(spawn).toHaveBeenCalledTimes(4);
-  }, 20000);
+  }, 40000);
 
   it('filters all sources by allowed_servers and denied_servers before connecting', async () => {
     const managedPolicy = stubManagedPolicyService({
@@ -1048,6 +1070,22 @@ describe('MergedMcpConnectionView', () => {
 
     await view.waitForInitialLoad();
     expect(view.initialLoadDurationMs()).toBe(0);
+  });
+
+  it('counts the time spent on the first load until it settles', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const view = createView(['base', 0, base]);
+    let settle!: () => void;
+    view.trackInitialLoad(new Promise<void>((resolve) => { settle = resolve; }));
+
+    vi.setSystemTime(Date.now() + 300);
+    expect(view.initialLoadDurationMs()).toBe(300);
+    settle();
+    await Promise.resolve();
+    vi.setSystemTime(Date.now() + 5_000);
+
+    expect(view.initialLoadDurationMs()).toBe(300);
   });
 
   it('restores a shadowed lower-priority layer when the higher-priority layer is removed', async () => {

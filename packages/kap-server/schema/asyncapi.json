@@ -456,10 +456,6 @@
                   ],
                   "type": "string"
                 },
-                "thread_id": {
-                  "minLength": 1,
-                  "type": "string"
-                },
                 "tool_call_id": {
                   "minLength": 1,
                   "type": "string"
@@ -538,9 +534,6 @@
                                 "label": {
                                   "minLength": 1,
                                   "type": "string"
-                                },
-                                "recommended": {
-                                  "type": "boolean"
                                 }
                               },
                               "required": [
@@ -610,10 +603,6 @@
                     "pending",
                     "ended"
                   ],
-                  "type": "string"
-                },
-                "thread_id": {
-                  "minLength": 1,
                   "type": "string"
                 },
                 "tool_call_id": {
@@ -1389,6 +1378,13 @@
                   "skills": {
                     "$ref": "#/components/schemas/SessionEventSessionSessionWorktreeHeldPromptSkills"
                   },
+                  "steer": {
+                    "enum": [
+                      "checking",
+                      "refused"
+                    ],
+                    "type": "string"
+                  },
                   "user_message_id": {
                     "minLength": 1,
                     "type": "string"
@@ -1569,9 +1565,19 @@
                       ],
                       "type": "string"
                     },
-                    "project_id": {
-                      "minLength": 1,
-                      "type": "string"
+                    "session_access": {
+                      "properties": {
+                        "holder": {
+                          "$ref": "#/components/schemas/SessionEventSessionSessionSessionAccessHolder"
+                        },
+                        "writable": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "writable"
+                      ],
+                      "type": "object"
                     },
                     "title": {
                       "type": "string"
@@ -2263,67 +2269,35 @@
             },
             {
               "properties": {
-                "areas": {
-                  "items": {
-                    "enum": [
-                      "created",
-                      "meta",
-                      "instructions",
-                      "memory",
-                      "files",
-                      "outputs",
-                      "roles",
-                      "deleted",
-                      "threads",
-                      "worktrees",
-                      "scripts",
-                      "usage"
-                    ],
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
                 "event_created_at": {
                   "type": "string"
                 },
-                "project_id": {
-                  "minLength": 1,
-                  "type": "string"
+                "holder": {
+                  "$ref": "#/components/schemas/SessionEventSessionSessionSessionAccessHolder"
                 },
-                "type": {
-                  "const": "project.updated",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "type",
-                "project_id",
-                "areas",
-                "event_created_at"
-              ],
-              "type": "object"
-            },
-            {
-              "properties": {
-                "event_created_at": {
+                "reason": {
+                  "enum": [
+                    "takeover",
+                    "released",
+                    "acquired"
+                  ],
                   "type": "string"
                 },
                 "session_id": {
-                  "minLength": 1,
-                  "type": "string"
-                },
-                "thread_id": {
-                  "minLength": 1,
                   "type": "string"
                 },
                 "type": {
-                  "const": "session.threads.updated",
+                  "const": "event.session.access_changed",
                   "type": "string"
+                },
+                "writable": {
+                  "type": "boolean"
                 }
               },
               "required": [
                 "type",
                 "session_id",
+                "writable",
                 "event_created_at"
               ],
               "type": "object"
@@ -3261,6 +3235,9 @@
           "model": {
             "type": "string"
           },
+          "protocol": {
+            "type": "string"
+          },
           "provider": {
             "type": "string"
           },
@@ -3463,6 +3440,34 @@
           "acp"
         ],
         "type": "string"
+      },
+      "SessionEventSessionSessionSessionAccessHolder": {
+        "properties": {
+          "client_display_name": {
+            "type": "string"
+          },
+          "client_identity": {
+            "type": "string"
+          },
+          "hostname": {
+            "type": "string"
+          },
+          "pid": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "started_at": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "pid",
+          "hostname",
+          "client_identity",
+          "started_at"
+        ],
+        "type": "object"
       },
       "SessionEventSessionSessionVisibility": {
         "items": {
@@ -4050,137 +4055,6 @@
                     },
                     "required": [
                       "kind"
-                    ],
-                    "type": "object"
-                  },
-                  {
-                    "properties": {
-                      "delivery": {
-                        "enum": [
-                          "turn",
-                          "steer"
-                        ],
-                        "type": "string"
-                      },
-                      "forwarded": {
-                        "type": "boolean"
-                      },
-                      "from_agent_id": {
-                        "type": "string"
-                      },
-                      "from_label": {
-                        "type": "string"
-                      },
-                      "kind": {
-                        "const": "project_message",
-                        "type": "string"
-                      },
-                      "message_id": {
-                        "type": "string"
-                      },
-                      "note": {
-                        "type": "string"
-                      },
-                      "recipients": {
-                        "items": {
-                          "minLength": 1,
-                          "type": "string"
-                        },
-                        "type": "array"
-                      },
-                      "report": {
-                        "properties": {
-                          "branch": {
-                            "type": "string"
-                          },
-                          "full_content": {
-                            "type": "string"
-                          },
-                          "outcome": {
-                            "enum": [
-                              "completed",
-                              "failed",
-                              "stopped",
-                              "interrupted",
-                              "blocked"
-                            ],
-                            "type": "string"
-                          },
-                          "pins": {
-                            "items": {
-                              "properties": {
-                                "kind": {
-                                  "enum": [
-                                    "file",
-                                    "folder"
-                                  ],
-                                  "type": "string"
-                                },
-                                "name": {
-                                  "type": "string"
-                                },
-                                "path": {
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "name",
-                                "path",
-                                "kind"
-                              ],
-                              "type": "object"
-                            },
-                            "type": "array"
-                          },
-                          "reason": {
-                            "type": "string"
-                          },
-                          "status": {
-                            "enum": [
-                              "working",
-                              "waiting_on_you",
-                              "idle",
-                              "done",
-                              "failed",
-                              "stopped",
-                              "interrupted",
-                              "queued"
-                            ],
-                            "type": "string"
-                          },
-                          "step_count": {
-                            "maximum": 9007199254740991,
-                            "minimum": 0,
-                            "type": "integer"
-                          },
-                          "step_index": {
-                            "maximum": 9007199254740991,
-                            "minimum": 0,
-                            "type": "integer"
-                          },
-                          "turn_number": {
-                            "maximum": 9007199254740991,
-                            "minimum": 0,
-                            "type": "integer"
-                          }
-                        },
-                        "required": [
-                          "status",
-                          "outcome"
-                        ],
-                        "type": "object"
-                      },
-                      "summary": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "kind",
-                      "message_id",
-                      "from_agent_id",
-                      "from_label",
-                      "summary",
-                      "delivery"
                     ],
                     "type": "object"
                   },

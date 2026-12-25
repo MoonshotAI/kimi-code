@@ -16,7 +16,7 @@ import type { AgentTaskInfo } from './types';
 import type { AgentTaskOutputSnapshot, AgentTaskOutputTail } from './task';
 import type { ToolOutput, ToolOutputStore } from '@moonshot-ai/core/tool/types';
 
-const QUESTION_ANSWER_INLINE_BYTES = 16_000;
+export const QUESTION_ANSWER_INLINE_BYTES = 16_000;
 export const INLINE_OUTPUT_BYTES = 2_048;
 
 export interface AgentTaskNotification extends Record<string, unknown> {
@@ -36,6 +36,7 @@ export interface IAgentTaskOutputService extends ToolOutputStore {
   readonly _serviceBrand: undefined;
   taskOutputPhysicalPath(taskId: string): string;
   appendTaskOutput(taskId: string, chunk: string): Promise<void>;
+  writeTaskOutput(taskId: string, text: string): Promise<string>;
   readTaskOutputSnapshot(taskId: string, maxPreviewBytes: number): ReturnType<AgentTaskPersistence['readTaskOutputSnapshot']>;
   readTaskOutputTail(taskId: string, maxBytes: number): Promise<AgentTaskOutputTail | undefined>;
   followTaskOutput?(taskId: string, startOffset: number | (() => number | undefined), listener: (chunk: string, offset: number) => void): () => void;
@@ -87,6 +88,10 @@ export class AgentTaskOutputService implements IAgentTaskOutputService {
     return this.persistence.appendTaskOutput(taskId, chunk);
   }
 
+  writeTaskOutput(taskId: string, text: string): Promise<string> {
+    return this.persistence.writeTaskOutput(taskId, text);
+  }
+
   readTaskOutputSnapshot(taskId: string, maxPreviewBytes: number): ReturnType<AgentTaskPersistence['readTaskOutputSnapshot']> {
     return this.persistence.readTaskOutputSnapshot(taskId, maxPreviewBytes);
   }
@@ -100,22 +105,7 @@ export class AgentTaskOutputService implements IAgentTaskOutputService {
     startOffset: number | (() => number | undefined),
     listener: (chunk: string, offset: number) => void,
   ): () => void {
-    const output = this.persistence.open(taskId);
-    if (output.follow !== undefined) return output.follow(startOffset, listener);
-    if (output.onAppend === undefined) return () => {};
-    if (typeof startOffset === 'function') {
-      return output.onAppend((chunk, offset) => listener(chunk, offset));
-    }
-    const start = Math.max(0, Math.trunc(startOffset));
-    return output.onAppend((chunk, offset) => {
-      const bytes = Buffer.from(chunk, 'utf8');
-      if (offset + bytes.byteLength <= start) return;
-      if (offset >= start) {
-        listener(chunk, offset);
-        return;
-      }
-      listener(bytes.subarray(start - offset).toString('utf8'), start);
-    });
+    return this.persistence.followTaskOutput(taskId, startOffset, listener);
   }
 
   async createCompletion(

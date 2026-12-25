@@ -212,10 +212,6 @@ const MACOS_NOISE = new Set(['.DS_Store', '.AppleDouble', '.LSOverride']);
 export class ProjectFsService implements IProjectFsService {
   declare readonly _serviceBrand: undefined;
 
-  private readonly gitignoreCache = new Map<string, {
-    readonly matcher: Ignore;
-    readonly walkRules: readonly string[];
-  }>();
   private rgResolution: RgResolution | null | undefined = undefined;
   private fdResolution: FdResolution | null | undefined = undefined;
   private fdDownload: Promise<void> | undefined = undefined;
@@ -314,9 +310,9 @@ export class ProjectFsService implements IProjectFsService {
     while (queue.length > 0) {
       const entry = queue.shift()!;
       if (budgetExhausted && entry.viaSymlink) continue;
-      let names: readonly string[];
+      let dirEntries: readonly HostDirEntry[];
       try {
-        names = (await this.hostFs.readdir(absOf(entry.relPath))).map((e) => e.name);
+        dirEntries = await this.hostFs.readdir(absOf(entry.relPath));
       } catch (error) {
         if (entry.relPath === (rel === '.' ? '' : rel) ||
           (error instanceof Error2 && error.code === ErrorCodes.OS_FS_DIRECTORY_TOO_LARGE)) {
@@ -330,11 +326,12 @@ export class ProjectFsService implements IProjectFsService {
         readonly childRel: string;
         readonly ancestorOfAllowed: boolean;
       }[] = [];
-      for (const name of names) {
+      for (const dirEntry of dirEntries) {
+        const { name } = dirEntry;
         if (!req.show_hidden && isHidden(name)) continue;
         const childRel = entry.relPath === '' ? name : `${entry.relPath}/${name}`;
         let ancestorOfAllowed = false;
-        if (gitignore && (gitignore.ignores(childRel) || gitignore.ignores(`${childRel}/`))) {
+        if (gitignore && isGitignored(gitignore, childRel, dirEntry)) {
           if (req.allow_ignored_globs === undefined) continue;
           if (!matchesAnyGlob(childRel, req.allow_ignored_globs)) {
             if (!globCanMatchBelow(childRel, req.allow_ignored_globs)) continue;
@@ -1332,7 +1329,7 @@ export class ProjectFsService implements IProjectFsService {
         const name = entry.name;
         if (!req.show_hidden && isHidden(name)) continue;
         if (VCS_METADATA_DIRS.has(name)) continue;
-        const ignored = matcher !== undefined && (matcher.ignores(name) || matcher.ignores(`${name}/`));
+        const ignored = isGitignored(matcher, name, entry);
         if (req.follow_gitignore && ignored) continue;
         if (req.exclude_globs !== undefined && matchesAnyGlob(name, req.exclude_globs)) continue;
         if (req.include_globs !== undefined && !matchesAnyGlob(name, req.include_globs)) continue;
@@ -1451,7 +1448,7 @@ export class ProjectFsService implements IProjectFsService {
       return { root: best.root, rel: line.slice(best.prefix.length) };
     };
 
-    const args = ['--files', '--no-require-git'];
+    const args = ['--no-config', '--files', '--no-require-git'];
     if (ignored) args.push('--no-ignore');
     if (query.showHidden) args.push('--hidden');
     const filterSegment = query.pathSegments.length > 0 ? query.pathSegments.at(-1)! : query.nameQuery;
@@ -1547,12 +1544,30 @@ export class ProjectFsService implements IProjectFsService {
       }
     }
 
-    return this.git.statusAt(cwd, {
+    const revisionReq = req.revision;
+    const statusPromise = this.git.statusAt(cwd, {
       pathFilter: filter,
       scopeToCwd: req.root !== undefined,
-      includePullRequest: req.include_pull_request !== false,
+      includePullRequest: revisionReq === undefined ? req.include_pull_request !== false : req.include_pull_request === true,
       ...(req.include_untracked === true ? { includeUntracked: true } : {}),
+      ...(req.include_file_details === true ? { includeFileDetails: true } : {}),
+      ...(req.include_repo_operation === true ? { includeRepoOperation: true } : {}),
+      ...(req.commit_limit !== undefined ? { commitLimit: req.commit_limit } : {}),
+      ...(req.include_refs === true ? { includeRefs: true } : {}),
     });
+    if (revisionReq === undefined) return statusPromise;
+    const revisionPromise = this.git.revisionChangesAt === undefined
+      ? Promise.reject(new Error2(ErrorCodes.FS_GIT_UNAVAILABLE, `git revision queries are unavailable at ${cwd}`))
+      : this.git.revisionChangesAt(cwd, {
+          scope: revisionReq.scope,
+          ref: revisionReq.ref,
+          base: revisionReq.base,
+          pathFilter: filter,
+          scopeToCwd: req.root !== undefined,
+        });
+    const [status, revision] = await Promise.all([statusPromise, revisionPromise]);
+    status.revision = revision;
+    return status;
   }
 
   gitStatusBatch(req: FsGitStatusBatchRequest): Promise<FsGitStatusBatchResponse> {
@@ -1619,7 +1634,19 @@ export class ProjectFsService implements IProjectFsService {
         details: { cwd, path: req.path },
       });
     }
-    return this.git.diffAt(cwd, rel, abs);
+    if (req.scope === undefined) return this.git.diffAt(cwd, rel, abs);
+    if (this.git.scopedDiffAt === undefined) {
+      throw new Error2(ErrorCodes.FS_GIT_UNAVAILABLE, `git scoped diff is unavailable at ${cwd}`);
+    }
+    return this.git.scopedDiffAt(cwd, {
+      scope: req.scope,
+      relPath: rel,
+      absPath: abs,
+      ref: req.ref,
+      base: req.base,
+      contextLines: req.context_lines,
+      originalPath: req.original_path,
+    });
   }
 
   private async resolveGitRoot(root?: string): Promise<string> {
@@ -1649,7 +1676,7 @@ export class ProjectFsService implements IProjectFsService {
     startedAt: number,
     rgPath: string,
   ): Promise<FsGrepResponse> {
-    const args = ['--json'];
+    const args = ['--no-config', '--json'];
     if (req.context_lines > 0) {
       args.push('--context', String(req.context_lines));
     }
@@ -1797,32 +1824,17 @@ export class ProjectFsService implements IProjectFsService {
     }
   }
 
-  private async matcherFor(rootDir: string): Promise<Ignore | undefined> {
-    return (await this.ignoreFor(rootDir)).matcher;
+  private async matcherFor(rootDir: string): Promise<Ignore> {
+    return ignore().add(await this.walkIgnoreFor(rootDir));
   }
 
   private async walkIgnoreFor(rootDir: string): Promise<readonly string[]> {
-    return (await this.ignoreFor(rootDir)).walkRules;
-  }
-
-  private async ignoreFor(rootDir: string): Promise<{
-    readonly matcher: Ignore;
-    readonly walkRules: readonly string[];
-  }> {
-    const cached = this.gitignoreCache.get(rootDir);
-    if (cached !== undefined) return cached;
-    const ig = ignore();
-    ig.add(WALK_DEFAULT_IGNORE.map((dir) => `${dir}/`));
     let contents = '';
     try {
       contents = await this.hostFs.readText(this.path.join(rootDir, '.gitignore'));
-      ig.add(contents);
     } catch {
     }
-    const rules = [...contents.split(/\r?\n/), ...WALK_DEFAULT_IGNORE];
-    const result = { matcher: ig, walkRules: rules };
-    this.gitignoreCache.set(rootDir, result);
-    return result;
+    return [...contents.split(/\r?\n/), ...WALK_DEFAULT_IGNORE];
   }
 
   private async resolveFd(signal: AbortSignal): Promise<FdResolution | null> {
@@ -2141,6 +2153,11 @@ async function mapWithConcurrency<T, R>(
   });
   await Promise.all(workers);
   return results;
+}
+
+function isGitignored(matcher: Ignore, relPath: string, entry: HostDirEntry): boolean {
+  if (entry.isSymbolicLink === true) return matcher.ignores(relPath) || matcher.ignores(`${relPath}/`);
+  return matcher.ignores(entry.isDirectory ? `${relPath}/` : relPath);
 }
 
 function sortChildren(

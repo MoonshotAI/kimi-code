@@ -18,6 +18,7 @@ export interface McpConnectionLayer {
 }
 
 export class MergedMcpConnectionView implements McpConnectionView, IDisposable {
+  private ownLoadDurationMs: () => number = () => 0;
   private layers: readonly McpConnectionLayer[] = [];
   private effectiveEntries: Readonly<Record<string, McpServerConfig>> | undefined;
   private activatingNames: ReadonlySet<string> = new Set();
@@ -174,9 +175,18 @@ export class MergedMcpConnectionView implements McpConnectionView, IDisposable {
     return signal === undefined ? all : abortable(all, signal);
   }
 
+  trackInitialLoad(load: Promise<void>): void {
+    const startedAt = Date.now();
+    let finishedAt: number | undefined;
+    const finish = (): void => {
+      finishedAt = Date.now();
+    };
+    load.then(finish, finish);
+    this.ownLoadDurationMs = () => (finishedAt ?? Date.now()) - startedAt;
+  }
+
   initialLoadDurationMs(): number {
-    if (this.layers.length === 0) return 0;
-    return Math.max(...this.layers.map((layer) => layer.view.initialLoadDurationMs()));
+    return Math.max(this.ownLoadDurationMs(), ...this.layers.map((layer) => layer.view.initialLoadDurationMs()));
   }
 
   onStatusChange(listener: McpStatusListener): () => void {

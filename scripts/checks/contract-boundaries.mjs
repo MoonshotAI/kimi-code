@@ -7,22 +7,21 @@ import { extractImports } from './app-boundaries.mjs';
 import { trackedFiles } from './ratchet.mjs';
 
 const ROOT = resolve(import.meta.dirname, '../..');
-const CONTRACT_ENTRY = 'packages/kap-server/src/contract.ts';
-const PROTOCOL_PREFIX = 'packages/kap-server/src/protocol/';
+const CONTRACT_ENTRY = 'packages/agent-core-v2/src/kap/protocol/index.ts';
+const PROTOCOL_PREFIX = 'packages/agent-core-v2/src/kap/protocol/';
 const TYPE_ONLY_CONSUMER_PREFIXES = [
-  'packages/app-core/src/',
+  'apps/desktop/src/renderer/core/',
   'packages/klient/src/',
   'packages/node-sdk/src/',
 ];
 const TYPE_ONLY_CONSUMER_MANIFESTS = [
-  'packages/app-core/package.json',
+  'apps/desktop/package.json',
   'packages/klient/package.json',
   'packages/node-sdk/package.json',
 ];
-const ALLOWED_CONTRACT_EXTERNALS = new Set([
-  'zod',
-  '@moonshot-ai/kimi-code-product/ui-preferences',
-]);
+const ALLOWED_CONTRACT_EXTERNALS = new Set(['zod']);
+const ENGINE_PACKAGE = '@moonshot-ai/agent-core-v2';
+const ENGINE_ALIAS = '#/';
 
 function resolveLocalImport(fromFile, specifier) {
   const base = resolve(dirname(join(ROOT, fromFile)), specifier);
@@ -53,7 +52,7 @@ export function checkContractClosure({ readText, resolveLocal }) {
       }
       if (typeOnly) continue;
       if (!ALLOWED_CONTRACT_EXTERNALS.has(specifier)) {
-        findings.push(`${file}: forbidden runtime import "${specifier}" in @moonshot-ai/kap-server/contract closure`);
+        findings.push(`${file}: forbidden runtime import "${specifier}" in protocol closure`);
       }
     }
   }
@@ -64,7 +63,12 @@ export function checkProtocolDirectory({ files, readText }) {
   const findings = [];
   for (const file of files) {
     for (const { specifier, typeOnly } of extractImports(file, readText(file))) {
-      if (typeOnly || specifier.startsWith('.')) continue;
+      if (specifier.startsWith('./')) continue;
+      if (specifier.startsWith('.') || specifier.startsWith(ENGINE_ALIAS) || specifier === ENGINE_PACKAGE || specifier.startsWith(`${ENGINE_PACKAGE}/`)) {
+        findings.push(`${file}: import of "${specifier}" in pure protocol directory; the protocol does not depend on the engine, even for types`);
+        continue;
+      }
+      if (typeOnly) continue;
       if (!ALLOWED_CONTRACT_EXTERNALS.has(specifier)) {
         findings.push(`${file}: forbidden runtime import "${specifier}" in pure protocol directory`);
       }
@@ -116,7 +120,7 @@ export function main() {
     return 1;
   }
   process.stdout.write(
-    `✓ contract-boundaries: @moonshot-ai/kap-server/contract runtime closure is pure (${closure.visited.size} modules); browser/SDK consumers use import type only\n`,
+    `✓ contract-boundaries: the protocol's runtime closure is pure (${closure.visited.size} modules); browser/SDK consumers use import type only\n`,
   );
   return 0;
 }

@@ -35,18 +35,31 @@ function getDanceRainbowPalette(): readonly [string, ...string[]] {
   return currentTheme.palette.text === '#1A1A1A' ? LIGHT_RAINBOW : DARK_RAINBOW;
 }
 
+export function rainbowColors(
+  text: string,
+  colors: readonly [string, ...string[]],
+  offset = 0,
+): (string | undefined)[] {
+  let colorIndex = offset;
+  return Array.from(text).map((char) => {
+    if (char === ' ') return undefined;
+    const color = colors[colorIndex % colors.length] ?? colors[0];
+    colorIndex++;
+    return color;
+  });
+}
+
 export function rainbowText(
   text: string,
   colors: readonly [string, ...string[]],
   offset = 0,
   bold = false,
 ): string {
-  let colorIndex = offset;
-  return Array.from(text)
-    .map((char) => {
-      if (char === ' ') return char;
-      const color = colors[colorIndex % colors.length] ?? colors[0];
-      colorIndex++;
+  const chars = Array.from(text);
+  return rainbowColors(text, colors, offset)
+    .map((color, index) => {
+      const char = chars[index]!;
+      if (color === undefined) return char;
       const style = chalk.hex(color);
       return bold ? style.bold(char) : style(char);
     })
@@ -92,6 +105,27 @@ export function isRainbowDancing(): boolean {
   return currentDanceView?.colored === true;
 }
 
+const WELCOME_LOGO_OFFSETS = [0, 3] as const;
+const WELCOME_TITLE_OFFSET = 2;
+
+export interface DanceWelcomeColors {
+  readonly logo: readonly [(string | undefined)[], (string | undefined)[]];
+  readonly title: (string | undefined)[];
+}
+
+export function danceWelcomeColors(logo: readonly [string, string], title: string): DanceWelcomeColors | undefined {
+  if (!isRainbowDancing()) return undefined;
+  const phase = currentDanceView?.phase ?? 0;
+  const palette = getDanceRainbowPalette();
+  return {
+    logo: [
+      rainbowColors(logo[0], palette, phase + WELCOME_LOGO_OFFSETS[0]),
+      rainbowColors(logo[1], palette, phase + WELCOME_LOGO_OFFSETS[1]),
+    ],
+    title: rainbowColors(title, palette, phase + WELCOME_TITLE_OFFSET),
+  };
+}
+
 export function renderDanceWelcomeHeader(
   logo: readonly [string, string],
   textWidth: number,
@@ -102,14 +136,14 @@ export function renderDanceWelcomeHeader(
   const logoWidth = Math.max(...logo.map((row) => visibleWidth(row)));
   const gap = '  ';
   const rightRow0 = truncateToWidth(
-    rainbowText('Welcome to Kimi Code!', palette, phase + 2, true),
+    rainbowText('Welcome to Kimi Code!', palette, phase + WELCOME_TITLE_OFFSET, true),
     textWidth,
     '…',
   );
 
   return [
-    rainbowText(logo[0].padEnd(logoWidth), palette, phase) + gap + rightRow0,
-    rainbowText(logo[1].padEnd(logoWidth), palette, phase + 3) + gap + rightRow1,
+    rainbowText(logo[0].padEnd(logoWidth), palette, phase + WELCOME_LOGO_OFFSETS[0]) + gap + rightRow0,
+    rainbowText(logo[1].padEnd(logoWidth), palette, phase + WELCOME_LOGO_OFFSETS[1]) + gap + rightRow1,
   ];
 }
 
@@ -185,17 +219,15 @@ export function tryHandleDanceCommand(host: SlashCommandHost, parsed: ParsedSlas
   if (parsed.name !== 'dance') return false;
   if (currentDanceController === undefined) return false;
 
-  const cmd = (text: string): string => currentTheme.boldFg('primary', text);
-
   const sub = parsed.args.trim().toLowerCase();
   if (sub === 'off') {
     currentDanceController.stop();
   } else if (sub === 'on') {
     currentDanceController.start({ hold: true });
-    host.showStatus(`Dancing — use ${cmd('/dance off')} to turn it off.`);
+    host.showStatus(['Dancing — use ', { command: '/dance off' }, ' to turn it off.']);
   } else {
     currentDanceController.start({ hold: false });
-    host.showStatus(`Use ${cmd('/dance on')} to keep the rainbow on.`);
+    host.showStatus(['Use ', { command: '/dance on' }, ' to keep the rainbow on.']);
   }
   return true;
 }

@@ -1,13 +1,17 @@
+import { globSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable, type Writable } from 'node:stream';
 
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { rgPath } from '@vscode/ripgrep';
+import * as fc from 'fast-check';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ensureRgPath, type RgProbe } from '#/os/backends/node-local/tools/rgLocator';
+import { ensureRgPath } from '#/os/backends/node-local/tools/rgLocator';
 import { type PathClass } from '#/tool/path-access';
 import {
+  prepareNativeTool,
   runNativeTool,
   type NativeToolRunResult,
 } from '../../../../tools/fixtures/execute-tool';
@@ -96,8 +100,17 @@ function createTestEnv(opts: { home?: string; pathClass?: PathClass } = {}): IHo
   };
 }
 
+// What the search asks ripgrep about the ignore rules. It fails here, so every result of the main search is kept.
+function listsAllowedFiles(args: readonly string[]): boolean {
+  return args.includes('--files') && (args.includes('--null') || args.includes('--quiet'));
+}
+
 function createTestProcessService(spawn: ReturnType<typeof vi.fn>): IHostProcessService {
-  return { _serviceBrand: undefined, spawn } as unknown as IHostProcessService;
+  return {
+    _serviceBrand: undefined,
+    spawn: async (command: string, args: readonly string[], options?: Parameters<IHostProcessService['spawn']>[2]) =>
+      listsAllowedFiles(args) ? fakeProcess('', '', 2) : (spawn as unknown as IHostProcessService['spawn'])(command, args, options),
+  } as unknown as IHostProcessService;
 }
 
 function createEnvironment(
@@ -113,28 +126,6 @@ function createEnvironment(
     { fs, host: environment, process },
   );
   return stubAgentEnvironment(backend);
-}
-
-function createRealRgProbe(processService: IHostProcessService): RgProbe {
-  return {
-    exec: async (args) => {
-      const [command, ...rest] = args;
-      if (command === undefined) return { exitCode: -1 };
-      const proc = await processService.spawn(command, rest);
-      try {
-        proc.stdin.end();
-      } catch {
-      }
-      proc.stdout.resume();
-      proc.stderr.resume();
-      const exitCode = await proc.wait();
-      try {
-        void proc.dispose();
-      } catch {
-      }
-      return { exitCode };
-    },
-  };
 }
 
 function withCwdOf(exec: ReturnType<typeof vi.fn>): { toHaveBeenCalledWith: (dir: string) => void; toHaveBeenCalled: () => void; not: { toHaveBeenCalled: () => void; toHaveBeenCalledWith: (dir: string) => void } } {
@@ -206,7 +197,8 @@ function makeTool(
   } = {},
 ): { tool: GlobTool; exec: ReturnType<typeof vi.fn>; withCwd: ReturnType<typeof withCwdOf> } {
   const exec = opts.exec ?? execReturning('');
-  const { fs } = createTestFs({ stat: opts.stat, readdir: opts.readdir });
+  const { fs: testFs } = createTestFs({ stat: opts.stat, readdir: opts.readdir });
+  const fs: IHostFileSystem = { ...testFs, realpath: async (path) => path.replaceAll('\\', '/') };
   const processService = createTestProcessService(exec);
   const env = createTestEnv({ home: opts.home, pathClass: opts.pathClass });
   const tool = new GlobTool(
@@ -265,7 +257,7 @@ describe('GlobTool', () => {
     expect(args).toContain('--sortr=modified');
     expect(args).not.toContain('--sort=modified');
     expect(result.output).toBe('src/new.ts\nsrc/old.ts');
-    withCwd.toHaveBeenCalledWith('/workspace');
+    withCwd.toHaveBeenCalledWith('/workspace/src');
   });
 
   it('uses the backend path class when displaying paths relative to a windows root', async () => {
@@ -278,8 +270,46 @@ describe('GlobTool', () => {
     const result = await execute(tool, { pattern: 'src/**/*.ts', path: 'C:\\WORKSPACE' });
 
     expect(result.output).toBe('src/old.ts');
-    withCwd.toHaveBeenCalledWith('C:/WORKSPACE');
+    withCwd.toHaveBeenCalledWith('C:/WORKSPACE/src');
   });
+
+  it.each([
+    ['C:\\workspace\\src\\*.ts', 'C:/workspace/src', '/*.ts'],
+    ['c:/WORKSPACE/src/**/*.ts', 'C:/workspace/src', '/**/*.ts'],
+    ['/c/workspace/src/*.ts', 'C:/workspace/src', '/*.ts'],
+    ['.\\src\\*.ts', 'C:/workspace/src', '/*.ts'],
+    ['C:\\other\\*.ts', 'C:\\workspace', 'C:\\other\\*.ts'],
+    ['/src/*.ts', 'C:/workspace/src', '/*.ts'],
+    ['src\\**\\*.ts', 'C:/workspace/src', '/**/*.ts'],
+    ['**\\{a,b}\\*.ts', 'C:\\workspace', '**/{a,b}/*.ts'],
+    ['**/\\[id\\]/*.ts', 'C:\\workspace', '**/\\[id\\]/*.ts'],
+    ['/s*/*.ts', 'C:\\workspace', '/s*/*.ts'],
+  ])('resolves the windows pattern %s from the search root', async (pattern, folder, expected) => {
+    const exec = execReturning('');
+    const { tool, withCwd } = makeTool(stubWorkspaceContext('C:\\workspace'), { pathClass: 'win32', exec });
+
+    await execute(tool, { pattern });
+
+    const args = execArgs(exec);
+    withCwd.toHaveBeenCalledWith(folder);
+    expect(args.filter((_, index) => args[index - 1] === '--glob')).toContain(expected);
+  });
+
+  it.each(['secrets/**', './secrets/**', '/workspace/secrets/**'])(
+    'applies rules written relative to the search root to %s',
+    async (pattern) => {
+      const { tool } = makeTool(workspace);
+
+      const preparation = await tool.prepare({ args: { pattern } } as Parameters<GlobTool['prepare']>[0]);
+
+      if (preparation.type !== 'execute') throw new Error('expected an executable preparation');
+      const { matchesRule } = preparation.prepared;
+      expect(matchesRule?.('secrets/**')).toBe(true);
+      expect(matchesRule?.('!secrets/**')).toBe(false);
+      expect(matchesRule?.(pattern)).toBe(true);
+      expect(matchesRule?.('src/**')).toBe(false);
+    },
+  );
 
   it('walks pure-wildcard patterns and gives a continuation for the default page', async () => {
     const stdout =
@@ -343,7 +373,7 @@ describe('GlobTool', () => {
 
     expect(result.output).toBe('/extra/pkg/a.ts');
     expect(exec).toHaveBeenCalledTimes(1);
-    withCwd.toHaveBeenCalledWith('/extra');
+    withCwd.toHaveBeenCalledWith('/extra/pkg');
     expect(execArgs(exec).at(-1)).toBe('.');
   });
 
@@ -504,6 +534,25 @@ describe('GlobTool', () => {
     expect(result.output).toContain('src/a.ts');
     expect(result.output).not.toContain('.env');
     expect(result.output).toContain('Filtered 1 sensitive file');
+  });
+
+  it('says that only sensitive files matched instead of claiming that nothing did', async () => {
+    const exec = execReturning('/workspace/.env\n/workspace/app/.env.production\n');
+    const { tool } = makeTool(workspace, { exec });
+
+    const result = await execute(tool, { pattern: '**/.env*' });
+
+    expect(result.output).toBe('No non-sensitive matches found (2 sensitive file(s) filtered).');
+  });
+
+  it('applies a permission rule to the pattern that the model searches for', async () => {
+    const { tool } = makeTool(workspace);
+    const preparation = await prepareNativeTool(tool, { pattern: 'src/**/*.ts' });
+    if (preparation === undefined) throw new TypeError('expected runnable preparation');
+
+    expect(preparation.prepared.matchesRule?.('src/**')).toBe(true);
+    expect(preparation.prepared.matchesRule?.('docs/**')).toBe(false);
+    expect(preparation.prepared.matchesRule?.('!src/**')).toBe(false);
   });
 
   it('surfaces the raw spawn error when rg cannot be spawned', async () => {
@@ -915,25 +964,9 @@ describe('GlobTool integration (real ripgrep)', () => {
   let realProcessService: IHostProcessService;
   let realFs: IHostFileSystem;
   let tool: GlobTool;
-  let runRealRg = false;
 
-  beforeAll(async () => {
-    try {
-      const actual = await vi.importActual<typeof import('#/os/backends/node-local/tools/rgLocator')>(
-        '#/os/backends/node-local/tools/rgLocator',
-      );
-      const probeProcessService = new HostProcessService();
-      const resolution = await actual.ensureRgPath(createRealRgProbe(probeProcessService), {
-        allowCachedFallback: false,
-      });
-      vi.mocked(ensureRgPath).mockResolvedValue(resolution);
-      runRealRg = true;
-    } catch {
-    }
-  });
-
-  beforeEach(async (testCtx) => {
-    if (!runRealRg) testCtx.skip();
+  beforeEach(async () => {
+    vi.mocked(ensureRgPath).mockResolvedValue({ path: rgPath, source: 'system-path' });
     tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'glob-rg-'));
     const info = await probeHostEnvironmentFromNode();
     realEnv = {
@@ -1034,6 +1067,76 @@ describe('GlobTool integration (real ripgrep)', () => {
     const result = await execute(tool, { pattern: '\\{a,b\\}.ts', path: tmpDir! });
 
     expect(result.output).toContain('{a,b}.ts');
+  });
+
+  it('matches patterns that start with ./ or the absolute search root like their relative form', async () => {
+    const order = ['top.ts', 'src/a.ts', 'src/deep/b.ts', 'nested/src/c.ts'];
+    for (const [index, file] of order.entries()) {
+      await touch(file, new Date(1_700_000_000_000 - index * 1000));
+    }
+    const root = tmpDir!.replaceAll('\\', '/');
+    const srcRoot = `${root}/src`;
+    const cases: ReadonlyArray<{ pattern: string; path?: string; expected: readonly string[] }> = [
+      { pattern: './src/*.ts', expected: ['src/a.ts'] },
+      { pattern: '././/src/*.ts', expected: ['src/a.ts'] },
+      { pattern: './src/**/*.ts', expected: ['src/a.ts', 'src/deep/b.ts'] },
+      { pattern: './*.ts', expected: ['top.ts'] },
+      { pattern: './**/*.ts', expected: order },
+      { pattern: `${root}/src/**/*.ts`, expected: ['src/a.ts', 'src/deep/b.ts'] },
+      { pattern: `${root}/*.ts`, expected: ['top.ts'] },
+      { pattern: `${root}/{src,nested}/**`, expected: order.slice(1) },
+      { pattern: `${srcRoot}/*.ts`, path: srcRoot, expected: ['a.ts'] },
+      { pattern: '/src/*.ts', expected: ['src/a.ts'] },
+      { pattern: '*.ts', expected: order },
+      { pattern: `${root}-sibling/*.ts`, expected: [] },
+    ];
+    for (const { pattern, path: searchPath, expected } of cases) {
+      const result = await execute(tool, { pattern, path: searchPath });
+      expect(toolContentString(result), pattern).toBe(expected.length === 0 ? 'No matches found' : expected.join('\n'));
+    }
+  });
+
+  it('finds the same files as the file system for every way of writing a pattern', async () => {
+    const files = ['a.ts', 'b.tsx', 'index.ts', 'readme.md', 'src/a.ts', 'src/a.test.ts', 'src/ui/b.tsx', 'src/ui/index.ts', 'docs/a b/a.ts', 'docs/readme.md', 'nested/src/a.ts', 'nested/src/ui/b.tsx'];
+    for (const [index, file] of files.entries()) await touch(file, new Date(1_700_000_000_000 - index * 1000));
+    const segment = fc.constantFrom('src', 'docs', 'ui', 'a b', 'nested', '*', '**', '*.ts', '*.{ts,tsx}', '{src,docs}', '[ab].ts', '?.ts', '*.test.*', 's*', 'index.ts');
+    const relativePattern = fc.array(segment, { minLength: 1, maxLength: 3 }).map((segments) => segments.join('/'));
+    const searchIn = fc.constantFrom(undefined, 'src');
+    await fc.assert(
+      fc.asyncProperty(relativePattern, searchIn, async (pattern, folder) => {
+        const root = folder === undefined ? tmpDir! : path.join(tmpDir!, folder);
+        const existing = new Set(globSync(pattern, { cwd: root }).map((file) => file.replaceAll('\\', '/')));
+        const expected = files
+          .filter((file) => folder === undefined || file.startsWith(`${folder}/`))
+          .map((file) => (folder === undefined ? file : file.slice(folder.length + 1)))
+          .filter((file) => existing.has(file));
+        for (const spelling of [`./${pattern}`, `/${pattern}`, `${root.replaceAll('\\', '/')}/${pattern}`]) {
+          const result = await execute(tool, { pattern: spelling, path: root });
+          expect(toolContentString(result), spelling).toBe(expected.length === 0 ? 'No matches found' : expected.join('\n'));
+        }
+      }),
+      { seed: 6110, numRuns: 40 },
+    );
+  }, 60_000);
+
+  it('reads a pattern that repeats the absolute root as absolute even when a subdirectory has the same path', async () => {
+    const root = tmpDir!.replaceAll('\\', '/');
+    const nested = root.replace(/^[A-Za-z]:/, '').slice(1);
+    await touch('top.ts', new Date(1_700_000_000_000));
+    await touch(`${nested}/inner.ts`, new Date(1_700_000_000_000));
+
+    const result = await execute(tool, { pattern: `${root}/*.ts` });
+
+    expect(toolContentString(result)).toBe('top.ts');
+  });
+
+  it('treats glob characters in the search root literally when the pattern repeats it', async () => {
+    await touch('app[1]/src/a.ts', new Date(1_700_000_000_000));
+    const root = `${tmpDir!.replaceAll('\\', '/')}/app[1]`;
+
+    const result = await execute(tool, { pattern: `${root}/src/*.ts`, path: root });
+
+    expect(toolContentString(result)).toBe('src/a.ts');
   });
 
   it('returns absolute paths when the search root is outside the workspace', async () => {

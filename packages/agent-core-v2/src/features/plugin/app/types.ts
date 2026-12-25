@@ -50,6 +50,7 @@ export interface PluginInterface {
   readonly longDescription?: string;
   readonly developerName?: string;
   readonly websiteURL?: string;
+  readonly iconUrl?: string;
   readonly defaultLocale?: string;
   readonly locales?: string;
   readonly mcpOverrides?: Readonly<Record<string, PluginInterfaceOverride>>;
@@ -75,6 +76,7 @@ export interface PluginLocaleEntry extends PluginInterface {
 }
 
 export interface PluginManifest {
+  readonly id?: string;
   readonly name: string;
   readonly displayName?: string;
   readonly icon?: string;
@@ -308,6 +310,14 @@ export interface PluginUpdateStatus {
   readonly latest: PluginGithubRef;
   readonly displayVersion: string;
   readonly updateAvailable: boolean;
+}
+
+export interface ExportedPluginPackage {
+  readonly pluginId: string;
+  readonly version: string;
+  readonly fileName: string;
+  readonly zipBase64: string;
+  readonly sizeBytes: number;
 }
 
 export const PLUGIN_NAME_REGEX = /^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*(?:@[A-Za-z0-9_-]+)?$/;

@@ -1,12 +1,15 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
 import type { MainWindow } from '../../../src/main/window/main-window';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
+
+import { Emitter } from '@moonshot-ai/agent-core-v2/_base/event';
 
 import type { DesktopServerHandle } from '../../../src/main/server/embedded-server';
 
 const mocks = vi.hoisted(() => ({
   startDesktopServer: vi.fn(),
+  reserveLoopbackPort: vi.fn((): Promise<number> => Promise.reject(new Error('no loopback port'))),
   startShellEnvProbe: vi.fn((): Promise<void> => Promise.resolve()),
   rendererUrl: vi.fn(() => 'renderer-url'),
   rendererDevBase: vi.fn((): string | undefined => undefined),
@@ -28,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   setServerRegionSource: vi.fn(),
   restoreRemoteControlOnStartup: vi.fn((): Promise<void> => Promise.resolve()),
   continueSessionsAfterRestart: vi.fn((): Promise<void> => Promise.resolve()),
+  getMainWindow: vi.fn((): unknown => null),
 }));
 
 vi.mock('electron', () => ({
@@ -41,9 +45,8 @@ vi.mock('electron', () => ({
   dialog: { showErrorBox: vi.fn() },
   net: { fetch: vi.fn(() => new Promise(() => {})) },
 }));
-vi.mock('@moonshot-ai/kap-server', () => ({
+vi.mock('@moonshot-ai/kap-server/server-token', () => ({
   serverTokenPath: () => '/tmp/kimi-test/server.token',
-  loadOrCreateServerToken: async () => 'test-token',
 }));
 vi.mock('node:fs', async (importOriginal) => ({
   ...(await importOriginal<typeof import('node:fs')>()),
@@ -53,11 +56,14 @@ vi.mock('node:fs/promises', async (importOriginal) => ({
   ...(await importOriginal<typeof import('node:fs/promises')>()),
   stat: mocks.stat,
 }));
-vi.mock('@moonshot-ai/kimi-code-sdk', () => ({
+vi.mock('@moonshot-ai/agent-core-v2/app/bootstrap/bootstrap', () => ({
   resolveKimiHome: () => '/tmp/kimi-test',
 }));
 vi.mock('../../../src/main/server/embedded-server', () => ({
   startDesktopServer: mocks.startDesktopServer,
+}));
+vi.mock('../../../src/main/server/loopback-port', () => ({
+  reserveLoopbackPort: mocks.reserveLoopbackPort,
 }));
 vi.mock('../../../src/main/server/server-auth', () => ({
   desktopServerSecret: mocks.desktopServerSecret,
@@ -90,6 +96,9 @@ vi.mock('../../../src/main/app/screens', () => ({
   waitingHtml: mocks.waitingHtml,
   updateTimeoutHtml: mocks.updateTimeoutHtml,
 }));
+vi.mock('../../../src/main/window/window-registry', () => ({
+  getMainWindow: mocks.getMainWindow,
+}));
 vi.mock('../../../src/main/diagnostics/track', () => ({
   trackDesktopEvent: mocks.trackDesktopEvent,
   trySendDesktopEvent: vi.fn(),
@@ -118,6 +127,9 @@ function fakeHandle(origin = 'http://127.0.0.1:54321'): DesktopServerHandle {
   return {
     origin,
     port: Number(origin.split(':').at(-1)),
+    engineProcess: 'inline',
+    onDidRestart: () => ({ dispose: () => {} }),
+    onDidFail: () => ({ dispose: () => {} }),
     recoverHosts: vi.fn(),
     shutdownTelemetry: vi.fn().mockResolvedValue(undefined),
     killChildProcessesSync: vi.fn(),
@@ -203,7 +215,7 @@ describe('connect', () => {
       ok: true,
       duration_ms: expect.any(Number),
     });
-    expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('startup_connect_result', { ok: true });
+    expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('startup_connect_result', { ok: true, engine_process: 'inline' });
     expect(win.webContents.listenerCount('did-finish-load')).toBe(0);
   });
 
@@ -221,7 +233,7 @@ describe('connect', () => {
     await connect(win as unknown as MainWindow);
 
     expect(mocks.errorHtml).not.toHaveBeenCalled();
-    expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('startup_connect_result', { ok: true });
+    expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('startup_connect_result', { ok: true, engine_process: 'inline' });
   });
 
   it('keeps handling an aborted startup page as a failure before the renderer finishes loading', async () => {
@@ -238,6 +250,7 @@ describe('connect', () => {
       failure_phase: 'handshake',
       retry_count: 1,
       error_class: 'Error',
+      engine_process: 'inline',
     });
     expect(win.webContents.listenerCount('did-finish-load')).toBe(0);
   });
@@ -495,6 +508,7 @@ describe('connect', () => {
       failure_phase: 'spawn',
       retry_count: 1,
       error_class: 'Error',
+      engine_process: 'inline',
     });
     expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('startup_failure_screen_shown', {});
   });
@@ -581,6 +595,7 @@ describe('web assets wait', () => {
         failure_phase: 'timeout',
         retry_count: 1,
         error_class: 'WebAssetsWaitTimeout',
+      engine_process: 'inline',
       });
       expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('startup_failure_screen_shown', {});
     } finally {
@@ -661,6 +676,303 @@ describe('shutdownServerTelemetry', () => {
   });
 });
 
+describe('engine restarts', () => {
+  function restartableHandle(origin: string) {
+    const restarted = new Emitter<string>();
+    const failed = new Emitter<Error>();
+    const handle = { ...fakeHandle(origin), engineProcess: 'utility' as const, onDidRestart: restarted.event, onDidFail: failed.event };
+    return {
+      handle,
+      restart(next: string) {
+        handle.origin = next;
+        restarted.fire(next);
+      },
+      fail(error: Error) {
+        failed.fire(error);
+      },
+    };
+  }
+
+  it('keeps the loaded window when the engine comes back on its old address', async () => {
+    const { connect } = await importConnect();
+    const engine = restartableHandle('http://127.0.0.1:54321');
+    mocks.startDesktopServer.mockResolvedValue(engine.handle);
+    const win = fakeWindow();
+    mocks.getMainWindow.mockReturnValue(win);
+    await connect(win as unknown as MainWindow);
+
+    engine.restart('http://127.0.0.1:54321');
+
+    expect(mocks.setEmbeddedServerOrigin).toHaveBeenLastCalledWith('http://127.0.0.1:54321');
+    expect(win.loadURL).toHaveBeenCalledOnce();
+  });
+
+  it('restores Remote Control when the engine comes back on its old address', async () => {
+    const { connect } = await importConnect();
+    const engine = restartableHandle('http://127.0.0.1:54321');
+    mocks.startDesktopServer.mockResolvedValue(engine.handle);
+    const win = fakeWindow();
+    mocks.getMainWindow.mockReturnValue(win);
+    await connect(win as unknown as MainWindow);
+    mocks.restoreRemoteControlOnStartup.mockClear();
+
+    engine.restart('http://127.0.0.1:54321');
+
+    expect(mocks.restoreRemoteControlOnStartup).toHaveBeenCalledExactlyOnceWith('http://127.0.0.1:54321', 'launch-secret', fetch, expect.any(Function));
+  });
+
+  it('loads the window from the new address when the engine comes back on another port', async () => {
+    const { connect } = await importConnect();
+    const engine = restartableHandle('http://127.0.0.1:54321');
+    mocks.startDesktopServer.mockResolvedValue(engine.handle);
+    const win = fakeWindow();
+    mocks.getMainWindow.mockReturnValue(win);
+    await connect(win as unknown as MainWindow);
+
+    engine.restart('http://127.0.0.1:60001');
+
+    await vi.waitFor(() => expect(mocks.rendererUrl).toHaveBeenLastCalledWith('http://127.0.0.1:60001', undefined, undefined, false, true, true, false));
+    expect(mocks.setEmbeddedServerOrigin).toHaveBeenLastCalledWith('http://127.0.0.1:60001');
+    expect(mocks.startDesktopServer).toHaveBeenCalledOnce();
+  });
+
+  it('shows the failure screen once the engine gives up, and starts a new engine on retry', async () => {
+    const { connect } = await importConnect();
+    const engine = restartableHandle('http://127.0.0.1:54321');
+    mocks.startDesktopServer.mockResolvedValueOnce(engine.handle).mockResolvedValueOnce(fakeHandle('http://127.0.0.1:60002'));
+    const win = fakeWindow();
+    mocks.getMainWindow.mockReturnValue(win);
+    await connect(win as unknown as MainWindow);
+
+    engine.fail(new Error('The Kimi Code engine stopped unexpectedly 6 times in a row (last reason: crashed).'));
+
+    expect(mocks.errorHtml).toHaveBeenCalledWith('The Kimi Code engine stopped unexpectedly 6 times in a row (last reason: crashed).', expect.any(Array));
+    expect(win.loadURL).toHaveBeenLastCalledWith('error-url');
+    expect(engine.handle.close).toHaveBeenCalledOnce();
+
+    await connect(win as unknown as MainWindow);
+    expect(mocks.startDesktopServer).toHaveBeenCalledTimes(2);
+    expect(mocks.rendererUrl).toHaveBeenLastCalledWith('http://127.0.0.1:60002', undefined, undefined, false, true, true, false);
+  });
+});
+
+describe('connect with a reserved port', () => {
+  afterEach(() => {
+    mocks.rendererUrl.mockImplementation(() => 'renderer-url');
+  });
+
+  function reservePort(port: number): void {
+    mocks.reserveLoopbackPort.mockResolvedValueOnce(port);
+    mocks.rendererUrl.mockImplementation(((origin: string) => `app://renderer/index.html?kimi_origin=${origin}`) as never);
+  }
+
+  function pendingStart(): { finish: (handle: DesktopServerHandle) => void; fail: (error: Error) => void } {
+    let finish!: (handle: DesktopServerHandle) => void;
+    let fail!: (error: Error) => void;
+    mocks.startDesktopServer.mockImplementationOnce(
+      () =>
+        new Promise<DesktopServerHandle>((resolve, reject) => {
+          finish = resolve;
+          fail = reject;
+        }),
+    );
+    return { finish: (handle) => finish(handle), fail: (error) => fail(error) };
+  }
+
+  function shownBy(win: ReturnType<typeof fakeWindow>): void {
+    const show = (url: string): Promise<void> => {
+      win.webContents.getURL.mockReturnValue(url);
+      return Promise.resolve();
+    };
+    win.loadURL.mockImplementation(show as never);
+  }
+
+  it('loads the renderer while the embedded server is still starting, on the port it reserved', async () => {
+    const { connect, whenServerReachable } = await importConnect();
+    reservePort(50123);
+    const start = pendingStart();
+    const win = fakeWindow();
+    shownBy(win);
+
+    const connecting = connect(win as unknown as MainWindow);
+    await vi.waitFor(() => expect(mocks.startDesktopServer).toHaveBeenCalledOnce());
+
+    expect(mocks.startDesktopServer).toHaveBeenCalledWith({
+      webAssetsDir: join('/resources', 'desktop-dist'),
+      extraCorsOrigins: [],
+      port: 50123,
+    });
+    expect(win.loadURL).toHaveBeenCalledExactlyOnceWith('app://renderer/index.html?kimi_origin=http://127.0.0.1:50123');
+    expect(mocks.setEmbeddedServerOrigin).toHaveBeenCalledWith('http://127.0.0.1:50123');
+    let reachable = false;
+    void whenServerReachable().then(() => {
+      reachable = true;
+    });
+    await Promise.resolve();
+    expect(reachable).toBe(false);
+
+    start.finish(fakeHandle('http://127.0.0.1:50123'));
+    await connecting;
+
+    await vi.waitFor(() => expect(reachable).toBe(true));
+    expect(win.loadURL).toHaveBeenCalledOnce();
+    expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('embedded_renderer_load_result', { ok: true, duration_ms: expect.any(Number) });
+    expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('startup_connect_result', { ok: true, engine_process: 'inline' });
+  });
+
+  it('starts on another port and reloads the renderer when the reserved port was taken meanwhile', async () => {
+    const { connect } = await importConnect();
+    reservePort(50123);
+    mocks.startDesktopServer
+      .mockRejectedValueOnce(Object.assign(new Error('listen EADDRINUSE: address already in use 127.0.0.1:50123'), { code: 'EADDRINUSE' }))
+      .mockResolvedValueOnce(fakeHandle('http://127.0.0.1:50999'));
+    const win = fakeWindow();
+    shownBy(win);
+
+    await connect(win as unknown as MainWindow);
+
+    expect(mocks.startDesktopServer).toHaveBeenNthCalledWith(2, { webAssetsDir: join('/resources', 'desktop-dist'), extraCorsOrigins: [] });
+    expect(win.loadURL).toHaveBeenLastCalledWith('app://renderer/index.html?kimi_origin=http://127.0.0.1:50999');
+    expect(mocks.setEmbeddedServerOrigin).toHaveBeenLastCalledWith('http://127.0.0.1:50999');
+    expect(mocks.errorHtml).not.toHaveBeenCalled();
+  });
+
+  it('replaces the early renderer with the error page when the server fails to start', async () => {
+    const { connect } = await importConnect();
+    reservePort(50123);
+    const start = pendingStart();
+    const win = fakeWindow();
+    shownBy(win);
+
+    const connecting = connect(win as unknown as MainWindow);
+    await vi.waitFor(() => expect(win.loadURL).toHaveBeenCalledOnce());
+    start.fail(new Error('engine crashed'));
+    await connecting;
+
+    expect(mocks.errorHtml).toHaveBeenCalledWith('engine crashed', expect.anything());
+    expect(win.loadURL).toHaveBeenLastCalledWith('error-url');
+  });
+
+  it('shows the stalled-start screen after the wait it was given, then loads the renderer again once the server is up', async () => {
+    vi.useFakeTimers();
+    try {
+      const { connect, showWhenServerStalls } = await importConnect();
+      const showStalled = vi.fn((stalled: MainWindow) => {
+        (stalled as unknown as ReturnType<typeof fakeWindow>).webContents.getURL.mockReturnValue('data:text/html,startup');
+      });
+      showWhenServerStalls(10_000, showStalled);
+      reservePort(50123);
+      const start = pendingStart();
+      const win = fakeWindow();
+      shownBy(win);
+
+      const connecting = connect(win as unknown as MainWindow);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mocks.startDesktopServer).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(showStalled).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(showStalled).toHaveBeenCalledExactlyOnceWith(win);
+
+      start.finish(fakeHandle('http://127.0.0.1:50123'));
+      await connecting;
+
+      expect(win.loadURL).toHaveBeenCalledTimes(2);
+      expect(win.loadURL).toHaveBeenLastCalledWith('app://renderer/index.html?kimi_origin=http://127.0.0.1:50123');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('loads the renderer before the shell environment is known, and holds the server until it is', async () => {
+    const { connect } = await importConnect();
+    reservePort(50123);
+    let shellReady!: () => void;
+    mocks.startShellEnvProbe.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          shellReady = resolve;
+        }),
+    );
+    mocks.startDesktopServer.mockResolvedValueOnce(fakeHandle('http://127.0.0.1:50123'));
+    const win = fakeWindow();
+    shownBy(win);
+
+    const connecting = connect(win as unknown as MainWindow);
+    await vi.waitFor(() => expect(win.loadURL).toHaveBeenCalledOnce());
+    expect(mocks.startDesktopServer).not.toHaveBeenCalled();
+
+    shellReady();
+    await connecting;
+    expect(mocks.startDesktopServer).toHaveBeenCalledOnce();
+    expect(win.loadURL).toHaveBeenCalledOnce();
+  });
+
+  it('switches to the external server when the shell environment names one', async () => {
+    const { connect, whenServerReachable } = await importConnect();
+    reservePort(50123);
+    mocks.startShellEnvProbe.mockImplementationOnce(async () => {
+      vi.stubEnv('KIMI_SERVER_URL', 'http://10.0.0.5:9000');
+    });
+    const win = fakeWindow();
+    shownBy(win);
+
+    await connect(win as unknown as MainWindow);
+
+    expect(mocks.startDesktopServer).not.toHaveBeenCalled();
+    expect(win.loadURL).toHaveBeenLastCalledWith('app://renderer/index.html?kimi_origin=http://10.0.0.5:9000');
+    expect(mocks.setEmbeddedServerOrigin).toHaveBeenLastCalledWith(undefined);
+    await expect(whenServerReachable()).resolves.toBeUndefined();
+  });
+
+  it('does not load early when an external server is already configured', async () => {
+    const { connect } = await importConnect();
+    reservePort(50123);
+    vi.stubEnv('KIMI_SERVER_URL', 'http://10.0.0.5:9000');
+    const win = fakeWindow();
+    shownBy(win);
+
+    await connect(win as unknown as MainWindow);
+
+    expect(mocks.reserveLoopbackPort).not.toHaveBeenCalled();
+    expect(win.loadURL).toHaveBeenCalledExactlyOnceWith('app://renderer/index.html?kimi_origin=http://10.0.0.5:9000');
+  });
+
+  it('fails without a second attempt when the early renderer load itself fails', async () => {
+    const { connect } = await importConnect();
+    reservePort(50123);
+    mocks.startDesktopServer.mockResolvedValueOnce(fakeHandle('http://127.0.0.1:50123'));
+    const win = fakeWindow();
+    win.loadURL.mockRejectedValueOnce(new Error('ERR_FILE_NOT_FOUND (-6) loading app://renderer/index.html'));
+
+    await connect(win as unknown as MainWindow);
+
+    expect(win.loadURL).toHaveBeenCalledTimes(2);
+    expect(win.loadURL).toHaveBeenLastCalledWith('error-url');
+    expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('embedded_renderer_load_result', expect.objectContaining({ ok: false }));
+  });
+
+  it('does not show the stalled-start screen once the server came up in time', async () => {
+    vi.useFakeTimers();
+    try {
+      const { connect, showWhenServerStalls } = await importConnect();
+      const showStalled = vi.fn();
+      showWhenServerStalls(10_000, showStalled);
+      reservePort(50123);
+      mocks.startDesktopServer.mockResolvedValueOnce(fakeHandle('http://127.0.0.1:50123'));
+      const win = fakeWindow();
+      shownBy(win);
+
+      await connect(win as unknown as MainWindow);
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(showStalled).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('startup_connect_result', () => {
   it('counts consecutive failures as retry_count and resets on success', async () => {
     const { connect } = await importConnect();
@@ -681,11 +993,11 @@ describe('startup_connect_result', () => {
       .filter((call) => call[0] === 'startup_connect_result')
       .map((call) => call[1]);
     expect(results).toEqual([
-      { ok: false, failure_phase: 'spawn', retry_count: 1, error_class: 'Error' },
-      { ok: false, failure_phase: 'spawn', retry_count: 2, error_class: 'Error' },
-      { ok: true },
-      { ok: false, failure_phase: 'handshake', retry_count: 1, error_class: 'Error' },
-      { ok: true },
+      { ok: false, failure_phase: 'spawn', retry_count: 1, error_class: 'Error', engine_process: 'inline' },
+      { ok: false, failure_phase: 'spawn', retry_count: 2, error_class: 'Error', engine_process: 'inline' },
+      { ok: true, engine_process: 'inline' },
+      { ok: false, failure_phase: 'handshake', retry_count: 1, error_class: 'Error', engine_process: 'inline' },
+      { ok: true, engine_process: 'inline' },
     ]);
   });
 
@@ -702,6 +1014,7 @@ describe('startup_connect_result', () => {
       failure_phase: 'handshake',
       retry_count: 1,
       error_class: 'Error',
+      engine_process: 'inline',
     });
   });
 

@@ -2,18 +2,13 @@ import {
 	type SelectionModel,
 	type SelectionRange,
 	selectionColumns,
+	TextSelection,
 	topPaddingDelta,
 	wordAround,
 } from "../alt-screen-selection.ts";
 import type { ScrollView as ScrollViewComponent } from "../components/scroll-view.ts";
 import { isImageLine } from "../terminal-image.ts";
-import {
-	getGraphemeCellRange,
-	parseOsc8Hyperlink,
-	sliceByColumn,
-	stripTerminalSequences,
-	visibleWidth,
-} from "../utils.ts";
+import { getGraphemeCellRange, sliceByColumn, stripTerminalSequences, visibleWidth } from "../utils.ts";
 import { AnsiComponentElement, renderedSymbol } from "./ansi-component-element.ts";
 import { CellAttr, type CellBuffer } from "./cell-buffer.ts";
 import { Dialog } from "./dialog.ts";
@@ -29,17 +24,23 @@ import {
 import {
 	Box,
 	type BoxStyle,
+	collapseSelectionSymbol,
 	type Element,
 	EMPTY_RECT,
 	hasDisplacedChildren,
+	intersect,
 	layoutSymbol,
 	overflows,
 	type Rect,
 	ScrollView,
+	selectableWithin,
+	type SelectionHolder,
+	takeSelection,
 } from "./element.ts";
-import { childScreenRect, columnGapOf, intersect } from "./layout.ts";
+import { childScreenRect, columnGapOf } from "./layout.ts";
 import { scrollViewComponentOf } from "./legacy-bridge.ts";
 import { inDocumentFrame, type SelectableText, selectableText, TextBlock, textSweepSymbol } from "./text.ts";
+import { TextControl } from "./text-control.ts";
 
 export interface TextPoint {
 	readonly kind: "text";
@@ -131,14 +132,6 @@ function selectableBy(value: BoxStyle["userSelect"], inherited: boolean): boolea
 
 function childSelectable(box: Box, selectable: boolean): boolean {
 	return selectableBy(box[layoutSymbol].style.userSelect, selectable);
-}
-
-function selectableWithin(element: Element | null): boolean {
-	for (let at = element; at; at = at.parent) {
-		const value = at[layoutSymbol].style.userSelect;
-		if (value !== undefined) return value !== "none";
-	}
-	return true;
 }
 
 /** Whether the parent placed the element, which it does not for a hidden one or one in the top layer. */
@@ -482,6 +475,7 @@ function textPointAt(block: TextBlock, rect: Rect, x: number, y: number, selecta
 }
 
 function startsSelection({ element, rect, selectable }: Hit, x: number, y: number): boolean {
+	if (element instanceof TextControl) return false;
 	if (selectable && !(element instanceof Box)) return true;
 	if (element instanceof TextBlock) {
 		const text = selectableText(element, selectable);
@@ -837,8 +831,7 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 	linkAt(x: number, y: number): string | undefined {
 		const cells = this.cells();
 		if (!cells || dialogAt(this.document, x, y) === null) return undefined;
-		const link = cells.links[clamp(y, 0, cells.height - 1) * cells.width + clamp(x, 0, cells.width - 1)];
-		return link ? parseOsc8Hyperlink(link)?.url : undefined;
+		return cells.hrefs[clamp(y, 0, cells.height - 1) * cells.width + clamp(x, 0, cells.width - 1)] || undefined;
 	}
 
 	isAttached(point: ElementPoint): boolean {
@@ -1031,5 +1024,24 @@ function highlightRows(
 		if (isImageLine(line)) continue;
 		const columns = rowColumns(line, row, start, end);
 		invertCells(buffer, rect.y + shown - rowShift, rect.x + columns.start, rect.x + columns.end, clip);
+	}
+}
+
+/** The selection in the text of a document, outside its text controls. */
+export class PageSelection extends TextSelection<ElementPoint> implements SelectionHolder {
+	private readonly document: TuiDocument;
+
+	constructor(document: TuiDocument, model: ElementSelectionModel) {
+		super(model);
+		this.document = document;
+	}
+
+	override pressAt(x: number, y: number, overOverlay: boolean): void {
+		takeSelection(this.document.root, this);
+		super.pressAt(x, y, overOverlay);
+	}
+
+	[collapseSelectionSymbol](): void {
+		this.clear();
 	}
 }

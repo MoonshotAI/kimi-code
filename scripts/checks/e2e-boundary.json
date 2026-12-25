@@ -1,6 +1,36 @@
 {
   "exceptions": [
     {
+      "file": "tests/e2e/surfaces/page-observer.ts",
+      "rule": "backdoor",
+      "pattern": ".exposeBinding(",
+      "reason": "PageObserver watches what each Web page paints while a scenario acts as the user, because a flash, a jump or a blank conversation is over before a driver that asks the page now and then can see it. The script only reads the document after each frame and reports it; it never changes the page, calls the product or answers for it, and no driver action or wait uses what it reports. Its findings can only turn a scenario red."
+    },
+    {
+      "file": "tests/e2e/surfaces/page-observer.ts",
+      "rule": "backdoor",
+      "pattern": ".addInitScript(",
+      "reason": "PageObserver watches what each Web page paints while a scenario acts as the user, because a flash, a jump or a blank conversation is over before a driver that asks the page now and then can see it. The script only reads the document after each frame and reports it; it never changes the page, calls the product or answers for it, and no driver action or wait uses what it reports. Its findings can only turn a scenario red."
+    },
+    {
+      "file": "tests/e2e/surfaces/desktop-notices.ts",
+      "rule": "backdoor",
+      "pattern": ".evaluate(",
+      "reason": "DesktopNotices asks Electron which of the Desktop windows that show notices are on screen, and where. The page inside cannot tell: it reports itself visible while its window is hidden, and several of these windows share one address. The code only reads getVisible() and getBounds(); it never shows, moves or changes a window and calls nothing of the product. It makes the driver stricter: a notice whose window never appears does not count as shown. The text is still read from the page by role, and Close is still a real click."
+    },
+    {
+      "file": "tests/e2e/surfaces/reach.ts",
+      "rule": "backdoor",
+      "pattern": ".evaluate(",
+      "reason": "reach() scrolls a control into view right before a driver clicks or hovers it, which Playwright would otherwise do by itself, and says so in the same step with an event only PageObserver listens to. Without that, a frame painted between Playwright's scroll and its click looks like a page that jumped by itself. It calls the browser's own scrollIntoViewIfNeeded() and nothing of the product, and the click or hover that follows is still a real one that Playwright checks."
+    },
+    {
+      "file": "tests/e2e/surfaces/reach.ts",
+      "rule": "backdoor",
+      "pattern": ".dispatchEvent(",
+      "reason": "reach() scrolls a control into view right before a driver clicks or hovers it, which Playwright would otherwise do by itself, and says so in the same step with an event only PageObserver listens to. Without that, a frame painted between Playwright's scroll and its click looks like a page that jumped by itself. It calls the browser's own scrollIntoViewIfNeeded() and nothing of the product, and the click or hover that follows is still a real one that Playwright checks."
+    },
+    {
       "file": "tests/e2e/surfaces/web.ts",
       "rule": "backdoor",
       "pattern": "KIMI_CODE_CORS_ORIGINS",
@@ -34,19 +64,19 @@
       "file": "tests/e2e/surfaces/session-load-lag.ts",
       "rule": "backdoor",
       "pattern": ".routeWebSocket(",
-      "reason": "holdSessionSubscribe() relays the browser's WebSocket to the local server unchanged except for holding each subscribe frame by the sessionLoadLagMs a scenario gives, the way a loaded machine answers a reopened session late. It never fakes, edits or answers protocol frames: the real product and server still produce and consume every message, and only scenarios limited to Web can set the option."
+      "reason": "slowDownSocket() relays the browser's WebSocket to the local server unchanged and in order except for holding each subscribe frame by the sessionLoadLagMs a scenario gives, the way a loaded machine answers a reopened session late, and for keeping the serverMessageGapMs a scenario gives between two messages to the page, the way a slow connection delivers them one by one. It never fakes, edits or answers protocol frames: the real product and server still produce and consume every message, and only scenarios limited to Web can set the options."
     },
     {
       "file": "tests/e2e/surfaces/session-load-lag.ts",
       "rule": "backdoor",
       "pattern": "WebSocket",
-      "reason": "holdSessionSubscribe() relays the browser's WebSocket to the local server unchanged except for holding each subscribe frame by the sessionLoadLagMs a scenario gives, the way a loaded machine answers a reopened session late. It never fakes, edits or answers protocol frames: the real product and server still produce and consume every message, and only scenarios limited to Web can set the option."
+      "reason": "slowDownSocket() relays the browser's WebSocket to the local server unchanged and in order except for holding each subscribe frame by the sessionLoadLagMs a scenario gives, the way a loaded machine answers a reopened session late, and for keeping the serverMessageGapMs a scenario gives between two messages to the page, the way a slow connection delivers them one by one. It never fakes, edits or answers protocol frames: the real product and server still produce and consume every message, and only scenarios limited to Web can set the options."
     },
     {
       "file": "tests/e2e/surfaces/session-load-lag.ts",
       "rule": "no-flake-masking",
       "pattern": "setTimeout(",
-      "reason": "holdSessionSubscribe() postpones forwarding each subscribe frame by the sessionLoadLagMs a scenario gives, the way a loaded machine answers a reopened session late. No test or driver waits on this timer: the delay only makes a driver read that leans on timing instead of waiting for the loaded conversation fail, so it uncovers flakiness instead of hiding it. Only scenarios limited to Web can set the option."
+      "reason": "slowDownSocket() postpones forwarding each subscribe frame by the sessionLoadLagMs a scenario gives, the way a loaded machine answers a reopened session late, and spaces the messages to the page by its serverMessageGapMs, the way a slow connection does. No test or driver waits on these timers: the delays only make a driver read that leans on timing instead of waiting for the loaded conversation fail, or a picture that depends on two messages arriving together, so it uncovers flakiness instead of hiding it. Only scenarios limited to Web can set the option."
     }
   ],
   "testSwitches": [
@@ -78,6 +108,13 @@
       "reason": "Points the engine's host clock at a file that holds the current time, so a scenario can move the date the way time passes on the user's machine, for example across midnight in the middle of a session. Only IHostClock reads it, and IHostClock only tells the model the local date; the driver sets it only for scenarios that give a starting time with the clock option. With the variable unset the clock reads the real time. A file that does not hold a time makes the clock throw instead of falling back to the real time: the engine logs the failure and leaves the date out of the request, so a scenario that asserts the date fails."
     },
     {
+      "name": "KIMI_CRON_CLOCK",
+      "files": [
+        "tests/e2e/surfaces/environment.ts"
+      ],
+      "reason": "Points the scheduler's wall clock at a file, so a scheduled prompt comes due when the scenario moves the time instead of after a real hour. The driver sets it together with KIMI_CODE_CLOCK_FILE, only for scenarios with the clock option, and clock() writes both files. Polling, random delays and delivery stay the product's own. A file without a time falls back to the real clock, and then a prompt scheduled in 2030 never fires and the scenario fails."
+    },
+    {
       "name": "KIMI_DESKTOP_UNSAFE_LOCAL_PAGES",
       "files": [
         "tests/e2e/surfaces/desktop.ts"
@@ -90,6 +127,13 @@
         "tests/e2e/surfaces/desktop.ts"
       ],
       "reason": "Only takes effect in an unpackaged build. With any value it keeps DevTools from opening, skips the quit confirmation and registers no deep-link handler or jump list. With the value quiet, which is what the driver uses unless E2E_HEADED=1, it also keeps the window invisible, off the screen and out of the taskbar, turns off background throttling so that the hidden page keeps rendering, creates no tray icon and, on macOS, keeps the app out of the Dock. These change what the app does to the machine running the test; the conversation behaviour under test is unchanged."
+    },
+    {
+      "name": "KIMI_DESKTOP_ENGINE_PROCESS",
+      "files": [
+        "tests/e2e/surfaces/desktop.ts"
+      ],
+      "reason": "Chooses which of the two process layouts Desktop ships hosts the engine: inline keeps it in the Electron main process, as stable builds do, and utility runs it in its own Electron utility process, as the other channels do. Unpackaged builds default to utility. The driver sets it only when E2E_DESKTOP_ENGINE_PROCESS is set, which the nightly repeat job does for one Desktop row to cover the stable layout. The renderer, the HTTP and WebSocket API the renderer talks to and every user operation are the same in both layouts; only the process the engine code runs in changes."
     },
     {
       "name": "KIMI_DESKTOP_NO_SHELL_ENV",

@@ -1,0 +1,42 @@
+import { z } from 'zod';
+
+const ISO_8601_REGEX =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}(?::?\d{2})?)$/;
+
+export const isoDateTimeSchema = z
+  .string()
+  .refine((value) => ISO_8601_REGEX.test(value), {
+    error: 'must be an ISO 8601 datetime string',
+  })
+  .transform((value, ctx) => {
+    const ms = Date.parse(value);
+    if (Number.isNaN(ms)) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'invalid ISO 8601 datetime',
+      });
+      return z.NEVER;
+    }
+    return new Date(ms).toISOString();
+  });
+
+export const CLIENT_KINDS = ['desktop', 'desktop/rc', 'cli', 'cli/web', 'cli/rc', 'vscode', 'acp'] as const;
+export const VISIBILITY_CLIENT_KINDS = ['desktop', 'cli', 'vscode', 'acp'] as const;
+export const IMPORTABLE_CLIENT_KINDS = ['cli'] as const;
+
+export const clientKindSchema = z.enum(CLIENT_KINDS);
+export type ClientKind = z.infer<typeof clientKindSchema>;
+
+export const visibilityClientKindSchema = z.enum(VISIBILITY_CLIENT_KINDS);
+export type VisibilityClientKind = z.infer<typeof visibilityClientKindSchema>;
+
+export const importableClientKindSchema = z.enum(IMPORTABLE_CLIENT_KINDS);
+export type ImportableClientKind = z.infer<typeof importableClientKindSchema>;
+
+export const PROVIDER_ID_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N}\-_ ]*$/u;
+
+export const FILE_ID_REGEX = /^f_[A-Za-z0-9][A-Za-z0-9_-]*$/;
+
+export const hostIdSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, 'host id must be 1-64 letters, digits, ".", "_" or "-"');

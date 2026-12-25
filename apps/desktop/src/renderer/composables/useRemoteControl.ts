@@ -1,8 +1,8 @@
 import { getCurrentScope, onScopeDispose, ref } from 'vue';
 
-import { isDaemonApiError, type KimiWebApi, type RemoteControlStatus } from '@moonshot-ai/app-core/api';
-import type { RcDevice } from '@moonshot-ai/app-core/lib';
-import { getClientApi } from '@moonshot-ai/app-client/client';
+import { isDaemonApiError, type KimiWebApi, type RemoteControlStatus } from '../core/api';
+import { officialRcRelayOrigin, type RcDevice } from '../core/lib';
+import { getClientApi } from '../client/client';
 
 export type RemoteControlApi = Pick<
   KimiWebApi,
@@ -12,7 +12,8 @@ export type RemoteControlApi = Pick<
   | 'renameRemoteControlDevice'
   | 'deactivateRemoteControlDevice'
   | 'deleteRemoteControlDevice'
->;
+> &
+  Partial<Pick<KimiWebApi, 'getOAuthRegion'>>;
 
 const REMOTE_CONTROL_ALREADY_RUNNING_CODE = 40928;
 
@@ -85,7 +86,9 @@ export function useRemoteControl(api: RemoteControlApi = getClientApi()) {
   const restoreStateLoading = ref(false);
   const restoreStateSaving = ref(false);
   const restoreStateError = ref<string | null>(null);
+  const relayOrigin = ref(officialRcRelayOrigin(null));
 
+  let relayOriginPromise: Promise<string> | undefined;
   let statusGeneration = 0;
   let devicesGeneration = 0;
   let devicesPending = 0;
@@ -174,9 +177,18 @@ export function useRemoteControl(api: RemoteControlApi = getClientApi()) {
     await persistPreviousEnabled(next.enabled === true);
   }
 
+  function loadRelayOrigin(): Promise<string> {
+    relayOriginPromise ??= Promise.resolve(api.getOAuthRegion?.() ?? null).then((region) => {
+      relayOrigin.value = officialRcRelayOrigin(region);
+      return relayOrigin.value;
+    });
+    return relayOriginPromise;
+  }
+
   async function open(): Promise<void> {
     disposed = false;
     conflict.value = null;
+    void loadRelayOrigin();
     restoreFinishOff ??= restoreBridge()?.onRemoteControlRestoreFinished?.(() => {
       void loadStatus();
     });
@@ -292,6 +304,8 @@ export function useRemoteControl(api: RemoteControlApi = getClientApi()) {
     restoreStateLoading,
     restoreStateSaving,
     restoreStateError,
+    relayOrigin,
+    loadRelayOrigin,
     loadStatus,
     loadRestoreState,
     open,

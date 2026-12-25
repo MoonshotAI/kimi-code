@@ -36,3 +36,20 @@ test('a malformed ping reply still shows that the server is reachable', async ({
   await expect(client.ping()).rejects.toThrow();
   await expect(probeMcpLiveness(client, new AbortController().signal)).resolves.toBe(true);
 });
+
+test('a server that does not know ping still counts as reachable', async ({ onTestFinished }) => {
+  const server = await startEchoHttpMcpServer({
+    intercept(request) {
+      if (!request.rpcMethods.includes('ping')) return;
+      const { id } = JSON.parse(request.body) as { id: string | number };
+      return { status: 200, json: { jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found' } } };
+    },
+  });
+  onTestFinished(() => server.close());
+  const client = new HttpMcpClient({ transport: 'http', url: server.url });
+  onTestFinished(() => client.close());
+  await client.connect();
+
+  await expect(client.ping()).rejects.toThrow('Method not found');
+  await expect(probeMcpLiveness(client, new AbortController().signal)).resolves.toBe(true);
+});

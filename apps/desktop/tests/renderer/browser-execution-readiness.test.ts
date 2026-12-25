@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { ref, watch } from 'vue';
-import { waitForSessionExecution, type SessionExecutionState } from '@moonshot-ai/app-client/lib';
+import { waitForSessionExecution, type SessionExecutionState } from '../../src/renderer/client/lib';
 import { browserCommandTakesControl, createBrowserCommandGate, prepareBrowserExecution } from '../../src/renderer/lib/browserExecutionReadiness';
 
 afterEach(() => vi.useRealTimers());

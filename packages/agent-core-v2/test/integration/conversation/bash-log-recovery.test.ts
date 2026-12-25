@@ -125,6 +125,25 @@ test.for(['success', 'failure', 'stopped', 'abandoned'] as const)(
   },
 );
 
+test('reads the entire released foreground log by task id after reopening the session', async ({ model, testHome }) => {
+  const log = 'first line\n' + '日志\n'.repeat(DEFAULT_TOOL_RESULT_MAX_CHARS / 2) + 'diagnostic at the end\n';
+  const agent = await runBuild({ model, testHome }, 'success', log);
+  try {
+    const result = model.requests('main').at(-1)!.texts('tool').at(-1)!;
+    const taskId = /[/\\]tasks[/\\](bash-[a-z0-9]+)[/\\]output\.log/.exec(result)?.[1];
+    if (!taskId) throw new Error('Missing task log path');
+    const resumed = await agent.resumeFromWire();
+    try {
+      expect(await resumed.rpc.getTaskOutput({ taskId })).toBe(log);
+      expect(await resumed.rpc.getTaskOutput({ taskId, tail: 22 })).toBe('diagnostic at the end\n');
+    } finally {
+      await resumed.dispose();
+    }
+  } finally {
+    await agent.dispose();
+  }
+});
+
 test.for(['stopped', 'abandoned'] as const)(
   'a background completion distinguishes a final log from a snapshot after %s',
   async (status, { model, testHome }) => {
@@ -150,7 +169,7 @@ test('a failed task log write falls back to a readable copy instead of publishin
     await agent.untilTurnEnd();
     const result = model.requests('main').at(-1)!.texts('tool').at(-1)!;
     const path = /^output_path: (.+)$/m.exec(result)?.[1];
-    expect(path).toMatch(/[/\\]tool-results[/\\]/);
+    expect(path).toMatch(/[/\\]tasks[/\\]bash-result-[^/\\]+[/\\]output\.log$/);
     expect(await readFile(path!, 'utf8')).toBe(log);
   } finally {
     await agent.dispose();

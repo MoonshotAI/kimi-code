@@ -724,7 +724,13 @@ describe('TowerExecTool', () => {
           get: (id: unknown) => {
             if (id === IAgentPermissionModeService) return { setMode: () => {} };
             if (id === IAgentLoopService) {
-              return { getEffectiveThinkingLevel: () => 'off', republishStatus: () => {} };
+              return {
+                data: () => ({ activeToolNames: undefined, disallowedTools: [] }),
+                update: () => {},
+                settledTools: () => undefined,
+                getEffectiveThinkingLevel: () => 'off',
+                republishStatus: () => {},
+              };
             }
             if (id === IAgentScopeContext) {
               return { agentId: createdAgentId, agentContext: stubAgentContext(createdAgentId, 1) };
@@ -824,7 +830,13 @@ describe('TowerExecTool', () => {
           get: (id: unknown) => {
             if (id === IAgentPermissionModeService) return { setMode: () => {} };
             if (id === IAgentLoopService) {
-              return { getEffectiveThinkingLevel: () => 'off', republishStatus: () => {} };
+              return {
+                data: () => ({ activeToolNames: undefined, disallowedTools: [] }),
+                update: () => {},
+                settledTools: () => undefined,
+                getEffectiveThinkingLevel: () => 'off',
+                republishStatus: () => {},
+              };
             }
             if (id === IAgentScopeContext) {
               return { agentId: createdAgentId, agentContext: stubAgentContext(createdAgentId, 1) };
@@ -966,7 +978,13 @@ describe('TowerExecTool', () => {
               get: (token: unknown) => {
                 if (token === IAgentPermissionModeService) return { setMode: () => {} };
                 if (token === IAgentLoopService) {
-                  return { getEffectiveThinkingLevel: () => 'off', republishStatus: () => {} };
+                  return {
+                    data: () => ({ activeToolNames: undefined, disallowedTools: [] }),
+                    update: () => {},
+                    settledTools: () => undefined,
+                    getEffectiveThinkingLevel: () => 'off',
+                    republishStatus: () => {},
+                  };
                 }
                 if (token === IAgentScopeContext) {
                   return { agentId, agentContext: stubAgentContext(agentId, 1) };

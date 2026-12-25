@@ -5,16 +5,13 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, stripVTControlCharacters } from 'node:util';
 
-import { ranSelfTests } from './main-history.mjs';
-import { CASE_STATUSES, button, candidateSection, githubClient, heading, plain, readResults, send, shortened, triageRequest, triageUser } from './e2e-nightly-notify.mjs';
+import { button, candidateSection, githubClient, heading, plain, send, shortened, triageRequest, triageUser } from './e2e-nightly-notify.mjs';
 
 export const WATCHED = {
-  E2E: { label: '主线 E2E', workflow: 'e2e.yml', state: 'main-status-e2e', greensToRecover: 2, builtBy: 'Build' },
   CI: { label: '主线 CI', workflow: 'ci.yml', state: 'main-status-ci', greensToRecover: 1 },
 };
 const REDS_TO_REPORT = 2;
 const RUNS_READ = 20;
-const MOST_CASES = 8;
 const MOST_ERRORS_PER_JOB = 3;
 const DOWNLOAD_TIMEOUT = 60_000;
 const OUTCOMES = { success: 'green', failure: 'red', timed_out: 'red', cancelled: 'red' };
@@ -48,13 +45,14 @@ function byPush(a, b) {
   return a.createdAt.localeCompare(b.createdAt) || a.id - b.id;
 }
 
-async function attemptsOf(github, run) {
+async function attemptsOf(github, run, runs) {
   const attempts = [];
   let earlier = [];
+  const superseded = run.conclusion === 'cancelled' && runs.some(other => byPush(other, run) > 0);
   for (let attempt = 1; attempt <= run.finishedAttempts; attempt += 1) {
     const jobs = await github.jobs(run.id, attempt);
     const ran = jobs.filter(job => !earlier.some(({ name, started_at: startedAt }) => name === job.name && startedAt === job.started_at));
-    attempts.push({ run, attempt, jobs: ran, surfaces: surfacesOf(ran), selfTests: ranSelfTests(jobs) });
+    attempts.push({ run, attempt, jobs: ran, surfaces: superseded ? new Map() : surfacesOf(ran) });
     earlier = jobs;
   }
   return attempts;
@@ -67,16 +65,7 @@ function runToRepeat(suspects, attempts, runs) {
   return runs.some(run => run.finishedAttempts < run.attempt && byPush(run, suspect.run) > 0) ? undefined : suspect.run;
 }
 
-function conclusive(history) {
-  let selfTestsMayFail = false;
-  return history.filter(({ outcome, selfTests }) => {
-    if (selfTests) selfTestsMayFail = outcome === 'red';
-    else if (outcome === 'red') selfTestsMayFail = false;
-    return outcome === 'red' || !selfTestsMayFail;
-  });
-}
-
-export function decide({ greensToRecover, builtBy }, runs, attempts, state = { red: {}, recovered: [] }) {
+export function decide({ greensToRecover }, runs, attempts, state = { red: {}, recovered: [] }) {
   const ordered = attempts.toSorted((a, b) => byPush(a.run, b.run) || a.attempt - b.attempt);
   const red = { ...state.red };
   const recovered = [...state.recovered];
@@ -84,7 +73,7 @@ export function decide({ greensToRecover, builtBy }, runs, attempts, state = { r
   const suspects = [];
   const names = new Set(ordered.flatMap(({ surfaces }) => [...surfaces.keys()]));
   for (const surface of [...names].toSorted((a, b) => a.localeCompare(b))) {
-    const history = conclusive(ordered.filter(({ surfaces }) => surfaces.has(surface)).map(entry => ({ ...entry, ...entry.surfaces.get(surface) })));
+    const history = ordered.filter(({ surfaces }) => surfaces.has(surface)).map(entry => ({ ...entry, ...entry.surfaces.get(surface) }));
     const last = history.at(-1);
     const other = history.findLastIndex(({ outcome }) => outcome !== last.outcome);
     const streak = history.slice(other + 1);
@@ -101,7 +90,7 @@ export function decide({ greensToRecover, builtBy }, runs, attempts, state = { r
       delete red[surface];
     }
   }
-  const complete = ordered.filter(({ surfaces }) => (builtBy === undefined ? surfaces.size > 0 : surfaces.get(builtBy)?.outcome === 'green'));
+  const complete = ordered.filter(({ surfaces }) => surfaces.size > 0);
   if (complete.length >= REDS_TO_REPORT) for (const surface of Object.keys(red)) if (!names.has(surface)) delete red[surface];
   const over = Object.keys(red).length === 0 && recovered.length > 0;
   return {
@@ -123,18 +112,6 @@ function beijingTime(timestamp) {
 
 function card(template, title, elements) {
   return { config: { wide_screen_mode: true }, header: { template, title: { tag: 'plain_text', content: title } }, elements };
-}
-
-function caseLines(results) {
-  const cases = new Map();
-  for (const { project, title, status, note } of results.flatMap(result => result.failures ?? [])) {
-    const seen = cases.get(title) ?? { projects: new Set(), status, note };
-    seen.projects.add(project);
-    cases.set(title, seen);
-  }
-  const errors = [...new Set(results.flatMap(result => [...(result.errors ?? []), ...(result.unreadable === undefined ? [] : [result.unreadable])]))].slice(0, MOST_CASES).map(error => `· 用例以外的错误：${shortened(error)}`);
-  const lines = [...cases].slice(0, MOST_CASES).map(([title, { projects, status, note }]) => `· ${title}（${[...projects].join('、')}）${CASE_STATUSES[status] ?? ''}${note ? `：${shortened(note)}` : ''}`);
-  return [...lines, ...(cases.size > MOST_CASES ? [`……另有 ${cases.size - MOST_CASES} 条，完整的在运行页的摘要里`] : []), ...errors];
 }
 
 function brokenLine({ surface, pushes, reasons }) {
@@ -194,11 +171,6 @@ export function errorsIn(log) {
   return [...new Set(found)].slice(0, MOST_ERRORS_PER_JOB);
 }
 
-export async function failedCases(latest, load) {
-  const results = await load(latest.run.id);
-  return caseLines(results.filter(({ attempt }) => attempt === undefined || attempt === latest.attempt));
-}
-
 export async function failedJobs(latest, github) {
   const failed = latest.jobs.filter(job => outcomeOf(job) === 'red');
   const lines = await Promise.all(failed.map(async ({ id, name }) => {
@@ -212,7 +184,7 @@ async function runsOf(github, watched, trigger) {
   const recent = await github.recentRuns({ workflow: watched.workflow, event: 'push', most: RUNS_READ });
   if (trigger !== undefined && !recent.some(({ id }) => String(id) === trigger.id)) {
     const run = await github.run(trigger.id);
-    recent.push({ id: run.id, attempt: run.run_attempt, sha: run.head_sha, url: run.html_url, event: run.event, createdAt: run.created_at, completed: run.status === 'completed' });
+    recent.push({ id: run.id, attempt: run.run_attempt, sha: run.head_sha, url: run.html_url, event: run.event, createdAt: run.created_at, completed: run.status === 'completed', conclusion: run.conclusion });
   }
   return recent.map(run => {
     const finished = run.completed ? run.attempt : run.attempt - 1;
@@ -222,7 +194,7 @@ async function runsOf(github, watched, trigger) {
 
 export async function report({ watched, github, trigger, repository, triage, loadState, loadDetails, post, repeatFailedJobs }) {
   const runs = await runsOf(github, watched, trigger);
-  const attempts = (await Promise.all(runs.map(run => attemptsOf(github, run)))).flat();
+  const attempts = (await Promise.all(runs.map(run => attemptsOf(github, run, runs)))).flat();
   const previous = await loadState();
   const { broken, recovered, suspects, repeat, state } = decide(watched, runs, attempts, previous);
   if (repeat !== undefined) {
@@ -273,7 +245,7 @@ async function main() {
       const runId = await github.newestMainArtifactRun(watched.state);
       return runId === undefined ? undefined : JSON.parse(readFileSync(join(download(repo, runId, '--name', watched.state), 'state.json'), 'utf8'));
     },
-    loadDetails: watched === WATCHED.E2E ? latest => failedCases(latest, async runId => readResults(download(repo, runId, '--pattern', 'e2e-results-*'))) : latest => failedJobs(latest, github),
+    loadDetails: latest => failedJobs(latest, github),
     post: dryRun ? async message => console.log(JSON.stringify(message, null, 2)) : message => send({ webhook, secret, card: message }),
     repeatFailedJobs: dryRun ? async run => console.log(`Would rerun the failed jobs of ${run.url}`) : run => github.rerunFailedJobs(run.id),
   });

@@ -1,24 +1,21 @@
-import {
-  Text,
-  truncateToWidth,
-  visibleWidth,
-  wrapTextWithAnsi,
-  type Component,
-} from '@moonshot-ai/pi-tui';
+import { Text, truncateToWidth, visibleWidth, wrapTextWithAnsi } from '@moonshot-ai/pi-tui';
+import { Box, DOM_ELEMENT, type DomComponent, type TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 import type { GoalSnapshot, GoalStatus } from '@moonshot-ai/kimi-code-sdk';
 
-import { MESSAGE_INDENT } from '#/tui/constant/rendering';
+import { multiLine } from '#/tui/components/dialogs/dialog-elements';
+import { MESSAGE_INDENT, WIDTH_BEFORE_LAYOUT } from '#/tui/constant/rendering';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
 import type { ColorToken } from '#/tui/theme';
 import { formatTokenCount } from '#/utils/usage/usage-format';
 import { formatGoalElapsed } from './goal-format';
-import { UsagePanelComponent } from './usage-panel';
+import { renderUsagePanel, styledPanelLine, UsagePanelComponent, type PanelPart } from './usage-panel';
 
 const WRAP_WIDTH = 72;
 const MAX_OBJECTIVE_LINES = 6;
 const MAX_CRITERION_LINES = 3;
 const LABEL_WIDTH = 11;
+const PANEL_CHROME_WIDTH = 6;
 
 function renderLifecycleLine(label: string, width: number): string[] {
   if (width <= 0) return [''];
@@ -34,48 +31,85 @@ function renderLifecycleLine(label: string, width: number): string[] {
   ];
 }
 
-export class GoalSetMessageComponent implements Component {
-  invalidate(): void {}
-
-  render(width: number): string[] {
-    return renderLifecycleLine('Goal set', width);
-  }
+function bulletColumn(tone: ColorToken): TextBlock {
+  return multiLine(STATUS_BULLET, {
+    width: MESSAGE_INDENT.length,
+    flexShrink: 0,
+    userSelect: 'none',
+    bold: true,
+    color: themeColor(tone),
+  });
 }
 
-export class UpcomingGoalAddedMessageComponent implements Component {
-  invalidate(): void {}
-
-  render(width: number): string[] {
-    return renderLifecycleLine(
-      'Upcoming goal added. It will start after the current goal is complete.',
-      width,
+class GoalLifecycleMessage extends Box implements DomComponent {
+  constructor(private readonly label: string) {
+    super();
+    Object.assign(this.style, { flexDirection: 'row', paddingTop: 1 });
+    this.append(
+      bulletColumn('primary'),
+      multiLine(label, { flexGrow: 1, flexBasis: 0, bold: true, color: themeColor('primary') }),
     );
   }
-}
-
-export class GoalCompletionMessageComponent implements Component {
-  constructor(private readonly message: string) {}
 
   invalidate(): void {}
 
   render(width: number): string[] {
-    const [headline = '', ...details] = this.message.trim().split(/\r?\n/);
-    if (headline.length === 0) return [];
+    return renderLifecycleLine(this.label, width);
+  }
+
+  [DOM_ELEMENT](): Box {
+    return this;
+  }
+}
+
+export class GoalSetMessageComponent extends GoalLifecycleMessage {
+  constructor() {
+    super('Goal set');
+  }
+}
+
+export class UpcomingGoalAddedMessageComponent extends GoalLifecycleMessage {
+  constructor() {
+    super('Upcoming goal added. It will start after the current goal is complete.');
+  }
+}
+
+export class GoalCompletionMessageComponent extends Box implements DomComponent {
+  private readonly headline: string;
+  private readonly details: string;
+
+  constructor(message: string) {
+    super();
+    const [headline = '', ...details] = message.trim().split(/\r?\n/);
+    this.headline = headline;
+    this.details = details.join('\n').trim();
+    const body = new Box();
+    Object.assign(body.style, { flexGrow: 1, flexBasis: 0 });
+    body.append(multiLine(this.headline, { bold: true, color: themeColor('success') }));
+    if (this.details.length > 0) body.append(multiLine(this.details, { color: themeColor('textDim') }));
+    Object.assign(this.style, { flexDirection: 'row', paddingTop: 1 });
+    this.append(bulletColumn('success'), body);
+    this.hidden = this.headline.length === 0;
+  }
+
+  invalidate(): void {}
+
+  render(width: number): string[] {
+    if (this.headline.length === 0) return [];
 
     const bullet = currentTheme.boldFg('success', STATUS_BULLET);
     const bulletWidth = visibleWidth(STATUS_BULLET);
     const contentWidth = Math.max(1, width - bulletWidth);
     const lines: string[] = [''];
 
-    const headlineText = new Text(currentTheme.boldFg('success', headline), 0, 0);
+    const headlineText = new Text(currentTheme.boldFg('success', this.headline), 0, 0);
     const headlineLines = headlineText.render(contentWidth);
     for (let i = 0; i < headlineLines.length; i += 1) {
       lines.push((i === 0 ? bullet : MESSAGE_INDENT) + headlineLines[i]);
     }
 
-    const detailText = details.join('\n').trim();
-    if (detailText.length > 0) {
-      const detailLines = new Text(currentTheme.fg('textDim', detailText), 0, 0).render(
+    if (this.details.length > 0) {
+      const detailLines = new Text(currentTheme.fg('textDim', this.details), 0, 0).render(
         contentWidth,
       );
       for (const line of detailLines) {
@@ -85,22 +119,48 @@ export class GoalCompletionMessageComponent implements Component {
 
     return lines;
   }
+
+  [DOM_ELEMENT](): Box {
+    return this;
+  }
 }
 
-export class GoalStatusMessageComponent implements Component {
-  constructor(private readonly goal: GoalSnapshot) {}
+export class GoalStatusMessageComponent extends Box implements DomComponent {
+  private readonly panel: UsagePanelComponent;
+  private wrapWidth = goalPanelWrapWidth(WIDTH_BEFORE_LAYOUT);
+
+  constructor(private readonly goal: GoalSnapshot) {
+    super();
+    this.panel = new UsagePanelComponent(
+      () => goalReportParts(this.goal, this.wrapWidth),
+      'primary',
+      goalPanelTitle(goal),
+    );
+    this.style.paddingTop = 1;
+    this.append(this.panel);
+  }
 
   invalidate(): void {}
 
-  render(width: number): string[] {
-    const panelContentWidth = Math.max(1, width - 6);
-    const panel = new UsagePanelComponent(
-      () => buildGoalReportLines(this.goal, panelContentWidth),
-      'primary',
-      goalPanelTitle(this.goal),
-    );
-    return ['', ...panel.render(width)];
+  setLayoutWidth(width: number): void {
+    const wrapWidth = goalPanelWrapWidth(width);
+    if (wrapWidth === this.wrapWidth) return;
+    this.wrapWidth = wrapWidth;
+    this.panel.invalidate();
   }
+
+  render(width: number): string[] {
+    const lines = buildGoalReportLines(this.goal, goalPanelWrapWidth(width));
+    return ['', ...renderUsagePanel(lines, width, 'primary', goalPanelTitle(this.goal))];
+  }
+
+  [DOM_ELEMENT](): Box {
+    return this;
+  }
+}
+
+function goalPanelWrapWidth(width: number): number {
+  return Math.max(1, width - PANEL_CHROME_WIDTH);
 }
 
 export function goalPanelTitle(goal: GoalSnapshot): string {
@@ -108,37 +168,42 @@ export function goalPanelTitle(goal: GoalSnapshot): string {
 }
 
 export function buildGoalReportLines(goal: GoalSnapshot, wrapWidth: number = WRAP_WIDTH): string[] {
+  return goalReportParts(goal, wrapWidth).map(styledPanelLine);
+}
+
+function goalReportParts(goal: GoalSnapshot, wrapWidth: number): PanelPart[][] {
   const statusColor = statusToken(goal.status);
-  const bar = (s: string) => currentTheme.fg(statusColor, s);
-  const value = (s: string) => currentTheme.fg('text', s);
-  const muted = (s: string) => currentTheme.fg('textDim', s);
+  const bar: PanelPart[] = [
+    { text: '▌', tone: statusColor, userSelect: 'none' },
+    { text: ' ', userSelect: 'none' },
+  ];
+  const value = (text: string): PanelPart => ({ text, tone: 'text' });
+  const muted = (text: string): PanelPart => ({ text, tone: 'textDim' });
   const isComplete = goal.status === 'complete';
   const reason = goal.terminalReason;
   const showReason =
     (goal.status === 'paused' && reason !== undefined) || goal.status === 'blocked' || isComplete;
-  const lines: string[] = [];
+  const lines: PanelPart[][] = [];
 
   const blockquoteWrapWidth = Math.max(1, wrapWidth - visibleWidth('▌ '));
   for (const line of wrap(goal.objective, blockquoteWrapWidth, MAX_OBJECTIVE_LINES)) {
-    lines.push(`${bar('▌')} ${value(line)}`);
+    lines.push([...bar, value(line)]);
   }
   if (goal.completionCriterion !== undefined) {
     for (const line of wrap(`✓ ${goal.completionCriterion}`, blockquoteWrapWidth, MAX_CRITERION_LINES)) {
-      lines.push(`${bar('▌')} ${muted(line)}`);
+      lines.push([...bar, muted(line)]);
     }
   }
-  lines.push('');
+  lines.push([]);
 
-  const row = (label: string, val: string): string => `${muted(label.padEnd(LABEL_WIDTH))}${val}`;
+  const row = (label: string, ...parts: PanelPart[]): PanelPart[] => [
+    muted(label.padEnd(LABEL_WIDTH)),
+    ...parts,
+  ];
 
   if (showReason) {
-    lines.push(
-      row(
-        'Status',
-        currentTheme.fg(statusColor, goal.status) +
-          (reason !== undefined ? muted(` — ${reason}`) : ''),
-      ),
-    );
+    const status: PanelPart = { text: goal.status, tone: statusColor };
+    lines.push(reason === undefined ? row('Status', status) : row('Status', status, muted(` — ${reason}`)));
   }
   lines.push(row('Running', value(formatGoalElapsed(goal.wallClockMs))));
   lines.push(row('Turns', value(`${goal.turnsUsed}`)));
@@ -148,7 +213,7 @@ export function buildGoalReportLines(goal: GoalSnapshot, wrapWidth: number = WRA
     lines.push(
       stop !== null
         ? row('Stop', value(stop))
-        : muted('No stop condition — runs until evaluated complete.'),
+        : [muted('No stop condition — runs until evaluated complete.')],
     );
   }
   return lines;

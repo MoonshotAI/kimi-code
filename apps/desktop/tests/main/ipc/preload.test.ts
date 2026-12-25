@@ -90,6 +90,8 @@ const WHITELIST = [
   'browserOverlayOpenDialog',
   'browserOverlayResolveHostConfirm',
   'onBrowserOverlayHostConfirm',
+  'browserToastSync',
+  'onBrowserToastEvent',
   'browserReload',
   'browserPrint',
   'browserSetBounds',
@@ -165,6 +167,7 @@ const WHITELIST = [
   'onUpdateStatus',
   'openExternal',
   'openInApp',
+  'openRemoteInApp',
   'openPluginDebugWindow',
   'setDockIconChoice',
   'setGlobalShortcut',
@@ -189,6 +192,7 @@ const WHITELIST = [
   'togglePluginDebugDevTools',
   'track',
   'updateServerCredential',
+  'whenServerReachable',
   'writeClipboardText',
 ];
 
@@ -211,11 +215,15 @@ describe('kimiDesktop preload bridge', () => {
     exposed.reportStartupMilestone('ui-ready', 'ignored');
     exposed.reportStartupMilestone('boot-stage', 'sessions');
     exposed.reportStartupMilestone('boot-stage');
+    exposed.reportStartupMilestone('ui-visible');
+    exposed.reportStartupMilestone('ui-usable');
     exposed.reportStartupMilestone('unknown' as 'ui-ready');
     expect(send.mock.calls).toEqual([
       ['kimi:startup-milestone', { milestone: 'ui-mounted' }],
       ['kimi:startup-milestone', { milestone: 'ui-ready' }],
       ['kimi:startup-milestone', { milestone: 'boot-stage', stage: 'sessions' }],
+      ['kimi:startup-milestone', { milestone: 'ui-visible' }],
+      ['kimi:startup-milestone', { milestone: 'ui-usable' }],
     ]);
   });
 
@@ -499,6 +507,10 @@ describe('kimiDesktop preload bridge', () => {
 
     await exposed.openInApp('ghostty', '/work/dir');
     expect(invoke).toHaveBeenCalledWith('kimi:open-in', 'ghostty', '/work/dir');
+
+    const remoteReq = { appId: 'vscode', path: '/srv/notes.md', host: 'dev@sample-remote-box', line: 3 };
+    await exposed.openRemoteInApp(remoteReq);
+    expect(invoke).toHaveBeenCalledWith('kimi:open-in-remote', remoteReq);
 
     invoke.mockResolvedValueOnce({ opened: true, reused: false });
     await expect(

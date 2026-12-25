@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, IconButton } from '@moonshot-ai/app-ui';
-import { useConfirmDialog, useFileDiffs, useIsMobile, useIsWideMobile, usePlugins, useWarningActions, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { Button, Icon, IconButton } from '../../ui';
+import { useConfirmDialog, useFileDiffs, useIsMobile, useIsWideMobile, usePlugins, useWarningActions, useWorkspaceViews, useSessionActions, useConversationStatus, useSideChat, useMainTranscript, useActiveSession } from '../../client/composables';
 import {
   isPluginPanelKeptAlive,
   reloadPluginSandbox,
@@ -11,13 +11,12 @@ import {
   touchKeepAlivePluginPanel,
   useUiPlugins,
   type UiPluginPanelEntry,
-} from '@moonshot-ai/app-client/plugins';
-import { filesStore } from '@moonshot-ai/app-client/stores';
-import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import type { useFilePreview, usePanelTabs } from '@moonshot-ai/app-client/composables';
-import type { FilePreviewRequest } from '@moonshot-ai/app-core/client';
-import { hasDesktopBridge } from '@moonshot-ai/app-core/lib';
-import { ResizeHandle, useFileStaleness } from '@moonshot-ai/app-components';
+} from '../../client/plugins';
+import { filesStore } from '../../client/stores';
+import type { useFilePreview, usePanelTabs } from '../../client/composables';
+import type { FilePreviewRequest } from '../../core/client';
+import { hasDesktopBridge } from '../../core/lib';
+import { ResizeHandle, useFileStaleness } from '../../features';
 import { useTerminalArea } from '../../composables/terminalStartup';
 import { useNativeTerminal } from '../../composables/useNativeTerminal';
 import { createTerminalCloseGuard } from '../../lib/terminalCloseGuard';
@@ -33,10 +32,10 @@ import type {
   PluginTabPayload,
   TermTabPayload,
   TurnDiffTabPayload,
-} from '@moonshot-ai/app-client/panel';
-import { isDebugModeEnabled, setTraceEnabled } from '@moonshot-ai/app-client/trace';
-import { createSideChatCloseGuard, panelCloseTargets, type PanelCloseAction } from '@moonshot-ai/app-client/panel';
-import type { SelectionActionPayload } from '@moonshot-ai/app-client/lib';
+} from '../../client/panel';
+import { isDebugModeEnabled, setTraceEnabled } from '../../client/lib/trace';
+import { createSideChatCloseGuard, panelCloseTargets, type PanelCloseAction } from '../../client/panel';
+import type { SelectionActionPayload } from '../../client/lib';
 import { panelComponents } from './panelComponents';
 import { panelTabProps, type PanelAdapterCtx, type ProjectPanelContext } from './panelAdapters';
 import type { ProjectDetailsHandle } from '../projects/useProjectShell';
@@ -59,10 +58,11 @@ const props = defineProps<{
   canOpenTerm: boolean;
   canOpenBrowser: boolean;
   browserOccluded: boolean;
-  onQuoteAction: (payload: SelectionActionPayload) => void;
+  browserFloatingOccluded?: boolean;
   activeProjectId?: string;
   project?: ProjectPanelContext;
   covering?: boolean;
+  onQuoteAction: (payload: SelectionActionPayload, source?: string) => void;
 }>();
 const emit = defineEmits<{
   openBrowserSettings: [section: BrowserSettingsSection];
@@ -72,7 +72,18 @@ const { t } = useI18n();
 const { pushOperationFailure } = useWarningActions();
 const isMobile = useIsMobile();
 const isWideMobile = useIsWideMobile();
-const client = useKimiWebClient();
+const { activeSessionId } = useActiveSession();
+const { turns } = useMainTranscript();
+const {
+  sideChatTurnsOf,
+  sideChatRunningOf,
+  sideChatSendingOf,
+  sideChatTurnErrorOf,
+  sendSideChatPromptOn,
+  cancelSideChatOn,
+} = useSideChat();
+const { status, changes, gitInfo } = useConversationStatus();
+const { forkSession } = useSessionActions();
 const { activeWorkspaceId } = useWorkspaceViews();
 const { loadFileDiff } = useFileDiffs();
 const rootEl = ref<HTMLElement | null>(null);
@@ -133,31 +144,31 @@ function moveTerminalToBottom(tabId: string, index: number): void {
 const approveClose = createTerminalCloseGuard({ inspect: ids => terminalStore.inspect(ids), confirm, t });
 const approveSideChatClose = createSideChatCloseGuard({
   hasActivity: (agentId) =>
-    client.sideChatRunningOf(agentId) ||
-    client.sideChatSendingOf(agentId) ||
-    client.sideChatTurnsOf(agentId).length > 0,
+    sideChatRunningOf(agentId) ||
+    sideChatSendingOf(agentId) ||
+    sideChatTurnsOf(agentId).length > 0,
   confirm,
   t,
 });
 async function requestClose(action: PanelCloseAction, id?: string): Promise<void> {
   const targets = panelCloseTargets(presentedTabs.value, action, id);
   if (targets.length === 0) return;
-  const session = client.activeSessionId.value;
+  const session = activeSessionId.value;
   const workspace = activeWorkspaceId.value;
   const approved = await approveClose(targets.map(tab => ({
     id: tab.id, title: tab.presentation?.title ?? tab.title,
     ptyId: tab.type === 'term' ? (tab.payload as TermTabPayload | undefined)?.ptyId : undefined,
   })));
-  if (!approved || session !== client.activeSessionId.value || workspace !== activeWorkspaceId.value) return;
+  if (!approved || session !== activeSessionId.value || workspace !== activeWorkspaceId.value) return;
   const sideChatApproved = await approveSideChatClose(targets);
-  if (!sideChatApproved || session !== client.activeSessionId.value || workspace !== activeWorkspaceId.value) return;
+  if (!sideChatApproved || session !== activeSessionId.value || workspace !== activeWorkspaceId.value) return;
   for (const tab of targets) {
     if (props.panel.panelTabs.value.some(current => current.id === tab.id && current.payload === tab.payload)) props.panel.closeTab(tab.id);
   }
   focusAfterTabClose();
 }
 
-const staleness = useFileStaleness({ turns: client.turns, sessionId: client.activeSessionId, cwd: computed(() => client.status.value.cwd) });
+const staleness = useFileStaleness({ turns, sessionId: activeSessionId, cwd: computed(() => status.value.cwd) });
 
 const previewTracker = staleness.createTracker('preview', () => {
   const target = props.filePreview.previewTarget.value;
@@ -183,7 +194,7 @@ watch(
 const diffTracker = staleness.createTracker('diff', () => {
   const rel = filesStore().selectedDiffPath;
   if (!rel) return [];
-  const cwd = filesStore().selectedDiffRoot ?? client.status.value.cwd;
+  const cwd = filesStore().selectedDiffRoot ?? status.value.cwd;
   return [rel, cwd ? (/[/\\]$/.test(cwd) ? `${cwd}${rel}` : `${cwd}/${rel}`) : null];
 });
 let diffStartMarkers: ReadonlyMap<string, string> | undefined;
@@ -200,11 +211,24 @@ if (restoredDiffPath) void loadFileDiff(restoredDiffPath, { preserveCurrent: tru
 
 const adapterCtx: PanelAdapterCtx = {
   panel: props.panel,
-  client,
+  client: {
+    activeSessionId,
+    status,
+    turns,
+    changes,
+    gitInfo,
+    sideChatTurnsOf,
+    sideChatSendingOf,
+    sideChatRunningOf,
+    sideChatTurnErrorOf,
+    sendSideChatPromptOn,
+    cancelSideChatOn,
+  },
   filePreview: props.filePreview,
   previewStale: previewTracker.stale,
   diffStale: diffTracker.stale,
   onOpenMedia: props.onOpenMedia,
+  onQuoteAction: (payload, source) => props.onQuoteAction(payload, source),
   openFile: (target) => (props.openFile ?? props.panel.openFilePreview)(target),
   project: () => props.project,
 };
@@ -224,12 +248,14 @@ const activeBinding = computed(() => {
   if (!component) return null;
   const bindings = panelTabProps(tab, adapterCtx);
   if (!bindings) return null;
-  const key =
-    tab.type === 'turn-diff' && tab.payload !== undefined
-      ? `${tab.id}:${(tab.payload as TurnDiffTabPayload).turnId}:${(tab.payload as TurnDiffTabPayload).change.path}`
-      : tab.type === 'project-threads' || tab.type === 'project-details'
-        ? `${tab.id}:${client.activeSessionId.value}`
-        : tab.id;
+  let key = tab.id;
+  if (tab.type === 'turn-diff' && tab.payload !== undefined) {
+    key = `${tab.id}:${(tab.payload as TurnDiffTabPayload).turnId}:${(tab.payload as TurnDiffTabPayload).change.path}`;
+  } else if (tab.type === 'diff') {
+    key = `${tab.id}:${activeSessionId.value ?? ''}:${bindings['root'] ?? ''}`;
+  } else if (tab.type === 'project-threads' || tab.type === 'project-details') {
+    key = `${tab.id}:${activeSessionId.value ?? ''}`;
+  }
   const cache = tab.type === 'agent' || tab.type === 'turn-diff' ? tab.type : null;
   return { tabId: tab.id, key, component, props: bindings, cache };
 });
@@ -325,11 +351,11 @@ async function runBrowserTabAction(tabId: string, action: BrowserTabAction): Pro
   if (action === 'duplicate') {
     const bridge = getNativeBrowserBridge();
     if (bridge === null) return;
-    const session = client.activeSessionId.value, workspace = activeWorkspaceId.value;
+    const session = activeSessionId.value, workspace = activeWorkspaceId.value;
     const interaction = props.panel.panelInteractionVersion.value;
     const browserId = createBrowserId();
     const state = await bridge.browserClone(payload.browserId, browserId);
-    if (client.activeSessionId.value !== session || activeWorkspaceId.value !== workspace || !props.panel.panelTabs.value.some(tab => tab.id === tabId)) {
+    if (activeSessionId.value !== session || activeWorkspaceId.value !== workspace || !props.panel.panelTabs.value.some(tab => tab.id === tabId)) {
       bridge.browserClose(browserId);
       return;
     }
@@ -350,10 +376,10 @@ async function runBrowserTabAction(tabId: string, action: BrowserTabAction): Pro
     return;
   }
   if (action === 'fork') {
-    const sessionId = client.activeSessionId.value;
+    const sessionId = activeSessionId.value;
     if (sessionId !== null) {
       props.panel.activateTab(tabId);
-      await client.forkSession(sessionId);
+      await forkSession(sessionId);
     }
     return;
   }
@@ -403,7 +429,7 @@ async function onAddTab(type: PanelLauncherType): Promise<void> {
   const launcherHadFocus =
     document.activeElement instanceof HTMLElement &&
     document.activeElement.closest('.pl') !== null;
-  const sessionAtCall = client.activeSessionId.value;
+  const sessionAtCall = activeSessionId.value;
   const workspaceAtCall = activeWorkspaceId.value;
   if (type === 'browser') {
     const tab = props.panel.openTab('browser', {
@@ -444,9 +470,9 @@ async function onAddTab(type: PanelLauncherType): Promise<void> {
     if (acted) return;
     if (!launcherHadFocus) return;
     if (type === 'btw') {
-      if (result?.sessionId != null && result.sessionId !== client.activeSessionId.value) return;
+      if (result?.sessionId != null && result.sessionId !== activeSessionId.value) return;
     } else if (
-      client.activeSessionId.value !== sessionAtCall ||
+      activeSessionId.value !== sessionAtCall ||
       (sessionAtCall === null && activeWorkspaceId.value !== workspaceAtCall)
     ) {
       return;
@@ -716,13 +742,13 @@ watch(
         :expanded="panel.panelExpanded.value"
         :visible="panel.panelVisible.value"
         :can-expand="!covering && props.panel.panelCanExpand.value && (!isMobile || isWideMobile)"
-        :can-open-diff="Boolean(client.activeSessionId.value)"
+        :can-open-diff="Boolean(activeSessionId)"
         :can-open-files="Boolean(activeWorkspaceId)"
         :can-open-term="canOpenTerm"
         :can-open-browser="canOpenBrowser"
-        :can-fork-browser="Boolean(client.activeSessionId.value) && !Boolean(activeProjectId)"
+        :can-fork-browser="Boolean(activeSessionId) && !Boolean(activeProjectId)"
         :browser-states="browserStates"
-        :can-open-btw="Boolean(client.activeSessionId.value) && !Boolean(activeProjectId)"
+        :can-open-btw="Boolean(activeSessionId) && !Boolean(activeProjectId)"
         @activate="activatePanelTab"
         @move="panel.moveTab"
         @move-to-bottom="moveTerminalToBottom"
@@ -735,7 +761,21 @@ watch(
         @browser-tab-action="onBrowserTabAction"
         @toggle-expanded="panel.toggleExpanded()"
         @hide="panel.hidePanel()"
-      />
+      >
+        <template #tail-leading>
+          <IconButton
+            v-if="activePluginEntry && activePluginIsLocalPath && !activePluginEntry.needsPermissionApproval"
+            size="sm"
+            :label="t('settings.plugins.reloadPlugin')"
+            :tooltip="t('settings.plugins.reloadPlugin')"
+            :disabled="activePluginReloadBusy"
+            data-testid="plugin-panel-reload-btn"
+            @click="onReloadActivePluginPanel"
+          >
+            <Icon name="refresh" />
+          </IconButton>
+        </template>
+      </PanelTabBar>
       <div ref="terminalArea" class="pt-body">
         <PanelBrowserTab
           v-for="binding in browserBindings"
@@ -746,6 +786,7 @@ watch(
           :browser-id="binding.browserId"
           :active="browserActive(binding.tabId)"
           :occluded="browserOccluded"
+          :floating-occluded="browserFloatingOccluded"
           :expanded="panel.panelExpanded.value"
           @toggle-expanded="panel.toggleExpanded()"
           @title-change="panel.updateBrowserTabTitle(binding.tabId, $event)"
@@ -763,51 +804,36 @@ watch(
           @quote-action="onQuoteAction"
         />
         <div
-          v-if="activePluginEntry && (activePluginCrashMessage || activePluginIsLocalPath)"
-          class="pt-plugin-bar"
-          :class="{ 'is-crash': Boolean(activePluginCrashMessage) }"
+          v-if="activePluginEntry && activePluginCrashMessage"
+          class="pt-plugin-bar is-crash"
         >
-          <span v-if="activePluginCrashMessage" class="pt-plugin-crash-msg">
+          <span class="pt-plugin-crash-msg">
             {{ t('settings.plugins.sandboxCrashBanner', { message: activePluginCrashMessage }) }}
           </span>
-          <span v-else />
           <div class="pt-plugin-bar-btns">
-            <template v-if="activePluginCrashMessage">
-              <Button
-                size="xs"
-                variant="secondary"
-                :loading="activePluginReloadBusy"
-                @click="onReloadActivePluginPanel"
-              >
-                {{ t('settings.plugins.reloadPlugin') }}
-              </Button>
-              <Button
-                size="xs"
-                variant="secondary"
-                @click="onDisableActivePluginPanel"
-              >
-                {{ t('settings.plugins.disablePlugin') }}
-              </Button>
-              <IconButton
-                size="sm"
-                :label="t('common.close')"
-                :tooltip="t('common.close')"
-                data-testid="plugin-crash-dismiss-btn"
-                @click="onDismissActivePluginCrash"
-              >
-                <Icon name="close" size="sm" />
-              </IconButton>
-            </template>
-            <IconButton
-              v-else-if="activePluginIsLocalPath"
-              size="sm"
-              :label="t('settings.plugins.reloadPlugin')"
-              :tooltip="t('settings.plugins.reloadPlugin')"
-              :disabled="activePluginReloadBusy"
-              data-testid="plugin-panel-reload-btn"
+            <Button
+              size="xs"
+              variant="secondary"
+              :loading="activePluginReloadBusy"
               @click="onReloadActivePluginPanel"
             >
-              <Icon name="refresh" size="sm" />
+              {{ t('settings.plugins.reloadPlugin') }}
+            </Button>
+            <Button
+              size="xs"
+              variant="secondary"
+              @click="onDisableActivePluginPanel"
+            >
+              {{ t('settings.plugins.disablePlugin') }}
+            </Button>
+            <IconButton
+              size="sm"
+              :label="t('common.close')"
+              :tooltip="t('common.close')"
+              data-testid="plugin-crash-dismiss-btn"
+              @click="onDismissActivePluginCrash"
+            >
+              <Icon name="close" size="sm" />
             </IconButton>
           </div>
         </div>
@@ -843,7 +869,7 @@ watch(
           v-show="activePluginUrlKey === entry.key && !entry.needsPermissionApproval"
           :key="`plugin-url:${entry.key}:${entry.bootNonce}`"
           class="pt-plugin-frame"
-          :class="{ 'has-bar': Boolean(activePluginCrashMessage || activePluginIsLocalPath) }"
+          :class="{ 'has-bar': Boolean(activePluginCrashMessage) }"
           :src="entry.resolvedUrl"
           :sandbox="entry.iframeSandbox"
           :allow="entry.iframeAllow || undefined"
@@ -854,7 +880,7 @@ watch(
           v-show="showPluginHostSlot"
           ref="pluginHostSlotEl"
           class="pt-plugin-host-slot"
-          :class="{ 'has-bar': Boolean(activePluginCrashMessage || activePluginIsLocalPath) }"
+          :class="{ 'has-bar': Boolean(activePluginCrashMessage) }"
         />
         <KeepAlive :max="6">
           <component
@@ -883,11 +909,11 @@ watch(
         />
         <PanelLauncher
           v-if="!activeBinding && panel.panelTabs.value.length === 0"
-          :can-open-diff="Boolean(client.activeSessionId.value)"
+          :can-open-diff="Boolean(activeSessionId)"
           :can-open-files="Boolean(activeWorkspaceId)"
           :can-open-term="canOpenTerm"
           :can-open-browser="canOpenBrowser"
-          :can-open-btw="Boolean(client.activeSessionId.value) && !Boolean(activeProjectId)"
+          :can-open-btw="Boolean(activeSessionId) && !Boolean(activeProjectId)"
           @open="onAddTab"
           @open-plugin="onOpenPluginPanel"
         />

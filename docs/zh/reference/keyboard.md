@@ -53,6 +53,17 @@ Kimi Code CLI 的 TUI 交互模式支持一套键盘快捷键。键位按使用�
 
 粘贴图片或视频时，输入框中显示占位符，实际媒体数据在提交时一并发送给模型。优先从系统剪贴板读取；Linux 上会尝试 Wayland 与 X11，WSL 下还会通过 PowerShell 兜底读取 Windows 剪贴板。
 
+在 `/lab` 中打开新全屏渲染器（**New fullscreen renderer**，Beta）后，全屏模式的输入框还支持以下键位：
+
+| 快捷键 | 功能 |
+| --- | --- |
+| `Ctrl-Shift-A` | 全选输入内容 |
+| `Shift` + 方向键 | 选择文字 |
+| `Ctrl-X` | 剪切选中的内容 |
+| `Ctrl-.` | 重做（Redo） |
+
+macOS 上很多终端自己占用 `Cmd-A` 和 `Cmd-Z`，这两个键到不了输入框。请用 `Ctrl-Shift-A` 全选，用 `Ctrl--` 撤销。
+
 ## 流式输出期间
 
 流式输出（streaming）期间，输入框依然可以接收输入，并支持以下额外操作：

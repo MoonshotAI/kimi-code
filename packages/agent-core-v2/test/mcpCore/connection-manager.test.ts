@@ -13,14 +13,16 @@ import type {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Error2 } from '#/errors';
-import { HttpMcpClient } from '#/mcpCore/client-http';
+import { ReplaceableHttpMcpClient } from '#/mcpCore/client-http-replaceable';
 import {
   KIMI_MCP_CLIENT_NAME,
+  McpReplacedConnectionTimeoutError,
   McpToolListChangeSource,
   McpToolOutcomeUnknownError,
   type SessionEvidenceListener,
 } from '#/mcpCore/client-shared';
 import { McpConnectionManager, type McpConnectionManagerOptions, type McpServerEntry } from '#/mcpCore/connection-manager';
+import { subscribeMcpOAuthEvents } from '#/mcpCore/oauth/connectionBinding';
 import { McpOAuthService } from '#/mcpCore/oauth/service';
 import type { StoredMcpOAuthTokens } from '#/mcpCore/oauth/provider';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
@@ -61,6 +63,7 @@ function createManager(options: McpConnectionManagerOptions = {}): McpConnection
   });
 }
 
+import { stubLogger } from '../_base/log/stubs';
 import { deferred, fakeMcpServer, startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures';
 
 import {
@@ -74,6 +77,7 @@ import {
   startAnonymousDiscoveryHttpMcpServer,
   startEchoHttpMcpServer,
   stderrThenExitServer,
+  UNREACHABLE_SERVER_ORIGIN,
   type StdioServerCommand,
 } from './stubs';
 
@@ -194,11 +198,11 @@ describe('McpConnectionManager', () => {
       .mockImplementation((listener) => {
         notify = listener;
       });
-    const connect = vi.spyOn(HttpMcpClient.prototype, 'connect').mockResolvedValue();
+    const connect = vi.spyOn(ReplaceableHttpMcpClient.prototype, 'connect').mockResolvedValue();
     const echo = { name: 'echo', description: 'Echo', inputSchema: { type: 'object' as const } };
     const added = { name: 'added', description: 'Added', inputSchema: { type: 'object' as const } };
     let currentTools = [echo];
-    const listTools = vi.spyOn(HttpMcpClient.prototype, 'listTools').mockImplementation(async () => {
+    const listTools = vi.spyOn(ReplaceableHttpMcpClient.prototype, 'listTools').mockImplementation(async () => {
       const discovered = currentTools;
       if (discovered.length > 1) return discovered;
       currentTools = [...discovered, added];
@@ -230,16 +234,16 @@ describe('McpConnectionManager', () => {
         notify = listener;
       });
     const sessionEvidence = vi
-      .spyOn(HttpMcpClient.prototype, 'onSessionEvidence')
+      .spyOn(ReplaceableHttpMcpClient.prototype, 'onSessionEvidence')
       .mockImplementation((listener) => {
         emitEvidence = listener;
       });
-    const connect = vi.spyOn(HttpMcpClient.prototype, 'connect').mockResolvedValue();
+    const connect = vi.spyOn(ReplaceableHttpMcpClient.prototype, 'connect').mockResolvedValue();
     let releaseProbe = (): void => {};
     const probeGate = new Promise<void>((resolve) => {
       releaseProbe = resolve;
     });
-    const ping = vi.spyOn(HttpMcpClient.prototype, 'ping').mockImplementation(() => probeGate);
+    const ping = vi.spyOn(ReplaceableHttpMcpClient.prototype, 'ping').mockImplementation(() => probeGate);
     const echo = { name: 'echo', description: 'Echo', inputSchema: { type: 'object' as const } };
     const added = { name: 'added', description: 'Added', inputSchema: { type: 'object' as const } };
     let currentTools = [echo];
@@ -252,7 +256,7 @@ describe('McpConnectionManager', () => {
       markRefreshStarted = resolve;
     });
     let listCalls = 0;
-    const listTools = vi.spyOn(HttpMcpClient.prototype, 'listTools').mockImplementation(async () => {
+    const listTools = vi.spyOn(ReplaceableHttpMcpClient.prototype, 'listTools').mockImplementation(async () => {
       listCalls += 1;
       if (listCalls === 1) return currentTools;
       markRefreshStarted();
@@ -300,7 +304,7 @@ describe('McpConnectionManager', () => {
       .mockImplementation((listener) => {
         notify = listener;
       });
-    const connect = vi.spyOn(HttpMcpClient.prototype, 'connect').mockResolvedValue();
+    const connect = vi.spyOn(ReplaceableHttpMcpClient.prototype, 'connect').mockResolvedValue();
     const echo = { name: 'echo', description: 'Echo', inputSchema: { type: 'object' as const } };
     const added = { name: 'added', description: 'Added', inputSchema: { type: 'object' as const } };
     const third = { name: 'third', description: 'Third', inputSchema: { type: 'object' as const } };
@@ -322,7 +326,7 @@ describe('McpConnectionManager', () => {
       markTrailingStarted = resolve;
     });
     let listCalls = 0;
-    const listTools = vi.spyOn(HttpMcpClient.prototype, 'listTools').mockImplementation(async () => {
+    const listTools = vi.spyOn(ReplaceableHttpMcpClient.prototype, 'listTools').mockImplementation(async () => {
       listCalls += 1;
       if (listCalls === 1) return currentTools;
       if (listCalls === 2) {
@@ -1729,6 +1733,40 @@ describe('McpConnectionManager', () => {
     }
   }, 15000);
 
+  it('connects with the new sign-in when the user signs in while the server is still answering', async () => {
+    const firstAnswer = deferred();
+    const asked = deferred();
+    const server = await startFakeMcpHttpServer({
+      tools: [{ name: 'search' }],
+      intercept: async (request) => {
+        if (request.headers['authorization'] === 'Bearer fresh-token') return undefined;
+        asked.resolve();
+        await firstAnswer.promise;
+        return { status: 401, headers: { 'www-authenticate': 'Bearer realm="mcp"' }, json: { error: 'unauthorized' } };
+      },
+    });
+    const oauthService = new McpOAuthService({ store: createMemoryMcpOAuthStore() });
+    const cm = createManager({ oauthService });
+    const unsubscribe = subscribeMcpOAuthEvents(oauthService, stubLogger(), cm);
+    try {
+      const connected = cm.connectAll({ notion: { transport: 'http', url: server.url, startupTimeoutMs: 5_000 } });
+      await asked.promise;
+      expect(cm.get('notion')?.status).toBe('pending');
+
+      await oauthService.getProvider('notion', server.url).saveTokens({ access_token: 'fresh-token', token_type: 'Bearer' });
+      firstAnswer.resolve();
+      await connected;
+
+      await vi.waitFor(() => {
+        expect(cm.get('notion')).toMatchObject({ status: 'connected', toolCount: 1 });
+      });
+    } finally {
+      unsubscribe();
+      await cm.shutdown();
+      await server.close();
+    }
+  }, 15000);
+
   it('marks HTTP 401 as failed when no OAuth service is configured', async () => {
     const server = await startFakeMcpHttpServer({ tools: [], intercept: () => ({ status: 401, text: 'nope' }) });
     const cm = createManager();
@@ -1950,6 +1988,234 @@ describe('McpConnectionManager', () => {
       await server.close();
     }
   }, 15000);
+
+  describe('when a connection with a tool call in flight is replaced', () => {
+    const STREAM_GAVE_UP = new Error('Maximum reconnection attempts (3) exceeded.');
+
+    function reportDeadStream(cm: McpConnectionManager): void {
+      const sdkClient = (cm as unknown as {
+        entries: Map<string, { client?: { client: { onerror?: (e: Error) => void } } }>;
+      }).entries.get('remote')?.client?.client;
+      sdkClient?.onerror?.(STREAM_GAVE_UP);
+    }
+
+    function nextStatus(cm: McpConnectionManager, status: McpServerEntry['status']): Promise<void> {
+      return new Promise((resolve) => {
+        const stop = cm.onStatusChange((entry) => {
+          if (entry.status !== status) return;
+          stop();
+          resolve();
+        });
+      });
+    }
+
+    async function connectWithHeldCalls(heldCalls: number) {
+      const held = Array.from({ length: heldCalls }, () => ({ arrived: deferred(), answer: deferred() }));
+      let calls = 0;
+      let next: { readonly method: string; readonly arrived: ReturnType<typeof deferred<void>>; readonly answer: ReturnType<typeof deferred<void>> } | undefined;
+      const server = await startEchoHttpMcpServer({
+        name: 'cm-replaced',
+        intercept: async (request) => {
+          if (next !== undefined && request.rpcMethods.includes(next.method)) {
+            const stuck = next;
+            next = undefined;
+            stuck.arrived.resolve();
+            await stuck.answer.promise;
+            return undefined;
+          }
+          if (!request.rpcMethods.includes('tools/call')) return undefined;
+          const hold = held[calls++];
+          hold?.arrived.resolve();
+          await hold?.answer.promise;
+          return undefined;
+        },
+      });
+      const cm = createManager({
+        reconnectRetryEnabled: true,
+        oauthService: new McpOAuthService({ store: createMemoryMcpOAuthStore() }),
+        resolveDefaults: () => ({ reconnectInitialDelayMs: 20, reconnectMaxDelayMs: 20 }),
+      });
+      await cm.connectAll({ remote: { transport: 'http', url: server.url, startupTimeoutMs: 5_000 } });
+      const client = cm.resolved('remote')?.client;
+      if (client === undefined) throw new Error('expected a connected client');
+      const stuckRequests: { readonly answer: ReturnType<typeof deferred<void>> }[] = [];
+      const holdNext = (method: string) => {
+        next = { method, arrived: deferred(), answer: deferred() };
+        stuckRequests.push(next);
+        return next;
+      };
+      const close = async () => {
+        for (const hold of [...held, ...stuckRequests]) hold.answer.resolve();
+        await cm.shutdown();
+        await server.close();
+      };
+      return { cm, server, client, held, holdNext, calls: () => calls, close };
+    }
+
+    it('lets the call hear that the session is gone, connects again without waiting for it, and sends nothing more on the old connection', async () => {
+      const { cm, server, client, held, calls, close } = await connectWithHeldCalls(1);
+      try {
+        const outcome = client.callTool('echo', { text: 'first' }).catch((error: unknown) => error);
+        await held[0]!.arrived.promise;
+        await server.disconnect();
+        const reconnected = nextStatus(cm, 'connected');
+        reportDeadStream(cm);
+        await reconnected;
+        expect(cm.resolved('remote')?.client).not.toBe(client);
+
+        await expect(client.callTool('echo', { text: 'second' })).rejects.toMatchObject({ code: ErrorCode.ConnectionClosed });
+        expect(calls()).toBe(1);
+
+        held[0]!.answer.resolve();
+        const error = await outcome;
+        expect(error).not.toBeInstanceOf(McpToolOutcomeUnknownError);
+        expect(error).toMatchObject({ code: ErrorCode.ConnectionClosed, message: expect.stringContaining('MCP session expired') });
+      } finally {
+        await close();
+      }
+    }, 15000);
+
+    it('does not cut a parallel call when another call finds the session gone and reconnects', async () => {
+      const { cm, server, client, held, close } = await connectWithHeldCalls(2);
+      try {
+        const first = client.callTool('echo', { text: 'first' }).catch((error: unknown) => error);
+        await held[0]!.arrived.promise;
+        const second = client.callTool('echo', { text: 'second' }).catch((error: unknown) => error);
+        await held[1]!.arrived.promise;
+        await server.disconnect();
+        held[0]!.answer.resolve();
+        await first;
+        await cm.reconnectAndJoin('remote');
+        held[1]!.answer.resolve();
+        expect(await second).not.toBeInstanceOf(McpToolOutcomeUnknownError);
+      } finally {
+        await close();
+      }
+    }, 15000);
+
+    it('returns the result of a call that the server still finishes', async () => {
+      const { cm, client, held, close } = await connectWithHeldCalls(1);
+      try {
+        const outcome = client.callTool('echo', { text: 'kept' });
+        await held[0]!.arrived.promise;
+        await cm.reconnect('remote');
+        held[0]!.answer.resolve();
+        expect((await outcome).content).toEqual([{ type: 'text', text: 'kept' }]);
+      } finally {
+        await close();
+      }
+    }, 15000);
+
+    it.each(['remove', 'markRemoved', 'shutdown', 'changing the config', 'needing a sign-in'] as const)('%s cuts the call at once even while the old connection waits for it', async (end) => {
+      const { cm, server, client, held, close } = await connectWithHeldCalls(1);
+      try {
+        let outcome: unknown = 'still waiting';
+        void client.callTool('echo', { text: 'cut' }).catch((error: unknown) => {
+          outcome = error;
+        });
+        await held[0]!.arrived.promise;
+        await cm.reconnect('remote');
+        await flushMicrotasks();
+        expect(outcome).toBe('still waiting');
+        if (end === 'shutdown') await cm.shutdown();
+        else if (end === 'changing the config') await cm.connect('remote', { transport: 'http', url: server.url, toolTimeoutMs: 1_234 });
+        else if (end === 'needing a sign-in') await cm.markNeedsAuth('remote', new StreamableHTTPError(401, 'Unauthorized'));
+        else await cm[end]('remote');
+        await flushMicrotasks();
+        expect(outcome).toBeInstanceOf(McpToolOutcomeUnknownError);
+        expect((outcome as Error).cause).not.toBeInstanceOf(McpReplacedConnectionTimeoutError);
+      } finally {
+        await close();
+      }
+    }, 15000);
+
+    it.each(['ping', 'tools/list'])('connects again at once when the server also leaves a %s unanswered', async (method) => {
+      const { cm, server, client, held, holdNext, close } = await connectWithHeldCalls(1);
+      try {
+        const outcome = client.callTool('echo', { text: 'kept' });
+        await held[0]!.arrived.promise;
+        const stuck = holdNext(method);
+        if (method === 'ping') reportDeadStream(cm);
+        else server.addTool({ name: 'added', description: 'Added later', reply: 'added' });
+        await stuck.arrived.promise;
+        let callEnded = false;
+        void outcome.finally(() => {
+          callEnded = true;
+        });
+        await cm.reconnect('remote');
+        expect(cm.get('remote')?.status).toBe('connected');
+        await flushMicrotasks();
+        expect(callEnded).toBe(false);
+        held[0]!.answer.resolve();
+        expect((await outcome).content).toEqual([{ type: 'text', text: 'kept' }]);
+      } finally {
+        await close();
+      }
+    }, 15000);
+
+    describe('with a mocked connection', () => {
+      let sdk: ReturnType<typeof mockSdkClient>;
+      let answer: ReturnType<typeof deferred<unknown>>;
+      let cm: McpConnectionManager;
+
+      beforeEach(() => {
+        vi.useFakeTimers();
+        sdk = mockSdkClient();
+        sdk.connect.mockImplementation(async function (this: Client) {
+          (this as unknown as { _transport: object })._transport = {};
+        });
+        answer = deferred<unknown>();
+        vi.spyOn(Client.prototype, 'callTool').mockReturnValue(answer.promise as never);
+        sdk.close.mockImplementation(async () => {
+          answer.reject(new McpError(ErrorCode.ConnectionClosed, 'Connection closed'));
+        });
+        cm = createManager({ reconnectRetryEnabled: true });
+      });
+
+      afterEach(async () => {
+        await cm.shutdown();
+        vi.restoreAllMocks();
+        vi.useRealTimers();
+      });
+
+      async function replaceDuringCall(): Promise<{ readonly outcome: Promise<unknown> }> {
+        await cm.connectAll({ remote: { transport: 'http', url: UNREACHABLE_SERVER_ORIGIN } });
+        const client = cm.resolved('remote')?.client;
+        const outcome = client!.callTool('echo', { text: 'x' }).catch((error: unknown) => error);
+        await cm.reconnect('remote');
+        expect(cm.get('remote')?.status).toBe('connected');
+        expect(cm.resolved('remote')?.client).not.toBe(client);
+        return { outcome };
+      }
+
+      const waiting = (): number => (cm as unknown as { finishingClients: Map<unknown, unknown> }).finishingClients.size;
+
+      it('cuts a call that gets no answer after five seconds and says so in its error', async () => {
+        const { outcome } = await replaceDuringCall();
+        await vi.advanceTimersByTimeAsync(4_999);
+        expect(sdk.close).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(sdk.close).toHaveBeenCalledTimes(1);
+        const error = await outcome;
+        expect(error).toBeInstanceOf(McpToolOutcomeUnknownError);
+        expect((error as Error).cause).toMatchObject({ name: 'McpReplacedConnectionTimeoutError', code: ErrorCode.ConnectionClosed });
+        expect(waiting()).toBe(0);
+      });
+
+      it('closes the old connection as soon as the call is answered and leaves nothing behind', async () => {
+        const timers = vi.getTimerCount();
+        const { outcome } = await replaceDuringCall();
+        expect(vi.getTimerCount()).toBe(timers + 1);
+        expect(waiting()).toBe(1);
+        answer.resolve({ content: [{ type: 'text', text: 'done' }] });
+        expect(await outcome).toMatchObject({ content: [{ type: 'text', text: 'done' }] });
+        await flushMicrotasks();
+        expect(sdk.close).toHaveBeenCalledTimes(1);
+        expect(vi.getTimerCount()).toBe(timers);
+        expect(waiting()).toBe(0);
+      });
+    });
+  });
 
   it('flips a connected server into needs-auth when a tool call fails with 401', async () => {
     const server = await startAnonymousDiscoveryHttpMcpServer();

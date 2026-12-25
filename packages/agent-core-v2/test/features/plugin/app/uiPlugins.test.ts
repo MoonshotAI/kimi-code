@@ -198,8 +198,30 @@ describe('extension v1 minimalist flat manifest contract, CSP hardening, fail-cl
     );
 
     const offlineCsp = buildPluginAssetCsp({});
+    expect(offlineCsp).toContain("script-src 'self' 'wasm-unsafe-eval';");
+    expect(offlineCsp).not.toContain('blob:; worker-src');
+    expect(offlineCsp).not.toContain('nonce-');
     expect(offlineCsp).toContain("frame-src 'none'");
     expect(offlineCsp).toContain("object-src 'none'; base-uri 'none'; form-action 'none'");
+
+    const hostNonceCsp = buildPluginAssetCsp(parsed.manifest?.permissions, {
+      scriptNonce: 'AbCdEf123456_-xyz7890A',
+      allowBlobScript: true,
+    });
+    expect(hostNonceCsp).toContain(
+      "script-src 'self' 'wasm-unsafe-eval' 'nonce-AbCdEf123456_-xyz7890A' blob:;",
+    );
+    expect(hostNonceCsp).not.toContain("'unsafe-inline'; worker-src");
+
+    const rejectedNonceCsp = buildPluginAssetCsp(
+      {},
+      {
+        scriptNonce: "bad' ; script-src *",
+        allowBlobScript: false,
+      },
+    );
+    expect(rejectedNonceCsp).toContain("script-src 'self' 'wasm-unsafe-eval';");
+    expect(rejectedNonceCsp).not.toContain('nonce-');
 
     const onlineCsp = buildPluginAssetCsp(parsed.manifest?.permissions);
     expect(onlineCsp).toContain(
@@ -492,6 +514,10 @@ describe('extension v1 minimalist flat manifest contract, CSP hardening, fail-cl
     expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('[network-blocked]');
     expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('[runtime-error]');
     expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('Do NOT Search Host Source Code');
+    expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('Background & Local Node.js Execution Model (3 Tiers)');
+    expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('KIMI_BUNDLED_NODE_PATH');
+    expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('ctx.mcp.callTool');
+    expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('"hooks": [');
     expect(CREATE_KIMI_PLUGIN_SKILL.content).not.toContain('connectKimiHost');
     expect(CREATE_KIMI_PLUGIN_SKILL.content).not.toContain('completeFast');
     expect(CREATE_KIMI_PLUGIN_SKILL.content).not.toContain('workspaceStorage');
@@ -1349,6 +1375,18 @@ describe('runtime plugin tools disambiguation and serial JS hooks in engine sess
         }
         expect(JSON.stringify(activeReq)).toContain('Plugin Dev mode is active');
         expect(JSON.stringify(activeReq)).toContain('insertReference');
+        expect(JSON.stringify(activeReq)).toContain('Background & Local Node.js Execution Model (3 Tiers)');
+        expect(
+          model
+            .requests('main')
+            .some(
+              (req) =>
+                JSON.stringify(req).includes('Plugin Dev mode remains active.') &&
+                JSON.stringify(req).includes('Architecture anchor:') &&
+                JSON.stringify(req).includes('ctx.mcp.callTool') &&
+                JSON.stringify(req).includes('never self-host a `127.0.0.1` HTTP server'),
+            ),
+        ).toBe(true);
 
         const generatedEntry = await readFile(path.join(scaffoldDir, 'dist', 'index.js'), 'utf8');
         expect(generatedEntry).toContain('ctx.composer.insertReference');

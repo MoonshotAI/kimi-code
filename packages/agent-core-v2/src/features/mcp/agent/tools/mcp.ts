@@ -1,3 +1,4 @@
+import type { ILogger } from '#/_base/log/log';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
 import { Error2, ErrorCodes, toErrorMessage } from '#/errors';
 import { isAbortError } from '#/_base/utils/abort';
@@ -22,6 +23,7 @@ interface McpToolOptions {
   readonly attachmentStore: ISessionMediaStore;
   readonly serverName?: string;
   readonly telemetry?: ITelemetryService;
+  readonly log?: ILogger;
   readonly providerType?: () => string | undefined;
   readonly reconnect?: (signal?: AbortSignal) => Promise<MCPClient | undefined>;
   readonly isRemoved?: () => boolean;
@@ -59,12 +61,19 @@ export function createMcpTool(
       if (options.isRemoved?.() === true) {
         return failedToolReturn(mcpToolRemovedMessage(qualifiedName));
       }
+      const startedAt = Date.now();
       let result;
       try {
         result = await callWithReconnect(client, args, ctx, options, callTool, qualifiedName);
       } catch (error) {
         if (!(error instanceof McpToolOutcomeUnknownError)) throw error;
         signal.throwIfAborted();
+        options.log?.warn('mcp tool call got no result', {
+          server: options.serverName,
+          tool: tool.name,
+          errors: errorKinds(error.cause),
+          elapsedMs: Date.now() - startedAt,
+        });
         if (options.reconnect && isMcpConnectionClosedError(error.cause)) {
           // Restore the connection for future calls without masking the lost reply.
           await options.reconnect(signal).catch(() => undefined);
@@ -85,6 +94,16 @@ export function createMcpTool(
   };
   if (options.serverName !== undefined) rememberMcpToolServer(mcpTool, options.serverName, tool.name);
   return mcpTool;
+}
+
+function errorKinds(error: unknown): string {
+  const kinds: string[] = [];
+  for (let current = error; current instanceof Error && kinds.length < 5; current = current.cause) {
+    const { code } = current as Error & { readonly code?: unknown };
+    const safeCode = typeof code === 'number' || (typeof code === 'string' && /^[A-Z0-9_]+$/.test(code));
+    kinds.push(safeCode ? `${current.name}:${String(code)}` : current.name);
+  }
+  return kinds.join(',');
 }
 
 async function throwIfUnauthorized(

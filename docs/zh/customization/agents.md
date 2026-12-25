@@ -129,14 +129,14 @@ disallowedTools:
 - 写不全的 `mcp__` 字面量：`mcp__github` 匹配不到任何工具；匹配整个服务器要用 `mcp__github__*`。
 - 任何已注册或内置工具都没有的名字：通常是笔误，如把 `Read` 写成 `read`。
 
-正文即 Agent 的系统提示词，每次构建提示词时都会作为模板渲染。`${var}` 占位符替换为实时上下文值：未知变量保持原样，单独的 `$` 没有特殊含义，上下文中缺失的变量渲染为空字符串。`${base_prompt}` 会在放置它的位置嵌入有效默认系统提示词（内置默认，或存在时为你的 `SYSTEM.md` 覆盖），因此文件可以包裹默认行为而不是替换它。如果文件替换默认提示词后仍要保留已启用 plugin 提供的指令，把 `${plugin_sections}` 放在希望出现这些指令的位置即可。可用变量见 [SYSTEM.md 变量表](#用-systemmd-覆盖-main-agent-的系统提示词)。
+正文即 Agent 的系统提示词，只展开 `${base_prompt}` 这一个变量：它会在放置的位置嵌入有效默认系统提示词（内置默认，或存在时为你的 `SYSTEM.md` 覆盖），因此文件可以包裹默认行为而不是替换它。其余所有 `${...}` 占位符（如 `${cwd}`、`${skills}`）都原样保留字面量，单独的 `$` 没有特殊含义。运行环境、`AGENTS.md` 内容、Skills 目录、plugin 指令和组织指令等运行时上下文通过独立的 `<system-reminder>` 消息下发，不再通过模板变量注入。变量表见 [SYSTEM.md 小节](#用-systemmd-覆盖-main-agent-的系统提示词)。
 
 未知字段会被忽略，新版本写的文件在旧版本上仍可读取。其他 Agent 工具的字段（如 Claude Code 的 `model`、OpenCode 的 `mode`）同样会被忽略。加上 `tools` 的逗号分隔写法和 `name` 缺省回退到文件名，Claude Code 与 OpenCode 风格的 Agent 文件一般可直接加载，只含 `description` 和正文的最小文件可跨工具通用。
 
 目录中发现的非法文件会被跳过并告警，不影响其他文件。通过 `--agent-file` 显式传入的文件必须合法，否则 CLI 会报错并退出。
 
 ::: warning 注意
-`tools` 与 `disallowedTools` 不仅决定模型能 "看到" 哪些工具，还会在执行前再次强制检查。`subagents` 同样双重生效：`Agent` 工具的类型列表只包含允许委派的 subagent，`Agent` 与 `AgentSwarm` 在实际派发前都会强制校验；唤回已有 subagent 不受此限制。权限规则仍是独立的控制层，用于决定哪些操作需要审批。
+`tools` 与 `disallowedTools` 不仅决定模型能 "看到" 哪些工具，还会在执行前再次强制检查。`subagents` 同样双重生效：系统提醒中的 Agent 类型列表只包含允许委派的 subagent，`Agent` 与 `AgentSwarm` 在实际派发前都会强制校验；唤回已有 subagent 不受此限制。权限规则仍是独立的控制层，用于决定哪些操作需要审批。
 :::
 
 作为 subagent 委派的自定义 Agent 不会携带内置 subagent 的角色框架（"你的最后一条消息就是完整交付"）。如果编写的 Agent 用于委派，请在正文中说明：其最后一条消息应当是交付给调用方的完整、自包含的结果。
@@ -159,7 +159,7 @@ kimi -p --agent reviewer "审查这个分支上的改动"
 
 绑定的 Agent 即会话的身份，在会话首次绑定后即固定，之后不可切换。在 TUI 中，这些 flag 只绑定启动时的会话；之后在同一进程内新建的会话（例如通过 `/new`）使用默认 Agent。
 
-定制 main agent 时，在正文中引用 `${base_prompt}` 可保留有效默认提示词中已有的环境、工作区指令、Skill 和 plugin 注入，以及已登录 Kimi Code 模型的云端指令。要替换默认提示词、但只保留 plugin 提供的指令，改用 `${plugin_sections}`。正文同时不引用这两个变量时，Agent 拥有完全独立的提示词，plugin 指令不会注入，适合自包含的场景。
+定制 main agent 时，在正文中引用 `${base_prompt}` 可保留默认系统提示词文本以及已登录 Kimi Code 模型的云端指令，并在其前后追加自己的指令。正文不引用 `${base_prompt}` 时，Agent 完全拥有自己的提示词文本，适合自包含的 subagent 场景。运行环境、`AGENTS.md` 内容、Skills 目录、plugin 指令和组织指令的状态提醒独立于正文注入，不依赖 `${base_prompt}` 或 `${plugin_sections}`。
 
 ### 用 SYSTEM.md 覆盖 main agent 的系统提示词
 
@@ -173,33 +173,18 @@ SYSTEM.md 是纯 Markdown 正文，不需要也不读取 Frontmatter。文件缺
 - 用 `--agent` 选择其他 Agent 时，SYSTEM.md 不生效。
 - 在用户作用域内部，SYSTEM.md 优先于 `agents/` 目录中扫描到的同名文件。
 
-与普通 Agent 文件的正文一样，SYSTEM.md 在每次构建提示词时作为模板渲染，正文中的 `${var}` 占位符会被替换为实时上下文：
+与普通 Agent 文件的正文一样，SYSTEM.md 在每次构建提示词时作为模板渲染，但只展开 `${base_prompt}`：
 
 | 变量 | 内容 |
 | --- | --- |
-| `${skills}` | 合并后的 Agent Skills 目录，包含可用技能的名称和描述，末尾列出各 Skill 所在的根目录；禁用 `Skill` 工具仅禁止工具调用，不影响目录展示 |
-| `${agents_md}` | 工作区指令文件（如 `AGENTS.md`）的内容 |
-| `${cwd}` | 当前工作目录 |
-| `${cwd_listing}` | 工作目录的文件列表 |
-| `${os}` | 操作系统类型 |
-| `${shell}` | Shell 名称与路径，例如 `bash (\`/bin/bash\`)` |
-| `${now}` | 当前时间（ISO 格式） |
-| `${additional_dirs_info}` | 加入工作区的额外目录信息；没有时为空 |
-| `${base_prompt}` | 默认系统提示词。在 `SYSTEM.md` 中指内置默认提示词；在 Agent 文件中指有效默认提示词（内置默认，或存在时的 `SYSTEM.md` 覆盖）。main agent 使用已登录的 Kimi Code 模型时，如果云端为该模型下发了指令，内置默认提示词以这段指令开头（见 [配置文件](../configuration/config-files.md#顶层字段) 中的 `cloud_instructions`） |
-| `${plugin_sections}` | 已启用 plugin 提供的完整 Plugin Instructions 块；没有已启用 plugin 提供指令时为空 |
+| `${base_prompt}` | 默认系统提示词。在 `SYSTEM.md` 中指内置默认提示词；在 Agent 文件中指有效默认提示词（内置默认，或存在时的 `SYSTEM.md` 覆盖）。main agent 使用已登录的 Kimi Code 模型且配置了云端指令时，内置默认提示词就是这段云端指令（见 [配置文件](../configuration/config-files.md#顶层字段) 中的 `cloud_instructions`） |
 
-未知变量原样保留，单独的 `$` 没有特殊含义；上下文中缺失的变量渲染为空字符串。另有四个预组合块 `${windows_notes}`、`${additional_dirs_section}`、`${skills_section}`、`${plugin_sections}`，渲染对应的内置提示词段落，不适用时为空字符串。
-
-内置默认提示词已经包含 `${plugin_sections}`；当 `${base_prompt}` 已展开为该提示词时，不要再重复加入此变量。利用这些变量可以重建内置提示词的骨架，例如：
+其余所有 `${...}` 占位符——包括 `${cwd}`、`${skills}`、`${agents_md}`、`${plugin_sections}`、`${product_name}`——都原样保留字面量，单独的 `$` 没有特殊含义。例如：
 
 ```markdown
-You are Kimi, running at ${cwd} on ${os}.
+我们团队使用 pnpm，不要运行 npm install。
 
-${agents_md}
-
-${skills}
-
-${plugin_sections}
+${base_prompt}
 ```
 
 ## 指令文件

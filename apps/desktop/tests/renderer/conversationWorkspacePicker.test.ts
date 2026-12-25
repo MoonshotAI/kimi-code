@@ -1,60 +1,39 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, ref, type App } from 'vue';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
-import type { AppHost, AppWorkspace, WorkspaceGitBranches } from '@moonshot-ai/app-core/api';
-import { ModelDisplayKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
-import { hostsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
-import { useNewSessionEnvironment } from '@moonshot-ai/app-client/composables';
-import { initClientApi } from '../../../../packages/app-client/src/client/api';
-import { createFakeKimiWebApi } from '../../../../packages/app-client/src/testing/fakeKimiWebApi';
+import { createKimiI18n } from '../../src/renderer/i18n';
+import { IconResolverKey } from '../../src/renderer/ui';
+import type { AppHost, AppWorkspace, WorkspaceGitBranches } from '../../src/renderer/core/api';
+import { ModelDisplayKey, SubagentEffortKey } from '../../src/renderer/client/contracts';
+import { hostsStore, workspacesStore } from '../../src/renderer/client/stores';
+import { useNewSessionEnvironment, usePromptPipeline } from '../../src/renderer/client/composables';
+import { initClientApi } from '../../src/renderer/client/client/api';
+import { createFakeKimiWebApi } from '../../src/renderer/client/testing/fakeKimiWebApi';
 
 const mockEnvironment = ref<'local' | 'worktree' | 'settingUp' | 'invalid'>('local');
 const mockTrustReadPending = ref(false);
 const mockTurnEnd = ref<{ outcome: string; end_reason?: string } | null>(null);
 const mockTurnError = ref<{ code?: string; message?: string; endReason?: string } | null>(null);
 
-vi.mock('@moonshot-ai/app-client/client', () => ({
+vi.mock('../../src/renderer/client/composables/useOnboarding', () => ({
+  useOnboarding: () => ({ onboarded: ref(true), setOnboarded: vi.fn() }),
+}));
+vi.mock('../../src/renderer/client/stores', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../src/renderer/client/stores')>()),
+    sessionShellStore: () => vue.reactive({ sessionLoading: vue.ref(false) }),
+    promptStore: () => vue.reactive({ draftEntry: vue.ref('newChat'), draftEntryNonce: vue.ref(0) }),
+  };
+});
+vi.mock('../../src/renderer/client/client', () => ({
   sessionObservationOptions: () => ({}),
   turnFileChangesFetcher: () => async () => [],
-  useKimiWebClient: () => ({
-    onboarded: ref(true),
-    dangerousBypassAuth: ref(false),
-    turns: ref([]),
-    pendingApprovals: ref([]),
-    tasks: ref([]),
-    todos: ref([]),
-    goal: ref(null),
-    questions: ref([]),
-    turnActive: ref(false),
-    isStartingFirstPrompt: ref(false),
-    compaction: ref({ state: 'idle' }),
-    sessionLoading: ref(false),
-    hasMoreMessages: ref(false),
-    loadingMoreMessages: ref(false),
-    historyWindowState: ref({ startIndex: 0, totalCount: 0 }),
-    sessionPlans: ref([]),
-    draftEntry: ref('newChat'),
-    draftEntryNonce: ref(0),
-    status: ref({ cwd: '/work/local', modelId: 'k2', contextUsage: 0, tokenUsage: { input: 0, output: 0 } }),
-    activeTurnError: mockTurnError,
-    activeTurnRetry: ref(null),
-    activeTurnEnd: mockTurnEnd,
-    recentSessionsForWorkspace: () => [],
-    activeSessionId: ref(undefined),
-    activeSessionWorktree: ref(undefined),
-    activeSessionEnvironment: mockEnvironment,
-    sessionById: () => undefined,
-    loadOlderMessages: vi.fn(),
-    reorderQueuedPrompts: vi.fn(),
-    editQueuedPrompt: vi.fn(),
-    forkFromTurn: vi.fn(),
-  }),
 }));
 
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/composables')>();
+vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
+  const vue = await import('vue');
+  const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
   return {
     ...actual,
     useComposerAutoFocus: vi.fn(),
@@ -68,15 +47,39 @@ vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
       rejectTrust: vi.fn(),
       gateSubmitForTrust: () => true,
     }),
+    useSidebarSessionLists: () => ({ recentSessionsForWorkspace: () => [] }),
+    useConversationStatus: () => ({
+      status: ref({ cwd: '/work/local', modelId: 'k2', contextUsage: 0, tokenUsage: { input: 0, output: 0 } }),
+    }),
+    useCompactionStatus: () => ({ compaction: vue.ref({ state: 'idle' }) }),
+    useMainTranscript: () => ({ turns: vue.ref([]) }),
+    usePendingInteractions: () => ({ pendingApprovals: vue.ref([]), questions: vue.ref([]) }),
+    useTaskViews: () => ({ tasks: vue.ref([]) }),
+    useConversationViews: () => ({
+      todos: ref([]),
+      goal: ref(null),
+      hasMoreMessages: ref(false),
+      loadingMoreMessages: ref(false),
+      sessionPlans: ref([]),
+      loadOlderMessages: vi.fn(),
+    }),
+    useSessionActivity: () => ({
+      turnActive: ref(false),
+      isStartingFirstPrompt: ref(false),
+      activeTurnError: mockTurnError,
+      activeTurnRetry: ref(null),
+      activeTurnEnd: mockTurnEnd,
+    }),
+    useActiveSession: () => ({ activeSessionWorktree: vue.ref(undefined), activeSessionEnvironment: mockEnvironment, activeSessionId: ref(undefined) }),
   };
 });
 
-vi.mock('@moonshot-ai/app-markdown', () => ({
+vi.mock('../../src/renderer/markdown', () => ({
   Markdown: { render: () => null },
 }));
 
-vi.mock('@moonshot-ai/app-components', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-components')>();
+vi.mock('../../src/renderer/features', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/features')>();
   const stub = { render: () => null };
   return {
     ...actual,
@@ -116,6 +119,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   app?.unmount();
   host?.remove();
   app = undefined;
@@ -130,7 +134,7 @@ function sshHost(id: string, extra: Partial<AppHost> = {}): AppHost {
 function mountPane(component: unknown) {
   const onSelectWorkspace = vi.fn();
   const onAddWorkspace = vi.fn();
-  const onInterrupt = vi.fn();
+  const onInterrupt = vi.spyOn(usePromptPipeline(), 'abortCurrentPrompt').mockResolvedValue(true);
   host = document.createElement('div');
   document.body.append(host);
   app = createApp({
@@ -141,7 +145,6 @@ function mountPane(component: unknown) {
         working: false,
         onSelectWorkspace,
         onAddWorkspace,
-        onInterrupt,
       }),
   });
   app.use(createKimiI18n({ locale: 'zh' }));
