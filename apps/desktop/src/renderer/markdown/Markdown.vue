@@ -12,7 +12,7 @@ import { useKimiI18n } from '../i18n';
 import { MarkdownRender, enableKatex, enableMermaid, languageMap } from 'markstream-vue';
 import { ensureMarkdownWorkers } from './lib/markdownWorkers';
 import { useIsDark } from '../core/composables';
-import { HistoryStateKey, OpenFileLinkKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, PinScrollKey, ResolveImageKey, TranscriptFollowingKey } from '../core/contracts';
+import { HistoryStateKey, OpenFileLinkKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, PinScrollKey, ResolveImageKey } from '../core/contracts';
 import { fileUrlPath, hasDesktopBridge, isAbsoluteLocalPath, isHomePathInput, retainImageObjectUrl } from '../core/lib';
 import { classifyMentionHref, decodeSessionMention, decodeSkillMention, mentionActionLine, mentionActionPath, mentionActionSuffix, unescapeLinkDest, unescapeRenderedLinkText } from '../editor/model';
 import { mentionHrefToPath, mentionIconSvg, truncateMentionName } from '../editor/features/mention';
@@ -22,7 +22,6 @@ import Frontmatter from './Frontmatter.vue';
 import { configureMarkdownIt } from './lib/inlineMath';
 import { markdownRenderPlan } from './lib/markdownPerformance';
 import { splitDiffFences, type MarkdownSegment } from './lib/codeFences';
-import { createOffscreenSections, type OffscreenSections } from './lib/offscreenSections';
 import { splitSettledSections } from './lib/settledSections';
 import { imagePlacements, type ImagePlacement } from './lib/imagePlacement';
 import { imageSources, rewriteImageSources } from './lib/imageSources';
@@ -830,10 +829,7 @@ onMounted(() => {
     codeScrollbars = createCodeScrollbars(mdRef.value);
     observer = new MutationObserver(scheduleFileLinkProcessing);
     observer.observe(mdRef.value, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-markstream-enhancement-state'] });
-    offscreenSections = createOffscreenSections(mdRef.value);
-    updateOffscreenSections();
     tableWideResizeObserver = new ResizeObserver(() => {
-      offscreenSections?.resize();
       syncLinkTooltipWithAnchor();
       positionAllTableActions();
       restoreWindowState();
@@ -863,7 +859,6 @@ onBeforeUnmount(() => {
   htmlImages.clear();
   observer?.disconnect();
   tableWideResizeObserver?.disconnect();
-  offscreenSections?.stop();
   mdRef.value?.removeEventListener('click', onLocalFileLinkClick);
   mdRef.value?.removeEventListener('auxclick', onLocalFileLinkClick);
   mdRef.value?.removeEventListener(TABLE_TOGGLE_EVENT, onTableToggle);
@@ -901,14 +896,6 @@ const segments = computed(() => {
   if (!startedStreaming || frontmatter.value !== null) return parts;
   return parts.flatMap((part): MarkdownSegment[] => part.kind === 'md' ? splitSettledSections(part.text).map(text => ({ kind: 'md', text })) : [part]);
 });
-
-const following = inject(TranscriptFollowingKey, undefined);
-let offscreenSections: OffscreenSections | null = null;
-function updateOffscreenSections(): void {
-  const skip = props.streaming && startedStreaming && following?.value === true && frontmatter.value === null;
-  offscreenSections?.update(skip ? segments.value.map(seg => seg.kind === 'md' ? seg.text : null) : []);
-}
-watch([() => segments.value.length, () => props.streaming, () => following?.value], updateOffscreenSections, { flush: 'post' });
 
 type DiffRowType = 'add' | 'del' | 'hunk' | 'ctx';
 interface DiffRow {
@@ -1176,7 +1163,7 @@ watch([() => numberedDiffs.size, segments], async () => {
   padding: 0;
   border: 0;
 }
-.md.md-sections > :deep(.markdown-renderer:not([data-md-measured])) { content-visibility: visible; }
+.md.md-sections > :deep(.markdown-renderer) { content-visibility: visible; }
 .md :deep(h1) { font-size: var(--markdown-h1-font-size); line-height: var(--markdown-h1-line-height); }
 .md :deep(h2) { font-size: var(--markdown-h2-font-size); line-height: var(--markdown-h2-line-height); }
 .md :deep(:is(h3, h4, h5, h6)) { font-size: var(--markdown-h3-font-size); line-height: var(--markdown-h3-line-height); }

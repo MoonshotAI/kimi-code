@@ -8,7 +8,8 @@ permissions:
   contents: read
 
 env:
-  REFERENCE: 8430db9e74dab1a7185d932d98a2b27ba1a4c146
+  REFERENCE: 415a0a45debd2bb057676880c24abb1ec56b5ff4
+  FINAL: ${{ contains(github.event.head_commit.message, '[final]') }}
   PROFILE: ${{ contains(github.event.head_commit.message, '[profile]') }}
   TRACE: ${{ contains(github.event.head_commit.message, '[trace]') }}
   PAY: ${{ contains(github.event.head_commit.message, '[pay]') }}
@@ -23,11 +24,11 @@ jobs:
     name: Baseline (${{ matrix.os }})
     if: ${{ !contains(github.event.head_commit.message, '[checks]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 110
+    timeout-minutes: 170
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(contains(github.event.head_commit.message, '[all systems]') && '["ubuntu-latest","macos-15","windows-latest"]' || '["ubuntu-latest"]') }}
+        os: ${{ fromJSON(contains(github.event.head_commit.message, '[all systems]') && '["ubuntu-latest","macos-15","windows-latest"]' || contains(github.event.head_commit.message, '[macos]') && '["macos-15"]' || contains(github.event.head_commit.message, '[windows]') && '["windows-latest"]' || '["ubuntu-latest"]') }}
     defaults:
       run:
         shell: bash
@@ -79,7 +80,17 @@ jobs:
           if [[ -d reference ]]; then du -sk reference/apps/desktop/desktop-dist; fi
           cp apps/desktop/desktop-dist/assets/*.map "$PERF_SAMPLES_DIR/maps/"
           if [[ "$COMPARE" == true ]]; then cp -n reference/apps/desktop/desktop-dist/assets/*.map "$PERF_SAMPLES_DIR/maps/" || true; fi
-          if [[ "$SCENES" == true && "$COMPARE" == true ]]; then
+          if [[ "$FINAL" == true ]]; then
+            export PERF_REFERENCE_ENTRY="$PWD/reference/apps/kimi-code/dist/main.mjs" FEEL_GESTURE=one FEEL_TURNS=10
+            status=0
+            pay() { ${prefix[@]+"${prefix[@]}"} pnpm exec vitest run --config apps/desktop/tests/perf/interaction/vitest.config.ts pay; }
+            FEEL_SCENES=code FEEL_PASSES=3 FEEL_ROUNDS=10 PERF_SAMPLES_DIR="$PERF_SAMPLES_DIR/code" feel || status=1
+            FEEL_SCENES=long FEEL_PASSES=3 FEEL_ROUNDS=10 PERF_SAMPLES_DIR="$PERF_SAMPLES_DIR/long" feel || status=1
+            FEEL_SCENES=base FEEL_PASSES=3 FEEL_ROUNDS=6 PERF_SAMPLES_DIR="$PERF_SAMPLES_DIR/base" feel || status=1
+            FEEL_TURNS=30 PERF_SAMPLES_DIR="$PERF_SAMPLES_DIR/pay" pay || status=1
+            PAY_SCENE=code PERF_SAMPLES_DIR="$PERF_SAMPLES_DIR/pay-code" pay || status=1
+            exit $status
+          elif [[ "$SCENES" == true && "$COMPARE" == true ]]; then
             export PERF_REFERENCE_ENTRY="$PWD/reference/apps/kimi-code/dist/main.mjs"
             FEEL_SCENES="$SCENE" FEEL_GESTURE=one FEEL_PASSES=3 FEEL_TURNS=10 FEEL_ROUNDS=10 feel
             FEEL_SCENES="$SCENE" FEEL_GESTURE=one FEEL_CPU=1 FEEL_TRACE=1 FEEL_TURNS=10 FEEL_ROUNDS=1 PERF_SAMPLES_DIR="$PERF_SAMPLES_DIR/profile" feel
