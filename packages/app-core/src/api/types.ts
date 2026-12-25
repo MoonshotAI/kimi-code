@@ -3121,6 +3121,7 @@ export interface AppProjectMessageReport {
   stepCount?: number;
   turnNumber?: number;
   branch?: string;
+  fullContent?: string;
 }
 
 export interface AppMainFolderUser {

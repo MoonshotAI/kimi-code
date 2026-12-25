@@ -396,6 +396,7 @@ export function toWireMessageReport(
     step_count: report.stepCount,
     turn_number: report.turnNumber,
     branch: report.branch,
+    ...(report.fullContent === undefined ? {} : { full_content: report.fullContent }),
   };
 }
 

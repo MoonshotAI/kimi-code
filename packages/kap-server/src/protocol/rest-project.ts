@@ -723,6 +723,7 @@ export const projectMessageReportSchema = z.object({
   step_count: z.number().int().nonnegative().optional(),
   turn_number: z.number().int().nonnegative().optional(),
   branch: z.string().optional(),
+  full_content: z.string().optional(),
 });
 export type ProjectMessageReport = z.infer<typeof projectMessageReportSchema>;
 

@@ -700,6 +700,11 @@ function hidesRejectedSwarmCall(item: ToolCallItem, options: ConversationProject
   return item.outcome === 'failed' && isSwarmRejection(item.error ?? item.output);
 }
 
+function isProjectMessageTool(name: string): boolean {
+  const kind = normalizeToolName(name);
+  return kind === 'sendmessage' || kind === 'forwardmessage';
+}
+
 function toolCallOf(item: ToolCallItem, options: ConversationProjectionOptions): ToolCall {
   const cached = toolCalls.get(item);
   if (cached?.sessionId === options.sessionId) return cached.tool;
@@ -719,7 +724,7 @@ function toolCallOf(item: ToolCallItem, options: ConversationProjectionOptions):
     agentId:
       (normalizeToolName(item.name) === 'task' ? (refs?.find((ref) => ref.role !== 'member') ?? refs?.[0])?.agent_id : undefined) ??
       agentIdFromOutput(item.name, output),
-    startedAt: isNotifyUserTool(item.name) ? item.started_at : undefined,
+    startedAt: isNotifyUserTool(item.name) || isProjectMessageTool(item.name) ? item.started_at : undefined,
     output,
     resultText: ended ? toolResultText(result) : undefined,
     note: item.note,

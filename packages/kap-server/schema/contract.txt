@@ -1717,6 +1717,7 @@ GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.d
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#7>.recipients: array optional
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#7>.recipients[]: string minLength=1
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#7>.report.branch: string optional
+GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#7>.report.full_content: string optional
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#7>.report.outcome: enum "blocked"|"completed"|"failed"|"interrupted"|"stopped"
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#7>.report.reason: string optional
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#7>.report.status: enum "done"|"failed"|"idle"|"interrupted"|"queued"|"stopped"|"waiting_on_you"|"working"
@@ -2087,6 +2088,7 @@ GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_mess
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].recipients: array optional
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].recipients[]: string minLength=1
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].report.branch: string optional
+GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].report.full_content: string optional
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].report.outcome: enum "blocked"|"completed"|"failed"|"interrupted"|"stopped"
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].report.reason: string optional
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[].report.status: enum "done"|"failed"|"idle"|"interrupted"|"queued"|"stopped"|"waiting_on_you"|"working"
@@ -6660,6 +6662,7 @@ ws server message item.item<user_message>.origin<#7>.note: string optional
 ws server message item.item<user_message>.origin<#7>.recipients: array optional
 ws server message item.item<user_message>.origin<#7>.recipients[]: string minLength=1
 ws server message item.item<user_message>.origin<#7>.report.branch: string optional
+ws server message item.item<user_message>.origin<#7>.report.full_content: string optional
 ws server message item.item<user_message>.origin<#7>.report.outcome: enum "blocked"|"completed"|"failed"|"interrupted"|"stopped"
 ws server message item.item<user_message>.origin<#7>.report.reason: string optional
 ws server message item.item<user_message>.origin<#7>.report.status: enum "done"|"failed"|"idle"|"interrupted"|"queued"|"stopped"|"waiting_on_you"|"working"
@@ -7373,6 +7376,7 @@ ws server message turns.turns[].items[]<user_message>.origin<#7>.note: string op
 ws server message turns.turns[].items[]<user_message>.origin<#7>.recipients: array optional
 ws server message turns.turns[].items[]<user_message>.origin<#7>.recipients[]: string minLength=1
 ws server message turns.turns[].items[]<user_message>.origin<#7>.report.branch: string optional
+ws server message turns.turns[].items[]<user_message>.origin<#7>.report.full_content: string optional
 ws server message turns.turns[].items[]<user_message>.origin<#7>.report.outcome: enum "blocked"|"completed"|"failed"|"interrupted"|"stopped"
 ws server message turns.turns[].items[]<user_message>.origin<#7>.report.reason: string optional
 ws server message turns.turns[].items[]<user_message>.origin<#7>.report.status: enum "done"|"failed"|"idle"|"interrupted"|"queued"|"stopped"|"waiting_on_you"|"working"
