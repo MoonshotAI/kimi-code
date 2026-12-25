@@ -21,7 +21,7 @@ import { splitFrontmatter } from './lib/frontmatter';
 import Frontmatter from './Frontmatter.vue';
 import { configureMarkdownIt } from './lib/inlineMath';
 import { markdownRenderPlan } from './lib/markdownPerformance';
-import { splitDiffFences } from './lib/codeFences';
+import { splitDiffFences, type MarkdownSegment } from './lib/codeFences';
 import { splitSettledSections } from './lib/settledSections';
 import { imagePlacements, type ImagePlacement } from './lib/imagePlacement';
 import { imageSources, rewriteImageSources } from './lib/imageSources';
@@ -894,7 +894,7 @@ const startedStreaming = props.streaming;
 const segments = computed(() => {
   const parts = splitDiffFences(displayBody.value);
   if (!startedStreaming || frontmatter.value !== null) return parts;
-  return parts.flatMap(part => part.kind === 'md' ? splitSettledSections(part.text).map(text => ({ kind: 'md' as const, text })) : [part]);
+  return parts.flatMap((part): MarkdownSegment[] => part.kind === 'md' ? splitSettledSections(part.text).map(text => ({ kind: 'md', text })) : [part]);
 });
 
 type DiffRowType = 'add' | 'del' | 'hunk' | 'ctx';

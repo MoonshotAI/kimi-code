@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, reactive, type App } from 'vue';
 
 import { createKimiI18n } from '../i18n';
@@ -16,9 +16,15 @@ vi.mock('./lib/markdownWorkers', () => ({ ensureMarkdownWorkers: () => {} }));
 const section = (name: string) => `## ${name}\n\n${`- Item of ${name}\n`.repeat(SECTION_MIN_LINES)}\n`;
 const apps: App[] = [];
 
+beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+});
+
 afterEach(() => {
   for (const app of apps.splice(0)) app.unmount();
   document.body.replaceChildren();
+  vi.unstubAllGlobals();
 });
 
 async function mount(props: { text: string; streaming: boolean }) {

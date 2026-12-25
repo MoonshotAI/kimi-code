@@ -167,12 +167,6 @@ jobs:
           sudo chown root:root "$helper"
           sudo chmod 4755 "$helper"
       - run: xvfb-run --auto-servernum --server-args="-screen 0 1600x1200x24" pnpm run qa:history-perf "$RUNNER_TEMP/history"
-      - if: ${{ !cancelled() }}
-        name: The same budget on the old source
-        run: |
-          git fetch --depth 1 origin "$REFERENCE"
-          git checkout FETCH_HEAD -- apps/desktop/src/renderer/features/chat/ChatPane.vue apps/desktop/src/renderer/features/chat/TranscriptList.vue
-          xvfb-run --auto-servernum --server-args="-screen 0 1600x1200x24" pnpm run qa:history-perf "$RUNNER_TEMP/history-old"
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
