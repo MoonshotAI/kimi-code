@@ -324,6 +324,8 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
     const choices = new Box();
     choices.style.userSelect = 'none';
     choices.append(...options.map(({ line }) => line));
+    const title = indented(1, singleLine(TITLE, { color: themeColor('primary'), bold: true }));
+    title.style.userSelect = 'none';
     const full = new Box();
     const hint = new KeyHints('textMuted', { paddingLeft: 1 }, HINT).element;
     full.append(
@@ -337,7 +339,7 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
     );
     const elements: PromptElements = {
       root: ruledFrame(),
-      title: indented(1, singleLine(TITLE, { color: themeColor('primary'), bold: true })),
+      title,
       enlarge: enlargeNotice(),
       full,
       hint,

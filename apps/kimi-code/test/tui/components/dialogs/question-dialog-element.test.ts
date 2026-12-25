@@ -149,6 +149,32 @@ describe('QuestionDialogComponent on TuiDomScreen', () => {
     });
   });
 
+  it('copies the questions and answers of the review without its title or "Not answered", and selects nothing from a drag that starts on them', async () => {
+    const { screen } = await openTwoQuestions();
+    screen.vt.sendInput('1');
+    screen.vt.sendInput(RIGHT);
+    await settle(screen);
+    const rows = screen.vt.getViewport();
+    const title = rows.findIndex((row) => row.includes('Review your answer before submit'));
+    const below = rows.findIndex((row) => row.includes('[2] Cancel')) + 1;
+    for (const start of ['Review your answer before submit', 'Not answered']) {
+      const y = rows.findIndex((row) => row.includes(start));
+      expect(await drag(screen, copies, { x: rows[y]!.indexOf(start), y }, { x: 0, y: below }), start).toEqual(NOTHING);
+    }
+    expect(await drag(screen, copies, { x: 0, y: title - 1 }, { x: 0, y: below })).toEqual({
+      copied: [
+        'Some questions are still unanswered.',
+        '',
+        'Which runtime?',
+        'Node',
+        'Which features?',
+        '',
+        'Ready to submit your answers?',
+      ].join('\n'),
+      highlighted: ['Some questions are still unanswered.', 'Which runtime?', 'Node', 'Which features?', 'Ready to submit your answers?'],
+    });
+  });
+
   it('is dismissed by the first Esc while text of the question is selected', async () => {
     const { screen, answers } = await openTwoQuestions();
     const text = 'Which runtime?';
