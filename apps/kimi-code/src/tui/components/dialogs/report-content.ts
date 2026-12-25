@@ -20,6 +20,7 @@ import {
   type BoosterWalletInfo,
   type ManagedUsageReport,
 } from '#/tui/components/messages/usage-panel';
+import { t, type LocalizedText } from '#/tui/i18n';
 import type { ColorToken } from '#/tui/theme';
 import type { ManagedWorkspaceSummary } from '#/tui/types';
 import {
@@ -68,10 +69,10 @@ export type StatusReportView = Omit<
 
 type McpRowState = McpServerInfo['status'] | 'reconnecting';
 
-const MCP_ROW_LABEL: Record<McpRowState, string> = {
+const MCP_ROW_LABEL: Record<McpRowState, LocalizedText> = {
   ...MCP_STATUS_LABEL,
-  pending: 'connecting',
-  reconnecting: 'reconnecting',
+  pending: { en: 'connecting', zh: '连接中' },
+  reconnecting: { en: 'reconnecting', zh: '重新连接中' },
 };
 
 const MCP_ROW_TONE: Record<McpRowState, ColorToken> = {
@@ -149,7 +150,7 @@ export function mcpReportContent(fetched: Fetched<readonly McpServerRow[]>, reco
   }
   const states = servers.map((server) => mcpRowState(server, reconnectingAll));
   const nameWidth = widest('Name', servers.map((server) => server.name));
-  const statusWidth = widest('Status', Object.values(MCP_ROW_LABEL).map((label) => `  ${label}`));
+  const statusWidth = widest('Status', Object.values(MCP_ROW_LABEL).map((label) => `  ${t(label)}`));
   const transportWidth = widest('Transport', servers.map((server) => server.transport));
   const rows: Element[] = [
     row(
@@ -161,7 +162,10 @@ export function mcpReportContent(fetched: Fetched<readonly McpServerRow[]>, reco
   ];
   servers.forEach((server, index) => {
     const state = states[index]!;
-    const status = line(...mcpStatusIcon(state), span(MCP_ROW_LABEL[state], MCP_ROW_TONE[state]));
+    const status = line(
+      ...mcpStatusIcon(state),
+      span(t(MCP_ROW_LABEL[state]), MCP_ROW_TONE[state]),
+    );
     Object.assign(status.style, { width: statusWidth, flexShrink: 0 });
     rows.push(
       row(
@@ -217,7 +221,7 @@ function mcpSummary(servers: readonly McpServerInfo[], states: readonly McpRowSt
     0,
   );
   const parts = MCP_SUMMARY_ORDER.filter((state) => (counts.get(state) ?? 0) > 0).map(
-    (state) => `${String(counts.get(state))} ${MCP_ROW_LABEL[state]}`,
+    (state) => `${String(counts.get(state))} ${t(MCP_ROW_LABEL[state])}`,
   );
   const waiting = (counts.get('pending') ?? 0) + (counts.get('reconnecting') ?? 0) > 0;
   const tally = waiting && (counts.get('connected') ?? 0) === 0 ? [] : [formatToolsAvailable(tools)];

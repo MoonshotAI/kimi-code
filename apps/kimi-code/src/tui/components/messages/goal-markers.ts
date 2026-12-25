@@ -5,8 +5,10 @@ import type { GoalChange } from '@moonshot-ai/kimi-code-sdk';
 import { indented, multiLine, singleLine, span } from '#/tui/components/dialogs/dialog-elements';
 import { inlineHint } from '#/tui/components/dialogs/key-hints';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import type { ColorToken } from '#/tui/theme';
+import { wrapWords } from '#/tui/utils/text-width';
 
 const HEAD_INDENT = '  ';
 const DETAIL_INDENT = '    ';
@@ -95,7 +97,7 @@ export class GoalMarkerComponent extends Box implements DomComponent {
     }
     const out = [`${this.indent}${dot} ${head}`];
     const wrapWidth = Math.max(20, width - DETAIL_INDENT.length);
-    for (const line of wrap(this.detail!, wrapWidth)) {
+    for (const line of wrapWords(this.detail!, wrapWidth)) {
       out.push(DETAIL_INDENT + currentTheme.fg('textDim', line));
     }
     return this.clampToWidth(out, width);
@@ -155,7 +157,7 @@ function markerSpec(
       case 'active':
         return prominentMarker(resumedHeadline(actor), 'primary');
       case 'blocked':
-        return { headline: 'Goal blocked', accentToken: 'warning' };
+        return { headline: t({ en: 'Goal blocked', zh: '目标已阻塞' }), accentToken: 'warning' };
       default:
         return null;
     }
@@ -179,18 +181,25 @@ function prominentMarker(headline: string, accentToken: ColorToken) {
 }
 
 function pausedHeadline(reason: string | undefined, actor: GoalMarkerActor | undefined): string {
-  if (reason === 'Paused after interruption') return "Goal paused due to user's interruption";
-  if (actor === 'user') return 'Goal paused by the user.';
-  if (reason?.startsWith('Paused ') === true) return `Goal ${lowercaseFirst(reason)}`;
-  if (reason !== undefined && reason.length > 0) return `Goal paused: ${reason}`;
-  if (actor === 'model') return 'Goal paused by the agent.';
-  return 'Goal paused';
+  if (reason === 'Paused after interruption')
+    return t({ en: "Goal paused due to user's interruption", zh: '你中断了输出，目标已暂停' });
+  if (actor === 'user') return t({ en: 'Goal paused by the user.', zh: '你暂停了目标。' });
+  if (reason?.startsWith('Paused ') === true) {
+    return t({
+      en: `Goal ${lowercaseFirst(reason)}`,
+      zh: `目标已暂停：${reason.replace(/^Paused (?:after )?/, '')}`,
+    });
+  }
+  if (reason !== undefined && reason.length > 0)
+    return t({ en: `Goal paused: ${reason}`, zh: `目标已暂停：${reason}` });
+  if (actor === 'model') return t({ en: 'Goal paused by the agent.', zh: 'Agent 暂停了目标。' });
+  return t({ en: 'Goal paused', zh: '目标已暂停' });
 }
 
 function resumedHeadline(actor: GoalMarkerActor | undefined): string {
-  if (actor === 'user') return 'Goal resumed by the user.';
-  if (actor === 'model') return 'Goal resumed by the agent.';
-  return 'Goal resumed';
+  if (actor === 'user') return t({ en: 'Goal resumed by the user.', zh: '你继续了目标。' });
+  if (actor === 'model') return t({ en: 'Goal resumed by the agent.', zh: 'Agent 继续了目标。' });
+  return t({ en: 'Goal resumed', zh: '目标已继续' });
 }
 
 function lowercaseFirst(text: string): string {
@@ -199,21 +208,4 @@ function lowercaseFirst(text: string): string {
 
 function collapseWhitespace(text: string): string {
   return text.replaceAll(/\s+/g, ' ').trim();
-}
-
-function wrap(text: string, width: number): string[] {
-  const words = collapseWhitespace(text).split(' ');
-  const lines: string[] = [];
-  let current = '';
-  for (const word of words) {
-    const candidate = current.length === 0 ? word : `${current} ${word}`;
-    if (candidate.length > width && current.length > 0) {
-      lines.push(current);
-      current = word;
-    } else {
-      current = candidate;
-    }
-  }
-  if (current.length > 0) lines.push(current);
-  return lines.length > 0 ? lines : [''];
 }

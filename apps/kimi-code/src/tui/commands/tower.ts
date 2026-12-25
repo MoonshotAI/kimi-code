@@ -1,5 +1,7 @@
 import type { Session } from '@moonshot-ai/kimi-code-sdk';
 
+import { t } from '#/tui/i18n';
+
 import { TOWER_TEARDOWN_PROMPT } from '../constant/kimi-tui';
 import { formatErrorMessage } from '../utils/event-payload';
 import type { SlashCommandHost } from './dispatch';
@@ -21,9 +23,17 @@ export async function handleTowerCommand(host: SlashCommandHost, args: string): 
     if (session === undefined) return;
     try {
       const [title, ...rest] = (await session.getTowerStatus()).split('\n');
-      host.showNotice(title ?? 'Tower status', rest.length > 0 ? rest.join('\n') : undefined);
+      host.showNotice(
+        title ?? t({ en: 'Tower status', zh: 'Tower 状态' }),
+        rest.length > 0 ? rest.join('\n') : undefined,
+      );
     } catch (error) {
-      host.showError(`Failed to read tower status: ${formatErrorMessage(error)}`);
+      host.showError(
+        t({
+          en: `Failed to read tower status: ${formatErrorMessage(error)}`,
+          zh: `读取 Tower 状态失败：${formatErrorMessage(error)}`,
+        }),
+      );
     }
     return;
   }
@@ -38,17 +48,30 @@ export async function handleTowerCommand(host: SlashCommandHost, args: string): 
 async function startTowerWithBase(host: SlashCommandHost, base: string): Promise<void> {
   const wasActive = host.state.appState.towerMode;
   if (!(await setTowerMode(host, true, base))) return;
-  host.showNotice(wasActive ? `Tower base: ${base}` : `Tower mode: ON (base: ${base})`);
+  host.showNotice(
+    wasActive
+      ? t({ en: `Tower base: ${base}`, zh: `Tower 基准分支：${base}` })
+      : t({ en: `Tower mode: ON (base: ${base})`, zh: `Tower 模式：开启（基准分支：${base}）` }),
+  );
 }
 
 async function applyTowerMode(host: SlashCommandHost, enabled: boolean): Promise<void> {
   const wasActive = host.state.appState.towerMode;
   if (!(await setTowerMode(host, enabled))) return;
   if (wasActive === enabled) {
-    host.showStatus(`Tower mode is already ${enabled ? 'on' : 'off'}.`);
+    host.showStatus(
+      t({
+        en: `Tower mode is already ${enabled ? 'on' : 'off'}.`,
+        zh: enabled ? 'Tower 模式已经是开启状态。' : 'Tower 模式已经是关闭状态。',
+      }),
+    );
     return;
   }
-  host.showNotice(enabled ? 'Tower mode: ON' : 'Tower mode: OFF');
+  host.showNotice(
+    enabled
+      ? t({ en: 'Tower mode: ON', zh: 'Tower 模式：开启' })
+      : t({ en: 'Tower mode: OFF', zh: 'Tower 模式：关闭' }),
+  );
 }
 
 async function setTowerMode(
@@ -66,8 +89,11 @@ async function setTowerMode(
       host.setAppState({ towerMode: effective });
       host.showError(
         enabled
-          ? 'Tower mode could not be enabled — another session owns this workspace tower, or the experiment is off / was just turned on and needs a restart.'
-          : 'Tower mode could not be disabled.',
+          ? t({
+              en: 'Tower mode could not be enabled — another session owns this workspace tower, or the experiment is off / was just turned on and needs a restart.',
+              zh: '无法开启 Tower 模式：可能另一个会话正在使用这个工作区的 Tower，或者实验性功能没有开启（刚开启时需要重启）。',
+            })
+          : t({ en: 'Tower mode could not be disabled.', zh: '无法关闭 Tower 模式。' }),
       );
       return false;
     }
@@ -84,7 +110,12 @@ async function setTowerMode(
     return true;
   } catch (error) {
     host.showError(
-      `Failed to ${enabled ? 'enable' : 'disable'} tower mode: ${formatErrorMessage(error)}`,
+      t({
+        en: `Failed to ${enabled ? 'enable' : 'disable'} tower mode: ${formatErrorMessage(error)}`,
+        zh: enabled
+          ? `开启 Tower 模式失败：${formatErrorMessage(error)}`
+          : `关闭 Tower 模式失败：${formatErrorMessage(error)}`,
+      }),
     );
     return false;
   }

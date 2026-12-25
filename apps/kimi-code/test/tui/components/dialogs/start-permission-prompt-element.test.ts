@@ -7,6 +7,7 @@ import {
   type GoalStartPermissionChoice,
   type GoalStartPermissionPromptOptions,
 } from '#/tui/components/dialogs/goal-start-permission-prompt';
+import { setLocale } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import { darkColors, lightColors } from '#/tui/theme/colors';
 
@@ -122,6 +123,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setLocale('en');
   copies.length = 0;
   vi.useRealTimers();
   chalk.level = chalkLevel;
@@ -141,6 +143,25 @@ describe('StartPermissionPromptComponent on the new host', () => {
     ]);
     expect(picked).toEqual(['cancel']);
     await expectSameAsLines({ mode: 'yolo' }, [key(DOWN), key(DOWN)]);
+  });
+
+  it('makes the names of the permission modes stand out in Chinese, the same way in both renderers', async () => {
+    setLocale('zh');
+    const lines = new GoalStartPermissionPromptComponent(goalOptions({ mode: 'manual' }))
+      .render(80)
+      .join('\n');
+    for (const name of ['始终询问', '必要时询问']) {
+      expect(lines).toContain(currentTheme.boldFg('textStrong', name));
+    }
+
+    await expectSameBothWays<GoalStartPermissionChoice>(
+      (record, linesOnly) => {
+        const all = goalOptions({ mode: 'manual' }, record);
+        return linesOnly ? new LineGoalPrompt(all) : new GoalStartPermissionPromptComponent(all);
+      },
+      [key(DOWN), key(DOWN)],
+      WIDE,
+    );
   });
 
   it('offers to scroll a notice taller than its rows and scrolls it, as the lines did', async () => {

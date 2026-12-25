@@ -5,10 +5,12 @@ import type { GoalSnapshot, GoalStatus } from '@moonshot-ai/kimi-code-sdk';
 import { multiLine } from '#/tui/components/dialogs/dialog-elements';
 import { MESSAGE_INDENT, WIDTH_BEFORE_LAYOUT } from '#/tui/constant/rendering';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import type { ColorToken } from '#/tui/theme';
+import { padEndToWidth } from '#/tui/utils/text-width';
 import { formatTokenCount } from '#/utils/usage/usage-format';
-import { formatGoalElapsed } from './goal-format';
+import { formatGoalElapsed, goalStatusName } from './goal-format';
 import { renderUsagePanel, styledPanelLine, UsagePanelComponent, type PanelPart } from './usage-panel';
 
 const WRAP_WIDTH = 72;
@@ -64,13 +66,18 @@ class GoalLifecycleMessage extends Box implements DomComponent {
 
 export class GoalSetMessageComponent extends GoalLifecycleMessage {
   constructor() {
-    super('Goal set');
+    super(t({ en: 'Goal set', zh: '目标已设定' }));
   }
 }
 
 export class UpcomingGoalAddedMessageComponent extends GoalLifecycleMessage {
   constructor() {
-    super('Upcoming goal added. It will start after the current goal is complete.');
+    super(
+      t({
+        en: 'Upcoming goal added. It will start after the current goal is complete.',
+        zh: '已添加后续目标，当前目标完成后自动开始。',
+      }),
+    );
   }
 }
 
@@ -164,7 +171,8 @@ function goalPanelWrapWidth(width: number): number {
 }
 
 export function goalPanelTitle(goal: GoalSnapshot): string {
-  return ` Goal · ${goal.status} `;
+  const status = goalStatusName(goal.status);
+  return t({ en: ` Goal · ${status} `, zh: ` 目标 · ${status} ` });
 }
 
 export function buildGoalReportLines(goal: GoalSnapshot, wrapWidth: number = WRAP_WIDTH): string[] {
@@ -197,23 +205,35 @@ function goalReportParts(goal: GoalSnapshot, wrapWidth: number): PanelPart[][] {
   lines.push([]);
 
   const row = (label: string, ...parts: PanelPart[]): PanelPart[] => [
-    muted(label.padEnd(LABEL_WIDTH)),
+    muted(padEndToWidth(label, LABEL_WIDTH)),
     ...parts,
   ];
 
   if (showReason) {
-    const status: PanelPart = { text: goal.status, tone: statusColor };
-    lines.push(reason === undefined ? row('Status', status) : row('Status', status, muted(` — ${reason}`)));
+    const label = t({ en: 'Status', zh: '状态' });
+    const status: PanelPart = { text: goalStatusName(goal.status), tone: statusColor };
+    lines.push(
+      reason === undefined
+        ? row(label, status)
+        : row(label, status, muted(t({ en: ` — ${reason}`, zh: `：${reason}` }))),
+    );
   }
-  lines.push(row('Running', value(formatGoalElapsed(goal.wallClockMs))));
-  lines.push(row('Turns', value(`${goal.turnsUsed}`)));
+  lines.push(row(t({ en: 'Running', zh: '用时' }), value(formatGoalElapsed(goal.wallClockMs))));
+  lines.push(row(t({ en: 'Turns', zh: '轮次' }), value(`${goal.turnsUsed}`)));
   lines.push(row('Tokens', value(formatTokenCount(goal.tokensUsed))));
   if (!isComplete) {
     const stop = formatStopRow(goal);
     lines.push(
       stop !== null
-        ? row('Stop', value(stop))
-        : [muted('No stop condition — runs until evaluated complete.')],
+        ? row(t({ en: 'Stop', zh: '停止条件' }), value(stop))
+        : [
+            muted(
+              t({
+                en: 'No stop condition — runs until evaluated complete.',
+                zh: '没有停止条件，会一直运行到判定完成。',
+              }),
+            ),
+          ],
     );
   }
   return lines;
@@ -223,15 +243,30 @@ function formatStopRow(goal: GoalSnapshot): string | null {
   const { budget } = goal;
   const parts: string[] = [];
   if (budget.turnBudget !== null) {
-    parts.push(`after ${budget.turnBudget} turns (${goal.turnsUsed}/${budget.turnBudget})`);
+    parts.push(
+      t({
+        en: `after ${budget.turnBudget} turns (${goal.turnsUsed}/${budget.turnBudget})`,
+        zh: `满 ${budget.turnBudget} 轮（${goal.turnsUsed}/${budget.turnBudget}）`,
+      }),
+    );
   }
   if (budget.tokenBudget !== null) {
-    parts.push(`at ${formatTokenCount(budget.tokenBudget)} tokens`);
+    parts.push(
+      t({
+        en: `at ${formatTokenCount(budget.tokenBudget)} tokens`,
+        zh: `满 ${formatTokenCount(budget.tokenBudget)} tokens`,
+      }),
+    );
   }
   if (budget.wallClockBudgetMs !== null) {
-    parts.push(`after ${formatGoalElapsed(budget.wallClockBudgetMs)}`);
+    parts.push(
+      t({
+        en: `after ${formatGoalElapsed(budget.wallClockBudgetMs)}`,
+        zh: `满 ${formatGoalElapsed(budget.wallClockBudgetMs)}`,
+      }),
+    );
   }
-  return parts.length > 0 ? parts.join(', ') : null;
+  return parts.length > 0 ? parts.join(t({ en: ', ', zh: '，或' })) : null;
 }
 
 function statusToken(status: GoalStatus): ColorToken {

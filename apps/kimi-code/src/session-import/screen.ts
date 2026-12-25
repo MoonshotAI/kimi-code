@@ -25,9 +25,11 @@ import {
   spinnerLine,
   type SpinnerLine,
 } from '#/tui/components/dialogs/dialog-elements';
+import { t } from '#/tui/i18n';
 import { currentTheme, type ColorToken } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
 import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
+import { padEndToWidth } from '#/tui/utils/text-width';
 
 import {
   candidatesWithin,
@@ -87,7 +89,10 @@ interface ScreenElements {
 }
 
 function sessions(count: number): string {
-  return `${String(count)} session${count === 1 ? '' : 's'}`;
+  return t({
+    en: `${String(count)} session${count === 1 ? '' : 's'}`,
+    zh: `${String(count)} 个会话`,
+  });
 }
 
 function errorMessage(error: unknown): string {
@@ -180,10 +185,13 @@ export class ImportSessionsScreenComponent extends ElementDialog<ScreenElements>
 
   private title(): string {
     return this.phase === 'importing'
-      ? 'Importing sessions'
+      ? t({ en: 'Importing sessions', zh: '正在导入会话' })
       : this.phase === 'done' || this.phase === 'failed'
-        ? 'Session import'
-        : 'Import sessions from Claude Code and Codex';
+        ? t({ en: 'Session import', zh: '导入会话' })
+        : t({
+            en: 'Import sessions from Claude Code and Codex',
+            zh: '从 Claude Code 和 Codex 导入会话',
+          });
   }
 
   private body(colors: ColorPalette): string[] {
@@ -203,18 +211,25 @@ export class ImportSessionsScreenComponent extends ElementDialog<ScreenElements>
   }
 
   private busyText(): string {
-    if (this.phase === 'scanning') return 'Scanning Claude Code and Codex sessions…';
+    if (this.phase === 'scanning')
+      return t({
+        en: 'Scanning Claude Code and Codex sessions…',
+        zh: '正在扫描 Claude Code 和 Codex 的会话…',
+      });
     const progress = this.progress;
     return progress === undefined
-      ? 'Preparing…'
+      ? t({ en: 'Preparing…', zh: '正在准备…' })
       : `${String(progress.index + 1)}/${String(progress.total)} · ${basename(progress.candidate.cwd)} (${SOURCE_LABELS[progress.candidate.source]})`;
   }
 
   private busyNote(): string {
-    if (this.phase === 'scanning') return 'esc cancel';
+    if (this.phase === 'scanning') return t({ en: 'esc cancel', zh: 'esc 取消' });
     return this.stopRequested
-      ? 'Stopping after the current session…'
-      : 'esc stops after the current session; imported sessions are kept';
+      ? t({ en: 'Stopping after the current session…', zh: '当前会话导入完就停止…' })
+      : t({
+          en: 'esc stops after the current session; imported sessions are kept',
+          zh: 'esc 会在当前会话导入完后停止，已导入的会话会保留',
+        });
   }
 
   private chooseBody(colors: ColorPalette): string[] {
@@ -223,7 +238,7 @@ export class ImportSessionsScreenComponent extends ElementDialog<ScreenElements>
     const lines = this.choices().map((choice, index) => {
       const selected = index === this.selectedIndex;
       const pointer = chalk.hex(selected ? colors.primary : colors.textDim)(`  ${selected ? '❯' : ' '} `);
-      const label = (selected ? chalk.hex(colors.primary).bold : text)(choice.label.padEnd(CHOICE_LABEL_WIDTH));
+      const label = (selected ? chalk.hex(colors.primary).bold : text)(padEndToWidth(choice.label, CHOICE_LABEL_WIDTH));
       const count = this.choiceCount(choice);
       return count === undefined ? pointer + label : pointer + label + muted(count);
     });
@@ -234,79 +249,171 @@ export class ImportSessionsScreenComponent extends ElementDialog<ScreenElements>
     const alreadyImported = this.scan?.alreadyImported ?? 0;
     const missingFolder = this.scan?.missingFolder ?? 0;
     return [
-      ...(alreadyImported > 0 ? [`${String(alreadyImported)} already imported`] : []),
-      ...(missingFolder > 0 ? [`${String(missingFolder)} with a missing project folder`] : []),
+      ...(alreadyImported > 0
+        ? [
+            t({
+              en: `${String(alreadyImported)} already imported`,
+              zh: `${String(alreadyImported)} 个已导入`,
+            }),
+          ]
+        : []),
+      ...(missingFolder > 0
+        ? [
+            t({
+              en: `${String(missingFolder)} with a missing project folder`,
+              zh: `${String(missingFolder)} 个找不到项目目录`,
+            }),
+          ]
+        : []),
     ];
   }
 
   private chooseIntro(): string {
-    if (this.count(LONGEST_WINDOW_DAYS) > 0) return 'Sessions are converted locally; source files are not changed.';
+    if (this.count(LONGEST_WINDOW_DAYS) > 0)
+      return t({
+        en: 'Sessions are converted locally; source files are not changed.',
+        zh: '会话在本地转换，不会修改源文件。',
+      });
     const notCounted = this.notCounted();
-    const reasons = notCounted.length > 0 ? ` ${notCounted.join(', ')}.` : '';
-    return `No sessions from the last ${String(LONGEST_WINDOW_DAYS)} days to import.${reasons}`;
+    if (notCounted.length === 0) {
+      return t({
+        en: `No sessions from the last ${String(LONGEST_WINDOW_DAYS)} days to import.`,
+        zh: `最近 ${String(LONGEST_WINDOW_DAYS)} 天没有可导入的会话。`,
+      });
+    }
+    return t({
+      en: `No sessions from the last ${String(LONGEST_WINDOW_DAYS)} days to import. ${notCounted.join(', ')}.`,
+      zh: `最近 ${String(LONGEST_WINDOW_DAYS)} 天没有可导入的会话（${notCounted.join('，')}）。`,
+    });
   }
 
   private chooseFooter(): string[] {
-    if (this.count(LONGEST_WINDOW_DAYS) === 0) return ['enter close'];
+    if (this.count(LONGEST_WINDOW_DAYS) === 0) return [t({ en: 'enter close', zh: 'enter 关闭' })];
     const recent = candidatesWithin(this.scan!, LONGEST_WINDOW_DAYS, this.options.now);
     const bySource = (['claude-code', 'codex'] as const)
       .map((source) => [SOURCE_LABELS[source], recent.filter((candidate) => candidate.source === source).length] as const)
       .filter(([, count]) => count > 0)
       .map(([label, count]) => `${label} ${String(count)}`);
     const notCounted = this.notCounted();
-    const summary = [...bySource, ...(notCounted.length > 0 ? [`not counted: ${notCounted.join(', ')}`] : [])];
-    return [summary.join(' · '), '↑/↓ move · enter select · esc cancel'];
+    const summary = [
+      ...bySource,
+      ...(notCounted.length > 0
+        ? [
+            t({
+              en: `not counted: ${notCounted.join(', ')}`,
+              zh: `未计入：${notCounted.join('，')}`,
+            }),
+          ]
+        : []),
+    ];
+    return [
+      summary.join(' · '),
+      t({ en: '↑/↓ move · enter select · esc cancel', zh: '↑/↓ 移动 · enter 确认 · esc 取消' }),
+    ];
   }
 
   private choiceCount(choice: Choice): string | undefined {
     if (choice.days === undefined) return undefined;
     const count = this.count(choice.days);
-    const limit = count > IMPORT_BATCH_LIMIT ? ` · newest ${String(IMPORT_BATCH_LIMIT)} this run` : '';
+    const limit =
+      count > IMPORT_BATCH_LIMIT
+        ? t({
+            en: ` · newest ${String(IMPORT_BATCH_LIMIT)} this run`,
+            zh: ` · 本次导入最新的 ${String(IMPORT_BATCH_LIMIT)} 个`,
+          })
+        : '';
     return `${sessions(count)}${limit}`;
   }
 
   private resultRows(): ScreenRow[] {
     if (this.phase === 'failed') {
+      const reason = this.failure ?? t({ en: 'unknown error', zh: '未知错误' });
       return [
-        { text: ` Import failed: ${this.failure ?? 'unknown error'}`, tone: 'error' },
+        { text: t({ en: ` Import failed: ${reason}`, zh: ` 导入失败：${reason}` }), tone: 'error' },
         undefined,
-        { text: ' enter close', tone: 'textMuted' },
+        { text: t({ en: ' enter close', zh: ' enter 关闭' }), tone: 'textMuted' },
       ];
     }
     const report = this.report!;
     const headline = report.stopped
-      ? `Import stopped. Imported ${sessions(report.imported.length)}.`
+      ? t({
+          en: `Import stopped. Imported ${sessions(report.imported.length)}.`,
+          zh: `已停止导入，导入了 ${sessions(report.imported.length)}。`,
+        })
       : report.imported.length > 0
-        ? `Imported ${sessions(report.imported.length)}.`
-        : 'No sessions were imported.';
+        ? t({
+            en: `Imported ${sessions(report.imported.length)}.`,
+            zh: `已导入 ${sessions(report.imported.length)}。`,
+          })
+        : t({ en: 'No sessions were imported.', zh: '没有导入任何会话。' });
     const skipped = [
-      [report.missingFolder, 'with a missing project folder'],
-      [report.inUse, 'still in use (run the import again later)'],
-      [report.unsupported, 'forked or restarted in Codex (not supported yet)'],
-      [report.empty, 'without a prompt'],
-      [report.alreadyImported, 'already imported'],
+      [report.missingFolder, t({ en: 'with a missing project folder', zh: '个找不到项目目录' })],
+      [
+        report.inUse,
+        t({
+          en: 'still in use (run the import again later)',
+          zh: '个仍在使用中（稍后再导入一次）',
+        }),
+      ],
+      [
+        report.unsupported,
+        t({
+          en: 'forked or restarted in Codex (not supported yet)',
+          zh: '个在 Codex 中 fork 或重新开始过（暂不支持）',
+        }),
+      ],
+      [report.empty, t({ en: 'without a prompt', zh: '个没有提示词' })],
+      [report.alreadyImported, t({ en: 'already imported', zh: '个已导入过' })],
     ] as const;
     const skippedTotal = skipped.reduce((total, [count]) => total + count, 0);
     const lines: ScreenRow[] = [{ text: ` ${headline}`, tone: report.imported.length > 0 ? 'success' : 'text' }];
     if (skippedTotal > 0) {
-      lines.push({ text: ` Skipped ${String(skippedTotal)}:`, tone: 'text' });
+      lines.push({
+        text: t({
+          en: ` Skipped ${String(skippedTotal)}:`,
+          zh: ` 已跳过 ${String(skippedTotal)} 个：`,
+        }),
+        tone: 'text',
+      });
       for (const [count, reason] of skipped) {
         if (count > 0) lines.push({ text: `   ${String(count)} ${reason}`, tone: 'textMuted' });
       }
     }
     if (report.failed.length > 0) {
-      lines.push({ text: ` Failed ${String(report.failed.length)}:`, tone: 'warning' });
+      lines.push({
+        text: t({
+          en: ` Failed ${String(report.failed.length)}:`,
+          zh: ` 失败 ${String(report.failed.length)} 个：`,
+        }),
+        tone: 'warning',
+      });
       for (const failure of report.failed.slice(0, MAX_LISTED_FAILURES)) {
         lines.push({ text: `   ${basename(failure.path)}: ${failure.message}`, tone: 'textMuted' });
       }
       if (report.failed.length > MAX_LISTED_FAILURES) {
-        lines.push({ text: `   and ${String(report.failed.length - MAX_LISTED_FAILURES)} more`, tone: 'textMuted' });
+        lines.push({
+          text: t({
+            en: `   and ${String(report.failed.length - MAX_LISTED_FAILURES)} more`,
+            zh: `   还有 ${String(report.failed.length - MAX_LISTED_FAILURES)} 个`,
+          }),
+          tone: 'textMuted',
+        });
       }
     }
     if (report.imported.length > 0) {
-      lines.push(undefined, { text: ' Find them with /sessions; ctrl+a shows all projects.', tone: 'textMuted' });
+      lines.push(undefined, {
+        text: t({
+          en: ' Find them with /sessions; ctrl+a shows all projects.',
+          zh: ' 用 /sessions 查看，按 ctrl+a 显示所有项目。',
+        }),
+        tone: 'textMuted',
+      });
     }
-    return [...lines, undefined, { text: ' enter close', tone: 'textMuted' }];
+    return [
+      ...lines,
+      undefined,
+      { text: t({ en: ' enter close', zh: ' enter 关闭' }), tone: 'textMuted' },
+    ];
   }
 
   protected createElements(): ScreenElements {
@@ -386,8 +493,14 @@ export class ImportSessionsScreenComponent extends ElementDialog<ScreenElements>
   }
 
   private choices(): Choice[] {
-    if (this.count(LONGEST_WINDOW_DAYS) === 0) return [{ label: 'Close' }];
-    return [...IMPORT_WINDOW_DAYS.map((days) => ({ label: `Last ${String(days)} days`, days })), { label: 'Cancel' }];
+    if (this.count(LONGEST_WINDOW_DAYS) === 0) return [{ label: t({ en: 'Close', zh: '关闭' }) }];
+    return [
+      ...IMPORT_WINDOW_DAYS.map((days) => ({
+        label: t({ en: `Last ${String(days)} days`, zh: `最近 ${String(days)} 天` }),
+        days,
+      })),
+      { label: t({ en: 'Cancel', zh: '取消' }) },
+    ];
   }
 
   private count(days: number): number {
