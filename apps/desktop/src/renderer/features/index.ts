@@ -125,7 +125,6 @@ export { openPastedTextDialog, usePastedTextStats } from './dialogs/pastedTextDi
 export { default as ModelSwitchConfirmDialog } from './dialogs/ModelSwitchConfirmDialog.vue';
 export { default as SearchSessionsDialog } from './dialogs/SearchSessionsDialog.vue';
 export { default as WorkspaceEditDialog } from './dialogs/WorkspaceEditDialog.vue';
-export { default as MobileTopBar } from './mobile/MobileTopBar.vue';
 export { default as AddProviderPage } from './settings/AddProviderPage.vue';
 export { default as BrowserTabTitleSetting } from './settings/BrowserTabTitleSetting.vue';
 export { default as FontSettingsPage } from './settings/FontSettingsPage.vue';

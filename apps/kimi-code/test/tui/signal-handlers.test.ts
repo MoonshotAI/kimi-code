@@ -155,7 +155,7 @@ describe('KimiTUI signal handlers', () => {
     expect(exitSpy).toHaveBeenCalledWith(129);
   });
 
-  it('registers SIGTERM, SIGINT, SIGHUP, and SIGCONT on POSIX, only SIGTERM and SIGINT on Windows', () => {
+  it('registers SIGTERM, SIGINT and SIGHUP on every platform, and SIGCONT only on POSIX', () => {
     Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
     const posix = makeDriver();
     const posixCaptured = captureHandlers(posix.driver);
@@ -171,7 +171,7 @@ describe('KimiTUI signal handlers', () => {
     const winCaptured = captureHandlers(win.driver);
     expect(winCaptured.signalHandlers.has('SIGTERM')).toBe(true);
     expect(winCaptured.signalHandlers.has('SIGINT')).toBe(true);
-    expect(winCaptured.signalHandlers.has('SIGHUP')).toBe(false);
+    expect(winCaptured.signalHandlers.has('SIGHUP')).toBe(true);
     expect(winCaptured.signalHandlers.has('SIGCONT')).toBe(false);
     winCaptured.restore();
     win.driver.unregisterSignalHandlers();

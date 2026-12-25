@@ -400,7 +400,13 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
         changedMessages.add(messageIndex);
       }
     }
-    this.applyMediaBudget(slots, budgetEntries, changedMessages, maxVideoDurationSeconds);
+    this.applyMediaBudget(
+      slots,
+      budgetEntries,
+      changedMessages,
+      maxVideoDurationSeconds,
+      request.attributes?.kind === 'compaction',
+    );
     if (changedMessages.size === 0) return messages;
     return messages.map((message, index) =>
       changedMessages.has(index) ? { ...message, content: slots[index]!.flat() } : message,
@@ -473,6 +479,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     entries: readonly MediaBudgetEntry[],
     changedMessages: Set<number>,
     maxVideoDurationSeconds?: number,
+    suppressWarnings = false,
   ): void {
     if (entries.length === 0) return;
     const omit = (
@@ -493,8 +500,8 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     }
     let total = 0;
     for (const bytes of pending.values()) total += bytes;
-    const droppedNow = new Set<string>();
     if (total > REQUEST_MEDIA_BUDGET_BYTES) {
+      const droppedNow = new Set<string>();
       for (const [key, bytes] of pending) {
         if (total <= REQUEST_MEDIA_BUDGET_LOW_BYTES) break;
         if (bytes === 0) continue;
@@ -519,41 +526,29 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
           if (videoTotal <= videoLimit) break;
           if (dropped.has(entry.key) || entry.videoSeconds <= 0) continue;
           omit(entry, videoDurationOmittedText(maxVideoDurationSeconds, entry.label));
-          if (!this.videoBudgetWarned.has(entry.key)) newVideoDrops.push(entry);
-          this.videoBudgetWarned.add(entry.key);
+          if (!suppressWarnings && !this.videoBudgetWarned.has(entry.key)) {
+            newVideoDrops.push(entry);
+            this.videoBudgetWarned.add(entry.key);
+          }
           videoTotal -= entry.videoSeconds;
         }
       }
     }
-    if (droppedNow.size === 0 && newVideoDrops.length === 0) return;
+    if (newVideoDrops.length === 0 || maxVideoDurationSeconds === undefined) return;
 
-    const warnings: string[] = [];
-    if (droppedNow.size > 0) {
-      const hasNoSavedPath = entries.some(
-        (entry) => droppedNow.has(entry.key) && entry.label.path === undefined,
-      );
-      warnings.push(
-        `Conversation media exceeded the ${String(REQUEST_MEDIA_BUDGET_BYTES / (1024 * 1024))} MB ` +
-          `per-request budget; ${String(droppedNow.size)} older media item(s) were omitted` +
-          (hasNoSavedPath ? '.' : ' and remain available at their saved paths.'),
-      );
-    }
-    if (newVideoDrops.length > 0 && maxVideoDurationSeconds !== undefined) {
-      const hasNoSavedPath = newVideoDrops.some((entry) => entry.label.path === undefined);
-      warnings.push(
-        `Conversation videos exceeded the ${String(maxVideoDurationSeconds)}s per-request total duration limit; ` +
-          `${String(newVideoDrops.length)} video(s) were omitted` +
-          (hasNoSavedPath
-            ? '.'
-            : ' and remain available at their saved paths; trim or split long videos into shorter clips.'),
-      );
-    }
+    const hasNoSavedPath = newVideoDrops.some((entry) => entry.label.path === undefined);
+    const message =
+      `Conversation videos exceeded the ${String(maxVideoDurationSeconds)}s per-request total duration limit; ` +
+      `${String(newVideoDrops.length)} video(s) were omitted` +
+      (hasNoSavedPath
+        ? '.'
+        : ' and remain available at their saved paths; trim or split long videos into shorter clips.');
     try {
       void this.dispatcher.dispatch(
         new WarningIssued({
           agentId: this.scopeContext.agentId,
           code: 'media-budget-exceeded',
-          message: warnings.join(' '),
+          message,
         }),
       );
     } catch {

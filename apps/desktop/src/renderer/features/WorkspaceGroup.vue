@@ -18,8 +18,6 @@ const props = defineProps<{
   renamingId: string | null;
   renameValue: string;
   renameInputRef: Ref<HTMLInputElement | null>;
-  pendingBySession: Record<string, { approvals: number; questions: number }>;
-  unreadBySession: Record<string, boolean>;
   wsMenuOpenId: string | null;
   sortable?: boolean;
   isCollapsed: (id: string) => boolean;
@@ -235,9 +233,6 @@ function onHeaderDragStart(event: DragEvent): void {
         :key="s.id"
         :session="s"
         :active="s.id === activeId"
-        :approval-count="pendingBySession[s.id]?.approvals ?? 0"
-        :question-count="pendingBySession[s.id]?.questions ?? 0"
-        :unread="unreadBySession[s.id] ?? false"
         :state-tag="props.stateTag"
         :draggable="renamingSessionId !== s.id"
         :data-session-id="s.id"
