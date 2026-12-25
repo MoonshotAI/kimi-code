@@ -109,6 +109,7 @@ describe('extension v1 minimalist flat manifest contract, CSP hardening, fail-cl
       'hooks:register',
       'commands:register',
       'mentions:register',
+      'providers:register',
       'plugins:manage',
     ]);
     for (const removed of [

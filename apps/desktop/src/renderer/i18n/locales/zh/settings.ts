@@ -226,6 +226,7 @@ export default {
     permScopeHooksRegister: '拦截与监听会话及工具生命周期事件',
     permScopeCommandsRegister: '在输入框注册 / 斜杠命令',
     permScopeMentionsRegister: "在输入框注册 {'@'} 引用数据源",
+    permScopeProvidersRegister: '在模型选择器中注册动态模型源与模型列表',
     permScopeChatRenderers: '定制聊天工具卡片与思考框快捷动作',
     permScopeLlmFast: '无密钥调用宿主轻量快速模型',
     permScopeExecutorRegister: '注册自定义执行器扩展',

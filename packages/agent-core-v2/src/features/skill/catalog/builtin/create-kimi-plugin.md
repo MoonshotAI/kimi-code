@@ -125,7 +125,7 @@ Kimi Code never executes plugin JavaScript directly inside the host `kap-server`
 
 1. **Tier 1 — Pure Web Sandbox Persistent Background (`"main"` eager background wake-up, no Node.js APIs)**:
    - `"main": "./dist/index.js"` runs inside an isolated opaque-origin `<iframe sandbox="allow-scripts">` browser environment with the `ctx.*` SDK (`ctx.fs` is physically confined to `~/.kimi-code/plugin-data/<plugin-id>/`; there is **no** `node:fs`, `child_process`, or Node.js built-in module access in `dist/index.js`).
-   - **Automatic background boot without opening UI**: As soon as a plugin declares `"activationEvents"` (`"onStartup"`, `"onSessionOpen"`, `"onToolCall"`, or `"onToolCall:<toolName>"`), or declares and the user approves **any** of `"tools:register"`, `"hooks:register"`, `"commands:register"`, or `"mentions:register"` in `permissions.scopes` — or declares top-level `"marketplaces"` together with `"main"` and an approved `"plugins:manage"` scope — the client automatically boots the hidden background sandbox when that activation condition occurs and runs `activate(ctx)` — the user does **not** need to open any plugin page or panel first or register a dummy slash command.
+   - **Automatic background boot without opening UI**: As soon as a plugin declares `"activationEvents"` (`"onStartup"`, `"onSessionOpen"`, `"onToolCall"`, or `"onToolCall:<toolName>"`), or declares and the user approves **any** of `"tools:register"`, `"hooks:register"`, `"commands:register"`, `"mentions:register"`, or `"providers:register"` in `permissions.scopes` — or declares top-level `"marketplaces"` together with `"main"` and an approved `"plugins:manage"` scope — the client automatically boots the hidden background sandbox when that activation condition occurs and runs `activate(ctx)` — the user does **not** need to open any plugin page or panel first or register a dummy slash command.
 
 2. **Tier 2A — Private Local Node.js Backend (Top-Level `"backend"` + `ctx.backend.call`, Never Exposed to LLM Tool Tables)**:
    - Declare `"backend"` at the top level of `kimi.plugin.json` as a relative `.js` / `.mjs` / `.cjs` module path inside the plugin root (no `..` traversal or out-of-root symlinks) or `{ "entry", "env"? }`:
@@ -199,6 +199,39 @@ Kimi Code never executes plugin JavaScript directly inside the host `kap-server`
   - `"hooks:register"`: Subscribe to lifecycle hooks (`ctx.hooks.on`, including `{ appendToolOutput }` on `PostToolUse`—appended after the full tool result without dropping content beyond the 2,000-character hook preview, subject to the engine's overall 50,000-character tool output cap—and bounded-await `{ additionalContext }` injection on `PostToolBatch`).
   - `"commands:register"`: Register runtime slash commands (`ctx.commands.register`).
   - `"mentions:register"`: Register `@` mention data sources (`ctx.composer.registerMention`).
+  - `"providers:register"`: Register or update in-memory dynamic model providers (`await ctx.providers.register(input)` -> `{ dispose() }` and `await ctx.providers.unregister(providerId)`) without writing to `config.toml`; registered models appear in the native model selector as `${provider.id}/${model.id}` and disappear automatically on disable, reload, or uninstall. Cannot override built-in `'kimi'` or static `config.toml` providers. Supports three `transport` kinds plus per-effort wire model folding (`supportEfforts` + `effortWireModels`):
+    - `transport: { kind: 'http', protocol: 'openai' | 'openai_responses' | 'anthropic' | 'google-genai', baseUrl, apiKey?, headers? }` — `baseUrl` (and any HTTP redirects) must match an approved origin in `permissions.network`.
+    - `transport: { kind: 'acp', command, args?, cwd?, env?, scrubEnv? }` — runs turns through Kimi Code's built-in ACP v1 runner (streaming thinking/text/tool cards into `wire.jsonl`, bridging `session/request_permission` and `session/cancel`); requires approved `trustLevel: "local-process"` (`"backend"`, `stdio` `mcpServers`, `"hooks"`, or top-level `"trustLevel": "local-process"`).
+    - `transport: { kind: 'backend', method, params? }` — streams turns directly through the plugin's declared top-level `"backend"` method `async method(turnReq, ctx, control)` (`turnReq` supplies `{ sessionId, turnId, providerId, modelId, wireModel, effort, cwd, workspaceRoot, permissionMode, resetSession, priorContextText, prompt, params }`, and `control` provides `{ signal, emit, requestApproval, requestQuestion }`); requires top-level `"backend"` and approved `trustLevel: "local-process"`.
+    ```js
+    const handle = await ctx.providers.register({
+      id: 'custom-llm-gateway',
+      name: 'Custom LLM Gateway',
+      transport: {
+        kind: 'acp',
+        command: 'sample-acp-agent',
+        args: ['--acp'],
+        scrubEnv: ['SAMPLE_AGENT_*']
+      },
+      models: [
+        {
+          id: 'model-pro',
+          name: 'Model Pro',
+          maxContextSize: 1048576,
+          capabilities: ['thinking', 'image_in'],
+          supportEfforts: ['low', 'medium', 'high', 'xhigh'],
+          defaultEffort: 'high',
+          effortWireModels: {
+            low: 'model-pro-low',
+            medium: 'model-pro-medium',
+            high: 'model-pro-high',
+            xhigh: 'model-pro-xhigh'
+          }
+        }
+      ]
+    });
+    ctx.subscriptions.push(handle);
+    ```
   - `"plugins:manage"`: Query installed plugins, listen for changes, open details, reload, export sanitized `.zip` plugin packages, register custom marketplace tab views, or trigger guarded `.zip` / directory installation (`ctx.plugins`, `ctx.ui.registerMarketplacePage`).
 - **`marketplaces`** (optional, requires `"plugins:manage"`): Add team plugin sources as top-level tabs inside **Extensions** (alongside **Marketplace** and **Installed**). Each item is `{ "id", "title", "url", "page"? }`; `url` is an `http://` or `https://` JSON index without credentials:
 
@@ -348,7 +381,7 @@ All three UI locations (`pages`, `panels`, `sessionCards`) share **one unified m
 - **Environment, Runtime & Guarded Plugin Catalog APIs**:
   - `ctx.env.get()` / `ctx.env.onChange(cb)`, `ctx.onDeepLink(cb)`, `ctx.openExternal(url)`, `ctx.clipboard.{readText, writeText}`.
   - `ctx.settings.{get, set, onChange}`, `ctx.permissions.contains(query)`.
-  - `ctx.tools.register({ name, description, parameters, disclosure?: 'inline' | 'deferred', title?(args), execute(args, context) })` (`disclosure` defaults to `'deferred'`; `'inline'` enters the first-turn inline tool baseline when registered before session start), `ctx.hooks.on`, `ctx.commands.register`, `ctx.composer.{registerMention, insertReference}`, `ctx.backend.call(method, args?, { signal?, timeoutMs? })`, `ctx.mcp.callTool`.
+  - `ctx.tools.register({ name, description, parameters, disclosure?: 'inline' | 'deferred', title?(args), execute(args, context) })` (`disclosure` defaults to `'deferred'`; `'inline'` enters the first-turn inline tool baseline when registered before session start), `ctx.hooks.on`, `ctx.commands.register`, `ctx.composer.{registerMention, insertReference}`, `ctx.providers.{register, unregister}`, `ctx.backend.call(method, args?, { signal?, timeoutMs? })`, `ctx.mcp.callTool`.
   - `ctx.plugins.{list, onChange, install, reload, openDetails, exportPackage}` (requires `"plugins:manage"`):
     - `ctx.plugins.install({ source })`: Prompts with the native host confirmation dialog on first-time installs, upgrades that request new permissions / `local-process` trust / added MCP servers or hooks, or upgrades that overwrite `locallyModified: true` (or ahead local versions); already-installed plugins with zero new permissions and no local divergence upgrade smoothly in place without a redundant confirmation modal.
     - `ctx.plugins.exportPackage(pluginId, { save? })` (or `{ pluginId, save? }`): Packages the target installed plugin's code root into a sanitized `.zip` archive (`{ pluginId, version, fileName, zipBase64, sizeBytes, saved? }`, `20 MB` cap), automatically excluding `.git`, `node_modules`, `.DS_Store`, `.env` / `.env.*` (keeping `.env.example`), and out-of-root symlinks while never reading `~/.kimi-code/plugin-data/<id>` or `ui-secrets.json`. Passing `{ save: true }` opens the native Save As flow immediately.

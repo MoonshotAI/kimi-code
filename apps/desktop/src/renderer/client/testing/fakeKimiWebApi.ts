@@ -128,6 +128,8 @@ function emptyDaemon(): KimiWebApi {
     reportPluginDiagnostic: async () => ({ ok: true }),
     callPluginMcpTool: () => notScripted('callPluginMcpTool'),
     callPluginBackend: () => notScripted('callPluginBackend'),
+    registerPluginProvider: () => notScripted('registerPluginProvider'),
+    unregisterPluginProvider: async () => ({ ok: true, removed: false }),
     pluginNetFetch: () => notScripted('pluginNetFetch'),
     getPluginAssetUrl: (assetToken, assetPath) =>
       `http://localhost/api/v1/plugin-assets/${encodeURIComponent(assetToken)}/${assetPath.replace(/^\/+/, '')}`,

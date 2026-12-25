@@ -1,5 +1,5 @@
 ---
-"@moonshot-ai/klient": patch
+"@moonshot-ai/klient": minor
 ---
 
-Add `workspace:files` and `workspace:git` plugin permission scopes, `activationEvents`, `marketplaces`, `interfaceLocales`, and `backend` metadata fields to the global plugin contract schemas.
+Add `workspace:files`, `workspace:git`, and `providers:register` plugin permission scopes, dynamic plugin provider contract types, and `activationEvents`, `marketplaces`, `interfaceLocales`, and `backend` metadata fields to the global plugin contract schemas.

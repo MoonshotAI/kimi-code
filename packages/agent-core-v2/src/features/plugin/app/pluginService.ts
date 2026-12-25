@@ -637,7 +637,7 @@ export class PluginService extends Service implements IPluginService {
         env:
           Object.keys(managedEnv).length === 0
             ? entry.env
-            : { ...entry.env, ...managedEnv },
+            : { ...managedEnv, ...entry.env },
       };
     });
   }

@@ -16,14 +16,92 @@ import { PLUGIN_BACKEND_RUNNER_SCRIPT } from './pluginBackendRunnerScript';
 import { normalizePluginId, type PluginBackendRuntimeEntry } from './types';
 import { IPluginUiGovernanceService } from './uiGovernance';
 
+export type ExternalHarnessStreamEvent =
+  | { readonly type: 'thought_delta'; readonly text: string }
+  | { readonly type: 'text_delta'; readonly text: string }
+  | {
+      readonly type: 'tool_start';
+      readonly toolCallId: string;
+      readonly toolName?: string;
+      readonly title?: string;
+      readonly kind?: string;
+      readonly input?: unknown;
+      readonly locations?: ReadonlyArray<{ readonly path: string; readonly line?: number }>;
+    }
+  | {
+      readonly type: 'tool_update';
+      readonly toolCallId: string;
+      readonly title?: string;
+      readonly status?: 'pending' | 'in_progress' | 'completed' | 'failed';
+      readonly outputText?: string;
+      readonly diff?: { readonly path: string; readonly oldText?: string; readonly newText: string };
+    }
+  | {
+      readonly type: 'tool_end';
+      readonly toolCallId: string;
+      readonly status?: 'completed' | 'failed';
+      readonly outputText?: string;
+      readonly isError?: boolean;
+    }
+  | {
+      readonly type: 'usage';
+      readonly inputTokens?: number;
+      readonly outputTokens?: number;
+      readonly cachedReadTokens?: number;
+      readonly cachedWriteTokens?: number;
+    };
+
+export interface BackendApprovalRequest {
+  readonly toolCallId?: string;
+  readonly toolName?: string;
+  readonly action?: string;
+  readonly description: string;
+  readonly command?: string;
+  readonly path?: string;
+  readonly cwd?: string;
+}
+
+export interface BackendApprovalResponse {
+  readonly approved: boolean;
+  readonly scope?: 'once' | 'session';
+  readonly reason?: string;
+}
+
+export interface BackendQuestionRequest {
+  readonly questions: ReadonlyArray<{
+    readonly question: string;
+    readonly header?: string;
+    readonly multiSelect?: boolean;
+    readonly options: ReadonlyArray<{ readonly label: string; readonly description?: string }>;
+  }>;
+}
+
+export interface BackendQuestionResponse {
+  readonly answers: Record<string, string>;
+  readonly dismissed?: boolean;
+}
+
 export interface CallPluginBackendOptions {
-  readonly pluginId: string; readonly method: string; readonly args?: unknown;
-  readonly hasArgs?: boolean; readonly sessionId?: string; readonly timeoutMs?: number; readonly signal?: AbortSignal;
+  readonly pluginId: string;
+  readonly method: string;
+  readonly args?: unknown;
+  readonly hasArgs?: boolean;
+  readonly sessionId?: string;
+  readonly timeoutMs?: number;
+  readonly signal?: AbortSignal;
+}
+
+export interface StreamPluginBackendOptions extends CallPluginBackendOptions {
+  readonly caller?: 'ui' | 'harness';
+  readonly onEvent?: (event: ExternalHarnessStreamEvent) => void;
+  readonly onRequestApproval?: (req: BackendApprovalRequest) => Promise<BackendApprovalResponse>;
+  readonly onRequestQuestion?: (req: BackendQuestionRequest) => Promise<BackendQuestionResponse>;
 }
 
 export interface IPluginBackendService {
   readonly _serviceBrand: undefined;
   call(input: CallPluginBackendOptions): Promise<unknown>;
+  streamCall(input: StreamPluginBackendOptions): Promise<unknown>;
   stopPlugin(pluginId: string): Promise<void>;
   stopAll(): Promise<void>;
 }
@@ -31,11 +109,24 @@ export interface IPluginBackendService {
 export const IPluginBackendService: ServiceIdentifier<IPluginBackendService> = createDecorator<IPluginBackendService>('pluginBackendService');
 
 type RunnerIo = { readonly stdin?: NodeJS.ReadableStream; readonly stdout?: NodeJS.WritableStream };
+type PendingBackendRpc = {
+  readonly method: string;
+  readonly resolve: (v: unknown) => void;
+  readonly reject: (e: Error) => void;
+  readonly cleanup: () => void;
+  readonly onEvent?: (event: ExternalHarnessStreamEvent) => void;
+  readonly onRequestApproval?: (req: BackendApprovalRequest) => Promise<BackendApprovalResponse>;
+  readonly onRequestQuestion?: (req: BackendQuestionRequest) => Promise<BackendQuestionResponse>;
+};
 type PooledProc = {
-  readonly pluginId: string; readonly sig: string; readonly proc: IHostProcess;
+  readonly pluginId: string;
+  readonly sig: string;
+  readonly proc: IHostProcess;
   readonly lease: Awaited<ReturnType<EnvironmentResolver['acquireWhenReady']>>;
-  readonly pending: Map<string, { method: string; resolve: (v: unknown) => void; reject: (e: Error) => void; cleanup: () => void }>;
-  stderrTail: string; closed: boolean; stopping?: Promise<void>;
+  readonly pending: Map<string, PendingBackendRpc>;
+  stderrTail: string;
+  closed: boolean;
+  stopping?: Promise<void>;
 };
 
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -43,6 +134,20 @@ const isPubMethod = (n: string): boolean => n.length > 0 && n !== 'then' && !n.s
 const abortErr = (r?: unknown): Error =>
   r instanceof Error && r.name === 'AbortError' ? r : Object.assign(new Error('Plugin backend call aborted'), { name: 'AbortError' });
 const fail = (msg: string): Error2 => new Error2(ErrorCodes.VALIDATION_FAILED, msg);
+
+function safeWriteProcStdin(h: PooledProc, payload: Record<string, unknown>, onErr?: (err: Error) => void): void {
+  if (h.closed) {
+    onErr?.(fail(`Backend for "${h.pluginId}" is closed`));
+    return;
+  }
+  try {
+    h.proc.stdin.write(`${JSON.stringify(payload)}\n`, (err) => {
+      if (err) onErr?.(fail(err.message));
+    });
+  } catch (err) {
+    onErr?.(fail(err instanceof Error ? err.message : String(err)));
+  }
+}
 
 let runnerModPromise: Promise<{ runPluginBackendServer: (entryPath: string, io?: RunnerIo) => Promise<void> }> | undefined;
 export async function runPluginBackendServer(entryPath: string, io?: RunnerIo): Promise<void> {
@@ -79,7 +184,15 @@ export class PluginBackendService extends Service implements IPluginBackendServi
     this.unitBook.register(() => { this.disposed = true; return this.stopAll(); }, 'plugin-backend-shutdown');
   }
 
-  async call(input: CallPluginBackendOptions): Promise<unknown> {
+  call(input: CallPluginBackendOptions): Promise<unknown> {
+    return this.invokeBackend(input, false);
+  }
+
+  streamCall(input: StreamPluginBackendOptions): Promise<unknown> {
+    return this.invokeBackend(input, true);
+  }
+
+  private async invokeBackend(input: StreamPluginBackendOptions, streaming: boolean): Promise<unknown> {
     if (this.disposed) throw fail('Server is shutting down');
     if (input.signal?.aborted) throw abortErr(input.signal.reason);
     if (this.flagsRef?.current && !this.flagsRef.current.enabled(UI_PLUGINS_FLAG_ID)) {
@@ -97,9 +210,19 @@ export class PluginBackendService extends Service implements IPluginBackendServi
     const handle = await this.acquire(pluginId, entry);
     if ((input.signal as AbortSignal | undefined)?.aborted) throw abortErr(input.signal?.reason);
     const sCtx = await this.resolveSession(input.sessionId);
-    const timeoutMs = input.timeoutMs && Number.isFinite(input.timeoutMs) && input.timeoutMs > 0 ? Math.min(Math.floor(input.timeoutMs), 600_000) : 120_000;
+    const timeoutMs = streaming
+      ? (input.timeoutMs && Number.isFinite(input.timeoutMs) && input.timeoutMs > 0 ? Math.floor(input.timeoutMs) : 0)
+      : (input.timeoutMs && Number.isFinite(input.timeoutMs) && input.timeoutMs > 0 ? Math.min(Math.floor(input.timeoutMs), 600_000) : 120_000);
     const hasArgs = input.hasArgs ?? input.args !== undefined;
-    return this.rpc(handle, { type: 'call', method, ...(hasArgs ? { args: input.args, hasArgs: true } : {}), ctx: { caller: 'ui', pluginId, pluginRoot: entry.pluginRoot, ...sCtx } }, method, timeoutMs, input.signal);
+    const caller = input.caller ?? (streaming ? 'harness' : 'ui');
+    return this.rpc(
+      handle,
+      { type: 'call', method, ...(hasArgs ? { args: input.args, hasArgs: true } : {}), ctx: { caller, pluginId, pluginRoot: entry.pluginRoot, ...sCtx } },
+      method,
+      timeoutMs,
+      input.signal,
+      input,
+    );
   }
 
   async stopPlugin(id: string): Promise<void> {
@@ -166,15 +289,45 @@ export class PluginBackendService extends Service implements IPluginBackendServi
     const h: PooledProc = { pluginId, sig, lease, proc, pending: new Map(), stderrTail: '', closed: false };
     const dec = new StringDecoder('utf8');
     let buf = '';
+    const handleControlReq = async (callId: string, reqId: string, kind: string, payload: unknown, w: PendingBackendRpc): Promise<void> => {
+      try {
+        let result: unknown;
+        if (kind === 'approval') {
+          if (!w.onRequestApproval) result = { approved: false, reason: 'Approval handler unavailable' };
+          else result = await w.onRequestApproval((isRec(payload) ? payload : { description: 'Approval requested' }) as unknown as BackendApprovalRequest);
+        } else if (kind === 'question') {
+          if (!w.onRequestQuestion) result = { answers: {}, dismissed: true };
+          else result = await w.onRequestQuestion((isRec(payload) ? payload : { questions: [] }) as unknown as BackendQuestionRequest);
+        } else {
+          throw new Error(`Unsupported control request kind "${kind}"`);
+        }
+        safeWriteProcStdin(h, { id: callId, reqId, type: 'control.response', ok: true, result });
+      } catch (err) {
+        safeWriteProcStdin(h, { id: callId, reqId, type: 'control.response', ok: false, message: err instanceof Error ? err.message : String(err) });
+      }
+    };
     const onLine = (raw: string): void => {
       const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
       if (!line) return;
       let msg: unknown;
       try { msg = JSON.parse(line); } catch { return; }
       if (!isRec(msg) || (typeof msg['id'] !== 'string' && typeof msg['id'] !== 'number')) return;
-      const w = h.pending.get(String(msg['id']));
+      const callKey = String(msg['id']);
+      const w = h.pending.get(callKey);
       if (!w) return;
-      h.pending.delete(String(msg['id'])); w.cleanup();
+      if (msg['type'] === 'event') {
+        if (isRec(msg['event']) && typeof msg['event']['type'] === 'string') {
+          w.onEvent?.(msg['event'] as unknown as ExternalHarnessStreamEvent);
+        }
+        return;
+      }
+      if (msg['type'] === 'control.request') {
+        const reqId = typeof msg['reqId'] === 'string' ? msg['reqId'] : '';
+        const kind = typeof msg['kind'] === 'string' ? msg['kind'] : '';
+        if (reqId) void handleControlReq(callKey, reqId, kind, msg['payload'], w);
+        return;
+      }
+      h.pending.delete(callKey); w.cleanup();
       if (msg['ok'] === true) w.resolve(Object.hasOwn(msg, 'result') ? msg['result'] : null);
       else w.reject(fail(typeof msg['message'] === 'string' && msg['message'] ? msg['message'] : `Backend call "${w.method}" failed`));
     };
@@ -200,22 +353,41 @@ export class PluginBackendService extends Service implements IPluginBackendServi
     return h;
   }
 
-  private rpc(h: PooledProc, frame: Record<string, unknown>, method: string, timeoutMs: number, signal?: AbortSignal): Promise<unknown> {
+  private rpc(
+    h: PooledProc,
+    frame: Record<string, unknown>,
+    method: string,
+    timeoutMs: number,
+    signal?: AbortSignal,
+    hooks?: Pick<StreamPluginBackendOptions, 'onEvent' | 'onRequestApproval' | 'onRequestQuestion'>,
+  ): Promise<unknown> {
     if (h.closed || this.disposed) return Promise.reject(fail(`Backend for "${h.pluginId}" is closed`));
     const id = `r_${++this.seq}`;
     return new Promise((resolve, reject) => {
       let onAbort: (() => void) | undefined;
-      const cancel = () => { if (!h.closed) try { h.proc.stdin.write(`${JSON.stringify({ type: 'cancel', id })}\n`); } catch {} };
-      const timer = setTimeout(() => { if (h.pending.delete(id)) { cleanup(); cancel(); reject(fail(`Backend method "${method}" timed out after ${timeoutMs}ms`)); } }, timeoutMs);
-      timer.unref?.();
-      const cleanup = () => { clearTimeout(timer); if (onAbort && signal) signal.removeEventListener('abort', onAbort); };
+      const cancel = () => safeWriteProcStdin(h, { type: 'cancel', id });
+      const timer = timeoutMs > 0
+        ? setTimeout(() => { if (h.pending.delete(id)) { cleanup(); cancel(); reject(fail(`Backend method "${method}" timed out after ${timeoutMs}ms`)); } }, timeoutMs)
+        : undefined;
+      timer?.unref?.();
+      const cleanup = () => { if (timer !== undefined) clearTimeout(timer); if (onAbort && signal) signal.removeEventListener('abort', onAbort); };
       if (signal) {
         onAbort = () => { if (h.pending.delete(id)) { cleanup(); cancel(); reject(abortErr(signal.reason)); } };
         if (signal.aborted) { cleanup(); reject(abortErr(signal.reason)); return; }
         signal.addEventListener('abort', onAbort, { once: true });
       }
-      h.pending.set(id, { method, resolve, reject, cleanup });
-      h.proc.stdin.write(`${JSON.stringify({ id, ...frame })}\n`, (err) => { if (err && h.pending.delete(id)) { cleanup(); reject(fail(err.message)); } });
+      h.pending.set(id, {
+        method,
+        resolve,
+        reject,
+        cleanup,
+        ...(hooks?.onEvent !== undefined ? { onEvent: hooks.onEvent } : {}),
+        ...(hooks?.onRequestApproval !== undefined ? { onRequestApproval: hooks.onRequestApproval } : {}),
+        ...(hooks?.onRequestQuestion !== undefined ? { onRequestQuestion: hooks.onRequestQuestion } : {}),
+      });
+      safeWriteProcStdin(h, { id, ...frame }, (err) => {
+        if (h.pending.delete(id)) { cleanup(); reject(err); }
+      });
     });
   }
 

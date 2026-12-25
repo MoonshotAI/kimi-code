@@ -226,6 +226,7 @@ export default {
     permScopeHooksRegister: 'Observe and intercept session & tool lifecycle hooks',
     permScopeCommandsRegister: 'Register / slash commands in the composer',
     permScopeMentionsRegister: "Register {'@'} mention sources in the composer",
+    permScopeProvidersRegister: 'Register dynamic model providers and models in the model selector',
     permScopeChatRenderers: 'Customize tool call cards & thinking block actions',
     permScopeLlmFast: 'Invoke the host fast model without exposing API keys',
     permScopeExecutorRegister: 'Register custom executor extensions',

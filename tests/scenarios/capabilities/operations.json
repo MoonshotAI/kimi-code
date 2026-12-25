@@ -110,6 +110,8 @@
     "GET /api/v1/plugins/marketplace": { "kind": "product", "domain": "plugins", "status": "route" },
     "POST /api/v1/plugins/preview": { "kind": "product", "domain": "plugins", "status": "route" },
     "POST /api/v1/plugins/{plugin_id}/backend:call": { "kind": "product", "domain": "plugins", "status": "route" },
+    "POST /api/v1/plugins/{plugin_id}/providers": { "kind": "product", "domain": "plugins", "status": "operation" },
+    "DELETE /api/v1/plugins/{plugin_id}/providers/{provider_id}": { "kind": "product", "domain": "plugins", "status": "operation" },
     "POST /api/v1/plugins/{plugin_id}/diagnostics": { "kind": "product", "domain": "plugins", "status": "route" },
     "POST /api/v1/plugins/{plugin_id}/fs:delete": { "kind": "product", "domain": "plugins", "status": "route" },
     "POST /api/v1/plugins/{plugin_id}/fs:list": { "kind": "product", "domain": "plugins", "status": "route" },

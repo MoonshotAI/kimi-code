@@ -60,6 +60,7 @@ const pluginPermissionScopeSchema = z.enum([
   'hooks:register',
   'commands:register',
   'mentions:register',
+  'providers:register',
   'plugins:manage',
 ]);
 

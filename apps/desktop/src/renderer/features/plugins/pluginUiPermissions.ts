@@ -56,6 +56,7 @@ const SCOPE_PERMISSION_I18N_KEY: Record<AppPluginPermissionScope, string> = {
   'hooks:register': 'settings.plugins.permScopeHooksRegister',
   'commands:register': 'settings.plugins.permScopeCommandsRegister',
   'mentions:register': 'settings.plugins.permScopeMentionsRegister',
+  'providers:register': 'settings.plugins.permScopeProvidersRegister',
   'plugins:manage': 'settings.plugins.permScopePluginsManage',
 };
 
@@ -72,6 +73,7 @@ const SCOPE_PERMISSION_ICON: Record<AppPluginPermissionScope, IconName> = {
   'hooks:register': 'sparkles',
   'commands:register': 'terminal',
   'mentions:register': 'at',
+  'providers:register': 'model',
   'plugins:manage': 'plugin',
 };
 

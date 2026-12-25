@@ -24,6 +24,7 @@ import type {
   AppPluginUiManifest,
   AppPluginUiPermissions,
   AppQuestionRequest,
+  AppRegisterPluginProviderInput,
   AppSessionInteractions,
   ApprovalDecision,
   GitStatusEntry,
@@ -522,6 +523,7 @@ interface PluginSandboxInstance {
   hooks: Map<string, RegisteredHookInternal>;
   commands: Map<string, RegisteredCommandInternal>;
   mentionSources: Map<string, RegisteredMentionSourceInternal>;
+  providers: Set<string>;
 }
 
 function hasSandboxPermission(
@@ -757,7 +759,6 @@ const inFlightAutoApprovalIds = new Set<string>();
 const inFlightNetFetches = new Map<string, AbortController>();
 const inFlightBackendCalls = new Map<string, AbortController>();
 const inFlightSaveFilePlugins = new Set<string>();
-const activeSlashCommandPlugins = new Set<string>();
 const globalWatchedSessionRefs = new Map<string, number>();
 const globalWatchedSessionVersion = ref(0);
 
@@ -782,14 +783,8 @@ async function openExternalHttpUrl(url: string): Promise<void> {
   else window.open(url, '_blank', 'noopener,noreferrer');
 }
 
-async function performPluginSaveFile(instance: PluginSandboxInstance, binding: PortBinding, input: { fileName: string; bytes: Uint8Array; mimeType: string; params: Record<string, unknown> }): Promise<UiPluginSavedFilePayload> {
+async function performPluginSaveFile(instance: PluginSandboxInstance, input: { fileName: string; bytes: Uint8Array; mimeType: string }): Promise<UiPluginSavedFilePayload> {
   if (inFlightSaveFilePlugins.has(instance.pluginId)) throw new Error('A file save dialog is already open for this plugin');
-  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') throw new Error('ctx.ui.saveFile cannot open while the application window is hidden');
-  const activeView = activePluginPageKey.value?.startsWith(`${instance.pluginId}:`) === true || activeHostTarget.value?.pluginId === instance.pluginId || instance.auxiliaryPorts.has(binding) || activeSlashCommandPlugins.has(instance.pluginId);
-  if (activePluginPageKey.value !== null && !activeView) throw new Error('ctx.ui.saveFile requires the plugin view to be active');
-  if (input.params['userActivated'] === false && !activeView && instance.mountedViewKey === null && !(sessionInfoPanelOpen.value && instance.sessionCards.size > 0)) {
-    throw new Error('ctx.ui.saveFile requires user interaction or an active plugin view');
-  }
   if (input.bytes.byteLength > PLUGIN_SAVE_FILE_MAX_BYTES) throw new Error(`File exceeds ${Math.round(PLUGIN_SAVE_FILE_MAX_BYTES / (1024 * 1024))} MB limit`);
   const safeFileName = sanitizeSaveFileName(input.fileName);
   inFlightSaveFilePlugins.add(instance.pluginId);
@@ -1255,7 +1250,8 @@ function hasEagerBackgroundScopes(perms: AppPluginUiPermissions | undefined): bo
     hasScopePermission(perms, 'commands:register') ||
     hasScopePermission(perms, 'mentions:register') ||
     hasScopePermission(perms, 'tools:register') ||
-    hasScopePermission(perms, 'hooks:register')
+    hasScopePermission(perms, 'hooks:register') ||
+    hasScopePermission(perms, 'providers:register')
   );
 }
 
@@ -1439,7 +1435,7 @@ function renderHostToolTitleTemplate(template: string, args: Readonly<Record<str
 
 function buildEnvPayload(instance: PluginSandboxInstance): Record<string, unknown> {
   const { state: shelfState } = usePlugins();
-  return {
+  return unwrapReactiveForClone({
     pluginId: instance.pluginId,
     version: instance.version,
     hostVersion: shelfState.hostVersion ?? '0.0.0',
@@ -1453,7 +1449,7 @@ function buildEnvPayload(instance: PluginSandboxInstance): Record<string, unknow
     ...(instance.interfaceLocales !== undefined
       ? { interfaceLocales: instance.interfaceLocales }
       : {}),
-  };
+  }) as Record<string, unknown>;
 }
 
 function settleActivationWaiters(instance: PluginSandboxInstance, activated: boolean): void {
@@ -3182,6 +3178,7 @@ async function handleRpcRequest(
   method: string,
   params: Record<string, unknown>,
   rpcSignal?: AbortSignal,
+  rpcId?: string,
 ): Promise<unknown> {
   const api = getClientApi();
   const pluginId = instance.pluginId;
@@ -3383,6 +3380,7 @@ async function handleRpcRequest(
       return null;
     }
     case 'runtime.reload': {
+      if (rpcId) binding.inFlightRpcs.delete(rpcId);
       const restorePortClose = deferPortClose(binding.port);
       try {
         await reloadPluginSandbox(instance.pluginId);
@@ -3504,7 +3502,7 @@ async function handleRpcRequest(
       if (!fileName) throw new Error('ui.saveFile requires a non-empty fileName');
       if (typeof params['bytesBase64'] !== 'string') throw new Error('ui.saveFile requires bytesBase64');
       const mimeType = typeof params['mimeType'] === 'string' && params['mimeType'].trim() ? params['mimeType'].trim() : 'application/octet-stream';
-      return performPluginSaveFile(instance, binding, { fileName, bytes: base64ToUint8(params['bytesBase64']), mimeType, params });
+      return performPluginSaveFile(instance, { fileName, bytes: base64ToUint8(params['bytesBase64']), mimeType });
     }
     case 'ui.registerPage': {
       if (instance.disabledCapabilities.has('pages')) return null;
@@ -4599,6 +4597,80 @@ async function handleRpcRequest(
       }
       return null;
     }
+    case 'providers.register': {
+      assertScopePermission(instance, 'providers:register', method);
+      if (instance.disabledCapabilities.has('providers:register')) {
+        const msg = `Plugin "${pluginId}" capability "providers:register" is disabled`;
+        recordPluginDiagnostic(pluginId, 'permission-denied', msg, method);
+        const err = new Error(msg);
+        (err as Error & { code?: string }).code = 'PERMISSION_DENIED';
+        throw err;
+      }
+      const rawProvider = params['provider'];
+      if (!rawProvider || typeof rawProvider !== 'object' || Array.isArray(rawProvider)) {
+        throw new Error('providers.register requires a provider object');
+      }
+      const providerInput = rawProvider as AppRegisterPluginProviderInput;
+      const transport = providerInput.transport;
+      if (!transport || typeof transport !== 'object') {
+        throw new Error('providers.register requires a transport configuration');
+      }
+      if (transport.kind === 'http') {
+        const baseUrl = typeof transport.baseUrl === 'string' ? transport.baseUrl.trim() : '';
+        if (!baseUrl || !isUrlAllowedByPluginNetwork(baseUrl, instance.effectivePermissions.network)) {
+          const msg = `HTTP provider baseUrl "${baseUrl}" is not allowed by approved permissions.network`;
+          recordPluginDiagnostic(pluginId, 'network-denied', msg, method);
+          const err = new Error(msg);
+          (err as Error & { code?: string }).code = 'NETWORK_BLOCKED';
+          throw err;
+        }
+      } else if (transport.kind === 'acp' || transport.kind === 'backend') {
+        const installedSummary = shelfState.installed.find((item) => item.id === pluginId);
+        if (transport.kind === 'backend' && installedSummary && !installedSummary.hasBackend) {
+          const msg = `Plugin "${pluginId}" must declare a top-level "backend" in kimi.plugin.json for backend providers`;
+          recordPluginDiagnostic(pluginId, 'permission-denied', msg, method);
+          const err = new Error(msg);
+          (err as Error & { code?: string }).code = 'PERMISSION_DENIED';
+          throw err;
+        }
+        const declaredTrust = installedSummary?.trustLevel ?? instance.manifest.trustLevel ?? 'sandbox';
+        const localTrusted =
+          declaredTrust === 'local-process' &&
+          (installedSummary === undefined ||
+            installedSummary.uiGovernance === undefined ||
+            installedSummary.uiGovernance.localProcessTrusted);
+        if (!localTrusted) {
+          const msg = `Plugin "${pluginId}" is not trusted for local child-process execution required by ${transport.kind} provider`;
+          recordPluginDiagnostic(pluginId, 'permission-denied', msg, method);
+          const err = new Error(msg);
+          (err as Error & { code?: string }).code = 'PERMISSION_DENIED';
+          throw err;
+        }
+      }
+      if (typeof api.registerPluginProvider !== 'function') {
+        throw new Error('Dynamic plugin provider registration is unavailable on this host');
+      }
+      const result = await api.registerPluginProvider(pluginId, providerInput);
+      instance.providers.add(result.providerId);
+      refreshClientModelCatalogQuietly(api);
+      bumpRegistry();
+      return result;
+    }
+    case 'providers.unregister': {
+      assertScopePermission(instance, 'providers:register', method);
+      const providerId =
+        typeof params['providerId'] === 'string' ? params['providerId'].trim() : '';
+      if (!providerId) {
+        throw new Error('providers.unregister requires a non-empty providerId');
+      }
+      instance.providers.delete(providerId);
+      if (typeof api.unregisterPluginProvider === 'function') {
+        await api.unregisterPluginProvider(pluginId, providerId);
+      }
+      refreshClientModelCatalogQuietly(api);
+      bumpRegistry();
+      return { ok: true };
+    }
     case 'plugins.list': {
       assertScopePermission(instance, 'plugins:manage', method);
       const installed = await loadInstalledPluginsForManage(api);
@@ -4750,6 +4822,7 @@ async function handleRpcRequest(
           } catch {}
         }
       } else if (isSelfReload) {
+        if (rpcId) binding.inFlightRpcs.delete(rpcId);
         const restorePortClose = deferPortClose(binding.port);
         try {
           registerUiPluginMetadata(nextSummary, {
@@ -4794,7 +4867,7 @@ async function handleRpcRequest(
       }
       const pkg = await api.exportPluginPackage(targetId);
       if (params['save'] === true) {
-        const res = await performPluginSaveFile(instance, binding, { fileName: pkg.fileName, bytes: base64ToUint8(pkg.zipBase64), mimeType: 'application/zip', params });
+        const res = await performPluginSaveFile(instance, { fileName: pkg.fileName, bytes: base64ToUint8(pkg.zipBase64), mimeType: 'application/zip' });
         return { ...pkg, saved: res.saved };
       }
       return pkg;
@@ -4958,6 +5031,7 @@ function bindPortToInstance(
   isPrimary: boolean,
 ): PortBinding {
   const pendingCallbacks = new Map<string, PendingCallback>();
+  const clientCancelledRpcs = new Set<string>();
   const binding: PortBinding = {
     instance,
     port,
@@ -5023,7 +5097,11 @@ function bindPortToInstance(
     if (type === 'rpc.cancel') {
       const id = typeof msg['id'] === 'string' ? msg['id'] : '';
       const ctrl = binding.inFlightRpcs.get(id);
-      if (ctrl) { binding.inFlightRpcs.delete(id); ctrl.abort(createHostAbortError()); }
+      if (ctrl) {
+        binding.inFlightRpcs.delete(id);
+        clientCancelledRpcs.add(id);
+        ctrl.abort(createHostAbortError());
+      }
       return;
     }
     if (type === 'rpc.request') {
@@ -5039,10 +5117,10 @@ function bindPortToInstance(
       if (!id || !method) return;
       const rpcCtrl = new AbortController();
       binding.inFlightRpcs.set(id, rpcCtrl);
-      void handleRpcRequest(instance, binding, method, params, rpcCtrl.signal).then(
+      void handleRpcRequest(instance, binding, method, params, rpcCtrl.signal, id).then(
         (result) => {
           binding.inFlightRpcs.delete(id);
-          if (rpcCtrl.signal.aborted) return;
+          if (clientCancelledRpcs.delete(id)) return;
           port.postMessage({
             type: 'rpc.response',
             id,
@@ -5052,7 +5130,7 @@ function bindPortToInstance(
         },
         (error: unknown) => {
           binding.inFlightRpcs.delete(id);
-          if (rpcCtrl.signal.aborted) return;
+          if (clientCancelledRpcs.delete(id) || rpcCtrl.signal.aborted) return;
           const rawCode = (error as { code?: unknown })?.code;
           const isAbort = isAbortLikeError(error);
           const code = rawCode ?? (isAbort ? 'ABORT_ERR' : undefined);
@@ -5167,6 +5245,23 @@ export function teardownUiPlugin(
     void conn?.unregisterPluginHook?.({ hookId: hook.hookId }).catch(() => {});
   }
 
+  if (instance.providers.size > 0 && !options?.suppressRouteSync) {
+    try {
+      const api = getClientApi();
+      const ids = Array.from(instance.providers);
+      instance.providers.clear();
+      if (typeof api.unregisterPluginProvider === 'function') {
+        void Promise.allSettled(
+          ids.map((providerId) => api.unregisterPluginProvider!(pluginId, providerId)),
+        ).then(() => {
+          refreshClientModelCatalogQuietly(api);
+        });
+      }
+    } catch {}
+  } else {
+    instance.providers.clear();
+  }
+
   for (const key of Array.from(mentionItemSourceByKey.keys())) {
     if (key.startsWith(`${pluginId}\0`)) {
       mentionItemSourceByKey.delete(key);
@@ -5181,7 +5276,6 @@ export function teardownUiPlugin(
     for (const [k, ctrl] of Array.from(map.entries())) if (k.startsWith(`${pluginId}\0`)) { map.delete(k); ctrl.abort(createHostAbortError()); }
   }
   inFlightSaveFilePlugins.delete(pluginId);
-  activeSlashCommandPlugins.delete(pluginId);
 
   if (!options?.preserveOpenViews) {
     if (activePluginPageKey.value?.startsWith(`${pluginId}:`)) {
@@ -5283,9 +5377,31 @@ function createSandboxInstanceRecord(init: {
     hooks: new Map(),
     commands: new Map(),
     mentionSources: new Map(),
+    providers: new Set(),
   };
   seedStaticContributions(instance);
   return instance;
+}
+
+function refreshClientModelCatalogQuietly(api: KimiWebApi): void {
+  try {
+    void api
+      .listModels()
+      .then((list) => {
+        modelsStore().setModels(list);
+      })
+      .catch(() => {});
+  } catch {}
+  try {
+    if (typeof api.listProviders === 'function') {
+      void api
+        .listProviders()
+        .then((list) => {
+          modelsStore().setProviders(list);
+        })
+        .catch(() => {});
+    }
+  } catch {}
 }
 
 export function registerUiPluginMetadata(
@@ -6355,12 +6471,7 @@ export async function runPluginSlashCommand(rawCmd: string): Promise<boolean> {
   if (!instance || !cmd) return false;
   const binding = bindingForPort(instance, cmd.port);
   if (!binding) return false;
-  activeSlashCommandPlugins.add(entry.pluginId);
-  try {
-    await invokePortCallback(binding, 'command.run', entry.name, { argsText: parsed.argsText });
-  } finally {
-    activeSlashCommandPlugins.delete(entry.pluginId);
-  }
+  await invokePortCallback(binding, 'command.run', entry.name, { argsText: parsed.argsText });
   return true;
 }
 
@@ -7085,7 +7196,6 @@ export function __resetUiPluginHostForTests(): void {
   }
   inFlightBackendCalls.clear();
   inFlightSaveFilePlugins.clear();
-  activeSlashCommandPlugins.clear();
   pendingApprovalBaselineCaptured = false;
   globalWatchedSessionRefs.clear();
   globalWatchedSessionVersion.value = 0;

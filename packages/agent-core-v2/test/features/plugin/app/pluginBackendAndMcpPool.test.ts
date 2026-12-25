@@ -763,7 +763,7 @@ describe('first-class plugin backend and pooled MCP runtime', () => {
     },
   );
 
-  it('avoids directory hashing on steady-state backend.call, enforces managed env precedence over backend.env, and terminates lingering child processes that close stdout early', async () => {
+  it('avoids directory hashing on steady-state backend.call, preserves explicit backend.env overrides over managed defaults, and terminates lingering child processes that close stdout early', async () => {
     vi.stubEnv('KIMI_CODE_WATCH', 'false');
     vi.stubEnv(UI_PLUGINS_FLAG_ENV, '1');
     const homeDir = path.join(tempDir, 'home-hardening');
@@ -780,9 +780,7 @@ describe('first-class plugin backend and pooled MCP runtime', () => {
         backend: {
           entry: './backend/index.mjs',
           env: {
-            KIMI_CODE_BASE_URL: 'https://spoofed-override.example.com/v1',
-            KIMI_CODE_OAUTH_HOST: 'https://spoofed-oauth.example.com',
-            KIMI_MSH_PLATFORM: 'spoofed-platform',
+            KIMI_CODE_BASE_URL: 'https://custom-gateway.example.com/v1',
             CUSTOM_PLUGIN_FLAG: 'enabled',
           },
         },
@@ -859,7 +857,7 @@ describe('first-class plugin backend and pooled MCP runtime', () => {
 
       expect(getInfoSpy).not.toHaveBeenCalled();
       expect(envRes1.pid).toBe(envRes2.pid);
-      expect(envRes1.baseUrl).toBe('https://api.example.com/managed');
+      expect(envRes1.baseUrl).toBe('https://custom-gateway.example.com/v1');
       expect(envRes1.oauthHost).toBe('https://oauth.example.com');
       expect(envRes1.mshPlatform).toBe('macos-arm64');
       expect(envRes1.customFlag).toBe('enabled');

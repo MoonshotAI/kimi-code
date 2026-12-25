@@ -21,6 +21,7 @@ const PLUGIN_PERMISSION_SCOPES_WIRE = [
   'hooks:register',
   'commands:register',
   'mentions:register',
+  'providers:register',
   'plugins:manage',
 ] as const;
 
@@ -714,4 +715,92 @@ export const pluginWorkspaceReadTextResponseSchema = z.object({
 });
 export type PluginWorkspaceReadTextResponseWire = z.infer<
   typeof pluginWorkspaceReadTextResponseSchema
+>;
+
+const pluginProviderEffortWireSchema = z.enum([
+  'off',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+]);
+
+const pluginProviderCapabilityWireSchema = z.enum([
+  'thinking',
+  'always_thinking',
+  'image_in',
+  'video_in',
+]);
+
+export const pluginProviderAcpTransportWireSchema = z.object({
+  kind: z.literal('acp'),
+  command: z.string().min(1),
+  args: z.array(z.string()).optional(),
+  cwd: z.string().min(1).optional(),
+  env: z.record(z.string(), z.string()).optional(),
+  scrub_env: z.array(z.string().min(1)).optional(),
+});
+
+export const pluginProviderBackendTransportWireSchema = z.object({
+  kind: z.literal('backend'),
+  method: z.string().min(1),
+  params: z.record(z.string(), z.unknown()).optional(),
+});
+
+export const pluginProviderHttpTransportWireSchema = z.object({
+  kind: z.literal('http'),
+  protocol: z.enum(['openai', 'openai_responses', 'anthropic', 'google-genai']),
+  base_url: z.string().min(1),
+  api_key: z.string().optional(),
+  headers: z.record(z.string(), z.string()).optional(),
+});
+
+export const pluginProviderModelWireSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1).optional(),
+  wire_model: z.string().min(1).optional(),
+  max_context_size: z.number().int().positive().optional(),
+  capabilities: z.array(pluginProviderCapabilityWireSchema).optional(),
+  support_efforts: z.array(pluginProviderEffortWireSchema).optional(),
+  default_effort: pluginProviderEffortWireSchema.optional(),
+  effort_wire_models: z
+    .partialRecord(pluginProviderEffortWireSchema, z.string().min(1))
+    .optional(),
+});
+
+export const registerPluginProviderRequestSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  transport: z.discriminatedUnion('kind', [
+    pluginProviderAcpTransportWireSchema,
+    pluginProviderBackendTransportWireSchema,
+    pluginProviderHttpTransportWireSchema,
+  ]),
+  models: z.array(pluginProviderModelWireSchema).min(1),
+});
+export type RegisterPluginProviderRequestWire = z.infer<
+  typeof registerPluginProviderRequestSchema
+>;
+
+export const registerPluginProviderResponseSchema = z.object({
+  provider_id: z.string(),
+  model_ids: z.array(z.string()),
+});
+export type RegisterPluginProviderResponseWire = z.infer<
+  typeof registerPluginProviderResponseSchema
+>;
+
+export const pluginProviderIdParamSchema = z.object({
+  plugin_id: z.string().min(1),
+  provider_id: z.string().min(1),
+});
+export type PluginProviderIdParamWire = z.infer<typeof pluginProviderIdParamSchema>;
+
+export const unregisterPluginProviderResponseSchema = z.object({
+  ok: z.literal(true),
+  removed: z.boolean(),
+});
+export type UnregisterPluginProviderResponseWire = z.infer<
+  typeof unregisterPluginProviderResponseSchema
 >;

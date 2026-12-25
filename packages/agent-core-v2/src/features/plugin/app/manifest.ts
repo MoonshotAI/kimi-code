@@ -32,6 +32,7 @@ import {
   PluginContributedSessionCardSchema,
   PluginMainEntrySchema,
   PluginPermissionsSchema,
+  PluginTrustLevelSchema,
   PluginUiSettingsArraySchema,
   type PluginContributedMarketplace,
   type PluginContributedPage,
@@ -110,6 +111,7 @@ const PluginManifestFileBaseSchema = z.object({
   license: z.string().optional(),
   main: PluginMainEntrySchema.optional(),
   backend: PluginBackendFieldSchema.optional(),
+  trustLevel: PluginTrustLevelSchema.optional(),
   activationEvents: z.array(z.string().trim().min(1)).optional(),
   pages: z.array(PluginContributedPageSchema).optional(),
   panels: z.array(PluginContributedPanelSchema).optional(),
@@ -192,7 +194,11 @@ export function computePluginTrustLevel(
   mcpServers: Readonly<Record<string, McpServerConfig>> | undefined,
   hooks: readonly HookDefConfig[] | undefined,
   backend?: PluginBackendConfig,
+  declaredTrustLevel?: PluginTrustLevel,
 ): PluginTrustLevel {
+  if (declaredTrustLevel === 'local-process') {
+    return 'local-process';
+  }
   if (backend !== undefined) {
     return 'local-process';
   }
@@ -322,10 +328,22 @@ export async function parseManifest(pluginRoot: string): Promise<ParsedManifestR
   const backend = await readBackendField(pluginRoot, raw['backend'], diagnostics);
   const hooks = readHooks(raw['hooks'], diagnostics);
   const commands = await readCommands(pluginRoot, raw['commands'], diagnostics);
+  let declaredTrustLevel: PluginTrustLevel | undefined;
+  if (raw['trustLevel'] !== undefined) {
+    const parsedTrust = PluginTrustLevelSchema.safeParse(raw['trustLevel']);
+    if (parsedTrust.success) {
+      declaredTrustLevel = parsedTrust.data;
+    } else {
+      diagnostics.push({
+        severity: 'error',
+        message: `"trustLevel" must be "sandbox" or "local-process"`,
+      });
+    }
+  }
   const trustLevel =
     raw['backend'] !== undefined && backend === undefined
       ? 'local-process'
-      : computePluginTrustLevel(mcpServers, hooks, backend);
+      : computePluginTrustLevel(mcpServers, hooks, backend, declaredTrustLevel);
   const baseInterface = readInterface(raw['interface']);
   const displayName = hasExplicitId
     ? (stringField(raw, 'displayName') ??

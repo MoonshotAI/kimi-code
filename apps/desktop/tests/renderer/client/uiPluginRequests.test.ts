@@ -446,14 +446,17 @@ describe('symmetric ctx.ui.saveFile, exportPackage({ save: true }), and composer
       Reflect.deleteProperty(window, 'showSaveFilePicker');
     }
 
+    configureUiPluginHostDelegates({
+      saveFile: async ({ fileName }) => ({ saved: true, fileName }),
+    });
     await connectPlugin({
       id: 'foreground-other',
       manifest: { pages: [{ id: 'main', title: 'Main' }] },
     });
     openPluginPage('foreground-other:main');
     await expect(
-      ctx.ui.saveFile({ fileName: 'blocked.txt', data: 'silent background popup' }),
-    ).rejects.toThrow('ctx.ui.saveFile requires the plugin view to be active');
+      ctx.ui.saveFile({ fileName: 'exported.pdf', data: 'compiled in background' }),
+    ).resolves.toMatchObject({ saved: true, fileName: 'exported.pdf' });
   });
 
   it('delivers binary image attachments from ctx.composer.insertReference to the composer attachment hook', async () => {

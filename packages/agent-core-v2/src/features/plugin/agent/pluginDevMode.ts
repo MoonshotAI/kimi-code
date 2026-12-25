@@ -124,6 +124,10 @@ const SCOPE_USAGE_RULES: ReadonlyArray<{
     pattern: /\bctx\.composer\.registerMention(?:Source)?\s*\(/,
   },
   {
+    scope: 'providers:register',
+    pattern: /\bctx\.providers\.(?:register|unregister)\s*\(/,
+  },
+  {
     scope: 'plugins:manage',
     pattern:
       /\b(?:ctx\.plugins\.(?:(?:list|onChange|install|openDetails|exportPackage)\s*\(|reload\s*\(\s*[^)\s])|ctx\.ui\.registerMarketplacePage\s*\()/,
@@ -181,7 +185,7 @@ const PLUGIN_DEV_FULL_REMINDER = [
 ].join('\n');
 
 const PLUGIN_DEV_SPARSE_REMINDER =
-  'Plugin Dev mode remains active. Use `plugin_read_diagnostics` first (`[permission-unapproved]`, `[permission-undeclared]`, `[network-blocked]`, `[runtime-error]` — never search Kimi Code host source code), `plugin_validate` before reloading, and `plugin_install_or_reload({ pluginId })` for in-place hot reload of installed plugins (or `{ pluginDir }` for external dev directories). Architecture anchor: `"main"` runs in a Web `<iframe sandbox="allow-scripts">` (auto-booted in background when `activationEvents` or `tools:register` / `hooks:register` / `commands:register` / `mentions:register` is approved); to expose tools to the AI Agent use `mcpServers` or `ctx.tools.register`, and when the plugin UI needs private local Node.js / CLI / host file execution declare top-level `"backend": "./backend/index.mjs"` + `ctx.backend.call(method, args)` (where `method(args, ctx)` reads trusted `ctx.caller / ctx.pluginRoot / ctx.sessionId / ctx.cwd`) or top-level `hooks` (`trustLevel: "local-process"`) — never self-host a `127.0.0.1` HTTP server.';
+  'Plugin Dev mode remains active. Use `plugin_read_diagnostics` first (`[permission-unapproved]`, `[permission-undeclared]`, `[network-blocked]`, `[runtime-error]` — never search Kimi Code host source code), `plugin_validate` before reloading, and `plugin_install_or_reload({ pluginId })` for in-place hot reload of installed plugins (or `{ pluginDir }` for external dev directories). Architecture anchor: `"main"` runs in a Web `<iframe sandbox="allow-scripts">` (auto-booted in background when `activationEvents` or `tools:register` / `hooks:register` / `commands:register` / `mentions:register` / `providers:register` is approved); to expose tools to the AI Agent use `mcpServers` or `ctx.tools.register`, to register dynamic in-memory model providers (`http`, `acp`, or streaming `backend` with `effortWireModels`) use `ctx.providers.register`, and when the plugin UI needs private local Node.js / CLI / host file execution declare top-level `"backend": "./backend/index.mjs"` + `ctx.backend.call(method, args)` (where `method(args, ctx)` reads trusted `ctx.caller / ctx.pluginRoot / ctx.sessionId / ctx.cwd`) or top-level `hooks` (`trustLevel: "local-process"`) — never self-host a `127.0.0.1` HTTP server.';
 
 const PLUGIN_DEV_EXIT_REMINDER =
   'Plugin Dev mode is now off, and the `plugin_scaffold`, `plugin_validate`, `plugin_install_or_reload`, and `plugin_read_diagnostics` tools have been unmounted.';
@@ -912,12 +916,12 @@ export interface StaticPluginValidationReport {
   readonly warnings: readonly string[];
 }
 
-const KNOWN_TOP_KEYS = ['$schema', 'id', 'name', 'displayName', 'icon', 'version', 'apiVersion', 'description', 'keywords', 'author', 'maintainers', 'repository', 'homepage', 'license', 'main', 'backend', 'activationEvents', 'pages', 'panels', 'sessionCards', 'marketplaces', 'settings', 'permissions', 'skills', 'rootSkillFallback', 'agents', 'sessionStart', 'mcpServers', 'hooks', 'commands', 'locales', 'interface', 'skillInstructions', 'systemPrompt', 'systemPromptPath'] as const;
+const KNOWN_TOP_KEYS = ['$schema', 'id', 'name', 'displayName', 'icon', 'version', 'apiVersion', 'description', 'keywords', 'author', 'maintainers', 'repository', 'homepage', 'license', 'main', 'backend', 'trustLevel', 'activationEvents', 'pages', 'panels', 'sessionCards', 'marketplaces', 'settings', 'permissions', 'skills', 'rootSkillFallback', 'agents', 'sessionStart', 'mcpServers', 'hooks', 'commands', 'locales', 'interface', 'skillInstructions', 'systemPrompt', 'systemPromptPath'] as const;
 const KNOWN_SUB_KEYS = {
   pages: ['id', 'title', 'icon', 'url'], panels: ['id', 'title', 'icon', 'url', 'expandable', 'keepAlive'],
   sessionCards: ['id', 'title', 'url', 'order', 'collapsed'], marketplaces: ['id', 'title', 'url', 'page'],
   settings: ['key', 'title', 'description', 'type', 'default', 'options'], options: ['label', 'value'],
-  permissions: ['network', 'sandbox', 'scopes'], author: ['name', 'email', 'url'], backend: ['entry', 'env'],
+  permissions: ['network', 'sandbox', 'scopes', 'kap'], author: ['name', 'email', 'url'], backend: ['entry', 'env'],
   sessionStart: ['skill'], hooks: ['event', 'matcher', 'command', 'timeout'], override: ['displayName', 'description', 'iconUrl'],
   interface: ['displayName', 'shortDescription', 'longDescription', 'developerName', 'websiteURL', 'iconUrl', 'defaultLocale', 'locales', 'mcpOverrides', 'skillOverrides'],
   mcp: ['transport', 'command', 'args', 'env', 'cwd', 'executor', 'environment_id', 'url', 'headers', 'auth', 'bearerTokenEnvVar', 'enabled', 'deferred', 'startupTimeoutMs', 'toolTimeoutMs', 'enabledTools', 'disabledTools'],
