@@ -67,6 +67,14 @@ export function prPreviewBundleDir(userDataDir: string, commitSha: string): stri
   return join(prPreviewBundlesDir(userDataDir), safeSha);
 }
 
+export function extraPrPreviewUserDataDir(userDataDir: string, pr: number, commitSha: string): string {
+  const safeSha = commitSha.toLowerCase();
+  if (!/^[0-9a-f]{40}$/.test(safeSha)) {
+    throw new Error(`Invalid commit SHA: ${commitSha}`);
+  }
+  return join(prPreviewRootDir(userDataDir), 'extra-windows', `${pr}-${safeSha}`);
+}
+
 export function emptyPersistedPrPreviewState(): PersistedPrPreviewState {
   return {
     schemaVersion: 1,

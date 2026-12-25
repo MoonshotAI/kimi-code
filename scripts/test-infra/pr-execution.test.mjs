@@ -197,12 +197,12 @@ function pullRequestGate(t, files, labels = {}) {
 function scope(t, event, options = {}) {
   const { schedule, ...inputs } = options;
   const outputs = gateRun(t, { event, schedule: schedule ?? (event === 'schedule' ? '7 20 * * *' : ''), inputs });
-  const names = list => JSON.parse(list).map(({ surface, shard, shards }) => `${surface} ${shard}/${shards}`);
+  const names = list => JSON.parse(list).map(({ surface, variant, shard, shards }) => `${[surface, variant].filter(Boolean).join(' ')} ${shard}/${shards}`);
   return { ...outputs, windows: names(outputs.windows), macos_jobs: names(outputs.macos_jobs) };
 }
 
 const ALL_SURFACES = 'tui acp desktop web';
-const ALL_WINDOWS = Object.entries({ tui: 2, acp: 1, desktop: 5, web: 6 }).flatMap(([surface, shards]) => Array.from({ length: shards }, (_, index) => `${surface} ${index + 1}/${shards}`));
+const ALL_WINDOWS = ['tui 1/2', 'tui 2/2', 'tui dom 1/1', ...Object.entries({ acp: 1, desktop: 5, web: 6 }).flatMap(([surface, shards]) => Array.from({ length: shards }, (_, index) => `${surface} ${index + 1}/${shards}`))];
 
 await test('a manual run takes the user scenarios on Linux unless its inputs ask for more or for less', t => {
   const file = 'scenarios/turn/stop-running-command.spec.ts';
@@ -210,7 +210,7 @@ await test('a manual run takes the user scenarios on Linux unless its inputs ask
     'no inputs': [{}, { linux: ALL_SURFACES, windows: [], self_tests: 'false', extras: 'false', filter: '' }],
     'one surface': [{ surface: 'web' }, { linux: 'web', windows: [], self_tests: 'false', extras: 'false' }],
     'Windows only': [{ system: 'windows' }, { linux: '', windows: ALL_WINDOWS, self_tests: 'false' }],
-    'one surface on both': [{ surface: 'tui', system: 'both' }, { linux: 'tui', windows: ['tui 1/2', 'tui 2/2'] }],
+    'one surface on both': [{ surface: 'tui', system: 'both' }, { linux: 'tui', windows: ['tui 1/2', 'tui 2/2', 'tui dom 1/1'] }],
     everything: [{ system: 'both', full: true }, { linux: ALL_SURFACES, windows: ALL_WINDOWS, self_tests: 'true', extras: 'true' }],
     'one surface with its self-tests': [{ surface: 'acp', full: true }, { linux: 'acp', self_tests: 'true', extras: 'false' }],
     'chosen cases': [{ cases: ` ${file}  self-test/send.spec.ts:12 `, system: 'both' }, {
@@ -377,8 +377,13 @@ await test('a run without self-tests keeps every surface, takes fewer shards and
   assert.deepEqual(flagged.map(([name]) => name), ['build', 'tui', 'acp', 'desktop', 'web', 'windows', 'windows-nightly']);
   for (const [name, { needs, steps }] of flagged) {
     assert.ok([needs].flat().includes('gate'), name);
-    assert.ok(steps.every(step => (step.env?.E2E_SCENARIOS_ONLY ?? flag) === flag), name);
+    const own = name.startsWith('windows') ? "${{ (needs.gate.outputs.self_tests == 'false' || matrix.scenariosOnly) && '1' || '' }}" : flag;
+    assert.ok(steps.every(step => (step.env?.E2E_SCENARIOS_ONLY ?? own) === own), name);
   }
+  const dom = reportPlan().find(report => report.source === 'e2e-results-windows-tui-dom');
+  assert.deepEqual([dom?.projects, dom?.scenariosOnly, dom?.shard], [['tui-dom'], true, null]);
+  assert.deepEqual(reportPlan().filter(report => report.scenariosOnly).length, 1);
+  assert.deepEqual(reportPlan().find(report => report.source === 'e2e-results-windows-acp')?.projects, ['acp', 'acp-bare', 'print']);
   const linux = options => reportPlan(options).filter(report => report.platform === 'linux');
   const projects = plan => new Set(plan.flatMap(report => report.projects));
   assert.deepEqual(projects(linux({ selfTests: false })), projects(linux().filter(report => report.source !== 'e2e-results-webkit')));

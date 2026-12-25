@@ -18,6 +18,7 @@ export function repeatPlan(day) {
 
 const extendedRun = "(needs.gate.outputs.nightly == 'true' || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings'))";
 const tuiVariant = "${{ matrix.variant && format(' {0}', matrix.variant) || '' }}";
+const projectVariant = "${{ matrix.variant && format('-{0}', matrix.variant) || '' }}";
 
 function jobLimit(job) {
   const limit = job['timeout-minutes'];
@@ -46,10 +47,10 @@ export function reportPlan({ macos = true, selfTests = true, yaml = readFileSync
   const { parse } = createRequire(import.meta.url)('yaml');
   const { jobs } = parse(yaml);
   const plan = [];
-  function add(platform, name, projects, current = 1, total = 1, push) {
+  function add(platform, name, projects, current = 1, total = 1, push, scenariosOnly) {
     const source = `e2e-results-${name}${total > 1 ? `-${current}` : ''}`;
     if (!projects.length || plan.some(report => report.source === source)) throw new Error(`Invalid E2E plan for ${source}`);
-    plan.push({ source, platform, projects, shard: total > 1 ? { current, total } : null, ...(push && { push }) });
+    plan.push({ source, platform, projects, shard: total > 1 ? { current, total } : null, ...(push && { push }), ...(scenariosOnly && { scenariosOnly: true }) });
   }
   for (const { artifact, projects, variant } of jobs.tui.strategy.matrix.include) {
     const name = jobs.tui.name?.replace(tuiVariant, variant ? ` ${variant}` : '');
@@ -68,8 +69,9 @@ export function reportPlan({ macos = true, selfTests = true, yaml = readFileSync
   for (const os of macos ? ['windows', 'macos'] : ['windows']) {
     const suite = jobs[os].steps.find(step => step.id === 'suite');
     for (const row of JSON.parse(lists[`${os.toUpperCase()}_JOBS`])) {
-      const command = suite.run.replace(/\$\{\{\s*matrix\.(\w+)\s*\}\}/g, (_, key) => row[key] ?? '');
-      add(os === 'windows' ? 'win32' : 'darwin', `${os}-${row.surface}`, projectsOf(command), row.shard, row.shards);
+      const variant = row.variant ? `-${row.variant}` : '';
+      const command = suite.run.replaceAll(projectVariant, variant).replace(/\$\{\{\s*matrix\.(\w+)\s*\}\}/g, (_, key) => row[key] ?? '');
+      add(os === 'windows' ? 'win32' : 'darwin', `${os}-${row.surface}${variant}`, projectsOf(command), row.shard, row.shards, undefined, row.scenariosOnly);
     }
   }
   return plan;
@@ -88,8 +90,12 @@ export function expectedCases(catalog) {
   const expected = new Map();
   const pairs = new Map();
   const projects = new Set();
-  for (const { platform, projects: names } of catalog.reports) {
-    for (const project of names) projects.add(`${platform}/${project}`);
+  const withSelfTests = new Set();
+  for (const { platform, projects: names, scenariosOnly } of catalog.reports) {
+    for (const project of names) {
+      projects.add(`${platform}/${project}`);
+      if (!scenariosOnly) withSelfTests.add(`${platform}/${project}`);
+    }
   }
   const problems = [...(catalog.problems ?? [])];
   for (const project of projects) {
@@ -98,7 +104,7 @@ export function expectedCases(catalog) {
     for (const entry of catalog.cases) {
       if (Object.hasOwn(entry.platforms, platform)) continue;
       if (platform === 'win32' && entry.file === 'surfaces/tui-pty.spec.ts') continue;
-      if (platform === 'win32' && name === 'acp-bare' && entry.kind === 'self-test') continue;
+      if (entry.kind === 'self-test' && !withSelfTests.has(project)) continue;
       if (!entry.projects.some(option => option.project === name && option.runs)) continue;
       const key = caseKey(platform, name, entry.file, entry.title);
       if (expected.has(key)) problems.push(`目录重复 ${key}`);

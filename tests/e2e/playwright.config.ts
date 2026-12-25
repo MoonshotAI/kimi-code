@@ -45,7 +45,7 @@ export default defineConfig<SurfaceOptions>({
     { name: 'tui-regular', testIgnore: NEW_RENDERER_ONLY, use: { surface: 'tui', variant: 'regular' } },
     { name: 'tui-dom', use: { surface: 'tui', variant: 'dom' } },
     { name: 'acp', testMatch: [...SCENARIOS, 'surfaces/acp-*.spec.ts', 'support/*.spec.ts'], use: { surface: 'acp' } },
-    { name: 'acp-bare', testIgnore: process.platform === 'win32' ? ['self-test/**'] : [], use: { surface: 'acp', variant: 'bare-editor' } },
+    { name: 'acp-bare', use: { surface: 'acp', variant: 'bare-editor' } },
     { name: 'print', testMatch: PRINT_CASES, use: { surface: 'print' } },
     { name: 'desktop', use: { surface: 'desktop' }, workers: process.env['E2E_HEADED'] === '1' || process.platform !== 'darwin' ? 1 : 2 },
     { name: 'web', testMatch: [...SCENARIOS, 'surfaces/web-*.spec.ts'], use: { surface: 'web' } },
