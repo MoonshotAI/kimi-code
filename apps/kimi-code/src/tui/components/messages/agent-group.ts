@@ -10,6 +10,7 @@ import {
   type SpanStyle,
 } from '@moonshot-ai/pi-tui/dom';
 
+import { HintRow } from '#/tui/components/dialogs/key-hints';
 import { DETACH_HINT_TEXT } from '#/tui/constant/rendering';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
@@ -190,12 +191,7 @@ export class AgentGroupComponent extends Container implements DomComponent {
       bodyChildren.push(...buildAgentDomRows(snap, isLast));
     });
     if (this.shouldShowDetachHint(snapshots)) {
-      const hintBox = new Box();
-      Object.assign(hintBox.style, { paddingLeft: 2, paddingRight: 2, userSelect: 'none' });
-      const hintBlock = new TextBlock(DETACH_HINT_TEXT);
-      hintBlock.style.dim = true;
-      hintBox.append(hintBlock);
-      bodyChildren.push(hintBox);
+      bodyChildren.push(new HintRow({ dim: true }, { paddingLeft: 2, paddingRight: 2 }, DETACH_HINT_TEXT).element);
     }
     this.domBodyBox!.replaceChildren(...bodyChildren);
   }

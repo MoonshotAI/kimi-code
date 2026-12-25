@@ -1,11 +1,21 @@
 import { visibleWidth } from '@moonshot-ai/pi-tui';
-import { Box, type BoxStyle, themeColor } from '@moonshot-ai/pi-tui/dom';
+import {
+  Box,
+  type BoxStyle,
+  type Span,
+  type SpanStyle,
+  type TextBlock,
+  type TextBlockStyle,
+  themeColor,
+} from '@moonshot-ai/pi-tui/dom';
 
 import type { ColorToken } from '#/tui/theme';
 
-import { multiLine, textRows, wrappingRow } from './dialog-elements';
+import { multiLine, showText, span, textRows, wrappingRow } from './dialog-elements';
 
 const HINT_AND_SEPARATOR = /.+?(?: *· *| {2,}|$)/g;
+
+type HintBoxStyle = Omit<Partial<BoxStyle>, 'userSelect'>;
 
 export class KeyHints {
   readonly element: Box;
@@ -13,10 +23,10 @@ export class KeyHints {
 
   constructor(
     private readonly tone: ColorToken,
-    style: Partial<BoxStyle>,
+    style: HintBoxStyle,
     text = '',
   ) {
-    this.element = wrappingRow({ flexShrink: 1, minHeight: 1, ...style });
+    this.element = wrappingRow({ flexShrink: 1, minHeight: 1, ...style, userSelect: 'none' });
     this.text = text;
   }
 
@@ -31,6 +41,42 @@ export class KeyHints {
       ...hintsIn(text).map((hint) => multiLine(hint, { color: themeColor(this.tone) })),
     );
   }
+}
+
+export class HintRow {
+  readonly element = new Box();
+  private readonly block: TextBlock;
+
+  constructor(
+    style: Omit<Partial<TextBlockStyle>, 'userSelect'>,
+    box: HintBoxStyle = {},
+    ...content: (Span | string)[]
+  ) {
+    Object.assign(this.element.style, box, { userSelect: 'none' });
+    this.block = multiLine('', { ...style, userSelect: undefined });
+    this.block.append(...content);
+    this.element.append(this.block);
+  }
+
+  get text(): string {
+    return this.block.textContent;
+  }
+
+  set text(text: string) {
+    showText(this.block, text);
+  }
+}
+
+export function inlineHint(text: string, style: Omit<SpanStyle, 'userSelect'> = {}): Span {
+  return span(text, { ...style, userSelect: 'none' });
+}
+
+export function lineWithHints(line: TextBlock, box: HintBoxStyle = {}): Box {
+  const row = new Box();
+  Object.assign(row.style, box, { userSelect: 'none' });
+  line.style.userSelect = 'text';
+  row.append(line);
+  return row;
 }
 
 export function hintRows(text: string, width: number): number {

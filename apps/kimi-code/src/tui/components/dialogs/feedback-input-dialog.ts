@@ -365,7 +365,7 @@ export class FeedbackInputDialogComponent implements Component, DomComponent, Fo
 
   private createDom(): FeedbackDomElements {
     const root = scrollingFrame(RULED_FRAME_STYLE);
-    const hint = new KeyHints('textMuted', { paddingLeft: 1, flexShrink: 0, userSelect: 'none' });
+    const hint = new KeyHints('textMuted', { paddingLeft: 1, flexShrink: 0 });
     const subtitle = multiLine('', { userSelect: 'none' });
     const contentBox = fieldBox(this.content.element());
     const contentRow = sideGutters(contentBox);

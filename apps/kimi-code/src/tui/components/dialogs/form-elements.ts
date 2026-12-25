@@ -301,7 +301,7 @@ export function createFormCardShell(
   });
   const title = singleLine(titleText, { color: themeColor('textStrong'), bold: true });
   const subtitleBox = new Box();
-  const footer = new KeyHints('textDim', { flexShrink: 0, userSelect: 'none' });
+  const footer = new KeyHints('textDim', { flexShrink: 0 });
   card.append(
     title,
     blankRow(),

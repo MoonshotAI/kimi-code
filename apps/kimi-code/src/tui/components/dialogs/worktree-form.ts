@@ -294,7 +294,7 @@ export class WorktreeFormComponent implements Component, DomComponent, Focusable
         userSelect: 'none',
       }),
     );
-    const hint = new KeyHints('textMuted', { paddingLeft: 1, flexShrink: 0, userSelect: 'none' });
+    const hint = new KeyHints('textMuted', { paddingLeft: 1, flexShrink: 0 });
     const status = multiLine('');
     const root = scrollingFrame({});
     root.append(cardWrap, hint.element, indented(1, status));
