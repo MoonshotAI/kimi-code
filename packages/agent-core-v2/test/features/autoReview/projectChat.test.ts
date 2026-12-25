@@ -111,21 +111,16 @@ describe('what a thread review reads of the project chat', () => {
     ]);
   });
 
-  base('shows what a short yes answers, with the closing question of that turn only', () => {
-    const wrapUp = (id: string, ask?: string): Timed[] => [
-      [agent('The work is ready.', toolCall(id, 'WrapUp', { recap: 'Ready.', ask }))], [result(id, { ok: true })], [agent('')],
+  base('shows what a short yes or a click on a button answers', () => {
+    const asked = (id: string, ask: string, options: string[]): Timed[] => [
+      [agent('The work is ready.', toolCall(id, 'WrapUp', { recap: 'Ready.', ask, options }))], [result(id, { ok: true, recap: 'Ready.', ask, options })],
     ];
     const entries = review([], [
-      [user('Go.'), 1], ...wrapUp('a', 'Shall Api push feat/x to origin?'), [user('Yes.'), 2],
-      ...wrapUp('b'), [user('Thanks.'), 3],
-      [agent('', toolCall('c', 'WrapUp', { recap: 'Ready.', ask: 'Deploy?' }))], [result('c', 'failed', true)], [user('Ok.'), 4],
+      [user('Go.'), 1], ...asked('a', 'Push now?', ['Push feat/x to origin', 'Not yet']), [user('Push feat/x to origin'), 2],
+      [agent('Shall Api deploy?')], [user('Yes.'), 3],
+      [user('And now?'), 4],
     ]);
-    expect(entries.map((entry) => entry['replyTo'])).toEqual([
-      undefined,
-      'The work is ready.\n\nClosing question: Shall Api push feat/x to origin?',
-      'The work is ready.',
-      undefined,
-    ]);
+    expect(entries.map((entry) => entry['replyTo'])).toEqual([undefined, 'The work is ready.\n\nPush now?', 'Shall Api deploy?', undefined]);
   });
 
   base('includes the answers of the user to questions in the project chat', () => {

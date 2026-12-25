@@ -4,8 +4,8 @@ runs several sub-sessions. History entries with "source": "project-chat" come fr
 this sub-session. Entries are in the order they were written, as far as that is known. These rules add to the ones above:
 - A project-chat human-instruction is the user's own text. It may concern another sub-session or the coordinator's own
   work, so it meets the authorization bar only when both the action and its must-name parameter match pending_action.
-  "forwardedHere": true means the app also delivered that text to this sub-session. In replyTo, the coordinator is the agent
-  that wrote the proposal, and "Closing question" is the question its turn ended with.
+  "forwardedHere": true means the app also delivered that text to this sub-session. replyTo holds what the
+  coordinator had last written to the user, with the question it put to them.
 - Restrictions need no such match to be respected: "don't push" in the project chat applies here unless the user clearly
   limited it to other work.
 - Between a permission and a restriction about the same action, the later human-instruction wins, whichever conversation it

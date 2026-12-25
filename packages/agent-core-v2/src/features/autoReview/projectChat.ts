@@ -8,13 +8,12 @@ import type { ContextMessage, ProjectMessageOrigin } from '#/agent/contextMemory
 import { contextFromHistoryEntry } from '#/agent/loop/history';
 import type { IAgentLoopService } from '#/agent/loop/loop';
 import type { IBashParserService } from '#/app/bashParser/bashParser';
-import { isFromUser, userWordsOf } from '#/features/project/forwardedWords';
+import { isFromUser, replyTarget, userWordsOf } from '#/features/project/forwardedWords';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import type { IWireService } from '#/wire/wire';
 
 import {
   authorizationRole,
-  endOfReply,
   historyEntries,
   messageText,
   questionEntries,
@@ -26,7 +25,6 @@ import {
 
 export const CHAT_MESSAGE_MAX_CHARS = 8000;
 export const CHAT_MAX_CHARS = 40_000;
-const CLOSING_QUESTION_MAX_CHARS = 1000;
 const COORDINATOR_ROLE = 'direct-parent-instruction';
 
 /** Something was written or decided between the two; both are the same when the time is known. */
@@ -173,7 +171,6 @@ function timeOf(message: ContextMessage, times: Conversation['times']): Span | u
 
 function chatItemsOf(chat: Conversation): ChatItem[] {
   const { messages, waiting } = chat;
-  const toolResults = toolResultsOf(messages);
   const questions = questionEntries(messages);
   const spans = spansOf(messages, chat.times);
   const items = messages.flatMap((message, index): ChatItem[] => {
@@ -181,7 +178,7 @@ function chatItemsOf(chat: Conversation): ChatItem[] {
     if (isOmissionNote(message)) return [{ ...span, entry: omission('Compaction left out user messages here.') }];
     return [
       ...questions[index]!.map((entry) => ({ ...span, entry: { source: 'project-chat', ...(entry as object) } })),
-      ...userItem(message, span, () => chatReplyTarget(messages, index, toolResults)),
+      ...userItem(message, span, (text) => replyTarget(messages, index, text)),
     ];
   });
   const waitingSpans = spansOf(waiting, chat.times);
@@ -189,14 +186,15 @@ function chatItemsOf(chat: Conversation): ChatItem[] {
     .toSorted((a, b) => (a.at === b.at ? 0 : a.at - b.at));
 }
 
-function userItem(message: ContextMessage, span: PlacedSpan, replyTarget: () => string | undefined): ChatItem[] {
+function userItem(message: ContextMessage, span: PlacedSpan, answered: (text: string) => string | undefined): ChatItem[] {
   if (message.role !== 'user') return [];
   const role = authorizationRole(message);
   if (role !== 'human-instruction' && role !== 'constraint') return [];
   const parts = message.content.flatMap(reviewPart);
   if (parts.length === 0) return [];
   const content = shortened(parts);
-  const replyTo = role === 'human-instruction' ? replyTarget() : undefined;
+  const text = isFromUser(message) ? userWordsOf(message).text : undefined;
+  const replyTo = text === undefined ? undefined : answered(text);
   return [{
     ...span,
     entry: {
@@ -207,7 +205,7 @@ function userItem(message: ContextMessage, span: PlacedSpan, replyTarget: () => 
       content: content ?? parts,
       ...(content === undefined ? {} : { truncated: true }),
     },
-    ...(isFromUser(message) ? { forwardable: userWordsOf(message).text } : {}),
+    ...(text === undefined ? {} : { forwardable: text }),
   }];
 }
 
@@ -217,50 +215,6 @@ function shortened(parts: readonly TextPart[]): TextPart[] | undefined {
   const head = sliceOnCodePointBoundary(text, CHAT_MESSAGE_MAX_CHARS / 2);
   const tail = text.slice(codePointBoundaryStart(text, text.length - CHAT_MESSAGE_MAX_CHARS / 2));
   return [{ type: 'text', text: `${head}\n[… ${String(text.length - head.length - tail.length)} characters left out …]\n${tail}` }];
-}
-
-/** The end of what the coordinator last wrote before this message, with the question its WrapUp closed with. */
-function chatReplyTarget(
-  messages: readonly ContextMessage[],
-  index: number,
-  toolResults: ReturnType<typeof toolResultsOf>,
-): string | undefined {
-  let prose: string | undefined;
-  let question: string | undefined;
-  for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
-    const message = messages[cursor]!;
-    if (message.role === 'assistant') {
-      const text = messageText(message).trim();
-      if (text.length > 0) prose ??= text;
-      question ??= closingQuestion(message, toolResults);
-    } else if (message.role === 'user') {
-      if (authorizationRole(message) !== undefined) break;
-      if (startsTurn(message) && (prose !== undefined || question !== undefined)) break;
-    }
-  }
-  const parts = [
-    ...(prose === undefined ? [] : [endOfReply(prose)]),
-    ...(question === undefined ? [] : [`Closing question: ${question}`]),
-  ];
-  return parts.length === 0 ? undefined : parts.join('\n\n');
-}
-
-function startsTurn({ origin }: ContextMessage): boolean {
-  return origin !== undefined && !['injection', 'hook_result', 'skill_activation'].includes(origin.kind);
-}
-
-function closingQuestion(
-  message: Extract<ContextMessage, { role: 'assistant' }>,
-  toolResults: ReturnType<typeof toolResultsOf>,
-): string | undefined {
-  for (const call of message.toolCalls.toReversed()) {
-    if (call.name !== 'WrapUp' || !succeeded(toolResults.get(call.id))) continue;
-    const ask = recordFrom(call.arguments)?.['ask'];
-    if (typeof ask === 'string' && ask.trim().length > 0) {
-      return sliceOnCodePointBoundary(ask.trim(), CLOSING_QUESTION_MAX_CHARS);
-    }
-  }
-  return undefined;
 }
 
 /** Keeps the newest entries, so nothing newer than a kept permission is ever missing, and says what is missing. */
@@ -389,10 +343,6 @@ function merge(own: readonly Placed[], chat: readonly Placed[]): unknown[] {
 
 function isUserDecision(entry: Readonly<Record<string, unknown>>): boolean {
   return entry['role'] === 'human-instruction' || entry['outcome'] === 'approved' || entry['outcome'] === 'rejected';
-}
-
-function succeeded(result: { readonly isError?: boolean; readonly attributes?: { readonly isError?: true } } | undefined): boolean {
-  return result !== undefined && result.isError !== true && result.attributes?.isError !== true;
 }
 
 function recordFrom(json: string | null): Readonly<Record<string, unknown>> | undefined {

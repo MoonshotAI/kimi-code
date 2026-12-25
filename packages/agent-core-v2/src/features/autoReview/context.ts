@@ -158,17 +158,13 @@ function replyTarget(messages: readonly ContextMessage[], index: number): string
         .join('\n')
         .trim();
       if (text.length === 0) return undefined;
-      return endOfReply(text);
+      return text.length > REPLY_TO_MAX_CHARS
+        ? `…${text.slice(codePointBoundaryStart(text, text.length - REPLY_TO_MAX_CHARS))}`
+        : text;
     }
     if (message.role === 'user' && authorizationRole(message) !== undefined) return undefined;
   }
   return undefined;
-}
-
-export function endOfReply(text: string): string {
-  return text.length > REPLY_TO_MAX_CHARS
-    ? `…${text.slice(codePointBoundaryStart(text, text.length - REPLY_TO_MAX_CHARS))}`
-    : text;
 }
 
 export function authorizationRole(

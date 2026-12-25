@@ -122,7 +122,7 @@ function cameIn(message: ContextMessage): boolean {
  * What the user had before them: the last text, and the question with buttons if one stood there, in the order they appeared.
  * A click on a button answers the question alone, whatever was said since.
  */
-function replyTarget(history: readonly ContextMessage[], index: number, answer: string): string | undefined {
+export function replyTarget(history: readonly ContextMessage[], index: number, answer: string): string | undefined {
   const before = history.slice(0, index);
   const messages = before.slice(before.findLastIndex(isFromUser) + 1);
   const question = standingQuestion(messages);
