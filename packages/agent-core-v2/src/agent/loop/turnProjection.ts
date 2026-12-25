@@ -16,13 +16,6 @@ import type { ILogService } from '#/_base/log/log';
 import type { IAgentStateService } from '#/agent/state/agentState';
 import type { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import type { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { splitSettledToolContent } from '#/agent/toolExecutor/toolResult';
-import {
-  hasSettledToolResult,
-  settledToolIsError,
-  settledToolNote,
-  toolExecutionMetadata,
-} from '#/agent/toolExecutor/toolPrepared';
 import type { ActiveTurnPrompts, AgentPromptProjection, PendingTurn } from './promptProjection';
 import {
   pairedRequestMessages,
@@ -119,8 +112,6 @@ export class AgentTurnProjection {
   private readonly promptOnlyTurnIds = new Set<number>();
   private readonly turnStartMessages = new Map<number, UserMessage>();
   private readonly turnTriggers = new Map<number, TurnTrigger>();
-  private readonly toolDurations = new Map<string, number>();
-  private readonly toolNotes = new Map<string, string>();
   private readonly ending = new Set<Promise<void>>();
   private historyView: {
     readonly source: readonly Message[];
@@ -180,18 +171,7 @@ export class AgentTurnProjection {
   }
 
   private contextForHistory(entry: Message): ContextMessage {
-    const message = contextFromHistoryEntry(entry);
-    if (message.role !== 'tool') return message;
-    let projected = message;
-    const note = this.toolNotes.get(message.toolCallId);
-    if (message.note === undefined && note !== undefined) {
-      const content = [...message.content];
-      const last = content.at(-1);
-      if (last?.type === 'text' && last.text === note) content.pop();
-      projected = { ...projected, content, note };
-    }
-    const durationMs = projected.durationMs ?? this.toolDurations.get(message.toolCallId);
-    return durationMs === undefined ? projected : { ...projected, durationMs };
+    return contextFromHistoryEntry(entry);
   }
 
   invalidateHistory(): void {
@@ -253,8 +233,8 @@ export class AgentTurnProjection {
 
   enrich(
     event: LoopEmitted,
-    toolExecutor: IAgentToolExecutorService,
-    fallbackHandlers?: Pick<IAgentToolExecutorService, 'handler'>,
+    _toolExecutor: IAgentToolExecutorService,
+    _fallbackHandlers?: Pick<IAgentToolExecutorService, 'handler'>,
   ): LoopEmitted {
     switch (event.type) {
       case 'prompt.notified': {
@@ -262,45 +242,6 @@ export class AgentTurnProjection {
         if (this.active === undefined || promptId === undefined) return event;
         return { type: 'prompt.steered', promptIds: [promptId], messages: [event.message] };
       }
-      case 'tool.started': {
-        const handler =
-          event.taskId === undefined
-            ? undefined
-            : (toolExecutor.handler(event.taskId) ?? fallbackHandlers?.handler(event.taskId));
-        const prepared = handler?.snapshot().prepared;
-        const execution = prepared === undefined
-          ? undefined
-          : toolExecutionMetadata(prepared, event.toolCall.name);
-        return { ...event, display: execution?.display };
-      }
-      case 'tool.ended': {
-        const handler =
-          event.taskId === undefined
-            ? undefined
-            : (toolExecutor.handler(event.taskId) ?? fallbackHandlers?.handler(event.taskId));
-        const snapshot = handler?.snapshot();
-        const settled = snapshot?.result;
-        const hasResult = settled !== undefined && hasSettledToolResult(settled);
-        const toolMessage = event.outcome.message;
-        const { output, note } = settled === undefined
-          ? { output: toolMessage.content, note: undefined }
-          : splitSettledToolContent(settled, hasResult ? settledToolNote(snapshot) : undefined);
-        return {
-          ...event,
-          result: {
-            output,
-            isError: event.outcome.type !== 'succeeded'
-              ? true
-              : settled === undefined ? undefined : settledToolIsError(snapshot),
-            note,
-            durationMs: toolMessage.attributes?.durationMs,
-            stopTurn: hasResult ? settled?.stopTurn : undefined,
-            stopTurnReason: hasResult ? settled?.stopTurnReason : undefined,
-          },
-        };
-      }
-      case 'step.ended':
-        return event.timing === undefined ? { ...event, timing: this.active?.current?.timing } : event;
       case 'turn.ended': {
         const active = this.active;
         const promptOnly = this.promptOnlyTurnIds.has(event.turnId);
@@ -479,8 +420,6 @@ export class AgentTurnProjection {
         return;
       }
       case 'tool.ended': {
-        if (event.result?.durationMs !== undefined) this.toolDurations.set(event.toolCallId, event.result.durationMs);
-        if (event.result?.note !== undefined) this.toolNotes.set(event.toolCallId, event.result.note);
         const turn = this.active;
         const step = turn?.current;
         if (turn === undefined || step === undefined) return;
