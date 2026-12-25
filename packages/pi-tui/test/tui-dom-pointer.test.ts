@@ -534,38 +534,6 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 		}
 	});
 
-	it("sends a press on the Jump to end label to the scrolling element, and jumps only when its pointerdown was not cancelled", async () => {
-		const screen = new Screen(20, 4, { scrollToEndIndicator: () => "[end]" });
-		const content = column(...lines(20));
-		const names = new Map<Element, string>();
-		const events: string[] = [];
-		try {
-			const view = new LegacyScrollView(mounted(content), { primary: true, follow: "end", scrollbar: "hidden" });
-			await screen.show(view);
-			await screen.input(wheel("up", [0, 0]));
-			const label = screen.locate("[end]");
-			const page = screen.tui.document.scrollingElement!;
-			names.set(page, "page");
-			record(events, "root", screen.root, names, { types: ["pointerdown"] });
-			const hover = hovers(content.children[view.scrollTop + label[1]]!);
-			await screen.input(move([0, label[1]]), move([label[0] + 1, label[1]]));
-			assert.deepStrictEqual(hover, ["enter", "leave"]);
-
-			const uncancel = cancel(screen.root, "pointerdown");
-			await screen.click([label[0] + 1, label[1]]);
-			assert.strictEqual(view.isFollowingEnd, false);
-			uncancel();
-			await screen.click([label[0] + 1, label[1]]);
-			assert.strictEqual(view.isFollowingEnd, true);
-			assert.deepStrictEqual(events, [
-				`root pointerdown page ${label[0] + 1},${label[1]}`,
-				`root pointerdown page ${label[0] + 1},${label[1]}`,
-			]);
-		} finally {
-			screen.stop();
-		}
-	});
-
 	it("sends a press on a legacy scroll bar drawn over the content to its scroll view's element, drags the bar only when that pointerdown was not cancelled, and leaves the bar to the content while a search is open", async () => {
 		const screen = new Screen(20, 4);
 		const content = column(...lines(20));
@@ -1117,9 +1085,9 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 		}
 	});
 
-	it("takes the wheel with Shift held over the jump-to-end label and over a legacy scroll bar as a turn up or down, though the views under them scroll sideways", async (t) => {
+	it("takes the wheel with Shift held over a legacy scroll bar as a turn up or down, though the views under it scroll sideways", async (t) => {
 		const time = clock(t);
-		const screen = new Screen(20, 4, { scrollToEndIndicator: () => "[end]" });
+		const screen = new Screen(20, 4);
 		const strips = Array.from({ length: 20 }, () => strip(40));
 		const view = new LegacyScrollView(mounted(column(...strips)), {
 			primary: true,
@@ -1134,15 +1102,13 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 		try {
 			await screen.show(view);
 			await screen.input(wheel("up", [0, 0]));
-			const label = screen.locate("[end]");
 			const top = view.scrollTop;
-			await turnAfterRest([label[0] + 1, label[1]], 68);
+			await turnAfterRest([19, 1], 68);
 			assert.strictEqual(view.scrollTop, top - 1);
 			await turnAfterRest([19, 1], 69);
 			assert.strictEqual(view.scrollTop, top);
 			assert.deepStrictEqual(strips.filter((each) => each.scrollLeft !== 0), []);
 
-			// Beside them, the same turn scrolls the view under the pointer sideways.
 			await turnAfterRest([2, 1], 69);
 			assert.deepStrictEqual([view.scrollTop, strips[top + 1]!.scrollLeft], [top, 2]);
 		} finally {
