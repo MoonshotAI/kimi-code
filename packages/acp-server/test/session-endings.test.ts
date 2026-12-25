@@ -135,6 +135,7 @@ test('finishes the card of a call that a turn of the agent still runs when the s
   await writeFile(release, '');
 
   await vi.waitFor(() => { expect(reloaded()).toEqual(['completed', 'completed']); }, T);
+  await vi.waitFor(() => { expect(model.requests()).toHaveLength(4); }, T);
 });
 
 test('does not find a session that is being deleted', T, async ({ openEditor, model }) => {
