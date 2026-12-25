@@ -20,6 +20,6 @@ scenario(
     model.hold('answer').release();
     await product.expectExitCode(0);
     await product.expectOnTerminal('• Three issues are open.');
-    expect(model.requests('main').at(-1)!.texts('tool').at(-1)).toContain('3 issues are open.');
+    expect(model.requests('main').at(-1)!.texts('tool').at(-1), '模型收到 MCP 工具的结果').toContain('3 issues are open.');
   },
 );

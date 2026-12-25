@@ -25,6 +25,6 @@ scenario(
 
     await workspace.expectFile('app.txt', 'port = 8080\n');
     await workspace.expectFile('result.txt', 'checked\n');
-    expect(model.requests('main').at(-1)!.texts('tool').at(-1)).toContain('Nothing is deleted here.');
+    expect(model.requests('main').at(-1)!.texts('tool').at(-1), '模型收到拒绝删除的原因').toContain('Nothing is deleted here.');
   },
 );

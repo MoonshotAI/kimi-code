@@ -1,11 +1,6 @@
 import { say } from '@moonshot-ai/testkit/model';
 
-import { expect, selfTest } from '../support/scenario';
-
-const OUTLIVES_THE_TERMINAL =
-  process.platform === 'win32'
-    ? { line: 'cmd //c "start /wait /min ping -n 600 127.0.0.1"', shows: 'ping' }
-    : { line: 'nohup sleep 599 > /dev/null 2>&1', shows: 'sleep 599' };
+import { expect, OUTLIVES_THE_TERMINAL, selfTest } from '../support/scenario';
 
 selfTest('expectExitCode', {
   positive: {

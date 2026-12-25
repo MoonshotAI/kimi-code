@@ -55,11 +55,14 @@ name: E2E
 # The macOS Desktop suite took more than an hour in two shards, so it runs in
 # three. In two shards the Web suite ran into its 105-minute limit on a slow
 # machine, and its first shard is the heaviest, so it runs in four.
-# The Windows shards need room below their 65 minutes for two reasons. Shards
+# The Windows shards need room below their 80 minutes for two reasons. Shards
 # hold equal numbers of cases, not equal minutes, and a Windows machine takes
 # one to three times as long as a Linux one for the same cases, on a different
 # shard every night. The terminal suite took 61 minutes in one shard, a Desktop
 # shard 58 in four and a Web shard 61 in five, so they run in two, five and six.
+# In 101 Windows jobs the setup took up to 17 minutes and the uploads up to 2.
+# With the suite's 80 and the 15 a night may spend on rerunning failed cases,
+# that makes 115 minutes for a job.
 # Every night at 04:07 Beijing time the whole suite runs on main. The few
 # minutes past the hour keep it off the top of the hour, when GitHub delays
 # and sometimes drops scheduled runs. If any job does not pass, the notify
@@ -888,7 +891,7 @@ jobs:
       needs.build.result == 'success' && needs.gate.outputs.windows != '[]' &&
       !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 115
     env: &windows-env
       E2E_EXPECT_WINDOWS_BASH: ${{ matrix.surface == 'desktop' && 'fallback' || '' }}
     strategy: &windows-strategy
@@ -958,7 +961,7 @@ jobs:
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_SCENARIOS_ONLY: ${{ needs.gate.outputs.self_tests == 'false' && '1' || '' }}
-          E2E_SUITE_MINUTES: '65'
+          E2E_SUITE_MINUTES: '80'
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
           E2E_PROGRESS_SOURCE: e2e-results-windows-${{ matrix.surface }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
@@ -1015,7 +1018,7 @@ jobs:
     needs: [gate, build]
     if: ${{ needs.gate.outputs.nightly == 'true' }}
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 115
     env: *windows-env
     strategy: *windows-strategy
     steps: *windows-steps

@@ -33,7 +33,7 @@ scenario(
     await workspace.expectFile('unrelated.txt', '• Nothing to do with the release.\n\n');
     await workspace.expectFile('message.txt', '• chore: release 1.1.0\n\n');
     const last = model.requests('main').at(-1)!;
-    expect(last.texts('assistant')).toContain('Bumped to 1.1.0.');
-    expect(last.texts('user').join('\n')).not.toContain('Unrelated question.');
+    expect(last.texts('assistant'), '接上的是改版本号的那段对话').toContain('Bumped to 1.1.0.');
+    expect(last.texts('user').join('\n'), '最近那段无关的对话没有混进来').not.toContain('Unrelated question.');
   },
 );

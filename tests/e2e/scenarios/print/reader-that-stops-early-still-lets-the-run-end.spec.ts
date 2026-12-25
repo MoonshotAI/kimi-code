@@ -18,6 +18,6 @@ scenario(
     await product.typeCommand("kimi -c -p 'How many rows are there?'", { continues: true });
     await product.expectExitCode(0);
     await product.expectOnTerminal('• There are 6000 rows.');
-    expect(model.requests('main')[1]!.texts('assistant')).toEqual([LINES.join('\n')]);
+    expect(model.requests('main')[1]!.texts('assistant'), '接着的对话带着完整的回复，不只是读走的那几行').toEqual([LINES.join('\n')]);
   },
 );

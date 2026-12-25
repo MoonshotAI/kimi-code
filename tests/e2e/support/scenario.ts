@@ -123,6 +123,7 @@ import {
   type Verb,
 } from './verbs';
 
+export { OUTLIVES_THE_TERMINAL } from './outliving-command';
 export { referencedSession } from './session-reference';
 export { feedbackArchive } from './feedback-archive';
 export { occupyImportedSession } from './imported-session';

@@ -17,6 +17,6 @@ scenario(
     await product.expectOnTerminal('• Picking up where you stopped me.');
     await product.expectExitCode(0);
     const [, continued] = model.requests('main');
-    expect(continued!.texts('user').join('\n')).toContain('Watch the build.');
+    expect(continued!.texts('user').join('\n'), '接着的那次对话带着被中断的那条提问').toContain('Watch the build.');
   },
 );

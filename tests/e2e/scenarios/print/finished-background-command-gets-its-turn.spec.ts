@@ -17,6 +17,6 @@ scenario(
 
     await workspace.expectFile('tests.txt', '12 tests passed\n');
     await workspace.expectFile('report.txt', '• The tests are running.\n\n• All 12 tests passed.\n\n');
-    expect(model.requests('main').at(-1)!.userTextsSinceReply.join('\n')).toContain('Run the tests');
+    expect(model.requests('main').at(-1)!.userTextsSinceReply.join('\n'), '模型收到后台命令跑完的通知').toContain('Run the tests');
   },
 );

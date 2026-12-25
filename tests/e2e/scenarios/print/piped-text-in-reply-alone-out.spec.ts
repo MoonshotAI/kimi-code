@@ -11,8 +11,8 @@ scenario('a user pipes a Chinese file into kimi -p and redirects the answer into
   await product.typeCommand('cat 更新说明.txt | kimi -p --stdin > 总结.txt');
   await product.expectExitCode(0);
 
-  expect(model.requests('main')).toHaveLength(1);
-  expect(model.requests('main')[0]!.userTextsSinceReply).toEqual([RELEASE_NOTES]);
+  expect(model.requests('main'), '管道里的文字只发给模型一次').toHaveLength(1);
+  expect(model.requests('main')[0]!.userTextsSinceReply, '模型收到的就是管道里的原文').toEqual([RELEASE_NOTES]);
   await workspace.expectFile('总结.txt', '• 总结：两处改动。\n  1. 登录页\n  2. 导出\n\n');
   await product.expectOnTerminal('To resume this session: kimi -r session_');
   await product.expectNotOnTerminal('总结：两处改动');

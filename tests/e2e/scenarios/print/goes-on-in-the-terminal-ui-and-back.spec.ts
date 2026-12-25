@@ -25,6 +25,6 @@ scenario(
     await product.typeCommand("kimi -c -p 'How many start with t?'", { continues: true });
     await product.expectExitCode(0);
     await product.expectOnTerminal('• One line starts with t.');
-    expect(model.requests('main').at(-1)!.texts('assistant')).toEqual(expect.arrayContaining(['It has 2 lines.', 'The longest one is three letters.']));
+    expect(model.requests('main').at(-1)!.texts('assistant'), '最后一次提问带着命令行和终端界面里的两条回复').toEqual(expect.arrayContaining(['It has 2 lines.', 'The longest one is three letters.']));
   },
 );

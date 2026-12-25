@@ -15,6 +15,6 @@ scenario(
     await product.typeCommand(`kimi -S ${releasedSession.id} -p '${releasedSession.continuePrompt}'`, { newSessions: 1, continues: true });
     await product.expectExitCode(0);
     await product.expectOnTerminal(`To resume this session: kimi -r ${releasedSession.id}`);
-    expect(model.requests('main')[0]!.texts('assistant').at(-1)).toContain(releasedSession.lastAnswer);
+    expect(model.requests('main')[0]!.texts('assistant').at(-1), '模型收到旧版本会话里的最后一条回复').toContain(releasedSession.lastAnswer);
   },
 );
