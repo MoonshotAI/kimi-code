@@ -4,6 +4,7 @@ import {
   type PrPreviewActiveInfo,
   type PrPreviewBridge,
   type PrPreviewExitResult,
+  type PrPreviewOpenWindowResult,
   type PrPreviewProgress,
   type PrPreviewRollbackNotice,
   type PrPreviewStartFailureCode,
@@ -17,6 +18,7 @@ export type {
   PrPreviewActiveInfo,
   PrPreviewBridge,
   PrPreviewExitResult,
+  PrPreviewOpenWindowResult,
   PrPreviewProgress,
   PrPreviewRollbackNotice,
   PrPreviewStartFailureCode,
@@ -43,6 +45,7 @@ export interface PrPreviewController {
   refreshState: () => Promise<void>;
   checkUpdate: () => Promise<void>;
   start: (input: string) => Promise<PrPreviewStartResult>;
+  openWindow: (input: string) => Promise<PrPreviewOpenWindowResult>;
   cancel: () => Promise<void>;
   exit: () => Promise<PrPreviewExitResult>;
   dismissRollback: () => Promise<void>;
@@ -136,6 +139,24 @@ export function createPrPreviewController(bridge: PrPreviewBridge | undefined): 
     }
   };
 
+  const openWindow = async (input: string): Promise<PrPreviewOpenWindowResult> => {
+    if (bridge === undefined || typeof bridge.openPrPreviewWindow !== 'function') return { status: 'unavailable' };
+    busy.value = true;
+    progress.value = null;
+    try {
+      return await bridge.openPrPreviewWindow(input);
+    } catch (error) {
+      return {
+        status: 'error',
+        code: 'network-error',
+        message: error instanceof Error ? error.message : String(error),
+      };
+    } finally {
+      busy.value = false;
+      progress.value = null;
+    }
+  };
+
   const cancel = async (): Promise<void> => {
     if (bridge === undefined) return;
     await bridge.cancelPrPreviewDownload().catch(() => {});
@@ -187,6 +208,7 @@ export function createPrPreviewController(bridge: PrPreviewBridge | undefined): 
     refreshState,
     checkUpdate,
     start,
+    openWindow,
     cancel,
     exit,
     dismissRollback,

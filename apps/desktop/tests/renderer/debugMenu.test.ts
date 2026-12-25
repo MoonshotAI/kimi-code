@@ -450,4 +450,89 @@ describe('DebugMenu capsule with PR preview and custom backend environment', () 
     expect(prPreview.modalOpen.value).toBe(false);
     expect(startPrPreview).toHaveBeenCalledExactlyOnceWith('12345');
   });
+
+  it('opens a PR preview in an additional window from the dialog with confirmation and inline errors', async () => {
+    const info = {
+      pr: 6054,
+      commitSha: 'abcdef0123456789abcdef0123456789abcdef01',
+      shortSha: 'abcdef0',
+      branch: 'feat/preview',
+      builtAt: '2026-12-25T00:00:00.000Z',
+      activatedAt: '2026-12-25T00:01:00.000Z',
+      nativeIncluded: false,
+      nativeFallback: false,
+    };
+    const openPrPreviewWindow = vi.fn(async (input: string) =>
+      input === '6054'
+        ? { status: 'opened' as const, info }
+        : { status: 'error' as const, code: 'invalid-pr' as const, message: 'bad input' },
+    );
+    const startPrPreview = vi.fn(async () => ({ status: 'cancelled' as const }));
+    (globalThis as { kimiDesktop?: unknown }).kimiDesktop = {
+      getCanaryInfo: vi.fn(async () => ({ enabled: true, isCanaryBuild: true, isRealCanaryBuild: true })),
+      getPrPreviewState: vi.fn(async () => ({
+        available: true,
+        hostVersion: '1.40.0-canary.2',
+        active: null,
+        lastRollback: null,
+      })),
+      startPrPreview,
+      openPrPreviewWindow,
+      cancelPrPreviewDownload: vi.fn(async () => {}),
+      exitPrPreview: vi.fn(async () => ({ status: 'relaunching' })),
+      dismissPrPreviewRollback: vi.fn(async () => {}),
+      onPrPreviewProgress: vi.fn(() => () => {}),
+    };
+
+    const { usePrPreview } = await import('../../src/renderer/composables/usePrPreview');
+    const { default: PrPreviewModal } = await import('../../src/renderer/components/PrPreviewModal.vue');
+    const prPreview = usePrPreview();
+
+    host = document.createElement('div');
+    document.body.append(host);
+    app = createApp({
+      setup() {
+        return () =>
+          h(PrPreviewModal, {
+            open: prPreview.modalOpen.value,
+            'onUpdate:open': (next: boolean) => {
+              prPreview.modalOpen.value = next;
+            },
+          });
+      },
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.provide(IconResolverKey, (name: string) =>
+      defineComponent({ name: `StubIcon_${name}`, render: () => h('span', { 'data-icon': name }) }),
+    );
+    app.mount(host);
+    await flushPromises();
+
+    prPreview.openModal('6054');
+    await flushPromises();
+
+    const findOpenBtn = (): HTMLButtonElement =>
+      Array.from(document.body.querySelectorAll<HTMLButtonElement>('form.prp .prp-actions button')).find(
+        (el) => el.textContent?.trim() === '在额外窗口打开',
+      )!;
+    findOpenBtn().click();
+    await flushPromises();
+
+    expect(openPrPreviewWindow).toHaveBeenCalledExactlyOnceWith('6054');
+    expect(startPrPreview).not.toHaveBeenCalled();
+    expect(prPreview.modalOpen.value).toBe(true);
+    expect(document.body.querySelector('.prp-success')?.textContent).toContain(`已在额外窗口打开 PR #${info.pr}（${info.shortSha}）`);
+    expect(findOpenBtn().disabled).toBe(false);
+
+    const input = document.body.querySelector<HTMLInputElement>('form.prp input')!;
+    input.value = 'bad';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await flushPromises();
+    expect(document.body.querySelector('.prp-success')).toBeNull();
+
+    findOpenBtn().click();
+    await flushPromises();
+    expect(openPrPreviewWindow).toHaveBeenCalledTimes(2);
+    expect(document.body.querySelector('.prp-error')?.textContent).toContain('请输入有效的 PR 号');
+  });
 });
