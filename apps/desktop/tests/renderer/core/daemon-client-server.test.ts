@@ -206,6 +206,23 @@ describe('opening a project file in another program', () => {
 });
 
 describe('a session', () => {
+  it('is the one the server made when the answer to creating it came after the client stopped waiting', async () => {
+    const cwd = await projectFolder('slow-start');
+    const send = globalThis.fetch;
+    const late = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const response = await send(input, init);
+      if (init?.method !== 'POST' || typeof input !== 'string' || !input.endsWith('/sessions')) return response;
+      throw new DOMException('The operation timed out.', 'TimeoutError');
+    });
+    onTestFinished(() => late.mockRestore());
+
+    const session = await api.createSession({ cwd });
+
+    late.mockRestore();
+    const made = (await api.listSessions({ pageSize: 100, localOnly: true })).items.filter((item) => item.cwd === session.cwd);
+    expect(made.map((item) => item.id), 'the folder has the one session the client was given').toEqual([session.id]);
+  });
+
   it('is forked, undone, archived and restored', async () => {
     const { id } = await kap.createSession({ cwd: await projectFolder('drafts') });
     model.script(write({ path: 'draft.txt', content: 'first draft' }), say('Wrote it.'), write({ path: 'draft.txt', content: 'second draft' }), say('Changed it.'));
