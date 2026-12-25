@@ -23975,7 +23975,8 @@
                                       "working",
                                       "uncommitted",
                                       "conflict",
-                                      "main_dirty"
+                                      "main_dirty",
+                                      "pull_request"
                                     ],
                                     "type": "string"
                                   },
@@ -23998,6 +23999,12 @@
                                     "minimum": 0,
                                     "type": "integer"
                                   },
+                                  "finished": {
+                                    "type": "boolean"
+                                  },
+                                  "finishing": {
+                                    "type": "boolean"
+                                  },
                                   "log": {
                                     "items": {
                                       "additionalProperties": false,
@@ -24018,6 +24025,33 @@
                                     },
                                     "maxItems": 20,
                                     "type": "array"
+                                  },
+                                  "pull_request": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "number": {
+                                        "exclusiveMinimum": true,
+                                        "maximum": 9007199254740991,
+                                        "type": "integer"
+                                      },
+                                      "state": {
+                                        "enum": [
+                                          "open",
+                                          "merged",
+                                          "closed"
+                                        ],
+                                        "type": "string"
+                                      },
+                                      "url": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "number",
+                                      "url",
+                                      "state"
+                                    ],
+                                    "type": "object"
                                   },
                                   "ready": {
                                     "type": "boolean"

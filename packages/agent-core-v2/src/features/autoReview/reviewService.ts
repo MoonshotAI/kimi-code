@@ -18,6 +18,7 @@ import {
 } from '#/app/bashParser/bashParser';
 import { IFlagService } from '#/app/flag/flag';
 import { isProjectThreadAgent } from '#/features/project/projectTypes';
+import { ISessionProjectService } from '#/features/project/projectSession';
 import { ISessionThreadsService } from '#/features/project/sessionThreads';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { Error2, ErrorCodes } from '#/errors';
@@ -37,7 +38,7 @@ import {
   autoReviewCallDecisionsKey,
   type AutoReviewAncestry,
 } from './autoReviewEvents';
-import { createAutoReviewReviewer } from './autoReviewGate';
+import { createAutoReviewReviewer, isProjectMerge } from './autoReviewGate';
 import { AUTO_REVIEW_FLAG_ID } from './flag';
 import {
   buildReviewMessages,
@@ -47,7 +48,15 @@ import {
   type ReviewGitStatus,
   type ReviewText,
 } from './context';
-import { briefMessageIds, conversationOf, projectThreadHistory, type Conversation } from './projectChat';
+import {
+  branchEntries,
+  briefMessageIds,
+  conversationOf,
+  coordinatorHistory,
+  projectInstructionsEntries,
+  projectThreadHistory,
+  type Conversation,
+} from './projectChat';
 import {
   IAutoReviewService,
   ISessionAutoReviewService,
@@ -104,6 +113,7 @@ export class AutoReviewService extends Service implements IAutoReviewService {
     @ILogService private readonly log: ILogService,
     @IBashParserService private readonly bashParser: IBashParserService,
     @ref(ISessionThreadsService) private readonly threads?: LiveRef<ISessionThreadsService>,
+    @ref(ISessionProjectService) private readonly project?: LiveRef<ISessionProjectService>,
   ) {
     super();
     this._register(this.states.contributeState(autoReviewCallDecisionsKey));
@@ -165,6 +175,7 @@ export class AutoReviewService extends Service implements IAutoReviewService {
         signal: context.signal,
         messages,
         ...(isProjectThreadAgent(this.scopeContext.meta) ? { projectChat: true as const } : {}),
+        ...(isProjectMerge(context) ? { projectMerge: true as const } : {}),
       });
       context.signal.throwIfAborted();
     } catch (error) {
@@ -252,12 +263,25 @@ export class AutoReviewService extends Service implements IAutoReviewService {
     const projectInstructions = await abortable(this.sessionReview.projectInstructions(), signal);
     const gitStatus = await abortable(this.readGitStatus(cwd, context), signal);
     if (isProjectThreadAgent(this.scopeContext.meta)) {
+      const standing = await abortable(this.projectEntries(), signal);
       return renderReviewRequest(
-        this.projectThreadHistory(),
+        [...standing, ...this.projectThreadHistory()],
         projectInstructions.agentsMd,
         projectInstructions.agentsMdPaths,
         cwd,
         context,
+        gitStatus,
+      );
+    }
+    if (isProjectMerge(context)) {
+      const ids = (context.args as { readonly thread_ids?: readonly string[] }).thread_ids ?? [];
+      const titles = ids.map((id) => this.threads?.current?.getSync(id)?.title ?? id);
+      return renderReviewRequest(
+        coordinatorHistory(history, this.bashParser, this.callDecisions()),
+        projectInstructions.agentsMd,
+        projectInstructions.agentsMdPaths,
+        cwd,
+        { ...context, args: { ...(context.args as object), titles } },
         gitStatus,
       );
     }
@@ -272,6 +296,15 @@ export class AutoReviewService extends Service implements IAutoReviewService {
       this.callDecisions(),
       gitStatus,
     );
+  }
+
+  /** Read for each review, so a change of the Instructions counts at once. */
+  private async projectEntries(): Promise<readonly unknown[]> {
+    const [instructions, threads] = await Promise.all([
+      this.project?.current?.instructionsForReview?.().catch(() => undefined),
+      this.threads?.current?.list().catch(() => []),
+    ]);
+    return [...projectInstructionsEntries(instructions), ...branchEntries(threads ?? [], this.scopeContext.agentId)];
   }
 
   /** The coordinator's brief where it is stored as a message of the user; empty for agents that are no thread. */

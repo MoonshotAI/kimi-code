@@ -179,8 +179,17 @@ export const projectMergePreviewSchema = z.object({
       commits: z.number().int().nonnegative(),
       files_changed: z.number().int().nonnegative(),
       ready: z.boolean(),
-      blocked_by: z.enum(['working', 'uncommitted', 'conflict', 'main_dirty']).optional(),
+      blocked_by: z.enum(['working', 'uncommitted', 'conflict', 'main_dirty', 'pull_request']).optional(),
       conflict_files: z.array(z.string()).optional(),
+      finished: z.boolean().optional(),
+      pull_request: z
+        .object({
+          number: z.number().int().positive(),
+          url: z.string(),
+          state: z.enum(['open', 'merged', 'closed']),
+        })
+        .optional(),
+      finishing: z.boolean().optional(),
       log: z.array(z.object({ sha: z.string().min(1), subject: z.string() })).max(20).optional(),
     }),
   ),

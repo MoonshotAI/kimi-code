@@ -21,6 +21,13 @@ const AUTO_REVIEW_ORIGIN = 'auto-review';
 const PROJECT_THREAD_GUIDANCE =
   'Do not work around the review. Do what you can without this action, then report to the coordinator that it waits for the user: state the exact command and its target, so that the user can approve just that. When you hear that the user approved it, run the same command again: the new review reads what the user wrote in the project chat and here.';
 
+/** Without a policy that asks for it, because the button or the words of the user are the approval in every mode. */
+const PROJECT_MERGE_TOOL = 'MergeThreads';
+const PROJECT_MERGE_ASK = {
+  policyName: 'project-merge',
+  result: { kind: 'ask', reviewable: 'always' },
+} as const satisfies PermissionPolicyEvaluation;
+
 type AskPolicyResult = Extract<PermissionPolicyResult, { readonly kind: 'ask' }>;
 
 export function createAutoReviewReviewer(
@@ -35,13 +42,15 @@ export function createAutoReviewReviewer(
     if (
       !flags.enabled(AUTO_REVIEW_FLAG_ID) ||
       mode === 'manual' ||
-      (context.toolCall.name !== 'Bash' && !isMcpToolName(context.toolCall.name))
+      (context.toolCall.name !== 'Bash' && !isMcpToolName(context.toolCall.name) && !isProjectMerge(context))
     ) {
       return undefined;
     }
     let askEval: PermissionPolicyEvaluation | undefined;
     if (evaluation.result.kind === 'ask') {
       askEval = evaluation;
+    } else if (evaluation.result.kind === 'approve' && isProjectMerge(context)) {
+      askEval = PROJECT_MERGE_ASK;
     } else if (evaluation.result.kind === 'approve' && evaluation.result.unconditional === true) {
       const manual = await policies.evaluate(context, { mode: 'manual' });
       askEval = manual?.result.kind === 'ask' ? manual : undefined;
@@ -55,6 +64,11 @@ export function createAutoReviewReviewer(
     }
     return resolveAutoReview(context, evaluation, askEval.result, review, mode, inProjectThread);
   };
+}
+
+/** Taking an approval back needs no review. */
+export function isProjectMerge({ toolCall, args }: Pick<PermissionPolicyContext, 'toolCall' | 'args'>): boolean {
+  return toolCall.name === PROJECT_MERGE_TOOL && (args as { readonly cancel?: unknown } | undefined)?.cancel !== true;
 }
 
 function canDelegateReview(ask: AskPolicyResult, mode: PermissionMode): boolean {

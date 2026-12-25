@@ -7,6 +7,7 @@ import { ILogService } from '#/_base/log/log';
 import { encodeWorkDirKey } from '#/_base/utils/workdir-slug';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IEnvironmentService } from '#/app/environment/environment';
+import { type FsPullRequest, IGitService } from '#/app/git/git';
 import { IProjectService } from '#/app/project/project';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { ISessionPresence } from '#/app/sessionPresence/sessionPresence';
@@ -43,6 +44,9 @@ export class ServiceHarness {
   readonly announced: string[] = [];
   readonly sent: SendProjectMessageInput[] = [];
   readonly workingThreads = new Set<string>();
+  /** Undefined stands for a computer without gh. */
+  pullRequest: FsPullRequest | null | undefined;
+  pullRequestLookups = 0;
   scriptAuthors: Awaited<ReturnType<IProjectStoreService['scriptChangedBy']>> = {};
   threads: ProjectThreadRecord[] = [];
   mainPath = this.env.repo;
@@ -118,6 +122,13 @@ export class ServiceHarness {
           peekImplicit: async (dir: string) => ({ id: encodeWorkDirKey(dir), root: dir }),
         });
         reg.definePartialInstance(IBootstrapService, { homeDir: this.env.home });
+        reg.definePartialInstance(IGitService, {
+          pullRequestLookup: async () => {
+            this.pullRequestLookups += 1;
+            if (this.pullRequest === undefined) return { pullRequest: null, status: 'unavailable' };
+            return { pullRequest: this.pullRequest, status: this.pullRequest === null ? 'none' : 'found' };
+          },
+        });
         reg.definePartialInstance(ILogService, { warn: (message: string) => void this.warnings.push(message) });
         reg.definePartialInstance(ISessionPresence, {
           sessionsUnder: async () => ({ openSessionIds: [...this.openSessions], closedSessionCount: 0 }),

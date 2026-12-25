@@ -34,9 +34,9 @@ export async function settle(
   const idle = record.cleanup?.status === 'failed' ? 'kept' : 'spare';
   const sameBranch = branch.branch === record.branch;
   if (sameBranch && (await deleteMergedBranch(host.git, { ...record, ...branch }, report))) {
-    return { ...released, state: idle, branch: undefined, branchCreatedByApp: false };
+    return { ...released, approvedMerge: undefined, state: idle, branch: undefined, branchCreatedByApp: false };
   }
-  return { ...released, ...branch, state: idle };
+  return { ...released, ...branch, approvedMerge: undefined, state: idle };
 }
 
 function reasonToKeep(record: ProjectWorktreeRecord, report: LossReport): WorktreeKeptReason | undefined {

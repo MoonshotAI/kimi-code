@@ -41,6 +41,7 @@ import { addUsage, toPublicUsage, usageSourceOf, type TokenUsage } from '@moonsh
 
 import REVIEW_POLICY from './auto-review-policy.md?raw';
 import PROJECT_CHAT_POLICY from './auto-review-project-chat.md?raw';
+import PROJECT_MERGE_POLICY from './auto-review-project-merge.md?raw';
 import {
   DEFAULT_AUTO_REVIEW_TIMEOUT_MS,
   IAutoReviewCloudConfigService,
@@ -398,7 +399,11 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
       model: { responseFormat: RESPONSE_FORMAT },
       profile: {
         systemPrompt: withManagedInstructions(
-          input.projectChat === true ? `${REVIEW_POLICY}\n${PROJECT_CHAT_POLICY}` : REVIEW_POLICY,
+          [
+            REVIEW_POLICY,
+            ...(input.projectChat === true ? [PROJECT_CHAT_POLICY] : []),
+            ...(input.projectMerge === true ? [PROJECT_MERGE_POLICY] : []),
+          ].join('\n'),
           this.managedPolicy?.instructions ?? '',
         ),
         tools: [],

@@ -56,6 +56,27 @@ test('the coordinator puts one question with two to four options, and each optio
   expect(long).toContain('must NOT have more than 80 characters');
 });
 
+test('a list to tick goes with a question and options, under the same rules', async ({ open, model }) => {
+  const engine = await open();
+  const question = { ask: 'What should happen with them?', options: ['Create a pull request', 'Add to main on this computer'] };
+  const [ok, alone, same, unseen, one, eleven, long] = await wrapUps(engine, model, [
+    { args: { ...question, items: [' Fix login ', 'Faster search'] } },
+    { args: { ask: question.ask, items: ['Fix login', 'Faster search'] } },
+    { args: { ...question, items: ['Fix login', 'Fix  login'] } },
+    { args: { ...question, items: ['Fix login', 'Fix\u200B login'] } },
+    { args: { ...question, items: ['Fix login'] }, invalid: true },
+    { args: { ...question, items: Array.from({ length: 11 }, (_, index) => String(index)) }, invalid: true },
+    { args: { ...question, items: ['x'.repeat(81), 'Fix login'] }, invalid: true },
+  ]);
+  expect(JSON.parse(ok!)).toMatchObject({ ok: true, ...question, items: ['Fix login', 'Faster search'] });
+  expect(alone).toContain('Give `ask` and `options` together with `items`');
+  expect(same).toContain('Two items are the same');
+  expect(unseen).toContain('An item has characters that the user cannot see');
+  expect(one).toContain('must NOT have fewer than 2 items');
+  expect(eleven).toContain('must NOT have more than 10 items');
+  expect(long).toContain('must NOT have more than 80 characters');
+});
+
 test('options end the turn once the answer is written, after the other calls of the step ran', async ({ open, model }) => {
   const engine = await open();
   const lane = model.lane('main');
@@ -95,7 +116,7 @@ function withoutOptions(value: unknown): unknown {
   if (value === null || typeof value !== 'object') return value;
   const entry = value as Offered;
   if (entry.name === 'WrapUp' && entry.parameters?.properties !== undefined) {
-    const { options: _options, ...properties } = entry.parameters.properties;
+    const { options: _options, items: _items, ...properties } = entry.parameters.properties;
     return { ...entry, parameters: { ...entry.parameters, properties } };
   }
   return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, withoutOptions(child)]));
@@ -122,7 +143,7 @@ test('a chat from before the options gets them once, without a word about it', a
   await engine.prompt(MAIN_AGENT_ID, 'after');
   const request = await model.lane('main').waitForRequest(before);
   await mainIdle(engine);
-  expect(inputsOf(request.view.tools)).toEqual(['recap', 'ask', 'status', 'options']);
+  expect(inputsOf(request.view.tools)).toEqual(['recap', 'ask', 'status', 'options', 'items']);
   expect(request.rawBody).not.toMatch(/<tools_(?:added|removed)>[^<]*WrapUp|WrapUp\\" has an update/);
 
   const records = await settledRecords();

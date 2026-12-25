@@ -1428,16 +1428,22 @@ GET /api/v1/projects/{project_id}/worktrees:merge_preview param query:thread_ids
 GET /api/v1/projects/{project_id}/worktrees:merge_preview response 200: oneOf
 GET /api/v1/projects/{project_id}/worktrees:merge_preview response 200<code=0>.code: enum 0
 GET /api/v1/projects/{project_id}/worktrees:merge_preview response 200<code=0>.data.items: array
-GET /api/v1/projects/{project_id}/worktrees:merge_preview response 200<code=0>.data.items[].blocked_by: enum "conflict"|"main_dirty"|"uncommitted"|"working" optional
+GET /api/v1/projects/{project_id}/worktrees:merge_preview response 200<code=0>.data.items[].blocked_by: enum "conflict"|"main_dirty"|"pull_request"|"uncommitted"|"working" optional
 GET /api/v1/projects/{project_id}/worktrees:merge_preview response 200<code=0>.data.items[].branch: string
 GET /api/v1/projects/{project_id}/worktrees:merge_preview response 200<code=0>.data.items[].commits: integer minimum=0 maximum=9007199254740991
 GET /api/v1/projects/{project_id}/worktrees:merge_preview response 200<code=0>.data.items[].conflict_files: array optional
 GET /api/v1/projects/{project_id}/worktrees:merge_preview response 200<code=0>.data.items[].conflict_files[]: string
 GET /api/v1/projects/{project_id}/worktrees:merge_preview response 200<code=0>.data.items[].files_changed: integer minimum=0 maximum=9007199254740991
+GET /api/v1/projects/{project_id}/worktrees:merge_preview response 200<code=0>.data.items[].finished: boolean optional
+GET /api/v1/projects/{project_id}/worktrees:merge_preview response 200<code=0>.data.items[].finishing: boolean optional
 GET /api/v1/projects/{project_id}/worktrees:merge_preview response 200<code=0>.data.items[].log: array maxItems=20 optional
 GET /api/v1/projects/{project_id}/worktrees:merge_preview response 200<code=0>.data.items[].log[].sha: string minLength=1
 GET /api/v1/projects/{project_id}/worktrees:merge_preview response 200<code=0>.data.items[].log[].subject: string
 GET /api/v1/projects/{project_id}/worktrees:merge_preview response 200<code=0>.data.items[].log[]: object closed
+GET /api/v1/projects/{project_id}/worktrees:merge_preview response 200<code=0>.data.items[].pull_request.number: integer maximum=9007199254740991 exclusiveMinimum=true
+GET /api/v1/projects/{project_id}/worktrees:merge_preview response 200<code=0>.data.items[].pull_request.state: enum "closed"|"merged"|"open"
+GET /api/v1/projects/{project_id}/worktrees:merge_preview response 200<code=0>.data.items[].pull_request.url: string
+GET /api/v1/projects/{project_id}/worktrees:merge_preview response 200<code=0>.data.items[].pull_request: object closed optional
 GET /api/v1/projects/{project_id}/worktrees:merge_preview response 200<code=0>.data.items[].ready: boolean
 GET /api/v1/projects/{project_id}/worktrees:merge_preview response 200<code=0>.data.items[].thread_id: string minLength=1
 GET /api/v1/projects/{project_id}/worktrees:merge_preview response 200<code=0>.data.items[].title: string

@@ -147,6 +147,12 @@ export interface ResolvedProjectFileContent {
   readonly source: 'file' | 'text' | 'output';
 }
 
+export interface ReviewedInstructions {
+  readonly text: string;
+  /** The text is what the user last saved through the app. */
+  readonly verified: boolean;
+}
+
 export interface ProjectDeleteParticipant {
   readonly prepare?: (projectId: string) => Promise<void>;
   readonly finish?: (projectId: string) => Promise<void>;
@@ -170,6 +176,12 @@ export interface IProjectStoreService {
 
   readInstructions(projectId: string): Promise<string>;
   writeInstructions(projectId: string, content: string): Promise<void>;
+  /**
+   * Records the present Instructions as the user's own, once, for a project that was made before the app kept such a
+   * record. Call it when the project opens, before its agents run.
+   */
+  adoptInstructions(projectId: string): Promise<void>;
+  instructionsForReview(projectId: string): Promise<ReviewedInstructions>;
 
   listMemory(
     projectId: string,

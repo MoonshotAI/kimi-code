@@ -233,7 +233,7 @@ describe('when the conversation has to be compacted first', () => {
 
   async function startSmall(open: ProjectEngineFixtures['open'], model: FakeModel): Promise<ProjectEngine> {
     await model.listen();
-    const small = fakeModelConfig(model, { alias: 'small', modelName: 'small-model', maxContextSize: 64_000 });
+    const small = fakeModelConfig(model, { alias: 'small', modelName: 'small-model', maxContextSize: 68_000 });
     const engine = await open({ config: mergeKimiConfig(config(model), { ...small, defaultModel: 'testkit' }) });
     await update(engine, { coordinatorModels: [{ model: 'small' }, { model: 'beta' }] });
     await untilModel(engine, 'small');

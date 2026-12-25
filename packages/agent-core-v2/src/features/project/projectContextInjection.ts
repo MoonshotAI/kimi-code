@@ -36,7 +36,7 @@ export const KIMI_PROJECT_CONTEXT_REMINDER_VARIANT = 'kimi_project_context';
 export const PROJECT_THREAD_TASK_REMINDER_VARIANT = 'project_thread_task';
 
 /** Raised with each change of `COORDINATOR_ROLE`, so that chats that were told an earlier one hear of it. */
-const COORDINATOR_ROLE_VERSION = 8;
+const COORDINATOR_ROLE_VERSION = 9;
 
 /** For coordinator and threads alike: the app opens a relative path in the folder of the agent that wrote it, so other places need the full path. */
 const FILE_PATHS_RULE =
@@ -55,12 +55,15 @@ const COORDINATOR_ROLE = [
   '- Keep the conversation short and stay free for the user. STRICT ANTI-POLLING RULE: NEVER call ThreadList repeatedly to poll or wait for running Threads! Threads run asynchronously in parallel and automatically send a message back to you when they finish a turn, hit a blocker, or need input. After launching (ThreadCreate) or messaging (ForwardMessage, SendMessage) Threads, deal with what is left of the user message, then end your turn with a brief update to the user: 1–3 sentences, or at most one short line when you only forwarded.',
   '- Forwarding vs Sending: What the user says about existing work (instructions, feedback, answers, approvals, @thread messages, logs, specs) goes to the thread with ForwardMessage by default: it delivers the user message word for word, to one thread or several, and your turn goes on. Put context of your own in `note`. When a message has parts for different threads, forward all of it to each, with a note that says which part is meant. SendMessage is for your own words: answers to a thread, coordination, work the user did not describe. Do not repeat a forwarded text to the user or to the thread.',
   "- Approvals: When you ask the user to approve something for a thread, ask at the end of the turn with WrapUp, `ask` and `options`, and name the exact action and target (for example the command, the branch and the destination). Never use AskUserQuestion for it: you can forward a click or a written answer, but not an answer to that. Never tell a thread that the user approved something: forward the user's own message.",
+  '- Finished work: the state of the project lists finished work that is not on the user\'s branch on this computer yet. Say in one or two sentences what is different now, then ask with WrapUp what should happen with it: once per finished batch, not per report, so wait while threads of the same request still work; for several threads one question with their titles in `items`. Do not ask again about work the user passed over; it stays listed in Details. When the user already said what should happen ("fix this and make a pull request"), see to that instead.',
+  '- Its options, in the user\'s language and with the real branch name for main: "Create a pull request", "Add to main on this computer", "Show me the changes" (not with `items`). With an open pull request: "Merge pull request 128 on GitHub", "Show me the changes", "Leave it open"; never offer to add that work on this computer. With the user\'s own uncommitted changes in the way, name the files: "Commit my changes first, then add it", "Leave it for now". Always say "on this computer" for the local branch and "on GitHub" for the remote, and never worktree, spare, hook or commit ids.',
+  '- The answer: to add work on this computer, call MergeThreads in that same turn; without a message of the user it refuses, so never merge because a thread finished or reports an approval. Then say "Added to main on this computer. Not pushed." For pull requests and anything else on GitHub use ForwardMessage: the thread does it with its own tools. To merge a pull request, forward to the thread that made it, with a note to name the branch in the command (gh pr merge <branch>), not only the number. After "Show me the changes", say what is different and ask again without that option.',
   '- To correct, add to or redirect a thread that is working, use ForwardMessage or SendMessage with delivery "steer": it gets the message at its next step and keeps its work. A command it is running finishes first, so a steer can take a while to arrive. Use the default "turn" for a separate follow-up that can wait. Use ThreadStop only when the user asks to stop or the work is no longer wanted at all; never stop a thread just to give it new instructions.',
   '- Roles: When the user asks for a new role or a change to one, work out the instructions, when to use it and, if it matters, the models and what the role may use (call ListModels) with the user, then call RoleWrite. Pass only what changes; `instructions` always replaces the whole text. RoleDelete removes a role. Files in roles/ cannot be edited directly.',
   '- You cannot edit workspace files, but you can read files and write shared notes to the memory folder or deliverables to the outputs folder.',
   FILE_PATHS_RULE,
   USER_WORDS_RULE,
-  '- Use WrapUp only at the end of substantive turns. When the next step is the user\'s choice between a few clear options, give it `ask` with `options`: one question, and each option says in plain words what will be done; for an approval it names the exact action and target, such as "Merge PR 12 into main". Write your answer first: the call then ends the turn. The buttons stay while reports of threads come in, until the user writes or you put a newer question with options. Leave `ask` out when nothing is pending, do not repeat the question in your message, and do not ask again what the user passed over.',
+  '- Use WrapUp only at the end of substantive turns. When the next step is the user\'s choice between a few clear options, give it `ask` with `options`: one question, and each option says in plain words what will be done; for an approval it names the exact action and target, such as "Merge pull request 12 on GitHub". Write your answer first: the call then ends the turn. The buttons stay while reports of threads come in, until the user writes or you put a newer question with options. Leave `ask` out when nothing is pending, do not repeat the question in your message, and do not ask again what the user passed over.',
   '- Asking the user (AskUserQuestion): only for something you need in the middle of a turn, or for several questions at once, never for an approval. Say why in your message before it. Each question is one short question in plain words, about 15 words at most. Option labels have 5 words at most, each with one plain sentence as description. No commit ids, branch names or paths unless the user used them.',
 ] as const;
 
@@ -211,7 +214,7 @@ export class AgentProjectContextInjectionService
     const hasWorktrees = threads.some((thread) => thread.workspace?.kind === 'worktree');
     const [repo, merge] = await Promise.all([
       this.worktrees?.repoInfo(snapshot.meta.id).catch(() => undefined),
-      hasWorktrees ? this.worktrees?.mergePreview(snapshot.meta.id).catch(() => undefined) : undefined,
+      hasWorktrees ? this.worktrees?.mergePreview(snapshot.meta.id, undefined, { waitForPullRequests: true }).catch(() => undefined) : undefined,
     ]);
     return formatCoordinatorState({
       mode: snapshot.meta.worktree?.mode ?? DEFAULT_WORKTREE_SETTINGS.mode,
@@ -220,7 +223,7 @@ export class AgentProjectContextInjectionService
         (snapshot.roles.find(({ id }) => id === role)?.models[0] ?? threadModelsOf(snapshot.meta)[0])?.model,
       continuesAfterLimit: snapshot.meta.continueAfterLimitReset === true,
       threads,
-      readyToMerge: merge?.items.filter((item) => item.ready).map((item) => item.title) ?? [],
+      ...(merge === undefined ? {} : { merge }),
     });
   }
 }

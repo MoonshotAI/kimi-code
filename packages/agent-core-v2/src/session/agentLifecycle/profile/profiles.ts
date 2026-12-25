@@ -47,6 +47,7 @@ const AGENT_TOOLS = [
   'ThreadCompact',
   'ResolveThreadInteraction',
   'ForwardMessage',
+  'MergeThreads',
   'RoleWrite',
   'RoleDelete',
   'SendMessage',

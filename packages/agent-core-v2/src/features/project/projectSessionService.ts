@@ -17,7 +17,7 @@ import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceCo
 
 import { makeOrdinaryAgent, narrowCoordinatorTools } from './ordinarySession';
 import { ISessionProjectService, type FollowedCoordinatorSetting } from './projectSession';
-import { IProjectStoreService } from './projectStore';
+import { IProjectStoreService, type ReviewedInstructions } from './projectStore';
 import { thinkingWithin, usableRoleModels, type UsableRoleModel } from './roleModelChoice';
 import {
   FORMER_PROJECT_SESSION_KEY,
@@ -48,6 +48,8 @@ export class SessionProjectService extends Disposable implements ISessionProject
   private permissionConstraint: IDisposable | undefined;
   private coordinatorSetting: CoordinatorSetting | undefined;
   private becomingOrdinary = false;
+  /** Settles when the Instructions of the bound project are on record. */
+  private adoption: Promise<void> = Promise.resolve();
 
   constructor(
     @ISessionMetadata private readonly metadata: ISessionMetadata,
@@ -92,6 +94,7 @@ export class SessionProjectService extends Disposable implements ISessionProject
     this.ready = this.metadata.ready.then(async () => {
       this.sync();
       await this.leaveDeletedProject();
+      await this.adoption;
     });
     const settleMainAgent = (): void => {
       void this.becomeOrdinarySession();
@@ -137,6 +140,25 @@ export class SessionProjectService extends Disposable implements ISessionProject
       { touchUpdatedAt: false },
     );
     this.applyBinding(projectId);
+    await this.adoption;
+  }
+
+  async instructionsForReview(): Promise<ReviewedInstructions | undefined> {
+    await this.ready;
+    const projectId = this.projectId;
+    await this.adoption;
+    return projectId === undefined ? undefined : this.store.instructionsForReview(projectId);
+  }
+
+  private async adoptInstructions(projectId: string): Promise<void> {
+    try {
+      await this.store.adoptInstructions(projectId);
+    } catch (error) {
+      this.log.warn('could not record the instructions of a project', {
+        projectId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   async seedCoordinatorOpeningMessage(opts?: { readonly locale?: string }): Promise<boolean> {
@@ -199,6 +221,7 @@ export class SessionProjectService extends Disposable implements ISessionProject
     this.activePaths = paths;
     this.applyExtraDirs(normalized, paths, []);
     void this.refreshExtraDirs(normalized);
+    this.adoption = this.adoptInstructions(normalized);
     this.projectWatcher = this.store.watchProject(normalized);
     if (this.permissionCoordinator !== undefined) {
       this.permissionPin = this.permissionCoordinator.pin(

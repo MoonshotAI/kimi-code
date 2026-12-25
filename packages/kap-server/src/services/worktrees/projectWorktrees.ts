@@ -316,6 +316,9 @@ function toWireMergePreview(preview: CoreMergePreview): ProjectMergePreview {
       ready: item.ready,
       blocked_by: item.blockedBy,
       conflict_files: item.conflictFiles === undefined ? undefined : [...item.conflictFiles],
+      finished: item.finished,
+      pull_request: item.pullRequest,
+      finishing: item.finishing,
       log: item.log?.map(({ sha, subject }) => ({ sha, subject })),
     })),
   };

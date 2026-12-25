@@ -52,6 +52,8 @@ export interface SessionReviewInput {
   readonly messages: readonly Message[];
   /** The messages hold entries of the project chat, which have rules of their own. */
   readonly projectChat?: true;
+  /** The coordinator of a project adds work of its threads to the user's branch. */
+  readonly projectMerge?: true;
 }
 
 export interface ISessionAutoReviewService {

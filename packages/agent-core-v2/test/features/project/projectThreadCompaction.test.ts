@@ -263,7 +263,7 @@ test('the state for the coordinator names at most ten nearly full threads, in st
     updatedAt: index,
   });
   const state = (threads: readonly ProjectThreadRecord[]) =>
-    formatCoordinatorState({ mode: 'never', canUseWorktrees: true, threads, readyToMerge: [] });
+    formatCoordinatorState({ mode: 'never', canUseWorktrees: true, threads });
   expect(state([thread(1, 790), thread(2, undefined)])).not.toContain('nearly full');
   expect(state([thread(1, 804)])).toBe(state([thread(1, 844)]));
   const text = state([thread(0, 990, 'done'), ...Array.from({ length: 12 }, (_, index) => thread(index + 1, 800 + index * 10))]);

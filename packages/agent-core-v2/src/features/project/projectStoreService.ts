@@ -43,6 +43,7 @@ import {
   type CreateProjectInput,
   type ProjectDeleteParticipant,
   type ResolvedProjectFileContent,
+  type ReviewedInstructions,
   type UpdateProjectFileInput,
   type UpdateProjectInput,
   type WriteProjectRoleInput,
@@ -86,6 +87,9 @@ const WORKTREES_FILE = 'worktrees.json';
 const APPROVALS_DIR_NAME = 'approvals';
 const SCRIPT_CHANGES_FILE = 'changed-by.json';
 const OUTPUT_AUTHORS_FILE = 'output-authors.json';
+const SAVED_INSTRUCTIONS_FILE = 'instructions.json';
+/** Stays when the record is lost, so that a project adopts its Instructions only once. */
+const INSTRUCTIONS_ADOPTED_FILE = 'instructions-adopted.json';
 const OUTPUT_FILE_ID_PREFIX = 'output:';
 const DELETED_DIR_NAME = '.deleted';
 const SAVED_DIR_NAME = 'saved';
@@ -246,6 +250,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
       }
       await this.writeMeta(paths, checked);
       await writeInside(paths.rootDir, paths.instructionsFile, input.instructions ?? '');
+      await this.recordInstructions(paths, input.instructions ?? '');
       await ensureFileExists(paths.rootDir, paths.memoryIndexFile, '');
       this.emitChange(projectId, ['created', 'meta']);
       return checked;
@@ -325,9 +330,41 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
       const paths = this.pathsOf(projectId);
       await this.ensureProjectLayout(paths);
       await writeInside(paths.rootDir, paths.instructionsFile, content);
+      await this.recordInstructions(paths, content);
       await this.touchUpdatedAt(projectId, paths);
       this.emitChange(projectId, ['instructions']);
     });
+  }
+
+  async adoptInstructions(projectId: string): Promise<void> {
+    if ((await this.get(projectId)) === undefined) return;
+    await this.withProjectLock(projectId, async () => {
+      const paths = this.pathsOf(projectId);
+      const known = await Promise.all(
+        [INSTRUCTIONS_ADOPTED_FILE, SAVED_INSTRUCTIONS_FILE].map((file) => pathExists(join(paths.approvalsDir, file))),
+      );
+      if (known.includes(true) || (await this.get(projectId)) === undefined) return;
+      await this.recordInstructions(paths, await this.readInstructionsUnchecked(paths));
+    });
+  }
+
+  async instructionsForReview(projectId: string): Promise<ReviewedInstructions> {
+    assertValidProjectId(projectId);
+    return this.withProjectLock(projectId, async () => {
+      const paths = this.pathsOf(projectId);
+      const text = await this.readInstructionsUnchecked(paths);
+      const saved = await readSavedInstructionsHash(join(paths.approvalsDir, SAVED_INSTRUCTIONS_FILE));
+      return { text, verified: saved === sha256(text) };
+    });
+  }
+
+  private async recordInstructions(paths: ProjectDirectoryPaths, content: string): Promise<void> {
+    const root = join(paths.approvalsDir, '..', '..');
+    const now = Date.now();
+    const write = (file: string, value: object): Promise<void> =>
+      writeInside(root, join(paths.approvalsDir, file), `${JSON.stringify(value, null, 2)}\n`);
+    await write(SAVED_INSTRUCTIONS_FILE, { version: 1, sha256: sha256(content), savedAt: now });
+    await write(INSTRUCTIONS_ADOPTED_FILE, { version: 1, at: now });
   }
 
   async listMemory(
@@ -1516,6 +1553,15 @@ async function readOutputAuthors(file: string): Promise<Readonly<Record<string, 
     );
   } catch {
     return {};
+  }
+}
+
+async function readSavedInstructionsHash(file: string): Promise<string | undefined> {
+  try {
+    const raw = JSON.parse(await readFile(file, 'utf8')) as { readonly sha256?: unknown } | null;
+    return typeof raw?.sha256 === 'string' ? raw.sha256 : undefined;
+  } catch {
+    return undefined;
   }
 }
 

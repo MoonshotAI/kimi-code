@@ -1,5 +1,6 @@
 import type { ProjectThreadRecord, ProjectWorktreeMode, ThreadModelSwitch, ThreadWaitReason } from './projectTypes';
 import { describeRoleLimits } from './roleAccess';
+import type { ProjectMergePreview } from './projectWorktrees';
 import { changesNothing, percentFull, shorten } from './threadOverview';
 
 export interface CoordinatorState {
@@ -9,7 +10,8 @@ export interface CoordinatorState {
   /** The first model of the list that threads with this role follow. */
   readonly firstModelOf?: (role: string | undefined) => string | undefined;
   readonly threads: readonly ProjectThreadRecord[];
-  readonly readyToMerge: readonly string[];
+  /** What is not in its target branch yet. Only finished work is told, and what is about to be merged. */
+  readonly merge?: ProjectMergePreview;
 }
 
 const MAX_LISTED_THREADS = 20;
@@ -17,6 +19,7 @@ const MAX_REASON_CHARS = 160;
 const NEARLY_FULL_PERCENT = 80;
 const FULLNESS_STEP = 5;
 const MAX_LISTED_FULL_THREADS = 10;
+const MAX_LISTED_FILES = 8;
 
 const MODE_TEXT: Readonly<Record<ProjectWorktreeMode, string>> = {
   never: 'off. Every thread works in the main folder.',
@@ -58,14 +61,52 @@ export function formatCoordinatorState(state: CoordinatorState): string {
     lines.push('Threads that use another model than the first of their list:', ...newest(elsewhere, '- '));
   }
   lines.push(...nearlyFullLines(threads));
-  const ready = state.readyToMerge.length;
-  if (ready > 0) {
-    lines.push(
-      `${String(ready)} ${ready === 1 ? 'thread is' : 'threads are'} ready to merge: ${newest(state.readyToMerge).join('; ')}. Merging is up to the user.`,
-    );
-  }
-  lines.push('</project_state>');
+  lines.push(...finishedWorkLines(state.merge), '</project_state>');
   return lines.join('\n');
+}
+
+function finishedWorkLines(merge: ProjectMergePreview | undefined): readonly string[] {
+  const waiting = merge?.items.filter((item) => item.finished === true || item.finishing === true) ?? [];
+  if (waiting.length === 0) return [];
+  const branch = (item: MergeItem): string => item.targetBranch ?? merge!.targetBranch;
+  return [
+    'Finished work that is not on this computer\'s target branch yet:',
+    ...newest(
+      waiting.map((item) => {
+        const files = `${String(item.filesChanged)} ${item.filesChanged === 1 ? 'file' : 'files'}`;
+        return `- ${item.title} (${item.threadId}): ${files}, for ${branch(item)}${finishedWorkNote(item, merge!.targetBranch)}`;
+      }),
+      '- ',
+    ),
+  ];
+}
+
+type MergeItem = ProjectMergePreview['items'][number];
+
+function finishedWorkNote(item: MergeItem, mainFolderBranch: string): string {
+  const { pullRequest, dirtyFiles = [], conflictFiles = [], targetBranch } = item;
+  if (item.finishing === true) {
+    return '. The user approved it; the thread solves a conflict first, then it is added by itself. Do not ask about it.';
+  }
+  if (pullRequest?.state === 'open') return `. It has the open pull request ${String(pullRequest.number)} on GitHub (${pullRequest.url}).`;
+  const notes: string[] = [];
+  if (pullRequest?.state === 'merged') {
+    notes.push(`Its pull request ${String(pullRequest.number)} is merged on GitHub, so do not ask about it; ${targetBranch ?? 'the branch'} on this computer does not have it yet.`);
+  }
+  if (item.blockedBy === 'uncommitted') notes.push('Some of it is not committed: have the thread commit it before you ask.');
+  if (item.blockedBy === 'conflict' && conflictFiles.length === 0) notes.push('A merge that the thread began is not finished.');
+  if (targetBranch !== undefined && targetBranch !== mainFolderBranch) {
+    notes.push(`The main folder is on ${mainFolderBranch === '' ? 'no branch' : mainFolderBranch} now, so it cannot be added there.`);
+  } else if (dirtyFiles.length > 0) {
+    notes.push(`The user's own uncommitted changes are in the way: ${listed(dirtyFiles)}.`);
+  }
+  if (conflictFiles.length > 0) notes.push(`Also changed there since: ${listed(conflictFiles)}; the thread solves that after the user approves.`);
+  return notes.length === 0 ? '' : `. ${notes.join(' ')}`;
+}
+
+function listed(files: readonly string[]): string {
+  const more = files.length - MAX_LISTED_FILES;
+  return `${files.slice(0, MAX_LISTED_FILES).join(', ')}${more > 0 ? ` and ${String(more)} more` : ''}`;
 }
 
 export function formatThreadState(
@@ -77,7 +118,7 @@ export function formatThreadState(
   if (workspace?.kind === 'worktree') {
     const branch = workspace.branch === undefined ? '' : ` on the branch ${workspace.branch}`;
     lines.push(
-      `You work in your own git worktree: ${workspace.path}${branch}. Read and change files there.`,
+      `You work in your own git worktree: ${workspace.path}${branch}. Read and change files there, and commit your work there when it is finished: only committed work can be added to the user's branch.`,
     );
     if (mainFolder !== undefined) {
       lines.push(`Do not change files in the project's main folder: ${mainFolder}`);

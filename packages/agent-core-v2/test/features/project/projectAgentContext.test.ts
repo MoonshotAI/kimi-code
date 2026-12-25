@@ -85,8 +85,14 @@ describe('what agents of a project are told and can do with roles', () => {
           targetBranch: 'main',
           mainFolderDirtyFiles: [],
           items: [
-            { title: 'Import', ready: true },
-            { title: 'Search', ready: false },
+            { threadId: 't1', title: 'Import', ready: true, finished: true, filesChanged: 1, targetBranch: 'main' },
+            { threadId: 't2', title: 'Only commits', ready: true, finished: false, filesChanged: 1, targetBranch: 'main' },
+            {
+              threadId: 't3', title: 'Search', ready: false, finished: true, filesChanged: 6, targetBranch: 'main', blockedBy: 'pull_request',
+              pullRequest: { number: 128, url: 'https://github.com/a/b/pull/128', state: 'open' },
+            },
+            { threadId: 't4', title: 'Page', ready: false, finished: true, filesChanged: 4, targetBranch: 'main', blockedBy: 'main_dirty', dirtyFiles: ['page.tsx'] },
+            { threadId: 't5', title: 'Theme', ready: false, finished: false, finishing: true, filesChanged: 2, targetBranch: 'main', blockedBy: 'conflict' },
           ],
         }),
       } as unknown as IProjectWorktreeService,
@@ -175,7 +181,11 @@ describe('what agents of a project are told and can do with roles', () => {
       - Title f (f): interrupted when the app closed
       - Title g (g): waits for a free place, because the limit of threads at once is reached
       - Title h (h): reached a usage limit and does not go on by itself
-      1 thread is ready to merge: Import. Merging is up to the user.
+      Finished work that is not on this computer's target branch yet:
+      - Import (t1): 1 file, for main
+      - Search (t3): 6 files, for main. It has the open pull request 128 on GitHub (https://github.com/a/b/pull/128).
+      - Page (t4): 4 files, for main. The user's own uncommitted changes are in the way: page.tsx.
+      - Theme (t5): 2 files, for main. The user approved it; the thread solves a conflict first, then it is added by itself. Do not ask about it.
       </project_state>"
     `);
     expect(text).toContain('<project_threads>');

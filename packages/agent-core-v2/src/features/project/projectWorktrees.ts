@@ -69,6 +69,18 @@ export interface ProjectWorktreeOperation extends ProcessStamp {
   };
 }
 
+/** The user wants the work of a thread in the target branch, and the thread solves a conflict first. */
+export interface ApprovedMerge {
+  readonly threadId: string;
+  /** The last commit of the work that the user approved. */
+  readonly commit: string;
+  /** Only these may differ from what Git put together by itself. */
+  readonly conflictFiles: readonly string[];
+  /** How often the thread was asked to solve the conflict. */
+  readonly asked: number;
+  readonly at: number;
+}
+
 export interface ProjectWorktreeRecord {
   readonly id: string;
   readonly projectId: string;
@@ -90,6 +102,7 @@ export interface ProjectWorktreeRecord {
   readonly leftCommits?: readonly string[];
   readonly rescuedCommits?: readonly string[];
   readonly landedCommits?: readonly string[];
+  readonly approvedMerge?: ApprovedMerge;
   readonly attention?: WorktreeAttention;
   readonly setup?: WorktreeScriptRun;
   readonly cleanup?: WorktreeScriptRun;
@@ -190,6 +203,12 @@ export interface ProjectWorktreeForgotten {
   readonly error?: string;
 }
 
+export interface ThreadPullRequest {
+  readonly number: number;
+  readonly url: string;
+  readonly state: 'open' | 'merged' | 'closed';
+}
+
 export interface ProjectMergePreview {
   readonly targetBranch: string;
   readonly mainFolderDirtyFiles: readonly string[];
@@ -202,8 +221,16 @@ export interface ProjectMergePreview {
     readonly commits: number;
     readonly filesChanged: number;
     readonly ready: boolean;
-    readonly blockedBy?: 'working' | 'uncommitted' | 'conflict' | 'main_dirty';
+    readonly blockedBy?: 'working' | 'uncommitted' | 'conflict' | 'main_dirty' | 'pull_request';
     readonly conflictFiles?: readonly string[];
+    /** The thread is done, or it ended its last turn with a recap and without a question. */
+    readonly finished?: boolean;
+    readonly pullRequest?: ThreadPullRequest;
+    /** Approved by the user; it is merged by itself once the thread has solved the conflict. */
+    readonly finishing?: boolean;
+    /** Only for the engine: the branch it goes to, and the user's own uncommitted files that are in the way. */
+    readonly targetBranch?: string;
+    readonly dirtyFiles?: readonly string[];
     readonly log?: readonly { readonly sha: string; readonly subject: string }[];
   }[];
 }
@@ -215,6 +242,26 @@ export interface ProjectMergeResult {
   readonly blockedBy?: string;
   readonly error?: string;
   readonly branchDeleted?: boolean;
+  readonly targetBranch?: string;
+  /** The commit of the target branch right before the merge. */
+  readonly targetBefore?: string;
+  /** The user's own uncommitted files that are in the way. */
+  readonly dirtyFiles?: readonly string[];
+  /** The user's own files that were committed first, as asked. */
+  readonly committedFiles?: readonly string[];
+  readonly pullRequest?: ThreadPullRequest;
+}
+
+export interface MergeOptions {
+  /** Commits the user's own files that are in the way with this message first, instead of leaving the work out. */
+  readonly commitUserFiles?: string;
+}
+
+/** How the last turn of a thread ended, as far as an approved merge depends on it. */
+export interface ApprovedMergeTurn {
+  readonly threadId: string;
+  /** The thread waits for an answer, so an unsolved conflict is no failure. */
+  readonly asks: boolean;
 }
 
 export interface ProjectFreeSpacePlan {
@@ -265,8 +312,18 @@ export interface IProjectWorktreeService {
   ): Promise<readonly ProjectWorktreeRemoval[]>;
   forget(projectId: string, worktreeIds: readonly string[]): Promise<readonly ProjectWorktreeForgotten[]>;
   leaveOnBranch(projectId: string, worktreeIds: readonly string[]): Promise<void>;
-  mergePreview(projectId: string, threadIds?: readonly string[]): Promise<ProjectMergePreview>;
-  merge(projectId: string, threadIds: readonly string[]): Promise<readonly ProjectMergeResult[]>;
+  /** `waitForPullRequests` waits a moment for GitHub; otherwise the answer holds what is known already. */
+  mergePreview(
+    projectId: string,
+    threadIds?: readonly string[],
+    opts?: { readonly waitForPullRequests?: boolean },
+  ): Promise<ProjectMergePreview>;
+  /** The caller has the approval of the user. After a conflict it stands until `finishApprovedMerge` or `cancelMerge`. */
+  merge(projectId: string, threadIds: readonly string[], opts?: MergeOptions): Promise<readonly ProjectMergeResult[]>;
+  /** Completes a merge the user approved once the thread at rest has solved the conflict. Returns what the coordinator must know. */
+  finishApprovedMerge(projectId: string, turn: ApprovedMergeTurn): Promise<string | undefined>;
+  /** Takes the approval back; returns the threads that had one. */
+  cancelMerge(projectId: string, threadIds: readonly string[]): Promise<readonly string[]>;
   freeSpacePlan(projectId: string): Promise<ProjectFreeSpacePlan>;
   recover(projectId: string): Promise<void>;
   scripts(projectId: string): Promise<readonly ProjectScriptState[]>;

@@ -116,6 +116,7 @@ import {
 import { changesNothing, mayBeChangingFiles, percentFull, shorten, sortByAttention } from './threadOverview';
 import { dropThreadPins, pinsMadeSince } from './pinnedFiles';
 import { fileLink, formatThreadTurnReport, threadReportOf, turnStepOf } from './threadReport';
+import { MERGE_NEWS } from './worktree/mergeTexts';
 import { offerThreadProjectTools } from './threadProjectTools';
 import {
   readThreadsFile,
@@ -909,6 +910,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       existing.status === 'working' ||
       this.behindQuestion(existing).status === 'queued';
     if (turnId === undefined && this.isCompacting(threadId)) this.cancelCompaction(threadId);
+    if (turnId === undefined) await this.cancelApprovedMerge(threadId);
     if (!hadWork && opts.markDone !== true) return existing;
 
     this.offline.leave(threadId);
@@ -1339,9 +1341,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       await this.noteReleasedWorktrees(projectId);
       this.retryDiskWaits();
       this.pump();
-      for (const threadId of new Set(this.owedReports.map((report) => report.threadId))) {
-        void this.sendOwedReports(threadId);
-      }
+      for (const threadId of this.threadsById.keys()) void this.goOnAfterOpening(threadId);
       if (this.threadsById.size > 0) void this.save();
     } catch (error) {
       this.log.warn('failed to reopen project threads', { error: errorText(error) });
@@ -2267,10 +2267,49 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   private async finishTurn(threadId: string, turn: ThreadTurnEnd): Promise<void> {
     const changed = await this.noteMainFolderChanges(threadId);
     if (changed && !this.owedReports.some((report) => report.threadId === threadId)) this.oweReport(threadId, turn);
+    await this.goOnWithApprovedMerge(threadId, turn);
     await this.sendOwedReports(threadId);
     if (this.threadsById.get(threadId)?.status === 'done' && this.runtimeOf(threadId).phase === 'idle') {
       await this.giveBackFolder(threadId, 'done');
     }
+  }
+
+  /** After a conflict the approval of the user stands: once the thread has solved it, the work is merged without asking again. */
+  private async goOnWithApprovedMerge(threadId: string, turn: ThreadTurnEnd): Promise<void> {
+    const projectId = this.sessionProject.projectId;
+    const thread = this.threadsById.get(threadId);
+    if (projectId === undefined || thread?.workspace?.kind !== 'worktree' || this.closing || this.disposed || this.stoppingAll) return;
+    try {
+      let news: string | undefined;
+      if (turn.outcome === 'stopped') {
+        const ended = turn.by !== 'app' && (await this.cancelApprovedMerge(threadId));
+        if (ended && turn.by === 'user') news = MERGE_NEWS.stopped;
+      } else if (['idle', 'done', 'failed'].includes(thread.status) && this.runtimeOf(threadId).phase === 'idle') {
+        news = await this.worktrees.finishApprovedMerge(projectId, { threadId, asks: thread.wrapUp?.ask !== undefined });
+      }
+      if (news === undefined || !this.threadsById.has(threadId)) return;
+      if (!this.owedReports.some((report) => report.threadId === threadId)) this.oweReport(threadId, turn);
+      const last = this.owedReports.findLastIndex((report) => report.threadId === threadId);
+      this.owedReports = this.owedReports.map((report, index) => (index === last ? { ...report, news } : report));
+      await this.save();
+    } catch (error) {
+      this.log.warn('could not go on with the approved merge of a project thread', { threadId, error: errorText(error) });
+    }
+  }
+
+  /** What a quit may have left between the end of a turn and its report. */
+  private async goOnAfterOpening(threadId: string): Promise<void> {
+    const thread = this.threadsById.get(threadId);
+    if (thread?.lastTurn !== undefined && (thread.status === 'idle' || thread.status === 'done')) {
+      await this.goOnWithApprovedMerge(threadId, thread.lastTurn);
+    }
+    await this.sendOwedReports(threadId);
+  }
+
+  private async cancelApprovedMerge(threadId: string): Promise<boolean> {
+    const projectId = this.sessionProject.projectId;
+    if (projectId === undefined || this.threadsById.get(threadId)?.workspace?.kind !== 'worktree') return false;
+    return (await this.worktrees.cancelMerge(projectId, [threadId]).catch(() => [])).length > 0;
   }
 
   private async noteMainFolderChanges(threadId: string): Promise<boolean> {
@@ -2315,7 +2354,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       const thread = this.threadsById.get(threadId);
       if (thread === undefined || messaging === undefined || this.closing || this.disposed || this.stoppingAll) return;
       const ended = { ...thread, status: owed.status };
-      const { summary, content, fullContent } = formatThreadTurnReport(ended, owed.turn, owed.recap, pinned, this.project?.workspacePath);
+      const { summary, content, fullContent } = formatThreadTurnReport(ended, owed.turn, owed.recap, pinned, this.project?.workspacePath, owed.news);
       await messaging
         .sendMessage({
           id: owed.messageId,
@@ -3066,6 +3105,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
           .cancel(undefined, abortError('Thread deleted'), { continue: false });
         await this.agentLifecycle.remove(agent);
       }
+      await this.cancelApprovedMerge(threadId);
       await this.giveBackFolder(threadId, 'deleted');
       const thread = this.threadsById.get(threadId);
       if (thread?.usage !== undefined) {
