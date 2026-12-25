@@ -1,6 +1,4 @@
 export default {
-  openSwitcher: 'Switch session / project',
-  openSettings: 'Session settings',
   settingsTitle: 'Settings',
   groupSession: 'Current session',
   groupApp: 'App preferences',
@@ -51,7 +49,6 @@ export default {
   addProjectSubtitle: 'Choose a folder on this device as a project',
   projectTotalCount: '{n} projects',
   runningLabel: 'Running',
-  approvalLabel: 'Needs approval',
   planLabel: 'Plan',
   notifyLabel: 'Notifications',
   usageLabel: 'Usage',

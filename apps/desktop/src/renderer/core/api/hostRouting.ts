@@ -109,6 +109,7 @@ const ROUTES = {
   reportPluginDiagnostic: 'local',
   callPluginMcpTool: 'local',
   pluginNetFetch: 'local',
+  exportPluginPackage: 'local',
   getPluginAssetUrl: 'local',
   reloadPlugins: 'local',
   getMcpAuthStatuses: 'local',

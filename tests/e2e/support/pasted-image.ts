@@ -1,6 +1,8 @@
 import type { FakeModel, ModelRequest } from '@moonshot-ai/testkit/model';
 import { PNG } from 'pngjs';
 
+import type { PictureColor } from './verbs';
+
 export async function checkPastedImage(expected: Uint8Array, history: ModelRequest['view']['messages'] | undefined, model: Pick<FakeModel, 'uploads'>): Promise<void> {
   if (!history) throw new Error('The pasted image never reached the model.');
   const current = history.slice(history.findLastIndex(message => message.role === 'assistant') + 1);
@@ -16,4 +18,15 @@ export async function checkPastedImage(expected: Uint8Array, history: ModelReque
   if (source.width !== actual.width || source.height !== actual.height || !source.data.equals(actual.data)) {
     throw new Error('The pixels of the image delivered to the model differ from the copied PNG.');
   }
+}
+
+const COLOR_PROFILE_SHIFT = 70;
+
+export function mostlyColored(screenshot: Uint8Array, color: PictureColor): boolean {
+  const { data, width, height } = PNG.sync.read(Buffer.from(screenshot));
+  let matching = 0;
+  for (let at = 0; at < data.length; at += 4) {
+    if (color.every((wanted, channel) => Math.abs(wanted - data[at + channel]!) <= COLOR_PROFILE_SHIFT)) matching += 1;
+  }
+  return matching > (width * height) / 2;
 }

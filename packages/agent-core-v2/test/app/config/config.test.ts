@@ -48,6 +48,7 @@ import { DEFAULT_PERMISSION_MODE_SECTION } from '#/agent/permissionMode/configSe
 import {
   DANGEROUS_COMMAND_GUARD_ENV,
   PERMISSION_SECTION,
+  SENSITIVE_FILE_GUARD_ENV,
 } from '#/agent/permissionRules/configSection';
 import type { PermissionConfig } from '#/agent/permissionRules/permissionConfig';
 import { IMAGE_SECTION } from '#/agent/media/configSection';
@@ -139,14 +140,6 @@ import { TomlAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDo
 import { stubBootstrap } from '../bootstrap/stubs';
 import { stubLog } from '../../_base/log/stubs';
 
-const TEST_OS_ENV = {
-  osKind: 'Linux',
-  osArch: 'x86_64',
-  osVersion: 'test',
-  shellName: 'bash',
-  shellPath: '/bin/bash',
-} as const;
-
 const pinnedHostClock: IHostClock = {
   _serviceBrand: undefined,
   now: () => new Date(),
@@ -237,7 +230,6 @@ describe('Agent config', () => {
     });
 
     profile.useProfile(resolvedProfile, {
-      osEnv: TEST_OS_ENV,
       cwd: process.cwd(),
     });
 
@@ -248,32 +240,28 @@ describe('Agent config', () => {
     `);
   });
 
-  it('useProfile passes additionalDirsInfo to profile system prompts', async () => {
+  it('useProfile passes replyRendering to profile system prompts', async () => {
     const resolvedProfile: ResolvedAgentProfile = normalizeAgentProfile({
       name: 'context-profile',
       systemPrompt: (context) =>
-        `Prompt with additional dirs: ${context['additionalDirsInfo'] ?? 'none'}`,
+        `Prompt with reply rendering: ${context.replyRendering ?? 'none'}`,
       tools: ['Read'],
     });
 
     profile.useProfile(resolvedProfile, {
-      osEnv: TEST_OS_ENV,
       cwd: process.cwd(),
-      cwdListing: 'cwd listing',
-      agentsMd: 'agents md',
-      additionalDirsInfo: '### /extra\nextra-file.txt',
+      replyRendering: 'CUSTOM_RENDERING',
     });
 
     expect(profile.data().systemPrompt).toBe(
-      'Prompt with additional dirs: ### /extra\nextra-file.txt',
+      'Prompt with reply rendering: CUSTOM_RENDERING',
     );
 
     profile.useProfile(resolvedProfile, {
-      osEnv: TEST_OS_ENV,
       cwd: process.cwd(),
     });
 
-    expect(profile.data().systemPrompt).toBe('Prompt with additional dirs: none');
+    expect(profile.data().systemPrompt).toBe('Prompt with reply rendering: none');
   });
 
   it('restores config and active tools through activated handlers', async () => {
@@ -411,10 +399,9 @@ describe('Agent config', () => {
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 0, "step": 1, "outcome": { "type": "continue" }, "timing": {}, "llmTiming": {} } }
       [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-1>", "turnId": "0", "step": 1, "finishReason": "tool_use", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "testkit-0", "providerFinishReason": "tool_calls", "rawFinishReason": "tool_calls", "provider": "test-provider", "protocol": "openai", "model": "mock-model" }, "time": "<time>" }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.started", "turnId": 0, "step": 2, "stepId": "<uuid-4>" } }
-      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "prompt.reminded", "message": { "role": "user", "content": [ { "type": "text", "text": "<date-reminder>" } ], "attributes": { "origin": { "kind": "injection", "variant": "date_change", "disclosure": { "kind": "date", "renderGeneration": 2, "localDate": "<date>", "timeZone": "<time-zone>" } } } } } }
-      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 0, "step": 2, "source": "remind", "message": { "role": "user", "content": [ { "type": "text", "text": "<date-reminder>" } ], "attributes": { "origin": { "kind": "injection", "variant": "date_change", "disclosure": { "kind": "date", "renderGeneration": 2, "localDate": "<date>", "timeZone": "<time-zone>" } } } } } }
-      [emit] context.spliced             { "time": "<time>", "agentId": "main", "start": 3, "deleteCount": 0, "messages": [ { "role": "user", "content": [ { "type": "text", "text": "<date-reminder>" } ], "origin": { "kind": "injection", "variant": "date_change", "disclosure": { "kind": "date", "renderGeneration": 2, "localDate": "<date>", "timeZone": "<time-zone>" } } } ] }
-      [wire] context.append_message      { "agentId": "main", "message": { "role": "user", "content": [ { "type": "text", "text": "<date-reminder>" } ], "toolCalls": [], "origin": { "kind": "injection", "variant": "date_change", "disclosure": { "kind": "date", "renderGeneration": 2, "localDate": "<date>", "timeZone": "<time-zone>" } } }, "time": "<time>" }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 0, "step": 2, "source": "remind", "message": { "role": "user", "content": [ { "type": "text", "text": "<date-reminder>" } ], "attributes": { "origin": { "kind": "injection", "variant": "date_change", "disclosure": { "kind": "date", "renderGeneration": 0, "localDate": "<date>", "timeZone": "<time-zone>" } } } } } }
+      [emit] context.spliced             { "time": "<time>", "agentId": "main", "start": 3, "deleteCount": 0, "messages": [ { "role": "user", "content": [ { "type": "text", "text": "<date-reminder>" } ], "origin": { "kind": "injection", "variant": "date_change", "disclosure": { "kind": "date", "renderGeneration": 0, "localDate": "<date>", "timeZone": "<time-zone>" } } } ] }
+      [wire] context.append_message      { "agentId": "main", "message": { "role": "user", "content": [ { "type": "text", "text": "<date-reminder>" } ], "toolCalls": [], "origin": { "kind": "injection", "variant": "date_change", "disclosure": { "kind": "date", "renderGeneration": 0, "localDate": "<date>", "timeZone": "<time-zone>" } } }, "time": "<time>" }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.started", "provider": "openai", "model": "mock-model", "thinkingEffort": "off", "systemPromptHash": "ec9c34379c88babbc468ef2f3e0e08cd2f422c8c4a910664fb8bb394d703a575", "toolsHash": "<tools-hash>", "messageCount": 4, "turnId": 0, "step": 2 } }
       [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.begin", "uuid": "<uuid-4>", "turnId": "0", "step": 2 }, "time": "<time>" }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.requested", "provider": "openai", "model": "mock-model", "thinkingEffort": "off", "systemPromptHash": "ec9c34379c88babbc468ef2f3e0e08cd2f422c8c4a910664fb8bb394d703a575", "toolsHash": "<tools-hash>", "messageCount": 4, "kind": "loop", "modelAlias": "mock-model", "turnStep": "0.2", "attempt": "1", "turnId": 0, "step": 2 } }
@@ -1989,6 +1976,53 @@ describe('permission config section', () => {
     ).toBe(persisted);
 
     restarted.disposables.dispose();
+  });
+
+  it('round-trips sensitive_file_guard in TOML and honors env override without persisting it', async () => {
+    const storage = new InMemoryStorageService();
+    await storage.write(
+      '',
+      'config.toml',
+      new TextEncoder().encode('[permission]\nsensitive_file_guard = false\n'),
+    );
+    const running = await createConfig(storage, {});
+    expect(running.config.get<PermissionConfig>(PERMISSION_SECTION)?.sensitiveFileGuard).toBe(false);
+
+    await running.config.set(PERMISSION_SECTION, { sensitiveFileGuard: true });
+    running.disposables.dispose();
+
+    const persisted = await createConfig(storage, {});
+    expect(persisted.config.get<PermissionConfig>(PERMISSION_SECTION)?.sensitiveFileGuard).toBe(true);
+    persisted.disposables.dispose();
+
+    await storage.write(
+      '',
+      'config.toml',
+      new TextEncoder().encode('[permission]\nsensitive_file_guard = false\n'),
+    );
+    const overridden = await createConfig(storage, { [SENSITIVE_FILE_GUARD_ENV]: 'true' });
+    expect(overridden.config.get<PermissionConfig>(PERMISSION_SECTION)?.sensitiveFileGuard).toBe(true);
+    await overridden.config.set(PERMISSION_SECTION, { rules: DENY_RM });
+    overridden.disposables.dispose();
+
+    const restarted = await createConfig(storage, {});
+    expect(
+      restarted.config.inspect<PermissionConfig | undefined>(PERMISSION_SECTION).userValue
+        ?.sensitiveFileGuard,
+    ).toBe(false);
+    restarted.disposables.dispose();
+
+    await storage.write(
+      '',
+      'config.toml',
+      new TextEncoder().encode('[permission]\nsensitive_file_guard = "nope"\n'),
+    );
+    const invalid = await createConfig(storage, {});
+    expect(invalid.config.get<PermissionConfig>(PERMISSION_SECTION)?.sensitiveFileGuard).toBeUndefined();
+    expect(invalid.config.diagnostics().map((diagnostic) => diagnostic.domain)).toContain(
+      PERMISSION_SECTION,
+    );
+    invalid.disposables.dispose();
   });
 });
 

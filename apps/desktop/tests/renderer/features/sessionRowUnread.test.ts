@@ -2,6 +2,7 @@
 import { createApp, h, nextTick, reactive, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Session } from '../../../src/renderer/core/client/types';
+import { sessionStatusEntry } from '../../../src/renderer/core/lib';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { clientPinia, sessionViewsStore } from '../../../src/renderer/client/stores';
 import { IconResolverKey } from '../../../src/renderer/ui';
@@ -15,23 +16,35 @@ function session(overrides: Partial<Session> = {}): Session {
     id: 's1',
     title: 'Session',
     time: '1m',
+    status: 'idle',
     busy: false,
+    unread: false,
+    approvals: 0,
+    questions: 0,
     pendingInteraction: 'none',
     updatedAt: '2026-01-01T00:00:00.000Z',
     ...overrides,
-  } as Session;
+  };
 }
 
-function mountRow(stateTag?: 'done'): void {
-  const state = reactive({ row: session() });
+function mountRow(stateTag?: 'done', initial: Partial<Session> = {}): void {
+  const state = reactive({ row: session(initial) });
   app = createApp({
     setup() {
-      return () => h(SessionRow, {
-        session: state.row,
-        active: false,
-        stateTag,
-        unread: sessionViewsStore().unreadBySession[state.row.id] ?? false,
-      });
+      return () => {
+        const unread = sessionViewsStore().unreadBySession[state.row.id] ?? state.row.unread ?? false;
+        const entry = sessionStatusEntry({
+          busy: state.row.busy,
+          unread,
+          pendingInteraction: state.row.pendingInteraction,
+          lastTurnReason: state.row.lastTurnReason,
+        });
+        return h(SessionRow, {
+          session: { ...state.row, ...entry, unread },
+          active: false,
+          stateTag,
+        });
+      };
     },
   });
   app.use(clientPinia);
@@ -93,5 +106,13 @@ describe('SessionRow unread menu', () => {
     expect(sessionViewsStore().unreadBySession.s1).toBeUndefined();
     expect(JSON.parse(window.localStorage.getItem('kimi-web.manual-unread') ?? '{}')).toEqual({});
     expect(host.querySelector('[data-testid="session-unread"]')).toBeNull();
+  });
+
+  it('shows the busy spinner instead of the unread dot while the session is running', () => {
+    sessionViewsStore().markManualUnread('s1');
+    mountRow(undefined, { busy: true, status: 'running' });
+
+    expect(host.querySelector('[data-testid="session-unread"]')).toBeNull();
+    expect(host.querySelector('.ui-spinner, .st')).not.toBeNull();
   });
 });

@@ -18,6 +18,7 @@ import {
   ManagedPolicyErrors,
   marketplaceEntryVisibleOnHost,
   normalizePluginId,
+  packPluginDirectoryToZip,
   type PluginCapabilities,
   pluginClientForIdentity,
   PluginErrors,
@@ -73,6 +74,7 @@ import {
   pluginMcpToolCallResponseSchema,
   pluginNetFetchRequestSchema,
   pluginNetFetchResponseSchema,
+  pluginPackageExportResponseSchema,
   pluginSummarySchema,
   pluginUiGovernanceWireSchema,
   pluginWorktreeCheckMergedRequestSchema,
@@ -264,7 +266,12 @@ function toUiManifestWire(ui: PluginUiManifest | undefined): PluginUiManifestWir
       order: c.order,
       collapsed: c.collapsed,
     })),
-    marketplaces: ui.marketplaces?.map((m) => ({ id: m.id, title: m.title, url: m.url })),
+    marketplaces: ui.marketplaces?.map((m) => ({
+      id: m.id,
+      title: m.title,
+      url: m.url,
+      ...(m.page !== undefined ? { page: m.page } : {}),
+    })),
     permissions: ui.permissions === undefined ? undefined : toUiPermissionsWire(ui.permissions),
     settings: ui.settings?.map(toUiSettingWire),
     trust_level: ui.trustLevel,
@@ -528,6 +535,7 @@ export function registerPluginsRoutes(
   opts: RegisterPluginsRoutesOptions = {},
 ): void {
   const serverVersion = opts.serverVersion ?? '0.0.0';
+  const getPluginService = (): IPluginService => core.accessor.get(IPluginService);
 
   const wireCtx = (): SummaryWireContext => ({
     serverVersion,
@@ -1347,6 +1355,64 @@ export function registerPluginsRoutes(
     netFetchRoute.handler as Parameters<PluginsRouteHost['post']>[2],
   );
 
+  const exportPackageRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/plugins/{plugin_id}/package',
+      params: scopedPluginIdParamSchema,
+      success: { data: pluginPackageExportResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: {},
+        [ErrorCode.PLUGIN_NOT_FOUND]: {},
+        [ErrorCode.FILE_TOO_LARGE]: {},
+      },
+      description:
+        'Export an installed plugin code directory as a sanitized .zip archive (20 MB cap, excludes secrets and plugin-data)',
+      tags: ['plugins'],
+      operationId: 'exportPluginPackage',
+    },
+    async (req, reply) => {
+      try {
+        const pluginService = getPluginService();
+        const exported =
+          typeof pluginService.exportPluginPackage === 'function'
+            ? await pluginService.exportPluginPackage({ id: req.params.plugin_id })
+            : await (async () => {
+                const info = await pluginService.getPluginInfo({ id: req.params.plugin_id });
+                const zipBuffer = await packPluginDirectoryToZip(info.root);
+                const version = info.version ?? '0.0.0';
+                const safeVersion = version.replace(/[^A-Za-z0-9._+-]/g, '_') || '0.0.0';
+                return {
+                  pluginId: info.id,
+                  version,
+                  fileName: `${info.id}-${safeVersion}.zip`,
+                  zipBase64: zipBuffer.toString('base64'),
+                  sizeBytes: zipBuffer.byteLength,
+                };
+              })();
+        reply.send(
+          okEnvelope(
+            {
+              plugin_id: exported.pluginId,
+              version: exported.version,
+              file_name: exported.fileName,
+              zip_base64: exported.zipBase64,
+              size_bytes: exported.sizeBytes,
+            },
+            req.id,
+          ),
+        );
+      } catch (error) {
+        reply.send(mapPluginError(error, req.id));
+      }
+    },
+  );
+  app.get(
+    exportPackageRoute.path,
+    exportPackageRoute.options,
+    exportPackageRoute.handler as Parameters<PluginsRouteHost['get']>[2],
+  );
+
   const infoRoute = defineRoute(
     {
       method: 'GET',
@@ -1502,7 +1568,7 @@ export function registerPluginsRoutes(
     },
     async (req, reply) => {
       try {
-        await core.accessor.get(IPluginService).reloadPlugins();
+        await getPluginService().reloadPlugins();
         reply.send(okEnvelope({ ok: true as const }, req.id));
       } catch (error) {
         reply.send(mapPluginError(error, req.id));
@@ -1976,6 +2042,7 @@ const PLUGIN_ERROR_MAP: Readonly<Record<string, ErrorCode>> = {
   [ManagedPolicyErrors.codes.MANAGED_POLICY_BLOCKED]: ErrorCode.VALIDATION_FAILED,
   [DomainErrorCodes.VALIDATION_FAILED]: ErrorCode.VALIDATION_FAILED,
   [DomainErrorCodes.FS_PATH_NOT_FOUND]: ErrorCode.FS_PATH_NOT_FOUND,
+  [DomainErrorCodes.FS_TOO_LARGE]: ErrorCode.FILE_TOO_LARGE,
   [DomainErrorCodes.MCP_SERVER_NOT_FOUND]: ErrorCode.MCP_SERVER_NOT_FOUND,
 };
 

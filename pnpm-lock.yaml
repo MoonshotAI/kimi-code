@@ -435,6 +435,9 @@ importers:
       lovely-mermaid:
         specifier: 0.3.3
         version: 0.3.3
+      node-pty:
+        specifier: 1.2.0-beta.19
+        version: 1.2.0-beta.19
       pathe:
         specifier: ^2.0.3
         version: 2.0.3

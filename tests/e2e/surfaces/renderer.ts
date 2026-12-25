@@ -7,6 +7,7 @@ import { Notices, type NoticeWindows } from './notices';
 import { TIMEOUTS, until, WaitTimeoutError } from '@moonshot-ai/testkit/fixtures';
 import type { Locator, Page } from '@playwright/test';
 
+import { mostlyColored } from '../support/pasted-image';
 import type { DriverEvidence } from '../support/record-data';
 import {
   APPROVAL_PENDING,
@@ -55,6 +56,7 @@ import {
   type GoalControl,
   type GoalState,
   type InstallPluginOptions,
+  type PictureColor,
   type PlanModeState,
   type WorktreeRecovery,
   type ToolExpectation,
@@ -79,7 +81,7 @@ import {
 } from '../support/verbs';
 import { mismatch, observe, ObservedMismatch, sameRows } from './observation';
 import { MissingPlugin, PLUGIN_ROW, PLUGIN_ROW_NAME, readPlugins, type PluginView } from './plugin-list';
-import { reach } from './reach';
+import { press, reach } from './reach';
 import { terminalPrompt, waitForTerminalEcho } from './terminal-echo';
 import { visibleTexts } from './visible-text';
 import { type SessionRowReading, type SessionTarget, waitForSessionBadge, waitForSessionTitles, waitForSidebarSessions } from './session-list';
@@ -246,6 +248,13 @@ const COMMENTED_CODE = ':is(.cdl-row, .cdl-srow):has(+ .ccb) .cdl-code:not(.cdl-
 const COMMENT_LINE_GONE = 'This line is no longer in the diff. Your comment is kept.';
 const CHANGES_TREE = 'File tree';
 const CHANGES_BODY = '.cp-body';
+const CHANGES_VIEW = '.cp';
+const CHANGES_COMPACT_BELOW = 520;
+const CHANGES_WIDE_FROM = 1000;
+const FULL_WINDOW_FROM = 1440;
+const COLLAPSE_SIDEBAR = 'Collapse sidebar';
+const EXPAND_SIDEBAR = 'Expand sidebar';
+const SESSION_SIDEBAR = 'aside.side';
 const CHANGES_TREE_OVERLAY = '.cp-tree-frame.is-overlay';
 const CHANGES_OPTIONS = 'Display options';
 const CHANGES_OPTIONS_MENU = '.ctb-display-menu';
@@ -1363,9 +1372,10 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.press(verb, 'the button that attaches the comment', box.getByRole('button', { name: ADD_COMMENT }));
     await this.wait('the message input to hold the comment', async () => ((await this.composerText()) !== '' && (await box.count()) === 0 ? true : undefined));
     const before = await this.conversationSize();
-    await this.press(verb, 'the message input', this.composer());
-    await this.page.keyboard.press('End');
+    const held = await this.composerText();
+    await this.wait('the cursor to follow the comment into the message input', async () => ((await this.composer().and(this.page.locator(':focus')).count()) > 0 ? true : undefined));
     await this.page.keyboard.type(message);
+    if (!(await this.composerText()).includes(held)) throw new Error(`${verb} typed the message, and the comment left the message input.\n${await this.describe()}`);
     await this.pressSend();
     await this.wait('the comment and its message to appear in the conversation', async () => ((await this.conversationSize()) > before ? true : undefined));
     this.steered = [];
@@ -1407,7 +1417,6 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const name = path.split('/').at(-1) ?? path;
     const tree = panel.getByRole('complementary', { name: CHANGES_TREE, exact: true });
     const filter = tree.getByRole('textbox');
-    const toggleTree = panel.getByRole('button', { name: CHANGES_TREE, exact: true });
     const box = panel.locator(COMMENT_BOX).getByRole('textbox');
     const fold = card.getByRole('button', { name: `Collapse ${name}`, exact: true });
     const other = panel.getByRole('tab', { name, exact: true });
@@ -1418,7 +1427,8 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.openChanges(verb);
     await this.press(verb, `Collapse ${name}`, fold);
     const treeWasOpen = await tree.isVisible();
-    if (!treeWasOpen) await this.press(verb, CHANGES_TREE, toggleTree);
+    if (!treeWasOpen) await this.toggleChangesTree(verb, panel);
+    await this.wait('the file tree to slide all the way into the panel', async () => ((await this.isInside(panel, tree)) ? true : undefined));
     await filter.fill(name, { timeout: TIMEOUTS.wait });
     const reading = async (): Promise<string> =>
       JSON.stringify({
@@ -1442,9 +1452,14 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (after !== before) throw new Error(`${verb} left the Changes view as ${before}, but it came back as ${after}.\n${await this.describe()}`);
 
     await filter.fill('', { timeout: TIMEOUTS.wait });
-    if (!treeWasOpen) await this.press(verb, CHANGES_TREE, toggleTree);
+    if (!treeWasOpen) await this.toggleChangesTree(verb, panel);
     await this.press(verb, `Expand ${name}`, card.getByRole('button', { name: `Expand ${name}`, exact: true }));
     await this.press(verb, CLOSE_TAB, this.panelTabClose(other));
+  }
+
+  private async isInside(area: Locator, part: Locator): Promise<boolean> {
+    const [outer, inner] = [await area.boundingBox(), await part.boundingBox()];
+    return outer !== null && inner !== null && inner.x >= outer.x - 0.1 && inner.x + inner.width <= outer.x + outer.width + 0.1;
   }
 
   async expectChangesComment(text: string, place: ChangesCommentPlace): Promise<void> {
@@ -1523,8 +1538,42 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     else await this.expectNarrowChanges(verb, panel);
   }
 
+  private async windowWidth(verb: string): Promise<number> {
+    const box = await this.page.locator('html').boundingBox();
+    if (box === null) throw new Error(`${verb} could not measure the window.\n${await this.describe()}`);
+    return box.width;
+  }
+
+  private async changesWidth(verb: string, panel: Locator): Promise<number> {
+    const box = await panel.locator(CHANGES_VIEW).boundingBox();
+    if (box === null) throw new Error(`${verb} found no Changes view on the screen.\n${await this.describe()}`);
+    return box.width;
+  }
+
+  private async toggleChangesTree(verb: string, panel: Locator): Promise<void> {
+    const fullWindow = (await this.windowWidth(verb)) >= FULL_WINDOW_FROM;
+    if (fullWindow || (await this.changesWidth(verb, panel)) >= CHANGES_COMPACT_BELOW) {
+      await this.press(verb, CHANGES_TREE, panel.getByRole('button', { name: CHANGES_TREE, exact: true }));
+      return;
+    }
+    await this.pickShowFileTree(verb, panel);
+  }
+
+  private async pickShowFileTree(verb: string, panel: Locator): Promise<void> {
+    const menu = await this.openChangesOptions(verb, panel);
+    await this.press(verb, SHOW_FILE_TREE, menu.getByRole('menuitemcheckbox', { name: SHOW_FILE_TREE, exact: true }));
+  }
+
   private async expectWideChanges(verb: string, panel: Locator): Promise<void> {
     await this.press(verb, EXPAND_DETAIL_PANEL, panel.getByRole('button', { name: EXPAND_DETAIL_PANEL, exact: true }));
+    await this.wait('the right panel to expand', async () => ((await panel.getByRole('button', { name: COLLAPSE_DETAIL_PANEL, exact: true }).isVisible()) ? true : undefined));
+    const collapse = this.page.getByRole('button', { name: COLLAPSE_SIDEBAR, exact: true });
+    const sidebar = (await collapse.isVisible()) ? ((await this.page.locator(SESSION_SIDEBAR).boundingBox())?.width ?? 0) : 0;
+    const sidebarInTheWay = (await this.windowWidth(verb)) - sidebar < CHANGES_WIDE_FROM;
+    if (sidebarInTheWay) {
+      await this.press(verb, COLLAPSE_SIDEBAR, collapse);
+      await this.wait(`the Changes view to be at least ${String(CHANGES_WIDE_FROM)} pixels wide without the sidebar`, async () => ((await this.changesWidth(verb, panel)) >= CHANGES_WIDE_FROM ? true : undefined));
+    }
     const tree = panel.getByRole('complementary', { name: CHANGES_TREE, exact: true });
     await this.wait('the wide Changes view to show both sides of the diff beside the file tree', async () =>
       (await panel.locator(CHANGES_SPLIT_ROW).count()) > 0 && (await tree.isVisible()) && (await panel.locator(CHANGES_TREE_OVERLAY).count()) === 0 ? true : undefined);
@@ -1538,6 +1587,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.pickFileInTree(verb, panel, tree, panel.locator(CHANGES_FILE).last());
     await this.expectExactFindShortcut(verb, panel);
     await this.press(verb, COLLAPSE_DETAIL_PANEL, panel.getByRole('button', { name: COLLAPSE_DETAIL_PANEL, exact: true }));
+    if (sidebarInTheWay) await this.press(verb, EXPAND_SIDEBAR, this.page.getByRole('button', { name: EXPAND_SIDEBAR, exact: true }));
   }
 
   private async pickFileInTree(verb: string, panel: Locator, tree: Locator, card: Locator): Promise<void> {
@@ -1636,8 +1686,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   }
 
   private async openTreeOverlay(verb: string, panel: Locator): Promise<void> {
-    const menu = await this.openChangesOptions(verb, panel);
-    await this.press(verb, SHOW_FILE_TREE, menu.getByRole('menuitemcheckbox', { name: SHOW_FILE_TREE, exact: true }));
+    await this.pickShowFileTree(verb, panel);
     await this.wait('the file tree to open over the diff', async () => ((await panel.locator(CHANGES_TREE_OVERLAY).isVisible()) ? true : undefined));
   }
 
@@ -1935,7 +1984,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   async steerQueued(): Promise<void> {
     await this.assertTurnRunning('steerQueued()');
     await this.assertEmptyInput('steerQueued()');
-    const queued = (await this.queuePanel().getByRole('button').allTextContents()).map((text) => text.trim()).filter((text) => text !== '' && text !== 'Remove');
+    const queued = await this.queuedTexts();
     if (queued.length !== 1) {
       throw new Error(
         `steerQueued() needs exactly one message in the queue, but ${queued.length} wait there: with several queued, Ctrl+S on the terminal UI steers them all into the turn while Desktop and Web steer only the first.\n${await this.describe()}`,
@@ -1946,6 +1995,23 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.press('steerQueued()', 'the message input', this.composer());
     await this.page.keyboard.press('ControlOrMeta+s');
     await this.waitForSteer('steerQueued()', latest, text);
+  }
+
+  async expectQueued(text: string): Promise<void> {
+    let queued: string[] = [];
+    let sent = 0;
+    const settled = await this.settle(`the queue to hold only ${JSON.stringify(text)}`, async () => {
+      queued = await this.queuedTexts();
+      if (queued.length !== 1 || queued[0] !== text || !(await this.queuedMessage(text).isVisible())) return false;
+      sent = await this.userMessages(1, text).count();
+      return true;
+    });
+    if (settled === 'over') {
+      throw new Error(`expectQueued() expected only ${JSON.stringify(text)} to wait in the queue, but it holds ${JSON.stringify(queued)}.\n${await this.describe()}`);
+    }
+    if (sent > 0) {
+      throw new Error(`expectQueued() found ${JSON.stringify(text)} waiting in the queue, but the conversation shows it too.\n${await this.describe()}`);
+    }
   }
 
   approve(options?: ApproveOptions): Promise<void> {
@@ -2568,6 +2634,19 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (evidence && times > 0) evidence.observed = times > 1 ? 'reply-repeated' : 'reply-found';
     if (times > 1) {
       throw new Error(`expectReply() found ${JSON.stringify(text)} ${times} times in the replies of this turn; it must appear exactly once.\n${await this.describe()}`);
+    }
+  }
+
+  async expectReplyPicture(alt: string, color: PictureColor): Promise<void> {
+    const label = `the picture ${JSON.stringify(alt)} to be shown in the reply in the color ${color.join(', ')}`;
+    const picture = this.replies().getByRole('img', { name: alt, exact: true }).filter({ visible: true });
+    const shown = async (): Promise<boolean> =>
+      (await picture.count()) === 1 && mostlyColored(await picture.screenshot({ timeout: TIMEOUTS.wait }), color);
+    if ((await this.settleConversation(label, shown)) === 'found') return;
+    try {
+      await until(label, shown, { timeoutMs: TIMEOUTS.wait });
+    } catch (cause) {
+      throw new Error(`${reasonOf(cause)}\n${await this.describe()}`, { cause });
     }
   }
 
@@ -5046,6 +5125,11 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       .last();
   }
 
+  private async queuedTexts(): Promise<string[]> {
+    const labels = await this.queuePanel().getByRole('button').allTextContents();
+    return labels.map((label) => label.trim()).filter((label) => label !== '' && label !== 'Remove');
+  }
+
   private queuedMessage(text: string): Locator {
     return this.queuePanel().getByRole('button', { name: text, exact: true });
   }
@@ -5357,7 +5441,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   private async setDetails(details: CardHandle, open: boolean): Promise<void> {
     const wanted = String(open);
     if ((await details.getAttribute('aria-expanded')) === wanted) return;
-    await (await reach(details)).click({ timeout: TIMEOUTS.wait });
+    await press(details);
     await until(`the details of a command to ${open ? 'open' : 'close'}`, async () => ((await details.getAttribute('aria-expanded')) === wanted ? true : undefined), {
       timeoutMs: TIMEOUTS.wait,
     });
@@ -5379,7 +5463,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const failures: string[] = [];
     for (const head of await folded.elementHandles()) {
       try {
-        await (await reach(head)).click({ timeout: TIMEOUTS.wait });
+        await press(head);
       } catch (error) {
         failures.push(`expanding a tool group: ${reasonOf(error)}`);
       }

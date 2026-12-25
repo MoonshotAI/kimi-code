@@ -85,6 +85,7 @@ import type {
   pluginMcpServerInfoSchema,
   pluginMcpToolCallResponseSchema,
   pluginNetFetchResponseSchema,
+  pluginPackageExportResponseSchema,
   pluginSkillInfoSchema,
   pluginStaticAgentInfoSchema,
   pluginSummarySchema,
@@ -469,6 +470,8 @@ export type WirePluginDiagnosticReportResponse = z.infer<typeof pluginDiagnostic
 export type WirePluginMcpToolCallResponse = z.infer<typeof pluginMcpToolCallResponseSchema>;
 
 export type WirePluginNetFetchResponse = z.infer<typeof pluginNetFetchResponseSchema>;
+
+export type WirePluginPackageExportResponse = z.infer<typeof pluginPackageExportResponseSchema>;
 
 export type WireMcpAuthStatus = z.infer<typeof mcpServerAuthStatusSchema>;
 

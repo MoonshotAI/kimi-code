@@ -7,6 +7,14 @@ import {
 } from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { AgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBindingService';
+import {
+  AgentEnvironmentSnapshotReminderService,
+  IAgentEnvironmentSnapshotReminderService,
+} from '#/agent/environmentBinding/environmentSnapshotReminder';
+import {
+  AgentWorkspaceDirsReminderService,
+  IAgentWorkspaceDirsReminderService,
+} from '#/agent/environmentBinding/workspaceDirsReminder';
 import type { CompositionModule } from '#/app/composition/module';
 import { IBashParserService } from '#/app/bashParser/bashParser';
 import { BashParserService } from '#/app/bashParser/bashParserService';
@@ -50,6 +58,8 @@ export function environmentModule(): CompositionModule {
     agent: (add) => {
       add(IAgentEnvironmentService, AgentEnvironmentService, ScopeActivation.OnScopeCreated, 'agentEnvironmentBinding');
       add(IAgentEnvironmentBindingService, AgentEnvironmentBindingService, ScopeActivation.OnScopeCreated, 'agentEnvironmentBinding');
+      add(IAgentEnvironmentSnapshotReminderService, AgentEnvironmentSnapshotReminderService, ScopeActivation.OnScopeCreated, 'agentEnvironmentBinding');
+      add(IAgentWorkspaceDirsReminderService, AgentWorkspaceDirsReminderService, ScopeActivation.OnScopeCreated, 'agentEnvironmentBinding');
     },
   };
 }
