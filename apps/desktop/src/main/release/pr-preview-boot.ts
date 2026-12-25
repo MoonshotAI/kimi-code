@@ -309,6 +309,7 @@ export function bootExtraPrPreviewWindow(deps: BootExtraPrPreviewDeps = {}): boo
 
   activateBundleRuntimeContext(runtimeContext, env);
   delete env[EXTRA_PR_PREVIEW_WINDOW_ENV];
+  app.relaunch = () => {};
   (deps.installHooks ?? installExtraWindowHooks)(activeInfo);
 
   try {

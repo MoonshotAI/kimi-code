@@ -542,6 +542,7 @@ export default {
   prPreviewCancelBtn: '取消',
   prPreviewHostLabel: '宿主 v{version}',
   prPreviewExitBtn: '退出预览',
+  prPreviewCloseWindowBtn: '关闭预览窗口',
   prPreviewPillOutdated: '非最新',
   prPreviewPillUpdateReady: '可更新',
   prPreviewPillUpdating: '更新中…',

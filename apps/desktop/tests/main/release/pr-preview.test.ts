@@ -54,6 +54,7 @@ vi.mock('electron', () => ({
 import { computeNativeSourceHash } from '../../../scripts/pr-preview-compat.mjs';
 import { stagePrPreviewPackage } from '../../../scripts/stage-pr-preview-package.mjs';
 import {
+  asPrPreviewState,
   parsePrNumberInput,
   type HostCompatFingerprint,
   type PrPreviewActiveInfo,
@@ -246,6 +247,7 @@ beforeEach(() => {
   appMock.getPath.mockReturnValue(tempRoot);
   appMock.setPath.mockReset();
   appMock.quit.mockReset();
+  appMock.relaunch = vi.fn();
   appMock.on.mockReset();
   baseWindowMock.getAllWindows.mockReset();
   baseWindowMock.getAllWindows.mockReturnValue([]);
@@ -1148,5 +1150,97 @@ describe('openPrPreviewWindow and extra window boot/exit', () => {
     expect(env[EXTRA_PR_PREVIEW_WINDOW_ENV]).toBeUndefined();
     expect(env['KIMI_RENDERER_DEV_URL']).toBeUndefined();
     expect(existsSync(join(extraUserDataDir, 'pr-preview', 'state.json'))).toBe(false);
+  });
+
+  it('keeps extra-window state isolated from in-place start, update checks, and update monitor', async () => {
+    const active: PrPreviewActiveInfo = {
+      pr: 5970,
+      commitSha: SHA_A,
+      shortSha: '90c8b74',
+      branch: 'feat/pr-preview',
+      builtAt: '2026-12-04T00:00:00Z',
+      activatedAt: '2026-12-04T00:01:00Z',
+      nativeIncluded: false,
+      nativeFallback: false,
+    };
+    const bundleDir = writeBundleOnDisk(tempRoot, { pr: 5970, commitSha: SHA_A });
+    setPrPreviewRuntimeContext({
+      bootstrapped: true,
+      hostVersion: '1.6.0-canary.42',
+      hostAppPath: '/app',
+      hostResourcesPath: '/resources',
+      hostCompat: BASE_COMPAT,
+      bundleDir,
+      nativeDir: null,
+      active,
+      extraWindow: true,
+    });
+    const fetchImpl = vi.fn(async () => {
+      throw new Error('unexpected network request from extra window');
+    }) as unknown as typeof fetch;
+    const triggerRelaunch = vi.fn();
+    const onStateChanged = vi.fn();
+
+    const state = getPrPreviewState(deps());
+    expect(state.extraWindow).toBe(true);
+    expect(asPrPreviewState(state)?.extraWindow).toBe(true);
+
+    expect(await startPrPreview('5970', { ...deps(), fetchImpl, triggerRelaunch })).toEqual({ status: 'unavailable' });
+    expect(await checkPrPreviewUpdate({ ...deps(), fetchImpl, triggerRelaunch, onStateChanged })).toMatchObject({
+      extraWindow: true,
+      active: { pr: 5970 },
+    });
+
+    try {
+      vi.useFakeTimers();
+      startPrPreviewUpdateMonitor({ ...deps(), fetchImpl, initialDelayMs: 10, idleIntervalMs: 10 });
+      await vi.advanceTimersByTimeAsync(60_000);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(triggerRelaunch).not.toHaveBeenCalled();
+    expect(onStateChanged).not.toHaveBeenCalled();
+    expect(existsSync(prPreviewStatePath(tempRoot))).toBe(false);
+
+    setPrPreviewRuntimeContext(undefined);
+    expect(getPrPreviewState(deps())).not.toHaveProperty('extraWindow');
+  });
+
+  it('disables native relaunch in extra-window boot so legacy relaunch calls only exit', () => {
+    const bundleDir = writeBundleOnDisk(tempRoot, { pr: 5970, commitSha: SHA_A });
+    const active: PrPreviewActiveInfo = {
+      pr: 5970,
+      commitSha: SHA_A,
+      shortSha: '90c8b74',
+      branch: 'feat/pr-preview',
+      builtAt: '2026-12-04T00:00:00Z',
+      activatedAt: '2026-12-04T00:01:00Z',
+      nativeIncluded: false,
+      nativeFallback: false,
+    };
+    const env: NodeJS.ProcessEnv = {
+      [EXTRA_PR_PREVIEW_WINDOW_ENV]: JSON.stringify({ bundleDir, userDataDir: join(tempRoot, 'extra'), active }),
+    };
+    const nativeRelaunch = appMock.relaunch;
+    appMock.exit.mockClear();
+
+    const booted = bootExtraPrPreviewWindow({
+      env,
+      hostVersion: '1.6.0-canary.42',
+      hostAppPath: '/app/asar',
+      hostResourcesPath: '/resources',
+      hostCompat: BASE_COMPAT,
+      installHooks: () => undefined,
+      loadBundleMain: () => {
+        appMock.relaunch({ args: ['--legacy-relaunch'] });
+        appMock.exit(0);
+      },
+    });
+
+    expect(booted).toBe(true);
+    expect(nativeRelaunch).not.toHaveBeenCalled();
+    expect(appMock.exit).toHaveBeenCalledExactlyOnceWith(0);
   });
 });

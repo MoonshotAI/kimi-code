@@ -535,4 +535,140 @@ describe('DebugMenu capsule with PR preview and custom backend environment', () 
     expect(openPrPreviewWindow).toHaveBeenCalledTimes(2);
     expect(document.body.querySelector('.prp-error')?.textContent).toContain('请输入有效的 PR 号');
   });
+
+  it('uses close-window and open-in-new-window actions in extra-window menu and dialog without update state', async () => {
+    vi.stubGlobal('__KIMI_CLIENT_VERSION__', '1.8.0-canary.1');
+    const activeInfo = {
+      pr: 7165,
+      commitSha: '4d70788af3889e8b71a54c973c263be149fe47c7',
+      shortSha: '4d70788',
+      branch: 'feat/pr-preview-extra-window',
+      builtAt: '2026-12-25T00:00:00.000Z',
+      activatedAt: '2026-12-25T00:01:00.000Z',
+      nativeIncluded: false,
+      nativeFallback: false,
+    };
+    const extraState = {
+      available: true,
+      hostVersion: '1.8.0',
+      active: activeInfo,
+      lastRollback: null,
+      update: {
+        latestCommitSha: 'e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8',
+        latestShortSha: 'e5f6a7b',
+        phase: 'ready' as const,
+      },
+      extraWindow: true,
+    };
+    const checkPrPreviewUpdate = vi.fn(async () => extraState);
+    const startPrPreview = vi.fn(async () => ({ status: 'cancelled' as const }));
+    const openPrPreviewWindow = vi.fn(async () => ({ status: 'opened' as const, info: { ...activeInfo, pr: 7140 } }));
+    const exitPrPreview = vi.fn(async () => ({ status: 'relaunching' as const }));
+
+    (globalThis as { kimiDesktop?: unknown }).kimiDesktop = {
+      getCanaryInfo: vi.fn(async () => ({ enabled: true, isCanaryBuild: true, isRealCanaryBuild: true })),
+      getUpdateStatus: vi.fn(async () => ({ state: 'idle' })),
+      checkForUpdates: vi.fn(async () => ({ outcome: 'latest' })),
+      onUpdateStatus: vi.fn(() => () => {}),
+      downloadUpdate: vi.fn(async () => {}),
+      installUpdate: vi.fn(async () => {}),
+      getPrPreviewState: vi.fn(async () => extraState),
+      checkPrPreviewUpdate,
+      startPrPreview,
+      openPrPreviewWindow,
+      cancelPrPreviewDownload: vi.fn(async () => {}),
+      exitPrPreview,
+      dismissPrPreviewRollback: vi.fn(async () => {}),
+      onPrPreviewProgress: vi.fn(() => () => {}),
+      onPrPreviewState: vi.fn(() => () => {}),
+      getRuntimeEnvironmentState: vi.fn(async () => ({
+        available: true,
+        enabled: false,
+        overrides: {},
+        appliedEnabled: false,
+        appliedOverrides: {},
+      })),
+      saveRuntimeEnvironment: vi.fn(),
+    };
+
+    const { IconResolverKey: DynamicIconResolverKey } = await import('../../src/renderer/ui');
+    const { usePrPreview } = await import('../../src/renderer/composables/usePrPreview');
+    const { default: DebugMenu } = await import('../../src/renderer/components/DebugMenu.vue');
+    const { default: PrPreviewModal } = await import('../../src/renderer/components/PrPreviewModal.vue');
+    const prPreview = usePrPreview();
+
+    host = document.createElement('div');
+    document.body.append(host);
+    app = createApp({
+      setup() {
+        return () =>
+          h('div', [
+            h(DebugMenu),
+            h(PrPreviewModal, {
+              open: prPreview.modalOpen.value,
+              'onUpdate:open': (next: boolean) => {
+                prPreview.modalOpen.value = next;
+              },
+            }),
+          ]);
+      },
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.provide(DynamicIconResolverKey, (name: string) =>
+      defineComponent({ name: `StubIcon_${name}`, render: () => h('span', { 'data-icon': name }) }),
+    );
+    app.mount(host);
+    await flushPromises();
+
+    const pill = host.querySelector<HTMLButtonElement>('.dbg-pill')!;
+    expect(pill.textContent?.trim()).toBe(`PR #${activeInfo.pr}`);
+    expect(pill.textContent).not.toContain('可更新');
+    expect(pill.textContent).not.toContain('非最新');
+    expect(pill.textContent).not.toContain('更新中');
+    expect(host.querySelector('.dbg')?.classList.contains('dbg--pr-ready')).toBe(false);
+
+    pill.click();
+    await flushPromises();
+
+    const buildText = document.body.querySelector('.dbg-build')?.textContent ?? '';
+    expect(buildText).toContain(`PR #${activeInfo.pr} · 4d70788`);
+    expect(buildText).toContain('feat/pr-preview-extra-window');
+    expect(buildText).not.toContain('宿主');
+    expect(document.body.querySelector('.dbg-build-time')?.textContent?.trim()).toBe('v1.8.0-canary.1');
+    expect(Array.from(document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')).map((el) => el.textContent?.trim())).toEqual([
+      'PR 预览',
+      '关闭预览窗口',
+    ]);
+    expect(document.body.querySelectorAll('[role="menuitemradio"]').length).toBe(0);
+    expect(document.body.querySelectorAll('.dbg-menu [role="separator"]').length).toBe(1);
+    expect(checkPrPreviewUpdate).not.toHaveBeenCalled();
+
+    Array.from(document.body.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+      .find((el) => el.textContent?.trim() === 'PR 预览')!
+      .click();
+    await flushPromises();
+
+    expect(document.body.querySelector('.prp-current-status')).toBeNull();
+    const actionButtons = Array.from(document.body.querySelectorAll<HTMLButtonElement>('form.prp .prp-actions button'));
+    expect(actionButtons.map((el) => el.textContent?.trim())).toEqual(['关闭预览窗口', '在额外窗口打开']);
+    expect(actionButtons[1]?.classList.contains('ui-button--primary')).toBe(true);
+
+    const input = document.body.querySelector<HTMLInputElement>('form.prp input')!;
+    input.value = '7140';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await flushPromises();
+    document.body.querySelector<HTMLFormElement>('form.prp')!
+      .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await flushPromises();
+
+    expect(openPrPreviewWindow).toHaveBeenCalledExactlyOnceWith('7140');
+    expect(startPrPreview).not.toHaveBeenCalled();
+    expect(checkPrPreviewUpdate).not.toHaveBeenCalled();
+    expect(document.body.querySelector('.prp-success')?.textContent).toContain('已在额外窗口打开');
+
+    actionButtons[0]!.click();
+    await flushPromises();
+    expect(exitPrPreview).toHaveBeenCalledOnce();
+  });
 });
+

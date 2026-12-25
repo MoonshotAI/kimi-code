@@ -73,6 +73,7 @@ export interface PrPreviewState {
   active: PrPreviewActiveInfo | null;
   lastRollback: PrPreviewRollbackNotice | null;
   update?: PrPreviewUpdateInfo | null;
+  extraWindow?: boolean;
 }
 
 export type PrPreviewProgressPhase = 'resolving' | 'downloading' | 'extracting' | 'verifying' | 'ready';
@@ -260,6 +261,7 @@ export function asPrPreviewState(v: unknown): PrPreviewState | null {
     active,
     lastRollback,
     update: normalizeActivePrPreviewUpdate(active, parsedUpdate),
+    ...(v['extraWindow'] === true ? { extraWindow: true } : {}),
   };
 }
 

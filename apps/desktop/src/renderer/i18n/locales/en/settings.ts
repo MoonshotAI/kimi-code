@@ -542,6 +542,7 @@ export default {
   prPreviewCancelBtn: 'Cancel',
   prPreviewHostLabel: 'Host v{version}',
   prPreviewExitBtn: 'Exit Preview',
+  prPreviewCloseWindowBtn: 'Close Preview Window',
   prPreviewPillOutdated: 'Not latest',
   prPreviewPillUpdateReady: 'Update ready',
   prPreviewPillUpdating: 'Updating…',

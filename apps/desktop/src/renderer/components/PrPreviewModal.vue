@@ -24,7 +24,7 @@ const errorMessage = ref<string | null>(null);
 const successMessage = ref<string | null>(null);
 const exiting = ref(false);
 
-const activeUpdate = computed(() => (prPreview.active.value === null ? null : prPreview.update.value));
+const activeUpdate = computed(() => (prPreview.extraWindow.value || prPreview.active.value === null ? null : prPreview.update.value));
 const canUpdateCurrentInPlace = computed(
   () => prInput.value.trim() === '' && activeUpdate.value?.phase === 'ready' && prPreview.active.value !== null,
 );
@@ -126,6 +126,7 @@ const progressText = computed<string>(() => {
 });
 
 async function submitPreview(): Promise<void> {
+  if (prPreview.extraWindow.value) return openExtraWindow();
   if (prPreview.busy.value) return;
   const typed = prInput.value.trim();
   const value = typed !== '' ? typed : canUpdateCurrentInPlace.value ? String(prPreview.active.value!.pr) : '';
@@ -246,11 +247,11 @@ function openPullInBrowser(prNumber: number): void {
           :disabled="prPreview.busy.value"
           @click="onExitPreview"
         >
-          {{ t('settings.prPreviewExitBtn') }}
+          {{ prPreview.extraWindow.value ? t('settings.prPreviewCloseWindowBtn') : t('settings.prPreviewExitBtn') }}
         </Button>
         <div class="prp-submit-group">
           <Button
-            variant="secondary"
+            :variant="prPreview.extraWindow.value && !prPreview.busy.value ? 'primary' : 'secondary'"
             type="button"
             :title="t('settings.prPreviewOpenWindowTip')"
             :disabled="prPreview.busy.value || prInput.trim() === ''"
@@ -268,7 +269,7 @@ function openPullInBrowser(prNumber: number): void {
             {{ t('settings.prPreviewCancelBtn') }}
           </Button>
           <Button
-            v-else
+            v-else-if="!prPreview.extraWindow.value"
             class="prp-submit"
             variant="primary"
             type="submit"

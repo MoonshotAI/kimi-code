@@ -119,6 +119,7 @@ export function getPrPreviewState(deps: PrPreviewServiceDeps = {}): PrPreviewSta
       active: null,
       lastRollback: null,
       update: null,
+      ...(runtime?.extraWindow === true ? { extraWindow: true } : {}),
     };
   }
   const userDataDir = deps.userDataDir ?? app.getPath('userData');
@@ -130,6 +131,7 @@ export function getPrPreviewState(deps: PrPreviewServiceDeps = {}): PrPreviewSta
     active,
     lastRollback: persisted.lastRollback,
     update: normalizeActivePrPreviewUpdate(active, persisted.update),
+    ...(runtime?.extraWindow === true ? { extraWindow: true } : {}),
   };
 }
 
@@ -617,6 +619,7 @@ export async function startPrPreview(
   rawInput: string,
   deps: PrPreviewServiceDeps = {},
 ): Promise<PrPreviewStartResult> {
+  if (getPrPreviewRuntimeContext()?.extraWindow === true) return { status: 'unavailable' };
   const outcome = await preparePrPreview(rawInput, deps);
   if (!outcome.ok) return outcome.result;
   const { manifest, pull, compat, userDataDir } = outcome.prepared;
@@ -685,6 +688,7 @@ export async function openPrPreviewWindow(
   return result;
 }
 export async function checkPrPreviewUpdate(deps: PrPreviewServiceDeps = {}): Promise<PrPreviewState> {
+  if (getPrPreviewRuntimeContext()?.extraWindow === true) return getPrPreviewState(deps);
   const initial = getPrPreviewState(deps);
   const active = initial.active;
   if (!initial.available || active === null) return initial;
@@ -777,6 +781,7 @@ export function stopPrPreviewUpdateMonitor(): void {
 }
 
 export function startPrPreviewUpdateMonitor(options: PrPreviewUpdateMonitorOptions = {}): () => void {
+  if (getPrPreviewRuntimeContext()?.extraWindow === true) return () => {};
   stopPrPreviewUpdateMonitor();
   const initial = getPrPreviewState(options);
   if (!initial.available || initial.active === null) return () => {};
