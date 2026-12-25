@@ -41,22 +41,20 @@ export interface ExternalHarnessRunQueue {
   readonly wakeWaiters: Array<() => void>;
   readonly turnAbortController: AbortController;
   usage: TokenUsage;
-  toolStepCount: number;
   cancelSent: boolean;
   promptFinished: boolean;
   promptOutcomePromise: Promise<void>;
 }
 
 export interface ExternalSessionSyncState {
-  readonly inputFingerprints: readonly string[];
-  readonly ownProducedMessages: number;
+  readonly syncedFingerprints: readonly string[];
+  readonly forceReset?: boolean;
 }
 
 export interface ExternalSessionSyncPlan {
   readonly resetSession: boolean;
   readonly priorContextText: string;
   readonly promptMessages: readonly Message[];
-  readonly nextInputFingerprints: readonly string[];
 }
 
 const KIND_TO_TOOL_NAME: Readonly<Record<string, string>> = {
@@ -142,7 +140,6 @@ export function createExternalRunQueue(turnId: number): ExternalHarnessRunQueue 
     wakeWaiters: [],
     turnAbortController: new AbortController(),
     usage: emptyUsage(),
-    toolStepCount: 0,
     cancelSent: false,
     promptFinished: false,
     promptOutcomePromise: Promise.resolve(),
@@ -154,10 +151,13 @@ export function pushExternalRunItem(run: ExternalHarnessRunQueue, item: External
   wakeAllWaiters(run.wakeWaiters);
 }
 
-export function settleAllExternalTools(run: ExternalHarnessRunQueue): void {
+export function settleAllExternalTools(
+  run: ExternalHarnessRunQueue,
+  terminalStatus: 'completed' | 'failed' = 'completed',
+): void {
   for (const state of run.toolByRawId.values()) {
     if (!state.settled) {
-      if (state.status !== 'failed') state.status = 'completed';
+      if (state.status !== 'failed') state.status = terminalStatus;
       state.settled = true;
       wakeAllWaiters(state.waiters);
     }
@@ -235,7 +235,6 @@ export function applyStreamEventToRunQueue(
   }
 
   if (isNew) {
-    run.toolStepCount += 1;
     pushExternalRunItem(run, { kind: 'tool_call', state });
   } else if (outputChanged && !state.settled) {
     onRunningToolOutputChanged(state);
@@ -247,6 +246,20 @@ export function applyStreamEventToRunQueue(
   }
 }
 
+const SYSTEM_REMINDER_ONLY_RE = /^\s*<system-reminder>[\s\S]*<\/system-reminder>\s*$/;
+
+export function isInjectedUserMessage(msg: Message): boolean {
+  if (msg.role !== 'user') return false;
+  const origin =
+    (msg as { readonly origin?: { readonly kind?: string } }).origin ??
+    (msg.attributes?.origin as { readonly kind?: string } | undefined);
+  if (origin?.kind === 'injection') return true;
+  return (
+    msg.content.length > 0 &&
+    msg.content.every((part) => part.type === 'text' && SYSTEM_REMINDER_ONLY_RE.test(part.text))
+  );
+}
+
 export function fingerprintMessage(msg: Message): string {
   const hash = createHash('sha1');
   hash.update(msg.role);
@@ -255,19 +268,23 @@ export function fingerprintMessage(msg: Message): string {
   hash.update('\0');
   if (msg.role === 'assistant') {
     for (const tc of msg.toolCalls ?? []) {
-      hash.update(`${tc.id}:${tc.name}\0`);
+      hash.update(`${tc.id}:${tc.name}:${tc.arguments ?? ''}\0`);
     }
   }
   for (const part of msg.content) {
     if (part.type === 'text') hash.update(`t:${part.text}\0`);
     else if (part.type === 'think') hash.update(`k:${part.think}\0`);
-    else if (part.type === 'image_url') hash.update(`i:${part.imageUrl.url.slice(0, 96)}\0`);
-    else hash.update(`${part.type}\0`);
+    else if (part.type === 'image_url') {
+      hash.update('i:');
+      hash.update(part.imageUrl.url);
+      hash.update('\0');
+    } else hash.update(`${part.type}\0`);
   }
   return hash.digest('hex').slice(0, 16);
 }
 
 function summarizeMessageForPriorContext(msg: Message, maxToolChars = 1200): string {
+  if (isInjectedUserMessage(msg)) return '';
   const texts: string[] = [];
   for (const part of msg.content) {
     if (part.type === 'text' && part.text.trim()) texts.push(part.text.trim());
@@ -303,15 +320,31 @@ export function computeExternalSessionSyncPlan(
   messages: readonly Message[],
   prev: ExternalSessionSyncState,
 ): ExternalSessionSyncPlan {
-  const nextInputFingerprints = messages.map(fingerprintMessage);
-  const prevLen = prev.inputFingerprints.length;
-  let prefixMismatch = false;
-  if (prevLen > 0) {
+  const nextFingerprints = messages.map(fingerprintMessage);
+  const prevLen = prev.syncedFingerprints.length;
+
+  const splitLastRealUser = (): { readonly prior: readonly Message[]; readonly promptMessages: readonly Message[] } => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const m = messages[i]!;
+      if (m.role === 'user' && !isInjectedUserMessage(m)) {
+        return { prior: messages.slice(0, i), promptMessages: [m] };
+      }
+    }
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (messages[i]!.role === 'user') {
+        return { prior: messages.slice(0, i), promptMessages: [messages[i]!] };
+      }
+    }
+    return { prior: [], promptMessages: [] };
+  };
+
+  let prefixMismatch = prev.forceReset === true;
+  if (!prefixMismatch && prevLen > 0) {
     if (messages.length < prevLen) {
       prefixMismatch = true;
     } else {
       for (let i = 0; i < prevLen; i += 1) {
-        if (nextInputFingerprints[i] !== prev.inputFingerprints[i]) {
+        if (nextFingerprints[i] !== prev.syncedFingerprints[i]) {
           prefixMismatch = true;
           break;
         }
@@ -319,57 +352,34 @@ export function computeExternalSessionSyncPlan(
     }
   }
 
-  const splitAtLastPrompt = (): { readonly priorEnd: number; readonly promptMessages: readonly Message[] } => {
-    if (messages.length === 0) return { priorEnd: 0, promptMessages: [] };
-    const lastIdx = messages.length - 1;
-    return { priorEnd: lastIdx, promptMessages: messages.slice(lastIdx) };
-  };
-
   if (prefixMismatch) {
-    const { priorEnd, promptMessages } = splitAtLastPrompt();
-    return {
-      resetSession: true,
-      priorContextText: formatMessagesAsPriorContext(messages.slice(0, priorEnd)),
-      promptMessages,
-      nextInputFingerprints,
-    };
+    const { prior, promptMessages } = splitLastRealUser();
+    return { resetSession: true, priorContextText: formatMessagesAsPriorContext(prior), promptMessages };
   }
 
-  const expectedSyncedEnd = Math.min(prevLen + prev.ownProducedMessages, messages.length);
-  const tail = messages.slice(expectedSyncedEnd);
-  const hasNonUserInTail = tail.some((m) => m.role !== 'user');
+  if (prevLen === 0) {
+    const { prior, promptMessages } = splitLastRealUser();
+    return { resetSession: false, priorContextText: formatMessagesAsPriorContext(prior), promptMessages };
+  }
 
-  if (!hasNonUserInTail) {
-    if (prevLen === 0 && messages.length > 1) {
-      const { priorEnd, promptMessages } = splitAtLastPrompt();
-      return {
-        resetSession: false,
-        priorContextText: formatMessagesAsPriorContext(messages.slice(0, priorEnd)),
-        promptMessages,
-        nextInputFingerprints,
-      };
+  const tail = messages.slice(prevLen);
+  if (!tail.some((m) => m.role !== 'user')) {
+    const realUsers = tail.filter((m) => !isInjectedUserMessage(m));
+    if (realUsers.length === 0) {
+      const { prior, promptMessages } = splitLastRealUser();
+      return { resetSession: true, priorContextText: formatMessagesAsPriorContext(prior), promptMessages };
     }
-    return {
-      resetSession: false,
-      priorContextText: '',
-      promptMessages: tail.length > 0 ? tail : messages.filter((m) => m.role === 'user').slice(-1),
-      nextInputFingerprints,
-    };
+    return { resetSession: false, priorContextText: '', promptMessages: realUsers };
   }
 
   let trailingUserStart = messages.length;
-  while (trailingUserStart > expectedSyncedEnd && messages[trailingUserStart - 1]?.role === 'user') {
+  while (trailingUserStart > prevLen && messages[trailingUserStart - 1]?.role === 'user') {
     trailingUserStart -= 1;
   }
-  const promptMessages =
-    trailingUserStart < messages.length
-      ? messages.slice(trailingUserStart)
-      : messages.filter((m) => m.role === 'user').slice(-1);
-  const unsyncedPrior = messages.slice(expectedSyncedEnd, trailingUserStart);
+  const trailingRealUsers = messages.slice(trailingUserStart).filter((m) => !isInjectedUserMessage(m));
   return {
     resetSession: false,
-    priorContextText: unsyncedPrior.length > 0 ? formatMessagesAsPriorContext(unsyncedPrior) : '',
-    promptMessages,
-    nextInputFingerprints,
+    priorContextText: formatMessagesAsPriorContext(messages.slice(prevLen, trailingUserStart)),
+    promptMessages: trailingRealUsers.length > 0 ? trailingRealUsers : splitLastRealUser().promptMessages,
   };
 }

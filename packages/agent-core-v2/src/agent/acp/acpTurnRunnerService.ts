@@ -72,6 +72,7 @@ import {
   buildExternalToolDisplay,
   computeExternalSessionSyncPlan,
   createExternalRunQueue,
+  fingerprintMessage,
   pushExternalRunItem,
   sanitizeExternalToolName,
   settleAllExternalTools,
@@ -104,7 +105,6 @@ interface ActiveExternalTurnRun extends ExternalHarnessRunQueue {
   readonly kind: 'acp' | 'backend';
   readonly acpSessionId?: string;
   readonly connection?: AcpStdioConnection;
-  readonly pendingInputFingerprints: readonly string[];
 }
 
 interface ManagedExternalProviderSession {
@@ -221,6 +221,13 @@ export class AcpTurnRunnerService extends Service implements IAcpTurnRunnerServi
   ) {
     super();
     this._register({ dispose: () => void this.closeAll() });
+    this._register(
+      this.eventBus.subscribe('context.undone', (event) => {
+        if ((event as unknown as { readonly agentId?: string }).agentId === this.scopeContext.agentId) {
+          for (const slot of this.sessions.values()) slot.syncState = { ...slot.syncState, forceReset: true };
+        }
+      }),
+    );
     const attach = (svc: IPluginRuntimeProviderService): void => {
       this._register(svc.onDidRemoveProviders(({ providerIds }) => providerIds.forEach((id) => this.closeProviderSession(id))));
     };
@@ -361,7 +368,7 @@ export class AcpTurnRunnerService extends Service implements IAcpTurnRunnerServi
       const workDirChanged = managed.boundWorkDir !== undefined && managed.boundWorkDir !== workDir;
       const syncPlan = computeExternalSessionSyncPlan(
         request.content.messages,
-        workDirChanged ? { inputFingerprints: [], ownProducedMessages: 0 } : managed.syncState,
+        workDirChanged ? { syncedFingerprints: [] } : managed.syncState,
       );
       const resetSession = syncPlan.resetSession || workDirChanged;
 
@@ -380,7 +387,6 @@ export class AcpTurnRunnerService extends Service implements IAcpTurnRunnerServi
             resetSession,
             syncPlan.priorContextText,
             promptBlocks,
-            syncPlan.nextInputFingerprints,
           );
         } else {
           await this.ensureAcpConnection(managed, model.acpTransport!, workDir, resetSession, signal);
@@ -392,9 +398,10 @@ export class AcpTurnRunnerService extends Service implements IAcpTurnRunnerServi
             syncPlan.priorContextText.length > 0
               ? [{ type: 'text', text: syncPlan.priorContextText }, ...promptBlocks]
               : [...promptBlocks];
-          run = this.startAcpPromptRun(managed, turnId, acpBlocks, syncPlan.nextInputFingerprints);
+          run = this.startAcpPromptRun(managed, turnId, acpBlocks);
         }
         managed.activeRun = run;
+        managed.syncState = { ...managed.syncState, forceReset: true };
       } catch (error) {
         return toStepFailure(error);
       }
@@ -484,10 +491,6 @@ export class AcpTurnRunnerService extends Service implements IAcpTurnRunnerServi
           managed.activeRun = undefined;
           flushCurrentPart();
           if (item.stopReason === 'cancelled' || signal?.aborted) return abortedOutcome(signal);
-          managed.syncState = {
-            inputFingerprints: activeRun.pendingInputFingerprints,
-            ownProducedMessages: activeRun.toolStepCount * 2 + 1,
-          };
           const usage = item.usage ?? activeRun.usage;
           const finishReason =
             item.stopReason === 'max_tokens'
@@ -501,6 +504,10 @@ export class AcpTurnRunnerService extends Service implements IAcpTurnRunnerServi
             finish,
             model: { provider: model.providerName, model: targetModelId },
           });
+          managed.syncState = {
+            syncedFingerprints: [...request.content.messages.map(fingerprintMessage), fingerprintMessage(message)],
+            forceReset: false,
+          };
           return { type: 'done', message, usage, finish };
         }
       }
@@ -632,7 +639,7 @@ export class AcpTurnRunnerService extends Service implements IAcpTurnRunnerServi
   private getOrCreateSessionSlot(providerId: string): ManagedExternalProviderSession {
     let managed = this.sessions.get(providerId);
     if (managed === undefined) {
-      managed = { providerId, syncState: { inputFingerprints: [], ownProducedMessages: 0 } };
+      managed = { providerId, syncState: { syncedFingerprints: [] } };
       this.sessions.set(providerId, managed);
     }
     return managed;
@@ -702,20 +709,22 @@ export class AcpTurnRunnerService extends Service implements IAcpTurnRunnerServi
     resetSession: boolean,
     priorContextText: string,
     prompt: readonly AcpContentBlock[],
-    pendingInputFingerprints: readonly string[],
   ): ActiveExternalTurnRun {
     const baseQueue = createExternalRunQueue(turnId);
-    const run: ActiveExternalTurnRun = { ...baseQueue, kind: 'backend', pendingInputFingerprints };
+    const run: ActiveExternalTurnRun = { ...baseQueue, kind: 'backend' };
     const backendSvc = this.pluginBackendRef?.current ?? this.instantiation.invokeFunction((acc) => acc.get(IPluginBackendService));
+    const agentId = this.scopeContext.agentId || 'main';
+    const backendSessionId = agentId === 'main' ? this.sessionContext.sessionId : `${this.sessionContext.sessionId}:${agentId}`;
+    let emittedText = false;
 
     const finishRun = (err?: unknown, res?: unknown): void => {
       run.promptFinished = true;
-      settleAllExternalTools(run);
+      settleAllExternalTools(run, err !== undefined ? 'failed' : 'completed');
       if (err !== undefined) {
         pushExternalRunItem(run, { kind: 'prompt_error', error: toErrorInstance(err) });
         return;
       }
-      if (isPlainRecord(res) && typeof res['text'] === 'string' && res['text'].length > 0) {
+      if (!emittedText && isPlainRecord(res) && typeof res['text'] === 'string' && res['text'].length > 0) {
         pushExternalRunItem(run, { kind: 'text', text: res['text'] });
       }
       const stopReason = isPlainRecord(res) && typeof res['stopReason'] === 'string' ? res['stopReason'] : undefined;
@@ -734,7 +743,8 @@ export class AcpTurnRunnerService extends Service implements IAcpTurnRunnerServi
         sessionId: this.sessionContext.sessionId,
         signal: run.turnAbortController.signal,
         args: {
-          sessionId: this.sessionContext.sessionId,
+          sessionId: backendSessionId,
+          agentId,
           turnId,
           providerId: model.providerName,
           modelId: model.rawModelId ?? model.id,
@@ -748,13 +758,15 @@ export class AcpTurnRunnerService extends Service implements IAcpTurnRunnerServi
           prompt: [...prompt],
           params: transport.params ?? {},
         },
-        onEvent: (ev) =>
+        onEvent: (ev) => {
+          if (ev.type === 'text_delta' && ev.text.length > 0) emittedText = true;
           applyStreamEventToRunQueue(
             run,
             ev,
             (st) => this.externalToolsByLoopId.set(st.loopToolCallId, st),
             (st) => this.publishRunningToolOutput(st),
-          ),
+          );
+        },
         onRequestApproval: (req) => this.handleBackendApproval(managed, run, req),
         onRequestQuestion: (req) => this.handleBackendQuestion(run, req),
       })
@@ -880,16 +892,15 @@ export class AcpTurnRunnerService extends Service implements IAcpTurnRunnerServi
     managed: ManagedExternalProviderSession,
     turnId: number,
     prompt: readonly AcpContentBlock[],
-    pendingInputFingerprints: readonly string[],
   ): ActiveExternalTurnRun {
     const connection = managed.connection!;
     const acpSessionId = managed.acpSessionId!;
     const baseQueue = createExternalRunQueue(turnId);
-    const run: ActiveExternalTurnRun = { ...baseQueue, kind: 'acp', acpSessionId, connection, pendingInputFingerprints };
+    const run: ActiveExternalTurnRun = { ...baseQueue, kind: 'acp', acpSessionId, connection };
 
     const finishPrompt = (err?: unknown, result?: AcpPromptResult): void => {
       run.promptFinished = true;
-      settleAllExternalTools(run);
+      settleAllExternalTools(run, err !== undefined ? 'failed' : 'completed');
       if (err !== undefined) {
         pushExternalRunItem(run, { kind: 'prompt_error', error: toErrorInstance(err) });
       } else {

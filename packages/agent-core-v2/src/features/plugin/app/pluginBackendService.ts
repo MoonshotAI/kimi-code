@@ -317,7 +317,7 @@ export class PluginBackendService extends Service implements IPluginBackendServi
       if (!w) return;
       if (msg['type'] === 'event') {
         if (isRec(msg['event']) && typeof msg['event']['type'] === 'string') {
-          w.onEvent?.(msg['event'] as unknown as ExternalHarnessStreamEvent);
+          try { w.onEvent?.(msg['event'] as unknown as ExternalHarnessStreamEvent); } catch {}
         }
         return;
       }

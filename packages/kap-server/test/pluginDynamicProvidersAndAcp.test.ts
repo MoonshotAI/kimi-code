@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { IConfigService, ISessionContext, resumeSessionById } from '@moonshot-ai/agent-core-v2';
+import { computeExternalSessionSyncPlan, DEFAULT_AGENT_PROFILE_NAME, IAgentLifecycleService, IAgentLoopService, IConfigService, ISessionContext, resumeSessionById } from '@moonshot-ai/agent-core-v2';
 import { removeDirectory, startHttpFixture, until } from '@moonshot-ai/testkit/fixtures';
 import { say, startFakeModel, type FakeModel } from '@moonshot-ai/testkit/model';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -1073,7 +1073,18 @@ describe('Plugin dynamic providers (ctx.providers.register) and built-in AcpTurn
   });
 
   it('streams turns via transport.kind === "backend" with approval/question bridge, cross-model priorContextText, :undo fingerprint reset, and isolated compaction', async () => {
+    const firstTurnPlan = computeExternalSessionSyncPlan([
+      { role: 'user', content: [{ type: 'text', text: 'base-turn' }] },
+      { role: 'user', content: [{ type: 'text', text: '<system-reminder>\nHost mode reminder\n</system-reminder>' }], attributes: { origin: { kind: 'injection' } } },
+    ], { syncedFingerprints: [] });
+    expect(firstTurnPlan).toEqual({
+      resetSession: false,
+      priorContextText: '',
+      promptMessages: [{ role: 'user', content: [{ type: 'text', text: 'base-turn' }] }],
+    });
+
     const backendTraceFile = path.join(fixturesDir, 'backend-harness-trace.jsonl');
+    const backendHoldFile = path.join(fixturesDir, 'backend-cancel-hold.flag');
 
     const noBackendPluginDir = await writePluginDir(fixturesDir, 'backend-missing-decl', {
       id: 'backend-missing-decl',
@@ -1106,6 +1117,7 @@ export async function runHarnessTurn(turnReq, ctx, control) {
   if (tracePath) {
     appendFileSync(tracePath, JSON.stringify({
       sessionId: turnReq.sessionId,
+      agentId: turnReq.agentId,
       turnId: turnReq.turnId,
       wireModel: turnReq.wireModel,
       effort: turnReq.effort,
@@ -1115,6 +1127,13 @@ export async function runHarnessTurn(turnReq, ctx, control) {
       promptTexts,
       caller: ctx.caller,
     }) + '\\n', 'utf8');
+  }
+
+  if (promptTexts.includes('HOLD_BACKEND_CANCEL')) {
+    if (turnReq?.params?.holdFile) appendFileSync(turnReq.params.holdFile, 'held', 'utf8');
+    await new Promise((_, reject) => {
+      control.signal.addEventListener('abort', () => reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })), { once: true });
+    });
   }
 
   if (turnReq.turnId === 0 || String(turnReq.sessionId).includes('__compaction_')) {
@@ -1170,7 +1189,7 @@ export async function runHarnessTurn(turnReq, ctx, control) {
 
   control.emit({ type: 'text_delta', text: 'Backend reply for: ' + promptTexts });
   control.emit({ type: 'usage', inputTokens: 50, outputTokens: 20 });
-  return { stopReason: 'end_turn' };
+  return { stopReason: 'end_turn', text: 'Backend reply for: ' + promptTexts };
 }
 `;
 
@@ -1207,7 +1226,7 @@ export async function runHarnessTurn(turnReq, ctx, control) {
         transport: {
           kind: 'backend',
           method: 'runHarnessTurn',
-          params: { traceFile: backendTraceFile },
+          params: { traceFile: backendTraceFile, holdFile: backendHoldFile },
           unknown_transport_hint: true,
         },
         models: [
@@ -1325,7 +1344,7 @@ export async function runHarnessTurn(turnReq, ctx, control) {
 
     const p4 = await apiJson('POST', `/api/v1/sessions/${sessionId}/prompts`, {
       prompt_id: 'cross-turn-4-after-undo',
-      content: [{ type: 'text', text: 'Turn after :undo rewind' }],
+      content: [{ type: 'text', text: 'Consecutive turn on same backend harness' }],
     });
     expect(p4.code).toBe(0);
     await waitSessionIdle(sessionId);
@@ -1341,23 +1360,44 @@ export async function runHarnessTurn(turnReq, ctx, control) {
     expect(p6.code).toBe(0);
     await waitSessionIdle(sessionId);
 
+    const p7Hold = await apiJson('POST', `/api/v1/sessions/${sessionId}/prompts`, { prompt_id: 'cross-turn-7-hold-cancel', content: [{ type: 'text', text: 'HOLD_BACKEND_CANCEL stale cancelled prompt' }] });
+    expect(p7Hold.code).toBe(0);
+    await until('backend turn enters hold state', () => existsSync(backendHoldFile), { timeoutMs: 10_000 });
+    expect((await apiJson('POST', `/api/v1/sessions/${sessionId}:cancel`, {})).code).toBe(0);
+    await waitSessionIdle(sessionId);
+
+    const p8AfterCancel = await apiJson('POST', `/api/v1/sessions/${sessionId}/prompts`, { prompt_id: 'cross-turn-8-after-cancel', content: [{ type: 'text', text: 'Fresh prompt after cancel' }] });
+    expect(p8AfterCancel.code).toBe(0);
+    await waitSessionIdle(sessionId);
+
+    const liveHandle = await resumeSessionById(server.core.accessor, sessionId);
+    const lifecycle = liveHandle!.accessor.get(IAgentLifecycleService);
+    await lifecycle.create({ agentId: 'sub_worker', binding: { profile: DEFAULT_AGENT_PROFILE_NAME, model: 'custom-backend-harness/harness-pro' } });
+    const subLoop = lifecycle.handleOf('sub_worker')!.accessor.get(IAgentLoopService);
+    subLoop.submit({ role: 'user', content: [{ type: 'text', text: 'Subagent isolated turn' }] });
+    await subLoop.settled();
+
     const traces = (await readFile(backendTraceFile, 'utf8'))
       .trim()
       .split('\n')
       .map((line) => JSON.parse(line) as Record<string, unknown>);
 
-    const mainTraces = traces.filter((t) => !String(t['sessionId']).includes('__compaction_'));
+    const mainTraces = traces.filter((t) => t['sessionId'] === sessionId);
+    const subTraces = traces.filter((t) => t['sessionId'] === `${sessionId}:sub_worker`);
     const compactTraces = traces.filter((t) => String(t['sessionId']).includes('__compaction_'));
 
-    expect(mainTraces.length).toBe(4);
+    expect(mainTraces.length).toBe(6);
     expect(mainTraces[0]!['wireModel']).toBe('harness-pro-xhigh');
     expect(mainTraces[0]!['caller']).toBe('harness');
+    expect(mainTraces[0]!['agentId']).toBe('main');
     expect(String(mainTraces[0]!['priorContextText'])).toContain('alpha-seed-42');
+    expect(String(mainTraces[0]!['priorContextText'])).not.toContain('<system-reminder>');
 
     expect(mainTraces[1]!['resetSession']).toBe(false);
     expect(mainTraces[1]!['priorContextText']).toBe('');
 
     expect(mainTraces[2]!['resetSession']).toBe(true);
+    expect(mainTraces[2]!['promptTexts']).toBe('Consecutive turn on same backend harness');
 
     expect(compactTraces.length).toBe(1);
     expect(compactTraces[0]!['resetSession']).toBe(true);
@@ -1365,12 +1405,19 @@ export async function runHarnessTurn(turnReq, ctx, control) {
     expect(mainTraces[3]!['resetSession']).toBe(true);
     expect(String(mainTraces[3]!['priorContextText'])).toContain('alpha-seed-42');
 
-    const liveHandle = await resumeSessionById(server.core.accessor, sessionId);
+    expect(mainTraces[5]!['resetSession']).toBe(true);
+    expect(mainTraces[5]!['promptTexts']).toBe('Fresh prompt after cancel');
+
+    expect(subTraces.length).toBe(1);
+    expect(subTraces[0]!['agentId']).toBe('sub_worker');
+
     const wireRaw = await readFile(
       path.join(liveHandle!.accessor.get(ISessionContext).sessionDir, 'agents', 'main', 'wire.jsonl'),
       'utf8',
     );
     expect(wireRaw).toContain('approved=true;scope=session;choice=Deep');
+    const finalReplyPhrase = 'Backend reply for: Fresh prompt after cancel';
+    expect(wireRaw.split(finalReplyPhrase).length - 1).toBe(1);
   });
 
   it('guards dynamic HTTP provider redirects against unapproved hosts while preserving auth headers on approved hops, survives ACP stdin EPIPE crashes, and preserves model_not_resolved for invalid static default_model', async () => {
