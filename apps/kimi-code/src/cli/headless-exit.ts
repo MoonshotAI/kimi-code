@@ -2,6 +2,8 @@ import type { Writable } from 'node:stream';
 
 import { HEADLESS_FORCE_EXIT_GRACE_MS, HEADLESS_STDIO_DRAIN_TIMEOUT_MS } from '#/constant/app';
 
+const outputsWithoutReader = new WeakSet<object>();
+
 export interface ExitableProcess {
   exit(code?: number): void;
 }
@@ -16,6 +18,20 @@ export function scheduleHeadlessForceExit(
   }, graceMs);
   timer.unref?.();
   return timer;
+}
+
+function noteReaderGone(this: Writable, error: NodeJS.ErrnoException): void {
+  if (error.code !== 'EPIPE') throw error;
+  outputsWithoutReader.add(this);
+}
+
+export function tolerateClosedReader(output: Writable): void {
+  output.off('error', noteReaderGone);
+  output.on('error', noteReaderGone);
+}
+
+export function readerGone(output: object): boolean {
+  return outputsWithoutReader.has(output);
 }
 
 function flushStream(stream: Writable): Promise<void> {

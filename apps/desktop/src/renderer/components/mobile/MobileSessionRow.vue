@@ -8,14 +8,10 @@ withDefaults(
     session: Session;
     active?: boolean;
     showProject?: boolean;
-    attentionCount?: number;
-    unread?: boolean;
   }>(),
   {
     active: false,
     showProject: true,
-    attentionCount: 0,
-    unread: false,
   },
 );
 
@@ -36,9 +32,11 @@ const { t } = useI18n();
     >
       <span class="s-top">
         <span class="s-title">{{ session.title }}</span>
-        <span v-if="session.pendingInteraction === 'approval' || attentionCount > 0" class="tag-warn">{{ t('mobile.approvalLabel') }}</span>
-        <span v-else-if="session.busy" class="tag-run" :aria-label="t('mobile.runningLabel')" :title="t('mobile.runningLabel')"><i class="mini-spin" aria-hidden="true" /></span>
-        <span v-else-if="unread" class="s-unread" aria-hidden="true"><i class="s-unread-dot" /></span>
+        <span v-if="session.status === 'awaiting-approval'" class="s-tag tag-warn">{{ t('workspace.awaitingPermission') }}</span>
+        <span v-else-if="session.status === 'awaiting-question'" class="s-tag tag-info">{{ t('workspace.awaitingAnswer') }}</span>
+        <span v-else-if="session.status === 'running'" class="tag-run" :aria-label="t('mobile.runningLabel')" :title="t('mobile.runningLabel')"><i class="mini-spin" aria-hidden="true" /></span>
+        <span v-else-if="session.status === 'aborted'" class="s-tag tag-danger">{{ t('workspace.aborted') }}</span>
+        <span v-else-if="session.status === 'unread'" class="s-unread" aria-hidden="true"><i class="s-unread-dot" /></span>
         <span v-else class="s-time">{{ session.time }}</span>
       </span>
       <span v-if="showProject || session.lastPrompt?.trim()" class="s-sub">
@@ -181,15 +179,25 @@ const { t } = useI18n();
   font-size: 12px;
   color: var(--color-text-muted);
 }
-.tag-warn {
+.s-tag {
   flex: none;
   font-size: 11px;
   font-weight: 600;
-  color: var(--color-warning);
-  background: var(--color-warning-soft);
   padding: 3px 8px;
   border-radius: var(--radius-sm);
   line-height: 15px;
+}
+.tag-warn {
+  color: var(--color-warning);
+  background: var(--color-warning-soft);
+}
+.tag-info {
+  color: var(--color-link);
+  background: var(--color-accent-soft);
+}
+.tag-danger {
+  color: var(--color-danger);
+  background: var(--color-danger-soft);
 }
 .tag-run {
   flex: none;

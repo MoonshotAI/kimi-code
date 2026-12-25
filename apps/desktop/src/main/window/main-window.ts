@@ -5,7 +5,7 @@ import { app, BaseWindow, dialog, nativeImage, nativeTheme, screen, shell, webCo
 import type { AppDetailsOptions, BaseWindowConstructorOptions, WebPreferences } from 'electron';
 
 import { DESKTOP_DISPLAY_NAME } from '../../shared/identity';
-import { connect, showWhenServerStalls } from '../server/connect';
+import { connect, isRendererSettled, onRendererSettled, showWhenServerStalls } from '../server/connect';
 import { e2eWindowMode } from '../app/e2e-mode';
 import { deepLinkSchemeAvailable } from '../app/deep-link';
 import { installEditableContextMenu } from '../shell/context-menu';
@@ -54,6 +54,7 @@ import { attachBrowserAnnotationWindow } from '../browser/browser-annotations';
 import { attachBrowserWindow, isBrowserOcclusionCapturingFocus } from '../browser/browser-view';
 import { attachBrowserAutomationWindow } from '../browser/browser-automation';
 import { attachBrowserOverlayWindow } from '../browser/browser-overlay';
+import { warmUpAfterStartup } from '../browser/browser-surface-warmup';
 import { attachBrowserToastWindow } from '../browser/browser-toast';
 import { isPreviewVersion, windowsAppId } from '../release/release-channel';
 import { WindowViewStack, windowViewStack } from './window-view-stack';
@@ -236,7 +237,7 @@ export function markRendererUiMounted(url: string): void {
 
 function flushRendererActions(): void {
   const current = getMainWindow();
-  if (!rendererReady || !rendererActionsReady || current === null || current.isDestroyed()) return;
+  if (!isRendererSettled() || !rendererReady || !rendererActionsReady || current === null || current.isDestroyed()) return;
   const contents = current.webContents;
   if (contents.isDestroyed() || contents.isCrashed() || contents.isLoadingMainFrame()) return;
   if (pendingTraySessionSelect !== null) {
@@ -550,8 +551,8 @@ export function createWindow(): void {
   attachBrowserWindow(win);
   attachBrowserAnnotationWindow(win);
   attachBrowserAutomationWindow(win);
-  attachBrowserToastWindow(win);
-  attachBrowserOverlayWindow(win);
+  attachBrowserToastWindow(win, warmUpAfterStartup);
+  attachBrowserOverlayWindow(win, warmUpAfterStartup);
   if (process.platform === 'win32') {
     const details = windowsAppDetails(
       process.platform,
@@ -801,4 +802,5 @@ export function createWindow(): void {
   void connect(win);
 }
 
+onRendererSettled(flushRendererActions);
 showWhenServerStalls(STARTUP_STALL_MS, (win) => showStartupScreen(win, { stage: 'server', slowAfterMs: 0 }));

@@ -11,18 +11,26 @@ import type {
   ContextInjectionMessage,
   ContextInjectionProvider,
   ContextInjectionResult,
+  ReminderFold,
   ReminderNotification,
+  StateReminderCompute,
 } from '#/features/reminder/types';
 
 export function createReminderStub(input: {
   register?<D>(variant: string, provider: ContextInjectionProvider<D>): { dispose(): void };
+  registerState?<S>(
+    variant: string,
+    fold: ReminderFold<S>,
+    compute: StateReminderCompute<S>,
+  ): { dispose(): void };
   notify?(content: string, notification: ReminderNotification): void;
 } = {}): IAgentReminderService {
   return {
     _serviceBrand: undefined,
     register: input.register ?? (() => toDisposable(() => {})),
+    registerState: input.registerState ?? (() => toDisposable(() => {})),
     notify: input.notify ?? (() => {}),
-  } as IAgentReminderService;
+  };
 }
 
 export function createReminderHarness(

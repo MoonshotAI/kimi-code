@@ -1,8 +1,12 @@
 import type { ContentBlock, McpServer, ToolCallContent } from '@agentclientprotocol/sdk';
 import {
+  matchSingleMentionTag,
   mediaExtensionForMime,
+  mentionLabel,
   normalizeImageMime,
   parseImageDataUrl,
+  resourceLinkTag,
+  resourceTag,
   type ContentPart,
   type ISessionMediaStore,
   type McpServerConfig,
@@ -37,17 +41,13 @@ export function acpBlocksToContentParts(blocks: readonly ContentBlock[]): readon
         out.push({ type: 'text', text: fileRef });
         continue;
       }
-      const text = `<resource_link uri="${escapeXmlAttr(block.uri)}" name="${escapeXmlAttr(
-        block.name,
-      )}" />`;
-      out.push({ type: 'text', text });
+      out.push({ type: 'text', text: resourceLinkTag(block.uri, block.name) });
       continue;
     }
     if (block.type === 'resource') {
       const resource = block.resource;
       if ('text' in resource) {
-        const text = `<resource uri="${escapeXmlAttr(resource.uri)}">${resource.text}</resource>`;
-        out.push({ type: 'text', text });
+        out.push({ type: 'text', text: resourceTag(resource.uri, resource.text) });
         continue;
       }
       log.warn('acp: dropping blob embedded resource', {
@@ -61,6 +61,23 @@ export function acpBlocksToContentParts(blocks: readonly ContentBlock[]): readon
     });
   }
   return out;
+}
+
+export function unreadableAttachments(blocks: readonly ContentBlock[]): string[] {
+  return blocks.flatMap((block) => {
+    if (block.type === 'audio') return [`audio (${block.mimeType})`];
+    if (block.type !== 'resource' || 'text' in block.resource) return [];
+    const { uri, mimeType } = block.resource;
+    const name = mentionLabel({ uri }).slice(1);
+    return [mimeType ? `${name} (${mimeType})` : name];
+  });
+}
+
+export function userTextToAcpContent(text: string): ContentBlock {
+  const mention = matchSingleMentionTag(text);
+  if (mention === undefined) return { type: 'text', text };
+  if (mention.text !== undefined) return { type: 'resource', resource: { uri: mention.uri, text: mention.text } };
+  return { type: 'resource_link', uri: mention.uri, name: mention.name ?? mention.uri };
 }
 
 export async function materializePromptImageParts(
@@ -128,15 +145,6 @@ function namedPairsToRecord(
 ): Record<string, string> | undefined {
   if (pairs.length === 0) return undefined;
   return Object.fromEntries(pairs.map((p) => [p.name, p.value]));
-}
-
-function escapeXmlAttr(s: string): string {
-  return s
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&apos;');
 }
 
 function fileLinkToTextRef(uri: string): string | null {

@@ -71,7 +71,7 @@ interface MarkdownStructure {
   transient: boolean;
 }
 
-export class Markdown extends Container implements DomComponent {
+export class Markdown extends Box implements DomComponent {
   private sourceText: string;
   private readonly paddingX: number;
   private readonly paddingY: number;
@@ -79,9 +79,12 @@ export class Markdown extends Container implements DomComponent {
   private readonly defaultTextStyle?: DefaultTextStyle;
   private readonly options: KimiMarkdownOptions;
   private structure: MarkdownStructure | undefined;
+  private readonly parts = new Container();
   private childCache: { width: number; refs: Component[]; childLines: (readonly string[])[]; lines: string[] } | undefined;
-  private element: Box | undefined;
-  private readonly childElements = new WeakMap<Component, Element>();
+  private elementShown = false;
+  private readonly gaps = new WeakMap<Component, Box>();
+  private lineBox: Box | undefined;
+  private readonly lineParts = new WeakMap<Component, Element>();
 
   constructor(
     text: string,
@@ -104,29 +107,29 @@ export class Markdown extends Container implements DomComponent {
     this.sourceText = text;
     this.structure = undefined;
     this.childCache = undefined;
-    if (this.element !== undefined) this.updateElement(this.element);
+    if (this.elementShown) this.syncElement();
   }
 
   setTheme(theme: MarkdownTheme): void {
     this.theme = theme;
     this.structure = undefined;
     this.childCache = undefined;
-    for (const child of this.children) {
-      if (child instanceof PiMarkdown || child instanceof MermaidBlock) child.setTheme(theme);
+    for (const part of this.parts.children) {
+      if (part instanceof PiMarkdown || part instanceof MermaidBlock) part.setTheme(theme);
     }
-    if (this.element !== undefined) this.updateElement(this.element);
+    if (this.elementShown) this.syncElement();
   }
 
-  override invalidate(): void {
+  invalidate(): void {
     this.structure = undefined;
     this.childCache = undefined;
-    super.invalidate();
-    if (this.element !== undefined) this.updateElement(this.element);
+    this.parts.invalidate();
+    if (this.elementShown) this.syncElement();
   }
 
   private renderChildren(width: number): string[] {
     const cache = this.childCache;
-    const refs = this.children;
+    const refs = this.parts.children;
     const childLines = refs.map((child) => child.render(width));
     if (
       isRenderCacheEnabled() &&
@@ -141,7 +144,7 @@ export class Markdown extends Container implements DomComponent {
     return lines;
   }
 
-  override render(width: number): string[] {
+  render(width: number): string[] {
     if (this.sourceText.trim() === '') return [];
     this.ensureStructure();
     const lines = this.renderChildren(width);
@@ -152,10 +155,10 @@ export class Markdown extends Container implements DomComponent {
     return [...margins, ...lines, ...margins];
   }
 
-  override handleMouse(event: TuiMouseEvent): TuiMouseDispatchResult | undefined {
-    if (this.paddingY === 0) return super.handleMouse(event);
+  handleMouse(event: TuiMouseEvent): TuiMouseDispatchResult | undefined {
+    if (this.paddingY === 0) return this.parts.handleMouse(event);
     if (event.y < this.paddingY) return undefined;
-    return super.handleMouse({
+    return this.parts.handleMouse({
       ...event,
       y: event.y - this.paddingY,
       height: event.height - this.paddingY * 2,
@@ -163,28 +166,48 @@ export class Markdown extends Container implements DomComponent {
   }
 
   [DOM_ELEMENT](): Box {
-    if (this.element === undefined) {
-      this.element = new Box();
-      this.updateElement(this.element);
+    if (!this.elementShown) {
+      this.elementShown = true;
+      this.syncElement();
     }
-    return this.element;
+    return this;
   }
 
-  private updateElement(element: Box): void {
+  lineElement(): Box {
+    this.lineBox ??= new Box();
+    this.syncBox(this.lineBox, (part) => this.linePartElement(part));
+    return this.lineBox;
+  }
+
+  private syncElement(): void {
+    this.syncBox(this, (part) => this.partElement(part));
+  }
+
+  private syncBox(box: Box, elementOf: (part: Component) => Element): void {
     this.ensureStructure();
     const hasText = this.sourceText.trim() !== '';
-    element.style.paddingTop = hasText ? this.paddingY : 0;
-    element.style.paddingBottom = element.style.paddingTop;
-    const children = hasText ? this.children.map((child) => this.childElement(child)) : [];
-    reconcileChildren(element, children);
+    box.style.paddingTop = hasText ? this.paddingY : 0;
+    box.style.paddingBottom = box.style.paddingTop;
+    reconcileChildren(box, hasText ? this.parts.children.map(elementOf) : []);
   }
 
-  private childElement(child: Component): Element {
-    if (child instanceof PiMarkdown || child instanceof MermaidBlock) return child[DOM_ELEMENT]();
-    let element = this.childElements.get(child);
+  private partElement(part: Component): Element {
+    if (part instanceof PiMarkdown || part instanceof MermaidBlock) return part[DOM_ELEMENT]();
+    let gap = this.gaps.get(part);
+    if (gap === undefined) {
+      gap = new Box();
+      gap.style.height = 1;
+      this.gaps.set(part, gap);
+    }
+    return gap;
+  }
+
+  private linePartElement(part: Component): Element {
+    if (part instanceof PiMarkdown) return part[DOM_ELEMENT]();
+    let element = this.lineParts.get(part);
     if (element === undefined) {
-      element = new AnsiComponentElement(child);
-      this.childElements.set(child, element);
+      element = new AnsiComponentElement(part);
+      this.lineParts.set(part, element);
     }
     return element;
   }
@@ -205,7 +228,7 @@ export class Markdown extends Container implements DomComponent {
       mode === 'off' || transient
         ? [{ kind: 'prose', source: this.sourceText, spacedBefore: true }]
         : splitMermaidSegments(this.sourceText);
-    const previous = this.children;
+    const previous = this.parts.children;
     const children: Component[] = [];
     for (const [index, segment] of segments.entries()) {
       if (index > 0 && !segment.spacedBefore) {
@@ -214,7 +237,7 @@ export class Markdown extends Container implements DomComponent {
       }
       children.push(this.segmentComponent(segment, previous[children.length]));
     }
-    this.children = children;
+    this.parts.children = children;
   }
 
   private segmentComponent(segment: MermaidSegment, previous: Component | undefined): Component {

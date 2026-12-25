@@ -317,10 +317,13 @@ export class DaemonEventSocket {
       ...(input.sessionId !== undefined ? { session_id: input.sessionId } : {}),
       name: input.name,
       ...(input.overwrite !== undefined ? { overwrite: input.overwrite } : {}),
+      ...(input.disclosure !== undefined ? { disclosure: input.disclosure } : {}),
       description: input.description,
       parameters: input.parameters,
       ...(input.hasPresent !== undefined ? { has_present: input.hasPresent } : {}),
       ...(input.hasTitle !== undefined ? { has_title: input.hasTitle } : {}),
+      ...(input.title !== undefined ? { title: input.title } : {}),
+      ...(input.titleTemplate !== undefined ? { title_template: input.titleTemplate } : {}),
     });
   }
 

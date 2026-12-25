@@ -101,12 +101,15 @@ describe('extension v1 minimalist flat manifest contract, CSP hardening, fail-cl
       'session:write',
       'session:interactions',
       'workspace:read',
+      'workspace:files',
+      'workspace:git',
       'workspace:sessions',
       'workspace:all',
       'tools:register',
       'hooks:register',
       'commands:register',
       'mentions:register',
+      'providers:register',
       'plugins:manage',
     ]);
     for (const removed of [
@@ -1062,6 +1065,57 @@ describe('runtime plugin tools disambiguation and serial JS hooks in engine sess
         expect(observedCalls[1]?.agentId).not.toBe('main');
 
         verifyModelOnce(model);
+      } finally {
+        await agent.get(IPluginUiGovernanceService).flush();
+        await agent.dispose();
+        await rm(pluginSrc, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      }
+    },
+  );
+
+  engineTest(
+    'validates plugin runtime tool disclosure values and defaults to deferred',
+    async ({ model }) => {
+      vi.stubEnv(UI_PLUGINS_FLAG_ENV, '1');
+      const pluginSrc = await createTempDir('kimi-engine-plugin-disclosure-validate-');
+      const agent = await openTestAgent(
+        { model, autoStart: false },
+        appService(
+          IBootstrapService,
+          stubBootstrap(path.join(pluginSrc, 'kimi-home'), { [UI_PLUGINS_FLAG_ENV]: '1' }),
+        ),
+      );
+      try {
+        const dir = await writeUiPluginDir(pluginSrc, {
+          name: 'inline-validate-plugin',
+          version: '1.0.0',
+          main: './dist/index.js',
+          permissions: { scopes: ['tools:register'] },
+        });
+        const plugins = agent.get(IPluginService);
+        const installed = await plugins.installPlugin({ source: dir, grantPermissions: true });
+        const runtimeTools = agent.get(IPluginRuntimeToolService);
+        const base = {
+          connectionId: 'conn_validate',
+          pluginId: installed.id,
+          description: 'Validate tool',
+          parameters: { type: 'object', properties: {} },
+          execute: async () => ({ output: 'ok' }),
+        };
+
+        await runtimeTools.registerTool({ ...base, name: 'ExplicitInlineTool', disclosure: 'inline' });
+        await runtimeTools.registerTool({ ...base, name: 'ImplicitDefaultTool' });
+        await expect(
+          runtimeTools.registerTool({
+            ...base,
+            name: 'InvalidDisclosureTool',
+            disclosure: 'sometimes' as never,
+          }),
+        ).rejects.toThrow();
+
+        expect(runtimeTools.listAll().find((entry) => entry.name === 'ExplicitInlineTool')?.disclosure).toBe('inline');
+        expect(runtimeTools.listAll().find((entry) => entry.name === 'ImplicitDefaultTool')?.disclosure).toBe('deferred');
+        expect(runtimeTools.listAll().some((entry) => entry.name === 'InvalidDisclosureTool')).toBe(false);
       } finally {
         await agent.get(IPluginUiGovernanceService).flush();
         await agent.dispose();

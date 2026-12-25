@@ -9,8 +9,11 @@ import {
 
 import {
   isMarketplaceNetworkError,
+  marketplaceEntryInstallableOnHost,
+  marketplaceEntryVisibleOnHost,
   MarketplaceHttpError,
   parsePluginMarketplace,
+  pluginClientForIdentity,
   readPluginMarketplace,
   resolveMarketplaceLocation,
   withLatestVersions,
@@ -162,5 +165,28 @@ describe('isMarketplaceNetworkError', () => {
       ),
     ).toBe(false);
     expect(isMarketplaceNetworkError(new Error('Plugin marketplace is not valid JSON'))).toBe(false);
+  });
+});
+
+describe('surface-aware marketplace client filtering', () => {
+  it('exposes desktop and web plugins on web surface while keeping tui filtered as cli', () => {
+    const webClient = pluginClientForIdentity('kimi_code_cli', 'web');
+    const tuiClient = pluginClientForIdentity('kimi_code_cli', 'tui');
+    const desktopClient = pluginClientForIdentity('kimi_code_desktop', 'desktop');
+    const [desktopOnly, webOnly, cliOnly] = parseEntries(
+      { id: 'ui-desktop', source: './ui-desktop.zip', clients: ['desktop'] },
+      { id: 'ui-web', source: './ui-web.zip', clients: ['web'] },
+      { id: 'cli-tool', source: './cli-tool.zip', clients: ['cli'] },
+    );
+
+    expect([webClient, tuiClient, desktopClient]).toEqual(['web', 'cli', 'desktop']);
+    expect(marketplaceEntryVisibleOnHost(desktopOnly!, webClient, 'darwin')).toBe(true);
+    expect(marketplaceEntryInstallableOnHost(desktopOnly!, webClient, 'darwin')).toBe(true);
+    expect(marketplaceEntryVisibleOnHost(webOnly!, webClient, 'darwin')).toBe(true);
+    expect(marketplaceEntryVisibleOnHost(cliOnly!, webClient, 'darwin')).toBe(false);
+    expect(marketplaceEntryVisibleOnHost(desktopOnly!, tuiClient, 'darwin')).toBe(false);
+    expect(marketplaceEntryInstallableOnHost(desktopOnly!, tuiClient, 'darwin')).toBe(false);
+    expect(marketplaceEntryVisibleOnHost(cliOnly!, tuiClient, 'darwin')).toBe(true);
+    expect(marketplaceEntryVisibleOnHost(webOnly!, desktopClient, 'darwin')).toBe(false);
   });
 });

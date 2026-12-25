@@ -262,6 +262,27 @@ describe('useComposerDraft', () => {
     expect(ranges).toEqual([['edit me'.length, 'edit me'.length]]);
   });
 
+  it('loadForEdit with focus: false updates text without focusing or moving the caret', async () => {
+    const { draft } = setup('s1');
+    const ranges: Array<[number, number]> = [];
+    let focusCalls = 0;
+    draft.editorRef.value = {
+      selectionStart: 0,
+      selectionEnd: 0,
+      setSelectionRange: (start: number, end: number) => {
+        ranges.push([start, end]);
+      },
+      focus: () => {
+        focusCalls += 1;
+      },
+    };
+    draft.loadForEdit('edit me', { focus: false });
+    await nextTick();
+    expect(draft.text.value).toBe('edit me');
+    expect(focusCalls).toBe(0);
+    expect(ranges).toEqual([]);
+  });
+
   it('clearDraft removes the persisted draft synchronously', async () => {
     globalThis.localStorage.setItem(draftStorageKey('s1'), 'stale draft');
     const { draft } = setup('s1');

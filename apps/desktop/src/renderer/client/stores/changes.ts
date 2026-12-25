@@ -47,6 +47,7 @@ export interface ChangesViewState {
   statusVersion: number;
   missingBase: string | null;
   expandedContextByPath: Record<string, number>;
+  previousDiffKeys: Record<string, string>;
 }
 
 export type ChangesCommentSide = 'old' | 'new' | 'both';
@@ -156,6 +157,7 @@ function createViewState(): ChangesViewState {
     statusVersion: 0,
     missingBase: null,
     expandedContextByPath: {},
+    previousDiffKeys: {},
   };
 }
 
@@ -280,6 +282,33 @@ export const useChangesStore = defineStore('kimi.changes', () => {
     return `${key}\0${changesScopeId(viewOf(key))}`;
   }
 
+  function shownDiffKeys(key: string, scopeId: string): Record<string, string> {
+    const shown = Object.fromEntries(Object.entries(viewOf(key).previousDiffKeys).filter(([path]) => !isFileCollapsed(key, path)));
+    const prefix = diffCacheKey(key, scopeId, '');
+    for (const [cacheKey, diff] of Object.entries(diffs.value)) {
+      if (!cacheKey.startsWith(prefix)) continue;
+      const path = cacheKey.slice(prefix.length);
+      if (!isFileCollapsed(key, path) && diff.fetchedVersion !== undefined && diff.error === undefined) shown[path] = cacheKey;
+    }
+    return shown;
+  }
+
+  function previousDiffKeyOf(key: string, path: string): string | undefined {
+    const view = viewOf(key);
+    const previous = view.previousDiffKeys[path];
+    const diff = diffOf(diffCacheKey(key, changesScopeId(view), path));
+    return diff === undefined || (diff.loading && diff.fetchedVersion === undefined) ? previous : undefined;
+  }
+
+  function forgetPreviousDiff(cacheKey: string): string | undefined {
+    const [sessionId, root, scopeId, path] = cacheKey.split('\0') as [string, string, string, string];
+    const view = peekView(`${sessionId}\0${root}`);
+    if (view === undefined || changesScopeId(view) !== scopeId) return undefined;
+    const previous = view.previousDiffKeys[path];
+    delete view.previousDiffKeys[path];
+    return previous;
+  }
+
   function setScope(
     key: string,
     scope: ChangesPanelScope,
@@ -293,11 +322,14 @@ export const useChangesStore = defineStore('kimi.changes', () => {
       (opts?.baseRef !== undefined && opts.baseRef !== view.baseRef) ||
       (opts?.turnNumber !== undefined && opts.turnNumber !== view.turnNumber) ||
       (nextTurns !== undefined && nextTurns.join(',') !== view.turnNumbers.join(','));
+    const previousId = changesScopeId(view);
+    const previouslyShown = view.scope === 'branch' && scope === 'branch' ? shownDiffKeys(key, previousId) : {};
     view.scope = scope;
     if (opts?.commitSha !== undefined) view.commitSha = opts.commitSha;
     if (opts?.baseRef !== undefined) view.baseRef = opts.baseRef;
     if (opts?.turnNumber !== undefined) view.turnNumber = opts.turnNumber;
     if (nextTurns !== undefined) view.turnNumbers = nextTurns;
+    if (changesScopeId(view) !== previousId) view.previousDiffKeys = previouslyShown;
     if (changed) {
       view.error = null;
       view.missingBase = null;
@@ -335,6 +367,8 @@ export const useChangesStore = defineStore('kimi.changes', () => {
     view.status = status;
     view.revision = revision;
     view.missingBase = missingBase;
+    const listed = new Set(revision?.files.map(({ path }) => path));
+    view.previousDiffKeys = Object.fromEntries(Object.entries(view.previousDiffKeys).filter(([path]) => listed.has(path)));
     view.statusVersion += 1;
     view.loading = false;
     view.refreshing = false;
@@ -440,9 +474,12 @@ export const useChangesStore = defineStore('kimi.changes', () => {
 
   function commitDiff(cacheKey: string, seq: number, state: Omit<ChangesFileDiffState, 'loading' | 'refreshing'>): void {
     if (diffSeqs.get(cacheKey) !== seq) return;
-    const previous = diffs.value[cacheKey]?.lines ?? [];
-    if (sameLines(previous, state.lines)) {
-      diffs.value[cacheKey] = { ...state, lines: previous, loading: false, refreshing: false };
+    const replaced = forgetPreviousDiff(cacheKey);
+    const existing = diffs.value[cacheKey];
+    const previous = existing?.lines ?? [];
+    const shown = existing?.fetchedVersion === undefined && replaced !== undefined ? diffOf(replaced)?.lines ?? [] : previous;
+    if (sameLines(shown, state.lines)) {
+      diffs.value[cacheKey] = { ...state, lines: shown, loading: false, refreshing: false };
       return;
     }
     const revealed = revealedLines.value[cacheKey];
@@ -454,6 +491,7 @@ export const useChangesStore = defineStore('kimi.changes', () => {
 
   function failDiff(cacheKey: string, seq: number, message: string): void {
     if (diffSeqs.get(cacheKey) !== seq) return;
+    forgetPreviousDiff(cacheKey);
     const existing = diffs.value[cacheKey];
     diffs.value[cacheKey] = {
       ...(existing ?? { lines: [] }),
@@ -553,6 +591,7 @@ export const useChangesStore = defineStore('kimi.changes', () => {
     revealLines,
     diffCacheKey,
     diffOf,
+    previousDiffKeyOf,
     beginDiffLoad,
     commitDiff,
     failDiff,

@@ -72,6 +72,8 @@ export default {
   thinkingSuffix: ' · Thinking',
   thinkingSuffixEffort: ' · {level}',
   noArgCommand: '{cmd} takes no arguments',
+  unknownSkillCommand: '{cmd} is not an available skill, so nothing was sent',
+  commandNeedsIdle: '{cmd} cannot wait in the queue or join the running turn; press Enter to run it',
   localFolderOnRemote: "Local folders cannot be sent to a remote project; use {'@'} to reference a path in the project",
   pastedTextLines: '{n} line | {n} lines',
   pastedTextChars: '{n} character | {n} characters',

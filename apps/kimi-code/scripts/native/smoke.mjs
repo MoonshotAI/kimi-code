@@ -3,6 +3,9 @@ import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 
+import { writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
+import { fakeModelConfig, say, startFakeModel } from '@moonshot-ai/testkit/model';
+
 import { appRoot, nativeBinPath, nativeSmokeHome, targetTriple } from './paths.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -110,6 +113,30 @@ async function runExecServerSmoke() {
     console.log(`exec-server smoke passed (handshake in ${handshakeMs.toFixed(0)}ms)`);
   } finally {
     child.kill('SIGKILL');
+  }
+}
+
+async function runPromptSmoke() {
+  const model = await startFakeModel();
+  model.script(say('native smoke reply'));
+  await rm(smokeHome, { recursive: true, force: true });
+  await mkdir(smokeHome, { recursive: true });
+  try {
+    await writeKimiConfig(smokeHome, fakeModelConfig(model));
+    const output = await runKimiWithEnv(['-p', 'Say hello.'], {
+      KIMI_CODE_HOME: smokeHome,
+      KIMI_CODE_BASE_URL: model.origin,
+      KIMI_CODE_NO_AUTO_UPDATE: '1',
+      KIMI_CODE_TRUST_WORKSPACE: '1',
+      KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START: '0',
+      KIMI_DISABLE_TELEMETRY: '1',
+    });
+    assertIncludes(output, 'native smoke reply', '-p');
+    if (output.includes('ExperimentalWarning')) fail(`-p printed a Node warning:\n${output}`);
+    console.log('prompt smoke passed');
+  } finally {
+    await model.close();
+    await rm(smokeHome, { recursive: true, force: true });
   }
 }
 
@@ -230,10 +257,14 @@ try {
     KIMI_PLUGIN_ROOT: pluginRoot,
   });
   assertIncludes(pluginOutput, 'plugin entry ran alpha beta', 'plugin node entry');
+  if (pluginOutput.trim() !== 'plugin entry ran alpha beta') {
+    fail(`The plugin node entry printed more than its own output:\n${pluginOutput}`);
+  }
 } finally {
   await rm(smokeHome, { recursive: true, force: true });
 }
 
+await runPromptSmoke();
 await runExecServerSmoke();
 await runSshAskpassSmoke();
 

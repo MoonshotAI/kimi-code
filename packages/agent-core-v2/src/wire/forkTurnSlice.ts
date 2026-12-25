@@ -52,15 +52,9 @@ export function sliceRecordsBeforePendingWork(
   const turnEnd = turnId === undefined ? -1 : records.findIndex(
     (record) =>
       (record.type === 'agent.turn.started' || record.type === 'turn.prompt') &&
-      record['turnId'] === turnId,
+      typeof record['turnId'] === 'number' &&
+      record['turnId'] >= turnId,
   );
-  if (turnId !== undefined && turnEnd === -1) {
-    throw new Error2(
-      ErrorCodes.INTERNAL,
-      `The active turn ${String(turnId)} boundary was not found in the session wire`,
-      { details: { turnId } },
-    );
-  }
   const queued = new Set(queuedPromptIds);
   const queueEnd = queued.size === 0 ? -1 : records.findIndex((record) => {
     if (record.type !== 'agent.input.submitted') return false;

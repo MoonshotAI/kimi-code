@@ -91,10 +91,15 @@ async function resolveStaticFile(
   if (info?.isFile() === true) {
     return candidate;
   }
-  if (extname(pathname) !== '') {
+  if (extname(pathname) !== '' && !isPluginCallbackSpaPath(normalized)) {
     return undefined;
   }
   return join(root, 'index.html');
+}
+
+function isPluginCallbackSpaPath(normalizedPathname: string): boolean {
+  const posix = normalizedPathname.replaceAll('\\', '/');
+  return /^\/(?:devices\/[^/]+\/)?plugin-callback(?:\/|$)/.test(posix);
 }
 
 function isReservedPath(pathname: string): boolean {

@@ -6,6 +6,7 @@ import {
   skillActivationHasPill,
   skillActivationsBubbleText,
   skillActivationsEditText,
+  skillArgsAfterLeadingPill,
   skillSnapshotWithVariantPaths,
 } from '../../../../../src/renderer/editor/features/mention/skillActivation';
 import { createComposerSnapshot, composerSnapshotDocument, docToText, serializeMention, textToDoc } from '../../../../../src/renderer/editor/model';
@@ -69,11 +70,44 @@ describe('skillActivationEditText', () => {
     );
   });
 
-  it('a skill name with spaces cannot ride the command form — non-editable', () => {
-    expect(
-      skillActivationEditText({ name: 'write goal', args: 'x' }, { revivePill: true }),
-    ).toBeNull();
-    expect(canUndoSkillActivation({ name: 'write goal', args: 'x' }, { revivePill: true })).toBe(false);
+  it('a skill name with spaces cannot ride the command form — it refills as a pill, or not at all on a plain-text composer', () => {
+    expect(skillActivationEditText({ name: 'write goal', args: 'x' }, { revivePill: true })).toBe(
+      `${serializeMention({ kind: 'skill', name: 'write goal', path: '' })} x`,
+    );
+    expect(canUndoSkillActivation({ name: 'write goal', args: 'x' }, { revivePill: true })).toBe(true);
+    expect(skillActivationEditText({ name: 'write goal', args: 'x' }, { revivePill: false })).toBeNull();
+    expect(canUndoSkillActivation({ name: 'write goal', args: 'x' }, { revivePill: false })).toBe(false);
+  });
+});
+
+describe('skillArgsAfterLeadingPill', () => {
+  const pill = serializeMention({ kind: 'skill', name: 'deploy', path: '/work/A/deploy/SKILL.md' });
+
+  it('drops the pill the user picked the skill with and keeps what they typed after it', () => {
+    expect(skillArgsAfterLeadingPill(`${pill} "budget $5" USD`, { name: 'deploy', path: '/work/A/deploy/SKILL.md' })).toBe('"budget $5" USD');
+    expect(skillArgsAfterLeadingPill(PILL_ARGS, { name: 'deploy' })).toBe(BARE_ARGS);
+    expect(skillArgsAfterLeadingPill(`${pill} go`, { name: 'Deploy' })).toBe('go');
+  });
+
+  it('leaves no arguments when the pill is the whole message', () => {
+    expect(skillArgsAfterLeadingPill(pill, { name: 'deploy' })).toBeUndefined();
+    expect(skillArgsAfterLeadingPill(undefined, { name: 'deploy' })).toBeUndefined();
+  });
+
+  it('keeps typed arguments, a pill inside a sentence and pills of other things', () => {
+    const file = serializeMention({ kind: 'file', name: 'app.ts', path: 'src/app.ts' });
+    const other = serializeMention({ kind: 'skill', name: 'release', path: '' });
+    expect(skillArgsAfterLeadingPill(BARE_ARGS, { name: 'deploy' })).toBe(BARE_ARGS);
+    expect(skillArgsAfterLeadingPill(`please ${pill} now`, { name: 'deploy' })).toBe(`please ${pill} now`);
+    expect(skillArgsAfterLeadingPill(`${file} first`, { name: 'deploy' })).toBe(`${file} first`);
+    expect(skillArgsAfterLeadingPill(`${other} go`, { name: 'deploy' })).toBe(`${other} go`);
+    expect(skillArgsAfterLeadingPill(`${pill} go`, { name: 'deploy', path: '/work/B/deploy/SKILL.md' })).toBe(`${pill} go`);
+  });
+
+  it('keeps the file and skill pills the user put among the arguments', () => {
+    const file = serializeMention({ kind: 'file', name: 'app.ts', path: 'src/app.ts' });
+    const other = serializeMention({ kind: 'skill', name: 'release', path: '' });
+    expect(skillArgsAfterLeadingPill(`${pill} ${file} with ${other}`, { name: 'deploy' })).toBe(`${file} with ${other}`);
   });
 });
 
@@ -96,8 +130,9 @@ describe('same-name skill variants', () => {
     expect(skillActivationsBubbleText(acts, text)).toBe(text);
   });
 
-  it('does not revive an explicit variant as a bare command', () => {
-    expect(skillActivationEditText(secondary, { revivePill: true })).toBeNull();
+  it('does not revive an explicit variant as a bare command: it refills as its pill, or not at all on a plain-text composer', () => {
+    expect(skillActivationEditText(secondary, { revivePill: true })).toBe(secondaryPill);
+    expect(skillActivationEditText(secondary, { revivePill: false })).toBeNull();
   });
 
   it('restores a default-resolved command without discarding an explicit variant', () => {
@@ -105,7 +140,8 @@ describe('same-name skill variants', () => {
 
     expect(skillActivationEditText(act, { revivePill: true, defaultPath: primary.path })).toBe('/skill:deploy src/app.ts');
     expect(canUndoSkillActivation(act, { revivePill: true, defaultPath: primary.path })).toBe(true);
-    expect(skillActivationEditText({ ...secondary, args: 'src/app.ts' }, { revivePill: true, defaultPath: primary.path })).toBeNull();
+    expect(skillActivationEditText({ ...secondary, args: 'src/app.ts' }, { revivePill: true, defaultPath: primary.path })).toBe(`${secondaryPill} src/app.ts`);
+    expect(skillActivationEditText({ ...secondary, args: 'src/app.ts' }, { revivePill: false, defaultPath: primary.path })).toBeNull();
   });
 
   it('pins a legacy pathless pill to its resolved path when the default is unknown', () => {
@@ -212,11 +248,43 @@ describe('skillActivationsEditText', () => {
     expect(canUndoSkillActivations(ACTS, TEXT, { revivePill: false })).toBe(false);
   });
 
-  it('stays non-editable for a single-item bundled origin', () => {
-    const acts = [{ name: 'deploy' }];
-    const text = '[deploy](kimi-code://skill/deploy)';
-    expect(skillActivationsEditText(acts, text, { revivePill: true })).toBeNull();
-    expect(canUndoSkillActivations(acts, text, { revivePill: true })).toBe(false);
+  it('refills a single attached skill, with the arguments typed after its pill', () => {
+    const pill = '[deploy](kimi-code://skill/deploy)';
+    expect(skillActivationsEditText([{ name: 'deploy' }], pill, { revivePill: true })).toBe(pill);
+    const text = `${pill} "to staging" now`;
+    const acts = [{ name: 'deploy', args: '"to staging" now' }];
+    expect(skillActivationsEditText(acts, text, { revivePill: true })).toBe(text);
+    expect(canUndoSkillActivations(acts, text, { revivePill: true })).toBe(true);
+    const inside = `please ${pill} this`;
+    expect(skillActivationsEditText([{ name: 'deploy', args: inside }], inside, { revivePill: true })).toBe(inside);
+    expect(skillActivationsBubbleText([{ name: 'deploy', args: inside }], inside)).toBe(inside);
+    expect(skillActivationsBubbleText(acts, text)).toBe(text);
+  });
+
+  it('shows and refills a skill sent as a typed command exactly as typed', () => {
+    const acts = [{ name: 'deploy', args: '"to staging" now' }];
+    const text = '/skill:deploy "to staging" now';
+    expect(skillActivationsEditText(acts, text, { revivePill: false })).toBe(text);
+    expect(skillActivationsBubbleText(acts, text)).toBe(text);
+    expect(skillActivationsEditText([{ name: 'deploy' }], '/deploy', { revivePill: true })).toBe('/deploy');
+    expect(skillActivationsEditText([{ name: 'deploy', args: 'to production' }], text, { revivePill: true })).toBeNull();
+    expect(skillActivationsEditText([{ name: 'deploy' }, { name: 'review' }], '/skill:deploy', { revivePill: true })).toBeNull();
+  });
+
+  it('refills a single attached skill when reference notes follow the arguments in the sent text', () => {
+    const pill = '[deploy](kimi-code://skill/deploy)';
+    const args = 'check <browser_ref id="r1">Button: Save</browser_ref>';
+    const notes = '<browser_capture id="c1">\n</browser_capture>';
+    expect(skillActivationsEditText([{ name: 'deploy', args }], `${pill} ${args}\n\n${notes}`, { revivePill: true })).toBe(`${pill} ${args}\n\n${notes}`);
+    expect(skillActivationsEditText([{ name: 'deploy', args }], `/skill:deploy ${args}\n\n${notes}`, { revivePill: false })).not.toBeNull();
+    expect(skillActivationsEditText([{ name: 'deploy', args }], `${pill} ${args} and more`, { revivePill: true })).toBeNull();
+  });
+
+  it('stays non-editable when a single attached skill ran with arguments the text does not show', () => {
+    const text = '[deploy](kimi-code://skill/deploy) "to staging" now';
+    expect(skillActivationsEditText([{ name: 'deploy', args: 'to production' }], text, { revivePill: true })).toBeNull();
+    expect(skillActivationsEditText([{ name: 'deploy' }], 'deploy it', { revivePill: true })).toBeNull();
+    expect(skillActivationsEditText([{ name: 'deploy' }], text, { revivePill: false })).toBeNull();
   });
 
   it('replays a single deduped activation when two same-name pills preserve the bundled path', () => {

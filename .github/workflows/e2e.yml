@@ -24,19 +24,20 @@ name: E2E
 # limit. GitHub cancels a job at its limit and then skips the uploads, so every
 # finished case would be lost. Playwright stops by itself instead: the job fails
 # and still uploads the finished cases, the failures and the report.
-# A daytime run that fails in build or any Linux surface posts the failed jobs
-# and cases to Feishu from its own notify job, and posts nothing when they
+# A daytime run that fails in build or any Linux surface posts a short count
+# summary with the run link to Feishu from its own notify job, writes the
+# failed jobs and cases to the run summary, and posts nothing when they
 # pass. It writes no nightly record or scorecard and changes none of the
 # nightly history. main-status.yml watches CI on main pushes only.
 # The Windows jobs run on those pull requests, on manual runs that ask for them
 # and every night, not on main schedules, so a scheduled run does not take
-# another ten runners. They start only after every Linux job has ended, and
+# another fifteen runners. They start only after every Linux job has ended, and
 # not at all
 # when one of those failed: the Linux failure has to be fixed first, and the
 # fix needs a new Windows run anyway. Rerunning the failed jobs starts them once
 # Linux passes. Nightly runs and manual runs with the notify input use the
 # windows-nightly job instead. It takes the same steps, waits only for the build
-# and runs whatever Linux shows, so the card always covers both.
+# and runs whatever Linux shows, so the report covers both.
 # A manual run takes the user scenarios on Linux unless its inputs say
 # otherwise: surface and system pick where it runs, cases picks the spec files,
 # and full adds the driver self-tests, plus the engine-random and performance
@@ -51,24 +52,33 @@ name: E2E
 # and desktop builds need them too. Those builds run in the Beijing day and
 # evening, well before 04:07, so the nightly run starts up to five macOS jobs
 # at once, while any other run starts at most three and leaves two for them.
-# The macOS Desktop suite took more than an hour in two shards.
-# Run it in three shards and keep Web in two.
+# The macOS Desktop suite took more than an hour in two shards, so it runs in
+# three. In two shards the Web suite ran into its 105-minute limit on a slow
+# machine, and its first shard is the heaviest, so it runs in four.
+# The Windows shards need room below their 65 minutes for two reasons. Shards
+# hold equal numbers of cases, not equal minutes, and a Windows machine takes
+# one to three times as long as a Linux one for the same cases, on a different
+# shard every night. The terminal suite took 61 minutes in one shard, a Desktop
+# shard 58 in four and a Web shard 61 in five, so they run in two, five and six.
+# Windows also runs the scenarios, not the self-tests, of the new terminal
+# renderer, on one more machine.
 # Every night at 04:07 Beijing time the whole suite runs on main. The few
 # minutes past the hour keep it off the top of the hour, when GitHub delays
 # and sometimes drops scheduled runs. If any job does not pass, the notify
-# job posts the failed jobs and cases to the team's Feishu group, with, for
-# each job that did not pass, the commits since the last run on main in which
-# that job passed: an earlier fully passing push run or one of the last
-# fourteen 04:07 nightly runs, whichever is newer.
+# job posts a short count summary and a run link to the team's Feishu group,
+# and writes the failed jobs, cases and, for each job that did not pass, the
+# commits since the last run on main in which that job passed to the run
+# summary: an earlier fully passing push run or one of the last fourteen
+# 04:07 nightly runs, whichever is newer.
 # A job with a failed self-test only counts runs that ran the self-tests.
-# The card first says whether the driver checks can be trusted, then how the
-# user scenarios did, and marks a failed scenario whose verbs also failed their
-# own self-tests on that platform and surface.
-# It asks the person on triage to find the pull request behind them; a passing
-# night posts nothing. On those nights a job whose suite failed reruns its
-# failed cases five times each, three at most and scenarios before
+# The failure details first say whether the driver checks can be trusted,
+# then how the user scenarios did, and mark a failed scenario whose verbs
+# also failed their own self-tests on that platform and surface.
+# The card asks the person on triage to find the pull request behind them;
+# a passing night posts nothing. On those nights a job whose suite failed
+# reruns its failed cases five times each, three at most and scenarios before
 # self-tests, on the same commit and machine,
-# within ten minutes, so the card can say whether a case fails every time or
+# within ten minutes, so the report can say whether a case fails every time or
 # only now and then. The reruns only sort the failures: the job stays failed
 # whatever they show, and retries stay at 0. The job limits leave time for the
 # reruns. A manual run with the notify input does the same. A manual run given
@@ -79,7 +89,7 @@ name: E2E
 # engine's random operation sequences for twenty minutes per protocol. The
 # UTC day selects the weekly rotation, then the run number starts fresh
 # exploration. It shrinks the first failure it finds and replays it three times.
-# Its failures reach the same Feishu card as the surface jobs.
+# Its failures reach the same failure details and Feishu notice as the surface jobs.
 # The perf job runs every night and on full manual runs, never on daytime
 # schedules or pull requests. On one runner it starts the build and the last
 # release on npm in turns, through --version, --print, web and acp, and
@@ -87,7 +97,7 @@ name: E2E
 # with its early ones and reopening it with reopening shorter sessions. It
 # hands every number to the scorecard as nightly-metrics-perf and fails only
 # when one of those ratios crosses its limit, never on a number alone. The
-# card lists it in a part of its own, with the commits since it last passed;
+# run summary lists it in a part of its own, with the commits since it last passed;
 # like the repeat job, it does not count against the green nights.
 # The unit jobs run every night and on manual runs with the notify input. They
 # call unit-tests.yml, which runs the whole Vitest unit suite on six Windows
@@ -109,18 +119,18 @@ name: E2E
 # job runs the same cases with the engine in the main process
 # (E2E_DESKTOP_ENGINE_PROCESS=inline), as the stable build does, so the whole
 # Desktop suite runs in that mode once a week. A case fails the job when any of its three runs fails; the
-# card lists those cases in a part of their own, without the commits since
+# run summary lists those cases in a part of their own, without the commits since
 # the job last passed, because the files differ from night to night. It has
 # no reruns.
 # The unit-coverage job runs every night and on manual runs with the notify
 # input. It calls unit-coverage.yml, which runs the whole Vitest unit suite
 # once on Linux with coverage. The coverage only shows gaps and trends: no
 # target, nothing blocked. Its failed tests do not fail the job either; the
-# job fails only when it writes no coverage. The card lists it with the
+# job fails only when it writes no coverage. The summary lists it with the
 # other unit tests.
 # The code-coverage jobs run every night and on manual runs with the notify
 # input, on Linux only. They run the TUI, ACP and Web scenarios from source,
-# TUI in two parts and Web in four, with every product process writing
+# TUI in three parts and Web in four, with every product process writing
 # V8 coverage, and each keyboard, terminal and editor variant on a tenth of
 # the suite. Each variant visits all 20 native partitions in ten UTC days.
 # A product process writes about 30 MB of raw coverage, so each job runs its
@@ -141,17 +151,22 @@ name: E2E
 # VSIX and the newest Desktop canary. They run on Linux, on Linux with the
 # latest LTS Node, on Windows and, after the macOS E2E jobs, on macOS, every
 # night and on manual runs with the notify or artifacts input.
+# The Desktop E2E jobs on Windows always run the Bash that Desktop bundles.
+# desktop-windows-bash.yml builds Desktop on one more Windows machine every
+# night and runs the scenarios about commands with Git Bash, then one scenario
+# with Git hidden. It hands in no results file: when it fails, the notify job
+# names the job and the step that failed.
 # Each unit shard and each release artifact job writes its failed cases where
-# the notify job reads them, and the card lists the unit tests and the release
+# the notify job reads them, and the summary lists the unit tests and the release
 # artifacts in parts of their own, after the E2E and repeat parts.
 # The notify job also scores every night, failed or not. It keeps a record of
 # each nightly run, the jobs and every case, as the nightly-record artifact
 # for ninety days, and reads the records of the last fourteen nightly runs.
-# On the card each failed case says whether it is new, has failed every night
-# it ran for N nights, or fails now and then. The scorecard, with the green
-# nights out of the last fourteen, the pass rates and the metrics the jobs
-# hand in as nightly-metrics-* artifacts, goes into the run summary and the
-# nightly-scorecard artifact, and its first line onto the card.
+# In the failure details each failed case says whether it is new, has failed
+# every night it ran for N nights, or fails now and then. The scorecard, with
+# the green nights out of the last fourteen, the pass rates and the metrics the
+# jobs hand in as nightly-metrics-* artifacts, goes into the run summary and
+# the nightly-scorecard artifact.
 on:
   workflow_dispatch:
     inputs:
@@ -366,24 +381,31 @@ jobs:
           FULL: ${{ inputs.full }}
           WINDOWS_JOBS: |
             [
-              { "surface": "tui", "shard": 1, "shards": 1 },
+              { "surface": "tui", "shard": 1, "shards": 2 },
+              { "surface": "tui", "shard": 2, "shards": 2 },
+              { "surface": "tui", "variant": "dom", "shard": 1, "shards": 1, "scenariosOnly": true },
               { "surface": "acp", "shard": 1, "shards": 1, "extraProjects": "--project=acp-bare" },
-              { "surface": "desktop", "shard": 1, "shards": 4 },
-              { "surface": "desktop", "shard": 2, "shards": 4 },
-              { "surface": "desktop", "shard": 3, "shards": 4 },
-              { "surface": "desktop", "shard": 4, "shards": 4 },
-              { "surface": "web", "shard": 1, "shards": 4, "extraProjects": "--project=web-insecure" },
-              { "surface": "web", "shard": 2, "shards": 4, "extraProjects": "--project=web-insecure" },
-              { "surface": "web", "shard": 3, "shards": 4, "extraProjects": "--project=web-insecure" },
-              { "surface": "web", "shard": 4, "shards": 4, "extraProjects": "--project=web-insecure" }
+              { "surface": "desktop", "shard": 1, "shards": 5 },
+              { "surface": "desktop", "shard": 2, "shards": 5 },
+              { "surface": "desktop", "shard": 3, "shards": 5 },
+              { "surface": "desktop", "shard": 4, "shards": 5 },
+              { "surface": "desktop", "shard": 5, "shards": 5 },
+              { "surface": "web", "shard": 1, "shards": 6, "extraProjects": "--project=web-insecure" },
+              { "surface": "web", "shard": 2, "shards": 6, "extraProjects": "--project=web-insecure" },
+              { "surface": "web", "shard": 3, "shards": 6, "extraProjects": "--project=web-insecure" },
+              { "surface": "web", "shard": 4, "shards": 6, "extraProjects": "--project=web-insecure" },
+              { "surface": "web", "shard": 5, "shards": 6, "extraProjects": "--project=web-insecure" },
+              { "surface": "web", "shard": 6, "shards": 6, "extraProjects": "--project=web-insecure" }
             ]
           MACOS_JOBS: |
             [
               { "surface": "desktop", "shard": 1, "shards": 3 },
               { "surface": "desktop", "shard": 2, "shards": 3 },
               { "surface": "desktop", "shard": 3, "shards": 3 },
-              { "surface": "web", "shard": 1, "shards": 2, "extraProjects": "--project=web-insecure" },
-              { "surface": "web", "shard": 2, "shards": 2, "extraProjects": "--project=web-insecure", "savePnpmStore": true },
+              { "surface": "web", "shard": 1, "shards": 4, "extraProjects": "--project=web-insecure" },
+              { "surface": "web", "shard": 2, "shards": 4, "extraProjects": "--project=web-insecure", "savePnpmStore": true },
+              { "surface": "web", "shard": 3, "shards": 4, "extraProjects": "--project=web-insecure" },
+              { "surface": "web", "shard": 4, "shards": 4, "extraProjects": "--project=web-insecure" },
               { "surface": "tui", "shard": 1, "shards": 1 },
               { "surface": "acp", "shard": 1, "shards": 1 }
             ]
@@ -412,10 +434,10 @@ jobs:
           fi
           linux=''
           if [[ "$system" != windows ]]; then linux=${surface/all/tui acp desktop web}; fi
-          # A few named cases do not need shards.
+          # A few named cases do not need shards, nor a second machine for another terminal mode.
           pick() {
             jq -c --arg surface "$surface" --arg cases "$cases" \
-              'map(select($surface == "all" or .surface == $surface)) | if $cases == "" then . else map(select(.shard == 1) | .shards = 1) end' <<<"$1"
+              'map(select($surface == "all" or .surface == $surface)) | if $cases == "" then . else map(select(.shard == 1 and (.variant | not)) | .shards = 1) end' <<<"$1"
           }
           windows='[]'
           if [[ "$system" != linux ]]; then windows=$(pick "$WINDOWS_JOBS"); fi
@@ -860,7 +882,7 @@ jobs:
           retention-days: 7
 
   windows:
-    name: Windows ${{ matrix.surface }} after Linux (optional${{ matrix.shards > 1 && format(', {0}/{1}', matrix.shard, matrix.shards) || '' }})
+    name: Windows ${{ matrix.surface }}${{ matrix.variant && format(' {0}', matrix.variant) || '' }} after Linux (optional${{ matrix.shards > 1 && format(', {0}/{1}', matrix.shard, matrix.shards) || '' }})
     needs: [gate, build, tui, acp, desktop, web]
     if: >-
       ${{ !cancelled() && needs.gate.outputs.nightly != 'true' &&
@@ -870,6 +892,11 @@ jobs:
     timeout-minutes: 90
     env: &windows-env
       E2E_EXPECT_WINDOWS_BASH: ${{ matrix.surface == 'desktop' && 'fallback' || '' }}
+      # The drivers wait twice as long on Windows as elsewhere. The terminal
+      # and ACP cases never came near either limit there, so they run with
+      # the limits of the other platforms; Web and Desktop keep the doubled
+      # ones. tests/e2e/README.md has the numbers.
+      TESTKIT_TIMEOUT_FACTOR: ${{ (matrix.surface == 'tui' || matrix.surface == 'acp') && '1' || '' }}
     strategy: &windows-strategy
       fail-fast: false
       matrix:
@@ -933,24 +960,24 @@ jobs:
           Add-Content -Path $env:GITHUB_ENV -Value "TEMP=$tmp", "TMP=$tmp"
       - name: Run the scenarios and driver self-tests on Windows
         id: suite
-        run: pnpm --filter @moonshot-ai/e2e exec playwright test ${{ needs.gate.outputs.filter }} --project=${{ matrix.surface }} ${{ matrix.extraProjects }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
+        run: pnpm --filter @moonshot-ai/e2e exec playwright test ${{ needs.gate.outputs.filter }} --project=${{ matrix.surface }}${{ matrix.variant && format('-{0}', matrix.variant) || '' }} ${{ matrix.extraProjects }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
         env:
           TESTKIT_CLI_BUILD: dist
-          E2E_SCENARIOS_ONLY: ${{ needs.gate.outputs.self_tests == 'false' && '1' || '' }}
+          E2E_SCENARIOS_ONLY: ${{ (needs.gate.outputs.self_tests == 'false' || matrix.scenariosOnly) && '1' || '' }}
           E2E_SUITE_MINUTES: '65'
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
-          E2E_PROGRESS_SOURCE: e2e-results-windows-${{ matrix.surface }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
+          E2E_PROGRESS_SOURCE: e2e-results-windows-${{ matrix.surface }}${{ matrix.variant && format('-{0}', matrix.variant) || '' }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: e2e-windows-${{ matrix.surface }}-report${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
+          name: e2e-windows-${{ matrix.surface }}${{ matrix.variant && format('-{0}', matrix.variant) || '' }}-report${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
           path: tests/e2e/playwright-report/
           retention-days: 7
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
-          name: e2e-windows-${{ matrix.surface }}-failure${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
+          name: e2e-windows-${{ matrix.surface }}${{ matrix.variant && format('-{0}', matrix.variant) || '' }}-failure${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
           path: tests/e2e/test-results/
           retention-days: 7
       - name: Rerun each failed case five times on this commit to see whether it fails every time
@@ -963,21 +990,21 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: e2e-records-windows-${{ matrix.surface }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
+          name: e2e-records-windows-${{ matrix.surface }}${{ matrix.variant && format('-{0}', matrix.variant) || '' }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
           path: ${{ runner.temp }}/e2e-records/records/
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: e2e-frames-windows-${{ matrix.surface }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
+          name: e2e-frames-windows-${{ matrix.surface }}${{ matrix.variant && format('-{0}', matrix.variant) || '' }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
           path: ${{ runner.temp }}/e2e-records/frames/
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: e2e-recordings-windows-${{ matrix.surface }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
+          name: e2e-recordings-windows-${{ matrix.surface }}${{ matrix.variant && format('-{0}', matrix.variant) || '' }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
           path: ${{ runner.temp }}/e2e-records/recordings/
           if-no-files-found: ignore
           retention-days: 7
@@ -985,12 +1012,12 @@ jobs:
         if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || inputs.notify) }}
         continue-on-error: ${{ github.event_name == 'pull_request' }}
         with:
-          name: e2e-results-windows-${{ matrix.surface }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
+          name: e2e-results-windows-${{ matrix.surface }}${{ matrix.variant && format('-{0}', matrix.variant) || '' }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
           path: ${{ runner.temp }}/e2e-results.json
           retention-days: 7
 
   windows-nightly:
-    name: Windows ${{ matrix.surface }} (optional${{ matrix.shards > 1 && format(', {0}/{1}', matrix.shard, matrix.shards) || '' }})
+    name: Windows ${{ matrix.surface }}${{ matrix.variant && format(' {0}', matrix.variant) || '' }} (optional${{ matrix.shards > 1 && format(', {0}/{1}', matrix.shard, matrix.shards) || '' }})
     needs: [gate, build]
     if: ${{ needs.gate.outputs.nightly == 'true' }}
     runs-on: windows-latest
@@ -1279,8 +1306,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: TUI 1/2, id: tui-1, projects: '--project=tui', first: 1, last: 8, of: 16, variants: 'tui-kitty tui-dom' }
-          - { name: TUI 2/2, id: tui-2, projects: '--project=tui', first: 9, last: 16, of: 16, variants: 'tui-regular' }
+          - { name: TUI 1/3, id: tui-1, projects: '--project=tui', first: 1, last: 5, of: 16 }
+          - { name: TUI 2/3, id: tui-2, projects: '--project=tui', first: 6, last: 11, of: 16, variants: 'tui-kitty' }
+          - { name: TUI 3/3, id: tui-3, projects: '--project=tui', first: 12, last: 16, of: 16, variants: 'tui-dom tui-regular' }
           - { name: ACP, id: acp, projects: '--project=acp', first: 1, last: 16, of: 16, variants: 'acp-bare' }
           - { name: Web 1/4, id: web-1, projects: '--project=web --project=web-insecure', first: 1, last: 4, of: 16, browser: true }
           - { name: Web 2/4, id: web-2, projects: '--project=web --project=web-insecure', first: 5, last: 8, of: 16, browser: true }
@@ -1363,7 +1391,7 @@ jobs:
       - name: Sort each product file by whether E2E and the unit tests called a function in it
         run: >-
           node scripts/e2e-code-coverage.mjs report
-          --e2e "$RUNNER_TEMP/e2e-code-coverage" --jobs tui-1,tui-2,acp,web-1,web-2,web-3,web-4
+          --e2e "$RUNNER_TEMP/e2e-code-coverage" --jobs tui-1,tui-2,tui-3,acp,web-1,web-2,web-3,web-4
           --unit-summary "$RUNNER_TEMP/unit-coverage/coverage-summary.json"
           --metrics-out "$RUNNER_TEMP/nightly-metrics/metrics.json"
           --list-out "$RUNNER_TEMP/e2e-code-coverage-report/classes.tsv"
@@ -1507,6 +1535,12 @@ jobs:
       vscode: ${{ matrix.vscode }}
       desktop: ${{ matrix.desktop }}
 
+  windows-desktop-bash:
+    name: Windows Desktop with Git Bash and without Git
+    needs: gate
+    if: ${{ needs.gate.outputs.nightly == 'true' }}
+    uses: ./.github/workflows/desktop-windows-bash.yml
+
   macos-artifacts:
     name: Release artifacts (macOS)
     needs: [gate, build, macos]
@@ -1520,7 +1554,7 @@ jobs:
 
   notify:
     name: Notify Feishu about nightly failures
-    needs: [gate, build, tui, acp, desktop, web, windows, windows-nightly, macos, engine-random, perf, interaction, windows-unit, macos-unit, node-unit, unit-coverage, code-coverage, code-coverage-report, repeat, artifacts, macos-artifacts]
+    needs: [gate, build, tui, acp, desktop, web, windows, windows-nightly, macos, engine-random, perf, interaction, windows-unit, macos-unit, node-unit, unit-coverage, code-coverage, code-coverage-report, repeat, artifacts, windows-desktop-bash, macos-artifacts]
     if: ${{ always() && (needs.gate.outputs.nightly == 'true' || (needs.gate.outputs.daytime == 'true' && needs.gate.outputs.run == 'true') || inputs.notify_run_id != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

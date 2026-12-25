@@ -48,6 +48,7 @@ import {
   indentedLine,
   keepScrollbarOffText,
   listView,
+  ONE_ROW,
   PointerPressTracker,
   revealRow,
   RULED_FRAME_STYLE,
@@ -58,7 +59,7 @@ import {
   wrappedText,
 } from './dialog-elements';
 import { scrollingFrame } from './form-elements';
-import { KeyHints } from './key-hints';
+import { HintRow, inlineHint, KeyHints, lineWithHints } from './key-hints';
 
 export interface ChoiceOption {
   readonly value: string;
@@ -386,7 +387,7 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
 
   private ensureElements(): PickerElements {
     if (this.elements !== undefined) return this.elements;
-    const searchHint = span('  (type to search)', { color: themeColor('textMuted') });
+    const searchHint = inlineHint('  (type to search)', { color: themeColor('textMuted') });
     const title = singleLine('');
     title.append(span(this.opts.title, { color: themeColor('primary'), bold: true }), searchHint);
     const query = span('', { color: themeColor('text') });
@@ -402,7 +403,7 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
       search,
       query,
       noMatches: singleLine('No matches', { color: themeColor('textMuted') }),
-      page: singleLine('', { color: themeColor('textMuted') }),
+      page: new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }, { paddingLeft: 1 }),
       options: [],
       root: undefined,
       origin: undefined,
@@ -416,7 +417,7 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
     elements.foot.addEventListener('wheel', onWheel);
     elements.notice.append(...this.noticeElements());
     elements.head.append(
-      indented(1, title),
+      lineWithHints(title, { paddingLeft: 1 }),
       elements.hints,
       elements.notice,
       blankRow(),
@@ -425,7 +426,7 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
       elements.rows,
       blankRow(),
     );
-    elements.foot.append(indented(1, elements.page));
+    elements.foot.append(elements.page.element);
     this.elements = elements;
     this.updateElements();
     return elements;
@@ -454,8 +455,8 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
     elements.options.forEach((row, offset) => showSelected(row, page.start + offset === selectedIndex));
     revealRow(elements.options[selectedIndex - page.start]?.element);
     elements.firstRow = page.start;
-    elements.page.hidden = page.pageCount <= 1;
-    elements.page.textContent = `Page ${String(page.page + 1)}/${String(page.pageCount)}`;
+    elements.page.element.hidden = page.pageCount <= 1;
+    elements.page.text = `Page ${String(page.page + 1)}/${String(page.pageCount)}`;
     if (elements.root !== undefined) fadeUnlessFocused(elements.root, this.isFocused);
   }
 
@@ -532,7 +533,7 @@ interface PickerElements {
   readonly search: TextBlock;
   readonly query: Span;
   readonly noMatches: TextBlock;
-  readonly page: TextBlock;
+  readonly page: HintRow;
   options: OptionRow[];
   root: Box | undefined;
   origin: Box | undefined;

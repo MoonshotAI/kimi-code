@@ -26,6 +26,7 @@ import {
   extractZip,
   hasZipMagicBytes,
   looksLikeHtmlPayload,
+  packPluginDirectoryToZip,
 } from './archive';
 import { PluginAvailabilityStore } from './availability';
 import { loadPluginCommand } from './commands';
@@ -37,7 +38,15 @@ import {
 } from './git-resolver';
 import { resolveGithubCommitSha, resolveGithubSource } from './github-resolver';
 import { parseManifest, type ParsedManifestResult } from './manifest';
+import type { PluginClient } from './marketplace';
 import { PluginPackageCache } from './packageCache';
+import {
+  ensurePluginBackendRunnerScriptSync,
+  KIMI_PLUGIN_BACKEND_ENTRY_ENV,
+  KIMI_PLUGIN_BACKEND_MODULE_ENV,
+  KIMI_PLUGIN_BACKEND_RUNNER_STANDALONE_ENV,
+  resolvePluginBackendRunnerScriptPath,
+} from './pluginBackendRunnerScript';
 import {
   isBareGitRepoCandidateUrl,
   resolveInstallSource,
@@ -46,7 +55,11 @@ import {
 import { readInstalled, writeInstalled, type InstalledRecord } from './store';
 import { discoverSubdirectoryPlugins } from './subpath';
 import {
+  type ExportedPluginPackage,
   type PluginAgentRoot,
+  type PluginBackendConfig,
+  type PluginBackendInfo,
+  type PluginBackendRuntimeEntry,
   normalizePluginId,
   type EnabledPluginSessionStart,
   type EnabledPluginSystemPrompt,
@@ -58,6 +71,7 @@ import {
   type PluginInfo,
   type PluginInterface,
   type PluginLocaleEntry,
+  type PluginManifest,
   type PluginMcpServerEntry,
   type PluginMcpServerInfo,
   type PluginOrigin,
@@ -78,7 +92,7 @@ import { resolvePluginDataDirPath } from './uiGovernance';
 
 export interface PluginManagerOptions {
   readonly kimiHomeDir: string;
-  readonly client?: 'desktop' | 'cli';
+  readonly client?: PluginClient;
   readonly platform?: NodeJS.Platform;
   readonly availability?: PluginAvailabilityStore;
   readonly discoverSkills?: (roots: readonly SkillRoot[]) => Promise<SkillDiscoveryResult>;
@@ -138,7 +152,7 @@ type PluginInspection = Pick<
 
 const INSPECTION_CACHE_LIMIT = 20;
 export const UI_PLUGIN_WATCH_DEBOUNCE_MS = 350;
-const WATCHED_UI_ASSET_EXT_RE = /\.(?:m?js|css|html|svg|png)$/i;
+const WATCHED_UI_ASSET_EXT_RE = /\.(?:[mc]?js|css|html|json|svg|png|webp|jpe?g|gif)$/i;
 
 interface ActivePluginUiWatcher {
   readonly pluginId: string;
@@ -155,7 +169,7 @@ interface ActivePluginUiWatcher {
 
 export class PluginManager {
   private readonly kimiHomeDir: string;
-  private readonly client: 'desktop' | 'cli';
+  private readonly client: PluginClient;
   private readonly platform: NodeJS.Platform;
   private readonly availability: PluginAvailabilityStore;
   private readonly discoverSkills: (roots: readonly SkillRoot[]) => Promise<SkillDiscoveryResult>;
@@ -914,11 +928,35 @@ export class PluginManager {
     return out;
   }
 
+  backendEntry(id: string): PluginBackendRuntimeEntry | undefined {
+    const key = normalizePluginId(id);
+    const record = this.activeRecords().get(key);
+    if (record === undefined || record.state !== 'ok' || record.manifest?.backend === undefined) {
+      return undefined;
+    }
+    const localTrusted = record.managed === true || this.isLocalProcessAllowed(record);
+    const apiSupported = isPluginApiVersionSupported(record.manifest.apiVersion);
+    const enabled = record.enabled && localTrusted && apiSupported;
+    return buildPluginBackendRuntimeEntry({
+      backend: record.manifest.backend,
+      pluginId: record.id,
+      pluginRoot: record.root,
+      kimiHomeDir: this.kimiHomeDir,
+      enabled,
+      bundledNodePath: this.bundledNodePath(),
+      allowBundledNode: localTrusted,
+      managed: record.managed === true,
+    });
+  }
+
   private isLocalProcessAllowed(record: PluginRecord): boolean {
     if (record.managed === true) return true;
     const trustLevel = record.manifest?.trustLevel ?? 'sandbox';
     if (trustLevel !== 'local-process') return true;
-    return this.isLocalProcessTrusted(record.id, record.manifest?.ui, trustLevel);
+    const governanceUi =
+      record.manifest?.ui ??
+      (record.manifest?.backend !== undefined ? { trustLevel: 'local-process' } : undefined);
+    return this.isLocalProcessTrusted(record.id, governanceUi, trustLevel);
   }
 
   summaries(locale?: string): readonly PluginSummary[] {
@@ -927,7 +965,26 @@ export class PluginManager {
 
   info(id: string, locale?: string): PluginInfo | undefined {
     const record = this.get(id);
-    return record === undefined ? undefined : recordToInfo(record, locale);
+    return record === undefined
+      ? undefined
+      : recordToInfo(record, locale, record.managed === true || this.isLocalProcessAllowed(record));
+  }
+
+  async exportPackage(id: string): Promise<ExportedPluginPackage> {
+    const record = this.get(id);
+    if (record === undefined) {
+      throw pluginNotFound(normalizePluginId(id));
+    }
+    const zipBuffer = await packPluginDirectoryToZip(record.root);
+    const version = record.manifest?.version ?? '0.0.0';
+    const safeVersion = version.replace(/[^A-Za-z0-9._+-]/g, '_') || '0.0.0';
+    return {
+      pluginId: record.id,
+      version,
+      fileName: `${record.id}-${safeVersion}.zip`,
+      zipBase64: zipBuffer.toString('base64'),
+      sizeBytes: zipBuffer.byteLength,
+    };
   }
 
   async inspect(
@@ -1237,7 +1294,7 @@ export class PluginManager {
       if (record.managed === true || !record.enabled) continue;
       if (this.managedRecords.has(id)) continue;
       if (!this.recordAllowed(record) || !this.recordAvailable(record)) continue;
-      if (!hasWatchableUiDeclaration(record.manifest?.ui)) continue;
+      if (!hasWatchablePluginDeclaration(record.manifest)) continue;
       desired.set(id, record);
     }
 
@@ -1268,7 +1325,7 @@ export class PluginManager {
       latest === undefined ||
       !latest.enabled ||
       latest.root !== rootDir ||
-      !hasWatchableUiDeclaration(latest.manifest?.ui)
+      !hasWatchablePluginDeclaration(latest.manifest)
     ) {
       return;
     }
@@ -1325,10 +1382,24 @@ export class PluginManager {
 
   private attachFallbackSubdirWatchers(entry: ActivePluginUiWatcher): void {
     if (entry.closed || this.disposed) return;
+    const record = this.userRecords.get(entry.pluginId);
+    const customLocalesRel =
+      record?.manifest?.interface?.locales?.trim() ?? '';
+    const backendDir =
+      record?.manifest?.backend !== undefined
+        ? path.dirname(record.manifest.backend.resolvedEntry)
+        : undefined;
     const candidates = [
       entry.rootDir,
       path.join(entry.rootDir, 'dist'),
+      path.join(entry.rootDir, 'backend'),
       path.join(entry.rootDir, '.kimi-plugin'),
+      path.join(entry.rootDir, 'locales'),
+      path.join(entry.rootDir, 'assets'),
+      ...(backendDir !== undefined ? [backendDir] : []),
+      ...(customLocalesRel.startsWith('./')
+        ? [path.resolve(entry.rootDir, customLocalesRel)]
+        : []),
     ];
     for (const dirPath of candidates) {
       if (entry.watchedDirs.has(dirPath)) continue;
@@ -1435,12 +1506,16 @@ export class PluginManager {
   }
 }
 
-function hasWatchableUiDeclaration(ui: PluginUiManifest | undefined): boolean {
+function hasWatchablePluginDeclaration(manifest: PluginManifest | undefined): boolean {
+  if (manifest === undefined) return false;
+  if (manifest.backend !== undefined) return true;
+  const ui = manifest.ui;
   if (ui === undefined) return false;
   if (typeof ui.main === 'string' && ui.main.trim().length > 0) return true;
   if (Array.isArray(ui.pages) && ui.pages.length > 0) return true;
   if (Array.isArray(ui.panels) && ui.panels.length > 0) return true;
   if (Array.isArray(ui.sessionCards) && ui.sessionCards.length > 0) return true;
+  if (Array.isArray(ui.marketplaces) && ui.marketplaces.length > 0) return true;
   return false;
 }
 
@@ -1458,7 +1533,7 @@ function isIgnoredTempFileName(baseName: string): boolean {
   return false;
 }
 
-function isWatchedUiFileName(baseName: string): boolean {
+export function isWatchedUiFileName(baseName: string): boolean {
   if (isIgnoredTempFileName(baseName)) return false;
   return baseName === 'kimi.plugin.json' || WATCHED_UI_ASSET_EXT_RE.test(baseName);
 }
@@ -1474,10 +1549,18 @@ function shouldInspectWatchEventFilename(
   if (segments.length === 0) return true;
   for (const seg of segments) {
     if (isIgnoredWatchSegment(seg)) return false;
+    if (seg.startsWith('.') && seg !== '.kimi-plugin') return false;
   }
   const baseName = segments[segments.length - 1]!;
   if (isIgnoredTempFileName(baseName)) return false;
-  if (baseName === 'dist' || baseName === '.kimi-plugin') return true;
+  if (
+    baseName === 'dist' ||
+    baseName === '.kimi-plugin' ||
+    baseName === 'locales' ||
+    baseName === 'assets'
+  ) {
+    return true;
+  }
   return isWatchedUiFileName(baseName);
 }
 
@@ -2054,8 +2137,65 @@ function isMcpServerAllowedByLocalTrust(config: McpServerConfig, localTrusted: b
   return localTrusted;
 }
 
+function serializeInterfaceLocales(
+  locales: Readonly<Record<string, PluginLocaleEntry>> | undefined,
+): Readonly<Record<string, Readonly<Record<string, unknown>>>> | undefined {
+  if (locales === undefined) return undefined;
+  const out: Record<string, Readonly<Record<string, unknown>>> = {};
+  let hasEntries = false;
+  for (const [localeKey, entry] of Object.entries(locales)) {
+    const dict: Record<string, unknown> = { ...entry.messages };
+    if (entry.displayName !== undefined) dict['displayName'] = entry.displayName;
+    if (entry.description !== undefined) dict['description'] = entry.description;
+    if (entry.shortDescription !== undefined) dict['shortDescription'] = entry.shortDescription;
+    if (entry.longDescription !== undefined) dict['longDescription'] = entry.longDescription;
+    if (entry.ui?.pages !== undefined) {
+      dict['pages'] =
+        typeof dict['pages'] === 'object' && dict['pages'] !== null && !Array.isArray(dict['pages'])
+          ? { ...(dict['pages'] as Record<string, unknown>), ...entry.ui.pages }
+          : { ...entry.ui.pages };
+    }
+    if (entry.ui?.panels !== undefined) {
+      dict['panels'] =
+        typeof dict['panels'] === 'object' && dict['panels'] !== null && !Array.isArray(dict['panels'])
+          ? { ...(dict['panels'] as Record<string, unknown>), ...entry.ui.panels }
+          : { ...entry.ui.panels };
+    }
+    if (entry.ui?.sessionCards !== undefined) {
+      dict['sessionCards'] =
+        typeof dict['sessionCards'] === 'object' &&
+        dict['sessionCards'] !== null &&
+        !Array.isArray(dict['sessionCards'])
+          ? { ...(dict['sessionCards'] as Record<string, unknown>), ...entry.ui.sessionCards }
+          : { ...entry.ui.sessionCards };
+    }
+    if (entry.ui?.marketplaces !== undefined) {
+      dict['marketplaces'] =
+        typeof dict['marketplaces'] === 'object' &&
+        dict['marketplaces'] !== null &&
+        !Array.isArray(dict['marketplaces'])
+          ? { ...(dict['marketplaces'] as Record<string, unknown>), ...entry.ui.marketplaces }
+          : { ...entry.ui.marketplaces };
+    }
+    if (entry.ui?.settings !== undefined) {
+      dict['settings'] =
+        typeof dict['settings'] === 'object' &&
+        dict['settings'] !== null &&
+        !Array.isArray(dict['settings'])
+          ? { ...(dict['settings'] as Record<string, unknown>), ...entry.ui.settings }
+          : { ...entry.ui.settings };
+    }
+    if (Object.keys(dict).length > 0) {
+      out[localeKey] = dict;
+      hasEntries = true;
+    }
+  }
+  return hasEntries ? out : undefined;
+}
+
 function recordToSummary(record: PluginRecord, locale?: string): PluginSummary {
   const localized = pluginInterfaceForLocale(record, locale);
+  const interfaceLocales = serializeInterfaceLocales(record.interfaceLocales);
   return {
     id: record.id,
     managed: record.managed,
@@ -2079,6 +2219,7 @@ function recordToSummary(record: PluginRecord, locale?: string): PluginSummary {
     enabledMcpServerCount: pluginMcpServersInfo(record).filter((server) => server.enabled).length,
     hookCount: record.manifest?.hooks?.length ?? 0,
     commandCount: record.manifest?.commands?.length ?? 0,
+    ...(record.manifest?.backend !== undefined ? { hasBackend: true } : {}),
     hasErrors: record.diagnostics.some((d) => d.severity === 'error'),
     diagnostics: record.diagnostics,
     source: record.source,
@@ -2095,10 +2236,16 @@ function recordToSummary(record: PluginRecord, locale?: string): PluginSummary {
     icon: record.manifest?.icon,
     trustLevel: record.manifest?.trustLevel ?? 'sandbox',
     ui: localizeUiManifest(record.manifest?.ui, localized),
+    ...(interfaceLocales !== undefined ? { interfaceLocales } : {}),
   };
 }
 
-function recordToInfo(record: PluginRecord, locale?: string): PluginInfo {
+function recordToInfo(
+  record: PluginRecord,
+  locale?: string,
+  localTrusted = true,
+): PluginInfo {
+  const backend = pluginBackendInfo(record.manifest?.backend, record.enabled && localTrusted);
   return {
     ...recordToSummary(record, locale),
     root: record.root,
@@ -2109,8 +2256,22 @@ function recordToInfo(record: PluginRecord, locale?: string): PluginInfo {
     manifest: record.manifest,
     skills: pluginSkillsInfo(record, locale),
     mcpServers: pluginMcpServersInfo(record, locale),
+    ...(backend !== undefined ? { backend } : {}),
     shadowedManifestPath: record.shadowedManifestPath,
     diagnostics: record.diagnostics,
+  };
+}
+
+function pluginBackendInfo(
+  backend: PluginBackendConfig | undefined,
+  enabled: boolean,
+): PluginBackendInfo | undefined {
+  if (backend === undefined) return undefined;
+  const envKeys = backend.env === undefined ? undefined : Object.keys(backend.env).toSorted();
+  return {
+    entry: backend.entry,
+    enabled,
+    ...(envKeys !== undefined && envKeys.length > 0 ? { envKeys } : {}),
   };
 }
 
@@ -2131,6 +2292,7 @@ function pluginCapabilities(
     localized?.longDescription ??
     record.manifest?.description;
   const icon = record.manifest?.icon ?? record.manifest?.ui?.icon;
+  const backend = pluginBackendInfo(record.manifest?.backend, true);
   return {
     target: {
       id: record.id,
@@ -2139,9 +2301,11 @@ function pluginCapabilities(
       ...(description !== undefined ? { description } : {}),
       ...(icon !== undefined ? { icon } : {}),
       hookCount: record.manifest?.hooks?.length ?? 0,
+      ...(record.manifest?.backend !== undefined ? { hasBackend: true } : {}),
     },
     skills: pluginSkillsInfo(record, locale),
     mcpServers: pluginMcpServersInfo(record, locale),
+    ...(backend !== undefined ? { backend } : {}),
     ...(record.staticAgents !== undefined && record.staticAgents.length > 0
       ? { staticAgents: record.staticAgents }
       : {}),
@@ -2286,14 +2450,91 @@ function pluginMcpServerInfo(
   };
 }
 
-function pluginMcpRuntimeName(pluginId: string, serverName: string): string {
+export function pluginMcpRuntimeName(pluginId: string, serverName: string): string {
   return `plugin-${pluginId}:${serverName}`;
+}
+
+export function parsePluginMcpRuntimeName(
+  runtimeName: string,
+): { readonly pluginId: string; readonly serverName: string } | undefined {
+  if (!runtimeName.startsWith('plugin-')) return undefined;
+  const rest = runtimeName.slice('plugin-'.length);
+  const sep = rest.indexOf(':');
+  if (sep <= 0 || sep >= rest.length - 1) return undefined;
+  return {
+    pluginId: rest.slice(0, sep),
+    serverName: rest.slice(sep + 1),
+  };
 }
 
 const KIMI_NODE_FALLBACK_SUBCOMMAND = '__plugin_run_node';
 
 function withMcpServerEnabled(config: McpServerConfig, enabled: boolean): McpServerConfig {
   return { ...config, enabled };
+}
+
+function buildPluginBackendRuntimeEntry(input: {
+  readonly backend: PluginBackendConfig;
+  readonly pluginId: string;
+  readonly pluginRoot: string;
+  readonly kimiHomeDir: string;
+  readonly enabled: boolean;
+  readonly bundledNodePath?: string;
+  readonly allowBundledNode: boolean;
+  readonly managed?: boolean;
+}): PluginBackendRuntimeEntry {
+  const { backend, pluginId, pluginRoot, kimiHomeDir, enabled } = input;
+  const pluginDataDir = resolvePluginDataDirPath(kimiHomeDir, pluginId);
+  if (enabled) {
+    ensurePluginDataDirSync(kimiHomeDir, pluginDataDir);
+  }
+  const baseEnv: Record<string, string> = {
+    ...backend.env,
+    KIMI_CODE_HOME: kimiHomeDir,
+    KIMI_PLUGIN_ROOT: pluginRoot,
+    KIMI_PLUGIN_DATA_DIR: pluginDataDir,
+  };
+  const trimmedBundledNode = input.bundledNodePath?.trim();
+  const buildEntry = (
+    command: string,
+    args: readonly string[],
+    extraEnv: Readonly<Record<string, string>>,
+  ): PluginBackendRuntimeEntry => ({
+    pluginId,
+    pluginRoot,
+    entry: backend.entry,
+    resolvedEntry: backend.resolvedEntry,
+    enabled,
+    command,
+    args,
+    cwd: pluginRoot,
+    env: { ...baseEnv, ...extraEnv },
+    ...(input.managed !== undefined ? { managed: input.managed } : {}),
+  });
+
+  if (input.allowBundledNode && isKimiNativeBinary() && !trimmedBundledNode && !isElectron()) {
+    return buildEntry(process.execPath, [KIMI_NODE_FALLBACK_SUBCOMMAND, backend.resolvedEntry], {
+      [KIMI_PLUGIN_BACKEND_MODULE_ENV]: '1',
+      [KIMI_PLUGIN_BACKEND_ENTRY_ENV]: backend.resolvedEntry,
+    });
+  }
+
+  const runnerPath = enabled
+    ? ensurePluginBackendRunnerScriptSync(kimiHomeDir)
+    : resolvePluginBackendRunnerScriptPath(kimiHomeDir);
+  const useBundledNode =
+    input.allowBundledNode && trimmedBundledNode !== undefined && trimmedBundledNode.length > 0;
+  const runAsElectronNode = useBundledNode || (input.allowBundledNode && isElectron());
+
+  return buildEntry(
+    useBundledNode ? trimmedBundledNode : process.execPath,
+    [runnerPath, backend.resolvedEntry],
+    {
+      ...(runAsElectronNode ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
+      [KIMI_PLUGIN_BACKEND_RUNNER_STANDALONE_ENV]: '1',
+      [KIMI_PLUGIN_BACKEND_ENTRY_ENV]: backend.resolvedEntry,
+    },
+  );
 }
 
 function withPluginMcpRuntime(input: {
@@ -2321,6 +2562,7 @@ function withPluginMcpRuntime(input: {
   };
 
   const trimmedBundledNode = input.bundledNodePath?.trim();
+
   if (
     config.command === 'node' &&
     input.allowBundledNode &&

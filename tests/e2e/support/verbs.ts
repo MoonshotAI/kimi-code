@@ -208,8 +208,12 @@ const AT_THE_TERMINAL_CURSOR = {
     desktop: 'Desktop takes keys, pastes and the mouse in a text field that the browser edits; apps/desktop/tests/renderer/editor covers what the composer adds to it.',
     web: 'Web takes keys, pastes and the mouse in a text field that the browser edits; apps/desktop/tests/renderer/editor covers what the composer adds to it.',
   },
+} as const;
+
+const AT_A_CURSOR_BESIDE_A_SELECTION = {
+  ...AT_THE_TERMINAL_CURSOR,
   unavailableOn: {
-    win32: 'The default fullscreen mode hides the terminal cursor and draws its own, and the Windows console does not tell the driver where a hidden cursor stands.',
+    win32: 'The Windows console does not tell the driver where the hidden terminal cursor stands, and beside a selection the cursor the input box draws looks like one more selected cell.',
   },
 } as const;
 
@@ -254,8 +258,12 @@ export const VERBS = {
   lookBack: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
   expectNotifications: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: true },
   queue: { on: ['tui', 'desktop', 'web'], absentBecause: NO_QUEUE_OVER_ACP, checksInterface: false },
+  queueSkill: { on: ['tui', 'desktop', 'web'], absentBecause: NO_QUEUE_OVER_ACP, checksInterface: false },
+  queueRefused: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
+  sendSkillWithGoalArmed: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: false },
   steer: { on: SURFACES, checksInterface: false },
   steerQueued: { on: ['tui', 'desktop', 'web'], absentBecause: NO_QUEUE_OVER_ACP, checksInterface: false },
+  expectQueued: { on: ['tui', 'desktop', 'web'], absentBecause: NO_QUEUE_OVER_ACP, checksInterface: true },
   background: { on: ['tui', 'desktop', 'web'], absentBecause: NO_BACKGROUNDING_OVER_ACP, checksInterface: false },
   expectTask: { on: ['tui', 'desktop', 'web'], absentBecause: TASK_LIST_OVER_ACP, checksInterface: true },
   openTask: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_KEEPS_A_TASK_OPEN, checksInterface: false },
@@ -269,6 +277,7 @@ export const VERBS = {
   expectGitChanges: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
   selectChangesScope: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: false },
   expandUnchangedLines: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
+  expectUnchangedLines: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
   startChangesComment: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: false },
   expectChangesComment: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
   sendChangesComment: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: false },
@@ -301,6 +310,7 @@ export const VERBS = {
   listEditorTasks: { on: ['acp'], absentBecause: 'Only the editor receives the /tasks list as an ACP prompt reply.', checksInterface: true },
   expectTool: { on: SURFACES, checksInterface: true },
   expectReply: { on: SURFACES, checksInterface: true },
+  expectReplyPicture: { on: ['desktop', 'web'], absentBecause: 'The terminal UI prints the text of a reply without its pictures, and an ACP editor renders the reply itself.', checksInterface: true },
   expectNotice: { on: SURFACES, checksInterface: true },
   expectError: { on: SURFACES, checksInterface: true },
   expectAbsent: { on: SURFACES, checksInterface: false },
@@ -315,7 +325,7 @@ export const VERBS = {
   typeInComposer: { on: ['tui'], ...AT_THE_TERMINAL_CURSOR, checksInterface: false },
   pressInComposer: { on: ['tui'], ...AT_THE_TERMINAL_CURSOR, checksInterface: false },
   pasteBlock: { on: ['tui'], ...AT_THE_TERMINAL_CURSOR, checksInterface: false },
-  selectInComposer: { on: ['tui'], ...AT_THE_TERMINAL_CURSOR, checksInterface: false },
+  selectInComposer: { on: ['tui'], ...AT_A_CURSOR_BESIDE_A_SELECTION, checksInterface: false },
   expectCaret: { on: ['tui'], ...AT_THE_TERMINAL_CURSOR, checksInterface: true },
   reopenOnAnotherPort: { on: ['web'], absentBecause: ONLY_THE_WEB_UI_HAS_AN_ADDRESS, checksInterface: false, bySession: true },
   reconnect: { on: ['acp'], absentBecause: ONLY_AN_EDITOR_RESUMES, checksInterface: false, bySession: true },
@@ -648,6 +658,7 @@ export type ChangesCommentLines = string | { readonly from: string; readonly to:
 
 export type ChangesBaseAnswer = 'found' | 'not found';
 
+export type ClickBeforeTyping = 'click the input' | 'click the comment' | 'click the comment three times' | 'nudge the comment';
 export type ChangesCommentPlace = 'line gone' | { readonly path: string; readonly line: string };
 
 export type ChangesWidth = 'narrow' | 'wide';
@@ -719,7 +730,7 @@ export interface ApproveOptions {
 
 export type PermissionMode = 'manual' | 'yolo' | 'auto';
 
-export type WindowSize = 'normal' | 'narrow' | 'tall';
+export type WindowSize = 'normal' | 'narrow' | 'tall' | 'small';
 
 export type BrowserControl = 'on' | 'off';
 export type PageDialogAnswerer = 'agent' | 'user';
@@ -813,8 +824,12 @@ interface VerbSignatures {
   addAttachment(path: string): Promise<void>;
   removeAttachment(path: string): Promise<void>;
   queue(text: string): Promise<void>;
+  queueSkill(name: string, args?: string, entry?: 'picked' | 'typed', file?: string): Promise<void>;
+  queueRefused(command: string, notice: string): Promise<void>;
+  sendSkillWithGoalArmed(name: string, args?: string): Promise<void>;
   steer(text: string): Promise<void>;
   steerQueued(): Promise<void>;
+  expectQueued(text: string): Promise<void>;
   background(): Promise<void>;
   expectTask(expectation: TaskExpectation, control?: Control<readonly string[]>): Promise<void>;
   openTask(description: string): Promise<void>;
@@ -828,9 +843,10 @@ interface VerbSignatures {
   expectGitChanges(files: GitChanges, control?: Control<GitChanges>): Promise<void>;
   selectChangesScope(scope: ChangesScope): Promise<void>;
   expandUnchangedLines(path: string, lines: readonly string[]): Promise<void>;
+  expectUnchangedLines(path: string, lines: readonly string[]): Promise<void>;
   startChangesComment(path: string, lines: ChangesCommentLines, text: string): Promise<void>;
   expectChangesComment(text: string, place: ChangesCommentPlace): Promise<void>;
-  sendChangesComment(message: string): Promise<void>;
+  sendChangesComment(message: string, before?: ClickBeforeTyping): Promise<void>;
   compareChangesWith(ref: string, answer: ChangesBaseAnswer): Promise<void>;
   expectChangesKeptAcrossTabs(path: string): Promise<void>;
   refreshChanges(outcome: ChangesFreshness): Promise<void>;
@@ -860,6 +876,7 @@ interface VerbSignatures {
   listEditorTasks(expected: readonly EditorTask[]): Promise<void>;
   expectTool(expectation: ToolExpectation): Promise<void>;
   expectReply(text: string): Promise<void>;
+  expectReplyPicture(alt: string, color: PictureColor): Promise<void>;
   expectNotice(text: string): Promise<void>;
   expectError(text: string): Promise<void>;
   expectAbsent(text: string): Promise<void>;
@@ -949,7 +966,7 @@ interface VerbSignatures {
   searchSession(query: string, title: string, open?: 'click' | 'keyboard', firstPrompt?: string): Promise<void>;
   reload(): Promise<void>;
   init(): Promise<void>;
-  useSkill(name: string): Promise<void>;
+  useSkill(name: string, args?: string): Promise<void>;
   switchModel(name: string): Promise<void>;
   switchModelForSession(name: string): Promise<void>;
   editGlobalInstructions(previous: string, draft: string, action: 'save' | 'discard'): Promise<void>;
@@ -1033,6 +1050,8 @@ export interface SecondClientDriver extends SecondClient {
   describe(): Promise<string>;
   close(): Promise<void>;
 }
+
+export type PictureColor = readonly [red: number, green: number, blue: number];
 
 export interface InstallPluginOptions {
   readonly asksToAuthorize?: string;

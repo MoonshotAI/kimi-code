@@ -10,7 +10,7 @@ export type FlagSurface = ExperimentalSurface;
 export const EXPERIMENTAL_PROFILES = ['cli', 'desktop'] as const;
 export type ExperimentalProfile = (typeof EXPERIMENTAL_PROFILES)[number];
 
-export const EXPERIMENTAL_STAGES = ['experimental', 'beta', 'ga'] as const;
+export const EXPERIMENTAL_STAGES = ['experimental', 'beta', 'canary', 'ga'] as const;
 export type ExperimentalStage = (typeof EXPERIMENTAL_STAGES)[number];
 
 export const EXPERIMENTAL_EFFECT_TIMINGS = ['immediate', 'next-session', 'restart'] as const;

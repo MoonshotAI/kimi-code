@@ -220,7 +220,7 @@ describe('WorktreePanelComponent on the new host', () => {
     }
   });
 
-  it('copies its title, hint, search, rows, path and count without the pointer, current mark or indentation', async () => {
+  it('copies its title, search, rows and path without the keys, the count, the pointer, the current mark or the indentation', async () => {
     const screen = await showOnDomHost(new WorktreePanelComponent(options({})), WIDE);
     try {
       for (const char of 'login') screen.vt.sendInput(char);
@@ -229,12 +229,11 @@ describe('WorktreePanelComponent on the new host', () => {
       expect(copies).toEqual([
         [
           'Worktrees  repo',
-          'Backspace clear · ↑↓ navigate · Enter open · Ctrl+N new · Ctrl+X delete · Esc cancel',
           '',
           'Search: login',
           'fix-login\tdetached abc1234',
           '',
-          `${ROOT}/fix-login\t1 / 4`,
+          `${ROOT}/fix-login`,
         ].join('\n'),
       ]);
     } finally {

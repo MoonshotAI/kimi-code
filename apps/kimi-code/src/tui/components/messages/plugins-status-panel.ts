@@ -64,12 +64,14 @@ export function pluginsListParts(input: PluginsListPanelInput): readonly PanelPa
       plugin.mcpServerCount > 0
         ? ` | ${plugin.enabledMcpServerCount}/${plugin.mcpServerCount} mcp`
         : '';
+    const backendLabel = plugin.hasBackend === true ? ' | backend' : '';
     lines.push([
       '  ',
       muted('skills:'),
       ' ',
       value(String(plugin.skillCount)),
       muted(mcp),
+      muted(backendLabel),
       ...(plugin.hasErrors ? [warning(' | diagnostics: see /plugins info')] : []),
     ]);
   }
@@ -142,6 +144,16 @@ export function pluginsInfoParts(input: PluginsInfoPanelInput): readonly PanelPa
   lines.push([]);
   lines.push([value(`Skills (${info.manifest?.skills?.length ?? 0}):`)]);
   for (const dir of info.manifest?.skills ?? []) lines.push(['  ', muted('-'), ' ', value(dir)]);
+
+  if (info.backend !== undefined) {
+    lines.push([]);
+    lines.push([value('Backend:')]);
+    const backendStatus = info.backend.enabled ? success('enabled') : muted('disabled');
+    lines.push(['  ', muted('-'), ' ', value(info.backend.entry), ' ', backendStatus]);
+    if (info.backend.envKeys !== undefined && info.backend.envKeys.length > 0) {
+      lines.push(['    ', muted('env:'), ' ', value(info.backend.envKeys.join(', '))]);
+    }
+  }
 
   if (info.mcpServers.length > 0) {
     lines.push([]);

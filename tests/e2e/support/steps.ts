@@ -1,4 +1,4 @@
-import { changedLinesOf, PERMISSION_MODE_NAMES, waitOutcome, wantedChanges, wantedOutput, type Actions, type ApprovalExpectation, type ChangesScope, type ComposerKey, type FileChange, type GitFileStatus, type GoalAction, type GoalState, type SessionBadge, type SessionMode, type SwarmMemberStatus, type WaitOutcome, type TaskStatus, type TodoStatus, type ToolExpectation, type ToolStatus, type Verb } from './verbs';
+import { changedLinesOf, PERMISSION_MODE_NAMES, waitOutcome, wantedChanges, wantedOutput, type Actions, type ApprovalExpectation, type ChangesScope, type ClickBeforeTyping, type ComposerKey, type FileChange, type GitFileStatus, type GoalAction, type GoalState, type SessionBadge, type SessionMode, type SwarmMemberStatus, type WaitOutcome, type TaskStatus, type TodoStatus, type ToolExpectation, type ToolStatus, type Verb } from './verbs';
 
 const LONGEST_QUOTE = 60;
 
@@ -14,6 +14,8 @@ const WAIT_OUTCOME_WORDS: { readonly [O in WaitOutcome]: string } = { finished: 
 const SESSION_BADGE_WORDS: { readonly [B in SessionBadge]: string } = { unread: '标着未读', approval: '标着待审批', question: '标着待回答', none: '没有任何标记' };
 
 const COMPOSER_KEY_WORDS: { readonly [K in ComposerKey]: string } = { left: '左键', right: '右键', up: '上键', down: '下键', backspace: '退格键' };
+
+const BEFORE_TYPING: { readonly [B in ClickBeforeTyping]: string } = { 'click the input': '点一下输入框', 'click the comment': '点一下评论标签', 'click the comment three times': '连点评论标签三次', 'nudge the comment': '按住评论标签时鼠标动了一下' };
 
 const GOAL_ACTION_STEPS: { readonly [A in GoalAction]: string } = { pause: '用户暂停目标', resume: '用户恢复目标', cancel: '用户取消目标并确认' };
 
@@ -96,8 +98,13 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   lookBack: () => '用户切回终端窗口',
   expectNotifications: (count) => (count === 0 ? '检查用户换窗口之后终端没有响铃' : `检查用户换窗口之后终端响铃 ${count} 次`),
   queue: (text) => `用户趁回合还在进行，把${quote(text)}排进队列`,
+  queueSkill: (name, args, entry, file) =>
+    `用户趁回合还在进行，${entry === 'typed' ? '手打命令' : ''}把技能${quote(name)}${args === undefined ? '' : `和参数${quote(args)}`}${file === undefined ? '' : `、再从加号菜单加上文件${quote(file)}`}排进队列`,
+  queueRefused: (command, notice) => `用户趁回合还在进行，打${quote(command)}按排队键；检查它没有进队列、还留在输入框里，并提示${quote(notice)}`,
+  sendSkillWithGoalArmed: (name, args) => `用户趁回合还在进行，在加号菜单里选了目标模式，再手打命令用技能${quote(name)}${args === undefined ? '' : `和参数${quote(args)}`}并按回车`,
   steer: (text) => `用户趁回合还在进行，插话${quote(text)}`,
   steerQueued: () => '用户把排队的那条消息改成插进当前回合（Ctrl+S）',
+  expectQueued: (text) => `检查${quote(text)}在排队区里，并且只有这一条，对话里没有它`,
   background: () => '用户把正在跑的命令转到后台',
   expectTask: ({ description, status, output }) => `检查后台任务：${quote(description)}${TASK_STATUS_WORDS[status]}${output === undefined ? '' : `，输出里有${quote(output)}`}`,
   openTask: (description) => `用户在任务列表里点开${quote(description)}，详情面板一直开着`,
@@ -122,11 +129,12 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
       : `用户看 Changes 视图（没开着就按 Ctrl+Shift+G 打开），检查列出${Object.entries(files).map(([path, change]) => `${GIT_STATUS_WORDS[change.status]}${fileChangeWords(path, change)}`).join('、')}，逐个点开核对改动的行`,
   selectChangesScope: (scope) => `用户在 Changes 视图的范围菜单里选${CHANGES_SCOPE_WORDS[scope]}`,
   expandUnchangedLines: (path, lines) => `用户在 Changes 视图里点开${quote(path)}收起的 ${lines.length} 行未改动内容，检查这些行一次全部出现，其他收起的部分不动`,
+  expectUnchangedLines: (path, lines) => `检查 Changes 视图里${quote(path)}展开的未改动内容正好是这 ${lines.length} 行，不多也不少`,
   startChangesComment: (path, lines, text) =>
     typeof lines === 'string'
       ? `用户在 Changes 视图里给${quote(path)}的${quote(lines)}这一行写评论${quote(text)}，先不发送`
       : `用户在 Changes 视图里按住${quote(path)}的${quote(lines.from)}这一行的评论按钮，拖到${quote(lines.to)}，检查评论框写着行号范围，再写评论${quote(text)}，先不发送`,
-  sendChangesComment: (message) => `用户提交写好的评论，它进入输入框，再输入${quote(message)}一起发送`,
+  sendChangesComment: (message, before) => `用户提交写好的评论，它进入输入框，${before === undefined ? '再' : `${BEFORE_TYPING[before]}，再`}输入${quote(message)}一起发送`,
   compareChangesWith: (ref, answer) =>
     answer === 'found'
       ? `用户在 Changes 视图里把比较基准换成${quote(ref)}，检查菜单关上、基准换成它`
@@ -166,6 +174,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   listEditorTasks: (tasks) => `在编辑器输入 /tasks，检查当前后台任务${tasks.length === 0 ? '为空' : tasks.map((task) => quote(task.description)).join('、')}`,
   expectTool: toolCheck,
   expectReply: (text) => `检查回复里有${quote(text)}`,
+  expectReplyPicture: (alt) => `检查回复里的图片${quote(alt)}已经显示出来`,
   expectError: (text) => `检查回合失败了，错误里有${quote(text)}`,
   expectAbsent: (text) => `检查回复里没有${quote(text)}`,
   continue: () => '用户点「继续」，让失败的回合接着做',
@@ -250,7 +259,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   expectSessions: (titles) => `检查会话列表：${titles.map((title) => quote(title)).join('、')}`,
   startCompaction: () => '用户手动压缩上下文（/compact），压缩还在进行',
   compact: (instruction) => (instruction === undefined ? '用户手动压缩上下文（/compact）' : `用户手动压缩上下文，附加要求${quote(instruction)}`),
-  resize: (size) => (size === 'narrow' ? '用户把窗口拉窄' : size === 'tall' ? '用户把窗口拉高' : '用户把窗口拉回原来的大小'),
+  resize: (size) => (size === 'narrow' ? '用户把窗口拉窄' : size === 'tall' ? '用户把窗口拉高' : size === 'small' ? '用户把窗口缩到小屏幕那么大' : '用户把窗口拉回原来的大小'),
   reloadPage: () => '用户刷新页面',
   expectTranscript: (text, expectedCount) => expectedCount === 0 ? `检查整段对话里没有${quote(text)}` : `检查整段对话里有${quote(text)}`,
   expectNotice: (text) => `检查有一条提示写着${quote(text)}`,
@@ -261,7 +270,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   searchSession: (query, title, open) => `用户搜索${quote(query)}，${open === 'keyboard' ? '用键盘' : ''}打开标题为${quote(title)}的会话`,
   reload: () => '用户重新加载会话（/reload）',
   init: () => '用户用 /init 生成 AGENTS.md',
-  useSkill: (name) => `用户使用技能${quote(name)}`,
+  useSkill: (name, args) => (args === undefined ? `用户使用技能${quote(name)}` : `用户使用技能${quote(name)}，参数${quote(args)}`),
   switchModelForSession: (name) => `用户只在本会话里把模型换成${quote(name)}`,
   switchModel: (name) => `用户把模型换成${quote(name)}`,
   editGlobalInstructions: (_, draft, action) => `用户在全局 AGENTS.md 中${action === 'save' ? '保存' : '放弃'}修改${quote(draft)}`,
@@ -340,6 +349,7 @@ export const DISK_TITLES = {
   write: (path: string, content: string): string => `用户在磁盘上把${quote(path)}写成${quote(content.replaceAll('\n', String.raw`\n`))}`,
   file: (path: string, content: string): string => `检查磁盘：${quote(path)}的内容是${quote(content.replaceAll('\n', String.raw`\n`))}`,
   missing: (path: string): string => `检查磁盘：${quote(path)}不存在`,
+  exited: (path: string): string => `检查进程：命令记在${quote(path)}里的进程已经退出`,
 };
 
 export const CLOCK_TITLE = (time: string): string => `本机的时间变成${quote(time)}`;

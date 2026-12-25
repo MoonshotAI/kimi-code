@@ -48,7 +48,9 @@ import {
   type ProcessEntry,
   runGit,
   type TestHome,
+  TIMEOUTS,
   until,
+  WaitTimeoutError,
   watchDisk,
   type DiskWatch,
 } from '@moonshot-ai/testkit/fixtures';
@@ -126,7 +128,8 @@ export { expectCompactionChain, expectSummary, expectTrailingStub } from './comp
 export { KIMI, PROTOCOLS, RESPONSES, type ProtocolCase } from './protocols';
 export type { SecondTerminal };
 
-export { mp4Video, solidPng, TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
+export { mp4Video, solidPng } from '@moonshot-ai/testkit/fixtures';
+export { TIMEOUTS };
 export { offersPluginSkill, publishPlugin, type MarketplacePlugin } from './plugins';
 export const localPageUrl = (path: string): string => pathToFileURL(path).href;
 
@@ -217,6 +220,7 @@ export interface Workspace {
   holdUntilShutdown(path: string): Promise<void>;
   expectFile(path: string, content: string): Promise<void>;
   expectMissing(path: string): Promise<void>;
+  expectExited(path: string): Promise<void>;
   git(args: readonly string[]): Promise<string>;
   worktrees(): Promise<readonly WorktreeCheckout[]>;
 }
@@ -385,6 +389,15 @@ async function seedFiles(root: string, files: Readonly<Record<string, string | U
   }
 }
 
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
 async function readIfPresent(path: string): Promise<string | undefined> {
   try {
     return await readFile(path, 'utf8');
@@ -451,9 +464,12 @@ function lineCheck(verb: 'scrollBack' | 'scrollDown' | 'expectWindowTitle' | 'ex
   };
 }
 
-function assertSkillName(name: string): void {
+function assertSkillUse(name: string, args?: string, verb = 'useSkill'): void {
   if (!/^(?:[a-z0-9][a-z0-9-]*:)?[a-z0-9][a-z0-9-]*$/.test(name)) {
-    throw new Error(`useSkill() takes the name of a skill in lowercase letters, digits and dashes, like "release-notes", or a plugin skill after its plugin, like "release-kit:release-notes", got ${JSON.stringify(name)}`);
+    throw new Error(`${verb}() takes the name of a skill in lowercase letters, digits and dashes, like "release-notes", or a plugin skill after its plugin, like "release-kit:release-notes", got ${JSON.stringify(name)}`);
+  }
+  if (args !== undefined && (!/^[ -~]+$/.test(args) || args !== args.trim() || args.endsWith('\\'))) {
+    throw new Error(`${verb}() takes the arguments the user types after the skill as one line of printable ASCII without surrounding spaces or a closing backslash, got ${JSON.stringify(args)}`);
   }
 }
 
@@ -501,7 +517,7 @@ function assertObjective(objective: string): void {
   }
 }
 
-function workspaceFileCheck(verb: 'dropFile' | 'mention' | 'mentionBy' | 'attach' | 'pasteImage' | 'addAttachment' | 'removeAttachment' | 'sendFeedback' | 'expectTurnChanges' | 'expectGitChanges' | 'expandUnchangedLines' | 'previewTreeFile' | 'sendTreeFile'): (path: string) => void {
+function workspaceFileCheck(verb: 'dropFile' | 'mention' | 'mentionBy' | 'attach' | 'pasteImage' | 'addAttachment' | 'removeAttachment' | 'sendFeedback' | 'expectTurnChanges' | 'expectGitChanges' | 'expandUnchangedLines' | 'expectUnchangedLines' | 'previewTreeFile' | 'sendTreeFile'): (path: string) => void {
   return (path) => {
     if (!/^[!-~]+$/.test(path) || workspaceKey(path) !== path || path.endsWith('/')) {
       throw new Error(`${verb}() takes a file as a normalized path relative to the workspace, without spaces, like "src/app.ts", got ${JSON.stringify(path)}`);
@@ -706,6 +722,18 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
     if (!Number.isInteger(count) || count < 0) throw new Error(`expectNotifications() needs a whole number of notifications. Got ${count}`);
   },
   queue: promptCheck('queue'),
+  queueSkill: (name, args, entry, file) => {
+    assertSkillUse(name, args, 'queueSkill');
+    if (file !== undefined && (!/^[\w./-]+$/.test(file) || file.startsWith('/'))) throw new Error(`queueSkill() takes the file as a path inside the workspace, got ${JSON.stringify(file)}`);
+    if (entry !== undefined && entry !== 'picked' && entry !== 'typed') throw new Error(`queueSkill() takes "picked" or "typed" for how the user enters the skill, got ${JSON.stringify(entry)}`);
+  },
+  queueRefused: (command, notice) => {
+    for (const [label, text] of [['a command', command], ['the notice', notice]] as const) {
+      if (!/^[ -~]+$/.test(text) || text !== text.trim()) throw new Error(`queueRefused() takes ${label} as one line of printable ASCII without surrounding spaces, got ${JSON.stringify(text)}`);
+    }
+    if (!command.startsWith('/')) throw new Error(`queueRefused() takes a slash command, got ${JSON.stringify(command)}; a plain message is queued, use queue() for it.`);
+  },
+  sendSkillWithGoalArmed: (name, args) => assertSkillUse(name, args, 'sendSkillWithGoalArmed'),
   steer: promptCheck('steer'),
   expectTool: assertToolExpectation,
   rejectWithFeedback: lineCheck('rejectWithFeedback'),
@@ -755,6 +783,10 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   expectApproval: assertApprovalExpectation,
   expectTurnChanges: assertTurnChanges,
   expectGitChanges: assertGitChanges,
+  expectUnchangedLines: (path, lines) => {
+    workspaceFileCheck('expectUnchangedLines')(path);
+    if (lines.length === 0) throw new Error('expectUnchangedLines() needs the unchanged lines on screen, got none');
+  },
   expandUnchangedLines: (path, lines) => {
     workspaceFileCheck('expandUnchangedLines')(path);
     if (lines.length === 0) throw new Error('expandUnchangedLines() needs the unchanged lines to reveal, got none');
@@ -795,7 +827,7 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
     lineCheck('searchSession')(query);
     promptCheck('searchSession')(title);
   },
-  useSkill: assertSkillName,
+  useSkill: assertSkillUse,
   switchModel: lineCheck('switchModel'),
   setSubagentModel: lineCheck('setSubagentModel'),
   setThinkingEffort: assertEffort,
@@ -1621,6 +1653,8 @@ class ScenarioSession {
         const windows = driver === this.driver ? this.windowsDesktop : undefined;
         const left = await stopLeftoverProcesses(running, windows?.observeExit(this.launches, 'after-exit'));
         if (left !== undefined) processProblem(`The product exited but left processes it had started still running: ${left}`);
+        const strays = this.holds.size === 0 ? await windows?.leftAfterExit(this.launches) : undefined;
+        if (strays !== undefined) processProblem(`The Desktop app exited but left commands of its bundled shell still running: ${strays}`);
       } catch (error) {
         processProblem(`The processes the product had started could not be checked after it exited:\n${problemOf(error)}`);
       }
@@ -1760,6 +1794,29 @@ class ScenarioSession {
             expect(await readIfPresent(join(root, key)), `workspace file ${key} should not exist`).toBeUndefined();
           },
           stepOptions({ action: 'workspace.expectMissing', args: [path] }, callerLocation()),
+        ),
+      expectExited: (path) =>
+        base.step(
+          DISK_TITLES.exited(path),
+          async () => {
+            const key = workspaceKey(path);
+            const written = await readIfPresent(join(root, key));
+            const id = Number(written?.trim());
+            if (written === undefined || !Number.isSafeInteger(id) || id <= 0) {
+              throw new Error(`workspace.expectExited() reads the id of a process from ${key}, which ${written === undefined ? 'does not exist' : `holds ${JSON.stringify(written)}`}.`);
+            }
+            this.declared.set(key, contentDigest(written));
+            try {
+              await until(`process ${id}, which a command recorded in ${key}, to exit`, () => !isRunning(id));
+            } catch (error) {
+              if (!(error instanceof WaitTimeoutError)) throw error;
+              try {
+                process.kill(id, 'SIGKILL');
+              } catch {}
+              throw new Error(`Process ${id}, which a command recorded in ${key}, was still running after ${TIMEOUTS.wait / 1000} s; the test stopped it.`, { cause: error });
+            }
+          },
+          stepOptions({ action: 'workspace.expectExited', args: [path] }, callerLocation()),
         ),
       git: (args) =>
         base.step(GIT_TITLE(args), async () => {

@@ -1,5 +1,6 @@
 import { Disposable, toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { IInstantiationService, ref, type LiveRef } from '#/_base/di/instantiation';
+import { Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { defineState } from '#/state/state';
 import { abortError, isUserCancellation, userCancellationReason } from '#/_base/utils/abort';
@@ -113,6 +114,7 @@ import {
   type LoopRequestContent,
   type LoopSnapshot,
   type LoopSteerCheck,
+  type QueuedSteerState,
   type LoopSubmitResult,
   type LoopSuspensionBarrier,
   type PromptSnapshot,
@@ -144,6 +146,7 @@ import { AgentPromptProjection } from './promptProjection';
 import { AgentTurnProjection, loopLastRequestIdKey } from './turnProjection';
 import { AgentNotificationProjection } from './notificationProjection';
 import { AgentLoopProfileAdapter } from './profileAdapter';
+import { IAcpTurnRunnerService } from '#/agent/acp/acpTurnRunnerService';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import { requestModelOf } from '#/features/providerCatalog/catalog/requester';
 
@@ -169,6 +172,9 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private readonly suspensionBarriers = new Set<LoopSuspensionBarrier>();
   private steerCheck: LoopSteerCheck | undefined;
   private checkedSteers: Promise<void> = Promise.resolve();
+  private readonly queuedSteers = new Map<string, QueuedSteerState>();
+  private readonly queuedSteersEmitter = this._register(new Emitter<void>());
+  readonly onDidChangeQueuedSteers = this.queuedSteersEmitter.event;
   private taskReconciliation: Promise<void> | undefined;
   readonly loop: Loop;
   private startupGate: LoopGate | undefined;
@@ -213,6 +219,8 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     @IAgentTaskOutputService private readonly taskOutputs: IAgentTaskOutputService,
     @IAgentTaskLifecycleBridge private readonly taskLifecycle: AgentTaskLifecycleBridge,
     @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
+    @ref(IAcpTurnRunnerService)
+    private readonly acpTurnRunnerRef?: LiveRef<IAcpTurnRunnerService>,
   ) {
     super();
     this.taskLifecycle.bindNotifications({
@@ -302,13 +310,20 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       llmObserver: this.observer,
       shouldQueueTaskNotification: (taskId) => !this.suppressedTaskNotifications.has(taskId),
       completionMessage: (input: ToolCompletionInput) => {
-        const handler = this.toolExecutor.handlerForCall(input.toolCall.id);
+        const handler =
+          this.toolExecutor.handlerForCall(input.toolCall.id) ??
+          this.acpTurnRunner?.handlerForCall(input.toolCall.id);
         if (handler?.snapshot().fields.task === undefined) {
           return coreCompletionMessage(input.toolCall, input.outcome, input.result);
         }
         return this.taskOutputs.createCompletion(agentTaskInfo(handler), input.toolCall.id);
       },
-      executor: this.toolExecutor.executor,
+      executor: {
+        execute: (call, ctx) =>
+          this.acpTurnRunner?.canHandleToolCall(call) === true
+            ? this.acpTurnRunner.executeToolCall(call, ctx)
+            : this.toolExecutor.executor.execute(call, ctx),
+      },
       toolContext: () => ({
         steerSignal: this.turns.steerSignal,
         requestId: this.turns.requestTrace?.requestId,
@@ -339,7 +354,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     loop.policy.addResolver(createBashToolSchemaResolver());
     this.startupGate = loop.acquireGate();
     loop.subscribe((event) => {
-      const enriched = this.turns.enrich(event, this.toolExecutor);
+      const enriched = this.turns.enrich(event, this.toolExecutor, this.acpTurnRunner);
       if (enriched.type !== 'turn.ended' || !this.turns.commitsTurnEnded(enriched)) {
         this.publishCoreEvent(enriched);
       }
@@ -350,6 +365,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       this.prompts.project(enriched);
       if ((event.type === 'tool.async_ended' || (event.type === 'tool.ended' && !event.detached)) && event.taskId !== undefined) {
         this.toolExecutor.release(event.taskId);
+        this.acpTurnRunner?.release(event.taskId);
       }
     });
     this.states.contributeState(turnKey);
@@ -494,9 +510,19 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     };
   }
 
+  private get acpTurnRunner(): IAcpTurnRunnerService | undefined {
+    return this.acpTurnRunnerRef?.current;
+  }
+
   private bindRequester(config: RequestConfigSnapshot): InitializedLlmRequester {
     const resolved = config.resolved;
     const model = this.providerCatalog.get(resolved.modelAlias);
+    if (
+      (model.acpTransport !== undefined || model.backendTransport !== undefined) &&
+      this.acpTurnRunner !== undefined
+    ) {
+      return this.acpTurnRunner.createRequester(model, config) as InitializedLlmRequester;
+    }
     const maxOutputTokens = this.resolveMaxOutputTokens(resolved.maxOutputSize);
     const spec = {
       ...model.spec,
@@ -851,6 +877,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       } finally {
         this.loop.flushReminders();
         await this.loop.close();
+        await this.acpTurnRunner?.closeAll().catch(() => undefined);
         await this.turns.drain();
         await this.journal.settled();
         await this.wire.flush();
@@ -949,6 +976,22 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     });
   }
 
+  queuedSteerState(promptId: string): QueuedSteerState | undefined {
+    return this.queuedSteers.get(promptId);
+  }
+
+  private setQueuedSteers(promptIds: readonly string[], state: QueuedSteerState | undefined): void {
+    const waiting = new Set(this.loop.state.inbox.normal.map((entry) => entry.attributes?.promptId));
+    for (const id of this.queuedSteers.keys()) {
+      if (!waiting.has(id)) this.queuedSteers.delete(id);
+    }
+    for (const id of promptIds) {
+      if (state === undefined) this.queuedSteers.delete(id);
+      else this.queuedSteers.set(id, state);
+    }
+    this.queuedSteersEmitter.fire();
+  }
+
   async notifyClient(input: LoopNotifyMessage): Promise<SteerResult> {
     this.telemetry.track2('input_steer', { parts: input.content.length });
     if (!this.released) await this.ready();
@@ -1033,6 +1076,8 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       commit(promptIds);
       return;
     }
+    const queuedIds = () => this.queuedPrompts(promptIds).map((entry) => entry.attributes!.promptId!);
+    this.setQueuedSteers(queuedIds(), 'checking');
     const verdicts = Promise.all(checked.map(async (entry) => ({
       promptId: entry.attributes?.promptId,
       allowed: await check.allows(entry),
@@ -1040,7 +1085,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.checkedSteers = Promise.all([verdicts, this.checkedSteers])
       .then(([settled]) => {
         const refused = new Set(settled.filter((verdict) => !verdict.allowed).map((verdict) => verdict.promptId));
-        const queued = this.queuedPrompts(promptIds).map((entry) => entry.attributes!.promptId!);
+        const queued = queuedIds();
         const allowed = queued.filter((id) => !refused.has(id));
         if (allowed.length > 0) commit(allowed);
         for (const id of queued.filter((entry) => refused.has(entry)).toReversed()) {
@@ -1049,6 +1094,9 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       })
       .catch((error: unknown) => {
         this.logger.error('steered prompt check failed', { error });
+      })
+      .then(() => {
+        this.setQueuedSteers(queuedIds(), 'refused');
       });
   }
 

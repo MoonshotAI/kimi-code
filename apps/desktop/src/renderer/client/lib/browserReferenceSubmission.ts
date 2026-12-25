@@ -24,6 +24,11 @@ export function browserReferenceText(text: string, snapshot?: ComposerDocumentSn
   return body + text.slice(cursor);
 }
 
+export function skillArgsForSubmit(args: string | undefined, snapshot?: ComposerDocumentSnapshot): string | undefined {
+  if (snapshot === undefined) return args === undefined ? undefined : withSessionReferences(stripAttachmentLinks(args));
+  return withSessionReferences(stripAttachmentLinks(browserReferenceText(args ?? '', snapshot))) || undefined;
+}
+
 export function buildPromptMetadata(prompt: Pick<PromptEnvelope, 'text' | 'attachments' | 'snapshot'>): Record<string, unknown> | undefined {
   const snapshot = prompt.snapshot;
   if (snapshot === undefined) return undefined;

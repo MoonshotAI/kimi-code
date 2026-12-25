@@ -84,6 +84,7 @@ export class KosongConfigService extends Disposable implements IKosongConfigServ
     );
     this._register(
       this.providerCatalog.onDidChangeDefaultModel((e) => {
+        if (e.id !== undefined && this.providerCatalog.isRuntimeModel(e.id)) return;
         if (this.config.get<string>(DEFAULT_MODEL_SECTION) === e.id) return;
         e.waitUntil(this.enqueuePersistDefaultPointer(DEFAULT_MODEL_SECTION, e.id));
       }),

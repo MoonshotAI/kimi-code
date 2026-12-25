@@ -282,6 +282,7 @@ export function createTaskChannel(
       return { offset: output.totalBytes - data.byteLength, data };
     },
     followTaskOutput: (taskId, startOffset, listener) => {
+      if (persistence !== undefined) return persistence.followTaskOutput(taskId, startOffset, listener);
       const output = store.open(taskId);
       if (output.follow !== undefined) return output.follow(startOffset, listener);
       return output.onAppend?.((chunk, offset) => {

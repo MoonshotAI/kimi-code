@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, IconButton } from '../../ui';
-import { useConfirmDialog, useFileDiffs, useIsMobile, useIsWideMobile, usePlugins, useWarningActions, useWorkspaceViews, useSessionActions, useConversationStatus, useSideChat, useMainTranscript, useActiveSession } from '../../client/composables';
+import { Button, Icon, IconButton, RefreshIconButton } from '../../ui';
+import { useConfirmDialog, useFileDiffs, useIsMobile, useIsWideMobile, usePlugins, useWorkspaceViews, useConversationStatus, useSideChat, useMainTranscript, useActiveSession } from '../../client/composables';
 import {
   isPluginPanelKeptAlive,
   reloadPluginSandbox,
@@ -19,6 +19,7 @@ import { hasDesktopBridge } from '../../core/lib';
 import { ResizeHandle, useFileStaleness } from '../../features';
 import { useTerminalArea } from '../../composables/terminalStartup';
 import { useNativeTerminal } from '../../composables/useNativeTerminal';
+import { usePanelBrowserTabs } from '../../composables/usePanelBrowserTabs';
 import { createTerminalCloseGuard } from '../../lib/terminalCloseGuard';
 import { focusAfterTabClose } from './tabCloseFocus';
 import PanelTabBar from './PanelTabBar.vue';
@@ -26,7 +27,6 @@ import PanelLauncher from './PanelLauncher.vue';
 import PanelTermTab from '../terminal/PanelTermTab.vue';
 import PanelBrowserTab from '../browser/PanelBrowserTab.vue';
 import type {
-  BrowserTabPayload,
   PanelLauncherType,
   PluginTabPayload,
   TermTabPayload,
@@ -38,11 +38,6 @@ import type { SelectionActionPayload } from '../../client/lib';
 import { panelComponents } from './panelComponents';
 import { panelTabProps, type PanelAdapterCtx } from './panelAdapters';
 import type { OpenMediaRequest } from '../../types';
-import { getNativeBrowserBridge } from '../../lib/nativeBrowser';
-import { registerBrowserOverlayDialog } from '../../lib/browserOverlayDialog';
-import type { BrowserTabAction } from '../../lib/browserTabMenu';
-import { createBrowserId, type BrowserState } from '../../../shared/browser';
-import { clonedBrowserTabPayload } from '../../lib/browserTabClone';
 import type { BrowserSettingsSection } from '../../../shared/browser-data';
 
 const props = defineProps<{
@@ -64,7 +59,6 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
-const { pushOperationFailure } = useWarningActions();
 const isMobile = useIsMobile();
 const isWideMobile = useIsWideMobile();
 const { activeSessionId } = useActiveSession();
@@ -78,7 +72,6 @@ const {
   cancelSideChatOn,
 } = useSideChat();
 const { status, changes, gitInfo } = useConversationStatus();
-const { forkSession } = useSessionActions();
 const { activeWorkspaceId } = useWorkspaceViews();
 const { loadFileDiff } = useFileDiffs();
 const rootEl = ref<HTMLElement | null>(null);
@@ -260,120 +253,37 @@ const termBindings = computed(() =>
     }),
 );
 
-const browserBindings = computed(() =>
-  props.panel.panelTabs.value
-    .filter((tab) => tab.type === 'browser' && tab.payload !== undefined)
-    .map((tab) => ({
-      tabId: tab.id,
-      browserId: (tab.payload as BrowserTabPayload).browserId,
-    })),
-);
-const browserStates = ref<Record<string, BrowserState>>({});
-watch(browserBindings, bindings => {
-  const ids = new Set(bindings.map(binding => binding.tabId));
-  browserStates.value = Object.fromEntries(Object.entries(browserStates.value).filter(([id]) => ids.has(id)));
-});
-function onBrowserStateChange(tabId: string, state: BrowserState): void {
-  browserStates.value[tabId] = state;
-}
-let renameTabId: string | null = null;
-const renameDialog = registerBrowserOverlayDialog({
-  id: 'browser.tab.rename',
-  onConfirm: value => {
-    if (renameTabId !== null) props.panel.renameBrowserTab(renameTabId, value ?? '');
-    renameTabId = null;
-    renameDialog.close();
-  },
-  onCancel: () => { renameTabId = null; renameDialog.close(); },
-});
-onUnmounted(() => renameDialog.dispose());
 type BrowserPanelInstance = InstanceType<typeof PanelBrowserTab>;
 const browserPanelRefs = new Map<string, BrowserPanelInstance>();
 function setBrowserPanelRef(tabId: string, instance: unknown): void {
   if (instance === null) browserPanelRefs.delete(tabId);
   else browserPanelRefs.set(tabId, instance as BrowserPanelInstance);
 }
+const {
+  browserBindings,
+  browserStates,
+  onBrowserStateChange,
+  openBrowserUrl,
+  openBrowserTab,
+  onBrowserTabAction,
+  browserShortcut,
+} = usePanelBrowserTabs({
+  panel: props.panel,
+  t,
+  canOpenBrowser: () => props.canOpenBrowser,
+  browserPanel: tabId => browserPanelRefs.get(tabId),
+  requestClose,
+  focusTab: focusPanelTab,
+  focusAfterClose: focusAfterTabClose,
+});
 function browserActive(tabId: string): boolean {
   return contentVisible.value && tabId === props.panel.activeTabId.value;
-}
-
-async function openBrowserUrl(url: string): Promise<void> {
-  const tab = props.panel.openTab('browser', {
-    browserId: createBrowserId(),
-  } satisfies BrowserTabPayload);
-  await nextTick();
-  await browserPanelRefs.get(tab.id)?.navigateTo(url);
 }
 
 function focusPanelTab(tabId: string): void {
   document
     .querySelector<HTMLElement>(`.ptb-tab-main[data-tab-id="${CSS.escape(tabId)}"]`)
     ?.focus();
-}
-
-function onBrowserTabAction(tabId: string, action: BrowserTabAction): void {
-  void runBrowserTabAction(tabId, action).catch(error => pushOperationFailure('browser-tab-action', error, { title: t('browser.tabMenu.actionFailed') }));
-}
-
-async function runBrowserTabAction(tabId: string, action: BrowserTabAction): Promise<void> {
-  const source = props.panel.panelTabs.value.find(tab => tab.id === tabId && tab.type === 'browser');
-  if (!source?.payload) return;
-  if ((action === 'new-right' || action === 'duplicate') && !props.canOpenBrowser) return;
-  const payload = source.payload as BrowserTabPayload;
-  if (action === 'new-right') {
-    const tab = props.panel.openTab('browser', { browserId: createBrowserId() } satisfies BrowserTabPayload);
-    props.panel.moveTabAfter(tab.id, tabId);
-    await nextTick();
-    await browserPanelRefs.get(tab.id)?.focusAddress();
-    return;
-  }
-  if (action === 'duplicate') {
-    const bridge = getNativeBrowserBridge();
-    if (bridge === null) return;
-    const session = activeSessionId.value, workspace = activeWorkspaceId.value;
-    const interaction = props.panel.panelInteractionVersion.value;
-    const browserId = createBrowserId();
-    const state = await bridge.browserClone(payload.browserId, browserId);
-    if (activeSessionId.value !== session || activeWorkspaceId.value !== workspace || !props.panel.panelTabs.value.some(tab => tab.id === tabId)) {
-      bridge.browserClose(browserId);
-      return;
-    }
-    const copy: BrowserTabPayload = clonedBrowserTabPayload(payload, browserId, state);
-    const tab = interaction === props.panel.panelInteractionVersion.value ? props.panel.openTab('browser', copy) : props.panel.addTabInBackground('browser', copy);
-    props.panel.moveTabAfter(tab.id, tabId);
-    browserStates.value[tab.id] = state;
-    return;
-  }
-  if (action === 'rename') {
-    renameTabId = tabId;
-    renameDialog.show({ title: t('browser.tabMenu.rename'), confirmLabel: t('browser.tabMenu.saveName'), cancelLabel: t('common.cancel'), closeLabel: t('common.close'), variant: 'primary', input: { label: t('browser.tabMenu.tabName'), value: payload.customTitle ?? source.title, placeholder: t('browser.tabMenu.automaticName') } });
-    return;
-  }
-  if (action === 'copy-url' || action === 'open-external' || action === 'mute' || action === 'unmute') {
-    const state = await getNativeBrowserBridge()?.browserTabCommand({ browserId: payload.browserId, action });
-    if (state && props.panel.panelTabs.value.some(tab => tab.id === tabId)) browserStates.value[tabId] = state;
-    return;
-  }
-  if (action === 'fork') {
-    const sessionId = activeSessionId.value;
-    if (sessionId !== null) {
-      props.panel.activateTab(tabId);
-      await forkSession(sessionId);
-    }
-    return;
-  }
-  if (action === 'reload') {
-    await browserPanelRefs.get(tabId)?.reload();
-    return;
-  }
-  if (action === 'close') {
-    props.panel.closeTab(tabId);
-    focusAfterTabClose();
-    return;
-  }
-  await requestClose(action === 'close-others' ? 'others' : 'right', tabId);
-  await nextTick();
-  focusPanelTab(tabId);
 }
 
 watch(
@@ -411,11 +321,7 @@ async function onAddTab(type: PanelLauncherType): Promise<void> {
   const sessionAtCall = activeSessionId.value;
   const workspaceAtCall = activeWorkspaceId.value;
   if (type === 'browser') {
-    const tab = props.panel.openTab('browser', {
-      browserId: createBrowserId(),
-    } satisfies BrowserTabPayload);
-    await nextTick();
-    await browserPanelRefs.get(tab.id)?.focusAddress();
+    await openBrowserTab();
     return;
   }
   let landed: Promise<unknown> | void = undefined;
@@ -478,18 +384,6 @@ function focusSideChatInput(): void {
   activePanelRef.value?.focusInput?.();
 }
 
-
-async function browserShortcut(action: 'reload' | 'new-tab' | 'focus-address'): Promise<boolean> {
-  if (!props.canOpenBrowser || isMobile.value) return false;
-  if (action === 'new-tab') { await onAddTab('browser'); return true; }
-  const active = props.panel.activeTab.value;
-  if (!props.panel.panelVisible.value || active?.type !== 'browser') return false;
-  const browser = browserPanelRefs.get(active.id);
-  if (browser === undefined) return true;
-  if (action === 'reload') await browser.reload();
-  else await browser.focusAddress();
-  return true;
-}
 
 const pfcHostEl = ref<HTMLElement | null>(null);
 const pluginHostSlotEl = ref<HTMLElement | null>(null);
@@ -584,6 +478,7 @@ const showPluginHostSlot = computed<boolean>(
 );
 
 let previousActivePluginKey: string | null = null;
+let previousOpenPluginKeys = new Set<string>();
 watch(
   [() => props.panel.panelTabs.value, () => activePluginEntry.value?.key ?? null],
   ([tabs, currentActiveKey]) => {
@@ -603,11 +498,17 @@ watch(
     if (currentActiveKey) {
       touchKeepAlivePluginPanel(currentActiveKey, true);
     }
+    for (const prevKey of previousOpenPluginKeys) {
+      if (!openPluginKeys.has(prevKey)) {
+        removeKeepAlivePluginPanel(prevKey);
+      }
+    }
     for (const entry of registeredPluginPanels.value) {
       if (!openPluginKeys.has(entry.key)) {
         removeKeepAlivePluginPanel(entry.key);
       }
     }
+    previousOpenPluginKeys = openPluginKeys;
     previousActivePluginKey = currentActiveKey;
   },
   { immediate: true },
@@ -735,7 +636,19 @@ watch(
         @browser-tab-action="onBrowserTabAction"
         @toggle-expanded="panel.toggleExpanded()"
         @hide="panel.hidePanel()"
-      />
+      >
+        <template #tail-leading>
+          <RefreshIconButton
+            v-if="activePluginEntry && activePluginIsLocalPath && !activePluginEntry.needsPermissionApproval"
+            size="sm"
+            :label="t('settings.plugins.reloadPlugin')"
+            :tooltip="t('settings.plugins.reloadPlugin')"
+            :loading="activePluginReloadBusy"
+            data-testid="plugin-panel-reload-btn"
+            @click="onReloadActivePluginPanel"
+          />
+        </template>
+      </PanelTabBar>
       <div ref="terminalArea" class="pt-body">
         <PanelBrowserTab
           v-for="binding in browserBindings"
@@ -764,51 +677,36 @@ watch(
           @quote-action="onQuoteAction"
         />
         <div
-          v-if="activePluginEntry && (activePluginCrashMessage || activePluginIsLocalPath)"
-          class="pt-plugin-bar"
-          :class="{ 'is-crash': Boolean(activePluginCrashMessage) }"
+          v-if="activePluginEntry && activePluginCrashMessage"
+          class="pt-plugin-bar is-crash"
         >
-          <span v-if="activePluginCrashMessage" class="pt-plugin-crash-msg">
+          <span class="pt-plugin-crash-msg">
             {{ t('settings.plugins.sandboxCrashBanner', { message: activePluginCrashMessage }) }}
           </span>
-          <span v-else />
           <div class="pt-plugin-bar-btns">
-            <template v-if="activePluginCrashMessage">
-              <Button
-                size="xs"
-                variant="secondary"
-                :loading="activePluginReloadBusy"
-                @click="onReloadActivePluginPanel"
-              >
-                {{ t('settings.plugins.reloadPlugin') }}
-              </Button>
-              <Button
-                size="xs"
-                variant="secondary"
-                @click="onDisableActivePluginPanel"
-              >
-                {{ t('settings.plugins.disablePlugin') }}
-              </Button>
-              <IconButton
-                size="sm"
-                :label="t('common.close')"
-                :tooltip="t('common.close')"
-                data-testid="plugin-crash-dismiss-btn"
-                @click="onDismissActivePluginCrash"
-              >
-                <Icon name="close" size="sm" />
-              </IconButton>
-            </template>
-            <IconButton
-              v-else-if="activePluginIsLocalPath"
-              size="sm"
-              :label="t('settings.plugins.reloadPlugin')"
-              :tooltip="t('settings.plugins.reloadPlugin')"
-              :disabled="activePluginReloadBusy"
-              data-testid="plugin-panel-reload-btn"
+            <Button
+              size="xs"
+              variant="secondary"
+              :loading="activePluginReloadBusy"
               @click="onReloadActivePluginPanel"
             >
-              <Icon name="refresh" size="sm" />
+              {{ t('settings.plugins.reloadPlugin') }}
+            </Button>
+            <Button
+              size="xs"
+              variant="secondary"
+              @click="onDisableActivePluginPanel"
+            >
+              {{ t('settings.plugins.disablePlugin') }}
+            </Button>
+            <IconButton
+              size="sm"
+              :label="t('common.close')"
+              :tooltip="t('common.close')"
+              data-testid="plugin-crash-dismiss-btn"
+              @click="onDismissActivePluginCrash"
+            >
+              <Icon name="close" size="sm" />
             </IconButton>
           </div>
         </div>
@@ -844,7 +742,7 @@ watch(
           v-show="activePluginUrlKey === entry.key && !entry.needsPermissionApproval"
           :key="`plugin-url:${entry.key}:${entry.bootNonce}`"
           class="pt-plugin-frame"
-          :class="{ 'has-bar': Boolean(activePluginCrashMessage || activePluginIsLocalPath) }"
+          :class="{ 'has-bar': Boolean(activePluginCrashMessage) }"
           :src="entry.resolvedUrl"
           :sandbox="entry.iframeSandbox"
           :allow="entry.iframeAllow || undefined"
@@ -855,7 +753,7 @@ watch(
           v-show="showPluginHostSlot"
           ref="pluginHostSlotEl"
           class="pt-plugin-host-slot"
-          :class="{ 'has-bar': Boolean(activePluginCrashMessage || activePluginIsLocalPath) }"
+          :class="{ 'has-bar': Boolean(activePluginCrashMessage) }"
         />
         <KeepAlive :max="6">
           <component

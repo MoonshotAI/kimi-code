@@ -553,7 +553,6 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         }
         const mainHandle = newAgents.handleOf(MAIN_AGENT_ID);
         if (mainHandle !== undefined) {
-          await mainHandle.accessor.get(IAgentChangeNotifierService).notifyAgentsMdChanges();
           mainHandle.accessor.get(IAgentLoopService).flushReminders();
         }
       }
@@ -1422,6 +1421,17 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
           ? sourceMeta?.additionalDirs
           : await this.resolveForkDirs(sourceHandle, sourceMeta, opts.additionalDirs);
 
+      if (sourceMeta?.agents?.[MAIN_AGENT_ID] !== undefined) {
+        const mainScope = agentScopeOf(sessionScopeOf(this.handlerScope, sourceId), MAIN_AGENT_ID);
+        if (!(await this.storage.size(mainScope, AGENT_WIRE_RECORD_KEY))) {
+          throw new Error2(
+            ErrorCodes.INTERNAL,
+            `Session "${sourceId}" cannot be forked because its history file is missing or empty`,
+            { details: { sessionId: sourceId } },
+          );
+        }
+      }
+
       const pendingMainWork = historySnapshotAgentIds.size > 0
         ? { activeTurnId: activeTurnIds.get(MAIN_AGENT_ID), queuedPromptIds: queuedPromptIds.get(MAIN_AGENT_ID) ?? [] }
         : undefined;
@@ -1771,7 +1781,11 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       } else if (entry.isFile) {
         fileWrites.push(
           (async () => {
-            const data = await this.hostFs.readBytes(sourcePath);
+            const data = await this.hostFs.readBytes(sourcePath).catch((error: unknown) => {
+              if (isMissingFileError(error) && entry.name !== AGENT_WIRE_RECORD_KEY) return undefined;
+              throw error;
+            });
+            if (data === undefined) return;
             await this.hostFs.mkdir(targetDir, { recursive: true });
             await this.hostFs.writeBytes(targetPath, data);
           })(),

@@ -584,6 +584,35 @@ describe("session runtime (adapts one SDK session for subscribed Webviews)", () 
     await expect(pending).resolves.toEqual(expected);
   });
 
+  it.each([
+    ["approve", { selectedLabel: "Safe" }, { decision: "approved", selectedLabel: "Safe" }],
+    ["reject", { selectedLabel: "Revise", feedback: "  Add a rollback step  " }, { decision: "rejected", selectedLabel: "Revise", feedback: "Add a rollback step" }],
+    ["reject", { selectedLabel: "Reject and Exit" }, { decision: "rejected", selectedLabel: "Reject and Exit" }],
+  ] as const)("forwards the plan review choice when the Webview responds with %s %j", async (response, detail, expected) => {
+    const { runtime, sdk, broadcasts } = createRuntime();
+    const pending = sdk.requestApproval({
+      toolCallId: "plan-1",
+      toolName: "ExitPlanMode",
+      action: "Review plan",
+      display: { kind: "plan_review", plan: "# Ship it", options: [{ label: "Fast", description: "" }, { label: "Safe", description: "" }] },
+    });
+    const request = streamData(broadcasts).find(
+      (event) =>
+        typeof event === "object" &&
+        event !== null &&
+        "type" in event &&
+        event.type === "ApprovalRequest",
+    ) as { payload: { id: string; display: unknown } };
+
+    expect(request.payload.display).toEqual([{
+      type: "plan",
+      plan: "# Ship it",
+      options: [{ label: "Fast", description: "" }, { label: "Safe", description: "" }],
+    }]);
+    expect(runtime.respondApproval(request.payload.id, response, detail)).toBe(true);
+    await expect(pending).resolves.toStrictEqual(expected);
+  });
+
   it("forwards SDK approval requests to the Webview in legacy yolo mode", async () => {
     const { runtime, sdk, broadcasts } = createRuntime({ yolo: true, afk: false });
     const pending = sdk.requestApproval({
