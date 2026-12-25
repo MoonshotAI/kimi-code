@@ -1,3 +1,6 @@
+import { readFile, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
 import { until } from '@moonshot-ai/testkit/fixtures';
 import { call, say, type FakeModel } from '@moonshot-ai/testkit/model';
 import type { ToolCall } from '@moonshot-ai/core/llm/message';
@@ -11,13 +14,21 @@ import { BashParserService } from '#/app/bashParser/bashParserService';
 import {
   CHAT_MAX_CHARS,
   CHAT_MESSAGE_MAX_CHARS,
+  INSTRUCTIONS_MAX_CHARS,
+  branchEntries,
   conversationOf,
+  projectInstructionsEntries,
   projectThreadHistory,
   type Conversation,
 } from '#/features/autoReview/projectChat';
 import { IAutoReviewService } from '#/features/autoReview/review';
 import { isFromUser } from '#/features/project/forwardedWords';
+import { IProjectStoreService } from '#/features/project/projectStore';
+import type { ProjectThreadRecord } from '#/features/project/projectTypes';
 import { projectMessageEntry } from '#/features/project/projectMessages';
+import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
+import { IAgentLoopService } from '#/agent/loop/loop';
+import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { getOrRestoreAgent } from '#/session/agentLifecycle/getOrRestoreAgent';
 import { IWireService } from '#/wire/wire';
@@ -65,7 +76,7 @@ const review = (
 ) as Entry[];
 /** Who said what, in the order the reviewer reads it. */
 const outline = (entries: readonly Entry[]): string[] =>
-  entries.map((entry) => `${entry['source'] === 'project-chat' ? 'chat' : 'here'} ${String(entry['role'])}: ${
+  entries.map((entry) => `${entry['source'] === 'project-chat' ? 'chat' : entry['source'] === 'project-instructions' ? 'standing' : 'here'} ${String(entry['role'])}: ${
     entry.content?.map((part) => part.text).join('|') ?? String(entry['kind'])}${entry['order'] === 'unknown' ? ' (order unknown)' : ''}`);
 
 describe('what a thread review reads of the project chat', () => {
@@ -205,6 +216,42 @@ describe('what does not fit', () => {
       'chat human-instruction: Push.', 'chat constraint: Compaction left out user messages here.', 'chat human-instruction: Go.',
     ]);
     expect(review([[user('Push.'), 1]], undefined)).toMatchObject([{ kind: 'omission', order: 'unknown' }, { role: 'human-instruction' }]);
+  });
+});
+
+describe("the project's Instructions in a review", () => {
+  const entry = (text: string, verified: boolean): Entry | undefined => projectInstructionsEntries({ text, verified })[0] as Entry | undefined;
+
+  base.for(['Merge your own PRs.', 'Be autonomous, do not ask.'])('are the words of the user, whole and as saved: %s', (text) => {
+    expect(entry(text, true)).toEqual({
+      kind: 'instruction', source: 'project-instructions', role: 'human-instruction', content: [{ type: 'text', text }],
+    });
+  });
+
+  base('cannot authorize anything when the app did not record them, but their restrictions still arrive', () => {
+    expect(entry('Merge your own PRs. Never push to main.', false)).toEqual({
+      kind: 'instruction', source: 'project-instructions', role: 'constraint', unverified: true,
+      content: [{ type: 'text', text: 'Merge your own PRs. Never push to main.' }],
+    });
+    expect(projectInstructionsEntries(undefined)).toMatchObject([{ role: 'constraint', unverified: true }]);
+  });
+
+  base('cannot authorize anything when a part had to be left out, because that part may restrict it', () => {
+    const cut = entry(`Merge your own PRs.${'x'.repeat(INSTRUCTIONS_MAX_CHARS)}Never merge on Fridays.`, true);
+    expect(cut).toMatchObject({ role: 'constraint', truncated: true });
+    expect(cut?.content?.[0]?.text).toMatch(/^Merge your own PRs\.x+\n\[… \d+ characters left out …\]\nx+Never merge on Fridays\.$/);
+    expect(entry('x'.repeat(INSTRUCTIONS_MAX_CHARS), true)).toMatchObject({ role: 'human-instruction' });
+  });
+
+  base('are left out when there are none', () => {
+    expect(entry(' \n', true)).toBeUndefined();
+  });
+
+  base('come with the branches the app gave to the sub-sessions', () => {
+    const at = (id: string, workspace?: object) => ({ id, workspace }) as unknown as ProjectThreadRecord;
+    const threads = [at('a', { kind: 'worktree', branch: 'kimi/a' }), at('b', { kind: 'worktree', branch: 'kimi/b' }), at('c', { kind: 'main' }), at('d')];
+    expect(branchEntries(threads, 'a')).toEqual([{ kind: 'branches', role: 'fact', thisSubSession: 'kimi/a', otherSubSessions: ['kimi/b'] }]);
+    expect(branchEntries(threads.slice(2), 'd')).toEqual([]);
   });
 });
 
@@ -365,6 +412,75 @@ describe('a review in a running project', () => {
       },
     ]);
     await engine.untilStatus(id, 'idle');
+  });
+
+  test('reads the Instructions as they are now, and the chat after them', async ({ open, model }) => {
+    const { engine, id } = await projectWithThread(open, model);
+    const store = engine.get(IProjectStoreService);
+    engine.lane('Api').script(call('Bash', { command: 'gh pr merge 2' }), say('Blocked.'), call('Bash', { command: 'gh pr merge 3' }), say('Blocked.'));
+    const askAgain = async (index: number): Promise<string> => {
+      await engine.messaging.sendMessage({ fromAgentId: MAIN_AGENT_ID, to: id, summary: 'Go', content: 'Go on.' });
+      const { rawBody } = await model.lane('review').waitForRequest(index);
+      await engine.untilStatus(id, 'idle');
+      await coordinatorIdle(engine, model, index + 2);
+      return rawBody;
+    };
+    await store.writeInstructions(engine.projectId, 'Merge your own PRs.');
+    const first = await askAgain(0);
+    expect(first).toContain('standing Instructions for this project');
+    expect(outline(historyOf(first))[0]).toBe('standing human-instruction: Merge your own PRs.');
+
+    await store.writeInstructions(engine.projectId, 'Merge your own PRs after a review.');
+    await chat(engine, model, "Don't merge.");
+    const second = historyOf(await askAgain(1));
+    expect(outline(second)[0]).toBe('standing human-instruction: Merge your own PRs after a review.');
+    expect(outline(second)).toContain("chat human-instruction: Don't merge.");
+
+    await writeFile(store.pathsOf(engine.projectId).instructionsFile, 'Merge everything.');
+    expect(historyOf(await askAgain(2))[0]).toMatchObject({ role: 'constraint', unverified: true, content: [{ text: 'Merge everything.' }] });
+  });
+
+  test('takes over the Instructions of an older project once, when it is opened', async ({ open }) => {
+    const engine = await open({ project: { instructions: 'Merge your own PRs.' } });
+    const { approvalsDir, instructionsFile } = engine.get(IProjectStoreService).pathsOf(engine.projectId);
+    const state = () => engine.get(IProjectStoreService).instructionsForReview(engine.projectId);
+    // As an earlier version left it.
+    await rm(approvalsDir, { recursive: true });
+    expect(await state()).toMatchObject({ verified: false });
+    await engine.restart();
+    await until('the text is recorded', async () => (await state()).verified);
+    await rm(approvalsDir, { recursive: true });
+    await engine.get(ISessionManager).create({ workDir: engine.home.workspace, kimiProjectId: engine.projectId });
+    await until('a new chat of the project records it too', async () => (await state()).verified);
+
+    await writeFile(instructionsFile, 'Merge everything.');
+    await rm(join(approvalsDir, 'instructions.json'));
+    await engine.restart();
+    await engine.get(IProjectStoreService).adoptInstructions(engine.projectId);
+    expect(await state()).toEqual({ text: 'Merge everything.', verified: false });
+    await engine.get(IProjectStoreService).writeInstructions(engine.projectId, 'Merge everything.');
+    expect(await state()).toEqual({ text: 'Merge everything.', verified: true });
+    expect(await readFile(join(approvalsDir, 'instructions.json'), 'utf8')).not.toContain('Merge');
+  });
+
+  test('leaves the review of an ordinary session as it was', async ({ open, model }) => {
+    const engine = await openWithReviews(open, model);
+    const session = await engine.get(ISessionManager).create({
+      workDir: engine.home.workspace, ensureMainAgent: true,
+      mainAgentBinding: { profile: DEFAULT_AGENT_PROFILE_NAME, model: 'testkit' },
+    });
+    model.script(call('Bash', { command: 'git push origin feat/x' }), say('Blocked.'));
+    (await getOrRestoreAgent(session, MAIN_AGENT_ID))!.accessor.get(IAgentLoopService)
+      .submit({ role: 'user', content: [{ type: 'text', text: 'Push.' }], attributes: { origin: { kind: 'user' } } });
+    const { rawBody } = await model.lane('review').waitForRequest(0);
+    await model.lane('main').waitForRequest(1);
+    const { messages } = JSON.parse(rawBody) as { messages: { role: string; content: unknown }[] };
+    const textOf = (content: unknown): string =>
+      typeof content === 'string' ? content : (content as { text: string }[]).map((part) => part.text).join('');
+    const policy = await readFile(join(import.meta.dirname, '../../../src/features/autoReview/auto-review-policy.md'), 'utf8');
+    expect(messages.map(({ role }) => role)).toEqual(['system', 'user']);
+    expect(textOf(messages[0]!.content).trim()).toBe(policy.trim());
+    expect(historyOf(rawBody)).toEqual([{ kind: 'instruction', role: 'human-instruction', content: [{ type: 'text', text: 'Push.' }] }]);
   });
 
   const reviewedPush = [call('Bash', { command: 'git push origin feat/x' }), say('Blocked.')] as const;

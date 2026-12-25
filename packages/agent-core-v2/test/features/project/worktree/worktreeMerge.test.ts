@@ -77,7 +77,7 @@ describe('merging the work of threads', () => {
     const before = head();
     const [mergedSecond, mergedFirst] = await h.service.merge(PROJECT_ID, ['second', 'first']);
     expect(mergedFirst).toEqual({ threadId: 'first', status: 'merged', branchDeleted: true, targetBranch: 'main', targetBefore: before });
-    expect(mergedSecond).toMatchObject({ threadId: 'second', status: 'merged', targetBefore: git(h.repo, 'rev-parse', 'HEAD^1') });
+    expect(mergedSecond).toMatchObject({ threadId: 'second', status: 'merged', targetBefore: git(h.repo, 'rev-parse', 'HEAD^2') });
     expect(readFileSync(join(h.repo, 'a.txt'), 'utf8')).toBe('a\n');
     expect(readFileSync(join(h.repo, 'b.txt'), 'utf8')).toBe('b\n');
     expect(git(h.repo, 'log', '--format=%s').split('\n')[0]).toContain('Merge');
@@ -188,6 +188,7 @@ describe('merging the work of threads', () => {
       const { path } = await conflicting();
       const before = head();
       write(path, 'extra.txt', 'x\n');
+      git(path, 'add', 'extra.txt');
       commit(path, 'app.txt', 'both\n', 'resolve');
       expect(await rest()).toMatch(/NOT added to main.*extra\.txt.*ask the user again/s);
       expect(head()).toBe(before);

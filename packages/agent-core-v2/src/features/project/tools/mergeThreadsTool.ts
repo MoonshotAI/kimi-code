@@ -24,12 +24,12 @@ export const MergeThreadsInputSchema = z.object({
     .max(200)
     .optional()
     .describe(
-      "Only when the user asked for it, for example with \"Commit my changes first, then add it\": the message for a commit with the user's own uncommitted changes in the files that are in the way. It is made before the merge and holds only those files. A short line that says what the changes are.",
+      "Only when the user asked to commit their own changes first: a short commit message that says what they are. The commit is made before the merge and holds only the user's files that are in the way.",
     ),
   cancel: z
     .boolean()
     .optional()
-    .describe('Set true when the user no longer wants work added that waits for a conflict to be solved. Takes the approval back and merges nothing.'),
+    .describe('True when the user changed their mind while a conflict is being solved: takes the approval back and merges nothing.'),
 });
 
 export type MergeThreadsInput = z.infer<typeof MergeThreadsInputSchema>;
