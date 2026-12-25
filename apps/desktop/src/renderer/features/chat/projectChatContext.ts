@@ -54,7 +54,7 @@ export function createProjectChatContext(options: {
   const editRole = inject(EditProjectRoleKey, undefined);
   const store = projectsStore();
   const sessionId = () => options.sessionId?.() ?? sessionsStore().activeSessionId ?? undefined;
-  const folds = foldsOf(options.history ?? new Map());
+  const folds = foldsOf(options.history ?? new Map<string, unknown>());
   const titles = computed(() => Object.fromEntries(store.threadsFor(sessionId()).map((thread) => [thread.id, thread.title])));
   const queued = computed(() => {
     const byId = new Map<string, string[]>();
