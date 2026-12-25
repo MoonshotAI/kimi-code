@@ -1,9 +1,9 @@
 import type { WorkerPoolManager } from '@pierre/diffs/worker';
 import { createSSRApp, defineComponent, h, reactive } from 'vue';
 import { renderToString } from 'vue/server-renderer';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../i18n';
-import { MAIN_THREAD_CODE_CHARS } from './lib/codeHighlightWorker';
+import { MAIN_THREAD_CODE_CHARS, WORKER_IDLE_MS } from './lib/codeHighlightWorker';
 
 interface Received {
   codeBlockOptions: { workerManager?: WorkerPoolManager };
@@ -24,13 +24,30 @@ vi.mock('markstream-vue', async importOriginal => ({
 vi.mock('./lib/markdownWorkers', () => ({ ensureMarkdownWorkers: () => {} }));
 vi.mock('@pierre/diffs/worker', () => ({
   WorkerPoolManager: class {
-    languages = { nested: {} };
+    stats = { managerState: 'initialized', queuedTasks: 0, activeTasks: 0, workersFailed: false };
+    working = true;
+    report = (_: unknown) => {};
     constructor(...args: unknown[]) {
       seen.pools.push(args);
     }
+    subscribeToStatChanges(report: (stats: unknown) => void) {
+      this.report = report;
+      report(this.stats);
+    }
+    getStats() {
+      return this.stats;
+    }
+    isWorkingPool() {
+      return this.working;
+    }
+    terminate() {
+      this.working = false;
+    }
+    async initialize() {
+      this.working = true;
+    }
   },
 }));
-vi.mock('@pierre/diffs/worker/worker-portable.js?worker', () => ({ default: class {} }));
 
 const code = (chars: number) => `\`\`\`ts\n${'x'.repeat(chars)}\n\`\`\``;
 
@@ -48,6 +65,8 @@ beforeEach(() => {
   seen.options.length = 0;
   seen.pools.length = 0;
 });
+
+afterEach(() => vi.useRealTimers());
 
 it('keeps short code and unfinished replies on the main thread without starting a worker', async () => {
   const pools = await poolsFor(
@@ -75,4 +94,26 @@ it('hands the pool over in a form that Vue does not make reactive or walk', asyn
 it('falls back to the main thread where workers are missing', async () => {
   vi.stubGlobal('Worker', undefined);
   expect(await poolsFor({ text: code(5000) })).toEqual([undefined]);
+});
+
+it('stops the worker once it has been idle and starts it again for the next long code', async () => {
+  vi.useFakeTimers();
+  const [pool] = await poolsFor({ text: code(5000) });
+  const fake = pool as unknown as { stats: object; report: (stats: object) => void };
+  fake.report({ ...fake.stats, activeTasks: 1 });
+  vi.advanceTimersByTime(WORKER_IDLE_MS * 2);
+  expect(pool!.isWorkingPool()).toBe(true);
+  fake.report(fake.stats);
+  vi.advanceTimersByTime(WORKER_IDLE_MS);
+  expect(pool!.isWorkingPool()).toBe(false);
+  await poolsFor({ text: code(5000) });
+  expect(pool!.isWorkingPool()).toBe(true);
+  expect(seen.pools).toHaveLength(1);
+});
+
+it('does not restart a worker that failed to start', async () => {
+  const [pool] = await poolsFor({ text: code(5000) });
+  Object.assign(pool!, { working: false, stats: { workersFailed: true } });
+  await poolsFor({ text: code(5000) });
+  expect(pool!.isWorkingPool()).toBe(false);
 });

@@ -139,8 +139,10 @@ it('opens conversations, types right away and keeps memory while reading back', 
             expect(typing.keys).toBe(draft.length);
             await readBack(page, devtools);
             const readBackMemory = await memory(devtools, memoryMb);
+            await scheduler.wait(40_000);
+            const idle = await memory(devtools, memoryMb);
             await devtools.detach();
-            return { openMs, colorMs, switchMs, switchColorMs, settle, typing, opened, readBack: readBackMemory };
+            return { idle, openMs, colorMs, switchMs, switchColorMs, settle, typing, opened, readBack: readBackMemory };
           });
           const name = `pay-${side}-${turns}-${round}.json`;
           if (directory) await writeFile(join(directory, name), JSON.stringify({ side, turns, round, platform: process.platform, ...result }));

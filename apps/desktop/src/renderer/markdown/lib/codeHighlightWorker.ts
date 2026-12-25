@@ -1,18 +1,31 @@
 import { WorkerPoolManager } from '@pierre/diffs/worker';
-import DiffsWorker from '@pierre/diffs/worker/worker-portable.js?worker';
+import workerUrl from '@pierre/diffs/worker/worker-portable.js?url';
 import { markRaw } from 'vue';
 
 import { MARKDOWN_CODE_THEME, MARKDOWN_CODE_THEME_DARK } from './codeTheme';
 
 export const MAIN_THREAD_CODE_CHARS = 1000;
+export const WORKER_IDLE_MS = 30_000;
 
 let pool: WorkerPoolManager | undefined;
 
-export function codeHighlightPool(codeChars: number): WorkerPoolManager | undefined {
-  if (codeChars <= MAIN_THREAD_CODE_CHARS || typeof Worker === 'undefined') return undefined;
-  pool ??= markRaw(new WorkerPoolManager(
-    { workerFactory: () => new DiffsWorker(), poolSize: 1, mainThreadMaxCharacters: MAIN_THREAD_CODE_CHARS },
+function startPool(): WorkerPoolManager {
+  const started = markRaw(new WorkerPoolManager(
+    { workerFactory: () => new Worker(workerUrl), poolSize: 1, mainThreadMaxCharacters: MAIN_THREAD_CODE_CHARS },
     { theme: { dark: MARKDOWN_CODE_THEME_DARK, light: MARKDOWN_CODE_THEME } },
   ));
+  let idle: ReturnType<typeof setTimeout> | undefined;
+  started.subscribeToStatChanges(({ managerState, queuedTasks, activeTasks }) => {
+    clearTimeout(idle);
+    if (managerState !== 'initialized' || queuedTasks > 0 || activeTasks > 0) return;
+    idle = setTimeout(() => started.terminate(), WORKER_IDLE_MS);
+  });
+  return started;
+}
+
+export function codeHighlightPool(codeChars: number): WorkerPoolManager | undefined {
+  if (codeChars <= MAIN_THREAD_CODE_CHARS || typeof Worker === 'undefined') return undefined;
+  pool ??= startPool();
+  if (!pool.isWorkingPool() && !pool.getStats().workersFailed) pool.initialize().catch(() => {});
   return pool;
 }
