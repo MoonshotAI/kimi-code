@@ -11,6 +11,7 @@ import appSource from '../../src/renderer/App.vue?raw';
 import { DesktopFeedbackKey, FEEDBACK_DESCRIPTION_LIMIT, useDesktopFeedback, type GlobalFeedbackTarget } from '../../src/renderer/composables/useDesktopFeedback';
 import { rendererTrackEventSchema } from '../../src/shared/track-events';
 
+const globalFeedbackSource = readFileSync(resolve(__dirname, '../../src/renderer/composables/useGlobalFeedback.ts'), 'utf8');
 const appMenuSource = readFileSync(resolve(__dirname, '../../src/renderer/composables/useAppMenu.ts'), 'utf8');
 
 const { api, getClientConfig, track } = vi.hoisted(() => ({
@@ -469,9 +470,9 @@ describe('global_feedback_dialog telemetry', () => {
     expect(appSource).toContain(`openGlobalFeedback('command')`);
     expect(appMenuSource).toContain(`track('action_invoked', { action: 'open-feedback', source: 'menu' });`);
     expect(appMenuSource).toContain(`openGlobalFeedback('menu');`);
-    expect(appSource).toContain(`track('global_feedback_dialog', { action: 'blocked', source, host_kind: 'none' });`);
-    expect(appSource).toContain(`desktopFeedback.closePopover(undefined, 'opened_dialog');`);
-    expect(appSource).toContain(`anyOverlayOpen.value ? 'opened_dialog' : mainView.value !== 'chat' ? 'left_chat' : 'switched_session'`);
+    expect(globalFeedbackSource).toContain(`track('global_feedback_dialog', { action: 'blocked', source, host_kind: 'none' });`);
+    expect(globalFeedbackSource).toContain(`desktopFeedback.closePopover(undefined, 'opened_dialog');`);
+    expect(globalFeedbackSource).toContain(`anyOverlayOpen.value ? 'opened_dialog' : mainView.value !== 'chat' ? 'left_chat' : 'switched_session'`);
   });
 
   it('validates optional email contact, trims and forwards it, preserves draft, and never logs it in telemetry', async () => {
