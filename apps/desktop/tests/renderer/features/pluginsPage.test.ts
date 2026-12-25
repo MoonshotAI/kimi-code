@@ -1484,8 +1484,12 @@ describe('ExtensionsView', () => {
     await settle();
 
     const brokenRow = host.querySelector<HTMLElement>('[data-plugin-row="broken-scripts"]')!.closest('.ext-item')!;
-    const brokenIcon = brokenRow.querySelector<HTMLElement>('.plugin-actions__broken-icon')!;
-    expect(brokenIcon.getAttribute('aria-label')).toBe('插件文件已损坏，无法使用。需要重新安装或修复插件');
+    const title = brokenRow.querySelector<HTMLElement>('.ext-item__title')!;
+    expect(title.children[0]?.classList.contains('ext-item__name')).toBe(true);
+    const brokenIcon = title.children[1]?.querySelector<HTMLElement>('.plugin-broken-badge');
+    expect(brokenIcon?.getAttribute('role')).toBe('img');
+    expect(brokenIcon?.getAttribute('tabindex')).toBe('0');
+    expect(brokenIcon?.getAttribute('aria-label')).toBe('插件文件已损坏，无法使用。需要重新安装或修复插件');
     const rowSwitch = brokenRow.querySelector<HTMLButtonElement>('[role="switch"]')!;
     expect(rowSwitch.getAttribute('aria-checked')).toBe('false');
     expect(rowSwitch.disabled).toBe(true);
@@ -1494,7 +1498,10 @@ describe('ExtensionsView', () => {
     host.querySelector<HTMLButtonElement>('[data-plugin-row="broken-scripts"]')!.click();
     await settle();
     expect(host.querySelector('.plugin-details__path')?.textContent).toBe('~/code/my-scripts');
-    expect(host.querySelector('.plugin-details .plugin-actions__broken-icon')).not.toBeNull();
+    const detailNameLine = host.querySelector<HTMLElement>('.plugin-details__name-line')!;
+    expect(detailNameLine.children[0]?.classList.contains('plugin-details__name')).toBe(true);
+    expect(detailNameLine.children[1]?.querySelector('.plugin-broken-badge')?.getAttribute('aria-label'))
+      .toBe('插件文件已损坏，无法使用。需要重新安装或修复插件');
     const detailSwitch = host.querySelector<HTMLButtonElement>('.plugin-details [role="switch"]')!;
     expect(detailSwitch.getAttribute('aria-checked')).toBe('false');
     expect(detailSwitch.disabled).toBe(true);
@@ -3855,7 +3862,7 @@ describe('ExtensionsView', () => {
       expect.objectContaining({ variant: 'success', title: '已重新安装 Demo' }),
       undefined,
     );
-    expect(item.querySelector('.plugin-actions__broken-icon')).toBeNull();
+    expect(item.querySelector('.plugin-broken-badge')).toBeNull();
   });
 
   it('offers repair for a capability plugin whose local app is missing, ahead of update', async () => {

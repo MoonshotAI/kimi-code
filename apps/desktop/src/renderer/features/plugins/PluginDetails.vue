@@ -11,6 +11,7 @@ import {
 } from '../../client/composables';
 import ItemIcon from './ItemIcon.vue';
 import PluginActions from './PluginActions.vue';
+import PluginBrokenBadge from './PluginBrokenBadge.vue';
 import PluginCapabilities from './PluginCapabilities.vue';
 import PluginMembershipBadge from './PluginMembershipBadge.vue';
 import PluginStatus from './PluginStatus.vue';
@@ -74,6 +75,7 @@ const {
       <div class="plugin-details__identity">
         <div class="plugin-details__name-line">
           <h4 class="plugin-details__name">{{ row.displayName }}</h4>
+          <PluginBrokenBadge v-if="row.installedPlugin?.state === 'error'" />
           <Badge
             size="sm"
             variant="neutral"

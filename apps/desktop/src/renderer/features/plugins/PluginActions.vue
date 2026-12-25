@@ -489,18 +489,6 @@ async function removePlugin(): Promise<void> {
         >
           <Icon name="check" size="sm" />
         </span>
-        <span v-if="broken" class="plugin-actions__item plugin-actions__broken">
-          <Tooltip :text="t('plugins.pluginBrokenTooltip')" placement="bottom" arrow>
-            <span
-              class="plugin-actions__broken-icon"
-              role="img"
-              tabindex="0"
-              :aria-label="t('plugins.pluginBrokenTooltip')"
-            >
-              <Icon name="exclamation" size="md" />
-            </span>
-          </Tooltip>
-        </span>
         <span v-if="showAuthorizeButton" class="plugin-actions__item plugin-actions__slot">
           <Button
             size="xs"
@@ -754,21 +742,10 @@ async function removePlugin(): Promise<void> {
 }
 
 .plugin-actions__slot,
-.plugin-actions__switch,
-.plugin-actions__broken {
+.plugin-actions__switch {
   display: inline-flex;
   align-items: center;
   flex: none;
-}
-
-.plugin-actions__broken-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  color: var(--color-danger);
-  cursor: default;
 }
 
 .plugin-actions__spacer {
