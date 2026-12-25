@@ -2,13 +2,13 @@ export default {
   environment: {
     label: '运行环境',
     local: '本地',
-    localDescription: '直接在文件夹中工作',
+    localDescription: '直接在项目目录中工作',
     worktree: '工作树',
     worktreeDescription: '为本会话新建独立工作树',
-    notGitRepo: '当前文件夹不是 Git 仓库',
-    remoteHost: '远程主机上的文件夹暂不支持工作树',
-    failed: '无法读取当前文件夹的分支',
-    checking: '正在检查文件夹是否为 Git 仓库',
+    notGitRepo: '当前项目不是 Git 仓库',
+    remoteHost: '远程主机上的项目暂不支持工作树',
+    failed: '无法读取当前项目的分支',
+    checking: '正在检查项目是否为 Git 仓库',
   },
   disk: {
     reminder: '工作树已占用 {size} ·',

@@ -271,14 +271,14 @@ describe('SessionListPanel re-render scope', () => {
     await vi.waitFor(() => expect(host.querySelector('.workspace-menu')).not.toBeNull());
 
     const editItem = [...host.querySelectorAll<HTMLButtonElement>('.workspace-menu [role="menuitem"]')].find(
-      (item) => item.textContent?.includes('Edit folder'),
+      (item) => item.textContent?.includes('Edit project'),
     );
     expect(editItem !== undefined).toBe(expected);
   });
 
-  it('titles the list Sessions in both views, because Projects has its own section above', async () => {
+  it('uses the project title in grouped view and the session title in flat view', async () => {
     const title = () => host.querySelector('.side-section-title')?.textContent?.trim();
-    expect(title()).toBe('sessions');
+    expect(title()).toBe('Projects');
 
     host.querySelector<HTMLButtonElement>('.side-section-view')!.click();
     await vi.waitFor(() => expect(host.querySelector('.view-menu')).not.toBeNull());
@@ -666,8 +666,8 @@ describe('SessionListPanel re-render scope', () => {
     expect(sectionHeading.querySelector('.ui-tip')).toBeNull();
     const sectionActionButtons = [...host.querySelectorAll<HTMLButtonElement>('.side-section-actions button')];
     expect(sectionActionButtons.map((btn) => btn.getAttribute('aria-label'))).toEqual([
-      'Collapse all folders',
-      'Add folder',
+      'Collapse all projects',
+      'New Project',
       'List options',
     ]);
     expect(sectionActionButtons.at(-1)?.classList.contains('side-section-view')).toBe(true);
@@ -720,7 +720,7 @@ describe('SessionListPanel re-render scope', () => {
     await vi.waitFor(() => expect(openPinnedMenu()).not.toBeNull());
     const menuItems = [...openPinnedMenu()!.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
     const initialCompactItem = menuItems.find((item) => item.textContent?.includes('Compact'));
-    const showProjectItem = menuItems.find((item) => item.textContent?.includes('Show folder'));
+    const showProjectItem = menuItems.find((item) => item.textContent?.includes('Show project'));
     expect(initialCompactItem?.getAttribute('aria-checked')).toBe('true');
     expect(showProjectItem?.getAttribute('aria-checked')).toBe('false');
     showProjectItem!.click();
@@ -756,7 +756,7 @@ describe('SessionListPanel re-render scope', () => {
     expect(pinnedRoot.querySelector('.pinned-options')?.classList.contains('open')).toBe(false);
     const reopenedItems = [...openPinnedMenu()!.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
     const compactItem = reopenedItems.find((item) => item.textContent?.includes('Compact'));
-    const checkedProjectItem = reopenedItems.find((item) => item.textContent?.includes('Show folder'));
+    const checkedProjectItem = reopenedItems.find((item) => item.textContent?.includes('Show project'));
     expect(compactItem?.getAttribute('aria-checked')).toBe('false');
     expect(checkedProjectItem?.getAttribute('aria-checked')).toBe('true');
     compactItem!.click();

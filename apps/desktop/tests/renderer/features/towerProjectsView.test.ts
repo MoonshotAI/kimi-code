@@ -119,8 +119,8 @@ it('offers search and sorting from the fourth project on', () => {
   expect(few.host.querySelector('.tools')).toBeNull();
   cleanups.pop()!();
   const { host } = mount(four());
-  expect(host.querySelector<HTMLInputElement>('.find input')?.placeholder).toBe('Search 4 projects');
-  expect(host.querySelector('.sort')?.textContent?.trim()).toBe('Last activity');
+  expect(host.querySelector<HTMLInputElement>('.find input')?.placeholder).toBe('Search 4 Tower Projects');
+  expect(host.querySelector('.sort')?.textContent?.trim()).toBe('Recent activity');
 });
 
 it('finds projects by name, folder and goal, points to matches in the archive, and clears with Escape', async () => {
@@ -135,14 +135,14 @@ it('finds projects by name, folder and goal, points to matches in the archive, a
   await search('/work');
   expect(ids()).toEqual([]);
   await search('winter');
-  expect(host.querySelector('.nothing-found')?.textContent).toContain('No projects match “winter”.');
+  expect(host.querySelector('.nothing-found')?.textContent).toContain('No Tower Projects match “winter”.');
   host.querySelector<HTMLButtonElement>('.archived-link')!.click();
   await nextTick();
   expect(ids()).toEqual(['winter']);
   host.querySelector('.find input')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   await nextTick();
   expect(host.querySelector<HTMLInputElement>('.find input') ?? { value: '' }).toMatchObject({ value: '' });
-  expect(host.querySelector('h2')?.textContent).toBe('Archived projects');
+  expect(host.querySelector('h2')?.textContent).toBe('Archived Tower Projects');
 });
 
 it('sorts the way you choose and remembers it', async () => {
@@ -238,7 +238,7 @@ it('loads the projects itself when nothing has yet, and can try again', async ()
   initClientApi(createFakeKimiWebApi({ listProjects }));
   cleanups.push(() => resetClientApi());
   const { host, ids } = mount(null);
-  await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain('Couldn’t load your projects.'));
+  await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain('Couldn’t load your Tower Projects.'));
   expect(host.querySelector('.first')).toBeNull();
   host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click();
   await vi.waitFor(() => expect(ids()).toEqual(['p']));
@@ -258,6 +258,6 @@ it('draws nothing while it is not on screen and comes back with the search as it
 it('shows 200 projects with one shared menu', () => {
   const { host, ids } = mount(Array.from({ length: 200 }, (_, n) => project(`p${n}`, `Project ${n}`)));
   expect(ids()).toHaveLength(200);
-  expect(host.querySelector<HTMLInputElement>('.find input')?.placeholder).toBe('Search 200 projects');
+  expect(host.querySelector<HTMLInputElement>('.find input')?.placeholder).toBe('Search 200 Tower Projects');
   expect(document.querySelectorAll('.ui-menu')).toHaveLength(0);
 });
