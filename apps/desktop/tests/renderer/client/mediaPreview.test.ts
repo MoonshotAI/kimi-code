@@ -71,10 +71,20 @@ describe('dimsFromMedia', () => {
 });
 
 interface FakePswp {
+  options: Record<string, unknown>;
+  handlers: Map<string, Array<(arg?: unknown) => void>>;
   currIndex: number;
   refreshes: number[];
-  emit(evt: string): void;
+  emit(evt: string, arg?: unknown): void;
   getItemData(i: number): Record<string, unknown>;
+  currSlide: {
+    currZoomLevel: number;
+    zoomLevels: { fit: number; min: number; max: number };
+    pan: { x: number; y: number };
+  };
+  zoomCalls: Array<{ level: number; point?: { x: number; y: number }; duration?: number | false }>;
+  panCalls: Array<{ x: number; y: number }>;
+  callOrder: string[];
 }
 
 const hoisted = vi.hoisted(() => ({
@@ -83,31 +93,62 @@ const hoisted = vi.hoisted(() => ({
   revoked: [] as string[],
   created: [] as string[],
   imageSizes: new Map<string, { w: number; h: number }>(),
+  rafCallbacks: new Map<number, FrameRequestCallback>(),
+  nextRafId: 1,
+  cancelledRafIds: [] as number[],
 }));
 
 vi.mock('photoswipe', () => {
   class FakePhotoSwipe {
-    options: { dataSource: Array<Record<string, unknown>>; index?: number };
-    handlers = new Map<string, Array<() => void>>();
+    options: { dataSource: Array<Record<string, unknown>>; index?: number; zoomAnimationDuration: number };
+    handlers = new Map<string, Array<(arg?: unknown) => void>>();
     mainScroll = { itemHolders: [{ slide: null }, { slide: null }, { slide: null }] };
     refreshes: number[] = [];
     currIndex: number;
     hasMouse = true;
     ui: unknown;
     element: unknown;
+    viewportSize = { x: 1280, y: 800 };
+    zoomCalls: Array<{ level: number; point?: { x: number; y: number }; duration?: number | false }> = [];
+    panCalls: Array<{ x: number; y: number }> = [];
+    callOrder: string[] = [];
+    animations = { stopAllPan: () => {} };
+    currSlide = {
+      currZoomLevel: 0.5,
+      zoomLevels: { fit: 0.5, min: 0.5, max: 4 },
+      pan: { x: 0, y: 0 },
+      isPannable: () => this.currSlide.currZoomLevel > this.currSlide.zoomLevels.fit,
+      zoomTo: (level: number, point?: { x: number; y: number }, duration?: number | false) => {
+        this.callOrder.push('zoom');
+        this.zoomCalls.push({ level, point, duration });
+        const zl = this.currSlide.zoomLevels;
+        this.currSlide.currZoomLevel = Math.min(zl.max, Math.max(zl.min, level));
+        if (!duration) this.emit('zoomPanUpdate');
+      },
+      panTo: (x: number, y: number) => {
+        this.callOrder.push('pan');
+        this.panCalls.push({ x, y });
+        this.currSlide.pan.x = x;
+        this.currSlide.pan.y = y;
+        this.emit('zoomPanUpdate');
+      },
+    };
     constructor(options: { dataSource: Array<Record<string, unknown>>; index?: number }) {
-      this.options = options;
+      this.options = { ...options, zoomAnimationDuration: 200 };
       this.currIndex = options.index ?? 0;
       hoisted.instances.push(this);
     }
     addFilter(): void {}
-    on(evt: string, cb: () => void): void {
+    on(evt: string, cb: (arg?: unknown) => void): void {
       const list = this.handlers.get(evt) ?? [];
       list.push(cb);
       this.handlers.set(evt, list);
     }
-    emit(evt: string): void {
-      for (const cb of this.handlers.get(evt) ?? []) cb();
+    emit(evt: string, arg?: unknown): void {
+      for (const cb of this.handlers.get(evt) ?? []) cb(arg);
+    }
+    getViewportCenterPoint(): { x: number; y: number } {
+      return { x: this.viewportSize.x / 2, y: this.viewportSize.y / 2 };
     }
     getItemData(i: number): Record<string, unknown> {
       return this.options.dataSource[i]!;
@@ -170,6 +211,18 @@ beforeEach(() => {
   });
   vi.stubGlobal('document', { documentElement: {} });
   vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '' }));
+  hoisted.rafCallbacks.clear();
+  hoisted.cancelledRafIds.length = 0;
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+    const id = hoisted.nextRafId++;
+    hoisted.rafCallbacks.set(id, cb);
+    return id;
+  });
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => {
+    hoisted.cancelledRafIds.push(id);
+    hoisted.rafCallbacks.delete(id);
+  });
+  vi.stubGlobal('window', { devicePixelRatio: 1, innerWidth: 1280 });
   URL.createObjectURL = (() => {
     const url = `blob:mock-${hoisted.created.length}`;
     hoisted.created.push(url);
@@ -181,6 +234,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   URL.createObjectURL = realCreateObjectURL;
   URL.revokeObjectURL = realRevokeObjectURL;
 });
@@ -301,5 +355,236 @@ describe('openImagePreview slide lifecycle', () => {
     expect(p.getItemData(0)).toMatchObject({ w: 2872, h: 180 });
     expect(p.getItemData(1)).toMatchObject({ w: 300, h: 1600 });
     expect(p.getItemData(2)).toMatchObject({ w: 64, h: 64 });
+  });
+});
+
+
+interface FakeWheelPayload {
+  originalEvent: WheelEvent;
+  defaultPrevented: boolean;
+  preventDefault(): void;
+}
+
+function fireWheel(
+  p: FakePswp,
+  init: { ctrlKey?: boolean; deltaMode?: number; deltaX?: number; deltaY: number; clientX?: number; clientY?: number },
+): FakeWheelPayload {
+  const ev: FakeWheelPayload = {
+    originalEvent: {
+      ctrlKey: false,
+      deltaMode: 0,
+      deltaX: 0,
+      clientX: 400,
+      clientY: 300,
+      ...init,
+    } as WheelEvent,
+    defaultPrevented: false,
+    preventDefault() {
+      this.defaultPrevented = true;
+    },
+  };
+  for (const cb of p.handlers.get('wheel') ?? []) cb(ev);
+  return ev;
+}
+
+async function openWheelPreview() {
+  const beforeCount = hoisted.instances.length;
+  const zoomPercents: number[] = [];
+  const handle = openImagePreview({
+    api,
+    images: [media(0, '2400x1600')],
+    index: 0,
+    thumbImg: null,
+    onClose: () => {},
+    onZoomChange: (percent) => zoomPercents.push(percent),
+  });
+  flushBlobs();
+  await flush();
+  const p = hoisted.instances[beforeCount] as FakePswp;
+  p.currSlide.zoomLevels.fit = 0.5;
+  p.currSlide.zoomLevels.min = 0.5;
+  p.currSlide.zoomLevels.max = 4;
+  p.currSlide.currZoomLevel = 1;
+  p.currSlide.pan = { x: 100, y: 200 };
+  return { p, handle, zoomPercents };
+}
+
+function flushRaf(): void {
+  for (let round = 0; round < 10 && hoisted.rafCallbacks.size > 0; round++) {
+    const callbacks = [...hoisted.rafCallbacks.values()];
+    hoisted.rafCallbacks.clear();
+    for (const cb of callbacks) cb(0);
+  }
+}
+
+function setDevicePixelRatio(dpr: number): void {
+  vi.stubGlobal('window', { devicePixelRatio: dpr, innerWidth: 1280 });
+}
+
+describe('openImagePreview wheel gestures', () => {
+  it('disables wheelToZoom and prevents PhotoSwipe default wheel handling', async () => {
+    const { p, handle } = await openWheelPreview();
+    expect(p.options.wheelToZoom).not.toBe(true);
+    const ev = fireWheel(p, { deltaX: 20, deltaY: 12 });
+    expect(ev.defaultPrevented).toBe(true);
+    handle.close();
+  });
+
+  it('pans on fast vertical integer trackpad scroll after zoom without changing zoom', async () => {
+    const { p } = await openWheelPreview();
+    for (const deltaY of [18, 32, 65, 110, 160, 95]) {
+      const ev = fireWheel(p, { deltaX: 0, deltaY });
+      expect(ev.defaultPrevented).toBe(true);
+    }
+    flushRaf();
+
+    expect(p.currSlide.currZoomLevel).toBe(1);
+    expect(p.currSlide.pan.x).toBeCloseTo(100, 6);
+    expect(p.currSlide.pan.y).toBeCloseTo(-280, 6);
+    expect(p.zoomCalls).toEqual([]);
+    expect(p.panCalls).toHaveLength(1);
+  });
+
+  it('does not zoom or pan when fast integer scroll happens at fit zoom', async () => {
+    const { p } = await openWheelPreview();
+    p.currSlide.currZoomLevel = 0.5;
+    for (const deltaY of [60, 120, 200, -150, 80]) {
+      const ev = fireWheel(p, { deltaX: 0, deltaY });
+      expect(ev.defaultPrevented).toBe(true);
+    }
+    flushRaf();
+
+    expect(p.currSlide.currZoomLevel).toBe(0.5);
+    expect(p.currSlide.pan).toEqual({ x: 100, y: 200 });
+    expect(p.zoomCalls).toEqual([]);
+    expect(p.panCalls).toEqual([]);
+  });
+
+  it('pans on horizontal, diagonal and plain mouse wheel scroll with 18px line-mode scaling', async () => {
+    const { p } = await openWheelPreview();
+    fireWheel(p, { deltaX: 40, deltaY: 120 });
+    fireWheel(p, { deltaX: -25.5, deltaY: 30 });
+    fireWheel(p, { deltaX: 0, deltaY: -100, deltaMode: 0 });
+    fireWheel(p, { deltaX: 0, deltaY: 2, deltaMode: 1 });
+    flushRaf();
+
+    expect(p.currSlide.pan.x).toBeCloseTo(85.5, 6);
+    expect(p.currSlide.pan.y).toBeCloseTo(114, 6);
+    expect(p.currSlide.currZoomLevel).toBe(1);
+    expect(p.zoomCalls).toEqual([]);
+  });
+
+  it('applies one coalesced pinch delta identically to ten small pinch deltas in the same frame', async () => {
+    const big = await openWheelPreview();
+    fireWheel(big.p, { ctrlKey: true, deltaY: -100, clientX: 500, clientY: 320 });
+    flushRaf();
+
+    const small = await openWheelPreview();
+    for (let i = 0; i < 10; i++) {
+      fireWheel(small.p, { ctrlKey: true, deltaY: -10, clientX: 500, clientY: 320 });
+    }
+    expect(small.p.zoomCalls).toEqual([]);
+    flushRaf();
+
+    const zBig = big.p.currSlide.currZoomLevel;
+    const zSmall = small.p.currSlide.currZoomLevel;
+    expect(small.p.zoomCalls).toHaveLength(1);
+    expect(zSmall).toBe(zBig);
+    expect(zSmall).toBeCloseTo(Math.exp(100 * 0.005), 10);
+    expect(small.p.zoomCalls[0].point).toEqual({ x: 500, y: 320 });
+    expect(small.p.panCalls).toEqual([]);
+    expect(small.zoomPercents.at(-1)).toBe(Math.round(zSmall * 100));
+  });
+
+  it('normalizes pinch scale by devicePixelRatio for identical native scale streams', async () => {
+    const scales = [1.08, 1.05, 1.12, 0.94, 1.03];
+    setDevicePixelRatio(1);
+    const one = await openWheelPreview();
+    for (const s of scales) fireWheel(one.p, { ctrlKey: true, deltaY: -100 * Math.log(s) });
+    flushRaf();
+
+    setDevicePixelRatio(2);
+    const two = await openWheelPreview();
+    for (const s of scales) fireWheel(two.p, { ctrlKey: true, deltaY: (-100 * Math.log(s)) / 2 });
+    flushRaf();
+
+    const expected = Math.exp(0.5 * scales.reduce((acc, s) => acc + Math.log(s), 0));
+    expect(one.p.currSlide.currZoomLevel).toBeCloseTo(expected, 8);
+    expect(two.p.currSlide.currZoomLevel).toBeCloseTo(one.p.currSlide.currZoomLevel, 10);
+  });
+
+  it('scales line-mode ctrl+wheel pinch using 18px per line and exp curve', async () => {
+    const { p } = await openWheelPreview();
+    fireWheel(p, { ctrlKey: true, deltaMode: 1, deltaY: -3 });
+    flushRaf();
+    expect(p.currSlide.currZoomLevel).toBeCloseTo(Math.exp(3 * 18 * 0.005), 10);
+  });
+
+  it('applies batched pan before batched zoom in the same frame', async () => {
+    const { p } = await openWheelPreview();
+    fireWheel(p, { ctrlKey: true, deltaY: -20 });
+    fireWheel(p, { deltaX: 10, deltaY: 15 });
+    flushRaf();
+
+    expect(p.callOrder).toEqual(['pan', 'zoom']);
+    expect(p.panCalls[0]).toEqual({ x: 90, y: 185 });
+  });
+
+  it('drops pending wheel batch on slide change without applying it to the new slide', async () => {
+    const { p } = await openWheelPreview();
+    fireWheel(p, { deltaX: 30, deltaY: 40 });
+    fireWheel(p, { ctrlKey: true, deltaY: -20 });
+    p.currIndex = 1;
+    p.emit('change');
+
+    expect(hoisted.rafCallbacks.size).toBe(0);
+    flushRaf();
+    expect(p.panCalls).toEqual([]);
+    expect(p.zoomCalls).toEqual([]);
+    expect(p.callOrder).toEqual([]);
+  });
+
+  it('cancels pending rAF on close and ignores wheel after close', async () => {
+    const { p, handle } = await openWheelPreview();
+    fireWheel(p, { deltaX: 30, deltaY: 40 });
+    fireWheel(p, { ctrlKey: true, deltaY: -20 });
+    expect(hoisted.rafCallbacks.size).toBe(1);
+
+    handle.close();
+    expect(hoisted.rafCallbacks.size).toBe(0);
+    flushRaf();
+    expect(p.panCalls).toEqual([]);
+    expect(p.zoomCalls).toEqual([]);
+
+    fireWheel(p, { ctrlKey: true, deltaY: -30 });
+    fireWheel(p, { deltaX: 10, deltaY: 20 });
+    flushRaf();
+    expect(hoisted.rafCallbacks.size).toBe(0);
+    expect(p.panCalls).toEqual([]);
+    expect(p.zoomCalls).toEqual([]);
+  });
+
+  it('steps zoom from toolbar handle calls at viewport center and reports percentages on zoomPanUpdate', async () => {
+    const { p, handle, zoomPercents } = await openWheelPreview();
+    p.currSlide.currZoomLevel = 0.5;
+    p.emit('zoomPanUpdate');
+    expect(zoomPercents.at(-1)).toBe(50);
+
+    handle.zoomIn();
+    expect(p.currSlide.currZoomLevel).toBeCloseTo(0.625, 6);
+    expect(zoomPercents.at(-1)).toBe(63);
+
+    handle.zoomOut();
+    expect(p.currSlide.currZoomLevel).toBeCloseTo(0.5, 6);
+
+    p.currSlide.currZoomLevel = 1.5;
+    handle.resetZoom();
+    expect(p.currSlide.currZoomLevel).toBe(0.5);
+    expect(zoomPercents.at(-1)).toBe(50);
+
+    for (const call of p.zoomCalls.slice(-3)) {
+      expect(call.duration).toBe(200);
+      expect(call.point).toEqual({ x: 640, y: 400 });
+    }
   });
 });

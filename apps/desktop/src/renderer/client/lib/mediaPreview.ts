@@ -20,6 +20,7 @@ export interface ImagePreviewOptions {
   onOpen?: () => void;
   onClose: () => void;
   onSlideChange?: (index: number) => void;
+  onZoomChange?: (percent: number) => void;
   onImageContextMenu?: (pos: { x: number; y: number }) => void;
 }
 
@@ -27,6 +28,9 @@ export interface ImagePreviewHandle {
   close: () => void;
   currentIndex: () => number;
   currentSrc: () => string | null;
+  zoomIn: () => void;
+  zoomOut: () => void;
+  resetZoom: () => void;
 }
 
 interface ResolvedImage {
@@ -134,6 +138,9 @@ function clipThumbBounds(bounds: Bounds | undefined, element: HTMLElement | unde
 }
 
 const ARROW_BUTTON_WIDTH_PX = 75;
+const BUTTON_ZOOM_STEP = 1.25;
+const LINE_DELTA_PX = 18;
+const PINCH_ZOOM_GAIN = 0.005;
 
 export function previewPadding(
   read: (name: string) => string,
@@ -165,6 +172,49 @@ export function openImagePreview(opts: ImagePreviewOptions): ImagePreviewHandle 
 
   const revokeAll = () => {
     for (const r of resolved) if (r?.objectUrl) URL.revokeObjectURL(r.objectUrl);
+  };
+
+  const notifyZoom = () => {
+    const slide = pswp?.currSlide;
+    if (slide) opts.onZoomChange?.(Math.round(slide.currZoomLevel * 100));
+  };
+
+  let wheelRaf: number | null = null;
+  let pendingPanX = 0;
+  let pendingPanY = 0;
+  let pendingZoomDeltaY = 0;
+  let pendingZoomPoint: { x: number; y: number } | null = null;
+
+  const cancelWheelBatch = () => {
+    if (wheelRaf !== null) cancelAnimationFrame(wheelRaf);
+    wheelRaf = null;
+    pendingPanX = 0;
+    pendingPanY = 0;
+    pendingZoomDeltaY = 0;
+    pendingZoomPoint = null;
+  };
+
+  const flushWheelBatch = () => {
+    wheelRaf = null;
+    const panX = pendingPanX;
+    const panY = pendingPanY;
+    const zoomDeltaY = pendingZoomDeltaY;
+    const zoomPoint = pendingZoomPoint;
+    pendingPanX = 0;
+    pendingPanY = 0;
+    pendingZoomDeltaY = 0;
+    pendingZoomPoint = null;
+    if (done || !pswp?.currSlide) return;
+    const { currSlide } = pswp;
+    if (panX !== 0 || panY !== 0) {
+      if (currSlide.isPannable()) {
+        pswp.animations.stopAllPan();
+        currSlide.panTo(currSlide.pan.x - panX, currSlide.pan.y - panY);
+      }
+    }
+    if (zoomDeltaY !== 0 && zoomPoint) {
+      currSlide.zoomTo(currSlide.currZoomLevel * Math.exp(-zoomDeltaY * PINCH_ZOOM_GAIN), zoomPoint);
+    }
   };
 
   void (async () => {
@@ -215,7 +265,6 @@ export function openImagePreview(opts: ImagePreviewOptions): ImagePreviewHandle 
       counter: many,
       close: false,
       zoom: false,
-      wheelToZoom: true,
       escKey: true,
       trapFocus: false,
       bgOpacity: 1,
@@ -317,6 +366,8 @@ export function openImagePreview(opts: ImagePreviewOptions): ImagePreviewHandle 
     pswp.on('change', () => {
       updateCaption();
       if (!pswp) return;
+      cancelWheelBatch();
+      notifyZoom();
       const i = pswp.currIndex;
       ensureResolved(i);
       ensureResolved((i - 1 + images.length) % images.length);
@@ -324,6 +375,21 @@ export function openImagePreview(opts: ImagePreviewOptions): ImagePreviewHandle 
       pruneFarSlides(i);
       opts.onSlideChange?.(i);
     });
+    pswp.on('wheel', (ev) => {
+      ev.preventDefault();
+      if (done || !pswp?.currSlide) return;
+      const e = ev.originalEvent;
+      const unitPx = e.deltaMode === 1 ? LINE_DELTA_PX : 1;
+      if (e.ctrlKey) {
+        pendingZoomDeltaY += e.deltaY * unitPx * window.devicePixelRatio;
+        pendingZoomPoint = { x: e.clientX, y: e.clientY };
+      } else {
+        pendingPanX += e.deltaX * unitPx;
+        pendingPanY += e.deltaY * unitPx;
+      }
+      if (wheelRaf === null) wheelRaf = requestAnimationFrame(flushWheelBatch);
+    });
+    pswp.on('zoomPanUpdate', notifyZoom);
     pswp.on('openingAnimationEnd', () => {
       animating = false;
       for (const i of deferredRefresh) pswp?.refreshSlideContent(i);
@@ -352,6 +418,7 @@ export function openImagePreview(opts: ImagePreviewOptions): ImagePreviewHandle 
     });
     pswp.on('destroy', () => {
       done = true;
+      cancelWheelBatch();
       abort.abort();
       openDialogCount.value = Math.max(0, openDialogCount.value - 1);
       revokeAll();
@@ -363,11 +430,30 @@ export function openImagePreview(opts: ImagePreviewOptions): ImagePreviewHandle 
   return {
     close: () => {
       cancelled = true;
+      cancelWheelBatch();
       for (const ctl of resolving.values()) ctl.abort();
       abort.abort();
       if (pswp && !done) pswp.close();
     },
     currentIndex: () => pswp?.currIndex ?? opts.index,
     currentSrc: () => resolved[pswp?.currIndex ?? opts.index]?.src ?? null,
+    zoomIn: () => {
+      const slide = pswp?.currSlide;
+      if (!pswp || !slide) return;
+      slide.zoomTo(slide.currZoomLevel * BUTTON_ZOOM_STEP, pswp.getViewportCenterPoint(), pswp.options.zoomAnimationDuration);
+      notifyZoom();
+    },
+    zoomOut: () => {
+      const slide = pswp?.currSlide;
+      if (!pswp || !slide) return;
+      slide.zoomTo(slide.currZoomLevel / BUTTON_ZOOM_STEP, pswp.getViewportCenterPoint(), pswp.options.zoomAnimationDuration);
+      notifyZoom();
+    },
+    resetZoom: () => {
+      const slide = pswp?.currSlide;
+      if (!pswp || !slide) return;
+      slide.zoomTo(slide.zoomLevels.fit, pswp.getViewportCenterPoint(), pswp.options.zoomAnimationDuration);
+      notifyZoom();
+    },
   };
 }
