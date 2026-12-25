@@ -7,7 +7,6 @@ import { holdCacheLease, holdsCacheLease, markCacheUsed } from './cache-prune';
 import {
   getNativeCacheBase,
   getSeaAssetSource,
-  sanitizeSegment,
   type NativeAssetSource,
 } from './native-assets';
 import {
@@ -62,6 +61,11 @@ function toBuffer(value: ArrayBuffer | ArrayBufferView | Buffer | string): Buffe
 
 function sha256(bytes: Buffer | Uint8Array | string): string {
   return createHash('sha256').update(bytes).digest('hex');
+}
+
+function sanitizeSegment(value: string): string {
+  const sanitized = value.replaceAll(/[^a-zA-Z0-9._-]/g, '_');
+  return sanitized.length > 0 ? sanitized : 'unknown';
 }
 
 function readFileSha256(path: string): string | null {

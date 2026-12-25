@@ -223,7 +223,7 @@ function optionalEnvValue(env: NodeJS.ProcessEnv, key: string): string | null {
   return typeof value === 'string' && value.length > 0 ? value : null;
 }
 
-export function sanitizeSegment(value: string): string {
+function sanitizeSegment(value: string): string {
   const sanitized = value.replaceAll(/[^a-zA-Z0-9._-]/g, '_');
   return sanitized.length > 0 ? sanitized : 'unknown';
 }
