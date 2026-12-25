@@ -95,7 +95,7 @@ function onAct(action: ThreadMenuAction, thread: AppProjectThread): void {
         :class="{ 'is-open': switching }"
         aria-haspopup="dialog"
         :aria-expanded="switching"
-        :title="thread.title"
+        :data-hint="thread.title"
         @click="toggleAnchored($event, 'left')"
       ><span>{{ thread.title }}</span><ThreadMark v-if="thread.status === 'waiting_on_you'" status="waiting_on_you" :label="t('projects.status.waitingOnYou')" /><Icon class="thread-title-chevron" name="chevron-down" /></button>
       <Teleport to="body">

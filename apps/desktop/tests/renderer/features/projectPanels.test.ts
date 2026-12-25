@@ -93,7 +93,7 @@ function type(input: HTMLInputElement | HTMLTextAreaElement, value: string): voi
 const dialog = (): HTMLElement | null => document.querySelector('.ui-dialog');
 
 function rowOf(host: HTMLElement, name: string): HTMLElement {
-  const row = host.querySelector<HTMLElement>(`.dt-row[title="${name}"]`);
+  const row = host.querySelector<HTMLElement>(`.dt-row[data-hint^="${name}"]`);
   if (!row) throw new Error(`No row "${name}"`);
   return row;
 }
@@ -248,7 +248,7 @@ describe('project details', () => {
     await choose(rowOf(host, 'Writer'), 'More', 'Delete');
     await vi.waitFor(() => expect(current.value?.title).toBe('Delete the role “Writer”?'));
     settle(true);
-    await vi.waitFor(() => expect(host.querySelector('.dt-row[title="Writer"]')).toBeNull());
+    await vi.waitFor(() => expect(host.querySelector('.dt-row[data-hint^="Writer"]')).toBeNull());
   });
 
   it('opens a role when asked, also before the project has loaded', async () => {

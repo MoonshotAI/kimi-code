@@ -171,11 +171,11 @@ function openPeer(): void {
     <div class="pm-head">
       <PeerIcon :agent="peerId" :icon="isGroup ? 'tower-report-landed' : 'tower-message-to-several'" tile />
       <span class="pm-dir">{{ directionLabel }}</span>
-      <button v-if="canOpenPeer" type="button" class="pm-name" :title="peerName" @click="openPeer">{{ peerName }}</button>
+      <button v-if="canOpenPeer" type="button" class="pm-name" :data-hint="peerName" @click="openPeer">{{ peerName }}</button>
       <button v-else-if="recipientIds.length > 0" type="button" class="pm-name pm-many" :aria-expanded="namesOpen" @click="namesOpen = !namesOpen">
         <span class="pm-many-text">{{ peerName }}</span><Icon name="chevron-right" />
       </button>
-      <span v-else class="pm-name" :title="peerName">{{ peerName }}</span>
+      <span v-else class="pm-name" :data-hint="peerName">{{ peerName }}</span>
       <span v-if="message.withYourMessage" class="pm-state">{{ t('projects.message.withYourMessage') }}</span>
       <span class="pm-end">
         <span v-if="queuedIds.size > 0" class="pm-queue"><span class="pm-queue-label"><Icon name="tower-queued-message" size="sm" />{{ t('projects.message.queuedCount', { n: queuedIds.size }) }}</span></span>
@@ -194,7 +194,7 @@ function openPeer(): void {
       <div v-for="item in reports" :key="item.id" class="pm-sub" :class="{ 'is-open': openReportIds?.includes(item.id), 'is-marked': highlightId === item.id }" :data-message-id="item.id" :data-block-key="`message:${item.id}`">
         <div class="pm-sub-head" @click="emit('toggleReport', item.id)">
           <PeerIcon :agent="item.threadId" tile />
-          <button type="button" class="pm-name" :title="item.title" @click.stop="emit('openPeer', item.threadId, item.id)">{{ item.title }}</button>
+          <button type="button" class="pm-name" :data-hint="item.title" @click.stop="emit('openPeer', item.threadId, item.id)">{{ item.title }}</button>
           <span class="pm-text">{{ openReportIds?.includes(item.id) ? '' : previewText(item.body) }}</span>
           <button
             type="button"
@@ -208,7 +208,7 @@ function openPeer(): void {
           <Markdown :text="item.body" :open-file="reportResolvers.get(item.id) && bodyLinks.panelOpenFile" :resolve-file-path="reportResolvers.get(item.id)" :resolve-image="reportImages.get(item.id)" />
           <div v-if="item.pins?.length" class="pm-pins" role="group" :aria-label="t('projects.message.pinnedFiles')">
             <Icon class="pm-pins-icon" name="tower-pin-file" size="sm" />
-            <template v-for="pin in item.pins" :key="pin.path"><button v-if="opensPin(pin)" type="button" class="pm-pin" :title="pin.path" @click="openPin(pin)">{{ pin.name }}</button><span v-else class="pm-pin" :title="pin.path">{{ pin.name }}</span></template>
+            <template v-for="pin in item.pins" :key="pin.path"><button v-if="opensPin(pin)" type="button" class="pm-pin" :data-hint="pin.path" :aria-description="pin.path" @click="openPin(pin)">{{ pin.name }}</button><span v-else class="pm-pin" :data-hint="pin.path">{{ pin.name }}</span></template>
           </div>
         </div>
       </div>
@@ -220,7 +220,7 @@ function openPeer(): void {
       </button>
       <div v-if="message.report?.pins?.length" class="pm-pins" role="group" :aria-label="t('projects.message.pinnedFiles')">
         <Icon class="pm-pins-icon" name="tower-pin-file" size="sm" />
-        <template v-for="pin in message.report?.pins" :key="pin.path"><button v-if="opensPin(pin)" type="button" class="pm-pin" :title="pin.path" @click="openPin(pin)">{{ pin.name }}</button><span v-else class="pm-pin" :title="pin.path">{{ pin.name }}</span></template>
+        <template v-for="pin in message.report?.pins" :key="pin.path"><button v-if="opensPin(pin)" type="button" class="pm-pin" :data-hint="pin.path" :aria-description="pin.path" @click="openPin(pin)">{{ pin.name }}</button><span v-else class="pm-pin" :data-hint="pin.path">{{ pin.name }}</span></template>
       </div>
     </template>
   </div>

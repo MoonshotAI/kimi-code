@@ -101,7 +101,7 @@ function choose(next: string): void {
           v-for="tool in shown"
           :key="tool.name"
           :model-value="isOn(tool.name)"
-          :title="tool.description ? `${tool.name}\n${tool.description}` : tool.name"
+          :data-hint="tool.description ? `${tool.name}\n${tool.description}` : tool.name"
           :data-tool="tool.name"
           @update:model-value="emit('change', withTool(value, tool.name, names))"
         >

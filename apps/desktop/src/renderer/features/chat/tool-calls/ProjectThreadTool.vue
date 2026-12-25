@@ -203,7 +203,7 @@ function openThread(id: string): void {
           :class="{ 'is-gone': row.gone }"
           :type="row.opens ? 'button' : undefined"
           :aria-label="row.label"
-          :title="row.title"
+          :data-hint="row.title"
           @click="row.opens && row.id !== undefined && openThread(row.id)"
         >
           <PeerIcon :agent="row.id" tile aria-hidden="true" />

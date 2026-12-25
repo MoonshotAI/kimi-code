@@ -174,7 +174,7 @@ onMounted(prepare);
           </div>
           <div v-if="open === group.kind" class="inside">
             <div v-for="item in group.items" :key="item.id" class="item" :data-worktree="item.id">
-              <span class="ps-title" :title="nameOf(item)">{{ nameOf(item) }}</span>
+              <span class="ps-title" :data-hint="nameOf(item)">{{ nameOf(item) }}</span>
               <span class="ps-size">{{ sizeText(item.sizeBytes) }}</span>
               <span v-if="checks[item.id]!.uncommittedFiles.length > 0" class="files">
                 <code v-for="file in checks[item.id]!.uncommittedFiles" :key="file" class="ps-code">{{ file }}</code>

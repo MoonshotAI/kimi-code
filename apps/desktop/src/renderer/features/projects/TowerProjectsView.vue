@@ -210,7 +210,7 @@ watch(() => archive.value && archived.value.length === 0 && query.value === '', 
             class="sort"
             :class="{ on: sortOpen }"
             :aria-label="`${t('sidebar.sortProjects')}: ${t(ORDER_LABELS[orders.pageOrder])}`"
-            :title="t('sidebar.sortProjects')"
+            :data-hint="t('sidebar.sortProjects')"
             aria-haspopup="menu"
             :aria-expanded="sortOpen"
             @click.stop="toggleSort"

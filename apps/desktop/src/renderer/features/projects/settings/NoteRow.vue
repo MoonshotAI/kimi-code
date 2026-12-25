@@ -14,7 +14,7 @@ const status = computed(() => {
 
 <template>
   <button type="button" class="note" :data-note="file">
-    <b :title="file">{{ file }}</b>
+    <b :data-hint="file">{{ file }}</b>
     <span class="first">{{ firstLine || t('projectSettings.memory.emptyNote') }}</span>
     <span class="when" :class="{ 'is-new': changed && !unsaved }">{{ status }}</span>
     <Icon name="chevron-right" size="sm" />

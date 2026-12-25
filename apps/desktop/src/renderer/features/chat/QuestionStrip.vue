@@ -131,14 +131,14 @@ function onKeydown(event: KeyboardEvent): void {
       <template #head>
         <PeerIcon :agent="current.threadId" tile />
         <span class="qs-dir">{{ t('projects.message.from') }}</span>
-        <button type="button" class="qs-thread" :title="current.title" @click="emit('openThread', current.threadId, false)">{{ current.title }}</button>
+        <button type="button" class="qs-thread" :data-hint="current.title" @click="emit('openThread', current.threadId, false)">{{ current.title }}</button>
         <span class="qs-space" />
         <IconButton size="sm" :label="t('projects.question.collapse')" :tooltip="t('projects.question.collapse')" @click="collapse"><Icon name="chevron-down" size="sm" /></IconButton>
       </template>
     </ProjectQuestionCard>
     <div v-else class="qs-card" role="group" :aria-label="current.title">
       <div class="qs-from">
-        <button type="button" class="qs-thread" :title="current.title" @click="emit('openThread', current.threadId, false)">{{ current.title }}</button>
+        <button type="button" class="qs-thread" :data-hint="current.title" @click="emit('openThread', current.threadId, false)">{{ current.title }}</button>
         <span class="qs-space" />
         <template v-if="count > 1">
           <span class="qs-of" role="status">{{ t('projects.question.ofTotal', { current: at + 1, total: count }) }}</span>

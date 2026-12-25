@@ -222,7 +222,7 @@ useBackStep(() => props.open, leave);
         <h2>{{ title }}</h2>
         <div class="who">
           <RoleIcon :icon="draft.icon" :color="draft.color" :size="16" />
-          <span :class="{ 'is-unnamed': !draft.name.trim() }" :title="draft.name">{{ draft.name.trim() || t('projectDetails.roleDialog.noName') }}</span>
+          <span :class="{ 'is-unnamed': !draft.name.trim() }" :data-hint="draft.name">{{ draft.name.trim() || t('projectDetails.roleDialog.noName') }}</span>
         </div>
         <button
           v-for="id in PART_IDS"
@@ -236,7 +236,7 @@ useBackStep(() => props.open, leave);
         >
           <Icon :name="PARTS[id].icon" size="md" />
           <span>{{ t(`projectDetails.roleDialog.parts.${id}`) }}</span>
-          <i v-if="hasConflict(id)" class="mark" role="img" :aria-label="t('projectDetails.roleDialog.changedElsewhere')" :title="t('projectDetails.roleDialog.changedElsewhere')" />
+          <i v-if="hasConflict(id)" class="mark" role="img" :aria-label="t('projectDetails.roleDialog.changedElsewhere')" :data-hint="t('projectDetails.roleDialog.changedElsewhere')" />
         </button>
       </nav>
       <div class="main">

@@ -153,7 +153,7 @@ onMounted(async () => {
               @update:model-value="toggle(item.threadId)"
             />
             <button type="button" class="ps-main ps-disclosure" @click="open = open === item.threadId ? null : item.threadId">
-              <span class="ps-title name" :title="item.title">{{ item.title }}</span>
+              <span class="ps-title name" :data-hint="item.title">{{ item.title }}</span>
               <span class="ps-hint">
                 {{ t('projectWorktrees.merge.counts', { commits: count('commits', item.commits), files: count('files', item.filesChanged) }) }}
               </span>

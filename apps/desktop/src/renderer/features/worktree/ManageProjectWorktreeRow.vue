@@ -27,7 +27,7 @@ const statusText = computed(() =>
 <template>
   <div class="project-worktree" :data-path="worktree.path">
     <div class="main">
-      <div class="title" :title="worktree.path">{{ title }}</div>
+      <div class="title" :data-hint="`${title}\n${worktree.path}`">{{ title }}</div>
       <div class="branch" :class="{ 'is-text': spare }">{{ under }}</div>
     </div>
     <span class="status" :class="{ 'is-waiting': waiting }"><Spinner v-if="status?.busy" size="xs" />{{ statusText }}</span>

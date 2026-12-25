@@ -77,7 +77,7 @@ function onPointerEnd(event: PointerEvent): void {
     <span
       ref="track"
       class="tr-track"
-      :title="levels.map((level) => levelText(t, level)).join(' · ')"
+      :data-hint="levels.map((level) => levelText(t, level)).join(' · ')"
       @pointerdown="onPointerDown"
       @pointermove="follow"
       @pointerup="onPointerEnd"

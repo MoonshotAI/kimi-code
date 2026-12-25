@@ -25,7 +25,7 @@ const under = computed(() => {
 <template>
   <div class="worktree" :data-worktree="worktree.id">
     <div class="ps-main">
-      <div class="ps-title" :title="worktreeTitle(worktree, t)">{{ worktreeTitle(worktree, t) }}</div>
+      <div class="ps-title" :data-hint="worktreeTitle(worktree, t)">{{ worktreeTitle(worktree, t) }}</div>
       <div class="under" :class="{ 'is-branch': !spare }">{{ under }}</div>
     </div>
     <span class="ps-status" :class="{ 'is-you': status.waiting }">

@@ -256,7 +256,7 @@ defineExpose({ startRename });
             @keydown.esc.stop.prevent="finishRename(false)"
             @blur="finishRename(true)"
           >
-          <span v-else class="project-name" :title="newsText(project) || undefined" @dblclick.stop="startRename(project.id)">{{ project.name }}</span>
+          <span v-else class="project-name" :data-hint="[project.name, newsText(project)].filter(Boolean).join('\n')" @dblclick.stop="startRename(project.id)">{{ project.name }}</span>
           <span v-if="newsText(project)" class="project-news" role="img" :aria-label="newsText(project)">
             <span v-if="project.waiting > 1" class="project-news-count">{{ project.waiting }}</span>
             <span class="project-news-dot"><StatusDot status="unread" /></span>
