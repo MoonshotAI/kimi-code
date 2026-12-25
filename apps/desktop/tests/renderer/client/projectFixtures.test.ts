@@ -2,11 +2,11 @@ import {
   listSessionThreadsResponseSchema,
   projectDetailSchema,
   projectUsageSchema,
-} from '../../kap-server/src/protocol/rest-project';
+} from '@moonshot-ai/kap-server/protocol/rest-project';
 import {
   listProjectScriptsResponseSchema,
   projectWorktreesResponseSchema,
-} from '../../kap-server/src/protocol/rest-project-worktree';
+} from '@moonshot-ai/kap-server/protocol/rest-project-worktree';
 import { describe, expect, it } from 'vitest';
 import type { AppEvent } from '../../../src/renderer/core/api';
 import { snakeKeys } from '../../../src/renderer/core/lib';
@@ -17,7 +17,7 @@ import {
   PROJECT_FIXTURE_ID,
   PROJECT_FIXTURE_SESSION_ID,
   projectFixtures,
-} from '../src/testing';
+} from '../../../src/renderer/client/testing';
 
 describe('project fixtures', () => {
   it('describe the mockup project: 128 threads in every status, 42 files, 4 roles', () => {

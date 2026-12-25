@@ -8,9 +8,9 @@ import {
 } from '../../../src/renderer/client/stores';
 import { handleProjectPushEvent } from '../../../src/renderer/client/composables';
 import { createFakeKimiWebApi, createFakeProjects, type FakeProjects } from '../../../src/renderer/client/testing';
-import DeleteProjectDialog from '../src/projects/DeleteProjectDialog.vue';
-import ProjectSettings from '../src/projects/ProjectSettings.vue';
-import { clearProjectDrafts } from '../src/projects/settings/drafts';
+import DeleteProjectDialog from '../../../src/renderer/features/projects/DeleteProjectDialog.vue';
+import ProjectSettings from '../../../src/renderer/features/projects/ProjectSettings.vue';
+import { clearProjectDrafts } from '../../../src/renderer/features/projects/settings/drafts';
 import { cleanup, containing, msg, press, render, screen, settle, textOf, type Rendered } from './helpers/dom';
 import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 import { projectWorktreeActions } from '../../../src/renderer/client/composables/projectWorktreeActions';

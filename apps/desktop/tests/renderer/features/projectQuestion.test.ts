@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { UIQuestion } from '../../../src/renderer/core/client/types';
-import { answerRecord, questionDraft, replyToQuestion } from '../src/projects/projectQuestion';
+import { answerRecord, questionDraft, replyToQuestion } from '../../../src/renderer/features/projects/projectQuestion';
 
 const asked: UIQuestion = {
   questionId: 'q1',

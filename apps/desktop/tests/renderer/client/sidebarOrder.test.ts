@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia } from 'pinia';
-import { sortProjects, useSidebarOrderStore, type SortableProject } from '../src/stores/sidebarOrder';
+import { sortProjects, useSidebarOrderStore, type SortableProject } from '../../../src/renderer/client/stores/sidebarOrder';
 
 const day = (n: number): string => `2026-12-${String(n).padStart(2, '0')}T00:00:00.000Z`;
 const LIST: SortableProject[] = [

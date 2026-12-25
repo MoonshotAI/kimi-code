@@ -12,12 +12,12 @@ import {
   projectFileFixture,
 } from '../../../src/renderer/client/testing';
 import { createKimiWebApi, DaemonApiError, type AppProjectFile, type KimiWebApi } from '../../../src/renderer/core/api';
-import { reloadDetailsViews, useDetailsView } from '../src/projects/detailsView';
-import { formatDay, formatSize, itemOfEntry, itemOfFile, metaOf, previewKind, type FileItem } from '../src/projects/fileItems';
-import { previewLines } from '../src/projects/filePreviews';
-import { shortenMiddle } from '../src/projects/middleName';
-import FileThumb from '../src/projects/FileThumb.vue';
-import ProjectDetailsPane from '../src/projects/ProjectDetailsPane.vue';
+import { reloadDetailsViews, useDetailsView } from '../../../src/renderer/features/projects/detailsView';
+import { formatDay, formatSize, itemOfEntry, itemOfFile, metaOf, previewKind, type FileItem } from '../../../src/renderer/features/projects/fileItems';
+import { previewLines } from '../../../src/renderer/features/projects/filePreviews';
+import { shortenMiddle } from '../../../src/renderer/features/projects/middleName';
+import FileThumb from '../../../src/renderer/features/projects/FileThumb.vue';
+import ProjectDetailsPane from '../../../src/renderer/features/projects/ProjectDetailsPane.vue';
 import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 
 Blob.prototype.text ??= function text(this: Blob): Promise<string> {

@@ -4,8 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session, WorkspaceGroup } from '../../../src/renderer/core/client/types';
 import { sessionViewsStore, sessionsStore, sidebarOrderStore, workspacesStore } from '../../../src/renderer/client/stores';
 import { createKimiI18n } from '../../../src/renderer/i18n';
-import { startSessionRowDrag, useRowReorder } from '../src/composables/useSessionDrag';
-import { useSessionSorting } from '../src/sidebar/useSessionSorting';
+import { startSessionRowDrag, useRowReorder } from '../../../src/renderer/features/composables/useSessionDrag';
+import { useSessionSorting } from '../../../src/renderer/features/sidebar/useSessionSorting';
 
 const day = (n: number): string => `2026-12-0${n}T00:00:00.000Z`;
 const session = (id: string, title: string, updated: number, over: Partial<Session> = {}): Session =>

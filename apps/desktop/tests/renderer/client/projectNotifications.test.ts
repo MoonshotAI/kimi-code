@@ -7,14 +7,14 @@ import type {
   AppProjectThreadStatus,
   AppQuestionRequest,
 } from '../../../src/renderer/core/api';
-import { initClientApi, resetClientApi } from '../src/client/api';
-import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
-import { useInteractionNotifications } from '../src/composables/useInteractionNotifications';
-import { createProjectNotifications, THREAD_NOTICE_DELAY_MS } from '../src/composables/useProjectNotifications';
-import { resetProjectPanes, useProjectPane } from '../src/composables/useProjectPane';
-import { useSessionSelection } from '../src/composables/useSessionSelection';
-import { notificationsStore } from '../src/stores/notifications';
-import { sessionsStore } from '../src/stores/sessions';
+import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
+import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
+import { useInteractionNotifications } from '../../../src/renderer/client/composables/useInteractionNotifications';
+import { createProjectNotifications, THREAD_NOTICE_DELAY_MS } from '../../../src/renderer/client/composables/useProjectNotifications';
+import { resetProjectPanes, useProjectPane } from '../../../src/renderer/client/composables/useProjectPane';
+import { useSessionSelection } from '../../../src/renderer/client/composables/useSessionSelection';
+import { notificationsStore } from '../../../src/renderer/client/stores/notifications';
+import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 import {
   appSession,
   createFakeKimiWebApi,
@@ -23,7 +23,7 @@ import {
   PROJECT_FIXTURE_ID,
   PROJECT_FIXTURE_SESSION_ID as SID,
   projectThreadFixture,
-} from '../src/testing';
+} from '../../../src/renderer/client/testing';
 import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 
 type Notice = Parameters<ReturnType<typeof notificationsStore>['notify']>[0];

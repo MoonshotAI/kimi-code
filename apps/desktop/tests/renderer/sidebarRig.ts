@@ -188,7 +188,8 @@ export function entries(menu: HTMLElement): string[] {
 
 export async function choose(menu: HTMLElement, name: string): Promise<void> {
   await nextMillisecond();
-  within(menu).getByRole('menuitem', { name }).click();
+  const sortOrder = within(menu).queryAllByRole('menuitemradio', { name })[0];
+  (sortOrder ?? within(menu).getByRole('menuitem', { name })).click();
   await settle();
 }
 

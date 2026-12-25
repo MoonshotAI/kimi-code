@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from 'vitest';
 import type { AppProjectThread, SessionTask } from '../../../src/renderer/core/api';
-import { projectRequestThread } from '../src/composables/projectRequests';
-import { tasksStore } from '../src/stores/tasks';
+import { projectRequestThread } from '../../../src/renderer/client/composables/projectRequests';
+import { tasksStore } from '../../../src/renderer/client/stores/tasks';
 import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 
 afterEach(() => { projectActions().resetProjects(); tasksStore().resetTasks(); });

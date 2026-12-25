@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { effectScope, nextTick, ref } from 'vue';
 import type { AppSession } from '../../../src/renderer/core/api';
-import { initClientApi, resetClientApi } from '../src/client/api';
-import { usePanelTabs } from '../src/composables/usePanelTabs';
-import { openProjectThread, resetProjectPanes, useProjectPane } from '../src/composables/useProjectPane';
-import { destroyPanelBtwTab, type PanelStorage } from '../src/panel/panelPersistence';
-import { filesStore } from '../src/stores/files';
-import { sessionsStore } from '../src/stores/sessions';
-import { appSession, createFakeKimiWebApi, memoryStorage, projectThreadFixture } from '../src/testing';
+import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
+import { usePanelTabs } from '../../../src/renderer/client/composables/usePanelTabs';
+import { openProjectThread, resetProjectPanes, useProjectPane } from '../../../src/renderer/client/composables/useProjectPane';
+import { destroyPanelBtwTab, type PanelStorage } from '../../../src/renderer/client/panel/panelPersistence';
+import { filesStore } from '../../../src/renderer/client/stores/files';
+import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
+import { appSession, createFakeKimiWebApi, memoryStorage, projectThreadFixture } from '../../../src/renderer/client/testing';
 import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 
 const KEY = 'kimi-web.panel-tabs.v1:';

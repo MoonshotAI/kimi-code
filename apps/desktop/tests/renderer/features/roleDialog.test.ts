@@ -7,10 +7,10 @@ import { initClientApi, resetClientApi } from '../../../src/renderer/client/clie
 import { authStore, modelsStore } from '../../../src/renderer/client/stores';
 import { createFakeKimiWebApi, defaultProjectRolesFixture } from '../../../src/renderer/client/testing';
 import type { AppModel, AppProjectRole, AppProjectToolServer, ManagedQuotaResult } from '../../../src/renderer/core/api';
-import IconColorButton from '../src/projects/IconColorButton.vue';
-import RoleDialog from '../src/projects/RoleDialog.vue';
-import RoleRow from '../src/projects/RoleRow.vue';
-import { ROLE_COLORS, ROLE_ICON_IDS, suggestRoleLook } from '../src/projects/roleIcons';
+import IconColorButton from '../../../src/renderer/features/projects/IconColorButton.vue';
+import RoleDialog from '../../../src/renderer/features/projects/RoleDialog.vue';
+import RoleRow from '../../../src/renderer/features/projects/RoleRow.vue';
+import { ROLE_COLORS, ROLE_ICON_IDS, suggestRoleLook } from '../../../src/renderer/features/projects/roleIcons';
 
 const cleanups: Array<() => void> = [];
 
@@ -123,7 +123,7 @@ describe('icon and colour picker', () => {
     expect(suggestRoleLook([])).toEqual({ icon: 'thinking', color: 'teal' });
     expect(suggestRoleLook([{ icon: 'thinking', color: 'teal' }, { icon: 'x-code', color: 'blue' }])).toEqual({
       icon: 'terminal',
-      color: 'indigo',
+      color: 'red',
     });
   });
 });

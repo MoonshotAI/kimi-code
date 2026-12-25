@@ -30,11 +30,11 @@ import {
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { z } from 'zod';
 
-import { DaemonKimiWebApi } from '../src/api/daemon/client';
-import { DaemonApiError, projectUploadLimit } from '../src/api/errors';
-import { toAppEvent, toWorktreeList } from '../src/api/daemon/mappers';
-import type { UpdateProjectInput, UpdateProjectThreadInput } from '../src/api/types';
-import { conversationToTurns } from '../src/client/conversationToTurns';
+import { DaemonKimiWebApi } from '../../../src/renderer/core/api/daemon/client';
+import { DaemonApiError, projectUploadLimit } from '../../../src/renderer/core/api/errors';
+import { toAppEvent, toWorktreeList } from '../../../src/renderer/core/api/daemon/mappers';
+import type { UpdateProjectInput, UpdateProjectThreadInput } from '../../../src/renderer/core/api/types';
+import { conversationToTurns } from '../../../src/renderer/core/client/conversationToTurns';
 
 const AT = '2026-12-24T10:00:00.000Z';
 const fetchMock = vi.fn<typeof fetch>();
@@ -112,6 +112,7 @@ const detail: z.input<typeof projectDetailSchema> = {
   instructions: 'Be brief',
   memory: [{ file: 'MEMORY.md', is_index: true, size: 3, updated_at: AT }],
   outputs: [{ id: 'o1', name: 'a.md', path: '/a.md', size: 1, mime_type: 'text/markdown', thread_id: 't1', updated_at: AT }],
+  pins: [{ id: 'pin1', name: 'report.md', path: '/wt/1/report.md', kind: 'file', note: 'The answer', thread_id: 't1', pinned_at: AT, size: 2, mime_type: 'text/markdown', child_count: 0, missing: false }],
   roles: [
     { id: 'reviewer', name: 'Reviewer', file: 'reviewer.md', description: '', when_to_use: 'Second look', icon: 'x-eye', color: 'violet', disallowed_tools: ['Write'], models: [{ model: 'm1', from: 'low', to: 'high' }], model: 'm1', thinking: 'high', access: { off: ['web'], servers: { my_server: ['read_it'] }, new_servers: false }, prompt: 'Read', raw: '', updated_at: AT },
   ],
@@ -177,6 +178,7 @@ describe('project responses', () => {
       instructions: 'Be brief',
       memory: [{ file: 'MEMORY.md', isIndex: true, size: 3, updatedAt: AT }],
       outputs: [{ id: 'o1', name: 'a.md', path: '/a.md', size: 1, mimeType: 'text/markdown', threadId: 't1', updatedAt: AT }],
+      pins: [{ id: 'pin1', name: 'report.md', path: '/wt/1/report.md', kind: 'file', note: 'The answer', threadId: 't1', pinnedAt: AT, size: 2, mimeType: 'text/markdown', childCount: 0, missing: false }],
       roles: [
         { id: 'reviewer', name: 'Reviewer', file: 'reviewer.md', description: '', whenToUse: 'Second look', icon: 'x-eye', color: 'violet', disallowedTools: ['Write'], models: [{ model: 'm1', from: 'low', to: 'high' }], model: 'm1', thinking: 'high', access: { off: ['web'], servers: { my_server: ['read_it'] }, newServers: false }, prompt: 'Read', raw: '', updatedAt: AT },
       ],

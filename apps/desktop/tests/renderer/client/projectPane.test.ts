@@ -1,19 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ref } from 'vue';
-import { initClientApi, resetClientApi } from '../src/client/api';
+import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import {
   dropRemovedThreads,
   projectPaneReveal,
   resetProjectPanes,
   useProjectPane,
-} from '../src/composables/useProjectPane';
-import { destroyPanelContext } from '../src/panel/panelPersistence';
+} from '../../../src/renderer/client/composables/useProjectPane';
+import { destroyPanelContext } from '../../../src/renderer/client/panel/panelPersistence';
 import {
   createFakeKimiWebApi,
   createFakeProjects,
   memoryStorage,
   PROJECT_FIXTURE_SESSION_ID,
-} from '../src/testing';
+} from '../../../src/renderer/client/testing';
 import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 
 const KEY = 'kimi-web.project-pane.v1:s1';

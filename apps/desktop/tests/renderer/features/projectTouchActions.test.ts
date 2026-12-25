@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
-const source = fileURLToPath(new URL('../src/', import.meta.url));
+const source = fileURLToPath(new URL('../../../src/renderer/features/', import.meta.url));
 const files = [
   ...readdirSync(`${source}projects`, { recursive: true, encoding: 'utf8' }).map((name) => `projects/${name}`),
   'sidebar/ProjectRows.vue',

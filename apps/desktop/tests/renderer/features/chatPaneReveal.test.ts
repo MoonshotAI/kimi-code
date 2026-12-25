@@ -31,7 +31,7 @@ vi.mock('../../../src/renderer/client/client', async () => {
 });
 
 import type { ChatTurn } from '../../../src/renderer/core/client/types';
-import ChatPane from '../src/chat/ChatPane.vue';
+import ChatPane from '../../../src/renderer/features/chat/ChatPane.vue';
 import { cleanup, render, settle } from './helpers/dom';
 
 const FULL = 'Welcome to **Launch**. What would you like to tackle first?';

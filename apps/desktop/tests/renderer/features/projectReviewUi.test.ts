@@ -11,14 +11,14 @@ import { createKimiI18n } from '../../../src/renderer/i18n';
 
 vi.mock('../../../src/renderer/markdown', () => ({ Markdown: { props: ['text'], template: '<div>{{ text }}</div>' } }));
 
-import QuestionStrip from '../src/chat/QuestionStrip.vue';
-import type { WaitingThreadQuestion } from '../src/chat/threadInteraction';
-import { assistantRenderBlocks } from '../src/chatTurnRendering';
-import MemoryEditor from '../src/projects/MemoryEditor.vue';
-import InstructionsSection from '../src/projects/InstructionsSection.vue';
-import ProjectDetailsPane from '../src/projects/ProjectDetailsPane.vue';
-import ProjectSettings from '../src/projects/ProjectSettings.vue';
-import { clearProjectDrafts } from '../src/projects/settings/drafts';
+import QuestionStrip from '../../../src/renderer/features/chat/QuestionStrip.vue';
+import type { WaitingThreadQuestion } from '../../../src/renderer/features/chat/threadInteraction';
+import { assistantRenderBlocks } from '../../../src/renderer/features/chatTurnRendering';
+import MemoryEditor from '../../../src/renderer/features/projects/MemoryEditor.vue';
+import InstructionsSection from '../../../src/renderer/features/projects/InstructionsSection.vue';
+import ProjectDetailsPane from '../../../src/renderer/features/projects/ProjectDetailsPane.vue';
+import ProjectSettings from '../../../src/renderer/features/projects/ProjectSettings.vue';
+import { clearProjectDrafts } from '../../../src/renderer/features/projects/settings/drafts';
 import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 
 const cleanups: (() => void)[] = [];

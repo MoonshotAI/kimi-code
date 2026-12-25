@@ -12,18 +12,18 @@ import {
   projectWorktreeFixture,
   type FakeProjects,
 } from '../../../src/renderer/client/testing';
-import DeleteThreadsDialog from '../src/projects/DeleteThreadsDialog.vue';
-import DeleteThreadsDialogHost from '../src/projects/DeleteThreadsDialogHost.vue';
-import DiskFullCard from '../src/projects/DiskFullCard.vue';
-import FreeSpaceDialog from '../src/projects/FreeSpaceDialog.vue';
-import MergeCard from '../src/projects/MergeCard.vue';
-import ProjectSettings from '../src/projects/ProjectSettings.vue';
-import RemoveWorktreeDialog from '../src/projects/RemoveWorktreeDialog.vue';
-import ScriptEditDialog from '../src/projects/ScriptEditDialog.vue';
-import ScriptReviewDialog from '../src/projects/ScriptReviewDialog.vue';
-import { requestThreadDeletion, threadDeletionRequest } from '../src/projects/threadDeletion';
-import { worktreeStatus } from '../src/projects/settings/worktreeView';
-import WorktreesPanel from '../src/settings/WorktreesPanel.vue';
+import DeleteThreadsDialog from '../../../src/renderer/features/projects/DeleteThreadsDialog.vue';
+import DeleteThreadsDialogHost from '../../../src/renderer/features/projects/DeleteThreadsDialogHost.vue';
+import DiskFullCard from '../../../src/renderer/features/projects/DiskFullCard.vue';
+import FreeSpaceDialog from '../../../src/renderer/features/projects/FreeSpaceDialog.vue';
+import MergeCard from '../../../src/renderer/features/projects/MergeCard.vue';
+import ProjectSettings from '../../../src/renderer/features/projects/ProjectSettings.vue';
+import RemoveWorktreeDialog from '../../../src/renderer/features/projects/RemoveWorktreeDialog.vue';
+import ScriptEditDialog from '../../../src/renderer/features/projects/ScriptEditDialog.vue';
+import ScriptReviewDialog from '../../../src/renderer/features/projects/ScriptReviewDialog.vue';
+import { requestThreadDeletion, threadDeletionRequest } from '../../../src/renderer/features/projects/threadDeletion';
+import { worktreeStatus } from '../../../src/renderer/features/projects/settings/worktreeView';
+import WorktreesPanel from '../../../src/renderer/features/settings/WorktreesPanel.vue';
 import { cleanup, msg, render, screen, settle, textOf } from './helpers/dom';
 import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 import { projectWorktreeActions } from '../../../src/renderer/client/composables/projectWorktreeActions';

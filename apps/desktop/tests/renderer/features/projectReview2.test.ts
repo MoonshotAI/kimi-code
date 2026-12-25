@@ -22,7 +22,7 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
   };
 });
 
-vi.mock('../src/composer/Composer.vue', async () => {
+vi.mock('../../../src/renderer/features/composer/Composer.vue', async () => {
   const vue = await import('vue');
   return { default: vue.defineComponent({ setup: (_, { expose }) => { expose({ focus: () => {}, anyPopupOpen: false }); return () => vue.h('div'); } }) };
 });
@@ -36,13 +36,13 @@ import { initClientApi, resetClientApi } from '../../../src/renderer/client/clie
 import { approvalsStore, projectNewsStore, projectsStore, sessionsStore, tasksStore } from '../../../src/renderer/client/stores';
 import { atlasProjectFixture, createFakeKimiWebApi } from '../../../src/renderer/client/testing';
 import { createKimiI18n } from '../../../src/renderer/i18n';
-import ChatPane from '../src/chat/ChatPane.vue';
-import ProjectThreadTool from '../src/chat/tool-calls/ProjectThreadTool.vue';
-import ProjectRows from '../src/sidebar/ProjectRows.vue';
-import { ThreadApprovalCardKey } from '../src/chat/threadInteraction';
-import ThreadMenu from '../src/projects/ThreadMenu.vue';
-import ThreadView from '../src/projects/ThreadView.vue';
-import { waitReasonText } from '../src/projects/threadPresentation';
+import ChatPane from '../../../src/renderer/features/chat/ChatPane.vue';
+import ProjectThreadTool from '../../../src/renderer/features/chat/tool-calls/ProjectThreadTool.vue';
+import ProjectRows from '../../../src/renderer/features/sidebar/ProjectRows.vue';
+import { ThreadApprovalCardKey } from '../../../src/renderer/features/chat/threadInteraction';
+import ThreadMenu from '../../../src/renderer/features/projects/ThreadMenu.vue';
+import ThreadView from '../../../src/renderer/features/projects/ThreadView.vue';
+import { waitReasonText } from '../../../src/renderer/features/projects/threadPresentation';
 import recorded from './fixtures/projectRecorded.json';
 import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 
@@ -111,7 +111,7 @@ describe('messages as the server sends them', () => {
   it('shows a forwarded message without its envelope when the note has a square bracket', () => {
     const thread = recorded.threads.a;
     const { host } = mount(ChatPane, { turns: turnsOf(thread.turns), sessionId: SESSION, threadId: thread.id });
-    expect(words(host.querySelector('.pm-forwarded .pm-bubble'))).toBe('@North Look here please');
+    expect(words(host.querySelector('.pm-forwarded .pm-bubble'))).toBe('North Look here please');
   });
 
   it.each([
