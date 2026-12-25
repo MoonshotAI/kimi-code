@@ -19,7 +19,7 @@ import {
   SESSION_INDEX_SCOPE,
   readSessionIndexEntries,
 } from '#/app/project/projectAlias';
-import { isVisibleToClient } from '#/app/clientKind/clientKind';
+import { isVisibleToClient, listedVisibility, lostProjectId, PROJECT_CHAT_CLIENTS } from '#/app/clientKind/clientKind';
 import { isError2 } from '#/errors';
 import { databaseBaseEnabled } from '#/persistence/configSection';
 import { sqliteErrorType } from '#/persistence/sqliteError';
@@ -65,6 +65,7 @@ import {
 } from './sessionDirectoryGroups';
 import { dirtyMarkSessionIds, markSessionDirty, listDirtyMarks } from './sessionIndexDirtyJournal';
 import {
+  PROJECT_CHAT_FILTER,
   SESSION_COLLECTION,
   SESSION_INDEX_MANIFEST,
   SESSION_INDEX_PROJECTION_LOCK_ID,
@@ -107,7 +108,11 @@ function applySharedQueryFilters(
         : { $in: [...query.projectIds] };
   }
   if (query.includeArchived !== true) filter['archived'] = false;
-  if (query.visibility !== undefined) filter['visibility'] = { $visibleTo: query.visibility };
+  if (query.visibility === undefined) return;
+  const visible = { visibility: { $visibleTo: query.visibility } };
+  filter['$and'] = PROJECT_CHAT_CLIENTS.includes(query.visibility)
+    ? [{ $or: [visible, PROJECT_CHAT_FILTER] }]
+    : [visible, { $nor: [PROJECT_CHAT_FILTER] }];
 }
 
 function matchesSharedQuery(
@@ -121,7 +126,7 @@ function matchesSharedQuery(
     return false;
   }
   if (query.includeArchived !== true && summary.archived) return false;
-  return isVisibleToClient(summary.visibility, query.visibility);
+  return isVisibleToClient(listedVisibility(summary), query.visibility);
 }
 
 type ReadOperation = SessionIndexReadFallbackEvent['operation'];
@@ -878,9 +883,18 @@ export class FileSessionIndex implements ISessionIndex {
     if (queued !== undefined) return queued;
     if (this.unreconciledIds.has(id)) return this.getLegacy(id);
     const cached: unknown = await this.queryStore.get(SESSION_COLLECTION, id);
-    if (isSessionSummaryShape(cached)) return normalizeSessionDirs(cached);
+    if (isSessionSummaryShape(cached)) return this.withProjectId(normalizeSessionDirs(cached));
     const summary = await this.getLegacy(id);
     if (summary !== undefined) this.mirror.record(summary);
+    return summary;
+  }
+
+  /** A release without Tower Projects may have written the row; the session file still names the project. */
+  private async withProjectId(row: SessionSummary): Promise<SessionSummary> {
+    if (!lostProjectId(row)) return row;
+    const summary = await this.getLegacy(row.id);
+    if (summary?.kimiProjectId === undefined) return row;
+    this.mirror.record(summary);
     return summary;
   }
 
@@ -903,7 +917,7 @@ export class FileSessionIndex implements ISessionIndex {
         filter,
         limit: fetchLimit,
       });
-      return page.items.map((item) => normalizeSessionDirs(item));
+      return Promise.all(page.items.map((item) => this.withProjectId(normalizeSessionDirs(item))));
     };
     const raw = await fetchPage(target);
     const visible = raw.filter((summary) => !queuedIds.has(summary.id));

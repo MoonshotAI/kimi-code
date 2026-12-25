@@ -9,6 +9,7 @@ import {
   ISessionIndex,
   isError2,
   isVisibleToClient,
+  listedVisibility,
   visibilityClientKind,
   type Scope,
   type Project,
@@ -69,7 +70,7 @@ export function registerWorkspacesRoutes(app: WorkspaceRouteHost, core: Scope, h
       const hostClientKind = core.accessor.get(IBootstrapService).clientKind;
       const clientKind = visibilityClientKind(callerClientKind(core, req.headers));
       const items = (await core.accessor.get(IProjectService).list()).filter((ws) =>
-        isVisibleToClient(ws.visibility, clientKind),
+        isVisibleToClient(listedVisibility(ws), clientKind),
       );
       const projected = await Promise.all(items.map((ws) => toWireWorkspace(core, ws, clientKind)));
       if (req.query.hosts !== 'include' || hosts === undefined) {
@@ -488,6 +489,7 @@ export async function toWireWorkspace(
     includeArchived: true,
     visibility: clientKind,
   });
+  const visibility = listedVisibility(ws);
   return {
     id: ws.id,
     root: ws.root,
@@ -498,7 +500,7 @@ export async function toWireWorkspace(
     last_opened_at: new Date(ws.lastOpenedAt).toISOString(),
     session_count: sessionCount,
     client_kind: ws.clientKind,
-    visibility: ws.visibility === undefined ? undefined : [...ws.visibility],
+    visibility: visibility === undefined ? undefined : [...visibility],
   };
 }
 

@@ -1,7 +1,7 @@
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { normalizeSessionDirs, sessionWorkDir } from '#/session/workspaceContext/workspaceRoots';
-import { parseClientKind, parseVisibility, visibilityMask, type ClientKind, type VisibilityClientKind } from '#/app/clientKind/clientKind';
+import { lostProjectId, parseClientKind, parseVisibility, visibilityMask, type ClientKind, type VisibilityClientKind } from '#/app/clientKind/clientKind';
 
 import { CHILD_SESSION_KIND, CHILD_SESSION_KIND_KEY, type SessionSummary } from './sessionIndex';
 import { SESSION_INDEX_DIRTY_DIR } from './sessionIndexDirtyJournal';
@@ -381,7 +381,8 @@ export class SessionScanCache {
       cached.meta === stat.meta &&
       cached.mtimeMs === stat.mtimeMs &&
       cached.size === stat.size &&
-      cached.primaryDir === primaryDir
+      cached.primaryDir === primaryDir &&
+      !lostProjectId(cached.summary)
     ) {
       return normalizeSessionDirs(cached.summary);
     }

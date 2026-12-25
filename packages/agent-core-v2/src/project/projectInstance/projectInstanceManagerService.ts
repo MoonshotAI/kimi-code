@@ -152,7 +152,7 @@ export class ProjectInstanceManager implements IProjectInstanceManager {
   }
 
   private async resolveWorkspace(ref: ProjectInstanceRef, clientKind?: ClientKind): Promise<Project> {
-    if ('cwd' in ref) return this.projects.resolveImplicit(ref.cwd, clientKind);
+    if ('cwd' in ref) return this.projects.resolveImplicit(ref.cwd, clientKind, ref.projectChat);
     const workspace = await this.projects.get(ref.workspaceId);
     if (workspace !== undefined) return workspace;
     if (ref.reviveFrom !== undefined) return this.projects.reviveImplicit(ref.workspaceId, ref.reviveFrom);

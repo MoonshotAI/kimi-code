@@ -34,6 +34,7 @@ import {
   IProjectStoreService,
   followSessionLifecycles,
   isVisibleToClient,
+  listedVisibility,
   visibilityClientKind,
   parseClientKind,
   parseVisibility,
@@ -787,11 +788,12 @@ export class SessionEventBroadcaster {
     if (patch?.lastPrompt !== undefined) session = { ...session, last_prompt: patch.lastPrompt };
     if (change !== 'deleted' && session.host_id === undefined && session.visibility === undefined) {
       const indexed = await this.opts.core.accessor.get(ISessionIndex).get(sessionId);
-      if (indexed?.visibility !== undefined) {
+      const visibility = indexed === undefined ? undefined : listedVisibility(indexed);
+      if (indexed !== undefined && visibility !== undefined) {
         session = {
           ...session,
           client_kind: session.client_kind ?? indexed.clientKind,
-          visibility: [...indexed.visibility],
+          visibility: [...visibility],
         };
       }
     }

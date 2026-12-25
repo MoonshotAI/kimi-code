@@ -190,7 +190,9 @@ export class SessionManager implements ISessionManager {
     const workDir = remote || options.workDir === undefined ? options.workDir : normalizeDir(options.workDir);
     if (workDir !== undefined && !remote) await this.assertUsableWorkDir(workDir);
     const lease = await this.projects.acquire(
-      options.workspaceId === undefined ? { cwd: workDir } : { workspaceId: options.workspaceId },
+      options.workspaceId === undefined
+        ? { cwd: workDir, projectChat: options.kimiProjectId !== undefined }
+        : { workspaceId: options.workspaceId },
       options.clientKind,
     );
     try {

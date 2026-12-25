@@ -71,6 +71,7 @@ function manager(
     setPrimary: async () => undefined,
     addVisibleClients: async () => undefined,
     readProjectConfigDirs: async () => [],
+    markProjectChatFolders: async () => {},
     delete: async () => {},
   };
   const args: unknown[] = [

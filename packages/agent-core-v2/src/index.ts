@@ -381,6 +381,7 @@ export * from '#/features/tower/sandbox/exec';
 export * from '#/features/tower/sandbox/schemas';
 import '#/features/tower/flag';
 export * from '#/features/project/projectTypes';
+export * from '#/features/project/projectChatMarks';
 export * from '#/features/project/projectLimitResume';
 export * from '#/features/project/projectModels';
 export { fixedLevelOf, thinkingWithin, usableRoleModels } from '#/features/project/roleModelChoice';
