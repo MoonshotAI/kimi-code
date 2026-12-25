@@ -3036,6 +3036,7 @@ export class KimiTUI {
       if (entry === undefined || !targets.has(entry)) continue;
       if (child instanceof UserMessageComponent) child.setSteerPending(pending);
     }
+    this.state.transcriptView?.syncSteerPending();
     this.state.ui.requestRender();
   }
 

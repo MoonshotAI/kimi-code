@@ -32,6 +32,12 @@ export class StickyUserMessageComponent extends Box implements DomComponent {
     return true;
   }
 
+  syncSteerPending(): void {
+    if (this.line === undefined) return;
+    const component = this.judgment?.component;
+    this.line.style.dim = component instanceof UserMessageComponent && component.isSteerPending();
+  }
+
   invalidate(): void {}
 
   [DOM_ELEMENT](): Box {
@@ -65,7 +71,7 @@ export class StickyUserMessageComponent extends Box implements DomComponent {
     }
     const { component, summary } = judgment;
     const user = component instanceof UserMessageComponent ? component : undefined;
-    line.style.dim = user?.isSteerPending() === true;
+    this.syncSteerPending();
     line.replaceChildren(USER_MESSAGE_BULLET, ...(user === undefined ? [summary] : user.summaryNodes(summary)));
   }
 

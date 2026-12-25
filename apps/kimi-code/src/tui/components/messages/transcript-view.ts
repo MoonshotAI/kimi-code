@@ -123,6 +123,10 @@ export class TranscriptView extends VStack {
     );
   }
 
+  syncSteerPending(): void {
+    this.pill.syncSteerPending();
+  }
+
   followScroll(ui: TuiDomScreen): () => void {
     const listening = new AbortController();
     ui.document.root.addEventListener(
