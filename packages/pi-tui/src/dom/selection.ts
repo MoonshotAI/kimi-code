@@ -47,6 +47,7 @@ import {
 	rowEllipsis,
 	type SelectableText,
 	selectableText,
+	spanAt,
 	TextBlock,
 	textSweepSymbol,
 } from "./text.ts";
@@ -514,13 +515,10 @@ function textPointAt(block: TextBlock, rect: Rect, x: number, y: number, selecta
 
 function startsSelection({ element, rect, selectable }: Hit, x: number, y: number): boolean {
 	if (element instanceof TextControl) return false;
-	if (selectable && !(element instanceof Box)) return true;
-	if (element instanceof TextBlock) {
-		const text = selectableText(element, selectable);
-		const offset = graphemeAt(text, rect, x, y);
-		if (offset !== undefined) return isSelectable(text.ranges, offset);
-	}
-	return selectableBy(element[layoutSymbol].style.userSelect, selectable);
+	let pressed: Element = element;
+	if (element instanceof TextBlock) pressed = spanAt(element, x - rect.x, y - rect.y) ?? element;
+	while (pressed !== element && pressed[layoutSymbol].style.userSelect === undefined) pressed = pressed.parent!;
+	return selectableBy(pressed[layoutSymbol].style.userSelect, selectable);
 }
 
 function blankRows(box: Box, rect: Rect, top: number, bottom: number): number {

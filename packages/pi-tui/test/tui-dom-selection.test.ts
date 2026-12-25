@@ -1938,6 +1938,33 @@ describe("TuiDomScreen text selection", () => {
 		}
 	});
 
+	it("starts no selection from a press on a span, a text block or legacy lines set to none, or on what is inside them", async () => {
+		const screen = new Screen(30, 5);
+		try {
+			const button = unselectable("[");
+			button.append(new Span("x"), "] close");
+			const status = block("status line");
+			status.style.userSelect = "none";
+			const lines = legacy(["legacy row"]);
+			lines.style.userSelect = "none";
+			assert.deepStrictEqual(
+				(await screen.show(block("Pick a file", unselectable(" (esc)")), block(button), status, lines)).slice(0, 4),
+				["Pick a file (esc)", "[x] close", "status line", "legacy row"],
+			);
+			const matrix: [string, Cell][] = [
+				["a span", [13, 0]],
+				["a span inside one set to none", [1, 1]],
+				["a text block", [2, 2]],
+				["legacy lines", [2, 3]],
+			];
+			for (const [name, from] of matrix) assert.strictEqual(await screen.select(from, [4, 0]), undefined, name);
+			assert.strictEqual(await screen.select([0, 0], [29, 0]), "Pick a file");
+			assert.strictEqual(await screen.select([29, 0], [2, 0]), "ck a file");
+		} finally {
+			screen.stop();
+		}
+	});
+
 	it("starts a selection from a press on a decoration that lets the pointer through, at the text under it, and copies the text without it", async () => {
 		const screen = new Screen(30, 3);
 		try {

@@ -269,10 +269,9 @@ export type ConcreteCursor = Exclude<Cursor, "auto">;
 
 /**
  * Whether text can be selected, or whether a box bounds a selection. An element without a value takes the closest one
- * set around it, as in CSS, where a box set to "contain" passes on "text".
- *
- * Unlike CSS, a press or a drag end on "none" text inside selectable text goes to the nearest text, because a terminal
- * draws markers, fences and borders as text.
+ * set around it, as in CSS, where a box set to "contain" passes on "text". As in Chromium, a press starts no selection
+ * when the element it goes to, the span under the pointer or else the element hit, is "none" by its own value or the
+ * one around it. A drag that ends on "none" ends at the nearest text.
  */
 export type UserSelect = "text" | "none" | "contain";
 
