@@ -22,7 +22,6 @@ const props = defineProps<{
   shortcutKeys?: string[];
   shortcutUnavailable?: boolean;
   shortcutFailureReason?: 'channel-disabled' | 'conflicted' | 'invalid';
-  /** The modes to offer; all of them when omitted. */
   modes?: readonly ComposerMode[];
 }>();
 const emit = defineEmits<{

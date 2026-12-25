@@ -20,7 +20,6 @@ export interface SlashMenuDeps {
   resolveDesc?: (item: SlashCommand) => string;
   towerEnabled?: () => boolean;
   extraBuiltins?: () => readonly SlashCommand[] | undefined;
-  /** The built-in commands to offer; all of them when it returns undefined. */
   builtins?: () => readonly SlashCommand[] | undefined;
   inlineSlashEnabled?: () => boolean;
 }
