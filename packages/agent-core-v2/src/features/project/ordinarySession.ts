@@ -1,3 +1,5 @@
+import type { ToolDescription } from '@moonshot-ai/core/llm/message';
+
 import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { ToolsSettled } from '#/agent/loop/turnOps';
@@ -7,10 +9,8 @@ import { IAgentStateService } from '#/agent/state/agentState';
 import { toActiveToolDescriptions } from '#/agent/toolActivation/toolActivationService';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { ToolSelectToolsChanged, toolSelectKey } from '#/features/toolSelect/toolSelectOps';
+import { ToolSelectToolsChanged, toolSelectKey, type ToolSelectTool } from '#/features/toolSelect/toolSelectOps';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-
-import { COORDINATOR_TOOLS } from './coordinatorTools';
 
 export async function makeOrdinaryAgent(agent: IAgentScopeHandle, mode: PermissionMode): Promise<void> {
   const { accessor } = agent;
@@ -22,37 +22,69 @@ export async function makeOrdinaryAgent(agent: IAgentScopeHandle, mode: Permissi
   await offerActiveTools(agent);
 }
 
-/** Ends what an earlier version or an ordinary session offered to the coordinator beyond the tools it may use. */
+/**
+ * Gives the coordinator the tools it may use now and ends what an earlier version or an ordinary session offered beyond them.
+ * The other tools stay known to tool selection: taking them out there would only have them added back as new ones in the next turn.
+ */
 export async function narrowCoordinatorTools(agent: IAgentScopeHandle, isCoordinator: () => boolean): Promise<void> {
-  const service = agent.accessor.get(IAgentLoopService);
+  const { accessor } = agent;
+  const service = accessor.get(IAgentLoopService);
   await service.ready();
   await service.loop.waitForIdle();
-  const isTooMuch = ({ name }: { readonly name: string }): boolean => !COORDINATOR_TOOLS.has(name);
-  const selected = agent.accessor.get(IAgentStateService).get(toolSelectKey);
-  const offered = [...(service.loop.state.profile.tools ?? []), ...(selected.initial === undefined ? [] : selected.current)];
-  if (isCoordinator() && offered.some(isTooMuch)) await offerActiveTools(agent);
+  if (!isCoordinator()) return;
+  const wanted = new Set(activeTools(agent).map((tool) => tool.name));
+  const settled = new Set((service.loop.state.profile.tools ?? []).map((tool) => tool.name));
+  const selected = accessor.get(IAgentStateService).get(toolSelectKey);
+  const offered = (name: string): boolean => {
+    if (selected.initial === undefined) return true;
+    const tool = selected.current.find((entry) => entry.name === name);
+    return tool !== undefined && !isToLoadFirst(tool, selected.initial);
+  };
+  const settles = settled.size !== wanted.size || [...wanted].some((name) => !settled.has(name));
+  if (settles || [...wanted].some((name) => !offered(name))) await offerActiveTools(agent, false);
 }
 
-async function offerActiveTools(agent: IAgentScopeHandle): Promise<void> {
+function activeTools(agent: IAgentScopeHandle): readonly ToolDescription[] {
+  const { accessor } = agent;
+  return toActiveToolDescriptions(accessor.get(IAgentToolRegistryService).list(), accessor.get(IAgentToolPolicyService));
+}
+
+async function offerActiveTools(agent: IAgentScopeHandle, removeOthers = true): Promise<void> {
   const { accessor } = agent;
   const service = accessor.get(IAgentLoopService);
   const dispatcher = accessor.get(IEventDispatcher);
   const registered = accessor.get(IAgentToolRegistryService).list();
-  const tools = toActiveToolDescriptions(registered, accessor.get(IAgentToolPolicyService));
+  const tools = activeTools(agent);
   service.loop.seedProfile({ ...service.loop.state.profile, tools: [...tools] });
   await dispatcher.dispatch(new ToolsSettled({ agentId: agent.id, tools }));
 
   const selected = accessor.get(IAgentStateService).get(toolSelectKey);
-  if (selected.initial === undefined) return;
+  const { initial } = selected;
+  if (initial === undefined) return;
   const wanted = new Set(tools.map((tool) => tool.name));
-  const present = new Set(selected.current.map((tool) => tool.name));
-  await dispatcher.dispatch(
-    new ToolSelectToolsChanged({
-      agentId: agent.id,
-      added: registered
-        .filter((tool) => wanted.has(tool.name) && !present.has(tool.name))
-        .map((tool) => ({ ...tool, parameters: tool.parameters ?? {}, origin: 'initial' as const })),
-      removed: selected.current.filter((tool) => !wanted.has(tool.name)),
-    }),
-  );
+  const toAdd = (names: ReadonlySet<string>) => registered
+    .filter((tool) => wanted.has(tool.name) && !names.has(tool.name))
+    .map((tool) => ({ ...tool, parameters: tool.parameters ?? {}, origin: 'initial' as const }));
+  if (removeOthers) {
+    const present = new Set(selected.current.map((tool) => tool.name));
+    await dispatcher.dispatch(
+      new ToolSelectToolsChanged({
+        agentId: agent.id,
+        added: toAdd(present),
+        removed: selected.current.filter((tool) => !wanted.has(tool.name)),
+      }),
+    );
+    return;
+  }
+  const removed = selected.current.filter((tool) => wanted.has(tool.name) && isToLoadFirst(tool, initial));
+  const present = new Set(selected.current.filter((tool) => !removed.includes(tool)).map((tool) => tool.name));
+  const added = toAdd(present);
+  if (added.length === 0 && removed.length === 0) return;
+  await dispatcher.dispatch(new ToolSelectToolsChanged({ agentId: agent.id, added, removed }));
+}
+
+/** A tool that came at run time is one to load with select_tools, which the coordinator lacks; it gets such a tool in full instead. */
+function isToLoadFirst(tool: ToolSelectTool, initial: readonly ToolSelectTool[]): boolean {
+  if (tool.origin !== 'runtime' || tool.disclosure === 'deferred') return false;
+  return !initial.some((entry) => entry.name === tool.name && entry.disclosure !== 'deferred');
 }
