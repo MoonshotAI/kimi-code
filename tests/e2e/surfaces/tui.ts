@@ -92,6 +92,7 @@ const TERMINAL_SIZES: Readonly<Record<WindowSize, { readonly columns: number; re
   normal: { columns: 120, rows: 40 },
   narrow: { columns: 60, rows: 40 },
   tall: { columns: 120, rows: 60 },
+  small: { columns: 80, rows: 24 },
 };
 const COLUMNS = TERMINAL_SIZES.normal.columns;
 const ROWS = TERMINAL_SIZES.normal.rows;

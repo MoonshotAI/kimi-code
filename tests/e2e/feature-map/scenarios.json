@@ -83,6 +83,7 @@
     {"file": "changes/changes-view-follows-the-working-tree.spec.ts", "features": ["86", "K117", "L02", "L03", "L06"]},
     {"file": "changes/changes-view-updates-while-open.spec.ts", "features": ["86", "K117"]},
     {"file": "changes/changes-view-reveals-hidden-lines.spec.ts", "features": ["86", "K117"]},
+    {"file": "changes/changes-view-works-in-a-small-window.spec.ts", "features": ["86", "K117"]},
     {"file": "changes/commit-card-stays-clear-of-the-file-tree.spec.ts", "features": ["86"]},
     {"file": "changes/turn-change-cards-follow-restart-and-undo.spec.ts", "features": ["38", "61", "85", "K032", "K038", "K039", "K046", "K128", "L02", "L03", "L06"]},
     {"file": "composer/folded-paste-reaches-the-model-in-full.spec.ts", "features": ["T73", "T74"]},
