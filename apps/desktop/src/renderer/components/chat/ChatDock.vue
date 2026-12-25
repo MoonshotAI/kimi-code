@@ -511,13 +511,13 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
             v-if="dockPanel === 'bash'"
             icon="terminal"
             :title="t(bashPanelLabelKey)"
-            :meta="`${bashRunning} ${t('tasks.running')}`"
+            :meta="bashRunning > 0 ? `${bashRunning} ${t('tasks.running')}` : undefined"
           />
           <WorkPanelHead
             v-else-if="dockPanel === 'subagent'"
             icon="sparkles"
             :title="t('tasks.dockSubagent')"
-            :meta="`${subagentRunning} ${t('tasks.running')}`"
+            :meta="subagentRunning > 0 ? `${subagentRunning} ${t('tasks.running')}` : undefined"
           />
           <WorkPanelHead
             v-else-if="dockPanel === 'todos'"
@@ -562,6 +562,7 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
                 </IconButton>
                 <IconButton
                   size="sm"
+                  tone="danger"
                   :label="t('status.goalCancel')"
                   :tooltip="t('status.goalCancel')"
                   @click.stop="onGoalCancel"
@@ -919,9 +920,6 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
   display: flex;
   flex-direction: column;
 }
-@media (max-width: 480px) {
-  .dock-work-head { flex-wrap: wrap; }
-}
 .dock-work-panel.body-scrolled-up .dock-work-body {
   mask-image: linear-gradient(to bottom, transparent, black var(--menu-scroll-fade));
 }
@@ -989,7 +987,7 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
 .dock-workbar :deep(.ui-pill.is-active)::after {
   opacity: 1;
 }
-.chat-dock .dock-workbar :deep(.ui-pill.pill-collapsed) > span {
+.chat-dock .dock-workbar :deep(.ui-pill.pill-collapsed) > .wp-label {
   display: none;
 }
 
@@ -1032,12 +1030,24 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
     left: 10px;
     right: calc(10px + var(--panes-scrollbar-width, 0px));
   }
+  .dock-workbar {
+    padding-left: var(--dock-inline-left);
+    padding-right: var(--dock-inline-right);
+  }
   .dock-work-head-actions :deep(.ui-seg__item) {
     height: var(--touch-target-min);
   }
   .dock-work-head-actions :deep(.ui-icon-button) {
     width: var(--touch-target-min);
     height: var(--touch-target-min);
+  }
+}
+@media (max-width: 640px), (hover: none) {
+  .dock-workbar {
+    gap: var(--space-1-5) var(--space-2);
+  }
+  .dock-workbar :deep(.ui-pill) {
+    min-height: 32px;
   }
 }
 .chat-dock:not(.align-mobile) :deep(.composer) {

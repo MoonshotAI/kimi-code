@@ -68,7 +68,12 @@ function openPathOnlyPlan(): void {
 .plan-review-row {
   display: flex;
   gap: var(--space-2);
+  min-width: 0;
   font-size: var(--text-sm);
+}
+.plan-review-row > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .plan-review-label {
   flex: none;
