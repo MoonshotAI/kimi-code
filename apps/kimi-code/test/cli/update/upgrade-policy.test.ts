@@ -49,7 +49,7 @@ async function remember(answer: () => Promise<Response>): Promise<void> {
 
 function heldAnswer() {
   const answer = Promise.withResolvers<Response>();
-  respond = () => answer.promise;
+  respond = async () => (await answer.promise).clone();
   return answer;
 }
 
