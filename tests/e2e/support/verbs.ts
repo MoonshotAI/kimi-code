@@ -818,7 +818,7 @@ interface VerbSignatures {
   addAttachment(path: string): Promise<void>;
   removeAttachment(path: string): Promise<void>;
   queue(text: string): Promise<void>;
-  queueSkill(name: string, args?: string): Promise<void>;
+  queueSkill(name: string, args?: string, entry?: 'picked' | 'typed'): Promise<void>;
   steer(text: string): Promise<void>;
   steerQueued(): Promise<void>;
   expectQueued(text: string): Promise<void>;

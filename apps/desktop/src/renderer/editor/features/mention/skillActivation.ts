@@ -100,6 +100,7 @@ export function skillActivationsEditText(
   text: string,
   opts: { revivePill: boolean; defaultPath?: (name: string) => string | undefined },
 ): string | null {
+  if (typedSkillCommand(acts, text)) return text;
   if (!opts.revivePill) return null;
   if (new Set(acts.map(skillIdentity)).size !== acts.length) return null;
   const pillCount = [...skillPillCounts(text).values()].reduce((sum, count) => sum + count, 0);
@@ -169,10 +170,18 @@ function skillPillCounts(text: string): Map<string, number> {
   return counts;
 }
 
+function typedSkillCommand(acts: readonly SkillActivationRef[], text: string): boolean {
+  const [act] = acts;
+  if (acts.length !== 1 || act === undefined || act.name.includes(' ')) return false;
+  const args = act.args ?? '';
+  return [`/skill:${act.name}`, `/${act.name}`].some((head) => text.trim() === (args === '' ? head : `${head} ${args}`));
+}
+
 export function skillActivationsBubbleText(
   acts: readonly SkillActivationRef[],
   text: string,
 ): string {
+  if (typedSkillCommand(acts, text)) return text;
   const skillMatches = parseMentionLinks(text).filter((match) => match.attrs.kind === 'skill');
   const argumentInsertions: Array<{ at: number; text: string }> = [];
   const consumed = new Set<number>();

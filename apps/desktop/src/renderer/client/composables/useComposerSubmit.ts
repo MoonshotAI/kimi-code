@@ -1,4 +1,5 @@
 import type { Ref } from 'vue';
+import { skillCommandArgs } from '../../core/lib';
 import type { AttachmentEntry } from '../../editor/features/attachment';
 import { composerSnapshotDocument, docToText, parseAttachmentLinks, type ComposerDocumentSnapshot } from '../../editor/model';
 import type { ComposerEditorApi } from '../../editor/runtime';
@@ -63,6 +64,8 @@ export interface ComposerSubmitDeps extends AttachmentParts, DecisionParts {
   runPluginSlashCommand: (command: string) => Promise<unknown>;
   pushWarning: (warning: { severity: 'warning'; title: string }) => void;
   invalidCommandMessage: (command: string) => string;
+  unknownSkillMessage: (command: string) => string;
+  needsIdleMessage: (command: string) => string;
   dispatch: {
     submit: (payload: ComposerSubmitPayload) => void;
     steer: (payload: ComposerSteerPayload) => void;
@@ -78,6 +81,23 @@ const preserveDispatchPolicy = {
   attachments: 'preserve',
   mentionMenu: 'preserve',
 } as const;
+
+function typedSkillPayload(
+  decision: Extract<SubmitDecision, { kind: 'skill-command' }>,
+  restoreEntries: AttachmentEntry[],
+  snapshot: ComposerDocumentSnapshot | undefined,
+): ComposerSubmitPayload {
+  const args = skillCommandArgs(decision.cmd, decision.skillName);
+  return {
+    text: decision.cmd,
+    restoreText: decision.restoreText,
+    editText: decision.restoreText,
+    attachments: decision.attachments,
+    restoreEntries,
+    snapshot,
+    skills: [args === undefined ? { name: decision.skillName } : { name: decision.skillName, args }],
+  };
+}
 
 export function useComposerSubmit({
   text,
@@ -99,6 +119,8 @@ export function useComposerSubmit({
   runPluginSlashCommand,
   pushWarning,
   invalidCommandMessage,
+  unknownSkillMessage,
+  needsIdleMessage,
   dispatch,
   activeEntries,
   clearDraftAttachments,
@@ -189,13 +211,23 @@ export function useComposerSubmit({
     const decision = currentSubmitDecision();
     const isCompact = decision.kind === 'builtin-command' && (decision.cmd === '/compact' || decision.cmd.startsWith('/compact '));
     const isPluginDevToggle = decision.kind === 'builtin-command' && decision.cmd === '/plugin-dev';
+    if (decision.kind === 'noop') return;
     if (
       !isCompact &&
       !isPluginDevToggle &&
       decision.kind !== 'submit' &&
       decision.kind !== 'multi-skill-activation' &&
+      decision.kind !== 'skill-command' &&
       !(decision.kind === 'prompt-command' && decision.target === 'main')
     ) {
+      pushWarning({
+        severity: 'warning',
+        title: decision.kind === 'invalid-command'
+          ? invalidCommandMessage(decision.cmd)
+          : decision.kind === 'unresolved-skill-command'
+            ? unknownSkillMessage(decision.cmd.split(' ', 1)[0]!)
+            : needsIdleMessage(text.value.trim().split(/\s/, 1)[0]!),
+      });
       return;
     }
     if (isBlockedByProjectTrust(decision) || !passSubmitGate()) return;
@@ -212,11 +244,22 @@ export function useComposerSubmit({
       dispatch.command({ cmd: decision.cmd, attachments: decision.attachments, restoreText: decision.restoreText, restoreEntries, snapshot, editText: decision.editText, delivery });
       return;
     }
+    const payload = decision.kind === 'skill-command'
+      ? typedSkillPayload(decision, restoreEntries, snapshot)
+      : {
+          text: decision.text,
+          restoreText: decision.restoreText,
+          editText: decision.editText,
+          attachments: decision.attachments,
+          restoreEntries,
+          snapshot,
+          ...(decision.kind === 'multi-skill-activation' ? { skills: decision.skills } : {}),
+        };
     if (delivery === 'steer') {
-      dispatch.steer({ text: decision.text, restoreText: decision.restoreText, editText: decision.editText, attachments: decision.attachments, restoreEntries, snapshot, ...(decision.kind === 'multi-skill-activation' ? { skills: decision.skills } : {}) });
+      dispatch.steer(payload);
       return;
     }
-    dispatch.submit({ text: decision.text, restoreText: decision.restoreText, editText: decision.editText, attachments: decision.attachments, restoreEntries, snapshot, ...(decision.kind === 'multi-skill-activation' ? { skills: decision.skills } : {}), forceQueue: true });
+    dispatch.submit({ ...payload, forceQueue: true });
   }
 
   function submitComposer(): void {
@@ -246,6 +289,17 @@ export function useComposerSubmit({
       case 'skill-activation':
       case 'skill-command':
       case 'unresolved-skill-command': {
+        if (decision.kind === 'skill-command' && !isSideChat() && running()) {
+          const payload = typedSkillPayload(decision, restoreEntries, snapshot);
+          if (!deferReset()) clearAfterDispatch();
+          if (runningSendMode() === 'steer') {
+            noteDefaultRunningSteerTriggered();
+            dispatch.steer(payload);
+            return;
+          }
+          dispatch.submit({ ...payload, forceQueue: true });
+          return;
+        }
         resetAfterDispatch(clearDispatchPolicy);
         const skillName = decision.kind === 'unresolved-skill-command'
           ? undefined

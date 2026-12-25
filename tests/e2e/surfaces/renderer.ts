@@ -1151,19 +1151,23 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (evidence) evidence.observed = 'queued';
   }
 
-  async queueSkill(name: string, args?: string): Promise<void> {
+  async queueSkill(name: string, args?: string, entry: 'picked' | 'typed' = 'picked'): Promise<void> {
     await this.assertTurnRunning('queueSkill()');
     await this.assertEmptyInput('queueSkill()');
-    const typed = args === undefined ? name : `${name} ${args}`;
+    const picked = args === undefined ? name : `${name} ${args}`;
+    const typed = entry === 'typed' ? `${SKILL_COMMAND}${picked}` : picked;
     if ((await this.queuedMessage(typed).count()) > 0) {
       throw new Error(`queueSkill() found ${JSON.stringify(typed)} already in the queue; queue each skill use once.\n${await this.describe()}`);
     }
-    await this.pickCommand('queueSkill()', `${SKILL_COMMAND}${name}`, name);
-    await this.wait(`the message input to hold the skill ${JSON.stringify(name)}`, async () => ((await this.composerText()) === name ? true : undefined));
-    if (args !== undefined) {
-      await this.page.keyboard.type(args);
-      await this.wait(`the message input to hold ${JSON.stringify(typed)}`, async () => ((await this.composerText()) === typed ? true : undefined));
+    if (entry === 'typed') {
+      await this.press('queueSkill()', 'the message input', this.composer());
+      await this.page.keyboard.type(typed);
+    } else {
+      await this.pickCommand('queueSkill()', `${SKILL_COMMAND}${name}`, name);
+      await this.wait(`the message input to hold the skill ${JSON.stringify(name)}`, async () => ((await this.composerText()) === name ? true : undefined));
+      if (args !== undefined) await this.page.keyboard.type(args);
     }
+    await this.wait(`the message input to hold ${JSON.stringify(typed)}`, async () => ((await this.composerText()) === typed ? true : undefined));
     await this.page.keyboard.press('ControlOrMeta+Enter');
     if ((await this.settle(`the skill ${JSON.stringify(typed)} to wait in the queue`, async () => (await this.queuedMessage(typed).and(this.page.locator(':not([aria-busy="true"] *)')).count()) > 0)) === 'over') {
       throw new Error(`queueSkill() did not see ${JSON.stringify(typed)} in the queue before the turn ended.\n${await this.describe()}`);

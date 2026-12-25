@@ -59,6 +59,8 @@ function setup(draft: string, skills: { name: string; description: string; path?
     runPluginSlashCommand,
     pushWarning,
     invalidCommandMessage: (value) => `bad ${value}`,
+    unknownSkillMessage: (value) => `no skill ${value}`,
+    needsIdleMessage: (value) => `not now ${value}`,
     dispatch: { submit, steer, command },
     activeEntries: computed(() => []),
     clearDraftAttachments: note('clear attachments'),
@@ -94,6 +96,52 @@ describe('sending from the composer', () => {
     queued.state.running = true;
     queued.sendWhileRunning('queue');
     expect(queued.submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ...attached, forceQueue: true }));
+  });
+
+  it('queues or steers a typed skill command with its skill and arguments attached', () => {
+    const skills = [{ name: 'quote', description: 'Quote a price.' }];
+    const text = '/skill:quote "budget $5" USD';
+    const attached = { text, restoreText: text, editText: text, skills: [{ name: 'quote', args: '"budget $5" USD' }] };
+
+    const queued = setup(text, skills);
+    queued.state.running = true;
+    queued.sendWhileRunning('queue');
+    expect(queued.submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ...attached, forceQueue: true }));
+    expect(queued.text.value).toBe('');
+
+    const steered = setup(text, skills);
+    steered.state.running = true;
+    steered.sendWhileRunning('steer');
+    expect(steered.steer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(attached));
+
+    const bare = setup('/skill:quote', skills);
+    bare.state.running = true;
+    bare.sendWhileRunning('queue');
+    expect(bare.submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: '/skill:quote', skills: [{ name: 'quote' }] }));
+
+    const entered = setup(text, skills);
+    entered.state.running = true;
+    entered.submitComposer();
+    expect(entered.steer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(attached));
+    expect(entered.command).not.toHaveBeenCalled();
+
+    const idle = setup(text, skills);
+    idle.submitComposer();
+    expect(idle.command).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cmd: text, skillName: 'quote' }));
+  });
+
+  it.each([
+    ['/new', 'not now /new'],
+    ['/plan', 'not now /plan'],
+    ['/skill:nope one two', 'no skill /skill:nope'],
+    ['/new now', 'bad /new'],
+  ])('says why %s cannot be queued and leaves it in the input', (typed, title) => {
+    const rig = setup(typed, [{ name: 'quote', description: 'Quote a price.' }]);
+    rig.state.running = true;
+    rig.sendWhileRunning('queue');
+    expect(rig.pushWarning).toHaveBeenCalledExactlyOnceWith({ severity: 'warning', title });
+    expect(rig.text.value).toBe(typed);
+    expect(rig.calls).toEqual([]);
   });
 
   it('says the skill was picked as a pill, so the pill is not sent as its first argument', () => {

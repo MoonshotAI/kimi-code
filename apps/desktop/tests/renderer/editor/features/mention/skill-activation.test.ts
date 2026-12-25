@@ -261,6 +261,16 @@ describe('skillActivationsEditText', () => {
     expect(skillActivationsBubbleText(acts, text)).toBe(text);
   });
 
+  it('shows and refills a skill sent as a typed command exactly as typed', () => {
+    const acts = [{ name: 'deploy', args: '"to staging" now' }];
+    const text = '/skill:deploy "to staging" now';
+    expect(skillActivationsEditText(acts, text, { revivePill: false })).toBe(text);
+    expect(skillActivationsBubbleText(acts, text)).toBe(text);
+    expect(skillActivationsEditText([{ name: 'deploy' }], '/deploy', { revivePill: true })).toBe('/deploy');
+    expect(skillActivationsEditText([{ name: 'deploy', args: 'to production' }], text, { revivePill: true })).toBeNull();
+    expect(skillActivationsEditText([{ name: 'deploy' }, { name: 'review' }], '/skill:deploy', { revivePill: true })).toBeNull();
+  });
+
   it('stays non-editable when a single attached skill ran with arguments the text does not show', () => {
     const text = '[deploy](kimi-code://skill/deploy) "to staging" now';
     expect(skillActivationsEditText([{ name: 'deploy', args: 'to production' }], text, { revivePill: true })).toBeNull();
