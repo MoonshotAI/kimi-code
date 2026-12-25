@@ -10,6 +10,9 @@ export const WORKTREES_DIR = `${TOWER_ROOT}/worktrees`;
 export const STATE_FILE = `${COMMS_DIR}/state.json`;
 export const ACTIVITY_LOG = `${LOG_DIR}/activity.log`;
 export const MISSIONS_INDEX = `${COMMS_DIR}/MISSIONS.md`;
+export const HANDOVER_NOTES_FILE = `${TOWER_ROOT}/HANDOVER-NOTES.md`;
+export const HANDOVER_DEFERRED_FILE = `${TOWER_ROOT}/HANDOVER-DEFERRED.md`;
+export const HANDOVER_REPORTS_DIR = `${TOWER_ROOT}/handover-reports`;
 
 export const TOWER_NAME = 'tower';
 export const BROADCAST_NAME = 'all';

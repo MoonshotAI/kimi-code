@@ -564,6 +564,107 @@ describe('TowerExecTool', () => {
     }, { permission: 'manual', approval });
   });
 
+  it('scopes handover field notes to worker writes and lets main and workers read them across worktrees', async (context) => {
+    await withTowerAgent(context, async (agent, repo) => {
+      const store = new TowerStore(repo);
+      await store.startHandover({
+        vision: 'notes test',
+        boundaries: '',
+        directions: [],
+        startedAt: new Date().toISOString(),
+        deadlineAt: new Date(Date.now() + 3_600_000).toISOString(),
+        permissionModeBefore: 'auto',
+      });
+      const [mission] = await store.plan([{ title: 'M1 notes mission', scope: ['src/**'], kind: 'survey' }]);
+      const parentExecutor = agent.get(IAgentToolExecutorService);
+      const inner = new ToolExecutor<AgentToolContext>([]);
+      const workerExecutor: IAgentToolExecutorService = {
+        _serviceBrand: undefined,
+        executor: inner,
+        registerHook: () => toDisposable(() => {}),
+        registerArgumentRewriter: () => toDisposable(() => {}),
+        registerPermitting: () => toDisposable(() => {}),
+        registerResultSettler: () => toDisposable(() => {}),
+        registerRetiredTool: () => toDisposable(() => {}),
+        handlers: () => parentExecutor.handlers(),
+        handler: (taskId) => parentExecutor.handler(taskId),
+        handlerForCall: (callId) => parentExecutor.handlerForCall(callId),
+        release: (taskId) => parentExecutor.release(taskId),
+        recordDupType: () => {},
+      };
+      const workerIx = agent.get(IInstantiationService).createChild(
+        new ServiceCollection(
+          [IAgentScopeContext, { _serviceBrand: undefined, agentId: 'agent-w1', scope: (subKey?: string) => subKey ?? '' }],
+          [IAgentLoopService, { data: () => ({ profileName: TOWER_WORKER_PROFILE }) }],
+          [IAgentToolExecutorService, workerExecutor],
+        ),
+      );
+      await store.registerSpawnedAgent(
+        {
+          name: 'w1',
+          agentId: 'agent-w1',
+          sessionId: agent.get(ISessionContext).sessionId,
+          kind: 'worker',
+          missionId: mission!.id,
+          branch: mission!.branch,
+          worktree: mission!.worktree,
+          spawnedAt: new Date().toISOString(),
+        },
+        { id: mission!.id, owner: 'w1' },
+      );
+
+      const workerExec = workerIx.createInstance(TowerExecTool);
+      const workerResult = await executeTool(workerExec, {
+        args: {
+          code: `
+            const w = await tower.handover.note({ kind: 'dead-end', text: '基线缺少 LOCAL_TEST_FLAG 直接跑 pnpm test 必挂，退出码 1' });
+            await tower.handover.note({ kind: 'dead-end', text: '基线缺少 LOCAL_TEST_FLAG 直接跑 pnpm test 必挂，退出码 1' });
+            const read = await tower.handover.notes();
+            return { ok: w.ok, hasNote: read.notes.includes('LOCAL_TEST_FLAG') };
+          `,
+        },
+        ...execContext('worker_note_write'),
+      });
+      expect(workerResult.isError).toBeFalsy();
+      expect(outputText(workerResult)).toContain('"hasNote": true');
+      const notesFile = await readFile(join(repo, '.tower', 'HANDOVER-NOTES.md'), 'utf8');
+      expect(notesFile.split('**[dead-end]**').length - 1).toBe(1);
+      expect(notesFile).toContain('w1');
+
+      const mainExec = agent.get(IInstantiationService).createInstance(TowerExecTool);
+      const mainResult = await executeTool(mainExec, {
+        args: {
+          code: `
+            const read = await tower.handover.notes();
+            return { saw: read.notes.includes('LOCAL_TEST_FLAG'), noteType: typeof tower.handover.note };
+          `,
+        },
+        ...execContext('main_note_read'),
+      });
+      expect(mainResult.isError).toBeFalsy();
+      const mainOut = outputText(mainResult);
+      expect(mainOut).toContain('"saw": true');
+      expect(mainOut).toContain('"noteType": "undefined"');
+      expect((await readFile(join(repo, '.tower', 'HANDOVER-NOTES.md'), 'utf8')).includes('主控尝试伪造')).toBe(false);
+
+      await store.stopHandover('done', { byUser: true });
+      const afterStop = await executeTool(workerExec, {
+        args: {
+          code: `
+            try {
+              await tower.handover.note({ kind: 'evidence', text: 'handover 已退出后 worker 不应再写本轮交接笔记' });
+              return 'unexpected-ok';
+            } catch (e) {
+              return String(e?.message ?? e);
+            }
+          `,
+        },
+        ...execContext('worker_note_after_stop'),
+      });
+      expect(outputText(afterStop)).toContain('handover is not active');
+    });
+  });
+
   it('lets a tower worker complete its mission through TowerExec while hiding main-only ops', async (context) => {
     await withTowerAgent(context, async (agent, repo, model) => {
       const store = new TowerStore(repo);

@@ -163,6 +163,10 @@ function renderHandoverSparseReminder(handover: TowerHandoverState, nowMs: numbe
     `Delivery bar (产物交付级): ${handoverDeliveryLevelLabel(handoverDeliveryLevel(handover))} — ${handoverDeliveryLevelShortRule(handoverDeliveryLevel(handover))}.`,
     'Read .tower/HANDOVER.md for the charter, forbiddenScopes, Inherited Live Board, and prior rulings; tend to inherited in-flight work (never cancel/restart live workers to start fresh) alongside new bets, and record declined/changed directions with reasons. Directions given by the human are non-binding hints. Do not sleep or poll workers — end your turn to be woken.',
     'Pull external entropy between bets (WebSearch if in your tools, else FetchURL; view reference screenshots via ReadMediaFile): successful games/software effects and real user feedback, including criticism. Reference only, never a spec to copy; never claim searches or views you did not run.',
+    handover.allowExternalSideEffects === true
+      ? 'External remote effects were explicitly authorized in charter (allowExternalSideEffects: true).'
+      : 'Remote side effects (git push non-dry-run, gh writes, package publish) are code-blocked into .tower/HANDOVER-DEFERRED.md for the human — never work around them; local commits/merges are fine.',
+    'Worker field notes live in tower.handover.notes() (worker-authored dead ends/declined directions/evidence — read them before major direction choices or declining a direction; advice with evidence, not orders; never edit that file yourself). Never retry tower.merge unchanged on the same branch tip against the same gate block.',
   ].join('\n');
 }
 

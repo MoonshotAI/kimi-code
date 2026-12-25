@@ -72,7 +72,9 @@ import {
   type TowerHandoverState,
 } from './protocol/index';
 import {
+  analyzeHandoverExternalCommand,
   analyzeTowerBashCommand,
+  commandNeedsExternalGuard,
   commandNeedsTowerGuard,
   TOWER_BASH_GUARD_PARSE_OPTIONS,
   towerWorkspaceOwned,
@@ -524,6 +526,34 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
             this.bashParser.parse(source, TOWER_BASH_GUARD_PARSE_OPTIONS),
           );
           if (reason === undefined) return undefined;
+          return rejectToolCall(context, denyToolExecution(this.toolApproval.formatDenyMessage(reason)));
+        },
+      }),
+    );
+    this._register(
+      toolExecutor.registerHook({
+        starting: async (context) => {
+          if (context.call.name !== 'Bash') return undefined;
+          if (!this.flags.enabled(TOWER_FLAG_ID)) return undefined;
+          const args: unknown = context.args;
+          if (typeof args !== 'object' || args === null) return undefined;
+          const command = (args as { readonly command?: unknown }).command;
+          if (typeof command !== 'string' || !commandNeedsExternalGuard(command)) return undefined;
+          const store = newTowerStore(this.sessionCtx);
+          const state = await store.load().catch(() => undefined);
+          if (state?.handover === undefined || state.handover.allowExternalSideEffects === true) return undefined;
+          if (state.sessionId !== undefined && state.sessionId !== this.sessionCtx.sessionId) return undefined;
+          const reason = analyzeHandoverExternalCommand(command, (source) =>
+            this.bashParser.parse(source, TOWER_BASH_GUARD_PARSE_OPTIONS),
+          );
+          if (reason === undefined) return undefined;
+          const cwdArg = (args as { readonly cwd?: unknown }).cwd;
+          const cwd =
+            typeof cwdArg === 'string'
+              ? this.resolveBashGuardCwd(cwdArg)
+              : (this.workspaceCtx?.workDir ?? this.sessionCtx.cwd);
+          const actor = store.resolveCallerName(state, this.agentCtx.agentId);
+          await store.recordHandoverDeferredCommand({ command, cwd, actor }).catch(() => undefined);
           return rejectToolCall(context, denyToolExecution(this.toolApproval.formatDenyMessage(reason)));
         },
       }),
@@ -994,14 +1024,14 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
         ? `restored main permission mode to "${permissionAfter}" (${modeNote})`
         : `left main permission mode at "${permissionAfter}" (${modeNote}; pre-handover mode was "${active.permissionModeBefore}")`;
       this.handoverExitNotice = [
-        `[Handover mode (交接状态) ended — human message received. Handover is now OFF (only ordinary Tower remains on). The system has ALREADY exited handover mode, cancelled its pending handover wakes, and ${permissionPhrase}. Ordinary Tower inbox wakes can still run turns in this non-handover state${permissionAfter === 'auto' ? '' : ', and non-auto permission mode can show approval/question prompts to the human'}. The system has ALSO ALREADY printed a code-generated structured handover report to the user (saved at ${join(TOWER_ROOT, HANDOVER_REPORT_FILE)}).]`,
-        `Do NOT call tower.handover.stop and do NOT repeat or rewrite that report's statistics. In your reply, state plainly in one short sentence in the human's language that handover has exited and what permission mode is now active ("${permissionAfter}" — ${modeNote}); do not imply handover is still running. Then respond normally to the human message below.`,
+        `[Handover mode (交接状态) ended — human message received. Handover is now OFF (only ordinary Tower remains on). The system has ALREADY exited handover mode, cancelled its pending handover wakes, and ${permissionPhrase}. Ordinary Tower inbox wakes can still run turns in this non-handover state${permissionAfter === 'auto' ? '' : ', and non-auto permission mode can show approval/question prompts to the human'}. The system has ALSO ALREADY shown a short code-generated summary in the TUI and saved the full report at ${join(TOWER_ROOT, HANDOVER_REPORT_FILE)} (per-run archive under .tower/handover-reports/).]`,
+        `Do NOT call tower.handover.stop, do NOT repeat or rewrite the summary's statistics, and do NOT paste the full report file into chat. In your reply, state plainly in one short sentence in the human's language that handover has exited and what permission mode is now active ("${permissionAfter}" — ${modeNote}); do not imply handover is still running. Then respond normally to the human message below.`,
       ].join(' ');
       this.syncHandoverState(undefined);
     }
     if (this.handoverExitPersist === undefined) {
       const store = newTowerStore(this.sessionCtx);
-      const runningCount = active === undefined ? undefined : this.activeAgentIds()?.size;
+      const activeIds = active === undefined ? undefined : this.activeAgentIds();
       this.handoverExitPersist = (async () => {
         const state = await store.load().catch(() => undefined);
         const ownsWorkspace =
@@ -1025,7 +1055,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
             exitKind: 'human-message',
             permissionAfter,
             permissionRestored,
-            ...(runningCount === undefined ? {} : { runningAgentCount: runningCount }),
+            ...(activeIds === undefined ? {} : { activeAgentIds: activeIds }),
           }).catch(() => undefined);
         }
       })()
@@ -1194,6 +1224,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
         directions: scheduled.directions,
         forbiddenScopes: scheduled.forbiddenScopes ?? [],
         verifyCommands: scheduled.verifyCommands ?? [],
+        ...(scheduled.allowExternalSideEffects === true ? { allowExternalSideEffects: true } : {}),
         ...(baseTipAtStart === undefined ? {} : { baseTipAtStart }),
         inheritedMissionIds: openMissions.map((mission) => mission.id),
         preexistingMissionIds: state.missions.map((mission) => mission.id),
@@ -1267,7 +1298,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
         exitKind: 'tower-off',
         permissionAfter: restore.modeAfter,
         permissionRestored: restore.restored,
-        runningAgentCount: this.activeAgentIds()?.size,
+        activeAgentIds: this.activeAgentIds(),
       }).catch(() => undefined);
     }
   }
@@ -1297,7 +1328,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       permissionAfter: restore?.modeAfter ?? this.permissionMode.mode,
       permissionRestored:
         restore?.restored ?? this.permissionMode.mode === handover.permissionModeBefore,
-      runningAgentCount: this.activeAgentIds()?.size,
+      activeAgentIds: this.activeAgentIds(),
     }).catch(() => undefined);
   }
 
@@ -1815,7 +1846,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     return lines;
   }
 
-  private activeAgentIds(): ReadonlySet<string> | undefined {
+  activeAgentIds(): ReadonlySet<string> | undefined {
     return runningTowerAgentIds(this.toolExecutor);
   }
 

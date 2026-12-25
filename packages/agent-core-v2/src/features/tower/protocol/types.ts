@@ -84,6 +84,15 @@ export interface TowerState {
   lastHandover?: TowerHandoverState;
   scheduledHandover?: ScheduledTowerHandover;
   handoverNeedsUserRestart?: boolean;
+  handoverFrictions?: Record<string, TowerHandoverFriction>;
+}
+
+export interface TowerHandoverFriction {
+  readonly count: number;
+  readonly detail: string;
+  readonly tip: string;
+  readonly firstAt: string;
+  readonly lastAt: string;
 }
 
 export interface ScheduledTowerHandover {
@@ -93,6 +102,7 @@ export interface ScheduledTowerHandover {
   readonly directions: readonly string[];
   readonly forbiddenScopes?: readonly string[];
   readonly verifyCommands?: readonly string[];
+  readonly allowExternalSideEffects?: boolean;
   readonly startAt: string;
   readonly hours: number;
   readonly permissionModeBefore: PermissionMode;
@@ -108,6 +118,7 @@ export interface TowerHandoverState {
   readonly directions: readonly string[];
   readonly forbiddenScopes?: readonly string[];
   readonly verifyCommands?: readonly string[];
+  readonly allowExternalSideEffects?: boolean;
   readonly baseTipAtStart?: string;
   readonly inheritedMissionIds?: readonly string[];
   readonly preexistingMissionIds?: readonly string[];
