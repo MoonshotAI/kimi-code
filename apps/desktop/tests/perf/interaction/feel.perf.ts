@@ -23,6 +23,7 @@ const sides = reference ? [{ side: 'old', entry: reference }, { side: 'new', ent
 const [on, ms] = (process.env['FEEL_INJECT'] ?? '').split(':');
 const injection = on === 'key' || on === 'frame' ? { on, ms: Number(ms) } satisfies Injection : undefined;
 const passes = Number(process.env['FEEL_PASSES'] ?? 1);
+const oneGesture = process.env['FEEL_GESTURE'] === 'one';
 const keyMs = Number(process.env['FEEL_KEY_MS'] ?? 60);
 const draft = 'please check the layout of this pane again and then compare the two'.slice(0, Math.floor(3960 / keyMs)).trim();
 const liveSteps = 12;
@@ -129,6 +130,15 @@ async function wheel(page: Page, devtools: CDPSession, ticks: number, deltaY: nu
   await Promise.all(sent);
 }
 
+async function scrollUp(page: Page, devtools: CDPSession) {
+  if (!oneGesture) return wheel(page, devtools, 150, -60);
+  const box = await page.locator('.panes.chat-scroll').boundingBox();
+  if (!box) throw new Error('No conversation to scroll');
+  const point = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 3) };
+  await page.mouse.move(point.x, point.y);
+  await devtools.send('Input.synthesizeScrollGesture', { ...point, yDistance: 9000, speed: 3600, gestureSourceType: 'mouse', preventFling: true });
+}
+
 async function toBottom(page: Page, devtools: CDPSession) {
   await expect.poll(async () => {
     await wheel(page, devtools, 4, 4000);
@@ -153,7 +163,7 @@ async function journey(page: Page, session: Session, id: string, turns: number, 
     await run('type', () => type(page), draft);
     await clear(page);
     for (let pass = 1; pass <= passes; pass++) {
-      await run(pass === 1 ? 'scroll' : `scroll-${pass}`, () => wheel(page, devtools, 150, -60));
+      await run(pass === 1 ? 'scroll' : `scroll-${pass}`, () => scrollUp(page, devtools));
       await toBottom(page, devtools);
     }
 
@@ -179,7 +189,7 @@ async function journey(page: Page, session: Session, id: string, turns: number, 
     streaming();
     for (let pass = 1; pass <= passes; pass++) {
       if (pass > 1) await toBottom(page, devtools);
-      await run(pass === 1 ? 'stream-scroll' : `stream-scroll-${pass}`, () => wheel(page, devtools, 150, -60));
+      await run(pass === 1 ? 'stream-scroll' : `stream-scroll-${pass}`, () => scrollUp(page, devtools));
       streaming();
     }
     expect((await server.waitIdle(id, { timeoutMs: 60_000 })).last_turn_outcome).toBe('completed');

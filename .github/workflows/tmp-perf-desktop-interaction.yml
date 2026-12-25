@@ -91,8 +91,8 @@ jobs:
           else
             if [[ "$TRACE" == true ]]; then
               export FEEL_TRACE=1 FEEL_TURNS=10 FEEL_ROUNDS=1
-              PERF_SAMPLES_DIR="$PERF_SAMPLES_DIR/invalidation" FEEL_TRACE_MORE=disabled-by-default-devtools.timeline.invalidationTracking feel
-              PERF_SAMPLES_DIR="$PERF_SAMPLES_DIR/selectors" FEEL_TRACE_MORE=disabled-by-default-blink.debug feel
+              PERF_SAMPLES_DIR="$PERF_SAMPLES_DIR/events" FEEL_ROUNDS=2 feel
+              PERF_SAMPLES_DIR="$PERF_SAMPLES_DIR/gesture" FEEL_ROUNDS=2 FEEL_GESTURE=one feel
             else
               FEEL_LABEL=baseline FEEL_TURNS=2,10,30 FEEL_ROUNDS=6 feel
             fi
