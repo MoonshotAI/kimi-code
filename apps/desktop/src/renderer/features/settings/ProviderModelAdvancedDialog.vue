@@ -8,7 +8,7 @@ import {
   type ManagedModelCapability,
   type ModelRow,
 } from '../../core/lib';
-import { Button, Dialog, Field, Icon, IconButton, Input, isImeKeyEvent, Switch } from '../../ui';
+import { Button, Dialog, FormField, Icon, IconButton, Input, isImeKeyEvent, Switch } from '../../ui';
 
 type ModelAdvancedPatch = Pick<
   ModelRow,
@@ -180,7 +180,7 @@ function confirm(): void {
     @close="emit('close')"
   >
     <div class="pmad provider-form">
-      <Field :label="t('providers.colModelId')" :error="modelError || undefined">
+      <FormField :label="t('providers.colModelId')" :error="modelError || undefined">
         <Input
           v-model="model"
           size="sm"
@@ -189,9 +189,9 @@ function confirm(): void {
           autocomplete="off"
           spellcheck="false"
         />
-      </Field>
+      </FormField>
       <div class="pmad-grid2">
-        <Field :label="t('providers.colContext')" :error="contextError || undefined">
+        <FormField :label="t('providers.colContext')" :error="contextError || undefined">
           <Input
             v-model="maxContextSize"
             size="sm"
@@ -201,8 +201,8 @@ function confirm(): void {
             autocomplete="off"
             spellcheck="false"
           />
-        </Field>
-        <Field :label="t('providers.advanced.maxOutputSize')" :error="outputError || undefined">
+        </FormField>
+        <FormField :label="t('providers.advanced.maxOutputSize')" :error="outputError || undefined">
           <Input
             v-model="maxOutputSize"
             size="sm"
@@ -212,9 +212,9 @@ function confirm(): void {
             autocomplete="off"
             spellcheck="false"
           />
-        </Field>
+        </FormField>
       </div>
-      <Field :label="t('providers.advanced.supportEfforts')">
+      <FormField :label="t('providers.advanced.supportEfforts')">
         <div class="pmad-efforts">
           <div v-for="(item, index) in efforts" :key="item.id" class="pmad-effort">
             <Input
@@ -248,8 +248,8 @@ function confirm(): void {
             <Icon name="plus" size="md" />
           </IconButton>
         </div>
-      </Field>
-      <Field :label="t('providers.advanced.capabilities')">
+      </FormField>
+      <FormField :label="t('providers.advanced.capabilities')">
         <div class="pmad-caps">
           <div v-for="cap in MANAGED_MODEL_CAPABILITIES" :key="cap" class="pmad-cap">
             <span>{{ t(CAPABILITY_LABEL_KEYS[cap]) }}</span>
@@ -260,7 +260,7 @@ function confirm(): void {
             />
           </div>
         </div>
-      </Field>
+      </FormField>
     </div>
 
     <template #foot>
@@ -277,17 +277,8 @@ function confirm(): void {
   gap: 0;
   padding-top: 4px;
 }
-.pmad :deep(.ui-field) {
-  gap: var(--space-1);
-  padding-bottom: var(--space-4);
-}
-.pmad :deep(.ui-field__label) {
-  padding-bottom: 2px;
-  font-size: var(--text-base);
-  line-height: 20px;
-}
-.pmad :deep(.ui-field__error) {
-  line-height: 18px;
+.pmad :deep(.ui-form-field) {
+  padding-bottom: var(--space-2);
 }
 .pmad-grid2 {
   display: grid;

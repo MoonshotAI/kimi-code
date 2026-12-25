@@ -6,7 +6,7 @@ import type { AppHost, AppHostConnectFailure, AppHostDefinition, AppSshConfigHos
 import { hostDisplayName, hostDisplayState, providerDisplayName } from '../../core/lib';
 import { useConfirmDialog } from '../../client/composables';
 import { hostDefinition, hostsStore, type HostAccount, type HostProviderCopy, modelsStore } from '../../client/stores';
-import { Button, Field, Icon, IconButton, Input, isImeKeyEvent, Menu, MenuItem, SegmentedControl, Switch, Tooltip } from '../../ui';
+import { Button, FormField, Icon, IconButton, Input, isImeKeyEvent, Menu, MenuItem, SegmentedControl, Switch, Tooltip } from '../../ui';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import { useHostFailureText } from '../composables/useHostFailureText';
 import HostTestResult from './HostTestResult.vue';
@@ -576,18 +576,18 @@ void loadHosts();
           <p class="re-page-hint">{{ t('settings.hosts.formHint') }}</p>
 
           <div class="re-form">
-            <Field :label="t('settings.hosts.nameLabel')" :error="name !== '' ? nameError : ''">
+            <FormField :label="t('settings.hosts.nameLabel')" :error="name !== '' ? nameError : ''">
               <Input ref="nameInput" v-model="name" size="sm" :placeholder="t('settings.hosts.namePlaceholder')" :disabled="busy || testing" :error="name !== '' && nameError !== ''" autocomplete="off" spellcheck="false" @update:model-value="clearResult" />
-            </Field>
-            <Field :label="t('settings.hosts.targetLabel')" :error="targetTouched ? targetError : ''" :hint="t('settings.hosts.targetHint')">
+            </FormField>
+            <FormField :label="t('settings.hosts.targetLabel')" :error="targetTouched ? targetError : ''" :hint="t('settings.hosts.targetHint')">
               <Input v-model="host" size="sm" :placeholder="t('settings.hosts.targetPlaceholder')" :disabled="busy || testing" :error="targetTouched && targetError !== ''" autocomplete="off" autocapitalize="off" spellcheck="false" @update:model-value="targetTouched = true; clearResult()" />
-            </Field>
-            <Field :label="t('settings.hosts.identityLabel')" :hint="t('settings.hosts.identityHint')">
+            </FormField>
+            <FormField :label="t('settings.hosts.identityLabel')" :hint="t('settings.hosts.identityHint')">
               <div class="re-input-row">
                 <Input v-model="identityFile" size="sm" placeholder="~/.ssh/id_ed25519" :disabled="busy || testing" autocomplete="off" autocapitalize="off" spellcheck="false" @update:model-value="clearResult" />
                 <Button v-if="pickIdentityFile" class="re-browse" variant="secondary" :disabled="busy || testing" @click="browseIdentityFile">{{ t('settings.hosts.identityBrowse') }}</Button>
               </div>
-            </Field>
+            </FormField>
 
             <div class="re-advanced">
               <button
@@ -600,9 +600,9 @@ void loadHosts();
                 <Icon name="chevron-down" size="sm" :class="{ 'is-collapsed': !advancedOpen }" />
               </button>
               <div v-if="advancedOpen" class="re-advanced-body">
-                <Field :label="t('settings.hosts.binLabel')" :hint="t('settings.hosts.binHint')">
+                <FormField :label="t('settings.hosts.binLabel')" :hint="t('settings.hosts.binHint')">
                   <Input v-model="remoteBin" size="sm" placeholder="~/.kimi-code/bin/kimi" :disabled="busy || testing" autocomplete="off" autocapitalize="off" spellcheck="false" @update:model-value="clearResult" />
-                </Field>
+                </FormField>
               </div>
             </div>
           </div>
@@ -868,16 +868,7 @@ void loadHosts();
 .re-row-setup-text { margin: 0; color: var(--color-text-muted); font-size: var(--text-xs); line-height: 18px; }
 .re-row-setup-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .re-notice { min-height: 42px; padding: var(--space-2) 0; }
-.re-form { display: flex; flex-direction: column; gap: var(--space-4); }
-.re-form :deep(.ui-field) { gap: var(--space-1); }
-.re-form :deep(.ui-input:not(.has-error)) {
-  border-color: transparent;
-  background: var(--color-hover);
-}
-.re-form :deep(.ui-input:not(.has-error):focus) {
-  border-color: var(--color-accent);
-  box-shadow: none;
-}
+.re-form { display: flex; flex-direction: column; gap: var(--space-2); }
 .re-empty {
   display: flex;
   flex-direction: column;

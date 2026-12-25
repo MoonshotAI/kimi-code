@@ -186,7 +186,6 @@ const selectedCatalogModels = computed(() =>
 const importForm = ref({ name: '', id: '', apiKey: '', baseUrl: '', models: [] as ModelRow[] });
 const nameEdited = ref(false);
 const tableTouched = ref(false);
-const showApiKey = ref(false);
 const importing = ref(false);
 const importError = ref('');
 
@@ -202,7 +201,6 @@ function selectEntry(entry: AppCatalogProvider): void {
   nameEdited.value = false;
   tableTouched.value = false;
   importError.value = '';
-  showApiKey.value = false;
 }
 
 function backToCatalog(): void {
@@ -333,7 +331,6 @@ async function submitImport(): Promise<void> {
 /* ================= registry ================= */
 
 const registryForm = ref({ url: '', apiKey: '' });
-const showRegistryKey = ref(false);
 const importingRegistry = ref(false);
 const registryError = ref('');
 
@@ -535,25 +532,17 @@ async function submitRegistry(): Promise<void> {
         </div>
         <div class="provider-form__field">
           <label class="provider-form__label">{{ t('providers.fieldApiKey') }}</label>
-          <div class="provider-form__key-wrap">
-            <Input
-              v-model="registryForm.apiKey"
-              size="sm"
-              :type="showRegistryKey ? 'text' : 'password'"
-              :placeholder="t('providers.modelNamePlaceholder')"
-              autocomplete="off"
-              spellcheck="false"
-            />
-            <IconButton
-              class="provider-form__key-eye"
-              size="sm"
-              :label="t(showRegistryKey ? 'providers.hideApiKey' : 'providers.showApiKey')"
-              :tooltip="t(showRegistryKey ? 'providers.hideApiKey' : 'providers.showApiKey')"
-              @click="showRegistryKey = !showRegistryKey"
-            >
-              <Icon :name="showRegistryKey ? 'eye-off' : 'eye'" size="md" />
-            </IconButton>
-          </div>
+          <Input
+            v-model="registryForm.apiKey"
+            size="sm"
+            type="password"
+            show-password
+            :show-password-label="t('providers.showApiKey')"
+            :hide-password-label="t('providers.hideApiKey')"
+            :placeholder="t('providers.modelNamePlaceholder')"
+            autocomplete="off"
+            spellcheck="false"
+          />
         </div>
         <div class="provider-form__foot">
           <span class="provider-form__spacer" />
@@ -588,26 +577,18 @@ async function submitRegistry(): Promise<void> {
       </div>
       <div class="provider-form__field">
         <label class="provider-form__label">{{ t('providers.fieldApiKey') }}<span class="provider-form__req">*</span></label>
-        <div class="provider-form__key-wrap">
-          <Input
-            v-model="importForm.apiKey"
-            size="sm"
-            :type="showApiKey ? 'text' : 'password'"
-            placeholder="sk-…"
-            :error="importError !== ''"
-            autocomplete="off"
-            spellcheck="false"
-          />
-          <IconButton
-            class="provider-form__key-eye"
-            size="sm"
-            :label="t(showApiKey ? 'providers.hideApiKey' : 'providers.showApiKey')"
-            :tooltip="t(showApiKey ? 'providers.hideApiKey' : 'providers.showApiKey')"
-            @click="showApiKey = !showApiKey"
-          >
-            <Icon :name="showApiKey ? 'eye-off' : 'eye'" size="md" />
-          </IconButton>
-        </div>
+        <Input
+          v-model="importForm.apiKey"
+          size="sm"
+          type="password"
+          show-password
+          :show-password-label="t('providers.showApiKey')"
+          :hide-password-label="t('providers.hideApiKey')"
+          placeholder="sk-…"
+          :error="importError !== ''"
+          autocomplete="off"
+          spellcheck="false"
+        />
         <p v-if="importError" ref="importErrorBox" class="provider-form__error">{{ importError }}</p>
       </div>
       <div class="provider-form__field">

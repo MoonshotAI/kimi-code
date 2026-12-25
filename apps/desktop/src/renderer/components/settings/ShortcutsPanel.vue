@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, IconButton, Kbd } from '../../ui';
+import { Button, Icon, IconButton, Input, Kbd } from '../../ui';
 import { bindingKeyNames, formatShortcutText, hasDesktopBridge, isApplePlatform } from '../../core/lib';
 import {
   bindingFromEvent,
@@ -305,10 +305,17 @@ onUnmounted(() => {
 
 <template>
   <div class="sc-panel">
-    <label class="sc-search">
-      <Icon name="search" size="md" />
-      <input v-model="query" type="search" :aria-label="t('shortcuts.searchPlaceholder')" :placeholder="t('shortcuts.searchPlaceholder')" />
-    </label>
+    <Input
+      v-model="query"
+      class="sc-search"
+      variant="outlined"
+      size="sm"
+      type="search"
+      prefix-icon="search"
+      clearable
+      :aria-label="t('shortcuts.searchPlaceholder')"
+      :placeholder="t('shortcuts.searchPlaceholder')"
+    />
 
     <SettingsSection>
       <SettingsRow
@@ -397,30 +404,7 @@ onUnmounted(() => {
   padding: 0 0 var(--space-4);
 }
 .sc-search {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  height: var(--space-8);
-  padding: 0 var(--space-3) 0 var(--space-2);
   margin-bottom: var(--space-4);
-  border: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--color-text-faint);
-  font-size: var(--text-base);
-  transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
-}
-.sc-search:focus-within {
-  border-color: var(--color-accent);
-  color: var(--color-text-muted);
-}
-.sc-search input {
-  width: 100%;
-  border: none;
-  outline: none;
-  background: transparent;
-  font: inherit;
-  color: var(--color-text);
 }
 .sc-row__title {
   font-size: var(--text-base);

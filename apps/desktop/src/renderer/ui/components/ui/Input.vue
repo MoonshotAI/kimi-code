@@ -1,82 +1,247 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref, useAttrs, watch } from 'vue';
+import { useKimiI18n } from '../../../i18n';
+import Icon from './Icon.vue';
+import IconButton from './IconButton.vue';
+import SearchClearButton from './SearchClearButton.vue';
+import { useFormFieldControl } from './formFieldContext';
 
-withDefaults(defineProps<{
+export type InputVariant = 'filled' | 'outlined' | 'borderless';
+export type InputSize = 'xs' | 'sm' | 'md';
+
+defineOptions({ inheritAttrs: false });
+
+const props = withDefaults(defineProps<{
   modelValue?: string | number;
-  size?: 'xs' | 'sm' | 'md';
+  size?: InputSize;
+  variant?: InputVariant;
   type?: string;
   placeholder?: string;
   disabled?: boolean;
   readonly?: boolean;
   error?: boolean;
-  embedded?: boolean;
+  clearable?: boolean;
+  showPassword?: boolean;
+  prefixIcon?: string;
+  clearLabel?: string;
+  showPasswordLabel?: string;
+  hidePasswordLabel?: string;
+  id?: string;
 }>(), {
   size: 'md',
+  variant: 'filled',
   type: 'text',
 });
 
 const emit = defineEmits<{
   'update:modelValue': [value: string];
+  input: [value: string];
+  change: [value: string];
   focus: [event: FocusEvent];
   blur: [event: FocusEvent];
+  keydown: [event: KeyboardEvent];
+  clear: [];
 }>();
 
-const el = ref<HTMLInputElement>();
+defineSlots<{
+  prefix?: () => unknown;
+  suffix?: () => unknown;
+}>();
 
-function onInput(event: Event) {
-  emit('update:modelValue', (event.target as HTMLInputElement).value);
+const attrs = useAttrs();
+const { field, invalid, describedBy } = useFormFieldControl(() => props.error);
+const { t } = useKimiI18n();
+
+const el = ref<HTMLInputElement>();
+const passwordVisible = ref(false);
+
+watch(() => props.type, () => {
+  passwordVisible.value = false;
+});
+
+const wrapperClass = computed(() => attrs.class);
+const wrapperStyle = computed(() => attrs.style);
+const controlAttrs = computed(() =>
+  Object.fromEntries(Object.entries(attrs).filter(([key]) => key !== 'class' && key !== 'style')),
+);
+
+const resolvedType = computed(() =>
+  props.type === 'password' && passwordVisible.value ? 'text' : props.type,
+);
+
+const hasValue = computed(() => props.modelValue !== undefined && props.modelValue !== null && String(props.modelValue) !== '');
+const showClear = computed(() => props.clearable && hasValue.value && !props.disabled && !props.readonly);
+const showPasswordToggle = computed(() => props.showPassword && props.type === 'password' && !props.disabled);
+const hasAdornment = computed(() => showClear.value || showPasswordToggle.value);
+
+function onInput(event: Event): void {
+  const value = (event.target as HTMLInputElement).value;
+  emit('update:modelValue', value);
+  emit('input', value);
 }
 
-function focus() {
+function onChange(event: Event): void {
+  emit('change', (event.target as HTMLInputElement).value);
+}
+
+function clear(): void {
+  emit('update:modelValue', '');
+  emit('input', '');
+  emit('change', '');
+  el.value?.focus();
+  emit('clear');
+}
+
+function onWrapperMousedown(event: MouseEvent): void {
+  if (event.target === event.currentTarget) {
+    event.preventDefault();
+    el.value?.focus();
+  }
+}
+
+function focus(): void {
   el.value?.focus();
 }
-function select() {
+function blur(): void {
+  el.value?.blur();
+}
+function select(): void {
   el.value?.select();
 }
-defineExpose({ focus, select, el });
+defineExpose({ focus, blur, select, el });
 </script>
 
 <template>
-  <input
-    ref="el"
+  <div
     class="ui-input"
-    :class="[`ui-input--${size}`, { 'has-error': error, 'is-embedded': embedded }]"
-    :type="type"
-    :value="modelValue"
-    :placeholder="placeholder"
-    :disabled="disabled"
-    :readonly="readonly"
-    @input="onInput"
-    @focus="$emit('focus', $event)"
-    @blur="$emit('blur', $event)"
-  />
+    :class="[
+      `ui-input--${size}`,
+      `ui-input--${variant}`,
+      {
+        'has-error': invalid,
+        'is-disabled': disabled,
+        'is-readonly': readonly,
+        'has-adornment': hasAdornment,
+      },
+      wrapperClass,
+    ]"
+    :style="wrapperStyle"
+    @mousedown="onWrapperMousedown"
+  >
+    <span v-if="$slots.prefix || prefixIcon" class="ui-input__prefix" aria-hidden="true">
+      <slot name="prefix"><Icon :name="prefixIcon!" size="sm" /></slot>
+    </span>
+    <input
+      v-bind="controlAttrs"
+      :id="id ?? field?.controlId"
+      ref="el"
+      class="ui-input__control"
+      :type="resolvedType"
+      :value="modelValue"
+      :placeholder="placeholder"
+      :disabled="disabled"
+      :readonly="readonly"
+      :aria-invalid="invalid ? 'true' : undefined"
+      :aria-describedby="describedBy"
+      @input="onInput"
+      @change="onChange"
+      @focus="emit('focus', $event)"
+      @blur="emit('blur', $event)"
+      @keydown="emit('keydown', $event)"
+    />
+    <SearchClearButton v-if="showClear" :size="size === 'xs' ? 'xs' : 'sm'" :label="clearLabel" @click="clear" />
+    <IconButton
+      v-if="showPasswordToggle"
+      size="sm"
+      :label="passwordVisible
+        ? (hidePasswordLabel ?? t('common.hidePassword'))
+        : (showPasswordLabel ?? t('common.showPassword'))"
+      @mousedown.prevent
+      @click="passwordVisible = !passwordVisible"
+    >
+      <Icon :name="passwordVisible ? 'eye-off' : 'eye'" size="md" />
+    </IconButton>
+    <span v-if="$slots.suffix" class="ui-input__suffix"><slot name="suffix" /></span>
+  </div>
 </template>
 
 <style scoped>
 .ui-input {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
   width: 100%;
-  border: var(--p-hairline) solid var(--color-line-strong);
+  min-width: 0;
+  box-sizing: border-box;
   border-radius: var(--radius-md);
-  background: var(--color-surface-overlay);
-  box-shadow: var(--shadow-xs);
   color: var(--color-text);
   font-family: var(--font-ui);
   font-size: var(--text-base);
-  line-height: var(--leading-normal);
-  padding: 0 var(--space-3);
-  transition: border-color var(--duration-base) var(--ease-out),
-    box-shadow var(--duration-base) var(--ease-out);
+  line-height: 20px;
+  transition: border-color var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out);
 }
-.ui-input--md { height: 38px; }
-.ui-input--xs { height: var(--space-6); padding-inline: var(--space-2); font-size: var(--text-sm); border-radius: var(--radius-sm); }
-.ui-input--sm { height: 32px; font-size: var(--text-sm); border-radius: var(--radius-sm); }
-.ui-input.is-embedded { border: none; background: transparent; box-shadow: none; padding-inline: 0; }
-.ui-input.is-embedded:focus { box-shadow: none; }
-.ui-input::placeholder { color: var(--color-text-faint); }
-.ui-input:hover:not(:disabled):not(:focus) { border-color: var(--color-line-strong); }
-.ui-input:focus { outline: none; border-color: var(--color-accent); box-shadow: var(--p-focus-ring); }
-.ui-input:disabled { opacity: 0.5; cursor: not-allowed; }
-.ui-input[readonly] { background: var(--color-surface-sunken); }
-.ui-input.has-error { border-color: var(--color-danger); }
-.ui-input.has-error:focus { box-shadow: 0 0 0 3px var(--color-danger-soft); }
+.ui-input--md { height: 36px; padding: 0 var(--space-3); }
+.ui-input--sm { height: var(--space-8); padding: 0 10px; }
+.ui-input--xs {
+  height: var(--space-6);
+  padding: 0 var(--space-2);
+  gap: var(--space-1);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  line-height: 18px;
+}
+.ui-input.has-adornment.ui-input--md,
+.ui-input.has-adornment.ui-input--sm { padding-right: 3px; }
+.ui-input.has-adornment.ui-input--xs { padding-right: 2px; }
+
+.ui-input--filled {
+  border: 1px solid transparent;
+  background: var(--color-hover);
+}
+.ui-input--outlined {
+  border: var(--p-hairline) solid var(--color-line);
+  background: transparent;
+}
+.ui-input--filled:focus-within,
+.ui-input--outlined:focus-within { border-color: var(--color-accent); }
+.ui-input--outlined:focus-within { box-shadow: inset 0 0 0 0.5px var(--color-accent); }
+.ui-input--filled.has-error,
+.ui-input--filled.has-error:focus-within,
+.ui-input--outlined.has-error,
+.ui-input--outlined.has-error:focus-within {
+  border-color: var(--color-danger);
+  box-shadow: none;
+}
+.ui-input--filled.is-readonly { background: var(--color-fill-2); }
+.ui-input--borderless {
+  padding-inline: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.ui-input.is-disabled { opacity: 0.5; cursor: not-allowed; }
+
+.ui-input__control {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.ui-input__control::placeholder { color: var(--color-text-faint); }
+.ui-input__control:disabled { cursor: not-allowed; }
+.ui-input__control::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+.ui-input__prefix,
+.ui-input__suffix {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  color: var(--color-text-faint);
+}
 </style>

@@ -225,7 +225,7 @@ describe('ProviderModelTable advanced settings', () => {
     await openAdvanced();
     await typeInto(dialogInputs()[2]!, '12.5');
     await clickFoot('primary');
-    expect(dialog().querySelector('.ui-field.has-error .ui-field__error')?.textContent).toContain('Max output tokens');
+    expect(dialog().querySelector('.ui-form-field.has-error .ui-form-field__error')?.textContent).toContain('Max output tokens');
     expect(rows.value[0]?.maxOutputSize).toBe(32768);
   });
 });
@@ -241,7 +241,7 @@ describe('ProviderModelTable row errors', () => {
     const failing = rowElements[1]!;
     expect(failing.querySelector('.pmt-grid')?.nextElementSibling?.classList.contains('pmt-error')).toBe(true);
     expect(failing.querySelector('.pmt-error')?.textContent).toBe('Model ID cannot be empty');
-    expect(failing.querySelector<HTMLInputElement>('input')?.classList.contains('has-error')).toBe(true);
+    expect(failing.querySelector<HTMLInputElement>('input')?.getAttribute('aria-invalid')).toBe('true');
     expect(failing.nextElementSibling?.textContent).toContain('Add model');
   });
 });

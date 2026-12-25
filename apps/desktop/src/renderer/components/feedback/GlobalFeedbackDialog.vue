@@ -329,7 +329,7 @@ async function submit(): Promise<void> {
               size="sm"
               type="email"
               autocomplete="email"
-              embedded
+              variant="borderless"
               :aria-label="t('feedback.contact')"
               :placeholder="t('feedback.contactPlaceholder')"
               :error="contactInvalid"

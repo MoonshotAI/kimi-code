@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { Session, WorkspaceView } from '../../core/client/types';
 import { highlightHtml, pathSearchKey, snippet } from '../../core/lib';
-import { Dialog, EmptyState, Icon, Input, isImeKeyEvent, Kbd, Tooltip } from '../../ui';
+import { Dialog, EmptyState, Icon, Input, isImeKeyEvent, Kbd } from '../../ui';
 
 const { t } = useI18n();
 
@@ -128,11 +128,6 @@ function openWorkspaceHit(id: string): void {
   emit('close');
 }
 
-function clearQuery(): void {
-  query.value = '';
-  inputRef.value?.focus();
-}
-
 function openSelected(): void {
   const item = items.value[selectedIndex.value];
   if (!item) return;
@@ -181,23 +176,14 @@ onMounted(() => {
         <Input
           ref="inputRef"
           v-model="query"
+          prefix-icon="search"
+          clearable
+          :clear-label="t('sidebar.searchClear')"
           :placeholder="t('sidebar.searchPlaceholder')"
           autocomplete="off"
           spellcheck="false"
           @keydown="onKeydown"
         />
-        <Tooltip :text="t('sidebar.searchClear')">
-          <button
-            type="button"
-            class="search-clear"
-            :class="{ 'is-on': query.length > 0 }"
-            tabindex="-1"
-            :aria-label="t('sidebar.searchClear')"
-            @click="clearQuery"
-          >
-            <Icon name="close" size="sm" />
-          </button>
-        </Tooltip>
       </div>
 
       <div ref="listRef" class="sd-list" role="listbox">
@@ -280,39 +266,8 @@ onMounted(() => {
 <style scoped>
 
 .sd-search {
-  position: relative;
-  margin: 0 22px;
+  margin: 0 var(--dialog-pad-x);
   padding-bottom: var(--space-1);
-}
-.sd-search :deep(.ui-input) { padding-right: 30px; }
-
-.search-clear {
-  position: absolute;
-  top: 0;
-  bottom: var(--space-1);
-  right: var(--space-2);
-  margin-block: auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-full);
-  background: var(--color-hover);
-  color: var(--color-text-faint);
-  cursor: pointer;
-  visibility: hidden;
-  opacity: 0;
-  transition: opacity var(--duration-fast) var(--ease-out), visibility var(--duration-fast),
-    background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
-}
-.search-clear.is-on { visibility: visible; opacity: 1; }
-.search-clear:hover { background: var(--color-selected); color: var(--color-text-muted); }
-.search-clear:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
-@media (prefers-reduced-motion: reduce) {
-  .search-clear { transition: none; }
 }
 
 .sd-body {

@@ -45,36 +45,6 @@
 .provider-form__error { color: var(--color-danger); }
 .provider-form__help { color: var(--color-text-faint); }
 
-.provider-form.provider-form :deep(.ui-input) {
-  padding-inline: 10px;
-  border-radius: var(--radius-md);
-  background: var(--color-hover);
-  box-shadow: none;
-  font-size: var(--text-base);
-  line-height: 20px;
-}
-.provider-form.provider-form :deep(.ui-input:not(.has-error)) {
-  border-color: transparent;
-}
-.provider-form.provider-form :deep(.ui-input:not(.has-error):focus) {
-  border-color: var(--color-accent);
-  box-shadow: none;
-}
-.provider-form.provider-form :deep(.ui-input.has-error),
-.provider-form.provider-form :deep(.ui-input.has-error:focus) {
-  border-color: var(--color-danger);
-  box-shadow: none;
-}
-
-.provider-form__key-wrap { position: relative; }
-.provider-form__key-wrap :deep(.ui-input) { padding-right: calc(var(--icon-button-sm) + 9px); }
-.provider-form__key-eye {
-  position: absolute;
-  right: 3px;
-  top: 50%;
-  transform: translateY(-50%);
-}
-
 .provider-form__ghost {
   display: inline-flex;
   align-items: center;

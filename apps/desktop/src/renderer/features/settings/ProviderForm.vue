@@ -402,7 +402,6 @@ const submitting = ref(false);
 const confirmingDelete = ref(false);
 const deleting = ref(false);
 const restoring = ref(false);
-const showApiKey = ref(false);
 
 const errorBox = ref<HTMLElement>();
 function showError(message: string, code: ProviderFormError | null = null): void {
@@ -682,28 +681,19 @@ const editTitle = computed(() =>
 
       <div class="provider-form__field">
         <label class="provider-form__label">{{ t('providers.fieldApiKey') }}<span class="provider-form__req">*</span></label>
-        <div class="provider-form__key-wrap">
-          <Input
-            v-model="form.apiKey"
-            size="sm"
-            :type="showApiKey ? 'text' : 'password'"
-            :placeholder="apiKeyPlaceholder"
-            :disabled="managed"
-            :error="validationError === 'apiKeyRequired'"
-            autocomplete="off"
-            spellcheck="false"
-          />
-          <IconButton
-            v-if="!managed"
-            class="provider-form__key-eye"
-            size="sm"
-            :label="t(showApiKey ? 'providers.hideApiKey' : 'providers.showApiKey')"
-            :tooltip="t(showApiKey ? 'providers.hideApiKey' : 'providers.showApiKey')"
-            @click="showApiKey = !showApiKey"
-          >
-            <Icon :name="showApiKey ? 'eye-off' : 'eye'" size="md" />
-          </IconButton>
-        </div>
+        <Input
+          v-model="form.apiKey"
+          size="sm"
+          type="password"
+          show-password
+          :show-password-label="t('providers.showApiKey')"
+          :hide-password-label="t('providers.hideApiKey')"
+          :placeholder="apiKeyPlaceholder"
+          :disabled="managed"
+          :error="validationError === 'apiKeyRequired'"
+          autocomplete="off"
+          spellcheck="false"
+        />
         <p v-if="validationError === 'apiKeyRequired'" class="provider-form__error">{{ t('providers.error.apiKeyRequired') }}</p>
         <p v-else-if="registry !== undefined && registryProviders.length > 1" class="provider-form__help">
           {{ t('providers.registry.keyShared') }}

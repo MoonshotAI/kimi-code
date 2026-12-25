@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import {
   Button,
   Dialog,
-  Field,
+  FormField,
   Icon,
   IconButton,
   Input,
@@ -453,7 +453,7 @@ onBeforeUnmount(() => closePresetMenu());
       :title="t('browser.settings.userAgentSavePresetTitle')"
     >
       <form class="bua-preset-form" @submit.prevent="savePreset">
-        <Field :label="t('browser.settings.userAgentPresetName')" :error="presetNameErrorText">
+        <FormField :label="t('browser.settings.userAgentPresetName')" :error="presetNameErrorText">
           <Input
             v-model="presetName"
             class="bua-preset-name"
@@ -462,7 +462,7 @@ onBeforeUnmount(() => closePresetMenu());
             :placeholder="t('browser.settings.userAgentPresetNamePlaceholder')"
             :aria-label="t('browser.settings.userAgentPresetName')"
           />
-        </Field>
+        </FormField>
         <p class="bua-preset-preview">{{ draft }}</p>
       </form>
       <template #foot>
@@ -578,9 +578,6 @@ onBeforeUnmount(() => closePresetMenu());
 .bua-preset-form {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
-}
-.bua-preset-form :deep(.ui-field) {
   gap: var(--space-1);
 }
 </style>

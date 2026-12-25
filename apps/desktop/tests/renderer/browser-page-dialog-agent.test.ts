@@ -364,7 +364,7 @@ describe('overlay dialog', () => {
     dismiss.mockClear();
     const host = await render({ kind: 'dialog', requestId: 1, dialogId: 'dialog-1', ...browserPageDialogContent(dialog({ kind: 'prompt', message: 'Name?', defaultValue: 'Ada', answerer: 'user' }), t) });
     expect(host.querySelector('textarea')).toBeNull();
-    const field = host.querySelector<HTMLInputElement>('input.ui-input')!;
+    const field = host.querySelector<HTMLInputElement>('.ui-input__control')!;
     expect(field.value).toBe('Ada');
     expect(field.getAttribute('aria-label')).toBe('Text for the page');
     shown({ requestId: 1 });

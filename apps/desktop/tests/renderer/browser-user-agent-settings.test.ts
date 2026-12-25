@@ -129,7 +129,7 @@ async function typeName(name: string): Promise<void> {
 }
 
 function dialogError(): string {
-  return document.querySelector('.ui-dialog .ui-field__error')?.textContent?.trim() ?? '';
+  return document.querySelector('.ui-dialog .ui-form-field__error')?.textContent?.trim() ?? '';
 }
 
 it('renders the default user agent as read-only text with a copy action', async () => {

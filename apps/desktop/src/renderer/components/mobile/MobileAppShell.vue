@@ -651,7 +651,7 @@ defineExpose({ openAddProject });
         />
         <AddWorkspaceDialog
           v-else-if="activeOverlay.kind === 'addProject'"
-          embedded
+          variant="borderless"
           multiple
           :browse-fs="browseFs"
           :search-fs="searchFs"

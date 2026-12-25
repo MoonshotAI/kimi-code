@@ -462,11 +462,11 @@ function rotate(): void {
   flex: none;
   width: 4rem;
   box-shadow: none;
-  text-align: center;
 }
+.device-toolbar__dimension :deep(.ui-input__control) { text-align: center; }
 
-.device-toolbar__dimension::-webkit-inner-spin-button,
-.device-toolbar__dimension::-webkit-outer-spin-button {
+.device-toolbar__dimension :deep(.ui-input__control)::-webkit-inner-spin-button,
+.device-toolbar__dimension :deep(.ui-input__control)::-webkit-outer-spin-button {
   margin: 0;
   appearance: none;
 }

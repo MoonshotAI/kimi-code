@@ -3,6 +3,8 @@ export default {
   cancel: 'Cancel',
   close: 'Close',
   clearSearch: 'Clear search',
+  showPassword: 'Show password',
+  hidePassword: 'Hide password',
   dismiss: 'Dismiss',
   loading: 'Loading',
   copy: 'Copy',

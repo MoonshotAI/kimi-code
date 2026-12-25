@@ -3,6 +3,8 @@ export default {
   cancel: '取消',
   close: '关闭',
   clearSearch: '清空搜索',
+  showPassword: '显示密码',
+  hidePassword: '隐藏密码',
   dismiss: '关闭',
   loading: '加载中',
   copy: '复制',

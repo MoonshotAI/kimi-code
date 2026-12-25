@@ -3,7 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppHost } from '../../core/api';
 import { basename, hostDisplayName, hostDisplayState, isHostBlocked, nativePath, workspaceRootKey } from '../../core/lib';
-import { Badge, Banner, Button, Dialog, Field, Icon, IconButton, Input, isImeKeyEvent, Select, Spinner, Tooltip } from '../../ui';
+import { Badge, Banner, Button, Dialog, FormField, Icon, IconButton, Input, isImeKeyEvent, Select, Spinner, Tooltip } from '../../ui';
 import { hostsStore } from '../../client/stores';
 
 const LOCAL_SOURCE = '';
@@ -272,7 +272,7 @@ function onNameKeydown(e: KeyboardEvent): void {
     @close="emit('cancel')"
   >
     <div class="we">
-      <Field v-if="showSourceField" :label="t('workspace.dialog.sourceLabel')">
+      <FormField v-if="showSourceField" :label="t('workspace.dialog.sourceLabel')">
         <Select
           v-model="sourceId"
           class="we-source-select"
@@ -280,9 +280,9 @@ function onNameKeydown(e: KeyboardEvent): void {
           :aria-label="t('workspace.dialog.sourceLabel')"
           :disabled="busy || picking || importing"
         />
-      </Field>
+      </FormField>
 
-      <Field :label="t('workspace.dialog.nameLabel')">
+      <FormField :label="t('workspace.dialog.nameLabel')">
         <Input
           ref="nameInput"
           v-model="name"
@@ -294,7 +294,7 @@ function onNameKeydown(e: KeyboardEvent): void {
           @keydown.enter.stop="onNameEnter"
           @keydown="onNameKeydown"
         />
-      </Field>
+      </FormField>
 
       <div class="we-dirs">
         <div class="we-dirs-head">

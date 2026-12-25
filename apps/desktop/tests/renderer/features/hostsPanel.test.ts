@@ -115,7 +115,7 @@ function mountPanel(options: {
 }
 
 async function fillForm(id: string, target: string, identityFile?: string): Promise<void> {
-  const inputs = host.querySelectorAll<HTMLInputElement>('.re-page .ui-input');
+  const inputs = host.querySelectorAll<HTMLInputElement>('.re-page .ui-input__control');
   const values = identityFile === undefined ? [id, target] : [id, target, identityFile];
   for (const [index, value] of values.entries()) {
     inputs[index]!.value = value;
@@ -186,7 +186,7 @@ describe('HostsPanel', () => {
     expect(host.querySelector('.re-hosts')).toBeNull();
     addButton().click();
     await nextTick();
-    expect(host.querySelectorAll('.re-page .ui-input')).toHaveLength(3);
+    expect(host.querySelectorAll('.re-page .ui-input__control')).toHaveLength(3);
     await fillForm('devbox', 'dev@example.test', '~/.ssh/devbox_ed25519');
     saveButton().click();
     await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
@@ -221,7 +221,7 @@ describe('HostsPanel', () => {
     await flush();
 
     expect(save).not.toHaveBeenCalled();
-    expect(host.querySelector<HTMLInputElement>('.re-page .ui-input')?.value).toBe('devbox');
+    expect(host.querySelector<HTMLInputElement>('.re-page .ui-input__control')?.value).toBe('devbox');
     expect(host.querySelector('.re-page [role="alert"]')?.textContent).toContain('SSH handshake failed');
   });
 
@@ -269,7 +269,7 @@ describe('HostsPanel', () => {
 
     await openRowEditor();
     expect(host.querySelector('.settings-subpage-title')?.textContent).toContain('devbox');
-    const name = host.querySelector<HTMLInputElement>('.re-page .ui-input')!;
+    const name = host.querySelector<HTMLInputElement>('.re-page .ui-input__control')!;
     name.value = 'Build box';
     name.dispatchEvent(new Event('input'));
     await nextTick();
@@ -523,7 +523,7 @@ describe('HostsPanel SSH config hosts', () => {
     expect(hostNames()).toEqual(['gpu', 'staging']);
     tabs()[1]!.click();
     await nextTick();
-    expect(host.querySelector<HTMLInputElement>('.re-page .ui-input')?.value).toBe('draft');
+    expect(host.querySelector<HTMLInputElement>('.re-page .ui-input__control')?.value).toBe('draft');
     host.querySelector<HTMLButtonElement>('.settings-subpage-back')!.click();
     await nextTick();
     expect(host.querySelector('.re-page')).toBeNull();
@@ -566,7 +566,7 @@ describe('HostsPanel SSH config hosts', () => {
     await vi.waitFor(() => expect(host.querySelector('.re-row-failure .etr-hint')).not.toBeNull());
     host.querySelector<HTMLButtonElement>('.re-row-failure .re-row-edit')!.click();
     await nextTick();
-    const inputs = host.querySelectorAll<HTMLInputElement>('.re-page .ui-input');
+    const inputs = host.querySelectorAll<HTMLInputElement>('.re-page .ui-input__control');
     expect(inputs[0]!.value).toBe('gpu');
     expect(inputs[1]!.value).toBe('gpu');
   });
@@ -610,7 +610,7 @@ describe('HostsPanel SSH config hosts', () => {
     await flush();
 
     addButton().click();
-    await vi.waitFor(() => expect(host.querySelector('.re-page .ui-input')).not.toBeNull());
+    await vi.waitFor(() => expect(host.querySelector('.re-page .ui-input__control')).not.toBeNull());
     expect(host.querySelector('.re-hosts')).toBeNull();
   });
 
@@ -628,7 +628,7 @@ describe('HostsPanel SSH config hosts', () => {
     expect(tabs()).toHaveLength(2);
     tabs()[1]!.click();
     await nextTick();
-    expect(host.querySelectorAll('.re-page .ui-input')).toHaveLength(3);
+    expect(host.querySelectorAll('.re-page .ui-input__control')).toHaveLength(3);
     expect(host.querySelectorAll('.re-foot-actions .ui-button')).toHaveLength(2);
   });
 
@@ -664,7 +664,7 @@ describe('HostsPanel SSH config hosts', () => {
     [...host.querySelectorAll<HTMLButtonElement>('.re-page .ui-button')].find((button) => button.textContent?.includes('Choose'))!.click();
     await vi.waitFor(() => expect(pickIdentityFile).toHaveBeenCalledExactlyOnceWith('/home/me/.ssh'));
     await flush();
-    expect(host.querySelectorAll<HTMLInputElement>('.re-page .ui-input')[2]!.value).toBe('/home/me/.ssh/work_ed25519');
+    expect(host.querySelectorAll<HTMLInputElement>('.re-page .ui-input__control')[2]!.value).toBe('/home/me/.ssh/work_ed25519');
   });
 });
 
@@ -678,7 +678,7 @@ describe('HostsPanel navigation and row actions', () => {
 
     store.requestFocus(null, { addIfEmpty: true });
     await vi.waitFor(() => expect(host.querySelector('.re-hosts')).not.toBeNull());
-    expect(host.querySelector('.re-page .ui-input')).toBeNull();
+    expect(host.querySelector('.re-page .ui-input__control')).toBeNull();
     expect(store.addIfEmpty).toBe(false);
 
     host.querySelector<HTMLButtonElement>('.settings-subpage-back')!.click();

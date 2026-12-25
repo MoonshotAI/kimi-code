@@ -580,16 +580,6 @@ defineExpose({ confirmDiscard });
   height: 16px;
   color: var(--color-text-faint);
 }
-.body :deep(.ui-input) {
-  border-radius: var(--radius-md);
-  background: transparent;
-  box-shadow: none;
-  font-size: var(--text-base);
-  line-height: 20px;
-}
-.body :deep(.ui-input:not(.has-error)) {
-  border-color: color-mix(in srgb, var(--color-text) 14.4%, transparent);
-}
 .body :deep(.ui-textarea) {
   background: transparent;
   box-shadow: none;

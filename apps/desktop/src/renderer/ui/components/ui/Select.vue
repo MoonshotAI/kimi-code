@@ -7,6 +7,7 @@ export const SelectCheckPlacementKey: InjectionKey<'start' | 'end'> = Symbol('Se
 <script setup lang="ts">
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, useAttrs, watch } from 'vue';
 import Icon from './Icon.vue';
+import { useFormFieldControl } from './formFieldContext';
 import { computeSelectMenuLayout, shouldBlockBehindScroll } from '../../lib/selectMenu';
 import { trackMenuSurface } from '../../composables/menuStack';
 
@@ -40,6 +41,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
 const attrs = useAttrs();
+const { field, invalid, describedBy } = useFormFieldControl(() => props.error);
 const rootRef = ref<HTMLElement | null>(null);
 const triggerRef = ref<HTMLButtonElement | null>(null);
 const listRef = ref<HTMLElement | null>(null);
@@ -278,17 +280,20 @@ onUnmounted(() => {
   <div
     ref="rootRef"
     class="ui-select"
-    :class="[`ui-select--${size}`, { 'has-error': error, 'is-open': open, 'is-disabled': disabled }]"
+    :class="[`ui-select--${size}`, { 'has-error': invalid, 'is-open': open, 'is-disabled': disabled }]"
   >
     <button
-      ref="triggerRef"
       v-bind="attrs"
+      :id="field?.controlId"
+      ref="triggerRef"
       class="ui-select__trigger"
       type="button"
       role="combobox"
       :aria-controls="listboxId"
       :aria-expanded="open"
       aria-haspopup="listbox"
+      :aria-invalid="invalid ? 'true' : undefined"
+      :aria-describedby="describedBy"
       :disabled="disabled"
       @click="toggleMenu"
       @keydown="onKeydown"

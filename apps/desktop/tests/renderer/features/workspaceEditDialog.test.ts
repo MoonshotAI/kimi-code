@@ -82,7 +82,7 @@ function sshHost(id: string, extra: Partial<AppHost> = {}): AppHost {
 }
 
 function nameInput(): HTMLInputElement {
-  const el = document.querySelector<HTMLInputElement>('.ui-dialog .ui-input');
+  const el = document.querySelector<HTMLInputElement>('.ui-dialog .ui-input__control');
   expect(el).not.toBeNull();
   return el!;
 }
