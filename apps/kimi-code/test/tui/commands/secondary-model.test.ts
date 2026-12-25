@@ -151,6 +151,21 @@ describe('handleSecondaryModelCommand', () => {
     );
   });
 
+  it('skips the cloud default lookup when no access token is cached', async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    const { host } = makeHost();
+    (host.harness as unknown as { auth: unknown }).auth = {
+      getCachedAccessToken: vi.fn(async () => undefined),
+    };
+
+    await handleSecondaryModelCommand(host, '');
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(mountedPicker(host)).toMatchObject({
+      title: ' Select a secondary model (subagents)',
+    });
+  });
+
   it('persists a single entry in models when no pool exists', async () => {
     const { host } = makeHost();
 

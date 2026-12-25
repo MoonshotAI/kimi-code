@@ -299,6 +299,7 @@ async function cloudSecondaryDefaultLabel(
 ): Promise<string | undefined> {
   try {
     const accessToken = await host.harness.auth.getCachedAccessToken();
+    if (!accessToken) return undefined;
     const cloud = await getClientConfig(clientConfigs, SECONDARY_MODEL_CLIENT_CONFIG_NAME, {
       accessToken,
       timeoutMs: CLOUD_SECONDARY_MODEL_TIMEOUT_MS,
