@@ -84,7 +84,7 @@ describe('Project queues', () => {
   test('S-12 send now works for a thread too', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     model.lane('main').unscripted({ reply: say('Noted.') });
-    const lane = model.scriptFor('Check the invoices.', held('checking', call('TurnProgress', { items: [{ content: 'Check', status: 'in_progress' }] })), say('Checked in euros.'), say('Archived.'));
+    const lane = model.scriptFor('Check the invoices.', held('checking', call('TurnProgress', { intro: 'I am checking them.', items: [{ content: 'Check', status: 'in_progress' }] })), say('Checked in euros.'), say('Archived.'));
     const thread = await scenario.createThread({ title: 'Invoices', brief: 'Check the invoices.' });
     await model.hold('checking').reached();
     await scenario.promptThread(thread.id, 'Then archive them.', 'archive');
@@ -101,7 +101,7 @@ describe('Project queues', () => {
   test('S-13 send now hands a waiting coordinator message to the running thread', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     model.lane('main').unscripted({ reply: say('Noted.') });
-    const lane = model.scriptFor('Paint the fence.', held('painting', call('TurnProgress', { items: [{ content: 'Paint', status: 'in_progress' }] })), say('Painted it green.'));
+    const lane = model.scriptFor('Paint the fence.', held('painting', call('TurnProgress', { intro: 'I am painting it.', items: [{ content: 'Paint', status: 'in_progress' }] })), say('Painted it green.'));
     const thread = await scenario.createThread({ title: 'Painter', brief: 'Paint the fence.' });
     await model.hold('painting').reached();
     model.script(call('SendMessage', { to: thread.id, summary: 'Colour', content: 'Paint it green.' }), say('Told the painter.'));

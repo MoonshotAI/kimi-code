@@ -16,6 +16,7 @@ const test = base.extend<ProjectEngineFixtures>(projectEngineFixtures());
 const oneAttempt = { config: { extra: { loop_control: { max_attempts_per_step: 1 } } } };
 
 const progress = call('TurnProgress', {
+  intro: 'I am fixing it.',
   items: [
     { content: 'Read', status: 'completed' },
     { content: 'Fix', status: 'in_progress' },
