@@ -203,6 +203,14 @@ function errorRows(vt: VirtualTerminal): { readonly y: number; readonly start: n
   return shown;
 }
 
+async function shapeAt(vt: VirtualTerminal, cell: Cell): Promise<string> {
+  await pointAt(vt, cell);
+  const shapes = vi
+    .mocked(vt.write)
+    .mock.calls.flatMap(([data]) => [...data.matchAll(/\u001B\]22;([a-z-]*)\u001B\\/g)].map((match) => match[1]!));
+  return shapes.at(-1) ?? 'none';
+}
+
 async function reportDarkBackground({ driver, vt }: Screen): Promise<Looks> {
   currentTheme.setTerminalBackground('#1E1E1E');
   vt.sendInput('\u001B]11;rgb:1e1e/1e1e/1e1e\u0007');
@@ -603,6 +611,87 @@ describe('pointer looks of what a click copies on the DOM host', () => {
         await click(vt, [start - 1, y]);
       }
       expect(copied()).toEqual([copiedText]);
+    } finally {
+      stop(screen);
+    }
+  });
+});
+
+describe('pointer shapes of what a click copies on the DOM host', () => {
+  beforeEach(() => {
+    for (const name of ['TMUX', 'ZELLIJ', 'STY']) vi.stubEnv(name, undefined);
+    vi.stubEnv('TERM', 'xterm-256color');
+  });
+
+  it('shows the hand over the footer path, branch and pull request link, and the arrow over the rest of the footer', async () => {
+    const screen = await show(true);
+    try {
+      const { vt } = screen;
+      vi.spyOn(vt, 'write');
+      const [x, y] = cellOf(vt, SHOWN_DIR);
+      const shapes = [];
+      for (const cell of [
+        cellOf(vt, SHOWN_DIR, 2),
+        [x + SHOWN_DIR.length, y] as const,
+        cellOf(vt, BRANCH, 2),
+        cellOf(vt, BADGE, BADGE.indexOf('↑')),
+        cellOf(vt, ' [PR#42]'),
+        cellOf(vt, '[PR#42]', 3),
+        [WIDTH - 2, y] as const,
+        cellOf(vt, 'context:', 2),
+      ]) {
+        shapes.push(await shapeAt(vt, cell));
+      }
+      expect(shapes).toEqual(['pointer', 'default', 'pointer', 'pointer', 'default', 'pointer', 'default', 'default']);
+    } finally {
+      stop(screen);
+    }
+  });
+
+  it.each([
+    ['the branch it cuts', 40, 'feat/copy-on-cl…', 'pointer'],
+    ['nothing after the gap it cuts', 25, `${SHOWN_DIR}  …`, 'default'],
+  ])('shows over the … of a cut footer the shape of %s', async (_name, width, part, shape) => {
+    const screen = await show(true);
+    try {
+      const { vt } = screen;
+      vi.spyOn(vt, 'write');
+      vt.resize(width, HEIGHT);
+      await until(vt, (rows) => rows.at(-2)!.endsWith(` ${part}`));
+      const [x, y] = cellOf(vt, part);
+      expect(await shapeAt(vt, [x + part.length - 1, y])).toBe(shape);
+    } finally {
+      stop(screen);
+    }
+  });
+
+  it('shows the hand over a worktree path and the arrow over a detached HEAD', async () => {
+    const shown = `worktree ${WORKTREE.name}/apps/cli`;
+    const screen = await show(true, { workDir: `${WORKTREE.root}/apps/cli`, worktree: WORKTREE, branch: '' });
+    try {
+      const { vt } = screen;
+      vi.spyOn(vt, 'write');
+      expect([
+        await shapeAt(vt, cellOf(vt, shown, 2)),
+        await shapeAt(vt, cellOf(vt, 'detached [+5 -1 ↑2]', 2)),
+      ]).toEqual(['pointer', 'default']);
+    } finally {
+      stop(screen);
+    }
+  });
+
+  it('shows the hand over the retry error text, and the arrow beside it and over the Retrying label', async () => {
+    const screen = await show(true);
+    try {
+      const { vt } = screen;
+      vi.spyOn(vt, 'write');
+      await retry(screen);
+      const [first] = errorRows(vt);
+      expect([
+        await shapeAt(vt, [first!.start + 2, first!.y]),
+        await shapeAt(vt, [first!.end + 2, first!.y]),
+        await shapeAt(vt, cellOf(vt, 'Retrying (2/6)', 2)),
+      ]).toEqual(['pointer', 'default', 'default']);
     } finally {
       stop(screen);
     }

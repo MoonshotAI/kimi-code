@@ -128,6 +128,7 @@ export class ActivityPaneComponent extends Container implements DomComponent {
       detailBlock.append(detailText);
       detailBox.append(detailBlock);
       if (this.copyDetail !== undefined) {
+        detailText.style.cursor = 'pointer';
         detailText.addEventListener('click', this.copyDetail);
         bindPointerLook(detailText, (look) => {
           detailText.style.backgroundColor = look === undefined ? undefined : POINTER_BACKGROUNDS[look];

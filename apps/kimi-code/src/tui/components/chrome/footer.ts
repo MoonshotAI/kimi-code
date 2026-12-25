@@ -429,6 +429,7 @@ class FooterPart extends TextBlock {
     this.copyText = copyOf(first);
     this.link = first?.kind === 'pr-link';
     this.style.color = color;
+    this.style.cursor = this.copyText === undefined ? undefined : 'pointer';
     setInlineSegments(this, segments);
     this.paint();
   }
