@@ -1,5 +1,5 @@
 import { type Dirent, mkdirSync, readFileSync, readdirSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
-import { lstat, readFile, readdir, rename, rm, rmdir, unlink, utimes, writeFile } from 'node:fs/promises';
+import { lstat, open, readFile, readdir, rename, rm, rmdir, unlink, utimes, writeFile } from 'node:fs/promises';
 import { hostname as osHostname } from 'node:os';
 import { join } from 'node:path';
 
@@ -81,6 +81,23 @@ async function hasLiveLease(
         return true;
       }
       if (owner !== hostname || alive(pid)) return true;
+    }
+  }
+  return false;
+}
+
+async function hasFileInUse(dir: string): Promise<boolean> {
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (await hasFileInUse(path)) return true;
+      continue;
+    }
+    if (!entry.isFile()) continue;
+    try {
+      await (await open(path, 'r+')).close();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return true;
     }
   }
   return false;
@@ -174,6 +191,10 @@ async function pruneKind(kind: CacheKind, options: PruneOptions, result: PruneRe
       }
       if (now - (await unusedSince(unit.path, unit, now)) < graceMs) {
         result.kept.push({ path: unit.path, reason: 'first-seen' });
+        continue;
+      }
+      if (await hasFileInUse(unit.path)) {
+        result.kept.push({ path: unit.path, reason: 'busy' });
         continue;
       }
     } catch (error) {

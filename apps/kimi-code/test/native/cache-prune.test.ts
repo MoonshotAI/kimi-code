@@ -302,6 +302,21 @@ describe('cache of other CLI versions', () => {
     },
   );
 
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'deletes nothing of a version when one of its files cannot be opened for writing',
+    async () => {
+      const held = makeUnit('native', '1.0.0', 60);
+      writeFileSync(join(held, HASH_A, 'payload', 'other.bin'), 'other');
+      chmodSync(join(held, HASH_A, 'payload', 'file.bin'), 0o444);
+      makeUnit('native', '1.1.0', 1);
+
+      const result = await prune('2.0.0');
+
+      expect(readdirSync(join(held, HASH_A, 'payload')).toSorted()).toEqual(['file.bin', 'other.bin']);
+      expect(result.kept).toContainEqual({ path: held, reason: 'busy' });
+    },
+  );
+
   it('finishes a removal that an earlier process did not complete', async () => {
     const leftover = join(root, 'web', '.removing-1.0.0-test-target-123-456');
     mkdirSync(join(leftover, HASH_B, 'web-dist'), { recursive: true });
