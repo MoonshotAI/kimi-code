@@ -33,7 +33,9 @@ async function interact<T>(page: Page, run: (page: Page) => Promise<T>) {
 
 let launches = 0;
 
-async function desktop<T>({ server, home, entry }: Session, run: (page: Page) => Promise<T>) {
+type Run<T> = (page: Page, memoryMb: () => Promise<number>) => Promise<T>;
+
+async function desktop<T>({ server, home, entry }: Session, run: Run<T>) {
   const root = resolve(entry, '../../../desktop');
   const launch = launches++;
   const desktopHome = join(home.root, `desktop-home-${launch}`);
@@ -64,14 +66,21 @@ async function desktop<T>({ server, home, entry }: Session, run: (page: Page) =>
     await dialog.getByPlaceholder('Token').fill(server.token);
     await dialog.getByRole('button', { name: 'Connect' }).click();
     await dialog.waitFor({ state: 'hidden' });
-    return await interact(page, run);
+    const window = await app.browserWindow(page);
+    const pid = await window.evaluate(view => view.webContents.getOSProcessId());
+    const memoryMb = async () => {
+      const kib = await app.evaluate(({ app: electron }, id) => electron.getAppMetrics().find(row => row.pid === id)?.memory.workingSetSize, pid);
+      if (!kib) throw new Error('No memory reading for the window');
+      return kib / 1024;
+    };
+    return await interact(page, current => run(current, memoryMb));
   } finally {
     await app.close();
     expect(await readNetworkViolations(log)).toEqual([]);
   }
 }
 
-export async function withRenderer<T>(session: Session, run: (page: Page) => Promise<T>): Promise<T> {
+export async function withRenderer<T>(session: Session, run: Run<T>): Promise<T> {
   if (process.env['PERF_SURFACE'] === 'desktop') return desktop(session, run);
   const { server } = session;
   const browser = await chromium.launch({ args: [offline, '--proxy-server=direct://'] });
@@ -82,7 +91,7 @@ export async function withRenderer<T>(session: Session, run: (page: Page) => Pro
       return url.origin === server.origin || ['blob:', 'data:'].includes(url.protocol) ? route.continue() : route.abort();
     });
     await page.goto(`${server.origin}/#token=${server.token}`);
-    return await interact(page, run);
+    return await interact(page, current => run(current, () => Promise.reject(new Error('Memory is read from the desktop app only'))));
   } finally {
     await browser.close();
   }
