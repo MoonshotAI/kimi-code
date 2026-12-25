@@ -64,35 +64,27 @@ test('a change of the role applies from the next turn on; the thread and its hel
   await idle(engine);
 });
 
-test('a role without editing and commands makes its threads read-only until the role allows it again', async ({ open, model }) => {
+test('a role without editing and commands keeps its threads in the main folder until the role allows it again', async ({ open, model }) => {
   const asked: boolean[] = [];
-  const acquire: IProjectWorktreeService['acquire'] = async ({ readOnly }) => {
-    asked.push(readOnly);
+  const acquire: IProjectWorktreeService['acquire'] = async ({ changesNothing }) => {
+    asked.push(changesNothing);
     return { kind: 'ready', workspace: { kind: 'main', path: '/tmp' }, notes: [] };
   };
   const engine = await openWith(open, model, without('edit', 'commands'), { acquire });
   engine.lane('Alpha').script(say('Read.'), bash('pwd'), say('Ran.'), say('Rested.'));
-  const { id, readOnly } = await engine.create('Alpha', { role: 'writer' });
-  expect(readOnly).toBe(true);
-  const own = await engine.create('Own', { role: 'writer', readOnly: true, autoStart: false });
+  const { id } = await engine.create('Alpha', { role: 'writer' });
   await engine.untilStatus(id, 'idle');
+  expect(engine.lane('Alpha').requests()[0]!.rawBody).toContain('Your role may not change files there');
   await setAccess(engine, null);
   await engine.prompt(id, 'more');
   await until('it ran', () => engine.lane('Alpha').requests().length === 3 && engine.thread(id).status === 'idle');
-  expect(engine.thread(id).readOnly).toBe(false);
-  expect(asked).toEqual([true, true, false]);
-
-  const ownLane = model.route('own', (request) => request.rawBody.includes('write-something'));
-  ownLane.script(call('Write', { path: '/tmp/x.ts', content: 'x' }), say('Refused.'));
-  await engine.prompt(own.id, 'write-something');
-  await until('it answered', () => ownLane.requests().length === 2 && engine.thread(own.id).status === 'idle');
-  expect(ownLane.requests()[1]!.texts('tool').at(-1)).toContain('read-only');
-  expect(engine.thread(own.id).readOnly).toBe(true);
+  expect(asked).toEqual([true, false]);
+  expect(engine.lane('Alpha').requests()[2]!.texts('tool').at(-1)).not.toContain('role');
 
   await setAccess(engine, without('edit', 'commands'));
   await engine.prompt(id, 'rest');
   await until('it rested', () => engine.lane('Alpha').requests().length === 4 && engine.thread(id).status === 'idle');
-  expect(engine.thread(id).readOnly).toBe(true);
+  expect(engine.lane('Alpha').requests()[3]!.rawBody).toContain('Your role does not allow you to edit files, run commands.');
   await idle(engine);
 });
 

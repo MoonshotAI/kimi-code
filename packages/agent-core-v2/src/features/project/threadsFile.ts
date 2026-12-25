@@ -74,6 +74,15 @@ export interface LoadedThreadsFile {
   readonly inherited: readonly string[];
   readonly running: ReadonlySet<string>;
   readonly resting: Readonly<Record<string, ThreadRest>>;
+  /** Threads stored by an earlier version with its read-only setting, which is gone: they need a folder again. */
+  readonly formerlyReadOnly: readonly string[];
+}
+
+/** Fields of the read-only setting of earlier versions; such threads load as ordinary ones. */
+interface FormerReadOnlyFields {
+  readonly readOnly?: unknown;
+  readonly readOnlyByRole?: unknown;
+  readonly readOnlyViolation?: ProjectThreadRecord['mainFolderChanges'];
 }
 
 const EMPTY_FILE: LoadedThreadsFile = {
@@ -88,6 +97,7 @@ const EMPTY_FILE: LoadedThreadsFile = {
   inherited: [],
   running: new Set(),
   resting: {},
+  formerlyReadOnly: [],
 };
 
 const activeWrites = new Map<string, Promise<unknown>>();
@@ -121,10 +131,15 @@ export function parseThreadsFile(parsed: unknown): LoadedThreadsFile {
     );
   }
   const file = parsed as Partial<StoredThreadsFile>;
-  const threads = (listOf(file.threads, (entry) => typeof entry['id'] === 'string' && typeof entry['title'] === 'string') as readonly ProjectThreadRecord[]).map((entry) => ({
+  const stored = listOf(file.threads, (entry) => typeof entry['id'] === 'string' && typeof entry['title'] === 'string') as readonly (ProjectThreadRecord & FormerReadOnlyFields)[];
+  const threads = stored.map(({ readOnly: _readOnly, readOnlyByRole: _byRole, readOnlyViolation, ...entry }): ProjectThreadRecord => ({
     ...entry,
     ...(version < 2 && entry.role !== undefined
       ? { role: kebabRole(entry.role), roleName: entry.role }
+      : {}),
+    // Changes of the main folder by a thread in a worktree are still worth telling; the rest went with the setting.
+    ...(readOnlyViolation !== undefined && entry.mainFolderChanges === undefined && entry.workspace?.kind === 'worktree'
+      ? { mainFolderChanges: readOnlyViolation }
       : {}),
     status: entry.status ?? 'idle',
   }));
@@ -143,6 +158,7 @@ export function parseThreadsFile(parsed: unknown): LoadedThreadsFile {
     inherited: Array.isArray(file.inherited) ? file.inherited : [],
     running: new Set(Array.isArray(file.running) ? file.running : []),
     resting: parseResting(file.resting),
+    formerlyReadOnly: stored.filter((entry) => entry.readOnly === true).map((entry) => entry.id),
   };
 }
 

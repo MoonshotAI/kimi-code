@@ -31,7 +31,7 @@ import ThreadSteps from './ThreadSteps.vue';
 import ThreadTitle from './ThreadTitle.vue';
 import { provideLimitContinues } from './limitContinues';
 import { switchesByTurn } from './modelSwitches';
-import { readOnlyCause, retryableWait, threadPlace, threadRoleName, waitReasonText } from './threadPresentation';
+import { retryableWait, threadPlace, waitReasonText } from './threadPresentation';
 import { useThreadActions } from './useThreadActions';
 import { useThreadCommands } from './useThreadCommands';
 
@@ -315,13 +315,6 @@ async function onModel(model: string, effort?: ThinkingLevel): Promise<void> {
 }
 
 const permission = computed(() => props.thread.effectivePermissionMode ?? 'yolo');
-const readOnlyReason = computed(() => {
-  const cause = readOnlyCause(props.thread, roles.value);
-  if (cause === undefined) return undefined;
-  return cause === 'role'
-    ? t('projects.thread.readOnlyByRole', { role: threadRoleName(props.thread, roles.value) })
-    : t('projects.thread.readOnlyByCoordinator');
-});
 
 function onPermission(mode: PermissionMode): void {
   if (mode === 'manual' || (mode === permission.value && props.thread.permissionMode === undefined)) return;
@@ -411,7 +404,7 @@ defineExpose({ focusComposer });
       <ThreadNotice v-else-if="wait" quiet :title="wait.title" :text="wait.text" :action="wait.action" @act="actions.retry(thread.id)" />
       <ThreadNotice v-else-if="thread.status === 'queued' && !compaction" quiet :title="t('projects.thread.waitingToStart')" :text="waitReasonText(t, locale, thread)" />
       <ThreadNotice v-else-if="setupFailed" :title="t('projects.thread.setupFailed')" :text="t('projects.thread.setupFailedBody')" />
-      <ThreadNotice v-if="thread.readOnlyViolation" :title="t('projects.thread.readOnlyViolation')" :text="thread.readOnlyViolation.files.join(', ')" />
+      <ThreadNotice v-if="thread.mainFolderChanges" :title="t('projects.thread.mainFolderChanges')" :text="thread.mainFolderChanges.files.join(', ')" />
       <div v-if="question" class="thread-view-card" role="group" :aria-label="t('projects.status.waitingOnYou')">
         <ThreadQuestion :key="question.questionId" :question="question" :busy="questionBusy" @answer="onAnswer" />
         <IconButton size="sm" class="thread-view-dismiss" :label="t('projects.question.dismiss')" :tooltip="t('projects.question.dismiss')" :disabled="questionBusy" @click="dismissQuestion(question.questionId)"><Icon name="close" size="sm" /></IconButton>
@@ -434,7 +427,6 @@ defineExpose({ focusComposer });
         :compact-queued-override="pendingCompaction !== undefined"
         :on-select-model-override="onModel"
         :permission-override="permission"
-        :read-only-reason="readOnlyReason"
         :queued-override="queued"
         @select-permission="onPermission"
         @submit="send($event, 'queue')"

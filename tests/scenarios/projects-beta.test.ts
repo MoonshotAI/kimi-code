@@ -407,7 +407,7 @@ describe('Projects Beta runtime E2E', () => {
     expect(model.requests('subagent')[3]?.texts('tool').join('\n')).toContain('In-memory LRU');
   });
 
-  test('supports multi-folder managed workspaces across Coordinator and writable/read-only Threads', async ({
+  test('supports multi-folder managed workspaces across Coordinator and writable Threads and one whose role changes nothing', async ({
     kap,
     model,
   }) => {
@@ -501,10 +501,14 @@ describe('Projects Beta runtime E2E', () => {
       expect(await readFile(join(resolvedDirB, 'from-thread-b.txt'), 'utf8')).toBe('WRITTEN_IN_DIR_B');
       expect(await readFile(outReport, 'utf8')).toContain('Both dirs updated.');
 
+      const { role } = await kap.rest.put<{ readonly role: { readonly id: string } }>(`/api/v1/projects/${created.id}/roles/new`, {
+        name: 'Auditor',
+        access: { off: ['edit', 'commands'], servers: {}, new_servers: true },
+      });
       const roThread = await kap.rest.post<ThreadDto>(`/api/v1/sessions/${sessionId}/threads`, {
         title: 'Read-Only Auditor',
         brief: 'Read dirB and verify writes to dirB are blocked.',
-        read_only: true,
+        role: role.id,
         auto_start: false,
       });
 
@@ -537,7 +541,7 @@ describe('Projects Beta runtime E2E', () => {
         .flatMap((r) => r.texts('tool'))
         .join('\n');
       expect(roToolResults).toContain('BETA_CONTENT_456');
-      expect(roToolResults).toContain('read-only');
+      expect(roToolResults).toContain('The role "Auditor" can\'t edit files or run commands.');
     } finally {
       await rm(dirB, { recursive: true, force: true });
     }

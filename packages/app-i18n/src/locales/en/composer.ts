@@ -88,5 +88,4 @@ export default {
   linkEditSave: 'Save',
   linkRemove: 'Remove link',
   messageProject: 'Message {name}',
-  readOnly: 'Read-only',
 } as const;

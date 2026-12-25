@@ -368,7 +368,7 @@ describe('folders', () => {
       sessionId: engine.sessionId,
       threadId: id,
       threadTitle: 'Alpha',
-      readOnly: false,
+      changesNothing: false,
       request: true,
       base: 'dev',
       branch: 'fix/one',
@@ -397,23 +397,28 @@ describe('folders', () => {
     await allSettled(engine);
   });
 
-  test('a read-only thread asks as read-only, and asks again at its next file tool once it may write', async ({ open, model }) => {
-    const acquire = vi.fn<IProjectWorktreeService['acquire']>(async (input) => ({
-      kind: 'ready',
-      workspace: input.readOnly ? { kind: 'main', path: '/tmp' } : worktree(),
-      notes: [],
-    }));
+  test('a thread that an earlier version made read-only loads as an ordinary one and gets a folder before it changes files', async ({ open, model }) => {
+    let folder = '/tmp';
+    const acquire = vi.fn<IProjectWorktreeService['acquire']>(async () => ({ kind: 'ready', workspace: { kind: 'main', path: folder }, notes: [] }));
     const engine = await open({ worktrees: { acquire } });
+    folder = engine.home.workspace;
     model.lane('main').unscripted({ reply: say('Noted.') });
-    engine.lane('Alpha').script(say('Read it.'), call('Bash', { command: 'pwd' }), say('Changed it.'));
-    const { id } = await engine.create('Alpha', { readOnly: true, worktree: true });
+    const lane = engine.lane('Alpha');
+    lane.script(say('Read it.'), call('Write', { path: `${folder}/x.ts`, content: 'x' }), say('Wrote it.'));
+    const { id } = await engine.create('Alpha');
     await engine.untilStatus(id, 'idle');
-    await engine.threads.configure(id, { readOnly: false });
-    expect(acquire).toHaveBeenCalledTimes(1);
+    await engine.restart((file) => {
+      const stored = file.threads.find((thread) => thread.id === id)!;
+      Object.assign(stored, { readOnly: true, readOnlyByRole: true, readOnlyViolation: { files: ['a.ts'], at: 1 } });
+      file.placements = (file.placements ?? []).filter((placement) => placement.threadId !== id);
+    });
+    expect(engine.thread(id)).not.toHaveProperty('readOnly');
+    expect(engine.thread(id).mainFolderChanges).toBeUndefined();
     await engine.prompt(id, 'change it');
-    await until('it changed it', () => engine.lane('Alpha').requests().length === 3 && engine.thread(id).status === 'idle');
-    expect(acquire.mock.calls.map(([input]) => input.readOnly)).toEqual([true, false]);
-    expect(engine.thread(id).workspace).toMatchObject({ kind: 'worktree' });
+    await until('it changed it', () => lane.requests().length === 3 && engine.thread(id).status === 'idle');
+    expect(acquire).toHaveBeenCalledTimes(2);
+    expect(lane.requests()[2]!.texts('tool').at(-1)).not.toMatch(/read-only|role|may not/i);
+    expect((await engine.stored()).threads.find((thread) => thread.id === id)).not.toHaveProperty('readOnly');
     await allSettled(engine);
   });
 

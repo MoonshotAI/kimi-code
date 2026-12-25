@@ -11,8 +11,6 @@ export function isProjectThreadAgent(
   return meta?.labels?.[PROJECT_THREAD_LABEL_KEY] === PROJECT_THREAD_LABEL_VALUE;
 }
 
-export const PROJECT_THREAD_READ_ONLY_LABEL_KEY = 'project_read_only';
-
 export const FORMER_PROJECT_SESSION_KEY = 'former_kimi_project_id';
 
 export const PROJECT_THREAD_TITLE_LABEL_KEY = 'project_thread_title';
@@ -335,7 +333,8 @@ export interface ThreadUsage {
   readonly updatedAt: number;
 }
 
-export interface ThreadReadOnlyViolation {
+/** Files of the main folder that changed during the turn of a thread that should have left them alone. */
+export interface ThreadMainFolderChanges {
   readonly files: readonly string[];
   readonly at: number;
 }
@@ -487,7 +486,6 @@ export interface ProjectThreadRecord extends ModelUse {
   readonly role?: string;
   readonly roleName?: string;
   readonly rolePrompt?: string;
-  readonly readOnly?: boolean;
   readonly disallowedTools?: readonly string[];
   readonly status: ProjectThreadStatus;
   readonly statusNote?: string;
@@ -499,7 +497,7 @@ export interface ProjectThreadRecord extends ModelUse {
   /** The user's own choice; absent while the thread follows the project chat. */
   readonly permissionMode?: ThreadPermissionMode;
   readonly workspace?: ThreadWorkspace;
-  readonly readOnlyViolation?: ThreadReadOnlyViolation;
+  readonly mainFolderChanges?: ThreadMainFolderChanges;
   readonly usage?: ThreadUsage;
   readonly browser?: ThreadBrowserState;
   /** Absent while nothing was measured or the model has no known limit. */
@@ -512,8 +510,6 @@ export interface ProjectThreadRecord extends ModelUse {
   readonly failedModels?: readonly string[];
   /** What the role allowed at the last turn; stays when the role is deleted. */
   readonly roleLimits?: RoleLimits;
-  /** The thread is read-only only because its role is. */
-  readonly readOnlyByRole?: true;
   readonly createdAt: number;
   readonly updatedAt: number;
 }

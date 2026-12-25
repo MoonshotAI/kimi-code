@@ -3,7 +3,7 @@ import { mkdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import { until } from '@moonshot-ai/testkit/fixtures';
-import { bash, batch, call, grep, held, say, withUsage, write } from '@moonshot-ai/testkit/model';
+import { bash, call, grep, held, say, withUsage, write } from '@moonshot-ai/testkit/model';
 import { expect, test as base } from 'vitest';
 
 import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
@@ -381,25 +381,6 @@ test('P: a thread cannot rewrite roles or the project file with the shell', asyn
   await engine.untilStatus(id, 'idle');
   await idle(engine);
   expect([await readFile(role, 'utf8'), await readFile(paths.projectFile, 'utf8')]).toEqual(before);
-});
-
-test('R: a call that still waits its turn is refused once the thread is read-only', async ({ open, model }) => {
-  const engine = await open();
-  model.lane('main').unscripted({ reply: say('Noted.') });
-  const started = join(engine.home.workspace, 'started');
-  const late = join(engine.home.workspace, 'late.txt');
-  engine.lane('Alpha').script(
-    batch(bash(`touch "${started}"; sleep 2`), bash(`touch "${late}"`), write({ path: late, content: 'late' })),
-    say('Done.'),
-  );
-  const { id } = await engine.create('Alpha');
-  await until('the first call runs', () => exists(started));
-  expect(await exists(late)).toBe(false);
-  await engine.threads.configure(id, { readOnly: true });
-  expect(await exists(late)).toBe(false);
-  await engine.untilStatus(id, 'idle');
-  await idle(engine);
-  expect(await exists(late)).toBe(false);
 });
 
 test('U: deleting a thread keeps what it used in the total of the project', async ({ open, model }) => {

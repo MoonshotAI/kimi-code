@@ -202,11 +202,11 @@ describe('messages in the project chat', () => {
 
   it('keeps what a stopped thread had done and changed, without the server\'s English around it', async () => {
     const { host } = mount(ChatPane, { sessionId: 's1', turns: [reported('a', 'tests', 'Fix checkout tests',
-      'It was stopped at step 3 of 5: The app closed.\n\nThis read-only thread changed files in the main folder: a.ts, b.ts\n\nBefore that: Two suites pass.\n\nOne is left.',
+      'It was stopped at step 3 of 5: The app closed.\n\nIt changed files in the main folder, which it should have left alone: a.ts, b.ts\n\nBefore that: Two suites pass.\n\nOne is left.',
       { outcome: 'stopped', status: 'stopped', stepIndex: 3, stepCount: 5, reason: 'The app closed.' })] }, 'zh');
     host.querySelector<HTMLElement>('.act-toggle')!.click();
     await nextTick();
-    expect(words(host.querySelector('.act-body'))).toBe('它在第 3 步（共 5 步）停止。 The app closed.它只能读取，但改动了主文件夹中的文件：a.ts, b.tsTwo suites pass. One is left.');
+    expect(words(host.querySelector('.act-body'))).toBe('它在第 3 步（共 5 步）停止。 The app closed.它改动了主文件夹中本应不动的文件：a.ts, b.tsTwo suites pass. One is left.');
   });
 
   it('shows a stop and a failure as one line with the reason inside', async () => {

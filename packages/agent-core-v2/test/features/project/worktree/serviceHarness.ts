@@ -147,7 +147,7 @@ export class ServiceHarness {
       sessionId: SESSION_ID,
       threadId,
       threadTitle: `Title of ${threadId}`,
-      readOnly: false,
+      changesNothing: false,
       ...input,
     });
     if (result.kind !== 'ready') throw new Error(`expected a place, got ${JSON.stringify(result)}`);

@@ -9,7 +9,8 @@ import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceCo
 
 import { ISessionProjectService } from './projectSession';
 import { IProjectStoreService } from './projectStore';
-import type { ProjectThreadRecord, ThreadReadOnlyViolation } from './projectTypes';
+import type { ProjectThreadRecord, ThreadMainFolderChanges } from './projectTypes';
+import { changesNothing } from './threadOverview';
 
 const MAX_REPORTED_FILES = 50;
 const STAT_BATCH = 32;
@@ -18,7 +19,7 @@ export interface ISessionMainFolderWatch {
   readonly _serviceBrand: undefined;
 
   turnStarted(thread: ProjectThreadRecord): Promise<void>;
-  turnEnded(thread: ProjectThreadRecord): Promise<ThreadReadOnlyViolation | undefined>;
+  turnEnded(thread: ProjectThreadRecord): Promise<ThreadMainFolderChanges | undefined>;
 }
 
 export const ISessionMainFolderWatch: ServiceIdentifier<ISessionMainFolderWatch> =
@@ -66,7 +67,7 @@ export class SessionMainFolderWatch extends Disposable implements ISessionMainFo
     await turn.before;
   }
 
-  async turnEnded(thread: ProjectThreadRecord): Promise<ThreadReadOnlyViolation | undefined> {
+  async turnEnded(thread: ProjectThreadRecord): Promise<ThreadMainFolderChanges | undefined> {
     this.mainFolderWriters.delete(thread.id);
     const turn = this.watched.get(thread.id);
     this.watched.delete(thread.id);
@@ -111,6 +112,7 @@ export class SessionMainFolderWatch extends Disposable implements ISessionMainFo
   }
 }
 
+/** A thread in a worktree, and one whose role may change nothing, should not change the main folder. */
 function mustLeaveMainFolderAlone(thread: ProjectThreadRecord): boolean {
-  return thread.readOnly === true || thread.workspace?.kind === 'worktree';
+  return thread.workspace?.kind === 'worktree' || changesNothing(thread);
 }

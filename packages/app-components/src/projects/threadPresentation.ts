@@ -5,7 +5,6 @@ import type {
   AppProjectWorktree,
   AppThreadWaitReason,
 } from '@moonshot-ai/app-core/api';
-import { isReadOnlyAccess } from './roleAccess';
 
 export type ThreadTranslator = (key: string, params?: Record<string, unknown>, plural?: number) => string;
 
@@ -79,14 +78,6 @@ export function threadRoleName(
   roles: readonly AppProjectRole[],
 ): string {
   return threadRole(thread, roles)?.name ?? thread.roleName ?? thread.role ?? '';
-}
-
-export function readOnlyCause(
-  thread: Pick<AppProjectThread, 'role' | 'roleName' | 'readOnly'>,
-  roles: readonly AppProjectRole[],
-): 'role' | 'coordinator' | undefined {
-  if (isReadOnlyAccess(threadRole(thread, roles)?.access)) return 'role';
-  return thread.readOnly === true ? 'coordinator' : undefined;
 }
 
 export function searchThreads(
@@ -270,11 +261,8 @@ export function threadPlace(
     const problem = worktreeProblem(t, thread, context.worktree);
     if (problem !== undefined) return { icon: 'worktree-branch', text: problem, detail: workspace.path, tone: 'warning' };
     const branch = workspace.branch ?? t('projects.place.worktree');
-    return thread.readOnly === true
-      ? { icon: 'eye', text: t('projects.place.readOnlyWorktree', { branch }), detail: workspace.path, tone: 'quiet' }
-      : { icon: 'worktree-branch', text: branch, detail: workspace.path, tone: 'quiet' };
+    return { icon: 'worktree-branch', text: branch, detail: workspace.path, tone: 'quiet' };
   }
-  if (thread.readOnly === true) return { icon: 'eye', text: t('projects.place.readOnly'), detail: workspace?.path, tone: 'quiet' };
   const users = context.mainFolderUsers ?? [];
   const others = users.filter((user) => user.threadId !== thread.id);
   if (others.length === 0 || others.length === users.length) {

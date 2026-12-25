@@ -153,7 +153,6 @@ export class ThreadListTool implements IThreadListTool {
       role: thread.role,
       model: thread.model,
       thinking: thread.thinking,
-      read_only: thread.readOnly === true ? true : undefined,
       context: contextText(this.threads.contextPercent(thread.id), this.threads.isCompacting(thread.id)),
       works_in: shorten(this.threads.folderSummary(thread.id), MAX_FOLDER_CHARS),
       last_turn: lastTurn === undefined ? undefined : { ...lastTurn, turnNumber: undefined, reason: textOf(lastTurn.reason) },

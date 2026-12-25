@@ -17,7 +17,6 @@ export interface ThreadDto {
   readonly status: ThreadStatus;
   readonly role?: string;
   readonly role_name?: string;
-  readonly read_only?: boolean;
   readonly wait_reason?: { readonly kind: string; readonly resume_at?: string };
   readonly last_turn?: {
     readonly outcome: string;
@@ -98,6 +97,14 @@ export class ProjectScenario {
 
   createThread(body: Readonly<Record<string, unknown>>): Promise<ThreadDto> {
     return this.kap.rest.post(`${this.sessionPath}/threads`, body);
+  }
+
+  async addRoleThatChangesNothing(name: string): Promise<string> {
+    const { role } = await this.kap.rest.put<{ readonly role: { readonly id: string } }>(`${this.projectPath}/roles/new`, {
+      name,
+      access: { off: ['edit', 'commands'], servers: {}, new_servers: true },
+    });
+    return role.id;
   }
 
   patchThread(threadId: string, body: Readonly<Record<string, unknown>>): Promise<ThreadDto> {

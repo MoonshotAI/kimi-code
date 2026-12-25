@@ -604,11 +604,13 @@ export const threadUsageSchema = z.object({
 });
 export type ThreadUsage = z.infer<typeof threadUsageSchema>;
 
-export const threadReadOnlyViolationSchema = z.object({
-  files: z.array(z.string()),
-  at: isoDateTimeSchema,
-});
-export type ThreadReadOnlyViolation = z.infer<typeof threadReadOnlyViolationSchema>;
+export const threadMainFolderChangesSchema = z
+  .object({
+    files: z.array(z.string()),
+    at: isoDateTimeSchema,
+  })
+  .describe('Files of the main folder that changed during the last turn of a thread that should have left them alone.');
+export type ThreadMainFolderChanges = z.infer<typeof threadMainFolderChangesSchema>;
 
 export const threadBrowserStateSchema = z.object({
   browser_id: z.string().min(1),
@@ -662,7 +664,6 @@ export const projectThreadSchema = z.object({
   role: z.string().optional(),
   role_name: z.string().optional(),
   role_prompt: z.string().optional(),
-  read_only: z.boolean().optional(),
   disallowed_tools: z.array(z.string()).optional(),
   status: projectThreadStatusSchema,
   status_note: z.string().optional(),
@@ -682,7 +683,7 @@ export const projectThreadSchema = z.object({
     .describe('The own choice of the user for this thread. Absent while it follows the project chat.'),
   effective_permission_mode: threadPermissionModeSchema,
   workspace: threadWorkspaceSchema.optional(),
-  read_only_violation: threadReadOnlyViolationSchema.optional(),
+  main_folder_changes: threadMainFolderChangesSchema.optional(),
   usage: threadUsageSchema.optional(),
   browser: threadBrowserStateSchema.optional(),
   compactions: z
@@ -768,7 +769,6 @@ export const createSessionThreadRequestSchema = z.object({
   thinking: z.string().min(1).optional(),
   role: z.string().min(1).optional(),
   role_prompt: z.string().optional(),
-  read_only: z.boolean().optional(),
   disallowed_tools: z.array(z.string().min(1)).optional(),
   auto_start: z.boolean().optional(),
   worktree: z.boolean().optional(),
@@ -784,7 +784,6 @@ export const updateSessionThreadRequestSchema = z.object({
   thinking: z.string().min(1).optional(),
   role: z.string().min(1).optional(),
   role_prompt: z.string().optional(),
-  read_only: z.boolean().optional(),
   disallowed_tools: z.array(z.string().min(1)).optional(),
   status: projectThreadStatusSchema.optional(),
   status_note: z.string().nullable().optional(),

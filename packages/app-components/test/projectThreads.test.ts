@@ -224,7 +224,6 @@ describe('what a row and the header say', () => {
     const place = (thread: Partial<AppProjectThread>, context = {}) => threadPlace(t, 'en', projectThreadFixture({ id: 'a', ...thread }), context);
     expect(place({ workspace: worktree() }).text).toBe('kimi/1224-a7f3');
     expect(place({ workspace: worktree('missing') })).toMatchObject({ text: 'Folder deleted', tone: 'warning' });
-    expect(place({ readOnly: true, workspace: { kind: 'main', path: '/p' } }).text).toBe('Read-only, main folder');
     expect(place({ status: 'queued', waitReason: { kind: 'worktree', step: 'setup' } }).text).toBe('Setting up');
     const users = [{ threadId: 'a', title: 'A' }, { threadId: 'b', title: 'B' }, { threadId: 'c', title: 'C' }];
     expect(place({ workspace: { kind: 'main', path: '/p' } }, { mainFolderUsers: users })).toMatchObject({
