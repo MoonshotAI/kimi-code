@@ -103,8 +103,10 @@ afterEach(() => {
 });
 
 describe('messages as the server sends them', () => {
-  it('shows a report without its envelope when the title or the summary has a square bracket', () => {
+  it('shows a report without its envelope when the title or the summary has a square bracket', async () => {
     const { host } = mount(ChatPane, { turns: turnsOf(recorded.main), sessionId: SESSION });
+    messageIn(host, reportIds[0]!).querySelector<HTMLElement>('.pm-toggle')!.click();
+    await nextTick();
     expect(words(messageIn(host, reportIds[0]!).querySelector('.md'))).toBe('Changed [login.ts](src/login.ts) and items[0] so that login works.');
   });
 

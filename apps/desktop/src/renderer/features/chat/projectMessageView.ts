@@ -1,4 +1,4 @@
-import type { AppProjectMessageReport, AppProjectReportPin } from '../../core/api';
+import type { AppProjectMessageReport, AppProjectThreadStatus } from '../../core/api';
 import type { ChatTurn, ProjectMessageTurnData } from '../../core/client/types';
 import { joinLines } from '../projects/titleSpacing';
 
@@ -12,6 +12,8 @@ export interface ProjectMessageView {
   direction: 'from' | 'to';
   peer: ProjectMessagePeer;
   body: string;
+  preview?: string;
+  state?: AppProjectThreadStatus;
   report?: AppProjectMessageReport;
   forwarded?: boolean;
   note?: string;
@@ -19,14 +21,6 @@ export interface ProjectMessageView {
   queued?: boolean;
   queuedThreadIds?: string[];
   createdAt?: string;
-}
-
-export interface ProjectReportItem {
-  id: string;
-  threadId: string;
-  title: string;
-  body: string;
-  pins?: AppProjectReportPin[];
 }
 
 const COORDINATOR_AGENT_ID = 'main';
@@ -134,6 +128,35 @@ export function parseReportRef(ref: string): ReportRef | undefined {
 }
 
 export const THREAD_BRIEF_REF = 'brief';
+
+export function groupFoldId(messageId: string): string {
+  return `group:${messageId}`;
+}
+
+const LINE_SOURCE = 1200;
+const LINE_LENGTH = 400;
+
+export function lineText(markdown: string): string {
+  const code: string[] = [];
+  const text = markdown.trim().slice(0, LINE_SOURCE)
+    .replaceAll(/^\s*(?:`{3,}|~{3,}).*$/gm, '')
+    .replaceAll(/`([^`\n]+)`/g, (_, inner: string) => {
+      code.push(inner);
+      return '\u0000';
+    })
+    .replaceAll(/!?\[([^\]]*)\]\((?:<[^>]*>|[^)])*\)/g, '$1')
+    .replaceAll(/<\/?(?:a|b|br|details|em|i|img|p|strong|sub|summary|sup)\b[^>]*>/gi, ' ')
+    .replaceAll(/^[\s|:]*-{3,}[\s|:-]*$/gm, '')
+    .replaceAll(/^\s*\|.*$/gm, (row) => row.replaceAll('|', ' '))
+    .replaceAll(/^\s*(?:>\s*)*(?:(?:#{1,6}|[-*+]|\d+\.)\s+)?(?:\[[ xX]\]\s+)?/gm, '\n')
+    .replaceAll(/\*\*|__|~~/g, '')
+    .replaceAll(/(?<![\w*])\*(\S(?:[^*\n]*\S)?)\*(?![\w*])/g, '$1')
+    .replaceAll(/(?<!\w)_(\S(?:[^_\n]*\S)?)_(?!\w)/g, '$1')
+    .replaceAll('`', '')
+    .replaceAll('\u0000', () => code.shift() ?? '')
+    .trim();
+  return joinLines(text).slice(0, LINE_LENGTH);
+}
 
 export function previewText(markdown: string): string {
   const paragraph = markdown.trim().split(/\n\s*\n/, 1)[0] ?? '';

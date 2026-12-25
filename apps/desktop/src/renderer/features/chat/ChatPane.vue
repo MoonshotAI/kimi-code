@@ -46,7 +46,7 @@ import ProjectMessage from './ProjectMessage.vue';
 import FileAttachmentPills from './FileAttachmentPills.vue';
 import ProjectMessageTurn from './ProjectMessageTurn.vue';
 import { ProjectChatContextKey, createProjectChatContext } from './projectChatContext';
-import { THREAD_BRIEF_REF } from './projectMessageView';
+import { groupFoldId, THREAD_BRIEF_REF } from './projectMessageView';
 import { useProjectTranscript } from './useProjectTranscript';
 import MessageTime from './MessageTime.vue';
 import MediaLightbox from './MediaLightbox.vue';
@@ -1200,10 +1200,13 @@ function copyFinalSummary(onCopied?: (ok: boolean) => void): void {
 const projectSessionId = computed(() => props.sessionId ?? sessionsStore().activeSessionId ?? undefined);
 const highlightMessageId = ref<string>();
 let highlightTimer: ReturnType<typeof setTimeout> | undefined;
+const historyState = props.historyState ?? new Map<string, unknown>();
 const projectChat = createProjectChatContext({
   sessionId: () => projectSessionId.value,
   threadId: () => props.threadId,
   highlightId: () => highlightMessageId.value,
+  searching: () => props.renderAllHistory,
+  history: historyState,
 });
 const isProjectChat = computed(() => projectChat.scope.value !== undefined);
 provide(ProjectChatContextKey, projectChat);
@@ -1218,6 +1221,9 @@ const projectTranscript = useProjectTranscript({
   running: () => props.turnActive,
   complete: () => !props.hasMoreMessages,
   visibleBlocks: assistantVisibleBlocks,
+  waitsOnYou: (threadId) => projectChat.threadOf(threadId)?.status === 'waiting_on_you',
+  // A report the user opened on its own keeps its place when more arrive around it.
+  standsAlone: (messageId) => projectChat.unfolded(messageId) !== undefined && projectChat.unfolded(groupFoldId(messageId)) === undefined,
 });
 
 function sendQueuedNow(promptId: string): void {
@@ -1235,7 +1241,6 @@ function removeQueued(promptId: string): void {
 }
 
 if (props.windowHistory) provide(HistoryImageCacheKey, createHistoryImageCache());
-const historyState = props.historyState ?? new Map<string, unknown>();
 const transcriptHost = inject(TranscriptScrollKey, null);
 const transcriptList = props.windowHistory && transcriptHost !== null;
 const transcriptAuxRefs = new Map<string, (el: unknown) => void>();
@@ -1598,7 +1603,7 @@ function estimateTurnHeight(turn: ChatTurn): number {
     const attachments = (turn.attachments?.length ?? 0) + (turn.inlineAttachments?.length ?? 0);
     return estimateUserTurnHeight(userTextContent(turn), attachments, expandedUserTurns.has(turn.id), USER_TEXT_CLAMP_LINES);
   }
-  if (turn.role === 'project_message' && turn.projectMessage?.forwarded !== true) return 66 + 26 * (projectTranscript.groupOf(turn)?.length ?? 3);
+  if (turn.role === 'project_message' && turn.projectMessage?.forwarded !== true) return 20;
   if (turn.role !== 'assistant') return 60;
   const fold = assistantFold(turn);
   const folded = !props.inspector && turnFolding.value && fold.folded.length > 0 && turn.id !== streamingTurnId.value;
@@ -1662,7 +1667,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
       />
       <div
         class="chat-row"
-        :class="{ 'chat-row--none': projectTranscript.isHidden(turn), 'chat-row--lines': projectTranscript.hasLines(turn), 'chat-row--after-card': projectTranscript.followsCard(turn, ti) }"
+        :class="{ 'chat-row--none': projectTranscript.isHidden(turn), 'chat-row--lines': projectTranscript.hasLines(turn) }"
         :style="projectTranscript.gapStyle(turn, ti)"
         :data-row-kind="turn.role"
         :data-row-key="windowHistory ? undefined : turn.id"
@@ -1830,6 +1835,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
         :group="projectTranscript.groupOf(turn)"
         :brief="projectTranscript.isBrief(turn)"
         :refs="projectTranscript.reportRefs.value"
+        :waiting="projectTranscript.waiting.value"
       >
         <template v-if="turn.attachments?.length" #attachments>
           <MediaRail
@@ -1908,7 +1914,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           :cwd="props.cwd"
           :interactive="turnFilesInteractive"
         />
-        <!-- The report repeats the answer above it, so only the card's head stands for it. -->
+        <!-- The report repeats the answer above it, so only the message's line stands for it. -->
         <ProjectMessage
           v-if="projectTranscript.sentRef(turn)"
           class="a-sent"
@@ -3180,7 +3186,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .a-msg > :deep(.block-list > .history-row:has(> .msg) + .history-row > .project-line) { margin-top: var(--chat-strip-gap); }
 .a-msg > :deep(.project-line:first-child),
 .a-msg > :deep(.block-list > .history-row:first-child > .project-line) { margin-top: 0; }
-/* :where() keeps these below the card rules that follow, which hold 12px around a message card. */
+/* :where() keeps these below the card rules that follow, which hold 12px around a card. */
 .a-msg > :deep(:where(.project-line, .tool-line) + .project-line),
 .a-msg > :deep(.project-line + :is(.tool-line, .think, .activity-run)),
 .a-msg > :deep(.block-list > .history-row:where(:has(> .project-line, > .tool-line)) + .history-row > .project-line),
@@ -3189,18 +3195,16 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .a-msg > :deep(.project-line:where(:has(.act.is-open)) + :is(.tool-line, .think, .activity-run)),
 .a-msg > :deep(.block-list > .history-row:where(:has(> .project-line .act.is-open, > .tool-line.open)) + .history-row > .project-line),
 .a-msg > :deep(.block-list > .history-row:where(:has(> .project-line .act.is-open)) + .history-row > :is(.tool-line, .think, .activity-run)) { margin-top: var(--chat-group-gap); }
-/* A message card, the steps card or an open question inside a reply keeps 12px to whatever sits around it. */
-.a-msg :deep(.project-line:has(> :is(.pm, .thread-steps, .wrap-up.is-open))),
-.a-msg :deep(.project-line:has(> :is(.pm, .thread-steps, .wrap-up.is-open)) + *),
-.a-msg > :deep(.block-list > .history-row:has(> .project-line > :is(.pm, .thread-steps, .wrap-up.is-open)) > .project-line),
-.a-msg > :deep(.block-list > .history-row:has(> .project-line > :is(.pm, .thread-steps, .wrap-up.is-open)) + .history-row > *) { margin-top: 12px; }
-.a-msg > :deep(.project-line:first-child:has(> :is(.pm, .thread-steps, .wrap-up.is-open))),
-.a-msg > :deep(.block-list > .history-row:first-child:has(> .project-line > :is(.pm, .thread-steps, .wrap-up.is-open)) > .project-line) { margin-top: 0; }
+/* The steps card or an open question inside a reply keeps 12px to whatever sits around it. */
+.a-msg :deep(.project-line:has(> :is(.thread-steps, .wrap-up.is-open))),
+.a-msg :deep(.project-line:has(> :is(.thread-steps, .wrap-up.is-open)) + *),
+.a-msg > :deep(.block-list > .history-row:has(> .project-line > :is(.thread-steps, .wrap-up.is-open)) > .project-line),
+.a-msg > :deep(.block-list > .history-row:has(> .project-line > :is(.thread-steps, .wrap-up.is-open)) + .history-row > *) { margin-top: 12px; }
+.a-msg > :deep(.project-line:first-child:has(> :is(.thread-steps, .wrap-up.is-open))),
+.a-msg > :deep(.block-list > .history-row:first-child:has(> .project-line > :is(.thread-steps, .wrap-up.is-open)) > .project-line) { margin-top: 0; }
 /* Text after a card: the 12px above stand for the paragraph's own space. */
-.a-msg :deep(.project-line:has(> :is(.pm, .thread-steps)) + .msg .markdown-renderer > .node-slot:first-child),
-.a-msg > :deep(.block-list > .history-row:has(> .project-line > :is(.pm, .thread-steps)) + .history-row > .msg .markdown-renderer > .node-slot:first-child),
-.chat-row--after-card > .a-msg:first-child > .msg:first-child :deep(.markdown-renderer > .node-slot:first-child),
-.chat-row--after-card > .a-msg:first-child > :deep(.block-list:first-child > .history-row:first-child > .msg .markdown-renderer > .node-slot:first-child) { padding-top: 0; }
+.a-msg :deep(.project-line:has(> .thread-steps) + .msg .markdown-renderer > .node-slot:first-child),
+.a-msg > :deep(.block-list > .history-row:has(> .project-line > .thread-steps) + .history-row > .msg .markdown-renderer > .node-slot:first-child) { padding-top: 0; }
 .chat--project .a-msg { position: relative; }
 /* Earlier replies show their action row on hover only. It keeps its place in
    the flow while hidden, so nothing moves and it never covers what follows. */
@@ -3242,7 +3246,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 }
 .u-forward-now:hover { text-decoration: underline; text-underline-offset: 3px; }
 .u-forward-name:focus-visible, .u-forward-now:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; border-radius: var(--radius-xs); }
-.a-msg > .a-sent, .a-msg > .a-sent + .a-msg-ft { margin-top: 12px; }
+.a-msg > .a-sent, .a-msg > .a-sent + .a-msg-ft { margin-top: 6px; }
 .a-msg.is-marked { border-radius: var(--radius-md); background: var(--color-accent-soft); }
 .q-stack--project { gap: 14px; }
 .q-stack--project .q-turn { flex-direction: column; align-items: flex-end; gap: 0; }

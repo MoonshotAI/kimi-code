@@ -41,7 +41,7 @@ import ChatPane from '../../../src/renderer/features/chat/ChatPane.vue';
 import ProjectQuestionCard from '../../../src/renderer/features/projects/ProjectQuestionCard.vue';
 import RoleWriteTool from '../../../src/renderer/features/chat/tool-calls/RoleWriteTool.vue';
 import { EditProjectRoleKey } from '../../../src/renderer/features/chat/projectChatContext';
-import { previewText, projectMessageReportOf } from '../../../src/renderer/features/chat/projectMessageView';
+import { lineText, previewText, projectMessageReportOf } from '../../../src/renderer/features/chat/projectMessageView';
 import { assistantRenderBlocks, splitAssistantFold } from '../../../src/renderer/features/chatTurnRendering';
 import { assistant, chatTurns, forward, incoming, manyReports, reported, send, TEXT, threadTurns, tool, TWELVE, user } from './fixtures/projectTurns';
 import { projectActions } from '../../../src/renderer/client/composables/projectActions';
@@ -73,6 +73,10 @@ const spaced = (node: Node): string =>
     .replaceAll(/\s+/g, ' ')
     .trim();
 const lines = (host: HTMLElement): string[] => [...host.querySelectorAll('.pm-head, .act-line')].map((element) => (element.matches('.pm-head') ? spaced(element) : words(element)));
+const unfold = async (row: Element | null): Promise<void> => {
+  row!.querySelector<HTMLElement>('.pm-toggle')!.click();
+  await nextTick();
+};
 const clickText = (host: HTMLElement, text: string): void => {
   [...host.querySelectorAll<HTMLElement>('button')].find((item) => words(item) === text || item.getAttribute('aria-label')?.startsWith(text))!.click();
 };
@@ -104,19 +108,20 @@ afterEach(() => {
 });
 
 describe('messages in the project chat', () => {
-  it('shows who wrote to whom: messages both ways as the same card with their text', () => {
+  it('shows who wrote to whom: messages both ways as the same line with the start of their text', () => {
     const { host } = chat(chatTurns());
     const text = lines(host);
     expect(text[0]).toBe('Started 3 sub-sessions');
     expect(text[1]).toMatch(/^From Fix checkout tests/);
-    expect(words(host.querySelector('[data-message-id="m2"] .pm-body'))).toMatch(/^CI runs in UTC/);
+    expect(words(host.querySelector('[data-message-id="m2"] .pm-text'))).toMatch(/^CI runs in UTC.*I’ll fix coupon\.ts and/);
     expect(text[2]).toMatch(/^To Fix checkout tests/);
-    expect(words(host.querySelector('[data-message-id="m4"] .pm-body'))).toMatch(/^Gift cards have the same end date problem/);
-    expect(text[3]).toMatch(/^From Faster library search ?Finished/);
+    expect(words(host.querySelector('[data-message-id="m4"] .pm-text'))).toMatch(/^Gift cards have the same end date problem/);
+    expect(text[3]).toMatch(/^From Faster library search Library search now uses an index/);
     expect(text[4]).toMatch(/^To Fix checkout tests ?with your message/);
     expect(text[5]).toMatch(/^To 12 sub-sessions/);
-    expect(text[6]).toMatch(/^From 6 sub-sessions ?Finished/);
+    expect(text[6]).toMatch(/^From 6 sub-sessions Fix the title of shared links, Stop duplicate reading reminders/);
     expect([...host.querySelectorAll('.pm-dir')].map(words)).toEqual(['From', 'To', 'From', 'To', 'To', 'From']);
+    expect(host.querySelector('.pm-card')).toBeNull();
   });
 
   it('opens the other side at the same message', () => {
@@ -134,7 +139,7 @@ describe('messages in the project chat', () => {
     expect(words(bubble)).toContain(TEXT.forward);
     expect(words(bubble)).toContain('Forwarded to Fix checkout tests');
     expect(words(bubble)).not.toContain('The mock is');
-    expect(words(host.querySelector('.pm-state'))).toBe('with your message');
+    expect(words(host.querySelector('.pm-with'))).toBe('with your message');
   });
 
   it('adds nothing to the chat when a message is forwarded without a note', () => {
@@ -162,8 +167,7 @@ describe('messages in the project chat', () => {
     })));
     const { host } = chat([assistant([send('g12', TWELVE, TEXT.friday)])]);
     expect(words(host.querySelector('.pm-head'))).toContain('2 queued');
-    host.querySelector<HTMLElement>('.pm-many')!.click();
-    await nextTick();
+    await unfold(host.querySelector('.pm'));
     expect(host.querySelectorAll('.pm-names .pm-name')).toHaveLength(12);
     expect([...host.querySelectorAll('.pm-names .pm-queue')].filter((item) => words(item) === 'Queued')).toHaveLength(2);
   });
@@ -178,58 +182,90 @@ describe('messages in the project chat', () => {
     expect(sendNow).toHaveBeenCalledWith('s1', 'm4');
   });
 
-  it('folds three or more reports into one line, and opens the one asked for', async () => {
+  it('folds three or more reports into one line, and unfolds the one asked for', async () => {
     const { host, instance } = chat([user('Go'), ...manyReports()]);
     expect(host.querySelectorAll('.pm')).toHaveLength(1);
     expect(host.querySelector('.md')).toBeNull();
     expect(await instance.value.revealMessage('report:i2:0')).toBe(true);
     await nextTick();
-    expect(host.querySelectorAll('.pm-sub')).toHaveLength(6);
-    expect(words(host.querySelector('.pm-sub.is-marked'))).toContain('Reminders were sent once per device.');
+    expect(host.querySelectorAll('.pm-lines .pm')).toHaveLength(6);
+    expect(host.querySelectorAll('.pm-lines .pm-card')).toHaveLength(1);
+    expect(words(host.querySelector('.pm-lines .is-marked .pm-card'))).toContain('Reminders were sent once per device.');
     expect(chat(manyReports().slice(0, 2)).host.querySelectorAll('.pm.is-report')).toHaveLength(2);
   });
 
-  it('stops measuring a report that is folded into a group', async () => {
-    const live = new Set<{ callback: () => void; target: Element }>();
-    vi.stubGlobal('ResizeObserver', class {
-      constructor(private readonly callback: () => void) {}
-      observe(target: Element): void { live.add({ callback: this.callback, target }); }
-      unobserve(target: Element): void { for (const item of live) if (item.callback === this.callback && item.target === target) live.delete(item); }
-      disconnect(): void { for (const item of live) if (item.callback === this.callback) live.delete(item); }
-    });
-    const turns = ref(manyReports().slice(0, 2));
-    const { host } = mount(defineComponent({ setup: () => () => h(ChatPane, { turns: turns.value, sessionId: 's1' }) }), {});
+  it('unfolds a report to its whole text and folds it again', async () => {
+    const { host } = chat([reported('r1', 'search', 'Faster library search', TEXT.search)]);
+    expect(host.querySelector('.pm-card')).toBeNull();
+    expect(words(host.querySelector('.pm-text'))).not.toContain('finished its turn');
+    const toggle = host.querySelector<HTMLElement>('.pm-toggle')!;
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    host.querySelector<HTMLElement>('.pm-head')!.click();
     await nextTick();
-    const bodies = [...host.querySelectorAll('.pm-body')];
-    const measuring = (): { callback: () => void; target: Element }[] => [...live].filter((item) => bodies.includes(item.target));
-    expect(measuring()).toHaveLength(2);
-    const late = measuring().map((item) => item.callback);
-
-    turns.value = [...turns.value, ...manyReports().slice(2, 3)];
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(words(host.querySelector('.pm-card'))).toContain('until the index is ready.');
+    expect(words(host.querySelector('.pm-text'))).toBe('');
+    expect(host.textContent).not.toContain('Show more');
+    toggle.click();
     await nextTick();
-    expect(host.querySelectorAll('.pm')).toHaveLength(1);
-    expect(measuring()).toHaveLength(0);
-    for (const callback of late) expect(callback).not.toThrow();
+    expect(host.querySelector('.pm-card')).toBeNull();
+    expect(links).toEqual([]);
   });
 
-  it('shows a report open and cut, and the rest on demand', async () => {
-    const { host } = chat([reported('r1', 'search', 'Faster library search', TEXT.search)]);
+  it('cuts only a very long text, with the rest on demand', async () => {
+    const { host } = chat([reported('r1', 'search', 'Faster library search', 'A long report. '.repeat(500))]);
+    await unfold(host.querySelector('.pm'));
     expect(host.querySelector('.pm-body.is-cut')).not.toBeNull();
-    expect(words(host.querySelector('.md'))).not.toContain('finished its turn');
-    await nextTick();
     clickText(host, 'Show more');
     await nextTick();
     expect(host.querySelector('.pm-body.is-cut')).toBeNull();
     expect(host.textContent).toContain('Show less');
   });
 
+  it('keeps an unfolded report open and in its place when more arrive and when the chat is shown again', async () => {
+    const turns = ref(manyReports().slice(0, 1));
+    const shown = ref(true);
+    const historyState = new Map<string, unknown>();
+    const { host } = mount(defineComponent({ setup: () => () => (shown.value ? h(ChatPane, { turns: turns.value, sessionId: 's1', historyState }) : null) }), {});
+    await unfold(host.querySelector('.pm'));
+    turns.value = [...turns.value, ...manyReports().slice(1, 5)];
+    await nextTick();
+    const state = () => [...host.querySelectorAll('.pm')].map((item) => [item.className.includes('is-group'), item.querySelector('.pm-card') !== null]);
+    expect(state()).toEqual([[false, true], [true, false]]);
+    shown.value = false;
+    await nextTick();
+    shown.value = true;
+    await nextTick();
+    expect(state()).toEqual([[false, true], [true, false]]);
+  });
+
+  it('keeps folded texts in the page while the chat is searched, and unfolds the one with the match', async () => {
+    const { host } = chat(manyReports(), { renderAllHistory: true });
+    const text = [...host.querySelectorAll('.md')].find((item) => words(item).includes('once per device'))!;
+    expect(text.closest('[inert]')).toBeNull();
+    expect(host.querySelector('.is-open')).toBeNull();
+    text.dispatchEvent(new Event('beforematch', { bubbles: true }));
+    await nextTick();
+    expect(text.isConnected).toBe(true);
+    expect(host.querySelectorAll('.pm.is-open')).toHaveLength(2);
+  });
+
+  it('says in the line which sub-session waits on you, on its newest message only', () => {
+    projectActions().setSessionThreads('s1', atlasProjectFixture().threads.map((thread) => (thread.id === 'tests' ? { ...thread, status: 'waiting_on_you' as const } : thread)));
+    const { host } = chat([
+      incoming('a', 'First.', { fromAgentId: 'tests', fromLabel: 'Fix checkout tests' }),
+      incoming('b', 'Which date counts?', { fromAgentId: 'tests', fromLabel: 'Fix checkout tests' }),
+      reported('c', 'search', 'Faster library search', 'Done.'),
+    ]);
+    expect([...host.querySelectorAll('.pm')].map((item) => words(item.querySelector('.pm-state')))).toEqual(['', 'Waiting on you', '']);
+  });
+
   it('keeps what a stopped thread had done and changed, without the server\'s English around it', async () => {
     const { host } = mount(ChatPane, { sessionId: 's1', turns: [reported('a', 'tests', 'Fix checkout tests',
       'It was stopped at step 3 of 5: The app closed.\n\nIt changed files in the main folder, which it should have left alone: a.ts, b.ts\n\nBefore that: Two suites pass.\n\nOne is left.',
       { outcome: 'stopped', status: 'stopped', stepIndex: 3, stepCount: 5, reason: 'The app closed.' })] }, 'zh');
-    host.querySelector<HTMLElement>('.act-toggle')!.click();
-    await nextTick();
-    expect(words(host.querySelector('.act-body'))).toBe('它在第 3 步（共 5 步）停止。 The app closed.它改动了主文件夹中本应不动的文件：a.ts, b.tsTwo suites pass. One is left.');
+    await unfold(host.querySelector('.pm'));
+    expect(words(host.querySelector('.pm-body'))).toBe('它在第 3 步（共 5 步）停止。 The app closed.它改动了主文件夹中本应不动的文件：a.ts, b.tsTwo suites pass. One is left.');
   });
 
   it('shows a stop and a failure as one line with the reason inside', async () => {
@@ -237,10 +273,12 @@ describe('messages in the project chat', () => {
       reported('a', 'tests', 'Fix checkout tests', '', { outcome: 'stopped', status: 'stopped', stepIndex: 3, stepCount: 5, branch: 'checkout-tests' }),
       reported('b', 'node', 'Upgrade to Node 24', '', { outcome: 'failed', status: 'failed', reason: 'The test database didn’t start after three tries.' }),
     ]);
-    expect(lines(host)).toEqual(['Fix checkout tests stopped', 'Upgrade to Node 24 couldn’t finish']);
-    for (const toggle of host.querySelectorAll<HTMLElement>('.act-toggle')) toggle.click();
-    await nextTick();
-    expect([...host.querySelectorAll('.act-body')].map(words)).toEqual([
+    expect(lines(host)).toEqual([
+      expect.stringMatching(/^From Fix checkout tests You stopped it at step 3 of 5\. Stopped /),
+      expect.stringMatching(/^From Upgrade to Node 24 The test database didn’t start after three tries\. Couldn’t finish /),
+    ]);
+    for (const row of host.querySelectorAll('.pm')) await unfold(row);
+    expect([...host.querySelectorAll('.pm-body')].map(words)).toEqual([
       'You stopped it at step 3 of 5. Its changes are on checkout-tests.',
       'The test database didn’t start after three tries.',
     ]);
@@ -269,7 +307,7 @@ describe('telling messages from steps at a glance', () => {
     projectsStore().detailById = { [detail.id]: detail };
   });
 
-  it('shows a report in a card: role icon in its colour, name, time and text', () => {
+  it('shows a report in a line: role icon in its colour, name, text and time', () => {
     const { host } = chat(chatTurns());
     const report = row(host, 'r1');
     const role = roleOf('search');
@@ -278,15 +316,15 @@ describe('telling messages from steps at a glance', () => {
     expect(icon(report).getAttribute('role')).toBe('img');
     expect(icon(report).getAttribute('aria-label')).toBe(role.name);
     expect(icon(report).querySelector<HTMLElement>('.role-icon')!.style.color).toBe(`var(--color-role-${role.color})`);
-    expect([...report.querySelectorAll('.pm-dir, .pm-head > .pm-name, .pm-state, .pm-time')].map(words)).toEqual(['From', 'Faster library search', expect.stringMatching(/^Finished, .*10:31$/)]);
-    expect(words(report.querySelector('.pm-body'))).toContain('Library search now uses an index');
+    expect([...report.querySelectorAll('.pm-dir, .pm-head > .pm-name, .pm-state, .pm-time')].map(words)).toEqual(['From', 'Faster library search', expect.stringMatching(/10:31$/)]);
+    expect(words(report.querySelector('.pm-text'))).toContain('Library search now uses an index');
   });
 
-  it('shows a message to a thread in the same card, saying To', () => {
+  it('shows a message to a thread in the same line, saying To', () => {
     const { host } = chat(chatTurns());
     const sent = row(host, 'm4');
     expect(sent.className).not.toContain('is-report');
-    expect([...sent.querySelector('.pm-head')!.children].map((item) => item.className)).toEqual(['peer-icon is-tile', 'pm-dir', 'pm-name', 'pm-end']);
+    expect([...sent.querySelector('.pm-head')!.children].map((item) => item.className)).toEqual(['peer-icon is-tile', 'pm-dir', 'pm-name', 'pm-toggle', 'pm-text', 'pm-end']);
     expect(icon(sent).getAttribute('aria-label')).toBe(roleOf('tests').name);
     expect(words(sent.querySelector('.pm-dir'))).toBe('To');
     expect(host.querySelector('.act-line .peer-icon')).toBeNull();
@@ -313,18 +351,18 @@ describe('telling messages from steps at a glance', () => {
     expect(words(row(host, 'b').querySelector('.pm-name'))).toBe('An old thread');
   });
 
-  it('gives many reports in a row one card, with the icon of each inside', async () => {
+  it('gives many reports in a row one line, with a line for each inside', async () => {
     const { host } = chat([...manyReports(), ...manyReports().slice(0, 4)]);
     expect(host.querySelectorAll('.pm.is-group')).toHaveLength(1);
-    expect(host.querySelector('.pm.is-group .pm-body')).toBeNull();
-    host.querySelector<HTMLElement>('.pm-toggle')!.click();
-    await nextTick();
-    expect(host.querySelectorAll('.pm-sub .peer-icon[data-peer="role"]')).toHaveLength(10);
+    expect(host.querySelector('.pm.is-group .pm')).toBeNull();
+    await unfold(host.querySelector('.pm'));
+    expect(host.querySelector('.pm-card')).toBeNull();
+    expect(host.querySelectorAll('.pm-lines .peer-icon[data-peer="role"]')).toHaveLength(10);
   });
 
-  it('keeps boxes apart from each other and from lines', () => {
+  it('keeps lines that follow each other close together', () => {
     const { host } = chat([reported('a', 'search', 'A', 'x'), reported('b', 'node', 'B', 'y'), reported('c', 'tests', 'C', '', { outcome: 'failed', status: 'failed' }), reported('d', 'queue', 'D', '', { outcome: 'stopped', status: 'stopped' })]);
-    expect([...host.querySelectorAll<HTMLElement>('.chat-row')].map((item) => item.style.paddingTop)).toEqual(['', '12px', '12px', '2px']);
+    expect([...host.querySelectorAll<HTMLElement>('.chat-row')].map((item) => item.style.paddingTop)).toEqual(['', '2px', '2px', '2px']);
   });
 
   it('names the receiver of forwarded words with the same icon', () => {
@@ -333,41 +371,32 @@ describe('telling messages from steps at a glance', () => {
     expect(words(receipt)).toBe('Forwarded to Fix checkout tests');
     expect(receipt.querySelector('.peer-icon')!.getAttribute('aria-label')).toBe(roleOf('tests').name);
   });
-
-  it('can close a long text that was open from the start, and open it again', async () => {
-    const [first, ...rest] = threadTurns();
-    const { host } = chat([{ ...first!, text: `[Message from Coordinator]\n\n${'A long brief. '.repeat(40)}` }, ...rest], { threadId: 'tests' });
-    const box = host.querySelector('.pm')!;
-    await nextTick();
-    clickText(host, 'Show less');
-    await nextTick();
-    expect(box.querySelector('.is-cut')).not.toBeNull();
-    clickText(host, 'Show more');
-    await nextTick();
-    expect(box.querySelector('.is-cut')).toBeNull();
-  });
 });
 
 describe('the same messages in the thread', () => {
   const thread = (turns = threadTurns(), props: Record<string, unknown> = {}) => chat(turns, { threadId: 'tests', ...props });
 
-  it('opens the brief, keeps the rest closed, and shows your forwarded words as yours', () => {
+  it('folds the brief like the rest, and shows your forwarded words as yours', async () => {
     const { host } = thread();
     const heads = lines(host);
     expect(heads[0]).toMatch(/^From Coordinator/);
+    expect(host.querySelector('.pm.is-open')).toBeNull();
+    await unfold(host.querySelector('.pm'));
     expect(words(host.querySelector('.pm.is-open .pm-body'))).toBe(TEXT.brief);
     expect(words(host.querySelector('.pm-label'))).toBe('Forwarded from the project chat');
     expect(words(host.querySelector('.pm-bubble'))).toBe(`Fix checkout tests ${TEXT.forward}`);
     expect(words(host.querySelector('.pm-bubble .mention-pill.mention-thread .mention-pill-name'))).toBe('Fix checkout tests');
     expect(host.querySelector('.pm-bubble .mention-thread .mention-pill-icon svg')).not.toBeNull();
-    expect(words(host.querySelector('.project-message-note .pm-state'))).toBe('with your message');
+    expect(words(host.querySelector('.project-message-note .pm-with'))).toBe('with your message');
     expect(words(host.querySelector('.pm-bubble'))).not.toContain('The mock is');
   });
 
-  it("shows only the words of a real first prompt: no role text, limits or title heading, but the brief's own headings", () => {
+  it("shows only the words of a real first prompt: no role text, limits or title heading, but the brief's own headings", async () => {
     const [first, ...rest] = threadTurns();
     const prompt = '<thread_role>\nMake the smallest change.\n</thread_role>\n\n<thread_constraints>\nWorkspace access is read-only.\n</thread_constraints>\n\n# Check the routes\n\nLook at every route.\n\n# Output\n\nA list.';
     const { host } = thread([{ ...first!, text: `[Message from Coordinator]\n${prompt}` }, ...rest]);
+    expect(words(host.querySelector('.pm-text'))).toBe('Look at every route. Output A list.');
+    await unfold(host.querySelector('.pm'));
     expect(words(host.querySelector('.pm.is-open .pm-body'))).toMatch(/^Look at every route\. ?(# )?Output ?A list\.$/);
   });
 
@@ -632,6 +661,12 @@ describe('what the coordinator did', () => {
 });
 
 describe('helpers', () => {
+  it('starts a message as one line without Markdown marks', () => {
+    expect(lineText('## Done\n\n- [x] **Bold** and *slanted* `snake_case*` in [a link](https://x.y/z).\n- 2 * 3 * 4\n\n```ts\nconst a = 1;\n```')).toBe('Done Bold and slanted snake_case* in a link. 2 * 3 * 4 const a = 1;');
+    expect(lineText('| A | B |\n| --- | --- |\n| 1 | 2 |\n\n---\n\n> 1. Quoted<br>text')).toBe('A B 1 2 Quoted text');
+    expect(lineText('标题\n\n正文')).toBe('标题正文');
+  });
+
   it('reduces Markdown to one plain line', () => {
     expect(previewText('**Bold** and `code` in [a link](https://x.y).\nSecond line\n\nNext paragraph')).toBe('Bold and code in a link. Second line');
     expect(previewText('## 标题\n\n正文')).toBe('标题');

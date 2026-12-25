@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import type { AppProjectThreadStatus } from '../../core/api';
 import type { ChatTurn } from '../../core/client/types';
 import { Markdown } from '../../markdown';
-import ActivityLine from './ActivityLine.vue';
 import ProjectMessage from './ProjectMessage.vue';
-import { useHistoryState } from './historyState';
 import { useProjectChatContext, useWriterFileLinks } from './projectChatContext';
 import {
+  groupFoldId,
   isCoordinatorAgent,
   projectMessageReportOf,
   projectMessageText,
@@ -22,6 +22,8 @@ const props = defineProps<{
   group?: readonly ChatTurn[];
   brief?: boolean;
   refs?: Readonly<Record<string, string>>;
+  /** Messages whose sub-session waits on the user. */
+  waiting?: ReadonlySet<ChatTurn>;
 }>();
 
 const { t } = useI18n();
@@ -48,15 +50,37 @@ const peer = computed<ProjectMessagePeer>(() => {
     : { kind: 'thread', threadId: fromAgentId.value, title: titleFrom(props.turn) };
 });
 
+function stateOf(turn: ChatTurn): AppProjectThreadStatus | undefined {
+  const outcome = projectMessageReportOf(turn)?.report.outcome;
+  if (outcome === 'failed' || outcome === 'stopped' || outcome === 'interrupted') return outcome;
+  return props.waiting?.has(turn) ? 'waiting_on_you' : undefined;
+}
+
+const outcome = computed(() => report.value?.report);
+const stopped = computed(() => outcome.value?.outcome === 'stopped');
+const broken = computed(() => outcome.value?.outcome === 'failed' || outcome.value?.outcome === 'interrupted');
+const stop = computed(() => stopDetailsOf(report.value?.body ?? '', outcome.value?.reason));
+const stoppedText = computed(() => {
+  const { stepIndex, stepCount } = outcome.value ?? {};
+  const at = stepIndex !== undefined && stepCount !== undefined;
+  return t(`projects.activity.stoppedBody.${stop.value.byUser ? 'user' : 'other'}${at ? 'At' : ''}`, { current: stepIndex ?? 0, total: stepCount ?? 0 });
+});
+const body = computed(() => {
+  if (broken.value) return outcome.value?.reason || report.value?.body || t('projects.activity.failedBody');
+  return report.value?.body ?? (props.brief ? threadBriefText(text.value.body) : text.value.body);
+});
+
 const view = computed<ProjectMessageView>(() => ({
   id: messageId(props.turn),
   direction: 'from',
   peer: peer.value,
-  body: report.value?.body ?? (props.brief ? threadBriefText(text.value.body) : text.value.body),
+  body: body.value,
+  ...(stopped.value ? { preview: [stoppedText.value, outcome.value?.reason, stop.value.recap].filter(Boolean).join(' ') } : {}),
   ...(report.value !== undefined ? { report: report.value.report } : {}),
   ...(isForwarded.value ? { forwarded: true } : {}),
   queued: message.value?.pending === true || context.queuedFor(messageId(props.turn)).length > 0,
-  createdAt: props.turn.createdAt,
+  state: isGroup.value ? props.group!.map(stateOf).find((state) => state !== undefined) : stateOf(props.turn),
+  createdAt: (props.group?.at(-1) ?? props.turn).createdAt,
 }));
 const noteView = computed<ProjectMessageView | undefined>(() =>
   isForwarded.value && text.value.note !== undefined
@@ -70,44 +94,43 @@ const noteView = computed<ProjectMessageView | undefined>(() =>
       }
     : undefined);
 const reports = computed(() => (isGroup.value
-  ? props.group!.map((turn) => ({
-      id: messageId(turn),
-      threadId: turn.projectMessage?.fromAgentId ?? '',
-      title: titleFrom(turn),
-      body: projectMessageReportOf(turn)?.body ?? turn.text,
-      pins: projectMessageReportOf(turn)?.report.pins,
-    }))
+  ? props.group!.map((turn): ProjectMessageView => {
+      const found = projectMessageReportOf(turn);
+      return {
+        id: messageId(turn),
+        direction: 'from',
+        peer: { kind: 'thread', threadId: turn.projectMessage?.fromAgentId ?? '', title: titleFrom(turn) },
+        body: found?.body ?? turn.text,
+        report: found?.report,
+        state: stateOf(turn),
+        createdAt: turn.createdAt,
+      };
+    })
   : undefined));
 
-const outcome = computed(() => report.value?.report);
-const stopped = computed(() => outcome.value?.outcome === 'stopped');
-const isActivity = computed(() => stopped.value || outcome.value?.outcome === 'failed' || outcome.value?.outcome === 'interrupted');
-const activityTitle = computed(() =>
-  stopped.value ? 'projects.activity.stopped' : outcome.value?.outcome === 'failed' ? 'projects.activity.failed' : 'projects.activity.interrupted');
-const stop = computed(() => stopDetailsOf(view.value.body, outcome.value?.reason));
-const stoppedText = computed(() => {
-  const { stepIndex, stepCount } = outcome.value ?? {};
-  const at = stepIndex !== undefined && stepCount !== undefined;
-  return t(`projects.activity.stoppedBody.${stop.value.byUser ? 'user' : 'other'}${at ? 'At' : ''}`, { current: stepIndex ?? 0, total: stepCount ?? 0 });
+// A group is open under the id of each of its messages, so it stays open when earlier or later ones join it.
+const open = computed(() => {
+  if (reports.value === undefined) return context.unfolded(view.value.id) === true;
+  return reports.value.some(({ id }) => context.unfolded(groupFoldId(id)) === true);
 });
+function setOpen(next: boolean): void {
+  if (reports.value === undefined) context.setUnfolded(view.value.id, next);
+  else for (const { id } of reports.value) context.setUnfolded(groupFoldId(id), next);
+}
+function setReportOpen(id: string, next: boolean): void {
+  setOpen(true);
+  context.setUnfolded(id, next);
+}
 
-const open = useHistoryState(`message:${props.turn.id}:open`, props.brief === true);
-const noteOpen = useHistoryState(`message:${props.turn.id}:note`, true);
-const openReports = useHistoryState<string[]>(`message:${props.turn.id}:reports`, []);
 const highlighted = computed(() => {
   const id = context.highlightId.value;
   return id !== undefined && [props.turn, ...(props.group ?? [])].some((turn) => messageId(turn) === id) ? id : undefined;
 });
-
 watch(highlighted, (id) => {
-  if (id === undefined || view.value.report !== undefined && !isGroup.value) return;
-  open.value = true;
-  if (isGroup.value && !openReports.value.includes(id)) openReports.value = [...openReports.value, id];
+  if (id === undefined) return;
+  if (isGroup.value) setReportOpen(id, true);
+  else setOpen(true);
 }, { immediate: true });
-
-function toggleReport(id: string): void {
-  openReports.value = openReports.value.includes(id) ? openReports.value.filter((item) => item !== id) : [...openReports.value, id];
-}
 
 function openPeer(threadId: string, id?: string): void {
   context.openPeer(threadId, id === undefined ? undefined : props.refs?.[id] ?? id);
@@ -116,57 +139,39 @@ function openPeer(threadId: string, id?: string): void {
 
 <template>
   <div class="project-message-turn turn-anchor" :data-turn-id="turn.id">
-    <ActivityLine
-      v-if="isActivity && !isGroup"
-      :kind="stopped ? 'stopped' : outcome?.outcome === 'failed' ? 'failed' : 'interrupted'"
-      :icon="stopped ? 'tower-stop-thread' : outcome?.outcome === 'failed' ? undefined : 'tower-interrupted'"
-      :title="activityTitle"
-      :name="titleFrom(turn)"
-      :target="context.linked.value ? fromAgentId : undefined"
+    <ProjectMessage
+      :message="view"
       :open="open"
-      :highlight="highlighted !== undefined"
-      :data-message-id="view.id"
-      :data-block-key="`message:${view.id}`"
-      @toggle="open = !open"
-      @open="openPeer($event, view.id)"
+      :side="context.side.value"
+      :reports="reports"
+      :thread-titles="context.titles.value"
+      :highlight="highlighted !== undefined && !isGroup"
+      :highlight-id="highlighted"
+      :linked="context.linked.value"
+      @toggle="setOpen"
+      @toggle-report="setReportOpen"
+      @open-peer="openPeer"
+      @send-now="context.sendNow"
     >
-      <template v-if="stopped">
+      <template v-if="$slots.attachments" #attachments><slot name="attachments" /></template>
+      <template v-if="stopped" #default>
         <p>{{ stoppedText }} <i18n-t v-if="outcome?.branch" keypath="projects.activity.stoppedBody.branch" scope="global"><template #branch><code>{{ outcome.branch }}</code></template></i18n-t></p>
         <p v-if="outcome?.reason">{{ outcome.reason }}</p>
         <p v-if="stop.violation">{{ t('projects.activity.stoppedBody.changedFiles', { files: stop.violation }) }}</p>
         <Markdown v-if="stop.recap" :text="stop.recap" :open-file="recapLinks.openFile.value" :resolve-file-path="recapLinks.resolveFilePath.value" :resolve-image="recapLinks.resolveImage.value" />
       </template>
-      <p v-else>{{ outcome?.reason || view.body || t('projects.activity.failedBody') }}</p>
-    </ActivityLine>
-    <template v-else>
-      <ProjectMessage
-        :message="view"
-        :open="open"
-        :side="context.side.value"
-        :reports="reports"
-        :open-report-ids="openReports"
-        :thread-titles="context.titles.value"
-        :highlight="highlighted !== undefined && !isGroup"
-        :highlight-id="highlighted"
-        :linked="context.linked.value"
-        @toggle="open = !open"
-        @toggle-report="toggleReport"
-        @open-peer="openPeer"
-        @send-now="context.sendNow"
-      >
-        <template v-if="$slots.attachments" #attachments><slot name="attachments" /></template>
-      </ProjectMessage>
-      <ProjectMessage
-        v-if="noteView"
-        class="project-message-note"
-        :message="noteView"
-        :open="noteOpen"
-        :side="context.side.value"
-        :linked="context.linked.value"
-        @toggle="noteOpen = !noteOpen"
-        @open-peer="(threadId) => openPeer(threadId, view.id)"
-      />
-    </template>
+      <template v-else-if="broken" #default><p>{{ body }}</p></template>
+    </ProjectMessage>
+    <ProjectMessage
+      v-if="noteView"
+      class="project-message-note"
+      :message="noteView"
+      :open="context.unfolded(noteView.id) === true"
+      :side="context.side.value"
+      :linked="context.linked.value"
+      @toggle="context.setUnfolded(noteView.id, $event)"
+      @open-peer="(threadId) => openPeer(threadId, view.id)"
+    />
   </div>
 </template>
 

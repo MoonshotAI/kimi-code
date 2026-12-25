@@ -2,7 +2,6 @@
 import { computed } from 'vue';
 import type { ToolCall } from '../../../core/client/types';
 import ProjectMessage from '../ProjectMessage.vue';
-import { useHistoryState } from '../historyState';
 import { useProjectChatContext } from '../projectChatContext';
 import type { ProjectMessageView } from '../projectMessageView';
 import { sentMessage } from '../projectTools';
@@ -26,18 +25,17 @@ const view = computed<ProjectMessageView | undefined>(() => {
     createdAt: props.tool.startedAt,
   };
 });
-const open = useHistoryState(`tool:${props.tool.id}:open`, false);
 </script>
 
 <template>
   <ProjectMessage
     v-if="view"
     :message="view"
-    :open="open"
+    :open="context.unfolded(view.id) === true"
     :side="context.side.value"
     :thread-titles="context.titles.value"
     :linked="context.linked.value"
-    @toggle="open = !open"
+    @toggle="context.setUnfolded(view.id, $event)"
     @open-peer="(threadId) => context.openPeer(threadId, sent.id)"
   />
 </template>

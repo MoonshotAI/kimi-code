@@ -521,12 +521,6 @@ defineExpose({ focusComposer });
 .thread-view-scroll { flex: 1; min-height: 0; overflow: hidden auto; scrollbar-width: none; overscroll-behavior: contain; mask-image: linear-gradient(#000 calc(100% - 20px), transparent); }
 .thread-view-log { max-width: 776px; margin: 0 auto; padding: 8px 10px 24px; }
 .thread-view-line { margin-top: 14px; }
-/* Below a message card the gap is 12px, as everywhere around cards. */
-.thread-view-log :deep(:is(
-  .chat-row:has(> .project-message-turn:last-child > .pm:last-child),
-  .chat-row:has(> .a-msg:last-child > :is(.a-sent, .project-line:has(> .pm)):last-child),
-  .chat-row:has(> .a-msg:last-child > .block-list:last-child > .history-row:last-child > .project-line > .pm)
-) + .thread-view-line) { margin-top: 12px; }
 .thread-view-empty { margin: 16px 14px; color: var(--color-text-muted); }
 .thread-view-jump { position: relative; display: flex; justify-content: center; height: 0; }
 .thread-view-dock { flex: none; width: 100%; max-width: 792px; margin: 0 auto; padding: 0 2px 2px; }
