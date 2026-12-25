@@ -321,6 +321,7 @@
     {"file": "turn/queued-messages-run-in-order.spec.ts", "features": ["35", "K107", "T53"]},
     {"file": "turn/skill-picked-during-a-turn-runs-with-its-arguments.spec.ts", "features": ["18", "K110", "T68"]},
     {"file": "turn/skill-queued-during-a-turn-comes-back-on-undo.spec.ts", "features": ["18", "K110"]},
+    {"file": "turn/skill-queued-during-a-turn-survives-a-page-refresh.spec.ts", "features": ["18", "K110"]},
     {"file": "turn/steer-queue-stop-and-continue.spec.ts", "features": ["34", "35", "36", "19", "T53", "T54", "T55", "T61", "K107", "K108", "K120"]},
     {"file": "turn/steer-reaches-the-running-turn.spec.ts", "features": ["36", "K111", "L06", "T54"]},
     {"file": "turn/steer-tip-aligns-with-composer-under-work-pills.spec.ts", "features": ["36", "K111", "L06"]},
