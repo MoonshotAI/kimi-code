@@ -136,7 +136,7 @@ jobs:
           )
           $failed = $false
           foreach ($run in $runs) {
-            $env:E2E_TYPED_KIMI_COMMAND = Join-Path $global $run.command
+            $env:E2E_TYPED_COMMAND = Join-Path $global $run.command
             $env:E2E_RESULTS_FILE = Join-Path $env:RUNNER_TEMP "e2e-results\$($run.results)"
             pnpm --filter '@moonshot-ai/e2e' exec playwright test @($run.cases) --project=tui
             if ($LASTEXITCODE -ne 0) { $failed = $true }
