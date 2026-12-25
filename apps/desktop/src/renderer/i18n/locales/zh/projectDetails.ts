@@ -423,7 +423,6 @@ export default {
     name: '名称',
     folder: '文件夹',
     choose: '选择文件夹',
-    change: '更改',
     folderPlaceholder: '这台电脑上的完整路径',
     cancel: '取消',
     create: '创建',

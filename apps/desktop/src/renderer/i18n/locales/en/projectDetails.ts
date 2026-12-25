@@ -423,7 +423,6 @@ export default {
     name: 'Name',
     folder: 'Folder',
     choose: 'Choose a folder',
-    change: 'Change',
     folderPlaceholder: 'The full path on this computer',
     cancel: 'Cancel',
     create: 'Create',

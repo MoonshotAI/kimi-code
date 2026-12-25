@@ -7,7 +7,7 @@ import type { ChatTurn, ConversationStatus, OpenMediaRequest, QueuedPromptView, 
 import type { QuestionResponse } from '../../api/types';
 import { useSidebarTabs } from '../../core/composables';
 import { BottomSheet, ChatPane, JumpToBottomPill, ModelSwitchLine, openQuestions, ProjectQuestionCard, ProjectQuestionHint, questionDraft, replyToQuestion, TurnFailedCard, useCoordinatorSwitches, ErrorBoundary, Composer, WorkspaceTrustDialog, WorkspaceRecentSessions, ConversationToc, type ConversationTocItem, KimiCodeWordmark, KimiMascotPeek, CreateEnvironmentPicker, CreateSourceBranchPicker, turnHasOutput, turnTocTitle } from '../../features';
-import { HostNotice, resolveCompactPhase, WorkspaceIcon } from '../../features/support';
+import { HostNotice, resolveCompactPhase, WorkspaceIcon, WorkspacePickMenu } from '../../features/support';
 import { hostsStore, configStore, sessionShellStore, promptStore, approvalsStore, sessionRuntimeStore } from '../../client/stores';
 import ChatHeader from './ChatHeader.vue';
 import ViewToggles from './ViewToggles.vue';
@@ -18,7 +18,7 @@ import { toHtmlEl, useTranscriptScrollBinding } from '../../composables/useTrans
 import { useTranscriptStabilityProbe } from '../../composables/useTranscriptStabilityProbe';
 import WorkspaceHome from './WorkspaceHome.vue';
 import TranscriptSearch from './TranscriptSearch.vue';
-import { Icon, isImeKeyEvent, Menu, MenuItem, MenuSearch, menuNavigationIndex, Spinner, Tooltip } from '../../ui';
+import { Icon, isImeKeyEvent, Spinner, Tooltip } from '../../ui';
 import { closestRegion, filterWorkspaces, isEditableTarget, isFindKeyEvent, isMacosDesktop, isSelectAllKeyEvent, safeRemove, selectContentsOf, STORAGE_KEYS, type MainView } from '../../core/lib';
 import { osGlobalFailures, resolvedBindingKeys } from '../../composables/useShortcuts';
 import { OpenShortcutSettingsKey } from '../../lib/shortcutSettings';
@@ -204,7 +204,6 @@ function onRejectTrust(): void {
 }
 
 const wsPickOpen = ref(false);
-const wsPanelRef = ref<InstanceType<typeof Menu> | null>(null);
 const wsChipRef = ref<HTMLButtonElement | null>(null);
 const wsPickUp = ref(false);
 const wsPickMaxHeight = ref<string | null>(null);
@@ -222,50 +221,17 @@ const showWorkspaceHome = computed(
 const hasWorkspaces = computed(() => workspaces.value.length > 0);
 
 const workspaceQuery = ref('');
-const wsSearchRef = ref<InstanceType<typeof MenuSearch> | null>(null);
 const filteredWorkspaces = computed(() =>
   filterWorkspaces(workspaces.value, workspaceQuery.value, hostsStore().searchTerms),
 );
 
-watch(wsPickOpen, async (open) => {
-  if (!open) {
-    workspaceQuery.value = '';
-    return;
-  }
-  await nextTick();
-  if (!props.mobile) wsSearchRef.value?.focus();
+watch(wsPickOpen, (open) => {
+  if (!open) workspaceQuery.value = '';
 });
 
 function closeWsPick(restoreFocus = false): void {
   wsPickOpen.value = false;
   if (restoreFocus) wsChipRef.value?.focus();
-}
-
-function wsPanelItems(): HTMLElement[] {
-  return [...(wsPanelRef.value?.el?.querySelectorAll<HTMLElement>('.ui-menu-item:not(:disabled)') ?? [])];
-}
-
-function focusWsItem(key: string, shiftKey = false): boolean {
-  const items = wsPanelItems();
-  const current = items.indexOf(document.activeElement as HTMLElement);
-  const next = menuNavigationIndex(key, shiftKey, current, items.length);
-  if (next === null || next < 0) return false;
-  items[next]?.focus();
-  return true;
-}
-
-function onWsPanelKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    event.stopPropagation();
-    closeWsPick(true);
-    return;
-  }
-  if (event.key === 'Tab') return;
-  if (focusWsItem(event.key)) {
-    event.preventDefault();
-    event.stopPropagation();
-  }
 }
 
 function toggleWsPick(event: MouseEvent): void {
@@ -1026,51 +992,19 @@ defineExpose({ revealMessage, loadComposerForEdit, fillComposerDraft, insertComp
                     <Icon class="chip-trigger-chev" name="chevron-down" size="sm" />
                   </button>
                 </Tooltip>
-                <Menu
+                <WorkspacePickMenu
                   v-if="wsPickOpen && !mobile"
-                  ref="wsPanelRef"
                   class="ws-panel"
                   :class="{ up: wsPickUp }"
                   :style="wsPickMaxHeight ? { maxHeight: wsPickMaxHeight } : undefined"
-                  role="dialog"
-                  :aria-label="t('conversation.switchWorkspace')"
-                  @keydown="onWsPanelKeydown"
-                >
-                  <MenuSearch
-                    ref="wsSearchRef"
-                    v-model="workspaceQuery"
-                    class="ws-search"
-                    divider
-                    :placeholder="t('workspace.projectSearchPlaceholder')"
-                    @navigate="focusWsItem"
-                    @escape="closeWsPick(true)"
-                    @click.stop
-                    @keydown.stop
-                  />
-                  <div class="ws-list" role="listbox" :aria-label="t('conversation.switchWorkspace')">
-                    <MenuItem
-                      v-for="w in filteredWorkspaces"
-                      :key="w.id"
-                      class="ws-row"
-                      role="option"
-                      :selected="w.id === activeWorkspaceId"
-                      :description="hostsStore().workspacePathLabel(w, t)"
-                      :disabled="hostsStore().blocked(w.hostId)"
-                      @click.stop="pickWorkspace(w.id)"
-                    >
-                      <template #icon><WorkspaceIcon :host-id="w.hostId" status="all" /></template>
-                      <span class="ws-name">{{ w.name }}</span>
-                    </MenuItem>
-                    <div v-if="filteredWorkspaces.length === 0" class="ws-empty">
-                      {{ t('workspace.projectSearchNoResults') }}
-                    </div>
-                  </div>
-                  <MenuItem separator />
-                  <MenuItem role="button" @click.stop="closeWsPick(); emit('addWorkspace')">
-                    <Icon name="folder-plus" />
-                    <span>{{ t('conversation.addWorkspace') }}</span>
-                  </MenuItem>
-                </Menu>
+                  :workspaces="workspaces"
+                  :selected-id="activeWorkspaceId"
+                  :label="t('conversation.switchWorkspace')"
+                  :add-label="t('conversation.addWorkspace')"
+                  @pick="pickWorkspace"
+                  @add="closeWsPick(); emit('addWorkspace')"
+                  @close="closeWsPick"
+                />
               </div>
               <button v-else type="button" class="chip-trigger ws-chip ws-ghost" @click="emit('addWorkspace')">
                 <Icon name="folder-plus" />
@@ -1611,21 +1545,6 @@ defineExpose({ revealMessage, loadComposerForEdit, fillComposerDraft, insertComp
 @keyframes ws-pop-up {
   from { opacity: 0; transform: translateY(var(--space-1)) scale(0.99); }
   to { opacity: 1; transform: translateY(0) scale(1); }
-}
-
-.ws-list {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
-.ws-empty {
-  padding: var(--space-3) var(--space-2);
-  color: var(--color-text-faint);
-  font-size: var(--text-sm);
-  text-align: center;
-  user-select: none;
 }
 
 .con { background: var(--color-bg); }
