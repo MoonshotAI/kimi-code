@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, ref, watch } from 'vue';
+import { computed, inject, nextTick, provide, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, Tooltip } from '../../ui';
-import { HistoryStateKey, PinScrollKey } from '../../core/contracts';
+import { HistoryStateKey, MountRunsOnOpenKey, PinScrollKey } from '../../core/contracts';
 import BlockList from './BlockList.vue';
 import { useHistoryState } from './historyState';
 import { useActivityRunFolding, useDebugContextOverlay } from '../../client/composables';
@@ -68,7 +68,9 @@ const runStatus = computed<'running' | 'error' | 'done'>(() => {
   return 'done';
 });
 
-const historyState = inject(HistoryStateKey, undefined);
+const windowState = inject(HistoryStateKey, undefined);
+const historyState = windowState ?? (inject(MountRunsOnOpenKey, false) ? new Map<string, unknown>() : undefined);
+if (windowState === undefined && historyState !== undefined) provide(HistoryStateKey, historyState);
 const openKey = `activity:${props.items[0] ? itemKey(props.items[0]) : ''}`;
 const open = ref((historyState?.get(openKey) as boolean | undefined) ?? (runStatus.value === 'running'));
 watch(open, value => historyState?.set(openKey, value), { flush: 'sync' });

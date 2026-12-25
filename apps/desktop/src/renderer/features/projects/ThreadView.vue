@@ -11,7 +11,7 @@ import { useI18n } from 'vue-i18n';
 import type { AppProjectRole, AppProjectWorktree, QuestionResponse, ThinkingLevel, AppProjectThread } from '../../core/api';
 import { buildApprovalBlock } from '../../core/client';
 import type { ChatTurn, OpenMediaRequest, PermissionMode } from '../../core/client/types';
-import { OpenThreadLinkKey, RevealScrollKey } from '../../core/contracts';
+import { MountRunsOnOpenKey, OpenThreadLinkKey, PinScrollKey, RevealScrollKey } from '../../core/contracts';
 import type { ComposerDocumentSnapshot } from '../../editor/model';
 import type { PromptAttachment } from '../../client/client';
 import type { AttachmentEntry } from '../../editor/features/attachment';
@@ -193,6 +193,8 @@ const scrollRef = panelScroll.scroller;
 const dockRef = panelScroll.dock;
 const showJump = panelScroll.showJump;
 provide(RevealScrollKey, panelScroll);
+provide(PinScrollKey, (el: HTMLElement, ms?: number) => panelScroll.hold(el, ms));
+provide(MountRunsOnOpenKey, true);
 
 async function reveal(messageId: string | undefined): Promise<boolean> {
   if (messageId === undefined) return true;

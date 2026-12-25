@@ -54,7 +54,7 @@ import ProjectThreadsPane from '../../../src/renderer/features/projects/ProjectT
 import ThreadView from '../../../src/renderer/features/projects/ThreadView.vue';
 import { useCoordinatorSwitches } from '../../../src/renderer/features/projects/modelSwitches';
 import { threadDeletionRequest } from '../../../src/renderer/features/projects/threadDeletion';
-import { threadTurns } from './fixtures/projectTurns';
+import { assistant, threadTurns, tool } from './fixtures/projectTurns';
 import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 import { projectWorktreeActions } from '../../../src/renderer/client/composables/projectWorktreeActions';
 
@@ -290,6 +290,31 @@ describe('thread view', () => {
       byLabel(host, 'More').click();
       await vi.waitFor(() => expect(document.querySelector('.thread-menu')).toBeNull());
     }
+  });
+
+  it('mounts the body of a folded tool run only once it opens, and keeps what was open in it', async () => {
+    const shell = (command: string) => tool('Bash', { command }, undefined, { output: [`out of ${command}`] });
+    const turn = assistant([shell('one'), shell('two'), 'Done.']);
+    const { host } = view(threadOf('tests'), { turns: [...threadTurns(), turn], highlightMessageId: turn.id });
+    await vi.waitFor(() => expect(host.querySelector(`[data-turn-id="${turn.id}"]`)!.className).toContain('is-marked'));
+    const run = host.querySelector<HTMLElement>(`[data-turn-id="${turn.id}"] .activity-run`)!;
+    const head = run.querySelector<HTMLElement>('.ar-head')!;
+    expect(head.getAttribute('aria-expanded')).toBe('false');
+    expect(run.querySelector('.ar-body')).toBeNull();
+
+    head.click();
+    await nextTick();
+    expect(run.querySelectorAll('.ar-body .tool-line')).toHaveLength(2);
+    await vi.waitFor(() => expect(run.querySelector('.ar-body')!.classList).toContain('open'));
+    run.querySelector<HTMLElement>('.tl-car')!.click();
+    await nextTick();
+    expect(run.querySelectorAll('.tool-line.open')).toHaveLength(1);
+
+    head.click();
+    await vi.waitFor(() => expect(run.querySelector('.ar-body')).toBeNull());
+    head.click();
+    await nextTick();
+    expect(run.querySelectorAll('.tool-line.open')).toHaveLength(1);
   });
 
   it('opens the browser page it uses', () => {

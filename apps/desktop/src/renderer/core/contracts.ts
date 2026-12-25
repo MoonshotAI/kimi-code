@@ -15,6 +15,7 @@ export interface AppNoticeCopyLink {
 }
 
 export const HistoryStateKey: InjectionKey<Map<string, unknown>> = Symbol('history-state');
+export const MountRunsOnOpenKey: InjectionKey<boolean> = Symbol('mount-runs-on-open');
 export const PinScrollKey: InjectionKey<(el: HTMLElement, ms?: number) => void> = Symbol('pinScroll');
 
 export interface RevealScroll {
