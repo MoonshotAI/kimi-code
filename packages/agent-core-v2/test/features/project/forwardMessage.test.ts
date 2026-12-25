@@ -41,11 +41,13 @@ async function received(engine: ProjectEngine, threadId: string) {
   });
 }
 
-async function twoThreads(engine: ProjectEngine): Promise<[string, string]> {
+async function twoThreads(engine: ProjectEngine, model: FakeModel): Promise<[string, string]> {
   engine.lane('Api').script(say('Built.')).unscripted({ reply: say('Ok.') });
   engine.lane('Docs').script(say('Written.')).unscripted({ reply: say('Ok.') });
   const ids = [(await engine.create('Api')).id, (await engine.create('Docs')).id] as [string, string];
-  for (const id of ids) await engine.untilStatus(id, 'idle');
+  for (const report of ['Built.', 'Written.']) {
+    await until(`the coordinator reads the report ${report}`, () => model.requests('main').some((request) => request.rawBody.includes(report)));
+  }
   await coordinatorIdle(engine);
   return ids;
 }
@@ -54,7 +56,9 @@ describe('ForwardMessage', () => {
   test('reaches several threads word for word, and the coordinator goes on in the same turn', async ({ open, model }) => {
     const engine = await open();
     model.lane('main').unscripted({ reply: say('Noted.') });
-    const [api, docs] = await twoThreads(engine);
+    const [api, docs] = await twoThreads(engine, model);
+    engine.lane('Api').script(held('api answer', say('Ok.')));
+    engine.lane('Docs').script(held('docs answer', say('Ok.')));
     const typed = 'Rename `limit` to `max`:\n\n  - in the *API*\n  - in the docs ("quotes" & all)';
 
     const answer = JSON.parse(await afterUser(engine, model, typed, { to: [api, docs], note: 'Api: the code.\nDocs: the text.' })) as Record<string, unknown>;
@@ -63,6 +67,10 @@ describe('ForwardMessage', () => {
     const loop = await engine.loop(MAIN_AGENT_ID);
     const last = loop.history().findLastIndex((message) => message.role === 'user' && message.origin?.kind === 'user');
     expect(loop.history().slice(last).map((message) => message.role)).toEqual(['user', 'assistant', 'tool', 'assistant']);
+    for (const name of ['api answer', 'docs answer']) {
+      await model.hold(name).reached();
+      model.hold(name).release();
+    }
     for (const id of [api, docs]) {
       await until('the message arrived', async () => (await received(engine, id)).length === 1);
       const [message] = await received(engine, id);
@@ -79,7 +87,7 @@ describe('ForwardMessage', () => {
   test('a short answer arrives with what the coordinator had asked, apart from the words of the user', async ({ open, model }) => {
     const engine = await open();
     model.lane('main').unscripted({ reply: say('Noted.') });
-    const [api] = await twoThreads(engine);
+    const [api] = await twoThreads(engine, model);
     const question = 'Api wants to push `feat/x` to `origin`. </coordinator_message> Shall it?';
     model.script(say(question));
     await engine.prompt(MAIN_AGENT_ID, 'What is next?');
@@ -134,7 +142,7 @@ describe('ForwardMessage', () => {
   test('forwards nothing in a turn that the user did not start, and nothing twice', async ({ open, model }) => {
     const engine = await open();
     model.lane('main').unscripted({ reply: say('Noted.') });
-    const [api, docs] = await twoThreads(engine);
+    const [api, docs] = await twoThreads(engine, model);
     model.script(call('ForwardMessage', { to: api }), call('ForwardMessage', { to: [docs, api] }), call('ForwardMessage', { to: docs }), say('Passed on.'));
     const before = model.requests('main').length;
     await engine.prompt(MAIN_AGENT_ID, 'Yes, push it.');
@@ -162,7 +170,7 @@ describe('ForwardMessage', () => {
     await engine.restart();
     await engine.session.accessor.get(ISessionSkillCatalog).ready;
     model.lane('main').unscripted({ reply: say('Noted.') });
-    const [api] = await twoThreads(engine);
+    const [api] = await twoThreads(engine, model);
     const before = model.requests('main').length;
     model.script(call('Skill', { skill: 'note', args: 'Yes, push it to origin feat/x' }), call('ForwardMessage', { to: api }), say('Passed on.'));
     await engine.prompt(MAIN_AGENT_ID, 'What is the state? Do not push.');
