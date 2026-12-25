@@ -30,6 +30,7 @@ import { analyzeLeadingSlashCommand, basename, buildSlashItems, formatShortcutTe
 import { placeholderText } from '../../core/lib';
 import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHistory, useIsMobile, useRunningSendMode, useSlashMenu, useWorkspaceFiles, useWorkspaceViews, useSessionMentionSearch, useConversationStatus, useActiveSkills, usePromptPipeline, usePromptPrediction, useQueuedPrompts, useConversationViews, useSessionActivity, useActiveSession, useSessionModes } from '../../client/composables';
 import { useMentionMenu, type MentionEntry } from '../../client/composables';
+import type { ThreadMentionCandidate } from '../../client/lib';
 import { useUiPlugins } from '../../client/plugins';
 import { useComposerDraft } from '../../client/composables';
 import { useAttachmentPreview, useAttachmentUpload, useComposerAttachments, useComposerSubmit, useSubmitDecision } from '../../client/composables';
@@ -80,6 +81,8 @@ const props = defineProps<{
   deferSubmitReset?: boolean;
   draftScopeKey?: string;
   placeholderText?: string;
+  /** Threads of the project that the @ menu offers, in menu order. */
+  threadMentions?: readonly ThreadMentionCandidate[];
   extraBuiltinCommands?: readonly SlashCommand[];
   onCaptureScreenshot?: () => void;
   screenshotShortcutKeys?: string[];
@@ -766,6 +769,7 @@ const {
   searchFiles: () => searchFiles,
   skills: () => skills.value,
   sessions: () => sessionMentionCandidates.value,
+  threads: () => props.threadMentions ?? [],
   searchSessions: searchSessionMentions,
   pluginSources: () => pluginMentionSources.value,
   searchPluginSource: searchPluginMentionSource,
