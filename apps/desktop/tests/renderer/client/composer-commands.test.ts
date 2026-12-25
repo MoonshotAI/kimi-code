@@ -235,6 +235,17 @@ describe('runCommand', () => {
     expect(host.openSideChat).not.toHaveBeenCalled();
   });
 
+  it('sends what the user typed after a picked skill as its arguments, without the pill that picked it', async () => {
+    const { run, pipeline } = setup();
+    const pill = '[quote](kimi-code://skill/quote?path=%2Fskills%2Fquote%2FSKILL.md)';
+
+    await run(`/skill:quote ${pill} "budget $5" USD`, { skillName: 'quote', skillPath: '/skills/quote/SKILL.md', restoreText: 'quote "budget $5" USD' });
+    await run(`/skill:quote ${pill}`, { skillName: 'quote', skillPath: '/skills/quote/SKILL.md', restoreText: 'quote' });
+    await run(`/skill:quote please run ${pill} now`, { skillName: 'quote', skillPath: '/skills/quote/SKILL.md', restoreText: 'please run quote now' });
+
+    expect(pipeline.activateSkill.mock.calls.map((call) => call[1])).toEqual(['"budget $5" USD', undefined, `please run ${pill} now`]);
+  });
+
   it('activates an unknown command as a skill and restores it on failure', async () => {
     const { run, pipeline, drafts } = setup();
     pipeline.activateSkill.mockResolvedValue(false);

@@ -36,7 +36,7 @@ selfTest('useSkill', {
         await product.waitIdle();
         await product.expectReply('The order is packed.');
         const activated = model.requests('main')[1];
-        expect(activated?.userTextsSinceReply.join('\n')).toMatch(/The user typed \[[^\n]*"two crates" USD\]\./);
+        expect(activated?.userTextsSinceReply.join('\n')).toContain('The user typed ["two crates" USD].');
       },
     },
   },

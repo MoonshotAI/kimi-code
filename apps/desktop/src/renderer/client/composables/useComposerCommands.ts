@@ -1,4 +1,5 @@
 import { TOWER_STATUS_PROMPT, TOWER_TEARDOWN_PROMPT, skillCommandArgs, stripSkillPrefix } from '../../core/lib';
+import { skillArgsAfterLeadingPill } from '../../editor/features/mention';
 import type { AttachmentEntry } from '../../editor/features/attachment';
 import type { ComposerDocumentSnapshot } from '../../editor/model';
 import { t } from '../client/deps';
@@ -197,7 +198,7 @@ export function createComposerCommands(deps: ComposerCommandsDeps) {
     const space = cmd.indexOf(' ');
     const name = skillName ?? stripSkillPrefix((space === -1 ? cmd : cmd.slice(0, space)).slice(1));
     const args = skillName
-      ? skillCommandArgs(cmd, skillName, restoreText)
+      ? skillArgsAfterLeadingPill(skillCommandArgs(cmd, skillName, restoreText), { name: skillName, path: skillPath })
       : space === -1
         ? undefined
         : cmd.slice(space + 1).trim() || undefined;

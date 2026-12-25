@@ -5,8 +5,6 @@ import { expect, scenario } from '../../support/scenario';
 const QUOTE = '---\nname: quote\ndescription: Quote a price.\n---\n\nFirst [$0], second [$1], indexed [$ARGUMENTS[0]], everything [$ARGUMENTS].\n';
 const INVOICE = '---\nname: invoice\ndescription: Write an invoice.\narguments: [item, currency]\n---\n\nItem [$item] in [$currency].\n';
 
-const PILL_SHIFTS_ARGUMENTS = 'Known product issue 281: a skill picked from the slash menu sends its own link as the first argument, so every argument the user types moves one place. Remove this exception with the fix.';
-
 const USES = [
   { skill: 'quote', args: '"budget $5" USD', body: 'First [budget $5], second [USD], indexed [budget $5], everything ["budget $5" USD].' },
   { skill: 'quote', args: '"R&D $& $$ $1" EUR', body: 'First [R&D $& $$ $1], second [EUR], indexed [R&D $& $$ $1], everything ["R&D $& $$ $1" EUR].' },
@@ -15,13 +13,7 @@ const USES = [
 
 scenario(
   'gives the model the arguments of a skill exactly as the user typed them, with quoted words kept together and amounts like $5 left alone',
-  {
-    workspace: { '.kimi-code/skills/quote/SKILL.md': QUOTE, '.kimi-code/skills/invoice/SKILL.md': INVOICE },
-    except: {
-      web: PILL_SHIFTS_ARGUMENTS,
-      desktop: PILL_SHIFTS_ARGUMENTS,
-    },
-  },
+  { workspace: { '.kimi-code/skills/quote/SKILL.md': QUOTE, '.kimi-code/skills/invoice/SKILL.md': INVOICE } },
   async ({ product, model }) => {
     model.script(say('Ready.'), ...USES.map((_use, index) => say(`Done with order ${index + 1}.`)));
     await product.send('Are you ready?');
