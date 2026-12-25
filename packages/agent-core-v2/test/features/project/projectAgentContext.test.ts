@@ -137,11 +137,11 @@ describe('what agents of a project are told and can do with roles', () => {
   });
 
   it('tells a thread where it works, and again when that changes', async () => {
-    threads = [thread('me', { readOnly: true })];
+    threads = [thread('me', { roleLimits: { access: { off: ['edit', 'commands'], servers: {}, newServers: true } } })];
     const read = reader('me');
     const first = await read();
     expect(first).toContain(`You work in the project's main folder: ${root}`);
-    expect(first).toContain('You may not change files there');
+    expect(first).toContain('Your role may not change files there');
     expect(await read()).toBeUndefined();
     threads = [thread('me', { workspace: worktree })];
     const second = await read();
@@ -154,7 +154,7 @@ describe('what agents of a project are told and can do with roles', () => {
   it('tells the coordinator who works where, what did not finish and what can be merged', async () => {
     threads = [
       thread('a'),
-      thread('b', { readOnly: true, status: 'waiting_on_you' }),
+      thread('b', { status: 'waiting_on_you' }),
       thread('c', { workspace: worktree }),
       thread('d', { status: 'failed', lastTurn: { outcome: 'failed', reason: 'model error', at: 1 } }),
       thread('e', { status: 'stopped', lastTurn: { outcome: 'stopped', by: 'user', at: 1 } }),
@@ -168,7 +168,7 @@ describe('what agents of a project are told and can do with roles', () => {
     expect(text.slice(text.indexOf('<project_state>'))).toMatchInlineSnapshot(`
       "<project_state>
       Worktrees: you decide. Pass worktree: true to ThreadCreate when a thread changes files that another thread may change at the same time; without it the thread works in the main folder.
-      Working in the main folder: Title a (a); Title b (b), read-only
+      Working in the main folder: Title a (a); Title b (b)
       Threads that did not finish or wait:
       - Title d (d): failed (model error)
       - Title e (e): stopped by the user

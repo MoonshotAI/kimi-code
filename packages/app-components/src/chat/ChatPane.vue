@@ -1605,7 +1605,7 @@ function estimateTurnHeight(turn: ChatTurn): number {
     const attachments = (turn.attachments?.length ?? 0) + (turn.inlineAttachments?.length ?? 0);
     return estimateUserTurnHeight(userTextContent(turn), attachments, expandedUserTurns.has(turn.id), USER_TEXT_CLAMP_LINES);
   }
-  if (turn.role === 'project_message' && turn.projectMessage?.forwarded !== true) return projectTranscript.groupOf(turn) === undefined ? 130 : 48;
+  if (turn.role === 'project_message' && turn.projectMessage?.forwarded !== true) return 66 + 26 * (projectTranscript.groupOf(turn)?.length ?? 3);
   if (turn.role !== 'assistant') return 60;
   const fold = assistantFold(turn);
   const folded = !props.inspector && turnFolding.value && fold.folded.length > 0 && turn.id !== streamingTurnId.value;
@@ -3201,16 +3201,19 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .a-msg > :deep(.block-list > .history-row:first-child > .project-line) { margin-top: 0; }
 .a-msg > :deep(.project-line + .project-line),
 .a-msg > :deep(.block-list > .history-row:has(> .project-line) + .history-row > .project-line) { margin-top: 2px; }
+/* A sent message card inside a reply keeps 12px to whatever sits around it. */
+.a-msg :deep(.project-line:has(> .pm)),
+.a-msg :deep(.project-line:has(> .pm) + *),
+.a-msg > :deep(.block-list > .history-row:has(> .project-line > .pm) > .project-line),
+.a-msg > :deep(.block-list > .history-row:has(> .project-line > .pm) + .history-row > *) { margin-top: 12px; }
+.a-msg > :deep(.project-line:first-child:has(> .pm)),
+.a-msg > :deep(.block-list > .history-row:first-child:has(> .project-line > .pm) > .project-line) { margin-top: 0; }
 .chat--project .a-msg { position: relative; }
+/* Earlier replies show their action row on hover only. It keeps its place in
+   the flow while hidden, so nothing moves and it never covers what follows. */
 @media (hover: hover) {
   .chat--project .chat-row:has(~ .chat-row) .a-msg-ft,
   .chat--project :deep(.history-row:has(~ .history-row)) .a-msg-ft {
-    position: absolute;
-    z-index: 1;
-    top: 100%;
-    margin-top: -2px;
-    border-radius: var(--radius-sm);
-    background: var(--color-bg);
     opacity: 0;
   }
   .chat--project .a-msg:is(:hover, :focus-within) .a-msg-ft { opacity: 1; }

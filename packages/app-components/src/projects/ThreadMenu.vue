@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { AppProjectRole, AppProjectThread } from '@moonshot-ai/app-core/api';
+import type { AppProjectThread } from '@moonshot-ai/app-core/api';
 import { Icon, Menu, MenuItem } from '@moonshot-ai/app-ui';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
-import { canRetryWait, readOnlyCause } from './threadPresentation';
+import { canRetryWait } from './threadPresentation';
 
-export type ThreadMenuAction = 'rename' | 'markDone' | 'reopen' | 'stop' | 'retry' | 'continue' | 'allowChanges' | 'delete';
+export type ThreadMenuAction = 'rename' | 'markDone' | 'reopen' | 'stop' | 'retry' | 'continue' | 'delete';
 
-const props = withDefaults(defineProps<{ renamable?: boolean; roles?: readonly AppProjectRole[] }>(), { renamable: true, roles: () => [] });
+const props = withDefaults(defineProps<{ renamable?: boolean }>(), { renamable: true });
 const emit = defineEmits<{
   act: [action: ThreadMenuAction, thread: AppProjectThread];
   'update:target': [threadId: string | undefined];
@@ -63,7 +63,6 @@ defineExpose({ show, close });
         <MenuItem v-if="thread.status === 'interrupted' || thread.status === 'stopped'" @click="act('continue')"><Icon name="play" size="sm" />{{ t('projects.thread.continue') }}</MenuItem>
         <MenuItem v-if="thread.status === 'done'" @click="act('reopen')"><Icon name="undo" size="sm" />{{ t('projects.thread.reopen') }}</MenuItem>
         <MenuItem v-else @click="act('markDone')"><Icon name="check" size="sm" />{{ t('projects.thread.markDone') }}</MenuItem>
-        <MenuItem v-if="readOnlyCause(thread, roles) === 'coordinator'" @click="act('allowChanges')"><Icon name="file-edit" size="sm" />{{ t('projects.thread.allowChanges') }}</MenuItem>
         <MenuItem separator />
         <MenuItem danger @click="act('delete')"><Icon name="trash" size="sm" />{{ t('projects.thread.delete') }}</MenuItem>
       </Menu>

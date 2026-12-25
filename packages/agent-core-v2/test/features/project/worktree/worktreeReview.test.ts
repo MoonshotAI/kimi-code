@@ -291,7 +291,7 @@ describe('worktree review: attacks that found nothing', () => {
     await h.finish('t0');
     const first = h.service;
     h.restart();
-    const input = { projectId: PROJECT_ID, sessionId: 'session-1', threadTitle: 't', readOnly: false };
+    const input = { projectId: PROJECT_ID, sessionId: 'session-1', threadTitle: 't', changesNothing: false };
     const places = await Promise.all([
       first.acquire({ ...input, threadId: 't1' }),
       h.service.acquire({ ...input, threadId: 't2' }),

@@ -37,7 +37,6 @@ import { ProjectStoreService } from '#/features/project/projectStoreService';
 import {
   PROJECT_THREAD_LABEL_KEY,
   PROJECT_THREAD_LABEL_VALUE,
-  PROJECT_THREAD_READ_ONLY_LABEL_KEY,
   PROJECT_THREAD_ROLE_LABEL_KEY,
   type ProjectDirectoryPaths,
   type ProjectThreadRecord,
@@ -67,13 +66,15 @@ import { stubToolExecutorEvents } from '../../agent/toolExecutor/stubs';
 import { recordingTelemetry } from '../../app/telemetry/stubs';
 
 const WRITABLE = 'thread-writable';
-const READ_ONLY = 'thread-read-only';
+const NO_CHANGES = 'thread-whose-role-changes-nothing';
 const IN_WORKTREE = 'thread-in-worktree';
-const READ_ONLY_CHILD = 'child-of-read-only';
-const READ_ONLY_GRANDCHILD = 'grandchild-of-read-only';
+const NO_CHANGES_CHILD = 'child-of-no-changes';
+const NO_CHANGES_GRANDCHILD = 'grandchild-of-no-changes';
 const WORKTREE_CHILD = 'child-of-worktree';
 const PLAIN_CHILD = 'child-of-main';
 const LABEL_ONLY = 'thread-known-by-label-only';
+const NO_CHANGES_REFUSAL = 'The role "Reader" can\'t edit files or run commands.';
+const CHANGES_NOTHING: RoleLimits = { access: { off: ['edit', 'commands'], servers: {}, newServers: true } };
 const ROLE_LABEL_ONLY = 'thread-with-role-known-by-label-only';
 const WORKTREE_OWNER = IN_WORKTREE;
 
@@ -107,7 +108,7 @@ describe('project permissions through the real policy chain', () => {
     paths = store.pathsOf(project.id);
     threads = new Map([
       thread(WRITABLE, {}),
-      thread(READ_ONLY, { readOnly: true }),
+      thread(NO_CHANGES, { role: 'reader', roleName: 'Reader' }),
       thread(IN_WORKTREE, {
         workspace: {
           kind: 'worktree',
@@ -120,7 +121,7 @@ describe('project permissions through the real policy chain', () => {
         },
       }),
     ]);
-    limits = new Map();
+    limits = new Map([[NO_CHANGES, CHANGES_NOTHING]]);
     mcpTools = new Map();
     disposables = new DisposableStore();
   });
@@ -141,12 +142,13 @@ describe('project permissions through the real policy chain', () => {
   const agents: Record<string, AgentMeta> = {
     [MAIN_AGENT_ID]: { type: 'main' },
     [WRITABLE]: { type: 'independent', parentAgentId: null },
-    [READ_ONLY]: { type: 'independent', parentAgentId: null },
+    [NO_CHANGES]: { type: 'independent', parentAgentId: null },
     [IN_WORKTREE]: { type: 'independent', parentAgentId: null },
     [LABEL_ONLY]: {
       type: 'independent',
       parentAgentId: null,
-      labels: { [PROJECT_THREAD_READ_ONLY_LABEL_KEY]: 'true' },
+      // Written by an earlier version for a read-only thread; that setting is gone.
+      labels: { [PROJECT_THREAD_LABEL_KEY]: PROJECT_THREAD_LABEL_VALUE, project_read_only: 'true' },
     },
     [ROLE_LABEL_ONLY]: {
       type: 'independent',
@@ -154,8 +156,8 @@ describe('project permissions through the real policy chain', () => {
       labels: { [PROJECT_THREAD_LABEL_KEY]: PROJECT_THREAD_LABEL_VALUE, [PROJECT_THREAD_ROLE_LABEL_KEY]: 'writer' },
     },
     [PLAIN_CHILD]: { type: 'sub', parentAgentId: 'main' },
-    [READ_ONLY_CHILD]: { type: 'sub', labels: subagentLabels(READ_ONLY) },
-    [READ_ONLY_GRANDCHILD]: { type: 'sub', labels: subagentLabels(READ_ONLY_CHILD) },
+    [NO_CHANGES_CHILD]: { type: 'sub', labels: subagentLabels(NO_CHANGES) },
+    [NO_CHANGES_GRANDCHILD]: { type: 'sub', labels: subagentLabels(NO_CHANGES_CHILD) },
     [WORKTREE_CHILD]: { type: 'sub', labels: subagentLabels(IN_WORKTREE) },
   };
 
@@ -310,41 +312,36 @@ describe('project permissions through the real policy chain', () => {
   }
 
   describe.each([
-    ['the thread', READ_ONLY],
-    ['its subagent', READ_ONLY_CHILD],
-    ['a subagent of its subagent', READ_ONLY_GRANDCHILD],
-    ['a thread without a record yet', LABEL_ONLY],
-  ])('read-only: %s', (_label, agentId) => {
-    it('may only read the main folder', async () => {
+    ['the thread', NO_CHANGES],
+    ['its helper', NO_CHANGES_CHILD],
+    ['a helper of its helper', NO_CHANGES_GRANDCHILD],
+  ])('a role without editing and commands: %s', (_label, agentId) => {
+    it('may only read the main folder, and the refusal names the role', async () => {
       const decide = chainOf(agentId);
       expect(await decide(file('Read', join(mainFolder, 'app.ts')))).toBe('allowed');
-      expect(await decide(file('Write', join(mainFolder, 'new.ts')))).toContain('read-only');
-      expect(await decide(file('Edit', join(mainFolder, 'app.ts')))).toContain('read-only');
-      expect(await decide(call('NotebookEdit', { path: join(mainFolder, 'n.ipynb') }))).toContain('read-only');
+      expect(await decide(file('Write', join(mainFolder, 'new.ts')))).toContain(NO_CHANGES_REFUSAL);
+      expect(await decide(file('Edit', join(mainFolder, 'app.ts')))).toContain(NO_CHANGES_REFUSAL);
+      expect(await decide(call('NotebookEdit', { path: join(mainFolder, 'n.ipynb') }))).toContain(NO_CHANGES_REFUSAL);
     });
 
     it.each([
-      ['ls', 'allowed'],
-      ['ls -la && git status', 'allowed'],
-      ['cat app.ts | wc -l', 'allowed'],
-      ['git log --oneline', 'allowed'],
-      ['echo x > f', 'This thread is read-only.'],
-      ['cat app.ts >> copy.ts', 'This thread is read-only.'],
-      ['git commit -am wip', 'This thread is read-only.'],
-      ['git checkout -b other', 'This thread is read-only.'],
-      ['touch f', 'This thread is read-only.'],
-      ['ls; rm app.ts', 'This thread is read-only.'],
-      ['ls $(rm app.ts)', 'This thread is read-only.'],
-      ['find . -name "*.ts" -delete', 'This thread is read-only.'],
-      ['sed -i s/a/b/ app.ts', 'This thread is read-only.'],
-      ['node -e "require(\'fs\').writeFileSync(\'f\',\'\')"', 'This thread is read-only.'],
-    ])('Bash `%s`: %s', async (command, expected) => {
-      expect(await chainOf(agentId)(bash(command))).toContain(expected);
+      'ls',
+      'git log --oneline',
+      'echo x > f',
+      'git commit -am wip',
+      'touch f',
+      'ls; rm app.ts',
+      'ls $(rm app.ts)',
+      'find . -name "*.ts" -delete',
+      'node -e "require(\'fs\').writeFileSync(\'f\',\'\')"',
+    ])('runs no command: Bash `%s`', async (command) => {
+      expect(await chainOf(agentId)(bash(command))).toContain(NO_CHANGES_REFUSAL);
     });
 
     it('runs MCP tools only when their server marks them read-only', async () => {
       const decide = chainOf(agentId);
-      expect(await decide(call('mcp__files__write', {}))).toContain('read-only');
+      expect(await decide(call('mcp__files__write', {}))).toContain(NO_CHANGES_REFUSAL);
+      expect(await decide(call('mcp__files__write', { path: join(mainFolder, 'app.ts') }))).toContain(NO_CHANGES_REFUSAL);
       expect(await decide(call('mcp__files__read', {}, { readOnlyHint: true }))).toBe('allowed');
     });
 
@@ -422,7 +419,7 @@ describe('project permissions through the real policy chain', () => {
       expect(await decide(file('Write', join(paths.outputsDir, 'report.md')))).toBe('allowed');
       expect(await decide(file('Read', join(worktree, 'a.ts')))).toBe('allowed');
       expect(await decide(bash('ls'))).toContain('run commands');
-      expect(await decide(mcp('linear', 'create'))).toContain('read-only');
+      expect(await decide(mcp('linear', 'create'))).toContain("can't edit files or run commands");
       expect(await decide({ ...mcp('linear', 'list'), execution: { approvalRule: 'x', readOnlyHint: true } } as never)).toBe('allowed');
     });
 
@@ -471,27 +468,29 @@ describe('project permissions through the real policy chain', () => {
     expect(await chainOf(ROLE_LABEL_ONLY)(file('Read', join(mainFolder, 'app.ts')))).toContain('cannot be read');
   });
 
-  it('follows a change of read-only on a live thread at the next call, both ways', async () => {
+  it('follows a change of the role on a live thread at the next call, both ways', async () => {
     const decide = chainOf(WRITABLE);
     const write = file('Write', join(mainFolder, 'new.ts'));
     expect(await decide(write)).toBe('allowed');
-    threads.set(...thread(WRITABLE, { readOnly: true }));
-    expect(await decide(write)).toContain('read-only');
-    expect(await decide(bash('touch f'))).toContain('read-only');
-    threads.set(...thread(WRITABLE, { readOnly: false }));
+    limits.set(WRITABLE, CHANGES_NOTHING);
+    expect(await decide(write)).toContain("can't edit files or run commands");
+    expect(await decide(bash('touch f'))).toContain("can't edit files or run commands");
+    limits.delete(WRITABLE);
     expect(await decide(write)).toBe('allowed');
     expect(await decide(bash('touch f'))).toBe('allowed');
   });
 
-  it('lets the record win over an old read-only label', async () => {
-    threads.set(...thread(LABEL_ONLY, { readOnly: false }));
+  it('treats a thread that an earlier version made read-only as an ordinary thread', async () => {
     expect(await chainOf(LABEL_ONLY)(file('Write', join(mainFolder, 'new.ts')))).toBe('allowed');
+    threads.set(LABEL_ONLY, { ...thread(LABEL_ONLY, {})[1], readOnly: true } as ProjectThreadRecord);
+    expect(await chainOf(LABEL_ONLY)(file('Write', join(mainFolder, 'new.ts')))).toBe('allowed');
+    expect(await chainOf(LABEL_ONLY)(bash('touch f'))).toBe('allowed');
   });
 
   describe.each([
     ['coordinator', MAIN_AGENT_ID],
     ['thread', WRITABLE],
-    ['read-only thread', READ_ONLY],
+    ['thread whose role changes nothing', NO_CHANGES],
     ['worktree thread', IN_WORKTREE],
     ['subagent', WORKTREE_CHILD],
   ])('the approvals folder is closed to the %s', (_label, agentId) => {
@@ -544,7 +543,7 @@ describe('project permissions through the real policy chain', () => {
     it.each([
       ['coordinator', MAIN_AGENT_ID],
       ['thread', WRITABLE],
-      ['read-only thread', READ_ONLY],
+      ['thread whose role changes nothing', NO_CHANGES],
     ])('%s', async (_label, agentId) => {
       const decide = chainOf(agentId);
       for (const allowed of [
@@ -571,9 +570,9 @@ describe('project permissions through the real policy chain', () => {
     it('does not treat a link inside memory/ as memory', async () => {
       await symlink(mainFolder, join(paths.memoryDir, 'escape'));
       await symlink(join(mainFolder, 'not-there-yet.ts'), join(paths.outputsDir, 'dangling.ts'));
-      const decide = chainOf(READ_ONLY);
-      expect(await decide(file('Write', join(paths.memoryDir, 'escape', 'app.ts')))).toContain('read-only');
-      expect(await decide(file('Write', join(paths.outputsDir, 'dangling.ts')))).toContain('read-only');
+      const decide = chainOf(NO_CHANGES);
+      expect(await decide(file('Write', join(paths.memoryDir, 'escape', 'app.ts')))).toContain(NO_CHANGES_REFUSAL);
+      expect(await decide(file('Write', join(paths.outputsDir, 'dangling.ts')))).toContain(NO_CHANGES_REFUSAL);
     });
   });
 
@@ -625,7 +624,7 @@ describe('project permissions through the real policy chain', () => {
   it.each([
     ['coordinator', MAIN_AGENT_ID],
     ['thread', WRITABLE],
-    ['subagent', READ_ONLY_CHILD],
+    ['subagent', NO_CHANGES_CHILD],
   ])('closes a folder that the user took back to the %s, until it is given again', async (_label, agentId) => {
     const projectId = nodePath.basename(paths.rootDir);
     const extra = join(root, 'extra');
@@ -650,7 +649,7 @@ describe('project permissions through the real policy chain', () => {
   it('stays out of the way of the user shell and of sessions without a project', async () => {
     const target = join(homeDir, 'approvals', 'x');
     expect(
-      await chainOf(READ_ONLY)(call('Bash', { command: `cat ${target}; touch f` }, {}, 'shellCommand')),
+      await chainOf(NO_CHANGES)(call('Bash', { command: `cat ${target}; touch f` }, {}, 'shellCommand')),
     ).toBe('allowed');
     for (const agentId of [MAIN_AGENT_ID, PLAIN_CHILD]) {
       expect(await chainOf(agentId, { projectId: null })(bash('touch f'))).toBe('allowed');
@@ -663,7 +662,7 @@ describe('project permissions through the real policy chain', () => {
     ['its folder is gone', {}],
   ])('refuses every tool of a thread of a deleted project: %s', async (_label, opts) => {
     await store.delete(nodePath.basename(paths.rootDir));
-    for (const agentId of [WRITABLE, READ_ONLY, WORKTREE_CHILD, LABEL_ONLY]) {
+    for (const agentId of [WRITABLE, NO_CHANGES, WORKTREE_CHILD, LABEL_ONLY]) {
       const decide = chainOf(agentId, opts);
       expect(await decide(bash('ls'))).toContain('was deleted');
       expect(await decide(file('Read', join(mainFolder, 'app.ts')))).toContain('was deleted');

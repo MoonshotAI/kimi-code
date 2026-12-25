@@ -169,7 +169,7 @@ it("puts a quoted passage of a thread into that thread's own composer", async ()
 describe('the permissions of a thread', () => {
   it('has the menu of the project chat with two modes, and changes only this thread', async () => {
     const update = vi.spyOn(api, 'updateSessionThread');
-    await openThread('tests', [], { role: undefined, readOnly: undefined, effectivePermissionMode: 'yolo' });
+    await openThread('tests', [], { role: undefined, effectivePermissionMode: 'yolo' });
     const pill = host.querySelector<HTMLElement>('.perm-pill')!;
     expect(pill.getAttribute('aria-label')).toBe('Ask When Needed');
     expect(host.querySelector('.read-only-note')).toBeNull();
@@ -185,10 +185,11 @@ describe('the permissions of a thread', () => {
     expect(toggles.setPermission).not.toHaveBeenCalled();
   });
 
-  it('notes beside it that the thread is read-only, and why', async () => {
-    await openThread('tests', [], { role: undefined, readOnly: true });
-    expect(host.querySelector('.read-only-note')!.textContent?.trim()).toBe('Read-only');
-    expect(host.querySelector('.read-only-note')!.getAttribute('aria-label')).toContain('The coordinator made this thread read-only.');
+  it('has no read-only note, also for a thread that an earlier version made read-only', async () => {
+    await openThread('tests', [], { role: undefined, readOnly: true } as Partial<AppProjectThread>);
+    expect(host.querySelector('.perm-pill')).not.toBeNull();
+    expect(host.querySelector('.read-only-note')).toBeNull();
+    expect(host.textContent).not.toContain('Read-only');
   });
 });
 

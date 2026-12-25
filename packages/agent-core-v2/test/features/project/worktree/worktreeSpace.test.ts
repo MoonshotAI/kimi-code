@@ -24,7 +24,7 @@ describe('disk space for worktrees', () => {
       sessionId: SESSION_ID,
       threadId,
       threadTitle: threadId,
-      readOnly: false,
+      changesNothing: false,
     });
 
   it('groups what can be freed by what would be lost', async () => {

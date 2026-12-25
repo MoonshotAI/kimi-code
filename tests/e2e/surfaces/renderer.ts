@@ -5450,7 +5450,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const row = this.roleRow(details, role.name);
     if ((await row.count()) > 0) throw new Error(`${verb} found the role ${JSON.stringify(role.name)} already in the list.\n${await this.describe()}`);
     await this.press(verb, 'Add a role', details.getByRole('button', { name: 'Add a role', exact: true }));
-    await this.press(verb, 'Fill in a form', this.page.getByRole('menuitem', { name: 'Fill in a form', exact: true }));
+    await this.press(verb, 'Create it yourself', this.page.getByRole('menuitem', { name: 'Create it yourself', exact: true }));
     const dialog = this.page.getByRole('dialog', { name: 'New role', exact: true });
     await this.fill(verb, 'Name', dialog.getByRole('textbox', { name: 'Name', exact: true }), role.name);
     const look = dialog.getByRole('button', { name: 'Icon and colour', exact: true });

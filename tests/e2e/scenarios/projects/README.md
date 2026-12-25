@@ -15,7 +15,7 @@
 | `settings-survive-a-restart-and-archive-and-delete-say-what-stays` | 改名、目标和同时工作的线程数在重启后还在；超过上限的第三个线程排队，前一个做完后自己开始；归档后侧栏不再显示；删除前列出会删掉和会留下的东西 | #6506（Projects 重做） | 契约：设置保存在项目里；删除项目不删用户的文件夹和对话。现状：删除对话框的措辞 |
 | `details-keep-folders-roles-and-notes-the-model-hears-about` | 加进来的项目外文件夹先征得同意，列表和图库都显示它，在磁盘上删掉后显示找不到；新建的角色带图标和颜色；用一句话改角色后对话里列出改动前后；改过的记忆在下一次请求里交给模型 | #6506（Projects 重做） | 契约：模型知道用户加的文件夹、角色和改过的记忆。造景：文件名、角色和笔记内容 |
 | `thread-worktrees-hold-the-work-until-it-is-merged` | 每个线程在自己的工作树里改文件，Changes 显示它的改动，主文件夹不变；应用设置的 Worktrees 页不能删项目的工作树；有没提交的文件时删除线程和工作树都先列出来，取消后文件还在；合并之后改动才进主文件夹 | #6506（Projects 重做） | 契约：没提交的工作不会不问就删，合并由用户决定。造景：文件内容和线程名 |
-| `read-only-thread-changes-no-file` | 只读线程的 Write 和会改文件的 Bash 都被拒绝，只读命令照常执行，工作区没有变化 | #6506（Projects 重做） | 契约：只读线程改不了文件。造景：文件内容 |
+| `role-without-changes-changes-no-file` | 角色不能修改文件也不能运行命令时，线程的 Write 和 Bash 都被拒绝并说出角色，读取照常进行，工作区没有变化 | #6506（Projects 重做） | 契约：这样的角色改不了文件。造景：文件内容 |
 | `ordinary-session-beside-a-project-works-as-before` | 项目的线程在工作时，旁边的普通会话保留自己的工具、面板和侧栏位置，不知道项目的存在 | #6506（Projects 重做） | 契约：项目不改变普通会话。造景：文件和回复 |
 | `chinese-project-has-a-chinese-welcome-and-labels` | 界面是中文时，新项目的欢迎语和右侧面板的标签都是中文 | #6506（Projects 重做） | 现状：中文措辞。全部文案的中英对齐由 `packages/app-i18n/test` 保证 |
 | `notification-choices-survive-a-restart` | 用户选哪些线程可以发通知，重启后选择还在 | #6506（Projects 重做） | 契约：通知的选择保存在项目里。只在 Desktop：测试用的浏览器不给 Web 通知权限，设置里这几项是灰的。造景：选了哪一项 |

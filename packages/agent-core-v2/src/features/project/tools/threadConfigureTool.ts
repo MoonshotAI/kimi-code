@@ -15,7 +15,6 @@ export const ThreadConfigureInputSchema = z.object({
   thinking: z.string().min(1).optional().describe('New thinking effort supported by the model, within the range of the role if it has one for the model.'),
   role: z.string().min(1).optional().describe('New role: a role id or its display name.'),
   role_prompt: z.string().optional().describe('Updated specialization note.'),
-  read_only: z.boolean().optional().describe('Toggle workspace read-only restriction.'),
   disallowed_tools: z.array(z.string().min(1)).optional().describe('Replace disallowed tool list.'),
   status: z.enum(['idle', 'waiting_on_you', 'done']).optional().describe('Update thread lifecycle status.'),
 });
@@ -29,7 +28,7 @@ export interface IThreadConfigureTool extends NativeAgentTool<ThreadConfigureInp
 export const IThreadConfigureTool = createDecorator<IThreadConfigureTool>('projectThreadConfigureTool');
 
 const DESCRIPTION =
-  'Reconfigure an existing Project Thread (title, model, thinking effort, read-only constraint, disallowed tools, or status) dynamically.';
+  'Reconfigure an existing Project Thread (title, model, thinking effort, role, disallowed tools, or status) dynamically.';
 
 export class ThreadConfigureTool implements IThreadConfigureTool {
   declare readonly _serviceBrand: undefined;
@@ -63,7 +62,6 @@ export class ThreadConfigureTool implements IThreadConfigureTool {
         thinking: args.thinking,
         role: args.role,
         rolePrompt: args.role_prompt,
-        readOnly: args.read_only,
         disallowedTools: args.disallowed_tools,
         status: args.status,
         keepInRange: true,
@@ -76,7 +74,6 @@ export class ThreadConfigureTool implements IThreadConfigureTool {
           model: updated.model ?? null,
           thinking: updated.thinking ?? null,
           role: updated.role ?? null,
-          read_only: updated.readOnly === true,
           ...(updated.movedThinking === undefined
             ? {}
             : {

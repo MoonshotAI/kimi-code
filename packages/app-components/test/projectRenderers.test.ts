@@ -94,17 +94,18 @@ afterEach(() => {
 });
 
 describe('messages in the project chat', () => {
-  it('shows who wrote to whom: messages from threads with their text, messages to them in one line', () => {
+  it('shows who wrote to whom: messages both ways as the same card with their text', () => {
     const { host } = chat(chatTurns());
     const text = lines(host);
     expect(text[0]).toBe('Started 3 threads');
-    expect(text[1]).toMatch(/^Fix checkout tests/);
+    expect(text[1]).toMatch(/^From Fix checkout tests/);
     expect(words(host.querySelector('[data-message-id="m2"] .pm-body'))).toMatch(/^CI runs in UTC/);
-    expect(text[2]).toMatch(/^Fix checkout tests ?Gift cards have the same end date problem/);
-    expect(text[3]).toMatch(/^Faster library search ?finished/);
-    expect(text[4]).toMatch(/^Fix checkout tests ?with your message ?The mock is test\/mocks\/payment.ts/);
-    expect(text[5]).toMatch(/^12 threads ?Node 24 lands on Friday/);
-    expect(text[6]).toMatch(/^6 threads ?finished/);
+    expect(text[2]).toMatch(/^To Fix checkout tests/);
+    expect(words(host.querySelector('[data-message-id="m4"] .pm-body'))).toMatch(/^Gift cards have the same end date problem/);
+    expect(text[3]).toMatch(/^From Faster library search ?Finished/);
+    expect(text[4]).toMatch(/^To Fix checkout tests ?with your message/);
+    expect(text[5]).toMatch(/^To 12 threads/);
+    expect(text[6]).toMatch(/^From 6 threads ?Finished/);
     expect([...host.querySelectorAll('.pm-dir')].map(words)).toEqual(['From', 'To', 'From', 'To', 'To', 'From']);
   });
 
@@ -138,7 +139,7 @@ describe('messages in the project chat', () => {
     })));
     const { host } = chat([assistant([send('g12', TWELVE, TEXT.friday)])]);
     expect(words(host.querySelector('.pm-head'))).toContain('2 queued');
-    host.querySelector<HTMLElement>('.pm-toggle')!.click();
+    host.querySelector<HTMLElement>('.pm-many')!.click();
     await nextTick();
     expect(host.querySelectorAll('.pm-names .pm-name')).toHaveLength(12);
     expect([...host.querySelectorAll('.pm-names .pm-queue')].filter((item) => words(item) === 'Queued')).toHaveLength(2);
@@ -176,7 +177,7 @@ describe('messages in the project chat', () => {
     const turns = ref(manyReports().slice(0, 2));
     const { host } = mount(defineComponent({ setup: () => () => h(ChatPane, { turns: turns.value, sessionId: 's1' }) }), {});
     await nextTick();
-    const bodies = [...host.querySelectorAll('.pm-report-body')];
+    const bodies = [...host.querySelectorAll('.pm-body')];
     const measuring = (): { callback: () => void; target: Element }[] => [...live].filter((item) => bodies.includes(item.target));
     expect(measuring()).toHaveLength(2);
     const late = measuring().map((item) => item.callback);
@@ -190,22 +191,22 @@ describe('messages in the project chat', () => {
 
   it('shows a report open and cut, and the rest on demand', async () => {
     const { host } = chat([reported('r1', 'search', 'Faster library search', TEXT.search)]);
-    expect(host.querySelector('.pm-report-body.is-cut')).not.toBeNull();
+    expect(host.querySelector('.pm-body.is-cut')).not.toBeNull();
     expect(words(host.querySelector('.md'))).not.toContain('finished its turn');
     await nextTick();
     clickText(host, 'Show more');
     await nextTick();
-    expect(host.querySelector('.pm-report-body.is-cut')).toBeNull();
+    expect(host.querySelector('.pm-body.is-cut')).toBeNull();
     expect(host.textContent).toContain('Show less');
   });
 
   it('keeps what a stopped thread had done and changed, without the server\'s English around it', async () => {
     const { host } = mount(ChatPane, { sessionId: 's1', turns: [reported('a', 'tests', 'Fix checkout tests',
-      'It was stopped at step 3 of 5: The app closed.\n\nThis read-only thread changed files in the main folder: a.ts, b.ts\n\nBefore that: Two suites pass.\n\nOne is left.',
+      'It was stopped at step 3 of 5: The app closed.\n\nIt changed files in the main folder, which it should have left alone: a.ts, b.ts\n\nBefore that: Two suites pass.\n\nOne is left.',
       { outcome: 'stopped', status: 'stopped', stepIndex: 3, stepCount: 5, reason: 'The app closed.' })] }, 'zh');
     host.querySelector<HTMLElement>('.act-toggle')!.click();
     await nextTick();
-    expect(words(host.querySelector('.act-body'))).toBe('它在第 3 步（共 5 步）停止。 The app closed.它只能读取，但改动了主文件夹中的文件：a.ts, b.tsTwo suites pass. One is left.');
+    expect(words(host.querySelector('.act-body'))).toBe('它在第 3 步（共 5 步）停止。 The app closed.它改动了主文件夹中本应不动的文件：a.ts, b.tsTwo suites pass. One is left.');
   });
 
   it('shows a stop and a failure as one line with the reason inside', async () => {
@@ -245,33 +246,33 @@ describe('telling messages from steps at a glance', () => {
     projectsStore().detailById = { [detail.id]: detail };
   });
 
-  it('shows a report in a box: role icon in its colour, name, time and text', () => {
+  it('shows a report in a card: role icon in its colour, name, time and text', () => {
     const { host } = chat(chatTurns());
     const report = row(host, 'r1');
     const role = roleOf('search');
-    expect(report.className).toContain('is-box has-body');
+    expect(report.className).toContain('is-report');
     expect(report.querySelector('.pm-arrow')).toBeNull();
     expect(icon(report).getAttribute('role')).toBe('img');
     expect(icon(report).getAttribute('aria-label')).toBe(role.name);
     expect(icon(report).querySelector<HTMLElement>('.role-icon')!.style.color).toBe(`var(--color-role-${role.color})`);
-    expect([...report.querySelectorAll('.pm-dir, .pm-head > .pm-name, .pm-state, .pm-time')].map(words)).toEqual(['From', 'Faster library search', 'finished', expect.stringMatching(/10:31$/)]);
+    expect([...report.querySelectorAll('.pm-dir, .pm-head > .pm-name, .pm-state, .pm-time')].map(words)).toEqual(['From', 'Faster library search', expect.stringMatching(/^Finished, .*10:31$/)]);
     expect(words(report.querySelector('.pm-body'))).toContain('Library search now uses an index');
   });
 
-  it('shows a message to a thread as one line with an arrow', () => {
+  it('shows a message to a thread in the same card, saying To', () => {
     const { host } = chat(chatTurns());
     const sent = row(host, 'm4');
-    expect(sent.className).not.toContain('is-box');
-    expect([...sent.querySelector('.pm-head')!.children].map((item) => item.className)).toEqual(['pm-arrow', 'peer-icon', 'pm-name', 'pm-text', 'pm-time', 'pm-toggle']);
+    expect(sent.className).not.toContain('is-report');
+    expect([...sent.querySelector('.pm-head')!.children].map((item) => item.className)).toEqual(['peer-icon is-tile', 'pm-dir', 'pm-name', 'pm-end']);
     expect(icon(sent).getAttribute('aria-label')).toBe(roleOf('tests').name);
-    expect(sent.querySelector('.pm-toggle')!.getAttribute('aria-label')).toBe('Open message: To Fix checkout tests');
+    expect(words(sent.querySelector('.pm-dir'))).toBe('To');
     expect(host.querySelector('.act .peer-icon')).toBeNull();
   });
 
   it('shows the coordinator with its own icon on the side of the thread, in both directions', () => {
     const { host } = chat(threadTurns(), { threadId: 'tests' });
     const [from, to] = ['b-tests', 'm2'].map((id) => row(host, id));
-    expect([from!, to!].map((item) => item.className.includes('is-box'))).toEqual([true, false]);
+    expect([from!, to!].map((item) => item.getAttribute('data-direction'))).toEqual(['from', 'to']);
     expect([from!, to!].map((item) => icon(item).dataset['peer'])).toEqual(['coordinator', 'coordinator']);
     expect(host.querySelector<HTMLElement>('.a-sent .peer-icon')!.dataset['peer']).toBe('coordinator');
   });
@@ -289,10 +290,10 @@ describe('telling messages from steps at a glance', () => {
     expect(words(row(host, 'b').querySelector('.pm-name'))).toBe('An old thread');
   });
 
-  it('gives many reports in a row one box, with the icon of each inside', async () => {
+  it('gives many reports in a row one card, with the icon of each inside', async () => {
     const { host } = chat([...manyReports(), ...manyReports().slice(0, 4)]);
-    expect(host.querySelectorAll('.is-box')).toHaveLength(1);
-    expect(host.querySelector('.is-box.has-body')).toBeNull();
+    expect(host.querySelectorAll('.pm.is-group')).toHaveLength(1);
+    expect(host.querySelector('.pm.is-group .pm-body')).toBeNull();
     host.querySelector<HTMLElement>('.pm-toggle')!.click();
     await nextTick();
     expect(host.querySelectorAll('.pm-sub .peer-icon[data-peer="role"]')).toHaveLength(10);
@@ -300,7 +301,7 @@ describe('telling messages from steps at a glance', () => {
 
   it('keeps boxes apart from each other and from lines', () => {
     const { host } = chat([reported('a', 'search', 'A', 'x'), reported('b', 'node', 'B', 'y'), reported('c', 'tests', 'C', '', { outcome: 'failed', status: 'failed' }), reported('d', 'queue', 'D', '', { outcome: 'stopped', status: 'stopped' })]);
-    expect([...host.querySelectorAll<HTMLElement>('.chat-row')].map((item) => item.style.paddingTop)).toEqual(['', '8px', '8px', '2px']);
+    expect([...host.querySelectorAll<HTMLElement>('.chat-row')].map((item) => item.style.paddingTop)).toEqual(['', '12px', '12px', '2px']);
   });
 
   it('names the receiver of forwarded words with the same icon', () => {

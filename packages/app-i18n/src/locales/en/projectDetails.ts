@@ -83,8 +83,8 @@ export default {
   roles: {
     title: 'Roles',
     add: 'Add a role',
-    describeIt: 'Describe it',
-    fillInForm: 'Fill in a form',
+    describeIt: 'Have the coordinator create it',
+    fillInForm: 'Create it yourself',
     edit: 'Edit',
     changeWithPrompt: 'Change with a prompt',
     delete: 'Delete',

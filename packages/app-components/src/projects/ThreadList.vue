@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import type { AppProjectRole, AppProjectThread, AppProjectWorktree } from '@moonshot-ai/app-core/api';
 import { Icon, IconButton } from '@moonshot-ai/app-ui';
 import ProjectEmpty from './empty/ProjectEmpty.vue';
+import FoldBody from './FoldBody.vue';
 import ThreadMenu, { type ThreadMenuAction } from './ThreadMenu.vue';
 import ThreadRow from './ThreadRow.vue';
 import ThreadRowChunks from './ThreadRowChunks.vue';
@@ -66,8 +67,8 @@ const sections = computed(() =>
     if (threads.length === 0) return [];
     const folded = isFolded(group);
     const whole = group === 'waitingOnYou' || allShown.value[group] === true || threads.length <= GROUP_PREVIEW + 1;
-    const rows = folded ? [] : whole ? threads : threads.slice(0, GROUP_PREVIEW);
-    return [{ group, count: threads.length, folded, rows, more: !folded && rows.length < threads.length }];
+    const rows = whole ? threads : threads.slice(0, GROUP_PREVIEW);
+    return [{ group, count: threads.length, folded, rows, more: rows.length < threads.length }];
   }),
 );
 const interruptedCount = computed(() => props.threads.filter((thread) => thread.status === 'interrupted').length);
@@ -81,8 +82,12 @@ function sharedCount(thread: AppProjectThread): number {
   return sharing.value.has(thread.id) ? sharing.value.size : 0;
 }
 
+const toggledAt = ref<Partial<Record<ThreadGroup, number>>>({});
+
 function toggle(group: ThreadGroup): void {
-  allShown.value = { ...allShown.value, [group]: false };
+  toggledAt.value = { ...toggledAt.value, [group]: performance.now() };
+  // Reset on opening rather than folding, so a group folds away as it was shown.
+  if (isFolded(group)) allShown.value = { ...allShown.value, [group]: false };
   emit('update:folded', { ...props.folded, [group]: !isFolded(group) });
 }
 
@@ -90,7 +95,7 @@ const LAST_ROW_ROUNDS = 4;
 const listRef = ref<HTMLElement>();
 const searchRef = ref<HTMLInputElement>();
 const focusId = ref<string>();
-const visibleRows = computed(() => (query.value === '' ? sections.value.flatMap((section) => section.rows) : results.value));
+const visibleRows = computed(() => (query.value === '' ? sections.value.flatMap((section) => (section.folded ? [] : section.rows)) : results.value));
 const tabStop = computed(() => {
   const rows = visibleRows.value;
   return rows.find((row) => row.id === focusId.value)?.id
@@ -99,7 +104,8 @@ const tabStop = computed(() => {
 });
 
 function stops(): HTMLElement[] {
-  return [...(listRef.value?.querySelectorAll<HTMLElement>('[data-thread-row], [data-thread-stop]') ?? [])];
+  return [...(listRef.value?.querySelectorAll<HTMLElement>('[data-thread-row], [data-thread-stop]') ?? [])]
+    .filter((stop) => stop.closest('[inert]') === null);
 }
 
 function onListKeydown(event: KeyboardEvent): void {
@@ -242,28 +248,30 @@ function onMenuAct(action: ThreadMenuAction, thread: AppProjectThread): void {
               <button type="button" class="thread-group-action" @click="emit('continueAll')">{{ t('projects.thread.continueAll') }}</button>
             </span>
           </div>
-          <ThreadRowChunks v-slot="{ thread }" :threads="section.rows" :scroller="listRef">
-            <ThreadRow
-              :thread="thread"
-              :roles="roles"
-              :now="now"
-              :active="thread.id === activeThreadId"
-              :focusable="thread.id === tabStop"
-              :menu-open="thread.id === menuThreadId"
-              :worktree="worktreeOf(thread)"
-              :shared-count="sharedCount(thread)"
-              @open="emit('open', thread.id)"
-              @open-browser="emit('openBrowser', $event)"
-              @menu="onMenu(thread, $event)"
-            />
-          </ThreadRowChunks>
-          <button v-if="section.more" type="button" class="thread-group-all" data-thread-stop @click="showAll(section.group)">
-            {{ t('projects.list.showAll', { n: section.count }) }}
-          </button>
+          <FoldBody :open="!section.folded" :toggled-at="toggledAt[section.group]">
+            <ThreadRowChunks v-slot="{ thread }" :threads="section.rows" :scroller="listRef">
+              <ThreadRow
+                :thread="thread"
+                :roles="roles"
+                :now="now"
+                :active="thread.id === activeThreadId"
+                :focusable="thread.id === tabStop"
+                :menu-open="thread.id === menuThreadId"
+                :worktree="worktreeOf(thread)"
+                :shared-count="sharedCount(thread)"
+                @open="emit('open', thread.id)"
+                @open-browser="emit('openBrowser', $event)"
+                @menu="onMenu(thread, $event)"
+              />
+            </ThreadRowChunks>
+            <button v-if="section.more" type="button" class="thread-group-all" data-thread-stop @click="showAll(section.group)">
+              {{ t('projects.list.showAll', { n: section.count }) }}
+            </button>
+          </FoldBody>
         </section>
       </template>
     </div>
-    <ThreadMenu ref="menuRef" :roles="roles" :renamable="false" @act="onMenuAct" @update:target="menuThreadId = $event" />
+    <ThreadMenu ref="menuRef" :renamable="false" @act="onMenuAct" @update:target="menuThreadId = $event" />
   </div>
 </template>
 
@@ -326,7 +334,13 @@ function onMenuAct(action: ThreadMenuAction, thread: AppProjectThread): void {
 button.thread-group-label { flex: 1; cursor: pointer; }
 button.thread-group-label:hover { color: var(--color-text); }
 .thread-group-count { font-weight: var(--weight-regular); }
-.thread-group-chevron { width: 12px; height: 12px; margin-left: -2px; color: var(--color-text-faint); }
+.thread-group-chevron {
+  width: 12px;
+  height: 12px;
+  margin-left: -2px;
+  color: var(--color-text-faint);
+  transition: transform var(--duration-base) var(--ease-out);
+}
 .is-open > .thread-group-chevron { transform: rotate(90deg); }
 .thread-group-note { display: flex; gap: 10px; font-weight: var(--weight-regular); }
 .thread-group-action { padding: 0; border: 0; background: none; color: var(--color-link); font: inherit; cursor: pointer; }
@@ -342,4 +356,7 @@ button.thread-group-label:hover { color: var(--color-text); }
   cursor: pointer;
 }
 .thread-group-all:hover { color: var(--color-text); }
+@media (prefers-reduced-motion: reduce) {
+  .thread-group-chevron { transition: none; }
+}
 </style>

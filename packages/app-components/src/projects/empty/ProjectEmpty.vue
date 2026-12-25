@@ -133,16 +133,11 @@ const more = computed(() => sentences(empty.value.more));
 .project-empty-action:hover { text-decoration: underline; text-decoration-color: var(--color-line-strong); text-underline-offset: 3px; }
 .project-empty-action:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; border-radius: 2px; }
 
-.is-sm { --inset: 0px; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
-.is-sm > .project-figure { margin: 0 var(--inset) 0 calc(-1 * var(--inset)); }
+/* Every drawing fills x 4..92 of its 96px frame, so one inset lines it up with the title and keeps the gap even. */
+.is-sm { --inset: 4px; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
+.is-sm > .project-figure { margin: 0 calc(-1 * var(--inset)); }
 .is-sm > .project-empty-text { flex: 1 1 200px; }
 .is-sm .project-empty-action { display: block; margin-top: 4px; }
-.is-sm.is-projects { --inset: 14px; }
-.is-sm.is-files { --inset: 16px; }
-.is-sm.is-memory { --inset: 21px; }
-.is-sm.is-usage { --inset: 15px; }
-.is-sm:is(.is-search, .is-norepo) { --inset: 11px; }
-.is-sm:is(.is-archive, .is-worktrees, .is-roles, .is-made, .is-instructions) { --inset: 6px; }
 
 .is-sm.is-boxed {
   --figure-behind: color-mix(in srgb, var(--color-text-strong) 4%, var(--color-sidebar-bg));

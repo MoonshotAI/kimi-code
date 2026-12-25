@@ -27,7 +27,7 @@ vi.mock('../src/composer/Composer.vue', async () => {
   return {
     default: vue.defineComponent({
       name: 'Composer',
-      props: ['placeholderText', 'permissionOverride', 'readOnlyReason', 'workingOverride', 'targetAgentId'],
+      props: ['placeholderText', 'permissionOverride', 'workingOverride', 'targetAgentId'],
       emits: ['submit', 'steer', 'steerQueued', 'interrupt', 'selectPermission'],
       setup(props, { emit, expose }) {
         const input = vue.ref<HTMLTextAreaElement>();
@@ -37,7 +37,6 @@ vi.mock('../src/composer/Composer.vue', async () => {
           vue.h('button', { class: 'submit', onClick: () => emit('submit', { text: input.value?.value ?? '', attachments: [] }) }),
           ...['yolo', 'auto'].map((mode) =>
             vue.h('button', { class: `mode-${mode}`, 'aria-pressed': props.permissionOverride === mode, onClick: () => emit('selectPermission', mode) })),
-          vue.h('p', { class: 'read-only' }, props.readOnlyReason),
         ]);
       },
     }),
@@ -276,30 +275,19 @@ describe('thread view', () => {
     expect(update).toHaveBeenLastCalledWith(sessionId, 'tests', { permissionMode: 'auto' });
   });
 
-  it('says why a thread is read-only, and offers to allow changes when the coordinator decided it', async () => {
-    const update = vi.spyOn(projectsStore(), 'updateThread').mockResolvedValue(threadOf('tests'));
+  it('says nothing about read-only and offers no "Allow changes", whatever the role, also for a thread an earlier version made read-only', async () => {
     const roles = fixture.detail.roles.map((role) =>
       role.id === 'reviewer' ? { ...role, access: { off: ['edit' as const, 'commands' as const], servers: {}, newServers: true } } : role);
-    const reason = (host: HTMLElement) => words(host.querySelector('.composer-stub .read-only'));
-    const menu = async (host: HTMLElement) => {
+    const former = { ...threadOf('tests', { role: 'implementer', roleName: 'Implementer' }), readOnly: true } as AppProjectThread;
+    for (const thread of [threadOf('tests', { role: 'reviewer', roleName: 'Reviewer' }), former]) {
+      const { host } = view(thread, { roles });
+      expect(host.textContent).not.toMatch(/read-only/i);
       byLabel(host, 'More').click();
       await vi.waitFor(() => expect(document.querySelector('.thread-menu')).not.toBeNull());
-      return [...document.querySelectorAll<HTMLElement>('.thread-menu .ui-menu-item')];
-    };
-    const allow = (items: HTMLElement[]) => items.find((item) => words(item) === 'Allow changes');
-
-    expect(reason(view(threadOf('tests', { role: 'implementer', readOnly: undefined })).host)).toBe('');
-
-    const byRole = view(threadOf('tests', { role: 'reviewer', roleName: 'Reviewer', readOnly: true }), { roles }).host;
-    expect(reason(byRole)).toBe('The role Reviewer can’t edit files or run commands.');
-    expect(allow(await menu(byRole))).toBeUndefined();
-    byLabel(byRole, 'More').click();
-    await vi.waitFor(() => expect(document.querySelector('.thread-menu')).toBeNull());
-
-    const byCoordinator = view(threadOf('tests', { role: 'implementer', roleName: 'Implementer', readOnly: true }), { roles }).host;
-    expect(reason(byCoordinator)).toContain('The coordinator made this thread read-only.');
-    allow(await menu(byCoordinator))!.click();
-    expect(update).toHaveBeenCalledWith(sessionId, 'tests', { readOnly: false });
+      expect([...document.querySelectorAll<HTMLElement>('.thread-menu .ui-menu-item')].map(words)).not.toContain('Allow changes');
+      byLabel(host, 'More').click();
+      await vi.waitFor(() => expect(document.querySelector('.thread-menu')).toBeNull());
+    }
   });
 
   it('opens the browser page it uses', () => {

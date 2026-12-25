@@ -67,7 +67,6 @@ import {
   PROJECT_THREAD_LABEL_KEY,
   PROJECT_THREAD_LABEL_VALUE,
   PROJECT_THREAD_PROFILE,
-  PROJECT_THREAD_READ_ONLY_LABEL_KEY,
   PROJECT_THREAD_ROLE_LABEL_KEY,
   PROJECT_THREAD_TITLE_LABEL_KEY,
   PROJECT_THREAD_WORKTREE_LABEL_KEY,
@@ -100,7 +99,7 @@ import {
   type AcquireWorktreeResult,
 } from './projectWorktrees';
 import { hasRoleFields } from './projectRoles';
-import { isReadOnlyAccess } from './roleAccess';
+import { allowsNoChanges } from './roleAccess';
 import { NO_ACCESS } from './roleFields';
 import { fixedLevelOf, thinkingWithin, usableRoleModels, type UsableRoleModel } from './roleModelChoice';
 import { ISessionMessagingService } from './sessionMessaging';
@@ -114,7 +113,7 @@ import {
   type CreatedProjectThread,
   type MovedThinking,
 } from './sessionThreads';
-import { mayBeChangingFiles, percentFull, shorten, sortByAttention } from './threadOverview';
+import { changesNothing, mayBeChangingFiles, percentFull, shorten, sortByAttention } from './threadOverview';
 import { dropThreadPins, pinnedNamesOf } from './pinnedFiles';
 import { formatThreadTurnReport, threadReportOf, turnStepOf } from './threadReport';
 import { offerThreadProjectTools } from './threadProjectTools';
@@ -506,8 +505,6 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     const threadId = createThreadId(title, this.threadsById);
     const disallowedTools = mergeStringLists(undefined, input.disallowedTools);
     const rolePrompt = combineRolePrompts(resolvedRole?.prompt, input.rolePrompt);
-    const readOnlyByRole = input.readOnly !== true && isReadOnlyAccess(resolvedRole?.limits?.access);
-    const readOnly = input.readOnly === true || readOnlyByRole;
     const autoStart = input.autoStart !== false;
     const now = Date.now();
     this.threadsById.set(threadId, {
@@ -516,8 +513,6 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       brief,
       ...(resolvedRole === undefined ? {} : { role: resolvedRole.id, roleName: resolvedRole.name }),
       ...(rolePrompt === undefined ? {} : { rolePrompt }),
-      ...(readOnly ? { readOnly: true } : {}),
-      ...(readOnlyByRole ? { readOnlyByRole } : {}),
       ...(resolvedRole?.limits === undefined ? {} : { roleLimits: resolvedRole.limits }),
       ...(disallowedTools === undefined ? {} : { disallowedTools }),
       ...(modelId === undefined ? {} : { model: modelId }),
@@ -544,7 +539,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
           fromAgentId: MAIN_AGENT_ID,
           to: threadId,
           summary: title,
-          content: formatInitialThreadPrompt(title, brief, rolePrompt, readOnly),
+          content: formatInitialThreadPrompt(title, brief, rolePrompt),
           delivery: 'turn',
           isThreadBrief: true,
         });
@@ -717,14 +712,8 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
           : `Your role changed. Follow this from now on:\n${threadRoleBlock(rolePrompt)}`,
       );
     }
-    if (patch.readOnly !== undefined && patch.readOnly !== (existing.readOnly === true)) {
-      this.tellThread(
-        threadId,
-        patch.readOnly
-          ? 'You may no longer change files of the workspace; it is read-only for you now.'
-          : 'You may change files of the workspace now.',
-      );
-      if (!patch.readOnly) this.askForFolderAgain(threadId);
+    if (role !== undefined && changesNothing(existing) && !allowsNoChanges(role.limits?.access)) {
+      this.askForFolderAgain(threadId);
     }
 
     this.update(threadId, (current) => ({
@@ -736,7 +725,6 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       ...(patch.thinking === undefined ? {} : { requestedThinking: patch.thinking }),
       thinking,
       rolePrompt,
-      ...(patch.readOnly === undefined ? {} : { readOnly: patch.readOnly, readOnlyByRole: undefined }),
       ...(disallowedTools === undefined ? {} : { disallowedTools }),
       ...(patch.status === undefined
         ? {}
@@ -1262,6 +1250,10 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     this.inherited = new Set(copied ? file.threads.map((thread) => thread.id) : file.inherited);
     for (const stored of file.threads) {
       const workspace = stored.workspace;
+      // A thread that was read-only never got a folder of its own; it gets one when it needs files.
+      if (file.formerlyReadOnly.includes(stored.id) && workspace?.kind !== 'worktree') {
+        this.placements.set(stored.id, { threadId: stored.id, lazy: true });
+      }
       this.threadsById.set(stored.id, {
         ...threadAfterQuit(stored, file, copied),
         ...(copied && workspace?.kind === 'worktree' ? { workspace: { ...workspace, link: 'released' } } : {}),
@@ -1910,7 +1902,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     if (isOver()) {
       messaging?.clearTurnTracking(threadId, turnId);
       if (!this.closing && !this.disposed && this.threadsById.has(threadId) && runtime.phase === 'idle') {
-        void this.noteReadOnlyViolation(threadId);
+        void this.noteMainFolderChanges(threadId);
       }
       return;
     }
@@ -2069,21 +2061,15 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   private async followRoleLimits(threadId: string): Promise<void> {
     const runtime = this.runtimeOf(threadId);
     if (runtime.carried !== undefined && runtime.roleLimits !== undefined) return;
+    const before = this.threadsById.get(threadId);
+    const changedNothing = before !== undefined && changesNothing(before);
     runtime.roleLimits = this.readRoleLimits(threadId);
     const { access } = await runtime.roleLimits;
-    const thread = this.threadsById.get(threadId);
-    if (thread === undefined || access === NO_ACCESS) return;
-    const byRole = isReadOnlyAccess(access);
-    if (byRole === (thread.readOnly === true) || (!byRole && thread.readOnlyByRole !== true)) return;
-    this.update(threadId, (current) => ({
-      ...current,
-      readOnly: byRole,
-      readOnlyByRole: byRole ? true : undefined,
-    }));
-    if (!byRole) this.askForFolderAgain(threadId);
+    if (!changedNothing || access === NO_ACCESS || allowsNoChanges(access) || !this.threadsById.has(threadId)) return;
+    this.askForFolderAgain(threadId);
   }
 
-  /** A thread that may change files now may need a worktree, which it did not get while it was read-only. */
+  /** A thread that may change files now may need a worktree, which it did not get while its role allowed no changes. */
   private askForFolderAgain(threadId: string): void {
     if (this.placements.has(threadId) || this.requireThread(threadId).workspace?.kind === 'worktree') return;
     this.placements.set(threadId, { threadId, lazy: true });
@@ -2221,21 +2207,21 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   }
 
   private async finishTurn(threadId: string, turn: ThreadTurnEnd): Promise<void> {
-    const violated = await this.noteReadOnlyViolation(threadId);
-    if (violated && !this.owedReports.some((report) => report.threadId === threadId)) this.oweReport(threadId, turn);
+    const changed = await this.noteMainFolderChanges(threadId);
+    if (changed && !this.owedReports.some((report) => report.threadId === threadId)) this.oweReport(threadId, turn);
     await this.sendOwedReports(threadId);
     if (this.threadsById.get(threadId)?.status === 'done' && this.runtimeOf(threadId).phase === 'idle') {
       await this.giveBackFolder(threadId, 'done');
     }
   }
 
-  private async noteReadOnlyViolation(threadId: string): Promise<boolean> {
+  private async noteMainFolderChanges(threadId: string): Promise<boolean> {
     const thread = this.threadsById.get(threadId);
     if (thread === undefined) return false;
-    const violation = await this.mainFolderWatch.turnEnded(thread);
-    if (violation === undefined && thread.readOnlyViolation === undefined) return false;
-    this.update(threadId, (current) => ({ ...current, readOnlyViolation: violation }));
-    return violation !== undefined;
+    const changes = await this.mainFolderWatch.turnEnded(thread);
+    if (changes === undefined && thread.mainFolderChanges === undefined) return false;
+    this.update(threadId, (current) => ({ ...current, mainFolderChanges: changes }));
+    return changes !== undefined;
   }
 
   private oweReport(threadId: string, turn: ThreadTurnEnd): void {
@@ -2710,12 +2696,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
           content: [
             {
               type: 'text',
-              text: formatInitialThreadPrompt(
-                thread.title,
-                thread.brief,
-                thread.rolePrompt,
-                thread.readOnly === true,
-              ),
+              text: formatInitialThreadPrompt(thread.title, thread.brief, thread.rolePrompt),
             },
           ],
         });
@@ -2813,7 +2794,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       {
         threadId,
         threadTitle: thread.title,
-        readOnly: thread.readOnly === true,
+        changesNothing: changesNothing(thread),
         ...(placement?.request === undefined ? {} : { request: placement.request }),
         ...(placement?.base === undefined ? {} : { base: placement.base }),
         ...(placement?.branch === undefined ? {} : { branch: placement.branch }),
@@ -2949,7 +2930,6 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
         labels: {
           [PROJECT_THREAD_LABEL_KEY]: PROJECT_THREAD_LABEL_VALUE,
           [PROJECT_THREAD_TITLE_LABEL_KEY]: record.title,
-          ...(record.readOnly === true ? { [PROJECT_THREAD_READ_ONLY_LABEL_KEY]: 'true' } : {}),
           ...(record.role === undefined ? {} : { [PROJECT_THREAD_ROLE_LABEL_KEY]: record.role }),
           ...worktreeLabels(record.workspace),
         },
@@ -3530,16 +3510,10 @@ function formatInitialThreadPrompt(
   title: string,
   brief: string,
   rolePrompt: string | undefined,
-  readOnly: boolean,
 ): string {
   const sections: string[] = [];
   if (rolePrompt !== undefined && rolePrompt.length > 0) {
     sections.push(threadRoleBlock(rolePrompt));
-  }
-  if (readOnly) {
-    sections.push(
-      '<thread_constraints>\nWorkspace access is read-only for this thread. Write any notes or deliverables to the project memory/ or outputs/ directories.\n</thread_constraints>',
-    );
   }
   sections.push(`# ${title}\n\n${brief}`);
   return sections.join('\n\n');

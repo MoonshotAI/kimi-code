@@ -78,7 +78,7 @@ export interface StopDetails {
 }
 
 const STOP_SENTENCE = /^It was stopped( by the user)?(?: at step \d+ of \d+)?(?=[:\n]|$)/;
-const VIOLATION_LINE = /^This read-only thread changed files in the main folder: (.*)$/m;
+const MAIN_FOLDER_CHANGES_LINE_OLD_OR_NEW = /^(?:This read-only thread changed files in the main folder|It changed files in the main folder, which it should have left alone): (.*)$/m;
 const RECAP = /^Before that: ([\s\S]*)$/m;
 
 export function stopDetailsOf(body: string, reason: string | undefined): StopDetails {
@@ -87,7 +87,7 @@ export function stopDetailsOf(body: string, reason: string | undefined): StopDet
   const rest = body.slice(sentence[0].length);
   const after = reason !== undefined && rest.startsWith(`: ${reason}`) ? rest.slice(reason.length + 2) : rest.replace(/^:[^\n]*/, '');
   const recap = RECAP.exec(after)?.[1]?.trim();
-  const violation = VIOLATION_LINE.exec(recap === undefined ? after : after.slice(0, after.indexOf('Before that: ')))?.[1];
+  const violation = MAIN_FOLDER_CHANGES_LINE_OLD_OR_NEW.exec(recap === undefined ? after : after.slice(0, after.indexOf('Before that: ')))?.[1];
   return {
     byUser: sentence[1] !== undefined,
     ...(violation === undefined ? {} : { violation }),

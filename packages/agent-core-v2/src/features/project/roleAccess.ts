@@ -38,9 +38,15 @@ export interface CalledTool {
   readonly origin?: McpToolOrigin;
 }
 
-/** Without editing and without commands a thread is read-only, as if it had been created that way. */
-export function isReadOnlyAccess(access: ProjectRoleAccess | undefined): boolean {
+/** Without editing and without commands a role may change nothing in the workspace, by no tool at all. */
+export function allowsNoChanges(access: ProjectRoleAccess | undefined): boolean {
   return access?.off.includes('edit') === true && access.off.includes('commands');
+}
+
+/** The refusal for a role that may change nothing; it names the role. */
+export function noChangesRefusal(roleName: string | undefined): string {
+  const role = roleName === undefined ? 'The role of this thread' : `The role "${roleName}"`;
+  return `${role} can't edit files or run commands. You may read workspace files and write notes to the project memory/ and deliverables to outputs/.`;
 }
 
 /** Says why the role does not allow a call; undefined when it does. */

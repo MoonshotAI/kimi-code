@@ -86,7 +86,7 @@ describe('Commands and context of project threads', () => {
     const scenario = await startProject(kap);
     model.lane('main').unscripted({ reply: say('Noted.') });
     const lane = model.scriptFor('Collect the letters.', held('collecting', say('Never said.')), say('Stamped in blue.'), say('The way is planned.'));
-    const thread = await scenario.createThread({ title: 'Post', brief: 'Collect the letters.', read_only: true });
+    const thread = await scenario.createThread({ title: 'Post', brief: 'Collect the letters.' });
     await model.hold('collecting').reached();
     const activate = (name: string, body: Readonly<Record<string, unknown>>) =>
       kap.rest.post(`${scenario.sessionPath}/skills/${name}:activate`, { agent_id: thread.id, ...body });

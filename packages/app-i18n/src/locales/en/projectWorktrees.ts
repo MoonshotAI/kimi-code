@@ -17,7 +17,7 @@ export default {
     coordinator: 'Coordinator decides',
     coordinatorHint: 'Small edits happen in the main folder, parallel work gets worktrees.',
     always: 'Always',
-    alwaysHint: 'Every thread that changes files gets its own worktree. Read-only threads don’t need one.',
+    alwaysHint: 'Every thread that changes files gets its own worktree. Threads whose role can’t edit files or run commands don’t need one.',
   },
   shared: {
     none: 'No thread changes files in the main folder now',

@@ -563,7 +563,6 @@ export function createFakeProjects(
         role: role?.id,
         roleName: role?.name,
         rolePrompt: input.rolePrompt,
-        readOnly: input.readOnly,
         disallowedTools: input.disallowedTools,
         model: input.model ?? fixture.detail.defaultThreadModel,
         thinking: input.thinking ?? fixture.detail.defaultThreadThinking,

@@ -75,7 +75,7 @@ describe('files changed in the main folder during a turn', () => {
     return { id, title: id, brief: '', status: 'working', createdAt: 1, updatedAt: 1, ...patch };
   }
 
-  const readOnly = thread('ro', { readOnly: true });
+  const readOnly = thread('ro', { roleLimits: { access: { off: ['edit', 'commands'], servers: {}, newServers: true } } });
   const inWorktree = thread('wt', {
     workspace: { kind: 'worktree', worktreeId: 'w', path: '/w', baseRef: 'main', baseCommit: 'x', link: 'attached' },
   });

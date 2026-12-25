@@ -17,7 +17,7 @@ export default {
     coordinator: '由协调者决定',
     coordinatorHint: '小改动在主文件夹中进行，并行的工作使用工作树。',
     always: '始终',
-    alwaysHint: '每个会修改文件的线程都有自己的工作树。只读线程不需要。',
+    alwaysHint: '每个会修改文件的线程都有自己的工作树。角色不能修改文件、也不能运行命令的线程不需要。',
   },
   shared: {
     none: '现在没有线程在主文件夹中修改文件',

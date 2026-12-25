@@ -678,7 +678,6 @@ function threadLine(
     title,
     role: role.id,
     roleName: role.name,
-    readOnly: roleKey === 'R' || roleKey === 'Q' ? true : undefined,
     status,
     lastSummary: finished ? (summary ?? 'This is finished, and the change is on its own branch.') : undefined,
     wrapUp:
@@ -715,7 +714,7 @@ function atlasThreads(): AppProjectThread[] {
     w10: { status: 'queued', waitReason: { kind: 'slot' } },
     w11: { status: 'queued', waitReason: { kind: 'worktree', step: 'setup' } },
     w12: { browser: browser('b4', 'http://localhost:3007/library', 'Capturing the page') },
-    i9: { readOnlyViolation: { files: ['export/format.ts'], at: ago(HOUR) } },
+    i9: { mainFolderChanges: { files: ['export/format.ts'], at: ago(HOUR) } },
     i14: {
       status: 'stopped',
       lastSummary: undefined,

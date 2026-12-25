@@ -28,7 +28,6 @@ import { IProjectStoreService } from './projectStore';
 import {
   PROJECT_THREAD_LABEL_KEY,
   PROJECT_THREAD_LABEL_VALUE,
-  PROJECT_THREAD_READ_ONLY_LABEL_KEY,
   PROJECT_THREAD_ROLE_LABEL_KEY,
   type KimiProjectMeta,
   type ProjectDirectoryPaths,
@@ -36,7 +35,7 @@ import {
   type RoleLimits,
 } from './projectTypes';
 import type { ProjectScriptKind } from './projectWorktrees';
-import { BUILT_IN_BROWSER_TOOL, isReadOnlyAccess, refusedByRole } from './roleAccess';
+import { allowsNoChanges, BUILT_IN_BROWSER_TOOL, noChangesRefusal, refusedByRole } from './roleAccess';
 import { NO_ACCESS } from './roleFields';
 import { ISessionThreadsService } from './sessionThreads';
 import { readShellPaths, type ShellReading, type ShellScope, shellReaches } from './shellPaths';
@@ -44,8 +43,6 @@ import { readShellPaths, type ShellReading, type ShellScope, shellReaches } from
 const FILE_MUTATION_TOOLS: ReadonlySet<string> = new Set(['Write', 'Edit', 'NotebookEdit']);
 const NO_PROJECT_MESSAGE =
   'The project of this conversation was deleted or cannot be read, so its agents may not use tools.';
-const READ_ONLY_CALL_MESSAGE =
-  'This thread is read-only. Run only commands that change nothing (for example ls, cat, git log), or use Write for notes in memory/ and deliverables in outputs/.';
 const ROLE_UNREADABLE_MESSAGE =
   'The role of this thread cannot be read, so it is not known what the role allows. Tell the coordinator.';
 const MAX_AGENT_DEPTH = 16;
@@ -59,7 +56,6 @@ export const IAgentProjectGuardService: ServiceIdentifier<IAgentProjectGuardServ
 
 interface OwningThread {
   readonly record?: ProjectThreadRecord;
-  readonly readOnly: boolean;
   readonly limits: RoleLimits;
 }
 
@@ -144,8 +140,8 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
     }
 
     if (refused !== undefined) return this.deny(refused.message);
-    if (thread?.readOnly === true) {
-      const denied = await this.authorizeReadOnly(context, writes.length > 0);
+    if (thread !== undefined && allowsNoChanges(thread.limits.access)) {
+      const denied = this.authorizeNoChanges(context, writes.length > 0, thread.record?.roleName);
       if (denied !== undefined) return denied;
     }
 
@@ -205,9 +201,11 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
     if (byList !== undefined) return { message: byList, exceptNotes: false };
     const byAccess = refusedByRole({ access: limits.access }, called);
     if (byAccess === undefined) return undefined;
+    if (limits.access === NO_ACCESS) return { message: `${ROLE_UNREADABLE_MESSAGE} ${byAccess}`, exceptNotes: false };
+    const changes = FILE_MUTATION_TOOLS.has(toolName) || toolName === 'Bash';
     return {
-      message: limits.access === NO_ACCESS ? `${ROLE_UNREADABLE_MESSAGE} ${byAccess}` : byAccess,
-      exceptNotes: limits.access !== NO_ACCESS,
+      message: changes && allowsNoChanges(limits.access) ? noChangesRefusal(record?.roleName) : byAccess,
+      exceptNotes: true,
     };
   }
 
@@ -260,28 +258,23 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
     return { kind: 'approve', final: true };
   }
 
-  private async authorizeReadOnly(
+  /**
+   * A role without editing and commands may change nothing in the workspace by any tool: what writes
+   * files, and MCP tools that their server does not mark read-only. Notes and deliverables were approved
+   * before this. Commands were refused by the role already.
+   */
+  private authorizeNoChanges(
     context: AgentToolDecisionContext,
     writesFiles: boolean,
-  ): Promise<ToolAuthorizationDecision | undefined> {
+    roleName: string | undefined,
+  ): ToolAuthorizationDecision | undefined {
     const toolName = context.call.name;
-    if (writesFiles || FILE_MUTATION_TOOLS.has(toolName)) {
-      return this.deny(
-        'This thread is read-only. You may read workspace files and write notes/deliverables to the project memory/ or outputs/ directories.',
-      );
-    }
-    if (
-      isMcpToolName(toolName) &&
-      toolName !== BUILT_IN_BROWSER_TOOL &&
-      context.prepared?.readOnlyHint !== true
-    ) {
-      return this.deny(READ_ONLY_CALL_MESSAGE);
-    }
-    if (toolName === 'Bash') {
-      const verdict = await this.bashReadOnly.evaluate(toPermissionPolicyContext(context));
-      if (verdict?.kind !== 'approve') return this.deny(READ_ONLY_CALL_MESSAGE);
-    }
-    return undefined;
+    const changes =
+      writesFiles ||
+      FILE_MUTATION_TOOLS.has(toolName) ||
+      toolName === 'Bash' ||
+      (isMcpToolName(toolName) && toolName !== BUILT_IN_BROWSER_TOOL && context.prepared?.readOnlyHint !== true);
+    return changes ? this.deny(noChangesRefusal(roleName)) : undefined;
   }
 
   private async findRevoked(
@@ -398,7 +391,7 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
       const record = await this.threads.get(agentId);
       if (record !== undefined) {
         const limits = await this.threads.roleLimitsOf(record.id);
-        return { record, readOnly: record.readOnly === true || isReadOnlyAccess(limits.access), limits };
+        return { record, limits };
       }
       let meta: AgentMeta | undefined =
         agentId === this.scopeContext.agentId ? this.scopeContext.meta : undefined;
@@ -407,8 +400,7 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
         meta = agents[agentId];
       }
       const limits: RoleLimits = meta?.labels?.[PROJECT_THREAD_ROLE_LABEL_KEY] === undefined ? {} : { access: NO_ACCESS };
-      if (meta?.labels?.[PROJECT_THREAD_READ_ONLY_LABEL_KEY] === 'true') return { readOnly: true, limits };
-      if (meta?.labels?.[PROJECT_THREAD_LABEL_KEY] === PROJECT_THREAD_LABEL_VALUE) return { readOnly: false, limits };
+      if (meta?.labels?.[PROJECT_THREAD_LABEL_KEY] === PROJECT_THREAD_LABEL_VALUE) return { limits };
       agentId = subagentParentAgentId(meta);
     }
     return undefined;
