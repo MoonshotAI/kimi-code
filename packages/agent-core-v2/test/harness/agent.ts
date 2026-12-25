@@ -1165,6 +1165,10 @@ class PersistenceAppendLogStore implements IAppendLogStore {
     return false;
   }
 
+  unflushedCount(): number {
+    return 0;
+  }
+
   bindWriteGuard(): IDisposable {
     return toDisposable(() => undefined);
   }
