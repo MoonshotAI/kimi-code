@@ -38,7 +38,7 @@ const FRAMES_BEFORE = 6;
 const FRAMES_AFTER = 4;
 const CHANGES = 'changes';
 const CHANGES_STATE = 'changes-state';
-const STATE_MS = 1000;
+const CHANGES_FILES = 'changes-files';
 const REGIONS = new Set(['sidebar', 'header', 'input', 'info', 'panel']);
 const SHARED_ACTS = new Set(['popup', 'toast', 'panel', 'info']);
 
@@ -220,12 +220,13 @@ function watch(watched: Watched, texts: readonly SampledText[], at: number, heig
   }
   for (const [key, element] of now) {
     const seen = watched.texts.get(key);
-    if (seen?.gone?.counts === true && (!seen.gone.answered || answer.now || seen.element === element) && seen.gone.keys.every((other) => now.has(other)) && !(at - seen.gone.at > STATE_MS && seen.gone.keys.every((other) => other.startsWith(`${CHANGES_STATE}\n`)))) back.add(seen.gone);
+    if (seen?.gone?.counts === true && (!seen.gone.answered || answer.now || seen.element === element) && seen.gone.keys.every((other) => now.has(other))) back.add(seen.gone);
     watched.texts.set(key, { element, height, gone: undefined });
   }
   const leaving = [...watched.texts].filter(([key, seen]) => seen.gone === undefined && !now.has(key));
   const changed = texts.some(({ slot }) => slot === CHANGES);
-  const keys = leaving.map(([key]) => key).filter((key) => !PASSING.test(textOf(key)) && !(changed && key.startsWith(`${CHANGES}\n`)));
+  const filled = texts.some(({ slot }) => slot === CHANGES_FILES);
+  const keys = leaving.map(([key]) => key).filter((key) => !PASSING.test(textOf(key)) && !(changed && key.startsWith(`${CHANGES}\n`)) && !(filled && key.startsWith(`${CHANGES_STATE}\n`)));
   const loading = leaving.some(([key]) => textOf(key).startsWith('Loading'));
   for (const [, seen] of leaving) seen.gone = { at, counts: keys.length > 0 && !acted && !loading && (finished || height < seen.height - JUMP), answered: answer.before && !answer.now, keys };
   const returnedTexts = [...back].flatMap(({ keys: returned }) => returned.map(textOf));
