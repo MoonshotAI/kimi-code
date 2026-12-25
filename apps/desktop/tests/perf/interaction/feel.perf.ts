@@ -274,6 +274,8 @@ async function journey(page: Page, session: Session, id: string, turns: number, 
       await run(pass === 1 ? 'stream-scroll' : `stream-scroll-${pass}`, () => scrollUp(page, devtools));
       streaming();
     }
+    await toBottom(page, devtools);
+    await scheduler.wait(200);
     const heights = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.md-sections > .markdown-renderer')].map(el => {
       const shown = el.getBoundingClientRect().height;
       const marked = el.hasAttribute('data-md-measured');

@@ -80,7 +80,7 @@ async function measure(page: Page, devtools: CDPSession, act: () => Promise<void
   const sample = await stop();
   const after = await usage(devtools);
   expect(sample.hidden).toBe(false);
-  return { ...summarize(sample, before, after), busyMs: (after['TaskDuration']! - before['TaskDuration']!) * 1000 };
+  return { ...summarize(sample, before, after), echoes: sample.echoes, busyMs: (after['TaskDuration']! - before['TaskDuration']!) * 1000 };
 }
 
 async function memory(devtools: CDPSession, memoryMb: () => Promise<number>) {

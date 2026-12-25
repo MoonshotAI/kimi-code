@@ -12,7 +12,7 @@ import { useKimiI18n } from '../i18n';
 import { MarkdownRender, enableKatex, enableMermaid, languageMap } from 'markstream-vue';
 import { ensureMarkdownWorkers } from './lib/markdownWorkers';
 import { useIsDark } from '../core/composables';
-import { HistoryStateKey, OpenFileLinkKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, PinScrollKey, ResolveImageKey } from '../core/contracts';
+import { HistoryStateKey, OpenFileLinkKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, PinScrollKey, ResolveImageKey, TranscriptFollowingKey } from '../core/contracts';
 import { fileUrlPath, hasDesktopBridge, isAbsoluteLocalPath, isHomePathInput, retainImageObjectUrl } from '../core/lib';
 import { classifyMentionHref, decodeSessionMention, decodeSkillMention, mentionActionLine, mentionActionPath, mentionActionSuffix, unescapeLinkDest, unescapeRenderedLinkText } from '../editor/model';
 import { mentionHrefToPath, mentionIconSvg, truncateMentionName } from '../editor/features/mention';
@@ -902,11 +902,13 @@ const segments = computed(() => {
   return parts.flatMap((part): MarkdownSegment[] => part.kind === 'md' ? splitSettledSections(part.text).map(text => ({ kind: 'md', text })) : [part]);
 });
 
+const following = inject(TranscriptFollowingKey, undefined);
 let offscreenSections: OffscreenSections | null = null;
 function updateOffscreenSections(): void {
-  offscreenSections?.update(props.streaming && startedStreaming && frontmatter.value === null ? segments.value.map(seg => seg.kind === 'md' ? seg.text : null) : []);
+  const skip = props.streaming && startedStreaming && following?.value === true && frontmatter.value === null;
+  offscreenSections?.update(skip ? segments.value.map(seg => seg.kind === 'md' ? seg.text : null) : []);
 }
-watch([() => segments.value.length, () => props.streaming], updateOffscreenSections, { flush: 'post' });
+watch([() => segments.value.length, () => props.streaming, () => following?.value], updateOffscreenSections, { flush: 'post' });
 
 type DiffRowType = 'add' | 'del' | 'hunk' | 'ctx';
 interface DiffRow {

@@ -15,6 +15,7 @@ export interface AppNoticeCopyLink {
 }
 
 export const HistoryStateKey: InjectionKey<Map<string, unknown>> = Symbol('history-state');
+export const TranscriptFollowingKey: InjectionKey<Readonly<Ref<boolean>>> = Symbol('transcript-following');
 export const PinScrollKey: InjectionKey<(el: HTMLElement, ms?: number) => void> = Symbol('pinScroll');
 
 export type TranscriptRefreshSource = 'scroll' | 'model';

@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createApp, h, nextTick, reactive, type App } from 'vue';
+import { createApp, h, nextTick, reactive, ref, type App } from 'vue';
 
+import { TranscriptFollowingKey } from '../core/contracts';
 import { createKimiI18n } from '../i18n';
+import { MEASURED_SECTION } from './lib/offscreenSections';
 import { SECTION_MIN_LINES } from './lib/settledSections';
 import Markdown from './Markdown.vue';
 
@@ -27,18 +29,20 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function mount(props: { text: string; streaming: boolean }) {
+async function mount(props: { text: string; streaming: boolean }, following?: boolean) {
   const live = reactive(props);
   const host = document.createElement('div');
   document.body.append(host);
   const app = createApp({ render: () => h(Markdown, live) });
   app.use(createKimiI18n({ locale: 'en' }));
+  const follow = ref(following === true);
+  if (following !== undefined) app.provide(TranscriptFollowingKey, follow);
   apps.push(app);
   app.mount(host);
   await settle();
   const sections = () => [...host.querySelectorAll('.md > .markdown-renderer')];
   const blocks = () => sections().flatMap(root => [...root.children]).filter(el => el.classList.contains('node-slot')).map(el => el.textContent);
-  return { live, sections, blocks };
+  return { live, follow, sections, blocks };
 }
 
 async function settle(): Promise<void> {
@@ -85,4 +89,25 @@ it('renders the same blocks as an unsplit reply', async () => {
 it('does not split a reply that starts with frontmatter', async () => {
   const { sections } = await mount({ text: `---\ntitle: A\n---\n${section('One')}## Two\n\nStart`, streaming: true });
   expect(sections()).toHaveLength(1);
+});
+
+it('lets settled sections skip offscreen work only while the view follows the reply', async () => {
+  const text = `${section('One')}## Two\n\nStart`;
+  const { live, follow, sections } = await mount({ text, streaming: true }, true);
+  const marked = () => sections().map(el => el.hasAttribute(MEASURED_SECTION));
+  await vi.waitFor(() => expect(marked()).toEqual([true, false]));
+  follow.value = false;
+  await nextTick();
+  expect(marked()).toEqual([false, false]);
+  follow.value = true;
+  await vi.waitFor(() => expect(marked()).toEqual([true, false]));
+  live.streaming = false;
+  await settle();
+  expect(marked()).toEqual([false, false]);
+});
+
+it('never skips offscreen work outside a followed transcript', async () => {
+  const { sections } = await mount({ text: `${section('One')}## Two\n\nStart`, streaming: true });
+  await settle();
+  expect(sections().some(el => el.hasAttribute(MEASURED_SECTION))).toBe(false);
 });

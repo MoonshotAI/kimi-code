@@ -140,7 +140,7 @@ jobs:
       - if: ${{ !cancelled() }}
         name: The new tests fail on the old source
         run: |
-          git fetch --depth 1 origin "$REFERENCE"
+          git fetch --depth 1 origin 415a0a45debd2bb057676880c24abb1ec56b5ff4
           git checkout FETCH_HEAD -- apps/desktop/src/renderer/markdown/Markdown.vue
           if pnpm --filter kimi-code-app exec vitest run src/renderer/markdown/MarkdownCodeHighlight.test.ts; then exit 1; fi
           git checkout HEAD -- apps/desktop/src

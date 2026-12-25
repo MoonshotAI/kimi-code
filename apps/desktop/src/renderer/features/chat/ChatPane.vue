@@ -18,7 +18,7 @@ import { CronToolContextKey, cronToolContexts } from './tool-calls/cronToolConte
 import BlockList from './BlockList.vue';
 import TranscriptList from './TranscriptList.vue';
 import { settledSteerTurnIdsFor, syncSettledSteerTurnIds } from './steerContinuationState';
-import { PinScrollKey, TranscriptScrollKey } from '../../core/contracts';
+import { PinScrollKey, TranscriptFollowingKey, TranscriptScrollKey } from '../../core/contracts';
 import ActivityRun from './ActivityRun.vue';
 import CreateProgressBlock from '../worktree/CreateProgressBlock.vue';
 import TurnFold from './TurnFold.vue';
@@ -594,6 +594,7 @@ const notifyUserEnabled = computed(
   () => experimentalFlags.value['notify_user'] === true,
 );
 provide(NotifyUserEnabledKey, notifyUserEnabled);
+provide(TranscriptFollowingKey, computed(() => props.isFollowing));
 
 const emit = defineEmits<{
   openMedia: [payload: OpenMediaRequest];
