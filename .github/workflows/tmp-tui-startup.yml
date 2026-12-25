@@ -121,22 +121,33 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Build both sides
+      - name: Build both sides at the same time, each in its own checkout
         env:
           BASE: ${{ matrix.pair.base }}
           CANDIDATE: ${{ matrix.pair.candidate }}
         run: |
           node apps/kimi-code/scripts/update-catalog.mjs --out "$RUNNER_TEMP/catalog.json"
           export KIMI_CODE_BUILT_IN_CATALOG_FILE="$RUNNER_TEMP/catalog.json"
-          for side in BASE CANDIDATE; do
-            git restore --source="${!side}" --staged --worktree -- apps/kimi-code packages
+          build() {
+            git worktree add --detach "$RUNNER_TEMP/src-$1" "$2"
+            cd "$RUNNER_TEMP/src-$1"
+            pnpm install --frozen-lockfile --prefer-offline
             node scripts/perf-inject-startup-delay.mjs
-            pnpm --filter @moonshot-ai/kimi-code run build
             pnpm --filter @moonshot-ai/kimi-code run build:native:sea
-            mkdir -p "$RUNNER_TEMP/$side"
-            cp -R apps/kimi-code/dist-native/bin/linux-x64/. "$RUNNER_TEMP/$side/"
-          done
-          git restore --source=HEAD --staged --worktree -- apps/kimi-code packages
+            mkdir -p "$RUNNER_TEMP/$1"
+            cp -R apps/kimi-code/dist-native/bin/linux-x64/. "$RUNNER_TEMP/$1/"
+            ls -l "$RUNNER_TEMP/$1"
+          }
+          (set -e; build BASE "$BASE") > "$RUNNER_TEMP/base.log" 2>&1 & base=$!
+          (set -e; build CANDIDATE "$CANDIDATE") > "$RUNNER_TEMP/candidate.log" 2>&1 & candidate=$!
+          failed=0
+          wait $base || failed=1
+          wait $candidate || failed=1
+          cat "$RUNNER_TEMP/base.log" "$RUNNER_TEMP/candidate.log"
+          (cd "$RUNNER_TEMP/src-CANDIDATE" && pnpm --filter @moonshot-ai/kimi-code run test:native:smoke) || failed=1
+          exit $failed
+      - name: Build the npm bundle the floor measurement starts
+        run: pnpm --filter @moonshot-ai/kimi-code run build
       - name: Keep background requests on this machine
         run: |
           hosts=/etc/hosts
@@ -156,7 +167,7 @@ jobs:
         run: pnpm exec vitest run --config apps/desktop/tests/perf/tui-startup/vitest.config.ts
       - name: Keep the candidate bundle the profiles point into
         if: ${{ !cancelled() }}
-        run: gzip -c apps/kimi-code/dist-native/intermediates/main.cjs > "$RUNNER_TEMP/tui-startup/main.cjs.gz"
+        run: gzip -c "$RUNNER_TEMP/src-CANDIDATE/apps/kimi-code/dist-native/intermediates/main.cjs" > "$RUNNER_TEMP/tui-startup/main.cjs.gz"
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
@@ -167,8 +178,21 @@ jobs:
   related-tests:
     needs: plan
     if: needs.plan.outputs.pairs != '[]'
+    name: related ${{ matrix.part.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - { name: types, run: "pnpm --filter @moonshot-ai/kimi-code --filter @moonshot-ai/kap-server --filter @moonshot-ai/kimi-code-account --filter @moonshot-ai/kimi-code-product run typecheck" }
+          - { name: cli 1, run: "pnpm --filter @moonshot-ai/kimi-code exec vitest run --project cli test/cli test/tui/commands test/native --shard=1/3" }
+          - { name: cli 2, run: "pnpm --filter @moonshot-ai/kimi-code exec vitest run --project cli test/cli test/tui/commands test/native --shard=2/3" }
+          - { name: cli 3, run: "pnpm --filter @moonshot-ai/kimi-code exec vitest run --project cli test/cli test/tui/commands test/native --shard=3/3" }
+          - { name: configs, run: "pnpm --filter @moonshot-ai/kimi-code-product exec vitest run test/client-configs.test.ts test/kimi-services-contract.test.ts" }
+          - { name: meta, run: "pnpm --filter @moonshot-ai/kap-server exec vitest run test/meta.test.ts" }
+    env:
+      KIMI_SKIP_DESKTOP_PTY_REBUILD: '1'
     steps:
       - uses: actions/checkout@v6
         with:
@@ -180,12 +204,4 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build:packages
-      - run: pnpm --filter @moonshot-ai/kimi-code run typecheck
-      - if: ${{ !cancelled() }}
-        run: pnpm --filter @moonshot-ai/kap-server --filter @moonshot-ai/kimi-code-account --filter @moonshot-ai/kimi-code-product run typecheck
-      - if: ${{ !cancelled() }}
-        run: pnpm --filter @moonshot-ai/kimi-code exec vitest run --project cli test/cli test/tui/commands
-      - if: ${{ !cancelled() }}
-        run: pnpm --filter @moonshot-ai/kimi-code-product exec vitest run test/client-configs.test.ts test/kimi-services-contract.test.ts
-      - if: ${{ !cancelled() }}
-        run: pnpm --filter @moonshot-ai/kap-server exec vitest run test/meta.test.ts
+      - run: ${{ matrix.part.run }}

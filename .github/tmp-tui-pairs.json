@@ -1,4 +1,3 @@
 [
-  { "name": "01-lazy-web-server", "base": "ace1d13a70", "candidate": "d466dda86a" },
-  { "name": "02-cached-upgrade-policy", "base": "d466dda86a", "candidate": "1624c7e55e" }
+  { "name": "03-recorded-code-cache", "base": "4e3c6c31ad", "candidate": "e3d82d26a9" }
 ]
