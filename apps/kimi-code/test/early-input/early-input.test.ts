@@ -1,4 +1,4 @@
-import type { EventEmitter } from 'node:events';
+import { once, type EventEmitter } from 'node:events';
 
 import { TuiAltScreen, setKittyProtocolActive, type Component } from '@moonshot-ai/pi-tui';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -381,19 +381,21 @@ describe('prompts shown during startup', () => {
       skipAvailableAt: 0,
     });
     void answer.then(answered);
-    await vi.waitFor(() => {
-      expect(early.isShown).toBe(false);
-    });
+    const before = await stdio.rowsShowing('❯ Install update now');
+    expect(early.isShown).toBe(false);
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setImmediate', 'clearImmediate'] });
     onTestFinished(() => {
       vi.useRealTimers();
     });
+    const pressed = once(process.stdin, 'keypress');
     stdio.type(key);
     vi.advanceTimersByTime(QUIET_MS - 1);
-    stdio.type(key);
+    await pressed;
+    await Promise.resolve();
     expect(answered).not.toHaveBeenCalled();
+    await expect(stdio.rows()).resolves.toEqual(before);
 
-    vi.advanceTimersByTime(QUIET_MS * 3);
+    vi.advanceTimersByTime(QUIET_MS * 2);
     stdio.type('\r');
     await expect(answer).resolves.toBe('install');
   });
