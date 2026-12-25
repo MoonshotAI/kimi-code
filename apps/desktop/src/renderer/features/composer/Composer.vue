@@ -1095,6 +1095,8 @@ const { submitComposer, sendWhileRunning, clearAfterDispatch } = useComposerSubm
   runPluginSlashCommand,
   pushWarning,
   invalidCommandMessage: (cmd) => t('composer.noArgCommand', { cmd }),
+  unknownSkillMessage: (cmd) => t('composer.unknownSkillCommand', { cmd }),
+  needsIdleMessage: (cmd) => t('composer.commandNeedsIdle', { cmd }),
   dispatch: {
     submit: (payload) => emit('submit', payload),
     steer: (payload) => emit('steer', payload),

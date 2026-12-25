@@ -1,6 +1,7 @@
 
 import { parseSlash, matchSlashItem, buildSlashItems, modeCommandFor, SLASH_COMMANDS, SKILL_COMMAND_PREFIX, stripSkillPrefix, skillIdentity, skillRefMatches, defaultSkillPath, type SlashCommand, type SlashModeCommand } from '../../core/lib';
 import { removeAttachmentLinks, stripAttachmentLinks, type SkillMentionRef } from '../../editor/model';
+import { skillArgsAfterLeadingPill } from '../../editor/features/mention';
 import { rewriteInlineLinksForSubmit } from './quoteSelection';
 import type { PromptAttachment } from '../client/types';
 
@@ -28,19 +29,19 @@ export type SubmitDecision =
   | { kind: 'noop' }
   | { kind: 'mode'; mode: 'plan' | 'goal' | 'swarm' | 'tower'; historyText: string }
   | { kind: 'skill-activation'; cmd: string; skillName: string; skillPath?: string; restoreText: string; attachments: PromptAttachment[]; historyText: string }
-  | { kind: 'skill-command'; cmd: string; skillName: string; skillPath?: string; restoreText: string; attachments: PromptAttachment[]; historyText: string }
+  | { kind: 'skill-command'; cmd: string; skillName: string; skillPath?: string; restoreText: string; attachments: PromptAttachment[]; historyText: string; joinsTurn: boolean }
   | { kind: 'prompt-command'; cmd: string; target: 'main' | 'side'; attachments: PromptAttachment[]; restoreText: string; historyText: string; editText: string }
   | { kind: 'builtin-command'; cmd: string; leave: boolean; historyText: string; restoreText: string;
       editText?: string }
   | { kind: 'invalid-command'; cmd: string }
   | { kind: 'unresolved-skill-command'; cmd: string; restoreText: string; attachments: PromptAttachment[]; historyText: string }
-  | { kind: 'multi-skill-activation'; text: string; skills: { name: string; path?: string }[]; restoreText: string; editText: string; attachments: PromptAttachment[]; historyText: string }
+  | { kind: 'multi-skill-activation'; text: string; skills: { name: string; path?: string; args?: string }[]; restoreText: string; editText: string; attachments: PromptAttachment[]; historyText: string }
   | { kind: 'submit'; text: string; restoreText: string; editText: string; attachments: PromptAttachment[]; historyText: string };
 
 export type SubmitKind =
   | { kind: 'noop' }
   | { kind: 'mode'; mode: SlashModeCommand; bareModeCommand: string }
-  | { kind: 'multi-skill-activation'; skills: { name: string; path?: string }[] }
+  | { kind: 'multi-skill-activation'; skills: { name: string; path?: string }[]; picked?: boolean }
   | { kind: 'skill-activation'; skillName: string; skillPath?: string }
   | { kind: 'skill-command'; cmdToken: string; matched: SlashCommand }
   | { kind: 'invalid-command'; cmdToken: string }
@@ -119,10 +120,20 @@ export function decideSubmitKind(input: SubmitKindInput): SubmitKind {
         });
       return { kind: 'multi-skill-activation', skills: activated };
     }
-    if (skillMentions.length === 1 && !staleSkillPill && !working && !running && queueLength === 0 && !matched && !goalMode) {
-      if (blocked) return { kind: 'noop' };
+    if (skillMentions.length === 1 && !staleSkillPill && !matched && !goalMode) {
       const mention = skillMentions[0]!;
-      return { kind: 'skill-activation', skillName: mention.name, skillPath: mention.path || undefined };
+      if (!working && !running && queueLength === 0) {
+        if (blocked) return { kind: 'noop' };
+        return { kind: 'skill-activation', skillName: mention.name, skillPath: mention.path || undefined };
+      }
+      if (!cmdToken?.startsWith(`/${SKILL_COMMAND_PREFIX}`)) {
+        if (blocked) return { kind: 'noop' };
+        return {
+          kind: 'multi-skill-activation',
+          skills: [{ name: mention.name, path: mention.path || defaultSkillPath(skills, mention.name) }],
+          picked: true,
+        };
+      }
     }
 
     if (cmdToken && matched) {
@@ -163,16 +174,23 @@ export function decideComposerSubmit(input: SubmitDecisionInput): SubmitDecision
       return { kind: 'noop' };
     case 'mode':
       return { kind: 'mode', mode: plan.mode, historyText: plan.bareModeCommand };
-    case 'multi-skill-activation':
+    case 'multi-skill-activation': {
+      const text = rewriteInlineLinksForSubmit(rewritten).trim();
       return {
         kind: 'multi-skill-activation',
-        text: rewriteInlineLinksForSubmit(rewritten).trim(),
-        skills: plan.skills,
+        text,
+        skills: plan.picked === true
+          ? plan.skills.map((skill) => {
+              const args = skillArgsAfterLeadingPill(text, skill);
+              return args === undefined ? skill : { ...skill, args };
+            })
+          : plan.skills,
         restoreText: trimmed,
         editText: rewritten,
         attachments: assembly.promptAttachments,
         historyText: historyText(),
       };
+    }
     case 'skill-activation':
       return {
         kind: 'skill-activation',
@@ -192,6 +210,7 @@ export function decideComposerSubmit(input: SubmitDecisionInput): SubmitDecision
         restoreText: trimmed,
         attachments: assembly.promptAttachments,
         historyText: historyText(),
+        joinsTurn: !input.goalMode,
       };
     }
     case 'invalid-command':

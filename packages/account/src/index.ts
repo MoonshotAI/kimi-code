@@ -206,4 +206,5 @@ export {
 export type {
   ClientConfigEnvironment,
   ClientConfigFetchOptions,
+  ClientConfigLookup,
 } from './client-configs';

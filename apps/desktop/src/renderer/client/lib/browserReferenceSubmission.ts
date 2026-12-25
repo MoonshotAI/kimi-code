@@ -25,15 +25,15 @@ export function browserReferenceText(text: string, snapshot?: ComposerDocumentSn
   return body + text.slice(cursor);
 }
 
+export function skillArgsForSubmit(args: string | undefined, snapshot?: ComposerDocumentSnapshot): string | undefined {
+  if (snapshot === undefined) return args === undefined ? undefined : withSessionReferences(stripAttachmentLinks(args));
+  return withSessionReferences(stripAttachmentLinks(browserReferenceText(args ?? '', snapshot))) || undefined;
+}
+
 export function buildPromptMetadata(prompt: Pick<PromptEnvelope, 'text' | 'attachments' | 'snapshot'>): Record<string, unknown> | undefined {
   const snapshot = prompt.snapshot;
   if (snapshot === undefined) return undefined;
   return { kimi_code_composer: withoutOmittedBrowserScreenshots(snapshot), display_text: composerDisplayText(snapshot) };
-}
-
-export function buildSkillArgs(args: string | undefined, snapshot: ComposerDocumentSnapshot | undefined): string | undefined {
-  if (snapshot !== undefined) return withSessionReferences(stripAttachmentLinks(browserReferenceText(args ?? '', snapshot))) || undefined;
-  return args === undefined ? undefined : withSessionReferences(stripAttachmentLinks(args));
 }
 
 function withoutOmittedBrowserScreenshots(snapshot: ComposerDocumentSnapshot): ComposerDocumentSnapshot {

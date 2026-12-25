@@ -139,3 +139,4 @@ export * from './phoneSteps';
 export * from './useProjectsNavigation';
 export * from './useProjectNotifications';
 export * from './useUserWatching';
+export * from './whenActiveSessionShown';

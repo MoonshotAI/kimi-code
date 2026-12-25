@@ -25,7 +25,7 @@ import {
 } from '../../core/lib';
 import { useSidebarTabs, useAppearance } from '../../core/composables';
 import { SESSIONS_EXPAND_BATCH } from '../../client/client';
-import { usePinnedOrdering, useSessionViews, useWorkspaceNavigation, useWorkspaceViews, useSidebarSessionLists, useFlatSessions, useSessionActions, useSessionToasts, useSessionAdmin, useWorkspaceBoot, projectActions } from '../../client/composables';
+import { usePinnedOrdering, useSessionViews, useWorkspaceNavigation, useWorkspaceViews, useSidebarSessionLists, useFlatSessions, useSessionActions, useSessionToasts, useSessionAdmin, useWorkspaceBoot, whenActiveSessionShown, projectActions } from '../../client/composables';
 import { cliSessionImportStore, hostsStore, projectNewsStore, projectsStore, sessionViewsStore, sidebarOrderStore, sortProjects, sessionsStore, workspacesStore, sessionListStore, type ProjectOrder } from '../../client/stores';
 import WorkspaceIcon from '../WorkspaceIcon.vue';
 import { track } from '../../client/contracts';
@@ -532,12 +532,14 @@ watch(
   () => initialized.value,
   (ready) => {
     if (!ready) return;
-    if (props.statusTab === 'open' && listMode.value === 'flat') {
-      void ensureSidebarFlatSessions();
-    } else {
-      void ensureFlatSessions();
-    }
-    void ensureDoneSessions();
+    const flatShown = props.statusTab === 'open' && listMode.value === 'flat';
+    const doneShown = props.statusTab === 'done';
+    if (flatShown) void ensureSidebarFlatSessions();
+    if (doneShown) void ensureDoneSessions();
+    void whenActiveSessionShown().then(() => {
+      if (!flatShown) void ensureFlatSessions();
+      if (!doneShown) void ensureDoneSessions();
+    });
     void projectActions().loadProjects({ background: true }).catch(() => undefined);
   },
   { immediate: true },

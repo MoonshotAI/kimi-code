@@ -338,6 +338,18 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().queue(text, evidence);
   }
 
+  sendSkillWithGoalArmed(name: string, args?: string): Promise<void> {
+    return this.window().sendSkillWithGoalArmed(name, args);
+  }
+
+  queueRefused(command: string, notice: string): Promise<void> {
+    return this.window().queueRefused(command, notice);
+  }
+
+  queueSkill(name: string, args?: string, entry?: 'picked' | 'typed', file?: string): Promise<void> {
+    return this.window().queueSkill(name, args, entry, file);
+  }
+
   steer(text: string): Promise<void> {
     return this.window().steer(text);
   }

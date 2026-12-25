@@ -248,11 +248,43 @@ describe('skillActivationsEditText', () => {
     expect(canUndoSkillActivations(ACTS, TEXT, { revivePill: false })).toBe(false);
   });
 
-  it('stays non-editable for a single-item bundled origin', () => {
-    const acts = [{ name: 'deploy' }];
-    const text = '[deploy](kimi-code://skill/deploy)';
-    expect(skillActivationsEditText(acts, text, { revivePill: true })).toBeNull();
-    expect(canUndoSkillActivations(acts, text, { revivePill: true })).toBe(false);
+  it('refills a single attached skill, with the arguments typed after its pill', () => {
+    const pill = '[deploy](kimi-code://skill/deploy)';
+    expect(skillActivationsEditText([{ name: 'deploy' }], pill, { revivePill: true })).toBe(pill);
+    const text = `${pill} "to staging" now`;
+    const acts = [{ name: 'deploy', args: '"to staging" now' }];
+    expect(skillActivationsEditText(acts, text, { revivePill: true })).toBe(text);
+    expect(canUndoSkillActivations(acts, text, { revivePill: true })).toBe(true);
+    const inside = `please ${pill} this`;
+    expect(skillActivationsEditText([{ name: 'deploy', args: inside }], inside, { revivePill: true })).toBe(inside);
+    expect(skillActivationsBubbleText([{ name: 'deploy', args: inside }], inside)).toBe(inside);
+    expect(skillActivationsBubbleText(acts, text)).toBe(text);
+  });
+
+  it('shows and refills a skill sent as a typed command exactly as typed', () => {
+    const acts = [{ name: 'deploy', args: '"to staging" now' }];
+    const text = '/skill:deploy "to staging" now';
+    expect(skillActivationsEditText(acts, text, { revivePill: false })).toBe(text);
+    expect(skillActivationsBubbleText(acts, text)).toBe(text);
+    expect(skillActivationsEditText([{ name: 'deploy' }], '/deploy', { revivePill: true })).toBe('/deploy');
+    expect(skillActivationsEditText([{ name: 'deploy', args: 'to production' }], text, { revivePill: true })).toBeNull();
+    expect(skillActivationsEditText([{ name: 'deploy' }, { name: 'review' }], '/skill:deploy', { revivePill: true })).toBeNull();
+  });
+
+  it('refills a single attached skill when reference notes follow the arguments in the sent text', () => {
+    const pill = '[deploy](kimi-code://skill/deploy)';
+    const args = 'check <browser_ref id="r1">Button: Save</browser_ref>';
+    const notes = '<browser_capture id="c1">\n</browser_capture>';
+    expect(skillActivationsEditText([{ name: 'deploy', args }], `${pill} ${args}\n\n${notes}`, { revivePill: true })).toBe(`${pill} ${args}\n\n${notes}`);
+    expect(skillActivationsEditText([{ name: 'deploy', args }], `/skill:deploy ${args}\n\n${notes}`, { revivePill: false })).not.toBeNull();
+    expect(skillActivationsEditText([{ name: 'deploy', args }], `${pill} ${args} and more`, { revivePill: true })).toBeNull();
+  });
+
+  it('stays non-editable when a single attached skill ran with arguments the text does not show', () => {
+    const text = '[deploy](kimi-code://skill/deploy) "to staging" now';
+    expect(skillActivationsEditText([{ name: 'deploy', args: 'to production' }], text, { revivePill: true })).toBeNull();
+    expect(skillActivationsEditText([{ name: 'deploy' }], 'deploy it', { revivePill: true })).toBeNull();
+    expect(skillActivationsEditText([{ name: 'deploy' }], text, { revivePill: false })).toBeNull();
   });
 
   it('replays a single deduped activation when two same-name pills preserve the bundled path', () => {

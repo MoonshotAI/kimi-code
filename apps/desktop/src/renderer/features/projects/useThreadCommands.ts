@@ -4,7 +4,7 @@ import type { AppAgentState } from '../../core/api';
 import { isDaemonApiError } from '../../core/api';
 import { skillCommandArgs, stripSkillPrefix } from '../../core/lib';
 import type { PromptAttachment } from '../../client/client';
-import { buildPromptContent, buildPromptMetadata, buildSkillArgs, commandArgumentText } from '../../client/lib';
+import { buildPromptContent, buildPromptMetadata, skillArgsForSubmit, commandArgumentText } from '../../client/lib';
 import { useWarningActions } from '../../client/composables';
 import { warningsStore } from '../../client/stores';
 import type { ComposerDocumentSnapshot } from '../../editor/model';
@@ -75,7 +75,7 @@ export function useThreadCommands(options: {
     const scope = options.scope();
     const sessionId = options.sessionId();
     const name = command.skillName ?? stripSkillPrefix(cmd.split(' ', 1)[0]!);
-    const args = buildSkillArgs(skillCommandArgs(cmd, name, restoreText), snapshot);
+    const args = skillArgsForSubmit(skillCommandArgs(cmd, name, restoreText), snapshot);
     const prompt = { text: '', attachments, snapshot };
     options.onSent();
     try {

@@ -161,6 +161,7 @@ vi.mock('../../../src/main/server/loopback-port', () => ({ reserveLoopbackPort: 
 vi.mock('../../../src/main/server/server-auth', () => ({
   desktopServerSecret: () => 'secret',
   setEmbeddedServerOrigin: vi.fn(),
+  setEmbeddedServerStarting: vi.fn(),
   installEmbeddedServerAuthInjection: vi.fn(),
   registerAppWebContents: vi.fn(),
 }));

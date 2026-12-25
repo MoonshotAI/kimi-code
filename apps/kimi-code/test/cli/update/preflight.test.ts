@@ -1,5 +1,8 @@
 import type * as ChildProcess from 'node:child_process';
 import { EventEmitter } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -103,7 +106,9 @@ vi.mock('../../../src/cli/update/forced-prompt', () => ({
 }));
 
 vi.mock('../../../src/utils/client-configs', () => ({
-  clientConfigs: { fetch: mocks.fetchClientConfig },
+  clientConfigs: {
+    lookup: async (...args: unknown[]) => ({ status: 'found', config: await mocks.fetchClientConfig(...args) }),
+  },
 }));
 
 vi.mock('../../../src/cli/update/refresh', async () => {
@@ -1560,14 +1565,21 @@ describe('runUpdatePreflight', () => {
 
 
 describe('runForcedUpgradePreflight', () => {
+  let home: string;
+
   beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'kimi-forced-upgrade-'));
+    vi.stubEnv('KIMI_CODE_HOME', home);
     mocks.fetchClientConfig.mockResolvedValue({ cliMinVersion: '0.6.0', desktopMinVersion: null });
     mocks.promptForForcedUpgradeChoice.mockResolvedValue('skip');
     mocks.detectInstallSource.mockResolvedValue('npm-global');
     mocks.refreshUpdateCache.mockResolvedValue(cacheWithManifest(heldForEveryone('0.6.0')));
   });
 
-  afterEach(() => { vi.clearAllMocks(); });
+  afterEach(() => {
+    vi.clearAllMocks();
+    rmSync(home, { recursive: true, force: true });
+  });
 
   it('does not fetch or prompt in non-interactive mode', async () => {
     await expect(runForcedUpgradePreflight('0.5.0', { isTTY: false })).resolves.toBe('continue');

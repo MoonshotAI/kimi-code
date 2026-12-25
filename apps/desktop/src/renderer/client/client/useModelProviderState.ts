@@ -1,5 +1,5 @@
 import type { ComposerDocumentSnapshot } from '../../editor/model';
-import { buildPromptContent, buildPromptMetadata, buildSkillArgs } from '../lib/browserReferenceSubmission';
+import { buildPromptContent, buildPromptMetadata, skillArgsForSubmit } from '../lib/browserReferenceSubmission';
 import { hasUnresolvedSessionReferences, resolveSessionReferences } from '../lib/sessionReferences';
 
 import { computed, watch, type ComputedRef } from 'vue';
@@ -308,7 +308,7 @@ export function useModelProviderState(deps: UseModelProviderStateDeps) {
     if (guarded) promptStore().setInFlight(sid, true);
     if (args !== undefined && hasUnresolvedSessionReferences(args)) await resolveSessionReferences(args);
     const snapshot = opts?.snapshot === undefined ? undefined : structuredClone(opts.snapshot);
-    const activationArgs = buildSkillArgs(args, snapshot);
+    const activationArgs = skillArgsForSubmit(args, snapshot);
     const tempId = `msg_skill_opt_${Date.now().toString(36)}`;
     const promptId = newPromptId();
 

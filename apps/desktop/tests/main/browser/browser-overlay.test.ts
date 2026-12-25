@@ -322,6 +322,24 @@ describe('browser overlay lifecycle', () => {
     });
   });
 
+  it('creates the view for the first menu when the warm-up has not run yet', () => {
+    const host = createHost();
+    let warmUp = (): void => {};
+    attachBrowserOverlayWindow(host as never, (create) => { warmUp = create; });
+    expect(mocks.FakeWebContentsView.instances).toHaveLength(0);
+
+    openBrowserOverlayMenu(request);
+    const view = mocks.FakeWebContentsView.instances[0]!;
+    markBrowserOverlayReady(view.webContents as never);
+    expect(view.webContents.send).toHaveBeenCalledWith(
+      IPC.browserOverlayConfig,
+      expect.objectContaining({ menuId: 'panel-tabs.add', requestId: 1 }),
+    );
+
+    warmUp();
+    expect(mocks.FakeWebContentsView.instances).toHaveLength(1);
+  });
+
   it('ignores an activation from a replaced native menu', () => {
     const host = createHost();
     attachBrowserOverlayWindow(host as never);
