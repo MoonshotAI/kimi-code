@@ -7,7 +7,7 @@ import { browserFaviconSignature, createBrowserFaviconSource } from './lib/brows
 import { setBrowserSeeThroughCovered } from './lib/browserSeeThrough';
 import { composerSnapshotFromMetadata } from './client/lib';
 import type { ComposerDocumentSnapshot } from './editor/model';
-import { BrowserFaviconSourceKey, BrowserLiveViewKey, BrowserReceiptReaderKey, ComposerBrowserReferenceHostKey, ComposerNativeMenuHostKey } from './features';
+import { BrowserFaviconSourceKey, BrowserReceiptReaderKey, ComposerBrowserReferenceHostKey, ComposerNativeMenuHostKey } from './features';
 import { registerBrowserOverlayMenu } from './lib/browserOverlayMenu';
 import { createBrowserAnnotationHost } from './lib/browserAnnotationHost';
 import type { BrowserAnnotationContextRequest } from '../shared/browser-annotation';
@@ -53,10 +53,10 @@ import MobileAppShell from './components/mobile/MobileAppShell.vue';
 import MobileSettingsSheet from './components/mobile/MobileSettingsSheet.vue';
 import OnboardingWizard from './components/onboarding/OnboardingWizard.vue';
 import { GlobalLoading } from './features';
-import { getDeviceApi, getDraftPromotion, turnFileContentFetcher } from './client/client';
+import { getDeviceApi, getDraftPromotion, toast, turnFileContentFetcher } from './client/client';
 import { approvalsStore, sessionShellStore, sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, permissionsStore, enableSessionRating, modelSwitchConfirmStore, effortSwitchStore, hostsStore, uiPreferencesStore, sessionListStore, configStore, modeStore, agentStatesStore } from './client/stores';
 import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from './client/contracts';
-import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from './core/contracts';
+import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, OpenThreadLinkKey, ResolveImageKey } from './core/contracts';
 import {
   dispatchPluginDeepLink,
   ensurePluginSandboxBooted,
@@ -68,7 +68,7 @@ import {
   type UiPluginHostViewKind,
 } from './client/plugins';
 import { getKimiWebApi } from './api';
-import { useAccount, useConfirmDialog, useExtensionsNavigation, useSelectionQuoteBubble, useUpdateStatus, useSidebarSessionLists, useSessionToasts, useFlatSessions, useSessionActions, useConversationStatus, useDocumentBaseTitle, useModelSwitching, useManagedAccount, useModelProvider, useActiveSkills, useQueuedPrompts, usePromptPipeline, useSendDrafts, useSendGates, registerSendFlowHost, useSideChat, useSessionActivity, useConversationViews, useMainTranscript, useTaskViews, useConversations, usePendingInteractions, useMainConversation, useKimiConnection, useActiveSession, useWorkspaceBoot, useSessionSelection, useSessionModes, useSessionPermission } from './client/composables';
+import { useAccount, useConfirmDialog, useExtensionsNavigation, useProjectsNavigation, useSelectionQuoteBubble, useUpdateStatus, useSidebarSessionLists, useSessionToasts, useFlatSessions, useSessionActions, useConversationStatus, useDocumentBaseTitle, useModelSwitching, useManagedAccount, useModelProvider, useActiveSkills, useQueuedPrompts, usePromptPipeline, useSendDrafts, useSendGates, registerSendFlowHost, useSideChat, useSessionActivity, useConversationViews, useMainTranscript, useTaskViews, useConversations, usePendingInteractions, useMainConversation, useKimiConnection, useActiveSession, useWorkspaceBoot, useSessionSelection, useSessionModes, useSessionPermission } from './client/composables';
 import { runComposerMenuEdit } from './editor/runtime';
 import { startMentionTooltip } from './editor/transcript';
 import { sweepPendingQuotes, captureQuoteSource, PANEL_QUOTE_CONTAINER, type SelectionActionPayload } from './client/lib';
@@ -436,7 +436,10 @@ function toggleSessionUnread(id: string): void {
   });
 });
 
-usePageTitle({ title: desktopBridge ? 'Kimi Code' : documentBaseTitle });
+const pageTitle = computed(() =>
+  mainView.value === 'projects' ? t('projects.page.title') : documentBaseTitle.value,
+);
+usePageTitle({ title: desktopBridge ? 'Kimi Code' : pageTitle });
 
 let appHeightRaf = 0;
 const writeAppViewportVars = createAppViewportVarsWriter(document.documentElement.style);
@@ -1007,108 +1010,20 @@ watch([activeSessionId, mainView], async ([sessionId, view]) => {
   if (owner && (panel.activeTab.value?.id !== owner.tabId || !panel.panelVisible.value)) panel.withoutMotion(() => showBrowserTab(panel, sessionId, sessionId, owner.tabId));
 });
 
-function browserAutomationUiState(sessionId: string, mainTurnNumber?: number): BrowserUiState {
-  panel.syncBrowserControls(sessionExecutionState);
-  const tabs = panel.sessionBrowserTabs(sessionId);
-  const execution = sessionExecutionState(sessionId, mainTurnNumber);
-  const controlled = tabs.find(tab => {
-    const control = (tab.payload as BrowserTabPayload).controlled;
-    return control?.status === 'running' && (mainTurnNumber === undefined ||
-      (control.controller === undefined && execution.status === 'running' && control.turnId === execution.turnId));
-  });
-  const controller = controlled === undefined ? undefined : (controlled.payload as BrowserTabPayload).controlled?.controller;
-  const viewing = sessionId === activeSessionId.value;
-  const active = panel.activeTab.value;
-  return {
-    panelVisible: viewing && panel.panelVisible.value,
-    activeTabId: viewing && active?.type === 'browser' ? active.id : null,
-    ...(controlled === undefined
-      ? { controlledTabId: null, controlledLeaseId: null }
-      : { controlledTabId: controlled.id, controlledLeaseId: (controlled.payload as BrowserTabPayload).controlled!.leaseId }),
-    ...(controller === undefined ? {} : { controlledController: controller }),
-    turnId: execution.turnId,
-    tabs: tabs.map(tab => ({ tabId: tab.id, browserId: (tab.payload as BrowserTabPayload).browserId })),
-    workspaceRoot: allSessions.value.find(session => session.id === sessionId)?.cwd ?? null,
-    permissionMode: permissionsStore().forSession(sessionId) ?? 'manual',
-  };
-}
-
-const enqueueBrowserUiCommand = createBrowserUiCommandQueue();
-const browserUiRequests = createBrowserUiRequestTracker();
-const blockedBrowserSessions = new Set<string>();
-const sessionResolving = (sessionId: string): boolean => sessionExecutionState(sessionId).resolving === true;
-const browserCommandGate = createBrowserCommandGate({
-  watchResolving: (sessionId, ended) => watch(() => sessionResolving(sessionId), resolving => { if (!resolving) ended(); }, { flush: 'sync' }),
-});
-
-async function handleBrowserAutomationUiRequest(request: BrowserUiCommandRequest, receivedAt: number): Promise<void> {
-  const bridge = getNativeBrowserAutomationBridge();
-  if (bridge === null || !browserUiRequests.isLive(request.requestId)) return;
-  let releaseExecution: (() => void) | undefined;
-  try {
-    await panel.browserPersistenceReady;
-    const { command, sessionId } = request;
-    const controller = 'controller' in request ? request.controller : undefined;
-    const mainTurnNumber = 'mainTurnNumber' in request ? request.mainTurnNumber : undefined;
-    const signal = browserUiRequests.signal(request.requestId);
-    if (!signal) return;
-    if (sessionId === undefined) throw new Error('Browser request has no session identity.');
-    releaseExecution = await browserCommandGate.enter(command.action, sessionId, {
-      receivedAt,
-      controlled: panel.isBrowserSessionControlled(sessionId),
-      resolving: () => sessionResolving(sessionId),
-      prepare: timeoutMs => prepareBrowserExecution(
-        () => retainSessionExecution(sessionId),
-        timeoutMs,
-        remainingMs => awaitSessionExecutionState(sessionId, remainingMs, mainTurnNumber, signal),
-        signal,
-      ),
-    }, controller !== undefined);
-    if (!browserUiRequests.isLive(request.requestId)) return;
-    panel.syncBrowserControls(sessionExecutionState);
-    const controlTurn = () => controller === undefined
-      ? browserControlTurn(mainTurnNumber, sessionExecutionState(sessionId, mainTurnNumber), blockedBrowserSessions.has(sessionId))
-      : String(controller.run.turnId);
-    if (command.action === 'activate_panel' || command.action === 'switch_tab') {
-      showBrowserTab(panel, sessionId, activeSessionId.value, command.action === 'switch_tab' ? command.tabId : undefined);
-      await nextTick();
-      await layoutMotion.whenLayoutSettled();
-      panelTabsRef.value?.syncActiveBrowserBounds();
-    } else if (command.action === 'create_tab') {
-      const turnId = controlTurn();
-      const tab = panel.addSessionBrowserTab(sessionId, { browserId: createBrowserId() });
-      panel.controlBrowserTab(sessionId, tab.id, turnId, controller);
-    } else if (command.action !== 'get_state') {
-      const target = panel.sessionBrowserTabs(sessionId).find(tab => tab.id === command.tabId);
-      if (target === undefined) throw new Error(`Browser tab "${command.tabId}" does not exist.`);
-      if (command.action === 'activate_tab') {
-        panel.controlBrowserTab(sessionId, target.id, controlTurn(), controller);
-        await getNativeBrowserBridge()?.getBrowserState((target.payload as BrowserTabPayload).browserId);
-      }
-      else if (command.action === 'release_tab' || command.action === 'close_tab') {
-        controlTurn();
-        const completed = command.action === 'release_tab'
-          ? panel.releaseBrowserTab(sessionId, target.id, command.expectedLeaseId)
-          : panel.closeSessionBrowserTab(sessionId, target.id, command.expectedLeaseId);
-        if (!completed) throw new Error('Browser control changed; request a new operation under the current control.');
-      }
-    }
-    await nextTick();
-    if (!browserUiRequests.isLive(request.requestId)) return;
-    const state = browserAutomationUiState(sessionId, mainTurnNumber);
-    if (browserCommandTakesControl(command.action) && (state.controlledTabId === null ||
-      (command.action === 'activate_tab' && state.controlledTabId !== command.tabId))) {
-      throw new Error('Browser control changed; request a new operation under the current control.');
-    }
-    bridge.browserAutomationUiRespond({ requestId: request.requestId, ok: true, state });
-  } catch (error) {
-    if (!browserUiRequests.isLive(request.requestId)) return;
-    bridge.browserAutomationUiRespond({ requestId: request.requestId, ok: false, error: error instanceof Error ? error.message : String(error) });
-  } finally {
-    browserUiRequests.cancel(request.requestId);
-    releaseExecution?.();
-  }
-}
+const browserOutOfView = useBrowserAutomation({
+  client: {
+    activeSessionId,
+    sessions: allSessions,
+    getSessionExecutionState: sessionExecutionState,
+    awaitSessionExecutionState,
+    retainSessionExecution,
+  },
+  panel,
+  t: (key, params) => (params === undefined ? t(key) : t(key, params)),
+  whenLayoutSettled: () => layoutMotion.whenLayoutSettled(),
+  syncActiveBrowserBounds: () => panelTabsRef.value?.syncActiveBrowserBounds(),
+  openThread: (sessionId, threadId) => { if (sessionId === activeSessionId.value) projectShell.openThread(threadId); },
+}).outOfView;
 
 useTerminalActivity(terminalStore, {
   intervalMs: isWindowsDesktop ? 10_000 : 1500,
@@ -1124,8 +1039,6 @@ useTerminalActivity(terminalStore, {
 
 const btwToggleInFlight = new Map<string, Promise<{ sessionId: string | null; agentId: string | null }>>();
 
-watchEffect(() => panel.syncBrowserControls(sessionExecutionState));
-if (getNativeBrowserBridge() !== null) provide(BrowserLiveViewKey, createBrowserLiveView(panel, () => activeSessionId.value));
 if (browserFavicons !== null) {
   watch(
     () => browserFaviconSignature(panel.panelTabs.value.flatMap((tab) => tab.type === 'browser'
@@ -1134,47 +1047,6 @@ if (browserFavicons !== null) {
     () => browserFavicons.reload(),
   );
 }
-const browserOutOfView = computed(() => browserControlOutOfView(panel, activeSessionId.value));
-const stopBrowserControlPresentation = watchBrowserControlPresentation(() => {
-  const sessions = new Set(panel.controlledBrowserSessions());
-  if (activeSessionId.value) sessions.add(activeSessionId.value);
-  return [...sessions].flatMap(sessionId => panel.sessionBrowserTabs(sessionId).map(tab => {
-    const payload = tab.payload as BrowserTabPayload;
-    const execution = sessionExecutionState(sessionId);
-    const controller = payload.controlled?.controller;
-    return {
-      browserId: payload.browserId,
-      sessionId,
-      turnId: controller === undefined ? execution.turnId : String(controller.run.turnId),
-      status: payload.controlled?.status ?? 'idle' as const,
-      ...(controller === undefined ? {} : { controller }),
-    };
-  }));
-}, t, state => {
-  blockedBrowserSessions.clear();
-  for (const sessionId of state.sessionIds) {
-    blockedBrowserSessions.add(sessionId);
-    if (panel.controlledBrowserSessions().includes(sessionId)) panel.releaseBrowserMainControl(sessionId);
-  }
-  for (const { sessionId, run } of state.runs) panel.releaseBrowserRun(sessionId, run);
-});
-onUnmounted(stopBrowserControlPresentation);
-const browserExecutionLeases = new Map<string, () => void>();
-watchEffect(() => {
-  const sessions = new Set(panel.controlledBrowserSessions());
-  for (const [sessionId, release] of browserExecutionLeases) {
-    if (sessions.has(sessionId)) continue;
-    release();
-    browserExecutionLeases.delete(sessionId);
-  }
-  for (const sessionId of sessions) {
-    if (!browserExecutionLeases.has(sessionId)) browserExecutionLeases.set(sessionId, retainSessionExecution(sessionId));
-  }
-});
-onUnmounted(() => {
-  for (const release of browserExecutionLeases.values()) release();
-});
-
 function toggleBtwPanel(): void {
   if (activeProjectId.value) return;
   if (panel.activeTab.value?.type === 'btw' && panel.panelVisible.value) {
@@ -1241,6 +1113,9 @@ function toggleBtwPanel(): void {
 }
 
 function openBtwFromPanel(): Promise<{ sessionId: string | null; agentId: string | null }> {
+  if (activeProjectId.value) {
+    return Promise.resolve({ sessionId: null, agentId: null });
+  }
   if (!activeSessionId.value) {
     pushWarning({ severity: 'warning', title: t('sideChat.requiresSession') });
     return Promise.resolve({ sessionId: null, agentId: null });
@@ -1310,11 +1185,11 @@ const projectShell = useProjectShell({
   selectSession: (sessionId) => handleSelectSession({ sessionId, source: 'sidebar' }),
   leaveSession: () => { if (!clearChatBehindProjects()) handleCreateSession(); },
   pickFolder: pickProjectFolder,
-  notifyWarning: (title) => client.notify({ severity: 'warning', title }),
-  modelName: (id) => modelDisplayName(id, client.models.value) ?? id,
+  notifyWarning: (title) => pushWarning({ severity: 'warning', title }),
+  modelName: (id) => modelDisplayName(id, models.value) ?? id,
   notifyError: (title, error, retry) => {
     const message = error instanceof Error ? error.message : undefined;
-    if (retry === undefined) client.notify({ severity: 'error', title, message });
+    if (retry === undefined) pushWarning({ severity: 'error', title, message });
     else toast({ variant: 'danger', title, message, actions: [{ label: t('projectDetails.retry'), onClick: ({ dismiss }) => { dismiss(); retry(); } }] });
   },
   locale,
@@ -1328,7 +1203,7 @@ const previewProjectFile = useProjectFilePreview({
   shell: projectShell,
   openFile: (request) => panel.openFilePreview(request),
   openMedia: onOpenMedia,
-  notifyError: (error) => client.notify({ severity: 'warning', title: t('filePreview.openFailed'), message: error instanceof Error ? error.message : undefined }),
+  notifyError: (error) => pushWarning({ severity: 'warning', title: t('filePreview.openFailed'), message: error instanceof Error ? error.message : undefined }),
 });
 const projectPanel = computed(() => activeProjectId.value === undefined ? undefined : {
   projectId: activeProjectId.value,
@@ -1353,7 +1228,7 @@ const sessionInfoAvailableTabs = computed(() => panelLauncherItems({
   files: Boolean(activeWorkspaceId.value),
   browser: canOpenBrowserTab.value,
   term: canOpenTermTab.value,
-  btw: Boolean(activeSessionId.value),
+  btw: Boolean(activeSessionId.value) && !activeProjectId.value,
 }, t));
 const localPagesCapability = createLocalPagesCapability(() => getLocalFileBrowserBridge()?.browserLocalPagesAllowed() ?? Promise.resolve(false));
 const localHtmlOpener = createLocalHtmlOpener({
@@ -2096,7 +1971,7 @@ const browserOccluded = computed(() =>
     initialized: initialized.value,
     interruptiveOverlayOpen: interruptiveOverlayOpen.value,
     globalFeedbackOpen: globalFeedbackTarget.value !== null,
-  }),
+  }) || projectShell.dialogOpen.value,
 );
 const browserFloatingOccluded = computed(() =>
   isBrowserHostFloatingOccluded({
@@ -2754,7 +2629,7 @@ function openPr(url: string): void {
       @toggle-pin="togglePinFromHeader($event)"
       @toggle-pin-workspace="togglePinWorkspace"
       @toggle-unread="toggleSessionUnread"
-      @fork="void forkSession()"
+      @fork="!activeProjectId && void forkSession()"
       @open-side-chat="toggleBtwPanel"
     />
 

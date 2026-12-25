@@ -182,7 +182,7 @@ function onExtensionsClick(): void {
 }
 
 const { openProjects, closeProjects } = useProjectsNavigation();
-const projectsPageOpen = computed(() => client.mainView.value === 'projects' && activePluginPageKey.value === null);
+const projectsPageOpen = computed(() => mainView.value === 'projects' && activePluginPageKey.value === null);
 
 function onProjectsClick(): void {
   if (projectsPageOpen.value) closeProjects();
