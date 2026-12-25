@@ -1377,7 +1377,13 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
           }, estimateForRetention, this.strategy.retentionStrategy);
 
           if (enforceWindow && compacted.tokensAfter > limit) {
-            if (retryingWithLatestStep || attemptsUsed >= maxAttempts) {
+            const retainedStepTokens = hasPreservedTail
+              ? estimateForRetention.messages(
+                  currentHistory.slice(cut.compactedCount, Math.max(cut.compactedCount, protectedTailStart)),
+                )
+              : 0;
+            const fallbackCannotFit = compacted.tokensAfter - retainedStepTokens > limit;
+            if (retryingWithLatestStep || (attemptsUsed >= maxAttempts && fallbackCannotFit)) {
               throw new Error('The summary and required messages exceed the context window.');
             }
             retryingWithLatestStep = true;

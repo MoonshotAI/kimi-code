@@ -1921,6 +1921,37 @@ describe('FullCompaction', () => {
     await ctx.expectResumeMatches();
   });
 
+  it('falls back to summarizing the latest step when the first summary overflows the window on the last attempt', async () => {
+    const ctx = await openTestAgent({
+      model: model(),
+      initialConfig: { providers: {}, loopControl: { compactionMaxAttempts: 1 } },
+    });
+    await ctx.restorePersisted();
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: { ...CATALOGUED_MODEL_CAPABILITIES, maxContextSize: 200_000 },
+    });
+    const latest = `latest reply ${'r'.repeat(300_000)}`;
+    ctx.appendExchange(1, 'task', 'started', 20);
+    ctx.appendExchange(2, 'continue', latest, 120_000);
+    model().lane('compaction').script(
+      say('s'.repeat(300_000)),
+      say('Summary including the latest reply.'),
+    );
+    const completed = ctx.once('compaction.completed');
+    await ctx.rpc.beginCompaction({});
+    await completed;
+
+    const summaries = model().requests('compaction');
+    expect(summaries).toHaveLength(2);
+    expect(summaries[0]!.texts('assistant')).not.toContain(latest);
+    expect(summaries[1]!.texts('assistant')).toContain(latest);
+    expect(ctx.context.history().some((message) =>
+      message.content.some((part) => part.type === 'text' && part.text.includes('Summary including the latest reply.')),
+    )).toBe(true);
+    await ctx.expectResumeMatches();
+  });
+
   it.each([1, 2])('keeps the original history when summaries still exceed the window after %i attempts', async (attempts) => {
     const ctx = await openTestAgent({
       model: model(),
