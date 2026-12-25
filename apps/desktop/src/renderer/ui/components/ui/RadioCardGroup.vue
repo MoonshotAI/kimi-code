@@ -72,12 +72,12 @@ function onKeydown(event: KeyboardEvent, index: number): void {
           <span class="ui-radio-card__dot" aria-hidden="true" />
           <span class="ui-radio-card__text">
             <span class="ui-radio-card__label">{{ option.label }}</span>
-            <span v-if="option.description" class="ui-radio-card__description">{{ option.description }}</span>
+            <span v-if="option.description || $slots['description-addon']" class="ui-radio-card__desc-line">
+              <span v-if="option.description" class="ui-radio-card__description">{{ option.description }}</span>
+              <slot name="description-addon" :option="option" />
+            </span>
           </span>
         </button>
-        <div v-if="$slots['description-addon']" class="ui-radio-card__description-addon">
-          <slot name="description-addon" :option="option" />
-        </div>
       </div>
       <div
         v-if="$slots.detail && option.value === modelValue"
@@ -93,47 +93,33 @@ function onKeydown(event: KeyboardEvent, index: number): void {
 .ui-radio-cards {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  overflow: hidden;
+  border: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
+  border-radius: var(--radius-lg);
 }
 .ui-radio-cards.is-disabled { opacity: 0.5; }
 .ui-radio-card {
-  border: var(--p-hairline) solid var(--color-line-strong);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface-raised);
   cursor: pointer;
-  transition: var(--motion-field);
+  transition: background var(--duration-fast) var(--ease-out);
 }
-.ui-radio-card:hover:not(.is-on) { background: var(--color-hover); }
+.ui-radio-card + .ui-radio-card {
+  border-top: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
+}
+.ui-radio-card:hover:not(.is-disabled) { background: var(--color-hover); }
 .ui-radio-cards.is-disabled .ui-radio-card { cursor: not-allowed; }
-.ui-radio-card.is-on {
-  border-color: var(--color-accent);
-  box-shadow: inset 0 0 0 0.5px var(--color-accent);
-  cursor: default;
-}
+.ui-radio-card.is-on { cursor: default; }
 .ui-radio-card:has(.ui-radio-card__radio:focus-visible) {
-  box-shadow: var(--p-focus-ring);
-}
-.ui-radio-card.is-on:has(.ui-radio-card__radio:focus-visible) {
-  box-shadow: inset 0 0 0 0.5px var(--color-accent), var(--p-focus-ring);
+  box-shadow: inset var(--p-focus-ring);
 }
 .ui-radio-card__main {
   position: relative;
 }
-.ui-radio-card__main:has(.ui-radio-card__description-addon:not(:empty)) .ui-radio-card__radio {
-  padding-right: var(--space-8);
-}
-.ui-radio-card__description-addon {
-  position: absolute;
-  right: var(--space-2);
-  bottom: var(--space-2);
-  display: flex;
-}
 .ui-radio-card__radio {
   display: flex;
   align-items: flex-start;
-  gap: var(--space-3);
+  gap: 10px;
   width: 100%;
-  padding: var(--space-3);
+  padding: var(--space-3) 14px;
   border: none;
   background: transparent;
   color: inherit;
@@ -147,10 +133,10 @@ function onKeydown(event: KeyboardEvent, index: number): void {
   flex: none;
   width: 16px;
   height: 16px;
-  margin-top: 1px;
+  margin-top: 2px;
   border: 1px solid var(--color-line-strong);
   border-radius: var(--radius-full);
-  background: var(--color-surface-raised);
+  background: transparent;
   transition: border var(--duration-base) var(--ease-out);
 }
 .ui-radio-card.is-on .ui-radio-card__dot { border: 5px solid var(--color-accent); background: var(--color-text-on-accent); }
@@ -162,20 +148,26 @@ function onKeydown(event: KeyboardEvent, index: number): void {
 }
 .ui-radio-card__label {
   font-family: var(--font-ui);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-option-label);
-  line-height: var(--leading-tight);
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  line-height: 20px;
   color: var(--color-text);
+}
+.ui-radio-card__desc-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
 }
 .ui-radio-card__description {
   font-family: var(--font-ui);
   font-size: var(--text-xs);
-  line-height: var(--leading-tight);
-  color: var(--color-text-muted);
+  line-height: 18px;
+  color: var(--color-text-faint);
 }
 .ui-radio-card__detail:empty { display: none; }
 .ui-radio-card__detail {
-  padding: 0 var(--space-3) var(--space-3) calc(var(--space-3) + 16px + var(--space-3));
+  padding: var(--space-2) 14px var(--space-3) 40px;
   cursor: default;
 }
 </style>

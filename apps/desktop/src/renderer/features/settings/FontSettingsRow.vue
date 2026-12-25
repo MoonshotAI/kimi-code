@@ -93,6 +93,7 @@ function onOpen(event: MouseEvent): void {
     <template #trail>
       <span v-if="showSizeInput" class="fs-size" @click.stop>
         <NumberInput
+          size="sm"
           :model-value="prefs.size"
           :min="FONT_SIZE_MIN"
           :max="FONT_SIZE_MAX"
@@ -136,6 +137,7 @@ function onOpen(event: MouseEvent): void {
 .fs-chev {
   display: inline-flex;
   flex: none;
+  margin-left: calc(-1 * var(--space-1));
   color: var(--color-text-faint);
 }
 </style>

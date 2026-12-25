@@ -72,7 +72,7 @@ it('grows the real Settings dialog to fit a font page and handles Escape from it
   expect(document.querySelector('.settings-subpage')?.contains(back)).toBe(true);
   expect(document.querySelector('.settings-subpage-headline')?.firstElementChild).toBe(back);
   expect(document.querySelectorAll('.settings-subpage-back')).toHaveLength(1);
-  expect(back.textContent).toContain('Typefaces and Fonts');
+  expect(back.textContent).toContain('General');
   expect(document.querySelector('.settings-page-head')).toBeNull();
   expect(document.querySelector('.settings-tab-list [role="tab"][aria-selected="true"]')?.textContent?.trim()).toBe('General');
   await vi.waitFor(() => expect(dialog().style.height).toBe('960px'));

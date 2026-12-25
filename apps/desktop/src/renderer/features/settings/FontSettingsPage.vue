@@ -399,7 +399,7 @@ const onSize = useFontSizePref(props.target, props.sourcePanel);
 
 <template>
   <SettingsSubpage
-    :parent-title="t('settings.fonts')"
+    :parent-title="t('settings.tabs.general')"
     :title="t(FONT_TITLE_KEYS[target])"
     :description="t(FONT_HINT_KEYS[target])"
     fit
@@ -411,6 +411,7 @@ const onSize = useFontSizePref(props.target, props.sourcePanel);
         <span class="fs-flabel">{{ t('settings.fontBaseSize') }}</span>
         <span class="fs-control fs-control--narrow">
           <NumberInput
+            size="sm"
             :model-value="prefs.size"
             :min="FONT_SIZE_MIN"
             :max="FONT_SIZE_MAX"
@@ -431,7 +432,7 @@ const onSize = useFontSizePref(props.target, props.sourcePanel);
           <IconButton
             v-if="option.value === 'custom'"
             class="fs-fallback-info"
-            size="sm"
+            size="inline"
             :label="t('settings.fontFamilyHintFull')"
             :tooltip="t('settings.fontFamilyHintFull')"
             @click.stop
@@ -600,10 +601,12 @@ const onSize = useFontSizePref(props.target, props.sourcePanel);
   white-space: nowrap;
 }
 .fs-section-label {
-  margin-top: var(--space-3);
-  font-size: var(--text-xs);
-  line-height: var(--leading-tight);
-  color: var(--color-text-muted);
+  margin-top: var(--space-6);
+  margin-bottom: var(--space-2);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-medium);
+  line-height: var(--space-6);
+  color: var(--color-text);
 }
 .fs-custom {
   display: flex;
@@ -614,6 +617,7 @@ const onSize = useFontSizePref(props.target, props.sourcePanel);
 }
 .fs-control { display: flex; flex-direction: column; width: 240px; max-width: 50vw; flex: none; }
 .fs-control--narrow { width: 110px; }
+.fs-fallback-info { color: var(--color-text-faint); }
 
 .fs-combo { position: relative; }
 .fs-tokens {
