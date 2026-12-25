@@ -194,7 +194,9 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
       loaded: true,
       loading: false,
       error: null,
+      errorKind: null,
       catalogError: null,
+      catalogErrorKind: null,
       unsupported: false,
       capabilitiesUnsupported: false,
       capabilitiesLoadFailed: false,
@@ -856,5 +858,190 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
     const tabFavicon = host!.querySelector<HTMLImageElement>('img.panel-tab-favicon');
     expect(tabFavicon).not.toBeNull();
     expect(tabFavicon?.getAttribute('src')).toBe(svgDataUri);
+  });
+
+  it('implements Scheme B row layout: places .ext-reveal controls before persistent controls, hides EnableSwitch for needsInitialApproval with Authorize & enable, and intercepts EnableSwitch on disabled incremental pending plugins', async () => {
+    const initialUnapprovedSummary: AppPluginSummary = {
+      id: 'first-proc',
+      displayName: 'First Proc',
+      version: '0.1.0',
+      enabled: false,
+      state: 'ok',
+      skillCount: 0,
+      mcpServerCount: 1,
+      enabledMcpServerCount: 1,
+      hookCount: 0,
+      commandCount: 0,
+      hasErrors: false,
+      source: 'local-path',
+      origin: 'custom',
+      installedAt: '2026-12-23T00:00:00.000Z',
+      originalSource: '/tmp/first-proc',
+      trustLevel: 'local-process',
+      ui: {
+        apiVersion: 1,
+        main: './dist/index.js',
+        entryPath: 'dist/index.js',
+        trustLevel: 'local-process',
+        pages: [{ id: 'home', title: 'First Proc' }],
+        permissions: { scopes: ['session:read'] },
+      },
+      uiGovernance: {
+        pluginId: 'first-proc',
+        trustLevel: 'local-process',
+        localProcessTrusted: false,
+        declaredPermissions: { scopes: ['session:read'] },
+        grantedPermissions: { scopes: ['session:read'] },
+        pendingPermissions: {},
+        hasPendingPermissions: true,
+        disabledCapabilities: [],
+        effectivePermissions: { scopes: ['session:read'] },
+        scopeMode: 'all',
+        enabledWorkspaceIds: [],
+        settingsSchema: [],
+        settings: {},
+        secretSetKeys: [],
+        dataDirBytes: 0,
+      },
+    };
+
+    const rowState = reactive<{ row: PluginViewModel }>({
+      row: {
+        id: 'first-proc',
+        installId: 'first-proc',
+        installedPlugin: initialUnapprovedSummary,
+        capabilityRequired: false,
+        capabilityUnavailable: false,
+        cloudOnly: false,
+        official: false,
+        displayName: 'First Proc',
+        updateAvailable: false,
+      },
+    });
+
+    fakes.approvePendingPermissions.mockImplementation(async (_id: string, opts?: { localProcessTrusted?: boolean }) => {
+      const nextGov: AppPluginUiGovernance = {
+        ...initialUnapprovedSummary.uiGovernance!,
+        localProcessTrusted: opts?.localProcessTrusted === true,
+        hasPendingPermissions: false,
+      };
+      rowState.row = {
+        ...rowState.row,
+        installedPlugin: {
+          ...rowState.row.installedPlugin!,
+          uiGovernance: nextGov,
+        },
+      };
+      return nextGov;
+    });
+    fakes.setEnabled.mockImplementation(async (_id: string, enabled: boolean) => {
+      rowState.row = {
+        ...rowState.row,
+        installedPlugin: {
+          ...rowState.row.installedPlugin!,
+          enabled,
+        },
+      };
+    });
+
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    const i18n = createKimiI18n('en');
+    app = createApp({
+      render: () => h(PluginActions, { row: rowState.row, surface: 'installed' }),
+    });
+    app.use(i18n);
+    app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
+    app.mount(host);
+    await settle();
+
+    const actionsContainer = host.querySelector('.plugin-actions')!;
+    const children = Array.from(actionsContainer.children);
+    const revealIndices = children
+      .map((el, idx) => (el.classList.contains('ext-reveal') ? idx : -1))
+      .filter((idx) => idx >= 0);
+    const authorizeSlotIndex = children.findIndex((el) =>
+      el.querySelector('[data-testid="plugin-row-authorize-btn"]') !== null,
+    );
+    expect(revealIndices.length).toBe(2);
+    expect(Math.max(...revealIndices)).toBeLessThan(authorizeSlotIndex);
+
+    expect(host.querySelector('[role="switch"]')).toBeNull();
+    const authAndEnableBtn = host.querySelector<HTMLButtonElement>(
+      '[data-testid="plugin-row-authorize-btn"]',
+    )!;
+    expect(authAndEnableBtn.textContent?.trim()).toBe('Authorize & enable');
+
+    authAndEnableBtn.click();
+    await settle();
+
+    const checkbox =
+      document.body.querySelector<HTMLInputElement>(
+        '[data-testid="plugin-local-process-checkbox"] input[type="checkbox"]',
+      ) ?? document.body.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(checkbox).not.toBeNull();
+    checkbox!.click();
+    await settle();
+
+    const confirmBtn = document.body.querySelector<HTMLButtonElement>(
+      '[data-testid="plugin-permission-confirm"]',
+    )!;
+    expect(confirmBtn.textContent?.trim()).toBe('Authorize & enable');
+    confirmBtn.click();
+    await settle();
+
+    expect(fakes.approvePendingPermissions).toHaveBeenCalledWith('first-proc', {
+      localProcessTrusted: true,
+    });
+    expect(fakes.setEnabled).toHaveBeenCalledWith('first-proc', true);
+    expect(host.querySelector('[data-testid="plugin-row-authorize-btn"]')).toBeNull();
+    const enabledSwitch = host.querySelector<HTMLButtonElement>('[role="switch"]');
+    expect(enabledSwitch).not.toBeNull();
+    expect(enabledSwitch?.getAttribute('aria-checked')).toBe('true');
+
+    rowState.row = {
+      ...rowState.row,
+      installedPlugin: {
+        ...rowState.row.installedPlugin!,
+        trustLevel: 'sandbox',
+        enabled: true,
+        uiGovernance: {
+          ...rowState.row.installedPlugin!.uiGovernance!,
+          trustLevel: 'sandbox',
+          localProcessTrusted: true,
+          declaredPermissions: { scopes: ['session:read', 'workspace:read'] },
+          grantedPermissions: { scopes: ['session:read'] },
+          pendingPermissions: { scopes: ['workspace:read'] },
+          hasPendingPermissions: true,
+        },
+      },
+    };
+    await settle();
+
+    const deltaBtn = host.querySelector<HTMLButtonElement>(
+      '[data-testid="plugin-row-authorize-btn"]',
+    );
+    expect(deltaBtn?.textContent?.trim()).toBe('Authorize');
+    expect(host.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true');
+
+    rowState.row = {
+      ...rowState.row,
+      installedPlugin: {
+        ...rowState.row.installedPlugin!,
+        enabled: false,
+      },
+    };
+    await settle();
+
+    expect(host.querySelector('[data-testid="plugin-row-authorize-btn"]')).toBeNull();
+    const disabledSwitch = host.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    expect(disabledSwitch.getAttribute('aria-checked')).toBe('false');
+
+    fakes.setEnabled.mockClear();
+    disabledSwitch.click();
+    await settle();
+
+    expect(fakes.setEnabled).not.toHaveBeenCalled();
+    expect(document.body.querySelector('.plugin-permission-dialog')).not.toBeNull();
   });
 });

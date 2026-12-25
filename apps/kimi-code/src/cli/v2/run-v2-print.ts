@@ -6,9 +6,11 @@ import {
   IAgentGoalService,
   IAgentLifecycleService,
   IAgentLoopService,
+  ISessionAdditionalDirs,
   IAgentPermissionModeService,
   IAgentPlanService,
   IAgentTaskService,
+  IAppendLogStore,
   IAuthSummaryService,
   IBootstrapService,
   IConfigService,
@@ -18,6 +20,7 @@ import {
   IOAuthToolkit,
   IProjectAliases,
   IProjectService,
+  ISessionContext,
   ISessionIndex,
   ISessionManager,
   ISessionRunGate,
@@ -169,6 +172,8 @@ export async function runV2Print(
   let quiesceAgents = async (): Promise<void> => {};
   let releaseQuiescence: (() => void) | undefined;
   let flushWires = async (): Promise<void> => {};
+  let sessionJournalScope = '';
+  let journalFlushFailed = false;
   let removeTerminationCleanup: (() => void) | undefined;
   let cleanupPromise: Promise<void> | undefined;
   let telemetryService: ITelemetryService | undefined;
@@ -181,13 +186,23 @@ export async function runV2Print(
       } finally {
         try {
           await Promise.all([
-            raceWithTimeout(flushWires(), CLI_SHUTDOWN_TIMEOUT_MS).catch(() => {}),
+            raceWithTimeout(flushWires(), CLI_SHUTDOWN_TIMEOUT_MS).catch(() => {
+              journalFlushFailed = true;
+            }),
             telemetryService !== undefined
               ? raceWithTimeout(telemetryService.shutdown(), CLI_SHUTDOWN_TIMEOUT_MS)
               : Promise.resolve(),
             shutdownTelemetry({ timeoutMs: CLI_SHUTDOWN_TIMEOUT_MS }).catch(() => {}),
           ]);
+          const appendLogs = services.get(IAppendLogStore);
           await client.close();
+          const unsavedCount = sessionJournalScope === '' ? 0 : appendLogs.unflushedCount(sessionJournalScope);
+          if (journalFlushFailed || unsavedCount > 0) {
+            stderr.write(
+              'Error: Session history was not fully saved. Some journal records could not be written to disk.\n',
+            );
+            if (!process.exitCode) process.exitCode = 1;
+          }
         } finally {
           releaseQuiescence?.();
         }
@@ -206,7 +221,7 @@ export async function runV2Print(
     telemetryService = services.get(ITelemetryService);
     if (telemetryEnabled) {
       const oauth = services.get(IOAuthService);
-      const getIdentity = () => oauth.getTelemetryIdentity();
+      const getIdentity = () => oauth.resolveIdentity();
       const appender = createCloudAppender(services, {
         deviceId,
         appName: CLI_USER_AGENT_PRODUCT,
@@ -268,6 +283,7 @@ export async function runV2Print(
       releaseQuiescence = await quiesceSessionAgents(resolved.session, resolved.agent);
     };
     flushWires = () => flushSessionWires(resolved.session, resolved.agent);
+    sessionJournalScope = `${resolved.session.accessor.get(ISessionContext).scope('agents')}/`;
 
     telemetryService.setContext({ session_id: resolved.session.id, model: resolved.telemetryModel });
     setTelemetryContext({ sessionId: resolved.session.id });
@@ -445,10 +461,14 @@ async function resolveNativeSession(
   }
 
   const resumeById = async (id: string): Promise<ISessionScopeHandle> => {
-    const session = await resumeSessionById(services, id);
+    const session = await resumeSessionById(services, id, {
+      additionalDirs: resolveAdditionalDirs(opts.addDirs, workDir),
+    });
     if (session === undefined) {
       throw new Error(`Session "${id}" not found.`);
     }
+    const { missingWarning } = session.accessor.get(ISessionAdditionalDirs);
+    if (missingWarning !== undefined) stderr.write(`Warning: ${missingWarning}\n`);
     return session;
   };
 
@@ -803,7 +823,8 @@ async function runNativeGoalTurn(
       } else {
         stderr.write(`${formatGoalSummaryText(snapshot)}\n`);
       }
-      if (snapshot !== null && snapshot.status !== 'complete') {
+      const failedWhileActive = turnError !== undefined && snapshot?.status === 'active';
+      if (snapshot !== null && snapshot.status !== 'complete' && !failedWhileActive) {
         process.exitCode = goalExitCode(snapshot.status);
       }
     }
@@ -1143,11 +1164,14 @@ async function flushSessionWires(
   session: ISessionScopeHandle,
   mainAgent: IAgentScopeHandle,
 ): Promise<void> {
-  await Promise.allSettled(
+  const results = await Promise.allSettled(
     collectSessionAgentHandles(session, mainAgent).map((handle) =>
       handle.accessor.get(IEventDispatcher).flush(),
     ),
   );
+  for (const result of results) {
+    if (result.status === 'rejected') throw result.reason;
+  }
 }
 
 async function drainBackgroundTasks(

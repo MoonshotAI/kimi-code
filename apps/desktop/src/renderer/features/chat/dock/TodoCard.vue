@@ -71,8 +71,7 @@ const { t } = useI18n();
 }
 .tc-empty-ico { width: var(--p-empty-ico); height: var(--p-empty-ico); color: var(--color-line-strong); }
 
-@media (max-width: 640px) {
-  .todo-card { font-size: var(--text-lg); }
-  .tc-row { padding: var(--space-2) var(--space-3); }
+@media (max-width: 640px), (hover: none) {
+  .todo-card { gap: var(--space-2); }
 }
 </style>

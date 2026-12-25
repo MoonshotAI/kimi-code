@@ -785,6 +785,115 @@ describe('handleGoalCommand', () => {
     expect(host.showError).not.toHaveBeenCalled();
   });
 
+  it('cancelling with no goal shows a friendly status, not an error', async () => {
+    session.cancelGoal.mockRejectedValueOnce(new KimiError(ErrorCodes.GOAL_NOT_FOUND, 'No current goal'));
+    await handleGoalCommand(host, 'cancel');
+    expect(host.showStatus).toHaveBeenCalledWith('No goal to cancel.');
+    expect(host.showError).not.toHaveBeenCalled();
+    expect(host.showNotice).not.toHaveBeenCalled();
+  });
+
+  it.each(['pause', 'resume', 'cancel'] as const)('says why /goal %s failed, and does not claim it worked', async (action) => {
+    session[`${action}Goal`].mockRejectedValueOnce(new Error('the disk is full'));
+
+    await handleGoalCommand(host, action);
+
+    expect(host.showError).toHaveBeenCalledExactlyOnceWith('the disk is full');
+    expect(host.showStatus).not.toHaveBeenCalled();
+    expect(host.showNotice).not.toHaveBeenCalled();
+  });
+
+  it('says why an upcoming goal was not queued', async () => {
+    session.getGoal.mockRejectedValueOnce(new Error('not reachable'));
+    await handleGoalCommand(host, 'next Write tests');
+    expect(host.showError).toHaveBeenLastCalledWith('Failed to inspect current goal: not reachable');
+    expect(appendGoalQueueItem).not.toHaveBeenCalled();
+
+    session.getGoal.mockResolvedValueOnce({ goal: fakeSnapshot() });
+    vi.mocked(appendGoalQueueItem).mockRejectedValueOnce(new Error('the disk is full'));
+    await handleGoalCommand(host, 'next Write tests');
+    expect(host.showError).toHaveBeenLastCalledWith('the disk is full');
+
+    expect(session.createGoal).not.toHaveBeenCalled();
+    expect(host.state.transcriptContainer.addChild).not.toHaveBeenCalled();
+  });
+
+  it('does not start a goal when the chosen permission mode could not be set', async () => {
+    const { host: manualHost, session: s } = makeHost({ permissionMode: 'manual' });
+    s.setPermission.mockRejectedValueOnce(new Error('not reachable'));
+
+    await handleGoalCommand(manualHost, 'Ship feature X');
+    mountedPicker(manualHost).handleInput(ENTER);
+
+    await vi.waitFor(() => {
+      expect(manualHost.showError).toHaveBeenCalledWith('Failed to set permission mode: not reachable');
+    });
+    expect(s.createGoal).not.toHaveBeenCalled();
+    expect(manualHost.sendNormalUserInput).not.toHaveBeenCalled();
+    expect(manualHost.state.appState.permissionMode).toBe('manual');
+  });
+
+  it('shows the current goal', async () => {
+    session.getGoal.mockResolvedValueOnce({ goal: { ...fakeSnapshot(), objective: 'Ship feature X' } });
+
+    await handleGoalCommand(host, 'status');
+
+    const [message] = vi.mocked(host.state.transcriptContainer.addChild).mock.calls[0] ?? [];
+    expect(stripAnsi(message?.render(100).join('\n') ?? '')).toContain('Ship feature X');
+    expect(host.showStatus).not.toHaveBeenCalled();
+  });
+
+  it('goes back to the list of upcoming goals when an edit is left, impossible or fails', async () => {
+    const list = async (times: number) => {
+      await vi.waitFor(() => { expect(host.mountEditorReplacement).toHaveBeenCalledTimes(times); });
+      return latestMountedPicker(host);
+    };
+    await handleGoalCommand(host, 'next manage');
+    (await list(1)).handleInput(DOWN);
+    (await list(1)).handleInput('e');
+    (await list(2)).handleInput(ESCAPE);
+    const reopened = await list(3);
+    expect(stripAnsi(reopened.render(100).join('\n'))).toMatch(/❯.*Second queued goal/);
+    expect(updateGoalQueueItem).not.toHaveBeenCalled();
+
+    vi.mocked(updateGoalQueueItem).mockRejectedValueOnce(new Error('the disk is full'));
+    reopened.handleInput('e');
+    (await list(4)).handleInput(ENTER);
+    await vi.waitFor(() => {
+      expect(host.showError).toHaveBeenLastCalledWith('Failed to update upcoming goal: the disk is full');
+    });
+
+    vi.mocked(readGoalQueue).mockResolvedValueOnce({ goals: [] } as never);
+    reopened.handleInput('e');
+    expect(await list(5)).not.toBe(reopened);
+    expect(host.showStatus).toHaveBeenCalledWith('Queued goal no longer exists.');
+    (await list(5)).handleInput(ESCAPE);
+    expect(host.restoreEditor).toHaveBeenCalledOnce();
+  });
+
+  it('says why the upcoming goals could not be read or changed', async () => {
+    vi.mocked(readGoalQueue).mockRejectedValueOnce(new Error('not reachable'));
+    await handleGoalCommand(host, 'next manage');
+    expect(host.showError).toHaveBeenLastCalledWith('Failed to load upcoming goals: not reachable');
+    expect(host.mountEditorReplacement).not.toHaveBeenCalled();
+
+    await handleGoalCommand(host, 'next manage');
+    vi.mocked(removeGoalQueueItem).mockRejectedValueOnce(new Error('the disk is full'));
+    const manager = mountedPicker(host);
+    manager.handleInput('d');
+    await vi.waitFor(() => {
+      expect(host.showError).toHaveBeenLastCalledWith('Failed to update upcoming goals: the disk is full');
+    });
+    expect(stripAnsi(manager.render(100).join('\n'))).toContain('First queued goal');
+
+    vi.mocked(readGoalQueue).mockRejectedValueOnce(new Error('not reachable'));
+    manager.handleInput('e');
+    await vi.waitFor(() => {
+      expect(host.showError).toHaveBeenLastCalledWith('Failed to load upcoming goals: not reachable');
+    });
+    expect(host.mountEditorReplacement).toHaveBeenCalledOnce();
+  });
+
   it('`replace` with no objective is a hint (status), not an error', async () => {
     await handleGoalCommand(host, 'replace');
     expect(host.showStatus).toHaveBeenCalledWith(expect.stringContaining('Provide a goal objective'));

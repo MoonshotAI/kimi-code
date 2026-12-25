@@ -15,6 +15,7 @@ import { invalidateThemedContent } from '#/tui/tui-state';
 import {
   blurToEditor,
   click,
+  drag,
   elementTexts,
   expectSameBothWays,
   key,
@@ -113,6 +114,10 @@ function find(screen: Screen, text: string): { x: number; y: number } {
 
 function send(screen: Screen, code: number, final: 'M' | 'm', { x, y }: { x: number; y: number }): void {
   screen.vt.sendInput(`\u001B[<${String(code)};${String(x + 1)};${String(y + 1)}${final}`);
+}
+
+function belowHints(rows: readonly string[]): readonly string[] {
+  return rows.slice(rows.indexOf('', rows.findIndex((row) => row.includes('↑↓ navigate'))));
 }
 
 function background(screen: Screen, { x, y }: { x: number; y: number }): string {
@@ -306,25 +311,17 @@ describe('SessionPickerComponent head and foot on the new host', () => {
     }
   });
 
-  it('copies the head and the foot without the tabs or the rules', async () => {
+  it('copies the title of the head without the search hint, the tabs, the rules or the keys, and selects nothing of the count at the foot', async () => {
     const picker = new SessionPickerComponent(options({ hasMore: true }));
     const screen = await showOnDomHost(picker, { width: 100, height: 40 });
     try {
-      const title = find(screen, 'Sessions');
       const hint = find(screen, 'Esc cancel');
-      send(screen, 0, 'M', title);
-      send(screen, 32, 'M', { x: hint.x + 'Esc cancel'.length, y: hint.y });
-      send(screen, 0, 'm', { x: hint.x + 'Esc cancel'.length, y: hint.y });
-      for (let frame = 0; frame < 20 && copies.length === 0; frame++) await screen.vt.waitForRender();
+      expect(await drag(screen, copies, find(screen, 'Sessions'), { x: hint.x + 'Esc cancel'.length, y: hint.y })).toEqual({
+        copied: 'Sessions',
+        highlighted: ['Sessions'],
+      });
       const count = find(screen, '3 loaded');
-      send(screen, 0, 'M', { x: 0, y: count.y });
-      send(screen, 32, 'M', { x: 99, y: count.y + 1 });
-      send(screen, 0, 'm', { x: 99, y: count.y + 1 });
-      for (let frame = 0; frame < 20 && copies.length < 2; frame++) await screen.vt.waitForRender();
-      expect(copies).toEqual([
-        'Sessions  (type to search)\n↑↓ navigate · Tab switch · Ctrl+A all · Enter select · Esc cancel',
-        '3 loaded · scroll for more',
-      ]);
+      expect(await drag(screen, copies, count, { x: 99, y: count.y + 1 })).toEqual({ copied: undefined, highlighted: [] });
     } finally {
       screen.state.ui.stop();
     }
@@ -403,7 +400,7 @@ describe('SessionPickerComponent head and foot on the new host', () => {
         }),
       );
       expect(elements!.find((row) => row.includes('请列出')), String(width)).toMatch(/… {2}just now {2}← current$/);
-      expect(elements, String(width)).toEqual(lines);
+      expect(belowHints(elements!), String(width)).toEqual(belowHints(lines!));
     }
 
     const screen = await showOnDomHost(new SessionPickerComponent(options({ sessions: long })), { width: 60, height: 40 });

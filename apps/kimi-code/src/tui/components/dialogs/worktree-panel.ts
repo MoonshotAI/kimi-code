@@ -32,6 +32,8 @@ import {
   choiceLine,
   fadeUnlessFocused,
   indented,
+  multiLine,
+  ONE_ROW,
   PointerPressTracker,
   ruledFoot,
   ruledHead,
@@ -40,6 +42,7 @@ import {
   singleLine,
   span,
 } from './dialog-elements';
+import { HintRow, inlineHint, KeyHints, lineWithHints } from './key-hints';
 import { truncatePathLeft } from './session-picker';
 
 export type WorktreePanelRow =
@@ -57,6 +60,7 @@ export type WorktreeRow = Extract<WorktreePanelRow, { readonly kind: 'worktree' 
 export interface WorktreePanelNotice {
   readonly text: string;
   readonly tone: ColorToken;
+  readonly hint?: string;
 }
 
 export interface WorktreePanelOptions {
@@ -72,7 +76,11 @@ export interface WorktreePanelOptions {
 
 const HINT = '↑↓ navigate · Enter open · Ctrl+N new · Ctrl+X delete · Esc cancel';
 const SEARCH_HINT = '  (type to search)';
-const MISSING_NOTICE = "This worktree's directory is missing. Press Ctrl+X to remove the git record.";
+const MISSING_NOTICE: WorktreePanelNotice = {
+  text: "This worktree's directory is missing.",
+  tone: 'warning',
+  hint: 'Press Ctrl+X to remove the git record.',
+};
 const SOURCE_DELETE_NOTICE = "You can't delete the source checkout.";
 const CURRENT_DELETE_NOTICE = "You're in this worktree. Leave it first, or exit Kimi Code to clean it up.";
 const CURRENT_EXTERNAL_DELETE_NOTICE = "You're in this worktree. Switch to another checkout first.";
@@ -98,7 +106,7 @@ export function suggestWorktreeName(query: string): string | undefined {
 interface HeadElements {
   readonly box: Box;
   readonly searchHint: Span;
-  readonly hint: TextBlock;
+  readonly hint: KeyHints;
   readonly notice: Box;
   readonly search: Box;
   readonly query: Span;
@@ -108,7 +116,7 @@ interface HeadElements {
 interface FootElements {
   readonly box: Box;
   readonly status: Box;
-  readonly count: TextBlock;
+  readonly count: HintRow;
 }
 
 interface BodyRowElements {
@@ -296,21 +304,21 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
   }
 
   private headElement(): Box {
-    const searchHint = span(SEARCH_HINT, { color: themeColor('textMuted') });
+    const searchHint = inlineHint(SEARCH_HINT, { color: themeColor('textMuted') });
     const title = singleLine('');
     title.append(
       span('Worktrees', { color: themeColor('primary'), bold: true }),
       span(`  ${this.opts.repoName}`, { color: themeColor('textMuted') }),
       searchHint,
     );
-    const hint = singleLine('', { color: themeColor('textMuted') });
+    const hint = new KeyHints('textMuted', { paddingLeft: 1 });
     const query = span('', { color: themeColor('text') });
     const searchLine = singleLine('');
     searchLine.append(span('Search: ', { color: themeColor('primary') }), query);
     const search = indented(1, searchLine);
     const notice = new Box();
     const box = ruledHead();
-    box.append(indented(1, title), indented(1, hint), notice, blankRow(), search);
+    box.append(lineWithHints(title, { paddingLeft: 1 }), hint.element, notice, blankRow(), search);
     this.head = { box, searchHint, hint, notice, search, query, shownNotice: undefined };
     this.updateParts();
     return box;
@@ -395,10 +403,10 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
       invalidate: () => {},
     });
     Object.assign(path.style, { flexBasis: 0, flexGrow: 1 });
-    const count = singleLine('', { color: themeColor('textMuted'), flexShrink: 0 });
+    const count = new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }, { flexShrink: 0 });
     const status = new Box();
     Object.assign(status.style, { flexDirection: 'row', gap: 2, paddingLeft: 1, paddingRight: 1 });
-    status.append(path, count);
+    status.append(path, count.element);
     const box = ruledFoot();
     box.append(blankRow(), status);
     this.foot = { box, status, count };
@@ -412,7 +420,7 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
     const view = this.list.view();
     if (head !== undefined) {
       head.searchHint.hidden = view.query.length > 0;
-      head.hint.textContent = hintText(view.query);
+      head.hint.text = hintText(view.query);
       head.search.hidden = view.query.length === 0;
       head.query.textContent = view.query;
       if (head.shownNotice !== this.notice) {
@@ -426,8 +434,8 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
     }
     if (foot !== undefined) {
       const count = this.counterText(view);
-      foot.count.textContent = count;
-      foot.count.hidden = count === '';
+      foot.count.text = count;
+      foot.count.element.hidden = count === '';
       foot.status.hidden = count === '' && view.items[view.selectedIndex] === undefined;
       fadeUnlessFocused(foot.box, this.focused);
     }
@@ -510,7 +518,7 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
       currentTheme.fg('textMuted', ` ${hint}`),
     ];
     if (this.notice !== undefined) {
-      for (const line of this.notice.text.split('\n')) {
+      for (const line of noticeText(this.notice).split('\n')) {
         lines.push(currentTheme.fg(this.notice.tone, ` ${line}`));
       }
     }
@@ -632,7 +640,7 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
     if (row.current) {
       this.opts.onCancel();
     } else if (row.kind === 'worktree' && row.worktree.missing) {
-      this.notice = { text: MISSING_NOTICE, tone: 'warning' };
+      this.notice = MISSING_NOTICE;
     } else {
       this.opts.onOpen(row);
     }
@@ -656,11 +664,20 @@ function hintText(query: string): string {
   return query.length > 0 ? `Backspace clear · ${HINT}` : HINT;
 }
 
+function noticeText({ text, hint }: WorktreePanelNotice): string {
+  return hint === undefined ? text : `${text} ${hint}`;
+}
+
 function noticeRows(notice: WorktreePanelNotice | undefined): Box[] {
   if (notice === undefined) return [];
-  return notice.text
-    .split('\n')
-    .map((line) => (line === '' ? blankRow() : indented(1, singleLine(line, { color: themeColor(notice.tone) }))));
+  const lines = notice.text.split('\n');
+  return lines.map((line, index) => {
+    if (line === '') return blankRow();
+    const block = multiLine(line, { color: themeColor(notice.tone) });
+    if (notice.hint === undefined || index < lines.length - 1) return indented(1, block);
+    block.append(inlineHint(` ${notice.hint}`));
+    return lineWithHints(block, { paddingLeft: 1 });
+  });
 }
 
 function rowName(row: WorktreePanelRow, repoName: string): string {

@@ -14,7 +14,7 @@ const {
   markFirstLaunchReportedMock,
 } = vi.hoisted(() => ({
   createCloudAppenderMock: vi.fn(),
-  logMock: { info: vi.fn(), error: vi.fn() },
+  logMock: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
   systemMetricsMock: { start: vi.fn(), stop: vi.fn() },
   nativeThemeMock: { shouldUseDarkColors: false },
   resolveKimiHomeMock: vi.fn((): string => '/tmp/kimi-telemetry-test'),
@@ -23,7 +23,7 @@ const {
 }));
 
 vi.mock('electron', () => ({ nativeTheme: nativeThemeMock }));
-vi.mock('@moonshot-ai/kimi-code-sdk', () => ({ resolveKimiHome: resolveKimiHomeMock }));
+vi.mock('@moonshot-ai/agent-core-v2/app/bootstrap/bootstrap', () => ({ resolveKimiHome: resolveKimiHomeMock }));
 vi.mock('@moonshot-ai/agent-core-v2', () => ({
   createCloudAppender: createCloudAppenderMock,
   IConfigService: 'IConfigService',
@@ -43,10 +43,11 @@ vi.mock('../../../src/main/app/ui-state', () => ({
 
 import {
   daysSince,
-  isTelemetryConsentEnabled,
   resetDaysSinceInstallCacheForTests,
   wireDesktopTelemetry,
+  type DesktopTelemetryEngine,
 } from '../../../src/main/diagnostics/telemetry';
+import { isTelemetryConsentEnabled, wireEngineTelemetry } from '../../../src/engine/telemetry';
 import {
   setDesktopTrackImpl,
   setRuntimeLocale,
@@ -54,6 +55,13 @@ import {
 } from '../../../src/main/diagnostics/track';
 
 const EXISTING_DEVICE = { deviceId: 'device-1' } as const;
+
+function engineOf(core: unknown): DesktopTelemetryEngine {
+  return {
+    wireTelemetry: (options) => wireEngineTelemetry(core as never, logMock, options),
+    sessionCount: () => Promise.resolve(0),
+  };
+}
 
 function makeCore(configValue: unknown, opts: { getThrows?: boolean } = {}) {
   const configService = {
@@ -70,7 +78,7 @@ function makeCore(configValue: unknown, opts: { getThrows?: boolean } = {}) {
     shutdown: vi.fn().mockResolvedValue(undefined),
   };
   const auth = { getCachedAccessToken: vi.fn().mockResolvedValue('tok-1') };
-  const oauth = { getTelemetryIdentity: vi.fn().mockResolvedValue(null) };
+  const oauth = { resolveIdentity: vi.fn().mockResolvedValue(null) };
   const services: Record<string, unknown> = {
     IConfigService: configService,
     ITelemetryService: telemetryService,
@@ -133,7 +141,7 @@ describe('wireDesktopTelemetry', () => {
 
   it('returns null without touching the telemetry service when config opts out', async () => {
     const { core, telemetryService } = makeCore(false);
-    const handle = await wireDesktopTelemetry(core as never, EXISTING_DEVICE);
+    const handle = await wireDesktopTelemetry(engineOf(core), EXISTING_DEVICE);
     expect(handle).toBeNull();
     expect(telemetryService.addAppender).not.toHaveBeenCalled();
     expect(createCloudAppenderMock).not.toHaveBeenCalled();
@@ -143,7 +151,7 @@ describe('wireDesktopTelemetry', () => {
   it('returns null when KIMI_DISABLE_TELEMETRY is truthy', async () => {
     vi.stubEnv('KIMI_DISABLE_TELEMETRY', 'yes');
     const { core, telemetryService } = makeCore(undefined);
-    const handle = await wireDesktopTelemetry(core as never, EXISTING_DEVICE);
+    const handle = await wireDesktopTelemetry(engineOf(core), EXISTING_DEVICE);
     expect(handle).toBeNull();
     expect(telemetryService.addAppender).not.toHaveBeenCalled();
   });
@@ -152,9 +160,9 @@ describe('wireDesktopTelemetry', () => {
     const appender = makeAppender();
     createCloudAppenderMock.mockReturnValue(appender);
     const { core, telemetryService, auth, oauth } = makeCore(undefined);
-    oauth.getTelemetryIdentity.mockResolvedValue({ businessId: 'biz_1' });
+    oauth.resolveIdentity.mockResolvedValue({ businessId: 'biz_1' });
 
-    const handle = await wireDesktopTelemetry(core as never, EXISTING_DEVICE);
+    const handle = await wireDesktopTelemetry(engineOf(core), EXISTING_DEVICE);
 
     expect(handle).not.toBeNull();
     expect(createCloudAppenderMock).toHaveBeenCalledOnce();
@@ -181,7 +189,7 @@ describe('wireDesktopTelemetry', () => {
     const { core, auth } = makeCore(undefined);
     auth.getCachedAccessToken.mockResolvedValue(undefined);
 
-    await wireDesktopTelemetry(core as never, EXISTING_DEVICE);
+    await wireDesktopTelemetry(engineOf(core), EXISTING_DEVICE);
     const host = createCloudAppenderMock.mock.calls[0]![1];
     await expect(host.getAccessToken()).resolves.toBeNull();
   });
@@ -192,7 +200,7 @@ describe('wireDesktopTelemetry', () => {
     const { core, telemetryService } = makeCore(undefined);
     shouldReportFirstLaunchMock.mockReturnValue(true);
 
-    await wireDesktopTelemetry(core as never, { deviceId: 'device-new' });
+    await wireDesktopTelemetry(engineOf(core), { deviceId: 'device-new' });
 
     expect(telemetryService.track2).toHaveBeenCalledWith('first_launch');
     expect(telemetryService.addAppender.mock.invocationCallOrder[0]).toBeLessThan(
@@ -209,7 +217,7 @@ describe('wireDesktopTelemetry', () => {
     createCloudAppenderMock.mockReturnValue(appender);
     const { core, telemetryService } = makeCore(undefined, { getThrows: true });
 
-    const handle = await wireDesktopTelemetry(core as never, EXISTING_DEVICE);
+    const handle = await wireDesktopTelemetry(engineOf(core), EXISTING_DEVICE);
     expect(handle).not.toBeNull();
     expect(telemetryService.addAppender).toHaveBeenCalledWith(appender);
   });
@@ -222,7 +230,7 @@ describe('wireDesktopTelemetry', () => {
         }),
       },
     };
-    const handle = await wireDesktopTelemetry(core as never, EXISTING_DEVICE);
+    const handle = await wireDesktopTelemetry(engineOf(core), EXISTING_DEVICE);
     expect(handle).toBeNull();
     expect(logMock.error).toHaveBeenCalledOnce();
   });
@@ -232,7 +240,7 @@ describe('wireDesktopTelemetry', () => {
     createCloudAppenderMock.mockReturnValue(appender);
     const { core, telemetryService } = makeCore(undefined);
 
-    const handle = await wireDesktopTelemetry(core as never, EXISTING_DEVICE);
+    const handle = await wireDesktopTelemetry(engineOf(core), EXISTING_DEVICE);
     expect(handle).not.toBeNull();
     await Promise.all([handle!.shutdown(), handle!.shutdown()]);
 
@@ -253,7 +261,7 @@ describe('wireDesktopTelemetry', () => {
       const { core, telemetryService } = makeCore(undefined);
       telemetryService.shutdown.mockReturnValue(new Promise<void>(() => {}));
 
-      const handle = await wireDesktopTelemetry(core as never, EXISTING_DEVICE);
+      const handle = await wireDesktopTelemetry(engineOf(core), EXISTING_DEVICE);
       expect(handle).not.toBeNull();
       let settled = false;
       const shutdownPromise = handle!.shutdown().then(() => {
@@ -313,7 +321,7 @@ describe('super properties injection', () => {
     const { core } = makeCore(undefined);
     setRuntimeLocale('zh');
 
-    const handle = await wireDesktopTelemetry(core as never, EXISTING_DEVICE);
+    const handle = await wireDesktopTelemetry(engineOf(core), EXISTING_DEVICE);
     expect(handle).not.toBeNull();
 
     trackDesktopEvent('window_lifecycle', { action: 'shown' });
@@ -352,7 +360,7 @@ describe('super properties injection', () => {
     const appender = wiredTrack();
     const { core } = makeCore(undefined);
 
-    const handle = await wireDesktopTelemetry(core as never, EXISTING_DEVICE);
+    const handle = await wireDesktopTelemetry(engineOf(core), EXISTING_DEVICE);
     expect(handle).not.toBeNull();
 
     trackDesktopEvent('session_busy_longtasks', {
@@ -384,7 +392,7 @@ describe('super properties injection', () => {
     const appender = wiredTrack();
     const { core } = makeCore(undefined);
 
-    const handle = await wireDesktopTelemetry(core as never, EXISTING_DEVICE);
+    const handle = await wireDesktopTelemetry(engineOf(core), EXISTING_DEVICE);
     expect(handle).not.toBeNull();
 
     trackDesktopEvent('global_shortcut_invoked', { action: 'summonApp' });
@@ -403,7 +411,7 @@ describe('super properties injection', () => {
     const { core } = makeCore(undefined);
     nativeThemeMock.shouldUseDarkColors = true;
 
-    const handle = await wireDesktopTelemetry(core as never, EXISTING_DEVICE);
+    const handle = await wireDesktopTelemetry(engineOf(core), EXISTING_DEVICE);
     setRuntimeLocale('en');
 
     trackDesktopEvent('global_shortcut_invoked', { action: 'summonApp' });

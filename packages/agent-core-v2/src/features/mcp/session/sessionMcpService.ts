@@ -131,6 +131,7 @@ export class SessionMcpService extends Disposable implements ISessionMcpService 
       await this.scheduleAcquire();
       await this.reconcileTail;
     });
+    this.view.trackInitialLoad(this.ready);
   }
 
   registerSource(source: McpSource): IDisposable {

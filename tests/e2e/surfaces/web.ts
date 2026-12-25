@@ -22,6 +22,8 @@ const SERVER_TERMINAL = { columns: 400, rows: 50 };
 const VIEWPORTS: Readonly<Record<WindowSize, { readonly width: number; readonly height: number }>> = {
   normal: { width: 1440, height: 900 },
   narrow: { width: 390, height: 844 },
+  tall: { width: 1440, height: 1200 },
+  small: { width: 1024, height: 720 },
 };
 
 interface WebLaunch {

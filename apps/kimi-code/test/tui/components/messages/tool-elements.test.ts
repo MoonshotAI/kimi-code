@@ -155,6 +155,15 @@ async function drag(vt: VirtualTerminal, from: Cell, to: Cell): Promise<string |
   return mocked.mock.calls.at(-1)?.[0];
 }
 
+function highlighted(vt: VirtualTerminal, row: number): string {
+  let text = '';
+  for (let x = 0; x < WIDTH; x++) {
+    const cell = vt.getCell(x, row);
+    if (cell.inverse) text += cell.chars;
+  }
+  return text;
+}
+
 function backgroundAt(vt: VirtualTerminal, [x, y]: Cell): string {
   const cell = vt.getCell(x, y);
   return `${String(cell.bgMode)}:${String(cell.bg)}`;
@@ -917,7 +926,7 @@ describe('native span links and group rows on the DOM host', () => {
     const readRow = rowOf(vt, `├ Read ${join('src', 'one.ts')}`);
     expect(readRow).toBeGreaterThan(summaryRow);
     const copied = await drag(vt, [0, readRow], [WIDTH - 1, detailRow]);
-    expect(copied).toBe('src/one.ts:1:export const one = 1;');
+    expect(copied).toBe(`${join('src', 'one.ts')}\none\nsrc/one.ts:1:export const one = 1;`);
 
     state.transcriptContainer.setPresentationOptions({
       fullscreen: true,
@@ -946,6 +955,265 @@ describe('native span links and group rows on the DOM host', () => {
       ['Bash echo row-detail', 'row-out-1', 'row-out-2', 'row-out-3', 'row-out-4'].join('\n'),
     );
     screen.stop();
+  });
+
+  it('copies only the targets of grouped tool rows, nothing of a collapsed summary, and opens a row on a click', async () => {
+    const { state, vt, screen } = await mount();
+    try {
+      state.transcriptContainer.setPresentationOptions({
+        fullscreen: true,
+        toolCallDensity: 'compact',
+        thinking: 'grouped',
+      });
+      addUser(state, 'u1', 'inspect files');
+      const read = (index: number, output: string, isError: boolean): ToolCallComponent =>
+        new ToolCallComponent(
+          { id: `sel-read-${String(index)}`, name: 'Read', args: { path: `/work/src/deep/file-${String(index)}.ts` } },
+          { tool_call_id: `sel-read-${String(index)}`, output, is_error: isError },
+          undefined,
+          '/work',
+        );
+      state.transcriptContainer.addChild(read(0, 'const zero = 0;', false));
+      state.transcriptContainer.addChild(read(1, 'no such file', true));
+      state.transcriptContainer.addChild(
+        new ToolCallComponent(
+          { id: 'sel-bash', name: 'Bash', args: { command: 'npm test' } },
+          { tool_call_id: 'sel-bash', output: 'all passed', is_error: false },
+          undefined,
+          '/work',
+        ),
+      );
+      addUser(state, 'u2', 'after group');
+      screen.renderNow();
+      await vt.flush();
+
+      const summary = rowOf(vt, 'Read 2 files, ran 1 command');
+      expect(await drag(vt, [0, summary], [WIDTH - 1, summary])).toBeUndefined();
+      expect(highlighted(vt, summary)).toBe('');
+      expect(await drag(vt, [0, rowOf(vt, 'inspect files')], [WIDTH - 1, rowOf(vt, 'after group')])).toBe(
+        ['inspect files', 'after group'].join('\n\n'),
+      );
+      expect(highlighted(vt, summary)).toBe('');
+
+      await click(vt, summary);
+      const zero = join('src', 'deep', 'file-0.ts');
+      const one = join('src', 'deep', 'file-1.ts');
+      const top = rowOf(vt, `├ Read ${zero}`);
+      expect(screenRows(vt).slice(top, top + 3).map((row) => row.slice(CHROME_GUTTER))).toEqual([
+        `├ Read ${zero}`,
+        `├ Read ${one} · failed`,
+        '└ Bash npm test',
+      ]);
+
+      const pathAt = CHROME_GUTTER + '├ Read '.length;
+      expect(await drag(vt, [0, top], [WIDTH - 1, top + 2])).toBe([zero, one, 'npm test'].join('\n'));
+      expect([top, top + 1, top + 2].map((row) => highlighted(vt, row))).toEqual([zero, one, 'npm test']);
+
+      expect(await drag(vt, [pathAt, top], [pathAt + zero.length - 1, top])).toBe(zero);
+      expect(rowOf(vt, 'const zero = 0;')).toBe(-1);
+
+      await click(vt, top + 1, pathAt + 2);
+      const detail = rowOf(vt, 'no such file');
+      expect(detail).toBeGreaterThan(top + 1);
+      expect(await drag(vt, [0, top + 1], [WIDTH - 1, detail])).toBe(`${one}\nno such file`);
+      await click(vt, top + 1, pathAt + 2);
+      expect(rowOf(vt, 'no such file')).toBe(-1);
+    } finally {
+      screen.stop();
+    }
+  });
+
+  it('copies only the target of a single-tool group title, collapsed or open, and toggles it on a click', async () => {
+    const { state, vt, screen } = await mount();
+    try {
+      state.transcriptContainer.setPresentationOptions({
+        fullscreen: true,
+        toolCallDensity: 'compact',
+        thinking: 'grouped',
+      });
+      addUser(state, 'u1', 'read one file');
+      state.transcriptContainer.addChild(
+        new ToolCallComponent(
+          { id: 'sel-only', name: 'Read', args: { path: '/work/src/only.ts' } },
+          { tool_call_id: 'sel-only', output: 'no such file', is_error: true },
+          undefined,
+          '/work',
+        ),
+      );
+      addUser(state, 'u2', 'after one');
+      screen.renderNow();
+      await vt.flush();
+
+      const path = join('src', 'only.ts');
+      const title = rowOf(vt, `Read ${path} · failed`);
+      expect(screenRows(vt)[title]!.slice(CHROME_GUTTER)).toBe(`  Read ${path} · failed`);
+      const pathAt = CHROME_GUTTER + '  Read '.length;
+      expect(await drag(vt, [0, rowOf(vt, 'read one file')], [WIDTH - 1, rowOf(vt, 'after one')])).toBe(
+        ['read one file', path, 'after one'].join('\n\n'),
+      );
+      expect(highlighted(vt, title)).toBe(path);
+      expect(await drag(vt, [0, title], [WIDTH - 1, title])).toBe(path);
+      expect(highlighted(vt, title)).toBe(path);
+
+      expect(await drag(vt, [pathAt, title], [pathAt + path.length - 1, title])).toBe(path);
+      expect(rowOf(vt, 'no such file')).toBe(-1);
+
+      await click(vt, title, pathAt + 2);
+      expect(screenRows(vt)[title]!.slice(CHROME_GUTTER)).toBe(`● Read ${path} · failed`);
+      expect(rowOf(vt, 'no such file')).toBeGreaterThan(title);
+      expect(await drag(vt, [0, title], [WIDTH - 1, title])).toBe(path);
+      expect(highlighted(vt, title)).toBe(path);
+
+      await click(vt, title, pathAt + 2);
+      expect(rowOf(vt, 'no such file')).toBe(-1);
+      expect(rowOf(vt, `  Read ${path} · failed`)).toBe(title);
+    } finally {
+      screen.stop();
+    }
+  });
+
+  it('copies the command of a single-command group without its $ prompt, collapsed or open', async () => {
+    const { state, vt, screen } = await mount();
+    try {
+      state.transcriptContainer.setPresentationOptions({
+        fullscreen: true,
+        toolCallDensity: 'compact',
+        thinking: 'grouped',
+      });
+      addUser(state, 'u1', 'run the tests');
+      state.transcriptContainer.addChild(
+        new ToolCallComponent(
+          { id: 'sel-shell', name: 'Bash', args: { command: 'npm test' } },
+          { tool_call_id: 'sel-shell', output: 'all passed', is_error: false },
+          undefined,
+          '/work',
+        ),
+      );
+      addUser(state, 'u2', 'after the tests');
+      screen.renderNow();
+      await vt.flush();
+
+      const title = rowOf(vt, '$ npm test');
+      expect(screenRows(vt)[title]!.slice(CHROME_GUTTER)).toBe('  $ npm test');
+      const promptAt = CHROME_GUTTER + '  '.length;
+      const commandAt = promptAt + '$ '.length;
+      expect(await drag(vt, [0, rowOf(vt, 'run the tests')], [WIDTH - 1, rowOf(vt, 'after the tests')])).toBe(
+        ['run the tests', 'npm test', 'after the tests'].join('\n\n'),
+      );
+      expect(await drag(vt, [0, title], [WIDTH - 1, title])).toBe('npm test');
+      expect(vt.getCell(promptAt, title).inverse).toBe(false);
+      expect(vt.getCell(promptAt + 1, title).inverse).toBe(false);
+      expect(vt.getCell(commandAt, title).inverse).toBe(true);
+      expect(vt.getCell(commandAt + 'npm test'.length - 1, title).inverse).toBe(true);
+
+      await click(vt, title, promptAt);
+      expect(screenRows(vt)[title]!.slice(CHROME_GUTTER)).toBe('● $ npm test');
+      expect(rowOf(vt, 'all passed')).toBeGreaterThan(title);
+      expect(await drag(vt, [0, title], [WIDTH - 1, title])).toBe('npm test');
+      expect(vt.getCell(promptAt, title).inverse).toBe(false);
+      expect(vt.getCell(promptAt + 1, title).inverse).toBe(false);
+      expect(vt.getCell(commandAt, title).inverse).toBe(true);
+    } finally {
+      screen.stop();
+    }
+  });
+
+  it('copies a CRLF command from a single-command title without its carriage return, collapsed or open', async () => {
+    const { state, vt, screen } = await mount();
+    try {
+      state.transcriptContainer.setPresentationOptions({
+        fullscreen: true,
+        toolCallDensity: 'compact',
+        thinking: 'grouped',
+      });
+      addUser(state, 'u1', 'run the checks');
+      state.transcriptContainer.addChild(
+        new ToolCallComponent(
+          { id: 'sel-crlf', name: 'Bash', args: { command: 'npm test\r\nnpm run lint' } },
+          { tool_call_id: 'sel-crlf', output: 'all passed', is_error: false },
+          undefined,
+          '/work',
+        ),
+      );
+      addUser(state, 'u2', 'after the checks');
+      screen.renderNow();
+      await vt.flush();
+
+      const title = rowOf(vt, '$ npm test');
+      const twoRows = (): string[] => screenRows(vt).slice(title, title + 2).map((row) => row.slice(CHROME_GUTTER));
+      expect(twoRows()).toEqual(['  $ npm test…', '']);
+      expect(await drag(vt, [0, rowOf(vt, 'run the checks')], [WIDTH - 1, rowOf(vt, 'after the checks')])).toBe(
+        ['run the checks', 'npm test', 'after the checks'].join('\n\n'),
+      );
+      expect(await drag(vt, [0, title], [WIDTH - 1, title + 1])).toBe('npm test');
+      expect([highlighted(vt, title), highlighted(vt, title + 1)]).toEqual(['npm test', '']);
+
+      await click(vt, title, CHROME_GUTTER + 2);
+      expect(twoRows()).toEqual(['● $ npm test', '  npm run lint']);
+      expect(await drag(vt, [0, title], [WIDTH - 1, title])).toBe('npm test');
+      expect([highlighted(vt, title), highlighted(vt, title + 1)]).toEqual(['npm test', '']);
+    } finally {
+      screen.stop();
+    }
+  });
+
+  it('copies a target without the quotes and words its label adds, and nothing from rows that show no target', async () => {
+    const { state, vt, screen } = await mount(40);
+    try {
+      state.transcriptContainer.setPresentationOptions({
+        fullscreen: true,
+        toolCallDensity: 'compact',
+        thinking: 'grouped',
+      });
+      const tool = (id: string, name: string, args: Record<string, unknown>): ToolCallComponent =>
+        new ToolCallComponent({ id, name, args }, { tool_call_id: id, output: 'done', is_error: false }, undefined, '/work');
+      addUser(state, 'u1', 'look around');
+      state.transcriptContainer.addChild(tool('fmt-grep', 'Grep', { pattern: 'one', path: '/work/src' }));
+      state.transcriptContainer.addChild(tool('fmt-web', 'WebSearch', { query: 'kimi code' }));
+      state.transcriptContainer.addChild(tool('fmt-bash', 'Bash', { command: 'npm test\nnpm run lint' }));
+      state.transcriptContainer.addChild(
+        tool('fmt-todo', 'TodoList', { todos: [{ title: 'Write tests', status: 'in_progress' }] }),
+      );
+      state.transcriptContainer.addChild(tool('fmt-output', 'TaskOutput', { task_id: 'task-7' }));
+      state.transcriptContainer.addChild(tool('fmt-wait', 'WaitFor', {}));
+      state.transcriptContainer.addChild(tool('fmt-mcp', 'mcp__github__create_issue', { title: 'Bug' }));
+      addUser(state, 'u2', 'search once');
+      state.transcriptContainer.addChild(tool('fmt-only', 'Grep', { pattern: 'two', path: '/work/lib' }));
+      addUser(state, 'u3', 'done looking');
+      screen.renderNow();
+      await vt.flush();
+
+      const title = rowOf(vt, 'Search "two" in lib');
+      expect(screenRows(vt)[title]!.slice(CHROME_GUTTER)).toBe('  Search "two" in lib · 1 file');
+      expect(await drag(vt, [0, title], [WIDTH - 1, title])).toBe('two');
+      expect(highlighted(vt, title)).toBe('two');
+
+      await click(vt, rowOf(vt, 'Searched 1 pattern, ran 1 web search'));
+      const top = rowOf(vt, '├ Search "one"');
+      expect(screenRows(vt).slice(top, top + 7).map((row) => row.slice(CHROME_GUTTER))).toEqual([
+        '├ Search "one" in src · 1 file',
+        '├ Search web "kimi code" · web result',
+        '├ Bash npm test…',
+        '├ Update todos · Write tests',
+        '├ Read output of task-7',
+        '├ Wait for any task',
+        '└ github: create_issue',
+      ]);
+      expect(await drag(vt, [0, top], [WIDTH - 1, top + 6])).toBe(
+        ['one', 'kimi code', 'npm test', 'Write tests', 'task-7'].join('\n'),
+      );
+      expect(Array.from({ length: 7 }, (_, index) => highlighted(vt, top + index))).toEqual([
+        'one',
+        'kimi code',
+        'npm test',
+        'Write tests',
+        'task-7',
+        '',
+        '',
+      ]);
+    } finally {
+      screen.stop();
+    }
   });
 
   it('opens a progress URL Span inside an in-flight ToolCallComponent without toggling expansion', async () => {
@@ -1466,6 +1734,110 @@ describe('native span links and group rows on the DOM host', () => {
       expect(opened).toContain('the build broke');
       expect(opened).toContain('--verbose');
       expect(opened.match(/· failed/g)).toHaveLength(1);
+    } finally {
+      screen.stop();
+    }
+  });
+
+  it('lays out the opened steps of a group as its lines do, and puts the target below a tool name that fills the row', async () => {
+    const { state, vt, screen } = await mount(40, 60);
+    try {
+      state.transcriptContainer.setPresentationOptions({
+        fullscreen: true,
+        toolCallDensity: 'compact',
+        thinking: 'grouped',
+      });
+      const steps = [
+        { name: 'mcp__documentation-server__search_pages', args: {}, output: 'no page found' },
+        { name: 'Bash', args: { command: 'npm run build -- --mode production' }, output: 'exit 1' },
+      ];
+      for (const [index, { name, args, output }] of steps.entries()) {
+        const id = `group-step-${String(index)}`;
+        state.transcriptContainer.addChild(
+          new ToolCallComponent({ id, name, args }, { tool_call_id: id, output, is_error: true }),
+        );
+      }
+      state.transcriptContainer.toggleToolOutputExpansion();
+      screen.renderNow();
+      await vt.flush();
+
+      const shown = (columns: number): string[] => {
+        const rows = screenRows(vt);
+        const from = rows.findIndex((row) => row.includes('├ documentation-server:'));
+        const to = rows.findIndex((row) => row.includes('exit 1'));
+        expect(from, String(columns)).toBeGreaterThan(0);
+        return rows.slice(from, to + 1).map((row) => row.slice(CHROME_GUTTER));
+      };
+      expect(shown(60)).toEqual([
+        '├ documentation-server: search_pages · failed',
+        '│   no page found',
+        '└ Bash npm run build -- --mode production · failed',
+        '    exit 1',
+      ]);
+
+      for (const columns of [44, 30, 26, 60]) {
+        vt.resize(columns, 40);
+        await vt.waitForRender();
+        const lines = state.transcriptContainer.render(columns).map((line) => stripAnsi(line).trimEnd());
+        const from = lines.findIndex((line) => line.includes('├ documentation'));
+        expect(shown(columns), String(columns)).toEqual(
+          lines.slice(from, from + shown(columns).length).map((line) => line.slice(CHROME_GUTTER)),
+        );
+      }
+
+      vt.resize(28, 40);
+      await vt.waitForRender();
+      expect(shown(28).slice(0, 3)).toEqual([
+        '├ documentation-server:',
+        '│ search_pages · failed',
+        '│   no page found',
+      ]);
+    } finally {
+      screen.stop();
+    }
+  });
+
+  it('copies only what a running command has printed, not the time or the key hint below it', async () => {
+    const { state, vt, screen } = await mount(24, 60);
+    const run = new ShellRunComponent(() => {});
+    try {
+      run.append('built a.js\nbuilt b.js\n');
+      state.transcriptContainer.addChild(run);
+      screen.renderNow();
+      await vt.flush();
+
+      const from = rowOf(vt, 'built a.js');
+      const to = rowOf(vt, 'ctrl+b to run in background');
+      expect(to).toBe(from + 3);
+      expect(await drag(vt, [0, from], [59, to])).toBe('built a.js\nbuilt b.js');
+    } finally {
+      run.dispose();
+      screen.stop();
+    }
+  });
+
+  it('copies an edit without its line numbers on a terminal that shows no colours', async () => {
+    chalk.level = 0;
+    const { state, vt, screen } = await mount(24, 60);
+    try {
+      state.transcriptContainer.setPresentationOptions({
+        fullscreen: true,
+        toolCallDensity: 'ungrouped',
+        thinking: 'ungrouped',
+      });
+      const edit = new ToolCallComponent(
+        { id: 'plain-edit', name: 'Edit', args: { path: 'a.txt', old_string: 'same\nold text', new_string: 'same\nnew text' } },
+        { tool_call_id: 'plain-edit', output: 'Replaced 1 occurrence in a.txt', is_error: false },
+      );
+      edit.setExpanded(true);
+      state.transcriptContainer.addChild(edit);
+      screen.renderNow();
+      await vt.flush();
+
+      const from = rowOf(vt, 'same');
+      const to = rowOf(vt, 'new text');
+      expect(screenRows(vt)[to]).toMatch(/2 +\+ new text$/);
+      expect(await drag(vt, [0, from], [59, to])).toBe('  same\n- old text\n+ new text');
     } finally {
       screen.stop();
     }

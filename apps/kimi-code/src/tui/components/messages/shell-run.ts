@@ -8,6 +8,7 @@ import {
   type Element,
 } from '@moonshot-ai/pi-tui/dom';
 
+import { HintRow } from '#/tui/components/dialogs/key-hints';
 import { SHELL_OUTPUT_PREVIEW_LINES } from '#/tui/constant/rendering';
 import { currentTheme } from '#/tui/theme';
 import { formatBashOutputForDisplay, sanitizeShellOutput } from '#/tui/utils/shell-output';
@@ -189,7 +190,7 @@ export class ShellRunComponent extends Container implements DomComponent {
       children.push(indentedDimLine('Running…', false));
     } else if (this.expanded) {
       if (this.combinedTruncated) {
-        children.push(indentedDimLine(TRUNCATED_RUNNING_NOTICE, false));
+        children.push(dimHint(TRUNCATED_RUNNING_NOTICE));
       }
       children.push(indentedDimLine(trimmed, true));
     } else {
@@ -201,7 +202,7 @@ export class ShellRunComponent extends Container implements DomComponent {
 
     const timingText = `${extra > 0 ? `+${String(extra)} lines ` : ''}(${String(elapsed)}s)`;
     children.push(buildTimingRow(timingText, this.runningHidesRows));
-    children.push(indentedDimLine('(ctrl+b to run in background)', false));
+    children.push(dimHint('(ctrl+b to run in background)'));
     box.replaceChildren(...children);
   }
 
@@ -249,8 +250,12 @@ export class ShellRunComponent extends Container implements DomComponent {
   }
 }
 
+function dimHint(text: string): Box {
+  return new HintRow({ color: themeColor('textDim') }, { paddingLeft: 2 }, text).element;
+}
+
 function buildTimingRow(text: string, interactive: boolean): Box {
-  if (!interactive) return indentedDimLine(text, false);
+  if (!interactive) return dimHint(text);
   const row = new Box();
   Object.assign(row.style, { flexDirection: 'row', userSelect: 'none' });
   const indent = new TextBlock('  ');

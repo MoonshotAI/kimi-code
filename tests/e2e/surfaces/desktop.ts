@@ -3,14 +3,16 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { basename, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { ELECTRON_BROWSER_PRELOAD, killProcessTree, NETWORK_GUARD_PRELOAD, networkGuardEnv, readNetworkViolations, repoPath, systemBrowserEnv, TIMEOUTS, until, WaitTimeoutError, type TestHome } from '@moonshot-ai/testkit/fixtures';
+import { ELECTRON_BROWSER_PRELOAD, killProcessTree, NETWORK_GUARD_PRELOAD, networkGuardEnv, readNetworkViolations, repoPath, STALL_PRELOAD, stallWatchEnv, systemBrowserEnv, TIMEOUTS, until, WaitTimeoutError, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import { _electron, errors, type ElectronApplication, type Frame, type Page } from '@playwright/test';
 
 import { ShutdownObserver } from '../support/desktop-shutdown';
 import { recordMode } from '../support/replay';
 import { StartupFailure, type BrowserControl, type Diagnostic, type KimiAccount, type PageDialogAnswerer, type ReopenState, type SitePermissionSetting, type SurfaceDriver, type SurfaceLaunch, type TerminalCloseAnswer } from '../support/verbs';
 import type { DesktopServer } from './web';
+import { DesktopNotices } from './desktop-notices';
 import { productEnv } from './environment';
+import type { NoticeWindow } from './notices';
 import { offlineStubs } from './offline';
 import { OFFLINE_NAMES, PageDriver, reasonOf } from './page-driver';
 import { approveAuthorizationPage, authorizationPageTitle, browserLogOf, loadSignInPage, openedIn } from './system-browser';
@@ -22,6 +24,10 @@ const RETRY_CONNECTION = 'Retry connection';
 const MENU_OVERLAY = 'app://renderer/browser-overlay.html';
 const AUXILIARY_PAGES = /^app:\/\/renderer\/(?:browser-overlay|browser-control|screenshot|pin|capture-host)\b/;
 const OUTPUT_TAIL = 64 * 1024;
+
+export function findMenuOverlayWindow<T extends { isClosed(): boolean; url(): string }>(windows: readonly T[]): T | undefined {
+  return windows.find((candidate) => !candidate.isClosed() && candidate.url() === MENU_OVERLAY);
+}
 
 interface DesktopLaunch {
   readonly launch: number;
@@ -46,6 +52,7 @@ class DesktopDriver extends PageDriver {
   private readonly browserLog: string;
   private readonly serverFolderTaken: boolean;
   private readonly external: DesktopServer | undefined;
+  private readonly notices: DesktopNotices;
   private failurePage: Page | undefined;
   private output = '';
   private shutdown: ShutdownObserver | undefined;
@@ -62,6 +69,7 @@ class DesktopDriver extends PageDriver {
     this.serverFolderTaken = serverFolderTaken;
     this.external = external;
     this.app = app;
+    this.notices = new DesktopNotices(app);
     this.child = app.process();
     this.workspace = home.workspace;
     this.networkLog = networkLog;
@@ -123,8 +131,8 @@ class DesktopDriver extends PageDriver {
       outcome = await until(
         'the Desktop app to load its main window or show the failure page again',
         async () => {
-          if (page.url().startsWith(MAIN_PAGE)) return 'started' as const;
-          return navigations > 0 && (await this.showsServerFailure(page)) ? ('failed' as const) : undefined;
+          if (navigations > 0 && (await this.showsServerFailure(page))) return 'failed' as const;
+          return page.url().startsWith(MAIN_PAGE) && (await this.serverStarted()) ? ('started' as const) : undefined;
         },
         { timeoutMs: TIMEOUTS.server },
       );
@@ -150,13 +158,19 @@ class DesktopDriver extends PageDriver {
     const outcome = await until(
       'the Desktop app to show the failure page or its main window',
       async () => {
-        if (page.url().startsWith(MAIN_PAGE)) return 'started' as const;
-        return (await this.showsServerFailure(page)) ? ('failed' as const) : undefined;
+        if (await this.showsServerFailure(page)) return 'failed' as const;
+        return page.url().startsWith(MAIN_PAGE) && (await this.serverStarted()) ? ('started' as const) : undefined;
       },
       { timeoutMs: TIMEOUTS.server },
     );
     if (outcome === 'failed') this.failurePage = page;
     else await this.enter(page);
+  }
+
+  private async serverStarted(): Promise<boolean> {
+    if (this.external) return true;
+    const log = await readFile(this.desktopLog, 'utf8').catch(() => '');
+    return log.slice(log.lastIndexOf('[launch] version=')).includes('[startup] server-ready');
   }
 
   private showsServerFailure(page: Page): Promise<boolean> {
@@ -171,7 +185,7 @@ class DesktopDriver extends PageDriver {
       const expected = `bundled=${expectedBash === 'fallback'} source=${expectedBash} `;
       if (!selection.includes(expected)) throw new Error(`Expected Windows Bash ${expected.trim()}, got ${selection}`);
     }
-    this.show(page, this.workspace, () => this.wait('the window that shows menus', () => this.app.windows().find((candidate) => candidate.url().startsWith(MENU_OVERLAY))));
+    this.show(page, this.workspace, () => this.wait('the window that shows menus', () => findMenuOverlayWindow(this.app.windows())));
     await page.waitForLoadState('domcontentloaded', { timeout: TIMEOUTS.server });
     if (!this.reopening) {
       if (this.external) await this.enterServerToken(page, this.external.credential, this.external.corrected);
@@ -191,6 +205,10 @@ class DesktopDriver extends PageDriver {
     await page.getByRole('status', { name: 'Connecting…' }).first().waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
     await page.getByRole('combobox', { name: 'Message input' }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
     if (this.reopening) await this.awaitResumed(this.lastPrompt);
+  }
+
+  protected override noticeWindows(): Promise<readonly NoticeWindow[]> {
+    return this.notices.windows();
   }
 
   protected openedInBrowser(): readonly string[] {
@@ -444,7 +462,7 @@ export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, 
   const windowsHome = process.platform === 'win32' ? { HOME: undefined, HOMEDRIVE: '', HOMEPATH: '' } : {};
   const softwareRendering = process.platform === 'linux' && process.env['E2E_DESKTOP_SOFTWARE_RENDERING'] === '1' ? ['--disable-gpu'] : [];
   const app = await _electron.launch({
-    args: ['-r', fileURLToPath(NETWORK_GUARD_PRELOAD), '-r', fileURLToPath(ELECTRON_BROWSER_PRELOAD), ...softwareRendering, desktop, `--user-data-dir=${join(home.root, 'user-data')}`, '--lang=en-US', ...workspace, OFFLINE_NAMES],
+    args: ['-r', fileURLToPath(NETWORK_GUARD_PRELOAD), '-r', fileURLToPath(ELECTRON_BROWSER_PRELOAD), '-r', fileURLToPath(STALL_PRELOAD), ...softwareRendering, desktop, `--user-data-dir=${join(home.root, 'user-data')}`, '--lang=en-US', ...workspace, OFFLINE_NAMES],
     cwd: home.workspace,
     env: {
       ...productEnv(home, kimiAccount, {
@@ -454,10 +472,12 @@ export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, 
         LANG: 'en_US.UTF-8',
         KIMI_DESKTOP_E2E: process.env['E2E_HEADED'] === '1' ? '1' : 'quiet',
         KIMI_DESKTOP_NO_SHELL_ENV: '1',
+        KIMI_DESKTOP_ENGINE_PROCESS: process.env['E2E_DESKTOP_ENGINE_PROCESS'] || undefined,
         KIMI_DESKTOP_UNSAFE_LOCAL_PAGES: localPages ? '1' : undefined,
         ...(workspaceTrust === undefined ? {} : { KIMI_CODE_TRUST_WORKSPACE: undefined }),
       }),
       ...networkGuardEnv(networkLog, offlineStubs()),
+      ...stallWatchEnv(home.root, 'desktop'),
       ...systemBrowserEnv(browserLogOf(home.root)),
     },
     timeout: TIMEOUTS.server,

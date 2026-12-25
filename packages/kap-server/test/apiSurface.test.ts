@@ -11,7 +11,7 @@ import { HOST_API_LEVEL, startServer, type RunningServer } from '../src';
 import { authHeaders } from './helpers/auth';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 
-const HOST_CONTRACT = { apiLevel: 2, digest: 'b1682182ce21d9f40776f9a12d7fac267091dbf4740e436684def1f63b8eb099' };
+const HOST_CONTRACT = { apiLevel: 2, digest: '2a7901bc881c07b7fe275cb27bd628f8d974702467fee62f7fbef4738625b8a0' };
 
 const DEBUG_PATH_PREFIX = '/api/v1/debug/';
 const HTTP_METHODS = new Set(['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace']);

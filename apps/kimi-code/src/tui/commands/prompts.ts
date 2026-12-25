@@ -1,8 +1,6 @@
 import {
-  catalogModelToAlias,
   resolveCatalogImport,
   type Catalog,
-  type CatalogModel,
   type ModelAlias,
   type ThinkingEffort,
 } from '@moonshot-ai/kimi-code-sdk/lite';
@@ -11,11 +9,11 @@ import { pathToFileURL } from 'node:url';
 
 import { TuiDomScreen } from '@moonshot-ai/pi-tui';
 import { Span } from '@moonshot-ai/pi-tui/dom';
-import { capabilitiesForModel } from '@moonshot-ai/kimi-code-account';
-import type {
-  ManagedKimiCodeModelInfo,
-  OpenPlatformDefinition,
-} from '@moonshot-ai/kimi-code-account';
+import {
+  capabilitiesForModel,
+  type OpenPlatformDefinition,
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/open-platform';
+import type { ManagedKimiCodeModelInfo } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/managedModels';
 
 import { ApiKeyInputDialogComponent, type ApiKeyInputResult } from '../components/dialogs/api-key-input-dialog';
 import {
@@ -23,8 +21,9 @@ import {
   PreviewChoicePickerComponent,
   type ChoiceOption,
 } from '../components/dialogs/choice-picker';
-import { blankRow, indented, singleLine, span } from '../components/dialogs/dialog-elements';
+import { blankRow, indented, ONE_ROW, singleLine } from '../components/dialogs/dialog-elements';
 import { FeedbackInputDialogComponent, type FeedbackInputDialogResult } from '../components/dialogs/feedback-input-dialog';
+import { HintRow } from '../components/dialogs/key-hints';
 import { ModelPickerDialog } from '../components/dialogs/model-picker-dialog';
 import { ModelSelectorComponent } from '../components/dialogs/model-selector';
 import { PlatformSelectorComponent } from '../components/dialogs/platform-selector';
@@ -194,13 +193,9 @@ export function promptFeedbackAttachment(
           }
           const shown = session.files.slice(scroll, scroll + 5);
           const last = scroll + shown.length;
+          const hint = (text: string) => new HintRow(ONE_ROW, { paddingLeft: 2 }, text).element;
           return [
-            indented(
-              2,
-              singleLine(
-                `${String(session.files.length)} session files · showing ${String(scroll + 1)}–${String(last)}`,
-              ),
-            ),
+            hint(`${String(session.files.length)} session files · showing ${String(scroll + 1)}–${String(last)}`),
             ...shown.map((entry) => {
               const absolute = join(session.sessionDir, entry);
               const link = new Span(absolute);
@@ -210,20 +205,9 @@ export function promptFeedbackAttachment(
               return indented(2, row);
             }),
             ...(last < session.files.length
-              ? [
-                  (() => {
-                    const more = singleLine('');
-                    more.append(
-                      `${String(session.files.length - last)} more files`,
-                      span(' · → next page', { userSelect: 'none' }),
-                    );
-                    return indented(2, more);
-                  })(),
-                ]
+              ? [hint(`${String(session.files.length - last)} more files · → next page`)]
               : []),
-            ...(scroll > 0
-              ? [indented(2, singleLine('← previous page', { userSelect: 'none' }))]
-              : []),
+            ...(scroll > 0 ? [hint('← previous page')] : []),
             blankRow(),
             indented(
               2,
@@ -364,21 +348,6 @@ export async function promptModelSelectionForOpenPlatform(
   const selection = await runModelSelector(host, modelDict);
   if (selection === undefined) return undefined;
   const model = models.find((m) => `${platform.id}/${m.id}` === selection.alias);
-  return model ? { model, thinking: selection.thinking } : undefined;
-}
-
-export async function promptModelSelectionForCatalog(
-  host: SlashCommandHost,
-  providerId: string,
-  models: CatalogModel[],
-): Promise<{ model: CatalogModel; thinking: ThinkingEffort } | undefined> {
-  const modelDict: Record<string, ModelAlias> = {};
-  for (const m of models) {
-    modelDict[`${providerId}/${m.id}`] = catalogModelToAlias(providerId, m);
-  }
-  const selection = await runModelSelector(host, modelDict);
-  if (selection === undefined) return undefined;
-  const model = models.find((m) => `${providerId}/${m.id}` === selection.alias);
   return model ? { model, thinking: selection.thinking } : undefined;
 }
 

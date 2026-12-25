@@ -9,8 +9,10 @@ import { useSidebarTabs } from '../../core/composables';
 import { isMacosDesktop, sessionLinksSupported } from '../../core/lib';
 import { OpenInMenu } from '../../features';
 import { track } from '../../client/contracts';
-import { useKimiWebClient } from '../../client/client';
-import { useSessionViews, useWorkspaceViews } from '../../client/composables';
+import { useSessionViews, useWorkspaceViews, useSessionActions, useSessionToasts, useActiveSession } from '../../client/composables';
+import { sessionListStore } from '../../client/stores';
+import { sessionAccessStore } from '../../client/stores/sessionAccess';
+import { hostsStore } from '../../client/stores/hosts';
 import { Icon, IconButton, isImeKeyEvent, Kbd, Menu, MenuItem, placeAnchoredMenu, Tooltip } from '../../ui';
 import { resolvedBindingKeys } from '../../composables/useShortcuts';
 import ViewToggles from './ViewToggles.vue';
@@ -19,8 +21,10 @@ const { t } = useI18n();
 
 const { sidebarTabs } = useSidebarTabs();
 const sessionLinkCopyable = sessionLinksSupported();
-
-const client = useKimiWebClient();
+const { activeSessionEnvironment, activeSessionId } = useActiveSession();
+const { forkSession: forkSessionById, reloadSession: reloadSessionById } = useSessionActions();
+const { renameSession } = sessionListStore();
+const { archiveSessionWithToast, restoreSessionWithToast, exportSessionWithToast } = useSessionToasts();
 
 const props = withDefaults(defineProps<{
   sessionInfoEnabled?: boolean;
@@ -40,11 +44,25 @@ const emit = defineEmits<{
   toggleDebugContext: [];
 }>();
 
-const sessionId = computed(() => client.activeSessionId.value);
+const sessionId = computed(() => activeSessionId.value);
 const { visibleWorkspace, activePanelRoot: panelRoot, isLocalWorkspace } = useWorkspaceViews();
+const remoteSshHost = computed(() => {
+  const hostId = visibleWorkspace.value?.hostId;
+  return hostId === undefined ? undefined : hostsStore().hostFor(hostId)?.host?.trim() || undefined;
+});
+const showOpenInMenu = computed(
+  () =>
+    Boolean(panelRoot.value) &&
+    activeSessionEnvironment.value !== 'invalid' &&
+    (isLocalWorkspace.value || (remoteSshHost.value !== undefined && panelRoot.value.startsWith('/'))),
+);
 const workspaceName = computed(() => visibleWorkspace.value?.name);
-const { activeSessionTitle: sessionTitle, activeSessionPinned: pinned } = useSessionViews();
-const archived = client.activeSessionArchived;
+const {
+  activeSessionTitle: sessionTitle,
+  activeSessionPinned: pinned,
+  activeSessionArchived: archived,
+} = useSessionViews();
+const readOnlyBadgeVisible = computed(() => sessionAccessStore().isReadOnly(sessionId.value));
 const sessionInfoTooltip = computed(() =>
   props.sessionInfoEnabled ? t('header.hideSessionInfo') : t('header.showSessionInfo'),
 );
@@ -254,9 +272,10 @@ async function startRename(): Promise<void> {
 }
 
 function commitRename(): void {
+  if (!renaming.value) return;
   const newTitle = renameValue.value.trim();
   if (newTitle && sessionId.value && newTitle !== sessionTitle.value.trim()) {
-    void client.renameSession(sessionId.value, newTitle);
+    void renameSession(sessionId.value, newTitle);
   }
   renaming.value = false;
 }
@@ -265,7 +284,8 @@ function onRenameEnter(e: KeyboardEvent): void {
   commitRename();
 }
 
-function cancelRename(): void {
+function cancelRename(e: KeyboardEvent): void {
+  if (isImeKeyEvent(e)) return;
   renaming.value = false;
 }
 
@@ -280,35 +300,35 @@ function forkSession(): void {
   if (!sessionId.value) return;
   track('session_menu_action', { action: 'fork' });
   closeMenu();
-  void client.forkSession(sessionId.value);
+  void forkSessionById(sessionId.value);
 }
 
 function exportSession(): void {
   if (!sessionId.value) return;
   track('session_menu_action', { action: 'export' });
   closeMenu();
-  void client.exportSessionWithToast(sessionId.value);
+  void exportSessionWithToast(sessionId.value);
 }
 
 function reloadSession(): void {
   if (!sessionId.value) return;
   track('session_menu_action', { action: 'reload' });
   closeMenu();
-  void client.reloadSession(sessionId.value);
+  void reloadSessionById(sessionId.value);
 }
 
 function startArchive(): void {
   if (!sessionId.value) return;
   track('session_menu_action', { action: 'archive' });
   closeMenu();
-  void client.archiveSessionWithToast(sessionId.value);
+  void archiveSessionWithToast(sessionId.value);
 }
 
 function startRestore(): void {
   if (!sessionId.value) return;
   track('session_menu_action', { action: 'restore' });
   closeMenu();
-  void client.restoreSessionWithToast(sessionId.value);
+  void restoreSessionWithToast(sessionId.value);
 }
 
 const isDev = import.meta.env.DEV;
@@ -334,6 +354,7 @@ const isDev = import.meta.env.DEV;
       <Tooltip v-else-if="sessionTitle" :text="sessionTitle">
         <span class="ch-ses">{{ sessionTitle }}</span>
       </Tooltip>
+      <span v-if="readOnlyBadgeVisible" class="ch-readonly-badge">{{ t('warnings.sessionOccupied.readOnlyBadge') }}</span>
     </div>
 
     <IconButton
@@ -431,8 +452,10 @@ const isDev = import.meta.env.DEV;
     <!-- Open workspace in editor/terminal; the pill self-hides on an empty
          service catalog (the no-bridge degradation). -->
     <OpenInMenu
-      v-if="panelRoot && isLocalWorkspace && client.activeSessionEnvironment.value !== 'invalid'"
+      v-if="showOpenInMenu"
+      :key="isLocalWorkspace ? 'local' : `remote:${remoteSshHost ?? ''}`"
       :work-dir="panelRoot"
+      :is-directory="!isLocalWorkspace"
     />
 
     <IconButton
@@ -488,6 +511,19 @@ const isDev = import.meta.env.DEV;
 .ch-id { display: flex; align-items: center; gap: 6px; min-width: 0; flex: none; max-width: 46%; }
 .ch-ws { color: var(--color-text-muted); font-size: var(--text-base); font-weight: var(--weight-medium); flex: none; }
 .ch-sep { color: var(--color-text-faint); flex: none; }
+.ch-readonly-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid var(--color-warning-bd);
+  border-radius: var(--radius-full, 999px);
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
 .ch-ses {
   color: var(--color-text);
   font-size: var(--text-base);

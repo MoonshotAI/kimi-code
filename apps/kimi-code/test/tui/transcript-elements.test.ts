@@ -19,7 +19,7 @@ import {
 } from '@moonshot-ai/pi-tui/dom';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { AssistantMessageComponent } from '#/tui/components/messages/assistant-message';
 import { ThinkingComponent } from '#/tui/components/messages/thinking';
@@ -372,6 +372,11 @@ describe('transcript elements on the DOM host', () => {
   });
 
   it('renders no message in frames that only scroll or only type', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(10_000);
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const { state, vt, screen } = await mount();
     const natives: NativeMessage[] = [];
     const legacy: Text[] = [];
@@ -608,7 +613,7 @@ describe('transcript elements on the DOM host', () => {
       [0, rowOf(vt, 'check files')],
       [WIDTH - 1, rowOf(vt, 'Done.')],
     );
-    expect(copied).toBe(`check files\n\n${prose}\nConclusion line.\n\nDone.`);
+    expect(copied).toBe(`check files\n\n${prose}\nConclusion line.\na.ts\n\nDone.`);
     screen.stop();
   });
 

@@ -97,4 +97,13 @@ describe('normalizeContentPart', () => {
     expect(res.type).toBe('text');
     expect((res as { type: 'text'; text: string }).text).toContain('unsupported content');
   });
+
+  it('keeps text that was saved as another type of value readable', () => {
+    const texts = [42, true, { a: 1 }, null].map((text) => normalizeContentPart({ type: 'text', text }));
+    expect(texts).toEqual(['42', 'true', '{"a":1}', ''].map((text) => ({ type: 'text', text })));
+    expect(normalizeContentPart('loose words')).toEqual({
+      type: 'text',
+      text: '[unsupported content: "loose words"]',
+    });
+  });
 });

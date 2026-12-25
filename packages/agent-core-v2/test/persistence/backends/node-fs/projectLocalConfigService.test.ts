@@ -27,6 +27,63 @@ describe('FileProjectLocalConfigService.readAdditionalDirs', () => {
   });
 });
 
+describe('a local config file written by hand', () => {
+  function serviceReading(text: string, onDisk: Readonly<Record<string, 'file' | 'directory'>> = {}) {
+    const missing = () => new HostFsError(OsFsErrors.codes.OS_FS_NOT_FOUND, 'missing');
+    const fs = {
+      _serviceBrand: undefined,
+      readText: async (path: string) => {
+        if (path === '/repo/.kimi-code/local.toml') return text;
+        throw missing();
+      },
+      lstat: async (path: string) => {
+        if (path === '/repo/.git') return { isDirectory: true };
+        throw missing();
+      },
+      stat: async (path: string) => {
+        if (path === '/repo/locked') throw new HostFsError(OsFsErrors.codes.OS_FS_PERMISSION_DENIED, 'denied');
+        if (onDisk[path] === undefined) throw missing();
+        return { isDirectory: onDisk[path] === 'directory' };
+      },
+    } as unknown as IHostFileSystem;
+    return new FileProjectLocalConfigService({ _serviceBrand: undefined, osHomeDir: '/home/me' } as never, fs);
+  }
+
+  it('reads the additional directories relative to the project and to the home directory, once each', async () => {
+    const service = serviceReading('[workspace]\nadditional_dir = ["../lib", " /repo/../lib ", "~/notes", "~"]\n', {
+      '/lib': 'directory',
+      '/home/me/notes': 'directory',
+      '/home/me': 'directory',
+    });
+    expect((await service.readAdditionalDirs('/repo/src')).additionalDirs).toEqual(['/lib', '/home/me/notes', '/home/me']);
+  });
+
+  it('reads a file saved with a byte order mark', async () => {
+    const service = serviceReading('\uFEFF[workspace]\nadditional_dir = ["../lib"]\n', { '/lib': 'directory' });
+    expect((await service.readAdditionalDirs('/repo')).additionalDirs).toEqual(['/lib']);
+  });
+
+  it.each([
+    { written: 'one directory as a string', text: '[workspace]\nadditional_dir = "../lib"\n', code: 'config.invalid', message: 'workspace.additional_dir must be an array of strings' },
+    { written: 'a number among the directories', text: '[workspace]\nadditional_dir = [1]\n', code: 'config.invalid', message: 'workspace.additional_dir must be an array of strings' },
+    { written: 'an empty directory name', text: '[workspace]\nadditional_dir = [" "]\n', code: 'config.invalid', message: 'workspace.additional_dir must not be empty' },
+    { written: 'a directory that does not exist', text: '[workspace]\nadditional_dir = ["gone"]\n', code: 'config.invalid', message: 'workspace.additional_dir must exist and be a directory: /repo/gone' },
+    { written: 'a file as a directory', text: '[workspace]\nadditional_dir = ["notes.txt"]\n', code: 'config.invalid', message: 'workspace.additional_dir must exist and be a directory: /repo/notes.txt' },
+    { written: 'a directory that cannot be read', text: '[workspace]\nadditional_dir = ["locked"]\n', code: 'storage.io_failed', message: expect.any(String) },
+    { written: 'a workspace that is not a table', text: 'workspace = "../lib"\n', code: 'config.invalid', message: 'workspace must be a table' },
+    { written: 'broken TOML', text: '[workspace\n', code: 'storage.decode_failed', message: 'Invalid TOML in /repo/.kimi-code/local.toml' },
+  ])('names the mistake after $written', async ({ text, code, message }) => {
+    await expect(serviceReading(text, { '/repo/notes.txt': 'file' }).readAdditionalDirs('/repo')).rejects.toMatchObject({ code, message });
+  });
+
+  it.each([
+    { written: 'permission is not a table', text: 'permission = "allow"\n', message: 'permission must be a table' },
+    { written: 'permission.rules is not a list', text: '[permission]\nrules = "allow"\n', message: 'permission.rules must be an array' },
+  ])('refuses to read permission rules when $written', async ({ text, message }) => {
+    await expect(serviceReading(text).readPermissionRules('/repo')).rejects.toMatchObject({ code: 'config.invalid', message });
+  });
+});
+
 describe('FileProjectLocalConfigService permissionRules', () => {
   it('serializes atomic appends and rejects unsafe or invalid config without losing the last valid file', async () => {
     const existing = { decision: 'deny', scope: 'project', pattern: 'Bash(git push *)' };
@@ -139,6 +196,12 @@ describe('FileProjectLocalConfigService.resolveAdditionalDirs', () => {
       '/remote/home',
     ]);
     expect(remoteStated).toEqual(['/remote/home/shared', '/remote/home']);
+  });
+
+  it('expands a home path written with a backslash', async () => {
+    const { service: windows, stated } = service('/client/home', 'C:/Users/me');
+    await expect(windows.resolveAdditionalDirs('/repo', ['~\\data'])).resolves.toEqual(['C:/Users/me/data']);
+    expect(stated).toEqual(['C:/Users/me/data']);
   });
 
   it('leaves ~ unexpanded when the target home is unknown', async () => {

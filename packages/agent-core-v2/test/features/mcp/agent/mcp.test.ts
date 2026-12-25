@@ -10,10 +10,12 @@ import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore, toDisposable } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
 import { Event } from '#/_base/event';
+import { ILogService } from '#/_base/log/log';
 import { abortError } from '#/_base/utils/abort';
 import type { Event2 } from '#/app/event/event2';
 import { IEventBus } from '#/app/event/eventBus';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
+import { McpToolOutcomeUnknownError } from '#/mcpCore/client-shared';
 import type { McpConnectionManager, McpServerEntry } from '#/mcpCore/connection-manager';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
 import { IAgentMcpService } from '#/features/mcp/agent/mcp';
@@ -43,19 +45,18 @@ import { IAgentToolDedupeService } from '#/agent/toolDedupe/toolDedupe';
 import { IAgentExternalHooksService } from '#/features/externalHooks/agent/agentExternalHooks';
 import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { memoryOutputStore } from '@moonshot-ai/core/tool/output-store';
-import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
 import { IConfigService } from '#/app/config/config';
+import { stubLog } from '../../../_base/log/stubs';
 import { stubConfigService } from '../../../app/config/stubs';
 
 import { mcpServices, openTestAgent, type TestAgentContext } from '../../../harness';
 import { recordingTelemetry, type TelemetryRecord } from '../../../app/telemetry/stubs';
 import { stubLoopWithHooks } from '../../../agent/loop/stubs';
-import { stubToolResultTruncationService } from '../../../agent/toolResultTruncation/stubs';
 import {
   recordingWireLog,
   registerTestAgentWire,
@@ -247,6 +248,7 @@ describe('AgentMcpService', () => {
   let ix: TestInstantiationService;
   let events: Event2[];
   let telemetryEvents: TelemetryRecord[];
+  let warnings: { readonly message: string; readonly payload: unknown }[];
   let wire: IWireService;
   let dispatcher: IEventDispatcher;
   let wireRecordListeners: Set<(record: WireRecord) => void>;
@@ -265,6 +267,7 @@ describe('AgentMcpService', () => {
     ix = disposables.add(new TestInstantiationService());
     events = [];
     telemetryEvents = [];
+    warnings = [];
     wireRecordListeners = new Set();
     ix.stub(IEventBus, {
       publish: (event) => {
@@ -273,6 +276,7 @@ describe('AgentMcpService', () => {
       subscribe: () => toDisposable(() => {}),
     });
     ix.stub(ITelemetryService, recordingTelemetry(telemetryEvents));
+    ix.stub(ILogService, { ...stubLog(), warn: (message, payload) => void warnings.push({ message, payload }) });
     ix.set(IAgentToolRegistryService, new SyncDescriptor(AgentToolRegistryService));
     ix.set(IAgentToolExecutorService, new SyncDescriptor(AgentToolExecutorService));
     ix.stub(IAgentToolSelectService, {});
@@ -280,7 +284,6 @@ describe('AgentMcpService', () => {
     ix.stub(IAgentExternalHooksService, {});
     ix.set(IAgentToolResultPipelineService, new SyncDescriptor(AgentToolResultPipelineService));
     ix.stub(IAgentTaskOutputService, { open: memoryOutputStore().open } as unknown as IAgentTaskOutputService);
-    ix.stub(IAgentToolResultTruncationService, stubToolResultTruncationService());
     ix.stub(IAgentLoopService, stubLoopWithHooks());
     ix.stub(IConfigService, stubConfigService());
     ix.stub(IImageLimitsService, stubImageLimits());
@@ -788,6 +791,29 @@ describe('AgentMcpService', () => {
     });
     return { promise, resolve: resolvePromise };
   }
+
+  it('logs which errors ended a call without a result, but not their text or the arguments', async () => {
+    const manager = new FakeMcpManager();
+    const refused = Object.assign(new Error('read ECONNRESET 10.0.0.7:8443'), { code: 'ECONNRESET' });
+    const wrapped = Object.assign(new Error('socket failed', { cause: refused }), { code: 'secret-key in a code' });
+    const lost = new McpToolOutcomeUnknownError(new TypeError('fetch failed for https://mcp.example.com/?key=secret-key', { cause: wrapped }));
+    const client: MCPClient = { ...fakeMcpClient(), callTool: async () => { throw lost; } };
+    manager.setResolved('s', client, await discoverTools(client));
+    createService(manager);
+    manager.connect('s');
+
+    const result = await executeTool(ix.get(IAgentToolRegistryService).resolve('mcp__s__echo')!, {
+      turnId: 1,
+      toolCallId: 'tc-lost',
+      args: { text: 'private text' },
+      signal: new AbortController().signal,
+    });
+
+    expect(result.isError).toBe(true);
+    expect(warnings).toEqual([
+      { message: 'mcp tool call got no result', payload: { server: 's', tool: 'echo', errors: 'TypeError,Error,Error:ECONNRESET', elapsedMs: expect.any(Number) } },
+    ]);
+  });
 
   it('reconnects the server and retries the call once when the transport dies', async () => {
     const manager = new FakeMcpManager();

@@ -28,8 +28,10 @@ import {
   blurToEditor,
   click,
   copyRows,
+  dragRows,
   expectSameBothWays,
   key,
+  PARITY_WIDTH,
   pastClickGuard,
   pointer,
   settle,
@@ -228,6 +230,28 @@ describe('ChoicePickerComponent on the new host', () => {
     }
   });
 
+  it('shows the current choice and its description whole beside the scroll bar of a list that does not fit', async () => {
+    const description = 'abcdefghij'.repeat(12);
+    const picker = new ChoicePickerComponent({
+      title: 'Fruit',
+      options: FRUITS.map((fruit) => ({ ...fruit, description })),
+      currentValue: 'grape',
+      onSelect: vi.fn(),
+      onCancel: vi.fn(),
+    });
+    const screen = await showOnDomHost(picker, { height: 24 });
+    try {
+      const barColumn = PARITY_WIDTH - 2;
+      const rows = screen.vt.getViewport();
+      const chosen = rows.findIndex((row) => row.includes('❯ Grape'));
+      expect(rows[chosen]?.[barColumn]).toBe('┃');
+      const shown = rows.slice(chosen + 1, chosen + 4).map((row) => row.slice(0, barColumn).trim());
+      expect(shown.join('')).toBe(description);
+    } finally {
+      screen.state.ui.stop();
+    }
+  });
+
   it('copies its rows without the pointer, the current mark or the indentation', async () => {
     const onSelect = vi.fn();
     const picker = new ChoicePickerComponent({
@@ -249,7 +273,7 @@ describe('ChoicePickerComponent on the new host', () => {
       screen.vt.sendInput(`\u001B[<32;1;${String(below + 1)}M`);
       screen.vt.sendInput(`\u001B[<0;1;${String(below + 1)}m`);
       for (let frame = 0; frame < 20 && copies.length === 0; frame++) await screen.vt.waitForRender();
-      expect(copies).toEqual(['Fruit\n↑↓ navigate · Enter select · Esc cancel\n\nApple\nBanana\nCherry']);
+      expect(copies).toEqual(['Fruit\n\nApple\nBanana\nCherry']);
       expect(onSelect).not.toHaveBeenCalled();
 
       const bananaStart = rows[banana]!.indexOf('Banana') + 1;
@@ -459,13 +483,14 @@ describe('PreviewChoicePickerComponent on the new host', () => {
     }
   });
 
-  it('draws the feedback attachment preview as elements with clean copy and paging', async () => {
+  it('draws the feedback attachment preview as elements, and copies its files without the counts or the page keys, which no drag selects', async () => {
     const session: FeedbackSessionPreview = {
       sessionId: 'ses_feedback',
       sessionDir: '/tmp/sessions/ses_feedback',
       files: ['a.jsonl', 'b.jsonl', 'c.jsonl', 'd.jsonl', 'e.jsonl', 'f.jsonl'],
     };
     const filePath = (name: string) => join(session.sessionDir, name);
+    const notice = 'session.zip also includes the application log, which may mention other sessions.';
     let mounted: Shown | undefined;
     const host = {
       state: { dockContainer: {} },
@@ -477,34 +502,28 @@ describe('PreviewChoicePickerComponent on the new host', () => {
     void promptFeedbackAttachment(host, false, session);
     const screen = await showOnDomHost(mounted!, { width: 90 });
     try {
-      const firstPage = await copyRows(screen, copies, '6 session files', 'application log');
-      expect(firstPage).toBe(
-        [
-          '6 session files · showing 1–5',
-          filePath('a.jsonl'),
-          filePath('b.jsonl'),
-          filePath('c.jsonl'),
-          filePath('d.jsonl'),
-          filePath('e.jsonl'),
-          '1 more files',
-          '',
-          'session.zip also includes the application log, which may mention other sessions.',
-        ].join('\n'),
+      const firstFiles = ['a.jsonl', 'b.jsonl', 'c.jsonl', 'd.jsonl', 'e.jsonl'].map(filePath);
+      for (const [hint, through] of [
+        ['6 session files · showing 1–5', filePath('a.jsonl')],
+        ['1 more files · → next page', 'application log'],
+      ] as const) {
+        expect(await dragRows(screen, copies, hint, through), hint).toEqual({ copied: undefined, highlighted: [] });
+      }
+      expect(await dragRows(screen, copies, filePath('a.jsonl'), '1 more files')).toEqual({
+        copied: firstFiles.join('\n'),
+        highlighted: firstFiles,
+      });
+      expect(await copyRows(screen, copies, filePath('a.jsonl'), 'application log')).toBe(
+        [...firstFiles, '', notice].join('\n'),
       );
       screen.vt.sendInput('\u001B[C');
       await settle(screen);
-      const secondPage = await copyRows(screen, copies, '6 session files', 'application log');
-      expect(secondPage).toBe(
-        [
-          '6 session files · showing 2–6',
-          filePath('b.jsonl'),
-          filePath('c.jsonl'),
-          filePath('d.jsonl'),
-          filePath('e.jsonl'),
-          filePath('f.jsonl'),
-          '',
-          'session.zip also includes the application log, which may mention other sessions.',
-        ].join('\n'),
+      expect(await dragRows(screen, copies, '← previous page', 'application log')).toEqual({
+        copied: undefined,
+        highlighted: [],
+      });
+      expect(await copyRows(screen, copies, filePath('b.jsonl'), 'application log')).toBe(
+        [...['b.jsonl', 'c.jsonl', 'd.jsonl', 'e.jsonl', 'f.jsonl'].map(filePath), '', notice].join('\n'),
       );
     } finally {
       screen.state.ui.stop();

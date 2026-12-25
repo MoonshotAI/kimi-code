@@ -13,10 +13,9 @@ const fakes = vi.hoisted(() => ({
     pinnedWorkspaceGroups: unknown[];
     pinnedSessions: unknown[];
     pinnedEntries?: unknown[];
-    pendingBySession: Record<string, { approvals: number; questions: number }>;
-    unreadBySession: Record<string, boolean>;
   },
   sessions: null as unknown as { activeSessionId: string | null },
+  shell: null as unknown as { mainView: string },
   workspaceViews: null as unknown as {
     activeWorkspaceId: string | null;
   },
@@ -26,6 +25,9 @@ const fakes = vi.hoisted(() => ({
     workspaces: Array<{ id: string }>;
   },
   client: null as unknown as Record<string, unknown>,
+  lists: null as unknown as Record<string, unknown>,
+  listStore: null as unknown as Record<string, unknown>,
+  actions: null as unknown as Record<string, ReturnType<typeof vi.fn>>,
   pinned: null as unknown as Record<string, ReturnType<typeof vi.fn>>,
   cliImport: {
     desktopApp: false,
@@ -35,8 +37,11 @@ const fakes = vi.hoisted(() => ({
 }));
 
 vi.mock('../../../src/renderer/client/stores', () => ({
+  sessionListStore: () => fakes.listStore,
   sessionViewsStore: () => fakes.views,
+  configStore: () => ({ config: null }),
   sessionsStore: () => fakes.sessions,
+  sessionShellStore: () => fakes.shell,
   workspacesStore: () => fakes.workspaces,
   hostsStore: () => ({ displayState: () => 'local', unavailable: () => false, blocked: () => false }),
   cliSessionImportStore: () => fakes.cliImport,
@@ -53,14 +58,23 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
       pinnedWorkspaceGroups: computed(() => fakes.views.pinnedWorkspaceGroups),
       pinnedSessions: computed(() => fakes.views.pinnedSessions),
       pinnedEntries: computed(() => fakes.views.pinnedEntries),
-      pendingBySession: computed(() => fakes.views.pendingBySession),
     }),
     usePinnedOrdering: () => fakes.pinned,
+    useSidebarSessionLists: () => fakes.lists,
+    useFlatSessions: () => ({ ensureFlatSessions: vi.fn() }),
+    useSessionActions: () => ({ forkSession: fakes.actions.forkSession, reloadSession: vi.fn() }),
+    useSessionToasts: () => ({
+      archiveSessionWithToast: vi.fn(),
+      deleteSessionWithToast: vi.fn(),
+      restoreSessionWithToast: vi.fn(),
+      exportSessionWithToast: vi.fn(),
+    }),
+    useSessionAdmin: () => ({ openSessionAdmin: vi.fn() }),
+    useWorkspaceBoot: () => ({ initialized: fakes.client.initialized }),
   };
 });
 vi.mock('../../../src/renderer/client/client', () => ({
   SESSIONS_EXPAND_BATCH: 20,
-  useKimiWebClient: () => fakes.client,
 }));
 
 import SessionListPanel from '../../../src/renderer/features/sidebar/SessionListPanel.vue';
@@ -77,11 +91,27 @@ function session(groupIndex: number, index: number): Session {
     id: `s-${groupIndex}-${index}`,
     title: `session ${groupIndex}-${index}`,
     time: '1m',
+    status: 'idle',
     busy: false,
+    unread: false,
+    approvals: 0,
+    questions: 0,
     pendingInteraction: 'none',
     updatedAt: '2026-01-01T00:00:00.000Z',
     workspaceId: `ws-${groupIndex}`,
-  } as unknown as Session;
+  };
+}
+
+function patchGroupSession(id: string, over: Partial<Session>): void {
+  fakes.views.workspaceGroups = fakes.views.workspaceGroups.map((g) => {
+    const group = g as WorkspaceGroupView;
+    if (!group.sessions.some((s) => s.id === id)) return group;
+    return {
+      ...group,
+      sessions: group.sessions.map((s) => (s.id === id ? { ...s, ...over } : s)),
+    };
+  });
+  fakes.views.unpinnedWorkspaceGroups = fakes.views.workspaceGroups;
 }
 
 function group(groupIndex: number, sessions = PER_GROUP, initialCount = 5): WorkspaceGroupView {
@@ -150,27 +180,33 @@ beforeEach(() => {
     unpinnedWorkspaceGroups: workspaceGroups,
     pinnedWorkspaceGroups: [],
     pinnedSessions: [],
-    pendingBySession: {},
-    unreadBySession: {},
   });
   fakes.sessions = reactive({ activeSessionId: 's-0-0' });
+  fakes.shell = reactive({ mainView: 'chat' });
   fakes.workspaceViews = reactive({ activeWorkspaceId: 'ws-0' });
   fakes.workspaces = reactive({
     workspaceSortMode: 'recent',
     pinnedWorkspaceIds: [],
     workspaces: Array.from({ length: GROUPS }, (_, i) => ({ id: `ws-${i}` })),
   });
-  fakes.client = {
-    flatSessions: ref([]),
-    flatSessionsHasMore: ref(false),
-    flatSessionsLoadingMore: ref(false),
+  fakes.client = { initialized: ref(false) };
+  fakes.lists = {
+    sidebarFlatSessions: ref([]),
+    sidebarFlatSessionsHasMore: ref(false),
     doneSessions: ref([]),
     doneSessionsHasMore: ref(false),
-    doneSessionsLoadingMore: ref(false),
-    initialized: ref(false),
-    ensureFlatSessions: vi.fn(),
-    ensureDoneSessions: vi.fn(),
+    ensureSidebarFlatSessions: vi.fn(),
+    loadMoreSidebarFlatSessions: vi.fn(),
+    loadMoreDoneSessions: vi.fn(),
   };
+  fakes.listStore = {
+    flatSessionsLoadingMore: ref(false),
+    doneSessionsLoadingMore: ref(false),
+    loadMoreSessions: vi.fn(),
+    ensureDoneSessions: vi.fn(),
+    renameSession: vi.fn(),
+  };
+  fakes.actions = { forkSession: vi.fn() };
   fakes.pinned = {
     pinSession: vi.fn(),
     unpinSession: vi.fn(),
@@ -337,9 +373,9 @@ describe('SessionListPanel re-render scope', () => {
     app?.unmount();
     saveSidebarViewMode(mode);
     saveCollapsedWorkspaces(['ws-1']);
-    fakes.client.sidebarFlatSessions = ref([session(1, 0)]);
-    fakes.client.sidebarFlatSessionsHasMore = ref(true);
-    fakes.client.loadMoreSidebarFlatSessions = vi.fn();
+    fakes.lists.sidebarFlatSessions = ref([session(1, 0)]);
+    fakes.lists.sidebarFlatSessionsHasMore = ref(true);
+    fakes.lists.loadMoreSidebarFlatSessions = vi.fn();
     vi.stubGlobal('matchMedia', () => ({ matches: false }));
     const scroll = vi.fn();
     Element.prototype.scrollIntoView = scroll;
@@ -363,7 +399,7 @@ describe('SessionListPanel re-render scope', () => {
 
     expect(loadSidebarViewMode()).toBe(mode);
     expect(loadCollapsedWorkspaces()).toEqual(mode === 'flat' ? ['ws-1'] : []);
-    expect(fakes.client.loadMoreSidebarFlatSessions).not.toHaveBeenCalled();
+    expect(fakes.lists.loadMoreSidebarFlatSessions).not.toHaveBeenCalled();
     expect(scroll.mock.contexts).toEqual([row]);
     expect(row?.classList.contains('se-locate-flash')).toBe(true);
   });
@@ -374,7 +410,7 @@ describe('SessionListPanel re-render scope', () => {
 
     expect(loadSidebarViewMode()).toBe('flat');
     expect(loadCollapsedWorkspaces()).toEqual(['ws-1']);
-    expect(fakes.client.loadMoreSidebarFlatSessions).not.toHaveBeenCalled();
+    expect(fakes.lists.loadMoreSidebarFlatSessions).not.toHaveBeenCalled();
     expect(rowOf(target)).toBeNull();
     expect(scroll).not.toHaveBeenCalled();
   });
@@ -403,7 +439,11 @@ describe('SessionListPanel re-render scope', () => {
     fakes.views.unpinnedWorkspaceGroups = [other];
     fakes.views.pinnedWorkspaceGroups = [pinned];
     fakes.workspaces.pinnedWorkspaceIds = ['ws-0'];
-    fakes.client.flatSessions = ref([session(0, 0), session(1, 0)]);
+    app?.unmount();
+    fakes.lists.flatSessions = ref([session(0, 0), session(1, 0)]);
+    fakes.lists.sidebarFlatSessions = ref([session(1, 0)]);
+    app = installTestPlugins(createApp(SessionListPanel, { statusTab: 'open' }));
+    app.mount(host);
     await nextTick();
 
     host.querySelector<HTMLButtonElement>('.side-section-view')!.click();
@@ -442,17 +482,13 @@ describe('SessionListPanel re-render scope', () => {
   it('re-renders only the group whose approval badges change', async () => {
     await nextTick();
     const before = renders.count();
-    fakes.views.pendingBySession = { 's-5-0': { approvals: 1, questions: 0 } };
+    patchGroupSession('s-5-0', { status: 'awaiting-approval', approvals: 1 });
     await nextTick();
     expect(renders.count() - before).toBe(1);
     expect(rowOf('s-5-0')?.classList.contains('has-badge')).toBe(true);
 
     const settled = renders.count();
-    fakes.views.pendingBySession = { 's-5-0': { approvals: 1, questions: 0 } };
-    await nextTick();
-    expect(renders.count()).toBe(settled);
-
-    fakes.views.pendingBySession = {};
+    patchGroupSession('s-5-0', { status: 'idle', approvals: 0 });
     await nextTick();
     expect(renders.count() - settled).toBe(1);
     expect(rowOf('s-5-0')?.classList.contains('has-badge')).toBe(false);
@@ -461,12 +497,12 @@ describe('SessionListPanel re-render scope', () => {
   it('re-renders only the group whose unread state changes', async () => {
     await nextTick();
     const before = renders.count();
-    fakes.views.unreadBySession = { 's-9-2': true };
+    patchGroupSession('s-9-2', { status: 'unread', unread: true });
     await nextTick();
     expect(renders.count() - before).toBe(1);
 
     const settled = renders.count();
-    fakes.views.unreadBySession = { 's-9-2': true, 's-11-0': false };
+    patchGroupSession('s-11-0', { unread: false });
     await nextTick();
     expect(renders.count() - settled).toBe(1);
   });
@@ -493,7 +529,6 @@ describe('SessionListPanel re-render scope', () => {
     await nextTick();
     fakes.sessions.activeSessionId = 's-6-0';
     await nextTick();
-    fakes.views.unreadBySession = { 's-8-0': true };
     await nextTick();
     expect(reads).toBe(readsPerPass);
     await flushFrame();
@@ -830,5 +865,90 @@ describe('SessionListPanel re-render scope', () => {
     await nextTick();
     expect(sessionsEl.classList.contains('sessions--collapsed')).toBe(false);
     expect(emittedStatusTabs).toEqual([]);
+  });
+});
+
+describe('SessionListPanel menu actions', () => {
+  const PLACES = ['pinned', 'grouped', 'flat', 'grouped done', 'flat done'] as const;
+
+  async function mountPanel(statusTab: 'open' | 'done' = 'open'): Promise<void> {
+    app?.unmount();
+    document.body.replaceChildren(host);
+    app = installTestPlugins(createApp(SessionListPanel, { statusTab }));
+    app.mount(host);
+    await nextTick();
+  }
+
+  async function chooseFor(title: string, label: string): Promise<void> {
+    const row = [...host.querySelectorAll('*')].find((el) => el.children.length === 0 && el.textContent?.trim() === title);
+    if (row === undefined) throw new Error(`No session titled ${title}`);
+    row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 100 }));
+    const item = await vi.waitFor(() => {
+      const found = [...document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((el) => el.textContent?.trim() === label);
+      if (found === undefined) throw new Error(`No menu item ${label}`);
+      return found;
+    });
+    item.click();
+    await nextTick();
+  }
+
+  async function show(place: (typeof PLACES)[number]): Promise<Session> {
+    const target = session(0, 1);
+    const listed = [session(0, 0), target, session(0, 2)];
+    if (place === 'pinned') {
+      fakes.views.pinnedSessions = listed;
+      fakes.views.workspaceGroups = [group(1)];
+      fakes.views.unpinnedWorkspaceGroups = fakes.views.workspaceGroups;
+    } else if (place === 'flat') {
+      saveSidebarViewMode('flat');
+      fakes.lists.sidebarFlatSessions = ref(listed);
+    } else if (place !== 'grouped') {
+      if (place === 'flat done') saveSidebarViewMode('flat');
+      fakes.lists.doneSessions = ref(listed);
+    }
+    await mountPanel(place.endsWith('done') ? 'done' : 'open');
+    return target;
+  }
+
+  it.each(PLACES)('saves the new name of a session renamed in the %s list', async (place) => {
+    fakes.listStore.renameSession = vi.fn(async () => {});
+    const { id, title } = await show(place);
+
+    await chooseFor(title, 'Rename');
+    const input = host.querySelector<HTMLInputElement>('.rename-input')!;
+    input.value = 'Release checklist';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await nextTick();
+
+    expect(fakes.listStore.renameSession).toHaveBeenCalledExactlyOnceWith(id, 'Release checklist');
+  });
+
+  it.each(PLACES)('forks the session chosen in the %s list', async (place) => {
+    fakes.actions.forkSession = vi.fn(async () => {});
+    const { id, title } = await show(place);
+
+    await chooseFor(title, 'Fork session');
+
+    expect(fakes.actions.forkSession).toHaveBeenCalledExactlyOnceWith(id);
+  });
+
+  it('copies the full path of a project, not its name', async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    await mountPanel();
+
+    headerOf('ws-3').querySelector<HTMLButtonElement>('.gh-more')!.click();
+    const item = await vi.waitFor(() => {
+      const found = [...host.querySelectorAll<HTMLButtonElement>('.workspace-menu [role="menuitem"]')].find((el) => el.textContent?.trim() === 'Copy path');
+      if (found === undefined) throw new Error('No Copy path item');
+      return found;
+    });
+    item.click();
+
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith('/repo/3'));
   });
 });

@@ -25,13 +25,19 @@ import {
   choiceLine,
   ElementDialog,
   indented,
+  listView,
+  multiLine,
+  ONE_ROW,
   PointerPressTracker,
-  ruledFrame,
+  revealRow,
+  RULED_FRAME_STYLE,
   showChoice,
   singleLine,
   span,
   wrapped,
 } from './dialog-elements';
+import { scrollingFrame } from './form-elements';
+import { HintRow, inlineHint, KeyHints, lineWithHints } from './key-hints';
 import { ElementButtons } from './element-button';
 
 const ELLIPSIS = '…';
@@ -223,7 +229,7 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
   }
 
   protected createElements(): LabElements {
-    const searchHint = span('  (type to search)', { color: themeColor('textMuted') });
+    const searchHint = inlineHint('  (type to search)', { color: themeColor('textMuted') });
     const title = singleLine('');
     title.append(span('Lab', { color: themeColor('primary'), bold: true }), searchHint);
     const query = span('', { color: themeColor('text') });
@@ -237,14 +243,14 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
     summaryLine.append(span('  ', { userSelect: 'none' }), summary);
     applyRow.append(applyButton, summaryLine);
     const elements: LabElements = {
-      root: ruledFrame(),
+      root: scrollingFrame(RULED_FRAME_STYLE),
       searchHint,
-      hint: singleLine('', { color: themeColor('textMuted') }),
+      hint: new KeyHints('textMuted', { paddingLeft: 1 }),
       search,
       query,
       noMatches: singleLine('No matches', { color: themeColor('textMuted') }),
-      rows: new Box(),
-      tally: singleLine('', { color: themeColor('textMuted') }),
+      rows: listView(),
+      tally: new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }, { paddingLeft: 1 }),
       applyButton,
       summary,
       items: [],
@@ -262,14 +268,14 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
       }
     });
     elements.root.append(
-      indented(1, title),
-      indented(1, elements.hint),
+      lineWithHints(title, { paddingLeft: 1 }),
+      elements.hint.element,
       blankRow(),
       indented(1, search),
       indented(3, elements.noMatches),
       elements.rows,
       blankRow(),
-      indented(1, elements.tally),
+      elements.tally.element,
       applyRow,
     );
     this.buttons.set('apply', applyButton, () => {
@@ -284,11 +290,12 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
     if (view.page.pageCount > 1) hintParts.push('PgUp/PgDn page');
     hintParts.push('Space toggle', 'Enter apply', 'Esc cancel');
     if (view.query.length > 0) hintParts.push('Backspace clear');
-    elements.hint.textContent = hintParts.join(' · ');
+    elements.hint.text = hintParts.join(' · ');
     elements.searchHint.hidden = view.query.length > 0;
     elements.search.hidden = view.query.length === 0;
     elements.query.textContent = view.query;
     elements.noMatches.hidden = view.items.length > 0;
+    elements.rows.hidden = !elements.noMatches.hidden;
     const shown = view.items.slice(view.page.start, view.page.end);
     if (elements.items.length !== shown.length || elements.items.some((row, offset) => row.item !== shown[offset])) {
       elements.items = shown.map((item) => this.itemRow(item));
@@ -298,9 +305,10 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
       row.index = view.page.start + offset;
       this.showItem(row, row.index === view.selectedIndex);
     });
+    revealRow(elements.items[view.selectedIndex - view.page.start]?.element);
     const more = view.items.length - view.page.end;
-    elements.tally.hidden = view.query.length === 0 && more <= 0;
-    elements.tally.textContent =
+    elements.tally.element.hidden = view.query.length === 0 && more <= 0;
+    elements.tally.text =
       view.query.length > 0
         ? `${String(view.items.length)} / ${String(this.items.length)}`
         : `▼ ${String(more)} more`;
@@ -468,12 +476,12 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
 interface LabElements {
   readonly root: Box;
   readonly searchHint: Span;
-  readonly hint: TextBlock;
+  readonly hint: KeyHints;
   readonly search: TextBlock;
   readonly query: Span;
   readonly noMatches: TextBlock;
   readonly rows: Box;
-  readonly tally: TextBlock;
+  readonly tally: HintRow;
   readonly applyButton: TextBlock;
   readonly summary: Span;
   items: LabItemRow[];
@@ -502,7 +510,7 @@ function groupedRows(rows: readonly LabItemRow[]): Box[] {
       if (group !== undefined) out.push(blankRow());
       group = row.item.group;
       const [name, hint] = GROUP_HEADINGS[group];
-      const heading = singleLine('');
+      const heading = multiLine('');
       heading.append(
         span(name, { color: themeColor('textStrong'), bold: true }),
         span(hint, { color: themeColor('textMuted') }),

@@ -27,12 +27,48 @@ function packRgb(r: number, g: number, b: number): number {
 	return packColor(ColorMode.Rgb, (Math.round(r) << 16) | (Math.round(g) << 8) | Math.round(b));
 }
 
-/*
- * Style colors become cell colors in layout, before the theme and the colors under them are known. Theme colors and
- * colors with an opacity become references, numbered from here on, which CellBuffer.writeLine resolves.
- */
 const THEME_REFERENCE = 4 << 24;
-const ALPHA_REFERENCE = 5 << 24;
+const MIX_REFERENCE = 5 << 24;
+const ALPHA_REFERENCE = 6 << 24;
+
+const mixes: { readonly a: number; readonly b: number; readonly ratio: number }[] = [];
+const mixIds = new Map<string, number>();
+const MIX_TABLE_RESET_SIZE = 4096;
+let mixGeneration = 0;
+
+function isMixReference(color: number): boolean {
+	return color >= MIX_REFERENCE && color < ALPHA_REFERENCE;
+}
+
+function isAlphaReference(color: number): boolean {
+	return color >= ALPHA_REFERENCE;
+}
+
+function mixReference(a: number, b: number, ratio: number): number {
+	const key = `${a}/${b}/${ratio}`;
+	let id = mixIds.get(key);
+	if (id === undefined) {
+		id = mixes.push({ a, b, ratio }) - 1;
+		mixIds.set(key, id);
+	}
+	return MIX_REFERENCE | id;
+}
+
+export function mixTableGeneration(): number {
+	return mixGeneration;
+}
+
+export function refersToMix(color: number): boolean {
+	if (isAlphaReference(color)) return refersToMix(alphaColors[colorValue(color)]!.under);
+	return isMixReference(color);
+}
+
+export function resetFullMixTable(): void {
+	if (mixes.length < MIX_TABLE_RESET_SIZE) return;
+	mixes.length = 0;
+	mixIds.clear();
+	mixGeneration++;
+}
 
 const themeNames: string[] = [];
 const themeNameIds = new Map<string, number>();
@@ -63,6 +99,8 @@ export function cellColor(color: StyleColor | undefined): number {
 		}
 		case "alpha":
 			return alphaReference(cellColor(color.color), color.alpha, 0);
+		case "mix":
+			return mixReference(cellColor(color.a), cellColor(color.b), color.ratio);
 		case "indexed":
 			return packColor(color.index < 16 ? ColorMode.Palette16 : ColorMode.Palette256, color.index);
 		default: {
@@ -71,6 +109,9 @@ export function cellColor(color: StyleColor | undefined): number {
 		}
 	}
 }
+
+/** A background that leaves the one of the cell it is written into. */
+export const TRANSPARENT = alphaReference(0, 0, 0);
 
 /** The background `color` set inside text with the background `under`, which an opacity then mixes with. */
 export function backgroundOver(color: number, under: number): number {
@@ -90,6 +131,8 @@ export class CellColors {
 	readonly theme: Theme | null;
 	readonly terminal: TerminalColors;
 	private readonly themeCells: number[] = [];
+	private readonly mixCells: number[] = [];
+	private mixCellsGeneration = mixGeneration;
 
 	constructor(theme: Theme | null, terminal: TerminalColors) {
 		this.theme = theme;
@@ -101,6 +144,7 @@ export class CellColors {
 		if (color < ALPHA_REFERENCE) return this.opaque(color);
 		const { color: base, alpha, under } = alphaColors[colorValue(color)]!;
 		const below = under === 0 ? cell : this.background(under, cell);
+		if (alpha === 0) return below;
 		const shown = this.rgb(below, this.terminal.background);
 		return shown === undefined ? below : mixRgb(this.shown(this.opaque(base)), shown, alpha);
 	}
@@ -127,6 +171,7 @@ export class CellColors {
 
 	private opaque(color: number): number {
 		if (color < THEME_REFERENCE) return color;
+		if (isMixReference(color)) return this.mixed(colorValue(color));
 		const id = colorValue(color);
 		const cached = this.themeCells[id];
 		if (cached !== undefined) return cached;
@@ -136,6 +181,22 @@ export class CellColors {
 		if (value === undefined) throw new Error(`The document theme has no color "${name}"`);
 		const cell = cellColor(value);
 		this.themeCells[id] = cell;
+		return cell;
+	}
+
+	private mixed(id: number): number {
+		if (this.mixCellsGeneration !== mixGeneration) {
+			this.mixCells.length = 0;
+			this.mixCellsGeneration = mixGeneration;
+		}
+		const cached = this.mixCells[id];
+		if (cached !== undefined) return cached;
+		const { a, b, ratio } = mixes[id]!;
+		const from = this.shown(this.opaque(a));
+		const to = this.shown(this.opaque(b));
+		const channel = (start: number, end: number): number => Math.round(start + (end - start) * ratio);
+		const cell = packRgb(channel(from.r, to.r), channel(from.g, to.g), channel(from.b, to.b));
+		this.mixCells[id] = cell;
 		return cell;
 	}
 }
@@ -161,12 +222,13 @@ export function paintBackdrop(buffer: CellBuffer): void {
 	const { background } = colors.terminal;
 	if (background === undefined) return;
 	const foreground = defaultForeground(colors, background);
-	const { fg, bg, links } = buffer;
+	const { fg, bg, links, hrefs } = buffer;
 	for (let cell = 0; cell < fg.length; cell++) {
 		const under = colors.rgb(bg[cell]!, background)!;
 		fg[cell] = mixRgb(shownForeground(buffer, cell, foreground, under), background, BACKDROP_SHOWS);
 		if (colorMode(bg[cell]!) !== ColorMode.Default) bg[cell] = mixRgb(under, background, BACKDROP_SHOWS);
 		links[cell] = "";
+		hrefs[cell] = "";
 	}
 }
 
@@ -280,6 +342,8 @@ export class CellBuffer {
 	readonly bg: Uint32Array;
 	readonly attrs: Uint8Array;
 	readonly links: string[];
+	/** The URL each cell links to, which a click opens also where `links` writes no OSC 8 for it. */
+	readonly hrefs: string[];
 	/** Resolves the theme colors and the colors with an opacity that lines written into the buffer paint. */
 	colors = PLAIN_CELL_COLORS;
 
@@ -292,6 +356,7 @@ export class CellBuffer {
 		this.bg = new Uint32Array(size);
 		this.attrs = new Uint8Array(size);
 		this.links = new Array<string>(size).fill("");
+		this.hrefs = new Array<string>(size).fill("");
 	}
 
 	clear(): void {
@@ -300,12 +365,14 @@ export class CellBuffer {
 		this.bg.fill(0);
 		this.attrs.fill(0);
 		this.links.fill("");
+		this.hrefs.fill("");
 	}
 
 	copyFrom(source: CellBuffer): void {
 		for (let index = 0; index < source.chars.length; index++) {
 			this.chars[index] = source.chars[index]!;
 			this.links[index] = source.links[index]!;
+			this.hrefs[index] = source.hrefs[index]!;
 		}
 		this.fg.set(source.fg);
 		this.bg.set(source.bg);
@@ -325,6 +392,7 @@ export class CellBuffer {
 			const source = column - x;
 			this.chars[cell] = line.chars[source]!;
 			this.links[cell] = line.links[source]!;
+			this.hrefs[cell] = line.hrefs[source]!;
 			let bg = line.bg[source]!;
 			if (bg >= THEME_REFERENCE) bg = colors.background(bg, this.bg[cell]!);
 			const fg = line.fg[source]!;

@@ -116,6 +116,23 @@ function buildMultipart(parts: {
   };
 }
 
+async function upload(
+  r: RunningServer,
+  data: Buffer,
+  fields?: Array<{ name: string; value: string }>,
+): Promise<{ id: string; expires_at?: string }> {
+  const multipart = buildMultipart({ file: { fieldName: 'file', filename: 'clip.mp4', contentType: 'video/mp4', data }, fields });
+  const res = await appOf(r).inject({
+    method: 'POST',
+    url: '/api/v1/files',
+    payload: multipart.body,
+    headers: { 'content-type': multipart.contentType },
+  });
+  const envelope = res.json() as Envelope<{ id: string; expires_at?: string }>;
+  if (envelope.data === null) throw new Error(`upload failed: ${res.body}`);
+  return envelope.data;
+}
+
 async function createSession(r: RunningServer): Promise<string> {
   const res = await appOf(r).inject({
     method: 'POST',
@@ -374,6 +391,43 @@ describe('POST /api/v1/files (server-v2)', () => {
     expect(tail.statusCode).toBe(206);
     expect(tail.headers['content-range']).toBe(`bytes 30-${data.length - 1}/${data.length}`);
     expect(tail.rawPayload).toEqual(data.subarray(30));
+  });
+
+  it('serves the end of a file to a player that asks for the last bytes', async () => {
+    const r = await boot();
+    const data = Buffer.from('0123456789abcdefghijklmnopqrstuvwxyz');
+    const { id } = await upload(r, data);
+
+    for (const [range, contentRange, expected] of [
+      ['bytes=-6', 'bytes 30-35/36', data.subarray(30)],
+      ['bytes=-999', 'bytes 0-35/36', data],
+    ] as const) {
+      const part = await appOf(r).inject({ method: 'GET', url: `/api/v1/files/${id}`, headers: { range } });
+      expect(part.statusCode, range).toBe(206);
+      expect(part.headers['content-range'], range).toBe(contentRange);
+      expect(part.headers['content-length'], range).toBe(String(expected.length));
+      expect(part.rawPayload, range).toEqual(expected);
+    }
+  });
+
+  it('keeps an upload for as long as the client asked and then forgets it', async () => {
+    const r = await boot();
+    const before = Date.now();
+    const kept = await upload(r, Buffer.from('keep me'), [{ name: 'expires_in_sec', value: '3600.9' }]);
+    const after = Date.now();
+    expect(Date.parse(kept.expires_at!)).toBeGreaterThanOrEqual(before + 3_600_000);
+    expect(Date.parse(kept.expires_at!)).toBeLessThanOrEqual(after + 3_600_000);
+    const forever = await upload(r, Buffer.from('no expiry'));
+    expect(forever.expires_at).toBeUndefined();
+    const expired = await upload(r, Buffer.from('gone at once'), [{ name: 'expires_in_sec', value: '0' }]);
+
+    const status = async (id: string) => {
+      const res = await appOf(r).inject({ method: 'GET', url: `/api/v1/files/${id}` });
+      return [res.statusCode, res.body.includes('40407') ? 40407 : res.body];
+    };
+    expect(await status(expired.id)).toEqual([404, 40407]);
+    expect(await status(kept.id)).toEqual([200, 'keep me']);
+    expect(await status(forever.id)).toEqual([200, 'no expiry']);
   });
 
   it('missing file part → 40001 validation error', async () => {

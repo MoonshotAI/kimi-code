@@ -1,6 +1,7 @@
 import { homedir as osHomedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 
+import { homeRelativePath } from '@moonshot-ai/agent-core-v2/_base/utils/paths';
 import {
   isRemoteOrGitPluginSource,
   log,
@@ -9,7 +10,6 @@ import {
   type PluginSummary,
   type Session,
 } from '@moonshot-ai/kimi-code-sdk/lite';
-import { Spacer } from '@moonshot-ai/pi-tui';
 
 import { Markdown } from '#/tui/components/markdown/markdown';
 
@@ -26,9 +26,10 @@ import {
   type PluginsPanelSelection,
   type PluginsPanelTabId,
 } from '../components/dialogs/plugins-selector';
+import { BlankLineComponent } from '../components/messages/blank-line';
 import {
-  buildPluginsInfoLines,
-  buildPluginsListLines,
+  pluginsInfoParts,
+  pluginsListParts,
 } from '../components/messages/plugins-status-panel';
 import { UsagePanelComponent } from '../components/messages/usage-panel';
 import { createMarkdownTheme } from '../theme/pi-tui-theme';
@@ -58,7 +59,6 @@ import {
   pluginMembershipUpgradeUrl,
   probePluginInstallMembership,
 } from '#/utils/plugin-membership';
-import { toTerminalHyperlink } from '#/utils/terminal-hyperlink';
 import type { SlashCommandHost } from './dispatch';
 
 interface ShowPluginsPickerOptions {
@@ -440,7 +440,7 @@ async function confirmMembershipPluginInstall(
     const url = pluginMembershipUpgradeUrl();
     host.restoreEditor();
     host.showStatus(
-      `Kimi Code membership required. Upgrade: ${toTerminalHyperlink(url, url)}`,
+      ['Kimi Code membership required. Upgrade: ', { text: url, href: url }],
       'warning',
     );
     return 'blocked';
@@ -588,7 +588,7 @@ async function installCapabilityFromPanel(
   }
   if (capabilityId === 'kimi-webbridge') {
     host.showNotice(`${label} is installed.`);
-    host.state.transcriptContainer.addChild(new Spacer(1));
+    host.state.transcriptContainer.addChild(new BlankLineComponent());
     host.state.transcriptContainer.addChild(
       new Markdown(WEBBRIDGE_POST_INSTALL_MARKDOWN, 2, 0, createMarkdownTheme(), undefined, {
         ...createMarkdownOptions(),
@@ -813,7 +813,7 @@ async function renderPluginsList(
   const currentPlugins = plugins ?? (await (await resolvePluginApi(host)).listPlugins());
   const title = ` Plugins (${currentPlugins.length}) `;
   const panel = new UsagePanelComponent(
-    () => buildPluginsListLines({ plugins: currentPlugins }),
+    () => pluginsListParts({ plugins: currentPlugins }),
     'primary',
     title,
   );
@@ -824,7 +824,7 @@ async function renderPluginsList(
 async function renderPluginInfo(host: SlashCommandHost, id: string): Promise<void> {
   const info = await (await resolvePluginApi(host)).getPluginInfo(id);
   const panel = new UsagePanelComponent(
-    () => buildPluginsInfoLines({ info }),
+    () => pluginsInfoParts({ info }),
     'primary',
     ` ${info.id} `,
   );
@@ -838,8 +838,10 @@ async function installPluginFromSource(
 ): Promise<void> {
   const session = await resolvePluginApi(host);
   const beforeList = await session.listPlugins();
+  const resolvedSource = resolvePluginInstallSource(source, host.state.appState.workDir);
   const summary = await session.installPlugin({
-    source: resolvePluginInstallSource(source, host.state.appState.workDir),
+    source: resolvedSource,
+    ...(isRemoteOrGitPluginSource(resolvedSource) ? {} : { grantPermissions: true }),
   });
   showPluginInstallResult(host, beforeList, summary);
 }
@@ -954,8 +956,8 @@ async function reloadPlugins(host: SlashCommandHost): Promise<void> {
 function resolvePluginInstallSource(source: string, workDir: string): string {
   const trimmed = source.trim();
   if (isRemoteOrGitPluginSource(trimmed)) return trimmed;
-  if (trimmed === '~') return osHomedir();
-  if (trimmed.startsWith('~/')) return join(osHomedir(), trimmed.slice(2));
+  const inHome = homeRelativePath(trimmed, osHomedir());
+  if (inHome !== undefined) return join(osHomedir(), inHome);
   return isAbsolute(trimmed) ? trimmed : resolve(workDir, trimmed);
 }
 

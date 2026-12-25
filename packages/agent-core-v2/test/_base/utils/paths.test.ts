@@ -4,7 +4,23 @@ import nodePath, { win32 } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { canonicalProjectRoot, findUpwardRoot, resolvePath, subtreeWatchFilter } from '#/_base/utils/paths';
+import { canonicalProjectRoot, findUpwardRoot, homeRelativePath, resolvePath, subtreeWatchFilter } from '#/_base/utils/paths';
+
+describe('paths written from the home directory', () => {
+  it.each([
+    { written: '~', home: '/home/me', inHome: '' },
+    { written: '~/notes', home: '/home/me', inHome: 'notes' },
+    { written: '~/notes', home: 'C:\\Users\\me', inHome: 'notes' },
+    { written: '~\\notes', home: 'C:\\Users\\me', inHome: 'notes' },
+    { written: '~\\notes', home: 'C:/Users/me', inHome: 'notes' },
+    { written: '~\\notes', home: '\\\\server\\share\\me', inHome: 'notes' },
+    { written: '~\\notes', home: '/home/me', inHome: undefined },
+    { written: '~other/notes', home: 'C:\\Users\\me', inHome: undefined },
+    { written: 'C:\\~\\notes', home: 'C:\\Users\\me', inHome: undefined },
+  ])('reads $written with the home $home as $inHome', ({ written, home, inHome }) => {
+    expect(homeRelativePath(written, home)).toBe(inHome);
+  });
+});
 
 describe('subtree watch filtering', () => {
   const root = '/repo';

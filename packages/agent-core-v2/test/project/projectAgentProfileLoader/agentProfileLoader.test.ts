@@ -1,6 +1,7 @@
 import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 
+import { useFileWatching } from '@moonshot-ai/testkit/vitest/preset';
 import { join } from 'pathe';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -49,6 +50,8 @@ import { IExtraAgentProfileLoader } from '#/project/projectAgentProfileLoader/ex
 import { IExplicitAgentProfileLoader } from '#/project/projectAgentProfileLoader/explicitAgentProfileLoader';
 
 import { stubBootstrap } from '../../app/bootstrap/stubs';
+
+useFileWatching();
 
 const watchMockState = vi.hoisted(() => ({ mode: 'inert' as 'inert' | 'real', calls: [] as string[] }));
 
@@ -135,7 +138,6 @@ function workspaceDirsStub(workDir: string, onDidChange: IProjectDirs['onDidChan
     ready: Promise.resolve(),
     primary: workDir,
     additionalDirs: [],
-    sharedAdditionalDirs: [],
     primaryByWorkspace: {},
     onDidChange,
   } as unknown as IProjectDirs;
@@ -881,7 +883,7 @@ describe('agent profile loaders + session catalog', () => {
 
         const prompt = stack.catalog.getDefault().systemPrompt({ cwd: '/work/dir' });
         expect(prompt).toContain('You are a custom main agent.');
-        expect(prompt).toContain('cwd=/work/dir');
+        expect(prompt).toContain('cwd=${cwd}');
         expect(prompt).toContain('unknown=${nope}');
       });
     });

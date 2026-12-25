@@ -1,6 +1,6 @@
 {
   "name": "@moonshot-ai/kap-server",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "private": true,
   "description": "Kimi Code server backed by the DI × Scope agent engine (agent-core-v2)",
   "type": "module",
@@ -13,9 +13,17 @@
       "types": "./src/contract.ts",
       "default": "./src/contract.ts"
     },
+    "./server-token": {
+      "types": "./src/services/auth/persistentToken.ts",
+      "default": "./src/services/auth/persistentToken.ts"
+    },
     "./protocol/*": {
       "types": "./src/protocol/*.ts",
       "default": "./src/protocol/*.ts"
+    },
+    "./ssh-options": {
+      "types": "./src/services/hosts/sshOptions.ts",
+      "default": "./src/services/hosts/sshOptions.ts"
     }
   },
   "scripts": {

@@ -2,11 +2,22 @@ import type { TextAttributes } from "../colors.ts";
 import { getCapabilities, MAX_HYPERLINK_URL_LENGTH } from "../terminal-image.ts";
 import { graphemesOf, graphemeWidth, normalizeTerminalOutput, THAI_LAO_AM_REGEX } from "../utils.ts";
 import type { ParsedLine } from "./ansi-line.ts";
-import { backgroundOver, CellAttr, CONTINUATION, cellColor, SPACE } from "./cell-buffer.ts";
+import {
+	backgroundOver,
+	CellAttr,
+	CONTINUATION,
+	cellColor,
+	mixTableGeneration,
+	refersToMix,
+	SPACE,
+} from "./cell-buffer.ts";
 import {
 	type BoxStyle,
+	boxAround,
 	type CanvasHooks,
 	type CharStyle,
+	type Cursor,
+	dropLostFocus,
 	Element,
 	hooksSymbol,
 	hostOf,
@@ -15,11 +26,13 @@ import {
 	NO_CHILDREN,
 	type PaintContext,
 	type Rect,
+	rootOf,
 	type SpanStyle,
+	selectableWithin,
 	styleChangedSymbol,
 	type TextBlockStyle,
 } from "./element.ts";
-import { TextLayout } from "./text-layout.ts";
+import { TextLayout, type VisualLine } from "./text-layout.ts";
 
 type InlineNode = Span | string;
 
@@ -28,7 +41,9 @@ interface RunStyle {
 	readonly bg: number;
 	readonly attrs: number;
 	readonly link: string;
+	readonly href: string;
 	readonly userSelect: BoxStyle["userSelect"];
+	readonly cursor: Cursor | undefined;
 }
 
 // A class rather than an object literal: V8 shares hidden classes between literals that have as many properties and
@@ -69,6 +84,7 @@ class BlockContent implements CanvasHooks {
 	runs: readonly StyleRun[] = NO_RUNS;
 	fill = 0;
 	hasThaiLaoAm = false;
+	mixGeneration: number | undefined = undefined;
 	layout: TextLayout | undefined = undefined;
 	laidOutIn = NO_FRAME;
 	previouslyLaidOutIn = NO_FRAME;
@@ -94,7 +110,7 @@ class BlockContent implements CanvasHooks {
 	}
 }
 
-const UNSTYLED: RunStyle = { fg: 0, bg: 0, attrs: 0, link: "", userSelect: undefined };
+const UNSTYLED: RunStyle = { fg: 0, bg: 0, attrs: 0, link: "", href: "", userSelect: undefined, cursor: undefined };
 
 export const TEXT_ATTRIBUTES: readonly (readonly [keyof TextAttributes, number])[] = [
 	["bold", CellAttr.Bold],
@@ -106,11 +122,11 @@ export const TEXT_ATTRIBUTES: readonly (readonly [keyof TextAttributes, number])
 ];
 
 const TAB = 0x09;
-const TAB_WIDTH = 3;
+export const TAB_WIDTH = 3;
 
 function resolveStyle(
 	outer: RunStyle,
-	style: CharStyle & Pick<BoxStyle, "userSelect">,
+	style: CharStyle & Pick<BoxStyle, "userSelect" | "cursor">,
 	href: string | undefined,
 ): RunStyle {
 	let attrs = outer.attrs;
@@ -122,17 +138,21 @@ function resolveStyle(
 	const bg =
 		style.backgroundColor === undefined ? outer.bg : backgroundOver(cellColor(style.backgroundColor), outer.bg);
 	const link = href ? linkOpening(href) : outer.link;
+	const url = href || outer.href;
 	const userSelect = style.userSelect ?? outer.userSelect;
+	const cursor = href ? (style.cursor ?? "auto") : (style.cursor ?? outer.cursor);
 	if (
 		fg === outer.fg &&
 		bg === outer.bg &&
 		attrs === outer.attrs &&
 		link === outer.link &&
-		userSelect === outer.userSelect
+		url === outer.href &&
+		userSelect === outer.userSelect &&
+		cursor === outer.cursor
 	) {
 		return outer;
 	}
-	return { fg, bg, attrs, link, userSelect };
+	return { fg, bg, attrs, link, href: url, userSelect, cursor };
 }
 
 function linkOpening(url: string): string {
@@ -160,6 +180,10 @@ function flatten(content: BlockContent): void {
 	content.renderedText = text;
 	content.runs = runs;
 	content.fill = base.bg;
+	content.mixGeneration =
+		refersToMix(base.bg) || runs.some(({ style }) => refersToMix(style.fg) || refersToMix(style.bg))
+			? mixTableGeneration()
+			: undefined;
 	content.hasThaiLaoAm = THAI_LAO_AM_REGEX.test(text);
 	content.stale = false;
 }
@@ -266,7 +290,9 @@ const NO_WRAP = 0x3fffffff;
 
 function layOut(content: BlockContent, width: number): TextLayout {
 	const built = content.layout === undefined;
-	if (content.stale) flatten(content);
+	if (content.stale || (content.mixGeneration !== undefined && content.mixGeneration !== mixTableGeneration())) {
+		flatten(content);
+	}
 	const wrapWidth = content.block[layoutSymbol].style.textWrap === "nowrap" ? NO_WRAP : width;
 	if (content.layout) content.layout.update(content.renderedText, wrapWidth);
 	else content.layout = new TextLayout(content.renderedText, wrapWidth);
@@ -292,7 +318,7 @@ function runIndexAt(runs: readonly StyleRun[], offset: number): number {
 	return low;
 }
 
-function blockAround(node: TextBlock | Span): TextBlock | undefined {
+export function blockAround(node: TextBlock | Span): TextBlock | undefined {
 	let element: Element | null = node;
 	while (element instanceof Span) element = element.parent;
 	return element instanceof TextBlock ? element : undefined;
@@ -441,6 +467,7 @@ class RowCells implements ParsedLine {
 	bg = new Uint32Array(0);
 	attrs = new Uint8Array(0);
 	readonly links: string[] = [];
+	readonly hrefs: string[] = [];
 	readonly cursorColumn = null;
 
 	reserve(width: number): void {
@@ -451,35 +478,41 @@ class RowCells implements ParsedLine {
 		this.attrs = new Uint8Array(size);
 	}
 
-	set(x: number, char: string, fg: number, bg: number, attrs: number, link: string): void {
+	set(x: number, char: string, fg: number, bg: number, attrs: number, link: string, href: string): void {
 		this.chars[x] = char;
 		this.fg[x] = fg;
 		this.bg[x] = bg;
 		this.attrs[x] = attrs;
 		this.links[x] = link;
+		this.hrefs[x] = href;
 	}
 
 	setGrapheme(x: number, grapheme: string, width: number, style: RunStyle): void {
-		this.set(x, grapheme, style.fg, style.bg, style.attrs, style.link);
-		for (let cell = 1; cell < width; cell++) this.set(x + cell, CONTINUATION, style.fg, style.bg, style.attrs, style.link);
+		const { fg, bg, attrs, link, href } = style;
+		this.set(x, grapheme, fg, bg, attrs, link, href);
+		for (let cell = 1; cell < width; cell++) this.set(x + cell, CONTINUATION, fg, bg, attrs, link, href);
 	}
 }
 
 const row = new RowCells();
 const unitStrings: string[] = [];
 
+function ellipsisColumn(content: BlockContent, line: VisualLine, width: number): number {
+	const ellipsis = content.block[layoutSymbol].style.textOverflow === "ellipsis";
+	return ellipsis && line.width > width ? width - 1 : Number.POSITIVE_INFINITY;
+}
+
 function paintText(content: BlockContent, layout: TextLayout, context: PaintContext): void {
 	const { renderedText: text, runs, fill } = content;
 	const lines = text === "" ? [] : layout.lines;
 	const { visible } = context;
 	const end = visible.y + visible.height;
-	const ellipsis = content.block[layoutSymbol].style.textOverflow === "ellipsis";
 	for (let y = visible.y; y < (fill === 0 ? Math.min(end, lines.length) : end); y++) {
 		const line = lines[y];
 		row.reserve(Math.max(line?.width ?? 0, context.width));
 		let x = 0;
 		if (line) {
-			const cut = ellipsis && line.width > context.width ? context.width - 1 : Number.POSITIVE_INFINITY;
+			const cut = ellipsisColumn(content, line, context.width);
 			let runIndex = runIndexAt(runs, line.start);
 			let style = runs[runIndex]!.style;
 			let nextRun = runs[runIndex + 1]?.start ?? text.length;
@@ -509,7 +542,7 @@ function paintText(content: BlockContent, layout: TextLayout, context: PaintCont
 			}
 		}
 		row.width = fill === 0 ? x : Math.max(x, context.width);
-		for (let cell = x; cell < row.width; cell++) row.set(cell, SPACE, 0, fill, 0, "");
+		for (let cell = x; cell < row.width; cell++) row.set(cell, SPACE, 0, fill, 0, "", "");
 		context.writeLine(row, 0, y);
 	}
 }
@@ -523,28 +556,64 @@ function paintDecomposed(grapheme: string, x: number, style: RunStyle): void {
 	}
 }
 
-function textBounds(layout: TextLayout, start: number, end: number): Rect | undefined {
+/** One rect for each row the text between two rendered offsets takes, from the text's top left corner. */
+function textRects(layout: TextLayout, start: number, end: number): Rect[] {
 	const { lines } = layout;
-	let left = Number.POSITIVE_INFINITY;
-	let right = 0;
-	let top = -1;
-	let bottom = -1;
+	const rects: Rect[] = [];
 	for (let line = layout.lineIndexAt(start); line < lines.length && lines[line]!.start < end; line++) {
 		const { start: lineStart, end: lineEnd } = lines[line]!;
+		let left = -1;
+		let right = 0;
 		let x = 0;
 		for (let index = layout.graphemeIndexAt(lineStart); layout.graphemeStart(index) < lineEnd; index++) {
 			const offset = layout.graphemeStart(index);
 			const width = layout.graphemeWidth(index);
 			if (offset >= start && offset < end && width > 0) {
-				left = Math.min(left, x);
-				right = Math.max(right, x + width);
-				if (top < 0) top = line;
-				bottom = line;
+				if (left < 0) left = x;
+				right = x + width;
 			}
 			x += width;
 		}
+		if (left >= 0) rects.push({ x: left, y: line, width: right - left, height: 1 });
 	}
-	return top < 0 ? undefined : { x: left, y: top, width: right - left, height: bottom - top + 1 };
+	return rects;
+}
+
+function offsetPaintedAt(
+	content: BlockContent,
+	layout: TextLayout,
+	width: number,
+	column: number,
+	lineIndex: number,
+): number | undefined {
+	const line = layout.lines[lineIndex];
+	if (!line) return undefined;
+	const cut = ellipsisColumn(content, line, width);
+	let x = 0;
+	for (let index = layout.graphemeIndexAt(line.start); layout.graphemeStart(index) < line.end; index++) {
+		const cells = layout.graphemeWidth(index);
+		if (cells === 0) continue;
+		if (x + cells > cut) return column === x ? layout.graphemeStart(index) : undefined;
+		if (column < x + cells) return layout.graphemeStart(index);
+		x += cells;
+	}
+	return undefined;
+}
+
+function spanContaining(container: TextBlock | Span, offset: number): Span | undefined {
+	for (const span of childrenOf(container)) {
+		const { renderedStart, renderedEnd } = span[contentSymbol];
+		if (offset >= renderedStart && offset < renderedEnd) return spanContaining(span, offset) ?? span;
+	}
+	return undefined;
+}
+
+export function spanAt(block: TextBlock, column: number, lineIndex: number): Span | undefined {
+	if (childrenOf(block).length === 0) return undefined;
+	const content = block[contentSymbol];
+	const width = Math.max(1, block[layoutSymbol].rect.width);
+	const offset = withTemporaryText(() => offsetPaintedAt(content, layOut(content, width), width, column, lineIndex));
+	return offset === undefined ? undefined : spanContaining(block, offset);
 }
 
 export interface SelectableText {
@@ -570,12 +639,48 @@ export function isTextSelectable(block: TextBlock, renderedOffset: number): bool
 	const content = block[contentSymbol];
 	if (content.stale) flatten(content);
 	const own = content.runs[runIndexAt(content.runs, renderedOffset)]?.style.userSelect;
-	if (own !== undefined) return own !== "none";
-	for (let parent = block.parent; parent; parent = parent.parent) {
-		const inherited = parent[layoutSymbol].style.userSelect;
-		if (inherited !== undefined) return inherited !== "none";
-	}
-	return true;
+	return own !== undefined ? own !== "none" : selectableWithin(block.parent);
+}
+
+export interface TextHit {
+	readonly onText: boolean;
+	readonly cursor: Cursor | undefined;
+	readonly hasLink: boolean;
+	readonly selectable: boolean;
+}
+
+const OFF_TEXT: TextHit = { onText: false, cursor: undefined, hasLink: false, selectable: false };
+
+export function textCursorAt(block: TextBlock, localX: number, localY: number): TextHit {
+	const { width } = block.getBoundingClientRect();
+	if (width <= 0 || localX < 0 || localX >= width || localY < 0) return OFF_TEXT;
+	return withTemporaryText(() => {
+		const content = block[contentSymbol];
+		const layout = layOut(content, width);
+		const row = layout.lines[localY];
+		if (localY < 0 || localY >= layout.lines.length || !row) return OFF_TEXT;
+		const ellipsis = block[layoutSymbol].style.textOverflow === "ellipsis" && row.width > width;
+		const cut = ellipsis ? width - 1 : width;
+		let x = 0;
+		for (let index = layout.graphemeIndexAt(row.start); layout.graphemeStart(index) < row.end; index++) {
+			const gWidth = layout.graphemeWidth(index);
+			if (ellipsis && x + gWidth > cut) {
+				if (localX !== x || cut < 0) return OFF_TEXT;
+				return hitAt(content, layout.graphemeStart(index), block);
+			}
+			if (!ellipsis && x + gWidth > width) return OFF_TEXT;
+			if (localX < x + gWidth) return hitAt(content, layout.graphemeStart(index), block);
+			x += gWidth;
+		}
+		return OFF_TEXT;
+	});
+}
+
+function hitAt(content: BlockContent, offset: number, block: TextBlock): TextHit {
+	const run = content.runs[runIndexAt(content.runs, offset)]?.style;
+	if (!run) return OFF_TEXT;
+	const selectable = run.userSelect !== undefined ? run.userSelect !== "none" : selectableWithin(block.parent);
+	return { onText: true, cursor: run.cursor, hasLink: run.href !== "", selectable };
 }
 
 /**
@@ -623,7 +728,10 @@ export class TextBlock extends Element {
 	}
 }
 
-/** A stretch of text inside a TextBlock. With an href it is a link, as <a href> is. */
+/**
+ * A stretch of text inside a TextBlock. With an href it is a link, as <a href> is. Pointer events over its text go to
+ * it, as to an inline element in a browser.
+ */
 export class Span extends Element {
 	declare readonly style: SpanStyle;
 	/** @internal */
@@ -654,6 +762,7 @@ export class Span extends Element {
 		if (hidden === this[layoutSymbol].hidden) return;
 		this[layoutSymbol].hidden = hidden;
 		relayoutText(this);
+		if (hidden) dropLostFocus(rootOf(this));
 	}
 
 	/** The spans among the children, in one array that changes as they do; strings are text, which is not an element. */
@@ -687,23 +796,26 @@ export class Span extends Element {
 		repaintText(this);
 	}
 
-	/** The smallest box around the cells the span's text covers, which can take more than one row. */
-	override getBoundingClientRect(): Rect {
-		const empty = { x: 0, y: 0, width: 0, height: 0 };
+	/** One rect for each row the span's text takes, as a browser gives an inline element that wraps. */
+	override getClientRects(): readonly Rect[] {
 		let block: Element | null = this;
 		for (; block instanceof Span; block = block.parent) {
-			if (block.hidden) return empty;
+			if (block.hidden) return [];
 		}
-		if (!(block instanceof TextBlock)) return empty;
-		const blockRect = block.getBoundingClientRect();
-		if (blockRect.width === 0) return empty;
+		if (!(block instanceof TextBlock)) return [];
+		const { x, y, width } = block.getBoundingClientRect();
+		if (width === 0) return [];
 		const content = block[contentSymbol];
-		const bounds = withTemporaryText(() => {
-			const layout = layOut(content, blockRect.width);
+		const rects = withTemporaryText(() => {
+			const layout = layOut(content, width);
 			const { renderedStart, renderedEnd } = this[contentSymbol];
-			return textBounds(layout, renderedStart, renderedEnd);
+			return textRects(layout, renderedStart, renderedEnd);
 		});
-		if (!bounds) return empty;
-		return { ...bounds, x: blockRect.x + bounds.x, y: blockRect.y + bounds.y };
+		return rects.map((rect) => ({ ...rect, x: x + rect.x, y: y + rect.y }));
+	}
+
+	/** The smallest box around getClientRects(); all zeros when there are none. */
+	override getBoundingClientRect(): Rect {
+		return boxAround(this.getClientRects()) ?? { x: 0, y: 0, width: 0, height: 0 };
 	}
 }

@@ -17,16 +17,18 @@ import { pageView, type PageView } from '#/tui/utils/paging';
 import {
   blankRow,
   choiceLine,
+  type ChoiceLine,
   ElementDialog,
   indented,
+  multiLine,
+  ONE_ROW,
   PointerPressTracker,
   ruledFrame,
   showChoice,
-  showText,
   singleLine,
   wrappedText,
-  type ChoiceLine,
 } from './dialog-elements';
+import { HintRow, hintRows, inlineHint, KeyHints, lineWithHints } from './key-hints';
 
 export type TrustPromptChoice = 'trust' | 'distrust';
 
@@ -43,7 +45,8 @@ const OPTIONS: readonly { value: TrustPromptChoice; label: string }[] = [
 
 const TITLE = 'Trust this project?';
 const HINT = '↑↓ navigate · Enter select · Esc exit';
-const ENLARGE = 'Enlarge terminal to review sources. Esc exit.';
+const ENLARGE_NOTICE = 'Enlarge terminal to review sources.';
+const ENLARGE_KEY = ' Esc exit.';
 const FOOTER_NOTES = [
   'Trust is remembered for this project, including future project config changes.',
   'Tool approvals follow your permission settings.',
@@ -53,6 +56,7 @@ const HEADER_ROWS = 4;
 type DisclosureRow = { readonly text: string; readonly indent: number; readonly tone: ColorToken } | undefined;
 
 interface Paging {
+  readonly headerRows: number;
   readonly canConfirm: boolean;
   readonly bodyRows: number;
   readonly pageSize: number;
@@ -64,11 +68,11 @@ interface PromptElements {
   readonly title: Box;
   readonly enlarge: Box;
   readonly full: Box;
+  readonly hint: Box;
   readonly body: ScrollView;
   readonly content: Box;
   readonly spacer: Box;
-  readonly pageRow: Box;
-  readonly pageNote: TextBlock;
+  readonly pageNote: HintRow;
   readonly options: readonly ChoiceLine[];
 }
 
@@ -86,7 +90,7 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
     super();
   }
 
-  consumeLayoutChange(): boolean {
+  override consumeLayoutChange(): boolean {
     const elements = this.elements;
     if (elements?.root.isConnected !== true) return false;
     const previous = this.laidOut;
@@ -172,7 +176,7 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
     const paging = this.pagingFor(body.length, footer.length);
     this.canConfirm = paging.canConfirm;
     if (!this.canConfirm) {
-      return [header[1]!, ` ${ENLARGE}`]
+      return [header[1]!, ` ${ENLARGE_NOTICE}${ENLARGE_KEY}`]
         .slice(0, availableRows)
         .map((line) => truncateToWidth(line, width));
     }
@@ -192,12 +196,13 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
     return Math.max(0, Math.floor(this.opts.getAvailableRows?.() ?? Infinity));
   }
 
-  private pagingFor(bodyRows: number, footerRows: number): Paging {
+  private pagingFor(bodyRows: number, footerRows: number, headerRows = HEADER_ROWS): Paging {
     const availableRows = this.availableRows();
-    const needsPaging = HEADER_ROWS + bodyRows + footerRows > availableRows;
-    const pageSize = needsPaging ? availableRows - HEADER_ROWS - footerRows - 1 : bodyRows;
+    const needsPaging = headerRows + bodyRows + footerRows > availableRows;
+    const pageSize = needsPaging ? availableRows - headerRows - footerRows - 1 : bodyRows;
     return {
-      canConfirm: HEADER_ROWS + footerRows + 2 <= availableRows,
+      headerRows,
+      canConfirm: headerRows + footerRows + 2 <= availableRows,
       bodyRows,
       pageSize,
       page: pageView(bodyRows, this.disclosureIndex, pageSize),
@@ -207,7 +212,10 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
   private shownPaging(): Paging | undefined {
     if (this.elements?.root.isConnected !== true || this.laidOut === undefined) return undefined;
     const { width, bodyRows } = this.laidOut;
-    return this.pagingFor(bodyRows, this.footerNoteLines(width).length + 1 + OPTIONS.length + 1);
+    const footerRows = this.footerNoteLines(width).length + 1 + OPTIONS.length + 1;
+    const freeRows = this.availableRows() - HEADER_ROWS - footerRows - 2;
+    const moreHintRows = Math.max(0, Math.min(freeRows, hintRows(HINT, width - 1) - 1));
+    return this.pagingFor(bodyRows, footerRows, HEADER_ROWS + moreHintRows);
   }
 
   private confirmable(): boolean {
@@ -309,30 +317,35 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
     );
     const spacer = new Box();
     const body = new ScrollView();
-    body.style.scrollbarWidth = 'none';
+    body.style.overflowY = 'hidden';
     body.append(content, spacer);
-    const pageNote = singleLine('', { color: themeColor('textMuted') });
+    const pageNote = new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }, { paddingLeft: 1 });
     const options = OPTIONS.map(({ label }) => choiceLine(label));
+    const choices = new Box();
+    choices.style.userSelect = 'none';
+    choices.append(...options.map(({ line }) => line));
+    const title = indented(1, singleLine(TITLE, { color: themeColor('primary'), bold: true }));
+    title.style.userSelect = 'none';
     const full = new Box();
-    const pageRow = indented(1, pageNote);
+    const hint = new KeyHints('textMuted', { paddingLeft: 1 }, HINT).element;
     full.append(
-      indented(1, singleLine(HINT, { color: themeColor('textMuted') })),
+      hint,
       blankRow(),
       body,
-      pageRow,
+      pageNote.element,
       ...FOOTER_NOTES.flatMap((note) => wrappedText(1, note, 'textMuted')),
       blankRow(),
-      ...options.map(({ line }) => line),
+      choices,
     );
     const elements: PromptElements = {
       root: ruledFrame(),
-      title: indented(1, singleLine(TITLE, { color: themeColor('primary'), bold: true })),
-      enlarge: indented(1, singleLine(ENLARGE)),
+      title,
+      enlarge: enlargeNotice(),
       full,
+      hint,
       body,
       content,
       spacer,
-      pageRow,
       pageNote,
       options,
     };
@@ -367,14 +380,15 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
     elements.full.hidden = !canConfirm;
     const paged = paging !== undefined && paging.page.pageCount > 1;
     if (paging !== undefined && canConfirm) {
+      elements.hint.style.height = paging.headerRows - HEADER_ROWS + 1;
       this.disclosureIndex = paging.page.start;
       this.disclosurePageSize = paging.pageSize;
     }
-    elements.pageRow.hidden = !paged;
+    elements.pageNote.element.hidden = !paged;
     elements.body.style.height = paged ? paging.pageSize : undefined;
     elements.spacer.style.height = paged ? paging.pageSize * paging.page.pageCount - paging.bodyRows : 0;
     elements.body.scrollTop = paged ? paging.page.start : 0;
-    showText(elements.pageNote, paged ? `←→ page · ${paging.page.page + 1} / ${paging.page.pageCount}` : '');
+    elements.pageNote.text = paged ? `←→ page · ${paging.page.page + 1} / ${paging.page.pageCount}` : '';
     elements.options.forEach(({ pointer, label }, index) => {
       showChoice(pointer, label, index === this.selectedIndex);
     });
@@ -410,4 +424,10 @@ function sanitizeForDisplay(value: string): string {
     result += char;
   }
   return result;
+}
+
+function enlargeNotice(): Box {
+  const line = multiLine(ENLARGE_NOTICE);
+  line.append(inlineHint(ENLARGE_KEY));
+  return lineWithHints(line, { paddingLeft: 1 });
 }

@@ -77,6 +77,7 @@ export {
   type FakeMcpHttpServerOptions,
 } from '#/fixtures/mcp-http';
 export { startMcpIssuer, type McpIssuerOptions } from '#/fixtures/mcp-issuer';
+export { STALL_PRELOAD, stallLogs, stallWatchEnv, watchDisk, type DiskWatch } from '#/fixtures/stall';
 export { FAKE_MCP_OAUTH_APPROVE, FAKE_MCP_OAUTH_PATHS, type FakeMcpOAuthLog } from '#/fixtures/mcp-oauth';
 export { BROKEN_DATA_URLS, dataUrl, mp4Header, mp4Video, ONE_PIXEL_PNG_BASE64, solidPng } from '#/fixtures/media';
 export {
@@ -111,6 +112,7 @@ export {
 } from '#/fixtures/process-tree';
 export { FileOwnerError, windowsFileOwners } from '#/fixtures/windows-file-owners';
 export { powerShellBrowserStandIn } from '#/fixtures/powershell-browser-stand-in';
+export { programStandIn } from '#/fixtures/program-stand-in';
 export {
   corpusDirectory,
   corpusProblems,
@@ -132,6 +134,16 @@ export {
   RICH_CONTINUE_PROMPT,
   RICH_FINAL_ANSWER,
   RICH_FIRST_PROMPT,
+  TOOL_INTERACTIVE_APPROVAL_ANSWER,
+  TOOL_INTERACTIVE_APPROVAL_PROMPT,
+  TOOL_INTERACTIVE_FIRST_ANSWER,
+  TOOL_INTERACTIVE_FIRST_PROMPT,
+  TOOL_INTERACTIVE_LAST_ANSWER,
+  TOOL_INTERACTIVE_LAST_PROMPT,
+  TOOL_INTERACTIVE_MID_ANSWER,
+  TOOL_INTERACTIVE_MID_PROMPT,
+  TOOL_INTERACTIVE_PLAN_ANSWER,
+  TOOL_INTERACTIVE_PLAN_PROMPT,
   sha256,
   templateOf,
   type CapturedPaths,
@@ -141,6 +153,7 @@ export {
   type ReleasedCorpus,
 } from '#/fixtures/released-corpus';
 export { repoPath } from '#/fixtures/repo';
+export { ripgrepPath } from '#/fixtures/ripgrep';
 export { createNormalizer, FIXED_TIME, normalize, slashPathOf, type NormalizeOptions, type Normalizer } from '#/fixtures/normalize';
 export { contentDigest, directoryChanges, snapshotDirectory, type DirectoryChange, type DirectorySnapshot } from '#/fixtures/snapshot';
 export { ELECTRON_BROWSER_PRELOAD, SYSTEM_BROWSER_LOG_ENV, systemBrowserEnv } from '#/fixtures/system-browser';

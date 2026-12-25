@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { IconResolverKey } from '../../../src/renderer/ui';
 import RcDeviceSwitcher from '../../../src/renderer/features/sidebar/RcDeviceSwitcher.vue';
+import { getByRole, pointerDown, queryAllByRole, queryByRole, settle } from './helpers/dom';
 
 const DEVICES = [
   {
@@ -131,5 +132,49 @@ describe('RcDeviceSwitcher', () => {
         'Failed to load devices',
       );
     });
+  });
+
+  async function openMenu(): Promise<HTMLElement> {
+    const root = mount();
+    await vi.waitFor(() => expect(root.querySelector('button')?.textContent).toContain('Workstation'));
+    root.querySelector('button')!.click();
+    await vi.waitFor(() => expect(queryAllByRole(document.body, 'button', { name: /Laptop/ })).toHaveLength(1));
+    return getByRole(document.body, 'dialog');
+  }
+
+  it('goes to another online device and stays put for the one in use', async () => {
+    window.history.replaceState(null, '', '/devices/dev-1/?rc=1');
+    const menu = await openMenu();
+    const assign = vi.fn();
+    vi.stubGlobal('location', Object.assign(new URL(window.location.href), { assign }));
+
+    getByRole(menu, 'button', { name: /Workstation/ }).click();
+    expect(assign).not.toHaveBeenCalled();
+    getByRole(menu, 'button', { name: /Laptop/ }).click();
+    expect(assign.mock.calls).toEqual([['/devices/dev-2/?rc=1']]);
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ['Escape', () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))],
+    ['a click elsewhere', () => pointerDown(document.body)],
+    ['a second click on the device name', () => host.querySelector('button')!.click()],
+  ])('closes the device menu with %s', async (_case, close) => {
+    window.history.replaceState(null, '', '/devices/dev-1/?rc=1');
+    const menu = await openMenu();
+    const elsewhere: string[] = [];
+    const page = new AbortController();
+    document.body.addEventListener('keydown', (event) => { elsewhere.push(event.key); }, { signal: page.signal });
+    pointerDown(menu);
+    menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    await settle();
+    expect(queryByRole(document.body, 'dialog')).toBe(menu);
+    expect(host.querySelector('button')!.getAttribute('aria-expanded')).toBe('true');
+
+    close();
+    page.abort();
+    expect(elsewhere).toEqual(['ArrowDown']);
+    await vi.waitFor(() => expect(queryByRole(document.body, 'dialog')).toBeNull(), { interval: 5, timeout: 4000 });
+    expect(host.querySelector('button')!.getAttribute('aria-expanded')).toBe('false');
   });
 });

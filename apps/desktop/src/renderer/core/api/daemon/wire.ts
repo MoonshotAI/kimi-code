@@ -85,6 +85,7 @@ import type {
   pluginMcpServerInfoSchema,
   pluginMcpToolCallResponseSchema,
   pluginNetFetchResponseSchema,
+  pluginPackageExportResponseSchema,
   pluginSkillInfoSchema,
   pluginStaticAgentInfoSchema,
   pluginSummarySchema,
@@ -128,6 +129,7 @@ import type {
   skillFileContentSchema,
   skillFileEntrySchema,
   sshConfigHostsResponseSchema,
+  takeoverSessionResponseSchema,
   taskEventMessageSchema,
   taskListMessageSchema,
   taskStateSchema,
@@ -469,6 +471,8 @@ export type WirePluginMcpToolCallResponse = z.infer<typeof pluginMcpToolCallResp
 
 export type WirePluginNetFetchResponse = z.infer<typeof pluginNetFetchResponseSchema>;
 
+export type WirePluginPackageExportResponse = z.infer<typeof pluginPackageExportResponseSchema>;
+
 export type WireMcpAuthStatus = z.infer<typeof mcpServerAuthStatusSchema>;
 
 export type WireMcpServerAuthInspection = z.infer<typeof mcpServerInspectionSchema>;
@@ -518,5 +522,7 @@ export interface WireMcpParseResult {
 export type WireSessionCancelResult = z.infer<typeof sessionCancelResponseSchema>;
 
 export type WireArchiveResult = z.infer<typeof archiveSessionResponseSchema>;
+
+export type WireTakeoverSessionResponse = z.infer<typeof takeoverSessionResponseSchema>;
 
 export type WireEvent = z.infer<typeof pushEventSchema> | { type: string; event_created_at: string };

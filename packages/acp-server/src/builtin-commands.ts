@@ -58,9 +58,8 @@ export interface BuiltinCommandDeps {
 }
 
 export async function runBuiltinSlashCommand(
-  name: AcpBuiltinSlashCommandName,
+  name: Exclude<AcpBuiltinSlashCommandName, 'compact'>,
   deps: BuiltinCommandDeps,
-  args = '',
 ): Promise<string> {
   switch (name) {
     case 'help':
@@ -78,14 +77,6 @@ export async function runBuiltinSlashCommand(
       return tasksText(await deps.agent.getTasks({ activeOnly: true }));
     case 'mcp':
       return mcpText(await deps.agent.getMcpServers());
-    case 'compact': {
-      const result = await deps.agent.compact({
-        instruction: args === '' ? undefined : args,
-      });
-      return result.acceptedAs === 'queue'
-        ? 'Context compaction scheduled — it will run right after the current turn finishes.'
-        : 'Context compaction started — it runs in the background and the compacted context applies once it finishes.';
-    }
   }
 }
 

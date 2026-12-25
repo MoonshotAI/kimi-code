@@ -384,6 +384,21 @@ describe('server-v2 /api/v1/config', () => {
     expect((await getConfig()).providers['corp-openai']).toMatchObject({ has_api_key: false });
   });
 
+  it('GET reports no key for a registry provider whose registry has no credential', async () => {
+    await boot(
+      [
+        '[provider_registries.corp]',
+        'url = "https://corp.example.test/api.json"',
+        '',
+        '[providers.corp-openai]',
+        'type = "openai"',
+        'registry = "corp"',
+        '',
+      ].join('\n'),
+    );
+    expect((await getConfig()).providers['corp-openai']).toEqual({ type: 'openai', has_api_key: false });
+  });
+
   it('session create with a broken subagent model pool still succeeds', async () => {
     await boot('[secondary_model.models]\n"provider/fast" = "fast and cheap"\n');
     const res = await authedFetch(server as RunningServer, base, '/api/v1/sessions', {

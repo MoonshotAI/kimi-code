@@ -70,4 +70,13 @@ describe('plugin command parser', () => {
     expect(expandCommandArguments('deploy now', 'prod')).toBe('deploy now\n\nARGUMENTS: prod');
     expect(expandCommandArguments('deploy now', '')).toBe('deploy now');
   });
+
+  it.each(['$5', '$1', '$&', '$$5', '$`', "$'", '$<name>', '${PRICE}', '$ARGUMENTS', String.raw`\$5`])(
+    'keeps %j inside the arguments as typed',
+    (value) => {
+      expect(expandCommandArguments('quote <$ARGUMENTS> twice <$ARGUMENTS>', `budget ${value} USD`)).toBe(
+        `quote <budget ${value} USD> twice <budget ${value} USD>`,
+      );
+    },
+  );
 });

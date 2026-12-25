@@ -95,6 +95,18 @@ export function asBrowserDownloadAction(value: unknown): BrowserDownloadAction |
 }
 export type BrowserSettingsSection = 'settings' | 'downloads' | 'history' | 'sites';
 
+export interface BrowserDataBridgeMethods {
+  browserGetData: () => Promise<BrowserDataSnapshot>;
+  browserUpdatePreferences: (patch: BrowserPreferencesPatch) => Promise<BrowserDataSnapshot>;
+  browserClearHistory: () => Promise<BrowserDataSnapshot>;
+  browserClearDownloads: () => Promise<BrowserDataSnapshot>;
+  browserOpenDownload: (id: string, action: BrowserDownloadAction['action']) => Promise<boolean>;
+  browserGetDownloads: () => Promise<BrowserDownloadItem[]>;
+  browserRemoveDownload: (id: string) => Promise<boolean>;
+  browserWatchDownloads: (watch: boolean) => void;
+  onBrowserDownloads: (cb: (downloads: BrowserDownloadItem[]) => void) => () => void;
+}
+
 export const browserValidators = {
   BrowserPreferencesPatchSchema: defineBrowserValidator(BrowserPreferencesPatchSchema),
   BrowserDataSnapshotSchema: defineBrowserValidator(BrowserDataSnapshotSchema),

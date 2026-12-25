@@ -1,11 +1,10 @@
-import { dirname, isAbsolute, normalize, relative, resolve } from 'pathe';
+import { resolve } from 'pathe';
 
 import { ensureRgPath, rgUnavailableMessage } from '#/os/backends/node-local/tools/rgLocator';
 import type { Environment } from '#/environment/environment';
 import {
   DEFAULT_TIMEOUT_MS,
   MAX_OUTPUT_BYTES,
-  runRgOnce,
   shouldRetryRipgrepEagain,
 } from '#/os/backends/node-local/tools/runRg';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
@@ -31,18 +30,30 @@ import {
 import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import {
   isWithinDirectory,
-  type PathClass,
   isSensitiveFile,
-  normalizeUserPath,
-  SENSITIVE_DOT_VARIANT_SUFFIXES,
   type WorkspaceConfig,
 } from '#/tool/path-access';
 import { toInputJsonSchema } from '#/tool/input-schema';
+import { deniedSearchResults } from '#/agent/permissionRules/deniedPaths';
+import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
 import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
 import {
+  anchorPattern,
   createRgProbe,
+  deniedPathsNotice,
+  runRgWithoutDenied,
+  type SearchOutputFilter,
+  describeSkippedPaths,
+  enterNamedDirectories,
+  findIgnoredPaths,
+  gitignoreAppliesWithoutRepository,
+  ignoredPathsNotice,
+  isIgnoredDirectory,
   prepareSearchToolContext,
   relativizeIfUnder,
+  rgFileFilterArgs,
+  type RgFileFilter,
+  rgSearchCwd,
   withPinnedSearchEnvironment,
 } from '../searchShared';
 import globDescription from './glob.md?raw';
@@ -53,22 +64,6 @@ import {
   DEFAULT_HEAD_LIMIT,
   WINDOWS_PATH_HINT,
 } from './glob';
-
-const VCS_DIRECTORIES_TO_EXCLUDE = ['.git', '.svn', '.hg', '.bzr', '.jj', '.sl'] as const;
-
-const SENSITIVE_KEY_BASENAMES = ['id_rsa', 'id_ed25519', 'id_ecdsa'] as const;
-const SENSITIVE_GLOBS_TO_EXCLUDE: readonly string[] = [
-  '**/.env',
-  ...SENSITIVE_KEY_BASENAMES.flatMap((name) => [
-    `**/${name}`,
-    `**/${name}[-_]*`,
-    ...SENSITIVE_DOT_VARIANT_SUFFIXES.map((suffix) => `**/${name}${suffix}`),
-  ]),
-  '**/.aws/credentials',
-  '**/.aws/credentials/**',
-  '**/.gcp/credentials',
-  '**/.gcp/credentials/**',
-];
 
 export interface GlobPrepared extends AgentToolPrepared {
   readonly searchRoots: readonly string[];
@@ -87,6 +82,7 @@ export class GlobTool implements IGlobTool {
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @ISessionSkillCatalog private readonly skillCatalog?: ISessionSkillCatalog,
     @IOAuthService private readonly auth?: IOAuthService,
+    @IAgentPermissionRulesService private readonly permissionRules?: IAgentPermissionRulesService,
   ) {}
 
   get description(): string {
@@ -124,7 +120,7 @@ export class GlobTool implements IGlobTool {
           detail: detailParts.join(', '),
         },
         approvalRule: literalRulePattern(this.name, args.pattern),
-        matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.pattern, rootRelativePattern),
+        matchesRule: (ruleArgs, decision) => matchesGlobRuleSubject(ruleArgs, [args.pattern, rootRelativePattern], decision),
         searchRoots,
         expectedGeneration,
         env,
@@ -167,13 +163,20 @@ export class GlobTool implements IGlobTool {
     searchRoots: readonly string[],
   ): Promise<AgentToolResultData> {
     const searchRoot = searchRoots[0] ?? workspace.workspaceDir;
+    const deniedUnder = (root: string) => deniedSearchResults(environment, this.permissionRules?.rules, ['Read', 'Glob'], root, {
+      workspaceDir: workspace.workspaceDir, homeDir: env.homeDir, pathClass: env.pathClass,
+    });
+    const rootDenied = (await deniedUnder(searchRoot))?.(searchRoot) === true;
+    const nothingAllowed = { output: `${deniedPathsNotice('Read or Glob')}\nNo matches found` };
 
     try {
       const st = await fs.stat(searchRoot);
       if (!st.isDirectory) {
+        if (rootDenied) return nothingAllowed;
         return { isError: true, output: `${searchRoot} is not a directory` };
       }
     } catch (error) {
+      if (rootDenied) return nothingAllowed;
       if (isHostFsNotFound(error)) {
         return { isError: true, output: `${searchRoot} does not exist` };
       }
@@ -186,7 +189,7 @@ export class GlobTool implements IGlobTool {
 
     let rgPath: string;
     try {
-      const resolution = await ensureRgPath(createRgProbe(processService, globSearchCwd(workspace.workspaceDir, env.pathClass)), {
+      const resolution = await ensureRgPath(createRgProbe(processService, rgSearchCwd(workspace.workspaceDir, env.pathClass)), {
         signal,
         allowCachedFallback: true,
         environment,
@@ -207,11 +210,37 @@ export class GlobTool implements IGlobTool {
       return { isError: true, output: rgUnavailableMessage(error, environment) };
     }
 
-    const searchCwd = globSearchCwd(searchRoot, env.pathClass);
-    const rgArgs = { ...args, pattern: anchorPattern(args.pattern, searchRoot, env.pathClass) };
+    const named = await enterNamedDirectories(fs, searchRoot, anchorPattern(args.pattern, searchRoot, env.pathClass));
+    const searchCwd = rgSearchCwd(named.directory, env.pathClass);
+    const denied = await deniedUnder(named.directory);
+    const outputFilter: SearchOutputFilter | undefined = denied && {
+      separator: '\0',
+      isDenied: denied,
+      pathsOf: (record) => [record.replace(/\0$/, '')],
+    };
+    const requested: RgFileFilter = {
+      searchRoot: named.directory,
+      cwd: searchCwd,
+      pattern: named.pattern,
+      includeIgnored: args.include_ignored === true,
+      gitignoreWithoutRepository:
+        args.include_ignored !== true &&
+        (await gitignoreAppliesWithoutRepository(fs, named.directory, workspace, env.pathClass)),
+    };
+    const filter: RgFileFilter = {
+      ...requested,
+      includeIgnored:
+        requested.includeIgnored ||
+        (await isIgnoredDirectory(fs, processService, rgPath, requested, workspace, env.pathClass, signal)),
+    };
+    const listFiles = async (singleThreaded: boolean) => {
+      const rgArgs = buildRgArgs(rgPath, filter, singleThreaded, outputFilter !== undefined);
+      const listing = await runRgWithoutDenied(processService, rgArgs, signal, searchCwd, outputFilter);
+      return listing.kind === 'aborted' ? listing : { ...listing, stdoutText: listing.stdoutText.replaceAll('\0', '\n') };
+    };
     let run;
     try {
-      run = await runRgOnce(processService, buildRgArgs(rgPath, rgArgs, false, searchRoot, searchCwd), signal, { cwd: searchCwd });
+      run = await listFiles(false);
     } catch (error) {
       return { isError: true, output: formatSpawnError(error, environment) };
     }
@@ -221,7 +250,7 @@ export class GlobTool implements IGlobTool {
 
     if (shouldRetryRipgrepEagain(run)) {
       try {
-        run = await runRgOnce(processService, buildRgArgs(rgPath, rgArgs, true, searchRoot, searchCwd), signal, { cwd: searchCwd });
+        run = await listFiles(true);
       } catch (error) {
         return { isError: true, output: formatSpawnError(error, environment) };
       }
@@ -235,18 +264,22 @@ export class GlobTool implements IGlobTool {
     let traversalWarning: string | undefined;
     if (exitCode !== 0 && exitCode !== 1 && !timedOut && !bufferTruncated) {
       const rawPathsBeforeError = splitCompletePaths(stdoutText, true);
-      if (rawPathsBeforeError.length === 0) {
+      const skipped = describeSkippedPaths(stderrText);
+      if (rawPathsBeforeError.length === 0 && skipped === undefined) {
         return { isError: true, output: formatGlobError(searchRoot, stderrText) };
       }
-      traversalWarning = formatGlobWarning(stderrText);
+      traversalWarning = formatGlobWarning(skipped ?? stderrText);
     }
     if (signal.aborted) {
       return { isError: true, output: 'Glob aborted' };
     }
 
-    const rawPaths = splitCompletePaths(stdoutText, bufferTruncated || timedOut).map((p) =>
-      resolve(searchRoot, p),
-    );
+    const listed = splitCompletePaths(stdoutText, bufferTruncated || timedOut);
+    const ignored = await findIgnoredPaths(processService, rgPath, filter, listed, signal);
+    if (signal.aborted) {
+      return { isError: true, output: 'Glob aborted' };
+    }
+    const rawPaths = listed.filter((p) => ignored?.has(p) !== true).map((p) => resolve(named.directory, p));
 
     const kept: string[] = [];
     let filteredSensitive = 0;
@@ -270,6 +303,7 @@ export class GlobTool implements IGlobTool {
     );
 
     const warnings: string[] = [];
+    if (denied !== undefined) warnings.push(deniedPathsNotice('Read or Glob'));
     if (timedOut) {
       warnings.push(
         `Glob timed out after ${String(DEFAULT_TIMEOUT_MS / 1000)}s; partial results returned.`,
@@ -315,6 +349,7 @@ export class GlobTool implements IGlobTool {
         );
         if (!characterLimited) lines.push('To remove the match-count limit, omit offset and use head_limit=0.');
       }
+      if (ignored !== undefined && ignored.size > 0) footer.push(ignoredPathsNotice(ignored.size));
       if (filteredSensitive > 0 && (kept.length > 0 || partial)) {
         footer.push(`Filtered ${String(filteredSensitive)} sensitive file(s).`);
       }
@@ -346,61 +381,12 @@ export class GlobTool implements IGlobTool {
 }
 
 
-function globSearchCwd(searchRoot: string, pathClass: PathClass): string {
-  let cwd = searchRoot;
-  while (pathClass === 'win32' && cwd.length >= 260) {
-    const parent = dirname(cwd);
-    if (parent === cwd) break;
-    cwd = parent;
-  }
-  return cwd;
-}
-
-function anchorPattern(pattern: string, searchRoot: string, pathClass: PathClass): string {
-  const slashed = pathClass === 'win32' ? pattern.replaceAll('\\', '/') : pattern;
-  const dotted = /^(?:\.\/+)+/.exec(slashed);
-  if (dotted !== null) return `/${slashed.slice(dotted[0].length)}`;
-  const absolute = normalizeUserPath(slashed, pathClass);
-  if (!isAbsolute(absolute)) return pattern;
-  const relativePattern = stripDirectoryPrefix(absolute, normalize(searchRoot), pathClass);
-  return relativePattern === undefined ? pattern : `/${relativePattern}`;
-}
-
-function stripDirectoryPrefix(path: string, directory: string, pathClass: PathClass): string | undefined {
-  const prefix = directory.endsWith('/') ? directory : `${directory}/`;
-  const head = path.slice(0, prefix.length);
-  const matches = pathClass === 'win32' ? head.toLowerCase() === prefix.toLowerCase() : head === prefix;
-  return matches ? path.slice(prefix.length) : undefined;
-}
-
-function buildRgArgs(
-  rgPath: string,
-  args: GlobInput,
-  singleThreaded = false,
-  searchRoot = '.',
-  cwd = searchRoot,
-): string[] {
-  const prefix = relative(cwd, searchRoot).replace(/[\\*?[\]{}!]/g, '\\$&');
-  const searchGlob = (pattern: string): string => {
-    if (cwd === searchRoot) return pattern;
-    const negative = pattern.startsWith('!');
-    const body = negative ? pattern.slice(1) : pattern;
-    if (body.length === 0) return pattern;
-    const anchored = body.startsWith('/') || body.replace(/\/$/, '').includes('/');
-    return `${negative ? '!' : ''}${prefix}/${anchored ? body.replace(/^\//, '') : `**/${body}`}`;
-  };
+function buildRgArgs(rgPath: string, filter: RgFileFilter, singleThreaded: boolean, nullSeparated: boolean): string[] {
   const cmd: string[] = [rgPath];
+  if (nullSeparated) cmd.push('--null');
   if (singleThreaded) cmd.push('-j', '1');
-  cmd.push('--files', '--hidden', '--sortr=modified');
-  for (const dir of VCS_DIRECTORIES_TO_EXCLUDE) {
-    cmd.push('--glob', searchGlob(`!${dir}`));
-  }
-  cmd.push('--glob', searchGlob(args.pattern));
-  for (const glob of SENSITIVE_GLOBS_TO_EXCLUDE) {
-    cmd.push('--glob', searchGlob(`!${glob}`));
-  }
-  if (args.include_ignored) cmd.push('--no-ignore');
-  cmd.push(cwd === searchRoot ? '.' : searchRoot);
+  cmd.push('--files', '--sortr=modified', ...rgFileFilterArgs(filter));
+  cmd.push(filter.cwd === filter.searchRoot ? '.' : filter.searchRoot);
   return cmd;
 }
 

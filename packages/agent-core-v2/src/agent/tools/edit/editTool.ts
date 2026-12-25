@@ -18,6 +18,7 @@ import { IAgentPlanService } from '#/features/plan/plan';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
+import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
 import { ToolAccesses } from '#/tool/toolContract';
 
 import { EditInputSchema, IEditTool, type EditInput } from './edit';
@@ -37,6 +38,7 @@ export class EditTool implements IEditTool {
     @ISessionWorkspaceContext private readonly workspaceCtx: ISessionWorkspaceContext,
     @ISessionSkillCatalog private readonly skillCatalog?: ISessionSkillCatalog,
     @IAgentPlanService private readonly planService?: IAgentPlanService,
+    @IAgentPermissionRulesService private readonly permissionRules?: IAgentPermissionRulesService,
   ) {}
 
   async prepare({ args }: ToolPrepareContext<EditInput>): Promise<ToolPreparation<EditPrepared>> {
@@ -58,6 +60,7 @@ export class EditTool implements IEditTool {
       this.workspaceCtx,
       this.skillCatalog,
       this.planService,
+      this.permissionRules,
     );
   }
 
@@ -67,6 +70,7 @@ export class EditTool implements IEditTool {
     const { args, prepared } = ctx;
     return runFileMutation(
       prepared,
+      ctx.signal,
       this.environment,
       this.planService,
       (fs) => this.editFile(ctx, args, prepared.path, fs),

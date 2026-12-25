@@ -1,4 +1,4 @@
-import { OPEN_PLATFORMS } from '@moonshot-ai/kimi-code-account';
+import { OPEN_PLATFORMS } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/open-platform';
 
 import { KIMI_CODE_GLOBAL_PLATFORM_VALUE } from '#/utils/region';
 

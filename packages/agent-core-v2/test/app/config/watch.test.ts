@@ -1,6 +1,7 @@
 import { once } from 'node:events';
 import { writeFile } from 'node:fs/promises';
 
+import { useFileWatching } from '@moonshot-ai/testkit/vitest/preset';
 import { homeFixtures, type HomeFixtures } from '@moonshot-ai/testkit/vitest';
 import { FSWatcher } from 'chokidar';
 import { join, normalize } from 'pathe';
@@ -12,6 +13,8 @@ import { bootstrap } from '#/app/composition/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { isWatchEnabled, setWatchEnabled, WATCH_ENV } from '#human/utils/watch';
 import { stubClientIdentity } from '../bootstrap/stubs';
+
+useFileWatching();
 
 const test = base.extend<HomeFixtures>(homeFixtures());
 

@@ -15,7 +15,7 @@ import {
   type WorktreeListing,
   type WorktreeRemovalCheck,
 } from '@moonshot-ai/kimi-code-sdk/lite';
-import { fetchOpenPlatformModels } from '@moonshot-ai/kimi-code-account';
+import { fetchOpenPlatformModels } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/open-platform';
 import {
   clientBannerDefinition,
   readResourceConfigShownState,
@@ -39,6 +39,7 @@ import { handleLoginCommand, handleLogoutCommand } from '#/tui/commands/auth';
 import { handleUndoCommand } from '#/tui/commands/undo';
 import { promptPlatformSelection, promptLogoutProviderSelection } from '#/tui/commands/prompts';
 import { setExperimentalFeatures } from '#/tui/commands/experimental-flags';
+import type { CustomEditor } from '#/tui/components/editor/custom-editor';
 import { ApiKeyInputDialogComponent } from '#/tui/components/dialogs/api-key-input-dialog';
 import { ChoicePickerComponent } from '#/tui/components/dialogs/choice-picker';
 import {
@@ -59,16 +60,18 @@ import { SESSION_LIST_PAGE_SIZE } from '#/tui/constant/kimi-tui';
 import type { WorkLocation } from '#/tui/types';
 import { REPLAY_FETCH_TURN_LIMIT } from '#/tui/utils/message-replay';
 import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
+import { acknowledgeModelMigration } from '#/utils/model-migration-state';
 import { appendInputHistory, loadInputHistory } from '#/utils/history/input-history';
 import { getCacheDir, getInputHistoryFile } from '#/utils/paths';
 import { mountFooter } from '#/tui/tui-state';
-import { quoteShellArg } from '#/utils/shell-quote';
+import { resumeInDirectoryCommand } from '#/utils/resume-command';
+import { resumeElsewhereHint } from '#/utils/session-directory';
 import { getBuiltInPalette } from '#/tui/theme';
 
 import { decodeOsc7577Writes } from '../helpers/osc7577';
 
-vi.mock('@moonshot-ai/kimi-code-account', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/kimi-code-account')>();
+vi.mock(import('@moonshot-ai/agent-core-v2/features/providerCatalog/config/open-platform'), async (importOriginal) => {
+  const actual = await importOriginal();
   return { ...actual, fetchOpenPlatformModels: vi.fn() };
 });
 vi.mock('#/tui/commands/prompts', async (importOriginal) => {
@@ -101,7 +104,7 @@ vi.mock('#/utils/tui-mode-prompt-state', () => ({
 const copyTextToClipboardMock = vi.mocked(copyTextToClipboard);
 
 interface StartupDriver {
-  state: TUIState;
+  state: TUIState & { editor: CustomEditor };
   init(): Promise<boolean>;
   handleLoginCommand(): Promise<void>;
   handleLogoutCommand(): Promise<void>;
@@ -936,12 +939,12 @@ describe('KimiTUI startup', () => {
     expect(rootStatus()).toMatchObject({ state: 'blocked', kind: 'auth' });
   });
 
-  it('carries the --agent/--agent-file binding for the lazy-created first session (v2)', async () => {
+  it('carries the --agent binding for the lazy-created first session (v2)', async () => {
     const harness = makeHarness(makeSession());
     const driver = makeDriver(
       harness,
       {
-        ...makeStartupInput({ model: 'k2', agentFiles: ['agent.md'] }),
+        ...makeStartupInput({ model: 'k2' }),
         agentProfile: 'reviewer',
       },
     );
@@ -949,10 +952,7 @@ describe('KimiTUI startup', () => {
     await expect(driver.init()).resolves.toBe(false);
 
     expect(harness.createSession).not.toHaveBeenCalled();
-    expect(driver.state.appState).toMatchObject({
-      agentProfile: 'reviewer',
-      agentFiles: ['agent.md'],
-    });
+    expect(driver.state.appState).toMatchObject({ agentProfile: 'reviewer' });
   });
 
   it('pre-creates the startup environment session with its cwd override (v2)', async () => {
@@ -2158,7 +2158,13 @@ describe('KimiTUI startup', () => {
 
     await (driver as unknown as { createNewSession(): Promise<void> }).createNewSession();
     expect(driver.state.appState.sessionId).toBe('ses-current');
-    driver.state.appState.additionalDirs = ['/tmp/live-extra'];
+    driver.state.appState.additionalDirs = ['/tmp/project-shared', '/tmp/live-extra'];
+    Object.assign(session, {
+      summary: {
+        additionalDirs: ['/tmp/project-shared', '/tmp/live-extra'],
+        sessionAdditionalDirs: ['/tmp/live-extra'],
+      },
+    });
     vi.spyOn(driver as unknown as { hasSessionContent(): boolean }, 'hasSessionContent')
       .mockReturnValue(true);
 
@@ -2584,15 +2590,15 @@ describe('KimiTUI startup', () => {
     picker.handleInput('\u001B[B');
     picker.handleInput('\r');
 
-    const expectedResumeCmd = `cd ${quoteShellArg(otherDir)} && kimi --resume ${quoteShellArg('ses-other-cwd')}`;
+    const expectedResume = resumeInDirectoryCommand(otherDir, 'ses-other-cwd');
     await vi.waitFor(() => {
-      expect(copyTextToClipboardMock).toHaveBeenCalledWith(expectedResumeCmd);
+      expect(copyTextToClipboardMock).toHaveBeenCalledWith(expectedResume.clipboard);
     });
     expect(resumeSession).not.toHaveBeenCalled();
     expect(driver.state.activeDialog).toBeNull();
-    const transcript = driver.state.transcriptContainer.render(160 + expectedResumeCmd.length).join('\n');
+    const transcript = driver.state.transcriptContainer.render(160 + expectedResume.clipboard.length).join('\n');
     expect(transcript).toContain('Current session is in a different working directory.');
-    expect(transcript).toContain(`To resume, run: ${expectedResumeCmd}`);
+    for (const line of `To resume, run:${expectedResume.shown}`.split('\n')) expect(transcript).toContain(line);
     expect(transcript).toContain('Command copied to clipboard');
   });
 
@@ -2624,13 +2630,13 @@ describe('KimiTUI startup', () => {
     picker.handleInput('\u001B[B');
     picker.handleInput('\r');
 
-    const expectedResumeCmd = `cd ${quoteShellArg(otherDir)} && kimi --resume ${quoteShellArg('ses-other-cwd')}`;
+    const expectedResume = resumeInDirectoryCommand(otherDir, 'ses-other-cwd');
     await vi.waitFor(() => {
-      expect(copyTextToClipboardMock).toHaveBeenCalledWith(expectedResumeCmd);
+      expect(copyTextToClipboardMock).toHaveBeenCalledWith(expectedResume.clipboard);
     });
     expect(resumeSession).not.toHaveBeenCalled();
-    const transcript = driver.state.transcriptContainer.render(160 + expectedResumeCmd.length).join('\n');
-    expect(transcript).toContain(`To resume, run: ${expectedResumeCmd}`);
+    const transcript = driver.state.transcriptContainer.render(160 + expectedResume.clipboard.length).join('\n');
+    for (const line of `To resume, run:${expectedResume.shown}`.split('\n')) expect(transcript).toContain(line);
   });
 
   it('exits after picking another cwd from the startup picker', async () => {
@@ -2667,8 +2673,8 @@ describe('KimiTUI startup', () => {
       expect(stop).toHaveBeenCalledWith(0);
     });
     expect(resumeSession).not.toHaveBeenCalled();
-    const expectedResumeCmd = `cd ${quoteShellArg(otherDir)} && kimi --resume ${quoteShellArg('ses-other-cwd')}`;
-    expect(copyTextToClipboardMock).toHaveBeenCalledWith(expectedResumeCmd);
+    const expectedResume = resumeInDirectoryCommand(otherDir, 'ses-other-cwd');
+    expect(copyTextToClipboardMock).toHaveBeenCalledWith(expectedResume.clipboard);
     expect(stop).toHaveBeenCalledOnce();
   });
 
@@ -3348,6 +3354,63 @@ describe('KimiTUI startup', () => {
     }
     picker.handleInput('\u001B');
     await prompt;
+  });
+
+  it.each([
+    ['2027-03-01T12:00:00Z', `Retirement date: ${new Date('2027-03-01T12:00:00Z').toLocaleDateString()}`],
+    ['soon', 'Use current to next'],
+  ])('tells when the current model stops working if the provider gives a date: %s', async (retirementAt, shown) => {
+    const driver = makeDriver(makeHarness(), makeStartupInput());
+    installMigrationModels(driver);
+    driver.state.appState.availableModels['acme/current']!.upgrade!.retirementAt = retirementAt;
+
+    const prompt = maybeShowModelMigrationPrompt(driver as any, {});
+    const picker = driver.state.editorContainer.children[0] as ChoicePickerComponent;
+    const output = stripVTControlCharacters(picker.render(200).join('\n'));
+    expect(output).toContain('Use current to next');
+    expect(output).toContain(shown);
+    expect(output).not.toContain('Invalid Date');
+    picker.handleInput('\u001B');
+    await prompt;
+  });
+
+  it('says that the answer to a model migration could not be saved', async () => {
+    const driver = makeDriver(makeHarness(), makeStartupInput());
+    installMigrationModels(driver);
+    vi.mocked(acknowledgeModelMigration).mockRejectedValueOnce(new Error('disk is full'));
+
+    const prompt = maybeShowModelMigrationPrompt(driver as any, {});
+    const picker = driver.state.editorContainer.children[0] as ChoicePickerComponent;
+    picker.handleInput('\u001B[B');
+    picker.handleInput('\r');
+    await prompt;
+
+    expect(stripVTControlCharacters(driver.state.transcriptContainer.render(120).join('\n'))).toContain(
+      'Failed to save model migration preference.',
+    );
+    expect(driver.state.appState.model).toBe('acme/current');
+  });
+
+  it('asks again next time when switching to the newer model fails', async () => {
+    const session = makeSession({
+      setModel: vi.fn(async () => {
+        throw new Error('model is not available');
+      }),
+    });
+    const driver = makeDriver(makeHarness(session), makeStartupInput());
+    await driver.setSession(session);
+    installMigrationModels(driver);
+
+    const prompt = maybeShowModelMigrationPrompt(driver as any, {});
+    (driver.state.editorContainer.children[0] as ChoicePickerComponent).handleInput('\r');
+    await prompt;
+
+    expect(session.setModel).toHaveBeenCalledOnce();
+    expect(driver.state.appState.model).toBe('acme/current');
+    expect(modelMigrationState.acknowledged).toEqual({});
+    expect(stripVTControlCharacters(driver.state.transcriptContainer.render(120).join('\n'))).toContain(
+      'model is not available',
+    );
   });
 
   it.each(['replace', 'restore'])('settles a displaced migration on editor %s without saving', async (action) => {
@@ -4549,6 +4612,40 @@ describe('KimiTUI startup', () => {
     expect(onExit).toHaveBeenCalledWith(0);
   });
 
+  it.each([null, MIGRATION_PLAN])('ends startup when the user declines to trust the workspace and exiting returns, as on Windows', async (migrationPlan) => {
+    const getWorkspaceTrustInfo = vi.fn(async () => ({
+      trusted: false,
+      projectRoot: '/tmp/proj-a',
+      gatedMcpServers: [],
+      gatedAdditionalDirs: [], additionalDirSources: [], warnings: [],
+      instructionSources: { agentsMdPaths: [], skills: [], agentProfiles: [], paths: [] },
+    }));
+    const harness = makeHarness(makeSession(), { getWorkspaceTrustInfo });
+    const driver = makeDriver(harness, { ...makeStartupInput(), migrationPlan }) as unknown as MigrateExitDriver & {
+      mountEditorReplacement(panel: { handleInput(data: string): void }): void;
+      initMainTui(): Promise<boolean>;
+    };
+    vi.spyOn(driver.state.ui, 'start').mockImplementation(() => {});
+    vi.spyOn(driver.state.ui, 'stop').mockImplementation(() => {});
+    vi.spyOn(driver.state.terminal, 'write').mockImplementation(() => {});
+    const migration = vi.spyOn(driver, 'runMigrationScreen').mockResolvedValue({ decision: 'later' });
+    const initMainTui = vi.spyOn(driver, 'initMainTui').mockRejectedValue(new Error('InstantiationService has been disposed'));
+    const mountSpy = vi.spyOn(driver, 'mountEditorReplacement');
+    const onExit = vi.fn(async () => {});
+    driver.onExit = onExit;
+
+    const started = driver.start();
+    await vi.waitFor(() => {
+      expect(mountSpy).toHaveBeenCalled();
+    });
+    mountSpy.mock.calls[0]![0].handleInput('\u001B');
+    await started;
+
+    expect(onExit).toHaveBeenCalledTimes(1);
+    expect(migration).not.toHaveBeenCalled();
+    expect(initMainTui).not.toHaveBeenCalled();
+  });
+
   it('prompts for workspace trust when trust info cannot be read', async () => {
     const getWorkspaceTrustInfo = vi.fn(async () => ({
       trusted: false,
@@ -4983,7 +5080,7 @@ describe('KimiTUI startup', () => {
     try {
       await expect(driver.init()).rejects.toThrow('Session "ses-other" was created under a different directory.');
       expect(stderr.mock.calls.map(([chunk]) => String(chunk)).join('')).toContain(
-        `  cd "${otherDir}" && kimi -r ses-other`,
+        resumeElsewhereHint('ses-other', otherDir).detail,
       );
     } finally {
       stderr.mockRestore();
@@ -5148,7 +5245,7 @@ describe('KimiTUI resume location and sessions tabs', () => {
       'Session "ses-other" was created under a different directory.',
     );
 
-    expect(String(stderrWrite.mock.calls[0]?.[0])).toContain(`cd "${project}" && kimi -r ses-other`);
+    expect(String(stderrWrite.mock.calls[0]?.[0])).toContain(resumeElsewhereHint('ses-other', project).detail);
     expect(harness.resumeSession).not.toHaveBeenCalled();
     expect(driver.state.appState.workDir).toBe(elsewhere);
   });
@@ -6122,12 +6219,12 @@ describe('KimiTUI work location', () => {
       expect(transcriptText(driver)).toContain('Deleted fix-login.');
     });
 
-    it('resolves relative startup --agent-file and --add-dir against the launch checkout before a sessionless /worktree switch', async () => {
+    it('resolves relative startup --add-dir against the launch checkout before a sessionless /worktree switch', async () => {
       const project = tempDir('kimi-location-project-');
       const worktree = tempDir('kimi-location-worktree-');
       const { harness } = worktreeHarness(project, worktree);
       const driver = makeDriver(harness, {
-        ...makeStartupInput({ model: 'k2', agentFiles: ['./local.md'] }),
+        ...makeStartupInput({ model: 'k2' }),
         additionalDirs: ['../shared', '~/team-dir'],
         workDir: project,
         projectRoot: project,
@@ -6146,7 +6243,6 @@ describe('KimiTUI work location', () => {
       expect(harness.createSession).toHaveBeenCalledWith(
         expect.objectContaining({
           workDir: worktree,
-          agentFiles: [resolve(project, 'local.md').replaceAll('\\', '/')],
           additionalDirs: [resolve(project, '..', 'shared').replaceAll('\\', '/'), '~/team-dir'],
         }),
       );
@@ -7471,5 +7567,187 @@ describe('OSC 7577 program resume lifecycle', () => {
       { kind: 'resume', argv: ['kimi', '-r', 'ses-undo'], cwd: '/tmp/proj-a' },
       { kind: 'clear' },
     ]);
+  });
+});
+
+describe('KimiTUI start-up from the first frame to the prompt', () => {
+  const untrusted = {
+    trusted: false,
+    projectRoot: '/tmp/proj-a',
+    gatedMcpServers: [],
+    gatedAdditionalDirs: [],
+    additionalDirSources: [],
+    warnings: [],
+    instructionSources: { agentsMdPaths: [], skills: [], agentProfiles: [], paths: [] },
+  };
+
+  function launch(harness: ReturnType<typeof makeHarness>, input: KimiTUIStartupInput) {
+    const driver = makeDriver(harness, input) as unknown as MigrateExitDriver;
+    vi.spyOn(driver.state.ui, 'start').mockImplementation(() => {});
+    vi.spyOn(driver.state.ui, 'stop').mockImplementation(() => {});
+    vi.spyOn(driver.state.terminal, 'write').mockImplementation(() => {});
+    const text = (component: Component): string =>
+      stripVTControlCharacters(component.render(200).join('\n'));
+    return {
+      driver,
+      started: driver.start(),
+      screen: () => text(driver.state.transcriptContainer),
+      dialog: () => text(driver.state.editorContainer),
+      press: (...keys: string[]) => {
+        for (const key of keys) driver.state.ui.getFocusedComponent()?.handleInput?.(key);
+      },
+    };
+  }
+
+  it('opens a new session for --continue in a folder without any, and lists what needs attention', async () => {
+    const session = makeSession({
+      getSessionWarnings: vi.fn(async () => [
+        { severity: 'warning', message: 'AGENTS.md is too long' },
+        { severity: 'error', message: 'plugin demo is broken' },
+      ]),
+    });
+    const harness = makeHarness(session, {
+      refreshProviderModels: vi.fn(async () => ({
+        changed: [],
+        unchanged: [],
+        failed: [{ provider: 'team-gateway', reason: 'HTTP 503' }],
+      })),
+    });
+    const { started, screen } = launch(harness, makeStartupInput({ continue: true }));
+    await started;
+
+    await vi.waitFor(() => {
+      expect(screen()).toContain('Warning: plugin demo is broken');
+      expect(screen()).toContain('Skipped refreshing team-gateway: HTTP 503');
+    });
+    expect(screen()).toContain('No sessions to continue under "/tmp/proj-a"; starting a fresh session.');
+    expect(screen()).toContain('Warning: AGENTS.md is too long');
+    expect(harness.createSession).toHaveBeenCalledOnce();
+    expect(harness.resumeSession).not.toHaveBeenCalled();
+  });
+
+  it('says that --plan was refused on --continue and does not pretend to be in plan mode', async () => {
+    const session = makeSession({
+      id: 'ses-latest',
+      getResumeState: vi.fn(() => createResumeState()),
+      setPlanMode: vi.fn(async () => {
+        throw new Error('Plan mode is turned off by your organization');
+      }),
+    });
+    const harness = makeHarness(session, { listSessions: vi.fn(async () => [{ id: 'ses-latest' }]) });
+    const { driver, started, screen } = launch(harness, makeStartupInput({ continue: true, plan: true }));
+    await started;
+
+    expect(screen()).toContain('Plan mode is turned off by your organization');
+    expect(driver.state.appState.planMode).toBe(false);
+  });
+
+  it('creates the worktree of -w and starts the first session of --agent in it', async () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'kimi-tui-start-worktree-')));
+    onTestFinished(() => removeDirectory(base));
+    const [project, worktree] = [join(base, 'project'), join(base, 'worktree')];
+    mkdirSync(project);
+    mkdirSync(worktree);
+    const createWorktree = vi.fn(async (_input: unknown) => ({
+      worktree: { path: worktree, name: 'fix-login', head: 'abc1234567890', branch: undefined, missing: false, managed: true },
+      repoRoot: project,
+      sourceRoot: project,
+      cwd: worktree,
+      cwdFallback: false,
+      copiedFiles: [],
+      sourceDirty: false,
+    }));
+    const session = makeSession({ prompt: vi.fn(async () => {}) });
+    const harness = makeHarness(session, { createWorktree });
+    const { driver, started, screen } = launch(harness, {
+      ...makeStartupInput({ model: 'k2', worktree: 'fix-login' }),
+      workDir: project,
+      projectRoot: project,
+      isGitRepo: true,
+      agentProfile: 'reviewer',
+    });
+    await started;
+    await vi.waitFor(() => {
+      expect(screen()).toContain('✓ Entered worktree fix-login');
+    });
+    expect(createWorktree.mock.calls.map(([input]) => input)).toEqual([
+      { cwd: project, name: 'fix-login', base: undefined },
+    ]);
+    expect(harness.createSession).not.toHaveBeenCalled();
+
+    (driver as unknown as { handleUserInput(text: string): void }).handleUserInput('hello');
+    await vi.waitFor(() => {
+      expect(harness.createSession).toHaveBeenCalledWith(
+        expect.objectContaining({ workDir: worktree, agentProfile: 'reviewer' }),
+      );
+      expect(session).toHaveProperty('prompt.mock.calls.0.0', 'hello');
+    });
+  });
+
+  it('exits with the reason and a way on when the worktree of -w already exists', async () => {
+    const harness = makeHarness(makeSession(), {
+      createWorktree: vi.fn(async () => {
+        throw new KimiError(ErrorCodes.WORKTREE_ALREADY_EXISTS, 'Worktree fix-login already exists');
+      }),
+    });
+    const { driver, started } = launch(harness, {
+      ...makeStartupInput({ model: 'k2', worktree: 'fix-login' }),
+      isGitRepo: true,
+    });
+    const onExit = vi.fn(async (_code?: number) => {});
+    driver.onExit = onExit;
+    await started;
+
+    await vi.waitFor(() => {
+      expect(onExit.mock.calls).toEqual([[1]]);
+    });
+    expect((driver as unknown as KimiTUI).exitError).toMatch(/^error: Worktree fix-login already exists\n.*kimi -r.*\/worktree/);
+    expect(harness.createSession).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['later', ['\u001B'], []],
+    ['never', ['\u001B[B', '\u001B[B', '\r'], ['.skip-migration-from-kimi-cli']],
+  ])('goes on to the prompt after the user answers "%s" to the migration offer', async (_answer, keys, remembered) => {
+    const homeDir = mkdtempSync(join(tmpdir(), 'kimi-tui-migration-home-'));
+    onTestFinished(() => removeDirectory(homeDir));
+    const harness = makeHarness(makeSession(), { homeDir });
+    const { driver, started, screen, dialog, press } = launch(harness, {
+      ...makeStartupInput({ model: 'k2' }),
+      migrationPlan: { ...MIGRATION_PLAN, hasConfig: true },
+    });
+    await vi.waitFor(() => {
+      expect(dialog()).toContain('Never');
+    });
+
+    press(...keys);
+    await started;
+
+    expect(readdirSync(homeDir)).toEqual(remembered);
+    expect(driver.state.startupState).toBe('ready');
+    expect(driver.state.ui.getFocusedComponent()).toBe(driver.state.editor);
+    expect(screen()).not.toMatch(/Preparing Kimi Code|Startup failed/);
+  });
+
+  it('leaves without trusting the project when the user picks Exit', async () => {
+    const trustWorkspace = vi.fn(async () => {});
+    const harness = makeHarness(makeSession(), {
+      getWorkspaceTrustInfo: vi.fn(async () => untrusted),
+      trustWorkspace,
+    });
+    const { driver, dialog, press } = launch(harness, makeStartupInput({ model: 'k2' }));
+    const onExit = vi.fn(() => new Promise<void>(() => {}));
+    driver.onExit = onExit;
+    await vi.waitFor(() => {
+      expect(dialog()).toContain('Trust and continue');
+    });
+
+    press('\u001B[B', '\r');
+    await vi.waitFor(() => {
+      expect(onExit).toHaveBeenCalledOnce();
+    });
+    expect(trustWorkspace).not.toHaveBeenCalled();
+    expect(harness.createSession).not.toHaveBeenCalled();
+    expect(harness.close).toHaveBeenCalledOnce();
   });
 });

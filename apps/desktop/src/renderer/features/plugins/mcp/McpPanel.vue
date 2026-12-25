@@ -2,11 +2,11 @@
 import { useI18n } from 'vue-i18n';
 import type { AppMcpEntry } from '../../../core/api';
 import {
-  isItemConfigError,
   isMcpAuthInProgress,
   mcpEntryKey,
   useMcpAuthorization,
   useMcpPanel,
+  type ExtensionListErrorKind,
   type McpPanelGroups,
   type SectionExpansion,
 } from '../../../client/composables';
@@ -29,6 +29,7 @@ const props = withDefaults(defineProps<{
   loading?: boolean;
   loaded?: boolean;
   error?: string | null;
+  errorKind?: ExtensionListErrorKind | null;
   busy?: Record<string, boolean>;
   projectId?: string | null;
   projectNameOf?: (projectId: string | undefined) => string | undefined;
@@ -38,6 +39,7 @@ const props = withDefaults(defineProps<{
   loading: false,
   loaded: false,
   error: null,
+  errorKind: null,
   busy: undefined,
   projectId: null,
   projectNameOf: undefined,
@@ -95,7 +97,7 @@ const {
     :loaded="loaded"
     :error="error"
     :error-title="t('plugins.installedLoadFailed')"
-    :error-mode="isItemConfigError(error) ? 'raw' : 'plain'"
+    :error-mode="errorKind === 'network' ? 'plain' : 'raw'"
     @retry="emit('retry')"
   >
     <PageEmptyState

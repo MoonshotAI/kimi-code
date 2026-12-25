@@ -19,13 +19,14 @@ import {
   type TuiMode,
   type WheelScrollLines,
 } from '@moonshot-ai/pi-tui';
+import { TextControl } from '@moonshot-ai/pi-tui/dom';
 
 import { clipboard } from '#/utils/clipboard/clipboard-native';
 import { openUrl } from '#/utils/open-url';
 
 import { CLICK_GUARD_MS } from './constant/terminal';
 import { currentTheme } from './theme';
-import { copySelection } from './utils/copy-selection';
+import { copySelection, copySelectionWithToast } from './utils/copy-selection';
 
 export type ActiveTuiRenderer = TuiMainScreen | TuiAltScreen | TuiDomScreen;
 
@@ -67,10 +68,25 @@ export function createInteractiveTui(options: InteractiveTuiOptions): ActiveTuiR
       wheelScrollLines: options.wheelScrollLines,
       onRightClickPaste: () => {
         const ui = options.getUi();
-        if (!isViewportTUI(ui)) return;
-        const target = ui.getFocusedComponent();
-        if (!target?.handleInput || clipboard?.getText === undefined) return;
+        if (!isViewportTUI(ui) || clipboard?.getText === undefined) return;
         const recover = ui.recoverTerminalFocus;
+        const domTarget = ui instanceof TuiDomScreen ? ui.document.activeElement : null;
+        if (domTarget instanceof TextControl) {
+          void clipboard
+            .getText()
+            .then((text) => {
+              const currentUi = options.getUi();
+              if (!text || !(currentUi instanceof TuiDomScreen) || currentUi.document.activeElement !== domTarget) {
+                return;
+              }
+              if (currentUi.recoverTerminalFocus === recover) recover?.();
+              currentUi.handleInput(`\u001B[200~${text.replaceAll('\u001B[201~', '')}\u001B[201~`);
+            })
+            .catch(() => {});
+          return;
+        }
+        const target = ui.getFocusedComponent();
+        if (!target?.handleInput) return;
         void clipboard
           .getText()
           .then((text) => {
@@ -84,11 +100,14 @@ export function createInteractiveTui(options: InteractiveTuiOptions): ActiveTuiR
           .catch(() => {});
       },
       scrollToEndIndicator: () => currentTheme.fg('primary', ' ↓ Jump to bottom '),
-      copySelection,
+      copySelection: (text) =>
+        screen instanceof TuiDomScreen ? copySelectionWithToast(screen, text) : copySelection(text),
     };
-    return options.tuiDom === true
-      ? new TuiDomScreen(options.terminal, { ...fullscreenOptions, colorMode: CHALK_COLOR_MODES[chalk.level] })
-      : new TuiAltScreen(options.terminal, undefined, undefined, fullscreenOptions);
+    const screen =
+      options.tuiDom === true
+        ? new TuiDomScreen(options.terminal, { ...fullscreenOptions, colorMode: CHALK_COLOR_MODES[chalk.level] })
+        : new TuiAltScreen(options.terminal, undefined, undefined, fullscreenOptions);
+    return screen;
   }
   return new TuiMainScreen(options.terminal);
 }
@@ -529,7 +548,7 @@ class PersistentOverlayRegistry {
     const ops = this.ensureBoundOps(next);
     const stack = this.getStack(next);
     for (const record of this.entries) {
-      if (record.disposed) continue;
+      if (record.disposed || record.attachedRenderer === next) continue;
       record.liveHandle = ops.rawShowOverlay(record.component, record.options);
       const entry: TrackedOverlayEntry = { persistent: true, record };
       stack.push(entry);

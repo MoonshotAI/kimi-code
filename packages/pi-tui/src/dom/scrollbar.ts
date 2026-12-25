@@ -1,9 +1,19 @@
 import type { ParsedLine } from "./ansi-line.ts";
 import { CellAttr, type CellBuffer, ColorMode, cellColor, packColor } from "./cell-buffer.ts";
-import { bordersOf, layoutSymbol, type Rect, type ScrollView, scrollMetricsSymbol } from "./element.ts";
+import { bordersOf, type Element, layoutSymbol, type Rect, type ScrollMetrics, scrollMetricsSymbol } from "./element.ts";
 
 /** Which scroll bar of a view: "x" goes across it and scrolls it sideways, "y" goes down its side. */
 export type ScrollAxis = "x" | "y";
+
+export interface ScrollableElement extends Element {
+	readonly [scrollMetricsSymbol]: ScrollMetrics;
+	scrollLeft: number;
+	scrollTop: number;
+}
+
+export function isScrollableElement(element: Element): element is ScrollableElement {
+	return scrollMetricsSymbol in element;
+}
 
 /** Where a ScrollView draws one of its scroll bars on screen. */
 export interface ScrollbarGeometry {
@@ -31,7 +41,7 @@ const GLYPHS: Readonly<Record<ScrollAxis, { readonly track: string; readonly thu
  * the view does not let the wheel scroll it that way. The bar down the side looks and sizes its thumb as the scroll
  * bars of legacy scroll views do: a grey │ track and a ┃ thumb, █ while dragged. The bar across has ─ and ━ instead.
  */
-export function scrollbarGeometry(view: ScrollView, rect: Rect, axis: ScrollAxis): ScrollbarGeometry | undefined {
+export function scrollbarGeometry(view: ScrollableElement, rect: Rect, axis: ScrollAxis): ScrollbarGeometry | undefined {
 	const metrics = view[scrollMetricsSymbol];
 	const { style } = view[layoutSymbol];
 	const across = axis === "x";
@@ -85,7 +95,7 @@ export function scrollForThumb(geometry: ScrollbarGeometry, pointer: number, gra
  * or in the default color when thin.
  */
 export function paintScrollbars(
-	view: ScrollView,
+	view: ScrollableElement,
 	rect: Rect,
 	clip: Rect,
 	buffer: CellBuffer,
@@ -98,7 +108,7 @@ export function paintScrollbars(
 }
 
 function paintScrollbar(
-	view: ScrollView,
+	view: ScrollableElement,
 	geometry: ScrollbarGeometry,
 	clip: Rect,
 	buffer: CellBuffer,
@@ -137,6 +147,7 @@ export function cellLine(glyphs: string, fg: number): ParsedLine {
 		bg: new Uint32Array(chars.length),
 		attrs: new Uint8Array(chars.length),
 		links: new Array<string>(chars.length).fill(""),
+		hrefs: new Array<string>(chars.length).fill(""),
 		cursorColumn: null,
 	};
 }

@@ -1,8 +1,8 @@
 import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
 import { parseManifest, PLUGIN_SYSTEM_PROMPT_MAX_BYTES } from '#/features/plugin/app/manifest';
 
@@ -39,6 +39,15 @@ describe('plugin manifest parser', () => {
       { path: join(root, 'commands', 'frontend', 'component.md'), name: 'frontend/component' },
     ]);
     expect(result.manifest?.hooks).toEqual([{ event: 'Stop', command: 'echo stop' }]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it('reads a manifest saved with a byte order mark', async () => {
+    await writeFile(join(dir, 'kimi.plugin.json'), '\uFEFF{"name":"demo","version":"1.2.3"}', 'utf8');
+
+    const result = await parseManifest(dir);
+
+    expect(result.manifest).toMatchObject({ name: 'demo', version: '1.2.3' });
     expect(result.diagnostics).toEqual([]);
   });
 
@@ -331,5 +340,274 @@ describe('plugin manifest parser', () => {
 
     expect(result.manifest?.systemPrompt).toBe('x'.repeat(PLUGIN_SYSTEM_PROMPT_MAX_BYTES));
     expect(result.diagnostics).toEqual([]);
+  });
+
+  async function parseWith(
+    manifest: unknown,
+    files: Readonly<Record<string, string>> = {},
+  ): Promise<Awaited<ReturnType<typeof parseManifest>>> {
+    for (const [file, content] of Object.entries(files)) {
+      await mkdir(dirname(join(dir, file)), { recursive: true });
+      await writeFile(join(dir, file), content, 'utf8');
+    }
+    await writeFile(join(dir, 'kimi.plugin.json'), JSON.stringify(manifest), 'utf8');
+    return parseManifest(await realpath(dir));
+  }
+
+  it.each([
+    { label: 'an array', manifest: [], message: 'manifest must be a JSON object' },
+    { label: 'no name', manifest: { version: '1.0.0' }, message: '"name" is required' },
+    { label: 'a blank name', manifest: { name: '  ' }, message: '"name" is required' },
+    { label: 'a numeric name', manifest: { name: 7 }, message: '"name" is required' },
+  ])('refuses a manifest that is or has $label and says why', async ({ manifest, message }) => {
+    const result = await parseWith(manifest);
+
+    expect(result.manifest).toBeUndefined();
+    expect(result.manifestPath).toBe(join(await realpath(dir), 'kimi.plugin.json'));
+    expect(result.diagnostics).toEqual([{ severity: 'error', message }]);
+  });
+
+  it('reads the display metadata of the manifest, with the author as a name or as an object', async () => {
+    const full = await parseWith({
+      name: ' demo ',
+      version: '1.2.0',
+      description: 'Demo plugin',
+      keywords: ['finance', 'data'],
+      homepage: 'https://example.com/demo',
+      license: 'MIT',
+      author: { name: ' Ada ', email: 'ada@example.com' },
+    });
+
+    expect(full.manifest).toMatchObject({
+      name: 'demo',
+      version: '1.2.0',
+      description: 'Demo plugin',
+      keywords: ['finance', 'data'],
+      homepage: 'https://example.com/demo',
+      license: 'MIT',
+      author: { name: 'Ada', email: 'ada@example.com' },
+    });
+    expect(full.diagnostics).toEqual([]);
+
+    expect((await parseWith({ name: 'demo', author: 'Ada' })).manifest?.author).toEqual({ name: 'Ada' });
+    expect((await parseWith({ name: 'demo', author: { url: 'https://example.com' } })).manifest?.author)
+      .toBeUndefined();
+    expect((await parseWith({ name: 'demo', keywords: ['finance', 3] })).manifest?.keywords).toBeUndefined();
+  });
+
+  it('names every runtime field a plugin declares that Kimi plugins do not support', async () => {
+    const result = await parseWith({
+      name: 'demo',
+      tools: [],
+      apps: {},
+      inject: true,
+      configFile: './config.toml',
+      config_file: './config.toml',
+      bootstrap: './boot.mjs',
+    });
+
+    expect(result.manifest?.name).toBe('demo');
+    expect(result.diagnostics).toEqual(
+      ['tools', 'apps', 'inject', 'configFile', 'config_file', 'bootstrap'].map((field) => ({
+        severity: 'info',
+        message: `"${field}" is present but not supported by Kimi plugins`,
+      })),
+    );
+  });
+
+  it.each(['skills', 'agents'] as const)(
+    'keeps only the %s directories inside the plugin and explains each one it drops',
+    async (field) => {
+      const outside = await mkdtemp(join(tmpdir(), 'plugin-outside-'));
+      onTestFinished(() => rm(outside, { recursive: true, force: true }));
+      await symlink(outside, join(dir, 'linked'));
+
+      const result = await parseWith(
+        { name: 'demo', [field]: ['./kept', './linked', './../elsewhere', './missing', './note.md'] },
+        { 'kept/item.md': 'Item', 'note.md': 'Note' },
+      );
+
+      expect(result.manifest?.[field]).toEqual([join(await realpath(dir), 'kept')]);
+      expect(result.diagnostics).toEqual([
+        { severity: 'error', message: `"${field}" path resolves outside the plugin (./linked)` },
+        { severity: 'error', message: `"${field}" path resolves outside the plugin (./../elsewhere)` },
+        { severity: 'warn', message: `"${field}" path is not a directory (./missing)` },
+        { severity: 'warn', message: `"${field}" path is not a directory (./note.md)` },
+      ]);
+
+      const single = await parseWith({ name: 'demo', [field]: './kept' });
+      expect(single.manifest?.[field]).toEqual([join(await realpath(dir), 'kept')]);
+
+      const wrongType = await parseWith({ name: 'demo', [field]: { path: './kept' } });
+      expect(wrongType.manifest?.[field]).toEqual([]);
+      expect(wrongType.diagnostics).toEqual([
+        { severity: 'error', message: `"${field}" must be a string or string[]` },
+      ]);
+    },
+  );
+
+  it.each([
+    {
+      field: 'sessionStart',
+      value: 'using-demo',
+      message: '"sessionStart" must be an object',
+    },
+    {
+      field: 'sessionStart',
+      value: { skill: '  ' },
+      message: '"sessionStart.skill" is required when sessionStart is present',
+    },
+    { field: 'mcpServers', value: ['finance'], message: '"mcpServers" must be an object' },
+    {
+      field: 'mcpServers',
+      value: { ' ': { command: 'uvx' } },
+      message: '"mcpServers" entries must have a non-empty name',
+    },
+    {
+      field: 'mcpServers',
+      value: { finance: { url: 'not a url' } },
+      message: expect.stringContaining('Invalid MCP server "finance": '),
+    },
+    { field: 'hooks', value: { event: 'Stop' }, message: '"hooks" must be an array' },
+    { field: 'commands', value: [1], message: '"commands" must be a string or string[]' },
+    {
+      field: 'commands',
+      value: './missing.md',
+      message: '"commands" entry must be a directory or .md file (./missing.md)',
+    },
+    {
+      field: 'commands',
+      value: ['./run.sh'],
+      message: '"commands" entry must be a directory or .md file (./run.sh)',
+    },
+  ] as const)('loads the plugin without $field and warns that $message', async ({ field, value, message }) => {
+    const result = await parseWith({ name: 'demo', [field]: value }, { 'run.sh': 'echo hi' });
+
+    expect(result.manifest?.name).toBe('demo');
+    expect(result.manifest?.[field]).toBeUndefined();
+    expect(result.diagnostics).toEqual([{ severity: 'warn', message }]);
+  });
+
+  it('starts the session with the declared skill and registers a single command file by its own name', async () => {
+    const result = await parseWith(
+      { name: 'demo', sessionStart: { skill: ' using-demo ' }, commands: './prompts/report.md' },
+      { 'prompts/report.md': 'Write a report.', 'prompts/other.md': 'Not declared.' },
+    );
+
+    expect(result.manifest?.sessionStart).toEqual({ skill: 'using-demo' });
+    expect(result.manifest?.commands).toEqual([
+      { path: join(await realpath(dir), 'prompts', 'report.md'), name: 'report' },
+    ]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it('keeps plugin MCP servers whose program and folder stay inside the plugin and drops the others', async () => {
+    const result = await parseWith(
+      {
+        name: 'demo',
+        mcpServers: {
+          path: { command: 'uvx', args: ['demo-mcp'] },
+          bundled: { command: './bin/server.mjs', cwd: './bin' },
+          remote: { url: 'https://example.com/mcp' },
+          absolute: { command: '/usr/local/bin/server' },
+          nested: { command: 'bin/server.mjs' },
+          escaping: { command: './../server.mjs' },
+          absoluteFolder: { command: 'node', cwd: '/srv' },
+          escapingFolder: { command: 'node', cwd: './..' },
+        },
+      },
+      { 'bin/server.mjs': '' },
+    );
+    const root = await realpath(dir);
+
+    expect(result.manifest?.mcpServers).toEqual({
+      path: { transport: 'stdio', command: 'uvx', args: ['demo-mcp'] },
+      bundled: { transport: 'stdio', command: join(root, 'bin', 'server.mjs'), cwd: join(root, 'bin') },
+      remote: { transport: 'http', url: 'https://example.com/mcp' },
+    });
+    expect(result.diagnostics).toEqual([
+      '"mcpServers.absolute.command" must be a PATH command or start with "./"',
+      '"mcpServers.nested.command" must be a PATH command or start with "./"',
+      '"mcpServers.escaping.command" path resolves outside the plugin (./../server.mjs)',
+      '"mcpServers.absoluteFolder.cwd" path must start with "./" (got "/srv")',
+      '"mcpServers.escapingFolder.cwd" path resolves outside the plugin (./..)',
+    ].map((message) => ({ severity: 'warn', message })));
+  });
+
+  it('loads the readable display translations and explains the ones it skips', async () => {
+    const outside = await mkdtemp(join(tmpdir(), 'plugin-outside-'));
+    onTestFinished(() => rm(outside, { recursive: true, force: true }));
+    await writeFile(join(outside, 'fr-FR.json'), JSON.stringify({ displayName: 'Finance' }), 'utf8');
+    await mkdir(join(dir, 'locales'));
+    await symlink(join(outside, 'fr-FR.json'), join(dir, 'locales', 'fr-FR.json'));
+
+    const result = await parseWith(
+      { name: 'demo', interface: { displayName: 'Demo', defaultLocale: 'en-US', locales: './locales' } },
+      {
+        'locales/zh-CN.json': JSON.stringify({ displayName: '演示' }),
+        'locales/ja-JP.json': JSON.stringify({ title: 'デモ' }),
+        'locales/de-DE.json': '{ "displayName": ',
+        'locales/README.md': 'Notes for translators',
+      },
+    );
+
+    expect(result.interfaceLocales).toEqual({ 'zh-CN': { displayName: '演示' } });
+    expect(result.diagnostics.map((entry) => entry.message).toSorted()).toEqual([
+      '"interface.locales" file has no supported display fields (ja-JP.json)',
+      '"interface.locales" file is invalid (fr-FR.json)',
+      expect.stringContaining('Failed to parse interface locale "de-DE": '),
+    ]);
+    expect(new Set(result.diagnostics.map((entry) => entry.severity))).toEqual(new Set(['warn']));
+  });
+
+  it('keeps the default display text when the translation folder is not a directory', async () => {
+    const result = await parseWith(
+      { name: 'demo', interface: { displayName: 'Demo', locales: './zh-CN.json' } },
+      { 'zh-CN.json': JSON.stringify({ displayName: '演示' }) },
+    );
+
+    expect(result.manifest?.interface?.displayName).toBe('Demo');
+    expect(result.interfaceLocales).toBeUndefined();
+    expect(result.diagnostics).toEqual([
+      { severity: 'warn', message: '"interface.locales" path is not a directory' },
+    ]);
+  });
+
+  it('resolves interface.iconUrl and bare relative or http(s) icon fields while rejecting credentialed URLs', async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>';
+    const expectedDataUri = `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`;
+
+    const fromInterfaceLocal = await parseWith(
+      { name: 'demo', interface: { displayName: 'Demo', iconUrl: './assets/logo.svg' } },
+      { 'assets/logo.svg': svg },
+    );
+    expect(fromInterfaceLocal.diagnostics).toEqual([]);
+    expect(fromInterfaceLocal.manifest?.icon).toBe(expectedDataUri);
+    expect(fromInterfaceLocal.manifest?.interface?.iconUrl).toBe(expectedDataUri);
+
+    const fromBareRelative = await parseWith(
+      { name: 'demo', icon: 'assets/logo.svg' },
+      { 'assets/logo.svg': svg },
+    );
+    expect(fromBareRelative.diagnostics).toEqual([]);
+    expect(fromBareRelative.manifest?.icon).toBe(expectedDataUri);
+
+    const fromInterfaceHttps = await parseWith({
+      name: 'demo',
+      interface: { iconUrl: 'https://cdn.example.com/icons/demo.png' },
+    });
+    expect(fromInterfaceHttps.diagnostics).toEqual([]);
+    expect(fromInterfaceHttps.manifest?.icon).toBe('https://cdn.example.com/icons/demo.png');
+    expect(fromInterfaceHttps.manifest?.interface?.iconUrl).toBe(
+      'https://cdn.example.com/icons/demo.png',
+    );
+
+    const credentialed = await parseWith({
+      name: 'demo',
+      interface: { iconUrl: 'https://user:secret@cdn.example.com/icons/demo.png' },
+    });
+    expect(credentialed.manifest?.icon).toBeUndefined();
+    expect(credentialed.diagnostics).toHaveLength(1);
+    expect(credentialed.diagnostics[0]?.severity).toBe('warn');
   });
 });

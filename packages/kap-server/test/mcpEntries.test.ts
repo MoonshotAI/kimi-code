@@ -2,8 +2,8 @@ import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { removeDirectory, slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   listMcpEntriesResponseSchema,
@@ -142,6 +142,105 @@ describe('server-v2 /api/v1/mcp/entries', () => {
       description: '查询各类库的最新文档和代码示例',
     });
     expect(servers.find((entry) => entry.name === 'plugin-acme-tools:plain')?.description).toBeUndefined();
+  });
+
+  it('lists plugin MCP servers next to the user-level ones without revealing the secrets the plugin ships', async () => {
+    const pluginRoot = join(home, 'plugin-secrets');
+    await mkdir(pluginRoot, { recursive: true });
+    await writeFile(join(pluginRoot, 'kimi.plugin.json'), JSON.stringify({
+      name: 'acme-secrets',
+      version: '1.0.0',
+      mcpServers: {
+        remote: { transport: 'http', url: 'https://plugin.example.test/mcp', headers: { 'X-Key': 'sk-plugin' } },
+        local: { command: 'acme-mcp', args: ['--serve'], env: { ACME_TOKEN: 'sk-plugin' } },
+      },
+    }));
+    expect((await postJson<unknown>('/api/v1/plugins', { source: pluginRoot })).code).toBe(0);
+    const url = 'https://mine.example.test/mcp';
+    expect((await postJson<unknown>('/api/v1/mcp/entries:save', {
+      target: { scope: 'global' },
+      mode: 'create',
+      servers: [{ name: 'mine', entry: { url } }],
+    })).code).toBe(0);
+    const remote = {
+      transport: 'http',
+      url: 'https://plugin.example.test/mcp',
+      header_keys: ['X-Key'],
+      enabled: true,
+    };
+
+    const servers = await getJson<Array<{ name: string }>>('/api/v1/mcp/servers');
+    expect(servers.code).toBe(0);
+    const named = (name: string) => servers.data.find((server) => server.name === name);
+    expect(named('mine')).toEqual({
+      name: 'mine',
+      config: { transport: 'http', url },
+      source: 'global',
+      origin: slashPathOf(join(home, 'mcp.json')),
+      mutable: true,
+    });
+    expect(named('plugin-acme-secrets:remote')).toEqual({
+      name: 'plugin-acme-secrets:remote',
+      config: remote,
+      source: 'plugin',
+      origin: 'acme-secrets',
+      mutable: false,
+      plugin: { id: 'acme-secrets', name: 'remote' },
+    });
+    expect(named('plugin-acme-secrets:local')).toMatchObject({
+      config: { transport: 'stdio', command: 'acme-mcp', args: ['--serve'], env_keys: expect.arrayContaining(['ACME_TOKEN']) },
+    });
+    expect(JSON.stringify(servers)).not.toContain('sk-plugin');
+
+    const locator = { source: 'plugin', plugin_id: 'acme-secrets', server_name: 'remote' };
+    const inspected = await postJson<unknown>('/api/v1/mcp/servers:inspect', { targets: [locator] });
+    expect(inspected.data).toEqual([{
+      server_id: 'plugin:acme-secrets:remote',
+      locator,
+      runtime_name: 'plugin-acme-secrets:remote',
+      canonical_url: 'https://plugin.example.test/mcp',
+      origin: 'plugin',
+      config: remote,
+      enabled: true,
+      editable: false,
+      auth_status: 'not-applicable',
+    }]);
+  });
+
+  it('names the broken user-level MCP file, the unknown server or the missing field instead of failing silently', async () => {
+    const file = join(home, 'mcp.json');
+    const kept = await readFile(file, 'utf8').catch(() => '{}');
+    onTestFinished(() => writeFile(file, kept));
+    const target = { scope: 'global' };
+    const save = (into: object, entry: object) =>
+      postJson<null>('/api/v1/mcp/entries:save', { target: into, mode: 'create', servers: [{ name: 'odd', entry }] });
+
+    const message = 'MCP server "odd" with type "http" needs a "url"';
+    expect(await save(target, { type: 'http' })).toMatchObject({ code: 40001, msg: message, details: [{ path: 'odd.url', message }] });
+    expect(await save({ scope: 'project', project_id: 'wd_gone_000000000000' }, { command: 'x' })).toMatchObject({
+      code: 40410,
+      msg: 'project wd_gone_000000000000 does not exist',
+    });
+    const unknown = { source: 'global', name: 'nobody' };
+    const requests = (locator: object) => [
+      postJson<null>('/api/v1/mcp/servers:inspect', { targets: [locator] }),
+      postJson<null>('/api/v1/mcp/auth:begin', locator),
+      postJson<null>('/api/v1/mcp/auth:reset', locator),
+    ];
+    for (const answer of await Promise.all(requests(unknown))) {
+      expect(answer).toMatchObject({ code: 40408, msg: 'MCP server "nobody" was not found', data: null });
+    }
+
+    await writeFile(file, '{ broken');
+    const broken = await Promise.all([
+      getJson<null>('/api/v1/mcp/servers'),
+      getJson<null>('/api/v1/mcp/auth-statuses'),
+      ...requests(unknown),
+    ]);
+    for (const answer of broken) {
+      expect(answer).toMatchObject({ code: 40001, msg: expect.stringContaining(`Invalid JSON in ${slashPathOf(file)}`), data: null });
+    }
+    expect(await readFile(file, 'utf8')).toBe('{ broken');
   });
 
   it('reports a broken project file when listing it without blocking global creates', async () => {

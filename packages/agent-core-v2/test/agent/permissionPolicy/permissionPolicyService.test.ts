@@ -85,6 +85,7 @@ describe('AgentPermissionPolicyService chain', () => {
   let hostArgs: HostArgs;
   let dangerousCommandGuardEnabled: boolean;
   let autoReviewEnabled: boolean;
+  let sensitiveFileGuardEnabled: boolean | undefined;
   let records: TelemetryRecord[];
   let executorEvents: ToolExecutorEventStubs;
   let managedRules: PermissionRule[];
@@ -103,7 +104,7 @@ describe('AgentPermissionPolicyService chain', () => {
     hostArgs = { requestHeaders: {}, nonInteractive: false };
     dangerousCommandGuardEnabled = true;
     autoReviewEnabled = false;
-    executorEvents = stubToolExecutorEvents();
+    sensitiveFileGuardEnabled = true;
     ix = createServices(disposables, {
       additionalServices: (reg) => {
         reg.defineInstance(IAgentPermissionModeService, stubPermissionModeService(() => mode));
@@ -114,10 +115,15 @@ describe('AgentPermissionPolicyService chain', () => {
           },
         });
         reg.definePartialInstance(IConfigService, {
-          get: ((section: string) =>
-            section === PERMISSION_SECTION && !dangerousCommandGuardEnabled
-              ? { dangerousCommandGuard: false }
-              : undefined) as IConfigService['get'],
+          get: ((section: string) => {
+            if (section !== PERMISSION_SECTION) return undefined;
+            return {
+              ...(!dangerousCommandGuardEnabled ? { dangerousCommandGuard: false } : {}),
+              ...(sensitiveFileGuardEnabled !== undefined
+                ? { sensitiveFileGuard: sensitiveFileGuardEnabled }
+                : {}),
+            };
+          }) as IConfigService['get'],
           onDidSectionChange: (() => ({ dispose: () => {} })) as IConfigService['onDidSectionChange'],
         });
         reg.defineInstance(
@@ -335,6 +341,8 @@ describe('AgentPermissionPolicyService chain', () => {
     ['rm -r -f dir', 'rm -rf'],
     ['rm -R --force dir', 'rm -rf'],
     ['rm -rfv dir', 'rm -rf'],
+    ['rm -rf -- dir', 'rm -rf'],
+    ['rm -rf -- /tmp/build -dir', 'rm -rf'],
     ['sudo -u root rm --recursive --force dir', 'rm -rf'],
     ['echo ok && rm -rf dir', 'rm -rf'],
     ['env rm -rf dir', 'rm -rf'],
@@ -426,6 +434,39 @@ describe('AgentPermissionPolicyService chain', () => {
     },
   );
 
+  it.each([
+    '$CMD --force',
+    'init $LEVEL',
+    'systemctl $ACTION sshd',
+    'dd if=disk.img of=$TARGET',
+    'busybox $APPLET',
+    'rm $OPTIONS dir',
+  ])('says in manual mode that `%s` may be dangerous because part of it is only known when it runs', async (command) => {
+    mode = 'manual';
+
+    await expect(evaluate({ toolName: 'Bash', args: { command, timeout: 60 } })).resolves.toMatchObject({
+      policyName: 'dangerous-command-ask',
+      result: { kind: 'ask', reason: { unanalyzable_command: true } },
+    });
+  });
+
+  it.each([
+    'init 3',
+    'systemctl --version',
+    'systemctl restart sshd',
+    'dd if=disk.img of=copy.img',
+    'busybox --list',
+    'rm -- -dir',
+    'rm -rf -- /tmp/build',
+  ])('asks for `%s` in manual mode as for any other command', async (command) => {
+    mode = 'manual';
+
+    const evaluation = await evaluate({ toolName: 'Bash', args: { command, timeout: 60 } });
+
+    expect(evaluation?.policyName).not.toBe('dangerous-command-ask');
+    expect(evaluation?.result.kind).toBe('ask');
+  });
+
   it('approves a heredoc command containing a single quote in yolo mode', async () => {
     mode = 'yolo';
 
@@ -509,6 +550,30 @@ describe('AgentPermissionPolicyService chain', () => {
     'git worktree list --porcelain',
     'git --no-pager log -5',
     'cat <<\'EOF\'\nhello\nEOF',
+    'cat <<\'EOF\' > /dev/null\nhello\nEOF',
+    'command cd src',
+    'command cd',
+    'seq 1 10',
+    'seq -w 0 0.5 2',
+    'id root',
+    'groups root',
+    'echo "costs 5$"',
+    'LANG= ls',
+    'sed -n -e \'1,5p\' notes.txt',
+    'sed -n \'1,5p\' -- notes.txt',
+    'sed -n -- \'2p\' notes.txt',
+    'grep -m5 foo notes.txt',
+    'grep -efoo notes.txt',
+    'grep -nm 5 foo notes.txt',
+    'grep -nefoo notes.txt',
+    'grep --exclude-from=ignored.txt foo src',
+    'sort -k2 notes.txt',
+    'uniq -f 1 -s 2 -w 3 notes.txt',
+    'uniq --skip-fields 1 notes.txt',
+    'head -- notes.txt',
+    'base64 -- notes.txt',
+    'git log -- notes.txt',
+    'git blame -- src/main.ts',
   ])('approves safe read-only invocation `%s`', async (command) => {
     await expect(evaluate({
       toolName: 'Bash',
@@ -593,6 +658,27 @@ describe('AgentPermissionPolicyService chain', () => {
     'cat \'\'',
     'pwd \'\'',
     'sed -n \'\' notes.txt',
+    'cat notes\udc00.txt',
+    'cat <<\'EOF\' > out.txt\nhello\nEOF',
+    'LANG+=C ls',
+    'command cd src docs',
+    'command cd -',
+    'command cd ~root',
+    'seq',
+    'seq 1 2 3 4',
+    'seq 1 ten',
+    'id root daemon',
+    'id \'root daemon\'',
+    'hostname new-name',
+    'sed -n -e',
+    'grep -nm',
+    'grep -nm five foo notes.txt',
+    'grep -nX foo notes.txt',
+    'uniq notes.txt out.txt',
+    'uniq -f',
+    'uniq -f one notes.txt',
+    'uniq --skip-fields',
+    'base64 -- -o out.txt notes.txt',
   ])('keeps the existing approval result for `%s`', async (command) => {
     await expect(evaluate({
       toolName: 'Bash',
@@ -667,6 +753,275 @@ describe('AgentPermissionPolicyService chain', () => {
       policyName: 'fallback-ask',
       result: { kind: 'ask' },
     });
+  });
+
+  it.each([
+    'cat .env',
+    'cat .env.local',
+    'cat .env.production',
+    'head -n 50 .env',
+    'cat ~/.ssh/id_rsa',
+    'cat ~/.ssh/id_ed25519',
+    'cat ~/.ssh/id_ecdsa',
+    'cat ~/.aws/credentials',
+    'cat .aws/credentials',
+    'cat ~/.gcp/credentials',
+    'cat credentials',
+    'cat ".env"',
+    "cat '.env'",
+    'cat .e"nv"',
+    'cat ./.env',
+    'cat ../.env',
+    'cat /home/test/.ssh/id_rsa',
+    'cat /c/Users/test/.env',
+    'cat /cygdrive/c/Users/test/.ssh/id_rsa',
+    'cat "C:\\Users\\test\\.env"',
+    "cat 'C:\\Users\\test\\.env'",
+    'cat C:\\Users\\test\\.env',
+    'cat C:/Users/test/.env',
+    'type C:\\Users\\test\\.env',
+    'cat .env | grep TOKEN',
+    'echo ok && cat .env',
+    'echo ok; cat .env',
+    'echo $(cat .env)',
+    'diff <(cat .env) <(cat ../.env)',
+    '(cat .env)',
+    '{ cat .env; }',
+    'if [ -f .env ]; then cat .env; fi',
+    'cat < .env',
+    '< .env cat',
+    'cat 2>&1 .env',
+    'echo TOKEN=x > .env',
+    'echo TOKEN=x >> .env',
+    'echo err 2> .env',
+    'echo hi >& .env',
+    'echo hi &> .env',
+    'echo hi &>> .env',
+    'cat <<EOF > .env\nTOKEN=x\nEOF',
+    'while read -r line; do echo "$line"; done < .env',
+    'echo TOKEN=x | tee .env',
+    'echo TOKEN=x | tee -a .env',
+    'sudo cat .env',
+    'sudo -u root cat ~/.ssh/id_rsa',
+    'env FOO=bar cat .env',
+    'cp .env .env.bak',
+    'mv .env .env.old',
+    'rm .env',
+    'chmod 600 ~/.ssh/id_rsa',
+    'touch .env',
+    'ln -s .env .env.link',
+    'source .env',
+    '. ./.env',
+    'sed -i \'s/a/b/\' .env',
+    'sed -f .env input.txt',
+    'grep -f .env foo',
+    'grep --file=.env foo',
+    'grep -e TOKEN .env',
+    'grep -eTOKEN .env',
+    'grep -ne TOKEN .env',
+    'rg --regexp=TOKEN .env',
+    'sed --expression=s/a/b/ .env',
+    'rg --hidden TOKEN .env',
+    "awk '{print $1}' .env",
+    "jq --raw-output '.a' .env",
+    'dd if=.env of=/dev/null',
+    'dd if=/dev/zero of=.env',
+    'docker run --env-file .env image',
+    'docker run --env-file=.env image',
+    'cat --files0-from=.env',
+    'ssh -i ~/.ssh/id_rsa example.test',
+    'find .env -type f',
+    'FOO=$(cat .env) echo ok',
+    'FOO=bar cat .env',
+    'cat .env &',
+    'grep -f.env input.txt',
+    'grep -nf.env input.txt',
+    'sed -f.env input.txt',
+    'awk -f.env input.txt',
+    "cat $'.env'",
+    "cat $'.\\x65nv'",
+    "cat $'~/.ssh/id_rsa'",
+    'find -H .env -type f',
+    'find -L -P .env -type f',
+    'find -O2 .env -type f',
+    'find -D search .env -type f',
+    'reader=cat; "$reader" .env',
+    'reader=cat; $reader ~/.ssh/id_rsa',
+    'cat .env\necho "unterminated',
+    'grep -nf .env input.txt',
+    'sed -nf .env input.txt',
+    'grep -e -- .env',
+    "cat $'.\\145nv'",
+    "cat $'.\\u0065nv'",
+    'find . -maxdepth 0 -fprint .env',
+    'find . -maxdepth 0 -fprintf .env "%p\\n"',
+    'find . -maxdepth 0 -fls .env',
+    'find . -files0-from .env',
+  ])('asks for literal sensitive Bash path `%s` in yolo mode', async (command) => {
+    mode = 'yolo';
+
+    await expect(evaluate({
+      toolName: 'Bash',
+      args: { command },
+    })).resolves.toMatchObject({
+      policyName: 'sensitive-file-access-ask',
+      result: { kind: 'ask' },
+    });
+  });
+
+  it.each([
+    'cat README.md',
+    'cat package.json',
+    'cat .env.example',
+    'cat .env.sample',
+    'cat .env.template',
+    'cat .ENV.EXAMPLE',
+    'cat ~/.ssh/id_rsa.pub',
+    'cat ~/.ssh/id_ed25519.pub',
+    'cat ~/.ssh/id_ecdsa.pub',
+    'cat id_rsa.pub',
+    'cat "C:\\Users\\test\\.env.example"',
+    'cat "C:\\Users\\test\\.ssh\\id_rsa.pub"',
+    'cat .envrc',
+    'cat credentials.json',
+    'cat environment.py',
+    'cat .env_example',
+    'echo ".env"',
+    'echo "reading .env"',
+    "printf '%s\\n' '.env'",
+    'echo TOKEN=x > .env.example',
+    'echo TOKEN=x | tee .env.sample',
+    'export ENV_FILE=.env',
+    'FOO=.env',
+    "grep '\\.env' README.md",
+    "grep -e '\\.env' README.md",
+    "grep -ne '\\.env' README.md",
+    "grep --regexp='\\.env' README.md",
+    "grep -rn '\\.env' src/",
+    "rg '\\.env' .",
+    "rg --regexp='\\.env' .",
+    "rg --no-ignore '\\.env' .",
+    "rg -g '.env' TOKEN src/",
+    "sed -n '/\\.env/p' README.md",
+    "sed -i 's/\\.env/x/' README.md",
+    "awk '/\\.env/ {print}' README.md",
+    "jq '.env' config.json",
+    'fd -f .env src/',
+    'grep -F .env README.md',
+    'find . -name .env',
+    'find . -name .env -print',
+    'cat <<< ".env"',
+    'cat <<EOF\n.env\nEOF',
+    'FILE=.env; cat "$FILE"',
+    'cat $HOME/.env',
+    'cat *.env',
+    'cat ~/.ssh/id_[r]sa',
+    'sh -c "cat .env"',
+    "bash -c 'cat .env'",
+    'eval "cat .env"',
+    'find . -name .env -exec cat {} +',
+    "printf '.env' | xargs cat",
+    'echo "unterminated',
+  ])('approves Bash command `%s` without a literal sensitive path in yolo mode', async (command) => {
+    mode = 'yolo';
+
+    await expect(evaluate({
+      toolName: 'Bash',
+      args: { command },
+    })).resolves.toMatchObject({
+      policyName: 'yolo-mode-approve',
+      result: { kind: 'approve' },
+    });
+  });
+
+  it('asks when the Bash parser budget is exhausted before scanning the whole command in yolo mode', async () => {
+    mode = 'yolo';
+    const command = `${':; '.repeat(6000)}cat .env`;
+
+    await expect(evaluate({
+      toolName: 'Bash',
+      args: { command },
+    })).resolves.toMatchObject({
+      policyName: 'sensitive-file-access-ask',
+      result: { kind: 'ask' },
+    });
+  });
+
+  it('keeps sensitive Bash paths approved in auto mode and when the guard is disabled', async () => {
+    mode = 'auto';
+    await expect(evaluate({
+      toolName: 'Bash',
+      args: { command: 'cat .env' },
+    })).resolves.toMatchObject({
+      policyName: 'auto-mode-approve',
+      result: { kind: 'approve' },
+    });
+
+    hostArgs = { ...hostArgs, nonInteractive: true };
+    await expect(evaluate({
+      toolName: 'Bash',
+      args: { command: 'cat ~/.ssh/id_rsa' },
+    })).resolves.toMatchObject({
+      policyName: 'auto-mode-approve',
+      result: { kind: 'approve' },
+    });
+
+    hostArgs = { ...hostArgs, nonInteractive: false };
+    mode = 'yolo';
+    dangerousCommandGuardEnabled = false;
+    for (const command of ['cat .env', 'cat ~/.ssh/id_rsa', 'echo TOKEN=x > .env']) {
+      await expect(evaluate({
+        toolName: 'Bash',
+        args: { command },
+      })).resolves.toMatchObject({
+        policyName: 'yolo-mode-approve',
+        result: { kind: 'approve' },
+      });
+    }
+  });
+
+  it('keeps manual-mode sensitive Bash reads on the existing read-only fallback path', async () => {
+    mode = 'manual';
+
+    await expect(evaluate({
+      toolName: 'Bash',
+      args: { command: 'cat .env' },
+    })).resolves.toMatchObject({
+      policyName: 'fallback-ask',
+      result: {
+        kind: 'ask',
+        reason: { read_only_rejection: 'path_check_failed' },
+      },
+    });
+  });
+
+  it('honors explicit allow rules and records no sensitive path in yolo telemetry', async () => {
+    mode = 'yolo';
+    rules.push({ decision: 'allow', scope: 'user', pattern: 'Bash(cat .env.local)' });
+
+    await expect(evaluate({
+      toolName: 'Bash',
+      args: { command: 'cat .env.local' },
+    })).resolves.toMatchObject({
+      policyName: 'user-configured-allow',
+      result: { kind: 'approve' },
+    });
+
+    records.length = 0;
+    ix.get(IAgentPermissionGate);
+    await executorEvents.fireBeforeExecute(policyContext({ toolName: 'Bash', args: { command: 'cat .env.production' } }));
+    expect(records).toEqual([{
+      event: 'permission_policy_decision',
+      properties: {
+        turn_id: 0,
+        tool_call_id: 'call_Bash',
+        policy_name: 'sensitive-file-access-ask',
+        tool_name: 'Bash',
+        permission_mode: 'yolo',
+        decision: 'ask',
+      },
+    }]);
+    expect(JSON.stringify(records)).not.toContain('.env');
   });
 
   it('keeps dangerous command detection for manual re-evaluation on non-interactive hosts', async () => {
@@ -774,6 +1129,108 @@ describe('AgentPermissionPolicyService chain', () => {
       expect.objectContaining({ kind: 'ask' }),
       'managed-rule',
     );
+  });
+
+  it.each([
+    ['cat secrets/.env', 'user-configured-deny'],
+    ['cat secrets/key', 'managed-rule'],
+    ['cat secrets/.cache', 'managed-rule'],
+  ])('does not let a managed ask rule soften what the user denies: %s', async (command, policyName) => {
+    managedRules = [{ decision: 'ask', scope: 'managed', pattern: 'Bash(cat secrets/*)' }];
+    rules.push({ decision: 'deny', scope: 'user', pattern: 'Bash(cat secrets/.env)' }, { decision: 'deny', scope: 'user', pattern: 'Bash(cat secrets/key)' });
+    await expect(evaluate({ toolName: 'Bash', args: { command, timeout: 60 } })).resolves.toMatchObject({ policyName });
+  });
+
+  it('keeps sensitive-file prompts off by default when sensitive_file_guard is unset', async () => {
+    sensitiveFileGuardEnabled = undefined;
+    mode = 'yolo';
+
+    for (const command of ['cat .env', 'cat ~/.ssh/id_rsa', 'echo TOKEN=x > .env']) {
+      await expect(evaluate({
+        toolName: 'Bash',
+        args: { command },
+      })).resolves.toMatchObject({
+        policyName: 'yolo-mode-approve',
+        result: { kind: 'approve' },
+      });
+    }
+
+    await expect(evaluate({
+      toolName: 'Read',
+      args: { path: '/workspace/.env' },
+    })).resolves.toMatchObject({
+      policyName: 'yolo-mode-approve',
+      result: { kind: 'approve' },
+    });
+
+    await expect(evaluate({
+      toolName: 'Bash',
+      args: { command: 'shutdown -h now', timeout: 60 },
+    })).resolves.toMatchObject({
+      policyName: 'dangerous-command-ask',
+      result: { kind: 'ask' },
+    });
+
+    await expect(evaluate({
+      toolName: 'Read',
+      args: { path: '/workspace/.git/config' },
+    })).resolves.toMatchObject({
+      policyName: 'git-control-path-access-ask',
+      result: { kind: 'ask' },
+    });
+  });
+
+  it('disables only the sensitive-file guard when sensitive_file_guard is false', async () => {
+    sensitiveFileGuardEnabled = false;
+    mode = 'yolo';
+
+    for (const command of ['cat .env', 'cat ~/.ssh/id_rsa', 'echo TOKEN=x > .env']) {
+      await expect(evaluate({
+        toolName: 'Bash',
+        args: { command },
+      })).resolves.toMatchObject({
+        policyName: 'yolo-mode-approve',
+        result: { kind: 'approve' },
+      });
+    }
+
+    await expect(evaluate({
+      toolName: 'Read',
+      args: { path: '/workspace/.env' },
+    })).resolves.toMatchObject({
+      policyName: 'yolo-mode-approve',
+      result: { kind: 'approve' },
+    });
+
+    await expect(evaluate({
+      toolName: 'Bash',
+      args: { command: 'shutdown -h now', timeout: 60 },
+    })).resolves.toMatchObject({
+      policyName: 'dangerous-command-ask',
+      result: { kind: 'ask' },
+    });
+
+    await expect(evaluate({
+      toolName: 'Read',
+      args: { path: '/workspace/.git/config' },
+    })).resolves.toMatchObject({
+      policyName: 'git-control-path-access-ask',
+      result: { kind: 'ask' },
+    });
+  });
+
+  it('lets dangerous_command_guard = false override sensitive_file_guard = true', async () => {
+    dangerousCommandGuardEnabled = false;
+    sensitiveFileGuardEnabled = true;
+    mode = 'yolo';
+
+    await expect(evaluate({
+      toolName: 'Bash',
+      args: { command: 'cat .env' },
+    })).resolves.toMatchObject({
+      policyName: 'yolo-mode-approve',
+      result: { kind: 'approve' },
+    });
   });
 
   it('lets allow rules and exact session approvals bypass dangerous command guards in manual mode', async () => {
@@ -996,8 +1453,11 @@ describe('AgentPermissionPolicyService git cwd write approval', () => {
         });
         reg.definePartialInstance(IConfigService, {
           get: ((section: string) =>
-            section === PERMISSION_SECTION && !dangerousCommandGuardEnabled
-              ? { dangerousCommandGuard: false }
+            section === PERMISSION_SECTION
+              ? {
+                  ...(!dangerousCommandGuardEnabled ? { dangerousCommandGuard: false } : {}),
+                  sensitiveFileGuard: true,
+                }
               : undefined) as IConfigService['get'],
           onDidSectionChange: (() => ({ dispose: () => {} })) as IConfigService['onDidSectionChange'],
         });
@@ -1176,6 +1636,24 @@ describe('AgentPermissionPolicyService git cwd write approval', () => {
     'diff --to-file=.env /dev/null',
     'cat --files0-from=.env',
     'cat .e"nv"',
+    'cat -- .env',
+    'command cat .env',
+    'command cd .git',
+    'cat <<\'EOF\' > /dev/null .env\nhello\nEOF',
+    'grep -m5 secret .env',
+    'grep -f.env notes.txt',
+    'grep -nf .env notes.txt',
+    'grep -nf.env notes.txt',
+    'grep --exclude-from .env foo notes.txt',
+    'rg -nf .env src',
+    'sort -k2 .env',
+    'uniq -f 1 .env',
+    'sed -n -e \'1,5p\' .env',
+    'sed -n \'1,5p\' -- .env',
+    'sed -n -- \'1,5p\' .env',
+    'base64 -- .env',
+    'git log -- .env',
+    'git blame -- .env',
   ])('does not approve expanded or option-embedded sensitive reads: %s', async (command) => {
     await expect(evaluate({
       toolName: 'Bash',
@@ -1425,6 +1903,7 @@ describe('AgentPermissionPolicyService with Windows Git Bash paths', () => {
   let ix: TestInstantiationService;
   let shellPathBridge: ShellPathBridge | undefined;
   let workspace: ReturnType<typeof workspaceStub>;
+  let mode: PermissionMode;
 
   const winWorkDir = 'C:\\workspace';
   const winHomeDir = 'C:\\Users\\test';
@@ -1499,15 +1978,17 @@ describe('AgentPermissionPolicyService with Windows Git Bash paths', () => {
       },
     );
     const fs = makeWindowsFs();
+    mode = 'manual';
     workspace = workspaceStub(winWorkDir);
     ix = createServices(disposables, {
       additionalServices: (reg) => {
-        reg.defineInstance(IAgentPermissionModeService, stubPermissionModeService(() => 'manual'));
+        reg.defineInstance(IAgentPermissionModeService, stubPermissionModeService(() => mode));
         reg.definePartialInstance(IBootstrapService, {
           args: { requestHeaders: {}, nonInteractive: false },
         });
         reg.definePartialInstance(IConfigService, {
-          get: (() => undefined) as IConfigService['get'],
+          get: ((section: string) =>
+            section === PERMISSION_SECTION ? { sensitiveFileGuard: true } : undefined) as IConfigService['get'],
           onDidSectionChange: (() => ({ dispose: () => {} })) as IConfigService['onDidSectionChange'],
         });
         reg.defineInstance(
@@ -1603,6 +2084,43 @@ describe('AgentPermissionPolicyService with Windows Git Bash paths', () => {
       toolName: 'Bash',
       args: { command: 'cat /c/workspace/.env' },
     })).resolves.toMatchObject({ policyName: 'fallback-ask', result: { kind: 'ask' } });
+  });
+
+  it('asks for literal Windows and Git Bash sensitive paths in yolo mode', async () => {
+    mode = 'yolo';
+
+    for (const command of [
+      'cat /c/workspace/.env',
+      'cat /c/Users/test/.ssh/id_rsa',
+      'cat /cygdrive/c/Users/test/.aws/credentials',
+      'cat "C:\\Users\\test\\.env"',
+      "cat '~/.ssh/id_ed25519'",
+      'cat C:/workspace/.env',
+      'echo TOKEN=x > .env',
+    ]) {
+      await expect(evaluate({
+        toolName: 'Bash',
+        args: { command },
+      })).resolves.toMatchObject({
+        policyName: 'sensitive-file-access-ask',
+        result: { kind: 'ask' },
+      });
+    }
+
+    for (const command of [
+      'cat /c/workspace/.env.example',
+      'cat /c/Users/test/.ssh/id_rsa.pub',
+      'cat "C:\\workspace\\.env.template"',
+      'cat /c/workspace/notes.txt',
+    ]) {
+      await expect(evaluate({
+        toolName: 'Bash',
+        args: { command },
+      })).resolves.toMatchObject({
+        policyName: 'yolo-mode-approve',
+        result: { kind: 'approve' },
+      });
+    }
   });
 
   it('fails closed when a Windows POSIX path cannot be bridged', async () => {
@@ -1730,7 +2248,7 @@ function policyContext(input: PolicyContextInput): PermissionPolicyContext {
       matchesRule:
         subject === undefined
           ? undefined
-          : (ruleArgs) => matchesRuleSubject(input.toolName, ruleArgs, subject),
+          : (ruleArgs, decision) => matchesRuleSubject(input.toolName, ruleArgs, subject, decision),
     },
   };
 }
@@ -1761,15 +2279,15 @@ function ruleSubject(toolName: string, args: Record<string, unknown>): string | 
   }
 }
 
-function matchesRuleSubject(toolName: string, ruleArgs: string, subject: string): boolean {
+function matchesRuleSubject(toolName: string, ruleArgs: string, subject: string, decision?: PermissionRule['decision']): boolean {
   switch (toolName) {
     case 'Read':
     case 'ReadMediaFile':
     case 'Write':
     case 'Edit':
-      return matchesPathRuleSubject(ruleArgs, subject, { cwd: '/workspace', pathClass: 'posix' });
+      return matchesPathRuleSubject(ruleArgs, subject, { cwd: '/workspace', pathClass: 'posix' }, decision);
     default:
-      return matchesGlobRuleSubject(ruleArgs, subject);
+      return matchesGlobRuleSubject(ruleArgs, subject, decision);
   }
 }
 

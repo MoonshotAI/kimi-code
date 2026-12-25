@@ -4,10 +4,35 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppCatalogProvider, AppProvider } from '../../../src/renderer/core/api';
 
 const client = vi.hoisted(() => ({ current: undefined as unknown }));
-vi.mock('../../../src/renderer/client/client', () => ({ useKimiWebClient: () => client.current }));
+vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/stores')>()),
+    warningsStore: () => vue.reactive({ pushWarning: client.current.notify }),
+    configStore: () => vue.reactive({ config: client.current.config }),
+    modelsStore: () => vue.reactive({
+      catalogProviders: client.current.presetCatalogProviders,
+      loadCatalogProviders: client.current.loadPresetCatalog,
+      catalogState: client.current.presetCatalogState,
+    }),
+    authStore: () => vue.reactive({ managedProviderStatus: client.current.managedProviderStatus }),
+  };
+});
 vi.mock('../../../src/renderer/client/composables', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../src/renderer/client/composables')>()),
   useProviderRegistryActions: () => ({ deleteProviderRegistry: vi.fn() }),
+  useConversationStatus: () => ({ status: client.current.status }),
+  useModelProvider: () => ({
+      providers: client.current.providers,
+      addProvider: client.current.addProvider,
+      updateProvider: client.current.updateProvider,
+      fetchProviderModels: client.current.fetchProviderModels,
+      models: client.current.models,
+      loadCatalogProviders: client.current.loadCatalogProviders,
+      getProvider: client.current.getProvider,
+      importCustomRegistry: client.current.importCustomRegistry,
+      importCatalogProvider: client.current.importCatalogProvider,
+    }),
 }));
 
 import AddProviderPage from '../../../src/renderer/features/settings/AddProviderPage.vue';

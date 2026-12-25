@@ -9,7 +9,7 @@ import { homedir, tmpdir, userInfo } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { PassThrough, type Readable } from 'node:stream';
 import { text } from 'node:stream/consumers';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { crc32, inflateSync } from 'node:zlib';
 
 import { auth, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
@@ -54,6 +54,7 @@ import { createNormalizer, FIXED_TIME, normalize, slashPathOf } from '#/fixtures
 import { killProcessTree, nodeShellCommand, readNetworkViolations, TestProcess, type StartTestProcessOptions } from '#/fixtures/process';
 import { childProcessTree, listProcesses, processesLeftBehind, processTree, stopProcesses, trackProcesses, type ProcessEntry } from '#/fixtures/process-tree';
 import { powerShellBrowserStandIn } from '#/fixtures/powershell-browser-stand-in';
+import { programStandIn } from '#/fixtures/program-stand-in';
 import { repoPath } from '#/fixtures/repo';
 import { contentDigest, directoryChanges, snapshotDirectory } from '#/fixtures/snapshot';
 import { systemBrowserEnv } from '#/fixtures/system-browser';
@@ -63,6 +64,7 @@ import { zipArchive, zipDirectory } from '#/fixtures/zip';
 import { fakeModelConfig } from '#/model/provider-config';
 import { warmModuleGraph } from '#/vitest/global-setup';
 import { useKimiServices } from '#/vitest/index';
+import { useFileWatching } from '#/vitest/preset';
 import { holdTimeout, nextTimeout } from '#/vitest/timers';
 
 const BLOCKED_CONNECTION = `await new Promise((resolve) => {
@@ -417,6 +419,7 @@ describe('child process environment', () => {
   });
 
   it('runs the CLI from source unless the built bundle is asked for', () => {
+    onTestFinished(isolateProcessEnv({ set: { [CLI_BUILD_ENV]: undefined } }));
     expect(kimiCliBuild(undefined)).toBe('source');
     expect(kimiCliBuild('')).toBe('source');
     expect(kimiCliBuild('source')).toBe('source');
@@ -433,6 +436,7 @@ describe('child process environment', () => {
   });
 
   it('runs an installed CLI package from outside the repository when its entry is given', async () => {
+    onTestFinished(isolateProcessEnv({ set: { [CLI_BUILD_ENV]: undefined } }));
     const installed = await mkdtemp(join(tmpdir(), 'testkit-installed-cli-'));
     onTestFinished(() => rm(installed, { recursive: true, force: true }));
     const entry = join(installed, 'main.mjs');
@@ -590,8 +594,58 @@ describe('nodeShellCommand', () => {
   });
 });
 
+describe('programStandIn', () => {
+  it('runs the script under the given program name with the arguments, input, output and exit code of the caller', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'program stand-in-'));
+    const program = await programStandIn(directory, 'ssh', `
+      import { readFileSync } from 'node:fs';
+      process.stdout.write(JSON.stringify([process.argv.slice(2), readFileSync(0, 'utf8')]));
+      process.stderr.write('refused');
+      process.exitCode = 7;
+    `);
+    const args = ['-T', "me@example.test's password: ", 'say "hi"', String.raw`C:\\a b\\`, '测'];
+    const result = spawnSync(program, args, { encoding: 'utf8', input: 'typed', windowsHide: true });
+    expect(JSON.parse(result.stdout)).toEqual([args, 'typed']);
+    expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 7, stderr: 'refused' });
+  }, 60_000);
+});
+
 describe('powerShellBrowserStandIn', () => {
-  it.runIf(process.platform === 'win32')('records what an encoded Start-Process would open instead of opening it, and hands every other command to Windows PowerShell', async () => {
+  it.runIf(process.platform === 'win32')('records the address the product opens in the browser', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'browser-stand-in-'));
+    const log = join(directory, 'opened.txt');
+    const source = kimiCliCommand('source');
+    const env = {
+      ...process.env,
+      ...source.env,
+      ...systemBrowserEnv(log),
+      PATH: [await powerShellBrowserStandIn(), process.env['PATH']].join(delimiter),
+    };
+    const url = "http://127.0.0.1:9/device?user_code=TESTKIT-1&note=it's 登录 页";
+    const openUrl = pathToFileURL(repoPath('apps', 'kimi-code', 'src', 'utils', 'open-url.ts')).href;
+    const script = `import { openUrl } from ${JSON.stringify(openUrl)}; openUrl(${JSON.stringify(url)}, (error) => { throw error; });`;
+
+    execFileSync(process.execPath, [...(source.imports ?? []).flatMap((module) => ['--import', module]), '--input-type=module', '--eval', script], { cwd: directory, env, windowsHide: true });
+
+    expect(await readFile(log, 'utf8')).toBe(`${url}\n`);
+  }, 60_000);
+
+  it.runIf(process.platform === 'win32').each([
+    'Start-Process -FilePath $target',
+    'Start-Process -FilePath $env:TESTKIT_UNSET_ADDRESS',
+  ])('refuses a command whose address it cannot tell, and records the command: %s', async (script) => {
+    const powershell = join(await powerShellBrowserStandIn(), 'powershell.exe');
+    const log = join(await mkdtemp(join(tmpdir(), 'browser-stand-in-')), 'opened.txt');
+    const refused = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
+      env: { ...process.env, ...systemBrowserEnv(log) },
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    const problem = `The testkit PowerShell stand-in cannot tell what this command opens: ${script}`;
+    expect({ status: refused.status, stderr: refused.stderr.trim(), log: await readFile(log, 'utf8') }).toEqual({ status: 1, stderr: problem, log: `${problem}\n` });
+  }, 60_000);
+
+  it.runIf(process.platform === 'win32')('records the quoted address of an encoded Start-Process instead of opening it, and hands every other command to Windows PowerShell', async () => {
     const powershell = join(await powerShellBrowserStandIn(), 'powershell.exe');
     const log = join(await mkdtemp(join(tmpdir(), 'browser-stand-in-')), 'opened.txt');
     const env = { ...process.env, ...systemBrowserEnv(log) };
@@ -883,10 +937,24 @@ describe('useIsolatedTestProcess', () => {
   });
 
   it('keeps product and git settings of the machine out of the test', () => {
-    expect(Object.keys(process.env).filter((key) => key.startsWith('KIMI_') && !(key in TEST_ENV_DEFAULTS))).toEqual([]);
+    expect(Object.keys(process.env).filter((key) => key.startsWith('KIMI_') && !(key in TEST_ENV_DEFAULTS))).toEqual(process.platform === 'darwin' ? ['KIMI_CODE_WATCH'] : []);
     expect(process.env['KIMI_CODE_HOME']).toBeUndefined();
     expect(process.env['GIT_CONFIG_NOSYSTEM']).toBe('1');
     for (const [key, value] of Object.entries(TEST_ENV_DEFAULTS)) expect(process.env[key]).toBe(value);
+  });
+});
+
+describe('file watching', () => {
+  it('is off by default on macOS only', () => {
+    expect(process.env['KIMI_CODE_WATCH']).toBe(process.platform === 'darwin' ? '0' : undefined);
+  });
+
+  describe('with useFileWatching', () => {
+    useFileWatching();
+
+    it.each(['first', 'second'])('is on for the %s test', () => {
+      expect(process.env['KIMI_CODE_WATCH']).toBeUndefined();
+    });
   });
 });
 

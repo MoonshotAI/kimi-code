@@ -13,6 +13,12 @@
       "reason": "PageObserver watches what each Web page paints while a scenario acts as the user, because a flash, a jump or a blank conversation is over before a driver that asks the page now and then can see it. The script only reads the document after each frame and reports it; it never changes the page, calls the product or answers for it, and no driver action or wait uses what it reports. Its findings can only turn a scenario red."
     },
     {
+      "file": "tests/e2e/surfaces/desktop-notices.ts",
+      "rule": "backdoor",
+      "pattern": ".evaluate(",
+      "reason": "DesktopNotices asks Electron which of the Desktop windows that show notices are on screen, and where. The page inside cannot tell: it reports itself visible while its window is hidden, and several of these windows share one address. The code only reads getVisible() and getBounds(); it never shows, moves or changes a window and calls nothing of the product. It makes the driver stricter: a notice whose window never appears does not count as shown. The text is still read from the page by role, and Close is still a real click."
+    },
+    {
       "file": "tests/e2e/surfaces/reach.ts",
       "rule": "backdoor",
       "pattern": ".evaluate(",
@@ -121,6 +127,13 @@
         "tests/e2e/surfaces/desktop.ts"
       ],
       "reason": "Only takes effect in an unpackaged build. With any value it keeps DevTools from opening, skips the quit confirmation and registers no deep-link handler or jump list. With the value quiet, which is what the driver uses unless E2E_HEADED=1, it also keeps the window invisible, off the screen and out of the taskbar, turns off background throttling so that the hidden page keeps rendering, creates no tray icon and, on macOS, keeps the app out of the Dock. These change what the app does to the machine running the test; the conversation behaviour under test is unchanged."
+    },
+    {
+      "name": "KIMI_DESKTOP_ENGINE_PROCESS",
+      "files": [
+        "tests/e2e/surfaces/desktop.ts"
+      ],
+      "reason": "Chooses which of the two process layouts Desktop ships hosts the engine: inline keeps it in the Electron main process, as stable builds do, and utility runs it in its own Electron utility process, as the other channels do. Unpackaged builds default to utility. The driver sets it only when E2E_DESKTOP_ENGINE_PROCESS is set, which the nightly repeat job does for one Desktop row to cover the stable layout. The renderer, the HTTP and WebSocket API the renderer talks to and every user operation are the same in both layouts; only the process the engine code runs in changes."
     },
     {
       "name": "KIMI_DESKTOP_NO_SHELL_ENV",
