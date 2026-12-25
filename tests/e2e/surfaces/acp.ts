@@ -122,6 +122,7 @@ const QUESTION_SKIP = { optionId: 'q0_skip', name: 'Skip', kind: 'reject_once' }
 const REJECTION_NOTICE = 'was not run because the user rejected the approval request';
 const INVALID_REQUEST = -32600;
 const INVALID_PARAMS = -32602;
+const RESOURCE_NOT_FOUND = -32002;
 const AUTH_REQUIRED = -32000;
 const TERMINAL_SIGN_IN = 'kimi acp --login';
 
@@ -1793,7 +1794,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     const rejection = this.turn?.rejection;
     if (rejection === undefined) return;
     const code = property(rejection, 'code');
-    if (typeof code === 'number' && code !== INVALID_REQUEST && code !== INVALID_PARAMS) return;
+    if (typeof code === 'number' && code !== INVALID_REQUEST && code !== INVALID_PARAMS && code !== RESOURCE_NOT_FOUND) return;
     throw new Error(`The agent refused session/prompt as invalid: ${reasonOf(rejection)}\n${this.describe()}`);
   }
 

@@ -270,12 +270,12 @@ describe('acp-server session lifecycle', () => {
   );
 
   it(
-    'session/fork on an unknown sessionId fails with invalid_params',
+    'session/fork on an unknown sessionId fails with resource_not_found',
     async () => {
       const c = await boot();
       await expect(
         c.send('session/fork', { sessionId: 'does-not-exist', cwd: homeDir, mcpServers: [] }),
-      ).rejects.toThrow(/-32602/);
+      ).rejects.toThrow(/-32002/);
     },
     30_000,
   );
@@ -397,7 +397,7 @@ describe('acp-server session lifecycle', () => {
   );
 
   it(
-    'session/delete removes the session and a second delete reports invalid_params',
+    'session/delete removes the session and a second delete succeeds',
     async () => {
       const c = await boot();
       const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as {
@@ -417,21 +417,41 @@ describe('acp-server session lifecycle', () => {
 
       await expect(
         c.send('session/prompt', { sessionId: created.sessionId, prompt: [] }),
-      ).rejects.toThrow(/-32602/);
-      await expect(
-        c.send('session/delete', { sessionId: created.sessionId }),
-      ).rejects.toThrow(/-32602/);
+      ).rejects.toThrow(/-32002/);
+      expect(await c.send('session/delete', { sessionId: created.sessionId })).toEqual({});
     },
     30_000,
   );
 
   it(
-    'session/delete on an unknown sessionId fails with invalid_params',
+    'session/delete refuses a session it cannot remove because its project is gone',
     async () => {
       const c = await boot();
-      await expect(c.send('session/delete', { sessionId: 'does-not-exist' })).rejects.toThrow(
-        /-32602/,
-      );
+      const { accessor } = c.server.core;
+      const projects = accessor.get(IProjectService);
+      const project = await projects.create({ root: homeDir!, name: 'Gone' });
+      const sessions = accessor.get(ISessionManager);
+      const { id: sessionId } = await sessions.create({ workDir: homeDir!, workspaceId: project.id });
+      await sessions.close(sessionId);
+      await projects.delete(project.id);
+      const listed = async () => ((await c.send('session/list', {})) as { sessions: { sessionId: string }[] }).sessions.map((session) => session.sessionId);
+      expect(await listed()).toEqual([sessionId]);
+
+      await expect(c.send('session/delete', { sessionId })).rejects.toThrow('was not deleted because its project no longer exists');
+
+      expect(await listed()).toEqual([sessionId]);
+    },
+    30_000,
+  );
+
+  it(
+    'session/delete on an unknown sessionId succeeds and leaves the other sessions alone',
+    async () => {
+      const c = await boot();
+      const { sessionId } = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as { sessionId: string };
+      expect(await c.send('session/delete', { sessionId: 'does-not-exist' })).toEqual({});
+      const { sessions } = (await c.send('session/list', {})) as { sessions: { sessionId: string }[] };
+      expect(sessions.map((session) => session.sessionId)).toEqual([sessionId]);
     },
     30_000,
   );

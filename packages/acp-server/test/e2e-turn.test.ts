@@ -406,7 +406,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     }
   }, 30_000);
 
-  it('rejects invalid _session/steering params and unknown sessions with invalidParams', async () => {
+  it('rejects invalid _session/steering params with invalidParams and unknown sessions with resourceNotFound', async () => {
     const c = await boot();
     const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as { sessionId: string };
 
@@ -415,7 +415,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     ).rejects.toThrow(/-32602/);
     await expect(
       c.send('_session/steering', { sessionId: 'session_missing', prompt: [{ type: 'text', text: 'hi' }] }),
-    ).rejects.toThrow(/-32602/);
+    ).rejects.toThrow(/-32002/);
   }, 30_000);
 
   it('replays a file tool card at the session directory, even when the editor loads the session through a link to it', async () => {

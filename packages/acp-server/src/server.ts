@@ -61,6 +61,7 @@ import { AcpSession, rethrowSessionBusy, type SteeringResponse } from './session
 import { negotiateVersion } from './version';
 
 const SESSION_NOT_FOUND_CODE = 40404;
+const RESOURCE_NOT_FOUND_CODE = -32002;
 const ACP_VISIBILITY_KIND = 'acp' satisfies VisibilityClientKind;
 
 function isSessionNotFound(error: unknown): boolean {
@@ -68,6 +69,10 @@ function isSessionNotFound(error: unknown): boolean {
     (error instanceof RPCError && error.code === SESSION_NOT_FOUND_CODE) ||
     (isError2(error) && error.code === ErrorCodes.SESSION_NOT_FOUND)
   );
+}
+
+function unknownSession(sessionId: string): RequestError {
+  return new RequestError(RESOURCE_NOT_FOUND_CODE, `Resource not found: Unknown sessionId: ${sessionId}`, { sessionId });
 }
 
 export interface SlashCommandsSnapshot {
@@ -234,19 +239,13 @@ export class AcpServer {
       })).id;
     } catch (error) {
       if (isSessionNotFound(error)) {
-        throw RequestError.invalidParams(
-          { sessionId: params.sessionId },
-          `Unknown sessionId: ${params.sessionId}`,
-        );
+        throw unknownSession(params.sessionId);
       }
       rethrowSessionBusy(error);
     }
     const restored = await this.klient.session(forkedId).restore();
     if (!restored) {
-      throw RequestError.invalidParams(
-        { sessionId: forkedId },
-        `Unknown sessionId: ${forkedId}`,
-      );
+      throw RequestError.internalError({ sessionId: params.sessionId }, `The fork ${forkedId} could not be opened`);
     }
     const state = await this.activateSession(forkedId);
     setTimeout(() => {
@@ -324,20 +323,26 @@ export class AcpServer {
     try {
       await this.klient.session(params.sessionId).delete();
     } catch (error) {
-      if (acpSession !== undefined) {
-        acpSession.keepOpen();
-        this.sessions.set(params.sessionId, acpSession);
+      const failure = isSessionNotFound(error) ? await this.whyNotDeleted(params.sessionId) : error;
+      if (failure !== undefined) {
+        if (acpSession !== undefined) {
+          acpSession.keepOpen();
+          this.sessions.set(params.sessionId, acpSession);
+        }
+        rethrowSessionBusy(failure);
       }
-      if (isSessionNotFound(error)) {
-        throw RequestError.invalidParams(
-          { sessionId: params.sessionId },
-          `Unknown sessionId: ${params.sessionId}`,
-        );
-      }
-      rethrowSessionBusy(error);
     }
     acpSession?.dispose();
     return {};
+  }
+
+  private async whyNotDeleted(sessionId: string): Promise<unknown> {
+    try {
+      if ((await this.klient.global.sessions.get(sessionId)) === undefined) return undefined;
+      return RequestError.invalidParams({ sessionId }, `Session ${sessionId} was not deleted because its project no longer exists.`);
+    } catch (error) {
+      return error;
+    }
   }
 
   async authenticate(params: AuthenticateRequest): Promise<AuthenticateResponse | void> {
@@ -357,7 +362,7 @@ export class AcpServer {
   async prompt(params: PromptRequest, signal?: AbortSignal): Promise<PromptResponse> {
     const acpSession = this.sessions.get(params.sessionId);
     if (!acpSession) {
-      throw RequestError.invalidParams(undefined, `Unknown sessionId: ${params.sessionId}`);
+      throw unknownSession(params.sessionId);
     }
     if (signal === undefined) {
       return acpSession.prompt(params.prompt);
@@ -385,7 +390,7 @@ export class AcpServer {
   async steer(params: SessionSteeringParams): Promise<SteeringResponse> {
     const acpSession = this.sessions.get(params.sessionId);
     if (!acpSession) {
-      throw RequestError.invalidParams(undefined, `Unknown sessionId: ${params.sessionId}`);
+      throw unknownSession(params.sessionId);
     }
     return acpSession.steer(params.prompt);
   }
@@ -409,10 +414,7 @@ export class AcpServer {
   async setSessionMode(params: SetSessionModeRequest): Promise<SetSessionModeResponse | void> {
     const acpSession = this.sessions.get(params.sessionId);
     if (!acpSession) {
-      throw RequestError.invalidParams(
-        { sessionId: params.sessionId },
-        `Unknown sessionId: ${params.sessionId}`,
-      );
+      throw unknownSession(params.sessionId);
     }
     if (!isAcpModeId(params.modeId)) {
       throw RequestError.invalidParams(
@@ -428,10 +430,7 @@ export class AcpServer {
   ): Promise<SetSessionConfigOptionResponse> {
     const acpSession = this.sessions.get(params.sessionId);
     if (!acpSession) {
-      throw RequestError.invalidParams(
-        { sessionId: params.sessionId },
-        `Unknown sessionId: ${params.sessionId}`,
-      );
+      throw unknownSession(params.sessionId);
     }
     const value = (params as { value: unknown }).value;
     switch (params.configId) {
@@ -467,10 +466,7 @@ export class AcpServer {
   async setSessionModel(params: SetSessionModelParams): Promise<Record<string, unknown>> {
     const acpSession = this.sessions.get(params.sessionId);
     if (!acpSession) {
-      throw RequestError.invalidParams(
-        { sessionId: params.sessionId },
-        `Unknown sessionId: ${params.sessionId}`,
-      );
+      throw unknownSession(params.sessionId);
     }
     await this.setModel(acpSession, params.modelId);
     return {};
@@ -497,7 +493,7 @@ export class AcpServer {
       additionalDirsMode: 'replace',
     }).catch(rethrowSessionBusy);
     if (!restored) {
-      throw RequestError.invalidParams({ sessionId }, `Unknown sessionId: ${sessionId}`);
+      throw unknownSession(sessionId);
     }
     const previous = this.sessions.get(sessionId);
     await previous?.stopPrompt();
