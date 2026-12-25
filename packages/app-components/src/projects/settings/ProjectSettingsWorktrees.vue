@@ -204,7 +204,7 @@ onMounted(load);
             </button>
           </div>
         </div>
-        <p v-if="!off && shared.length > 0" class="ps-hint shared" data-shared>
+        <p v-if="!off && shared.length > 0" class="ps-hint ps-under shared" data-shared>
           {{ t('projectWorktrees.shared.now') }}
           <template v-for="(user, index) in shared.slice(0, 3)" :key="user.threadId"
             >{{ index > 0 ? t('projectWorktrees.shared.separator') : '' }}<button type="button" class="shared-name" @click="settings.openThread(user.threadId)">{{ user.title }}</button></template
@@ -339,7 +339,6 @@ onMounted(load);
 .mode .ps-hint { display: block; }
 .radio { flex: none; width: 16px; height: 16px; border: 1px solid var(--color-text-faint); border-radius: 50%; background: var(--color-surface-raised); }
 .radio.is-on { border: 5px solid var(--color-accent); }
-.shared { margin: var(--space-2) 0 0; }
 .shared-name { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 .shared-name:hover { color: var(--color-text); text-decoration: underline; text-underline-offset: 2px; }
 .shared-name:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; border-radius: 2px; }

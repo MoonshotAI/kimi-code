@@ -48,6 +48,11 @@ export function useProjectShell(options: ProjectShellOptions) {
     if (id === undefined) return '';
     return project.value?.name ?? store.projects.find((item) => item.id === id)?.name ?? activeSession.value?.title ?? '';
   });
+  const look = computed(() => {
+    const id = projectId.value;
+    const known = project.value ?? (id === undefined ? undefined : store.projects.find((item) => item.id === id));
+    return { icon: known?.icon, color: known?.color };
+  });
 
   const threadsLoaded = computed(() => {
     const id = sessionId.value;
@@ -294,6 +299,7 @@ export function useProjectShell(options: ProjectShellOptions) {
     sessionId,
     project,
     name,
+    look,
     threads,
     pane,
     panelOpen: panel.panelVisible,

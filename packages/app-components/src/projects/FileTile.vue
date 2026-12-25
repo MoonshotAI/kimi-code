@@ -24,6 +24,7 @@ const label = computed(() =>
     <button type="button" class="dt-main" :aria-label="label" @click="emit('open')">
       <MiddleName :name="item.name" />
     </button>
+    <span v-if="item.note" class="file-tile-note" aria-hidden="true">{{ item.note }}</span>
     <span class="file-tile-meta" :class="{ 'has-maker': maker }">
       <span class="file-tile-under">{{ under }}</span>
       <span v-if="maker" class="file-tile-maker" :title="maker">{{ maker }}</span>
@@ -57,6 +58,15 @@ const label = computed(() =>
 .file-tile-thumb { margin-bottom: 6px; }
 .file-tile .dt-main { display: block; width: 100%; line-height: 18px; }
 .file-tile-meta {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-xs);
+  line-height: 16px;
+  color: var(--color-text-muted);
+}
+.file-tile-note {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;

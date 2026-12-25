@@ -128,6 +128,8 @@ html[data-color-scheme="dark"] {
   --color-warning: #96590a;
   --color-warning-soft: #fbf1e0;
   --color-warning-bd: #f0d9b8;
+  /* Role and project icon hues sit beside a name, not as text: warm ones
+     stay bright enough to read as yellow and orange (≥2:1 as icon). */
   --color-role-blue: #3a74c0;
   --color-role-indigo: #5a5fc4;
   --color-role-violet: #8a55b8;
@@ -138,10 +140,10 @@ html[data-color-scheme="dark"] {
   --color-role-grey: #6f7680;
   --color-role-red: #c23e30;
   --color-role-sky: #0a7db8;
-  --color-role-lime: #5b7d14;
-  --color-role-yellow: #8a7000;
-  --color-role-amber: #9c6500;
-  --color-role-orange: #b5560f;
+  --color-role-lime: #5f9e12;
+  --color-role-yellow: #d6a000;
+  --color-role-amber: #e58a00;
+  --color-role-orange: #e8620c;
   --color-role-brown: #8a5a3c;
   --color-role-slate: #4c6480;
   --color-usage-input: #366bd3;

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { AppProjectFile } from '@moonshot-ai/app-core/api';
+import type { AppProjectFile, AppProjectFileSearchHit } from '@moonshot-ai/app-core/api';
 import { projectsStore } from '@moonshot-ai/app-client/stores';
 import { Icon, IconButton } from '@moonshot-ai/app-ui';
 import type { FilesKind, FilesView } from './detailsView';
@@ -22,6 +22,11 @@ export interface FolderPlace {
 }
 
 const SEARCH_DELAY_MS = 150;
+/** Same reach as the server's search of Associated Files. */
+const MADE_SEARCH_DEPTH = 6;
+const MADE_SEARCH_FOLDERS = 2000;
+const MADE_SEARCH_LIMIT = 200;
+const SKIPPED_FOLDERS: ReadonlySet<string> = new Set(['.git', 'node_modules']);
 
 const props = withDefaults(
   defineProps<{
@@ -63,7 +68,10 @@ const { addMenu, menuOf, openItem, onItemMenu } = useFileMenus({
   keep: (item) => emit('keep', item),
   unpin: (pinId) => emit('unpin', pinId),
 });
-const { dropping, dropListeners } = useDropZone((event) => emit('dropItems', event), () => props.kind === 'files');
+const { dropping, dropListeners } = useDropZone(
+  (event) => emit('dropItems', event),
+  () => props.kind === 'files' || props.folder !== undefined,
+);
 
 const query = ref('');
 const searchInput = ref<HTMLInputElement | null>(null);
@@ -71,10 +79,13 @@ const searching = computed(() => query.value.trim() !== '');
 const top = computed(() => (props.kind === 'made' ? props.made : props.added));
 const tabs = computed(() => [
   { id: 'files' as const, label: t('projectDetails.files.title'), count: props.added.length },
-  { id: 'made' as const, label: t('projectDetails.files.madeByThreads'), count: props.made.length },
+  { id: 'made' as const, label: t('projectDetails.files.madeByThreads'), count: props.made.length + props.others.length },
 ]);
 
 const inMade = computed(() => /^(?:pin|output):/.test(props.folder?.fileId ?? ''));
+const madeScope = computed(() => (props.folder === undefined ? props.kind === 'made' : inMade.value));
+/** What this page lists: the folder's entries, or the tab's items with the rest of outputs/. */
+const listed = computed(() => (props.folder === undefined ? top.value.length + others.value.length : entries.value.length));
 const others = computed(() => (props.kind === 'made' && props.folder === undefined ? props.others : []));
 const rootFile = computed(() => props.files.find((file) => file.id === props.folder?.fileId));
 
@@ -119,10 +130,36 @@ const searchState = ref<'loading' | 'ready' | 'failed'>('ready');
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 let searchRequest: AbortController | undefined;
 
+/** The server searches Associated Files only, so folders made by threads are walked here. */
+async function searchMade(text: string, signal: AbortSignal): Promise<AppProjectFileSearchHit[]> {
+  const hits: AppProjectFileSearchHit[] = [];
+  let level = [...props.made, ...props.others]
+    .filter((item) => item.kind === 'folder' && props.files.some((file) => file.id === item.fileId))
+    .map((item) => ({ fileId: item.fileId, path: undefined as string | undefined }));
+  let visited = 0;
+  for (let depth = 1; depth <= MADE_SEARCH_DEPTH && level.length > 0; depth += 1) {
+    const next: typeof level = [];
+    for (const folder of level) {
+      if (signal.aborted || visited >= MADE_SEARCH_FOLDERS) return hits;
+      visited += 1;
+      const entries = await projectsStore().loadFolder(props.projectId, folder.fileId, folder.path).catch(() => []);
+      for (const entry of entries) {
+        if (nameMatches(entry.name, text)) {
+          hits.push({ fileId: folder.fileId, path: entry.path, name: entry.name, isDirectory: entry.isDirectory, size: entry.size, updatedAt: entry.updatedAt });
+          if (hits.length >= MADE_SEARCH_LIMIT) return hits;
+        }
+        if (entry.isDirectory && !SKIPPED_FOLDERS.has(entry.name)) next.push({ fileId: folder.fileId, path: entry.path });
+      }
+    }
+    level = next;
+  }
+  return hits;
+}
+
 async function searchInside(text: string): Promise<void> {
   const { signal } = (searchRequest = new AbortController());
   try {
-    const hits = await projectsStore().searchFiles(props.projectId, text);
+    const hits = madeScope.value ? await searchMade(text, signal) : await projectsStore().searchFiles(props.projectId, text);
     if (signal.aborted) return;
     inside.value = hits
       .filter((hit) => hit.path !== undefined && hit.path !== '')
@@ -139,7 +176,7 @@ watch(
     searchRequest?.abort();
     inside.value = [];
     searchState.value = 'loading';
-    if (text === '' || props.kind === 'made') {
+    if (text === '') {
       searchState.value = 'ready';
       return;
     }
@@ -256,7 +293,7 @@ function onSearchEscape(event: KeyboardEvent): void {
           type="text"
           spellcheck="false"
           autocomplete="off"
-          :placeholder="t('projectDetails.files.search', top.length)"
+          :placeholder="t('projectDetails.files.search', listed)"
           :aria-label="t(`projectDetails.files.${kind === 'made' ? 'searchMadeLabel' : 'searchLabel'}`)"
           @keydown.esc="onSearchEscape"
         />

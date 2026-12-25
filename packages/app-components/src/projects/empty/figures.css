@@ -40,7 +40,7 @@
 .project-figure.is-projects .fan2 { transform-origin: 68px 62px; }
 
 /* Every loop lasts 6s; a group with --n starts n steps later and is still again before the loop ends. */
-.project-figure.is-moving :is(.line, .c1, .c2, .c3, .pen, .drop, .front, .sheet, .pin, .on, .run1, .run3, .wait, .branch, .tree, .merge, .grow, .plus, .lens, .bar, .lift, .fan1, .fan2) {
+.project-figure.is-moving :is(.line, .c1, .c2, .c3, .pen, .drop, .front, .sheet, .pin, .on, .run1, .run3, .wait, .branch, .branch2, .tree, .merge, .grow, .plus, .lens, .bar, .lift, .fan1, .fan2) {
   animation: 6s infinite;
 }
 .project-figure.is-instructions.is-moving .line { animation-name: project-figure-ins-line; }
@@ -61,6 +61,7 @@
 .project-figure.is-threads.is-moving .run3 { animation-name: project-figure-threads-run3; }
 .project-figure.is-threads.is-moving .wait { animation-name: project-figure-threads-wait; }
 .project-figure.is-worktrees.is-moving .branch { animation-name: project-figure-worktrees-branch; }
+.project-figure.is-worktrees.is-moving .branch2 { animation-name: project-figure-worktrees-branch2; }
 .project-figure.is-worktrees.is-moving .tree { animation-name: project-figure-worktrees-tree; }
 .project-figure.is-worktrees.is-moving .merge { animation-name: project-figure-worktrees-merge; }
 .project-figure.is-norepo.is-moving .grow { animation-name: project-figure-norepo-grow; }
@@ -117,7 +118,7 @@
 @keyframes project-figure-files-drop {
   0%, 10% { transform: none; opacity: 1; animation-timing-function: cubic-bezier(.5, 0, .75, 0); }
   38% { transform: translateY(30px); opacity: 1; animation-timing-function: step-end; }
-  46% { transform: translateY(-14px); opacity: 0; animation-timing-function: cubic-bezier(.3, 0, .2, 1); }
+  46% { transform: translateY(-4px); opacity: 0; animation-timing-function: cubic-bezier(.3, 0, .2, 1); }
   58% { opacity: 1; }
   84%, 100% { transform: none; opacity: 1; }
 }
@@ -181,11 +182,18 @@
   24%, 62% { opacity: 0; animation-timing-function: var(--figure-ease); }
   70%, 100% { opacity: 1; animation-timing-function: var(--figure-ease); }
 }
+/* The branch grows from the trunk to the folder, the folder appears, then the branch returns to the trunk. */
 @keyframes project-figure-worktrees-branch {
   0%, 4% { stroke-dashoffset: 0; opacity: 1; animation-timing-function: var(--figure-ease); }
   10% { stroke-dashoffset: 0; opacity: 0; }
-  10.01%, 16% { stroke-dashoffset: 1.02; opacity: 1; animation-timing-function: var(--figure-ease); }
-  56%, 100% { stroke-dashoffset: 0; opacity: 1; }
+  10.01%, 14% { stroke-dashoffset: 1.02; opacity: 1; animation-timing-function: var(--figure-ease); }
+  28%, 100% { stroke-dashoffset: 0; opacity: 1; }
+}
+@keyframes project-figure-worktrees-branch2 {
+  0%, 4% { stroke-dashoffset: 0; opacity: 1; animation-timing-function: var(--figure-ease); }
+  10% { stroke-dashoffset: 0; opacity: 0; }
+  10.01%, 38% { stroke-dashoffset: 1.02; opacity: 1; animation-timing-function: var(--figure-ease); }
+  54%, 100% { stroke-dashoffset: 0; opacity: 1; }
 }
 @keyframes project-figure-worktrees-tree {
   0%, 4% { opacity: 1; transform: none; animation-timing-function: var(--figure-ease); }

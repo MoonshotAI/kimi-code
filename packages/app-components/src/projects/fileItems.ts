@@ -220,7 +220,7 @@ export function otherOutputs(
 ): FileItem[] {
   const pinned = new Set([...pins.map((pin) => pin.path), ...files.map((file) => file.path)]);
   const titles = new Map(threads.map((thread) => [thread.id, thread.title]));
-  const folders = new Map<string, { count: number; size: number; at: string; threads: Set<string | undefined> }>();
+  const folders = new Map<string, { children: Set<string>; size: number; at: string; threads: Set<string | undefined> }>();
   const loose: FileItem[] = [];
   for (const output of outputs) {
     const parts = pathParts(output.path.replace(/^outputs[\\/]/, ''));
@@ -228,8 +228,8 @@ export function otherOutputs(
       loose.push(itemOfOutput(output, outputsDir, makerOf(output.threadId, titles)));
       continue;
     }
-    const folder = folders.get(parts[0]!) ?? { count: 0, size: 0, at: output.updatedAt, threads: new Set() };
-    folder.count += 1;
+    const folder = folders.get(parts[0]!) ?? { children: new Set(), size: 0, at: output.updatedAt, threads: new Set() };
+    folder.children.add(parts[1]!);
     folder.size += output.size;
     if (Date.parse(output.updatedAt) > Date.parse(folder.at)) folder.at = output.updatedAt;
     folder.threads.add(output.threadId);
@@ -244,7 +244,7 @@ export function otherOutputs(
       kind: 'folder',
       name,
       at: folder.at,
-      count: folder.count,
+      count: folder.children.size,
       target: outputsDir === undefined ? undefined : joinPath(outputsDir, name),
       top: true,
       made: true,

@@ -2,7 +2,7 @@
 import { inject, nextTick, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
-import { ProjectMenu } from '@moonshot-ai/app-components';
+import { isRoleIconId, ProjectMenu, roleColorVar, roleIconName } from '@moonshot-ai/app-components';
 import { Icon, IconButton, isImeKeyEvent, Tooltip } from '@moonshot-ai/app-ui';
 import ProjectHeadLinks from './ProjectHeadLinks.vue';
 import { ProjectShellKey } from './useProjectShell';
@@ -44,6 +44,11 @@ function toggleMenu(event: MouseEvent): void {
 
 <template>
   <header v-if="shell" class="chat-header project-head" :class="{ 'macos-desktop': isMacosDesktop }">
+    <Icon
+      class="project-head-icon"
+      :name="isRoleIconId(shell.look.value.icon) ? roleIconName(shell.look.value.icon) : 'folder'"
+      :style="shell.look.value.color ? { color: roleColorVar(shell.look.value.color) } : undefined"
+    />
     <input
       v-if="renaming"
       ref="inputRef"
@@ -103,6 +108,11 @@ function toggleMenu(event: MouseEvent): void {
 }
 .project-head.macos-desktop :is(button, input) {
   -webkit-app-region: no-drag;
+}
+.project-head-icon {
+  flex: none;
+  margin-right: var(--space-1-5);
+  color: var(--color-text-muted);
 }
 .project-head-name {
   min-width: 0;

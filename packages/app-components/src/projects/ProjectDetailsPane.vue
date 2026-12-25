@@ -10,7 +10,7 @@ import AssociatedFiles, { type FolderPlace } from './AssociatedFiles.vue';
 import DetailsSection from './DetailsSection.vue';
 import { useDetailsView, type FilesKind } from './detailsView';
 import ProjectEmpty from './empty/ProjectEmpty.vue';
-import { filesAdded, filesPinned, otherOutputs, type FileItem } from './fileItems';
+import { filesAdded, filesPinned, otherOutputs, PIN_FILE_ID_PREFIX, type FileItem } from './fileItems';
 import FilesSection from './FilesSection.vue';
 import InstructionsSection from './InstructionsSection.vue';
 import MemoryEditor from './MemoryEditor.vue';
@@ -66,7 +66,12 @@ const place = computed<Place>(() => {
 const scroller = ref<HTMLElement | null>(null);
 let summaryScroll = 0;
 
-const pageKind = computed(() => (place.value.mode === 'all' ? place.value.kind : 'files'));
+/** A folder keeps the view of the list it belongs to. */
+const pageKind = computed<FilesKind>(() => {
+  if (place.value.mode === 'all') return place.value.kind;
+  const fileId = place.value.mode === 'folder' ? place.value.folder.fileId : '';
+  return fileId.startsWith(PIN_FILE_ID_PREFIX) || fileId.startsWith('output:') ? 'made' : 'files';
+});
 
 const tall = ref(false);
 let heights: ResizeObserver | undefined;

@@ -58,16 +58,27 @@ export interface PreviewLine {
   readonly heading: boolean;
 }
 
+function plainLine(line: string): string {
+  return line
+    .replace(/^\s*>\s?/, '')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/(\*\*|__)(.+?)\1/g, '$2')
+    .replace(/(^|[^\w*])[*_](?=\S)(.+?)(?<=\S)[*_](?![\w*])/g, '$1$2')
+    .replace(/~~(.+?)~~/g, '$1')
+    .replace(/`([^`]*)`/g, '$1');
+}
+
 export function previewLines(text: string, prose: boolean): PreviewLine[] {
   return text
     .split(/\r?\n/)
     .filter((line) => !prose || line.trim().length > 0)
     .slice(0, 8)
-    .map((line) =>
-      prose && /^#{1,6}\s/.test(line)
-        ? { text: line.replace(/^#+\s+/, ''), heading: true }
-        : { text: line, heading: false },
-    );
+    .map((line) => {
+      if (!prose) return { text: line, heading: false };
+      return /^#{1,6}\s/.test(line)
+        ? { text: plainLine(line.replace(/^#+\s+/, '')), heading: true }
+        : { text: plainLine(line), heading: false };
+    });
 }
 
 export function titleOfPdf(name: string): string {

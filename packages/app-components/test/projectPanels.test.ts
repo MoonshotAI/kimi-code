@@ -103,7 +103,7 @@ const titles = (host: HTMLElement): (string | undefined)[] =>
 describe('project details', () => {
   it('shows instructions, files, roles and memory', async () => {
     const { host } = await details();
-    expect(titles(host)).toEqual(['Instructions', 'Associated Files 27', 'Made by threads 15', 'Roles 4', 'Memory 3']);
+    expect(titles(host)).toEqual(['Instructions', 'Associated Files 27', 'Made by threads 3', 'Roles 4', 'Memory 3']);
     expect(host.textContent).toContain('Use strict TypeScript');
     expect(rowOf(host, 'Reviewer').textContent).toContain('kimi-k2.5');
     expect(rowOf(host, 'MEMORY.md')).toBeTruthy();
