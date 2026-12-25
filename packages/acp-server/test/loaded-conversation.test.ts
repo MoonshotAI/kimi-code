@@ -112,7 +112,8 @@ test.for<{ damage: string; apply: (journal: string) => Promise<void> }>([
   await session.prompt('My colour is blue.');
   await session.prompt('My animal is the otter.');
   await client.close();
-  const journals = await Array.fromAsync(glob(`**/${session.id}/**/wire.jsonl`, { cwd: testHome.dataDir }));
+  const journals: string[] = [];
+  for await (const file of glob(`**/${session.id}/**/wire.jsonl`, { cwd: testHome.dataDir })) journals.push(file);
   expect(journals).toHaveLength(1);
   await apply(join(testHome.dataDir, journals[0]!));
 
