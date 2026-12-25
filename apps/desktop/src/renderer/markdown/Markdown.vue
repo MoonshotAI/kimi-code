@@ -1341,6 +1341,15 @@ watch([() => numberedDiffs.size, segments], async () => {
 .md :deep(.code-editor-container diffs-container) {
   --diffs-line-height: var(--markdown-code-line-height);
 }
+.md :deep(.code-block-container:not(.is-diff) .code-editor-container diffs-container) {
+  --diffs-tab-size: 4;
+  --diffs-scrollbar-gutter-override: 0px;
+  --markstream-diff-metadata-bg: initial;
+  --markstream-diff-metadata-fg: initial;
+  --vscode-editor-foreground: initial;
+  --vscode-editor-background: initial;
+  --vscode-editor-selectionBackground: initial;
+}
 .md :deep(.code-pre-fallback > .markstream-pre__line-numbers) {
   display: none;
 }
