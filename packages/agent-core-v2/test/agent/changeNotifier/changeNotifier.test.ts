@@ -79,6 +79,7 @@ describe('AgentChangeNotifierService (retired injections, belief sync, and wire 
       warning: undefined,
       paths: [path],
       files: new Map([[path, 'synced content']]),
+      personal: { content: '', paths: [] },
     });
     expect(states.get(changeNotifierSnapshotKey).agentsMdFiles?.[path]).toBe(
       sha256('synced content'),
@@ -102,6 +103,7 @@ describe('AgentChangeNotifierService (retired injections, belief sync, and wire 
       warning: undefined,
       paths: [path],
       files: new Map([[path, 'relocated']]),
+      personal: { content: '', paths: [] },
     });
     expect(states.get(changeNotifierSnapshotKey).agentsMdFiles?.[path]).toBe(sha256('relocated'));
 

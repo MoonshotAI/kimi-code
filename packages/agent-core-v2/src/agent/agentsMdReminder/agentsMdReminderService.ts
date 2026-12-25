@@ -7,7 +7,8 @@ import { IBashParserService } from '#/app/bashParser/bashParser';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import type { AgentsMdReminderShownEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
+import { IHostEnvironment } from '#/os/interface/hostEnvironment';
+import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { WatchChange } from '#human/utils/watch';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { acquireEnvironmentLease } from '#/agent/permissionPolicy/policies/environment-lease';
@@ -93,6 +94,8 @@ export class AgentAgentsMdReminderService
     @ISessionInstructionsProvider private readonly instructions: ISessionInstructionsProvider,
     @ILogService private readonly log: ILogService,
     @IInstantiationService private readonly instantiation: IInstantiationService,
+    @IHostFileSystem localFs: IHostFileSystem,
+    @IHostEnvironment localEnvironment: IHostEnvironment,
   ) {
     super();
     this.states.contributeState(agentsMdReminderKnownKey);
@@ -107,6 +110,8 @@ export class AgentAgentsMdReminderService
       registerAgentsMdContextReminder({
         reminder: this.reminder,
         environment: this.environment,
+        localFs,
+        localEnvironment,
         bootstrap: this.bootstrap,
         sessionContext: this.sessionContext,
         seedKnownPaths: (paths, cwd) => this.seedInjected(paths, cwd),

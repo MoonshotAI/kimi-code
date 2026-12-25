@@ -1,16 +1,5 @@
 
 import type { Translator } from '../../core/contracts';
-import type { ConversationContinuation } from '../../core/conversation';
-
-export function shouldNotifyCompletion(
-  status: 'idle' | 'aborted',
-  hasPendingApproval: boolean,
-  hasPendingQuestion: boolean,
-  continuation?: ConversationContinuation,
-): boolean {
-  if (continuation === 'turn') return false;
-  return status === 'idle' && !hasPendingApproval && !hasPendingQuestion;
-}
 
 export interface NotifyBaseCtx {
   isUserWatching: boolean;

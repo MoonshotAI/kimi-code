@@ -741,6 +741,7 @@ export interface AppQueuedInput {
   skills?: AppSkillRef[];
   clientMetadata?: Record<string, unknown>;
   createdAt: string;
+  steer?: 'checking' | 'refused';
 }
 
 export type ApprovalDecision = 'approved' | 'rejected' | 'cancelled';
@@ -1132,6 +1133,7 @@ export interface PluginWsToolRegisterInput {
   sessionId?: string;
   name: string;
   overwrite?: boolean;
+  disclosure?: 'inline' | 'deferred';
   description: string;
   parameters: Record<string, unknown>;
   hasPresent?: boolean;

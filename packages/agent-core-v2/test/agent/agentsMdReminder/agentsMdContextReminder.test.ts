@@ -2,11 +2,14 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
+import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { Emitter } from '#/_base/event';
 import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { registerAgentsMdContextReminder } from '#/agent/agentsMdReminder/agentsMdContextReminder';
+import type { StateReminderCompute } from '#/features/reminder/types';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
 import { createTestAgent, hostEnvironmentServices, InMemoryWireRecordPersistence, openTestAgent, sessionService, useTestkitModel, type TestAgentContext, type TestAgentServiceOverride } from '../../harness';
 import {
@@ -15,6 +18,7 @@ import {
   runReminderTurn,
   runSubagentReminderTurn,
 } from '../../harness/stateReminders';
+import { createReminderStub } from '../../features/reminder/stubs';
 
 describe('agents_md_context reminder', () => {
   const model = useTestkitModel();
@@ -120,6 +124,88 @@ describe('agents_md_context reminder', () => {
 
     await runReminderTurn(ctx, model());
     expect(reminderTexts(ctx, 'agents_md_context')).toHaveLength(3);
+  });
+
+  it('announces a change that arrives while the previous one is being read', async () => {
+    const filePath = join(workDir, 'AGENTS.md');
+    const change = async (text: string): Promise<void> => {
+      await writeFile(filePath, text, 'utf-8');
+      instructionsEmitter.fire([{ path: filePath, action: 'modified' }]);
+    };
+    await writeFile(filePath, 'version one', 'utf-8');
+    ctx = await openTestAgent({ enableSpContextReminders: true }, { model: model(), cwd: workDir }, hostEnvironmentServices(homeDir), instructionsOverride());
+    await bindMain();
+    await runReminderTurn(ctx, model());
+    await change('version two');
+
+    const readText = HostFileSystem.prototype.readText;
+    let changedDuringRead = false;
+    const spy = vi.spyOn(HostFileSystem.prototype, 'readText').mockImplementation(async function (this: HostFileSystem, ...args) {
+      const text = await readText.apply(this, args);
+      if (!changedDuringRead && text === 'version two') {
+        changedDuringRead = true;
+        await change('version three');
+      }
+      return text;
+    });
+    onTestFinished(() => { spy.mockRestore(); });
+
+    await runReminderTurn(ctx, model());
+    expect(changedDuringRead).toBe(true);
+    expect(reminderTexts(ctx, 'agents_md_context')).toHaveLength(2);
+    await runReminderTurn(ctx, model());
+    expect(reminderTexts(ctx, 'agents_md_context')).toHaveLength(3);
+    await runReminderTurn(ctx, model());
+    expect(reminderTexts(ctx, 'agents_md_context')).toHaveLength(3);
+  });
+
+  function changedReminder() {
+    const fs = new HostFileSystem();
+    const host = { homeDir } as Parameters<typeof registerAgentsMdContextReminder>[0]['localEnvironment'];
+    const environment = {
+      isAvailable: vi.fn(() => true),
+      acquire: () => ({ environment: { identity: { environmentId: 'local' }, fs, host }, dispose: () => {} }),
+      workspaceRoots: () => ({ workDir }),
+    };
+    let compute: StateReminderCompute<unknown> | undefined;
+    const registration = registerAgentsMdContextReminder({
+      reminder: createReminderStub({
+        registerState: (_variant, _fold, registered) => {
+          compute = registered as StateReminderCompute<unknown>;
+          return { dispose: () => {} };
+        },
+      }),
+      environment: environment as unknown as Parameters<typeof registerAgentsMdContextReminder>[0]['environment'],
+      localFs: fs,
+      localEnvironment: host,
+      bootstrap: { homeDir } as Parameters<typeof registerAgentsMdContextReminder>[0]['bootstrap'],
+      sessionContext: { cwd: workDir } as Parameters<typeof registerAgentsMdContextReminder>[0]['sessionContext'],
+      seedKnownPaths: () => {},
+      instructionsOnDidChange: instructionsEmitter.event,
+    });
+    onTestFinished(() => { registration.dispose(); });
+    const disclosed = { fullHash: 'earlier', lastHash: 'earlier', paths: [join(workDir, 'AGENTS.md')] };
+    return { environment, step: async (signal = new AbortController().signal) => compute!(disclosed, { signal }) };
+  }
+
+  it('announces a change whose read was interrupted at the next step', async () => {
+    await writeFile(join(workDir, 'AGENTS.md'), 'changed rules', 'utf-8');
+    const { step } = changedReminder();
+
+    await expect(step(AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' });
+    expect(await step()).toMatchObject({ content: expect.stringContaining(join(workDir, 'AGENTS.md')) });
+    expect(await step()).toBeUndefined();
+  });
+
+  it('announces a change that arrived while the environment was unavailable once it is back', async () => {
+    await writeFile(join(workDir, 'AGENTS.md'), 'changed rules', 'utf-8');
+    const { environment, step } = changedReminder();
+
+    environment.isAvailable.mockReturnValue(false);
+    expect(await step()).toBeUndefined();
+    environment.isAvailable.mockReturnValue(true);
+    expect(await step()).toMatchObject({ content: expect.stringContaining(join(workDir, 'AGENTS.md')) });
+    expect(await step()).toBeUndefined();
   });
 
   it('re-injects full AGENTS.md after compaction drops the previous copy', async () => {

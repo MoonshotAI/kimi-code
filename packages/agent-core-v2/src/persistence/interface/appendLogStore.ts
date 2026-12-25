@@ -2,6 +2,7 @@ import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiatio
 import { type IDisposable } from '#/_base/di/lifecycle';
 import type { Event } from '#/_base/event';
 import type {
+  AppendLogMemoryStats,
   AppendLogOptions,
   AppendLogReadOptions,
   AppendLogRewriteOptions,
@@ -36,6 +37,7 @@ export interface IAppendLogStore {
   readonly _serviceBrand: undefined;
 
   readonly onDidWrite: Event<AppendLogWrite>;
+  memoryStats?(): AppendLogMemoryStats;
 
   append<R>(scope: string, key: string, record: R, options?: AppendLogOptions): void;
   read<R>(scope: string, key: string, options?: AppendLogReadOptions): AsyncIterable<R>;
@@ -46,6 +48,7 @@ export interface IAppendLogStore {
   acquire(scope: string, key: string): IDisposable;
   drainRetirements(): Promise<void>;
   externallyModified(scope: string, key: string): boolean;
+  unflushedCount(scopePrefix: string): number;
   bindWriteGuard(scope: string, key: string, guard: () => boolean): IDisposable;
 }
 

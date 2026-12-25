@@ -128,7 +128,7 @@ Hook 命令始终在运行 Kimi Code 的机器上执行，工作目录是当前�
 
 | 事件 | Matcher 匹配的是 | 会触发阻断？ | 说明 |
 | --- | --- | --- | --- |
-| `UserPromptSubmit` | 用户提交的文本内容 | ✓ | 用户发送消息时触发，包括用 Steer 注入正在运行的回合的消息（此时 payload 的 `is_steer` 为 `true`，脚本返回前消息留在队列中）；返回文本会附加到上下文；阻断后这条消息不会发给模型，正在运行的回合会继续 |
+| `UserPromptSubmit` | 用户提交的文本内容 | ✓ | 用户发送消息时触发，包括用 Steer 注入正在运行的回合的消息（此时 payload 的 `is_steer` 为 `true`，脚本返回前消息不会发给模型）；返回文本会附加到上下文；阻断后这条消息不会发给模型，正在运行的回合会继续 |
 | `UserPromptQueued` | 排队消息的文本内容 | — | 上一回合仍在运行、新消息进入队列时触发；payload 含 `prompt_id`、`prompt`、`queue_length` |
 | `PreToolUse` | 工具名 | ✓ | 工具调用前、权限检查前触发；阻断后工具不会执行；可用 `updatedInput` 替换工具入参 |
 | `Stop` | 空字符串 | ✓ | 回合完成后触发；payload 含 `turn_id`、`step`、`first_step_of_turn`、`finish_reason`、`usage`（最后一个 step 的 token 用量）、`response_text`（本回合最终回答文本，无文本时为 `null`）、`transcript_path`（会话 transcript 文件路径）和 `stop_hook_active`（是否为 Stop 续跑回合）；阻断后追加一条消息并开启新的续跑回合；续跑回合也会触发 Stop（此时 `stop_hook_active` 为 `true`），但其阻断会被忽略以防死循环 |

@@ -884,6 +884,30 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
     channel.port2.close();
   });
 
+  it('forwards disclosure:inline from ctx.tools.register to the host WebSocket bridge', async () => {
+    const { ctx, channel } = await bootConnectedBridge();
+    ctx.tools.register({
+      name: 'acme_inline_tool',
+      description: 'Inline plugin tool',
+      parameters: { type: 'object', properties: {} },
+      disclosure: 'inline',
+      async execute() {
+        return { output: 'ok' };
+      },
+    });
+    await vi.waitFor(() =>
+      expect(fakeWsConn.registerPluginTool).toHaveBeenCalledWith(
+        expect.objectContaining({
+          pluginId: 'acme-board',
+          name: 'acme_inline_tool',
+          disclosure: 'inline',
+        }),
+      ),
+    );
+    channel.port1.close();
+    channel.port2.close();
+  });
+
   it('handles dynamic tools + title(args), hooks, reserved /command protection, multi-plugin command disambiguation, and @ mention timeout', async () => {
     const { ctx, draftedTexts, channel } = await bootConnectedBridge();
     const uiPlugins = useUiPlugins();

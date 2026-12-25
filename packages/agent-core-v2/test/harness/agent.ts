@@ -1165,6 +1165,10 @@ class PersistenceAppendLogStore implements IAppendLogStore {
     return false;
   }
 
+  unflushedCount(): number {
+    return 0;
+  }
+
   bindWriteGuard(): IDisposable {
     return toDisposable(() => undefined);
   }
@@ -2702,7 +2706,7 @@ export class AgentTestContext {
     const env = this.root.accessor.get(IHostEnvironment);
     const bootstrapService = this.root.accessor.get(IBootstrapService);
     const cwd = this.cwd;
-    let current: LoadedAgentsMd = { content: '', warning: undefined, paths: [], files: new Map() };
+    let current: LoadedAgentsMd = { content: '', warning: undefined, paths: [], files: new Map(), personal: { content: '', paths: [] } };
     return {
       _serviceBrand: undefined,
       get ready(): Promise<void> {

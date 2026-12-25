@@ -11,6 +11,7 @@ import { visibleWidth } from "../utils.ts";
 import { type ParsedLine, parseAnsiLine } from "./ansi-line.ts";
 import { cellColor } from "./cell-buffer.ts";
 import {
+	type BoxStyle,
 	type CanvasHooks,
 	type CharStyle,
 	Element,
@@ -41,7 +42,7 @@ interface Size {
  * unless `minWidth` asks for more. Terminals without the Kitty graphics protocol show its `alt` text on one row instead.
  */
 export class Image extends Element {
-	declare readonly style: FlexItemStyle & CharStyle;
+	declare readonly style: FlexItemStyle & CharStyle & Pick<BoxStyle, "cursor">;
 	/** @internal */
 	override readonly [hooksSymbol]: CanvasHooks = {
 		measureWidth: (width) => this.measureWidth(width),

@@ -33,6 +33,7 @@ import {
 	overflows,
 	type Rect,
 	ScrollView,
+	selectableWithin,
 	type SelectionHolder,
 	takeSelection,
 } from "./element.ts";
@@ -131,14 +132,6 @@ function selectableBy(value: BoxStyle["userSelect"], inherited: boolean): boolea
 
 function childSelectable(box: Box, selectable: boolean): boolean {
 	return selectableBy(box[layoutSymbol].style.userSelect, selectable);
-}
-
-function selectableWithin(element: Element | null): boolean {
-	for (let at = element; at; at = at.parent) {
-		const value = at[layoutSymbol].style.userSelect;
-		if (value !== undefined) return value !== "none";
-	}
-	return true;
 }
 
 /** Whether the parent placed the element, which it does not for a hidden one or one in the top layer. */

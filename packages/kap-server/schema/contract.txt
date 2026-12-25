@@ -5169,6 +5169,7 @@ ws client message plugin_hook_unregister.request_id: string minLength=1
 ws client message plugin_hook_unregister.type: const "plugin.hook.unregister"
 ws client message plugin_hook_unregister: object
 ws client message plugin_tool_register.description: string
+ws client message plugin_tool_register.disclosure: enum "deferred"|"inline" optional
 ws client message plugin_tool_register.has_present: boolean optional
 ws client message plugin_tool_register.has_title: boolean optional
 ws client message plugin_tool_register.name: string minLength=1
@@ -5645,6 +5646,7 @@ ws server message queue.inputs[].created_at: string
 ws server message queue.inputs[].prompt_id: string minLength=1
 ws server message queue.inputs[].skills: array optional
 ws server message queue.inputs[].skills[]: shape abe2bf45
+ws server message queue.inputs[].steer: enum "checking"|"refused" optional
 ws server message queue.inputs[].user_message_id: string minLength=1 optional
 ws server message queue.inputs[]: object
 ws server message queue.session_id: string minLength=1

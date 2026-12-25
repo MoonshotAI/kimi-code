@@ -9,7 +9,7 @@ selfTest('expectSwarm', {
     'reads each member and the count while the swarm runs and after it ended': {
       run: async ({ product, model }) => {
         model.script(call('AgentSwarm', SWARM), say('Both counts are in.'));
-        model.scriptFor('Count the words in alpha.txt.', held('alpha counting', say('alpha.txt has three words.')));
+        model.scriptFor('Count the words in alpha.txt.', held('alpha counting', say('alpha.txt has three words.'), 1));
         model.scriptFor('Count the words in beta.txt.', say('beta.txt has four words.'));
 
         await product.setSwarmMode('on');

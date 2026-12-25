@@ -19,6 +19,7 @@ afterEach(() => {
   setEventConn(null);
   sessionsStore().setActiveSessionId(undefined);
   window.localStorage.clear();
+  vi.restoreAllMocks();
 });
 
 describe('usePageEvents', () => {
@@ -39,14 +40,23 @@ describe('usePageEvents', () => {
     expect(connection.reconnect).toHaveBeenCalledTimes(3);
   });
 
-  it('picks up unread marks written by another window and clears the one on the session in view', () => {
+  it('picks up unread marks written by another window and clears the active one only once focused', () => {
     Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
     sessionsStore().setActiveSessionId('active');
     const { listenToPageEvents } = usePageEvents();
     const stop = listenToPageEvents();
 
     window.localStorage.setItem(STORAGE_KEYS.unread, JSON.stringify({ active: true, other: true }));
     window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEYS.unread }));
+    expect(sessionViewsStore().unreadBySession.other).toBe(true);
+    expect(sessionViewsStore().unreadBySession.active).toBe(true);
+
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(sessionViewsStore().unreadBySession.active).toBe(true);
+
+    hasFocus.mockReturnValue(true);
+    window.dispatchEvent(new Event('focus'));
     stop();
 
     expect(sessionViewsStore().unreadBySession.other).toBe(true);

@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as slowDisk } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
 import { inflateRawSync } from 'node:zlib';
 import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/agent/media/sessionMediaStore';
 import { mcpResultToToolResultData } from '@moonshot-ai/agent-core-v2/features/mcp/agent/output';
@@ -6166,6 +6167,10 @@ function resolveTsxCli(): string {
   return join(dirname(packageJson), 'dist', 'cli.mjs');
 }
 
+function resolveTsxLoader(): string {
+  return pathToFileURL(join(dirname(resolveTsxCli()), 'loader.mjs')).href;
+}
+
 function resolveExecServerFixture(): string {
   const packageJson = require.resolve('@moonshot-ai/agent-core-v2/package.json');
   return join(dirname(packageJson), 'test', 'remote', 'fixtures', 'exec-server-child.ts');
@@ -6243,6 +6248,109 @@ slowEnvironmentTest('offers the MCP tools of the project in the first request of
   await kap.waitIdle(sessionId);
 
   expect(model.requests()[0]!.tools).toContain('mcp__slow__echo');
+});
+
+const remoteAccountHome = mkdtempSync(join(tmpdir(), 'kimi-remote-account-'));
+const LOCAL_MACHINE_MARKER = 'only-on-the-local-machine';
+const hideLocalMachineFolders = `data:text/javascript,${encodeURIComponent(`
+  import { existsSync } from 'node:fs';
+  import fsp from 'node:fs/promises';
+  import { syncBuiltinESMExports } from 'node:module';
+  import { dirname, join } from 'node:path';
+  for (const name of ['readFile', 'open', 'stat', 'lstat', 'realpath']) {
+    const real = fsp[name];
+    fsp[name] = async (path, ...rest) => {
+      if (existsSync(join(dirname(String(path)), ${JSON.stringify(LOCAL_MACHINE_MARKER)}))) {
+        throw Object.assign(new Error('ENOENT: no such file or directory'), { code: 'ENOENT' });
+      }
+      return real(path, ...rest);
+    };
+  }
+  syncBuiltinESMExports();
+`)}`;
+
+afterAll(async () => {
+  await rm(remoteAccountHome, { recursive: true, force: true });
+});
+
+const remoteMachineTest = base.extend<KapFixtures<RunningServer>>(kapFixtures({
+  startServer,
+  env: PRODUCT_DEFAULT_READ_MODEL,
+  config: {
+    extra: {
+      environments: {
+        remote: {
+          command: process.execPath,
+          args: ['--import', hideLocalMachineFolders, '--import', resolveTsxLoader(), resolveExecServerFixture()],
+          env: { EXEC_SERVER_VERSION: '9.9.9-test', HOME: remoteAccountHome, USERPROFILE: remoteAccountHome },
+        },
+      },
+    },
+  },
+}));
+
+async function openRemoteSession(kap: KapFixtures<RunningServer>['kap']): Promise<string> {
+  await writeFile(join(kap.home.dataDir, 'AGENTS.md'), 'Global rules kept on this machine.\n');
+  await writeFile(join(kap.home.dataDir, LOCAL_MACHINE_MARKER), '');
+  await mkdir(join(remoteAccountHome, '.agents'), { recursive: true });
+  await writeFile(join(remoteAccountHome, '.agents', 'AGENTS.md'), 'Rules of the remote account.\n');
+  await writeFile(join(kap.home.workspace, 'AGENTS.md'), 'Project rules on the remote machine.\n');
+  const mainAgentBinding = await creationMainAgentBinding(kap.server.core, {});
+  const handle = await kap.server.core.accessor.get(ISessionManager).create({
+    workDir: kap.home.workspace,
+    environmentId: 'remote',
+    environmentCwd: kap.home.workspace,
+    mainAgentBinding,
+  });
+  return handle.accessor.get(ISessionContext).sessionId;
+}
+
+remoteMachineTest('gives a session on a remote machine the global AGENTS.md of this machine and the project AGENTS.md of the remote one', { timeout: 60_000 }, async ({ kap, model }) => {
+  const sessionId = await openRemoteSession(kap);
+  model.script(say('done'));
+  await kap.prompt(sessionId, 'hi');
+  await kap.waitIdle(sessionId);
+
+  const request = model.requests('main')[0]!;
+  const sent = [request.view.system, ...request.texts('user')].join('\n');
+  expect(sent).toContain('Project rules on the remote machine.');
+  expect(sent).toContain('Global rules kept on this machine.');
+  expect(sent).not.toContain('Rules of the remote account.');
+});
+
+remoteMachineTest('tells a reloaded session on a remote machine what the changed global AGENTS.md says, and only then', { timeout: 60_000 }, async ({ kap, model }) => {
+  const sessionId = await openRemoteSession(kap);
+  const globalFile = join(kap.home.dataDir, 'AGENTS.md').replaceAll('\\', '/');
+  const projectFile = join(kap.home.workspace, 'AGENTS.md').replaceAll('\\', '/');
+  const send = async (prompt: string): Promise<readonly string[]> => {
+    model.script(say('done'));
+    await kap.prompt(sessionId, prompt);
+    await kap.waitIdle(sessionId);
+    return model.requests('main').at(-1)!.texts('user');
+  };
+  let seen = await send('start');
+  const newsAfterReload = async (prompt: string): Promise<string> => {
+    await kap.rest.post(`/api/v1/sessions/${sessionId}:reload`, {});
+    const before = seen.length;
+    seen = await send(prompt);
+    return seen.slice(before).join('\n');
+  };
+
+  await writeFile(globalFile, 'New global rules.\n');
+  const afterGlobal = await newsAfterReload('global file changed');
+  expect(afterGlobal).toContain(`<!-- From: ${globalFile} -->\nNew global rules.`);
+  expect(afterGlobal).not.toContain(`- ${globalFile}`);
+
+  await writeFile(projectFile, 'New project rules.\n');
+  const afterProject = await newsAfterReload('project file changed');
+  expect(afterProject).toContain(`Read them for the latest instructions:\n- ${projectFile}`);
+  expect(afterProject).not.toContain('New global rules.');
+  expect(afterProject).not.toContain(globalFile);
+
+  await rm(globalFile);
+  const afterRemoval = await newsAfterReload('global file removed');
+  expect(afterRemoval).toContain(`can be disregarded:\n- ${globalFile}`);
+  expect(await newsAfterReload('nothing changed')).not.toContain('AGENTS.md');
 });
 
 async function runLoopStepHooks(loop: IAgentLoopService): Promise<void> {

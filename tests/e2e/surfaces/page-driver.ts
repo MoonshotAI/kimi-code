@@ -320,6 +320,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().steerQueued();
   }
 
+  expectQueued(text: string): Promise<void> {
+    return this.window().expectQueued(text);
+  }
+
   background(): Promise<void> {
     return this.window().background();
   }

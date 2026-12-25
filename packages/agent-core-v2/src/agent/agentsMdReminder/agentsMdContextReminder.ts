@@ -2,6 +2,9 @@ import { renderPrompt } from '#/_base/utils/render-prompt';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { loadAgentsMdDetailed } from '#/agent/profile/context';
 import { acquireEnvironmentLease } from '#/agent/permissionPolicy/policies/environment-lease';
+import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
+import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
+import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { ISessionContext } from '#/session/sessionContext/sessionContext';
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { hashReminderText, reminderOriginOf } from '#/features/reminder/hashStateFold';
@@ -20,12 +23,14 @@ interface AgentsMdContextState {
   readonly fullHash?: string;
   readonly lastHash?: string;
   readonly paths?: readonly string[];
+  readonly personalHash?: string;
 }
 
 interface AgentsMdContextDisclosure {
   readonly hash: string;
   readonly full: boolean;
   readonly paths?: readonly string[];
+  readonly personalHash?: string;
 }
 
 function isAgentsMdDisclosure(value: unknown): value is AgentsMdContextDisclosure {
@@ -44,10 +49,8 @@ const agentsMdContextFold: ReminderFold<AgentsMdContextState> = {
     }
     const disclosure = origin.disclosure;
     if (!isAgentsMdDisclosure(disclosure)) return state;
-    if (disclosure.full) {
-      return { fullHash: disclosure.hash, lastHash: disclosure.hash, paths: disclosure.paths };
-    }
-    return { fullHash: state.fullHash, lastHash: disclosure.hash, paths: disclosure.paths };
+    const { hash, paths, personalHash } = disclosure;
+    return { fullHash: disclosure.full ? hash : state.fullHash, lastHash: hash, paths, personalHash };
   },
 };
 
@@ -83,9 +86,15 @@ function renderPathsUpdate(
   return parts.join('\n\n');
 }
 
+function renderPersonalUpdate(content: string): string {
+  return `The user's global AGENTS.md instructions changed. These files are on the user's own machine, not in this environment, so do not try to read them here. They now say:\n\n\`\`\`\`\`\`\`\n${content}\n\`\`\`\`\`\`\``;
+}
+
 export function registerAgentsMdContextReminder(deps: {
   readonly reminder: IAgentReminderService;
   readonly environment: IAgentEnvironmentService;
+  readonly localFs: IHostFileSystem;
+  readonly localEnvironment: IHostEnvironment;
   readonly bootstrap: IBootstrapService;
   readonly sessionContext: ISessionContext;
   readonly seedKnownPaths: (paths: readonly string[], cwd: string) => void;
@@ -101,9 +110,14 @@ export function registerAgentsMdContextReminder(deps: {
     agentsMdContextFold,
     async (state, { signal }) => {
       if (!dirty && state.fullHash !== undefined) return undefined;
-      const result = await computeAgentsMdContext(state, signal, deps);
+      if (!deps.environment.isAvailable(['fs'])) return undefined;
       dirty = false;
-      return result;
+      try {
+        return await computeAgentsMdContext(state, signal, deps);
+      } catch (error) {
+        dirty = true;
+        throw error;
+      }
     },
   );
 
@@ -115,6 +129,8 @@ async function computeAgentsMdContext(
   signal: AbortSignal | undefined,
   deps: {
     readonly environment: IAgentEnvironmentService;
+    readonly localFs: IHostFileSystem;
+    readonly localEnvironment: IHostEnvironment;
     readonly bootstrap: IBootstrapService;
     readonly sessionContext: ISessionContext;
     readonly seedKnownPaths: (paths: readonly string[], cwd: string) => void;
@@ -127,14 +143,20 @@ async function computeAgentsMdContext(
     const homeDir = lease.environment.host?.homeDir;
     if (fs === undefined || homeDir === undefined) return undefined;
     const cwd = deps.environment.workspaceRoots().workDir || deps.sessionContext.cwd;
+    const local = lease.environment.identity.environmentId === LOCAL_ENVIRONMENT_ID;
+    const personal = local
+      ? { fs, homeDir }
+      : { fs: deps.localFs, homeDir: deps.localEnvironment.homeDir };
     const loaded = await loadAgentsMdDetailed(
-      { fs, homeDir },
+      { fs, homeDir: personal.homeDir },
       cwd,
       deps.bootstrap.homeDir,
+      personal.fs,
     );
     signal?.throwIfAborted();
 
     const hash = hashReminderText(loaded.content);
+    const personalHash = local ? undefined : hashReminderText(loaded.personal.content);
 
     if (state.fullHash === undefined) {
       if (loaded.content.length === 0) return undefined;
@@ -145,16 +167,28 @@ async function computeAgentsMdContext(
       });
       return {
         content: `${rendered}\n\nThe \`AGENTS.md\` instructions above are current and supersede any earlier \`AGENTS.md\` copies.`,
-        disclosure: { hash, full: true, paths: loaded.paths } satisfies AgentsMdContextDisclosure,
+        disclosure: { hash, full: true, paths: loaded.paths, personalHash } satisfies AgentsMdContextDisclosure,
       };
     }
 
     if (state.lastHash === hash) return undefined;
 
     deps.seedKnownPaths(loaded.paths, cwd);
+    const parts: string[] = [];
+    if (local) {
+      parts.push(renderPathsUpdate(state.paths, loaded.paths));
+    } else {
+      const { content, paths } = loaded.personal;
+      if (content.length > 0 && personalHash !== state.personalHash) parts.push(renderPersonalUpdate(content));
+      const update = renderPathsUpdate(
+        state.paths?.filter((path) => !paths.includes(path)),
+        loaded.paths.slice(paths.length),
+      );
+      if (update.length > 0) parts.push(update);
+    }
     return {
-      content: renderPathsUpdate(state.paths, loaded.paths),
-      disclosure: { hash, full: false, paths: loaded.paths } satisfies AgentsMdContextDisclosure,
+      content: parts.join('\n\n'),
+      disclosure: { hash, full: false, paths: loaded.paths, personalHash } satisfies AgentsMdContextDisclosure,
     };
   } finally {
     lease.dispose();
