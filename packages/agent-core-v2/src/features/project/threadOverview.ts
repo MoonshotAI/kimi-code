@@ -1,4 +1,5 @@
 import type { ProjectThreadRecord, ProjectThreadStatus, ThreadContext } from './projectTypes';
+import { allowsNoChanges } from './roleAccess';
 
 /** What needs attention first comes first. */
 export const THREAD_STATUS_ORDER = [
@@ -30,7 +31,12 @@ export function countByStatus(
 }
 
 export function mayBeChangingFiles(thread: ProjectThreadRecord): boolean {
-  return thread.readOnly !== true && (thread.status === 'working' || thread.status === 'waiting_on_you');
+  return !changesNothing(thread) && (thread.status === 'working' || thread.status === 'waiting_on_you');
+}
+
+/** What its role allowed at the last turn: neither editing nor commands, so it needs no folder of its own. */
+export function changesNothing(thread: ProjectThreadRecord): boolean {
+  return allowsNoChanges(thread.roleLimits?.access);
 }
 
 export function percentFull(context: ThreadContext | undefined): number | undefined {

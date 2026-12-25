@@ -153,10 +153,11 @@ test('questions go to the coordinator or the user by the mode of the thread, not
   await settled(engine);
 });
 
-test('auto does not lift the role, read-only, a folder taken back or the lock on approved scripts', async ({ open, model }) => {
+test('auto does not lift the role, a role that changes nothing, a folder taken back or the lock on approved scripts', async ({ open, model }) => {
   const engine = await start(open, model);
   const store = engine.get(IProjectStoreService);
   await store.writeRole(engine.projectId, 'writer', { access: { off: ['commands'], servers: {}, newServers: true } });
+  await store.writeRole(engine.projectId, 'reader', { access: { off: ['edit', 'commands'], servers: {}, newServers: true } });
   engine.lane('Role').script(bash('ls'), say('No.'));
   engine.lane('Reader').script(bash(risky), call('Write', { path: `${engine.home.workspace}/x.ts`, content: 'x' }), say('No.'));
   const folder = join(engine.home.home, 'extra');
@@ -167,13 +168,13 @@ test('auto does not lift the role, read-only, a folder taken back or the lock on
   modeOf(engine, MAIN_AGENT_ID).setMode('auto');
   const role = await engine.create('Role', { role: 'writer' });
   await engine.untilStatus(role.id, 'idle');
-  const reader = await engine.create('Reader', { readOnly: true });
+  const reader = await engine.create('Reader', { role: 'reader' });
   await engine.untilStatus(reader.id, 'idle');
   const free = await engine.create('Free');
   await engine.untilStatus(free.id, 'idle');
   const told = (title: string) => engine.lane(title).requests().flatMap((request) => request.texts('tool').at(-1) ?? []);
   expect(told('Role')).toEqual([expect.stringContaining('may not run commands')]);
-  expect(told('Reader')).toEqual([expect.stringContaining('read-only'), expect.stringContaining('read-only')]);
+  expect(told('Reader')).toEqual([expect.stringContaining("can't edit files or run commands"), expect.stringContaining("can't edit files or run commands")]);
   expect(told('Free')).toEqual([expect.stringContaining('approvals'), expect.stringContaining('took back')]);
   await settled(engine);
 });

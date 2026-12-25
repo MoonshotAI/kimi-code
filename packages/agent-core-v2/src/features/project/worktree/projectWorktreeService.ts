@@ -41,7 +41,7 @@ import type {
 } from '../projectWorktrees';
 import { ISessionMessagingService, type SendProjectMessageInput } from '../sessionMessaging';
 import { ISessionThreadsService } from '../sessionThreads';
-import { mayBeChangingFiles } from '../threadOverview';
+import { changesNothing, mayBeChangingFiles } from '../threadOverview';
 import { checkLoss, glanceAtFolder, toWorktreeLossCheck, type LossReport } from './lossCheck';
 import { ProjectWorktreeOwners } from './ownership';
 import { ProjectGit } from './projectGit';
@@ -238,7 +238,7 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
     const previous = input.reopenOf?.kind === 'worktree' ? input.reopenOf : undefined;
     const settings = settingsOf(meta);
     const wanted =
-      !input.readOnly && (settings.mode === 'always' || (settings.mode === 'coordinator' && input.request === true));
+      !input.changesNothing && (settings.mode === 'always' || (settings.mode === 'coordinator' && input.request === true));
     if (previous === undefined && !wanted) return inMain();
 
     const info = await readRepoInfo(this.git, this.worktrees, mainPath);
@@ -444,7 +444,7 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
     if (session === undefined) return { users: [], others: 0 };
     const threads = (await session.accessor.get(ISessionThreadsService).list()).filter(
       (thread) =>
-        thread.readOnly !== true &&
+        !changesNothing(thread) &&
         thread.status !== 'done' &&
         thread.workspace?.kind !== 'worktree' &&
         thread.waitReason?.kind !== 'worktree' &&

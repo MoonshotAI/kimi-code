@@ -49,7 +49,7 @@ describe('thread worktrees', () => {
 
   describe('a place for a new thread', () => {
     it.each([
-      ['read-only, even with "always"', 'always', { readOnly: true }],
+      ['a role that may neither edit nor run commands, even with "always"', 'always', { changesNothing: true }],
       ['mode "never", even when asked for', 'never', { request: true }],
       ['mode "coordinator" without a request', 'coordinator', {}],
     ] as const)('is the main folder: %s', async (_name, mode, input) => {
@@ -158,7 +158,7 @@ describe('thread worktrees', () => {
     it('leaves nothing behind when it is cancelled or fails', async () => {
       const controller = new AbortController();
       controller.abort();
-      const input = { projectId: PROJECT_ID, sessionId: SESSION_ID, threadId: 't1', threadTitle: 'x', readOnly: false };
+      const input = { projectId: PROJECT_ID, sessionId: SESSION_ID, threadId: 't1', threadTitle: 'x', changesNothing: false };
       await expect(h.service.acquire(input, { signal: controller.signal })).rejects.toMatchObject({
         code: 'worktree.cancelled',
       });
@@ -836,7 +836,7 @@ describe('thread worktrees', () => {
     h.threads = [
       { id: 'a', title: 'A', status: 'working' },
       { id: 'b', title: 'B', status: 'done' },
-      { id: 'c', title: 'C', status: 'working', readOnly: true },
+      { id: 'c', title: 'C', status: 'working', roleLimits: { access: { off: ['edit', 'commands'], servers: {}, newServers: true } } },
       { id: 'd', title: 'D', status: 'idle', workspace: { kind: 'worktree' } },
       { id: 'e', title: 'E', status: 'idle', workspace: { kind: 'main', path: h.repo } },
       { id: 'f', title: 'F', status: 'waiting_on_you' },

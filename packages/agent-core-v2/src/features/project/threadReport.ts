@@ -63,9 +63,9 @@ export function formatThreadTurnReport(
     result = `It was stopped${turn.by === 'user' ? ' by the user' : ''}${step}${reason}`;
     lines.push(result);
   }
-  const violation = thread.readOnlyViolation?.files ?? [];
-  if (violation.length > 0) {
-    lines.push('', `This read-only thread changed files in the main folder: ${violation.join(', ')}`);
+  const changed = thread.mainFolderChanges?.files ?? [];
+  if (changed.length > 0) {
+    lines.push('', `It changed files in the main folder, which it should have left alone: ${changed.join(', ')}`);
   }
   if (recap !== undefined && recap.length > 0) {
     lines.push('', turn.outcome === 'completed' ? recap : `Before that: ${recap}`);

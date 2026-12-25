@@ -154,7 +154,8 @@ export interface AcquireWorktreeInput {
   readonly sessionId: string;
   readonly threadId: string;
   readonly threadTitle: string;
-  readonly readOnly: boolean;
+  /** Its role may neither edit nor run commands; it works in the main folder. */
+  readonly changesNothing: boolean;
   readonly request?: boolean;
   readonly base?: string;
   readonly branch?: string;

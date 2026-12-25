@@ -69,11 +69,10 @@ describe('project threads and messages', () => {
         title: 'Auth Audit',
         brief: 'Review the token refresh.',
         role: 'Security Auditor',
-        read_only: true,
-        worktree: true,
       }),
     ) as Record<string, unknown>;
-    expect(created).toMatchObject({ title: 'Auth Audit', status: 'working', role: 'security-auditor', read_only: true });
+    expect(created).toMatchObject({ title: 'Auth Audit', status: 'working', role: 'security-auditor' });
+    expect(created).not.toHaveProperty('read_only');
     expect(created['works_in']).toBe(`the main folder, shared with: ${other.title}`);
     const id = String(created['thread_id']);
     const request = await model.hold('audit').reached();
@@ -82,7 +81,7 @@ describe('project threads and messages', () => {
     const meta = await engine.session.accessor.get(ISessionMetadata).read();
     expect(meta.agents?.[id]).toMatchObject({
       type: 'independent',
-      labels: { project_thread: 'true', project_read_only: 'true', project_role: 'security-auditor' },
+      labels: { project_thread: 'true', project_role: 'security-auditor' },
     });
 
     const stopped = JSON.parse(await coordinatorCalls(engine, model, 'ThreadStop', { thread_id: id, reason: 'Enough' }));

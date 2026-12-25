@@ -1,6 +1,6 @@
 import type { ProjectThreadRecord, ProjectWorktreeMode, ThreadModelSwitch, ThreadWaitReason } from './projectTypes';
 import { describeRoleLimits } from './roleAccess';
-import { percentFull, shorten } from './threadOverview';
+import { changesNothing, percentFull, shorten } from './threadOverview';
 
 export interface CoordinatorState {
   readonly mode: ProjectWorktreeMode;
@@ -36,9 +36,7 @@ export function formatCoordinatorState(state: CoordinatorState): string {
     const text = unfinishedText(thread, state.continuesAfterLimit === true);
     return text === undefined ? [] : [`- ${nameOf(thread)}: ${text}`];
   });
-  const mainFolderNames = inMainFolder.map(
-    (thread) => `${nameOf(thread)}${thread.readOnly === true ? ', read-only' : ''}`,
-  );
+  const mainFolderNames = inMainFolder.map(nameOf);
   const lines = [
     '<project_state>',
     `Worktrees: ${
@@ -90,8 +88,8 @@ export function formatThreadState(
     );
   }
   lines.push(
-    thread?.readOnly === true
-      ? 'You may not change files there: write only to memory/ and outputs/, and run only shell commands that read.'
+    thread !== undefined && changesNothing(thread)
+      ? 'Your role may not change files there: write notes to memory/ and deliverables to outputs/.'
       : 'You may change files there.',
     ...describeRoleLimits(thread?.roleLimits?.access),
     '</project_state>',

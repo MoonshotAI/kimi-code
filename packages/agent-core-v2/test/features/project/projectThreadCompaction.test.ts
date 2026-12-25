@@ -164,7 +164,7 @@ test('a skill for a working thread waits for its turn to end, survives a restart
   model.lane('main').unscripted({ reply: say('Noted.') });
   const lane = engine.lane('Alpha');
   lane.script(held('work', say('Lost.')), say('Used it.'));
-  const { id } = await engine.create('Alpha', { readOnly: true });
+  const { id } = await engine.create('Alpha');
   await model.hold('work').reached();
   const skills = (await getOrRestoreAgent(engine.session, id))!.accessor.get(IAgentSkillService);
   const activated = await skills.activate({ name: 'update-config', args: 'theme', promptId: 'skill-1', delivery: 'queue' });

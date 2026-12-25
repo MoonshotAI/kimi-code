@@ -22,7 +22,6 @@ export interface CreateProjectThreadInput {
   readonly thinking?: string;
   readonly role?: string;
   readonly rolePrompt?: string;
-  readonly readOnly?: boolean;
   readonly disallowedTools?: readonly string[];
   readonly autoStart?: boolean;
   readonly worktree?: boolean;
@@ -52,7 +51,6 @@ export interface ConfigureProjectThreadInput {
   readonly thinking?: string;
   readonly role?: string;
   readonly rolePrompt?: string;
-  readonly readOnly?: boolean;
   readonly disallowedTools?: readonly string[];
   readonly status?: ProjectThreadStatus;
   readonly statusNote?: string | null;

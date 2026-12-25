@@ -73,7 +73,7 @@ describe.skipIf(process.platform === 'win32')('project scripts', () => {
       );
       const steps: string[] = [];
       const result = await h.service.acquire(
-        { projectId: PROJECT_ID, sessionId: SESSION_ID, threadId: 't1', threadTitle: 'x', readOnly: false },
+        { projectId: PROJECT_ID, sessionId: SESSION_ID, threadId: 't1', threadTitle: 'x', changesNothing: false },
         { onStep: (step) => steps.push(step) },
       );
       if (result.kind !== 'ready' || result.workspace.kind !== 'worktree') throw new Error('expected a worktree');
@@ -150,7 +150,7 @@ describe.skipIf(process.platform === 'win32')('project scripts', () => {
       await h.approve('setup', 'touch started\nsleep 30\n');
       const controller = new AbortController();
       const acquiring = h.service.acquire(
-        { projectId: PROJECT_ID, sessionId: SESSION_ID, threadId: 't1', threadTitle: 'x', readOnly: false },
+        { projectId: PROJECT_ID, sessionId: SESSION_ID, threadId: 't1', threadTitle: 'x', changesNothing: false },
         { signal: controller.signal, onStep: (step) => step === 'setup' && controller.abort() },
       );
       await expect(acquiring).rejects.toMatchObject({ code: 'worktree.cancelled' });
@@ -163,7 +163,7 @@ describe.skipIf(process.platform === 'win32')('project scripts', () => {
   it('stops a running setup when the app closes, and recovers after the next start', async () => {
     await h.approve('setup', 'sleep 30\n');
     const acquiring = h.service.acquire(
-      { projectId: PROJECT_ID, sessionId: SESSION_ID, threadId: 't1', threadTitle: 'x', readOnly: false },
+      { projectId: PROJECT_ID, sessionId: SESSION_ID, threadId: 't1', threadTitle: 'x', changesNothing: false },
       { onStep: (step) => step === 'setup' && h.service.dispose() },
     );
     await expect(acquiring).rejects.toMatchObject({ code: 'worktree.cancelled' });
@@ -176,7 +176,7 @@ describe.skipIf(process.platform === 'win32')('project scripts', () => {
   it('leaves an unfinished worktree to the next start when the environment is gone at quitting', async () => {
     await h.approve('setup', 'sleep 30\n');
     const acquiring = h.service.acquire(
-      { projectId: PROJECT_ID, sessionId: SESSION_ID, threadId: 't1', threadTitle: 'x', readOnly: false },
+      { projectId: PROJECT_ID, sessionId: SESSION_ID, threadId: 't1', threadTitle: 'x', changesNothing: false },
       {
         onStep: (step) => {
           if (step !== 'setup') return;
