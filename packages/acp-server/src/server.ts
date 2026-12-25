@@ -1,5 +1,5 @@
-import { realpath, stat } from 'node:fs/promises';
-import { isAbsolute } from 'node:path';
+import { readdir, realpath, stat } from 'node:fs/promises';
+import { isAbsolute, join } from 'node:path';
 
 import {
   agent,
@@ -338,8 +338,13 @@ export class AcpServer {
 
   private async whyNotDeleted(sessionId: string): Promise<unknown> {
     try {
-      if ((await this.klient.global.sessions.get(sessionId)) === undefined) return undefined;
-      return RequestError.invalidParams({ sessionId }, `Session ${sessionId} was not deleted because its project no longer exists.`);
+      if ((await this.klient.global.sessions.get(sessionId)) !== undefined) {
+        return RequestError.invalidParams({ sessionId }, `Session ${sessionId} was not deleted because its project no longer exists.`);
+      }
+      const { sessionsDir } = await this.klient.global.env();
+      const folder = await findSessionFolder(sessionsDir, sessionId);
+      if (folder === undefined) return undefined;
+      return RequestError.internalError({ sessionId }, `Session ${sessionId} was not deleted: its files are still in ${folder}`);
     } catch (error) {
       return error;
     }
@@ -666,15 +671,26 @@ export function createAcpAgentApp(getServer: () => AcpServer | Promise<AcpServer
     );
 }
 
+function ignoreMissing(error: unknown): undefined {
+  const { code } = error as NodeJS.ErrnoException;
+  if (code === 'ENOENT' || code === 'ENOTDIR') return undefined;
+  throw error;
+}
+
+async function findSessionFolder(sessionsDir: string, sessionId: string): Promise<string | undefined> {
+  for (const project of (await readdir(sessionsDir).catch(ignoreMissing)) ?? []) {
+    const folder = join(sessionsDir, project);
+    const sessions = await readdir(folder).catch(ignoreMissing);
+    if (sessions?.includes(sessionId) === true) return join(folder, sessionId);
+  }
+  return undefined;
+}
+
 async function assertWorkingDirectory(cwd: string): Promise<void> {
   if (!isAbsolute(cwd)) {
     throw RequestError.invalidParams({ cwd }, `cwd must be an absolute path: ${cwd}`);
   }
-  const directory = await stat(cwd).catch((error: unknown) => {
-    const { code } = error as NodeJS.ErrnoException;
-    if (code === 'ENOENT' || code === 'ENOTDIR') return undefined;
-    throw error;
-  });
+  const directory = await stat(cwd).catch(ignoreMissing);
   if (directory?.isDirectory() === true) return;
   throw RequestError.invalidParams({ cwd }, `cwd is not an existing directory: ${cwd}`);
 }

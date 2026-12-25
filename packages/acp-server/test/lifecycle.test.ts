@@ -437,9 +437,35 @@ describe('acp-server session lifecycle', () => {
       const listed = async () => ((await c.send('session/list', {})) as { sessions: { sessionId: string }[] }).sessions.map((session) => session.sessionId);
       expect(await listed()).toEqual([sessionId]);
 
-      await expect(c.send('session/delete', { sessionId })).rejects.toThrow('was not deleted because its project no longer exists');
+      const refused = c.send('session/delete', { sessionId });
+      await expect(refused).rejects.toThrow('was not deleted because its project no longer exists');
+      await expect(refused).rejects.toThrow(/-32602.*"data":\{"sessionId"/);
 
       expect(await listed()).toEqual([sessionId]);
+    },
+    30_000,
+  );
+
+  it(
+    'session/delete reports a failure while files of the session are still on disk',
+    async () => {
+      const first = await boot();
+      const { sessionId } = (await first.send('session/new', { cwd: homeDir, mcpServers: [] })) as { sessionId: string };
+      await first.waitForLoadCommands();
+      await first.close();
+      const sessionsDir = join(homeDir!, 'sessions');
+      const project = (await readdir(sessionsDir)).find((name) => name.startsWith('wd_'))!;
+      const folder = join(sessionsDir, project, sessionId);
+      await rm(join(folder, 'state.json'));
+      client = await createTestClient({ homeDir: homeDir! });
+      await client.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
+
+      const refused = client.send('session/delete', { sessionId });
+      await expect(refused).rejects.toThrow(/-32603.*was not deleted: its files are still in/);
+      expect(await readdir(folder)).toContain('agents');
+
+      await rm(folder, { recursive: true });
+      expect(await client.send('session/delete', { sessionId })).toEqual({});
     },
     30_000,
   );
