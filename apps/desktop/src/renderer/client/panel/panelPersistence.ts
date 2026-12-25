@@ -161,6 +161,7 @@ function payloadOf(type: PanelTabType, value: unknown): Record<string, unknown> 
         typeof change['added'] === 'number' && Number.isFinite(change['added']) &&
         typeof change['removed'] === 'number' && Number.isFinite(change['removed']) &&
         (value['sessionId'] === undefined || string('sessionId')) &&
+        (value['agentId'] === undefined || string('agentId')) &&
         (value['cwd'] === undefined || string('cwd')) &&
         (value['daemonTurnId'] === undefined || Number.isSafeInteger(value['daemonTurnId'])) ? value : null;
     }
