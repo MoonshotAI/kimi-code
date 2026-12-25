@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { request as httpRequest } from 'node:http';
 import { existsSync, realpathSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir, symlink, writeFile } from 'node:fs/promises';
 import { createServer, type Socket } from 'node:net';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
@@ -40,6 +40,7 @@ import {
   osHomeEnv,
   PRODUCT_RECORD_MAX_BYTES,
   productRecords,
+  REMOVE_RETRY_BUDGET_MS,
   removeDirectory,
   shortPathOf,
   UNUSUAL_PATH_PART,
@@ -75,6 +76,25 @@ async function startScript(home: TestHome, source: string, options: Partial<Star
   const entry = join(home.root, `probe-${Math.random().toString(36).slice(2)}.mjs`);
   await writeFile(entry, `import { connect } from 'node:net';\n${source}\n`);
   return TestProcess.start({ label: 'probe', command: { entry }, cwd: home.workspace, env: testEnv(), logDir: home.root, ...options });
+}
+
+const EVERYONE = '*S-1-1-0';
+
+async function refuseToRemove(folder: string, link: string): Promise<() => Promise<void>> {
+  if (process.platform !== 'win32') {
+    await chmod(folder, 0o555);
+    return () => chmod(folder, 0o755);
+  }
+  const icacls = (...args: readonly string[]): void => {
+    execFileSync('icacls', args, { windowsHide: true, stdio: 'pipe' });
+  };
+  icacls(folder, '/deny', `${EVERYONE}:(DC)`);
+  icacls(link, '/deny', `${EVERYONE}:(DE)`, '/L');
+  return () => {
+    icacls(folder, '/remove:d', EVERYONE);
+    icacls(link, '/remove:d', EVERYONE, '/L');
+    return Promise.resolve();
+  };
 }
 
 const CAN_HOLD_A_PATH = process.platform === 'darwin' || process.platform === 'win32';
@@ -1269,6 +1289,59 @@ describe('removeDirectory', () => {
       await home.remove();
     }
   }, 20_000);
+});
+
+describe('linkDirectory', () => {
+  async function repositoryLinkedInto(home: TestHome): Promise<{ readonly repository: TestHome; readonly source: string; readonly app: string; readonly link: string }> {
+    const repository = await createTestHome('linked-repository');
+    const source = join(repository.workspace, 'native');
+    await mkdir(join(source, 'src'), { recursive: true });
+    await writeFile(join(source, 'main.c'), 'not committed\n');
+    await writeFile(join(source, 'src', 'part.c'), 'not committed either\n');
+    const app = join(home.root, 'app');
+    await mkdir(app);
+    const link = join(app, 'native');
+    await home.linkDirectory(source, link);
+    return { repository, source, app, link };
+  }
+
+  it('reads through to the folder it points at, and removing the test home leaves that folder whole', async () => {
+    const home = await createTestHome('links');
+    const { repository, source, link } = await repositoryLinkedInto(home);
+    try {
+      const before = await snapshotDirectory(source);
+      expect(await readFile(join(link, 'main.c'), 'utf8')).toBe('not committed\n');
+
+      await home.remove();
+
+      expect(existsSync(home.root)).toBe(false);
+      expect(directoryChanges(before, await snapshotDirectory(source))).toEqual([]);
+    } finally {
+      await home.remove();
+      await repository.remove();
+    }
+  });
+
+  it('stops without touching the folder a link points at when the system refuses to remove the link', async () => {
+    const home = await createTestHome('refused-links');
+    const { repository, source, app, link } = await repositoryLinkedInto(home);
+    const release = await refuseToRemove(app, link);
+    try {
+      const before = await snapshotDirectory(source);
+      const refusals: (string | undefined)[] = [];
+
+      await expect(home.remove((error) => refusals.push(error.syscall))).rejects.toThrow(/EPERM|EACCES/u);
+
+      expect(refusals).toEqual(['unlink']);
+      expect(existsSync(join(link, 'main.c'))).toBe(true);
+      expect(directoryChanges(before, await snapshotDirectory(source))).toEqual([]);
+      await expect(rmdir(link)).rejects.toThrow(/EPERM|EACCES|ENOTDIR/u);
+    } finally {
+      await release();
+      await home.remove();
+      await repository.remove();
+    }
+  }, REMOVE_RETRY_BUDGET_MS * 3);
 });
 
 describe('snapshotDirectory', () => {

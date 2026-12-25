@@ -15,7 +15,7 @@ import { productEnv } from './environment';
 import type { NoticeWindow } from './notices';
 import { offlineStubs } from './offline';
 import { OFFLINE_NAMES, PageDriver, reasonOf } from './page-driver';
-import { desktopRelease } from './release-build';
+import { desktopRelease, RELEASE_ENV } from './release-build';
 import { approveAuthorizationPage, authorizationPageTitle, browserLogOf, loadSignInPage, openedIn } from './system-browser';
 
 const MAIN_PAGE = 'app://renderer/';
@@ -469,6 +469,7 @@ export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, 
     env: {
       ...productEnv(home, kimiAccount, {
         ...windowsHome,
+        ...(releaseChannel === undefined ? {} : RELEASE_ENV),
         ...(external ? { KIMI_SERVER_URL: external.origin, KIMI_CODE_HOME: join(home.root, 'desktop-home') } : {}),
         ELECTRON_RUN_AS_NODE: undefined,
         LANG: 'en_US.UTF-8',
