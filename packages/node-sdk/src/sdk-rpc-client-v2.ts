@@ -1912,6 +1912,24 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * identical results.
    */
   override async forkSession(input: ForkSessionInput): Promise<SessionSummary> {
+    return this.withForkedSession(input, async (forkId) => {
+      const handle = await resumeSessionById(this.engineAccessor, forkId);
+      if (handle === undefined) throw SDKRpcClientV2.sessionNotFound(forkId);
+      this.wireSession(handle);
+      return this.resumedSessionSummary(handle);
+    });
+  }
+
+  /** `forkSession` without opening the fork, so nothing of it starts or stops. */
+  override async copySession(input: ForkSessionInput): Promise<SessionSummary> {
+    return this.withForkedSession(input, async (forkId) => {
+      const [summary] = await this.listSessions({ sessionId: forkId });
+      if (summary === undefined) throw SDKRpcClientV2.sessionNotFound(forkId);
+      return summary;
+    });
+  }
+
+  private withForkedSession<T>(input: ForkSessionInput, use: (forkId: string) => Promise<T>): Promise<T> {
     return this.runSessionAccessAll(
       input.forkId === undefined ? [input.id] : [input.id, input.forkId],
       async () => {
@@ -1926,10 +1944,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
               metadata: input.metadata,
               turnIndex: input.turnIndex,
             });
-            const handle = await resumeSessionById(this.engineAccessor, meta.id);
-            if (handle === undefined) throw SDKRpcClientV2.sessionNotFound(meta.id);
-            this.wireSession(handle);
-            return await this.resumedSessionSummary(handle);
+            return await use(meta.id);
           } finally {
             lease.dispose();
           }

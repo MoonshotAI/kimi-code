@@ -33,7 +33,7 @@ const host = vi.hoisted(() => {
     listWorkspaceSkills: vi.fn(),
     createSession: vi.fn(),
     resumeSession: vi.fn(),
-    forkSession: vi.fn(),
+    copySession: vi.fn(),
     deleteSession: vi.fn(async () => undefined),
     auth: {
       status: vi.fn(async () => ({
@@ -409,7 +409,7 @@ describe("Webview RPC boundary (validates requests before host dispatch)", () =>
       updatedAt: 124,
     };
     host.harness.listSessions.mockResolvedValueOnce([source] as never);
-    host.harness.forkSession.mockResolvedValueOnce({ summary: target, close: vi.fn() });
+    host.harness.copySession.mockResolvedValueOnce(target);
 
     const result = await bridge.handle(
       {
@@ -442,7 +442,7 @@ describe("Webview RPC boundary (validates requests before host dispatch)", () =>
       runExclusiveAfterCancelling,
     } as never);
     host.harness.listSessions.mockResolvedValueOnce([source] as never);
-    host.harness.forkSession.mockResolvedValueOnce({ summary: target, close: vi.fn() });
+    host.harness.copySession.mockResolvedValueOnce(target);
 
     const result = await bridge.handle(
       {
@@ -455,15 +455,14 @@ describe("Webview RPC boundary (validates requests before host dispatch)", () =>
 
     expect(result).toEqual({ id: "rpc-1", result: { sessionId: "session-2" } });
     expect(runExclusiveAfterCancelling).toHaveBeenCalledOnce();
-    expect(host.harness.forkSession).toHaveBeenCalledOnce();
+    expect(host.harness.copySession).toHaveBeenCalledOnce();
   });
 
-  it("closes and removes a fork when its baseline cannot be materialized", async () => {
+  it("removes a fork when its baseline cannot be materialized", async () => {
     const source = { id: "session-1", workDir: root, updatedAt: 123 };
     const target = { id: "session-2", workDir: root, updatedAt: 124 };
-    const close = vi.fn(async () => undefined);
     host.harness.listSessions.mockResolvedValueOnce([source] as never);
-    host.harness.forkSession.mockResolvedValueOnce({ summary: target, close });
+    host.harness.copySession.mockResolvedValueOnce(target);
     vi.spyOn(bridge.baselineManager, "materializeToFork").mockRejectedValueOnce(
       new Error("baseline unavailable"),
     );
@@ -479,7 +478,6 @@ describe("Webview RPC boundary (validates requests before host dispatch)", () =>
     );
 
     expect(result).toEqual({ id: "rpc-1", error: "baseline unavailable" });
-    expect(close).toHaveBeenCalledOnce();
     expect(host.harness.deleteSession).toHaveBeenCalledWith("session-2");
     expect(deleteBaseline).toHaveBeenCalledWith("session-2");
   });

@@ -204,29 +204,14 @@ export const sessionHandlers: Record<string, Handler<any, any>> = {
     ) return null;
 
     const forkSettledSession = async () => {
-      const fork = await ctx.harness.forkSession({ id: params.sessionId, turnIndex: params.turnIndex });
-      const targetSummary = fork.summary;
-      if (targetSummary === undefined) {
-        await fork.close();
-        throw new Error("Forked session metadata is unavailable.");
-      }
+      const targetSummary = await ctx.harness.copySession({ id: params.sessionId, turnIndex: params.turnIndex });
 
-      let materializeError: unknown;
       try {
         await ctx.baselineManager.materializeToFork(
           baselineSession(sourceSummary),
           baselineSession(targetSummary),
         );
-      } catch (error) {
-        materializeError = error;
-      }
-
-      try {
-        await fork.close();
-      } catch (error) {
-        ctx.logError("Unable to close a forked session", error);
-      }
-      if (materializeError !== undefined) {
+      } catch (materializeError) {
         await ctx.harness.deleteSession(targetSummary.id).catch((error: unknown) => {
           ctx.logError(`Unable to remove failed fork "${targetSummary.id}"`, error);
         });
