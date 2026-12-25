@@ -650,6 +650,7 @@ export type ChangesCommentLines = string | { readonly from: string; readonly to:
 
 export type ChangesBaseAnswer = 'found' | 'not found';
 
+export type ClickBeforeTyping = 'click the input' | 'click the comment' | 'click the comment three times' | 'nudge the comment';
 export type ChangesCommentPlace = 'line gone' | { readonly path: string; readonly line: string };
 
 export type ChangesWidth = 'narrow' | 'wide';
@@ -833,7 +834,7 @@ interface VerbSignatures {
   expandUnchangedLines(path: string, lines: readonly string[]): Promise<void>;
   startChangesComment(path: string, lines: ChangesCommentLines, text: string): Promise<void>;
   expectChangesComment(text: string, place: ChangesCommentPlace): Promise<void>;
-  sendChangesComment(message: string): Promise<void>;
+  sendChangesComment(message: string, before?: ClickBeforeTyping): Promise<void>;
   compareChangesWith(ref: string, answer: ChangesBaseAnswer): Promise<void>;
   expectChangesKeptAcrossTabs(path: string): Promise<void>;
   refreshChanges(outcome: ChangesFreshness): Promise<void>;

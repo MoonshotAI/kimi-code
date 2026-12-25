@@ -231,7 +231,8 @@ export class AcpSession {
   private readonly agentStartedTurnIds = new Set<number>();
   private readonly compactionPrompts = new Set<CompactionPrompt>();
   private compacting = false;
-  private readonly pendingPromptAborts = new Set<{ aborted: boolean }>();
+  private readonly pendingPromptAborts = new Set<{ aborted: boolean; preparing?: Promise<unknown> }>();
+  private ending = false;
   private readonly subscriptions: IDisposable[] = [];
   private readonly streamAttempts = new Map<string, number>();
   private readonly toolCallStreamArgs = new Map<string, { args: string }>();
@@ -521,6 +522,7 @@ export class AcpSession {
         sessionId: this.sessionId,
         error: error instanceof Error ? error.message : String(error),
       });
+      this.emitWarning('Earlier messages not shown', 'The earlier messages of this session could not be shown here. You can still continue the session.');
       return;
     }
     const updates = projectHistoryToSessionUpdates(this.sessionId, messages, {
@@ -543,16 +545,18 @@ export class AcpSession {
   }
 
   private async withCompactedMessages(history: readonly ContextMessage[]): Promise<readonly ContextMessage[]> {
-    if (!history.some((message) => message.origin?.kind === 'compaction_summary')) return history;
+    if (this.resolveTranscript === undefined || !history.some((message) => message.origin?.kind === 'compaction_summary')) return history;
     try {
-      return (await this.resolveTranscript?.(this.sessionId)) ?? history;
+      const transcript = await this.resolveTranscript(this.sessionId);
+      if (transcript !== undefined) return transcript;
     } catch (error) {
       log.warn('acp: could not read the messages before the compaction', {
         sessionId: this.sessionId,
         error: error instanceof Error ? error.message : String(error),
       });
-      return history;
     }
+    this.emitWarning('Some earlier messages not shown', 'Some earlier messages of this session could not be shown here. You can still continue the session.');
+    return history;
   }
 
   async replayPlan(todos: readonly TodoItem[]): Promise<void> {
@@ -746,14 +750,15 @@ export class AcpSession {
   private async preparePromptContent(
     blocks: readonly ContentBlock[],
   ): Promise<readonly ContentPart[] | undefined> {
-    const pending = { aborted: false };
+    const preparing = materializePromptImageParts(
+      acpBlocksToContentParts(blocks),
+      this.resolveMediaStore?.(this.sessionId),
+    );
+    const pending = { aborted: false, preparing };
     this.pendingPromptAborts.add(pending);
     let content: readonly ContentPart[];
     try {
-      content = await materializePromptImageParts(
-        acpBlocksToContentParts(blocks),
-        this.resolveMediaStore?.(this.sessionId),
-      );
+      content = await preparing;
     } finally {
       this.pendingPromptAborts.delete(pending);
     }
@@ -913,7 +918,7 @@ export class AcpSession {
           }
         },
         (error: unknown) => {
-          if (driver.cancelRequested === true && error instanceof Error && error.name === 'AbortError') {
+          if (this.ending || (driver.cancelRequested === true && error instanceof Error && error.name === 'AbortError')) {
             this.finishDriverTurn(driver, { stopReason: 'cancelled' }, undefined);
             return;
           }
@@ -1471,10 +1476,24 @@ export class AcpSession {
     if (driver?.turnId !== undefined) await this.promptAnswered;
   }
 
-  private cancelPrompt(): void {
+  async prepareToEnd(): Promise<void> {
+    this.ending = true;
+    this.abortPendingPrompts();
+    await Promise.allSettled([...this.pendingPromptAborts].flatMap((pending) => pending.preparing ?? []));
+  }
+
+  keepOpen(): void {
+    this.ending = false;
+  }
+
+  private abortPendingPrompts(): void {
     for (const pending of this.pendingPromptAborts) {
       pending.aborted = true;
     }
+  }
+
+  private cancelPrompt(): void {
+    this.abortPendingPrompts();
     for (const compaction of this.compactionPrompts) {
       compaction.cancelRequested = true;
       this.cancelCompaction(compaction);

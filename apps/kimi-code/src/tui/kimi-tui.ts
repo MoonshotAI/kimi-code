@@ -38,6 +38,7 @@ import {
   type Component,
   type Focusable,
   getCapabilities,
+  isKeyRelease,
   isKittyProtocolActive,
   isViewportTUI,
   Key,
@@ -1423,7 +1424,7 @@ export class KimiTUI {
     this.programResume.clearForExit();
     this.aborted = true;
     const removeForceExitListener = this.state.ui.addInputListener((data) => {
-      if (!matchesKey(data, Key.ctrl('c'))) return undefined;
+      if (isKeyRelease(data) || !matchesKey(data, Key.ctrl('c'))) return undefined;
       this.forceExitDuringShutdown();
       return { consume: true };
     });
