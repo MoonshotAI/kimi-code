@@ -286,10 +286,16 @@ describe('KimiTUI signal handlers', () => {
       SIGHUP: process.listenerCount('SIGHUP'),
     });
     let before: ReturnType<typeof listenerCounts>;
+    const terminalErrorListenerCounts = () => ({
+      stdout: process.stdout.listenerCount('error'),
+      stderr: process.stderr.listenerCount('error'),
+    });
+    let terminalErrorListenersBefore: ReturnType<typeof terminalErrorListenerCounts>;
 
     beforeEach(() => {
       Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
       before = listenerCounts();
+      terminalErrorListenersBefore = terminalErrorListenerCounts();
       const closed = new Promise<void>((resolve) => {
         finishClose = resolve;
       });
@@ -377,6 +383,54 @@ describe('KimiTUI signal handlers', () => {
       expect(countsAtExit).toEqual(before);
       finishClose();
       await stopping;
+    });
+
+    it('keeps swallowing dead-terminal write errors while the exit hook flushes', async () => {
+      const eio = Object.assign(new Error('write EIO'), { code: 'EIO' });
+      const epipe = Object.assign(new Error('write EPIPE'), { code: 'EPIPE' });
+      tui.onExit = vi.fn(async () => {
+        await Promise.resolve();
+        process.stdout.emit('error', eio);
+        process.stderr.emit('error', epipe);
+      });
+
+      const stopping = tui.stop();
+      finishClose();
+
+      await expect(stopping).resolves.toBeUndefined();
+      expect(tui.onExit).toHaveBeenCalledOnce();
+      expect(exitSpy).not.toHaveBeenCalled();
+      expect(terminalErrorListenerCounts()).toEqual(terminalErrorListenersBefore);
+    });
+
+    it('keeps swallowing dead-terminal write errors after a forced quit hands off to the exit hook', async () => {
+      const inputListeners: Array<(data: string) => unknown> = [];
+      vi.spyOn(driver.state.ui, 'addInputListener').mockImplementation((listener) => {
+        inputListeners.push(listener);
+        return () => {};
+      });
+      const eio = Object.assign(new Error('write EIO'), { code: 'EIO' });
+      let exitHook: Promise<void> | undefined;
+      tui.onExit = vi.fn((code?: number) => {
+        exitHook = (async () => {
+          await Promise.resolve();
+          process.stdout.emit('error', eio);
+        })();
+        return code === 130 ? exitHook : Promise.resolve();
+      });
+      const stopping = tui.stop();
+      await vi.waitFor(() => {
+        expect(closeHarness).toHaveBeenCalledOnce();
+      });
+
+      inputListeners.at(-1)?.('\u0003');
+
+      expect(tui.onExit).toHaveBeenCalledWith(130);
+      await expect(exitHook).resolves.toBeUndefined();
+      expect(exitSpy).not.toHaveBeenCalled();
+      finishClose();
+      await stopping;
+      expect(terminalErrorListenerCounts()).toEqual(terminalErrorListenersBefore);
     });
 
     it('drops its handlers once stop() finishes', async () => {
