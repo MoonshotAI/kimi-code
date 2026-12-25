@@ -269,6 +269,8 @@ export default {
     waitingOne: '{name} 在等你',
     waitingOneOther: '{name} 也在等你',
     ofTotal: '{current} / {total}',
+    questionOf: '问题 {current}/{total}',
+    threadOf: '线程 {current}/{total}',
     previous: '上一个问题',
     next: '下一个问题',
     expand: '显示问题',
