@@ -522,6 +522,7 @@ export class AcpSession {
         sessionId: this.sessionId,
         error: error instanceof Error ? error.message : String(error),
       });
+      this.emitWarning('Earlier messages not shown', 'The earlier messages of this session could not be shown here. You can still continue the session.');
       return;
     }
     const updates = projectHistoryToSessionUpdates(this.sessionId, messages, {
@@ -544,16 +545,18 @@ export class AcpSession {
   }
 
   private async withCompactedMessages(history: readonly ContextMessage[]): Promise<readonly ContextMessage[]> {
-    if (!history.some((message) => message.origin?.kind === 'compaction_summary')) return history;
+    if (this.resolveTranscript === undefined || !history.some((message) => message.origin?.kind === 'compaction_summary')) return history;
     try {
-      return (await this.resolveTranscript?.(this.sessionId)) ?? history;
+      const transcript = await this.resolveTranscript(this.sessionId);
+      if (transcript !== undefined) return transcript;
     } catch (error) {
       log.warn('acp: could not read the messages before the compaction', {
         sessionId: this.sessionId,
         error: error instanceof Error ? error.message : String(error),
       });
-      return history;
     }
+    this.emitWarning('Some earlier messages not shown', 'Some earlier messages of this session could not be shown here. You can still continue the session.');
+    return history;
   }
 
   async replayPlan(todos: readonly TodoItem[]): Promise<void> {
