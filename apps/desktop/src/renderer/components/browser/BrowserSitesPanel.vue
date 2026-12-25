@@ -147,6 +147,7 @@ onMounted(() => void refresh());
         <SettingsRow
           v-for="site in visibleSites"
           :key="site.origin"
+          variant="two-line"
           interactive
           :disabled="busy"
           :data-settings-subpage-origin="site.origin"
@@ -155,8 +156,8 @@ onMounted(() => void refresh());
           <div class="browser-sites-origin">
             <span v-for="(segment, index) in splitSearchMatches(site.origin, query)" :key="index" :class="{ 'browser-sites-match': segment.match }">{{ segment.text }}</span>
           </div>
+          <div class="browser-sites-cookies">{{ t('browser.sites.cookies', { count: site.cookieCount }) }}</div>
           <template #trail>
-            <span class="browser-sites-cookies">{{ t('browser.sites.cookies', { count: site.cookieCount }) }}</span>
             <Icon name="chevron-right" size="sm" class="browser-sites-chevron" />
           </template>
         </SettingsRow>
