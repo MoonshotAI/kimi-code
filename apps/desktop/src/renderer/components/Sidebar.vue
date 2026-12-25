@@ -24,7 +24,7 @@ import UpdateIndicator from './UpdateIndicator.vue';
 import DebugMenu from './DebugMenu.vue';
 import UserMenu from './UserMenu.vue';
 import HistoryNavButtons from './window/HistoryNavButtons.vue';
-import { PluginQuickActionsMenu, RcDeviceSwitcher, SessionListPanel, useAnchoredMenu } from '../features';
+import { PluginQuickActionsMenu, RcDeviceSwitcher, SessionListPanel, useAnchoredMenu, useSidebarHighlight } from '../features';
 import { hasCustomTitleBar, hasDesktopBridge, isLinuxDesktop, isMacosDesktop } from '../core/lib';
 import type { WorkspaceView } from '../types';
 import { useVibrancy } from '../composables/useVibrancy';
@@ -141,6 +141,7 @@ const {
 } = useSessionViews();
 const { activeWorkspaceId } = useWorkspaceViews();
 const activeId = computed(() => sessionStore.activeSessionId ?? '');
+const { activeSessionId: highlightedSessionId } = useSidebarHighlight();
 
 const panelRef = ref<InstanceType<typeof SessionListPanel> | null>(null);
 
@@ -617,7 +618,7 @@ function onLogoClick(): void {
       v-if="showSearch"
       :sessions="sessions"
       :workspaces="searchWorkspaces"
-      :active-id="activeId"
+      :active-id="highlightedSessionId"
       @select="onSearchSelectSession"
       @select-workspace="onSearchSelectWorkspace"
       @close="showSearch = false"

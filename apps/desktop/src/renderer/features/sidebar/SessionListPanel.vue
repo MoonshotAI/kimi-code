@@ -41,6 +41,7 @@ import SidebarSectionHeader from './SidebarSectionHeader.vue';
 import SortMenuItems from './SortMenuItems.vue';
 import { useSessionSorting } from './useSessionSorting';
 import { useWorkspaceHoverCard } from './useWorkspaceHoverCard';
+import { useSidebarHighlight } from './useSidebarHighlight';
 import { useWorkspaceRename } from './useWorkspaceRename';
 import {
   scopedActiveSessionId,
@@ -180,7 +181,7 @@ const allGroups = computed(() => sortGroups(workspaceGroups.value));
 const groups = computed(() => sortGroups(unpinnedWorkspaceGroups.value));
 const flatSessions = computed(() => sortSessions(flatSessionRows.value));
 const doneRegularSessions = computed(() => doneSessions.value.filter((s) => !s.projectId));
-const activeId = computed(() => sessionStore.activeSessionId ?? '');
+const { activeSessionId: activeId, activeWorkspaceId: highlightedWorkspaceId } = useSidebarHighlight();
 
 const {
   workspace: hoverWorkspace,
@@ -900,7 +901,7 @@ defineExpose({
         <template #workspace="{ group: g }">
           <WorkspaceGroup
             :group="g"
-            :active-workspace-id="activeWorkspaceId"
+            :active-workspace-id="highlightedWorkspaceId"
             :active-id="groupActiveId(g.workspace.id)"
             :renaming-id="renamingId"
             :rename-value="renameValue"
@@ -1111,7 +1112,7 @@ defineExpose({
             >
               <WorkspaceGroup
                 :group="g"
-                :active-workspace-id="activeWorkspaceId"
+                :active-workspace-id="highlightedWorkspaceId"
                 :active-id="groupActiveId(g.workspace.id)"
                 :renaming-id="renamingId"
                 :rename-value="renameValue"

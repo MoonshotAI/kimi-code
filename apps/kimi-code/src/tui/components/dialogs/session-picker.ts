@@ -30,13 +30,14 @@ import { abbreviateHome } from '#/utils/paths';
 import {
   blankRow,
   indented,
+  ONE_ROW,
   PointerPressTracker,
   showText,
   singleLine as singleLineBlock,
   span,
 } from './dialog-elements';
 import { ElementButtons } from './element-button';
-import { KeyHints } from './key-hints';
+import { HintRow, inlineHint, KeyHints, lineWithHints } from './key-hints';
 
 export type SessionsScope = 'cwd' | 'project' | 'all';
 
@@ -443,7 +444,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
     const head = new Box();
     Object.assign(head.style, { borderTopStyle: 'solid', borderColor: themeColor('primary') });
     const titleText = span('', { color: themeColor('primary'), bold: true });
-    const searchHint = span('  (type to search)', { color: themeColor('textMuted') });
+    const searchHint = inlineHint('  (type to search)', { color: themeColor('textMuted') });
     const title = singleLineBlock('');
     title.append(titleText, searchHint);
     const tabs = new Box();
@@ -478,13 +479,13 @@ export class SessionPickerComponent extends DockSection implements Focusable {
       bodyWidth: 0,
       foot,
       countGap: blankRow(),
-      count: singleLineBlock('', { color: themeColor('textMuted') }),
+      count: new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }),
       deleteGap: blankRow(),
       deleteLine: singleLineBlock(''),
       tabsKey: undefined,
     };
-    head.append(title, tabs, elements.hint.element, resuming, elements.gap, search);
-    foot.append(elements.countGap, elements.count, elements.deleteGap, elements.deleteLine);
+    head.append(lineWithHints(title), tabs, elements.hint.element, resuming, elements.gap, search);
+    foot.append(elements.countGap, elements.count.element, elements.deleteGap, elements.deleteLine);
     this.elements = elements;
     this.updateElements();
     return elements;
@@ -608,8 +609,8 @@ export class SessionPickerComponent extends DockSection implements Focusable {
     const ruleOnly = loading || this.sessions.length === 0 || loadedSessions.length === 0;
     const footer = ruleOnly ? undefined : this.footerText(view.query, view.items.length, loadedSessions.length);
     elements.countGap.hidden = footer === undefined;
-    elements.count.hidden = footer === undefined;
-    elements.count.textContent = footer ?? '';
+    elements.count.element.hidden = footer === undefined;
+    elements.count.text = footer ?? '';
     const deleteState = ruleOnly ? undefined : this.deleteState;
     elements.deleteGap.hidden = deleteState === undefined;
     elements.deleteLine.hidden = deleteState === undefined;
@@ -1157,7 +1158,7 @@ interface SessionPickerElements {
   bodyWidth: number;
   readonly foot: Box;
   readonly countGap: Box;
-  readonly count: TextBlock;
+  readonly count: HintRow;
   readonly deleteGap: Box;
   readonly deleteLine: TextBlock;
   tabsKey: string | undefined;

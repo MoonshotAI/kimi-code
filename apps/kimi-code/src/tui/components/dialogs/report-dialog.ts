@@ -24,6 +24,8 @@ import type { TUIState } from '#/tui/tui-state';
 import { copySelectionWithToast } from '#/tui/utils/copy-selection';
 import { SpinnerTicker } from '#/tui/utils/spinner-ticker';
 
+import { HintRow } from './key-hints';
+
 const TITLE_LEFT = 2;
 const TAB_GAP = 1;
 const MIN_WIDTH = 64;
@@ -86,11 +88,15 @@ export class ReportDialog {
   private readonly dialog = new Dialog();
   private readonly view = new ScrollView();
   private readonly heading = new TextBlock('');
+  private readonly headingRow = new Box();
   private readonly tabs: readonly TextBlock[];
   private readonly tabListeners: (() => void)[] = [];
   private selected: number;
   private pages: readonly (readonly Element[])[] = [];
-  private readonly footer = new TextBlock('');
+  private readonly footer = new HintRow(
+    { color: themeColor('textMuted') },
+    { position: 'absolute', bottom: 0, left: 2 },
+  );
   private readonly closeButton = new TextBlock(' Esc ');
   private readonly actionButton = new TextBlock();
   private readonly actionLabel = new Span('');
@@ -125,14 +131,9 @@ export class ReportDialog {
       scrollbarWidth: 'thin',
       overscrollBehavior: 'contain',
     });
-    Object.assign(this.heading.style, {
-      position: 'absolute',
-      top: 0,
-      left: TITLE_LEFT,
-      color: themeColor('primary'),
-      bold: true,
-      userSelect: 'none',
-    });
+    Object.assign(this.heading.style, { color: themeColor('primary'), bold: true });
+    Object.assign(this.headingRow.style, { position: 'absolute', top: 0, left: TITLE_LEFT, userSelect: 'none' });
+    this.headingRow.append(this.heading);
     if (typeof title === 'string') this.setTitle(title);
     let left = TITLE_LEFT;
     for (const tab of this.tabs) {
@@ -147,13 +148,6 @@ export class ReportDialog {
       userSelect: 'none',
       ...CONTROL,
     });
-    Object.assign(this.footer.style, {
-      position: 'absolute',
-      bottom: 0,
-      left: 2,
-      color: themeColor('textMuted'),
-      userSelect: 'none',
-    });
     const key = new Span('R');
     Object.assign(key.style, { color: themeColor('primary'), bold: true });
     this.actionLabel.style.color = themeColor('text');
@@ -165,8 +159,8 @@ export class ReportDialog {
       userSelect: 'none',
     });
     this.actionButton.hidden = true;
-    const titles = this.tabs.length > 0 ? this.tabs : [this.heading];
-    this.dialog.append(this.view, ...titles, this.closeButton, this.footer, this.actionButton);
+    const titles = this.tabs.length > 0 ? this.tabs : [this.headingRow];
+    this.dialog.append(this.view, ...titles, this.closeButton, this.footer.element, this.actionButton);
     this.listen();
   }
 
@@ -357,8 +351,8 @@ export class ReportDialog {
     let footer = '';
     if (hidden > 0) footer = ` ▼ ${hidden} more · ↑↓ scroll `;
     else if (view.scrollHeight > view.clientHeight) footer = ' ↑↓ scroll ';
-    if (this.footer.textContent !== footer) {
-      this.footer.textContent = footer;
+    if (this.footer.text !== footer) {
+      this.footer.text = footer;
       this.host.requestRender();
     }
   }

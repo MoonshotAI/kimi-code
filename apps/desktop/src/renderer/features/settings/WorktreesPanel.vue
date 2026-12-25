@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Checkbox, Icon, IconButton, Spinner, Tooltip } from '../../ui';
+import { Button, Checkbox, Icon, RefreshIconButton, Spinner, Tooltip } from '../../ui';
 import { WORKTREE_DISK_REMINDER_THRESHOLD_BYTES } from '../../core/lib';
 import { useWorktreeManageDialogs } from '../../client/composables';
 import { track } from '../../client/contracts';
@@ -328,16 +328,13 @@ onBeforeUnmount(() => {
               {{ t('worktreeManage.batchDelete') }}
             </Button>
           </Tooltip>
-          <IconButton
+          <RefreshIconButton
             class="wtp-refresh"
             :label="t('worktreeManage.refresh')"
             :tooltip="t('worktreeManage.refresh')"
-            :disabled="store.refreshingSizes"
+            :loading="store.refreshingSizes"
             @click="refresh"
-          >
-            <Spinner v-if="store.refreshingSizes" size="sm" />
-            <Icon v-else name="refresh" size="md" />
-          </IconButton>
+          />
         </template>
       </div>
     </header>

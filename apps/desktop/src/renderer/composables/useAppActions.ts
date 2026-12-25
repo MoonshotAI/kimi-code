@@ -90,7 +90,7 @@ export function useAppActions(host: AppActionsHost) {
 
   function runAction(id: AppActionId, source: AppActionSource): void {
     const panel = host.panel();
-    if (!panel.panelAllowed.value && isRightPanelAction(id)) return;
+    if (!panel.panelAllowed.value && (isRightPanelAction(id) || id === 'toggleTerminal')) return;
     track('action_invoked', { action: id, source });
     switch (id) {
       case 'openSettings':

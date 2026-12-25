@@ -24,19 +24,20 @@ name: E2E
 # limit. GitHub cancels a job at its limit and then skips the uploads, so every
 # finished case would be lost. Playwright stops by itself instead: the job fails
 # and still uploads the finished cases, the failures and the report.
-# A daytime run that fails in build or any Linux surface posts the failed jobs
-# and cases to Feishu from its own notify job, and posts nothing when they
+# A daytime run that fails in build or any Linux surface posts a short count
+# summary with the run link to Feishu from its own notify job, writes the
+# failed jobs and cases to the run summary, and posts nothing when they
 # pass. It writes no nightly record or scorecard and changes none of the
 # nightly history. main-status.yml watches CI on main pushes only.
 # The Windows jobs run on those pull requests, on manual runs that ask for them
 # and every night, not on main schedules, so a scheduled run does not take
-# another ten runners. They start only after every Linux job has ended, and
+# another eleven runners. They start only after every Linux job has ended, and
 # not at all
 # when one of those failed: the Linux failure has to be fixed first, and the
 # fix needs a new Windows run anyway. Rerunning the failed jobs starts them once
 # Linux passes. Nightly runs and manual runs with the notify input use the
 # windows-nightly job instead. It takes the same steps, waits only for the build
-# and runs whatever Linux shows, so the card always covers both.
+# and runs whatever Linux shows, so the report covers both.
 # A manual run takes the user scenarios on Linux unless its inputs say
 # otherwise: surface and system pick where it runs, cases picks the spec files,
 # and full adds the driver self-tests, plus the engine-random and performance
@@ -54,22 +55,25 @@ name: E2E
 # The macOS Desktop suite took more than an hour in two shards, so it runs in
 # three. In two shards the Web suite ran into its 105-minute limit on a slow
 # machine, and its first shard is the heaviest, so it runs in four.
+# On Windows the Web suite runs in five. Shards hold equal numbers of cases,
+# not equal minutes, and in four the second one took 62 of its 65 minutes.
 # Every night at 04:07 Beijing time the whole suite runs on main. The few
 # minutes past the hour keep it off the top of the hour, when GitHub delays
 # and sometimes drops scheduled runs. If any job does not pass, the notify
-# job posts the failed jobs and cases to the team's Feishu group, with, for
-# each job that did not pass, the commits since the last run on main in which
-# that job passed: an earlier fully passing push run or one of the last
-# fourteen 04:07 nightly runs, whichever is newer.
+# job posts a short count summary and a run link to the team's Feishu group,
+# and writes the failed jobs, cases and, for each job that did not pass, the
+# commits since the last run on main in which that job passed to the run
+# summary: an earlier fully passing push run or one of the last fourteen
+# 04:07 nightly runs, whichever is newer.
 # A job with a failed self-test only counts runs that ran the self-tests.
-# The card first says whether the driver checks can be trusted, then how the
-# user scenarios did, and marks a failed scenario whose verbs also failed their
-# own self-tests on that platform and surface.
-# It asks the person on triage to find the pull request behind them; a passing
-# night posts nothing. On those nights a job whose suite failed reruns its
-# failed cases five times each, three at most and scenarios before
+# The failure details first say whether the driver checks can be trusted,
+# then how the user scenarios did, and mark a failed scenario whose verbs
+# also failed their own self-tests on that platform and surface.
+# The card asks the person on triage to find the pull request behind them;
+# a passing night posts nothing. On those nights a job whose suite failed
+# reruns its failed cases five times each, three at most and scenarios before
 # self-tests, on the same commit and machine,
-# within ten minutes, so the card can say whether a case fails every time or
+# within ten minutes, so the report can say whether a case fails every time or
 # only now and then. The reruns only sort the failures: the job stays failed
 # whatever they show, and retries stay at 0. The job limits leave time for the
 # reruns. A manual run with the notify input does the same. A manual run given
@@ -80,7 +84,7 @@ name: E2E
 # engine's random operation sequences for twenty minutes per protocol. The
 # UTC day selects the weekly rotation, then the run number starts fresh
 # exploration. It shrinks the first failure it finds and replays it three times.
-# Its failures reach the same Feishu card as the surface jobs.
+# Its failures reach the same failure details and Feishu notice as the surface jobs.
 # The perf job runs every night and on full manual runs, never on daytime
 # schedules or pull requests. On one runner it starts the build and the last
 # release on npm in turns, through --version, --print, web and acp, and
@@ -88,7 +92,7 @@ name: E2E
 # with its early ones and reopening it with reopening shorter sessions. It
 # hands every number to the scorecard as nightly-metrics-perf and fails only
 # when one of those ratios crosses its limit, never on a number alone. The
-# card lists it in a part of its own, with the commits since it last passed;
+# run summary lists it in a part of its own, with the commits since it last passed;
 # like the repeat job, it does not count against the green nights.
 # The unit jobs run every night and on manual runs with the notify input. They
 # call unit-tests.yml, which runs the whole Vitest unit suite on six Windows
@@ -110,14 +114,14 @@ name: E2E
 # job runs the same cases with the engine in the main process
 # (E2E_DESKTOP_ENGINE_PROCESS=inline), as the stable build does, so the whole
 # Desktop suite runs in that mode once a week. A case fails the job when any of its three runs fails; the
-# card lists those cases in a part of their own, without the commits since
+# run summary lists those cases in a part of their own, without the commits since
 # the job last passed, because the files differ from night to night. It has
 # no reruns.
 # The unit-coverage job runs every night and on manual runs with the notify
 # input. It calls unit-coverage.yml, which runs the whole Vitest unit suite
 # once on Linux with coverage. The coverage only shows gaps and trends: no
 # target, nothing blocked. Its failed tests do not fail the job either; the
-# job fails only when it writes no coverage. The card lists it with the
+# job fails only when it writes no coverage. The summary lists it with the
 # other unit tests.
 # The code-coverage jobs run every night and on manual runs with the notify
 # input, on Linux only. They run the TUI, ACP and Web scenarios from source,
@@ -143,16 +147,16 @@ name: E2E
 # latest LTS Node, on Windows and, after the macOS E2E jobs, on macOS, every
 # night and on manual runs with the notify or artifacts input.
 # Each unit shard and each release artifact job writes its failed cases where
-# the notify job reads them, and the card lists the unit tests and the release
+# the notify job reads them, and the summary lists the unit tests and the release
 # artifacts in parts of their own, after the E2E and repeat parts.
 # The notify job also scores every night, failed or not. It keeps a record of
 # each nightly run, the jobs and every case, as the nightly-record artifact
 # for ninety days, and reads the records of the last fourteen nightly runs.
-# On the card each failed case says whether it is new, has failed every night
-# it ran for N nights, or fails now and then. The scorecard, with the green
-# nights out of the last fourteen, the pass rates and the metrics the jobs
-# hand in as nightly-metrics-* artifacts, goes into the run summary and the
-# nightly-scorecard artifact, and its first line onto the card.
+# In the failure details each failed case says whether it is new, has failed
+# every night it ran for N nights, or fails now and then. The scorecard, with
+# the green nights out of the last fourteen, the pass rates and the metrics the
+# jobs hand in as nightly-metrics-* artifacts, goes into the run summary and
+# the nightly-scorecard artifact.
 on:
   workflow_dispatch:
     inputs:
@@ -373,10 +377,11 @@ jobs:
               { "surface": "desktop", "shard": 2, "shards": 4 },
               { "surface": "desktop", "shard": 3, "shards": 4 },
               { "surface": "desktop", "shard": 4, "shards": 4 },
-              { "surface": "web", "shard": 1, "shards": 4, "extraProjects": "--project=web-insecure" },
-              { "surface": "web", "shard": 2, "shards": 4, "extraProjects": "--project=web-insecure" },
-              { "surface": "web", "shard": 3, "shards": 4, "extraProjects": "--project=web-insecure" },
-              { "surface": "web", "shard": 4, "shards": 4, "extraProjects": "--project=web-insecure" }
+              { "surface": "web", "shard": 1, "shards": 5, "extraProjects": "--project=web-insecure" },
+              { "surface": "web", "shard": 2, "shards": 5, "extraProjects": "--project=web-insecure" },
+              { "surface": "web", "shard": 3, "shards": 5, "extraProjects": "--project=web-insecure" },
+              { "surface": "web", "shard": 4, "shards": 5, "extraProjects": "--project=web-insecure" },
+              { "surface": "web", "shard": 5, "shards": 5, "extraProjects": "--project=web-insecure" }
             ]
           MACOS_JOBS: |
             [

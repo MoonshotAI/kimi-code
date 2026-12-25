@@ -5,9 +5,10 @@ import type {
   ResumedSessionState,
   ToolCall,
 } from "@moonshot-ai/kimi-code-sdk";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { replaySessionToWebviewEvents } from "../src/runtime/replay-adapter";
+import type { UIStreamEvent } from "../shared/types";
+import { hydrateReplayAttachments, replaySessionToWebviewEvents } from "../src/runtime/replay-adapter";
 
 type ReplayMessage = Extract<AgentReplayRecord, { type: "message" }>["message"];
 
@@ -808,6 +809,43 @@ describe("replay adapter (renders the public SDK resume state for the Webview)",
           event: { type: "ContentPart", payload: { type: "text", text: "child partial" } },
         },
       }),
+    ]);
+  });
+});
+
+describe("hydrateReplayAttachments", () => {
+  it("inlines kimi-file media once per file and leaves other urls untouched", async () => {
+    const events = [
+      {
+        type: "TurnBegin",
+        payload: {
+          user_input: [
+            { type: "image_url", image_url: { url: "kimi-file://f_img", id: "image-1" } },
+            { type: "image_url", image_url: { url: "kimi-file://f_img" } },
+            { type: "video_url", video_url: { url: "kimi-file://f_vid" } },
+            { type: "image_url", image_url: { url: "kimi-file://f_missing" } },
+            { type: "image_url", image_url: { url: "https://example.test/a.png" } },
+          ],
+          turnIndex: 0,
+        },
+        _sessionId: "session-1",
+      },
+    ] as unknown as UIStreamEvent[];
+    const readAttachment = vi.fn(async (fileId: string) => {
+      if (fileId === "f_img") return { data: Buffer.from([1, 2]), mimeType: "image/png", name: "a.png" };
+      if (fileId === "f_vid") return { data: Buffer.from([3]), mimeType: "video/mp4", name: "a.mp4" };
+      return undefined;
+    });
+
+    const hydrated = await hydrateReplayAttachments(events, readAttachment);
+
+    expect(readAttachment.mock.calls.map(([id]) => id)).toEqual(["f_img", "f_vid", "f_missing"]);
+    expect((hydrated[0] as unknown as { payload: { user_input: unknown[] } }).payload.user_input).toEqual([
+      { type: "image_url", image_url: { url: "data:image/png;base64,AQI=", id: "image-1" } },
+      { type: "image_url", image_url: { url: "data:image/png;base64,AQI=" } },
+      { type: "video_url", video_url: { url: "data:video/mp4;base64,Aw==" } },
+      { type: "image_url", image_url: { url: "kimi-file://f_missing" } },
+      { type: "image_url", image_url: { url: "https://example.test/a.png" } },
     ]);
   });
 });
