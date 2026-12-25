@@ -320,6 +320,77 @@ describe('InMemorySkillCatalog prompt rendering', () => {
     expect(rendered).toBe('target=&lt;src/app.ts&gt; raw=&lt;src/app.ts&gt; & notes');
   });
 
+  it.each([
+    ['an amount that looks like a later index', '"budget $5" USD', 'budget $5'],
+    ['an amount that looks like another argument', '"budget $1" USD', 'budget $1'],
+    ['an amount that looks like the same argument', '"budget $0" USD', 'budget $0'],
+    ['an indexed placeholder', '"see $ARGUMENTS[1]" USD', 'see $ARGUMENTS[1]'],
+    ['the raw placeholder', '"all $ARGUMENTS" USD', 'all $ARGUMENTS'],
+    ['the name of another argument', '"pay in $mode" USD', 'pay in $mode'],
+    ['a context placeholder', '"${KIMI_SKILL_DIR} ${KIMI_SESSION_ID}" USD', '${KIMI_SKILL_DIR} ${KIMI_SESSION_ID}'],
+    ['the matched-text pattern', '"budget $&" USD', 'budget $&'],
+    ['a doubled dollar sign', '"budget $$5" USD', 'budget $$5'],
+    ['the text-before pattern', '"budget $`" USD', 'budget $`'],
+    ['the text-after pattern', '"budget $\'" USD', "budget $'"],
+    ['a named-group pattern', '"budget $<name>" USD', 'budget $&lt;name&gt;'],
+    ['a shell variable', '"budget ${PRICE}" USD', 'budget ${PRICE}'],
+    ['a backslash before a dollar sign', String.raw`"budget \$5" USD`, String.raw`budget \$5`],
+  ])('keeps %s inside an argument value as typed in every kind of placeholder', (_what, rawArgs, first) => {
+    for (const slot of ['$0', '$ARGUMENTS[0]', '$target']) {
+      const rendered = new InMemorySkillCatalog().renderSkillPrompt(
+        stubSkill('budget', {
+          dir: '/skills/budget',
+          content: `<result>${slot}</result> mode=$mode`,
+          metadata: { arguments: 'target mode' },
+        }),
+        rawArgs,
+        { sessionId: 'ses_1' },
+      );
+
+      expect(rendered, slot).toBe(`<result>${first}</result> mode=USD`);
+    }
+  });
+
+  it.each([
+    ['budget $5 for $1', 'budget $5 for $1'],
+    ['budget $& and $$5', 'budget $& and $$5'],
+    ['before $` after $\'', 'before $` after $\''],
+    ['$ARGUMENTS and $target in ${KIMI_SKILL_DIR}', '$ARGUMENTS and $target in ${KIMI_SKILL_DIR}'],
+  ])('keeps the raw arguments %j as typed in $ARGUMENTS', (rawArgs, expected) => {
+    const rendered = new InMemorySkillCatalog().renderSkillPrompt(
+      stubSkill('budget', {
+        dir: '/skills/budget',
+        content: '<result>$ARGUMENTS</result>',
+        metadata: { arguments: 'target' },
+      }),
+      rawArgs,
+      { sessionId: 'ses_1' },
+    );
+
+    expect(rendered).toBe(`<result>${expected}</result>`);
+  });
+
+  it('does not append the arguments again when a value equals its own placeholder', () => {
+    const rendered = new InMemorySkillCatalog().renderSkillPrompt(
+      stubSkill('budget', { content: 'value=$0' }),
+      '$0',
+    );
+
+    expect(rendered).toBe('value=$0');
+  });
+
+  it('gives an earlier declared name precedence when two names match at the same place', () => {
+    const rendered = new InMemorySkillCatalog().renderSkillPrompt(
+      stubSkill('budget', {
+        content: 'a=$a-b b=$a-bc',
+        metadata: { arguments: ['a', 'a-b'] },
+      }),
+      'first second',
+    );
+
+    expect(rendered).toBe('a=first-b b=first-bc');
+  });
+
   it('prepends plugin instructions when a skill came from a plugin root', () => {
     const rendered = new InMemorySkillCatalog().renderSkillPrompt(
       stubSkill('brainstorm', {
