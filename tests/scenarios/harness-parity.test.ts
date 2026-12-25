@@ -1,0 +1,242 @@
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+
+import { createServerLogger, startServer, type RunningServer } from '@moonshot-ai/kap-server';
+import { createNormalizer, TIMEOUTS, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
+import { kapNormalizer, type KapFrame, type KapSession } from '@moonshot-ai/testkit/kap';
+import { held, say, write } from '@moonshot-ai/testkit/model';
+import { kapFixtures, type KapFixtures } from '@moonshot-ai/testkit/vitest';
+import { expect, test as base, vi } from 'vitest';
+
+import { httpEntry, startInProcessEntry, waitForInteraction, waitIdle, type EntryWatch, type KapEntry } from './support/entries';
+
+const CONFIG: KimiConfig = { defaultPermissionMode: 'yolo' };
+const GENERATED_ID = /\b([a-z]+)_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/g;
+const MISSING_WORKSPACE = 'wd_missing_000000000000';
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+interface ParityFixtures extends KapFixtures<RunningServer> {
+  readonly entries: readonly KapEntry[];
+}
+
+const test = base.extend<ParityFixtures>({
+  ...kapFixtures({ startServer, createServerLogger, config: CONFIG }),
+  entries: async ({ kap, model }, use) => {
+    const inProcess = await startInProcessEntry(CONFIG);
+    try {
+      await use([httpEntry(kap, model), inProcess]);
+      inProcess.model.verify();
+    } finally {
+      await inProcess.close();
+    }
+  },
+});
+
+interface Ledger {
+  readonly scenarios: readonly { readonly id: string; readonly behavior: string }[];
+  readonly divergences: Readonly<Record<string, string>>;
+}
+
+type RecordStep = (step: string, value: unknown) => void;
+type Scenario = (entry: KapEntry, record: RecordStep) => Promise<void>;
+
+const ledger = JSON.parse(await readFile(new URL('./capabilities/harness.json', import.meta.url), 'utf8')) as Ledger;
+
+async function attempt(entry: KapEntry, run: () => Promise<unknown>): Promise<unknown> {
+  try {
+    return { ok: await run() };
+  } catch (error) {
+    const failure = entry.failure(error);
+    if (failure === undefined) throw error;
+    return { refused: failure };
+  }
+}
+
+const WAIT = { timeout: TIMEOUTS.request, interval: 25 };
+
+async function settled(watch: EntryWatch, turnsEnded: number): Promise<void> {
+  await vi.waitFor(() => {
+    expect(watch.frames().filter((frame) => frame.type === 'turn.ended')).toHaveLength(turnsEnded);
+  }, WAIT);
+}
+
+function sessionShowing(entry: KapEntry, sessionId: string, lastPrompt: string): Promise<KapSession> {
+  return vi.waitFor(async () => {
+    const session = await entry.session(sessionId);
+    expect(session).toMatchObject({ last_prompt: lastPrompt });
+    expect(session.title).not.toBe('');
+    return session;
+  }, WAIT);
+}
+
+function expectOrderedTimes(frames: readonly KapFrame[]): void {
+  const times = frames.map((frame) => String(frame['event_created_at']));
+  for (const time of times) expect(time).toMatch(ISO_TIME);
+  expect(times).toEqual(times.toSorted());
+}
+
+function comparable(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => comparable(item));
+  if (typeof value !== 'object' || value === null) return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => key !== 'debug')
+      .map(([key, entry]) => [key, key === 'usage' && typeof entry === 'object' && entry !== null ? Object.keys(entry).toSorted() : comparable(entry)]),
+  );
+}
+
+function withNamedIds(value: unknown, names: Map<string, string>): unknown {
+  if (typeof value === 'string') {
+    return value.replaceAll(GENERATED_ID, (id, kind: string) => {
+      const name = names.get(id) ?? `<${kind}:${names.size + 1}>`;
+      names.set(id, name);
+      return name;
+    });
+  }
+  if (Array.isArray(value)) return value.map((item) => withNamedIds(item, names));
+  if (typeof value !== 'object' || value === null) return value;
+  return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, withNamedIds(entry, names)]));
+}
+
+function normalized(entry: KapEntry, steps: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const paths = createNormalizer({ paths: { '<root>': entry.home.root }, uuid: false, ulid: false, isoTime: false });
+  const named = withNamedIds(comparable(structuredClone(steps)), new Map());
+  return kapNormalizer()(paths(named)) as Record<string, unknown>;
+}
+
+const scenarios: Readonly<Record<string, Scenario>> = {
+  'create-and-submit': async (entry, record) => {
+    entry.model.script(say(['Hel', 'lo']));
+    const session = await entry.createSession({ cwd: entry.home.workspace, title: 'Parity' });
+    record('created session', session);
+    const watch = await entry.watch(session.id);
+    record('first page', watch.frames());
+    record('receipt', await entry.submit(session.id, 'prompt-1', 'hi'));
+    await waitIdle(entry, session.id);
+    await settled(watch, 1);
+    record('session after the turn', await sessionShowing(entry, session.id, 'hi'));
+    expectOrderedTimes(watch.frames());
+    record('message kinds', watch.frames().map((frame) => frame.type));
+    record('turns', watch.turns());
+    record('prompts after the turn', await entry.prompts(session.id));
+    record('same prompt again', await attempt(entry, () => entry.submit(session.id, 'prompt-1', 'hi')));
+    record('unknown session', await attempt(entry, () => entry.session('missing')));
+    record('unknown workspace', await attempt(entry, () => entry.createSession({ workspace_id: MISSING_WORKSPACE })));
+    record('malformed workspace id', await attempt(entry, () => entry.createSession({ workspace_id: 'missing' })));
+    record('prompt to an unknown session', await attempt(entry, () => entry.submit('missing', 'prompt-1', 'hi')));
+    record('cancel with nothing running', await attempt(entry, () => entry.cancel(session.id)));
+  },
+
+  'queue-and-cancel': async (entry, record) => {
+    entry.model.script(held('first', say('first answer')), say('second answer'));
+    const session = await entry.createSession({ cwd: entry.home.workspace });
+    const watch = await entry.watch(session.id);
+    record('first receipt', await entry.submit(session.id, 'prompt-1', 'first'));
+    const hold = entry.model.hold('first');
+    await hold.reached();
+    try {
+      record('second receipt', await entry.submit(session.id, 'prompt-2', 'second'));
+      record('third receipt', await entry.submit(session.id, 'prompt-3', 'third'));
+      record('queue', await entry.prompts(session.id));
+      record('withdraw the third', await entry.abort(session.id, 'prompt-3'));
+      record('withdraw it again', await attempt(entry, () => entry.abort(session.id, 'prompt-3')));
+      record('queue after withdrawing', await entry.prompts(session.id));
+      record('cancel', await entry.cancel(session.id));
+    } finally {
+      hold.release();
+    }
+    await settled(watch, 2);
+    await waitIdle(entry, session.id);
+    record('session after both turns', await sessionShowing(entry, session.id, 'second'));
+    record('queue after both turns', await entry.prompts(session.id));
+    expectOrderedTimes(watch.frames());
+    record('message kinds', watch.frames().map((frame) => frame.type));
+    record('turns', watch.turns());
+  },
+
+  'view-convergence': async (entry, record) => {
+    const file = join(entry.home.workspace, 'note.txt');
+    entry.model.script(write({ path: file, content: 'kept\n' }), say('Wrote the note.'));
+    const session = await entry.createSession({ cwd: entry.home.workspace });
+    const watch = await entry.watch(session.id);
+    await entry.submit(session.id, 'prompt-1', 'write the note');
+    await waitIdle(entry, session.id);
+    await settled(watch, 1);
+    const late = await entry.watch(session.id);
+    expect(late.frames().map((frame) => frame.type)).toEqual(['turns']);
+    expect(late.turns()).toEqual(watch.turns());
+    expectOrderedTimes(watch.frames());
+    record('turns', watch.turns());
+    record('file', await readFile(file, 'utf8'));
+  },
+
+  interactions: async (entry, record) => {
+    const rejected = join(entry.home.workspace, 'rejected.txt');
+    const approved = join(entry.home.workspace, 'approved.txt');
+    entry.model.script(
+      write({ path: rejected, content: 'no\n' }),
+      say('Left it alone.'),
+      write({ path: approved, content: 'yes\n' }),
+      say('Wrote it.'),
+    );
+    const session = await entry.createSession({ cwd: entry.home.workspace });
+    const watch = await entry.watch(session.id);
+
+    await entry.submit(session.id, 'prompt-1', 'write the first file', { permissionMode: 'manual' });
+    const first = await waitForInteraction(entry, session.id);
+    record('pending approval', await entry.interactions(session.id));
+    record('session while waiting', await sessionShowing(entry, session.id, 'write the first file'));
+    record('answer of the wrong kind', await attempt(entry, () => entry.respond(session.id, first.interaction_id, { kind: 'question', dismissed: true })));
+    record('rejection', await entry.respond(session.id, first.interaction_id, { kind: 'approval', decision: 'rejected', feedback: 'not this one' }));
+    record('answering it again', await attempt(entry, () => entry.respond(session.id, first.interaction_id, { kind: 'approval', decision: 'approved' })));
+    await waitIdle(entry, session.id);
+    record('nothing pending', await entry.interactions(session.id));
+    record('rejected file exists', existsSync(rejected));
+
+    await entry.submit(session.id, 'prompt-2', 'write the second file', { permissionMode: 'manual' });
+    const second = await waitForInteraction(entry, session.id);
+    record('approval', await entry.respond(session.id, second.interaction_id, { kind: 'approval', decision: 'approved' }));
+    await waitIdle(entry, session.id);
+    await settled(watch, 2);
+    record('approved file', await readFile(approved, 'utf8'));
+    record('unknown interaction', await attempt(entry, () => entry.respond(session.id, 'missing', { kind: 'approval', decision: 'approved' })));
+    record('interactions of an unknown session', await attempt(entry, () => entry.interactions('missing')));
+    record('turns', watch.turns());
+  },
+};
+
+test('every scenario in the ledger is compared, and nothing else is', () => {
+  expect(Object.keys(scenarios).toSorted()).toEqual(ledger.scenarios.map((scenario) => scenario.id).toSorted());
+  for (const [key, reason] of Object.entries(ledger.divergences)) {
+    expect(Object.keys(scenarios)).toContain(key.split(':')[0]);
+    expect(reason.trim()).not.toBe('');
+  }
+});
+
+for (const { id, behavior } of ledger.scenarios) {
+  test(`${id}: ${behavior}`, async ({ entries }) => {
+    const transcripts: Record<string, unknown>[] = [];
+    for (const entry of entries) {
+      const steps: Record<string, unknown> = {};
+      const run = scenarios[id];
+      if (run === undefined) throw new Error(`no driver for scenario ${id}`);
+      await run(entry, (step, value) => {
+        steps[step] = value;
+      });
+      transcripts.push(normalized(entry, steps));
+    }
+    const [http = {}, inProcess = {}] = transcripts;
+    const explained = Object.keys(http).filter((step) => ledger.divergences[`${id}:${step}`] !== undefined);
+    const unexplained = (steps: Record<string, unknown>): Record<string, unknown> =>
+      Object.fromEntries(Object.entries(steps).filter(([step]) => !explained.includes(step)));
+    expect(unexplained(inProcess)).toEqual(unexplained(http));
+    expect(Object.keys(inProcess)).toEqual(Object.keys(http));
+    expect(
+      explained.filter((step) => isDeepStrictEqual(inProcess[step], http[step])),
+      'steps that no longer differ and should leave the ledger',
+    ).toEqual([]);
+    expect(Object.keys(ledger.divergences).filter((key) => key.startsWith(`${id}:`))).toEqual(explained.map((step) => `${id}:${step}`));
+  });
+}
