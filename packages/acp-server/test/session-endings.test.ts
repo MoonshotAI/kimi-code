@@ -321,7 +321,7 @@ test('does not fork a working session into an empty one when its history file is
   const files = await readdir(testHome.dataDir, { recursive: true });
   await rm(join(testHome.dataDir, files.find((file) => file.includes(session.id) && basename(file) === 'wire.jsonl')!));
 
-  await expect(client.send('session/fork', { sessionId: session.id, cwd: testHome.workspace })).rejects.toThrow('history file is missing');
+  await expect(client.send('session/fork', { sessionId: session.id, cwd: testHome.workspace })).rejects.toThrow('history file is missing or empty');
   model.hold('answer').release();
   expect(await prompt).toEqual({ stopReason: 'end_turn' });
 });

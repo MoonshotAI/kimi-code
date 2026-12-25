@@ -60,6 +60,11 @@ describe('forking a session while its files are being written', () => {
     await removeDirectory(workDir);
   });
 
+  async function historyFileOf(sessionId: string): Promise<string> {
+    const files = await readdir(homeDir, { recursive: true });
+    return join(homeDir, files.find((file) => file.includes(sessionId) && basename(file) === AGENT_WIRE_RECORD_KEY)!);
+  }
+
   it('forks the session when a temporary file is renamed away between listing the folder and copying it', async () => {
     const sessions = app.accessor.get(ISessionManager);
     await sessions.create({ workDir, sessionId: 'session-source' });
@@ -126,18 +131,25 @@ describe('forking a session while its files are being written', () => {
     expect(removed).toBe(true);
   });
 
+  it('reports an error when the history file of the session is empty', async () => {
+    const sessions = app.accessor.get(ISessionManager);
+    await ensureMainAgent(await sessions.create({ workDir, sessionId: 'session-source' }));
+    await sessions.fork({ sourceSessionId: 'session-source', newSessionId: 'session-before' });
+    await writeFile(await historyFileOf('session-source'), '');
+
+    await expect(sessions.fork({ sourceSessionId: 'session-source', newSessionId: 'session-fork' })).rejects.toThrow('history file is missing or empty');
+  });
+
   it('keeps reporting an error when a session whose history file is already gone is forked again', async () => {
     const sessions = app.accessor.get(ISessionManager);
     await ensureMainAgent(await sessions.create({ workDir, sessionId: 'session-source' }));
     await sessions.fork({ sourceSessionId: 'session-source', newSessionId: 'session-before' });
-    const files = await readdir(homeDir, { recursive: true });
-    const history = files.find((file) => file.includes('session-source') && basename(file) === AGENT_WIRE_RECORD_KEY);
-    await rm(join(homeDir, history!));
+    await rm(await historyFileOf('session-source'));
 
     const fork = () => sessions.fork({ sourceSessionId: 'session-source', newSessionId: 'session-fork' });
 
-    await expect(fork()).rejects.toThrow('history file is missing');
-    await expect(fork()).rejects.toThrow('history file is missing');
+    await expect(fork()).rejects.toThrow('history file is missing or empty');
+    await expect(fork()).rejects.toThrow('history file is missing or empty');
     expect(await app.accessor.get(ISessionIndex).get('session-fork')).toBeUndefined();
   });
 });
