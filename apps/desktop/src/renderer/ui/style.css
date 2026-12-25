@@ -275,7 +275,7 @@ html[data-color-scheme="dark"] {
   --corner-shape-composer: superellipse(1.5);
   /* Menu rows: concentric with the menu frame (--radius-lg minus the 6px hug). */
   --radius-menu-row: var(--radius-sm);
-  --dialog-pad-x: 22px;
+  --dialog-pad-x: 16px;
   /* dropdown menu (Menu/MenuItem) geometry — the trigger-dropdown family,
      distinct from the composer autocomplete rows above: the panel insets its
      items by --menu-pad (3.5px, so border + inset lands on the 4px grid), and

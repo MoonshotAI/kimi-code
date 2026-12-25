@@ -5,11 +5,15 @@
     "apps/desktop/src/renderer/screenshot/screenshot.css": 5
   },
   "raw-chromatic-color": {
+    "apps/desktop/src/renderer/client/composables/usePageTitle.ts": 1,
     "apps/desktop/src/renderer/components/browser-overlay/BrowserOverlayMenu.vue": 1,
     "apps/desktop/src/renderer/components/feedback/assets/checked-option.svg": 1,
     "apps/desktop/src/renderer/components/feedback/assets/drop-media.svg": 2,
     "apps/desktop/src/renderer/components/feedback/assets/like.svg": 1,
     "apps/desktop/src/renderer/components/onboarding/OnboardingWizard.vue": 2,
+    "apps/desktop/src/renderer/markdown/MarkdownLinkStyles.test.ts": 2,
+    "apps/desktop/src/renderer/markdown/lib/codeSelection.test.ts": 14,
+    "apps/desktop/src/renderer/markdown/lib/inlineMath.test.ts": 3,
     "apps/desktop/tests/main/browser/browser-annotations.test.ts": 5,
     "apps/desktop/tests/main/diagnostics/collector.test.ts": 1,
     "apps/desktop/tests/main/fixtures/local-file-probe/site/index.html": 1,
@@ -24,11 +28,6 @@
     "apps/desktop/tests/renderer/screenshot-editor.browser.ts": 15,
     "apps/desktop/tests/renderer/screenshot-loupe.test.ts": 11,
     "apps/desktop/tests/renderer/screenshot-overlay.test.ts": 7,
-    "apps/desktop/tests/renderer/sessionInfoPanel.test.ts": 1,
-    "apps/desktop/src/renderer/client/composables/usePageTitle.ts": 1,
-    "apps/desktop/src/renderer/markdown/MarkdownLinkStyles.test.ts": 2,
-    "apps/desktop/src/renderer/markdown/lib/codeSelection.test.ts": 14,
-    "apps/desktop/src/renderer/markdown/lib/inlineMath.test.ts": 3,
-    "apps/desktop/src/renderer/ui/components/ui/Dialog.vue": 1
+    "apps/desktop/tests/renderer/sessionInfoPanel.test.ts": 1
   }
 }
