@@ -185,12 +185,10 @@ jobs:
       fail-fast: false
       matrix:
         part:
-          - { name: types, run: "pnpm --filter @moonshot-ai/kimi-code --filter @moonshot-ai/kap-server --filter @moonshot-ai/kimi-code-account --filter @moonshot-ai/kimi-code-product run typecheck" }
-          - { name: cli 1, run: "pnpm --filter @moonshot-ai/kimi-code exec vitest run --project cli test/cli test/tui/commands test/native --shard=1/3" }
-          - { name: cli 2, run: "pnpm --filter @moonshot-ai/kimi-code exec vitest run --project cli test/cli test/tui/commands test/native --shard=2/3" }
-          - { name: cli 3, run: "pnpm --filter @moonshot-ai/kimi-code exec vitest run --project cli test/cli test/tui/commands test/native --shard=3/3" }
-          - { name: configs, run: "pnpm --filter @moonshot-ai/kimi-code-product exec vitest run test/client-configs.test.ts test/kimi-services-contract.test.ts" }
-          - { name: meta, run: "pnpm --filter @moonshot-ai/kap-server exec vitest run test/meta.test.ts" }
+          - { name: types and contracts, run: "pnpm --filter @moonshot-ai/kimi-code --filter @moonshot-ai/kap-server --filter @moonshot-ai/klient --filter @moonshot-ai/kimi-code-account --filter @moonshot-ai/kimi-code-product run typecheck && pnpm --filter @moonshot-ai/kimi-code-product exec vitest run test/client-configs.test.ts test/kimi-services-contract.test.ts && pnpm --filter @moonshot-ai/kap-server exec vitest run test/meta.test.ts" }
+          - { name: zod and klient, run: "node scripts/perf-zod-suite.mjs && pnpm --filter @moonshot-ai/klient exec vitest run" }
+          - { name: cli 1, run: "pnpm --filter @moonshot-ai/kimi-code exec vitest run --project cli test/cli test/tui/commands test/native --shard=1/2" }
+          - { name: cli 2, run: "pnpm --filter @moonshot-ai/kimi-code exec vitest run --project cli test/cli test/tui/commands test/native --shard=2/2" }
     env:
       KIMI_SKIP_DESKTOP_PTY_REBUILD: '1'
     steps:

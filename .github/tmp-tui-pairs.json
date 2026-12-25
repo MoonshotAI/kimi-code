@@ -1,3 +1,4 @@
 [
-  { "name": "03-recorded-code-cache", "base": "4e3c6c31ad", "candidate": "e3d82d26a9" }
+  { "name": "03-recorded-code-cache", "base": "4e3c6c31ad", "candidate": "e3d82d26a9" },
+  { "name": "04-lazy-schema-methods", "base": "e3d82d26a9", "candidate": "231c703400" }
 ]
