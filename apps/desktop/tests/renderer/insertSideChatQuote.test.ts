@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { nextTick, ref } from 'vue';
+import { ref } from 'vue';
 import { describe, expect, it, vi } from 'vitest';
 import { insertSideChatQuote } from '../../src/renderer/composables/insertSideChatQuote';
 import type { usePanelTabs } from '../../src/renderer/client/composables';
