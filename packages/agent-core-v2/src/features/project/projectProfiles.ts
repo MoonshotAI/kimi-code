@@ -7,8 +7,8 @@ import {
   skillActiveFor,
 } from '#/app/agentProfileCatalog/profile-shared';
 
-import { PROJECT_SHARED_TOOL_NAMES } from './coordinatorTools';
 import { PROJECT_THREAD_PROFILE } from './projectTypes';
+import { THREAD_PROJECT_TOOL_NAMES } from './threadToolNames';
 
 export const PROJECT_THREAD_TOOLS = [
   'Read',
@@ -29,8 +29,8 @@ export const PROJECT_THREAD_TOOLS = [
   'NotifyUser',
   'Agent',
   'mcp__*',
-  ...PROJECT_SHARED_TOOL_NAMES,
-] as const;
+  ...THREAD_PROJECT_TOOL_NAMES,
+];
 
 const PROJECT_THREAD_ROLE = [
   'You are a dedicated Project Thread Worker operating inside a Tower Project, which spreads work over several threads.',

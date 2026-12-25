@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { AppProjectRole, PutProjectRoleInput } from '@moonshot-ai/app-core/api';
+import type { AppProjectFile, AppProjectRole, PutProjectRoleInput } from '@moonshot-ai/app-core/api';
 import { useConfirmDialog, useProjectPane, type ProjectDetailsPath } from '@moonshot-ai/app-client/composables';
 import { modelsStore, projectsStore } from '@moonshot-ai/app-client/stores';
 import { Button, Spinner } from '@moonshot-ai/app-ui';
@@ -10,7 +10,7 @@ import AssociatedFiles, { type FolderPlace } from './AssociatedFiles.vue';
 import DetailsSection from './DetailsSection.vue';
 import { useDetailsView, type FilesKind } from './detailsView';
 import ProjectEmpty from './empty/ProjectEmpty.vue';
-import { filesAdded, filesMade, type FileItem } from './fileItems';
+import { filesAdded, filesPinned, otherOutputs, type FileItem } from './fileItems';
 import FilesSection from './FilesSection.vue';
 import InstructionsSection from './InstructionsSection.vue';
 import MemoryEditor from './MemoryEditor.vue';
@@ -40,18 +40,27 @@ const loading = computed(() => store.detailLoadingById[props.projectId] === true
 
 const { isFolded, setFolded, viewOf, setView } = useDetailsView(() => props.projectId);
 const added = computed(() => filesAdded(project.value?.files ?? []));
-const made = computed(() => {
+const projectThreads = computed(() => store.threadsFor(project.value?.coordinatorSessionId));
+const made = computed(() => filesPinned(project.value?.pins ?? [], project.value?.files ?? [], projectThreads.value));
+const others = computed(() => {
   const detail = project.value;
   if (detail === undefined) return [];
-  return filesMade(detail.outputs, detail.files, store.threadsFor(detail.coordinatorSessionId), detail.paths.outputsDir);
+  return otherOutputs(detail.outputs, detail.pins, detail.files, projectThreads.value, detail.paths.outputsDir);
 });
+/** Pinned folders and subfolders of outputs/ open like folders of the project. */
+const browsable = computed<AppProjectFile[]>(() => [
+  ...(project.value?.files ?? []),
+  ...[...made.value, ...others.value]
+    .filter((item) => item.kind === 'folder' && item.target !== undefined)
+    .map((item) => ({ id: item.fileId, kind: 'folder' as const, name: item.name, path: item.target!, createdAt: item.at, updatedAt: item.at })),
+]);
 
 type Place = { mode: 'summary' } | { mode: 'all'; kind: FilesKind } | { mode: 'folder'; folder: FolderPlace };
 const { state: pane, openThread } = useProjectPane(toRef(props, 'sessionId'));
 const place = computed<Place>(() => {
   const path = pane.value.detailsPath;
   if (path?.section === 'files-all') return { mode: 'all', kind: path.kind ?? 'files' };
-  if (path?.fileId === undefined || !project.value?.files.some((f) => f.id === path.fileId)) return { mode: 'summary' };
+  if (path?.fileId === undefined || !browsable.value.some((f) => f.id === path.fileId)) return { mode: 'summary' };
   return { mode: 'folder', folder: { fileId: path.fileId, path: path.path ?? '' } };
 });
 const scroller = ref<HTMLElement | null>(null);
@@ -93,6 +102,14 @@ function locateById(fileId: string): void {
 
 async function keepFile(item: FileItem): Promise<void> {
   if (item.target !== undefined && (await keep(item.target))) setFolded('files', false);
+}
+
+async function unpin(pinId: string): Promise<void> {
+  try {
+    await store.unpinFile(props.projectId, pinId);
+  } catch (error) {
+    reportFailure(t, error);
+  }
 }
 
 async function removeFile(fileId: string): Promise<void> {
@@ -227,9 +244,10 @@ watch(
       <AssociatedFiles
         v-if="place.mode !== 'summary'"
         :project-id="projectId"
-        :files="project.files"
+        :files="browsable"
         :added="added"
         :made="made"
+        :others="others"
         :kind="pageKind"
         :view="viewOf(pageKind)"
         :folder="place.mode === 'folder' ? place.folder : undefined"
@@ -242,6 +260,7 @@ watch(
         @locate="locateById"
         @remove="removeFile"
         @keep="keepFile"
+        @unpin="unpin"
         @add="add"
         @drop-items="drop"
       />
@@ -273,6 +292,7 @@ watch(
           kind="made"
           :project-id="projectId"
           :items="made"
+          :others="others.length"
           :view="viewOf('made')"
           :folded="isFolded('made')"
           :tall="tall"
@@ -281,8 +301,10 @@ watch(
           @open="emit('previewFile', $event)"
           @show-all="showAll('made')"
           @open-thread="openThread"
+          @open-folder="goTo({ section: 'files', ...$event })"
           @remove="removeFile"
           @keep="keepFile"
+          @unpin="unpin"
         />
         <DetailsSection
           :title="t('projectDetails.roles.title')"

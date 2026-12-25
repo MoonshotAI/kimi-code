@@ -236,6 +236,8 @@ export default {
     modelSwitchBody: '下一轮会从列表中第一个恢复可用的模型开始。',
     modelRestored: '改回 {name}',
     made: '生成了 {name}',
+    pinned: '固定了 {name}',
+    unpinned: '取消固定了 {name}',
     changed: '修改了 {name}',
     files: '{n} 个文件',
     work: '在线程中工作',

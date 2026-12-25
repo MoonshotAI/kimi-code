@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import type { ToolCall } from '@moonshot-ai/app-core/client/types';
 import { normalizeToolName } from '@moonshot-ai/app-core/lib';
 import ForwardMessageTool from './ForwardMessageTool.vue';
+import PinFilesTool from './PinFilesTool.vue';
 import ProjectFileTool from './ProjectFileTool.vue';
 import ProjectThreadTool from './ProjectThreadTool.vue';
 import RoleWriteTool from './RoleWriteTool.vue';
@@ -19,6 +20,7 @@ const renderer = computed(() => {
     case 'sendmessage': return SendMessageTool;
     case 'turnprogress': return TurnProgressTool;
     case 'wrapup': return WrapUpTool;
+    case 'pinfiles': return PinFilesTool;
     case 'write': return ProjectFileTool;
     case 'rolewrite':
     case 'roledelete': return RoleWriteTool;

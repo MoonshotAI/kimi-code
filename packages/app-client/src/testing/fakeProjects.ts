@@ -463,6 +463,12 @@ export function createFakeProjects(
       changed(projectId, 'files');
       return { deleted: true, fileId };
     },
+    unpinProjectFile: async (projectId, pinId) => {
+      const { detail } = find(projectId);
+      detail.pins = detail.pins.filter((pin) => pin.id !== pinId);
+      changed(projectId, 'outputs');
+      return { unpinned: true, pinId };
+    },
     listProjectFileEntries: async (projectId, fileId, path) => {
       const prefix = path === undefined || path === '' ? '' : `${path}/`;
       return folderNodes(find(projectId), fileId, path)

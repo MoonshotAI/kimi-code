@@ -10,7 +10,7 @@ export default {
   worktreesSearch: 'No worktrees match “{query}”. Search looks at threads and branches.',
   instructions: 'Every thread reads these before it starts. Write down what you would otherwise repeat.',
   files: 'Files here are shared with every thread. Drop some in, or ask the agent to add them.',
-  made: 'Plans, reports and pictures that threads make are collected here, so you don’t have to look for them.',
+  made: 'Threads pin their results here.',
   roles: 'A role gives a thread its own instructions, models and tools, for example to review or to write.',
   memory: 'What the agent learns about this project is noted here, so the next thread already knows it.',
   worktrees:

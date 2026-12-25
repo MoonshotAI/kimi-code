@@ -7,6 +7,7 @@ import {
   Error2,
   ErrorCodes,
   inferMimeType,
+  resolveMadeFile,
   type IProjectStoreService,
   type KimiProjectMeta,
   type ProjectFileEntry,
@@ -66,6 +67,11 @@ export async function openProjectFileContent(
   options: { readonly path?: string; readonly head?: number },
 ): Promise<ProjectFileContent> {
   const subPath = folderSubPath(options.path);
+  const made = await resolveMadeFile(store, meta.id, fileId, subPath);
+  if (made !== undefined) {
+    const label = subPath ?? basename(made.target);
+    return openFile(await insideOf(made.root, made.target, label), basename(made.target), undefined, options.head);
+  }
   if (subPath !== undefined) {
     const folder = requireProjectFolder(meta, fileId);
     const target = await store.resolveFilePath(meta.id, fileId, subPath);

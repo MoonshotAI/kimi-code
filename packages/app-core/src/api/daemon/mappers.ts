@@ -1527,8 +1527,8 @@ export function toAppProjectSummary(wire: WireProjectSummary): AppProjectSummary
 }
 
 export function toAppProjectDetail(wire: WireProjectDetail): AppProjectDetail {
-  const { roles, ...detail } = wire;
-  return { ...camelKeys(detail), roles: roles.map(toAppProjectRole) };
+  const { roles, pins = [], ...detail } = wire;
+  return { ...camelKeys(detail), pins: camelKeys(pins), roles: roles.map(toAppProjectRole) };
 }
 
 export function toAppProjectThread(wire: WireProjectThread): AppProjectThread {

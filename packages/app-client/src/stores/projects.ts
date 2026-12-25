@@ -392,6 +392,11 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     }));
   }
 
+  async function unpinFile(projectId: string, pinId: string): Promise<void> {
+    await getClientApi().unpinProjectFile(projectId, pinId);
+    patchDetail(projectId, ({ pins }) => ({ pins: pins.filter((pin) => pin.id !== pinId) }));
+  }
+
   async function downloadFile(
     projectId: string,
     fileId: string,
@@ -1012,6 +1017,7 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     loadUsage,
     uploadFile,
     deleteFile,
+    unpinFile,
     downloadFile,
     fetchProjectSession,
     createProjectSession,

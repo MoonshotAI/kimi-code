@@ -45,6 +45,7 @@ import { IThreadConfigureTool, ThreadConfigureTool } from './tools/threadConfigu
 import { IThreadCreateTool, ThreadCreateTool } from './tools/threadCreateTool';
 import { IThreadListTool, ThreadListTool } from './tools/threadListTool';
 import { IThreadStopTool, ThreadStopTool } from './tools/threadStopTool';
+import { IPinFilesTool, PinFilesTool } from './tools/pinFilesTool';
 import { ITurnProgressTool, TurnProgressTool } from './tools/turnProgressTool';
 import { IWrapUpTool, WrapUpTool } from './tools/wrapUpTool';
 import { ProjectWorktreeService } from './worktree/projectWorktreeService';
@@ -66,6 +67,11 @@ function isProjectAgent(accessor: ServicesAccessor): boolean {
   if (!isProjectSession(accessor)) return false;
   const scope = accessor.get(IAgentScopeContext);
   return scope.agentId === MAIN_AGENT_ID || scope.meta?.type === 'independent';
+}
+
+/** The main agent of a thread; not its helper agents and not the coordinator. */
+function isProjectThread(accessor: ServicesAccessor): boolean {
+  return isProjectSession(accessor) && accessor.get(IAgentScopeContext).meta?.type === 'independent';
 }
 
 export class ProjectFeature extends Feature {
@@ -152,6 +158,7 @@ export class ProjectFeature extends Feature {
     this.registerProjectTool(ISendMessageTool, SendMessageTool, 'SendMessage', isProjectAgent);
     this.registerProjectTool(ITurnProgressTool, TurnProgressTool, 'TurnProgress', isProjectAgent);
     this.registerProjectTool(IWrapUpTool, WrapUpTool, 'WrapUp', isProjectAgent);
+    this.registerProjectTool(IPinFilesTool, PinFilesTool, 'PinFiles', isProjectThread);
 
     this.contributeProfiles([PROJECT_THREAD_PROFILE_DEF]);
   }

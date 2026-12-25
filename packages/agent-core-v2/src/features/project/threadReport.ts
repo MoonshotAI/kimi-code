@@ -45,6 +45,7 @@ export function formatThreadTurnReport(
   thread: ProjectThreadRecord,
   turn: ThreadTurnEnd,
   recap: string | undefined,
+  pinned: readonly string[] = [],
 ): { readonly summary: string; readonly content: string } {
   const step =
     turn.stepIndex === undefined || turn.stepCount === undefined
@@ -70,6 +71,7 @@ export function formatThreadTurnReport(
   if (recap !== undefined && recap.length > 0) {
     lines.push('', turn.outcome === 'completed' ? recap : `Before that: ${recap}`);
   }
+  if (pinned.length > 0) lines.push('', `Pinned files: ${pinned.join(', ')}`);
   return {
     summary: result.length > 80 ? `${result.slice(0, 77)}...` : result,
     content: lines.join('\n'),

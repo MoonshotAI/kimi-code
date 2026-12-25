@@ -2329,6 +2329,8 @@ export interface KimiWebApi {
     input: { file: Blob; name?: string; note?: string; signal?: AbortSignal },
   ): Promise<AppProjectFile>;
   deleteProjectFile(projectId: string, fileId: string): Promise<{ deleted: true; fileId: string }>;
+  /** Takes a thread's pin away; the file stays. */
+  unpinProjectFile(projectId: string, pinId: string): Promise<{ unpinned: true; pinId: string }>;
   downloadProjectFile(
     projectId: string,
     fileId: string,
@@ -2717,6 +2719,21 @@ export interface AppProjectOutput {
   updatedAt: string;
 }
 
+/** A file or folder that a thread pinned as its result. */
+export interface AppProjectPin {
+  id: string;
+  name: string;
+  path: string;
+  kind: 'file' | 'folder';
+  note?: string;
+  threadId: string;
+  pinnedAt: string;
+  size?: number;
+  mimeType?: string;
+  childCount?: number;
+  missing?: boolean;
+}
+
 export interface AppProjectMemoryEntry {
   file: string;
   isIndex: boolean;
@@ -2839,6 +2856,8 @@ export interface AppProjectDetail extends AppProjectSummary {
   instructions: string;
   memory: AppProjectMemoryEntry[];
   outputs: AppProjectOutput[];
+  /** Newest first. Read through the file routes with the file id `pin:<id>`. */
+  pins: AppProjectPin[];
   roles: AppProjectRole[];
   paths: AppProjectPaths;
 }

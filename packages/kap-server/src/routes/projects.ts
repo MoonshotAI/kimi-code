@@ -17,9 +17,12 @@ import {
   SessionCreated,
   fixedLevelOf,
   isError2,
+  listMadeFolder,
+  listPins,
   resolveProjectModel,
   resumeSessionById,
   thinkingWithin,
+  unpinByUser,
   usableRoleModels,
   type BindAgentInput,
   type ConfigureProjectThreadInput,
@@ -63,6 +66,7 @@ import {
   createSessionThreadResponseSchema,
   deleteProjectFileResponseSchema,
   deleteProjectMemoryResponseSchema,
+  deleteProjectPinResponseSchema,
   deleteProjectRequestSchema,
   deleteProjectResponseSchema,
   deleteProjectRoleResponseSchema,
@@ -83,6 +87,7 @@ import {
   projectIdParamSchema,
   projectMemoryEntrySchema,
   projectMemoryParamSchema,
+  projectPinParamSchema,
   projectRoleParamSchema,
   projectRoleSchema,
   projectSessionActionResponseSchema,
@@ -771,11 +776,13 @@ function registerFileRoutes(app: ProjectsRouteHost, core: Scope): void {
     (req, reply) =>
       answer(req, reply, async () => {
         const project = await requireProject(store(), req.params.project_id);
-        const folder = requireProjectFolder(project, req.params.file_id);
         const path = folderSubPath(req.query.path);
-        const entries = await store().listFileEntries(project.id, folder.id, path);
+        const fileId = req.params.file_id;
+        // Pinned folders and subfolders of outputs/ open like folders of the project.
+        const made = await listMadeFolder(store(), project.id, fileId, path);
+        const entries = made ?? (await store().listFileEntries(project.id, requireProjectFolder(project, fileId).id, path));
         return {
-          file_id: folder.id,
+          file_id: fileId,
           path: path ?? '',
           entries: sortFolderEntries(entries).map(toWireProjectFolderEntry),
         };
@@ -844,6 +851,28 @@ function registerFileRoutes(app: ProjectsRouteHost, core: Scope): void {
       }),
   );
   app.delete(deleteRoute.path, deleteRoute.options, deleteRoute.handler as Parameters<DeleteRouteHost['delete']>[2]);
+
+  const unpinRoute = defineRoute(
+    {
+      method: 'DELETE',
+      path: '/projects/{project_id}/pins/{pin_id}',
+      params: projectPinParamSchema,
+      success: { data: deleteProjectPinResponseSchema },
+      errors: fileErrors,
+      description:
+        'Take away a pin that a thread set. The file stays, and that thread cannot pin it again by itself',
+      tags: ['projects'],
+    },
+    (req, reply) =>
+      answer(req, reply, async () => {
+        const project = await requireProject(store(), req.params.project_id);
+        if (!(await unpinByUser(store(), project.id, req.params.pin_id))) {
+          throw new Error2(ErrorCodes.FILE_NOT_FOUND, `Pin "${req.params.pin_id}" not found`);
+        }
+        return { unpinned: true as const, pin_id: req.params.pin_id };
+      }),
+  );
+  app.delete(unpinRoute.path, unpinRoute.options, unpinRoute.handler as Parameters<DeleteRouteHost['delete']>[2]);
 }
 
 function registerAccessRoutes(app: ProjectsRouteHost, core: Scope): void {
@@ -1349,7 +1378,8 @@ async function detailOf(store: IProjectStoreService, projectId: string, req: Req
   if (snapshot === undefined) {
     throw new Error2(ErrorCodes.PROJECT_NOT_FOUND, `Project "${projectId}" not found`);
   }
-  return toWireProjectDetail(snapshot, await summaryFactsOf(store, snapshot.meta, req));
+  const pins = await listPins(store, projectId).catch(() => []);
+  return toWireProjectDetail(snapshot, await summaryFactsOf(store, snapshot.meta, req), pins);
 }
 
 async function sessionOf(core: Scope, handle: ISessionScopeHandle) {

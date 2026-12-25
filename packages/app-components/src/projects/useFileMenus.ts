@@ -12,6 +12,7 @@ export interface FileActions {
   remove: (fileId: string) => void;
   keep: (item: FileItem) => void;
   openThread: (threadId: string) => void;
+  unpin?: (pinId: string) => void;
 }
 
 export interface FileMenus {
@@ -58,7 +59,11 @@ export function useFileMenus(actions: FileActions): FileMenus {
           separated: item.maker === undefined,
         });
       }
-      list.push({ id: 'remove', icon: 'trash', label: t('projectDetails.files.delete'), danger: true, separated: true });
+      if (item.pinId !== undefined) {
+        list.push({ id: 'unpin', icon: 'unpin', label: t('projectDetails.files.unpin'), separated: true });
+      } else if (!item.outputsFolder) {
+        list.push({ id: 'remove', icon: 'trash', label: t('projectDetails.files.delete'), danger: true, separated: true });
+      }
     } else if (item.top) {
       list.push({ id: 'remove', icon: 'close', label: t('projectDetails.files.remove'), separated: true });
     }
@@ -76,6 +81,7 @@ export function useFileMenus(actions: FileActions): FileMenus {
     else if (id === 'locate') actions.locate(item.fileId);
     else if (id === 'remove') actions.remove(item.fileId);
     else if (id === 'keep') actions.keep(item);
+    else if (id === 'unpin' && item.pinId !== undefined) actions.unpin?.(item.pinId);
     else if (id === 'thread' && item.maker !== undefined) actions.openThread(item.maker.threadId);
     else if (id === 'copy') void copyTextToClipboard(item.target ?? '');
     else if (id === 'show') void showOnDisk(item.target ?? '');

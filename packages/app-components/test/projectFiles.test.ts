@@ -110,16 +110,20 @@ describe('Associated Files in Details', () => {
     const detail = atlasProjectFixture().detail;
     expect([...host.querySelectorAll('.ds.files .ds-fold')].map((el) => el.textContent?.replaceAll(/\s+/g, ' ').trim())).toEqual([
       `Associated Files ${detail.files.length}`,
-      `Made by threads ${detail.outputs.length}`,
+      `Made by threads ${detail.pins.length}`,
     ]);
     expect(names(host)).toHaveLength(4);
     expect(names(host).slice(0, 3)).toEqual(['research', 'screens', 'old-exports']);
     button(host, `Show all ${detail.files.length}`).click();
     await nextTick();
     expect(names(host)).toHaveLength(detail.files.length);
-    button(host, `Made by threads${detail.outputs.length}`).click();
+    button(host, `Made by threads${detail.pins.length}`).click();
     await nextTick();
-    expect(names(host).toSorted()).toEqual(detail.outputs.map((output) => output.name).toSorted());
+    // The pins first, then the other files in outputs/.
+    const shown = names(host).map((title) => title.split('\n')[0]);
+    expect(shown.slice(0, detail.pins.length)).toEqual(detail.pins.map((pin) => pin.name));
+    expect(shown.toSorted()).toEqual(detail.outputs.map((output) => output.name).toSorted());
+    expect(host.textContent).toContain('Other files in outputs/');
     expect(host.querySelector('[aria-label="Add to Associated Files"]')).toBeNull();
     button(host, 'Back to Details').click();
     await nextTick();
@@ -158,29 +162,30 @@ describe('Associated Files in Details', () => {
     expect(names(host)).toHaveLength(4);
   });
 
-  it('names the thread that made a file, opens it, and keeps the file with the ones you added', async () => {
+  it('names the thread that pinned a file, opens it, and keeps the file with the ones you added', async () => {
     const detail = await api.getProject(PROJECT_FIXTURE_ID);
-    const output = detail.outputs.toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0]!;
+    const output = detail.pins[0]!;
     const thread = atlasProjectFixture().threads[0]!;
     scripted.getProject = async () => ({
       ...detail,
-      outputs: detail.outputs.map((entry) => (entry.id === output.id ? { ...entry, threadId: thread.id } : entry)),
+      pins: detail.pins.map((entry) => (entry.id === output.id ? { ...entry, threadId: thread.id } : entry)),
     });
     projectsStore().setSessionThreads(SESSION, [thread]);
     const add = vi.spyOn(projectsStore(), 'addFile').mockResolvedValue(projectFileFixture());
     const host = await open();
-    const tile = (): HTMLElement => item({ querySelector: () => made(host) } as never, output.name);
+    const tile = (): HTMLElement =>
+      [...made(host).querySelectorAll<HTMLElement>('.file-tile')].find((el) => el.title.startsWith(output.name))!;
     expect(tile().querySelector('.dt-main')!.getAttribute('aria-label')).toContain(`Made by ${thread.title}`);
     expect(tile().querySelector('.file-tile-maker')!.textContent).toBe(thread.title);
     await choose(tile(), 'More', 'Open thread');
     expect(projectPaneState(SESSION)).toMatchObject({ threadId: thread.id, view: 'threads' });
     await choose(tile(), 'More', 'Add to Associated Files');
-    const path = `${detail.paths.outputsDir}/${output.path}`;
+    const { path } = output;
     await vi.waitFor(() => expect(add).toHaveBeenCalledWith(PROJECT_FIXTURE_ID, { kind: 'file', path }));
     scripted.getProject = async () => ({ ...detail, files: [...detail.files, projectFileFixture({ id: 'kept', name: output.name, path })] });
     await projectsStore().loadProject(PROJECT_FIXTURE_ID, { background: true });
     await nextTick();
-    expect([...made(host).querySelectorAll('.file-tile')].map((el) => el.getAttribute('title'))).not.toContain(output.name);
+    expect([...made(host).querySelectorAll('.file-tile')].map((el) => el.getAttribute('title')?.split('\n')[0])).not.toContain(output.name);
   });
 
   it('opens a file, and a file inside a folder by its path', async () => {
@@ -287,18 +292,25 @@ describe('Associated Files in Details', () => {
     await vi.waitFor(() => expect(host.textContent).not.toContain('Not found'));
   });
 
-  it('removes a reference at once, but asks before it deletes what a thread made', async () => {
+  it('removes a reference and a pin at once, but asks before it deletes what a thread made', async () => {
     const remove = vi.spyOn(projectsStore(), 'deleteFile');
+    const unpin = vi.spyOn(projectsStore(), 'unpinFile');
     const host = await open();
     const { current, settle } = useConfirmDialog();
     await choose(item(host, 'architecture.md'), 'More', 'Remove');
     await vi.waitFor(() => expect(names(host)).not.toContain('architecture.md'));
     expect(current.value).toBeNull();
-    await choose(made(host).querySelector<HTMLElement>('[title="import-queue-plan.md"]')!, 'More', 'Delete');
-    await vi.waitFor(() => expect(current.value?.title).toBe('Delete “import-queue-plan.md”?'));
+    const pin = atlasProjectFixture().detail.pins[0]!;
+    await choose(made(host).querySelector<HTMLElement>(`[title^="${pin.name}"]`)!, 'More', 'Unpin');
+    await vi.waitFor(() => expect(unpin).toHaveBeenLastCalledWith(PROJECT_FIXTURE_ID, pin.id));
+    expect(current.value).toBeNull();
+    const output = atlasProjectFixture().detail.outputs.find((o) => !atlasProjectFixture().detail.pins.some((p) => p.name === o.name))!;
+    button(host, `Show all ${atlasProjectFixture().detail.outputs.length}`).click();
+    await nextTick();
+    await choose(item(host, output.name), 'More', 'Delete');
+    await vi.waitFor(() => expect(current.value?.title).toBe(`Delete “${output.name}”?`));
     expect(remove).toHaveBeenCalledTimes(1);
     settle(true);
-    const output = atlasProjectFixture().detail.outputs.find((o) => o.name === 'import-queue-plan.md')!;
     await vi.waitFor(() => expect(remove).toHaveBeenLastCalledWith(PROJECT_FIXTURE_ID, output.id));
   });
 });
