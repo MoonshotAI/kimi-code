@@ -366,6 +366,7 @@ function closeOverlay(): void {
 
 const towerViewRef = ref<InstanceType<typeof MobileTowerView> | null>(null);
 const towerMenuId = ref<string | null>(null);
+const towerMenuRestoreFocus = ref(true);
 const towerMenuTarget = computed(() =>
   towerMenuId.value === null ? undefined : projectsStore().projects.find((p) => p.id === towerMenuId.value),
 );
@@ -391,6 +392,7 @@ function openNewTowerProject(): void {
 }
 
 function openTowerMenu(projectId: string): void {
+  towerMenuRestoreFocus.value = true;
   towerMenuId.value = projectId;
 }
 
@@ -400,6 +402,7 @@ function closeTowerMenu(): void {
 
 function onTowerMenuAct(action: 'settings' | 'rename' | 'archive' | 'restore' | 'locate' | 'delete'): void {
   const id = towerMenuId.value;
+  if (action === 'rename') towerMenuRestoreFocus.value = false;
   closeTowerMenu();
   if (!id || !projectShell) return;
   if (action === 'settings') projectShell.openSettings(id);
@@ -750,6 +753,7 @@ defineExpose({ openAddProject });
         class="ms-ws-sheet"
         :model-value="towerMenuId !== null"
         :title="towerMenuTarget?.name ?? ''"
+        :restore-focus-on-close="towerMenuRestoreFocus"
         @update:model-value="(open) => { if (!open) closeTowerMenu(); }"
       >
         <div class="ms-ws-menu" data-testid="mobile-tower-menu">

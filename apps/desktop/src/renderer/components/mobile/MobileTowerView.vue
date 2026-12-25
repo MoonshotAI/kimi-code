@@ -4,8 +4,8 @@ import { useI18n } from 'vue-i18n';
 import { BottomSheet } from '../../features';
 import { Icon, Spinner } from '../../ui';
 import ProjectEmpty from '../../features/projects/empty/ProjectEmpty.vue';
-import TowerProjectCard from '../../features/projects/TowerProjectCard.vue';
 import { PROJECT_ORDER_LABELS, useTowerProjectList } from '../../features/projects/useTowerProjectList';
+import MobileTowerRow from './MobileTowerRow.vue';
 import type { ProjectPageOrder } from '../../client/stores';
 
 const PAGE_ORDERS: readonly ProjectPageOrder[] = ['recent', 'waiting', 'name', 'created'];
@@ -122,26 +122,24 @@ defineExpose({ startRename });
     </div>
 
     <div ref="scroller" class="mtv-scroll" @scroll.passive="onScroll">
-      <ul v-if="shown.length > 0" class="mtv-list">
-        <TowerProjectCard
+      <div v-if="shown.length > 0" class="mtv-list">
+        <MobileTowerRow
           v-for="project in shown"
           :key="project.id"
-          :class="{ 'is-active': project.id === activeProjectId }"
           :project="project"
           :query="query"
           :now="now"
           :waiting="project.waiting"
           :finished="project.finished"
+          :active="project.id === activeProjectId"
           :renaming="renamingId === project.id"
           :menu-open="menuProjectId === project.id"
           @open="emit('open', project.id)"
           @menu="emit('menu', project.id)"
-          @context-menu="emit('menu', project.id)"
-          @start-rename="renamingId = project.id"
           @end-rename="endRename(project.id, $event)"
           @restore="emit('restore', project.id)"
         />
-      </ul>
+      </div>
       <ProjectEmpty
         v-else-if="needle !== ''"
         class="mtv-empty"
@@ -280,35 +278,15 @@ defineExpose({ startRename });
   overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
-  padding: var(--space-1) var(--space-4) var(--space-4);
+  scrollbar-width: none;
+  padding: 2px 20px 20px;
+}
+.mtv-scroll::-webkit-scrollbar {
+  display: none;
 }
 .mtv-list {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.mtv-list :deep(.card) {
-  height: auto;
-  min-height: 136px;
-  background: var(--color-surface-sunken);
-}
-.mtv-list :deep(.card:active):not(.away),
-.mtv-list :deep(.card.is-active):not(.away) {
-  background: var(--color-hover);
-}
-.mtv-list :deep(.acts) {
-  top: 6px;
-  right: 6px;
-}
-.mtv-list :deep(.acts .ui-icon-button) {
-  width: 40px;
-  height: 40px;
-}
-.mtv-list :deep(.goal) {
-  min-height: 19px;
 }
 .mtv-state {
   display: flex;
@@ -347,8 +325,8 @@ defineExpose({ startRename });
   gap: var(--space-2);
   width: 100%;
   min-height: 44px;
-  margin-top: var(--space-3);
-  padding: 0 var(--space-3);
+  margin-top: var(--space-2);
+  padding: 0;
   border: none;
   border-radius: var(--radius-lg);
   background: transparent;
@@ -389,7 +367,10 @@ defineExpose({ startRename });
   padding: var(--space-1) var(--space-3) var(--space-2);
 }
 .mtv--compact .mtv-scroll {
-  padding: var(--space-1) var(--space-3) calc(var(--space-3) + var(--safe-bottom, 0px));
+  padding: 2px 12px calc(var(--space-4) + var(--safe-bottom, 0px));
+}
+.mtv--compact .mtv-subhead {
+  padding-right: var(--space-3);
 }
 .mtv--compact .mtv-empty {
   min-height: 240px;
