@@ -1197,6 +1197,26 @@ describe('ChangesPanel', () => {
     expect(file().querySelector('[aria-expanded="true"]')).not.toBeNull();
   });
 
+  it('selects the first found file again when the user types on after moving down', async () => {
+    const el = mountPanel();
+    await flush();
+    const input = el.querySelector<HTMLInputElement>('.ctb-jump input')!;
+    const type = async (text: string) => {
+      input.value = text;
+      input.dispatchEvent(new Event('input'));
+      await flush();
+    };
+    const selected = () => [...el.querySelectorAll('.ctb-qi')].map((item) => item.getAttribute('aria-selected'));
+    input.focus();
+    await type('gitS');
+    expect(selected()).toEqual(['true', 'false']);
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }));
+    await flush();
+    expect(selected()).toEqual(['false', 'true']);
+    await type('gitSe');
+    expect(selected()).toEqual(['true', 'false']);
+  });
+
   it('opens a file of the list in the chosen application', async () => {
     const open = vi.fn(async () => {});
     const el = mountPanel(4, {}, { catalog: async () => [{ id: 'zed', label: 'Zed' }], icon: () => undefined, open });
