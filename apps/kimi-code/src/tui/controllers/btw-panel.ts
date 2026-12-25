@@ -6,6 +6,8 @@ import type {
 } from '@moonshot-ai/kimi-code-sdk';
 import { Spacer } from '@moonshot-ai/pi-tui';
 
+import { t } from '#/tui/i18n';
+
 import { extractKeyArgumentDetail } from '../components/messages/tool-call';
 import { chipText } from '../components/messages/tool-renderers/chip';
 import {
@@ -280,7 +282,7 @@ export class BtwPanelController {
     this.toolCallsByAgentId.set(agentId, []);
     const session = this.host.session;
     if (session === undefined) {
-      panel.markFailed(NO_ACTIVE_SESSION_MESSAGE);
+      panel.markFailed(t(NO_ACTIVE_SESSION_MESSAGE));
       this.host.state.ui.requestRender();
       return;
     }

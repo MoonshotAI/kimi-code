@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 
 import type { FileMeta, KimiHarness, Session } from '@moonshot-ai/kimi-code-sdk';
 
+import { t } from '#/tui/i18n';
 import {
   ClipboardMediaError,
   readClipboardMedia,
@@ -236,7 +237,7 @@ export class EditorKeyboardController {
       if (this.editor.getText().length > 0) {
         this.editor.setText('');
       }
-      this.armPendingExit('ctrl-c', CTRL_C_HINT);
+      this.armPendingExit('ctrl-c', t(CTRL_C_HINT));
     };
 
     editor.onCtrlD = () => {
@@ -245,7 +246,7 @@ export class EditorKeyboardController {
         void host.requestExit();
         return;
       }
-      this.armPendingExit('ctrl-d', CTRL_D_HINT);
+      this.armPendingExit('ctrl-d', t(CTRL_D_HINT));
     };
 
     editor.onEscape = () => {
@@ -358,7 +359,7 @@ export class EditorKeyboardController {
           ...(extraction?.imageAttachmentIds ?? []),
           ...(extraction?.videoAttachmentIds ?? []),
         ]);
-        host.showError(LLM_NOT_SET_MESSAGE);
+        host.showError(t(LLM_NOT_SET_MESSAGE));
         return;
       }
       if (extraction !== undefined) {

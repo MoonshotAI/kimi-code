@@ -18,6 +18,7 @@ import {
   type DockPart,
 } from '#/tui/components/chrome/dock-section';
 import { CURRENT_MARK, SELECT_POINTER } from '#/tui/constant/symbols';
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import {
   focusOnUnfocusedMouse,
@@ -410,7 +411,7 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
           : currentTheme.fg('text', truncatedName)) + namePad;
       line += '  ' + currentTheme.fg('textMuted', choice.provider);
       if (isCurrent) {
-        line += ' ' + currentTheme.fg('success', CURRENT_MARK);
+        line += ' ' + currentTheme.fg('success', t(CURRENT_MARK));
       }
       lines.push(line);
       regions.push({ start: row, end: lines.length, index: i });

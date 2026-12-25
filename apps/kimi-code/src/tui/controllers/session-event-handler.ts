@@ -79,6 +79,7 @@ import {
   type McpServerStatusSnapshot,
   selectMcpStartupStatusRows,
 } from '../utils/mcp-server-status';
+import { t } from '#/tui/i18n';
 import { openUrl } from '#/utils/open-url';
 import { currentTheme } from '#/tui/theme';
 import type { ColorToken } from '#/tui/theme';
@@ -462,7 +463,7 @@ export class SessionEventHandler {
   ): void {
     if (this.host.settlePromptBeforeTurn?.(event.promptId) !== true) return;
     this.host.releaseSteerDelivery?.(event.promptId);
-    this.host.showStatus(TURN_INTERRUPTED_BY_USER_NOTICE, 'error');
+    this.host.showStatus(t(TURN_INTERRUPTED_BY_USER_NOTICE), 'error');
     this.host.streamingUI.settlePromptWithoutTurn(sendQueued);
   }
 
@@ -478,12 +479,12 @@ export class SessionEventHandler {
     if (event.reason === 'failed' && promptIds !== undefined && promptIds.length > 0) {
       const message = event.error?.message ?? 'Prompt hook failed';
       this.host.programStatus?.failRequest(message);
-      this.host.showStatus(`${ERROR_STATUS_PREFIX}${message}`, 'error');
+      this.host.showStatus(`${t(ERROR_STATUS_PREFIX)}${message}`, 'error');
       return;
     }
     if (event.reason !== 'blocked' || promptIds?.length === 0) return;
     this.host.programStatus?.failRequest(event.error?.message ?? 'Turn blocked by a prompt hook');
-    this.host.showStatus(PROMPT_HOOK_BLOCKED_TURN_STOPPED_NOTICE, 'error');
+    this.host.showStatus(t(PROMPT_HOOK_BLOCKED_TURN_STOPPED_NOTICE), 'error');
   }
 
   private handleTurnEnd(event: TurnEndedEvent, sendQueued: (item: QueuedMessage) => void): void {
@@ -496,7 +497,7 @@ export class SessionEventHandler {
     }
     this.subAgentEventHandler.dropForegroundOnlyActivityRecords();
     if (event.reason === 'failed' && event.error?.code === 'provider.filtered') {
-      this.host.showStatus(PROVIDER_FILTERED_TURN_STOPPED_NOTICE, 'error');
+      this.host.showStatus(t(PROVIDER_FILTERED_TURN_STOPPED_NOTICE), 'error');
     }
     this.settleUnrecordedPrompts(event);
     this.host.streamingUI.resetToolUi();
@@ -656,7 +657,7 @@ export class SessionEventHandler {
     if (reason === 'aborted' || reason === undefined || reason === '') {
       this.markActiveAgentSwarmsCancelled();
       if (event.message === undefined || event.message === '') {
-        this.host.showStatus(TURN_INTERRUPTED_BY_USER_NOTICE, 'error');
+        this.host.showStatus(t(TURN_INTERRUPTED_BY_USER_NOTICE), 'error');
       } else {
         this.host.showError(event.message);
       }
@@ -1133,7 +1134,7 @@ export class SessionEventHandler {
     }
     if (event.code === OAUTH_LOGIN_REQUIRED_CODE) {
       this.host.programStatus?.setAuthRequired(true);
-      this.host.showError(OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE);
+      this.host.showError(t(OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE));
       return;
     }
     this.host.showError(formatErrorPayload(event));

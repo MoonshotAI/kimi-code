@@ -17,6 +17,7 @@ import {
 import { CTRL_C_HINT, CTRL_D_HINT, EXIT_CONFIRM_WINDOW_MS } from '#/tui/constant/exit-confirm';
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
 import { OSC11_QUERY } from '#/tui/constant/terminal';
+import { t } from '#/tui/i18n';
 import { getBuiltInPalette, type ResolvedTheme } from '#/tui/theme/colors';
 import { parseOsc11BackgroundTheme } from '#/tui/theme/terminal-background';
 import { currentTheme } from '#/tui/theme/theme';
@@ -291,7 +292,7 @@ export class EarlyInput {
       return;
     }
     this.withdraw();
-    process.stdout.write(`${' '.repeat(CHROME_GUTTER)}Bye!\n`);
+    process.stdout.write(`${' '.repeat(CHROME_GUTTER)}${t({ en: 'Bye!', zh: '再见！' })}\n`);
     process.exit(0);
   }
 
@@ -305,10 +306,10 @@ export class EarlyInput {
       this.pendingExit === undefined
         ? this.echoing
           ? ''
-          : 'Preparing Kimi Code…'
+          : t({ en: 'Preparing Kimi Code…', zh: '正在启动 Kimi Code…' })
         : this.pendingExit === 'ctrl-c'
-          ? CTRL_C_HINT
-          : CTRL_D_HINT;
+          ? t(CTRL_C_HINT)
+          : t(CTRL_D_HINT);
     return text === '' ? '' : `${' '.repeat(CHROME_GUTTER)}${currentTheme.fg('textMuted', text)}`;
   }
 

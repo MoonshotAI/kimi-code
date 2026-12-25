@@ -1,6 +1,7 @@
 import type { KimiConfig } from '@moonshot-ai/kimi-code-sdk';
 import { isViewportTUI } from '@moonshot-ai/pi-tui';
 
+import { t } from '#/tui/i18n';
 import { currentTheme, lightColors } from '#/tui/theme';
 import {
   DEFAULT_MARKDOWN_CONFIG,
@@ -106,7 +107,7 @@ export async function applyReloadedTuiConfig(
     applyNonSwitchedUpdates();
   }
   if (switchResult.status === 'blocked') {
-    host.showNotice(TUI_MODE_SWITCH_BLOCKED_NOTICE);
+    host.showNotice(t(TUI_MODE_SWITCH_BLOCKED_NOTICE));
   }
 }
 

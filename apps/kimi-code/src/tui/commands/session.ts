@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { DEFAULT_INIT_PROMPT } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { detectInstallSource } from '#/cli/update/source';
+import { t } from '#/tui/i18n';
 import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
 import { detectShellEnvironment } from '#/utils/process/shell-env';
 import { resumeInDirectoryCommand } from '#/utils/resume-command';
@@ -48,7 +49,7 @@ export async function handleTitleCommand(host: SlashCommandHost, args: string): 
 export async function handleForkCommand(host: SlashCommandHost, _args: string): Promise<void> {
   const session = host.session;
   if (session === undefined) {
-    host.showError(NO_ACTIVE_SESSION_MESSAGE);
+    host.showError(t(NO_ACTIVE_SESSION_MESSAGE));
     return;
   }
 
@@ -87,7 +88,7 @@ export async function handleForkCommand(host: SlashCommandHost, _args: string): 
 export async function handleExportMdCommand(host: SlashCommandHost, args: string): Promise<void> {
   const session = host.session;
   if (session === undefined) {
-    host.showError(NO_ACTIVE_SESSION_MESSAGE);
+    host.showError(t(NO_ACTIVE_SESSION_MESSAGE));
     return;
   }
 
@@ -130,7 +131,7 @@ export async function handleExportMdCommand(host: SlashCommandHost, args: string
 export async function handleExportDebugZipCommand(host: SlashCommandHost): Promise<void> {
   const session = host.session;
   if (session === undefined) {
-    host.showError(NO_ACTIVE_SESSION_MESSAGE);
+    host.showError(t(NO_ACTIVE_SESSION_MESSAGE));
     return;
   }
 
@@ -155,7 +156,7 @@ export async function handleExportDebugZipCommand(host: SlashCommandHost): Promi
 export async function handleInitCommand(host: SlashCommandHost): Promise<void> {
   const session = host.session;
   if (host.state.appState.model.trim().length === 0 || session === undefined) {
-    host.showError(LLM_NOT_SET_MESSAGE);
+    host.showError(t(LLM_NOT_SET_MESSAGE));
     return;
   }
   if (hasUnavailableSessionModel(host)) return;

@@ -128,6 +128,7 @@ export function danceWelcomeColors(logo: readonly [string, string], title: strin
 
 export function renderDanceWelcomeHeader(
   logo: readonly [string, string],
+  title: string,
   textWidth: number,
   rightRow1: string,
 ): string[] {
@@ -136,7 +137,7 @@ export function renderDanceWelcomeHeader(
   const logoWidth = Math.max(...logo.map((row) => visibleWidth(row)));
   const gap = '  ';
   const rightRow0 = truncateToWidth(
-    rainbowText('Welcome to Kimi Code!', palette, phase + WELCOME_TITLE_OFFSET, true),
+    rainbowText(title, palette, phase + WELCOME_TITLE_OFFSET, true),
     textWidth,
     '…',
   );

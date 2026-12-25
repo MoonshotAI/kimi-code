@@ -1,5 +1,7 @@
 import { ErrorCodes, isKimiError, type PermissionMode } from '@moonshot-ai/kimi-code-sdk/lite';
 
+import { t } from '#/tui/i18n';
+
 import {
   GoalStartPermissionPromptComponent,
   type GoalStartPermissionChoice,
@@ -352,7 +354,7 @@ export async function createGoal(
   options: GoalStartOptions = {},
 ): Promise<boolean> {
   if (host.state.appState.model.trim().length === 0 || host.session === undefined) {
-    host.showError(LLM_NOT_SET_MESSAGE);
+    host.showError(t(LLM_NOT_SET_MESSAGE));
     return false;
   }
 
@@ -423,8 +425,8 @@ async function startGoalWithPermission(
     return;
   }
   if (switched) {
-    host.showNotice(`Permission mode: ${PERMISSION_MODE_DISPLAY_NAMES[choice]}`);
-    host.showStatus(PERMISSION_MODE_DESCRIPTIONS[choice], 'warning');
+    host.showNotice(`Permission mode: ${t(PERMISSION_MODE_DISPLAY_NAMES[choice])}`);
+    host.showStatus(t(PERMISSION_MODE_DESCRIPTIONS[choice]), 'warning');
   }
 }
 
@@ -491,7 +493,7 @@ async function pauseGoal(host: SlashCommandHost): Promise<void> {
 
 async function resumeGoal(host: SlashCommandHost): Promise<void> {
   if (host.state.appState.model.trim().length === 0 || host.session === undefined) {
-    host.showError(LLM_NOT_SET_MESSAGE);
+    host.showError(t(LLM_NOT_SET_MESSAGE));
     return;
   }
 

@@ -21,6 +21,7 @@ import {
 } from '@moonshot-ai/pi-tui';
 import { TextControl } from '@moonshot-ai/pi-tui/dom';
 
+import { t } from '#/tui/i18n';
 import { clipboard } from '#/utils/clipboard/clipboard-native';
 import { openUrl } from '#/utils/open-url';
 
@@ -108,7 +109,7 @@ export function createInteractiveTui(options: InteractiveTuiOptions): ActiveTuiR
         ? new TuiDomScreen(options.terminal, { ...fullscreenOptions, colorMode: CHALK_COLOR_MODES[chalk.level] })
         : new TuiAltScreen(options.terminal, undefined, undefined, {
             ...fullscreenOptions,
-            scrollToEndIndicator: () => currentTheme.fg('primary', JUMP_TO_BOTTOM_LABEL),
+            scrollToEndIndicator: () => currentTheme.fg('primary', t(JUMP_TO_BOTTOM_LABEL)),
           });
     return screen;
   }

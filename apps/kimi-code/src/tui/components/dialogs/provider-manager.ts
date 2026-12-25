@@ -15,6 +15,7 @@ import { Box, Span, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 
 import { DEFAULT_OAUTH_PROVIDER_NAME } from '#/constant/app';
 import { CURRENT_MARK, SELECT_POINTER } from '#/tui/constant/symbols';
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 import { printableChar } from '#/tui/utils/printable-key';
@@ -430,7 +431,13 @@ function rowElements(row: Row): RowElements {
   head.style.flexDirection = 'row';
   head.append(labelCell);
   if (row.kind === 'source' && row.hasActive) {
-    head.append(singleLine(` ${CURRENT_MARK}`, { color: themeColor('success'), flexShrink: 0, userSelect: 'none' }));
+    head.append(
+      singleLine(` ${t(CURRENT_MARK)}`, {
+        color: themeColor('success'),
+        flexShrink: 0,
+        userSelect: 'none',
+      }),
+    );
   }
   const element = new Box();
   element.append(head);
@@ -457,7 +464,7 @@ function renderRow(
         : currentTheme.fg('text', text);
 
   const isActive = row.kind === 'source' && row.hasActive;
-  const marker = isActive ? ` ${CURRENT_MARK}` : '';
+  const marker = isActive ? ` ${t(CURRENT_MARK)}` : '';
 
   const labelWidth = Math.max(0, width - 4 - visibleWidth(marker));
   const labelText = truncateToWidth(row.label, labelWidth, '…');

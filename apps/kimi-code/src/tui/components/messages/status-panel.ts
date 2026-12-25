@@ -7,6 +7,7 @@ import {
 } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { PRODUCT_NAME } from '#/constant/app';
+import { t } from '#/tui/i18n';
 import type { ManagedWorkspaceSummary } from '#/tui/types';
 import { PERMISSION_MODE_DISPLAY_NAMES } from '#/tui/utils/permission-mode';
 import { formatTokenCount, safeUsageRatio, usagePercent } from '#/utils/usage/usage-format';
@@ -107,7 +108,7 @@ export function statusFieldRows(options: StatusReportOptions): FieldRow[] {
     }
   }
   rows.push(
-    { label: 'Permissions', value: PERMISSION_MODE_DISPLAY_NAMES[permission] },
+    { label: 'Permissions', value: t(PERMISSION_MODE_DISPLAY_NAMES[permission]) },
     { label: 'Plan mode', value: planMode ? 'on' : 'off' },
   );
   if (options.towerAvailable) {

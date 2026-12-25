@@ -15,8 +15,10 @@ import {
   SURVEY_OPTION_GAP,
   SURVEY_OPTION_LABELS,
   SURVEY_QUESTION,
+  surveyOptionsWidth,
 } from '../../constant/survey';
 
+import { t } from '../../i18n';
 import { currentTheme } from '../../theme';
 import { singleLine, span } from '../dialogs/dialog-elements';
 import { ElementButtons } from '../dialogs/element-button';
@@ -37,6 +39,7 @@ export interface SurveyPanelActions {
 interface SurveyElements {
   readonly root: Box;
   readonly title: Box;
+  readonly question: TextBlock;
   readonly options: Box;
   readonly labels: readonly Span[];
   readonly status: Box;
@@ -56,10 +59,6 @@ const RESPONSE_LABELS: Record<RatingResponse, string> = {
 };
 const THANKS = 'Thanks for your feedback!';
 const UNDO = '[escape: undo]';
-const OPTIONS_ROW_WIDTH =
-  OPTION_INDENT.length +
-  SURVEY_OPTION_LABELS.reduce((total, label) => total + label.length, 0) +
-  SURVEY_OPTION_GAP * (SURVEY_OPTION_LABELS.length - 1);
 const OPTION_COLOR = themeColor('text');
 const HOVERED_OPTION_COLOR = themeColor('textStrong');
 const HOVERED_OPTION_BACKGROUND = themeColor('border');
@@ -76,7 +75,9 @@ export class SurveyPanelComponent implements Component, DomComponent {
     private readonly actions?: SurveyPanelActions,
   ) {}
 
-  invalidate(): void {}
+  invalidate(): void {
+    this.synced = [];
+  }
 
   [DOM_ELEMENT](): Box {
     return this.ensureElements().root;
@@ -102,13 +103,13 @@ export class SurveyPanelComponent implements Component, DomComponent {
     };
     const title = new Box();
     title.style.flexDirection = 'row';
-    const question = new TextBlock(SURVEY_QUESTION);
+    const question = new TextBlock('');
     Object.assign(question.style, { color: themeColor('textStrong'), bold: true, flexGrow: 1, flexShrink: 1 });
     title.append(dot(), question);
     const options = new Box();
     options.style.paddingLeft = OPTION_INDENT.length;
-    const labels = SURVEY_OPTION_LABELS.map((label, index) => {
-      const text = span(label, { color: OPTION_COLOR });
+    const labels = SURVEY_OPTION_LABELS.map((_, index) => {
+      const text = span('', { color: OPTION_COLOR });
       const block = singleLine('', { flexShrink: 0 });
       block.append(text);
       const cell = new Box();
@@ -128,7 +129,17 @@ export class SurveyPanelComponent implements Component, DomComponent {
     status.append(statusText, undo);
     const root = new Box();
     root.append(title, options, status);
-    this.elements = { root, title, options, labels, status, statusText, statusLabel, undo };
+    this.elements = {
+      root,
+      title,
+      question,
+      options,
+      labels,
+      status,
+      statusText,
+      statusLabel,
+      undo,
+    };
     this.updateElements(this.elements);
     return this.elements;
   }
@@ -137,8 +148,9 @@ export class SurveyPanelComponent implements Component, DomComponent {
     const { phase } = this.view;
     const width = elements.root.getBoundingClientRect().width;
     elements.title.hidden = phase !== 'open';
+    elements.question.textContent = t(SURVEY_QUESTION);
     elements.status.hidden = phase === 'open';
-    const row = width === 0 || width >= OPTIONS_ROW_WIDTH;
+    const row = width === 0 || width >= OPTION_INDENT.length + surveyOptionsWidth();
     elements.options.hidden = phase !== 'open' || (!row && width < SURVEY_MIN_OPTIONS_WIDTH);
     Object.assign(elements.options.style, {
       flexDirection: row ? 'row' : 'column',
@@ -148,6 +160,7 @@ export class SurveyPanelComponent implements Component, DomComponent {
       const button = this.buttons.get(String(index));
       if (button !== undefined) button.disabled = phase !== 'open';
       const hovered = this.view.hoverIndex === index;
+      label.textContent = t(SURVEY_OPTION_LABELS[index]!);
       Object.assign(label.style, {
         color: hovered ? HOVERED_OPTION_COLOR : OPTION_COLOR,
         backgroundColor: hovered ? HOVERED_OPTION_BACKGROUND : undefined,
@@ -182,7 +195,7 @@ export class SurveyPanelComponent implements Component, DomComponent {
   }
 
   private renderOpen(width: number): string[] {
-    const title = wrapTextWithAnsi(SURVEY_QUESTION, Math.max(1, width - DOT_PREFIX_WIDTH)).map(
+    const title = wrapTextWithAnsi(t(SURVEY_QUESTION), Math.max(1, width - DOT_PREFIX_WIDTH)).map(
       (line, index) =>
         (index === 0 ? this.dotPrefix() : ' '.repeat(DOT_PREFIX_WIDTH)) +
         currentTheme.boldFg('textStrong', line),
@@ -209,13 +222,13 @@ export class SurveyPanelComponent implements Component, DomComponent {
   }
 
   private styledOptions(): string {
-    return SURVEY_OPTION_LABELS.map((label, index) => this.styleOption(label, index)).join(
+    return SURVEY_OPTION_LABELS.map((label, index) => this.styleOption(t(label), index)).join(
       ' '.repeat(SURVEY_OPTION_GAP),
     );
   }
 
   private styledOptionsPerLine(): string[] {
-    return SURVEY_OPTION_LABELS.map((label, index) => this.styleOption(label, index));
+    return SURVEY_OPTION_LABELS.map((label, index) => this.styleOption(t(label), index));
   }
 
   private styleOption(label: string, index: number): string {
