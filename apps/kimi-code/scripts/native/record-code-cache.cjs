@@ -1,6 +1,6 @@
 const { readFileSync, writeFileSync } = require('node:fs');
 const { PassThrough } = require('node:stream');
-const { Script, constants } = require('node:vm');
+const { Script } = require('node:vm');
 
 const [sourcePath, cachePath, readyText] = process.argv.slice(2);
 const TYPED_TEXT = 'startup-cache-check';
@@ -13,10 +13,7 @@ Object.defineProperties(process.stdout, {
   rows: { value: 40 },
 });
 
-const script = new Script(readFileSync(sourcePath, 'utf8'), {
-  filename: 'main.cjs',
-  importModuleDynamically: constants.USE_MAIN_CONTEXT_DEFAULT_LOADER,
-});
+const script = new Script(readFileSync(sourcePath, 'utf8'), { filename: 'main.cjs' });
 
 let screen = '';
 let typed = false;
@@ -39,4 +36,4 @@ setTimeout(() => {
 }, 60_000);
 
 process.argv = [process.execPath, process.execPath];
-script.runInThisContext()(exports, require, module, __filename, __dirname);
+script.runInThisContext()(exports, require, module, __filename, __dirname, (specifier, options) => import(specifier, options));
