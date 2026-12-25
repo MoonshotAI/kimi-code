@@ -1,9 +1,10 @@
+import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import { expect, test, type Page } from '@playwright/test';
 
 import { PageObserver } from './page-observer';
 import { pictureProblems, type PictureEvent } from './page-rules';
 import type { PageSample, SampledArea, SampledRow, SampledText } from './page-sampler';
-import { reach } from './reach';
+import { DRIVER_SCROLL, press, reach } from './reach';
 
 const written = (...texts: readonly string[]): readonly SampledText[] => texts.map((text, element) => ({ element, slot: '', text, opacity: 1 }));
 function row(position: number, kind: string, top: number, height: number, more: Partial<SampledRow> = {}): SampledRow {
@@ -519,4 +520,43 @@ test('reaching for something that is still moving leaves the page where it is', 
   await page.goto(`data:text/html,${encodeURIComponent(MOVING_BUTTON)}`);
   await (await reach(page.locator('#target'))).click();
   await expect(page.locator('output')).toHaveText('800');
+});
+
+const BUTTON_THAT_MOVES_ONCE_REACHED = `<body style="margin:0"><output></output><div class="chat-scroll" style="height:400px;overflow:auto"><div style="height:900px"></div><button id="target">Details</button><div style="height:900px"></div></div><script>
+  const scroll = document.querySelector('.chat-scroll');
+  const button = document.querySelector('#target');
+  scroll.scrollTop = 800;
+  button.scrollIntoViewIfNeeded = () => { button.animate([{ transform: 'translateY(0)' }, { transform: 'translateY(60px)' }], { duration: 600, fill: 'forwards' }); };
+  button.addEventListener('click', () => { document.querySelector('output').textContent = String(scroll.scrollTop); });
+</script></body>`;
+
+test('pressing something that starts to move once it is reached leaves the page where it is', async ({ page }) => {
+  await page.goto(`data:text/html,${encodeURIComponent(BUTTON_THAT_MOVES_ONCE_REACHED)}`);
+  await press((await page.locator('#target').elementHandle())!);
+  await expect(page.locator('output')).toHaveText('800');
+});
+
+const COVERED_BUTTON = `<body style="margin:0"><output></output><div class="chat-scroll" style="height:400px;overflow:auto"><div style="height:900px"></div><button id="target">Details</button><div style="height:900px"></div></div><div style="position:fixed;top:300px;left:0;right:0;height:200px;background:white"></div><script>
+  const scroll = document.querySelector('.chat-scroll');
+  let announced = 0;
+  scroll.scrollTop = 550;
+  addEventListener('${DRIVER_SCROLL}', () => { announced += 1; });
+  document.querySelector('#target').addEventListener('click', () => { document.querySelector('output').textContent = 'pressed after ' + announced + ' announced scroll'; });
+</script></body>`;
+
+test('pressing something under the input area brings it out and announces the scroll', async ({ page }) => {
+  await page.goto(`data:text/html,${encodeURIComponent(COVERED_BUTTON)}`);
+  await press((await page.locator('#target').elementHandle())!);
+  await expect(page.locator('output')).toHaveText('pressed after 1 announced scroll');
+});
+
+const BUTTON_THAT_CAN_GO = `<body style="margin:0"><button id="target">Details</button><button onclick="document.querySelector('#target').remove()">Remove</button></body>`;
+
+test('pressing something that is gone from the page fails at once', async ({ page }) => {
+  await page.goto(`data:text/html,${encodeURIComponent(BUTTON_THAT_CAN_GO)}`);
+  const button = (await page.locator('#target').elementHandle())!;
+  await page.getByRole('button', { name: 'Remove' }).click();
+  const started = Date.now();
+  await expect(press(button)).rejects.toThrow('not attached');
+  expect(Date.now() - started).toBeLessThan(TIMEOUTS.wait / 2);
 });
