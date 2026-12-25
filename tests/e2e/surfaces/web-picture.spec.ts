@@ -221,11 +221,18 @@ const steady: Record<string, readonly PictureEvent[]> = {
   'a smooth scroll to the end with a slow frame in it': [...later([scrolledUp(1400)], 0), scrolledUp(1000, { inputs: 1, commands: 1 }), { ...scrolledUp(80, { inputs: 1, commands: 1 }), at: clock + 200 }, { ...scrolledUp(0, { inputs: 1, commands: 1 }), at: clock + 220 }],
 };
 
-for (const [name, events] of Object.entries(steady)) {
-  test(`the picture rules accept ${name}`, () => {
-    expect(pictureProblems(events)).toEqual([]);
-  });
+function problemsOf(events: readonly PictureEvent[]): readonly { readonly rule: string }[] {
+  try {
+    return pictureProblems(events);
+  } catch (error) {
+    return [{ rule: `threw ${String(error)}` }];
+  }
 }
+
+test('the picture rules accept every steady picture', () => {
+  const flagged = Object.entries(steady).map(([name, events]) => ({ name, problems: problemsOf(events) })).filter(({ problems }) => problems.length > 0);
+  expect(flagged).toEqual([]);
+});
 
 const broken: Record<string, readonly [rule: string, events: readonly PictureEvent[]]> = {
   'a conversation that is empty for one frame': ['blank', [frame({ rows: asked }), frame({ size: 2 }), frame({ rows: asked })]],
@@ -305,11 +312,12 @@ const broken: Record<string, readonly [rule: string, events: readonly PictureEve
   'a message lost after the user stopped an earlier one that stayed': ['message-gone', [frame({ rows: asked }), { withdrawn: 'undo' }, frame({ rows: followed }), frame({ rows: asked })]],
 };
 
-for (const [name, [rule, events]] of Object.entries(broken)) {
-  test(`the picture rules report ${name}`, () => {
-    expect(pictureProblems(events).map((problem) => problem.rule)).toEqual([rule]);
-  });
-}
+test('the picture rules report every broken picture with its own rule', () => {
+  const missed = Object.entries(broken)
+    .map(([name, [rule, events]]) => ({ name, expected: rule, reported: problemsOf(events).map((problem) => problem.rule).join(', ') }))
+    .filter(({ expected, reported }) => reported !== expected);
+  expect(missed).toEqual([]);
+});
 
 const CONVERSATION = `
   <body style="margin:0">

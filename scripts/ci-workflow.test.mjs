@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { test } from 'node:test';
 
@@ -79,7 +78,7 @@ await test('CI concurrency cancels superseded pull request and main push runs bu
   assert.equal(manualMain.cancels, false);
 });
 
-function evalGha(expression, { github = {}, inputs = {}, needs = {}, steps = {}, matrix = {}, failure = false } = {}) {
+function evalGha(expression, { github = {}, inputs = {}, needs = {}, steps = {}, failure = false } = {}) {
   const trimmed = expression.trim();
   const inner = trimmed.startsWith('${{') ? trimmed.replace(/^\$\{\{([\s\S]+)\}\}$/, '$1') : trimmed;
   const code = inner
@@ -99,7 +98,6 @@ function evalGha(expression, { github = {}, inputs = {}, needs = {}, steps = {},
     needs,
     steps,
     needResults,
-    matrix,
     failure,
     contains: (all, item) => (all === undefined || all === null ? false : all.includes(item)),
     startsWith: (value, prefix) => String(value).startsWith(prefix),
@@ -295,38 +293,5 @@ await test('every e2e job that needs gate outputs declares gate in needs', () =>
     if (id === 'gate') continue;
     const text = JSON.stringify(job);
     if (text.includes('needs.gate.outputs')) assert.ok([job.needs ?? []].flat().includes('gate'), `${id} must declare needs: gate`);
-  }
-});
-
-function casesInShard(t, shard, weights) {
-  const e2e = fileURLToPath(new URL('../tests/e2e/', import.meta.url));
-  const root = mkdtempSync(join(tmpdir(), 'ci-shard-weights-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  symlinkSync(join(e2e, 'node_modules'), join(root, 'node_modules'));
-  writeFileSync(join(root, 'package.json'), '{ "type": "module" }');
-  writeFileSync(join(root, 'playwright.config.ts'), 'export default { fullyParallel: true };');
-  writeFileSync(join(root, 'ten.spec.ts'), "import { test } from '@playwright/test';\nfor (let i = 0; i < 10; i += 1) test(`case ${i}`, () => {});\n");
-  const { status, stdout, stderr } = spawnSync(process.execPath, [join(e2e, 'node_modules/@playwright/test/cli.js'), 'test', '--list', `--shard=${shard}`], {
-    cwd: root, encoding: 'utf8', env: { ...process.env, PWTEST_SHARD_WEIGHTS: weights },
-  });
-  assert.equal(status, 0, stdout + stderr);
-  return stdout.match(/case \d+/g).length;
-}
-
-await test('Playwright still shares the cases out by PWTEST_SHARD_WEIGHTS, which it does not document', t => {
-  assert.deepEqual([casesInShard(t, '1/2', ''), casesInShard(t, '2/2', '')], [5, 5]);
-  assert.deepEqual([casesInShard(t, '1/2', '1:4'), casesInShard(t, '2/2', '1:4')], [2, 8], 'the Windows Web shards are back to equal counts; share the cases out another way in e2e.yml');
-});
-
-await test('every full Windows Web shard gets weights, one for each shard', () => {
-  const { jobs } = workflowOf('e2e.yml');
-  const all = JSON.parse(jobs.gate.steps.find(step => step.id === 'scope').env.WINDOWS_JOBS);
-  for (const id of ['windows', 'windows-nightly']) {
-    const { env } = jobs[id].steps.find(step => step.id === 'suite');
-    const weightsOf = matrix => evalGha(env.PWTEST_SHARD_WEIGHTS, { matrix });
-    const web = all.filter(({ surface }) => surface === 'web');
-    assert.ok(web.length > 1);
-    for (const matrix of web) assert.equal(weightsOf(matrix).split(':').length, matrix.shards, `${id} web ${matrix.shard}/${matrix.shards}`);
-    for (const matrix of [...all.filter(({ surface }) => surface !== 'web'), { ...web[0], shards: 1 }]) assert.equal(weightsOf(matrix), '', `${id} ${matrix.surface}`);
   }
 });

@@ -60,12 +60,6 @@ name: E2E
 # one to three times as long as a Linux one for the same cases, on a different
 # shard every night. The terminal suite took 61 minutes in one shard, a Desktop
 # shard 58 in four and a Web shard 61 in five, so they run in two, five and six.
-# The last sixth of the Web cases is mostly checks of the picture rules that
-# take no time, so with equal counts it took four minutes and the others up to
-# 65. PWTEST_SHARD_WEIGHTS sets how many cases each Web shard takes instead,
-# from the minutes the cases took over several runs. Playwright does not
-# document it and would go back to equal counts without a word if it dropped
-# it, so ci-workflow.test.mjs checks that it still works.
 # Windows also runs the scenarios, not the self-tests, of the new terminal
 # renderer, on one more machine.
 # Every night at 04:07 Beijing time the whole suite runs on main. The few
@@ -141,14 +135,13 @@ name: E2E
 # the suite. Each variant visits all 20 native partitions in ten UTC days.
 # A product process writes about 30 MB of raw coverage, so each job runs its
 # scenarios a sixteenth at a time and reduces each batch to the lines and
-# functions it ran in product files before the next batch starts. The last two
-# Web sixteenths take about a minute, so the last Web job runs more of them.
-# The instrumentation slows the product down, so these jobs count their failed
-# cases instead of reporting them and upload no e2e-results file: the cases of
-# the night and their timings come from the regular jobs. A job fails only when
-# it hands in no coverage. The code-coverage-report job merges them with the
-# night's unit coverage, sorts each product file by whether E2E and the unit
-# tests called a function in it, and hands the counts to the scorecard.
+# functions it ran in product files before the next batch starts. The
+# instrumentation slows the product down, so these jobs count their failed
+# cases instead of reporting them and upload no e2e-results file: the cases
+# of the night and their timings come from the regular jobs. A job fails only
+# when it hands in no coverage. The code-coverage-report job merges them with
+# the night's unit coverage, sorts each product file by whether E2E and the
+# unit tests called a function in it, and hands the counts to the scorecard.
 # Desktop, the Web page and the VS Code extension are not collected.
 # The release artifact jobs check what users install instead of what the
 # repository runs: release-artifacts.yml packs the CLI from the build job and
@@ -972,7 +965,6 @@ jobs:
           TESTKIT_CLI_BUILD: dist
           E2E_SCENARIOS_ONLY: ${{ (needs.gate.outputs.self_tests == 'false' || matrix.scenariosOnly) && '1' || '' }}
           E2E_SUITE_MINUTES: '65'
-          PWTEST_SHARD_WEIGHTS: ${{ matrix.surface == 'web' && matrix.shards == 6 && '19:17:20:18:25:41' || '' }}
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
           E2E_PROGRESS_SOURCE: e2e-results-windows-${{ matrix.surface }}${{ matrix.variant && format('-{0}', matrix.variant) || '' }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
@@ -1318,10 +1310,10 @@ jobs:
           - { name: TUI 2/3, id: tui-2, projects: '--project=tui', first: 6, last: 11, of: 16, variants: 'tui-kitty' }
           - { name: TUI 3/3, id: tui-3, projects: '--project=tui', first: 12, last: 16, of: 16, variants: 'tui-dom tui-regular' }
           - { name: ACP, id: acp, projects: '--project=acp', first: 1, last: 16, of: 16, variants: 'acp-bare' }
-          - { name: Web 1/4, id: web-1, projects: '--project=web --project=web-insecure', first: 1, last: 3, of: 16, browser: true }
-          - { name: Web 2/4, id: web-2, projects: '--project=web --project=web-insecure', first: 4, last: 6, of: 16, browser: true }
-          - { name: Web 3/4, id: web-3, projects: '--project=web --project=web-insecure', first: 7, last: 10, of: 16, browser: true }
-          - { name: Web 4/4, id: web-4, projects: '--project=web --project=web-insecure', first: 11, last: 16, of: 16, browser: true }
+          - { name: Web 1/4, id: web-1, projects: '--project=web --project=web-insecure', first: 1, last: 4, of: 16, browser: true }
+          - { name: Web 2/4, id: web-2, projects: '--project=web --project=web-insecure', first: 5, last: 8, of: 16, browser: true }
+          - { name: Web 3/4, id: web-3, projects: '--project=web --project=web-insecure', first: 9, last: 12, of: 16, browser: true }
+          - { name: Web 4/4, id: web-4, projects: '--project=web --project=web-insecure', first: 13, last: 16, of: 16, browser: true }
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
