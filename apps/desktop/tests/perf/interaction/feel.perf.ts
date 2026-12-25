@@ -303,8 +303,12 @@ async function visit(session: Session, side: string, entry: string, turns: numbe
   await runTurns(server, model, { sessionId: id, from: 1, to: turns, turn: scene.turn ?? pastTurn });
   await server.restart();
   const name = `${side}-${turns}-${round}`;
-  const { phases, viewport } = await withRenderer({ ...session, entry }, page => journey(page, session, id, turns, name, scene));
-  if (directory) await writeFile(join(directory, `${name}.json`), JSON.stringify({ label: side, turns, round, injection, viewport, platform: process.platform, phases }));
+  const { phases, viewport, workers } = await withRenderer({ ...session, entry }, async page => {
+    const result = await journey(page, session, id, turns, name, scene);
+    return { ...result, workers: page.workers().map(worker => worker.url().split('/').at(-1)) };
+  });
+  process.stdout.write(`FEEL ${side} round=${round} workers ${workers.join(' ')}\n`);
+  if (directory) await writeFile(join(directory, `${name}.json`), JSON.stringify({ label: side, turns, round, injection, viewport, workers, platform: process.platform, phases }));
   for (const [phase, { raw, ...row }] of Object.entries(phases)) {
     const shown = Object.fromEntries(Object.entries(row).map(([key, value]) => [key, Math.round(value * 10) / 10]));
     process.stdout.write(`FEEL ${side} turns=${turns} round=${round} ${phase} ${JSON.stringify(shown)} raw=${raw.gaps.length}\n`);
@@ -343,7 +347,8 @@ it.skipIf(process.env['FEEL_SCENES'] === undefined)('compares kinds of work with
       await withSession(current, async session => {
         await prepare(session);
         await scene.prepare?.(session);
-        await visit(session, name, current, lengths[0]!, round, scene);
+        if (reference) for (const { side, entry } of round % 2 ? sides.toReversed() : sides) await visit(session, side, entry, lengths[0]!, round, scene);
+        else await visit(session, name, current, lengths[0]!, round, scene);
         for (const prompt of name === 'parallel' ? backgroundPrompts : []) expect(session.model.lane(`first user text includes ${JSON.stringify(prompt)}`).requests()[0]?.state).toMatch(/^(?:streaming|finished)$/);
       }, { maxContextSize: 8_000_000, permission: 'yolo' }, userDefaults);
     }
