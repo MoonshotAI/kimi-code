@@ -792,29 +792,40 @@ describe('ExtensionsView skills tab', () => {
     }));
   });
 
-  it('marks an overridden skill with a muted badge, tooltip, and a disabled off switch', async () => {
+  it('shows an info hint on a global skill shadowed by a plugin and keeps its switch usable in list and details', async () => {
+    const globalPath = '/Users/me/.kimi-code/skills/deploy/SKILL.md';
     apiMock.listSkillEntries.mockImplementation(async (query?: AppSkillEntriesQuery) => {
       if (query?.sources?.includes('custom')) {
         return [skill({
           name: 'deploy',
           description: 'Global deploy',
-          path: '/Users/me/.kimi-code/skills/deploy/SKILL.md',
+          path: globalPath,
           overriddenBy: { source: 'plugin', plugin: { id: 'acme', name: 'Acme Tools' } },
         })];
       }
       return [];
     });
+    apiMock.setSkillEntryEnabled.mockResolvedValue(skill({ name: 'deploy', path: globalPath, enabled: false }));
     await mountView();
     await openSkillsTab();
 
     const row = rowByTitle('deploy');
-    const badge = row.querySelector<HTMLElement>('.ext-status-badge--muted')!;
-    expect(badge.textContent?.trim()).toBe('已被覆盖');
-    const toggle = row.querySelector<HTMLButtonElement>('[role="switch"]')!;
-    expect(toggle.getAttribute('aria-checked')).toBe('false');
-    expect(toggle.disabled).toBe(true);
+    const info = row.querySelector<HTMLElement>('.ext-override-info')!;
+    expect(info.getAttribute('aria-label')).toBe('插件 Acme Tools 里有同名技能，当前生效的是插件版本');
+    expect(await readTooltip(info)).toBe('插件 Acme Tools 里有同名技能，当前生效的是插件版本');
 
-    expect(await readTooltip(badge)).toBe('插件 Acme Tools 里有同名技能，当前生效的是插件版本');
+    const toggle = row.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    expect(toggle.disabled).toBe(false);
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    toggle.click();
+    await settle();
+    expect(apiMock.setSkillEntryEnabled).toHaveBeenCalledWith(globalPath, false);
+
+    rowByTitle('deploy').querySelector<HTMLButtonElement>('.ext-item__main')!.click();
+    await settle();
+    expect(host.querySelector<HTMLElement>('.skill-details__name-line .ext-override-info')?.getAttribute('aria-label'))
+      .toBe('插件 Acme Tools 里有同名技能，当前生效的是插件版本');
+    expect(host.querySelector<HTMLButtonElement>('.skill-details__actions [role="switch"]')?.disabled).toBe(false);
   });
 
   it('shows an info hint on a global skill shadowed by the current project and keeps its switch usable', async () => {
@@ -894,7 +905,7 @@ describe('ExtensionsView skills tab', () => {
     expect(host.querySelector<HTMLButtonElement>('.skill-details__actions [role="switch"]')!.disabled).toBe(false);
   });
 
-  it('clears the overridden state of a same-named extra skill after disabling the winning user skill', async () => {
+  it('clears the override hint of a same-named extra skill after disabling the winning user skill', async () => {
     const userPath = '/Users/me/.kimi-code/skills/deploy/SKILL.md';
     const extraPath = '/Users/me/team-skills/deploy/SKILL.md';
     let userEnabled = true;
@@ -920,14 +931,15 @@ describe('ExtensionsView skills tab', () => {
     const rowByDesc = (desc: string) =>
       [...host.querySelectorAll<HTMLElement>('.ext-item')]
         .find((item) => item.querySelector('.ext-item__desc')?.textContent?.trim() === desc)!;
-    expect(rowByDesc('Extra deploy').querySelector('.ext-status-badge--muted')?.textContent?.trim()).toBe('已被覆盖');
-    expect(rowByDesc('Extra deploy').querySelector<HTMLButtonElement>('[role="switch"]')!.disabled).toBe(true);
+    const extraInfo = () => rowByDesc('Extra deploy').querySelector<HTMLElement>('.ext-override-info');
+    expect(extraInfo()?.getAttribute('aria-label')).toBe('全局有同名技能，当前生效的是全局版本');
+    expect(rowByDesc('Extra deploy').querySelector<HTMLButtonElement>('[role="switch"]')!.disabled).toBe(false);
 
     rowByDesc('User deploy').querySelector<HTMLButtonElement>('[role="switch"]')!.click();
     await settle();
 
     expect(apiMock.setSkillEntryEnabled).toHaveBeenCalledWith(userPath, false);
-    expect(rowByDesc('Extra deploy').querySelector('.ext-status-badge--muted')).toBeNull();
+    expect(extraInfo()).toBeNull();
     const extraToggle = rowByDesc('Extra deploy').querySelector<HTMLButtonElement>('[role="switch"]')!;
     expect(extraToggle.disabled).toBe(false);
     expect(extraToggle.getAttribute('aria-checked')).toBe('true');

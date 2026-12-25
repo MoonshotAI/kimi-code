@@ -142,7 +142,6 @@ export default {
     deleteConfirmMessageGlobal: 'Delete "{name}"? Its local files will also be deleted. This cannot be undone',
     deleteConfirmMessageProject: 'Delete "{name}" from project "{project}"? Its local files will also be deleted. This cannot be undone',
     deleteScopeProjectUnknown: 'this project',
-    overridden: 'Overridden',
     overriddenByPlugin: 'Plugin {name} has a skill with the same name. The plugin version is active',
     overriddenByGlobal: 'A global skill has the same name. The global version is active',
     overriddenByBuiltin: 'A built-in skill has the same name. The built-in version is active',

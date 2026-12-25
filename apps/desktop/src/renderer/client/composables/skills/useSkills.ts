@@ -16,10 +16,6 @@ export function isSkillShadowedByProject(entry: AppSkillEntry): boolean {
   return entry.overriddenBy?.source === 'custom' && entry.overriddenBy.scope === 'project';
 }
 
-export function isSkillBlockedByOverride(entry: AppSkillEntry): boolean {
-  return entry.overriddenBy !== undefined && !isSkillShadowedByProject(entry);
-}
-
 function sameSkill(a: AppSkillEntry, b: AppSkillEntry): boolean {
   if (a.source === 'plugin') return b.source === 'plugin' && a.plugin?.id === b.plugin?.id && a.name === b.name;
   if (a.source === 'builtin') return b.source === 'builtin' && a.name === b.name;
@@ -94,7 +90,7 @@ export function useSkills(options?: { locale?: MaybeRefOrGetter<string> }) {
 
   async function setEnabled(entry: AppSkillEntry, enabled: boolean): Promise<boolean> {
     const path = entry.path;
-    if (!entry.toggleable || isSkillBlockedByOverride(entry) || path === undefined || busy[path] === true) return false;
+    if (!entry.toggleable || path === undefined || busy[path] === true) return false;
     busy[path] = true;
     delete rowErrors[path];
     try {

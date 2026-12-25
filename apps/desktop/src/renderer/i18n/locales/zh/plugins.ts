@@ -141,7 +141,6 @@ export default {
     deleteConfirmMessageGlobal: '确定删除「{name}」？将一并删除其本地文件，无法恢复',
     deleteConfirmMessageProject: '确定从项目「{project}」中删除「{name}」？将一并删除其本地文件，无法恢复',
     deleteScopeProjectUnknown: '项目',
-    overridden: '已被覆盖',
     overriddenByPlugin: '插件 {name} 里有同名技能，当前生效的是插件版本',
     overriddenByGlobal: '全局有同名技能，当前生效的是全局版本',
     overriddenByBuiltin: '内置有同名技能，当前生效的是内置版本',

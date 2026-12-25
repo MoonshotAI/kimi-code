@@ -2,7 +2,6 @@
 import { useI18n } from 'vue-i18n';
 import type { AppSkillEntry } from '../../../core/api';
 import {
-  isSkillBlockedByOverride,
   skillEntryKey,
   useSkillsPanel,
   type ExtensionListErrorKind,
@@ -16,7 +15,6 @@ import OverrideInfoIcon from '../OverrideInfoIcon.vue';
 import RowMenu from '../RowMenu.vue';
 import SectionList from '../SectionList.vue';
 import SourceTag from '../SourceTag.vue';
-import StatusBadge from '../StatusBadge.vue';
 
 const EMPTY_NAMES: ReadonlySet<string> = new Set();
 
@@ -60,7 +58,6 @@ const {
   emptyCustomText,
   searching,
   projectLabel,
-  overriddenTooltip,
   overrideHint,
   menuItems,
   onMenuSelect,
@@ -109,13 +106,7 @@ const {
               :project-dir="entry.scope === 'project' ? entry.projectDir : undefined"
               :plugin-name="entry.source === 'plugin' ? entry.plugin?.name : undefined"
             />
-            <StatusBadge
-              v-if="isSkillBlockedByOverride(entry)"
-              tone="muted"
-              :text="t('plugins.skills.overridden')"
-              :tooltip="overriddenTooltip(entry)"
-            />
-            <OverrideInfoIcon v-else-if="overrideHint(entry)" :text="overrideHint(entry)!" />
+            <OverrideInfoIcon v-if="overrideHint(entry)" :text="overrideHint(entry)!" />
           </template>
           <template #actions>
             <RowMenu
@@ -124,18 +115,12 @@ const {
               @select="onMenuSelect(entry, $event)"
             />
             <EnableSwitch
-              v-if="entry.toggleable && !isSkillBlockedByOverride(entry)"
+              v-if="entry.toggleable"
               :model-value="entry.enabled"
               :disabled="entry.path !== undefined && busy?.[entry.path] === true"
               :label="t('plugins.skills.enableSkill')"
               :tooltip="t(entry.enabled ? 'plugins.clickToDisable' : 'plugins.clickToEnable')"
               @update:model-value="emit('toggle', entry, $event)"
-            />
-            <EnableSwitch
-              v-else-if="entry.toggleable"
-              :model-value="false"
-              disabled
-              :label="t('plugins.skills.enableSkill')"
             />
           </template>
         </ExtensionRow>
