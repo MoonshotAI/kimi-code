@@ -24,6 +24,8 @@ export const HEADLESS_FORCE_EXIT_GRACE_MS = 2000;
 
 export const HEADLESS_STDIO_DRAIN_TIMEOUT_MS = 10000;
 
+export const PROMPT_READER_CHECK_TIMEOUT_MS = 1000;
+
 export const NPM_PACKAGE_NAME = '@moonshot-ai/kimi-code';
 
 export const KIMI_CODE_HOME_ENV = 'KIMI_CODE_HOME';

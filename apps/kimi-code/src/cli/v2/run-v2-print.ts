@@ -85,8 +85,9 @@ import {
   CLI_USER_AGENT_PRODUCT,
   PROMPT_CLEANUP_TIMEOUT_MS,
   PROMPT_FILE_HISTORY_TIMEOUT_MS,
+  PROMPT_READER_CHECK_TIMEOUT_MS,
 } from '#/constant/app';
-import { tolerateClosedReader } from '#/cli/headless-exit';
+import { drainStdio, readerGone, tolerateClosedReader } from '#/cli/headless-exit';
 import { WORKTREE_LISTED_FILES, WORKTREE_SHORT_SHA_LENGTH } from '#/constant/worktree';
 import { currentKimiProfile, currentKimiRegionResolution } from '#/utils/region';
 import { isDirectory, resumeElsewhereHint } from '#/utils/session-directory';
@@ -737,6 +738,7 @@ async function runNativeTurn(
           goalActive: () => goalService.getGoal().goal?.status === 'active',
           cronNextFireAt: () => cronService.getNextFireTime(),
           turnActive: () => loop.snapshot().state === 'running',
+          readerGone: () => outputLostItsReader(stdout),
         });
       } catch (error) {
         if (error instanceof PrintSteeredTurnFailedError) {
@@ -762,6 +764,12 @@ async function runNativeTurn(
     projectedSubscription.dispose();
     subscription.dispose();
   }
+}
+
+async function outputLostItsReader(output: PromptOutput): Promise<boolean> {
+  if (output !== process.stdout) return false;
+  await drainStdio([process.stdout], PROMPT_READER_CHECK_TIMEOUT_MS);
+  return readerGone(process.stdout);
 }
 
 const PRINT_EXIT_SESSION_OCCUPIED = 4;
@@ -990,6 +998,7 @@ export interface PrintBackgroundPolicyInput {
   readonly goalActive?: () => boolean;
   readonly cronNextFireAt?: () => number | null;
   readonly turnActive?: () => boolean;
+  readonly readerGone?: () => Promise<boolean>;
 }
 
 export async function applyPrintBackgroundPolicy(
@@ -999,7 +1008,12 @@ export async function applyPrintBackgroundPolicy(
   let turns = 0;
   let lastPastFireAt: number | undefined;
   let cronWedged = false;
+  let turnEnded = true;
   for (;;) {
+    if ((turnEnded || input.turnActive?.() !== true) && (await input.readerGone?.()) === true) {
+      input.suppressTaskNotifications?.();
+      return;
+    }
     if (input.turnActive?.() === true) {
       const ended = await input.turnEndings.next(deadline - input.now(), input.skipTurnId);
       if (ended !== null && ended.reason !== 'completed') {
@@ -1009,6 +1023,7 @@ export async function applyPrintBackgroundPolicy(
         input.warn(`print turn wait ceiling reached (${input.ceilingS}s), finishing`);
         return;
       }
+      turnEnded = true;
       continue;
     }
 
@@ -1019,6 +1034,10 @@ export async function applyPrintBackgroundPolicy(
       );
       if (ended === null && input.now() >= deadline) {
         input.warn(`print goal wait ceiling reached (${input.ceilingS}s), finishing`);
+        return;
+      }
+      if (ended !== null && (await input.readerGone?.()) === true) {
+        input.suppressTaskNotifications?.();
         return;
       }
     }
@@ -1040,6 +1059,7 @@ export async function applyPrintBackgroundPolicy(
           if (ended !== null && ended.reason !== 'completed') {
             throw new PrintSteeredTurnFailedError(formatTurnEndingFailure(ended));
           }
+          turnEnded = ended !== null;
           continue;
         }
       }
@@ -1066,6 +1086,7 @@ export async function applyPrintBackgroundPolicy(
     if (ended.reason !== 'completed') {
       throw new PrintSteeredTurnFailedError(formatTurnEndingFailure(ended));
     }
+    turnEnded = true;
   }
 }
 

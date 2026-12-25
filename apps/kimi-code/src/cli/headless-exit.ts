@@ -2,7 +2,7 @@ import type { Writable } from 'node:stream';
 
 import { HEADLESS_FORCE_EXIT_GRACE_MS, HEADLESS_STDIO_DRAIN_TIMEOUT_MS } from '#/constant/app';
 
-const READER_GONE_ERROR_CODES = new Set<string | undefined>(process.platform === 'win32' ? ['EPIPE', 'EOF'] : ['EPIPE', 'ECONNRESET']);
+const outputsWithoutReader = new WeakSet<object>();
 
 export interface ExitableProcess {
   exit(code?: number): void;
@@ -20,13 +20,18 @@ export function scheduleHeadlessForceExit(
   return timer;
 }
 
-function ignoreReaderGone(error: NodeJS.ErrnoException): void {
-  if (!READER_GONE_ERROR_CODES.has(error.code)) throw error;
+function noteReaderGone(this: Writable, error: NodeJS.ErrnoException): void {
+  if (error.code !== 'EPIPE') throw error;
+  outputsWithoutReader.add(this);
 }
 
 export function tolerateClosedReader(output: Writable): void {
-  output.off('error', ignoreReaderGone);
-  output.on('error', ignoreReaderGone);
+  output.off('error', noteReaderGone);
+  output.on('error', noteReaderGone);
+}
+
+export function readerGone(output: object): boolean {
+  return outputsWithoutReader.has(output);
 }
 
 function flushStream(stream: Writable): Promise<void> {

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Writable } from 'node:stream';
 
-import { drainStdio, finalizeHeadlessRun, scheduleHeadlessForceExit, tolerateClosedReader } from '#/cli/headless-exit';
+import { drainStdio, finalizeHeadlessRun, readerGone, scheduleHeadlessForceExit, tolerateClosedReader } from '#/cli/headless-exit';
 
 describe('scheduleHeadlessForceExit', () => {
   afterEach(() => {
@@ -49,13 +49,16 @@ describe('tolerateClosedReader', () => {
   it('lets the run go on when the reader of the output has gone', () => {
     const output = new Writable();
     tolerateClosedReader(output);
+    expect(readerGone(output)).toBe(false);
     expect(() => output.emit('error', failingWith('EPIPE'))).not.toThrow();
+    expect(readerGone(output)).toBe(true);
   });
 
   it.each(['ENOSPC', 'EIO', 'EBADF'])('still fails on %s', (code) => {
     const output = new Writable();
     tolerateClosedReader(output);
     expect(() => output.emit('error', failingWith(code))).toThrow(code);
+    expect(readerGone(output)).toBe(false);
   });
 
   it('listens once however often it is asked', () => {
