@@ -818,7 +818,7 @@ const projectPanel = computed(() => activeProjectId.value === undefined ? undefi
   changes: projectShell.changes.value,
   previewFile: previewProjectFile,
   openBrowserTab: openBrowserPage,
-  ...(isMobile.value ? { stepBack: projectShell.stepBackOnPhone } : {}),
+  ...(isMobile.value ? { stepBack: projectShell.stepBackOnPhone, pickFolder: pickProjectFolder } : {}),
   requestRolePrompt: projectShell.requestRolePrompt,
   openSettings: (section?: string) => projectShell.openSettings(activeProjectId.value!, section as ProjectSettingsTab | undefined),
   quoteToThread: (threadId: string, payload: SelectionActionPayload, source: string) => {

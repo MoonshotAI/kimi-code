@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useBackStep } from '../../client/composables';
+import { useBackStep, useIsMobile } from '../../client/composables';
 import { Button, Dialog, Field, Input, Textarea, isImeKeyEvent } from '../../ui';
 import { useDiscardQuestion } from './useDiscardQuestion';
 import { webLink, type AddAnswer, type AddRequest } from './useFileAdding';
@@ -10,6 +10,7 @@ const props = defineProps<{ request?: AddRequest; busy?: boolean }>();
 const emit = defineEmits<{ answer: [value: AddAnswer]; close: [] }>();
 
 const { t } = useI18n();
+const isMobile = useIsMobile();
 const name = ref('');
 const value = ref('');
 
@@ -87,7 +88,7 @@ function onEnter(event: KeyboardEvent): void {
           v-model="value"
           class="add-file-first"
           :aria-label="t('projectDetails.files.add.path')"
-          :placeholder="t('projectDetails.files.add.pathPlaceholder')"
+          :placeholder="t(isMobile ? 'projectDetails.files.add.computerPath' : 'projectDetails.files.add.pathPlaceholder')"
           @keydown.enter="onEnter"
         />
       </Field>

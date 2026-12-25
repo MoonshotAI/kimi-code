@@ -20,12 +20,13 @@ import { reportFailure } from './reportFailure';
 import { firstOf, projectModelChoice } from './roleModels';
 import RoleDialog from './RoleDialog.vue';
 import RoleRow from './RoleRow.vue';
+import './phone.css';
 import { useFileAdding } from './useFileAdding';
 import { projectActions } from '../../client/composables/projectActions';
 
 const TALL_PANE = 1000;
 
-const props = defineProps<{ projectId: string; sessionId?: string }>();
+const props = defineProps<{ projectId: string; sessionId?: string; pickFolder?: () => Promise<string | undefined> }>();
 const emit = defineEmits<{
   previewFile: [target: { fileId: string; path?: string }];
   requestRolePrompt: [request: { roleId?: string; mode: 'describe' | 'change' }];
@@ -126,7 +127,7 @@ watch(() => place.value.mode, (mode) => {
   if (mode === 'summary' && scroller.value) scroller.value.scrollTop = summaryScroll;
 }, { flush: 'post' });
 
-const { request, busy, add, keep, locate, answer, drop, paste } = useFileAdding(() => props.projectId);
+const { request, busy, add, keep, locate, answer, drop, paste } = useFileAdding(() => props.projectId, () => props.pickFolder);
 
 function locateById(fileId: string): void {
   const file = project.value?.files.find((f) => f.id === fileId);

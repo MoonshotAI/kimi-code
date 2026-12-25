@@ -8,7 +8,7 @@ import { formatSize } from './fileItems';
 import { reportFailure } from './reportFailure';
 import { projectActions } from '../../client/composables/projectActions';
 
-export type AddKind = 'files' | 'folder' | 'link' | 'text';
+export type AddKind = 'files' | 'folder' | 'link' | 'text' | 'upload';
 export type AddForm = 'file' | 'folder' | 'link' | 'text' | 'locate';
 
 export interface AddRequest {
@@ -31,6 +31,24 @@ function openDialogBridge(): OpenDialogBridge['showOpenDialog'] {
   return hasDesktopBridge() ? (window as { kimiDesktop?: OpenDialogBridge }).kimiDesktop?.showOpenDialog : undefined;
 }
 
+function chooseUploads(): Promise<File[]> {
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.multiple = true;
+    input.hidden = true;
+    const finish = (): void => {
+      const files = [...(input.files ?? [])];
+      input.remove();
+      resolve(files);
+    };
+    input.addEventListener('change', finish, { once: true });
+    input.addEventListener('cancel', finish, { once: true });
+    document.body.append(input);
+    input.click();
+  });
+}
+
 export function webLink(raw: string): string | undefined {
   const trimmed = raw.trim();
   return /^https?:\/\/[^\s/]\S*$/i.test(trimmed) ? trimmed : undefined;
@@ -46,7 +64,7 @@ function filePathOfUri(uri: string): string | undefined {
   }
 }
 
-export function useFileAdding(projectId: () => string): {
+export function useFileAdding(projectId: () => string, pickFolder: () => (() => Promise<string | undefined>) | undefined = () => undefined): {
   request: Ref<AddRequest | undefined>;
   busy: Ref<boolean>;
   add: (kind: AddKind) => Promise<void>;
@@ -145,7 +163,18 @@ export function useFileAdding(projectId: () => string): {
       request.value = { form: kind };
       return;
     }
+    if (kind === 'upload') {
+      const files = await chooseUploads();
+      if (files.length > 0) await run(() => addLoose(files));
+      return;
+    }
     const pathKind = kind === 'files' ? 'file' : 'folder';
+    const choose = pickFolder();
+    if (pathKind === 'folder' && choose !== undefined) {
+      const path = await choose();
+      if (path !== undefined) await run(() => addPaths([path], 'folder'));
+      return;
+    }
     if (openDialogBridge() === undefined) {
       request.value = { form: pathKind };
       return;
@@ -158,6 +187,12 @@ export function useFileAdding(projectId: () => string): {
   }
 
   async function locate(file: AppProjectFile): Promise<void> {
+    const choose = pickFolder();
+    if (file.kind === 'folder' && choose !== undefined) {
+      const path = await choose();
+      if (path !== undefined) await run(() => relocate(file, path));
+      return;
+    }
     if (openDialogBridge() === undefined) {
       request.value = { form: 'locate', file };
       return;
