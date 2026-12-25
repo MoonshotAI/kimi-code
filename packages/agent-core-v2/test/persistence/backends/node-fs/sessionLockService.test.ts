@@ -1,6 +1,6 @@
 import fs, { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import os, { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, normalize } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -270,11 +270,18 @@ describe('SessionLockService', () => {
   describe('while its lock file cannot be read', () => {
     function blockReads(): () => void {
       const read = readFileSync;
+      let refused = 0;
       const spy = vi.spyOn(fs, 'readFileSync').mockImplementation(((path: string, encoding: 'utf8') => {
-        if (path === lockPath(homeDir, SID)) throw Object.assign(new Error('too many open files'), { code: 'EMFILE' });
+        if (normalize(String(path)) === lockPath(homeDir, SID)) {
+          refused++;
+          throw Object.assign(new Error('too many open files'), { code: 'EMFILE' });
+        }
         return read(path, encoding);
       }) as typeof readFileSync);
-      return () => { spy.mockRestore(); };
+      return () => {
+        spy.mockRestore();
+        expect(refused).toBeGreaterThan(0);
+      };
     }
 
     it('keeps a session it holds', () => {
