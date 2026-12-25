@@ -29,7 +29,8 @@ function branchOf(id: string): string | undefined {
   const projectId = sessionsStore().sessions.find((session) => session.id === sessionsStore().activeSessionId)?.projectId ?? '';
   const worktrees = projectWorktreesStore();
   const listed = worktrees.inventoryById[projectId]?.items.find((item) => (item.threadId ?? item.lastThreadId) === id)?.targetBranch;
-  const base = context.threadOf(id)?.workspace?.baseRef;
+  const workspace = context.threadOf(id)?.workspace;
+  const base = workspace?.kind === 'worktree' ? workspace.baseRef : undefined;
   return listed || worktrees.mergePreviewById[projectId]?.targetBranch || (base !== undefined && !/^[0-9a-f]{7,40}$|^HEAD$/.test(base) ? base : undefined);
 }
 

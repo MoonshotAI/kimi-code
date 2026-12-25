@@ -10,6 +10,7 @@ import { computed, nextTick, onBeforeUnmount, useId, useTemplateRef, watch } fro
 import { useI18n } from 'vue-i18n';
 import { Icon, IconButton, TooltipBubble } from '../../ui';
 
+defineOptions({ inheritAttrs: false });
 defineProps<{ title: string; text: string }>();
 
 const { t } = useI18n();
@@ -98,6 +99,7 @@ onBeforeUnmount(hide);
 <template>
   <IconButton
     ref="button"
+    v-bind="$attrs"
     class="section-info"
     size="inline"
     :label="t('projectDetails.aboutSection', { title })"

@@ -105,7 +105,7 @@ function toggle(): void {
 .ds-fold:focus-visible { outline: none; }
 .ds-fold:focus-visible::after { outline: 2px solid var(--color-accent); outline-offset: -4px; }
 .ds-name { overflow: hidden; text-overflow: ellipsis; }
-.ds-info { z-index: var(--z-raised); }
+.ds-caption :deep(.ds-info) { z-index: var(--z-raised); }
 .ds-count { color: var(--color-text-muted); font-size: var(--text-sm); font-weight: var(--weight-regular); font-variant-numeric: tabular-nums; }
 .ds-chevron {
   width: 12px;

@@ -27,6 +27,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const preview = computed(() => projectWorktreesStore().mergePreviewById[props.projectId]);
+const branch = computed(() => preview.value?.targetBranch || 'main');
 const rows = computed(() =>
   notInMain(preview.value?.items ?? []).map((item) => {
     const thread = props.threads.find((one) => one.id === item.threadId);
@@ -53,7 +54,8 @@ watch(
 <template>
   <DetailsSection
     v-if="rows.length > 0"
-    :title="t('projectWorktrees.notInMain.title', { branch: preview?.targetBranch || 'main' })"
+    :title="t('projectWorktrees.notInMain.title', { branch })"
+    :about="t('projectDetails.about.notInMain', { branch })"
     :count="rows.length"
     :folded="folded"
     @toggle="emit('toggle')"
