@@ -764,7 +764,7 @@
     "packages/agent-core-v2/src/agent/loop/notificationProjection.ts": 1,
     "packages/agent-core-v2/src/agent/loop/requestMetadata.ts": 1,
     "packages/agent-core-v2/src/agent/loop/requesterContract.ts": 1,
-    "packages/agent-core-v2/src/agent/loop/turnProjection.ts": 2,
+    "packages/agent-core-v2/src/agent/loop/turnProjection.ts": 1,
     "packages/agent-core-v2/src/agent/replayBuilder/fold.ts": 1,
     "packages/agent-core-v2/src/agent/tools/os/read/readTool.ts": 1,
     "packages/agent-core-v2/src/features/goal/goalService.ts": 1,

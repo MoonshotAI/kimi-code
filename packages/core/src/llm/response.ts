@@ -230,6 +230,13 @@ export type LlmOutcome =
     } & Partial<LlmOutput>)
   | ({ readonly type: 'aborted'; readonly message: AssistantMessage | null; readonly reason?: unknown } & Omit<LlmOutput, 'message'>);
 
+export function llmOutcomeRequestId(outcome: LlmOutcome): string | undefined {
+  if (outcome.requestId !== undefined) return outcome.requestId;
+  if (outcome.type !== 'failed') return undefined;
+  const errorRequestId = llmErrorRequestId(outcome.error)?.trim();
+  return errorRequestId === undefined || errorRequestId.length === 0 ? undefined : errorRequestId;
+}
+
 export interface LlmRequestSummary {
   readonly provider: string;
   readonly model: string;
