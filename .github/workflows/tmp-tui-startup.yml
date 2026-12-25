@@ -205,3 +205,55 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build:packages
       - run: ${{ matrix.part.run }}
+
+  diagnose:
+    needs: plan
+    if: contains(github.event.head_commit.message, '[diag]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      KIMI_SKIP_DESKTOP_PTY_REBUILD: '1'
+      OUT: ${{ runner.temp }}/diag
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: |
+          node apps/kimi-code/scripts/update-catalog.mjs --out "$RUNNER_TEMP/catalog.json"
+          export KIMI_CODE_BUILT_IN_CATALOG_FILE="$RUNNER_TEMP/catalog.json"
+          pnpm --filter @moonshot-ai/kimi-code run build
+          pnpm --filter @moonshot-ai/kimi-code run build:native:sea
+          mkdir -p "$OUT"
+          cp -R apps/kimi-code/dist-native/intermediates/startup "$RUNNER_TEMP/startup"
+      - run: node scripts/perf-cache-diag.cjs summary "$RUNNER_TEMP/startup" | tee "$OUT/summary.txt"
+      - run: |
+          cd "$OUT"
+          node --prof --logfile=v8.log "$GITHUB_WORKSPACE/scripts/perf-cache-diag.cjs" loop "$RUNNER_TEMP/startup"
+          node --prof-process v8.log > prof.txt; rm -f v8.log; head -80 prof.txt
+      - if: always()
+        run: |
+          sudo apt-get install -y linux-tools-$(uname -r) > /dev/null || exit 0
+          sudo sysctl -w kernel.perf_event_paranoid=-1
+          cd "$OUT"
+          perf record -F 2000 -g -o "$RUNNER_TEMP/perf.data" node "$GITHUB_WORKSPACE/scripts/perf-cache-diag.cjs" loop "$RUNNER_TEMP/startup"
+          perf report -i "$RUNNER_TEMP/perf.data" --no-children -g none --stdio 2>/dev/null | head -90 | tee perf.txt
+      - if: always()
+        run: |
+          export HOME="$RUNNER_TEMP/home" KIMI_CODE_HOME="$RUNNER_TEMP/home" KIMI_CODE_BASE_URL=http://127.0.0.1:9 KIMI_CODE_NO_AUTO_UPDATE=1 KIMI_CODE_TRUST_WORKSPACE=1 KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START=0 KIMI_DISABLE_TELEMETRY=1 TERM=xterm-256color
+          mkdir -p "$HOME"
+          printf '%s\n' 'default_model = "startup-cache-model"' '[providers.startup-cache-model]' 'type = "openai"' 'base_url = "http://127.0.0.1:9/v1"' 'api_key = "unused"' '[models.startup-cache-model]' 'provider = "startup-cache-model"' 'model = "startup-cache-model"' 'max_context_size = 200000' > "$HOME/config.toml"
+          cd "$HOME"
+          node "$GITHUB_WORKSPACE/scripts/perf-cache-diag.cjs" cover "$RUNNER_TEMP/startup" "$OUT/coverage.json"
+          gzip -c "$RUNNER_TEMP/startup/main.cjs" > "$OUT/main.cjs.gz"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: diag
+          path: ${{ runner.temp }}/diag
+          retention-days: 7
