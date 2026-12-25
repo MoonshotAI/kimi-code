@@ -451,7 +451,7 @@ export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, vari
     }
     const size = reopen?.state.size ?? 'normal';
     context = await (inWebKit ? webkit : chromium).launchPersistentContext(join(home.root, 'web-profile'), {
-      ...(inWebKit ? { proxy: NOTHING_BUT_LOOPBACK } : { args: overLan ? OFFLINE_NAMES_WITH_LAN_HOST : [OFFLINE_NAMES] }),
+      ...(inWebKit ? { proxy: NOTHING_BUT_LOOPBACK, env: { ...process.env, LC_ALL: 'C.UTF-8' } } : { args: overLan ? OFFLINE_NAMES_WITH_LAN_HOST : [OFFLINE_NAMES] }),
       headless: process.env['E2E_HEADED'] !== '1',
       timeout: TIMEOUTS.server,
       locale: 'en-US',
