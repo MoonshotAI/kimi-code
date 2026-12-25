@@ -53,6 +53,7 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm --filter @moonshot-ai/kimi-code run build
           pnpm --filter kimi-code-app run build
+          pnpm --filter kimi-code-app exec vite build --config vite.renderer.config.ts --sourcemap hidden
           pnpm --filter kimi-code-app exec node -e "require('electron')"
       - if: runner.os == 'Linux'
         run: bash scripts/test-infra/install-desktop-deps.sh
