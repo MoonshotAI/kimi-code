@@ -2758,15 +2758,23 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       }
       if (loop.history().length === 0) {
         const thread = this.requireThread(threadId);
-        loop.submit({
-          role: 'user',
-          content: [
+        // The coordinator wrote the brief; without an origin the loop would take it for a message of the user.
+        loop.submit(
+          projectMessageEntry(
             {
-              type: 'text',
-              text: formatInitialThreadPrompt(thread.title, thread.brief, thread.rolePrompt),
+              id: newProjectMessageId(),
+              from: MAIN_AGENT_ID,
+              fromLabel: 'Coordinator',
+              to: threadId,
+              targetLabel: thread.title,
+              summary: thread.title,
+              content: formatInitialThreadPrompt(thread.title, thread.brief, thread.rolePrompt),
+              delivery: 'turn',
+              createdAt: Date.now(),
             },
-          ],
-        });
+            { steer: false },
+          ),
+        );
       } else {
         this.openGate(threadId);
         loop.continueTurn(notes);

@@ -18,6 +18,7 @@ import {
 } from '#/app/bashParser/bashParser';
 import { IFlagService } from '#/app/flag/flag';
 import { isProjectThreadAgent } from '#/features/project/projectTypes';
+import { ISessionThreadsService } from '#/features/project/sessionThreads';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { Error2, ErrorCodes } from '#/errors';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
@@ -46,7 +47,7 @@ import {
   type ReviewGitStatus,
   type ReviewText,
 } from './context';
-import { conversationOf, projectThreadHistory, type Conversation } from './projectChat';
+import { briefMessageIds, conversationOf, projectThreadHistory, type Conversation } from './projectChat';
 import {
   IAutoReviewService,
   ISessionAutoReviewService,
@@ -102,6 +103,7 @@ export class AutoReviewService extends Service implements IAutoReviewService {
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @ILogService private readonly log: ILogService,
     @IBashParserService private readonly bashParser: IBashParserService,
+    @ref(ISessionThreadsService) private readonly threads?: LiveRef<ISessionThreadsService>,
   ) {
     super();
     this._register(this.states.contributeState(autoReviewCallDecisionsKey));
@@ -131,7 +133,10 @@ export class AutoReviewService extends Service implements IAutoReviewService {
   }
 
   humanAuthorization(): readonly ReviewText[] {
-    const own = extractAuthorization(this.loop.history()).filter((entry) => entry.role === 'human-instruction');
+    const briefIds = this.briefIds();
+    const history = this.loop.history();
+    const written = briefIds.size === 0 ? history : history.filter(({ id }) => id === undefined || !briefIds.has(id));
+    const own = extractAuthorization(written).filter((entry) => entry.role === 'human-instruction');
     return [...this.inheritedAuthorization(), ...own];
   }
 
@@ -269,6 +274,14 @@ export class AutoReviewService extends Service implements IAutoReviewService {
     );
   }
 
+  /** The coordinator's brief where it is stored as a message of the user; empty for agents that are no thread. */
+  private briefIds(): ReadonlySet<string> {
+    const { agentId, meta } = this.scopeContext;
+    const brief = isProjectThreadAgent(meta) ? this.threads?.current?.getSync(agentId)?.brief : undefined;
+    const wire = this.agentLifecycle.handleOf(agentId)?.accessor.get(IWireService);
+    return brief === undefined || wire === undefined ? new Set() : briefMessageIds(wire, brief);
+  }
+
   /** The user's words in the project chat are read for each review: the snapshot of the start gets out of date. */
   private projectThreadHistory(): readonly unknown[] {
     const conversation = (agentId: string): Conversation | undefined => {
@@ -277,7 +290,7 @@ export class AutoReviewService extends Service implements IAutoReviewService {
     };
     const threadId = this.scopeContext.agentId;
     return projectThreadHistory(
-      { ...(conversation(threadId) ?? { messages: this.loop.history(), times: new Map() }), threadId },
+      { ...(conversation(threadId) ?? { messages: this.loop.history(), times: new Map() }), threadId, briefIds: this.briefIds() },
       conversation(MAIN_AGENT_ID),
       this.bashParser,
       this.callDecisions(),

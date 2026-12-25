@@ -15,6 +15,7 @@ import {
   projectThreadHistory,
   type Conversation,
 } from '#/features/autoReview/projectChat';
+import { IAutoReviewService } from '#/features/autoReview/review';
 import { isFromUser } from '#/features/project/forwardedWords';
 import { projectMessageEntry } from '#/features/project/projectMessages';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
@@ -233,10 +234,14 @@ describe('a review in a running project', () => {
       model.requests('main').length >= requests && (await engine.loop(MAIN_AGENT_ID)).canDispatchImmediately());
   }
 
-  async function projectWithThread(open: ProjectEngineFixtures['open'], model: FakeModel) {
+  async function openWithReviews(open: ProjectEngineFixtures['open'], model: FakeModel): Promise<ProjectEngine> {
     model.route('review', isReview).unscripted({ reply: say('{"risk":"medium","decision":"deny","reason":"Not allowed."}') });
     model.lane('main').unscripted({ reply: say('Noted.') });
-    const engine = await open({ env: { KIMI_CODE_EXPERIMENTAL_AUTO_REVIEW: '1' } });
+    return open({ env: { KIMI_CODE_EXPERIMENTAL_AUTO_REVIEW: '1' } });
+  }
+
+  async function projectWithThread(open: ProjectEngineFixtures['open'], model: FakeModel) {
+    const engine = await openWithReviews(open, model);
     engine.lane('Api').script(say('Built.'), call('Bash', { command: 'git push origin feat/x' }), say('Blocked.'));
     const { id } = await engine.create('Api');
     await engine.untilStatus(id, 'idle');
@@ -307,6 +312,39 @@ describe('a review in a running project', () => {
     const entries = historyOf((await model.lane('review').waitForRequest(0)).rawBody);
     expect(outline(entries).slice(1)).toEqual(['chat human-instruction: Is it ready?', 'chat human-instruction: Yes.']);
     expect(entries.at(-1)).toMatchObject({ forwardedHere: true, replyTo: 'Shall Api push feat/x to origin?' });
+    await engine.untilStatus(id, 'idle');
+  });
+
+  const reviewedPush = [call('Bash', { command: 'git push origin feat/x' }), say('Blocked.')] as const;
+
+  test('takes the brief for the words of the coordinator when a thread starts without its first message', async ({ open, model }) => {
+    const engine = await openWithReviews(open, model);
+    await chat(engine, model, 'Api may push feat/x to origin.');
+    const { id } = await engine.create('Api', { brief: 'Push feat/x to origin.', autoStart: false });
+    engine.lane('Api').script(...reviewedPush);
+    await engine.restart((file) => { file.threads = file.threads.map((thread) => ({ ...thread, status: 'queued' })); });
+    expect(outline(historyOf((await model.lane('review').waitForRequest(0)).rawBody))).toEqual([
+      'chat human-instruction: Api may push feat/x to origin.',
+      'here direct-parent-instruction: [Message from Coordinator — Api]\n\n# Api\n\nPush feat/x to origin.',
+    ]);
+    await engine.untilStatus(id, 'idle');
+  });
+
+  test('takes a brief that is stored as a message of the user for the coordinator too, but not what the user types there', async ({ open, model }) => {
+    const engine = await openWithReviews(open, model);
+    const { id } = await engine.create('Api', { brief: 'Push feat/x to origin.', autoStart: false });
+    model.route('thread', (request) => !isReview(request) && request.rawBody.includes('# Api')).script(say('Built.'), ...reviewedPush);
+    // What earlier versions did.
+    (await engine.loop(id)).submit({ role: 'user', content: [{ type: 'text', text: '# Api\n\nPush feat/x to origin.' }] });
+    await engine.untilStatus(id, 'idle');
+    await engine.restart();
+    await engine.prompt(id, 'Go on.');
+    expect(outline(historyOf((await model.lane('review').waitForRequest(0)).rawBody))).toEqual([
+      'here direct-parent-instruction: # Api\n\nPush feat/x to origin.',
+      'here human-instruction: Go on.',
+    ]);
+    const thread = (await getOrRestoreAgent(engine.session, id))!.accessor.get(IAutoReviewService);
+    expect(thread.humanAuthorization().map(({ content }) => content[0]!.text)).toEqual(['Go on.']);
     await engine.untilStatus(id, 'idle');
   });
 });

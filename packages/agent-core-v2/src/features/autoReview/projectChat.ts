@@ -27,6 +27,7 @@ import {
 export const CHAT_MESSAGE_MAX_CHARS = 8000;
 export const CHAT_MAX_CHARS = 40_000;
 const CLOSING_QUESTION_MAX_CHARS = 1000;
+const COORDINATOR_ROLE = 'direct-parent-instruction';
 
 /** Something was written or decided between the two; both are the same when the time is known. */
 export interface Span {
@@ -102,16 +103,34 @@ function journalTimes(wire: Pick<IWireService, 'readJournalChain'>): ReadonlyMap
 }
 
 /**
+ * Messages that hold the brief of the thread but are stored as messages of the user, as earlier versions did when a
+ * thread started without its first message. The journal has the whole text, also when compaction shortened it.
+ */
+export function briefMessageIds(wire: Pick<IWireService, 'readJournalChain'>, brief: string): ReadonlySet<string> {
+  const ids = new Set<string>();
+  for (const { type, message } of wire.readJournalChain()) {
+    if (type !== 'context.append_message' || !isRecord(message) || typeof message['id'] !== 'string') continue;
+    const { origin, content } = message;
+    if (!isRecord(origin) || origin['kind'] !== 'user' || !Array.isArray(content) || !isRecord(content[0])) continue;
+    const text = content[0]['text'];
+    if (typeof text !== 'string' || !text.endsWith(`\n\n${brief}`)) continue;
+    const heading = text.slice(0, -brief.length).trimEnd().split('\n').at(-1);
+    if (heading?.startsWith('# ') === true) ids.add(message['id']);
+  }
+  return ids;
+}
+
+/**
  * The history for a review in a project thread: its own conversation, and what the user wrote in the project chat at
  * the place in time where it was written. `chat` is undefined when the project chat cannot be read.
  */
 export function projectThreadHistory(
-  thread: Pick<Conversation, 'messages' | 'times'> & { readonly threadId: string },
+  thread: Pick<Conversation, 'messages' | 'times'> & { readonly threadId: string; readonly briefIds?: ReadonlySet<string> },
   chat: Conversation | undefined,
   bashParser: IBashParserService,
   callDecisions?: ReviewCallDecisions,
 ): unknown[] {
-  const { threadId } = thread;
+  const { threadId, briefIds } = thread;
   const chatItems = chat === undefined ? [unreadableChat()] : capped(chatItemsOf(chat));
   const forwarded = new Set<ChatItem>();
   const coordinatorAnswered = chat === undefined ? new Set<string>() : questionsAnsweredByCoordinator(chat.messages, threadId);
@@ -123,7 +142,9 @@ export function projectThreadHistory(
     const added = relayed === undefined ? [] : coordinatorEntries(message, relayed, span, chatItems, forwarded);
     return [...added, ...entries].map((entry) => ({
       ...span,
-      entry: withoutCoordinatorAnswer(entry as Readonly<Record<string, unknown>>, coordinatorAnswered),
+      entry: briefIds?.has(message.id ?? '') === true
+        ? { kind: 'instruction', role: COORDINATOR_ROLE, content: (entry as Placed['entry'])['content'] }
+        : withoutCoordinatorAnswer(entry as Placed['entry'], coordinatorAnswered),
     }));
   });
   return merge(own, chatItems.map((item) => (forwarded.has(item) ? { ...item, entry: { ...item.entry, forwardedHere: true } } : item)));
@@ -295,18 +316,17 @@ function coordinatorEntries(
   chatItems: readonly ChatItem[],
   forwarded: Set<ChatItem>,
 ): unknown[] {
-  const role = 'direct-parent-instruction';
   if (origin.forwarded === true) {
     const original = originalOf(message, origin, span, chatItems);
     if (original !== undefined) {
       forwarded.add(original);
       if (origin.note === undefined) return [];
-      return [{ kind: 'instruction', role, content: [{ type: 'text', text: `Note from Coordinator: ${origin.note}` }] }];
+      return [{ kind: 'instruction', role: COORDINATOR_ROLE, content: [{ type: 'text', text: `Note from Coordinator: ${origin.note}` }] }];
     }
   }
   const content = message.content.flatMap(reviewPart);
   if (content.length === 0) return [];
-  return [{ kind: 'instruction', role, ...(origin.forwarded === true ? { unverifiedForward: true } : {}), content }];
+  return [{ kind: 'instruction', role: COORDINATOR_ROLE, ...(origin.forwarded === true ? { unverifiedForward: true } : {}), content }];
 }
 
 function originalOf(
@@ -350,7 +370,7 @@ function withoutCoordinatorAnswer(
   if (entry['kind'] !== 'question') return entry;
   const questions = entry['questions'] as readonly { readonly question: string }[];
   return questions.some(({ question }) => coordinatorAnswered.has(question))
-    ? { ...entry, role: 'direct-parent-instruction', answeredBy: 'coordinator' }
+    ? { ...entry, role: COORDINATOR_ROLE, answeredBy: 'coordinator' }
     : entry;
 }
 
