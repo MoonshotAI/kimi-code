@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { SessionNotification } from '@agentclientprotocol/sdk';
 import { useFileWatching } from '@moonshot-ai/testkit/vitest/preset';
 import { getLiveSessionById, ISessionSkillCatalog } from '@moonshot-ai/agent-core-v2';
-import { bash, batch, call, disconnect, held, httpError, paced, say, think, todoList } from '@moonshot-ai/testkit/model';
+import { bash, batch, call, disconnect, held, httpError, paced, say, think, todoList, type ReplyStep } from '@moonshot-ai/testkit/model';
 import {
   homeFixtures,
   modelFixtures,
@@ -367,16 +367,21 @@ test('releases the terminal of a command the user cancels', { timeout: 30_000 },
   await vi.waitFor(() => { expect(terminalMessages(editor).at(-1)).toBe('release terminal-1'); });
 });
 
-test('keeps the terminal in the card of a running command until it ends when the editor resumes the session', { timeout: 30_000 }, async ({ openEditor, model, testHome }) => {
+async function startTerminalTurn({ openEditor, model, testHome }: HomeFixtures & ModelFixtures & EditorFixtures, ...rest: readonly ReplyStep[]) {
   const editor = await openEditor(TERMINALS);
   const exits = new Map<string, () => void>();
   const exited = new Map(['terminal-1', 'terminal-2'].map((id) => [id, new Promise<void>((resolve) => { exits.set(id, resolve); })]));
-  let printed = '';
+  const terminalOf = (params: unknown) => (params as { terminalId: string }).terminalId;
+  const printed = { text: '' };
   editor.client.onRequest('terminal/create', (params) => ({ terminalId: JSON.stringify(params).includes('echo prepare') ? 'terminal-1' : 'terminal-2' }));
-  editor.client.onRequest('terminal/output', () => ({ output: printed, truncated: false, exitStatus: null }));
+  editor.client.onRequest('terminal/output', () => ({ output: printed.text, truncated: false, exitStatus: null }));
   editor.client.onRequest('terminal/wait_for_exit', async (params) => {
-    await exited.get((params as { terminalId: string }).terminalId);
+    await exited.get(terminalOf(params));
     return { exitCode: 0, signal: null };
+  });
+  editor.client.onRequest('terminal/kill', (params) => {
+    exits.get(terminalOf(params))?.();
+    return {};
   });
   editor.client.onRequest('terminal/release', () => ({}));
   const session = await editor.openSession();
@@ -384,25 +389,39 @@ test('keeps the terminal in the card of a running command until it ends when the
     bash({ command: 'echo prepare', run_in_background: true, description: 'Prepare' }),
     say('Started.'),
     bash('echo running'),
-    say('All done.'),
+    ...rest,
   );
   await session.prompt('Prepare.');
   exits.get('terminal-1')?.();
   await vi.waitFor(() => { expect(terminalMessages(editor)).toContain('show terminal-2'); });
   const before = session.updates().length;
-
   await editor.client.send('session/resume', { sessionId: session.id, cwd: testHome.workspace, mcpServers: [] });
+  const shown = () => session.updates().slice(before).flatMap((update) => update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update' ? [[update.sessionUpdate, update.status, update.content?.map((part) => part.type)]] : []);
+  return { editor, session, exits, printed, shown };
+}
+
+test('keeps the terminal in the card of a running command until it ends when the editor resumes the session', { timeout: 30_000 }, async ({ openEditor, model, testHome }) => {
+  const { editor, session, exits, printed, shown } = await startTerminalTurn({ openEditor, model, testHome }, say('All done.'));
   const polled = () => editor.client.received.filter(({ method, params }) => method === 'terminal/output' && (params as { terminalId: string }).terminalId === 'terminal-2').length;
   const polls = polled();
-  printed = 'running\n';
+  printed.text = 'running\n';
   await vi.waitFor(() => { expect(polled()).toBeGreaterThan(polls + 1); });
-  const shown = () => session.updates().slice(before).flatMap((update) => update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update' ? [[update.sessionUpdate, update.status, update.content?.map((part) => part.type)]] : []);
   expect(shown()).toEqual([]);
   exits.get('terminal-2')?.();
   await vi.waitFor(() => { expect(session.shownTexts().at(-1)).toBe('All done.'); });
 
   expect(shown()).toEqual([['tool_call', 'completed', ['content']]]);
   await vi.waitFor(() => { expect(terminalMessages(editor)).toContain('release terminal-2'); });
+});
+
+test('leaves the old terminal out of the card when the user stops the command twice after the editor resumed the session', { timeout: 30_000 }, async ({ openEditor, model, testHome }) => {
+  const { session, shown } = await startTerminalTurn({ openEditor, model, testHome });
+
+  session.cancel();
+  session.cancel();
+
+  await vi.waitFor(() => { expect(shown()).toContainEqual(expect.arrayContaining(['failed'])); });
+  expect(shown().flat(2)).not.toContain('terminal');
 });
 
 function terminalMessages(editor: Editor): string[] {

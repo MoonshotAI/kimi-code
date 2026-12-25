@@ -1259,7 +1259,7 @@ export class AcpSession {
       const started = { args: '' };
       this.toolCallStreamArgs.set(key, started);
       const update = toolCallDeltaToSessionUpdate(this.sessionId, mapped, started);
-      this.emit(this.openCards.has(key) ? update : toolCallLazyCreateToSessionUpdate(this.sessionId, mapped));
+      this.emit(mapped.name === undefined && this.openCards.has(key) ? update : toolCallLazyCreateToSessionUpdate(this.sessionId, mapped));
       return;
     }
     const update = toolCallDeltaToSessionUpdate(this.sessionId, mapped, acc);

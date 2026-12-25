@@ -12,7 +12,7 @@ import {
   ISessionMediaStore,
 } from '@moonshot-ai/agent-core-v2';
 import { nodeShellCommand } from '@moonshot-ai/testkit/fixtures';
-import { agent, askUserQuestion, bash, batch, disconnect, held, paced, say, streamError, thinkSigned, withUsage, type ReplyStep } from '@moonshot-ai/testkit/model';
+import { agent, askUserQuestion, bash, batch, disconnect, held, paced, say, streamError, thinkSigned, withUsage, write, type ReplyStep } from '@moonshot-ai/testkit/model';
 import { homeFixtures, modelFixtures, useNetworkGuard, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, onTestFinished, test as base, vi } from 'vitest';
 
@@ -379,6 +379,25 @@ test.for([
   const cards = session.updates().slice(before).filter((update) => 'toolCallId' in update && update.toolCallId === '1:written');
   expect(cards[0]).toMatchObject({ sessionUpdate: 'tool_call', title: 'Bash' });
   expect([...lastStatuses(session.updates())]).toEqual([['0:prepare', 'completed'], ['1:written', 'completed']]);
+});
+
+test.for([
+  ['session/resume', 'repeats the id of the dropped call', []],
+  ['session/load', 'uses the id of a dropped call again in the next step', [bash('echo second attempt', { id: 'retried' })]],
+] as const)('names the card after the new tool when a request after %s %s', T, async ([method, , between], { openEditor, model, testHome }) => {
+  const { session, reopen, finished, cardsAfter } = await startAgentTurn({ openEditor, model, testHome }, YOLO,
+    disconnect(paced(5, bash('echo first attempt', { id: 'dropped' }))),
+    ...between,
+    held('other tool', write({ path: 'notes.txt', content: 'notes' }, { id: 'dropped' })),
+    say('All done.'));
+  await model.hold('other tool').reached();
+
+  await reopen(method);
+  const seen = session.updates().length;
+  model.hold('other tool').release();
+  await finished();
+
+  expect(cardsAfter(seen, '1:dropped')[0]).toMatchObject({ sessionUpdate: 'tool_call', title: 'Write', kind: 'edit' });
 });
 
 test('leaves the card of a finished command alone when a later request is cut off after the editor resumed the session', T, async ({ openEditor, model, testHome }) => {
