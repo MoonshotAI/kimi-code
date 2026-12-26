@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 
-import { globalBinDir, globalInstallProblem, installedBin, installedPackageDir, isOutside, POSTINSTALL_COMMAND, POSTINSTALL_WARNING, withPathFirst } from './cli.mjs';
+import { globalBinDir, globalInstallProblem, installedBin, installedPackageDir, isOutside, POSTINSTALL_COMMAND, POSTINSTALL_WARNING, prepareWorkDirectory, withPathFirst } from './cli.mjs';
 import { needsShell, outputTail, resultsOf, shellArg } from './results.mjs';
 
 const REPO = resolve(import.meta.dirname, '../..');
@@ -39,6 +39,19 @@ await test('puts a directory first on whichever PATH key the environment uses', 
   assert.deepEqual(withPathFirst({ Path: 'a', HOME: '/h' }, 'bin'), { Path: `bin${delimiterOf}a`, HOME: '/h' });
   assert.deepEqual(withPathFirst({ PATH: 'a' }, 'bin'), { PATH: `bin${delimiterOf}a` });
   assert.deepEqual(withPathFirst({}, 'bin'), { PATH: `bin${delimiterOf}` });
+});
+
+await test('uses the physical work directory when a temporary path goes through a link', t => {
+  const root = mkdtempSync(join(tmpdir(), 'release-smoke-link-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const target = join(root, 'volume');
+  const alias = join(root, 'tmp');
+  mkdirSync(target);
+  symlinkSync(target, alias, 'junction');
+
+  const work = prepareWorkDirectory(join(alias, 'cli'));
+  assert.equal(work, realpathSync(join(target, 'cli')));
+  assert.equal(isOutside(target, join(alias, 'cli')), false);
 });
 
 await test('tells a directory outside the repository from one inside it', () => {
