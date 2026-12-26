@@ -405,6 +405,7 @@ export class SessionMcpService extends Disposable implements ISessionMcpService 
               ],
         ),
       );
+      if (generation === this.acquireGeneration) this.projectEffectiveEntries();
     };
     const next = this.reconcileTail.catch(() => undefined).then(work);
     this.reconcileTail = next;

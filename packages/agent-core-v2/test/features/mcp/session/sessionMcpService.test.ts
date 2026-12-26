@@ -264,6 +264,27 @@ describe('SessionMcpService', () => {
     expect(manager?.get('base')).toBeUndefined();
   }, 20000);
 
+  it('announces a shared server again once the caller withdraws its own of the same name', async () => {
+    current = { mock: stdioServer() };
+    const project = createProject();
+    await project.ready;
+    const other = createSession(project.sources(), {}, { sessionId: 'session-2' });
+    await other.ready;
+    expect(other.connectionManager.get('mock')?.status).toBe('connected');
+
+    const session = createSession(project.sources(), { mock: { ...stdioServer(), toolTimeoutMs: 5000 } });
+    await session.ready;
+    const announced: string[] = [];
+    session.connectionManager.onStatusChange(({ name, status }) => { announced.push(`${name} ${status}`); });
+
+    session.replaceCallerServers({});
+
+    await vi.waitFor(() => { expect(announced.at(-1)).toBe('mock connected'); });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(announced.at(-1)).toBe('mock connected');
+    expect(session.connectionManager.resolved('mock')?.enabledNames.size).toBeGreaterThan(0);
+  }, 20000);
+
   it('starts no ephemeral server once disposed before its first load', async () => {
     const project = createProject();
     await project.ready;
