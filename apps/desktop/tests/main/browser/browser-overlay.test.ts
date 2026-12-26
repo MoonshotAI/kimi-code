@@ -388,6 +388,7 @@ describe('browser overlay lifecycle', () => {
     });
     openBrowserOverlayMenu(request);
     const view = mocks.FakeWebContentsView.instances[1]!;
+    expect(host.contentView.children).not.toContain(view);
     markBrowserOverlayReady(view.webContents as never);
     expect(host.contentView.children.at(-1)).toBe(view);
   });

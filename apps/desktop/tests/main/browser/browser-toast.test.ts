@@ -367,6 +367,26 @@ describe('browser-toast surface manager', () => {
     expect(mocks.FakeWebContentsView.instances).toHaveLength(before + 1);
   });
 
+  it('shows the next notice in a new page after the page crashes, and keeps that page out of the window until it is ready', () => {
+    const host = createHostWindow();
+    attachBrowserToastWindow(host as never);
+    const crashed = mocks.FakeWebContentsView.instances.at(-1)!;
+    markBrowserToastReady(crashed.webContents as never);
+    syncBrowserToast({ groups: [{ position: 'top-right', items: [{ key: 'n1', variant: 'warning', title: 'First', duration: 0 }] }] });
+    expect(host.contentView.children).toContain(crashed);
+
+    crashed.webContents.emit('render-process-gone');
+    expect(host.contentView.children).toEqual([host.hostView]);
+
+    syncBrowserToast({ groups: [{ position: 'top-right', items: [{ key: 'n2', variant: 'warning', title: 'Second', duration: 0 }] }] });
+    const rebuilt = mocks.FakeWebContentsView.instances.at(-1)!;
+    expect(rebuilt).not.toBe(crashed);
+    expect(host.contentView.children).toEqual([host.hostView]);
+    markBrowserToastReady(rebuilt.webContents as never);
+    expect(host.contentView.children).toEqual([host.hostView, rebuilt]);
+    expect(rebuilt.webContents.send).toHaveBeenCalledWith(IPC.browserToastConfig, expect.objectContaining({ items: [expect.objectContaining({ title: 'Second' })] }));
+  });
+
   it('allocates separate tight WebContentsViews when multiple toast positions are active simultaneously and scales bounds with host zoom', () => {
     const host = createHostWindow();
     host.webContents.setZoomFactor(1.25);
@@ -389,6 +409,7 @@ describe('browser-toast surface manager', () => {
 
     const secondToastView = mocks.FakeWebContentsView.instances.at(-1)!;
     expect(secondToastView).not.toBe(firstToastView);
+    expect(host.contentView.children).toEqual([host.hostView, firstToastView]);
     markBrowserToastReady(secondToastView.webContents as never);
 
     const firstCfg = firstToastView.webContents.send.mock.calls.at(-1)?.[1] as { revision: number };
