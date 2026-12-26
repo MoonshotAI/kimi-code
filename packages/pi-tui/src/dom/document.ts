@@ -43,7 +43,7 @@ import { TuiEvent } from "./events.ts";
 import type { FrameLayer, ImagePlacement } from "./image-placement.ts";
 import { canvasHooksOf, childScreenRect, contentFrame, screenRect, withStandaloneLayout } from "./layout.ts";
 import { cellLine, isScrollableElement, paintScrollbars } from "./scrollbar.ts";
-import { inDocumentFrame, TextSweep, textSweepSymbol, withTemporaryText } from "./text.ts";
+import { inDocumentFrame, spanAt, TextBlock, TextSweep, textSweepSymbol, withTemporaryText } from "./text.ts";
 import { TextArea, TextControl } from "./text-control.ts";
 
 export interface DocumentHost {
@@ -463,6 +463,13 @@ export function placeChild(box: Box, rect: Rect, clip: Rect, bound: Rect, child:
 	return { element: child, rect: childRect, clip: intersect(childBound, childRect), bound: childBound };
 }
 
+/**
+ * The deepest element at a cell that takes the pointer, among the element placed at `rect` and its descendants: the
+ * one painted there last, and where it is placed. As in a browser, an element that does not take the pointer is passed
+ * over, while a child of it can take it again, and a text block that does not take it counts where a span in it that
+ * does shows. Undefined when none of them shows at the cell. The search does not go into a descendant `opaque` accepts.
+ * `elementTakesPointer` tells whether the element takes the pointer, which its descendants inherit.
+ */
 export function elementAt(
 	element: Element,
 	rect: Rect,
@@ -478,7 +485,9 @@ export function elementAt(
 		const hit = childAt(element, rect, clip, bound, x, y, opaque, elementTakesPointer);
 		if (hit) return hit;
 	}
-	return shows && elementTakesPointer ? { element, rect, clip, bound } : undefined;
+	if (!shows) return undefined;
+	if (!elementTakesPointer && !(element instanceof TextBlock && spanAt(element, x - rect.x, y - rect.y))) return undefined;
+	return { element, rect, clip, bound };
 }
 
 function childAt(

@@ -410,6 +410,37 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 		}
 	});
 
+	it("sends the pointer events over a span set back to auto in a text block set to pointerEvents none to the span, and those over the rest of the block to what is under it, as CSS does", async () => {
+		const screen = new Screen(30, 2);
+		const span = new Span("auto span");
+		span.style.pointerEvents = "auto";
+		const text = block("before ");
+		text.append(span, " after");
+		text.style.pointerEvents = "none";
+		const host = column(text);
+		const names = new Map<Element, string>([
+			[span, "span"],
+			[text, "text"],
+			[host, "host"],
+		]);
+		const clicks: string[] = [];
+		try {
+			await screen.show(new VStack([{ component: mounted(host), basis: 2, shrink: 0 }]));
+			assert.deepStrictEqual(screen.tui.screen()[0], "before auto span after");
+			const spanHover = hovers(span);
+			const textHover = hovers(text);
+			record(clicks, "root", screen.root, names, { types: ["click"] });
+
+			await screen.input(move([9, 0]), move([2, 0]), move([12, 0]), move([19, 0]));
+			assert.deepStrictEqual(spanHover, ["enter", "leave", "enter", "leave"]);
+			assert.deepStrictEqual(textHover, ["enter", "leave", "enter", "leave"]);
+			for (const cell of [[9, 0], [2, 0], [19, 0]] as const) await screen.click(cell);
+			assert.deepStrictEqual(clicks, ["root click span 9,0 1", "root click host 2,0 1", "root click host 19,0 1"]);
+		} finally {
+			screen.stop();
+		}
+	});
+
 	it("keeps the pointer in a popover or a dialog over an element in it set to pointerEvents none, and over all of one set to none itself", async () => {
 		const screen = new Screen(30, 10);
 		const page = column(...lines(10));

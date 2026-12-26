@@ -380,6 +380,28 @@ describe("TuiDomScreen OSC 22 pointer cursor", () => {
 		}
 	});
 
+	it("shows the I-beam over a span set back to auto in a text block set to pointerEvents none, and the shape of what is under the rest of the block, as Chrome does", async (t) => {
+		const harness = setup(t, 40, 4);
+		const span = new Span("auto span");
+		span.style.pointerEvents = "auto";
+		const text = new TextBlock("before ");
+		text.append(span, " after");
+		text.style.pointerEvents = "none";
+		const host = boxAt(30, 1);
+		host.append(text);
+		await harness.start(host, boxAt(30, 1, "crosshair"));
+
+		for (const [name, x, shape] of [
+			["the span", 9, "text"],
+			["the text before it", 2, "default"],
+		] as const) {
+			await harness.move(1, 1);
+			const mark = harness.mark();
+			await harness.move(x, 0);
+			assert.deepStrictEqual(harness.oscSince(mark), [osc(shape)], name);
+		}
+	});
+
 	it("resolves Input and TextArea content vs scrollbar cursors and auto/thin bars", async (t) => {
 		const harness = setup(t, 50, 24);
 		const outer = boxAt(40, 6, "default");

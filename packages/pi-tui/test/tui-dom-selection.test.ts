@@ -1983,6 +1983,29 @@ describe("TuiDomScreen text selection", () => {
 		}
 	});
 
+	it("starts a selection from a press on a span set back to pointerEvents auto in a text block set to none, as from one on any span", async () => {
+		const screen = new Screen(30, 2);
+		try {
+			const span = new Span("auto span");
+			span.style.pointerEvents = "auto";
+			const text = block("before ", span, " after");
+			text.style.pointerEvents = "none";
+			const value = new Span("value");
+			Object.assign(value.style, { pointerEvents: "auto", userSelect: "text" });
+			const label = block("label ", value, " end");
+			Object.assign(label.style, { pointerEvents: "none", userSelect: "none" });
+			assert.deepStrictEqual(
+				(await screen.show(text, box({ userSelect: "none" }, label))).slice(0, 2),
+				["before auto span after", "label value end"],
+			);
+			assert.strictEqual(await screen.select([9, 0], [15, 0]), "to span");
+			assert.strictEqual(await screen.select([7, 1], [14, 1]), "alue");
+			assert.strictEqual(await screen.select([2, 1], [14, 1]), undefined);
+		} finally {
+			screen.stop();
+		}
+	});
+
 	it("starts a press beside a box set to contain in that box, at the nearest text", async () => {
 		const screen = new Screen(40, 3);
 		try {
