@@ -283,10 +283,8 @@ export type UserSelect = "text" | "none" | "contain";
  * text, such as a list marker, sets userSelect "none" as well: a press on it then starts a selection in the text under
  * it, and a copy leaves it out.
  *
- * Unlike CSS, over a span set to "none" inside a link, the pointer shows the cursor set on the link or around it, else
- * the arrow, where Chrome shows the hand of the link. A box set to userSelect "contain" that does not take the pointer
- * hides its children set to "auto" from selection: a press on one of them selects as a press on what is under the box
- * would.
+ * Unlike CSS, a box set to userSelect "contain" that does not take the pointer hides its children set to "auto" from
+ * selection: a press on one of them selects as a press on what is under the box would.
  */
 export type PointerEvents = "auto" | "none";
 

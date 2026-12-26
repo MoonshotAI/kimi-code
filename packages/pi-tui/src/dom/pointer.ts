@@ -692,10 +692,15 @@ function nonAutoCursor(cursor: Cursor | undefined): ConcreteCursor | undefined {
 	return cursor !== undefined && cursor !== "auto" ? cursor : undefined;
 }
 
+/**
+ * The cursor set on the element or the closest one around it, where a link sets the hand, as Chromium's UA stylesheet
+ * does.
+ */
 function inheritedCursor(start: Element | null): Cursor | undefined {
 	for (let element = start; element; element = element.parent) {
 		const cursor = element[layoutSymbol].style.cursor;
 		if (cursor !== undefined) return cursor;
+		if (element instanceof Span && element.href) return "pointer";
 	}
 	return undefined;
 }

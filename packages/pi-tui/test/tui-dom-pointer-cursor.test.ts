@@ -441,6 +441,50 @@ describe("TuiDomScreen OSC 22 pointer cursor", () => {
 		}
 	});
 
+	it("shows the hand over a span set to pointerEvents none in a link, as Chrome shows that of the link, or the shape the link sets", async (t) => {
+		const harness = setup(t, 40, 8);
+		const icon = (): Span => {
+			const span = new Span("+");
+			span.style.pointerEvents = "none";
+			return span;
+		};
+		const link = (...content: (string | Span)[]): Span => {
+			const span = new Span();
+			span.href = "https://example.com/path";
+			span.append(...content);
+			return span;
+		};
+		const line = (...content: (string | Span)[]): TextBlock => {
+			const text = new TextBlock();
+			text.append(...content);
+			return text;
+		};
+		const grab = boxAt(30, 1, "grab");
+		grab.append(line(link("path ", icon())));
+		const help = link("path ", icon());
+		help.style.cursor = "help";
+		const inner = new Span("path ");
+		inner.append(icon());
+		const plain = new Span("path ");
+		plain.append(icon());
+		const root = new Box();
+		root.append(line(link("path ", icon())), grab, line(help), line(link(inner)), line(plain), boxAt(30, 1, "crosshair"));
+		await harness.start(root);
+
+		for (const [name, y, shape] of [
+			["a link", 0, "pointer"],
+			["a link in a box that sets the shape", 1, "pointer"],
+			["a link that sets the shape", 2, "help"],
+			["a span in a link", 3, "pointer"],
+			["a span outside a link", 4, "default"],
+		] as const) {
+			await harness.move(1, 5);
+			const mark = harness.mark();
+			await harness.move(5, y);
+			assert.deepStrictEqual(harness.oscSince(mark), [osc(shape)], name);
+		}
+	});
+
 	it("resolves Input and TextArea content vs scrollbar cursors and auto/thin bars", async (t) => {
 		const harness = setup(t, 50, 24);
 		const outer = boxAt(40, 6, "default");
