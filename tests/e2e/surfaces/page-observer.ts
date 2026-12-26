@@ -68,6 +68,12 @@ export class PageObserver {
     }
   }
 
+  workingLabels(page: Page): readonly string[] {
+    const labels: string[] = [];
+    for (const event of this.eventsOf(page)) if (!('withdrawn' in event) && event.working !== '' && labels.at(-1) !== event.working) labels.push(event.working);
+    return labels;
+  }
+
   problems(): readonly string[] {
     return [...this.pages.values()]
       .flatMap((events) => pictureProblems(events, this.peerArchives))

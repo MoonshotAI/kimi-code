@@ -1,5 +1,5 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -50,6 +50,15 @@ export function launchArgs(platform) {
 
 export function startupSteps(log, pid) {
   return Array.from(log.matchAll(new RegExp(`\\[m${pid}\\] \\[startup\\] (\\S+) at=`, 'g')), (match) => match[1]);
+}
+
+export function explorerLaunch(log, isRunning) {
+  const pid = Number(/\[m(\d+)\] \[startup\] /.exec(log)?.[1] ?? 0);
+  if (pid === 0) return { pid: undefined, ok: false, exit: null, note: 'no startup step was logged' };
+  const steps = startupSteps(log, pid);
+  const note = `the last startup step was ${steps.at(-1) ?? 'none'}`;
+  if (!isRunning(pid)) return { pid, ok: false, exit: `exited; ${note}`, note };
+  return { pid, ok: steps.includes('ui-ready'), exit: null, note };
 }
 
 export function serverPort(log, pid) {
@@ -117,10 +126,14 @@ function install(installer, work) {
   return executable;
 }
 
-function launch(executable, work) {
-  const env = { ...process.env, KIMI_CODE_HOME: join(work, 'kimi-home'), KIMI_DISABLE_TELEMETRY: '1', KIMI_DESKTOP_NO_SHELL_ENV: '1' };
+function launchEnv(home) {
+  const env = { ...process.env, KIMI_CODE_HOME: home, KIMI_DISABLE_TELEMETRY: '1', KIMI_DESKTOP_NO_SHELL_ENV: '1' };
   for (const name of ['GH_TOKEN', 'GITHUB_TOKEN', 'ELECTRON_RUN_AS_NODE']) delete env[name];
-  const child = spawn(executable, launchArgs(process.platform), { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  return env;
+}
+
+function launch(executable, work) {
+  const child = spawn(executable, launchArgs(process.platform), { env: launchEnv(join(work, 'kimi-home')), stdio: ['ignore', 'pipe', 'pipe'] });
   const app = { child, pid: child.pid, stdout: '', stderr: '', exit: null };
   for (const stream of ['stdout', 'stderr']) {
     child[stream].setEncoding('utf8');
@@ -225,6 +238,34 @@ async function checkDesktop(app, work, timeoutMs, artifact) {
   return checks;
 }
 
+function isRunning(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function checkExplorerLaunch(executable, work, timeoutMs) {
+  const home = join(work, 'kimi-home-explorer');
+  const script = join(work, 'launch.vbs');
+  rmSync(home, { recursive: true, force: true });
+  writeFileSync(script, 'CreateObject("WScript.Shell").Run """" & WScript.Arguments(0) & """", 1, False\r\n');
+  execFileSync('wscript.exe', ['//B', '//Nologo', script, executable], { env: launchEnv(home), timeout: QUIT_MS });
+  const progress = () => explorerLaunch(readText(join(home, 'logs', 'kimi-code-desktop.log')), isRunning);
+  const deadline = Date.now() + timeoutMs;
+  let state = progress();
+  while (!state.ok && state.exit === null && Date.now() < deadline) {
+    await delay(POLL_MS);
+    state = progress();
+  }
+  const target = state.pid === undefined ? ['/IM', basename(executable)] : ['/PID', String(state.pid)];
+  spawnSync('taskkill', [...target, '/T', '/F'], { stdio: 'ignore' });
+  const failure = state.exit === null ? `timed out: ${state.note}` : `the app ${state.exit}`;
+  return { title: 'reaches ui-ready when started without a console, as Explorer starts it', passed: state.ok, note: state.ok ? '' : failure };
+}
+
 async function main() {
   const { values } = parseArgs({
     options: {
@@ -248,8 +289,10 @@ async function main() {
   let app;
   try {
     const installer = values.canary ? downloadCanary(work, values.repo ?? process.env.GITHUB_REPOSITORY, artifact) : values.installer;
-    app = launch(installer === undefined ? resolve(values.app) : install(resolve(installer), work), work);
+    const executable = installer === undefined ? resolve(values.app) : install(resolve(installer), work);
+    app = launch(executable, work);
     checks = await checkDesktop(app, work, timeoutMs, artifact);
+    if (process.platform === 'win32' && await stop(app)) checks.push(await checkExplorerLaunch(executable, work, timeoutMs));
   } catch (error) {
     errors.push(error instanceof Error ? error.message : String(error));
   } finally {
