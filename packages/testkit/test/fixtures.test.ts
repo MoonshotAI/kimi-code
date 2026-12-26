@@ -946,6 +946,7 @@ describe('useIsolatedTestProcess', () => {
       failed('shared reply'),
       failed('original failure'),
       { status: 'passed' },
+      { status: 'passed' },
       failed('reply after reload'),
     ]);
   });

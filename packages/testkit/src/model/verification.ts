@@ -22,10 +22,16 @@ export async function checkModels(run: () => Promise<void>, passed: () => boolea
 
 export class ModelChecks {
   readonly pending = new Set<FakeModel>();
+  private readonly parent = currentChecks();
   private readonly failures: unknown[] = [];
 
+  checked(model: FakeModel): boolean {
+    const pending = this.pending.delete(model);
+    return this.parent?.checked(model) || pending;
+  }
+
   beforeClose(model: FakeModel): void {
-    if (!this.pending.delete(model)) return;
+    if (!this.checked(model)) return;
     try {
       model.verify();
     } catch (error) {

@@ -49,6 +49,13 @@ it('starts with a clean scope', async () => {
   await model.close();
 });
 
+it('lets the caller assert a verification error', async () => {
+  const model = createFakeModel();
+  model.script(say('deliberately unused'));
+  expect(() => model.verify()).toThrow(/deliberately unused/);
+  await model.close();
+});
+
 it('checks a freshly imported model after a module reset', async () => {
   vi.resetModules();
   const { createFakeModel: create } = await import('@moonshot-ai/testkit/model');

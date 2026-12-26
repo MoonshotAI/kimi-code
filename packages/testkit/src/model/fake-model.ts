@@ -310,8 +310,8 @@ export class FakeModelImpl implements FakeModel {
       problems.push(`hold ${JSON.stringify(name)} was reached by request #${request.index} but never released, failed, or cut`);
     }
     problems.push(...this.promptCacheProblems());
+    this.checks()?.checked(this);
     if (problems.length > 0) throw new FakeModelVerificationError(problems);
-    this.checks()?.pending.delete(this);
   }
 
   async close(): Promise<void> {
