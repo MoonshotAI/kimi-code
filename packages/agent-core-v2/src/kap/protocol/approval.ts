@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { isoDateTimeSchema } from './primitives';
+import { allowMissing, isoDateTimeSchema } from './primitives';
 
 export const approvalDecisionSchema = z.enum(['approved', 'rejected', 'cancelled']);
 export type ApprovalDecision = z.infer<typeof approvalDecisionSchema>;
@@ -23,7 +23,7 @@ export const approvalRequestSchema = z.object({
   tool_call_id: z.string().min(1),
   tool_name: z.string().min(1),
   action: z.string(),
-  tool_input_display: z.unknown(),
+  tool_input_display: allowMissing(z.unknown()),
   approval_detail: approvalDetailSchema.optional(),
   created_at: isoDateTimeSchema,
   expires_at: isoDateTimeSchema,

@@ -1,0 +1,65 @@
+type Target =
+  | { prompt: string }
+  | { command: string }
+  | { reply: string; file: string }
+  | { previous: string; changed: string };
+
+export function codingVisible(target: Target) {
+  if (document.hidden) return false;
+  function exposed(el: Element, rect: DOMRect) {
+    if (!rect.width || !rect.height || rect.left < 0 || rect.right > innerWidth || rect.top < 0 || rect.bottom > innerHeight) return false;
+    if (el.closest('[inert]') || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+    let opacity = 1;
+    for (let parent: Element | null = el; parent; parent = parent.parentElement) opacity *= Number(getComputedStyle(parent).opacity);
+    if (opacity < 0.9) return false;
+    const y = rect.top + rect.height / 2;
+    const inset = Math.min(3, rect.width / 2);
+    return [rect.left + inset, rect.left + rect.width / 2, rect.right - inset].every(x => el.contains(document.elementFromPoint(x, y)));
+  }
+
+  function readable(el: Element | null, expected: string, exact = true) {
+    const value = el?.textContent;
+    if (!el || !value || (exact && value.trim() !== expected)) return false;
+    const start = value.indexOf(expected);
+    if (start < 0) return false;
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    let offset = 0;
+    for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+      const part = text.textContent!;
+      const from = Math.max(0, start - offset);
+      const to = Math.min(part.length, start + expected.length - offset);
+      offset += part.length;
+      if (from >= to || !part.slice(from, to).trim()) continue;
+      range.setStart(text, from);
+      range.setEnd(text, to);
+      const rects = Array.from(range.getClientRects());
+      if (!rects.length || !rects.every(rect => exposed(text.parentElement!, rect))) return false;
+    }
+    return true;
+  }
+
+  function enabled(button: Element | null) {
+    if (!button || button.matches(':disabled, [aria-disabled="true"]')) return false;
+    const rect = button.getBoundingClientRect();
+    return exposed(button, rect);
+  }
+
+  if ('prompt' in target) {
+    return Array.from(document.querySelectorAll('.chat-scroll .u-text')).some(row => readable(row, target.prompt, false));
+  }
+  if ('command' in target) {
+    return Array.from(document.querySelectorAll('.appr')).some(card =>
+      readable(card.querySelector('.shell-cmd'), '$ ' + target.command) && enabled(card.querySelector('button.amain')));
+  }
+  if ('reply' in target) {
+    return Array.from(document.querySelectorAll('.chat-scroll [role="listitem"]')).some(row => readable(row, target.reply, false)) &&
+      Array.from(document.querySelectorAll('.turn-files button')).some(button => button.getAttribute('aria-label') === target.file && enabled(button));
+  }
+  return Array.from(document.querySelectorAll('[data-panel-content]:not(.dim)')).some(panel => {
+    const rows = Array.from(panel.querySelectorAll('.hl-row'));
+    const line = (sign: string, value: string) => rows.some(row =>
+      readable(row.querySelector('.hl-sign'), sign) && readable(row.querySelector('.hl-text'), value));
+    return line('-', target.previous) && line('+', target.changed);
+  });
+}

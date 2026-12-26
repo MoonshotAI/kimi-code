@@ -11,7 +11,7 @@ export const TOOL_STATUS_WORDS: Readonly<Record<ToolStatus, string>> = {
 
 const WAIT_OUTCOME_WORDS: { readonly [O in WaitOutcome]: string } = { finished: '等到了一个任务结束', interrupted: '被新输入打断', 'timed out': '超时' };
 
-const SESSION_BADGE_WORDS: { readonly [B in SessionBadge]: string } = { unread: '标着未读', approval: '标着待审批', question: '标着待回答', none: '没有任何标记' };
+const SESSION_BADGE_WORDS: { readonly [B in SessionBadge]: string } = { working: '显示正在工作', unread: '标着未读', approval: '标着待审批', question: '标着待回答', none: '没有任何标记' };
 
 const COMPOSER_KEY_WORDS: { readonly [K in ComposerKey]: string } = { left: '左键', right: '右键', up: '上键', down: '下键', backspace: '退格键' };
 
@@ -70,6 +70,12 @@ function toolCheck(expectation: ToolExpectation): string {
 }
 
 export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Actions[Name]>) => string } = {
+  typeCommand: (line) => `用户在命令行敲${quote(line)}`,
+  pressCtrlC: () => '用户在命令行按 Ctrl+C',
+  expectOnTerminal: (text) => `检查终端上有${quote(text)}`,
+  expectNotOnTerminal: (text) => `检查终端上没有${quote(text)}`,
+  expectStartedProcess: (text) => `检查命令启动的进程里有${quote(text)}，记下这些进程，命令结束后不能留下`,
+  expectExitCode: (code) => `等命令结束，检查退出码是 ${code}`,
   commentOnReply: (word, comment) => `用户在回答里选中${quote(word)}，写下评论${quote(comment)}并发送`,
   quoteReply: (word, text) => `用户在回答里选中${quote(word)}，引用并追问${quote(text)}`,
   cancelBusySend: () => `用户取消发送，检查被占用会话的输入框恢复原草稿`,
@@ -170,6 +176,8 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   stop: () => '用户停止回合',
   expectStopped: () => '检查最近一回合带着「已停止」的标记',
   waitIdle: () => '等回合结束',
+  expectRetrying: (attempt) => `检查界面说正在第 ${attempt} 次请求模型`,
+  expectContextUsage: (tokens) => `检查界面上的上下文用量就是模型报的 ${tokens} 个 token，占比也对得上`,
   waitForUsageUpdates: (count) => `等 ACP 编辑器收到 ${count} 次用量更新`,
   listEditorTasks: (tasks) => `在编辑器输入 /tasks，检查当前后台任务${tasks.length === 0 ? '为空' : tasks.map((task) => quote(task.description)).join('、')}`,
   expectTool: toolCheck,
@@ -214,6 +222,9 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   forkAfter: (reply) => `用户从回复${quote(reply)}处分叉，进入分叉出来的会话`,
   deleteSession: (title) => `用户删除会话${quote(title)}`,
   archiveSession: (title) => `用户归档会话${quote(title)}`,
+  undoArchive: () => '用户在归档提示上点撤销',
+  holdServerMessages: () => '网络变慢：服务端发给页面的消息先扣住',
+  releaseServerMessages: () => '网络恢复：扣住的消息按原顺序送到页面',
   restoreSession: (title) => `用户从归档里恢复会话${quote(title)}`,
   expectSessionTarget: (reply, sessionId, replyId) => `核对回答${quote(reply)}所属会话 ${sessionId}${replyId === undefined ? '' : ` 和回复标识 ${replyId}`}`,
   expectSessionBadge: (title, badge) => `检查侧栏里会话${quote(title)}${SESSION_BADGE_WORDS[badge]}`,

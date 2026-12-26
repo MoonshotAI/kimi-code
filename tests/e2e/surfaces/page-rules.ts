@@ -93,7 +93,7 @@ interface Conversation {
   top: number;
   searchedAt: number;
   last: PageSample | undefined;
-  unanswered: { readonly position: number; readonly at: number } | undefined;
+  unanswered: { readonly position: number; readonly at: number; readonly acted: number; readonly until: number } | undefined;
   readonly resting: Map<string, { readonly height: number; left: number | undefined }>;
   readonly workedAt: Map<number, number>;
 }
@@ -408,6 +408,10 @@ function lostSessions(before: SampledArea | undefined, after: SampledArea | unde
   return gone.length > 0 && now.size < old.size ? `the sidebar no longer lists ${listed(gone)}, and nobody had acted there` : undefined;
 }
 
+function arrivedIn(sample: PageSample, { text, size, queued }: { readonly text: string; readonly size: number; readonly queued: number }): boolean {
+  return sample.rows.some((row) => row.kind === 'user' && row.content && row.text === text) || sample.size > size || sample.queued.length > queued;
+}
+
 export function pictureProblems(events: readonly PictureEvent[]): readonly PictureProblem[] {
   const problems: PictureProblem[] = [];
   const recent: string[] = [];
@@ -435,6 +439,7 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
   let busyAt = -NOTICED_MS - 1;
   let typed: { readonly text: string; readonly size: number; readonly queued: number; readonly sends: number; readonly patience: number } | undefined;
   let sent: { readonly text: string; readonly size: number; readonly queued: number; readonly patience: number; since: number | undefined; working: string } | undefined;
+  let glimpsed: string | undefined;
   for (const [index, event] of events.entries()) {
     if ('withdrawn' in event) {
       if (event.withdrawn === 'undo') undone += 1;
@@ -460,6 +465,11 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
       live = undefined;
       late = new Map();
       hiddenBehind = undefined;
+      if (state !== undefined && state.path !== '/' && glimpsed === state.path) {
+        typed = undefined;
+        sent = undefined;
+      }
+      glimpsed = undefined;
       if (state?.document !== sample.document) {
         areas.clear();
         busyAt = -NOTICED_MS - 1;
@@ -505,7 +515,14 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
       room = undefined;
       running = undefined;
     }
-    if (!sample.settled || sample.covered) continue;
+    if (!sample.settled || sample.covered) {
+      const awaited = sent ?? (typed !== undefined && sample.sends > typed.sends ? typed : undefined);
+      if (awaited !== undefined && arrivedIn(sample, awaited)) {
+        glimpsed = sample.path;
+        if (sent !== undefined) sent.since = undefined;
+      }
+      continue;
+    }
 
     const shown = sample.rows.some((row) => row.content);
     if (cover !== undefined && uncovered?.situation === situationOf(sample)) report('covered', `the conversation was covered by ${cover.by} for ${sample.at - cover.at} ms, no dialog was open, and nobody had acted`);
@@ -578,11 +595,15 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
     }
 
     const tail = sample.rows.at(-1);
-    if (current.unanswered !== undefined && tail !== undefined && tail.kind !== 'user' && tail.content && tail.position === current.unanswered.position + 1 && idle(sample) && sample.at - current.unanswered.at > NOTICED_MS) {
-      report('reply-gone', `the page looked idle for ${sample.at - current.unanswered.at} ms without the answer to message ${current.unanswered.position}, then showed it`);
+    const waited = current.unanswered === undefined ? 0 : current.unanswered.acted === sample.acted ? sample.at - current.unanswered.at : current.unanswered.until - current.unanswered.at;
+    if (current.unanswered !== undefined && tail !== undefined && tail.kind !== 'user' && tail.content && tail.position === current.unanswered.position + 1 && idle(sample) && waited > NOTICED_MS) {
+      report('reply-gone', `the page looked idle for ${waited} ms without the answer to message ${current.unanswered.position}, then showed it`);
     }
-    if (missing.length === 0 && tail?.kind === 'user' && tail.content && tail.position === sample.size && idle(sample)) current.unanswered ??= { position: tail.position, at: sample.at };
-    else current.unanswered = undefined;
+    const unanswered = current.unanswered;
+    if (missing.length > 0 || tail?.kind !== 'user' || !tail.content || tail.position !== sample.size || !idle(sample) || sample.failed) current.unanswered = undefined;
+    else if (unanswered?.position !== tail.position) current.unanswered = { position: tail.position, at: sample.at, acted: sample.acted, until: sample.at };
+    else if (unanswered.acted !== sample.acted && unanswered.until - unanswered.at <= NOTICED_MS) current.unanswered = { position: tail.position, at: sample.at, acted: sample.acted, until: sample.at };
+    else current.unanswered = { ...unanswered, acted: sample.acted, until: sample.at };
 
     const newest = Math.max(0, ...current.members.keys());
     for (const row of sample.rows) {
@@ -597,12 +618,14 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
     if (sample.composer !== undefined && sample.composer !== '') {
       typed = sample.composer.startsWith('/') ? undefined : { text: sample.composer, size: sample.size, queued: sample.queued.length, sends: sample.sends, patience: sample.size === 0 ? LATE_MS : idle(sample) ? 0 : SETTLED_MS };
       sent = undefined;
+      glimpsed = undefined;
     } else if (typed !== undefined && sample.composer === '' || typed !== undefined && sample.waiting !== '') {
       if (sample.sends > typed.sends) sent = { ...typed, since: undefined, working: '' };
       typed = undefined;
     }
     if (sent !== undefined) {
-      const arrived = userTexts.has(sent.text) || sample.size > sent.size || sample.queued.length > sent.queued;
+      const arrived = arrivedIn(sample, sent);
+      if (!arrived) glimpsed = undefined;
       if (!arrived && sample.waiting === '') {
         sent.since ??= sample.at;
         sent.working = sample.working;

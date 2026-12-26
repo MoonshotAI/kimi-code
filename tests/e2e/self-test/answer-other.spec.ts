@@ -4,11 +4,13 @@ import { expect, selfTest } from '../support/scenario';
 
 const QUESTION = 'Which database should we use?';
 const ASK = askUserQuestion({ questions: [{ question: QUESTION, header: 'Database', options: [{ label: 'Postgres' }, { label: 'SQLite' }], multi_select: false }] });
+const FORMS = { 'bare-editor': 'An editor without forms gets a permission request, which takes only the listed options.' };
 const MARKER = "printf 'x\\n' > marker.txt";
 
 selfTest('answerOther', {
   positive: {
     'types an answer of their own and the model gets it word for word': {
+      exceptVariants: FORMS,
       run: async ({ product, model }) => {
         model.script(ASK, say('Noted the choice.'));
         await product.send('Help me choose a database.');
@@ -19,6 +21,7 @@ selfTest('answerOther', {
       },
     },
     'types an answer to a question asked after another tool, whose group of tool calls folds as soon as the model replies': {
+      exceptVariants: FORMS,
       workspace: { 'a.txt': 'hello\n' },
       run: async ({ product, model }) => {
         model.script(read('a.txt'), ASK, say('Noted the choice.'));
@@ -33,6 +36,7 @@ selfTest('answerOther', {
   },
   negative: {
     'fails when the turn ends without asking a question': {
+      exceptVariants: FORMS,
       workspace: { 'a.txt': 'hello\n' },
       run: async ({ product, model }) => {
         model.script(read('a.txt'), say('I read a.txt.'));
@@ -42,6 +46,7 @@ selfTest('answerOther', {
       },
     },
     'fails at once when an approval is pending, not a question': {
+      exceptVariants: FORMS,
       run: async ({ product, model, workspace }) => {
         model.script(bash(MARKER), say('I did not write it.'));
         await product.send('Write the marker.');

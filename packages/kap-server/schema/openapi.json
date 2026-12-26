@@ -4585,6 +4585,7 @@
           "max_concurrent_threads": {
             "exclusiveMinimum": true,
             "maximum": 9007199254740991,
+            "minimum": 0,
             "type": "integer"
           },
           "model_switches": {
@@ -5532,6 +5533,7 @@
             "sequence": {
               "exclusiveMinimum": true,
               "maximum": 9007199254740991,
+              "minimum": 0,
               "type": "integer"
             },
             "tokens": {
@@ -6736,16 +6738,6 @@
         ],
         "type": "string"
       },
-      "PatchProjectsRequestWorkspaceId": {
-        "anyOf": [
-          {
-            "type": "string"
-          },
-          {
-            "type": "null"
-          }
-        ]
-      },
       "PatchProjectsResponseOk": {
         "additionalProperties": false,
         "properties": {
@@ -6927,6 +6919,7 @@
               "upload_id": {
                 "exclusiveMinimum": true,
                 "maximum": 9007199254740991,
+                "minimum": 0,
                 "type": "integer"
               }
             },
@@ -6966,6 +6959,7 @@
               "feedback_id": {
                 "exclusiveMinimum": true,
                 "maximum": 9007199254740991,
+                "minimum": 0,
                 "type": "integer"
               }
             },
@@ -7990,6 +7984,7 @@
               "max_concurrent_threads": {
                 "exclusiveMinimum": true,
                 "maximum": 9007199254740991,
+                "minimum": 0,
                 "type": "integer"
               },
               "memory": {
@@ -10696,6 +10691,7 @@
               "timeout_seconds": {
                 "exclusiveMinimum": true,
                 "maximum": 9007199254740991,
+                "minimum": 0,
                 "type": "integer"
               }
             },
@@ -11568,6 +11564,7 @@
                             "size": {
                               "exclusiveMinimum": true,
                               "maximum": 9007199254740991,
+                              "minimum": 0,
                               "type": "integer"
                             }
                           },
@@ -15816,6 +15813,7 @@
                             "expires_in": {
                               "exclusiveMinimum": true,
                               "maximum": 9007199254740991,
+                              "minimum": 0,
                               "type": "integer"
                             },
                             "flow_id": {
@@ -15825,6 +15823,7 @@
                             "interval": {
                               "exclusiveMinimum": true,
                               "maximum": 9007199254740991,
+                              "minimum": 0,
                               "type": "integer"
                             },
                             "provider": {
@@ -15942,6 +15941,7 @@
                             "expires_in": {
                               "exclusiveMinimum": true,
                               "maximum": 9007199254740991,
+                              "minimum": 0,
                               "type": "integer"
                             },
                             "flow_id": {
@@ -15951,6 +15951,7 @@
                             "interval": {
                               "exclusiveMinimum": true,
                               "maximum": 9007199254740991,
+                              "minimum": 0,
                               "type": "integer"
                             },
                             "provider": {
@@ -21506,25 +21507,40 @@
                     "type": "boolean"
                   },
                   "coordinator_model": {
-                    "$ref": "#/components/schemas/PatchProjectsRequestWorkspaceId"
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "coordinator_models": {
                     "$ref": "#/components/schemas/PostProjectsRequestDefaultThreadModels"
                   },
                   "coordinator_session_id": {
-                    "$ref": "#/components/schemas/PatchProjectsRequestWorkspaceId"
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "coordinator_thinking": {
-                    "$ref": "#/components/schemas/PatchProjectsRequestWorkspaceId"
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "default_thread_model": {
-                    "$ref": "#/components/schemas/PatchProjectsRequestWorkspaceId"
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "default_thread_models": {
                     "$ref": "#/components/schemas/PostProjectsRequestDefaultThreadModels"
                   },
                   "default_thread_thinking": {
-                    "$ref": "#/components/schemas/PatchProjectsRequestWorkspaceId"
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "description": {
                     "maxLength": 2000,
@@ -21583,7 +21599,10 @@
                     "type": "object"
                   },
                   "workspace_id": {
-                    "$ref": "#/components/schemas/PatchProjectsRequestWorkspaceId"
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "workspace_path": {
                     "minLength": 1,
@@ -25189,6 +25208,7 @@
                                       "number": {
                                         "exclusiveMinimum": true,
                                         "maximum": 9007199254740991,
+                                        "minimum": 0,
                                         "type": "integer"
                                       },
                                       "state": {
@@ -26728,7 +26748,7 @@
           {
             "in": "query",
             "name": "has_prompt",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "boolean"
             }
@@ -26736,7 +26756,7 @@
           {
             "in": "query",
             "name": "busy",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "boolean"
             }
@@ -26895,7 +26915,7 @@
           {
             "in": "query",
             "name": "include_archive",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "boolean"
             }
@@ -26903,7 +26923,7 @@
           {
             "in": "query",
             "name": "exclude_empty",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "boolean"
             }
@@ -26911,7 +26931,7 @@
           {
             "in": "query",
             "name": "archived_only",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "boolean"
             }
@@ -27559,6 +27579,7 @@
                                                   "ordinal": {
                                                     "exclusiveMinimum": true,
                                                     "maximum": 9007199254740991,
+                                                    "minimum": 0,
                                                     "type": "integer"
                                                   },
                                                   "size": {
@@ -27869,6 +27890,7 @@
                                             "step_index": {
                                               "exclusiveMinimum": true,
                                               "maximum": 9007199254740991,
+                                              "minimum": 0,
                                               "type": "integer"
                                             },
                                             "text": {
@@ -27924,6 +27946,7 @@
                                             "step_index": {
                                               "exclusiveMinimum": true,
                                               "maximum": 9007199254740991,
+                                              "minimum": 0,
                                               "type": "integer"
                                             },
                                             "text": {
@@ -27980,6 +28003,7 @@
                                             "step_index": {
                                               "exclusiveMinimum": true,
                                               "maximum": 9007199254740991,
+                                              "minimum": 0,
                                               "type": "integer"
                                             },
                                             "text": {
@@ -28126,6 +28150,7 @@
                                             "step_index": {
                                               "exclusiveMinimum": true,
                                               "maximum": 9007199254740991,
+                                              "minimum": 0,
                                               "type": "integer"
                                             },
                                             "task_id": {
@@ -28261,6 +28286,7 @@
                                             "step_index": {
                                               "exclusiveMinimum": true,
                                               "maximum": 9007199254740991,
+                                              "minimum": 0,
                                               "type": "integer"
                                             },
                                             "task_id": {
@@ -28336,6 +28362,7 @@
                                             "step_index": {
                                               "exclusiveMinimum": true,
                                               "maximum": 9007199254740991,
+                                              "minimum": 0,
                                               "type": "integer"
                                             },
                                             "summary": {
@@ -28418,6 +28445,7 @@
                                             "step_index": {
                                               "exclusiveMinimum": true,
                                               "maximum": 9007199254740991,
+                                              "minimum": 0,
                                               "type": "integer"
                                             },
                                             "type": {
@@ -28475,6 +28503,7 @@
                                       "attempt": {
                                         "exclusiveMinimum": true,
                                         "maximum": 9007199254740991,
+                                        "minimum": 0,
                                         "type": "integer"
                                       },
                                       "delay_ms": {
@@ -28505,11 +28534,13 @@
                                       "max_attempts": {
                                         "exclusiveMinimum": true,
                                         "maximum": 9007199254740991,
+                                        "minimum": 0,
                                         "type": "integer"
                                       },
                                       "next_attempt": {
                                         "exclusiveMinimum": true,
                                         "maximum": 9007199254740991,
+                                        "minimum": 0,
                                         "type": "integer"
                                       }
                                     },
@@ -28541,6 +28572,7 @@
                                         "index": {
                                           "exclusiveMinimum": true,
                                           "maximum": 9007199254740991,
+                                          "minimum": 0,
                                           "type": "integer"
                                         },
                                         "outcome": {
@@ -29002,6 +29034,7 @@
                             "sequence": {
                               "exclusiveMinimum": true,
                               "maximum": 9007199254740991,
+                              "minimum": 0,
                               "type": "integer"
                             },
                             "tokens": {
@@ -32291,7 +32324,10 @@
                     "$ref": "#/components/schemas/GetProjectsUsageResponseOkThreadStatus"
                   },
                   "status_note": {
-                    "$ref": "#/components/schemas/PatchProjectsRequestWorkspaceId"
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "thinking": {
                     "minLength": 1,
@@ -33284,6 +33320,7 @@
                       "line": {
                         "exclusiveMinimum": true,
                         "maximum": 9007199254740991,
+                        "minimum": 0,
                         "type": "integer"
                       },
                       "path": {
@@ -33304,6 +33341,7 @@
                       "line": {
                         "exclusiveMinimum": true,
                         "maximum": 9007199254740991,
+                        "minimum": 0,
                         "type": "integer"
                       },
                       "path": {
@@ -33628,11 +33666,13 @@
                                         "col": {
                                           "exclusiveMinimum": true,
                                           "maximum": 9007199254740991,
+                                          "minimum": 0,
                                           "type": "integer"
                                         },
                                         "line": {
                                           "exclusiveMinimum": true,
                                           "maximum": 9007199254740991,
+                                          "minimum": 0,
                                           "type": "integer"
                                         },
                                         "text": {
@@ -33774,11 +33814,13 @@
                                 "step": {
                                   "exclusiveMinimum": true,
                                   "maximum": 9007199254740991,
+                                  "minimum": 0,
                                   "type": "integer"
                                 },
                                 "total": {
                                   "exclusiveMinimum": true,
                                   "maximum": 9007199254740991,
+                                  "minimum": 0,
                                   "type": "integer"
                                 }
                               },
@@ -33794,6 +33836,7 @@
                                 "number": {
                                   "exclusiveMinimum": true,
                                   "maximum": 9007199254740991,
+                                  "minimum": 0,
                                   "type": "integer"
                                 },
                                 "state": {

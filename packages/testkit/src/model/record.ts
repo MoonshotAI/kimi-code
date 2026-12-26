@@ -7,6 +7,7 @@ import type {
   ScriptedStep,
   ViewRole,
 } from '#/model/types';
+import type { ResolvedUsage } from '#/model/protocols/codec';
 import { firstUserText, remindersSinceReply, textsOf, userTextsSinceReply } from '#/model/view';
 
 export interface RequestFacts {
@@ -56,6 +57,7 @@ export class RecordedRequest implements ModelRequest {
   private currentState: RequestState = 'pending';
   private startedReplyAt: number | undefined;
   private endedAt: number | undefined;
+  private reportedUsage: ResolvedUsage | null = null;
 
   constructor(
     readonly index: number,
@@ -132,6 +134,14 @@ export class RecordedRequest implements ModelRequest {
 
   get settledAt(): number | undefined {
     return this.endedAt;
+  }
+
+  get usage(): ResolvedUsage | null {
+    return this.reportedUsage;
+  }
+
+  reported(usage: ResolvedUsage | null): void {
+    this.reportedUsage = usage;
   }
 
   texts(role: ViewRole): readonly string[] {

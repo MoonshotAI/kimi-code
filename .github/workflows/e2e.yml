@@ -55,11 +55,14 @@ name: E2E
 # The macOS Desktop suite took more than an hour in two shards, so it runs in
 # three. In two shards the Web suite ran into its 105-minute limit on a slow
 # machine, and its first shard is the heaviest, so it runs in four.
-# The Windows shards need room below their 65 minutes for two reasons. Shards
+# The Windows shards need room below their 80 minutes for two reasons. Shards
 # hold equal numbers of cases, not equal minutes, and a Windows machine takes
 # one to three times as long as a Linux one for the same cases, on a different
 # shard every night. The terminal suite took 61 minutes in one shard, a Desktop
 # shard 58 in four and a Web shard 61 in five, so they run in two, five and six.
+# In 101 Windows jobs the setup took up to 17 minutes and the uploads up to 2.
+# With the suite's 80 and the 15 a night may spend on rerunning failed cases,
+# that makes 115 minutes for a job.
 # Windows also runs the scenarios, not the self-tests, of the new terminal
 # renderer, on one more machine.
 # Every night at 04:07 Beijing time the whole suite runs on main. The few
@@ -99,6 +102,9 @@ name: E2E
 # when one of those ratios crosses its limit, never on a number alone. The
 # run summary lists it in a part of its own, with the commits since it last passed;
 # like the repeat job, it does not count against the green nights.
+# The webkit job runs a small set of Web scenarios in WebKit, the engine of Safari, on
+# Linux. It runs every night, on full manual runs and on manual runs with the
+# webkit input, never on pull requests or daytime schedules.
 # The unit jobs run every night and on manual runs with the notify input. They
 # call unit-tests.yml, which runs the whole Vitest unit suite on six Windows
 # runners, on two macOS runners and on four Linux runners with the latest LTS
@@ -200,6 +206,10 @@ on:
         description: Skip the suite and post a test card to Feishu about this earlier run (its run ID)
         type: string
         default: ''
+      webkit:
+        description: Also run the Web smoke set in WebKit, the engine of Safari
+        type: boolean
+        default: false
       macos:
         description: Also run the suite on macOS
         type: boolean
@@ -384,7 +394,7 @@ jobs:
               { "surface": "tui", "shard": 1, "shards": 2 },
               { "surface": "tui", "shard": 2, "shards": 2 },
               { "surface": "tui", "variant": "dom", "shard": 1, "shards": 1, "scenariosOnly": true },
-              { "surface": "acp", "shard": 1, "shards": 1, "extraProjects": "--project=acp-bare" },
+              { "surface": "acp", "shard": 1, "shards": 1, "extraProjects": "--project=acp-bare --project=print" },
               { "surface": "desktop", "shard": 1, "shards": 5 },
               { "surface": "desktop", "shard": 2, "shards": 5 },
               { "surface": "desktop", "shard": 3, "shards": 5 },
@@ -407,7 +417,7 @@ jobs:
               { "surface": "web", "shard": 3, "shards": 4, "extraProjects": "--project=web-insecure" },
               { "surface": "web", "shard": 4, "shards": 4, "extraProjects": "--project=web-insecure" },
               { "surface": "tui", "shard": 1, "shards": 1 },
-              { "surface": "acp", "shard": 1, "shards": 1 }
+              { "surface": "acp", "shard": 1, "shards": 1, "extraProjects": "--project=print" }
             ]
         run: |
           set -euo pipefail
@@ -648,7 +658,7 @@ jobs:
           path: apps/kimi-code
       - name: Run the scenarios and driver self-tests over ACP
         id: suite
-        run: pnpm --filter @moonshot-ai/e2e exec playwright test ${{ needs.gate.outputs.filter }} --project=acp --project=acp-bare
+        run: pnpm --filter @moonshot-ai/e2e exec playwright test ${{ needs.gate.outputs.filter }} --project=acp --project=acp-bare --project=print
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_SCENARIOS_ONLY: ${{ needs.gate.outputs.self_tests == 'false' && '1' || '' }}
@@ -889,7 +899,7 @@ jobs:
       needs.build.result == 'success' && needs.gate.outputs.windows != '[]' &&
       !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 115
     env: &windows-env
       E2E_EXPECT_WINDOWS_BASH: ${{ matrix.surface == 'desktop' && 'fallback' || '' }}
       # The drivers wait twice as long on Windows as elsewhere. The terminal
@@ -964,7 +974,7 @@ jobs:
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_SCENARIOS_ONLY: ${{ (needs.gate.outputs.self_tests == 'false' || matrix.scenariosOnly) && '1' || '' }}
-          E2E_SUITE_MINUTES: '65'
+          E2E_SUITE_MINUTES: '80'
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
           E2E_PROGRESS_SOURCE: e2e-results-windows-${{ matrix.surface }}${{ matrix.variant && format('-{0}', matrix.variant) || '' }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
@@ -1021,7 +1031,7 @@ jobs:
     needs: [gate, build]
     if: ${{ needs.gate.outputs.nightly == 'true' }}
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 115
     env: *windows-env
     strategy: *windows-strategy
     steps: *windows-steps
@@ -1251,6 +1261,64 @@ jobs:
           path: ${{ runner.temp }}/e2e-results/
           retention-days: 7
 
+  webkit:
+    name: WebKit smoke (optional)
+    needs: [gate, build]
+    if: ${{ needs.gate.outputs.extras == 'true' || inputs.webkit }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v8
+        with:
+          name: e2e-cli
+          path: apps/kimi-code
+      - name: Install WebKit and the system libraries it needs
+        run: pnpm --filter @moonshot-ai/e2e exec playwright install --with-deps webkit
+      - name: Run the Web smoke set in WebKit
+        id: suite
+        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=web-webkit
+        env:
+          TESTKIT_CLI_BUILD: dist
+          E2E_SUITE_MINUTES: '15'
+          E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
+          E2E_PROGRESS_SOURCE: e2e-results-webkit
+          E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: e2e-webkit-failure
+          path: |
+            tests/e2e/playwright-report/
+            tests/e2e/test-results/
+          retention-days: 7
+      - name: Rerun each failed case five times on this commit to see whether it fails every time
+        if: ${{ failure() && steps.suite.outcome == 'failure' && needs.gate.outputs.nightly == 'true' }}
+        timeout-minutes: 15
+        run: node scripts/e2e-rerun-failures.mjs --results "${{ runner.temp }}/e2e-results.json"
+        env:
+          E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
+          TESTKIT_CLI_BUILD: dist
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-records-webkit
+          path: ${{ runner.temp }}/e2e-records/records/
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-results-webkit
+          path: ${{ runner.temp }}/e2e-results.json
+          retention-days: 7
+
   interaction:
     name: Performance (interaction)
     needs: [gate, build]
@@ -1424,7 +1492,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: tui and acp, artifact: repeat-tui-acp, projects: '--project=tui --project=acp', build: e2e-cli, into: apps/kimi-code }
+          - { name: tui and acp, artifact: repeat-tui-acp, projects: '--project=tui --project=acp --project=print', build: e2e-cli, into: apps/kimi-code }
           - { name: desktop, artifact: repeat-desktop, projects: '--project=desktop', build: e2e-desktop, into: apps/desktop }
           - { name: desktop inline engine, artifact: repeat-desktop-inline-engine, projects: '--project=desktop', build: e2e-desktop, into: apps/desktop, engine: inline }
           - { name: web, artifact: repeat-web, projects: '--project=web', build: e2e-cli, into: apps/kimi-code }
@@ -1554,7 +1622,7 @@ jobs:
 
   notify:
     name: Notify Feishu about nightly failures
-    needs: [gate, build, tui, acp, desktop, web, windows, windows-nightly, macos, engine-random, perf, interaction, windows-unit, macos-unit, node-unit, unit-coverage, code-coverage, code-coverage-report, repeat, artifacts, windows-desktop-bash, macos-artifacts]
+    needs: [gate, build, tui, acp, desktop, web, windows, windows-nightly, macos, engine-random, perf, webkit, interaction, windows-unit, macos-unit, node-unit, unit-coverage, code-coverage, code-coverage-report, repeat, artifacts, windows-desktop-bash, macos-artifacts]
     if: ${{ always() && (needs.gate.outputs.nightly == 'true' || (needs.gate.outputs.daytime == 'true' && needs.gate.outputs.run == 'true') || inputs.notify_run_id != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

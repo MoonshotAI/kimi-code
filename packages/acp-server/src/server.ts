@@ -1,5 +1,5 @@
-import { realpath, stat } from 'node:fs/promises';
-import { isAbsolute } from 'node:path';
+import { readdir, realpath, stat } from 'node:fs/promises';
+import { isAbsolute, join } from 'node:path';
 
 import {
   agent,
@@ -55,12 +55,14 @@ import type { IAcpConnection } from './acp-fs';
 import { buildTerminalAuthMethod, TERMINAL_AUTH_METHOD } from './auth-methods';
 import { bindListedDefaultModel, couldPickModel } from './available-model';
 import { acpMcpServersToConfigRecord } from './convert';
+import type { EngineChoices } from './engine-choices';
 import { log } from './log';
 import { isAcpModeId, type AcpModeId } from './modes';
 import { AcpSession, rethrowSessionBusy, type SteeringResponse } from './session';
 import { negotiateVersion } from './version';
 
 const SESSION_NOT_FOUND_CODE = 40404;
+const RESOURCE_NOT_FOUND_CODE = -32002;
 const ACP_VISIBILITY_KIND = 'acp' satisfies VisibilityClientKind;
 
 function isSessionNotFound(error: unknown): boolean {
@@ -68,6 +70,10 @@ function isSessionNotFound(error: unknown): boolean {
     (error instanceof RPCError && error.code === SESSION_NOT_FOUND_CODE) ||
     (isError2(error) && error.code === ErrorCodes.SESSION_NOT_FOUND)
   );
+}
+
+function unknownSession(sessionId: string): RequestError {
+  return new RequestError(RESOURCE_NOT_FOUND_CODE, `Resource not found: Unknown sessionId: ${sessionId}`, { sessionId });
 }
 
 export interface SlashCommandsSnapshot {
@@ -99,6 +105,7 @@ export interface AcpServerOptions {
   readonly closeOutdatedSession?: (sessionId: string) => Promise<void>;
   readonly slashCommands?: SlashCommandsResolver;
   readonly agentProfile?: string;
+  readonly engineChoices?: EngineChoices;
 }
 
 interface SessionState {
@@ -124,6 +131,7 @@ export class AcpServer {
     session: SessionHandle,
   ) => Promise<ReadonlyArray<AvailableCommand> | SlashCommandsSnapshot>;
   private readonly agentProfile: string | undefined;
+  private readonly engineChoices: EngineChoices | undefined;
   private readonly sessions = new Map<string, AcpSession>();
   private readonly lastStep = new Map<string, Promise<unknown>>();
 
@@ -145,6 +153,7 @@ export class AcpServer {
     this.resolveTranscript = opts.resolveTranscript;
     this.closeOutdatedSession = opts.closeOutdatedSession;
     this.agentProfile = opts.agentProfile;
+    this.engineChoices = opts.engineChoices;
     const slashCommands = opts.slashCommands;
     this.resolveSlashCommands =
       typeof slashCommands === 'function'
@@ -234,19 +243,13 @@ export class AcpServer {
       })).id;
     } catch (error) {
       if (isSessionNotFound(error)) {
-        throw RequestError.invalidParams(
-          { sessionId: params.sessionId },
-          `Unknown sessionId: ${params.sessionId}`,
-        );
+        throw unknownSession(params.sessionId);
       }
       rethrowSessionBusy(error);
     }
     const restored = await this.klient.session(forkedId).restore();
     if (!restored) {
-      throw RequestError.invalidParams(
-        { sessionId: forkedId },
-        `Unknown sessionId: ${forkedId}`,
-      );
+      throw RequestError.internalError({ sessionId: params.sessionId }, `The fork ${forkedId} could not be opened`);
     }
     const state = await this.activateSession(forkedId);
     setTimeout(() => {
@@ -261,7 +264,7 @@ export class AcpServer {
 
   private async replaySession(params: LoadSessionRequest): Promise<LoadSessionResponse> {
     await this.ensureAuthed();
-    const acpSession = await this.resumeAcpSession(params);
+    const acpSession = await this.resumeAcpSession(params, 'replayed');
     const summary = await this.klient.global.sessions.get(params.sessionId);
     await acpSession.replayHistory(summary?.cwd ?? params.cwd);
     await acpSession.replayPlan(this.resolveTodos?.(params.sessionId) ?? []);
@@ -272,7 +275,7 @@ export class AcpServer {
   async resumeSession(params: ResumeSessionRequest): Promise<ResumeSessionResponse> {
     return this.inOrder(params.sessionId, async () => {
       await this.ensureAuthed();
-      const acpSession = await this.resumeAcpSession(params);
+      const acpSession = await this.resumeAcpSession(params, 'kept');
       await acpSession.emitUsageUpdate();
       return this.announceSession(acpSession);
     });
@@ -324,20 +327,31 @@ export class AcpServer {
     try {
       await this.klient.session(params.sessionId).delete();
     } catch (error) {
-      if (acpSession !== undefined) {
-        acpSession.keepOpen();
-        this.sessions.set(params.sessionId, acpSession);
+      const failure = isSessionNotFound(error) ? await this.whyNotDeleted(params.sessionId) : error;
+      if (failure !== undefined) {
+        if (acpSession !== undefined) {
+          acpSession.keepOpen();
+          this.sessions.set(params.sessionId, acpSession);
+        }
+        rethrowSessionBusy(failure);
       }
-      if (isSessionNotFound(error)) {
-        throw RequestError.invalidParams(
-          { sessionId: params.sessionId },
-          `Unknown sessionId: ${params.sessionId}`,
-        );
-      }
-      rethrowSessionBusy(error);
     }
     acpSession?.dispose();
     return {};
+  }
+
+  private async whyNotDeleted(sessionId: string): Promise<unknown> {
+    try {
+      if ((await this.klient.global.sessions.get(sessionId)) !== undefined) {
+        return RequestError.invalidParams({ sessionId }, `Session ${sessionId} was not deleted because its project no longer exists.`);
+      }
+      const { sessionsDir } = await this.klient.global.env();
+      const folder = await findSessionFolder(sessionsDir, sessionId);
+      if (folder === undefined) return undefined;
+      return RequestError.internalError({ sessionId }, `Session ${sessionId} was not deleted: its folder still exists at ${folder}`);
+    } catch (error) {
+      return error;
+    }
   }
 
   async authenticate(params: AuthenticateRequest): Promise<AuthenticateResponse | void> {
@@ -357,7 +371,7 @@ export class AcpServer {
   async prompt(params: PromptRequest, signal?: AbortSignal): Promise<PromptResponse> {
     const acpSession = this.sessions.get(params.sessionId);
     if (!acpSession) {
-      throw RequestError.invalidParams(undefined, `Unknown sessionId: ${params.sessionId}`);
+      throw unknownSession(params.sessionId);
     }
     if (signal === undefined) {
       return acpSession.prompt(params.prompt);
@@ -385,7 +399,7 @@ export class AcpServer {
   async steer(params: SessionSteeringParams): Promise<SteeringResponse> {
     const acpSession = this.sessions.get(params.sessionId);
     if (!acpSession) {
-      throw RequestError.invalidParams(undefined, `Unknown sessionId: ${params.sessionId}`);
+      throw unknownSession(params.sessionId);
     }
     return acpSession.steer(params.prompt);
   }
@@ -409,10 +423,7 @@ export class AcpServer {
   async setSessionMode(params: SetSessionModeRequest): Promise<SetSessionModeResponse | void> {
     const acpSession = this.sessions.get(params.sessionId);
     if (!acpSession) {
-      throw RequestError.invalidParams(
-        { sessionId: params.sessionId },
-        `Unknown sessionId: ${params.sessionId}`,
-      );
+      throw unknownSession(params.sessionId);
     }
     if (!isAcpModeId(params.modeId)) {
       throw RequestError.invalidParams(
@@ -428,10 +439,7 @@ export class AcpServer {
   ): Promise<SetSessionConfigOptionResponse> {
     const acpSession = this.sessions.get(params.sessionId);
     if (!acpSession) {
-      throw RequestError.invalidParams(
-        { sessionId: params.sessionId },
-        `Unknown sessionId: ${params.sessionId}`,
-      );
+      throw unknownSession(params.sessionId);
     }
     const value = (params as { value: unknown }).value;
     switch (params.configId) {
@@ -467,10 +475,7 @@ export class AcpServer {
   async setSessionModel(params: SetSessionModelParams): Promise<Record<string, unknown>> {
     const acpSession = this.sessions.get(params.sessionId);
     if (!acpSession) {
-      throw RequestError.invalidParams(
-        { sessionId: params.sessionId },
-        `Unknown sessionId: ${params.sessionId}`,
-      );
+      throw unknownSession(params.sessionId);
     }
     await this.setModel(acpSession, params.modelId);
     return {};
@@ -485,7 +490,7 @@ export class AcpServer {
     }
   }
 
-  private async resumeAcpSession(params: LoadSessionRequest | ResumeSessionRequest): Promise<AcpSession> {
+  private async resumeAcpSession(params: LoadSessionRequest | ResumeSessionRequest, cards: 'kept' | 'replayed'): Promise<AcpSession> {
     const { sessionId } = params;
     await this.assertSessionDirectory(sessionId, params.cwd);
     const saved = (await this.klient.global.sessions.get(sessionId))?.additionalDirs;
@@ -497,13 +502,14 @@ export class AcpServer {
       additionalDirsMode: 'replace',
     }).catch(rethrowSessionBusy);
     if (!restored) {
-      throw RequestError.invalidParams({ sessionId }, `Unknown sessionId: ${sessionId}`);
+      throw unknownSession(sessionId);
     }
     const previous = this.sessions.get(sessionId);
     await previous?.stopPrompt();
     const acpSession = await this.wireSession(sessionId);
     if (previous !== undefined) {
       acpSession.adoptAgentStartedTurns(previous);
+      if (cards === 'kept') acpSession.adoptCards(previous);
       previous.dispose();
     }
     this.sessions.set(sessionId, acpSession);
@@ -538,6 +544,7 @@ export class AcpServer {
       hostCommands,
       Boolean(this.clientCapabilities?.session?.notices),
       this.resolveTranscript,
+      this.engineChoices,
     );
     await acpSession.init(() => this.resolveSessionMode?.(sessionId));
     return acpSession;
@@ -670,15 +677,26 @@ export function createAcpAgentApp(getServer: () => AcpServer | Promise<AcpServer
     );
 }
 
+function ignoreMissing(error: unknown): undefined {
+  const { code } = error as NodeJS.ErrnoException;
+  if (code === 'ENOENT' || code === 'ENOTDIR') return undefined;
+  throw error;
+}
+
+async function findSessionFolder(sessionsDir: string, sessionId: string): Promise<string | undefined> {
+  for (const project of (await readdir(sessionsDir).catch(ignoreMissing)) ?? []) {
+    const folder = join(sessionsDir, project);
+    const sessions = await readdir(folder).catch(ignoreMissing);
+    if (sessions?.includes(sessionId) === true) return join(folder, sessionId);
+  }
+  return undefined;
+}
+
 async function assertWorkingDirectory(cwd: string): Promise<void> {
   if (!isAbsolute(cwd)) {
     throw RequestError.invalidParams({ cwd }, `cwd must be an absolute path: ${cwd}`);
   }
-  const directory = await stat(cwd).catch((error: unknown) => {
-    const { code } = error as NodeJS.ErrnoException;
-    if (code === 'ENOENT' || code === 'ENOTDIR') return undefined;
-    throw error;
-  });
+  const directory = await stat(cwd).catch(ignoreMissing);
   if (directory?.isDirectory() === true) return;
   throw RequestError.invalidParams({ cwd }, `cwd is not an existing directory: ${cwd}`);
 }

@@ -2243,6 +2243,8 @@ describe('server-v2 /api/v1 plugins', () => {
     const pluginSource = await mkdtemp(join(tmpdir(), 'kimi-kap-plugin-backend-src-'));
     createdDirs.push(workDir, pluginSource);
     const realWorkDir = await realpath(workDir);
+    const sessionDir = realWorkDir.replaceAll('\\', '/');
+    await writeFile(join(workDir, 'main.tex'), '', 'utf8');
     const httpMcp = await startFakeMcpHttpServer({
       name: 'shared-http',
       tools: [{ name: 'shared_info', reply: 'ok' }],
@@ -2254,9 +2256,11 @@ describe('server-v2 /api/v1 plugins', () => {
     await writeFile(
       join(pluginSource, 'backend', 'index.mjs'),
       [
+        'import { readdirSync } from "node:fs";',
         'export default {',
         '  async compilePdf(args, ctx) {',
-        '    return { pid: process.pid, texFile: args.texFile, note: args.note, ctx };',
+        '    const found = ctx.cwd === undefined ? [] : readdirSync(ctx.cwd);',
+        '    return { pid: process.pid, texFile: args.texFile, note: args.note, found, ctx };',
         '  },',
         '  async throwReadable() {',
         '    throw new Error("LaTeX fatal error on page 2");',
@@ -2348,6 +2352,7 @@ describe('server-v2 /api/v1 plugins', () => {
           pid: number;
           texFile: string;
           note: string;
+          found: string[];
           ctx: Record<string, unknown>;
         };
       }>('POST', '/api/v1/plugins/latex-preview/backend:call', {
@@ -2358,13 +2363,14 @@ describe('server-v2 /api/v1 plugins', () => {
       expect(backendCall1.body.code).toBe(0);
       expect(backendCall1.body.data.result.texFile).toBe('main.tex');
       expect(backendCall1.body.data.result.note).toBe(tricky);
+      expect(backendCall1.body.data.result.found).toEqual(['main.tex']);
       expect(backendCall1.body.data.result.ctx).toEqual({
         caller: 'ui',
         pluginId: 'latex-preview',
         pluginRoot: detail.body.data.root,
         sessionId,
-        cwd: realWorkDir,
-        workspaceRoot: realWorkDir,
+        cwd: sessionDir,
+        workspaceRoot: sessionDir,
       });
 
       const backendCall2 = await call<{

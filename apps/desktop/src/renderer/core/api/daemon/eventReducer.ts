@@ -95,6 +95,22 @@ export interface EventMeta {
   sessionId: string;
 }
 
+function withFreshFacts(row: AppSession, incoming: AppSession): AppSession {
+  const { archivedAt: _lateArchivedAt, ...fresh } = incoming;
+  return {
+    ...fresh,
+    model: incoming.model !== '' ? incoming.model : row.model,
+    usage:
+      isPlaceholderSessionUsage(incoming.usage) && !isPlaceholderSessionUsage(row.usage)
+        ? row.usage
+        : incoming.usage,
+    messageCount: incoming.messageCount > 0 ? incoming.messageCount : row.messageCount,
+    pullRequest: incoming.pullRequest !== undefined ? incoming.pullRequest : row.pullRequest,
+    archived: row.archived,
+    ...(row.archivedAt === undefined ? {} : { archivedAt: row.archivedAt }),
+  };
+}
+
 export function reduceAppEvent(
   state: KimiClientState,
   event: AppEvent,
@@ -131,20 +147,7 @@ export function reduceAppEvent(
         if (s.id !== event.sessionId) return s;
         pendingInteraction =
           event.pendingInteraction ?? (event.busy ? s.pendingInteraction : 'none');
-        const incoming = event.session;
-        const base =
-          incoming === undefined
-            ? s
-            : {
-                ...incoming,
-                model: incoming.model !== '' ? incoming.model : s.model,
-                usage:
-                  isPlaceholderSessionUsage(incoming.usage) && !isPlaceholderSessionUsage(s.usage)
-                    ? s.usage
-                    : incoming.usage,
-                messageCount: incoming.messageCount > 0 ? incoming.messageCount : s.messageCount,
-                pullRequest: incoming.pullRequest !== undefined ? incoming.pullRequest : s.pullRequest,
-              };
+        const base = event.session === undefined ? s : withFreshFacts(s, event.session);
         return {
           ...base,
           busy: event.busy,

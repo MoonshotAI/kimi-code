@@ -72,6 +72,27 @@ Desktop 连接独立服务和导入 CLI 会话都需要 CLI 构建产物。令�
 - **看不到的情况。** 颜色的变化、图片、正在输出的步骤自己收起、面板盖住对话时的闪动、对话区只有一部分被盖住、新会话第一条消息出现之前的等待。Desktop 还没有接入。
 - **红了先看帧记录。** 先当产品问题查。不要给单个场景加豁免。规则真的看错了，改 `surfaces/page-rules.ts`，并在 `surfaces/web-picture.spec.ts` 补一个正例。
 
+## 在 WebKit 上跑 Web 场景
+
+`web-webkit` 项目用 WebKit（和 Safari 同一个内核）跑一小组 Web 场景，清单是 `playwright.config.ts` 里的 `WEBKIT_SMOKE`。每条都要说得出它在 WebKit 上守什么：
+
+- `scrolls-back-through-a-long-conversation`：往回滚时被甩到别处。去掉 #7021 的修复，它在 WebKit 上每次都红，在 Chromium 上每次都绿。
+- `permission-mode-changes-what-asks`：打开菜单时改变布局，看页面会不会报 `ResizeObserver` 循环错误。
+- `selected-reply-reaches-the-model-with-the-follow-up`：双击选中文字，再从选区取文字。
+- `edited-paste-replaces-the-original-text`：往可编辑区域里粘贴。
+- `pinned-conversations-keep-the-order-the-user-drags`：网页自带的拖放。
+
+后四条守的是两种内核实现不同的浏览器功能，还没有抓到过问题。修了只在 Safari 上出的问题，就把对应的场景加进来；说不出守什么的不加。
+
+只在夜跑、完整的手动运行、或手动勾选 `webkit` 时跑，PR 不跑。
+
+本地先装一次浏览器：`pnpm --filter @moonshot-ai/e2e exec playwright install webkit`，再跑 `playwright test --project=web-webkit`。设 `E2E_WEBKIT_ALL=1` 可以跑全部 Web 场景。
+
+两类场景不要加进清单：
+
+- 把文件拖进输入框的场景：驱动用的是 Chromium 专有的调试接口。
+- 先拖动一个标签、再按住按钮拖动的场景：WebKit 在一次拖拽之后，下一次按下不发 `pointerdown`。空白页也一样，不是产品的问题。
+
 ## 三类断言：什么时候能改
 
 每个目录的 README 在「改动须知」一列里，把不显而易见的断言归到这三类：
@@ -124,6 +145,7 @@ Desktop 连接独立服务和导入 CLI 会话都需要 CLI 构建产物。令�
 | [`panel/`](scenarios/panel/README.md) | 每个会话记得自己在右侧开着的文件，展开和还原面板不影响等待中的审批 |
 | [`plan/`](scenarios/plan/README.md) | 批准、修改、拒绝计划和选方案的结果跟用户的选择一致，计划模式该关就关、该留就留 |
 | [`projects/`](scenarios/projects/README.md) | 项目里的线程各自工作、提问、出错、重启后继续，用户改的说明、文件、角色和设置生效，线程的改动留在自己的工作树里直到合并 |
+| [`print/`](scenarios/print/README.md) | `kimi -p` 放进管道和脚本里用：回答完整到位，退出码说实话，会话接得上，中断后不留下正在跑的命令 |
 | [`providers/`](scenarios/providers/README.md) | 换成 Anthropic 或 Google 协议的模型后，带工具的对话、重启、压缩和中途换模型照常进行，发出的请求都被服务接受 |
 | [`question/`](scenarios/question/README.md) | 模型提问时用户的回答原样交给模型 |
 | [`sessions/`](scenarios/sessions/README.md) | 对一个会话的操作不影响其他会话 |

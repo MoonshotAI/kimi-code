@@ -61,6 +61,7 @@ export interface PageSample {
   readonly searches: number;
   readonly sends: number;
   readonly answering: boolean;
+  readonly failed: boolean;
   readonly rows: readonly SampledRow[];
   readonly areas: readonly SampledArea[];
 }
@@ -361,6 +362,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
       wheeled: Math.round(wheeled),
       searches,
       sends,
+      failed: [...(area?.querySelectorAll('[role="alert"]') ?? [])].some((element) => visible(element)),
       answering: [...document.querySelectorAll(ANSWERING)].some((element) => element.getClientRects().length > 0),
       rows,
       areas: sampleAreas(),
