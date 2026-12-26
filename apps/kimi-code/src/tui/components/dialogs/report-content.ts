@@ -125,7 +125,7 @@ export function statusReportContent(view: StatusReportView): Element[] {
       ? {
           managedWorkspaceError: t({
             en: `Could not load workspace: ${workspace.error}`,
-            zh: `加载空间失败：${workspace.error}`,
+            zh: `加载工作空间失败：${workspace.error}`,
           }),
         }
       : {}),
@@ -137,8 +137,8 @@ export function statusReportContent(view: StatusReportView): Element[] {
   if (workspace?.state === 'loading') {
     const directory = rows.findIndex((row) => row.key === 'directory');
     fields.splice(directory + 1, 0, {
-      label: t({ en: 'Workspace', zh: '空间' }),
-      value: t({ en: 'Loading workspace…', zh: '正在加载空间…' }),
+      label: t({ en: 'Workspace', zh: '工作空间' }),
+      value: t({ en: 'Loading workspace…', zh: '正在加载工作空间…' }),
       state: 'loading',
     });
   }
@@ -152,10 +152,10 @@ export function statusReportContent(view: StatusReportView): Element[] {
 }
 
 export function mcpReportContent(fetched: Fetched<readonly McpServerRow[]>, reconnectingAll = false): Element[] {
-  const title = t({ en: 'Servers', zh: 'Server 列表' });
+  const title = t({ en: 'Servers', zh: 'MCP 服务器' });
   if (fetched.state === 'loading') {
     return [
-      section(title, [loadingLine(t({ en: 'Loading MCP servers…', zh: '正在加载 MCP server…' }))]),
+      section(title, [loadingLine(t({ en: 'Loading MCP servers…', zh: '正在加载 MCP 服务器…' }))]),
     ];
   }
   if (fetched.state === 'failed') {
@@ -164,7 +164,7 @@ export function mcpReportContent(fetched: Fetched<readonly McpServerRow[]>, reco
         failureLine(
           t({
             en: `Could not load MCP servers: ${formatErrorLine(fetched.error)}`,
-            zh: `加载 MCP server 失败：${formatErrorLine(fetched.error)}`,
+            zh: `加载 MCP 服务器失败：${formatErrorLine(fetched.error)}`,
           }),
         ),
       ]),
@@ -178,7 +178,7 @@ export function mcpReportContent(fetched: Fetched<readonly McpServerRow[]>, reco
           span(
             t({
               en: 'No MCP servers configured. Run /mcp-config to add one.',
-              zh: '还没有配置 MCP server。运行 /mcp-config 添加。',
+              zh: '还没有配置 MCP 服务器。运行 /mcp-config 添加。',
             }),
             'textDim',
           ),

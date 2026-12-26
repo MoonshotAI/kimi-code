@@ -262,7 +262,7 @@ export async function showMcpServers(host: SlashCommandHost): Promise<void> {
     host.showError(
       t({
         en: `Failed to load MCP servers: ${formatErrorMessage(error)}`,
-        zh: `加载 MCP server 失败：${formatErrorMessage(error)}`,
+        zh: `加载 MCP 服务器失败：${formatErrorMessage(error)}`,
       }),
     );
     return;

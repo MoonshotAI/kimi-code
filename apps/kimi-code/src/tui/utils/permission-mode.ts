@@ -19,6 +19,6 @@ export const PERMISSION_MODE_DESCRIPTIONS: Readonly<Record<PermissionMode, Local
   },
   auto: {
     en: 'Everything runs and is decided automatically; only plans in Plan mode wait for your review.',
-    zh: '所有操作和判断自动完成，只有 Plan 模式下的计划会等你审阅。',
+    zh: '所有操作和判断自动完成，只有计划模式下的计划会等你审阅。',
   },
 };

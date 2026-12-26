@@ -239,7 +239,7 @@ function describeApproval(display: ToolInputDisplay, action: string): string {
     case 'skill_call':
       return t({
         en: `invoke skill ${display.skill_name ?? ''}`,
-        zh: `调用 Skill ${display.skill_name ?? ''}`,
+        zh: `调用技能 ${display.skill_name ?? ''}`,
       }).trim();
     case 'url_fetch':
       return t({ en: `fetch ${display.url ?? ''}`, zh: `抓取 ${display.url ?? ''}` }).trim();

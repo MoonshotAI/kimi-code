@@ -1976,7 +1976,7 @@ export class KimiTUI {
         this.showError(
           t({
             en: 'Session changed while preparing media attachment; skill prompt not sent.',
-            zh: '处理媒体附件时会话已切换，Skill 提示词没有发送。',
+            zh: '处理媒体附件时会话已切换，技能提示词没有发送。',
           }),
         );
         return;
@@ -2168,7 +2168,7 @@ export class KimiTUI {
     if (this.session !== session) return;
     const message = t({
       en: `Skill activation failed: ${formatErrorMessage(error)}`,
-      zh: `激活 Skill 失败：${formatErrorMessage(error)}`,
+      zh: `激活技能失败：${formatErrorMessage(error)}`,
     });
     if (this.streamingUI.getTurnContext().turnId === undefined) this.failSessionRequest(message);
     else this.showError(message);
@@ -2626,7 +2626,7 @@ export class KimiTUI {
           this.failSessionRequest(
             t({
               en: `Failed to steer: ${formatErrorMessage(error)}`,
-              zh: `注入当前轮次失败：${formatErrorMessage(error)}`,
+              zh: `插入当前回合失败：${formatErrorMessage(error)}`,
             }),
           );
         }
@@ -3286,7 +3286,7 @@ export class KimiTUI {
       }
       const message = t({
         en: `Failed to steer: ${formatErrorMessage(error)}`,
-        zh: `注入当前轮次失败：${formatErrorMessage(error)}`,
+        zh: `插入当前回合失败：${formatErrorMessage(error)}`,
       });
       if (startsNewTurn && this.streamingUI.getTurnContext().turnId === undefined) {
         this.failSessionRequest(message);
@@ -5659,7 +5659,7 @@ export class KimiTUI {
     this.startEventLoop();
     const interaction = this.programStatus.startInteraction({
       kind: 'permission',
-      message: t({ en: 'Workspace trust required', zh: '需要确认是否信任工作空间' }),
+      message: t({ en: 'Workspace trust required', zh: '需要确认是否信任这个项目' }),
     });
     let choice: TrustPromptChoice;
     try {

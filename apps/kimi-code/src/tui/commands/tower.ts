@@ -91,7 +91,7 @@ async function setTowerMode(
         enabled
           ? t({
               en: 'Tower mode could not be enabled — another session owns this workspace tower, or the experiment is off / was just turned on and needs a restart.',
-              zh: '无法开启 Tower 模式：可能另一个会话正在使用这个工作空间的 Tower，也可能是实验室中的 Tower 没有开启，或刚开启还没有重启。',
+              zh: '无法开启 Tower 模式：可能另一个会话正在使用这个项目的 Tower，也可能是实验室中的 Tower 没有开启，或刚开启还没有重启。',
             })
           : t({ en: 'Tower mode could not be disabled.', zh: '无法关闭 Tower 模式。' }),
       );

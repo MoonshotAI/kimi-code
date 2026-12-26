@@ -43,12 +43,12 @@ export interface HelpPanelCommand {
 }
 
 const SUBMIT_DESCRIPTIONS: Readonly<Record<FollowUpDelivery, LocalizedText>> = {
-  default: { en: 'Submit; queues while Kimi is working', zh: '提交；Kimi 工作时自动排队' },
+  default: { en: 'Submit; queues while Kimi is working', zh: '提交；Kimi 工作时加入队列' },
   'steer-draft': {
     en: 'Submit; steers into the running turn',
-    zh: '提交；Kimi 工作时注入当前轮次',
+    zh: '提交；Kimi 工作时立即插入当前回合',
   },
-  queue: { en: 'Submit; queues while Kimi is working', zh: '提交；Kimi 工作时自动排队' },
+  queue: { en: 'Submit; queues while Kimi is working', zh: '提交；Kimi 工作时加入队列' },
 };
 
 export function keyboardShortcuts(
@@ -58,7 +58,7 @@ export function keyboardShortcuts(
 ): readonly KeyboardShortcut[] {
   const submit = FOLLOW_UP_KEYMAP[followUpBehavior];
   return [
-    { keys: 'Shift-Tab', description: t({ en: 'Toggle plan mode', zh: '切换 Plan 模式' }) },
+    { keys: 'Shift-Tab', description: t({ en: 'Toggle plan mode', zh: '切换计划模式' }) },
     ...(tuiMode === 'fullscreen'
       ? [{ keys: 'Ctrl-F', description: t({ en: 'Search conversation', zh: '搜索对话内容' }) }]
       : []),
@@ -80,7 +80,7 @@ export function keyboardShortcuts(
       keys: 'Ctrl-S',
       description: t({
         en: 'Steer — inject a follow-up during streaming',
-        zh: '回复过程中注入后续消息',
+        zh: 'Kimi 工作时，把消息立即插入当前回合',
       }),
     },
     { keys: 'Shift-Enter / Ctrl-J', description: t({ en: 'Insert newline', zh: '换行' }) },

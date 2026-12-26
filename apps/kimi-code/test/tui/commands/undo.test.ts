@@ -141,7 +141,7 @@ describe('/undo with bundled prompts', () => {
     const entries = [
       entry({
         kind: 'skill_activation',
-        content: '已激活 Skill：review',
+        content: '已激活技能：review',
         skillName: 'review',
         skillArgs: 'src/a.ts',
         skillTrigger: 'user-slash',

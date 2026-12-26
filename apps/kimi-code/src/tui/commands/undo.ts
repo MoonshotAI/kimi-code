@@ -348,7 +348,7 @@ function formatUndoChoiceLabel(
   if (entry.kind === 'skill_activation') {
     const name = singleLine(entry.skillName ?? '');
     const args = singleLine(entry.skillArgs ?? '');
-    if (name.length === 0) return t({ en: 'Skill: unknown', zh: 'Skill：未知' });
+    if (name.length === 0) return t({ en: 'Skill: unknown', zh: '技能：未知' });
     return args.length > 0 ? `/${name} ${args}` : `/${name}`;
   }
   if (entry.kind === 'plugin_command' && entry.pluginCommandData !== undefined) {

@@ -20,7 +20,7 @@ const swarmStartOptions = (): readonly StartPermissionOption<SwarmStartPermissio
     label: t({ en: 'Switch to Never Ask and start', zh: '切换到「完全自动」并开始' }),
     description: t({
       en: 'Best for swarm tasks. Tools are approved automatically and questions are skipped; only plans in Plan mode wait for your review.',
-      zh: '最适合 Swarm 任务。工具自动批准，不再提问，只有 Plan 模式下的计划会等你审阅。',
+      zh: '最适合 Swarm 任务。工具自动批准，不再提问，只有计划模式下的计划会等你审阅。',
     }),
   },
   switchToAskWhenNeededOption(),

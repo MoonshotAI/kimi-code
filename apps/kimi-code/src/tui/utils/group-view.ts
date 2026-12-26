@@ -147,10 +147,10 @@ export const TOOL_KINDS: readonly ToolKind[] = [
     present: { en: 'loading', zh: '加载' },
     past: { en: 'loaded', zh: '加载' },
     noun: [
-      { en: 'skill', zh: '个 Skill' },
-      { en: 'skills', zh: '个 Skill' },
+      { en: 'skill', zh: '个技能' },
+      { en: 'skills', zh: '个技能' },
     ],
-    category: { en: 'loading skills', zh: '加载 Skill' },
+    category: { en: 'loading skills', zh: '加载技能' },
     names: 'subject',
   },
   {

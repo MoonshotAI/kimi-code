@@ -272,7 +272,7 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
             en: `Start ${gatedMcpServers.length} MCP ${
               gatedMcpServers.length === 1 ? 'server' : 'servers'
             } automatically`,
-            zh: `自动启动 ${gatedMcpServers.length} 个 MCP server`,
+            zh: `自动启动 ${gatedMcpServers.length} 个 MCP 服务器`,
           }),
           indent: 1,
           tone: 'warning',

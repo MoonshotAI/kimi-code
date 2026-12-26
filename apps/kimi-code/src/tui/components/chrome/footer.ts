@@ -975,7 +975,7 @@ export class FooterComponent implements Component, DomComponent {
     };
     if (state.permissionMode === 'auto') pushMode(t(PERMISSION_MODE_DISPLAY_NAMES.auto), 'warning');
     if (state.permissionMode === 'yolo') pushMode(t(PERMISSION_MODE_DISPLAY_NAMES.yolo), 'warning');
-    if (state.planMode) pushMode(t({ en: 'plan', zh: 'Plan 模式' }), 'primary');
+    if (state.planMode) pushMode(t({ en: 'plan', zh: '计划模式' }), 'primary');
     if (state.swarmMode) pushMode(t({ en: 'swarm', zh: 'Swarm 模式' }), 'accent');
     if (state.towerMode) pushMode(t({ en: 'tower', zh: 'Tower 模式' }), 'accent');
     if (modes.length > 0) slots['mode'] = [modes];

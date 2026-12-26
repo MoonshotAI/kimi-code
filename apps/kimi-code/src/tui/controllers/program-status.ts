@@ -215,7 +215,7 @@ export class ProgramStatusController implements ProgramStatusInteractionTracker 
       agentId,
       'error',
       undefined,
-      firstLine(message) ?? t({ en: 'Subagent failed', zh: 'subagent 运行失败' }),
+      firstLine(message) ?? t({ en: 'Subagent failed', zh: '子智能体运行失败' }),
     );
   }
 
@@ -429,7 +429,7 @@ export class ProgramStatusController implements ProgramStatusInteractionTracker 
       this.children.set(agentId, {
         ...current,
         status,
-        message: message ?? t({ en: 'Subagent failed', zh: 'subagent 运行失败' }),
+        message: message ?? t({ en: 'Subagent failed', zh: '子智能体运行失败' }),
         lastActive,
       });
     }

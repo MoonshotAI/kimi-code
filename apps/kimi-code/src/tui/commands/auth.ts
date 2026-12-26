@@ -185,7 +185,7 @@ async function handleOpenPlatformLogin(
   } catch (error) {
     if (controller.signal.aborted) return;
     const msg = formatErrorMessage(error);
-    host.showError(t({ en: `Failed to verify API key: ${msg}`, zh: `验证 API 密钥失败：${msg}` }));
+    host.showError(t({ en: `Failed to verify API key: ${msg}`, zh: `验证 API Key 失败：${msg}` }));
     if (
       error instanceof OpenPlatformApiError &&
       error.status === 401
@@ -193,7 +193,7 @@ async function handleOpenPlatformLogin(
       host.showStatus(
         t({
           en: 'Hint: If your API key was obtained from Kimi Code, please select "Kimi Code" instead.',
-          zh: '提示：如果这个 API 密钥来自 Kimi Code，请改选「Kimi Code」。',
+          zh: '提示：如果这个 API Key 来自 Kimi Code，请改选「Kimi Code」。',
         }),
       );
     }

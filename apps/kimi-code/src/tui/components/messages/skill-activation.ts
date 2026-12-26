@@ -9,7 +9,7 @@ export class SkillActivationComponent extends InvocationMessageComponent {
     args: string | undefined,
     readonly trigger?: SkillActivationTrigger,
   ) {
-    super(t({ en: 'Activated skill: ', zh: '已激活 Skill：' }), name, args);
+    super(t({ en: 'Activated skill: ', zh: '已激活技能：' }), name, args);
   }
 
   get loadedByModel(): boolean {

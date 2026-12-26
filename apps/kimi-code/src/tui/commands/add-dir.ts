@@ -37,7 +37,7 @@ export async function handleAddDirCommand(host: SlashCommandHost, args: string):
 
   host.mountEditorReplacement(
     new ChoicePickerComponent({
-      title: t({ en: `Add directory to workspace: ${input}`, zh: `将目录添加到工作空间：${input}` }),
+      title: t({ en: `Add directory to workspace: ${input}`, zh: `添加工作目录：${input}` }),
       hint: t({
         en: '↑↓ navigate · Enter confirm · Esc cancel',
         zh: '↑↓ 移动 · Enter 确认 · Esc 取消',
@@ -108,11 +108,11 @@ async function handleAddDirChoice(
       result.persisted
         ? t({
             en: `Added workspace directory:\n  ${path}\n  Remembered in the workspace registry`,
-            zh: `已将目录添加到工作空间：\n  ${path}\n  已记入工作空间注册表`,
+            zh: `已添加工作目录：\n  ${path}\n  已记住，这个项目的所有会话都能使用`,
           })
         : t({
             en: `Added workspace directory:\n  ${path}\n  For this session only`,
-            zh: `已将目录添加到工作空间：\n  ${path}\n  仅用于本次会话`,
+            zh: `已添加工作目录：\n  ${path}\n  仅用于本次会话`,
           }),
       'success',
     );

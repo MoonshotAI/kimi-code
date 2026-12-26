@@ -293,7 +293,7 @@ export class SessionReplayRenderer {
             'status',
             t({
               en: `Plan mode: ${record.enabled ? 'ON' : 'OFF'}`,
-              zh: `Plan 模式：${record.enabled ? '开启' : '关闭'}`,
+              zh: `计划模式：${record.enabled ? '开启' : '关闭'}`,
             }),
             'notice',
           ),
@@ -638,7 +638,7 @@ export class SessionReplayRenderer {
       ...replayEntry(
         context,
         'skill_activation',
-        t({ en: `Activated skill: ${skill.skillName}`, zh: `已激活 Skill：${skill.skillName}` }),
+        t({ en: `Activated skill: ${skill.skillName}`, zh: `已激活技能：${skill.skillName}` }),
         'plain',
       ),
       skillActivationId: skill.activationId,

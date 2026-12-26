@@ -185,7 +185,7 @@ export const BUILTIN_SLASH_COMMANDS = [
     aliases: [],
     description: {
       en: 'Never Ask mode: everything runs and is decided automatically; only plans in Plan mode wait for your review.',
-      zh: '完全自动模式：所有操作和判断自动完成，只有 Plan 模式下的计划会等你审阅。',
+      zh: '完全自动模式：所有操作和判断自动完成，只有计划模式下的计划会等你审阅。',
     },
     priority: 99,
     availability: 'always',
@@ -207,7 +207,7 @@ export const BUILTIN_SLASH_COMMANDS = [
   {
     name: 'plan',
     aliases: [],
-    description: { en: 'Toggle plan mode', zh: '切换 Plan 模式' },
+    description: { en: 'Toggle plan mode', zh: '切换计划模式' },
     priority: 100,
     availability: (args) => (args.trim().toLowerCase() === 'clear' ? 'idle-only' : 'always'),
   },
@@ -251,7 +251,7 @@ export const BUILTIN_SLASH_COMMANDS = [
     aliases: ['subagent-model'],
     description: {
       en: 'Configure the secondary model for subagents',
-      zh: '设置 subagent 使用的模型',
+      zh: '设置子智能体使用的模型',
     },
     priority: 90,
     availability: 'always',
@@ -336,7 +336,7 @@ export const BUILTIN_SLASH_COMMANDS = [
   {
     name: 'mcp',
     aliases: [],
-    description: { en: 'Show MCP server status', zh: '查看 MCP server 状态' },
+    description: { en: 'Show MCP server status', zh: '查看 MCP 服务器状态' },
     priority: 60,
     availability: 'always',
   },

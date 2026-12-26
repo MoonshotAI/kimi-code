@@ -198,8 +198,8 @@ export async function handlePluginsCommand(host: SlashCommandHost, rawArgs: stri
           en: `${action === 'enable' ? 'Enabled' : 'Disabled'} MCP server ${server} for ${id}. Run /reload or /new to apply.`,
           zh:
             action === 'enable'
-              ? `已启用 ${id} 的 MCP server ${server}。运行 /reload 或 /new 后生效。`
-              : `已停用 ${id} 的 MCP server ${server}。运行 /reload 或 /new 后生效。`,
+              ? `已启用 ${id} 的 MCP 服务器 ${server}。运行 /reload 或 /new 后生效。`
+              : `已停用 ${id} 的 MCP 服务器 ${server}。运行 /reload 或 /new 后生效。`,
         }),
       );
       return;
@@ -412,7 +412,7 @@ async function showPluginMcpPicker(
     host.showError(
       t({
         en: `Failed to load plugin MCP servers: ${formatErrorMessage(error)}`,
-        zh: `加载插件的 MCP server 失败：${formatErrorMessage(error)}`,
+        zh: `加载插件的 MCP 服务器失败：${formatErrorMessage(error)}`,
       }),
     );
     return;
@@ -830,7 +830,7 @@ async function applyPluginEnabled(
     enabled && info !== undefined && info.mcpServerCount > info.enabledMcpServerCount
       ? t({
           en: ` Some MCP servers are disabled; re-enable with /plugins mcp enable ${id} <server>.`,
-          zh: `部分 MCP server 已停用，运行 /plugins mcp enable ${id} <server> 重新启用。`,
+          zh: `部分 MCP 服务器已停用，运行 /plugins mcp enable ${id} <server> 重新启用。`,
         })
       : '';
   if (showStatus) {
@@ -842,7 +842,7 @@ async function applyPluginEnabled(
     );
   }
   const inlineMcpHint =
-    mcpHint.length > 0 ? t({ en: ' · MCP servers disabled', zh: ' · 部分 MCP server 已停用' }) : '';
+    mcpHint.length > 0 ? t({ en: ' · MCP servers disabled', zh: ' · 部分 MCP 服务器已停用' }) : '';
   return `${pluginInlineChangeHint()}${inlineMcpHint}`;
 }
 
@@ -1046,7 +1046,7 @@ function showPluginInstallResult(
     summary.mcpServerCount > 0
       ? t({
           en: ` Declares ${summary.mcpServerCount} MCP ${serverWord}; enabled by default and configurable from /plugins.`,
-          zh: `包含 ${summary.mcpServerCount} 个 MCP server，默认启用，可在 /plugins 中设置。`,
+          zh: `包含 ${summary.mcpServerCount} 个 MCP 服务器，默认启用，可在 /plugins 中设置。`,
         })
       : '';
   host.showStatus(`${describeInstall(previous, summary)}${mcpHint}`);

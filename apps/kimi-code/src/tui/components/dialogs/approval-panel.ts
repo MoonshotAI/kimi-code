@@ -565,7 +565,7 @@ function descriptionAreaHeight(choices: readonly ApprovalPanelChoice[], width: n
 }
 
 function subagentLabel(name: string): string {
-  return t({ en: `sub agent · ${name}`, zh: `subagent · ${name}` });
+  return t({ en: `sub agent · ${name}`, zh: `子智能体 · ${name}` });
 }
 
 function headerFor(toolName: string): string {
