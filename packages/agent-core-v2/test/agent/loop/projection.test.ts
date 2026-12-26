@@ -1,24 +1,34 @@
-import { createToolMessage } from '@moonshot-ai/core/llm/message';
+import { createToolMessage, type ToolCall } from '@moonshot-ai/core/llm/message';
+import { toolOutcomeMessage } from '@moonshot-ai/core/loop/tool/outcome';
+import type { ToolResult } from '@moonshot-ai/core/tool/types';
 import { describe, expect, it } from 'vitest';
 
 import { projectMessages } from '@moonshot-ai/core/llm/protocol/rules/structure';
 import { shouldRenderWallTime } from '#/agent/contextMemory/toolResultRender';
 import type { ContextMessage } from '#/agent/contextMemory/types';
+import { contextFromHistoryEntry } from '#/agent/loop/history';
 import { toolResultDataToReturn, type AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 
 const NOTE = '<system>The change is applied; there is no need to Read the file back to check it.</system>';
 const CALL_ID = 'call_1';
+const toolCall = (name: string): ToolCall => ({ type: 'function', id: CALL_ID, name, arguments: '{}' });
 
 function calling(name: string): ContextMessage {
-  return { role: 'assistant', content: [], toolCalls: [{ type: 'function', id: CALL_ID, name, arguments: '{}' }] };
+  return { role: 'assistant', content: [], toolCalls: [toolCall(name)] };
 }
 
 function sentLive(name: string, result: AgentToolResultData, durationMs?: number): unknown {
   const returned = toolResultDataToReturn(result, name);
-  const message = createToolMessage(CALL_ID, returned.content, {
-    isError: returned.outcome === 'failed' ? true : undefined,
-    durationMs,
-  }) as ContextMessage;
+  const settled: ToolResult = {
+    toolCallId: CALL_ID,
+    content: returned.content,
+    outcome: returned.outcome === 'failed'
+      ? { type: 'failed', error: { outcome: 'failed', type: 'error', phase: 'execute', reason: returned.reason } }
+      : { type: 'success' },
+    ...(typeof result.note === 'string' ? { note: result.note } : {}),
+    ...(durationMs === undefined ? {} : { durationMs }),
+  };
+  const message = contextFromHistoryEntry(toolOutcomeMessage(toolCall(name), settled));
   return projectMessages([calling(name), message], { renderWallTime: shouldRenderWallTime }).at(-1);
 }
 

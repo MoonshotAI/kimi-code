@@ -710,4 +710,43 @@ describe('subscribeLegacyTurnEvents', () => {
       },
     ]);
   });
+
+  it('preserves core durationMs and stopReason on a promptOnly fallback turn.ended', () => {
+    const projector = setupProjector();
+    try {
+      projector.emit({
+        type: 'turn.started',
+        promptIds: ['np1'],
+        turnId: 0,
+        trigger: 'notify',
+        promptOnly: true,
+        message: createUserMessage('background done', { promptId: 'np1' }),
+      });
+      projector.emit({
+        type: 'turn.ended',
+        promptIds: ['np1'],
+        turnId: 0,
+        outcome: { type: 'done', cause: { by: 'loop', reason: 'prompt_only' } },
+        durationMs: 0,
+        stopReason: 'prompt_only',
+        continuation: 'none',
+      });
+    } finally {
+      projector.dispose();
+    }
+
+    expect(projector.events.filter((event) => event.type === 'turn.ended')).toEqual([
+      {
+        type: 'turn.ended',
+        time: 100,
+        agentId: 'main',
+        turnId: 0,
+        reason: 'completed',
+        durationMs: 0,
+        stopReason: 'prompt_only',
+        requestId: undefined,
+        continuation: 'none',
+      },
+    ]);
+  });
 });

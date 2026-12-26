@@ -3,14 +3,12 @@ import { isToolDetachAck } from '@moonshot-ai/core/tool/tool-executor';
 import type { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
 import {
-  hasSettledToolResult,
   settledToolIsError,
-  settledToolNote,
   settledToolOpenFields,
   telemetryToolDurationMs,
   toolExecutionMetadata,
 } from '#/agent/toolExecutor/toolPrepared';
-import { splitSettledToolContent, type AgentToolResultData } from '#/agent/toolExecutor/toolResult';
+import { toolOutputContent, type AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
 export interface ExecutedAgentToolResult {
@@ -56,17 +54,12 @@ export async function executeAgentTool(
       const final = await handler.wait();
       const snapshot = handler.snapshot();
       const prepared = snapshot.prepared;
-      const hasResult = hasSettledToolResult(final);
-      const { output, note } = splitSettledToolContent(final, hasResult ? settledToolNote(snapshot) : undefined);
       const { note: _openNote, brief: _openBrief, isError: _openIsError, ...openFields } = settledToolOpenFields(snapshot, final);
       const execution = prepared === undefined ? undefined : toolExecutionMetadata(prepared, call.name);
-      const content = (value: typeof final.content) => value.every((part) => part.type === 'text')
-        ? value.map((part) => part.type === 'text' ? part.text : '').join('')
-        : value;
       const result: ExecutedAgentToolResult['result'] = {
         ...openFields,
-        ...(note === undefined ? {} : { note }),
-        output: final.outcome.type !== 'success' ? content(final.content) : output,
+        ...(final.note === undefined ? {} : { note: final.note }),
+        output: toolOutputContent(final.content),
         isError: final.outcome.type === 'success' ? settledToolIsError(snapshot) : true,
         description: execution?.description,
         display: execution?.display,

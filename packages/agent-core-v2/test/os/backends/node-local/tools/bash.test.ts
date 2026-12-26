@@ -47,8 +47,8 @@ import {
   ToolExecutor as HandlerToolExecutor,
 } from '@moonshot-ai/core/tool/tool-executor';
 import type { ToolExecutionHandler, ToolOutputStore } from '@moonshot-ai/core/tool/types';
-import { splitSettledToolContent } from '#/agent/toolExecutor/toolResult';
-import { settledToolNote, toolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
+import { toolOutputContent } from '#/agent/toolExecutor/toolResult';
+import { toolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
 import { prepareNativeTool } from '../../../../tools/fixtures/execute-tool';
 import type { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { AgentTaskRequestService, AgentTaskService } from '#/features/task/agent/taskService';
@@ -372,18 +372,14 @@ async function executeTool(
     const final = await handler.wait();
     const snapshot = handler.snapshot();
     const fields = snapshot.fields;
-    const { output, note } = splitSettledToolContent(final, settledToolNote(snapshot));
-    const content = final.content.every((part) => part.type === 'text')
-      ? final.content.map((part) => part.type === 'text' ? part.text : '').join('')
-      : final.content;
     return {
       ...(fields['brief'] === undefined ? {} : { brief: fields['brief'] }),
       ...(fields['spill'] === undefined ? {} : { spill: fields['spill'] }),
       ...(fields['truncated'] === undefined ? {} : { truncated: fields['truncated'] }),
       ...(final.stopTurn === undefined ? {} : { stopTurn: final.stopTurn }),
       ...(final.stopTurnReason === undefined ? {} : { stopTurnReason: final.stopTurnReason }),
-      ...(note === undefined ? {} : { note }),
-      output: final.outcome.type === 'success' ? output : content,
+      ...(final.note === undefined ? {} : { note: final.note }),
+      output: toolOutputContent(final.content),
       isError: final.outcome.type === 'success' ? fields['isError'] : true,
     };
   } finally {

@@ -14,6 +14,7 @@ import { createToolCallIdNormalizer } from '#/llm/protocol/rules/tool-call-ids';
 import type { LlmModelSpec, LlmRequest } from '#/llm/request';
 import { normalizeCompletedToolCall } from '#/llm/tool-arguments';
 import {
+  llmOutcomeRequestId,
   llmStatusErrorMessage,
   NO_FINISH,
   type FinishInfo,
@@ -249,7 +250,7 @@ export async function runAttempt(
     message: AssistantMessage,
   ): LlmOutcome => {
     const usable = usableOutputOf(message);
-    return {
+    const outcome: Extract<LlmOutcome, { type: 'failed' }> = {
       type: 'failed',
       ...failure,
       message: usable === null ? undefined : assistantMessage(usable, 'salvaged'),
@@ -260,6 +261,7 @@ export async function runAttempt(
         headers,
       }),
     };
+    return { ...outcome, requestId: llmOutcomeRequestId(outcome) };
   };
 
   const aborted = (): LlmOutcome => {
