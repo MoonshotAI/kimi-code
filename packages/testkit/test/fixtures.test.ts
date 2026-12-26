@@ -935,6 +935,19 @@ describe('useIsolatedTestProcess', () => {
     }
   });
 
+  it('checks manually scripted models in the test that used them without obscuring earlier failures', async () => {
+    const { code, report, stderr } = await runFixtureFile('manual-model.test.ts');
+    expect(code, stderr).toBe(1);
+    const failed = (message: string) => ({ status: 'failed', failureMessages: [expect.stringContaining(message)] });
+    expect(report.testResults[0]?.assertionResults).toMatchObject([
+      failed('unread server reply'),
+      failed('late reply'),
+      failed('shared reply'),
+      failed('original failure'),
+      { status: 'passed' },
+    ]);
+  });
+
   it('reports undeclared failures, including those emitted during teardown', async () => {
     const { code, report, stderr } = await runFixtureFile('reported-failures.test.ts');
     expect(code, stderr).toBe(1);

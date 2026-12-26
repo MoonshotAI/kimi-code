@@ -20,6 +20,7 @@ import { held, httpError, say, type HttpErrorOptions } from '#/model/steps';
 import type { IncomingRequest } from '#/model/transport';
 import { fileObjectOf, uploadFactsOf, type FileHandlers, type FileReply, type FileUpload } from '#/model/uploads';
 import type { ErrorSpec, ErrorStep, ModelRequest, ReplyStep, RequestView, ScriptedStep, Step, WaitOptions } from '#/model/types';
+import type { modelChecks } from '#/model/verification';
 import { waitForModelEvent } from '#/model/wait';
 
 export interface FakeModelOptions {
@@ -87,15 +88,21 @@ export interface FakeModel {
   close(): Promise<void>;
 }
 
-export function createFakeModel(options: FakeModelOptions = {}): FakeModel {
-  return new FakeModelImpl(options);
+export function modelFactories(checks?: typeof modelChecks) {
+  function createFakeModel(options: FakeModelOptions = {}): FakeModel {
+    return new FakeModelImpl(options, checks);
+  }
+
+  async function startFakeModel(options?: FakeModelOptions): Promise<FakeModel> {
+    const model = createFakeModel(options);
+    await model.listen();
+    return model;
+  }
+
+  return { createFakeModel, startFakeModel };
 }
 
-export async function startFakeModel(options: FakeModelOptions = {}): Promise<FakeModel> {
-  const model = createFakeModel(options);
-  await model.listen();
-  return model;
-}
+export const { createFakeModel, startFakeModel } = modelFactories();
 
 const DEFAULT_MODELS = ['testkit-model'];
 
@@ -119,10 +126,11 @@ export class FakeModelImpl implements FakeModel {
   private endpoint: HttpEndpoint | undefined;
   private starting: Promise<HttpEndpoint> | undefined;
 
-  constructor(private readonly options: FakeModelOptions) {
+  constructor(private readonly options: FakeModelOptions, private readonly checks?: typeof modelChecks) {
     if (options.chunking !== undefined) validateChunking(options.chunking);
     this.cache = new PromptCacheLedger({ requireCacheKey: options.requirePromptCacheKey });
-    const onScripted = (step: Step): void => this.claimHold(step);
+    this.requireVerification();
+    const onScripted = (step: Step): void => this.onScripted(step);
     const closing = this.closing.signal;
     this.builtIn.set('main', new LaneState('main', 'fail', onScripted, closing));
     this.builtIn.set('subagent', new LaneState('subagent', 'fail', onScripted, closing));
@@ -177,12 +185,13 @@ export class FakeModelImpl implements FakeModel {
     if (this.builtIn.has(name) || this.routes.some((route) => route.name === name)) {
       throw new TestkitError(`A lane named ${JSON.stringify(name)} already exists`);
     }
-    const lane = new LaneState(name, 'fail', (step) => this.claimHold(step), this.closing.signal, match);
+    const lane = new LaneState(name, 'fail', (step) => this.onScripted(step), this.closing.signal, match);
     this.routes.push(lane);
     return lane;
   }
 
   refuseWhile(reason: string, matches: LaneMatcher, { status = 400, ...error }: RefusalOptions): void {
+    this.requireVerification();
     this.refusals.push({ reason, matches, step: httpError(status, error), count: 0 });
   }
 
@@ -249,6 +258,7 @@ export class FakeModelImpl implements FakeModel {
       throw new TestkitError('expectCacheBreak() declares a break for the prompt cache check, which this model was created without (checkPromptCache: false)');
     }
     this.cache.expect(reason, options);
+    this.requireVerification();
   }
 
   promptCacheProblems(): readonly string[] {
@@ -293,10 +303,12 @@ export class FakeModelImpl implements FakeModel {
     }
     problems.push(...this.promptCacheProblems());
     if (problems.length > 0) throw new FakeModelVerificationError(problems);
+    this.checks?.getStore()?.pending.delete(this);
   }
 
   async close(): Promise<void> {
     if (this.closing.signal.aborted) return;
+    this.checks?.getStore()?.beforeClose(this);
     this.closing.abort();
     for (const sink of this.activeSinks) sink.disconnect();
     if (this.starting === undefined) return;
@@ -373,6 +385,7 @@ export class FakeModelImpl implements FakeModel {
       return;
     }
     const record = new RecordedRequest(this.records.length, lane.name, lane.nextIndex, facts, receivedAt, () => this.notify(this.stateListeners));
+    this.requireVerification();
     this.records.push(record);
     lane.record(record);
     this.cache.observe(
@@ -597,7 +610,12 @@ export class FakeModelImpl implements FakeModel {
     else respondPlain(sink, 200, fileObjectOf(upload));
   }
 
-  private claimHold(step: Step): void {
+  private requireVerification(): void {
+    this.checks?.getStore()?.pending.add(this);
+  }
+
+  private onScripted(step: Step): void {
+    this.requireVerification();
     if (typeof step === 'function' || step.hold === undefined) return;
     this.holds.claim(step.hold.name, step.hold.beforeUnit, step.label);
   }
@@ -622,6 +640,7 @@ export class FakeModelImpl implements FakeModel {
   }
 
   private problem(message: string): void {
+    this.requireVerification();
     this.recordedProblems.push(message);
   }
 

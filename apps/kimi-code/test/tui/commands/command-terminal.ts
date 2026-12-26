@@ -7,15 +7,16 @@ import type { Component } from '@moonshot-ai/pi-tui';
 import { createTestHome, writeKimiConfig, type KimiConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import { fakeModelConfig, startFakeModel, type FakeModel, type Step } from '@moonshot-ai/testkit/model';
 import { parse } from 'smol-toml';
-import { expect, onTestFinished, vi } from 'vitest';
+import { assert, expect, onTestFinished, vi } from 'vitest';
 
 import { KimiTUI, type KimiTUIStartupInput, type TUIState } from '#/tui/kimi-tui';
+import { getTranscriptComponentEntry } from '#/tui/utils/transcript-component-metadata';
 
 vi.setConfig({ testTimeout: 15_000 });
 
 export const KEY = { enter: '\r', escape: '\u001B', up: '\u001B[A', down: '\u001B[B', ctrlC: '\u0003' } as const;
 
-export function eventually(check: () => void | Promise<void>): Promise<void> {
+export function eventually<T>(check: () => T | Promise<T>): Promise<T> {
   return vi.waitFor(check, { interval: 5, timeout: 10_000 });
 }
 
@@ -169,9 +170,19 @@ export async function openCommandTerminal(
     screen,
     shows,
     ask: async (prompt, reply) => {
+      const previous = new Set(state.transcriptEntries.map(entry => entry.id));
       tui.handleUserInput(prompt);
-      await shows(reply);
-      await eventually(() => { expect(state.appState.streamingPhase).toBe('idle'); });
+      const answer = await eventually(() => {
+        expect(state.appState.streamingPhase).toBe('idle');
+        const message = state.transcriptContainer.children.findLast(child => {
+          const entry = getTranscriptComponentEntry(child);
+          return entry?.kind === 'assistant' && entry.modelText && !previous.has(entry.id);
+        });
+        assert(message, 'waiting for a new assistant message');
+        return plain(message);
+      });
+      expect(answer).toContain(reply);
+      expect(screen()).toContain(reply);
     },
     savedConfig: async () => parse(await readFile(join(home.dataDir, 'config.toml'), 'utf8')),
   };

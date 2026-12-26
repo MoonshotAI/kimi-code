@@ -9,6 +9,7 @@ import { TestkitError } from '#/errors';
 import { isolateProcessEnv } from '#/fixtures/env';
 import { osHomeEnv, REMOVE_RETRY_BUDGET_MS, removeDirectory, UNUSUAL_PATH_PART } from '#/fixtures/home';
 import { installNetworkGuard, type NetworkGuardOptions } from '#/fixtures/network';
+import { modelChecks, ModelChecks } from '#/model/verification';
 
 export interface IsolatedTestProcessOptions {
   readonly keep?: readonly string[];
@@ -40,6 +41,11 @@ export function useIsolatedTestProcess(options: IsolatedTestProcessOptions = {})
     }
   });
   useNetworkGuard(options.network);
+  aroundEach(async (runTest, { task }) => {
+    const checks = new ModelChecks();
+    await modelChecks.run(checks, runTest);
+    if (task.result?.state === 'pass') checks.verify();
+  });
   beforeEach(restoreStubs);
   afterEach(restoreStubs);
   afterEach(failPassingRetry);
