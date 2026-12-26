@@ -345,6 +345,7 @@
     {"file": "turn/steered-message-stays-visible-while-its-prompt-hook-runs.spec.ts", "features": ["36", "G11", "K111", "T54"]},
     {"file": "turn/steered-message-refused-by-its-prompt-hook-waits-in-the-queue.spec.ts", "features": ["36", "G11", "K111", "T54"]},
     {"file": "turn/steered-message-survives-a-page-refresh-while-its-prompt-hook-runs.spec.ts", "features": ["36", "G11", "K111", "K152"]},
+    {"file": "turn/steered-message-survives-a-page-refresh-while-a-command-runs.spec.ts", "features": ["36", "44", "K152", "L06"]},
     {"file": "turn/steered-message-ends-a-wait-for-a-background-command.spec.ts", "features": ["35", "36", "46", "127", "K107", "K108", "L06", "L08", "T18", "T53", "T54"]},
     {"file": "turn/waiting-for-a-background-command-returns-its-output.spec.ts", "features": ["36", "46", "127", "K107", "L06", "L08", "T54"]},
     {"file": "turn/stop-in-hook-then-steer-and-restart.spec.ts", "features": ["34", "36", "38", "C12", "G11", "K032", "K046", "K111", "K120", "T54", "T55"]},
