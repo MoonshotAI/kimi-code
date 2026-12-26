@@ -5,6 +5,7 @@ import type {
   ContentBlock,
   PromptResponse,
   SessionConfigOption,
+  SessionMode,
   SessionModeState,
   SessionNotification,
   ToolCall,
@@ -1704,15 +1705,22 @@ export class AcpSession {
   async configOptions(): Promise<SessionConfigOption[]> {
     const models = projectModelCatalog(await this.klient.global.kosong.listModels());
     return buildSessionConfigOptions(
-      models,
+      models.filter(({ id }) => id === this.currentModelId || this.choices?.allowsModel(id) !== false),
       this.currentModelId,
       this.currentThinkingLevel,
       this.currentModeId,
+      this.offeredModes(),
     );
   }
 
   modeState(): SessionModeState {
-    return { currentModeId: this.currentModeId, availableModes: [...ACP_MODES] };
+    return { currentModeId: this.currentModeId, availableModes: this.offeredModes() };
+  }
+
+  private offeredModes(): SessionMode[] {
+    return ACP_MODES.filter(
+      ({ id }) => id === this.currentModeId || this.choices?.allowsPermission(acpModeToToggles(id).permission) !== false,
+    );
   }
 
   async setModel(id: string): Promise<void> {
