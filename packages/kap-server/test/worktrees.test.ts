@@ -364,6 +364,17 @@ describe('server-v2 session worktrees', () => {
     await expectNothingLeft(root, before);
   });
 
+  async function holdUntilReleased(directory: string, files: { readonly started: string; readonly release: string }): Promise<string> {
+    const program = join(directory, 'hold.cjs');
+    await writeFile(
+      program,
+      `const { existsSync, writeFileSync } = require('node:fs');
+writeFileSync(${JSON.stringify(files.started)}, '');
+setInterval(() => { if (existsSync(${JSON.stringify(files.release)})) process.exit(); }, 50);\n`,
+    );
+    return `'${slashPathOf(process.execPath)}' '${slashPathOf(program)}'`;
+  }
+
   it('cancels a setup whose git hook left a program running in the background', async () => {
     const { root, workspaceId } = await project('cancel-leftover');
     const hooks = join(fixture.scratch, 'cancel-leftover-hooks');
@@ -388,8 +399,7 @@ setInterval(() => { if (existsSync(${JSON.stringify(release)})) process.exit(); 
       join(hooks, 'post-checkout'),
       `#!/bin/sh
 '${slashPathOf(process.execPath)}' '${slashPathOf(launcher)}'
-touch '${slashPathOf(started)}'
-while [ ! -e '${slashPathOf(release)}' ]; do sleep 0.05; done\n`,
+${await holdUntilReleased(hooks, { started, release })}\n`,
       { mode: 0o755 },
     );
     gitOutput(root, 'config', 'core.hooksPath', slashPathOf(hooks));
@@ -437,7 +447,7 @@ while [ ! -e '${slashPathOf(release)}' ]; do sleep 0.05; done\n`,
     const script = join(directory, 'post-checkout');
     await writeFile(
       script,
-      `#!/bin/sh\ntouch '${slashPathOf(started)}'\nwhile [ ! -e '${slashPathOf(release)}' ]; do sleep 0.05; done\ncat 2>/dev/null\n`,
+      `#!/bin/sh\n${await holdUntilReleased(directory, { started, release })}\ncat 2>/dev/null\n`,
       { mode: 0o755 },
     );
     onTestFinished(() => writeFile(release, ''));
