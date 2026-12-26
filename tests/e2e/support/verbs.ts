@@ -120,8 +120,12 @@ const NO_ATTACHMENT_LIST = {
   tui: 'The terminal UI has no file picker and no list of attachments: a pasted image is a placeholder in the input text, and only the placeholders the text still holds go with the message.',
   acp: 'An editor builds the prompt itself and sends its attachments in the same session/prompt; the agent never sees an attachment the user adds and takes away before sending.',
 };
-const NO_GOAL_OVER_ACP = 'kimi acp does not publish /goal among its commands, and ACP has no request that starts, pauses, resumes or cancels a goal.';
-const NO_SESSION_LIST = 'The terminal UI and an ACP editor show one conversation and have no session list to pin it in.';
+const NO_GOAL_OVER_ACP =
+  'kimi acp does not publish /goal among its commands, and ACP has no request that starts, pauses, resumes or cancels a goal.';
+const ONLY_THE_PAGE_IS_BEHIND_A_CONNECTION =
+  'Only the Web driver sits between the page and the server, so only there can what the server sends be held back the way a slow connection does.';
+const NO_SESSION_LIST =
+  'The terminal UI and an ACP editor show one conversation and have no session list to pin it in.';
 const ONLY_THE_WEB_UI_HAS_AN_ADDRESS = {
   tui: 'The terminal UI runs in the terminal; there is no address a user opens it at.',
   acp: 'An ACP editor starts the agent over stdio; there is no address a user opens it at.',
@@ -359,6 +363,17 @@ export const VERBS = {
   forkAfter: { on: ['desktop', 'web'], absentBecause: 'The terminal UI and an ACP editor fork a session only as a whole; only the windows have a fork button under each reply.', checksInterface: false },
   deleteSession: { on: SURFACES, checksInterface: false },
   archiveSession: { on: ['desktop', 'web'], absentBecause: NO_ARCHIVE, checksInterface: false },
+  undoArchive: { on: ['desktop', 'web'], absentBecause: NO_ARCHIVE, checksInterface: false },
+  holdServerMessages: {
+    on: ['web'],
+    absentBecause: ONLY_THE_PAGE_IS_BEHIND_A_CONNECTION,
+    checksInterface: false,
+  },
+  releaseServerMessages: {
+    on: ['web'],
+    absentBecause: ONLY_THE_PAGE_IS_BEHIND_A_CONNECTION,
+    checksInterface: false,
+  },
   restoreSession: { on: ['desktop', 'web'], absentBecause: NO_ARCHIVE, checksInterface: false },
   expectSessions: { on: SURFACES, checksInterface: true },
   expectSessionTarget: { on: ['desktop', 'web'], absentBecause: 'The window exposes the current session and identifies the rendered reply the user selected.', checksInterface: true },
@@ -929,6 +944,9 @@ interface VerbSignatures {
   forkAfter(reply: string): Promise<void>;
   deleteSession(title: string): Promise<void>;
   archiveSession(title: string): Promise<void>;
+  undoArchive(): Promise<void>;
+  holdServerMessages(): Promise<void>;
+  releaseServerMessages(): Promise<void>;
   restoreSession(title: string): Promise<void>;
   expectSessions(titles: readonly string[], control?: Control<readonly string[]>): Promise<void>;
   expectSessionTarget(reply: string, sessionId: string, replyId?: string): Promise<void>;
@@ -1057,7 +1075,20 @@ export type ProductOn<S extends Surface> = { readonly [Name in Verb as [S] exten
 
 export type Product = ProductOn<InteractiveSurface>;
 
-export const SECOND_CLIENT_VERBS = ['send', 'queue', 'expectApproval', 'approve', 'reject', 'stop', 'expectStopped', 'waitIdle', 'expectTool', 'expectReply', 'expectTranscript'] as const satisfies readonly Verb[];
+export const SECOND_CLIENT_VERBS = [
+  'send',
+  'queue',
+  'expectApproval',
+  'approve',
+  'reject',
+  'stop',
+  'expectStopped',
+  'waitIdle',
+  'expectTool',
+  'expectReply',
+  'expectTranscript',
+  'restoreSession',
+] as const satisfies readonly Verb[];
 
 export type SecondClientVerb = (typeof SECOND_CLIENT_VERBS)[number];
 
@@ -1205,6 +1236,7 @@ export interface SurfaceLaunch {
   readonly terminalLagMs?: number;
   readonly sessionLoadLagMs?: number;
   readonly serverMessageGapMs?: number;
+  readonly serverMessagesCanBeHeld?: boolean;
   readonly configuredModel?: string;
   readonly serverToken?: 'typed' | 'corrected';
   readonly kimiCliMigration?: 'with-sessions';
