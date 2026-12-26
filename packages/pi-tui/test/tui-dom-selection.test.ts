@@ -2103,6 +2103,30 @@ describe("TuiDomScreen text selection", () => {
 		}
 	});
 
+	it("leaves a selection from a child set back to pointerEvents auto in a modal dialog set to none as it is while a drag is over the rest of the dialog or its backdrop, as Chrome does over inert content", async () => {
+		const screen = new Screen(40, 8);
+		try {
+			const child = block("auto child of the dialog");
+			child.style.pointerEvents = "auto";
+			const dialog = new Dialog();
+			dialog.style.pointerEvents = "none";
+			dialog.append(block("dialog text set to none"), child);
+			await screen.show(block("page"));
+			screen.root.append(dialog);
+			dialog.showModal();
+			await screen.tui.draw();
+			const { x, y } = child.getBoundingClientRect();
+			const above: Cell = [x + 5, y - 1];
+
+			await screen.input(press([x, y]), drag([x + 2, y]), drag(above), release(above));
+			await screen.input(press([x, y]), drag([x + 2, y]), drag([0, 7]), release([0, 7]));
+			await screen.input(press([x, y]), drag([x + 2, y]), drag(above), drag([x + 7, y]), release([x + 7, y]));
+			assert.deepStrictEqual(screen.copied, ["aut", "aut", "auto chi"]);
+		} finally {
+			screen.stop();
+		}
+	});
+
 	it("starts a press beside a box set to contain in that box, at the nearest text", async () => {
 		const screen = new Screen(40, 3);
 		try {

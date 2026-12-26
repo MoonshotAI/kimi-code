@@ -279,9 +279,9 @@ export type UserSelect = "text" | "none" | "contain";
  * "none" keeps the element from being the target of pointer events, as CSS pointer-events: none does: the pointer goes
  * to what is under it, which takes the hover, the press, the click and the wheel, sets the pointer shape, and decides
  * whether a press starts a selection. An element without a value takes the closest one set around it, as in CSS, so a
- * child set to "auto" takes the pointer again. Selecting and copying do not read it, so a decoration inside selectable
- * text, such as a list marker, sets userSelect "none" as well: a press on it then starts a selection in the text under
- * it, and a copy leaves it out.
+ * child set to "auto" takes the pointer again. A selection still takes in text set to "none", and a copy includes it,
+ * so a decoration inside selectable text, such as a list marker, sets userSelect "none" as well: a press on it then
+ * starts a selection in the text under it, and a copy leaves it out.
  *
  * Unlike a browser, which follows the link around the element a click goes to, the host opens the link painted at the
  * cell: a click on a link set to "none" opens it, and one through an element set to "none" painted over a link, such as

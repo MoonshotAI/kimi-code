@@ -45,7 +45,8 @@ const SCREEN_GAP_ROWS = 1;
  * the document's root, as a browser sends them to the root element over inert content. The host's components get
  * none. The wheel there scrolls nothing. Once the terminal reported its background, a backdrop fades what is under
  * the dialog toward it, and images under it do not show. Its own text can be selected as the page's: a press in it with
- * the main button that no pointerdown listener cancelled starts a selection, which stays in the dialog.
+ * the main button that no pointerdown listener cancelled starts a selection, which stays in the dialog, and which a drag
+ * leaves as it is while the pointer goes to the document's root.
  *
  * showModal() focuses the first visible focusable descendant with autoFocus, or the first focusable descendant, or the
  * dialog itself, and close() restores the focus that was active before showModal(). So does taking the open dialog out

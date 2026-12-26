@@ -234,6 +234,11 @@ function selectionBaseAt(document: TuiDocument, x: number, y: number): Box | und
 	return hit.layer instanceof Dialog && !hit.backdrop ? hit.layer : undefined;
 }
 
+function overInertContent(document: TuiDocument, x: number, y: number): boolean {
+	const hit = hitTest(document, x, y);
+	return hit?.backdrop === true && hit.element === document.root;
+}
+
 function commonAncestor(a: Element, b: Element): Box | undefined {
 	const ancestors = new Set<Element>();
 	for (let at = a.parent; at; at = at.parent) ancestors.add(at);
@@ -874,6 +879,7 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 	}
 
 	pointAt(x: number, y: number, anchor: ElementPoint): ElementPoint | undefined {
+		if (overInertContent(this.document, x, y)) return undefined;
 		return this.inFrame(() => this.pointIn(anchor.scope, x, y, anchor));
 	}
 
