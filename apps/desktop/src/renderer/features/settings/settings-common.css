@@ -14,6 +14,15 @@
   min-height: 38px;
   padding: var(--space-1) 0;
 }
+/* Keep every segmented option on one line: when space runs short, move the
+   whole control below its label instead of stranding a lone option on row two. */
+.row:has(> .ui-seg) {
+  flex-wrap: wrap;
+}
+.row > .ui-seg {
+  flex: none;
+  flex-wrap: nowrap;
+}
 .settings-loading {
   display: flex;
   align-items: center;
