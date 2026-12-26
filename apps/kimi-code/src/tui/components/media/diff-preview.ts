@@ -2,6 +2,8 @@ import chalk from 'chalk';
 
 import { currentTheme } from '#/tui/theme';
 
+import { buildDeletionTable } from './diff-alignment';
+
 export type DiffLineKind = 'context' | 'add' | 'delete';
 
 interface DiffStyles {
@@ -31,6 +33,16 @@ export interface DiffLine {
   code: string;
 }
 
+function planDeletions(oldLines: readonly string[], newLines: readonly string[]) {
+  if (oldLines.length === 0 || newLines.length === 0) return () => false;
+  const ids = new Map<string, number>();
+  for (let i = 0; i < oldLines.length; i++) ids.set(oldLines[i]!, i);
+  const newIds = newLines.map((line) => ids.get(line));
+  if (newIds.every((id) => id === undefined)) return () => false;
+  const oldIds = oldLines.map((line) => ids.get(line)!);
+  return buildDeletionTable(oldLines.length, newLines.length, (i, j) => oldIds[i] === newIds[j]);
+}
+
 export function computeDiffLines(
   oldText: string,
   newText: string,
@@ -43,18 +55,7 @@ export function computeDiffLines(
   const m = oldLines.length;
   const n = newLines.length;
 
-  const dp: number[][] = Array.from({ length: m + 1 }, () =>
-    Array.from({ length: n + 1 }, () => 0),
-  );
-  for (let i = 1; i <= m; i++) {
-    for (let j = 1; j <= n; j++) {
-      if (oldLines[i - 1] === newLines[j - 1]) {
-        dp[i]![j] = dp[i - 1]![j - 1]! + 1;
-      } else {
-        dp[i]![j] = Math.max(dp[i - 1]![j]!, dp[i]![j - 1]!);
-      }
-    }
-  }
+  const shouldDelete = planDeletions(oldLines, newLines);
 
   const reversed: DiffLine[] = [];
   let i = m;
@@ -64,7 +65,7 @@ export function computeDiffLines(
       reversed.push({ kind: 'context', lineNum: newStart + j - 1, code: newLines[j - 1]! });
       i--;
       j--;
-    } else if (j > 0 && (i === 0 || dp[i]![j - 1]! >= dp[i - 1]![j]!)) {
+    } else if (j > 0 && (i === 0 || !shouldDelete(i, j))) {
       reversed.push({ kind: 'add', lineNum: newStart + j - 1, code: newLines[j - 1]! });
       j--;
     } else {
