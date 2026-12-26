@@ -17,6 +17,10 @@ import {
   type CustomRegistryTarget,
   type ManagedKimiConfigShape,
 } from '#/features/providerCatalog/config/custom-registry';
+import {
+  CUSTOM_REGISTRY_MODEL_FIELDS,
+  mergeRefreshedModelAlias,
+} from '#/features/providerCatalog/config/model-alias-merge';
 
 function makeKokubResponseBody(): Record<string, CustomRegistryProviderEntry> {
   return {
@@ -117,6 +121,38 @@ describe('fetchCustomRegistry', () => {
       support_efforts: ['low', 'high', 'max'],
       default_effort: 'high',
     });
+  });
+
+  it('parses off_effort and always_thinking and omits empty or false values', async () => {
+    const rawBody = {
+      team: {
+        id: 'team',
+        name: 'Team',
+        api: 'https://llm.example.test/v1',
+        type: 'google-genai',
+        models: {
+          'gemini-new': { id: 'gemini-new', off_effort: 'low', always_thinking: true },
+          'empty-off': { id: 'empty-off', off_effort: '', always_thinking: false },
+          'blank-off': { id: 'blank-off', off_effort: '   ' },
+          'bad-type': { id: 'bad-type', off_effort: 123, always_thinking: 'yes' },
+        },
+      },
+    };
+    const fetchMock = vi.fn(async () => makeJsonResponse(rawBody));
+
+    const result = await fetchCustomRegistry(
+      KOKUB_SOURCE,
+      { fetchImpl: fetchMock as unknown as typeof fetch },
+    );
+
+    expect(result['team']?.models['gemini-new']).toEqual({
+      id: 'gemini-new',
+      off_effort: 'low',
+      always_thinking: true,
+    });
+    expect(result['team']?.models['empty-off']).toEqual({ id: 'empty-off' });
+    expect(result['team']?.models['blank-off']).toEqual({ id: 'blank-off' });
+    expect(result['team']?.models['bad-type']).toEqual({ id: 'bad-type' });
   });
 
   it.each([
@@ -653,6 +689,98 @@ describe('applyCustomRegistryProvider', () => {
     const alias = config.models?.['rich/rich-effort-only'] as Record<string, unknown>;
     expect(alias['capabilities']).toContain('thinking');
     expect(alias['supportEfforts']).toEqual(['low', 'high', 'max']);
+  });
+
+  it('writes offEffort and always_thinking capabilities and refreshes them without touching overrides', () => {
+    const config: ManagedKimiConfigShape = { providers: {} };
+    const entry: CustomRegistryProviderEntry = {
+      id: 'rich',
+      name: 'Rich Provider',
+      api: 'https://rich.example/v1',
+      type: 'google-genai',
+      models: {
+        'next-thinker': {
+          id: 'next-thinker',
+          support_efforts: ['low', 'medium', 'high'],
+          off_effort: 'minimal',
+          always_thinking: true,
+        },
+      },
+    };
+    const target: CustomRegistryTarget = {
+      id: 'test-registry',
+      registry: { url: 'https://rich.example/api.json', apiKey: 'sk-rich' },
+    };
+
+    applyCustomRegistryProvider(config, entry, target);
+
+    const alias = config.models?.['rich/next-thinker'] as Record<string, unknown>;
+    expect(alias['offEffort']).toBe('minimal');
+    expect(alias['capabilities']).toEqual(expect.arrayContaining(['thinking', 'always_thinking']));
+
+    config.models!['rich/next-thinker'] = {
+      ...alias,
+      overrides: { offEffort: 'medium' },
+    };
+
+    applyCustomRegistryProvider(
+      config,
+      {
+        ...entry,
+        models: {
+          'next-thinker': {
+            id: 'next-thinker',
+            support_efforts: ['low', 'medium', 'high'],
+            off_effort: 'low',
+            always_thinking: false,
+          },
+        },
+      },
+      target,
+    );
+
+    const refreshed = config.models?.['rich/next-thinker'] as Record<string, unknown>;
+    expect(refreshed['offEffort']).toBe('low');
+    expect(refreshed['capabilities']).not.toContain('always_thinking');
+    expect(refreshed['overrides']).toEqual({ offEffort: 'medium' });
+
+    applyCustomRegistryProvider(
+      config,
+      {
+        ...entry,
+        models: { 'next-thinker': { id: 'next-thinker', support_efforts: ['low', 'medium', 'high'] } },
+      },
+      target,
+    );
+
+    const cleared = config.models?.['rich/next-thinker'] as Record<string, unknown>;
+    expect(cleared['offEffort']).toBeUndefined();
+    expect(cleared['overrides']).toEqual({ offEffort: 'medium' });
+
+    const mergedWithoutKey = mergeRefreshedModelAlias(
+      { provider: 'rich', model: 'next-thinker', maxContextSize: 131072, offEffort: 'low' },
+      { provider: 'rich', model: 'next-thinker', maxContextSize: 131072 },
+      CUSTOM_REGISTRY_MODEL_FIELDS,
+    );
+    expect(mergedWithoutKey.offEffort).toBeUndefined();
+  });
+
+  it('treats always_thinking alone as a rich thinking capability hint', () => {
+    const config: ManagedKimiConfigShape = { providers: {} };
+    applyCustomRegistryProvider(
+      config,
+      {
+        id: 'rich',
+        name: 'Rich Provider',
+        api: 'https://rich.example/v1',
+        type: 'google-genai',
+        models: { 'always-on': { id: 'always-on', always_thinking: true } },
+      },
+      KOKUB_TARGET,
+    );
+
+    const alias = config.models?.['rich/always-on'] as Record<string, unknown>;
+    expect(alias['capabilities']).toEqual(['thinking', 'always_thinking']);
   });
 
   it('drops a stale maxOutputSize when a refresh no longer declares limit.output', () => {
@@ -1225,6 +1353,17 @@ describe('capabilitiesFromCustomEntry', () => {
         reasoning: false,
       }),
     ).toEqual([]);
+  });
+
+  it('includes thinking and always_thinking when always_thinking is true', () => {
+    expect(capabilitiesFromCustomEntry({ id: 'm', always_thinking: true })).toEqual([
+      'thinking',
+      'always_thinking',
+    ]);
+    expect(capabilitiesFromCustomEntry({ id: 'm', reasoning: false, always_thinking: true })).toEqual([
+      'thinking',
+      'always_thinking',
+    ]);
   });
 });
 

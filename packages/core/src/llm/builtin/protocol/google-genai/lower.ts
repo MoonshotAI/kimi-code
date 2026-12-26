@@ -125,7 +125,7 @@ export function lowerMessage(message: Message, module: GoogleGenAIModule): Nativ
           break;
       }
     }
-    const modernFunctionResponses = /^gemini-(?:[3-9]|[1-9]\d)(?:[.-]|$)/.test(module.model.spec.name);
+    const modernFunctionResponses = /^gemini-(?:[3-9]|[1-9]\d)(?:[.-]|$)/i.test(module.model.spec.name);
     const nestedParts = modernFunctionResponses
       ? mediaParts.filter(
           (part) =>
@@ -257,11 +257,21 @@ const mergeTurnPatterns: readonly Pattern<NativeMessage>[] = [
 
 function usesThinkingLevel(normalizedModel: string): boolean {
   return (
-    normalizedModel.includes('gemini-3') ||
-    normalizedModel.includes('gemini-4') ||
+    /gemini-(?:[3-9]|[1-9]\d)(?:[.-]|$)/.test(normalizedModel) ||
     normalizedModel.includes('gemini-helium')
   );
 }
+
+function isLegacyBudgetModel(normalizedModel: string): boolean {
+  return /gemini-(?:1\.5|2\.0|2\.5)(?:[.-]|$)/.test(normalizedModel);
+}
+
+const OFF_THINKING_LEVELS: Readonly<Record<string, string>> = {
+  minimal: 'MINIMAL',
+  low: 'LOW',
+  medium: 'MEDIUM',
+  high: 'HIGH',
+};
 
 function supportsXHighThinkingLevel(normalizedModel: string): boolean {
   return (
@@ -278,16 +288,27 @@ function encodeThinking(
   const normalizedModel = model.toLowerCase();
   const declaresXHigh =
     thinking?.supportEfforts?.some((effort) => effort.trim().toLowerCase() === 'xhigh') === true;
-  if (declaresXHigh || usesThinkingLevel(normalizedModel)) {
-    if (effort === 'off' && normalizedModel.includes('gemini-4')) {
-      throw new ThinkingConfigError(
-        'thinking-cannot-disable',
-        `Model '${model}' always reasons and thinking cannot be turned off. Choose a concrete thinking effort (low, medium, high) instead of 'off'.`,
-      );
+  const declaresSupportEfforts =
+    thinking?.supportEfforts?.some((effort) => effort.trim().length > 0) === true;
+  if (
+    declaresXHigh ||
+    usesThinkingLevel(normalizedModel) ||
+    (declaresSupportEfforts && !isLegacyBudgetModel(normalizedModel))
+  ) {
+    if (effort === 'off') {
+      const offLevel = OFF_THINKING_LEVELS[thinking?.offEffort?.trim().toLowerCase() ?? ''];
+      if (offLevel !== undefined) {
+        return { includeThoughts: false, thinkingLevel: offLevel };
+      }
+      if (thinking?.alwaysThinking === true || normalizedModel.includes('gemini-4')) {
+        throw new ThinkingConfigError(
+          'thinking-cannot-disable',
+          `Model '${model}' always reasons and thinking cannot be turned off. Choose a concrete thinking effort (low, medium, high) instead of 'off'.`,
+        );
+      }
+      return { includeThoughts: false, thinkingLevel: 'MINIMAL' };
     }
     switch (effort) {
-      case 'off':
-        return { includeThoughts: false, thinkingLevel: 'MINIMAL' };
       case 'low':
         return { includeThoughts: true, thinkingLevel: 'LOW' };
       case 'medium':
