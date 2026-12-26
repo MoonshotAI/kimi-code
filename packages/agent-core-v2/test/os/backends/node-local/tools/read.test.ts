@@ -1687,6 +1687,17 @@ describe('ReadTool', () => {
     expect(ReadInputSchema.safeParse({ path: '/tmp/a.txt', line_offset: -1.5 }).success).toBe(false);
   });
 
+  it('rejects a zero line offset', async () => {
+    const tool = toolWithContent('a\nb\nc');
+
+    const result = await execute(tool, { path: '/tmp/a.txt', line_offset: 0 });
+
+    expect(result).toMatchObject({
+      isError: true,
+      output: 'line_offset must be 1 or a negative number. Use 1 to read from the first line.',
+    });
+  });
+
   it('reads non-sensitive dotfiles like .gitignore successfully', async () => {
     const tool = toolWithContent('node_modules/\n');
 
