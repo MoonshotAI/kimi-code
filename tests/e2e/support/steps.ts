@@ -348,10 +348,10 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
     if (rating === 'up') return `用户给回复${quote(reply)}点赞`;
     if (feedback === undefined) return `用户给回复${quote(reply)}点踩，不填原因就关掉弹窗`;
     const text = feedback.text === undefined ? '' : `，写下${quote(feedback.text)}`;
-    return `用户给回复${quote(reply)}点踩，选原因 ${feedback.reasons.join('、')}${text}，${feedback.conversation === true ? '勾选附上这段对话' : '不附对话'}并提交`;
+    return `用户给回复${quote(reply)}点踩，选原因 ${feedback.reasons.join('、')}${text}，${feedback.conversation === true ? '勾选附上这段对话' : '不附对话'}${feedback.closeEarlierReceipts === true ? '，关掉先前反馈的回执' : ''}并提交`;
   },
   sendFeedback: (text, options) =>
-    `用户用 /feedback 提交反馈${quote(text)}，${options?.conversation === true ? '勾选附上这段对话' : '不附对话'}${options?.media === undefined || options.media.length === 0 ? '' : `，选上${options.media.map(quote).join('、')}`}${options?.diagnostics === true ? '，勾选附上诊断日志' : ''}`,
+    `用户用 /feedback 提交反馈${quote(text)}，${options?.conversation === true ? '勾选附上这段对话' : '不附对话'}${options?.media === undefined || options.media.length === 0 ? '' : `，选上${options.media.map(quote).join('、')}`}${options?.diagnostics === true ? '，勾选附上诊断日志' : ''}${options?.closeEarlierReceipts === true ? '，提交前关掉先前反馈的回执' : ''}`,
 };
 
 export const DISK_TITLES = {

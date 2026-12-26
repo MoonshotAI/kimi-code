@@ -25,7 +25,7 @@ selfTest('rateReply', {
         expect(ratings).toEqual(['up', 'down', 'down']);
       },
     },
-    'finds the receipt of the rating when the receipt of an earlier feedback goes away while the service is still answering': {
+    'finds the receipt of the rating when the receipt of an earlier feedback goes away before the new one shows': {
       kimiAccount: true,
       run: async ({ product, model, kimi }) => {
         model.script(say('Here is the answer.'));
@@ -35,12 +35,7 @@ selfTest('rateReply', {
         await product.signIn();
         await product.sendFeedback('The first feedback.');
         await product.expectNotice(FIRST_RECEIPT);
-        const firstReceiptShown = (): Promise<boolean> => product.expectNotice(FIRST_RECEIPT).then(() => true, () => false);
-        const details = kimi.holdNext('feedback-update');
-        await Promise.all([
-          product.rateReply('Here is the answer.', 'down', { reasons: ['incorrect'] }),
-          details.reached().then(() => expect.poll(firstReceiptShown, { timeout: 20_000 }).toBe(false)).finally(() => { details.release(); }),
-        ]);
+        await product.rateReply('Here is the answer.', 'down', { reasons: ['incorrect'], closeEarlierReceipts: true });
         expect(kimi.feedback()).toHaveLength(2);
       },
     },

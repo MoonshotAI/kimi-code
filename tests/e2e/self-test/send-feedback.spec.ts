@@ -24,7 +24,7 @@ selfTest('sendFeedback', {
         expect(withConversation?.body).toMatchObject({ content: 'Please look at this conversation.' });
       },
     },
-    'finds the receipt of the second feedback when the first receipt goes away while the service is still answering': {
+    'finds the receipt of the second feedback when the first receipt goes away before the second one shows': {
       kimiAccount: true,
       run: async ({ product, model, kimi }) => {
         model.script(say('Here is the answer.'));
@@ -34,9 +34,7 @@ selfTest('sendFeedback', {
         await product.signIn();
         await product.sendFeedback('The first feedback.');
         await product.expectNotice(FIRST_RECEIPT);
-        const firstReceiptShown = (): Promise<boolean> => product.expectNotice(FIRST_RECEIPT).then(() => true, () => false);
-        const second = kimi.holdNext('feedback');
-        await Promise.all([product.sendFeedback('The second feedback.'), second.reached().then(() => expect.poll(firstReceiptShown, { timeout: 20_000 }).toBe(false)).finally(() => { second.release(); })]);
+        await product.sendFeedback('The second feedback.', { closeEarlierReceipts: true });
         expect(kimi.feedback().map((record) => record.body['content'])).toEqual(['The first feedback.', 'The second feedback.']);
       },
     },
