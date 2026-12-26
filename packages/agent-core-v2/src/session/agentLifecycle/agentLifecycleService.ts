@@ -345,7 +345,12 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       }
       this.onDidCreateEmitter.fire(agent);
       didCreate = true;
-      this.onDidCreateScopeEmitter.fire({ context: agent, handle, meta });
+      this.onDidCreateScopeEmitter.fire({
+        context: agent,
+        handle,
+        meta,
+        restoredForAccess: opts.restoredForAccess === true,
+      });
       stage = 'binding';
       if (opts.environmentId !== undefined && opts.environmentId !== LOCAL_ENVIRONMENT_ID) {
         await handle.accessor.get(IEventDispatcher).dispatch(
