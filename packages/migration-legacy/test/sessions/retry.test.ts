@@ -1,4 +1,4 @@
-import { appendFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -48,3 +48,21 @@ it('keeps other session files even if the main history contains only a header', 
   expect(await readFile(saved, 'utf8')).toBe('keep this draft');
   expect(result.outcome).toBe('conflict');
 });
+
+it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'can retry after restoring write access to an interrupted import',
+  async () => {
+    const { state, wire, migrate } = await importedSession();
+    const header = '{"type":"metadata"}\n';
+    await writeFile(wire, header);
+    await writeFile(state, '{"title":');
+    await chmod(state, 0o400);
+
+    expect((await migrate()).outcome).toBe('conflict');
+    expect(await readFile(wire, 'utf8')).toBe(header);
+
+    await chmod(state, 0o600);
+    expect((await migrate()).outcome).toBe('migrated');
+    expect((await migrate()).outcome).toBe('already-migrated');
+  },
+);

@@ -1,5 +1,5 @@
-import { existsSync } from 'node:fs';
-import { lstat, mkdir, mkdtemp, opendir, readFile, rename, rm, stat, utimes } from 'node:fs/promises';
+import { constants, existsSync } from 'node:fs';
+import { access, lstat, mkdir, mkdtemp, opendir, readFile, rename, rm, stat, utimes } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 
 import type { OldSessionState } from '../kimi-cli-schema.js';
@@ -113,14 +113,11 @@ export async function migrateOneSession(input: MigrateOneInput): Promise<Migrate
   }
 
   let staging: string | undefined;
+  let displaced: string | undefined;
   try {
-    if (resuming) {
-      if (!(await canResumeEmptyImport(targetDir).catch(() => false))) return { outcome: 'conflict', targetDir };
-    } else {
-      await mkdir(dirname(targetDir), { recursive: true, mode: 0o700 });
-      staging = await mkdtemp(join(dirname(targetDir), '.migrate-'));
-    }
-    const output = staging === undefined ? targetDir : join(staging, 'session');
+    await mkdir(dirname(targetDir), { recursive: true, mode: 0o700 });
+    staging = await mkdtemp(join(dirname(targetDir), '.migrate-'));
+    const output = join(staging, 'session');
     const subagents =
       input.source.sessionDir === undefined
         ? []
@@ -145,15 +142,36 @@ export async function migrateOneSession(input: MigrateOneInput): Promise<Migrate
       subagentIds: subagents.map((s) => s.agentId),
     }, targetDir);
     await applyOriginalMtime(output, createdAtMs);
-    if (staging !== undefined) await rename(output, targetDir);
+    if (resuming) {
+      if (await classifyExistingTarget(targetDir) !== 'incomplete') return { outcome: 'conflict', targetDir };
+      const previous = join(staging, 'previous');
+      await rename(targetDir, previous);
+      displaced = previous;
+      if (await classifyExistingTarget(previous) !== 'incomplete') {
+        await rename(previous, targetDir);
+        displaced = undefined;
+        return { outcome: 'conflict', targetDir };
+      }
+    }
+    await rename(output, targetDir);
+    displaced = undefined;
+    return { outcome: 'migrated', targetDir };
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
+    if (displaced !== undefined) {
+      try {
+        await rename(displaced, targetDir);
+        displaced = undefined;
+      } catch {
+        return { outcome: 'failed', reason: `${reason}. Previous session preserved at ${displaced}` };
+      }
+    }
     return { outcome: 'failed', reason };
   } finally {
-    if (staging !== undefined) await rm(staging, { recursive: true, force: true }).catch(() => {});
+    if (staging !== undefined && displaced === undefined) {
+      await rm(staging, { recursive: true, force: true }).catch(() => {});
+    }
   }
-
-  return { outcome: 'migrated', targetDir };
 }
 
 async function readSourceMtime(source: LegacySessionRef): Promise<number | undefined> {
@@ -181,7 +199,7 @@ async function applyOriginalMtime(targetDir: string, createdAtMs: number): Promi
 
 const MAX_WIRE_HEADER_BYTES = 4096;
 
-async function canResumeEmptyImport(targetDir: string): Promise<boolean> {
+async function hasOnlyImportStub(targetDir: string): Promise<boolean> {
   if (!(await lstat(targetDir)).isDirectory()) return false;
   const entries = await opendir(targetDir, { recursive: true });
   for await (const entry of entries) {
@@ -191,6 +209,7 @@ async function canResumeEmptyImport(targetDir: string): Promise<boolean> {
     if (!entry.isFile()) return false;
     const info = await lstat(path);
     if (!info.isFile() || info.nlink !== 1) return false;
+    await access(path, constants.R_OK | constants.W_OK);
     if (name === 'state.json') continue;
     if (name !== join('agents', 'main', 'wire.jsonl') || info.size > MAX_WIRE_HEADER_BYTES) return false;
     if (info.size === 0) continue;
@@ -204,19 +223,16 @@ async function canResumeEmptyImport(targetDir: string): Promise<boolean> {
 type ExistingTarget = 'imported' | 'foreign' | 'incomplete';
 
 async function classifyExistingTarget(targetDir: string): Promise<ExistingTarget> {
-  let text: string;
-  try {
-    text = await readFile(join(targetDir, 'state.json'), 'utf-8');
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'incomplete' : 'foreign';
-  }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(text);
-  } catch {
-    return 'incomplete';
+    parsed = JSON.parse(await readFile(join(targetDir, 'state.json'), 'utf8'));
+  } catch (error) {
+    const missing = typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT';
+    if (!missing && !(error instanceof SyntaxError)) return 'foreign';
+    const stub = await hasOnlyImportStub(targetDir).catch(() => false);
+    return stub ? 'incomplete' : 'foreign';
   }
-  if (typeof parsed !== 'object' || parsed === null) return 'incomplete';
+  if (typeof parsed !== 'object' || parsed === null) return 'foreign';
   const custom = (parsed as { custom?: unknown }).custom;
   if (
     typeof custom === 'object' &&
