@@ -1,5 +1,5 @@
 import { Readable, Writable } from 'node:stream';
-import { setImmediate } from 'node:timers/promises';
+import { setImmediate, setTimeout as sleep } from 'node:timers/promises';
 
 import { ndJsonStream, type AgentConnection, type Stream } from '@agentclientprotocol/sdk';
 import {
@@ -64,6 +64,8 @@ export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSess
   readonly skillDirs?: readonly string[];
   readonly agentFiles?: readonly string[];
 }
+
+const SESSION_CLOSE_TIMEOUT_MS = 3000;
 
 export interface RunningAcpServer {
   readonly core: Scope;
@@ -184,6 +186,7 @@ export async function runAcpServerWithStream(
   const close = async (): Promise<void> => {
     if (closePromise !== undefined) return closePromise;
     closePromise = (async () => {
+      await Promise.race([server.closeAllSessions(), sleep(SESSION_CLOSE_TIMEOUT_MS, undefined, { ref: false })]);
       sessionOverrides?.dispose();
       await klient.close();
       const appendLogStore = core.accessor.get(IAppendLogStore);
