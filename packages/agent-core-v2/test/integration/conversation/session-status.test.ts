@@ -358,6 +358,29 @@ test('the session list shows a session as busy until a requested compaction is o
   expect(news(session)).toContain('turn');
 });
 
+test('the session list shows an idle session as busy while a requested compaction runs and keeps it loaded', async ({ model, testHome }) => {
+  await setUp(model, testHome);
+  const session = await create('idle-compact');
+  const compaction = (await mainAgent(session)).get(IAgentFullCompactionService);
+  model.script(say('First answer.'));
+  model.lane('compaction').script(held('idle summary', say('They talked.'), 1));
+
+  await ask(session, 'Hello.');
+  await reaches(session, 'idle, completed');
+  news(session);
+
+  clock(60);
+  compaction.submitManual();
+  await model.hold('idle summary').reached();
+  expect(status(session)).toBe('background, completed');
+  expect(await sessions.closeIfIdle('idle-compact', 30 * MINUTE)).toBe(false);
+
+  model.hold('idle summary').release();
+  await reaches(session, 'idle, completed');
+  await compaction.settled();
+  expect(news(session)).toEqual(['background, completed', 'idle, completed']);
+});
+
 test('undoing a turn takes its outcome off the session list', async ({ model, testHome }) => {
   await setUp(model, testHome);
   model.script(say('Hello.'), FAILED, say('Fine.'), say('Never read.'));

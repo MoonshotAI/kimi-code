@@ -631,20 +631,19 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         'Cannot compact while a turn is active or another context change is running. Wait for it to finish, then retry.',
       );
     }
+    const active = this.createActiveCompaction(
+      data.source,
+      tokenCount,
+      data.source === 'auto' ? this.activeTurnId : undefined,
+      quiescence,
+      promptId,
+    );
+    if (quiescence !== undefined) this.heldCompactionGates += 1;
+    this._compacting = active.task;
     try {
       void this.dispatcher.dispatch(
         new FullCompactionBegin({ ...data, agentId: this.agent.agentId }),
       );
-
-      const active = this.createActiveCompaction(
-        data.source,
-        tokenCount,
-        data.source === 'auto' ? this.activeTurnId : undefined,
-        quiescence,
-        promptId,
-      );
-      if (quiescence !== undefined) this.heldCompactionGates += 1;
-      this._compacting = active.task;
       active.task.abortController.signal.addEventListener(
         'abort',
         () => this.cancelActive(active.task),
@@ -654,6 +653,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       void active.task.promise.catch(() => undefined);
       return active.task;
     } catch (error) {
+      this._compacting = null;
       if (quiescence !== undefined) this.heldCompactionGates = Math.max(0, this.heldCompactionGates - 1);
       quiescence?.dispose();
       throw error;
