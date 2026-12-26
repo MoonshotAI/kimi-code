@@ -30,6 +30,11 @@ export function span(text: string, style: SpanStyle): Span {
 
 export const ONE_ROW = { textWrap: 'nowrap', textOverflow: 'ellipsis' } as const satisfies Partial<TextBlockStyle>;
 
+export const DECORATION = {
+  userSelect: 'none',
+  pointerEvents: 'none',
+} as const satisfies SpanStyle;
+
 export function singleLine(text: string, style: Partial<TextBlockStyle> = {}): TextBlock {
   const block = new TextBlock(text);
   Object.assign(block.style, ONE_ROW, style);
@@ -154,7 +159,7 @@ export function ruledFoot(): Box {
 }
 
 export function pointerSpan(): Span {
-  return span('', { userSelect: 'none' });
+  return span('', DECORATION);
 }
 
 export interface ChoiceLine {
@@ -205,7 +210,7 @@ export interface SpinnerLine {
 }
 
 export function spinnerLine(): SpinnerLine {
-  const spinner = span('', { color: themeColor('accent'), userSelect: 'none' });
+  const spinner = span('', { color: themeColor('accent'), ...DECORATION });
   const text = span('', { color: themeColor('text') });
   const line = singleLine('');
   line.append(spinner, text);

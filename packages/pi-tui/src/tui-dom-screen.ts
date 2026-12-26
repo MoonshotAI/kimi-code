@@ -241,7 +241,11 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			copyOnSelect: () => this.getCopyOnSelect(),
 		});
 		this.onTerminalColorSchemeChange(() => this.queryDocumentColors());
-		this.selectionModel = new ElementSelectionModel(this.document, () => this.buffer);
+		this.selectionModel = new ElementSelectionModel(
+			this.document,
+			() => this.buffer,
+			(x, y) => scrollbarAt(this.scrollbars, y, x) !== undefined,
+		);
 		this.textSelection = new PageSelection(this.document, this.selectionModel);
 		this.pointer = new DocumentPointer(this.document, (x, y) => this.coverAt(x, y));
 	}
