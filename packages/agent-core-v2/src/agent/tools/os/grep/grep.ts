@@ -10,7 +10,7 @@ export const GrepInputSchema = z.object({
     .string()
     .optional()
     .describe(
-      'File or directory to search. Accepts an absolute path, or a path relative to the current working directory. Omit to search the current working directory. Use Read instead when you already know a concrete file path and need its contents.',
+      'File or directory to search. Accepts an absolute path, or a path relative to the current working directory. Omit to search the current working directory.',
     ),
   glob: z
     .string()

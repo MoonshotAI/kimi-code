@@ -533,7 +533,7 @@ describe('ReadTool', () => {
     expect(renderToolResultForModel(whole)).toEqual([{ type: 'text', text: '1\talpha\n2\tbeta' }]);
     expect(ranged.note).toBe(
       readNote(
-        '1 line read from file starting from line 1. Total lines in file: 2. Requested range complete. Effective max_chars: 100000.',
+        '1 line read from file starting from line 1. Total lines in file: 2. Requested range complete. Effective max_chars: 25000.',
       ),
     );
   });
@@ -565,7 +565,7 @@ describe('ReadTool', () => {
     expect(result.output).toBe(['1\talpha\\r', '2\tbeta', '3\tgamma\\rdone'].join('\n'));
     expect(result.note).toBe(
       readNote(
-        '3 lines read from file starting from line 1. Total lines in file: 3. Requested range complete. Effective max_chars: 100000. End of file reached. Mixed or lone carriage-return line endings are shown as \\r. Use exact \\r\\n or \\r escapes in Edit.old_string for those lines.',
+        '3 lines read from file starting from line 1. Total lines in file: 3. Requested range complete. Effective max_chars: 25000. End of file reached. Mixed or lone carriage-return line endings are shown as \\r. Use exact \\r\\n or \\r escapes in Edit.old_string for those lines.',
       ),
     );
   });
@@ -577,7 +577,7 @@ describe('ReadTool', () => {
 
     expect(result).toMatchObject({
       output: '2\tb\n3\tc',
-      note: readNote('2 lines read from file starting from line 2. Total lines in file: 5. Requested range complete. Effective max_chars: 100000.'),
+      note: readNote('2 lines read from file starting from line 2. Total lines in file: 5. Requested range complete. Effective max_chars: 25000.'),
     });
   });
 
@@ -588,7 +588,7 @@ describe('ReadTool', () => {
 
     expect(result).toMatchObject({
       output: '',
-      note: readNote('No lines read from file. Total lines in file: 2. Requested range complete. Effective max_chars: 100000. End of file reached.'),
+      note: readNote('No lines read from file. Total lines in file: 2. Requested range complete. Effective max_chars: 25000. End of file reached.'),
     });
   });
 
@@ -600,7 +600,7 @@ describe('ReadTool', () => {
     expect(result).toMatchObject({
       output: '3\tc\n4\td\n5\te',
       note: readNote(
-        '3 lines read from file starting from line 3. Total lines in file: 5. Requested range complete. Effective max_chars: 100000. End of file reached.',
+        '3 lines read from file starting from line 3. Total lines in file: 5. Requested range complete. Effective max_chars: 25000. End of file reached.',
       ),
     });
   });
@@ -623,7 +623,7 @@ describe('ReadTool', () => {
 
     expect(result.output).toBe('1\ta\n2\tb');
     expect(result.note).toBe(
-      readNote('2 lines read from file starting from line 1. Total lines in file: 5. Requested range complete. Effective max_chars: 100000.'),
+      readNote('2 lines read from file starting from line 1. Total lines in file: 5. Requested range complete. Effective max_chars: 25000.'),
     );
   });
 
@@ -1411,7 +1411,7 @@ describe('ReadTool', () => {
 
   it('fragments a single long non-ASCII line to stay within the estimated token limit', async () => {
     const line = '文'.repeat(30_000);
-    const result = await execute(toolWithContent(line), { path: '/tmp/long.md' });
+    const result = await execute(toolWithContent(line), { path: '/tmp/long.md', max_chars: 100_000 });
     const output = toolContentString(result);
 
     expect(result.isError).not.toBe(true);
@@ -1432,12 +1432,12 @@ describe('ReadTool', () => {
 
   it('rejects a named range that exceeds the estimated token limit and suggests one that fits', async () => {
     const tool = toolWithContent(Array.from({ length: 600 }, () => '文'.repeat(100)).join('\n'));
-    const result = await execute(tool, { path: '/tmp/doc.md', line_offset: 1, n_lines: 400 });
+    const result = await execute(tool, { path: '/tmp/doc.md', line_offset: 1, n_lines: 400, max_chars: 100_000 });
 
     expect(result.isError).toBe(true);
     expect(toolContentString(result)).toContain('Lines 1-400 are more than one Read can return');
     const suggestion = ReadInputSchema.parse(JSON.parse(/for example (\{[^}]*\})/.exec(toolContentString(result))![1]!));
-    expect(suggestion).toMatchObject({ path: '/tmp/doc.md', line_offset: 1 });
+    expect(suggestion).toMatchObject({ path: '/tmp/doc.md', line_offset: 1, max_chars: 100_000 });
     expect(suggestion.n_lines).toBeLessThan(400);
 
     const page = await execute(tool, suggestion);
@@ -1448,7 +1448,7 @@ describe('ReadTool', () => {
 
   it('rejects a tail range that exceeds the estimated token limit and suggests the newest lines that fit', async () => {
     const tool = toolWithContent(Array.from({ length: 600 }, () => '文'.repeat(100)).join('\n'));
-    const result = await execute(tool, { path: '/tmp/doc.md', line_offset: -400 });
+    const result = await execute(tool, { path: '/tmp/doc.md', line_offset: -400, max_chars: 100_000 });
 
     expect(result.isError).toBe(true);
     expect(toolContentString(result)).toContain('Lines 201-600 are more than one Read can return');
@@ -1462,7 +1462,7 @@ describe('ReadTool', () => {
 
   it('rejects a non-ASCII named range when the lines that fit max_chars still exceed the token limit', async () => {
     const tool = toolWithContent(Array.from({ length: 2000 }, () => '文'.repeat(100)).join('\n'));
-    const result = await execute(tool, { path: '/tmp/doc.md', line_offset: 1, n_lines: 2000 });
+    const result = await execute(tool, { path: '/tmp/doc.md', line_offset: 1, n_lines: 2000, max_chars: 100_000 });
 
     expect(result.isError).toBe(true);
     expect(toolContentString(result)).toContain('Lines 1-2000 are more than one Read can return');
@@ -1483,7 +1483,7 @@ describe('ReadTool', () => {
     expect(forward.isError).not.toBe(true);
     expect(forward.truncated).toBe(true);
     expect(forwardLines[0]).toMatch(/^1\t/);
-    expect(nextReadArgs(forward)).toMatchObject({ line_offset: lastLine + 1, n_lines: 2000 - lastLine, max_chars: 100_000 });
+    expect(nextReadArgs(forward)).toMatchObject({ line_offset: lastLine + 1, n_lines: 2000 - lastLine, max_chars: 25_000 });
 
     const tail = await execute(tool, { path: '/tmp/code.ts', line_offset: -2000 });
     const tailLines = toolContentString(tail).split('\n');
@@ -1492,13 +1492,13 @@ describe('ReadTool', () => {
     expect(tail.isError).not.toBe(true);
     expect(tail.truncated).toBe(true);
     expect(tailLines.at(-1)).toMatch(/^2000\t/);
-    expect(nextReadArgs(tail)).toMatchObject({ line_offset: 1, n_lines: firstLine - 1, max_chars: 100_000 });
+    expect(nextReadArgs(tail)).toMatchObject({ line_offset: 1, n_lines: firstLine - 1, max_chars: 25_000 });
   });
 
   it('shortens a page of non-ASCII text to the estimated token limit and keeps the budget for Next Read', async () => {
     const line = '文'.repeat(2_000);
     const tool = toolWithContent(Array.from({ length: 80 }, () => line).join('\n'));
-    const result = await execute(tool, { path: '/tmp/characters.txt' });
+    const result = await execute(tool, { path: '/tmp/characters.txt', max_chars: 100_000 });
     const output = toolContentString(result);
 
     expect(result.isError).not.toBe(true);
@@ -1517,11 +1517,29 @@ describe('ReadTool', () => {
     const output = toolContentString(result);
 
     expect(result.isError).not.toBe(true);
-    expect(output.length + 1 + (result.note?.length ?? 0)).toBeLessThanOrEqual(100_000);
-    expect(Buffer.byteLength(output, 'utf8')).toBeGreaterThan(100_000);
+    expect(output.length + 1 + (result.note?.length ?? 0)).toBeLessThanOrEqual(25_000);
+    expect(Buffer.byteLength(output, 'utf8')).toBeGreaterThan(25_000);
     expect(output.split('\n').every((entry) => entry.replace(/^\d+\t/, '') === line)).toBe(true);
     expect(result.truncated).toBe(true);
     expect(result.note).toContain('Next Read:');
+  });
+
+  it('bounds unparameterized reads to 25000 characters while allowing explicit max_chars up to 100000', async () => {
+    const mediumLarge = Array.from({ length: 1_500 }, (_, i) => `fn item_${String(i + 1)}() { return ${String(i)}; }`).join('\n');
+    const tool = toolWithContent(mediumLarge);
+
+    const unparameterized = await execute(tool, { path: '/tmp/module.rs' });
+    const unparameterizedOutput = toolContentString(unparameterized);
+    expect(unparameterized.isError).not.toBe(true);
+    expect(unparameterized.truncated).toBe(true);
+    expect(unparameterizedOutput.length + 1 + (unparameterized.note?.length ?? 0)).toBeLessThanOrEqual(25_000);
+    expect(unparameterized.note).toContain('Effective max_chars: 25000.');
+    expect(nextReadArgs(unparameterized).max_chars).toBe(25_000);
+
+    const expanded = await execute(tool, { path: '/tmp/module.rs', max_chars: 100_000 });
+    expect(expanded.isError).not.toBe(true);
+    expect(expanded.truncated).toBeUndefined();
+    expect(toolContentString(expanded).split('\n')).toHaveLength(1_500);
   });
 
   it('reads through bounded byte preflight and streams line iteration without full readText', async () => {
@@ -1605,9 +1623,13 @@ describe('ReadTool', () => {
 
   it('interpolates the cap constants into the description', () => {
     const tool = toolWithContent('');
-    expect(tool.description).toContain('100000');
+    expect(tool.description).toContain('25000 by default, up to 100000');
+    expect(tool.description).not.toContain('continue with its `Next Read` arguments exactly');
     expect(tool.description).not.toContain('${');
-    expect(toolWithMaxChars('', 250_000).description).toContain('250000');
+    expect(toolWithMaxChars('', 250_000).description).toContain('25000 by default, up to 250000');
+    const merged = createMergedReadTool(createSpiedFs('').fs, vi.fn());
+    expect(merged.description).toContain('25000 by default, up to 100000');
+    expect(merged.description).not.toContain('continue with its `Next Read` arguments exactly');
   });
 
   it('reads files inside additional_dirs via absolute path', async () => {
@@ -1639,7 +1661,7 @@ describe('ReadTool', () => {
     expect(result.isError).toBeFalsy();
     expect(result.output).toBe('');
     expect(result.note).toBe(
-      readNote('No lines read from file. Total lines in file: 0. Requested range complete. Effective max_chars: 100000. End of file reached.'),
+      readNote('No lines read from file. Total lines in file: 0. Requested range complete. Effective max_chars: 25000. End of file reached.'),
     );
   });
 
@@ -1713,7 +1735,7 @@ describe('ReadTool', () => {
     const result = await execute(tool, { path: '/tmp/empty-tail.txt', line_offset: -10 });
 
     expect(result.isError).toBeFalsy();
-    expect(result.note).toContain('Total lines in file: 0. Requested range complete. Effective max_chars: 100000.');
+    expect(result.note).toContain('Total lines in file: 0. Requested range complete. Effective max_chars: 25000.');
   });
 
   it('line_offset=-1 returns only the last line with its absolute line number', async () => {

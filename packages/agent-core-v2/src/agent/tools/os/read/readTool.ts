@@ -168,6 +168,7 @@ function rangeTooLarge(page: ReadPage, lineCounts: readonly CharWeights[], token
     path: page.request.args.path,
     line_offset: page.fromTail ? page.rangeEnd - lines + 1 : page.rangeStart,
     n_lines: lines,
+    ...(page.request.args.max_chars === undefined ? {} : { max_chars: page.request.maxChars }),
   };
   return {
     isError: true,

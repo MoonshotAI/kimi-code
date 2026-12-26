@@ -440,6 +440,15 @@ describe('GrepTool', () => {
         ).toBeGreaterThan(0);
       }
     });
+
+    it('does not forbid searching known file paths', () => {
+      const tool = new GrepTool(createFakeKaos(), workspace);
+      const params = tool.parameters as {
+        properties: Record<string, { description?: string }>;
+      };
+      expect(tool.description).not.toContain("use Read directly when inspecting a known file's contents");
+      expect(params.properties['path']?.description).not.toContain('Use Read instead when you already know a concrete file path');
+    });
   });
 
   it('searches only the current workspace when path is omitted', async () => {
