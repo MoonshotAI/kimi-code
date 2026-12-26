@@ -40,7 +40,7 @@ import { log } from './log';
 export interface ReplayContext {
   readonly cwd?: string;
   readonly skillCommandMap?: ReadonlyMap<string, string>;
-  readonly images?: ReadonlyMap<string, AcpImage>;
+  readonly images?: ReplayImages;
   readonly callIdPrefix?: string;
   readonly runningTurnId?: number;
 }
@@ -51,35 +51,44 @@ interface ReplayedCall {
   readonly title: string | undefined;
 }
 
+type ReplayImages = ReadonlyMap<ContextMessage, ReadonlyMap<string, AcpImage>>;
+
 const MAX_REPLAYED_TOOL_IMAGE_CHARS = 64 * 1024 * 1024;
 
 export async function readShownImages(
   messages: readonly ContextMessage[],
   mediaStore: ISessionMediaStore | undefined,
   maxToolImageChars = MAX_REPLAYED_TOOL_IMAGE_CHARS,
-): Promise<ReadonlyMap<string, AcpImage>> {
-  const sent = messages.filter((message) => message.role === 'user' && isRealUserInput(message));
-  const returned = messages.filter((message) => message.role === 'tool');
-  const newestFirst = returned.flatMap((message) => imageUrls(message.content)).toReversed();
-  return new Map([
-    ...(await readImages(newestFirst, mediaStore, maxToolImageChars)),
-    ...(await readImages(sent.flatMap((message) => imageUrls(message.content)), mediaStore)),
-  ]);
+): Promise<ReplayImages> {
+  const shown = new Map<ContextMessage, ReadonlyMap<string, AcpImage>>();
+  const known = new Map<string, AcpImage>();
+  let toolChars = 0;
+  for (const message of messages.toReversed()) {
+    const fromTool = message.role === 'tool';
+    if (!fromTool && !(message.role === 'user' && isRealUserInput(message))) continue;
+    if (fromTool && toolChars > maxToolImageChars) continue;
+    const urls = imageUrls(message.content);
+    if (urls.length === 0) continue;
+    const images = await readImages(urls, mediaStore, known);
+    if (fromTool) {
+      for (const url of urls) toolChars += images.get(url)?.data.length ?? 0;
+      if (toolChars > maxToolImageChars) continue;
+    }
+    for (const [url, image] of images) known.set(url, image);
+    shown.set(message, images);
+  }
+  return shown;
 }
 
 export async function readImages(
   urls: readonly string[],
   mediaStore: ISessionMediaStore | undefined,
-  maxChars = Number.POSITIVE_INFINITY,
+  known?: ReadonlyMap<string, AcpImage>,
 ): Promise<ReadonlyMap<string, AcpImage>> {
   const images = new Map<string, AcpImage>();
-  let chars = 0;
   for (const url of new Set(urls)) {
-    const image = await readImage(url, mediaStore);
-    if (image === undefined) continue;
-    chars += image.data.length;
-    if (chars > maxChars) break;
-    images.set(url, image);
+    const image = known?.get(url) ?? (await readImage(url, mediaStore));
+    if (image !== undefined) images.set(url, image);
   }
   return images;
 }
@@ -117,7 +126,7 @@ export function projectHistoryToSessionUpdates(
         userIndex += 1;
         const messageId =
           message.id !== undefined && message.id.length > 0 ? message.id : `replay_user_${userIndex}`;
-        for (const content of userContent(message, skillCommandMap, context.images)) {
+        for (const content of userContent(message, skillCommandMap, context.images?.get(message))) {
           out.push({ sessionId, update: { sessionUpdate: 'user_message_chunk', messageId, content } });
         }
         break;
@@ -157,7 +166,7 @@ export function projectHistoryToSessionUpdates(
       case 'tool': {
         const call = calls.get(message.toolCallId ?? '');
         if (call === undefined) break;
-        out.push(toolMessageToUpdate(message, sessionId, call, context.images));
+        out.push(toolMessageToUpdate(message, sessionId, call, context.images?.get(message)));
         break;
       }
       default:
