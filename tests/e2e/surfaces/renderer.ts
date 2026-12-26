@@ -316,6 +316,7 @@ const MESSAGE_TIME = '.msg-time';
 const DEFAULT_WINDOW = FAKE_PROVIDER_DEFAULTS.maxContextSize;
 const QUEUE_REMOVE = 'Remove';
 const QUEUE_COUNT = /(\d+) waiting to send$/;
+const LONGEST_TYPED_MESSAGE = 300;
 const COMPACTION_FIGURES = /^(\S+) → (\S+) tokens$/;
 const CONTEXT_USAGE = /Used (\S+) (?:\/ (\S+) tokens|· \S+ left of (\S+)) \((\d+)%\)$/;
 const STEER_RECEIPT = '.u-steer-receipt';
@@ -1199,7 +1200,8 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       throw new Error(`queue() found ${JSON.stringify(text)} already in the queue; queue each message once.\n${await this.describe()}`);
     }
     await this.press('queue()', 'the message input', this.composer());
-    await this.page.keyboard.type(text);
+    if (text.length > LONGEST_TYPED_MESSAGE) await this.page.keyboard.insertText(text);
+    else await this.page.keyboard.type(text);
     await this.page.keyboard.press('ControlOrMeta+Enter');
     if (evidence) evidence.input = 'queue-key';
     if ((await this.settle(`the message ${JSON.stringify(text)} to wait in the queue`, async () => (await this.queuedMessage(text).and(this.page.locator(':not([aria-busy="true"] *)')).count()) > 0)) === 'over') {
