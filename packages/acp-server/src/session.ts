@@ -13,7 +13,9 @@ import type {
   ToolCallLocation,
 } from '@agentclientprotocol/sdk';
 import { RequestError } from '@agentclientprotocol/sdk';
-import { HookResult, onCoreLoopEvent, toKimiErrorPayload, turnOutcomeReason, type ContextMessage, type IEventBus, type ISessionMediaStore, type TodoItem } from '@moonshot-ai/agent-core-v2';
+import {
+  type PermissionMode,
+  HookResult, onCoreLoopEvent, toKimiErrorPayload, turnOutcomeReason, type ContextMessage, type IEventBus, type ISessionMediaStore, type TodoItem } from '@moonshot-ai/agent-core-v2';
 import type { TurnEndedPayload } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { toCoreMessage } from '@moonshot-ai/agent-core-v2/human/message';
@@ -1719,8 +1721,12 @@ export class AcpSession {
 
   private offeredModes(): SessionMode[] {
     return ACP_MODES.filter(
-      ({ id }) => id === this.currentModeId || this.choices?.allowsPermission(acpModeToToggles(id).permission) !== false,
+      ({ id }) => id === 'plan' || id === this.currentModeId || this.allowsPermission(acpModeToToggles(id).permission),
     );
+  }
+
+  private allowsPermission(permission: PermissionMode): boolean {
+    return this.choices?.allowsPermission(permission) !== false;
   }
 
   async setModel(id: string): Promise<void> {
@@ -1795,7 +1801,8 @@ export class AcpSession {
       } else {
         await this.agent.cancelPlan();
       }
-      await this.agent.setPermission(permission);
+      // Planning works under any permission mode, so a policy that rules out manual approvals keeps its own.
+      if (!plan || this.allowsPermission(permission)) await this.agent.setPermission(permission);
       requestedMode = id;
     } finally {
       this.modeChangesInFlight -= 1;

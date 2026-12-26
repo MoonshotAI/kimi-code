@@ -1,4 +1,4 @@
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -9,7 +9,7 @@ import {
   IManagedPolicyTrustChecker,
 } from '@moonshot-ai/agent-core-v2';
 import { removeDirectory, writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
-import { createFakeModel, say as answer, type FakeModel } from '@moonshot-ai/testkit/model';
+import { bash, createFakeModel, say as answer, type FakeModel } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTestClient, type TestClient } from './_helpers/acpClient';
@@ -119,7 +119,8 @@ describe('when managed policy blocks the model of a session', () => {
     { name: 'pinned model', policy: { 'config.toml': `default_model = "${ALLOWED}"\n` }, models: [ALLOWED], modes: ['default', 'plan', 'auto', 'yolo'] },
     { name: 'allowed permission modes', policy: { 'policy.toml': '[permission]\nallowed_modes = ["manual", "yolo"]\n' }, models: [ALLOWED, DENIED], modes: ['default', 'plan', 'yolo'] },
     { name: 'pinned permission mode it does not allow', policy: { 'config.toml': 'default_permission_mode = "auto"\n', 'policy.toml': '[permission]\nallowed_modes = ["manual", "yolo"]\n' }, models: [ALLOWED, DENIED], modes: ['default', 'plan', 'yolo'] },
-    { name: 'pinned permission mode', policy: { 'config.toml': 'default_permission_mode = "auto"\n' }, models: [ALLOWED, DENIED], modes: ['auto'] },
+    { name: 'pinned permission mode', policy: { 'config.toml': 'default_permission_mode = "auto"\n' }, models: [ALLOWED, DENIED], modes: ['plan', 'auto'] },
+    { name: 'list of permission modes without manual', policy: { 'policy.toml': '[permission]\nallowed_modes = ["yolo"]\n' }, models: [ALLOWED, DENIED], modes: ['plan', 'yolo'] },
   ])('offers only the choices a policy with a $name accepts', async ({ policy, models, modes }) => {
     const acp = await connect(policy);
     const opened = (await acp.send('session/new', { cwd: homeDir, mcpServers: [] })) as SessionAnswer;
@@ -156,5 +157,24 @@ describe('when managed policy blocks the model of a session', () => {
 
     expect(configOptions.find((option) => option.id === 'model')?.currentValue).toBe(ALLOWED);
     await shown(acp, `Default model "${DENIED}" is blocked by managed policy (model "${DENIED}" is in denied_models); using "${ALLOWED}".`);
+  });
+
+  it.each(['auto', 'yolo'] as const)('plans under a policy that pins %s, then goes back to it', async (pinned) => {
+    const acp = await connect({ 'config.toml': `default_permission_mode = "${pinned}"\n` });
+    const { sessionId } = (await acp.send('session/new', { cwd: homeDir, mcpServers: [] })) as SessionAnswer;
+
+    await expect(acp.send('session/set_mode', { sessionId, modeId: 'plan' })).resolves.toEqual({});
+    llm.script(bash('echo planned > made.txt'), answer('hello'));
+    await expect(say(acp, sessionId)).resolves.toMatchObject({ stopReason: 'end_turn' });
+    expect(llm.requests().at(-1)!.rawBody).toContain('Plan mode is active');
+    await expect(readFile(join(homeDir, 'made.txt'), 'utf8')).resolves.toBe('planned\n');
+
+    await expect(acp.send('session/set_mode', { sessionId, modeId: pinned })).resolves.toEqual({});
+    const shown = acp
+      .sessionUpdates()
+      .map(({ params }) => (params as { update: { sessionUpdate: string; currentModeId?: string } }).update)
+      .filter(({ sessionUpdate }) => sessionUpdate === 'current_mode_update')
+      .map(({ currentModeId }) => currentModeId);
+    expect(shown).toEqual(['plan', pinned]);
   });
 });
