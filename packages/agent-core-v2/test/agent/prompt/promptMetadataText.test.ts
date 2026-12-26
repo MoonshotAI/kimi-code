@@ -20,9 +20,22 @@ describe('promptMetadataTextFromContentParts', () => {
     'src/components/settings/AccountPreferencesPanel.tsx',
     'packages/agent-core-v2/src/features/interaction/tools',
     '/Users/alice/Developer/my-project/packages/web-client/src',
-    'src/features/useACPSession/ReconnectBannerContainer.test.tsx',
+    'src/features/reconnect-banner/useACPSessionBanner.test.tsx',
+    'reports/2026/20261226/kimi-code-131/nightly-summary/overview.md',
   ])('keeps the long path %s', (path) => {
     expect(promptMetadataTextFromContentParts([{ type: 'text', text: `Look at ${path} please` }])).toBe(`Look at ${path} please`);
+  });
+
+  it.each([
+    'https://open.feishu.cn/open-apis/bot/v2/hook/3f9a1c62-7be4-4d05-9a1e-5c2b8f7d6e01',
+    'open.feishu.cn/open-apis/bot/v2/hook/3f9a1c62-7be4-4d05-9a1e-5c2b8f7d6e01',
+    'https://hooks.zapier.com/hooks/catch/12345678/abcdefghijklmnopqr/',
+    'deadbeef12345678/deadbeef12345678/deadbeef12345678',
+    'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY.trim()',
+  ])('hides the secret part of %s', (text) => {
+    const shown = promptMetadataTextFromContentParts([{ type: 'text', text: `Use ${text} now` }]);
+    expect(shown).toContain('[redacted]');
+    expect(shown).not.toMatch(/5c2b8f7d6e01|abcdefghijklmnopqr|deadbeef|wJalr|EXAMPLEKEY/);
   });
 
   it.each([
