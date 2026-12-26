@@ -10,7 +10,7 @@ scenario(
     const first = 'echo one > one.txt';
     const second = 'echo two > two.txt';
     const draft = 'Then list the open questions';
-    model.script(agent({ ...helper, run_in_background: true }), say('Started the notes.'), say('A first answer.'), say('The notes are written.'), say('Two questions are open.'));
+    model.script(agent({ ...helper, run_in_background: true }), say('Started the notes.'), say('A first answer.'), held('told', say('The notes are written.')), say('Two questions are open.'));
     model.scriptFor(
       helper.prompt,
       held('first', bash({ command: first, description: 'Write one.txt' })),
@@ -42,6 +42,8 @@ scenario(
 
     model.expectCacheBreak('undo rewrites the history', { at: 'history', keepsBefore: draft });
     model.hold('done').release();
+    await model.hold('told').reached();
+    model.hold('told').release();
     await product.waitIdle();
     await product.expectComposer(draft);
     await product.submit(draft);

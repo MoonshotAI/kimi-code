@@ -297,7 +297,6 @@ const APPROVE_PLAN = 'Approve plan';
 const REVISE_PLAN = 'Revise';
 const REJECT_AND_EXIT = 'Reject and Exit';
 const PLAN_APPROACH_LABEL = '.popt-label';
-const CLICK_STARTED = 'performing click action';
 const POINTER_CHECK_MS = TIMEOUTS.wait / 5;
 const MANUALLY_STOPPED = 'Manually stopped';
 const STOP_MARK_QUIET_MS = 200;
@@ -6170,17 +6169,23 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   private async pressBeside(area: Locator, verb: string, name: string, control: Locator): Promise<void> {
     const deadline = Date.now() + TIMEOUTS.wait;
     const pointedAt = area.and(area.page().locator(':hover'));
+    const place = (): Promise<{ x: number; y: number } | null> => area.boundingBox({ timeout: POINTER_CHECK_MS }).catch(() => null);
+    const from = await place();
     for (;;) {
       try {
-        await (await reach(control)).click({ timeout: POINTER_CHECK_MS });
-        return;
+        await (await reach(control)).click({ trial: true, timeout: POINTER_CHECK_MS });
+        break;
       } catch (cause) {
-        if (Date.now() >= deadline || reasonOf(cause).includes(CLICK_STARTED)) {
-          throw new Error(`${verb} could not press ${name}: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
-        }
+        if (Date.now() >= deadline) throw new Error(`${verb} could not press ${name}: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
       }
-      if ((await pointedAt.count()) === 0) await (await reach(area)).hover({ timeout: POINTER_CHECK_MS }).catch(() => undefined);
+      if ((await pointedAt.count()) > 0) continue;
+      const now = await place();
+      if (from === null || now === null || Math.abs(now.x - from.x) > 1 || Math.abs(now.y - from.y) > 1) {
+        throw new Error(`${verb} could not press ${name}: what it pointed at moved away, from ${JSON.stringify(from)} to ${JSON.stringify(now)}.\n${await this.describe()}`);
+      }
+      await area.hover({ timeout: POINTER_CHECK_MS }).catch(() => undefined);
     }
+    await this.press(verb, name, control);
   }
 
   private async shows(areas: Locator | Notices, hasText: string | RegExp, text: string): Promise<boolean> {
