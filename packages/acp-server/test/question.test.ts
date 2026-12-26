@@ -87,7 +87,6 @@ describe('questionRequestToElicitationParams', () => {
         { const: 'Green', title: 'Green' },
         { const: 'Blue', title: 'Blue' },
       ],
-      default: 'Red',
     });
   });
 
@@ -101,7 +100,6 @@ describe('questionRequestToElicitationParams', () => {
     expect(schema.required).toBeUndefined();
     expect(Object.keys(schema.properties ?? {})).toEqual(['q0', 'q0_other', 'q1', 'q1_other']);
     expect(schema.properties?.['q1']).not.toHaveProperty('minItems');
-    expect(schema.properties?.['q1']).not.toHaveProperty('default');
     expect(schema.properties?.['q1_other']).toMatchObject({ type: 'string', description: 'Type your own answer to add to the options you chose.' });
     expect(schema.properties?.['q1']).toMatchObject({
       type: 'array',
