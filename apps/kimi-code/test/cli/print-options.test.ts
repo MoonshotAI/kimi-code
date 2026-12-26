@@ -236,7 +236,7 @@ test.for([
   { source: 'KIMI_CODE_BACKGROUND_PRINT_MAX_TURNS', configured: 50, env: '1' },
 ])('kimi -p stops following up on finished background tasks at the limit from $source', { timeout: TIMEOUTS.server }, async ({ configured, env }, { model, testHome }) => {
   model.lane('subagent').script(held('files', say('Files are fine.')), held('docs', say('Never delivered.')));
-  model.script(review('Review the files.'), say('First'), review('Review the docs.'), say('Second')).unscripted({ reply: say('Never shown') });
+  model.script(review('Review the files.'), say('First'), review('Review the docs.'), held('second', say('Second'))).unscripted({ reply: say('Never shown') });
   await preparePrintRun(testHome, model, { extra: { task: { print_max_turns: configured } } });
   vi.stubEnv('KIMI_CODE_BACKGROUND_PRINT_MAX_TURNS', env);
 
@@ -245,6 +245,8 @@ test.for([
     expect(run.stdout.text()).toBe('• First\n\n');
   }, { timeout: TIMEOUTS.wait });
   model.hold('files').release();
+  await model.hold('docs').reached();
+  model.hold('second').release();
   await run.done;
 
   expect(run.stdout.text()).toBe('• First\n\n• Second\n\n');

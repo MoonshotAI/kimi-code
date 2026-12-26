@@ -1,5 +1,5 @@
 import { computed, ref } from 'vue';
-import { basename, sessionDisplayStatus, sessionEnvironmentTag } from '../../core/lib';
+import { basename, sessionEnvironmentTag, sessionStatusEntry } from '../../core/lib';
 import type { Session } from '../../core/client/types';
 import { t } from '../client/deps';
 import { FLAT_SESSIONS_PAGE_SIZE, sessionListStore } from '../stores/sessionList';
@@ -29,24 +29,11 @@ function createSidebarSessionLists() {
 
   const flatVisibleCount = ref(FLAT_SESSIONS_PAGE_SIZE);
 
-  function flatRowHasStatus(s: Session): boolean {
-    return (
-      sessionDisplayStatus({
-        busy: s.busy,
-        unread: sessionViewsStore().unreadBySession[s.id] ?? false,
-        questionCount: pendingBySession.value[s.id]?.questions ?? 0,
-        approvalCount: pendingBySession.value[s.id]?.approvals ?? 0,
-        pendingInteraction: s.pendingInteraction,
-        lastTurnReason: s.lastTurnReason,
-      }) !== 'idle'
-    );
-  }
-
   const flatRenderCount = computed<number>(() => {
     const all = flatSessionsAll.value;
     let window = flatVisibleCount.value;
     for (let i = all.length - 1; i >= window; i--) {
-      if (flatRowHasStatus(all[i]!)) {
+      if (all[i]!.status !== 'idle') {
         window = i + 1;
         break;
       }
@@ -79,7 +66,7 @@ function createSidebarSessionLists() {
     const all = sidebarFlatSessionsAll.value;
     let window = sidebarFlatVisibleCount.value;
     for (let i = all.length - 1; i >= window; i--) {
-      if (flatRowHasStatus(all[i]!)) {
+      if (all[i]!.status !== 'idle') {
         window = i + 1;
         break;
       }
@@ -128,13 +115,25 @@ function createSidebarSessionLists() {
           live !== undefined && new Date(live.updatedAt).getTime() > new Date(s.updatedAt).getTime()
             ? live.updatedAt
             : s.updatedAt;
+        const busy = live?.busy ?? s.busy;
+        const pendingInteraction = live?.pendingInteraction ?? s.pendingInteraction;
+        const lastTurnReason = live?.lastTurnReason ?? s.lastTurnReason;
+        const unread = sessionViewsStore().unreadBySession[s.id] ?? false;
+        const entry = sessionStatusEntry(
+          { busy, unread, pendingInteraction, lastTurnReason },
+          pendingBySession.value[s.id],
+        );
         return {
           id: s.id,
           title: s.title,
           time: formatTime(t, updatedAt),
-          busy: live?.busy ?? s.busy,
-          pendingInteraction: live?.pendingInteraction ?? s.pendingInteraction,
-          lastTurnReason: live?.lastTurnReason ?? s.lastTurnReason,
+          busy,
+          status: entry.status,
+          unread,
+          approvals: entry.approvals,
+          questions: entry.questions,
+          pendingInteraction,
+          lastTurnReason,
           lastPrompt: s.lastPrompt,
           updatedAt,
           workspaceId,

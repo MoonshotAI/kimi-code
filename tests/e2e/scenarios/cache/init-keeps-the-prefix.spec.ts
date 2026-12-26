@@ -36,8 +36,8 @@ scenario(
 
     const requests = model.requests('main');
     expect(requests, '前提：问候、/init 主 Agent 回合（含工具续步）及后续两次提问共五次主通道请求').toHaveLength(5);
-    const told = requests[3]?.remindersSinceReply.join('\n') ?? '';
-    expect(told, '生成后通过 AGENTS.md 变更提醒交给模型').toContain('AGENTS.md');
+    const told = requests[2]?.remindersSinceReply.join('\n') ?? '';
+    expect(told, '写完 AGENTS.md 后，同一回合的下一次请求就带上新的项目指令').toContain('Run the tests with make check.');
     expect(requests[0]?.view.system, '前提：生成前系统提示词不含新项目测试指令').not.toContain('Run the tests with make check.');
     expect(requests.map((request) => request.view.system), '/init 生成项目指令后不改系统提示词').toEqual(requests.map(() => requests[0]?.view.system));
     expect(requests.map((request) => request.tools), '/init 生成项目指令后不改工具列表').toEqual(requests.map(() => requests[0]?.tools));

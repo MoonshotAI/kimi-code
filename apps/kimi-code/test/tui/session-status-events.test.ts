@@ -172,6 +172,26 @@ describe('context and mode shown in the footer', () => {
 
     expect(live.state.appState).toMatchObject({ ...reported, planMode: false });
   });
+
+  it('shows the usage of the answer that just ended, from the first turn of a new session on', async () => {
+    let measured = { contextTokens: 0, maxContextTokens: 256_000, contextUsage: 0 };
+    const live = await startLiveTui({
+      getStatus: async () => ({ model: 'k2', thinkingEffort: 'off', permission: 'manual', planMode: false, ...measured }),
+    });
+    const turn = async (id: number, estimate: number, reported: number): Promise<void> => {
+      live.emit({ type: 'turn.started', turnId: id, origin: { kind: 'user' } });
+      status(live, { contextTokens: estimate, maxContextTokens: 256_000 });
+      measured = { contextTokens: reported, maxContextTokens: 256_000, contextUsage: reported / 256_000 };
+      live.emit({ type: 'turn.ended', turnId: id, reason: 'completed', continuation: 'none' });
+      await vi.waitFor(() => expect(live.state.appState.contextTokens).toBe(reported));
+      expect(live.state.appState.contextUsage).toBe(reported / 256_000);
+    };
+
+    await turn(1, 21_800, 14_151);
+    await turn(2, 14_151, 60_001);
+    await turn(3, 60_001, 120_002);
+    expect(live.statusLine()).toContain('context: 47% (117k/250k)');
+  });
 });
 
 describe('problems reported by the engine', () => {

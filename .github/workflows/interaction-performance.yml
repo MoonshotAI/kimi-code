@@ -16,9 +16,6 @@ on:
 permissions:
   contents: read
 
-env:
-  REFERENCE_COMMIT: fba05fe11870560d3235453eb4bd5e4d0d66ae06
-
 jobs:
   plan:
     name: Performance plan
@@ -56,6 +53,7 @@ jobs:
     env:
       KIMI_SKIP_DESKTOP_PTY_REBUILD: ${{ !matrix.desktop && '1' || '' }}
       PROFILE: ${{ matrix.name }}
+      REFERENCE_COMMIT: ${{ matrix.reference }}
       PERF_SURFACE: ${{ matrix.desktop && 'desktop' || 'web' }}
     steps:
       - uses: actions/checkout@v6
@@ -79,6 +77,10 @@ jobs:
           path: apps/desktop
       - name: Build the selected revision for a standalone replay
         if: inputs.day == ''
+        env:
+          # Bundling the Web assets can run out of Node's default heap on macOS,
+          # as in _native-build.yml.
+          NODE_OPTIONS: ${{ runner.os == 'macOS' && '--max-old-space-size=4096' || '' }}
         run: |
           pnpm --filter @moonshot-ai/kimi-code run build
           if [[ "$PROFILE" == desktop ]]; then pnpm --filter kimi-code-app run build; fi
@@ -107,6 +109,7 @@ jobs:
         working-directory: .tmp/ref
         env:
           REUSED: ${{ steps.reference.outputs.cache-hit }}
+          NODE_OPTIONS: ${{ runner.os == 'macOS' && '--max-old-space-size=4096' || '' }}
         run: |
           test "$(git rev-parse HEAD)" = "$REFERENCE_COMMIT"
           pnpm install --frozen-lockfile

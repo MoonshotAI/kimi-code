@@ -712,6 +712,7 @@ export class SubAgentEventHandler {
       requestRender: () => {
         this.requestRender();
       },
+      ui: this.host.state.ui,
     });
     progress.updateArgs(args, options);
     this.agentSwarmProgress.set(toolCallId, progress);

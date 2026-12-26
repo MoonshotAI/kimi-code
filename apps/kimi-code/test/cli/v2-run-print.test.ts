@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CoreLoopEvent,
   IAgentCronService,
+  IAgentFileHistoryService,
   IAgentGoalService,
   IAgentLifecycleService,
   IAgentLoopService,
@@ -382,7 +383,11 @@ function makeFakeHarness(toolUpdates = false) {
     [ISessionLockService, new InMemorySessionLockService()],
     [
       IAppendLogStore,
-      { externallyModified: vi.fn(() => false), drainRetirements: vi.fn(async () => {}) },
+      {
+        externallyModified: vi.fn(() => false),
+        drainRetirements: vi.fn(async () => {}),
+        unflushedCount: vi.fn(() => 0),
+      },
     ],
     [
       IBootstrapService,
@@ -565,6 +570,46 @@ describe('runV2Print', () => {
       expect(process.exitCode).toBe(4);
       expect(stderr.text()).toContain('was updated by another client; reloaded it');
       expect(stderr.text()).toContain('occupied');
+    } finally {
+      process.exitCode = previousExitCode;
+    }
+  });
+
+  it('exits non-zero and reports unsaved session records on stderr when journal flush fails on close', async () => {
+    const stdout = writer();
+    const stderr = writer();
+    const { app, agentServices, appServices } = makeFakeHarness();
+    const dispatcher = agentServices.get(IEventDispatcher) as { flush: ReturnType<typeof vi.fn> };
+    dispatcher.flush.mockRejectedValue(new Error('Wire journal has unflushed records'));
+    const appendLogs = appServices.get(IAppendLogStore) as { unflushedCount: ReturnType<typeof vi.fn> };
+    appendLogs.unflushedCount.mockReturnValue(0);
+    mocks.bootstrap.mockReturnValue({ app });
+    mocks.ensureMainAgent.mockResolvedValue({ agentId: 'main', generation: 1 });
+    const previousExitCode = process.exitCode;
+
+    try {
+      await runV2Print(opts() as never, '1.2.3-test', { stdout, stderr });
+      expect(process.exitCode).toBe(1);
+      expect(stderr.text()).toContain('Session history was not fully saved');
+    } finally {
+      process.exitCode = previousExitCode;
+    }
+  });
+
+  it('exits non-zero and reports unsaved session records on stderr when records are still unflushed after close', async () => {
+    const stdout = writer();
+    const stderr = writer();
+    const { app, appServices } = makeFakeHarness();
+    const appendLogs = appServices.get(IAppendLogStore) as { unflushedCount: ReturnType<typeof vi.fn> };
+    appendLogs.unflushedCount.mockReturnValue(3);
+    mocks.bootstrap.mockReturnValue({ app });
+    mocks.ensureMainAgent.mockResolvedValue({ agentId: 'main', generation: 1 });
+    const previousExitCode = process.exitCode;
+
+    try {
+      await runV2Print(opts() as never, '1.2.3-test', { stdout, stderr });
+      expect(process.exitCode).toBe(1);
+      expect(stderr.text()).toContain('Session history was not fully saved');
     } finally {
       process.exitCode = previousExitCode;
     }
@@ -1017,7 +1062,7 @@ describe('runV2Print', () => {
 
     await runV2Print(opts({ session: 'ses_here', addDirs: ['../extra'] }) as never, '1.2.3-test', { stdout, stderr });
 
-    expect(sessions.resume).toHaveBeenCalledWith('ses_here', expect.objectContaining({ additionalDirs: [resolve(process.cwd(), '../extra')] }));
+    expect(sessions.resume).toHaveBeenCalledWith('ses_here', expect.objectContaining({ additionalDirs: [normalize(resolve(process.cwd(), '../extra'))] }));
     expect(stderr.text()).toContain('Warning: Skipped /tmp/gone.\n');
     expect(stdout.text()).not.toContain('Skipped');
   });
@@ -1289,6 +1334,52 @@ describe('runV2Print', () => {
     const disposeOrder = app.dispose.mock.invocationCallOrder[0];
     expect(flushOrder).toBeDefined();
     expect(disposeOrder).toBeGreaterThan(flushOrder!);
+  });
+
+  it('waits for the file history of the last turn before it flushes the wire journal', async () => {
+    const stdout = writer();
+    const stderr = writer();
+    const { app, agentServices } = makeFakeHarness();
+    const order: string[] = [];
+    let settle!: () => void;
+    const settled = vi.fn(async () => {
+      await new Promise<void>((resolve) => {
+        settle = resolve;
+      });
+      order.push('file history settled');
+    });
+    agentServices.set(IAgentFileHistoryService, { settled });
+    const dispatcher = agentServices.get(IEventDispatcher) as { flush: ReturnType<typeof vi.fn<() => Promise<void>>> };
+    dispatcher.flush.mockImplementation(async () => {
+      order.push('flushed');
+    });
+    mocks.bootstrap.mockReturnValue({ app });
+    mocks.ensureMainAgent.mockResolvedValue({ agentId: 'main', generation: 1 });
+
+    const run = runV2Print(opts() as never, '1.2.3-test', { stdout, stderr });
+    await vi.waitFor(() => {
+      expect(settled).toHaveBeenCalled();
+    });
+    expect(order).toEqual([]);
+    settle();
+    await run;
+
+    expect(order).toEqual(['file history settled', 'flushed']);
+  });
+
+  it('flushes the wire journal and ends even when the file history never settles', async () => {
+    const stdout = writer();
+    const stderr = writer();
+    const { app, agentServices } = makeFakeHarness();
+    agentServices.set(IAgentFileHistoryService, { settled: () => new Promise<void>(() => {}) });
+    const dispatcher = agentServices.get(IEventDispatcher) as { flush: ReturnType<typeof vi.fn> };
+    mocks.bootstrap.mockReturnValue({ app });
+    mocks.ensureMainAgent.mockResolvedValue({ agentId: 'main', generation: 1 });
+
+    await runV2Print(opts() as never, '1.2.3-test', { stdout, stderr });
+
+    expect(dispatcher.flush).toHaveBeenCalled();
+    expect(app.dispose).toHaveBeenCalled();
   });
 
   it('flushes the wire journal when the turn fails', async () => {

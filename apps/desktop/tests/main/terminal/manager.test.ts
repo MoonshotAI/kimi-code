@@ -223,7 +223,7 @@ describe('createTerminalManager', () => {
       '-o',
       'ControlMaster=auto',
       '-o',
-      expect.stringMatching(/ControlPath=.*\/cm-%C$/),
+      expect.stringMatching(/ControlPath=.*[\\/]cm-%C$/),
       '-o',
       'ControlPersist=60',
       '-i',

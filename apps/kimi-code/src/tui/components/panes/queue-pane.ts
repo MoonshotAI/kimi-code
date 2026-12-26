@@ -4,7 +4,7 @@ import type { ModelAlias } from '@moonshot-ai/kimi-code-sdk';
 
 import { SELECT_POINTER } from '../../constant/symbols';
 import { isQueuedCompactionBarrier, type QueuedMessage, type ScheduledCompaction } from '../../types';
-import { singleLine as singleLineBlock, span } from '../dialogs/dialog-elements';
+import { DECORATION, singleLine as singleLineBlock, span } from '../dialogs/dialog-elements';
 import { KeyHints } from '../dialogs/key-hints';
 import { modelDisplayName } from '../dialogs/model-selector';
 import { DockSection, type DockLayout, type DockPart } from '#/tui/components/chrome/dock-section';
@@ -88,7 +88,7 @@ export class QueuePaneComponent extends DockSection {
       userSelect: 'none',
     });
     const body = new Box();
-    const hints = new KeyHints('textDim', { paddingLeft: 2, flexShrink: 0, userSelect: 'none' });
+    const hints = new KeyHints('textDim', { paddingLeft: 2, flexShrink: 0 });
     this.dom = { head, body, foot: hints.element, hints };
     this.syncDom();
     return this.dom;
@@ -173,7 +173,7 @@ function createQueueItemElement(
   availableModels: Record<string, ModelAlias>,
 ): TextBlock {
   const row = singleLineBlock('');
-  row.append(span(`  ${SELECT_POINTER} `, { color: themeColor('accent'), userSelect: 'none' }));
+  row.append(span(`  ${SELECT_POINTER} `, { color: themeColor('accent'), ...DECORATION }));
   if (item.mode === 'model-switch') {
     row.append(span(modelSwitchText(item, availableModels), { color: themeColor('primary') }));
   } else if (item.mode === 'bash') {

@@ -13,8 +13,9 @@ import {
 } from '@moonshot-ai/agent-core-v2';
 import type { KimiHostIdentity } from '@moonshot-ai/kimi-code-account';
 
+import { sendRawError } from '../lib/rawError';
 import { requestLog } from '../lib/requestLog';
-import { defineRoute } from '../middleware/defineRoute';
+import { defineRoute, httpErrorSchema } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import { errEnvelope } from '../protocol/envelope';
 import {
@@ -34,6 +35,7 @@ interface SessionExportReply {
   readonly raw: ServerResponse;
   type(mime: string): SessionExportReply;
   header(name: string, value: string | number): SessionExportReply;
+  code(status: number): { send(payload: unknown): unknown };
   send(payload: unknown): unknown;
 }
 
@@ -51,12 +53,11 @@ export function registerSessionExportRoute(
       body: exportSessionRequestSchema,
       rawResponse: {
         200: { type: 'string', format: 'binary' },
+        400: httpErrorSchema(ErrorCode.VALIDATION_FAILED),
+        404: httpErrorSchema(ErrorCode.SESSION_NOT_FOUND),
+        500: httpErrorSchema(ErrorCode.INTERNAL_ERROR),
       },
-      errors: {
-        [ErrorCode.VALIDATION_FAILED]: {},
-        [ErrorCode.SESSION_NOT_FOUND]: {},
-        [ErrorCode.INTERNAL_ERROR]: {},
-      },
+      rawErrorStatus: true,
       description: 'Export a session and diagnostic logs as a zip archive',
       tags: ['sessions'],
     },
@@ -182,12 +183,13 @@ function sendMappedError(reply: SessionExportReply, req: { id: string }, error: 
   const requestId = req.id;
   if (isError2(error)) {
     if (error.code === ErrorCodes.SESSION_NOT_FOUND) {
-      reply.send(errEnvelope(ErrorCode.SESSION_NOT_FOUND, error.message, requestId));
+      sendRawError(reply, errEnvelope(ErrorCode.SESSION_NOT_FOUND, error.message, requestId));
       return;
     }
   }
   requestLog(req)?.error({ err: error }, 'session export failed');
-  reply.send(
+  sendRawError(
+    reply,
     errEnvelope(
       ErrorCode.INTERNAL_ERROR,
       error instanceof Error ? error.message : 'internal error',

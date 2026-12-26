@@ -370,11 +370,12 @@ export class SessionReplayRenderer {
       if (message.origin.phase === 'input') {
         const cmd = (extractBashTag(text, 'bash-input') ?? text).trim();
         this.advanceTurn(context);
-        this.host.appendTranscriptEntry(
-          replayEntry(context, 'user', currentTheme.fg('shellMode', `$ ${cmd}`), 'plain', {
+        this.host.appendTranscriptEntry({
+          ...replayEntry(context, 'user', currentTheme.fg('shellMode', `$ ${cmd}`), 'plain', {
             bullet: '',
           }),
-        );
+          color: 'shellMode',
+        });
       } else {
         const stdout = (extractBashTag(text, 'bash-stdout') ?? '').trim();
         const stderr = (extractBashTag(text, 'bash-stderr') ?? '').trim();

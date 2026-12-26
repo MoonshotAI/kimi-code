@@ -38,7 +38,7 @@ The script automatically downloads the latest release, verifies the checksum, an
 
 ### npm installation
 
-Requires Node.js 22.19.0 or later:
+The npm package requires Node.js 24.15.0 or later. On Windows, we recommend the latest Node.js 24.x LTS release (at least 24.16.0) to avoid a crash in 24.15.0. Check your version before installing.
 
 ```sh
 node --version
@@ -155,6 +155,8 @@ After installation, verify that the executable is ready:
 ```sh
 kimi --version
 ```
+
+If the native installer saved a backup you want to keep, copy it to another directory before reinstalling or switching back to an older version. Running the installer again can overwrite the backup, and older versions of the CLI may delete it on startup.
 
 **Upgrade**: run `kimi upgrade` — the CLI checks for the latest version and presents update options. Choose `Install update now` to upgrade based on your current install source. You can also upgrade directly with npm.
 

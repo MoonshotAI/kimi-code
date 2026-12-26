@@ -10,9 +10,24 @@ export function desktopServerSecret(): string {
 }
 
 let embeddedOrigin: string | undefined;
+let embeddedServerStarting = false;
+const waitingSessions = new Set<Session>();
+
+function injectWaitingSessions(): void {
+  if (embeddedOrigin === undefined || embeddedServerStarting) return;
+  const sessions = [...waitingSessions];
+  waitingSessions.clear();
+  for (const session of sessions) injectAuthInto(session);
+}
 
 export function setEmbeddedServerOrigin(origin: string | undefined): void {
   embeddedOrigin = origin;
+  injectWaitingSessions();
+}
+
+export function setEmbeddedServerStarting(starting: boolean): void {
+  embeddedServerStarting = starting;
+  injectWaitingSessions();
 }
 
 const appWebContents = new Set<number>();
@@ -52,6 +67,11 @@ const injectedSessions = new WeakSet<Session>();
 export function installEmbeddedServerAuthInjection(ses: Session): void {
   if (injectedSessions.has(ses)) return;
   injectedSessions.add(ses);
+  waitingSessions.add(ses);
+  injectWaitingSessions();
+}
+
+function injectAuthInto(ses: Session): void {
   ses.webRequest.onBeforeSendHeaders((details, callback) => {
     const origin = embeddedOrigin;
     const contents = details.webContents;

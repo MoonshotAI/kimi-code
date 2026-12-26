@@ -1,5 +1,10 @@
 export type ApprovalResponse = 'approve' | 'approve_for_session' | 'reject';
 
+export interface ApprovalResponseDetail {
+  selectedLabel?: string;
+  feedback?: string;
+}
+
 export type ContentPart =
   | { type: 'text'; text: string }
   | { type: 'think'; think: string; encrypted?: string | null }
@@ -30,13 +35,25 @@ export interface ShellBlock {
   command: string;
 }
 
+export interface PlanOption {
+  label: string;
+  description: string;
+}
+
+export interface PlanBlock {
+  type: 'plan';
+  plan: string;
+  path?: string;
+  options?: PlanOption[];
+}
+
 export interface UnknownBlock {
   type: string;
   data?: Record<string, unknown>;
   [key: string]: unknown;
 }
 
-export type DisplayBlock = BriefBlock | DiffBlock | TodoBlock | ShellBlock | UnknownBlock;
+export type DisplayBlock = BriefBlock | DiffBlock | TodoBlock | ShellBlock | PlanBlock | UnknownBlock;
 
 export interface ToolCall {
   type: 'function';

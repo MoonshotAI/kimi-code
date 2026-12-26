@@ -4,7 +4,13 @@ import chalk from 'chalk';
 
 import { effectiveModelAlias } from '@moonshot-ai/kimi-code-sdk/lite';
 
-import { blankRow, multiLine, singleLine, span } from '#/tui/components/dialogs/dialog-elements';
+import {
+  blankRow,
+  DECORATION,
+  multiLine,
+  singleLine,
+  span,
+} from '#/tui/components/dialogs/dialog-elements';
 import { WIDTH_BEFORE_LAYOUT } from '#/tui/constant/rendering';
 import { danceWelcomeColors, isRainbowDancing, renderDanceWelcomeHeader } from '#/tui/easter-eggs/dance';
 import type { AppState } from '#/tui/types';
@@ -82,7 +88,7 @@ export class WelcomeComponent extends Box implements DomComponent {
     super();
     this.state = state;
 
-    const logo = multiLine('', { flexShrink: 0, userSelect: 'none' });
+    const logo = multiLine('', { flexShrink: 0, ...DECORATION });
     this.logoChars = LOGO.map((row, index) => {
       const chars = Array.from(row, (char) => span(char, {}));
       logo.append(...(index === 0 ? [] : ['\n']), ...chars);

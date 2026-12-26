@@ -866,6 +866,45 @@ describe('fullscreen layout', () => {
     state.ui.stop();
   });
 
+  it('fades the pinned message with its message while a steer waits, and restores it once delivered', async () => {
+    const chalkLevel = chalk.level;
+    chalk.level = 3;
+    onTestFinished(() => {
+      chalk.level = chalkLevel;
+    });
+    const { driver, vt } = mountFullscreenKimiTui();
+    const tui = driver as unknown as {
+      appendTranscriptEntry(entry: TranscriptEntry): void;
+      setSteerEntriesPending(entries: readonly TranscriptEntry[], pending: boolean): void;
+    };
+    const entry: TranscriptEntry = {
+      id: 'u1',
+      kind: 'user',
+      renderMode: 'plain',
+      content: 'steer the build',
+      steerPending: true,
+    };
+    tui.appendTranscriptEntry(entry);
+    const assistant = new AssistantMessageComponent();
+    driver.state.transcriptContainer.addChild(assistant);
+    assistant.updateContent(LONG_MARKDOWN, { transient: false });
+    driver.state.ui.requestRender(true);
+    await vt.waitForRender();
+    const pinned = () => vt.getCell(CHROME_GUTTER + 2, 0);
+    expect(screenRows(vt)[0]).toContain('❯ steer the build');
+    expect(pinned()).toMatchObject({ bold: true, dim: true });
+
+    tui.setSteerEntriesPending([entry], false);
+    await vt.waitForRender();
+    expect(pinned()).toMatchObject({ bold: true, dim: false });
+
+    tui.setSteerEntriesPending([entry], true);
+    await vt.waitForRender();
+    expect(pinned()).toMatchObject({ bold: true, dim: true });
+
+    driver.state.ui.stop();
+  });
+
   it('grows the pill summary as more lines of a multi-line message scroll out', async () => {
     const { state, vt } = await mountFullscreen();
 

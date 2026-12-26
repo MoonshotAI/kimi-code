@@ -5,7 +5,7 @@ import {
   type TuiMode,
   truncateToWidth,
 } from '@moonshot-ai/pi-tui';
-import { Box, ScrollView, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
+import { Box, ScrollView, themeColor } from '@moonshot-ai/pi-tui/dom';
 import {
   DEFAULT_FOLLOW_UP_BEHAVIOR,
   FOLLOW_UP_KEYMAP,
@@ -20,13 +20,13 @@ import {
   indented,
   listView,
   multiLine,
+  ONE_ROW,
   RULED_FRAME_STYLE,
-  showText,
   singleLine,
   span,
 } from './dialog-elements';
 import { scrollingFrame } from './form-elements';
-import { KeyHints } from './key-hints';
+import { HintRow, KeyHints } from './key-hints';
 
 export interface KeyboardShortcut {
   readonly keys: string;
@@ -83,8 +83,7 @@ const CLOSE_HINT = 'Esc / Enter / q to cancel · ↑↓ scroll';
 interface HelpElements {
   readonly root: Box;
   readonly content: ScrollView;
-  readonly scrollRow: Box;
-  readonly scrollNote: TextBlock;
+  readonly scrollNote: HintRow;
 }
 
 export class HelpPanelComponent extends ElementDialog<HelpElements> {
@@ -229,8 +228,8 @@ export class HelpPanelComponent extends ElementDialog<HelpElements> {
       ...commands.map((command, index) => entryRow(labels[index]!, cmdWidth, 'primary', command.description)),
       blankRow(),
     );
-    const scrollNote = singleLine('', { color: themeColor('textMuted') });
-    const elements: HelpElements = { root: scrollingFrame(RULED_FRAME_STYLE), content, scrollRow: indented(1, scrollNote), scrollNote };
+    const scrollNote = new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }, { paddingLeft: 1 });
+    const elements: HelpElements = { root: scrollingFrame(RULED_FRAME_STYLE), content, scrollNote };
     elements.root.addEventListener('wheel', (event) => {
       if (!this.scrolls()) return;
       event.preventDefault();
@@ -238,7 +237,7 @@ export class HelpPanelComponent extends ElementDialog<HelpElements> {
       this.scrollTop += event.deltaY;
       this.updateElements();
     });
-    elements.root.append(content, elements.scrollRow);
+    elements.root.append(content, elements.scrollNote.element);
     return elements;
   }
 
@@ -249,11 +248,10 @@ export class HelpPanelComponent extends ElementDialog<HelpElements> {
     this.scrollTop = scrolls ? Math.max(0, Math.min(this.scrollTop, rows - viewRows)) : 0;
     elements.content.style.height = scrolls ? Math.min(rows, this.maxVisible()) : undefined;
     elements.content.scrollTop = this.scrollTop;
-    elements.scrollRow.hidden = !scrolls;
-    showText(
-      elements.scrollNote,
-      scrolls ? `showing ${String(this.scrollTop + 1)}-${String(this.scrollTop + viewRows)} of ${String(rows)}` : '',
-    );
+    elements.scrollNote.element.hidden = !scrolls;
+    elements.scrollNote.text = scrolls
+      ? `showing ${String(this.scrollTop + 1)}-${String(this.scrollTop + viewRows)} of ${String(rows)}`
+      : '';
   }
 }
 

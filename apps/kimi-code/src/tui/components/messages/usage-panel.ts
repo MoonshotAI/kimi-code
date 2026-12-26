@@ -3,7 +3,7 @@ import { Box, DOM_ELEMENT, type DomComponent, type Span, themeColor } from '@moo
 import { formatDuration } from '@moonshot-ai/kimi-code-account';
 import type { SessionUsage, TokenUsage } from '@moonshot-ai/kimi-code-sdk';
 
-import { singleLine, span } from '#/tui/components/dialogs/dialog-elements';
+import { DECORATION, singleLine, span } from '#/tui/components/dialogs/dialog-elements';
 import {
   formatTokenCount,
   ratioSeverity,
@@ -116,7 +116,7 @@ function buildSessionUsageSection(usage: SessionUsage | undefined, error: string
 }
 
 export function usageBar(ratio: number): PanelSpan {
-  return { text: renderProgressBar(ratio, 20), tone: severityColor(ratioSeverity(ratio)) };
+  return { text: renderProgressBar(ratio, 20), tone: severityColor(ratioSeverity(ratio)), userSelect: 'none' };
 }
 
 export function managedUsageReportParts(options: ManagedUsageReportLineOptions): PanelPart[][] {
@@ -278,6 +278,7 @@ export interface PanelSpan {
   readonly tone?: ColorToken;
   readonly bold?: true;
   readonly userSelect?: 'none';
+  readonly pointerEvents?: 'none';
 }
 
 export type PanelPart = string | PanelSpan;
@@ -418,22 +419,32 @@ class PanelRow extends Box {
     if (key === this.shown) return;
     this.shown = key;
     let indent = 0;
+    let afterUnselectable = false;
     const nodes: (Span | string)[] = [];
     for (const part of parts) {
-      const text = nodes.length === 0 ? part.text.replace(/^ +/, '') : part.text;
+      let text = nodes.length === 0 ? part.text.replace(/^ +/, '') : part.text;
       if (nodes.length === 0) indent += part.text.length - text.length;
-      if (text !== '') nodes.push(partNode({ ...part, text }));
+      if (afterUnselectable && part.userSelect !== 'none') {
+        const rest = text.replace(/^ +/, '');
+        const gap = text.slice(0, text.length - rest.length);
+        if (gap !== '') nodes.push(partNode({ ...part, text: gap, ...DECORATION }));
+        text = rest;
+      }
+      if (text === '') continue;
+      nodes.push(partNode({ ...part, text }));
+      afterUnselectable = part.userSelect === 'none';
     }
     this.style.paddingLeft = indent;
     this.block.replaceChildren(...nodes);
   }
 }
 
-function partNode({ text, tone, bold, userSelect }: PanelSpan): Span | string {
+function partNode({ text, tone, bold, userSelect, pointerEvents }: PanelSpan): Span | string {
   if (tone === undefined && bold === undefined && userSelect === undefined) return text;
   return span(text, {
     ...(tone === undefined ? {} : { color: themeColor(tone) }),
     ...(bold === undefined ? {} : { bold }),
     ...(userSelect === undefined ? {} : { userSelect }),
+    ...(pointerEvents === undefined ? {} : { pointerEvents }),
   });
 }

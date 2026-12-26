@@ -13,17 +13,15 @@ const ENABLE_BUTTON_MOTION_MOUSE = "\x1b[?1000h\x1b[?1002h\x1b[?1004h\x1b[?1006h
 const ENABLE_ALL_MOTION_MOUSE = "\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1004h\x1b[?1006h";
 const DISABLE_MOUSE = "\x1b[?1006l\x1b[?1004l\x1b[?1003l\x1b[?1002l\x1b[?1000l";
 
-function mouseTrackingSequence(): string {
+function isMultiplexedTerminal(): boolean {
 	const term = process.env['TERM']?.toLowerCase() ?? "";
-	// Multiplexers can lag when every pointer movement is forwarded. Button-motion
-	// tracking preserves clicks, wheel events, selections, and scrollbar dragging.
-	const multiplexed =
+	return (
 		process.env['TMUX'] !== undefined ||
 		process.env['ZELLIJ'] !== undefined ||
 		process.env['STY'] !== undefined ||
 		term.startsWith("tmux") ||
-		term.startsWith("screen");
-	return multiplexed ? ENABLE_BUTTON_MOTION_MOUSE : ENABLE_ALL_MOTION_MOUSE;
+		term.startsWith("screen")
+	);
 }
 
 function printedLine(line: string, width: number): string {
@@ -36,6 +34,7 @@ function printedLine(line: string, width: number): string {
 export class AltScreenModes {
 	private readonly mouse: boolean;
 	private entered = false;
+	private multiplexed = false;
 
 	constructor(mouse: boolean) {
 		this.mouse = mouse;
@@ -45,12 +44,20 @@ export class AltScreenModes {
 		return this.entered;
 	}
 
+	get insideMultiplexer(): boolean {
+		return this.multiplexed;
+	}
+
 	get mouseTracking(): string {
-		return this.mouse ? mouseTrackingSequence() : "";
+		if (!this.mouse) return "";
+		// Multiplexers can lag when every pointer movement is forwarded. Button-motion
+		// tracking preserves clicks, wheel events, selections, and scrollbar dragging.
+		return this.multiplexed ? ENABLE_BUTTON_MOTION_MOUSE : ENABLE_ALL_MOTION_MOUSE;
 	}
 
 	enter(): string {
 		this.entered = true;
+		this.multiplexed = isMultiplexedTerminal();
 		return `${ENTER_ALT_SCREEN}${DISABLE_AUTOWRAP}\x1b[2J\x1b[H\x1b[?25l`;
 	}
 

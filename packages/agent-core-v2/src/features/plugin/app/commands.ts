@@ -49,7 +49,9 @@ export async function loadPluginCommand(input: {
 }
 
 export function expandCommandArguments(body: string, args: string): string {
-  const replaced = body.replaceAll('$ARGUMENTS', args);
+  // A function keeps `$&`, `$$` and similar text in the arguments as typed;
+  // a replacement string would read them as replacement patterns.
+  const replaced = body.replaceAll('$ARGUMENTS', () => args);
   if (!body.includes('$ARGUMENTS') && args.length > 0) {
     return `${replaced}\n\nARGUMENTS: ${args}`;
   }

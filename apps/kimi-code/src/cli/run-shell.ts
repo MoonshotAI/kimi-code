@@ -171,12 +171,14 @@ export async function runShell(
       : { programResumeToken: runOptions.programResumeToken }),
   });
 
+  const started = Promise.withResolvers<void>();
   initializeCliTelemetry({
     harness,
     bootstrap: telemetryBootstrap,
     config,
     version,
     uiMode: CLI_UI_MODE,
+    resendSavedEventsAfter: started.promise,
   });
   setCrashPhase('runtime');
 
@@ -291,6 +293,7 @@ export async function runShell(
     startupTrace('tui.start:begin');
     await tui.start();
     startupTrace('tui.start:end');
+    started.resolve();
     const initMs = Date.now() - initStartedAt;
     const startupSessionId = tui.getCurrentSessionId();
     const mcpMs = await tui.getStartupMcpMs();
@@ -304,6 +307,7 @@ export async function runShell(
       tui_mode_fallback: tuiModeResolution.fallback,
     });
   } catch (error) {
+    started.resolve();
     removeCrashHandlers();
     setCrashPhase('shutdown');
     trackLifecycle('exit', {

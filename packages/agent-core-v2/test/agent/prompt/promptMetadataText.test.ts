@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { resourceLinkTag, resourceTag } from '#/agent/prompt/mentionTag';
 import { promptMetadataTextFromContentParts } from '#/agent/prompt/promptMetadataText';
 import { buildImageCompressionCaption } from '#/agent/media/image-compress';
 
@@ -65,5 +66,15 @@ describe('promptMetadataTextFromContentParts', () => {
     ]);
     expect(text).toBe('describe it');
     expect(text).not.toContain('/cache');
+  });
+
+  it('names a mentioned file or link instead of quoting its tag and contents', () => {
+    const titled = (text: string): string | undefined => promptMetadataTextFromContentParts([{ type: 'text', text: 'Explain ' }, { type: 'text', text }]);
+    expect(titled(resourceTag('file:///work/src/%E4%B8%BB.ts#L1:3', 'const secret = 1;\n'))).toBe('Explain @主.ts');
+    expect(titled(resourceTag('file:///work/src/', 'main.ts'))).toBe('Explain @src');
+    expect(titled(resourceTag('file:///work/100%.ts', ''))).toBe('Explain @100%.ts');
+    expect(titled(resourceTag('note:', 'x'))).toBe('Explain @note:');
+    expect(titled(resourceLinkTag('https://example.com/7', 'Issue "7"'))).toBe('Explain @Issue "7"');
+    expect(titled('<resource uri="a">how do I close this tag?')).toBe('Explain <resource uri="a">how do I close this tag?');
   });
 });

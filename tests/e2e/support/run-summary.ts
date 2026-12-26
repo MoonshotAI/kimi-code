@@ -2,7 +2,7 @@ import { appendFileSync, writeFileSync } from 'node:fs';
 
 import { METRIC_PREFIX, parseMetric, type Metric } from './metrics';
 import { REBUILD_COVERAGE, rebuildCoverageLines, type RebuildCoverage } from './rebuilds';
-import { SURFACES, VARIANTS, type Surface, type Variant } from './verbs';
+import { ALL_SURFACES, VARIANTS, type Surface, type Variant } from './verbs';
 
 interface Annotation {
   readonly type: string;
@@ -154,7 +154,7 @@ const RUN_WORDS: Readonly<Record<RunStatus, string>> = {
   interrupted: '被中断',
 };
 
-const SURFACE_NAMES: Readonly<Record<Surface, string>> = { tui: 'TUI', acp: 'ACP', desktop: 'Desktop', web: 'Web' };
+const SURFACE_NAMES: Readonly<Record<Surface, string>> = { tui: 'TUI', acp: 'ACP', desktop: 'Desktop', web: 'Web', print: 'kimi -p' };
 
 const VARIANT_TITLES: Readonly<Record<Variant, string>> = {
   'kitty-keyboard': '终端支持 Kitty 键盘协议',
@@ -162,6 +162,7 @@ const VARIANT_TITLES: Readonly<Record<Variant, string>> = {
   dom: 'TUI 全屏模式用新渲染引擎',
   'bare-editor': '编辑器不声明 fs 和终端',
   'insecure-origin': '经局域网主机名的 HTTP 打开，页面不是安全上下文',
+  webkit: '浏览器换成 WebKit，和 Safari 同一个内核',
 };
 
 const FRAME_PLACES: Readonly<Record<Surface, string>> = {
@@ -169,14 +170,15 @@ const FRAME_PLACES: Readonly<Record<Surface, string>> = {
   acp: 'ACP 没有界面，每一步之后编辑器收到的内容在「Attachments」里',
   desktop: '每一步之后的截图在「Screenshots」里',
   web: '每一步之后的截图在「Screenshots」里',
+  print: '每一步之后的终端内容在「Attachments」里',
 };
 
 const ARTIFACT_PLATFORMS: Readonly<Partial<Record<NodeJS.Platform, string>>> = { win32: 'windows-', darwin: 'macos-' };
 
-const HAS_TRACE: Readonly<Record<Surface, boolean>> = { tui: false, acp: false, desktop: true, web: true };
+const HAS_TRACE: Readonly<Record<Surface, boolean>> = { tui: false, acp: false, desktop: true, web: true, print: false };
 
 function isSurface(name: unknown): name is Surface {
-  return (SURFACES as readonly unknown[]).includes(name);
+  return (ALL_SURFACES as readonly unknown[]).includes(name);
 }
 
 function isVariant(name: unknown): name is Variant {

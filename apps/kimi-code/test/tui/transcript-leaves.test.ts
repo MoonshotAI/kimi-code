@@ -25,30 +25,11 @@ vi.mock('#/utils/open-url', () => ({ openUrl: vi.fn() }));
 const SCENARIO_TIMEOUT_MS = 60_000;
 
 const ANSI_LEAVES_LEFT_TO_MIGRATE: Readonly<Record<string, readonly string[]>> = {
-  startup: ['StickyUserMessageComponent'],
-  'input latency': ['StickyUserMessageComponent'],
-  'welcome and banner': ['StickyUserMessageComponent'],
-  conversation: ['MermaidBlock', 'StickyUserMessageComponent', 'anonymous in MermaidBlock'],
-  'thinking ungrouped': ['StickyUserMessageComponent', 'anonymous in ThinkingComponent'],
-  'mermaid next to prose': [
-    'MermaidBlock',
-    'Spacer',
-    'StickyUserMessageComponent',
-    'anonymous in MermaidBlock',
-  ],
-  'tools compact': ['PlanBoxComponent', 'StickyUserMessageComponent'],
-  'tools balanced': ['PlanBoxComponent', 'StickyUserMessageComponent'],
-  'tools detailed': ['PlanBoxComponent', 'StickyUserMessageComponent'],
-  'tools ungrouped': ['PlanBoxComponent', 'StickyUserMessageComponent'],
-  'step summary': ['StepSummaryComponent', 'StickyUserMessageComponent'],
-  notices: ['StickyUserMessageComponent'],
-  activity: ['StickyUserMessageComponent'],
-  swarm: ['AgentSwarmProgressComponent', 'StickyUserMessageComponent'],
-  goal: ['StickyUserMessageComponent'],
-  commands: ['Spacer', 'StickyUserMessageComponent'],
-  'shell command': ['StickyUserMessageComponent'],
-  'long history': ['StickyUserMessageComponent'],
-  'message jumps': ['StickyUserMessageComponent'],
+  'tools compact': ['PlanBoxComponent'],
+  'tools balanced': ['PlanBoxComponent'],
+  'tools detailed': ['PlanBoxComponent'],
+  'tools ungrouped': ['PlanBoxComponent'],
+  commands: ['Spacer'],
 };
 
 function documentRoot(screen: Screen): Element {
@@ -188,29 +169,15 @@ function drawnByTree(texts: readonly string[]): Seen {
   return Object.fromEntries(texts.map((text) => [text, { onScreen: true, inTree: true }]));
 }
 
-describe('text the TuiDomScreen host draws over the element tree', () => {
+describe('notices the app shows as elements on TuiDomScreen', () => {
   it.each([
     [
-      'the Jump to bottom indicator',
+      'the Jump to bottom button',
       'long history',
       'scrolled up',
       'Jump to bottom',
       ['answer 3 line 5', '❯ question number 2'],
     ],
-  ])(
-    'shows %s on screen but not in the element tree',
-    async (_what, name, checkpoint, overlay, shownByTree) => {
-      expect(await whereShown(name, checkpoint, [overlay, ...shownByTree])).toEqual({
-        [overlay]: { onScreen: true, inTree: false },
-        ...drawnByTree(shownByTree),
-      });
-    },
-    SCENARIO_TIMEOUT_MS,
-  );
-});
-
-describe('notices the app shows as elements on TuiDomScreen', () => {
-  it.each([
     [
       'the copy toast',
       'long history',

@@ -113,6 +113,63 @@ describe('AgentTaskService — readOutput / getOutputSnapshot', () => {
     rmSync(sessionDir, { recursive: true, force: true });
   });
 
+  it('catches up a direct file watch if the writer closes before the first tail is delivered', async () => {
+    const id = 'bash-watch002';
+    const writer = persistence.openExternalFile(id);
+    const path = persistence.taskOutputPhysicalPath(id);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, '始');
+    let cursor: number | undefined;
+    const chunks: [string, number][] = [];
+    const stop = persistence.followTaskOutput(id, () => cursor, (text, offset) => chunks.push([text, offset]));
+    try {
+      const first = await persistence.readTaskOutputTail(id, 16);
+      writeFileSync(path, '尾', { flag: 'a' });
+      await writer.close();
+      cursor = first!.offset + first!.data.byteLength;
+      await vi.waitFor(() => expect(chunks).toEqual([['尾', 3]]));
+    } finally {
+      stop();
+    }
+  });
+
+  it.each(['ordinary', 'external'])('keeps early readers through the last %s write and releases the log after unwatch', async (mode) => {
+    const service = new AgentTaskOutputService(
+      new FileStorageService(sessionDir),
+      { sessionDir, scope: () => 'session' } as unknown as ISessionContext,
+      { agentId: 'main', scope: () => 'agent' } as unknown as IAgentScopeContext,
+      undefined,
+      { error: vi.fn() } as unknown as ILogService,
+    );
+    const id = 'bash-watch001';
+    const first: [string, number][] = [];
+    const second: [string, number][] = [];
+    const stopFirst = service.followTaskOutput(id, 0, (text, offset) => first.push([text, offset]));
+    const stopSecond = service.followTaskOutput(id, () => 0, (text, offset) => second.push([text, offset]));
+    const path = service.taskOutputPhysicalPath(id);
+    const writer = mode === 'external' ? service.openExternalFile(id) : service.open(id);
+    if (mode === 'external') {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, '始');
+      await writer.drain?.();
+    } else {
+      writer.append('始');
+    }
+    stopFirst();
+    stopFirst();
+    if (mode === 'external') writeFileSync(path, '尾', { flag: 'a' });
+    else writer.append('尾');
+    await writer.close();
+    stopSecond();
+    expect(first).toEqual([['始', 0]]);
+    expect(second).toEqual([['始', 0], ['尾', 3]]);
+    writeFileSync(path, 'replacement');
+    const next = service.open(id);
+    expect(next.append('!')).toBe(11);
+    await next.close();
+    expect((await service.readTaskOutputSnapshot(id, 20))?.preview).toBe('replacement!');
+  });
+
   it('getOutputSnapshot returns output.log path when persisted output exists', async () => {
     const taskId = await registerProcess(fixture.channel, 'hello\n', 'demo');
 
@@ -307,6 +364,36 @@ describe('AgentTaskService — readOutput / getOutputSnapshot', () => {
     expect(first!.newStartBytes).toBe(totalBytes - 32 * 1024);
     expect(first!.omittedBytes).toBe(totalBytes - 32 * 1024);
     expect(first!.newOutput).toContain('TAIL\n');
+  });
+
+  it('counts the omitted bytes up to the first complete character of a new preview', async () => {
+    const prefix = 'build started\n错';
+    const tail = '误\n' + 'x'.repeat(32 * 1024 - 6) + '\n';
+    const taskId = await registerProcess(fixture.channel, prefix + tail, 'compiler diagnostics');
+    await manager.wait(taskId);
+
+    const first = await manager.readIncrementalOutput(taskId);
+    expect(first?.newOutput).toBe(tail);
+    expect(first?.newStartBytes).toBe(Buffer.byteLength(prefix));
+    expect(first?.omittedBytes).toBe(Buffer.byteLength(prefix));
+    expect(first?.oldOutput).toBe('');
+    expect(first?.cursorBytes).toBe(Buffer.byteLength(prefix + tail));
+  });
+
+  it('does not invent characters when the prior output starts outside the retained bytes', async () => {
+    const taskId = await registerProcess(fixture.channel, '构建中', 'build');
+    await manager.wait(taskId);
+    await manager.readIncrementalOutput(taskId);
+    const log = fixture.channel.outputs.taskOutputPhysicalPath(taskId);
+    // Leave just the last two bytes of the previous character in the tail buffer.
+    const appended = '编译中'.repeat(4096) + '完成';
+    appendFileSync(log, appended);
+    const next = await manager.readIncrementalOutput(taskId);
+    expect(next?.oldOutput).toBe('');
+    expect(next?.newOutput).not.toContain('\uFFFD');
+    expect(next?.newOutput).toMatch(/完成$/);
+    expect(next?.omittedBytes).toBe(4 * 1024 + 8);
+    expect(next?.newOutputBytes).toBe(Buffer.byteLength(appended) - (4 * 1024 + 8));
   });
 
   it('handler observation reports contiguous UTF-8 byte offsets', async () => {

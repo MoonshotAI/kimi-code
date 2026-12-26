@@ -9,6 +9,7 @@ const CLOUD_INSTRUCTIONS = 'You are tuned for this model in the cloud.';
 
 const test = base.extend<TestkitAgentFixtures>(
   testkitAgentFixtures(
+    { enableSpContextReminders: true },
     appService(IModelSystemPromptService, {
       _serviceBrand: undefined,
       resolveForModel: async () => ({ systemPrompt: CLOUD_INSTRUCTIONS, configVersion: 1 }),
@@ -29,9 +30,11 @@ test('sends the cloud built-in instructions ahead of the local runtime context f
   await agent.rpc.prompt({ input: [{ type: 'text', text: 'Inspect the workspace.' }] });
   expect(await agent.untilTurnEnd()).toContainEqual(completed);
 
-  const mainSystem = model.requests('main')[0]!.view.system;
-  expect(mainSystem.startsWith(`${CLOUD_INSTRUCTIONS}\n\n# Environment\n`)).toBe(true);
-  expect(mainSystem).toContain('The directory listing of current working directory is:');
+  const mainRequest = model.requests('main')[0]!;
+  const mainSystem = mainRequest.view.system;
+  expect(mainSystem.trim()).toBe(CLOUD_INSTRUCTIONS);
+  expect(mainSystem).not.toContain('The directory listing of current working directory is:');
+  expect(mainRequest.texts('user').join('\n')).toContain('The directory listing of current working directory is:');
   expect(mainSystem).not.toContain('# Tool use');
 
   const exploreSystem = model.requests('subagent')[0]!.view.system;

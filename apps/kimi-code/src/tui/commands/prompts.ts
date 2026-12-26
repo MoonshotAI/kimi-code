@@ -21,8 +21,9 @@ import {
   PreviewChoicePickerComponent,
   type ChoiceOption,
 } from '../components/dialogs/choice-picker';
-import { blankRow, indented, singleLine, span } from '../components/dialogs/dialog-elements';
+import { blankRow, indented, ONE_ROW, singleLine } from '../components/dialogs/dialog-elements';
 import { FeedbackInputDialogComponent, type FeedbackInputDialogResult } from '../components/dialogs/feedback-input-dialog';
+import { HintRow } from '../components/dialogs/key-hints';
 import { ModelPickerDialog } from '../components/dialogs/model-picker-dialog';
 import { ModelSelectorComponent } from '../components/dialogs/model-selector';
 import { PlatformSelectorComponent } from '../components/dialogs/platform-selector';
@@ -192,13 +193,9 @@ export function promptFeedbackAttachment(
           }
           const shown = session.files.slice(scroll, scroll + 5);
           const last = scroll + shown.length;
+          const hint = (text: string) => new HintRow(ONE_ROW, { paddingLeft: 2 }, text).element;
           return [
-            indented(
-              2,
-              singleLine(
-                `${String(session.files.length)} session files · showing ${String(scroll + 1)}–${String(last)}`,
-              ),
-            ),
+            hint(`${String(session.files.length)} session files · showing ${String(scroll + 1)}–${String(last)}`),
             ...shown.map((entry) => {
               const absolute = join(session.sessionDir, entry);
               const link = new Span(absolute);
@@ -208,20 +205,9 @@ export function promptFeedbackAttachment(
               return indented(2, row);
             }),
             ...(last < session.files.length
-              ? [
-                  (() => {
-                    const more = singleLine('');
-                    more.append(
-                      `${String(session.files.length - last)} more files`,
-                      span(' · → next page', { userSelect: 'none' }),
-                    );
-                    return indented(2, more);
-                  })(),
-                ]
+              ? [hint(`${String(session.files.length - last)} more files · → next page`)]
               : []),
-            ...(scroll > 0
-              ? [indented(2, singleLine('← previous page', { userSelect: 'none' }))]
-              : []),
+            ...(scroll > 0 ? [hint('← previous page')] : []),
             blankRow(),
             indented(
               2,

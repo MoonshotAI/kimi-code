@@ -193,12 +193,12 @@ describe('StartPermissionPromptComponent on the new host', () => {
     }
   });
 
-  it('copies its title, notice, options, description and hint without the pointer or the indentation', async () => {
+  it('copies its title, notice, options and description without the keys, the pointer or the indentation', async () => {
     const screen = await showOnDomHost(new GoalStartPermissionPromptComponent(goalOptions({ mode: 'yolo' })), WIDE);
     try {
       await drag(screen, textStart(screen, 'Start a goal'), textEnd(screen, 'mode?'));
       await drag(screen, textStart(screen, 'Ask When Needed mode approves'), textEnd(screen, 'during goal work.'));
-      await drag(screen, textEnd(screen, 'Esc cancel'), [0, rowIndex(screen, 'Switch to Never Ask and start') - 1]);
+      await drag(screen, textEnd(screen, 'wait for your review.'), [0, rowIndex(screen, 'Switch to Never Ask and start') - 1]);
       expect(copies).toEqual([
         'Start a goal in Ask When Needed mode?',
         [
@@ -214,8 +214,6 @@ describe('StartPermissionPromptComponent on the new host', () => {
           'Best if you want Kimi Code to keep working while you are away. Tools are',
           'approved automatically and questions are skipped; only plans in Plan mode',
           'wait for your review.',
-          '',
-          '↑↓ navigate · Enter select · Esc cancel',
         ].join('\n'),
       ]);
     } finally {

@@ -17,7 +17,11 @@ export function isSafePluginImageUrl(value: string): boolean {
   if (value.startsWith('data:')) {
     return isSafePluginDataImageUri(value);
   }
-  if (value.startsWith('/api/') || value.startsWith('blob:')) {
+  if (
+    value.startsWith('/api/') ||
+    (value.startsWith('/') && !value.startsWith('//') && value.includes('/api/v1/plugin-assets/')) ||
+    value.startsWith('blob:')
+  ) {
     return true;
   }
   if (value.startsWith('https://') || value.startsWith('http://')) {

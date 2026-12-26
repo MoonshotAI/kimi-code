@@ -74,14 +74,16 @@ PR 改了 `tests/e2e`、testkit 或 `e2e.yml` 时跑常规用例，下面两类�
 - 套件里只改了 `scenarios/` 的 PR 不跑自测，因为自测不引用场景。PR 要连自测一起跑就加 `e2e` 标签。带 `e2e`、`e2e-macos` 或 `e2e-recordings` 标签的 PR 跑全部。
 - 北京时间 04:07 夜跑和勾选 `notify` 的手动运行跑全量（含自测）。13:35 和 18:35 两档白天定时只跑 Linux 用户场景和底层驱动检查，不跑自测、Windows、macOS 和夜间额外检查。白天档起跑前会查本工作流最近一次已完成且未取消、未跳过的运行，若它的 `head_sha` 已是当前 main HEAD 就跳过，查不到历史时照常跑。
 - `gate` 作业的 `self_tests` 输出决定范围，套件通过 `E2E_SCENARIOS_ONLY` 去掉自测，Linux 的 Desktop 和 Web 同时减少分片，Windows 分片不变。`gate` 的 `nightly`、`daytime` 输出区分夜跑（含勾选 `notify` 的手动运行）和白天定时，各作业的触发条件统一读这些输出。`extras` 只管随机探索、性能和交互性能。
-- 白天档并发组按运行号独立，`cancel-in-progress` 为 `false`，不会被新提交或其他事件取消。Linux 作业或构建有失败、超时或取消时，`notify` 作业的白天步骤发「白天定时 E2E」飞书卡，全绿不发。它不写 `nightly-record` 或 `nightly-scorecard`，夜跑的历史对照和「上次通过以来的提交」也只取 04:07 夜跑（`isNightlyRun` 按 UTC 20:07 附近的起始时间识别）。
+- 白天档并发组按运行号独立，`cancel-in-progress` 为 `false`，不会被新提交或其他事件取消。Linux 作业或构建有失败、超时或取消时，`notify` 作业的白天步骤发「白天定时 E2E」飞书卡，全绿不发。飞书卡只写失败作业数、Linux 失败用例与错误数和运行链接，完整失败列表写入运行页的 Summary。白天步骤不写 `nightly-record` 或 `nightly-scorecard`，夜跑的历史对照和「上次通过以来的提交」也只取 04:07 夜跑（`isNightlyRun` 按 UTC 20:07 附近的起始时间识别）。
 - `main-status.yml` 只看 main 上的 CI 推送运行。E2E 的自动重跑和恢复告警不再挂在 `main-status` 上，改由定时档自己的 `notify` 作业报告失败，需要复跑时在运行页手动重跑或手动触发 `workflow_dispatch`。
 - 回看历史推送记录的脚本（`push-budget.mjs` 等）用 `ranSelfTests` 识别范围，依据是 `gate` 里那一步的名字。改名时两处一起改，`pr-execution.test.mjs` 会核对。
 - 代价是只弄坏自测、Windows 或 macOS 的改动要到夜跑才发现。发现自测独有的用户行为时，补成场景。
 
 ## 怎样读夜跑结果
 
-卡片的 E2E 部分先写测试工具，再写用户场景。结果不齐时不写通过。失败场景用到的动作在同一平台、同一端的自测也没通过时，会标出来，先查驱动或界面改动。动作取自场景文件里直接调用的 `product.` 方法，经辅助函数调用的不计。每个作业最多复跑三条失败，用户场景优先。
+夜跑失败时飞书群只发简短卡片：分支与提交、没通过作业数和失败用例与错误数、「查看运行详情」按钮，以及原有的 @ 排查提示。完整的失败作业、用例明细、跨夜标记和「上次通过以来的提交」都在运行页的 Summary 里（跟在「每晚记分卡」后面）。
+
+Summary 失败详情的 E2E 部分先写测试工具，再写用户场景。结果不齐时不写通过。失败场景用到的动作在同一平台、同一端的自测也没通过时，会标出来，先查驱动或界面改动。动作取自场景文件里直接调用的 `product.` 方法，经辅助函数调用的不计。每个作业最多复跑三条失败，用户场景优先。
 
 构建时在用例目录中记录本次常规 Playwright 作业计划。每片结果带有本次提交号。汇总时按平台、项目、文件和标题对账，区分用户场景、驱动自测和底层驱动检查。缺少报告、提交不一致、同一组合执行两次或适用用例意外跳过时，在摘要中标明证据不足。首跑失败即使随后复跑成功仍记为失败。没有计划或提交号的旧资料不能证明执行完整。
 
@@ -214,3 +216,15 @@ node scripts/test-infra/shard-progress.mjs "$dir/job.log" "$dir/catalog.json" "$
 - 只读取当前工作流支持的时限表达式和固定整数。变更作业名、矩阵或时限分支时，运行 `node --test scripts/test-infra/push-budget.test.mjs` 和 `node scripts/test-infra/check-catalog.mjs` 核对。历史作业名变更后不猜测对应关系。
 
 未要求录屏的 PR 在 ACP 测试步骤内启用 [Node 模块编译缓存](https://nodejs.org/docs/latest-v24.x/api/module.html#module-compile-cache)。目录位于运行器临时目录，按运行号和尝试隔离，不上传和跨作业恢复。每条场景照常创建产品进程、用户目录和工作区。比较启动时间时应分别看使用缓存的普通作业和未启用缓存的夜跑。覆盖率、性能基线和手动运行均不启用这项优化。
+
+## Linux 夜跑的 E2E 代码覆盖率
+
+插桩按原生分片分批跑，普通 E2E 的首轮判定、失败复跑和额外抽样单独统计。每次归并后，除末批以外，把累计的 `lines.json` 保存到 `e2e-code-coverage-lines-<job>-checkpoint-<run>-<attempt>-<completed>-of-<total>`。快照上传失败会告警，后续批次继续。末批仍按原名上传完整文件，上传失败会让作业失败。当前最长计划为 ACP 的 18 批。调整矩阵时同步检查工作流里的批次数上限。
+
+汇总时每个作业只取一份。完整文件优先，缺失时按批次序号倒序查找可用的快照。核对工作流运行号、提交、作业名、该作业最近的尝试号和批次位置。只重跑部分作业时从 Actions 分页读取各作业的尝试号，未重跑的作业仍有效。GitHub 会把沿用的作业复制到新尝试，为它分配新的作业 ID，但保留原来的开始和结束时间。按作业名和这两个时间去重，同一次执行取最早出现的尝试号，再选该作业最新的一次执行。查询失败则告警，只接收本次尝试的数据。离线复算带进度的归档时，设置对应的 `GITHUB_RUN_ID`、`GITHUB_RUN_ATTEMPT` 和 `GITHUB_SHA`。选择性重跑时还要提供 `COVERAGE_PRODUCERS`，内容为作业列表的 JSON 数组，每项含 `name`、`run_attempt`、`started_at` 和 `completed_at`。旧版完整文件仍可读取。
+
+没有任何 V8 数据时保留已知的用例数和失败数，照旧判定该作业失败并标为缺少覆盖率。仅有一份归档时，下载动作将文件放在根目录，汇总依据文件中的进度核对其归属。
+
+`e2e.code_coverage.jobs_missing` 统计缺完整结果的作业数，`jobs_partial` 是其中恢复到部分数据的作业数。恢复的测试与首错计入插桩统计。部分结果只能证明已经观察到的执行，不能据此断言其余代码从未执行，也不应比较整晚覆盖率。若运行器在首批上传前丢失，仍只能报缺。
+
+在仓库根运行 `node --test scripts/e2e-code-coverage.test.mjs scripts/e2e-coverage-checkpoints.test.mjs scripts/nightly-scorecard.test.mjs`，验证计划、归并、快照选择与记分卡。

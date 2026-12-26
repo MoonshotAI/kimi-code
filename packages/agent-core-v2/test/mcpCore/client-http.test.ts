@@ -7,6 +7,9 @@ import {
   isSseReconnectionExhaustedError,
   isUnauthorizedTransportError,
 } from '#/mcpCore/client-http';
+import { ReplaceableHttpMcpClient } from '#/mcpCore/client-http-replaceable';
+
+import { deferred } from '@moonshot-ai/testkit/fixtures';
 
 import { startEchoHttpMcpServer } from './stubs';
 
@@ -225,6 +228,46 @@ describe('HttpMcpClient', () => {
       expect(tools.map((t) => t.name)).toEqual(['echo']);
     } finally {
       await client.close();
+    }
+  }, 15000);
+
+  it('ends a ping when its caller gives up or the connection is replaced, and keeps nothing of it', async () => {
+    const arrived = [deferred(), deferred()];
+    const release = deferred();
+    let pings = 0;
+    const server = await startEchoHttpMcpServer({
+      name: 'http-ping',
+      intercept: async (request) => {
+        if (!request.rpcMethods.includes('ping')) return undefined;
+        arrived[pings++]?.resolve();
+        await release.promise;
+        return undefined;
+      },
+    });
+    const client = new ReplaceableHttpMcpClient({ transport: 'http', url: server.url });
+    try {
+      await client.connect();
+      const caller = new AbortController();
+      let abandoned: unknown = 'still waiting';
+      void client.ping(caller.signal).catch((error: unknown) => {
+        abandoned = error;
+      });
+      await arrived[0]!.promise;
+      caller.abort();
+      for (let turn = 0; turn < 8; turn++) await Promise.resolve();
+      expect(abandoned).toBeInstanceOf(Error);
+
+      const replaced = client.ping();
+      await arrived[1]!.promise;
+      await client.finishActiveCalls(5_000);
+      await expect(replaced).rejects.toThrow();
+      await expect(client.ping()).rejects.toThrow();
+      expect(pings).toBe(2);
+      expect((client as unknown as { maintenance: Set<unknown> }).maintenance.size).toBe(0);
+    } finally {
+      release.resolve();
+      await client.close();
+      await server.close();
     }
   }, 15000);
 });

@@ -1,6 +1,7 @@
 import { Methods, Events } from "shared/bridge";
 import type {
   ApprovalResponse,
+  ApprovalResponseDetail,
   ContentPart,
   MCPServerConfig,
   SessionInfo,
@@ -213,8 +214,8 @@ class Bridge {
     return this.call<import("shared/types").ProjectFile[]>(Methods.GetProjectFiles, params);
   }
 
-  respondApproval(requestId: string, response: ApprovalResponse) {
-    return this.call<{ ok: boolean }>(Methods.RespondApproval, { requestId, response });
+  respondApproval(requestId: string, response: ApprovalResponse, detail: ApprovalResponseDetail = {}) {
+    return this.call<{ ok: boolean }>(Methods.RespondApproval, { requestId, response, ...detail });
   }
 
   respondQuestion(rpcRequestId: string, questionRequestId: string, answers: Record<string, string>) {

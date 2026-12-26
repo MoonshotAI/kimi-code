@@ -71,7 +71,7 @@
 | --- | --- | --- |
 | `ExitPlanMode` | 自动放行（需用户确认计划） | 退出 Plan 模式并提交计划 |
 
-Plan 模式是一种受约束的工作状态，只能由用户打开（`Shift-Tab` 或 `/plan`），Agent 没有进入它的工具。打开后 `Write` 与 `Edit` 只允许写入当前的计划文件，`TaskStop` 被完全拦截。其余工具（包括 `Bash`）仍按当前权限规则处理。
+Plan 模式是一种受约束的工作状态，只能由用户打开（`Shift-Tab` 或 `/plan`），Agent 没有进入它的工具。打开后主 Agent 的 `Write` 与 `Edit` 只允许写入当前的计划文件（子 Agent 不受此限制），`TaskStop`、`CronCreate` 和 `CronDelete` 被完全拦截。其余工具（包括 `Bash` 和 MCP 工具）仍按当前权限规则处理，各权限模式下的表现见 [Plan 模式](../guides/interaction.md#plan-模式)。
 
 **`ExitPlanMode`** 读取当前计划文件内容，在任何权限模式下都将计划呈现给用户审批，之后退出 Plan 模式。可选参数 `options` 允许 Agent 提供 1–3 个备选方案（每项含 `label` 与 `description`，`label` 最长 80 字符），供用户在审批时选择；`label` 不能重复，也不能使用 `Approve`、`Reject`、`Reject and Exit`、`Revise` 等保留词。
 
@@ -134,7 +134,9 @@ Agent 任务默认 2 小时超时，可通过 `config.toml` 的 `[subagent] time
 
 swarm mode 开启期间，`AgentSwarm` 会自动放行。权限规则只能按工具名 `AgentSwarm` 匹配，不支持 `AgentSwarm(swarm)` 这类参数模式。
 
-默认情况下，本工具会逐步提升并发且不设上限：立即启动 5 个 subagent，之后每 700 毫秒再启动 1 个。将 `KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY` 设为正整数可限制同时运行的 subagent 数量，不设置则不限制。若设置为非正整数的值，本次 AgentSwarm 调用会立即失败。
+`AgentSwarm` 先启动 1 个 subagent，让后续请求可以复用已缓存的提示词前缀。它首次收到模型流式输出时立即启动第 2 个；若提前失败则立即启动后续 subagent；若 10 秒内未收到输出也未结束，则在第 10 秒启动第 2 个。之后每 700 毫秒再启动 1 个。即使在预热期间遇到供应商限流，`AgentSwarm` 也会切换到重试调度。
+
+将 `KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY` 设为正整数可限制同时运行的 subagent 数量，不设置则不限制。若设置为非正整数的值，本次 `AgentSwarm` 调用会立即失败。
 
 **`AskUserQuestion`** 以结构化多选题的形式向用户提问，适用于需要消歧或选择方案的场景。`questions` 参数接受 1–4 道题，每道题需提供 `question`（以 `?` 结尾）、`options`（2–4 个选项，每项含 `label` 和 `description`）以及可选的 `header`（最多 12 字符）和 `multi_select`（默认 false）。系统自动附加 "其他" 选项。在 Kimi Code for VS Code 中，包含多道题的提问支持 Back 导航，并在题目之间切换时保留已选择或自定义的答案。`background` 为 true 时启动后台问题任务并立即返回任务 ID；问题在本轮结束后仍保持待答，用户作答后答案会以通知形式直接送回 Agent。宿主未实现交互式提问能力时返回失败提示，Agent 应改为在文本回复中直接提问。
 
@@ -162,7 +164,11 @@ swarm mode 开启期间，`AgentSwarm` 会自动放行。权限规则只能按�
 
 **`TaskList`** 返回后台任务列表，包含 `task_id`、状态、描述、可读的 `Wall time`（已耗时）、ISO 格式的 `started_at`（结束后含 `ended_at`）以及 `output_size_bytes`。可选参数 `active_only`（默认 true，仅列出运行中的任务）和 `limit`（默认 20，取值范围 1–100；超出时会附总数提示）。
 
-**`TaskOutput`** 立即读取后台任务的增量输出，或把当前轮次挂起，直到后台任务结束、超时或收到 steer 消息。参数：`task_id`（`timeout` 为 `0` 时必填）和 `timeout`（可选，单位秒，0–1500，硬上限 25 分钟，默认 0）。传入 `task_id` 且省略 `timeout`（或传 `0`）时立即返回非阻塞快照（`output_status: snapshot`）。每次带 `task_id` 的调用（快照、完成、超时或中断）都会返回 `[old_output]`（最多 20 行已读上下文）与 `[new_output]`（自上次 `TaskOutput` 以来新增的字节，最多 32 KB）；完整日志保存在 `output_path`，可用 `Read` 分页读取。不传 `task_id` 且 `timeout` 为正数时，调用时刻运行中的任意一个后台任务结束即返回；当前没有运行中的后台任务时立即返回。超时不是错误——结果会带上 `task_id` 的最新增量输出并列出仍在运行的任务，Agent 可以再次等待，也可以先处理其他工作。
+**`TaskOutput`** 立即读取后台任务的增量输出，或把当前轮次挂起，直到任务结束、超时或收到 steer 消息。`timeout` 以秒为单位，范围为 0–1500（最多 25 分钟），默认值为 `0`。省略 `timeout` 或传 `0` 时，必须指定 `task_id`，调用会立即返回。仍在运行的任务返回非阻塞快照（`output_status: snapshot`）。
+
+指定 `task_id` 时，首次读取会在 `[new_output]` 中返回日志末尾最多 32 KiB 的内容。后续读取只把新增内容放入这一段，最多 32 KiB，并可在 `[old_output]` 中附上最多 20 行已读内容。等待超时或被打断时也会返回最新增量。要查看省略的内容，请用 `Read` 分页读取 `output_path` 指向的完整日志。
+
+不传 `task_id` 且 `timeout` 为正数时，调用时刻运行中的任意一个后台任务结束即返回。如果没有运行中的任务，立即返回。超时不会报错，结果会列出仍在运行的任务。
 
 **`TaskStop`** 接受 `task_id` 和可选的 `reason`（默认 `Stopped by TaskStop`），返回任务状态。对已结束的任务也能安全调用。停止后台子代理后，用同一个 `task_id` 调用 `TaskOutput`，可查看子代理已经写出的文字。此时的文字会标注为未完成。如果用户要求继续这项工作，把 `Agent` 启动时返回的 `agent_id` 传给 `Agent` 的 `resume` 参数。
 

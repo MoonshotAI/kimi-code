@@ -1,5 +1,6 @@
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import { matchSingleMediaPathTag } from '#/agent/media/mediaRef';
+import { matchSingleMentionTag, mentionLabel } from '#/agent/prompt/mentionTag';
 import { extractImageCompressionCaptions } from '#/agent/media/image-compress';
 
 const MAX_TITLE_LENGTH = 200;
@@ -58,6 +59,8 @@ function promptPartText(part: ContentPart): string | undefined {
   switch (part.type) {
     case 'text': {
       if (matchSingleMediaPathTag(part.text) !== undefined) return undefined;
+      const mention = matchSingleMentionTag(part.text);
+      if (mention !== undefined) return mentionLabel(mention);
       const { text } = extractImageCompressionCaptions(part.text);
       return text.trim().length === 0 ? undefined : text;
     }

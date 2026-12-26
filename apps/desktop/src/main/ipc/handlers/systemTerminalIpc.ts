@@ -1,7 +1,9 @@
 import { app, clipboard, dialog, ipcMain, shell } from 'electron';
 import type { OpenDialogOptions, SaveDialogOptions, WebContents } from 'electron';
 import { existsSync, statSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
+import { basename, extname } from 'node:path';
 import { getMainWindow, sendToRenderer, windowForWebContents } from '../../window/window-registry';
 import { listAvailableOpenInApps, openInApp, openRemoteInApp } from '../../system/open-in';
 import type { RemoteOpenInRequest } from '../../../shared/open-in';
@@ -130,6 +132,51 @@ export function registerSystemTerminalIpc(): void {
       : dialog.showSaveDialog(win, opts));
     trackDesktopEvent('native_ipc_used', { channel: 'dialog-save' });
     return result;
+  });
+  ipcMain.handle(IPC.saveFile, async (event, payload: unknown) => {
+    if (!isAppRendererSender(event.sender)) {
+      throw new Error('save-file: unknown sender');
+    }
+    if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
+      throw new Error('save-file: invalid request');
+    }
+    const raw = payload as { defaultName?: unknown; bytes?: unknown };
+    if (typeof raw.defaultName !== 'string' || !(raw.bytes instanceof Uint8Array)) {
+      throw new Error('save-file: invalid request');
+    }
+    if (raw.bytes.byteLength > 50 * 1024 * 1024) {
+      throw new Error('save-file: file exceeds 50 MB limit');
+    }
+    const cleanedName = basename(raw.defaultName.trim().replaceAll('\\', '/')).replace(
+      /[\u0000-\u001f\u007f]/g,
+      '',
+    );
+    const defaultName =
+      cleanedName && cleanedName !== '.' && cleanedName !== '..' ? cleanedName : 'download';
+    const rawExt = extname(defaultName).slice(1).toLowerCase();
+    const filters = /^[a-z0-9]{1,16}$/.test(rawExt)
+      ? [
+          { name: rawExt.toUpperCase(), extensions: [rawExt] },
+          { name: 'All Files', extensions: ['*'] },
+        ]
+      : undefined;
+    const dialogOpts: SaveDialogOptions = {
+      defaultPath: defaultName,
+      ...(filters !== undefined ? { filters } : {}),
+    };
+    const win = (event.sender ? windowForWebContents(event.sender) : null) ?? getMainWindow();
+    const result = await (win === null || win.isDestroyed()
+      ? dialog.showSaveDialog(dialogOpts)
+      : dialog.showSaveDialog(win, dialogOpts));
+    trackDesktopEvent('native_ipc_used', { channel: 'dialog-save' });
+    if (result.canceled || !result.filePath) {
+      return { saved: false };
+    }
+    await writeFile(
+      result.filePath,
+      Buffer.from(raw.bytes.buffer, raw.bytes.byteOffset, raw.bytes.byteLength),
+    );
+    return { saved: true, fileName: basename(result.filePath) };
   });
   ipcMain.handle(IPC.openInList, (_event, filePath: unknown) =>
     listAvailableOpenInApps({

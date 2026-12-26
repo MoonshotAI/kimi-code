@@ -4,6 +4,7 @@ import type { BackgroundTaskInfo, BackgroundTaskStatus, Event } from '@moonshot-
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  computeDetailHeight,
   TasksBrowserApp,
   type TasksBrowserProps,
   type TasksFilter,
@@ -12,7 +13,6 @@ import { AgentActivityViewer } from '@/tui/components/dialogs/agent-activity-vie
 import { TaskOutputViewer } from '@/tui/components/dialogs/task-output-viewer';
 import { SubagentActivityStore } from '@/tui/controllers/subagent-activity-store';
 import { TasksBrowserController, type TasksBrowserState } from '@/tui/controllers/tasks-browser';
-import { darkColors } from '@/tui/theme/colors';
 
 const ANSI_SGR = /\[[0-9;]*m/g;
 function strip(text: string): string {
@@ -1191,6 +1191,292 @@ describe('TasksBrowserController — opening an agent task', () => {
       await vt.waitForRender();
       screen = vt.getViewport().map(strip);
       expect(screen.join('\n')).toContain(`❯ ${currentSelectedId}`);
+    } finally {
+      ui.stop();
+    }
+  });
+});
+
+describe('TasksBrowserApp — adaptive Detail pane height', () => {
+  function extractRightColumnLines(rendered: readonly string[], width = 120): string[] {
+    const listWidth = Math.max(28, Math.min(44, Math.floor(width * 0.32)));
+    return rendered.map((line) => strip(line).slice(listWidth));
+  }
+
+  function runningSubagentTask(overrides: Partial<BackgroundTaskInfo> = {}): BackgroundTaskInfo {
+    return task({
+      taskId: 'agent-sub12345',
+      kind: 'agent',
+      status: 'running',
+      description: 'audit TUI dialogs',
+      agentId: 'agent-sub-1',
+      subagentType: 'coder',
+      model: 'k2-cheap',
+      thinkingEffort: 'medium',
+      startedAt: Date.now() - 12 * 60_000,
+      endedAt: null,
+      ...overrides,
+    } as Partial<BackgroundTaskInfo>);
+  }
+
+  it.each([
+    { rows: 50, expectedPreviewRow: 11, expectedPreviewHeight: 38 },
+    { rows: 45, expectedPreviewRow: 11, expectedPreviewHeight: 33 },
+  ])(
+    'shrinks Detail to fit 8-line running subagent metadata with zero blank rows in $rows-row terminal',
+    ({ rows, expectedPreviewRow, expectedPreviewHeight }) => {
+      const tailLines = Array.from({ length: 40 }, (_, i) => `── step ${String(i + 1)} ──`);
+      const app = makeApp(
+        {
+          tasks: [runningSubagentTask()],
+          selectedTaskId: 'agent-sub12345',
+          tailOutput: tailLines.join('\n'),
+          availableModels: CATALOG,
+        },
+        rows,
+        120,
+      );
+      const right = extractRightColumnLines(app.render(120), 120);
+
+      expect(right[1]).toContain('─ Detail ');
+      const previewRow = right.findIndex((line) => line.includes('─ Preview Output '));
+      expect(previewRow).toBe(expectedPreviewRow);
+
+      const detailInner = right.slice(2, previewRow - 1).map((line) => line.slice(1, -1).trim());
+      expect(detailInner).toHaveLength(8);
+      expect(detailInner.every((line) => line.length > 0)).toBe(true);
+      expect(detailInner.at(-1)).toMatch(/^Time:\s+12m ago$/);
+      expect(detailInner.at(-1)).not.toContain('running');
+
+      const previewSlice = right.slice(previewRow, rows - 1);
+      expect(previewSlice).toHaveLength(expectedPreviewHeight);
+      expect(previewSlice.join('\n')).toContain('── step 40 ──');
+    },
+  );
+
+  it('keeps all 8 lines visible on a 24-row terminal while shrinking shorter 5-line tasks to 7 rows', () => {
+    const failed8Line = task({
+      taskId: 'bash-oom12345',
+      status: 'failed',
+      endedAt: Date.now() - 5_000,
+      exitCode: 137,
+      stopReason: 'Out of memory',
+    });
+    const right8 = extractRightColumnLines(
+      makeApp({ tasks: [failed8Line], selectedTaskId: 'bash-oom12345' }, 24, 120).render(120),
+      120,
+    );
+    expect(right8.findIndex((line) => line.includes('─ Preview Output '))).toBe(11);
+    expect(right8.join('\n')).toMatch(/Exit code:\s+137/);
+    expect(right8.join('\n')).toMatch(/Reason:\s+Out of memory/);
+
+    const concise5Line = task({
+      taskId: 'bash-watch123',
+      command: 'pnpm dev',
+      description: 'pnpm dev',
+      status: 'running',
+      pid: 19204,
+      startedAt: Date.now() - 6 * 60_000,
+    });
+    const right5 = extractRightColumnLines(
+      makeApp({ tasks: [concise5Line], selectedTaskId: 'bash-watch123' }, 24, 96).render(96),
+      96,
+    );
+    expect(right5.findIndex((line) => line.includes('─ Preview Output '))).toBe(8);
+  });
+
+  it('shrinks Detail to the 3-row minimum when no task is selected', () => {
+    const right = extractRightColumnLines(makeApp({ tasks: [] }, 50, 120).render(120), 120);
+    expect(right[1]).toContain('─ Detail ');
+    expect(right[2]).toContain('Select a task from the list.');
+    expect(right[4]).toContain('─ Preview Output ');
+  });
+
+  it('formats Time as clean relative time without repeating terminal status words', () => {
+    const completed = task({
+      taskId: 'bash-done1234',
+      status: 'completed',
+      exitCode: 0,
+      startedAt: Date.now() - 20 * 60_000,
+      endedAt: Date.now() - 5 * 60_000,
+    });
+    const out = strip(
+      makeApp({ tasks: [completed], selectedTaskId: 'bash-done1234' }, 30, 120)
+        .render(120)
+        .join('\n'),
+    );
+    expect(out).toMatch(/Time:\s+5m ago/);
+    expect(out).not.toContain('finished 5m ago');
+  });
+
+  it('caps Detail at 40% of body height for wrapped multi-field tasks and scrolls inside Detail', async () => {
+    const longTask = task({
+      taskId: 'bash-long1234',
+      kind: 'process',
+      status: 'failed',
+      detached: true,
+      description:
+        'Execute full workspace regression verification across core packages, terminal layout adapters, and background process supervisors with verbose diagnostics enabled for failure triage',
+      command:
+        'NODE_ENV=test pnpm --filter @moonshot-ai/kimi-code exec vitest run --reporter=verbose --maxWorkers=1 test/tui/tasks-browser.test.ts test/tui/fullscreen-layout.test.ts',
+      pid: 43210,
+      exitCode: 1,
+      startedAt: Date.now() - 15 * 60_000,
+      endedAt: Date.now() - 2 * 60_000,
+      stopReason:
+        'Process terminated after exceeding configured diagnostic threshold while collecting sub-process trace artifacts across multiple test suites and verification stages',
+    });
+
+    const vt = new VirtualTerminal(100, 30);
+    const ui = new TuiAltScreen(vt);
+    const app = new TasksBrowserApp(
+      makeProps({
+        tasks: [longTask],
+        selectedTaskId: 'bash-long1234',
+        tailOutput: Array.from({ length: 20 }, (_, i) => `output-line-${String(i + 1)}`).join('\n'),
+        requestRender: () => {
+          ui.requestRender();
+        },
+      }),
+      vt,
+    );
+    ui.setLayoutRoot(app);
+    ui.start();
+    ui.setFocus(app);
+    await vt.waitForRender();
+    try {
+      const bodyHeight = 28;
+      const expectedDetailCap = Math.max(10, Math.floor(bodyHeight * 0.4));
+      let screen = vt.getViewport().map(strip);
+      const previewBorderRow = screen.findIndex((line) => line.includes('─ Preview Output '));
+      expect(previewBorderRow).toBe(1 + expectedDetailCap);
+      expect(screen.slice(1, previewBorderRow).join('\n')).toContain('Task ID:');
+      expect(screen.slice(1, previewBorderRow).join('\n')).not.toContain('Reason:');
+
+      for (let burst = 0; burst < 2; burst++) {
+        for (let step = 0; step < 6; step++) {
+          vt.sendInput('\u001B[<65;70;4M');
+        }
+        await vt.waitForRender();
+      }
+
+      screen = vt.getViewport().map(strip);
+      expect(screen.findIndex((line) => line.includes('─ Preview Output '))).toBe(
+        1 + expectedDetailCap,
+      );
+      expect(screen.slice(1, previewBorderRow).join('\n')).toContain('Reason:');
+    } finally {
+      ui.stop();
+    }
+  });
+
+  it.each([
+    { columns: 96, rows: 24, minPreviewRows: 5 },
+    { columns: 96, rows: 12, minPreviewRows: 5 },
+    { columns: 96, rows: 10, minPreviewRows: 5 },
+  ])(
+    'preserves Preview Output minimum height in short terminal ($columns×$rows)',
+    ({ columns, rows, minPreviewRows }) => {
+      const rendered = makeApp(
+        {
+          tasks: [runningSubagentTask()],
+          selectedTaskId: 'agent-sub12345',
+          tailOutput: 'line-1\nline-2\nline-3\nline-4',
+          availableModels: CATALOG,
+        },
+        rows,
+        columns,
+      ).render(columns);
+      const right = extractRightColumnLines(rendered, columns);
+      const previewRow = right.findIndex((line) => line.includes('─ Preview Output '));
+      expect(previewRow).toBeGreaterThanOrEqual(4);
+      const previewHeight = rows - 1 - previewRow;
+      expect(previewHeight).toBeGreaterThanOrEqual(minPreviewRows);
+      expect(computeDetailHeight(rows - 2, 20)).toBeLessThanOrEqual(rows - 2 - minPreviewRows);
+    },
+  );
+
+  it('recomputes Detail and Preview heights dynamically when switching between tasks with different field counts', async () => {
+    const shortBash = task({
+      taskId: 'bash-short111',
+      kind: 'process',
+      command: 'watch',
+      description: 'watch',
+      status: 'running',
+      pid: 0,
+      startedAt: Date.now() - 3 * 60_000,
+    });
+    const subagent = runningSubagentTask({
+      taskId: 'agent-mid22222',
+      startedAt: Date.now() - 2 * 60_000,
+    });
+    const wrappedTask = task({
+      taskId: 'bash-wrap3333',
+      kind: 'process',
+      status: 'running',
+      description:
+        'Long multi-line task description that wraps across multiple rows inside the Detail frame so its height expands up to the cap when selected in the task list',
+      command:
+        'node scripts/run-verification-suite.mjs --surface=tui --check-layout --check-scroll --verbose --strict',
+      pid: 8888,
+      startedAt: Date.now() - 60_000,
+    });
+
+    const vt = new VirtualTerminal(120, 40);
+    const ui = new TuiAltScreen(vt);
+    const tasks = [shortBash, subagent, wrappedTask];
+    let selectedId = shortBash.taskId;
+    const app = new TasksBrowserApp(
+      makeProps({
+        tasks,
+        selectedTaskId: selectedId,
+        tailOutput: 'tail-1\ntail-2\ntail-3',
+        availableModels: CATALOG,
+        onSelect: (nextId) => {
+          selectedId = nextId;
+          app.setProps(
+            makeProps({
+              tasks,
+              selectedTaskId: selectedId,
+              tailOutput: 'tail-1\ntail-2\ntail-3',
+              availableModels: CATALOG,
+            }),
+          );
+        },
+        requestRender: () => {
+          ui.requestRender();
+        },
+      }),
+      vt,
+    );
+    ui.setLayoutRoot(app);
+    ui.start();
+    ui.setFocus(app);
+    await vt.waitForRender();
+    try {
+      const previewRowAt = (): number =>
+        vt
+          .getViewport()
+          .map(strip)
+          .findIndex((line) => line.includes('─ Preview Output '));
+
+      const shortPreviewRow = previewRowAt();
+      expect(shortPreviewRow).toBe(7);
+
+      vt.sendInput('j');
+      await vt.waitForRender();
+      const agentPreviewRow = previewRowAt();
+      expect(agentPreviewRow).toBe(11);
+
+      vt.sendInput('j');
+      await vt.waitForRender();
+      const wrappedPreviewRow = previewRowAt();
+      expect(wrappedPreviewRow).toBeGreaterThan(agentPreviewRow);
+      expect(wrappedPreviewRow).toBeLessThanOrEqual(1 + Math.max(10, Math.floor(38 * 0.4)));
+
+      vt.sendInput('k');
+      await vt.waitForRender();
+      expect(previewRowAt()).toBe(11);
     } finally {
       ui.stop();
     }

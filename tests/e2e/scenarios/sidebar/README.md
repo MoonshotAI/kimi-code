@@ -8,7 +8,7 @@
 
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
-| `pinned-conversation-stays-separate-from-work-queued-in-another-session` | 切回置顶会话后，另一会话在后台继续处理排队输入。重启并再次切换后，两个会话只把各自的历史交给模型 | 延伸 #5663 的置顶与 #6042 的队列 | 契约。先等待另一会话的未读标记，再在置顶会话追问，核对重启后的置顶状态及两边实际请求 |
+| `pinned-conversation-stays-separate-from-work-queued-in-another-session` | 切回置顶会话后，另一会话在后台继续处理排队输入。重启并再次切换后，两个会话只把各自的历史交给模型 | 延伸 #5663 的置顶与 #6042 的队列 | 契约。先等待另一会话的未读标记，再在置顶会话追问，核对另一会话工作时侧栏显示正在工作、重启后的置顶状态及两边实际请求 |
 | `pinned-session-stays-pinned-on-another-web-port` | 置顶的会话在 Web 换了端口（新的浏览器源，本地存储是空的）之后仍然置顶，对话能接着聊 | #5663（侧栏整理和引导在各窗口间共享） | 契约。只在 Web 跑：只有 Web 的地址用户能改；Desktop 每次启动都换端口，已由 `restart()` 覆盖 |
 | `shortcuts-start-and-switch-conversations` | 用快捷键新建会话、切到相邻的会话、搜到更早的会话，追问接在打开的那个会话后面 | #6818 | 契约。只在 Desktop 跑：浏览器自己占用了新建和切换的按键，Web 上不提供。搜索的快捷键在 Web 上由用键盘搜索的场景覆盖（仅 macOS 的浏览器放行） |
 | `renamed-conversation-keeps-its-new-name` | 在侧栏双击改名，当前会话和别的会话都能改；重启后还是新名字，也能按新名字搜到，对话内容不变 | #6818 | 契约 |

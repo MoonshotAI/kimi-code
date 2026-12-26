@@ -92,7 +92,6 @@ import {
 import { ensureMainAgent } from '#/session/agentLifecycle/mainAgent';
 import { labelsFromAgentMeta } from '#/session/agentLifecycle/subagentMetadata';
 import {
-    ISessionEphemeralMcpServers,
     sessionEphemeralMcpServersSeed,
 } from '#/features/mcp/session/ephemeralMcpServers';
 import {
@@ -157,6 +156,7 @@ import {
     type CreateSessionOptions,
     type ForkSessionOptions,
     type MoveSessionOptions,
+    changesOpenSession,
     requestsDirs,
   type ResumeSessionOptions,
     type SessionArchivedEvent,
@@ -394,7 +394,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         ...oldHandle.accessor.get(ISessionProjectInfo).additionalDirs,
         ...oldHandle.accessor.get(ISessionAdditionalDirs).missing,
       ];
-      const mcpServers = { ...oldHandle.accessor.get(ISessionEphemeralMcpServers) };
+      const mcpServers = { ...oldHandle.accessor.get(ISessionMcpService).callerServers };
       const disabledMcpSources = [...oldHandle.accessor.get(ISessionDisabledMcpSources)];
       const hadMainAgent =
         oldMeta.agents?.[MAIN_AGENT_ID] !== undefined ||
@@ -553,7 +553,6 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         }
         const mainHandle = newAgents.handleOf(MAIN_AGENT_ID);
         if (mainHandle !== undefined) {
-          await mainHandle.accessor.get(IAgentChangeNotifierService).notifyAgentsMdChanges();
           mainHandle.accessor.get(IAgentLoopService).flushReminders();
         }
       }
@@ -1112,10 +1111,10 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
   ): Promise<ISessionScopeHandle | undefined> {
     const inflight = this.resuming.get(sessionId);
     if (inflight !== undefined) {
-      return requestsDirs(opts) ? inflight.then((handle) => this.requestDirs(handle, opts)) : inflight;
+      return changesOpenSession(opts) ? inflight.then((handle) => this.applyToOpenSession(handle, opts)) : inflight;
     }
     const live = this.sessions.get(sessionId);
-    if (live !== undefined) return this.requestDirs(live, opts);
+    if (live !== undefined) return this.applyToOpenSession(live, opts);
     this.resumeFailures.delete(sessionId);
     const promise = this.doResume(sessionId, source, opts)
       .catch((error: unknown) => {
@@ -1132,7 +1131,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     return promise;
   }
 
-  private async requestDirs(
+  private async applyToOpenSession(
     handle: ISessionScopeHandle | undefined,
     opts: ResumeSessionOptions | undefined,
   ): Promise<ISessionScopeHandle | undefined> {
@@ -1140,6 +1139,9 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       await handle.accessor
         .get(ISessionAdditionalDirs)
         .request(opts?.additionalDirs ?? [], opts?.additionalDirsMode ?? 'add');
+    }
+    if (opts?.mcpServers !== undefined) {
+      handle?.accessor.get(ISessionMcpService).replaceCallerServers(opts.mcpServers);
     }
     return handle;
   }
@@ -1421,6 +1423,17 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         opts.additionalDirs === undefined
           ? sourceMeta?.additionalDirs
           : await this.resolveForkDirs(sourceHandle, sourceMeta, opts.additionalDirs);
+
+      if (sourceMeta?.agents?.[MAIN_AGENT_ID] !== undefined) {
+        const mainScope = agentScopeOf(sessionScopeOf(this.handlerScope, sourceId), MAIN_AGENT_ID);
+        if (!(await this.storage.size(mainScope, AGENT_WIRE_RECORD_KEY))) {
+          throw new Error2(
+            ErrorCodes.INTERNAL,
+            `Session "${sourceId}" cannot be forked because its history file is missing or empty`,
+            { details: { sessionId: sourceId } },
+          );
+        }
+      }
 
       const pendingMainWork = historySnapshotAgentIds.size > 0
         ? { activeTurnId: activeTurnIds.get(MAIN_AGENT_ID), queuedPromptIds: queuedPromptIds.get(MAIN_AGENT_ID) ?? [] }
@@ -1771,7 +1784,11 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       } else if (entry.isFile) {
         fileWrites.push(
           (async () => {
-            const data = await this.hostFs.readBytes(sourcePath);
+            const data = await this.hostFs.readBytes(sourcePath).catch((error: unknown) => {
+              if (isMissingFileError(error) && entry.name !== AGENT_WIRE_RECORD_KEY) return undefined;
+              throw error;
+            });
+            if (data === undefined) return;
             await this.hostFs.mkdir(targetDir, { recursive: true });
             await this.hostFs.writeBytes(targetPath, data);
           })(),

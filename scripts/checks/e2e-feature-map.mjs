@@ -443,12 +443,12 @@ function sourceProblems(key, feature, name, { known, kinds, cli, verbs, run, con
   } else if (kind === 'verb') {
     claimedVerbs.add(value);
     const on = verbs.get(value);
-    const reach = Array.isArray(feature?.surfaces) ? feature.surfaces.map((surface) => (surface === 'cli' ? 'tui' : surface)) : [];
+    const reach = Array.isArray(feature?.surfaces) ? feature.surfaces.flatMap((surface) => (surface === 'cli' ? ['tui', 'print'] : [surface])) : [];
     if (!verbs.has(value)) problems.push(`${name}: source ${key} is not a verb in ${VERBS_FILE}; verb sources name the E2E verbs that exercise the feature`);
     else if (GENERIC_VERBS.has(value)) problems.push(`${name}: source ${key} is a generic verb that scenarios of every kind use, so it cannot tell whether a scenario exercises this feature; name a verb specific to it`);
     else if (on === undefined) problems.push(`${name}: cannot read the surfaces of the verb ${value} in ${VERBS_FILE}; its on must be SURFACES or a list of surface names`);
     else if (reach.length > 0 && !on.some((surface) => reach.includes(surface))) {
-      problems.push(`${name}: source ${key} names a verb that runs on ${on.join(', ')}, but surfaces lists ${feature.surfaces.join(', ')}; name a verb that runs on one of them (cli features run on tui in E2E)`);
+      problems.push(`${name}: source ${key} names a verb that runs on ${on.join(', ')}, but surfaces lists ${feature.surfaces.join(', ')}; name a verb that runs on one of them (cli features run on tui and print in E2E)`);
     }
   } else if (kind === 'setup') {
     problems.push(...setupProblems(key, value, name, run.setup, configSections));

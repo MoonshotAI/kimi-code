@@ -509,7 +509,8 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     const body = error.error as
       | { code?: unknown; message?: unknown; type?: unknown }
       | undefined;
-    const message = typeof body?.message === 'string' ? body.message : '';
+    const text: unknown = typeof body === 'string' ? body : body?.message;
+    const message = typeof text === 'string' ? text : '';
     const rawCode = error.code ?? body?.code;
     const code = typeof rawCode === 'string' && rawCode.length > 0 ? rawCode : undefined;
     const rawType = error.type ?? body?.type;

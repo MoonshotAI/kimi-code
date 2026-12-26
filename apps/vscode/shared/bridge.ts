@@ -167,7 +167,9 @@ function validateParams(method: RpcMethod, params: unknown): boolean {
         && isNonEmptyString(params["requestId"])
         && (params["response"] === "approve"
           || params["response"] === "approve_for_session"
-          || params["response"] === "reject");
+          || params["response"] === "reject")
+        && isOptionalType(params["selectedLabel"], "string")
+        && isOptionalType(params["feedback"], "string");
     case Methods.RespondQuestion:
       return isPlainObject(params)
         && isNonEmptyString(params["rpcRequestId"])

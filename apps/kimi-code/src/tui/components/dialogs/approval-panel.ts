@@ -35,15 +35,17 @@ import { isSettlingClick } from '#/tui/utils/terminal-focus';
 
 import {
   blankRow,
+  DECORATION,
   fadeUnlessFocused,
   indented,
   multiLine,
+  ONE_ROW,
   PointerPressTracker,
   showText,
   singleLine,
   span,
 } from './dialog-elements';
-import { KeyHints } from './key-hints';
+import { HintRow, KeyHints } from './key-hints';
 import {
   bindPanelKeys,
   DockInputSection,
@@ -238,11 +240,11 @@ function splitAnsiPrefixUnselectable(
       continue;
     }
     if (text.length <= remaining) {
-      out.push(span(text, { ...baseStyle, userSelect: 'none' }));
+      out.push(span(text, { ...baseStyle, ...DECORATION }));
       remaining -= text.length;
       continue;
     }
-    out.push(span(text.slice(0, remaining), { ...baseStyle, userSelect: 'none' }));
+    out.push(span(text.slice(0, remaining), { ...baseStyle, ...DECORATION }));
     const rest = text.slice(remaining);
     out.push(typeof node === 'string' ? rest : span(rest, baseStyle));
     remaining = 0;
@@ -265,6 +267,9 @@ function buildDisplayBlockElements(block: DisplayBlock): Box[] {
       const wrap = new Box();
       wrap.append(header);
       const bodyLines = rendered.slice(1);
+      const lastPlain = bodyLines.at(-1)?.replaceAll(ANSI_SGR_RE, '').trimStart() ?? '';
+      const hiddenChanges =
+        lastPlain.startsWith('… ') && lastPlain.includes('to expand)') ? bodyLines.pop() : undefined;
       if (bodyLines.length > 0) {
         const diffBlock = new TextBlock('');
         diffBlock.style.textWrap = 'nowrap';
@@ -272,11 +277,12 @@ function buildDisplayBlockElements(block: DisplayBlock): Box[] {
         bodyLines.forEach((ansiLine, index) => {
           const plain = ansiLine.replaceAll(ANSI_SGR_RE, '');
           const isMeta = plain.trimStart().startsWith('… ');
+          const nodes = spansFromAnsi(ansiLine);
           if (index > 0) {
             diffBlock.append(isMeta ? span('\n', { userSelect: 'none' }) : '\n');
           }
           if (isMeta) {
-            for (const part of spansFromAnsi(ansiLine)) {
+            for (const part of nodes) {
               if (typeof part === 'string') {
                 diffBlock.append(span(part, { userSelect: 'none' }));
               } else {
@@ -288,9 +294,12 @@ function buildDisplayBlockElements(block: DisplayBlock): Box[] {
           }
           const gutterMatch = /^(\s*\d+ )/.exec(plain);
           const gutterLen = gutterMatch?.[1]?.length ?? 0;
-          diffBlock.append(...splitAnsiPrefixUnselectable(spansFromAnsi(ansiLine), gutterLen));
+          diffBlock.append(...splitAnsiPrefixUnselectable(nodes, gutterLen));
         });
         wrap.append(diffBlock);
+      }
+      if (hiddenChanges !== undefined) {
+        wrap.append(new HintRow(ONE_ROW, {}, ...spansFromAnsi(hiddenChanges)).element);
       }
       out.push(wrap);
       return out;
@@ -310,7 +319,7 @@ function buildDisplayBlockElements(block: DisplayBlock): Box[] {
           codeBlock.append(
             span(`${String(index + 1).padStart(4)}  `, {
               color: themeColor('diffGutter'),
-              userSelect: 'none',
+              ...DECORATION,
             }),
             ...spansFromAnsi(codeLine),
           );
@@ -320,13 +329,11 @@ function buildDisplayBlockElements(block: DisplayBlock): Box[] {
       const remaining = allLines.length - shown.length;
       if (remaining > 0) {
         wrap.append(
-          indented(
-            5,
-            multiLine(
-              `… ${String(remaining)} more line${remaining > 1 ? 's' : ''} hidden (ctrl+e to preview)`,
-              { color: themeColor('textDim'), userSelect: 'none' },
-            ),
-          ),
+          new HintRow(
+            { color: themeColor('textDim') },
+            { paddingLeft: 5 },
+            `… ${String(remaining)} more line${remaining > 1 ? 's' : ''} hidden (ctrl+e to preview)`,
+          ).element,
         );
       }
       return [wrap];
@@ -348,7 +355,7 @@ function buildDisplayBlockElements(block: DisplayBlock): Box[] {
         const marker = singleLine(idx === 0 ? '$ ' : '· ', {
           color: themeColor(idx === 0 ? 'accent' : 'textDim'),
           flexShrink: 0,
-          userSelect: 'none',
+          ...DECORATION,
         });
         const cmdText = new TextBlock(cmdLine);
         Object.assign(cmdText.style, {
@@ -636,15 +643,16 @@ export class ApprovalPanelComponent extends DockInputSection<ApprovalDomElements
       this.buildChoiceDom(choice, index),
     );
     const choices = new Box();
+    choices.style.userSelect = 'none';
     choices.append(...options.map((entry) => entry.container));
     const descSpacer = blankRow();
     const descLines = Array.from({ length: DESCRIPTION_AREA_MAX_ROWS }, () =>
       singleLine('', { color: themeColor('text'), height: 1 }),
     );
     const descArea = new Box();
-    descArea.style.paddingLeft = 2;
+    Object.assign(descArea.style, { paddingLeft: 2, userSelect: 'none' });
     descArea.append(...descLines);
-    const hint = new KeyHints('textDim', { paddingLeft: 2, flexShrink: 0, userSelect: 'none' });
+    const hint = new KeyHints('textDim', { paddingLeft: 2, flexShrink: 0 });
     foot.append(
       blankRow(),
       choices,
@@ -683,7 +691,7 @@ export class ApprovalPanelComponent extends DockInputSection<ApprovalDomElements
     const { tool_name: toolName, environment, subagent, description } = this.request.data;
     const title = singleLine('');
     title.append(
-      span('▶ ', { color: themeColor('borderFocus'), bold: true, userSelect: 'none' }),
+      span('▶ ', { color: themeColor('borderFocus'), bold: true, ...DECORATION }),
       span(headerFor(toolName), { color: themeColor('borderFocus'), bold: true }),
     );
     if (environment !== undefined) {
@@ -701,9 +709,9 @@ export class ApprovalPanelComponent extends DockInputSection<ApprovalDomElements
 
   private buildChoiceDom(choice: ApprovalPanelChoice, index: number): ApprovalOptionDom {
     const number = `${String(index + 1)}. `;
-    const pointer = span('  ', { color: themeColor('accent'), bold: true, userSelect: 'none' });
+    const pointer = span('  ', { color: themeColor('accent'), bold: true });
     const label = new Span();
-    label.append(span(number, { userSelect: 'none' }), choice.label);
+    label.append(number, choice.label);
     const choiceLine = singleLine('');
     choiceLine.append(pointer, label);
     const normalRow = indented(2, choiceLine);
@@ -723,7 +731,6 @@ export class ApprovalPanelComponent extends DockInputSection<ApprovalDomElements
         color: themeColor('accent'),
         bold: true,
         flexShrink: 0,
-        userSelect: 'none',
       }),
     );
     focusOnPress(feedbackRow, this.feedback.element());

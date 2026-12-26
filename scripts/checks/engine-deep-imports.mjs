@@ -12,7 +12,8 @@ const CHECK_FILE = 'scripts/checks/engine-deep-imports.mjs';
 const BASELINE_FILE = 'scripts/checks/baselines/engine-deep-imports.json';
 const ENGINE = '@moonshot-ai/agent-core-v2';
 const ENGINE_DIR = 'packages/agent-core-v2/';
-const DECLARED_ENTRIES = new Set(['remote', 'remote/server', 'package.json']);
+const DECLARED_ENTRIES = new Set(['remote', 'remote/server', 'package.json', 'protocol']);
+const DECLARED_PREFIXES = ['protocol/'];
 const SCAN_PREFIXES = ['apps/', 'packages/'];
 const SOURCE_FILE = /\.(?:[cm]?[jt]sx?|vue)$/;
 const TEST_FILE = /(?:^|\/)(?:test|tests|e2e|__tests__|__mocks__)\/|\.(?:test|spec|e2e)\.[cm]?[jt]sx?$/;
@@ -31,7 +32,8 @@ export function isCheckedFile(file) {
 
 export function isDeepImport(specifier) {
   if (!specifier.startsWith(`${ENGINE}/`)) return false;
-  return !DECLARED_ENTRIES.has(specifier.slice(ENGINE.length + 1));
+  const entry = specifier.slice(ENGINE.length + 1);
+  return !DECLARED_ENTRIES.has(entry) && !DECLARED_PREFIXES.some((prefix) => entry.startsWith(prefix));
 }
 
 export function hostOfFile(file) {

@@ -2,7 +2,14 @@ import { truncateToWidth } from '@moonshot-ai/pi-tui';
 import { Box, DOM_ELEMENT, type DomComponent, type Span, themeColor } from '@moonshot-ai/pi-tui/dom';
 import type { GoalChange } from '@moonshot-ai/kimi-code-sdk';
 
-import { indented, multiLine, singleLine, span } from '#/tui/components/dialogs/dialog-elements';
+import {
+  DECORATION,
+  indented,
+  multiLine,
+  singleLine,
+  span,
+} from '#/tui/components/dialogs/dialog-elements';
+import { inlineHint } from '#/tui/components/dialogs/key-hints';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
 import type { ColorToken } from '#/tui/theme';
@@ -43,21 +50,23 @@ export class GoalMarkerComponent extends Box implements DomComponent {
     this.expandable = options.expandable ?? true;
     this.indent = options.indent ?? HEAD_INDENT;
     this.leadingBlank = options.leadingBlank ?? false;
-    this.hint = span(' ', { userSelect: 'none' });
+    this.hint = inlineHint(' ');
     this.hint.append(span(EXPAND_HINT, { color: themeColor('textMuted') }));
     const head = singleLine('');
     head.append(
-      span(this.marker, { color: themeColor(accentToken), userSelect: 'none' }),
-      span(' ', { userSelect: 'none' }),
+      span(this.marker, { color: themeColor(accentToken), ...DECORATION }),
+      span(' ', DECORATION),
       span(headline, { color: themeColor(this.textToken) }),
       this.hint,
     );
+    const headRow = indented(this.indent.length, head);
+    if (this.expandable) headRow.style.userSelect = 'none';
     this.detailRow = indented(
       DETAIL_INDENT.length,
       multiLine(collapseWhitespace(detail ?? ''), { color: themeColor('textDim') }),
     );
     this.style.paddingTop = this.leadingBlank ? 1 : 0;
-    this.append(indented(this.indent.length, head), this.detailRow);
+    this.append(headRow, this.detailRow);
     this.showExpansion();
   }
 

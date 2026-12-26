@@ -10,6 +10,7 @@ import {
   type SpanStyle,
 } from '@moonshot-ai/pi-tui/dom';
 
+import { DECORATION } from '#/tui/components/dialogs/dialog-elements';
 import { RESULT_PREVIEW_LINES } from '#/tui/constant/rendering';
 import { currentTheme } from '#/tui/theme';
 import type { ToolCallBlockData, ToolResultBlockData } from '#/tui/types';
@@ -228,26 +229,6 @@ export function createToolCardFrame(...headerChildren: Element[]): ToolCardFrame
   return { root, headerRow, bodyBox };
 }
 
-export function buildTreeBranchRow(
-  branchPrefix: string,
-  branchWidth: number,
-  nodes: readonly (Span | string)[],
-): Box {
-  const row = new Box();
-  Object.assign(row.style, { paddingLeft: 2, flexDirection: 'row' });
-  const branchBlock = new TextBlock(branchPrefix);
-  Object.assign(branchBlock.style, {
-    width: branchWidth,
-    flexShrink: 0,
-    userSelect: 'none',
-  });
-  const contentBlock = new TextBlock();
-  Object.assign(contentBlock.style, { flexGrow: 1, flexBasis: 0 });
-  contentBlock.append(...nodes);
-  row.append(branchBlock, contentBlock);
-  return row;
-}
-
 export class ToolTextComponent extends CloneableDomBox {
   private readonly text: Text;
 
@@ -294,7 +275,7 @@ export class ToolTextComponent extends CloneableDomBox {
     Object.assign(prefixBlock.style, {
       width: prefix.width,
       flexShrink: 0,
-      userSelect: 'none',
+      ...DECORATION,
     });
     prefixBlock.append(...prefix.build());
     const bodyBlock = new TextBlock();

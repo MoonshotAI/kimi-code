@@ -249,7 +249,12 @@ vi.mock('electron', () => {
     shell: { openExternal: vi.fn() },
   };
 });
-vi.mock('../../../src/main/server/connect', () => ({ connect: mocks.connect, showWhenServerStalls: vi.fn() }));
+vi.mock('../../../src/main/server/connect', () => ({
+  connect: mocks.connect,
+  isRendererSettled: () => true,
+  onRendererSettled: vi.fn(),
+  showWhenServerStalls: vi.fn(),
+}));
 vi.mock('../../../src/main/browser/downloads', () => ({ installDownloadHandler: mocks.installDownloadHandler }));
 vi.mock('../../../src/main/shell/external-links', () => ({ installExternalLinkGuard: mocks.installExternalLinkGuard }));
 vi.mock('../../../src/main/app/permissions', () => ({ installPermissionHandler: mocks.installPermissionHandler }));

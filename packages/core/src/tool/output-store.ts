@@ -224,7 +224,11 @@ export class ExternalFileBody extends FileBody {
       stopped: false,
     };
     follower.timer = setInterval(() => {
-      void this.pump(follower, false).catch(() => {});
+      if (this.followersClosed) {
+        if (!follower.pumping) void this.finishFollower(follower);
+      } else {
+        void this.pump(follower, false).catch(() => {});
+      }
     }, FOLLOW_INTERVAL_MS);
     follower.timer.unref?.();
     this.followers.add(follower);
@@ -242,14 +246,19 @@ export class ExternalFileBody extends FileBody {
 
   override async close(): Promise<void> {
     this.followersClosed = true;
-    const active = [...this.followers];
-    for (const follower of active) {
-      if (follower.timer !== undefined) clearInterval(follower.timer);
-    }
-    await Promise.all(active.map(async (follower) => {
-      await this.pump(follower, true).catch(() => {});
+    await Promise.all([...this.followers].map(follower => this.finishFollower(follower)));
+  }
+
+  private async finishFollower(follower: FileFollower): Promise<void> {
+    if (follower.stopped) return;
+    try {
+      await this.pump(follower, true);
+      if (follower.offset === undefined) return;
+    } catch {
       this.stopFollower(follower);
-    }));
+      return;
+    }
+    this.stopFollower(follower);
   }
 
   private stopFollower(follower: FileFollower): void {
@@ -264,7 +273,7 @@ export class ExternalFileBody extends FileBody {
 
   private async pump(follower: FileFollower, flushDecoder: boolean, force = false): Promise<void> {
     if (follower.stopped) return;
-    if (follower.pumping !== undefined) {
+    while (follower.pumping !== undefined) {
       await follower.pumping;
       if (follower.stopped || (!force && !flushDecoder)) return;
     }
@@ -277,7 +286,12 @@ export class ExternalFileBody extends FileBody {
       }
       if (follower.file === undefined) {
         try {
-          follower.file = await openFile(this.path, 'r');
+          const file = await openFile(this.path, 'r');
+          if (follower.stopped) {
+            await file.close();
+            return;
+          }
+          follower.file = file;
         } catch (error) {
           if (isMissingFile(error)) return;
           throw error;
@@ -287,6 +301,7 @@ export class ExternalFileBody extends FileBody {
       for (;;) {
         if (follower.stopped) return;
         const { size } = await file.stat();
+        if (follower.stopped) return;
         if (size < follower.offset) {
           follower.offset = 0;
           follower.emitOffset = 0;
@@ -295,6 +310,7 @@ export class ExternalFileBody extends FileBody {
         const length = Math.min(size - follower.offset, FOLLOW_CHUNK_BYTES);
         const buffer = Buffer.alloc(length);
         const { bytesRead } = await file.read(buffer, 0, length, follower.offset);
+        if (follower.stopped) return;
         if (bytesRead === 0) break;
         follower.offset += bytesRead;
         const text = follower.decoder.write(buffer.subarray(0, bytesRead));
@@ -431,12 +447,14 @@ class OutputHandle implements ToolOutput {
     if (this.closing !== undefined) return this.closing;
     const writer = this.writer;
     this.writer = false;
+    const handoff = writer && this.body instanceof FileBody && !(this.body instanceof ExternalFileBody);
+    if (handoff) this.body.releaseWriter();
     this.closing = (async () => {
       try {
         await this.flush();
         await this.body.close();
       } finally {
-        if (writer) this.body.releaseWriter();
+        if (writer && !handoff) this.body.releaseWriter();
       }
     })();
     return this.closing;

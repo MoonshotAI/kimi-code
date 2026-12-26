@@ -22,6 +22,8 @@ import { AgentBlobServiceImpl } from '#/agent/blob/agentBlobServiceImpl';
 import { type AgentCommandInfo, IAgentCommandService } from '#/agent/command/agentCommand';
 import type { AgentContextData, ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
+import { AgentReminderService, IAgentReminderService } from '#/features/reminder/reminderService';
+import type { ReminderFold, ReminderRegistration, StateReminderCompute } from '#/features/reminder/types';
 import { IAgentEnvironmentBindingSeed, IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import type {
     LoopNotifyMessage,
@@ -486,7 +488,29 @@ export type TestAgentContext = AgentTestContext;
 
 export type { TestModelEndpoint } from './model-endpoint';
 
+const SP_CONTEXT_REMINDER_VARIANTS = new Set([
+  'environment_snapshot',
+  'workspace_dirs',
+  'agents_md_context',
+  'skills_catalog',
+  'plugin_instructions',
+]);
+
+class FilteringAgentReminderService extends AgentReminderService {
+  override registerState<S = unknown>(
+    variant: string,
+    fold: ReminderFold<S>,
+    compute: StateReminderCompute<S>,
+  ): ReminderRegistration {
+    if (SP_CONTEXT_REMINDER_VARIANTS.has(variant)) {
+      return { dispose: () => {} };
+    }
+    return super.registerState(variant, fold, compute);
+  }
+}
+
 export interface TestAgentOptions {
+  readonly enableSpContextReminders?: boolean;
   readonly model?: TestModelEndpoint;
   readonly providerCatalog?: TestModelProviderOptions | undefined;
   readonly telemetry?: ITelemetryService | undefined;
@@ -926,6 +950,14 @@ function normalizeTestAgentInputs(inputs: readonly TestAgentInput[]): {
       overrides.push(input);
     }
   }
+  if (options.enableSpContextReminders !== true) {
+    overrides.push(
+      agentService(
+        IAgentReminderService,
+        new SyncDescriptor(FilteringAgentReminderService),
+      ),
+    );
+  }
   return { options, overrides };
 }
 
@@ -1131,6 +1163,10 @@ class PersistenceAppendLogStore implements IAppendLogStore {
 
   externallyModified(): boolean {
     return false;
+  }
+
+  unflushedCount(): number {
+    return 0;
   }
 
   bindWriteGuard(): IDisposable {
@@ -2670,7 +2706,7 @@ export class AgentTestContext {
     const env = this.root.accessor.get(IHostEnvironment);
     const bootstrapService = this.root.accessor.get(IBootstrapService);
     const cwd = this.cwd;
-    let current: LoadedAgentsMd = { content: '', warning: undefined, paths: [], files: new Map() };
+    let current: LoadedAgentsMd = { content: '', warning: undefined, paths: [], files: new Map(), personal: { content: '', paths: [] } };
     return {
       _serviceBrand: undefined,
       get ready(): Promise<void> {

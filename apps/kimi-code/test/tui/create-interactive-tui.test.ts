@@ -4,6 +4,7 @@ import {
   TuiDomScreen,
   TuiMainScreen,
   type Component,
+  type TuiAltScreenOptions,
   type TuiDomScreenOptions,
   type TuiMode,
 } from '@moonshot-ai/pi-tui';
@@ -14,7 +15,7 @@ import { CLICK_GUARD_MS } from '#/tui/constant/terminal';
 import { createInteractiveTui, TuiRendererSession, type ActiveTuiRenderer } from '#/tui/tui-renderer';
 import { openUrl } from '#/utils/open-url';
 
-const hostOptions = vi.hoisted(() => new WeakMap<object, TuiDomScreenOptions>());
+const hostOptions = vi.hoisted(() => new WeakMap<object, TuiDomScreenOptions & TuiAltScreenOptions>());
 const clipboardText = vi.hoisted(() => ({
   copyTextToClipboard: vi.fn<(text: string) => Promise<'native' | 'osc52'>>(async () => 'osc52'),
 }));
@@ -90,12 +91,12 @@ describe('createInteractiveTui', () => {
       'onRightClickPaste',
       'openUrl',
       'refocusMouseGuardMs',
-      'scrollToEndIndicator',
+      ...(tuiDom ? [] : ['scrollToEndIndicator']),
       'wheelScrollLines',
     ]);
     expect(options?.colorMode).toBe(tuiDom ? ['none', '16color', '256color', 'truecolor'][chalk.level] : undefined);
     expect(options).toMatchObject({ openUrl, refocusMouseGuardMs: CLICK_GUARD_MS, copyOnSelect: false, wheelScrollLines: 'auto' });
-    expect(options?.scrollToEndIndicator?.()).toContain('↓ Jump to bottom');
+    expect(options?.scrollToEndIndicator?.().includes('↓ Jump to bottom') ?? false).toBe(!tuiDom);
     await expect(options?.copySelection?.('selected text')).resolves.toBe('Copied via terminal');
     expect(clipboardText.copyTextToClipboard).toHaveBeenLastCalledWith('selected text');
 

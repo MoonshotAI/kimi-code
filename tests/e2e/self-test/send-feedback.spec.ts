@@ -2,6 +2,7 @@ import { say } from '@moonshot-ai/testkit/model';
 
 import { expect, selfTest } from '../support/scenario';
 
+const FIRST_RECEIPT = 'Feedback submitted · ID 1';
 const PICTURE = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC', 'base64');
 
 selfTest('sendFeedback', {
@@ -21,6 +22,22 @@ selfTest('sendFeedback', {
         expect(plain?.body).toMatchObject({ content: 'The answer was fine.' });
         expect(plain?.uploads).toEqual([]);
         expect(withConversation?.body).toMatchObject({ content: 'Please look at this conversation.' });
+      },
+    },
+    'finds the receipt of the second feedback when the first receipt goes away while the service is still answering': {
+      kimiAccount: true,
+      run: async ({ product, model, kimi }) => {
+        model.script(say('Here is the answer.'));
+        await product.send('Answer something.');
+        await product.waitIdle();
+        await product.expectReply('Here is the answer.');
+        await product.signIn();
+        await product.sendFeedback('The first feedback.');
+        await product.expectNotice(FIRST_RECEIPT);
+        const firstReceiptShown = (): Promise<boolean> => product.expectNotice(FIRST_RECEIPT).then(() => true, () => false);
+        const second = kimi.holdNext('feedback');
+        await Promise.all([product.sendFeedback('The second feedback.'), second.reached().then(() => expect.poll(firstReceiptShown, { timeout: 20_000 }).toBe(false)).finally(() => { second.release(); })]);
+        expect(kimi.feedback().map((record) => record.body['content'])).toEqual(['The first feedback.', 'The second feedback.']);
       },
     },
     'picks an image in the dialog and submits it with the feedback': {

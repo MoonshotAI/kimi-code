@@ -43,6 +43,14 @@
       "types": "./src/remote/server/index.ts",
       "default": "./src/remote/server/index.ts"
     },
+    "./protocol": {
+      "types": "./src/kap/protocol/index.ts",
+      "default": "./src/kap/protocol/index.ts"
+    },
+    "./protocol/*": {
+      "types": "./src/kap/protocol/*.ts",
+      "default": "./src/kap/protocol/*.ts"
+    },
     "./package.json": {
       "types": "./package.json",
       "default": "./package.json"

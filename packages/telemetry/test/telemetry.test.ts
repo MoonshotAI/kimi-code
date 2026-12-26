@@ -1406,6 +1406,41 @@ describe('telemetry bootstrap', () => {
     expect(() => statSync(spool)).toThrow();
   });
 
+  it('replays disk events only once the caller is ready', async () => {
+    const homeDir = await tempHome();
+    const telemetryDir = join(homeDir, 'telemetry');
+    mkdirSync(telemetryDir, { recursive: true });
+    const spool = join(telemetryDir, 'failed_later.jsonl');
+    writeFileSync(spool, `${JSON.stringify(sampleEvent('from_disk'))}\n`);
+    const fetchImpl = vi.fn(async () => new Response('', { status: 200 }));
+    vi.stubGlobal('fetch', fetchImpl);
+    let becomeReady = (): void => {};
+    const ready = new Promise<void>((resolve) => {
+      becomeReady = resolve;
+    });
+
+    initializeTelemetry({
+      homeDir,
+      deviceId: 'dev',
+      appName: 'kimi-code-cli',
+      version: '1.2.3',
+      endpoint: 'https://mock.test/events',
+      resendSavedEventsAfter: ready,
+    });
+    track('sent_first');
+    await flushTelemetry();
+
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(statSync(spool).isFile()).toBe(true);
+
+    becomeReady();
+    await vi.waitFor(() => {
+      expect(() => statSync(spool)).toThrow();
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    await shutdownTelemetry();
+  });
+
   it('queues singleton track calls before initialization, then flushes after bootstrap', async () => {
     const fetchImpl = vi.fn(async () => new Response('', { status: 200 }));
     vi.stubGlobal('fetch', fetchImpl);

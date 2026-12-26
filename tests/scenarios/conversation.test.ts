@@ -983,7 +983,7 @@ describe('conversation over KAP', () => {
     expect(await kap.turns(session.id)).toHaveLength(2);
   });
 
-  test('tells a resumed session about a project folder added while it was closed, with its skills and skill root', async ({ kap, model }) => {
+  test('tells a resumed session about a project folder added while it was closed, with its skills', async ({ kap, model }) => {
     const app = join(kap.home.workspace, 'app');
     const lib = join(kap.home.workspace, 'lib');
     for (const dir of [app, lib]) await mkdir(join(dir, '.git'), { recursive: true });
@@ -1004,13 +1004,14 @@ describe('conversation over KAP', () => {
     const libRoot = await realpath(join(lib, '.agents', 'skills'));
     expect(model.request(0).view.system).not.toContain(slashPathOf(libRoot));
     const reminders = model.request(1).remindersSinceReply;
-    const skillListings = reminders.filter((text) => text.includes('The skill catalog changed'));
-    const dirChanges = reminders.filter((text) => text.includes('Project directory configuration changed.'));
+    const libRealPath = slashPathOf(await realpath(lib));
+    const skillListings = reminders.filter((text) => text.includes('- lib-helper:'));
     expect(skillListings).toHaveLength(1);
-    expect(dirChanges).toHaveLength(1);
     expect(skillListings[0]).toContain('- lib-helper: Helps with the lib folder');
-    expect(skillListings[0]).toContain(`- \`${slashPathOf(libRoot)}\``);
-    expect(dirChanges[0]).toContain(`Added directories: ${slashPathOf(await realpath(lib))}.`);
+    expect(skillListings[0]).toContain(`Workspace: ${libRealPath}`);
+    const dirChanges = reminders.filter((text) => text.includes('Project directory configuration changed.'));
+    expect(dirChanges).toHaveLength(1);
+    expect(dirChanges[0]).toContain(`Added directories: ${libRealPath}.`);
   });
 
   test('routes subagent requests to their own lane', async ({ kap, model }) => {

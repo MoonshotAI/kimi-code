@@ -1,6 +1,7 @@
 import { mkdtempSync } from 'node:fs';
 import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { useFileWatching } from '@moonshot-ai/testkit/vitest/preset';
 import { join } from 'pathe';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -28,6 +29,8 @@ import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { stubHostEnvironment } from '../../stubs';
 import { stubConfigService } from '../../app/config/stubs';
 import { ProjectTrustStore } from '#/project/projectTrust/projectTrustStore';
+
+useFileWatching();
 
 const noopLog = {
   error: () => {},

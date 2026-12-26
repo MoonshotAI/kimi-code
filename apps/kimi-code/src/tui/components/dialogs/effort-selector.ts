@@ -21,6 +21,7 @@ import { isSettlingClick } from '#/tui/utils/terminal-focus';
 
 import {
   blankRow,
+  DECORATION,
   ElementDialog,
   fadeUnlessFocused,
   indented,
@@ -185,8 +186,8 @@ export class EffortSelectorComponent extends ElementDialog<EffortElements> {
 
   protected createElements(): EffortElements {
     const segments = this.opts.efforts.map((effort) => {
-      const open = span('', { userSelect: 'none' });
-      const close = span('', { userSelect: 'none' });
+      const open = span('', DECORATION);
+      const close = span('', DECORATION);
       const whole = new Span();
       whole.append(open, effortLabel(effort), close);
       return { whole, open, close };

@@ -1,7 +1,8 @@
 import { truncateToWidth, visibleWidth } from '@moonshot-ai/pi-tui';
 import { Box, DOM_ELEMENT, type DomComponent, themeColor } from '@moonshot-ai/pi-tui/dom';
 
-import { blankRow, singleLine } from '#/tui/components/dialogs/dialog-elements';
+import { blankRow, ONE_ROW, singleLine } from '#/tui/components/dialogs/dialog-elements';
+import { HintRow } from '#/tui/components/dialogs/key-hints';
 import { currentTheme } from '#/tui/theme';
 
 export interface DeviceCodeBoxParams {
@@ -45,7 +46,7 @@ export class DeviceCodeBoxComponent extends Box implements DomComponent {
       codeRow,
     );
     if (hint !== undefined && hint.length > 0) {
-      frame.append(blankRow(), singleLine(hint, { color: themeColor('textDim') }));
+      frame.append(blankRow(), new HintRow({ ...ONE_ROW, color: themeColor('textDim') }, {}, hint).element);
     }
     Object.assign(this.style, { paddingTop: 1, paddingBottom: 1 });
     this.append(frame);

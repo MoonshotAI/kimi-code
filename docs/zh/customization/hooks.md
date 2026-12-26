@@ -114,27 +114,29 @@ Hook 命令始终在运行 Kimi Code 的机器上执行，工作目录是当前�
 | 字段 | 适用事件 | 作用 |
 | --- | --- | --- |
 | `permissionDecision` / `permissionDecisionReason` | 可阻断事件 | `"deny"` 等价于退出码 `2` 的阻断 |
-| `additionalContext` | `SessionStart`、`UserPromptSubmit` | 把一段文本注入模型上下文；模型可见，但不会作为消息显示在界面里 |
+| `additionalContext` | `SessionStart`、`UserPromptSubmit`、`PostToolBatch` | 把一段文本注入模型上下文；模型可见，但不会作为消息显示在界面里 |
 | `updatedInput` | `PreToolUse` | 完整替换本次工具调用的入参对象（不是合并）；schema 校验、路径/计划守卫与权限审批都基于替换后的入参 |
 | `updatedToolOutput` | `PostToolUse` | 替换工具结果，取字符串或内容块数组；模型和界面看到的都是替换后的内容 |
+| `appendToolOutput` | `PostToolUse` | 在原始工具输出（或 `updatedToolOutput`）末尾按序换行追加文本，不会丢弃 `tool_output` 2,000 字符预览之外的原始输出；整体仍受引擎工具结果 50,000 字符总上限约束 |
 
-同一事件命中多条 hook 时按配置顺序归并：阻断优先；`updatedInput` / `updatedToolOutput` 取最后一条有效改写；`additionalContext` 按顺序拼接。改写值不合法（如 `updatedInput` 不是对象）不会被静默忽略：`PreToolUse` 会阻断该次调用并说明原因，`PostToolUse` 保留原结果并显示一次 hook 警告。
+同一事件命中多条 hook 时按配置顺序归并：阻断优先；`updatedInput` / `updatedToolOutput` 取最后一条有效改写；`appendToolOutput` 与 `additionalContext` 按顺序拼接。改写值不合法（如 `updatedInput` 不是对象）不会被静默忽略：`PreToolUse` 会阻断该次调用并说明原因，`PostToolUse` 保留原结果并显示一次 hook 警告。
 
 ::: info 说明
-只有**可阻断事件**（`PreToolUse`、`Stop`、`UserPromptSubmit`）的返回值会阻断主流程。`PostToolUse` 不能阻断，但会用 `updatedToolOutput` 替换工具结果，因此 CLI 会等它执行完。其余事件属于**观察型事件**：触发后即发即忘，不管脚本返回什么，主流程都不会改变。
+只有**可阻断事件**（`PreToolUse`、`Stop`、`UserPromptSubmit`）的返回值会阻断主流程。`PostToolUse` 不能阻断，但可通过 `updatedToolOutput` 或 `appendToolOutput` 改写工具结果，因此 CLI 会等它执行完；`PostToolBatch` 在当前步工具批次结束后触发，CLI 有界阻塞等待（上限 5 秒）并收集 `additionalContext` 注入下一轮上下文。其余事件属于**观察型事件**：触发后即发即忘，不管脚本返回什么，主流程都不会改变。
 :::
 
 ## 事件一览
 
 | 事件 | Matcher 匹配的是 | 会触发阻断？ | 说明 |
 | --- | --- | --- | --- |
-| `UserPromptSubmit` | 用户提交的文本内容 | ✓ | 用户发送消息时触发，包括用 Steer 注入正在运行的回合的消息（此时 payload 的 `is_steer` 为 `true`，脚本返回前消息留在队列中）；返回文本会附加到上下文；阻断后这条消息不会发给模型，正在运行的回合会继续 |
+| `UserPromptSubmit` | 用户提交的文本内容 | ✓ | 用户发送消息时触发，包括用 Steer 注入正在运行的回合的消息（此时 payload 的 `is_steer` 为 `true`，脚本返回前消息不会发给模型）；返回文本会附加到上下文；阻断后这条消息不会发给模型，正在运行的回合会继续 |
 | `UserPromptQueued` | 排队消息的文本内容 | — | 上一回合仍在运行、新消息进入队列时触发；payload 含 `prompt_id`、`prompt`、`queue_length` |
 | `PreToolUse` | 工具名 | ✓ | 工具调用前、权限检查前触发；阻断后工具不会执行；可用 `updatedInput` 替换工具入参 |
 | `Stop` | 空字符串 | ✓ | 回合完成后触发；payload 含 `turn_id`、`step`、`first_step_of_turn`、`finish_reason`、`usage`（最后一个 step 的 token 用量）、`response_text`（本回合最终回答文本，无文本时为 `null`）、`transcript_path`（会话 transcript 文件路径）和 `stop_hook_active`（是否为 Stop 续跑回合）；阻断后追加一条消息并开启新的续跑回合；续跑回合也会触发 Stop（此时 `stop_hook_active` 为 `true`），但其阻断会被忽略以防死循环 |
 | `TurnStarted` | 回合来源类型（如 `user`、`task`、`system_trigger`） | — | 新回合开始时触发；payload 含 `turn_id`、`origin_kind`、`origin_name`、`prompt` |
-| `PostToolUse` | 工具名 | — | 工具成功执行后触发；可用 `updatedToolOutput` 替换工具结果，CLI 会等待脚本执行完 |
+| `PostToolUse` | 工具名 | — | 工具成功执行后触发；payload 中的 `tool_output` 为前 2,000 字符预览；可用 `updatedToolOutput` 替换或用 `appendToolOutput` 在完整输出末尾追加内容，CLI 会等待脚本执行完 |
 | `PostToolUseFailure` | 工具名 | — | 工具失败或被阻断后触发 |
+| `PostToolBatch` | 逗号拼接的本步工具名列表 | — | 单步内整批工具调用全部完成后触发；payload 含 `turn_id`、`step`、`tool_names`、`tools`（每项含 `tool_call_id`、`tool_name`、`is_error`）；CLI 有界等待最多 5 秒，返回 `additionalContext` 可向下一轮注入上下文 |
 | `PermissionRequest` | 工具名 | — | 即将等待用户审批前触发 |
 | `PermissionResult` | 工具名 | — | 审批结束后触发 |
 | `SessionStart` | `startup` 或 `resume` | — | 新会话启动或历史会话恢复后触发；payload 含 `source`、`model`、`profile`；返回 `additionalContext` 可向模型注入会话背景（对用户不显示） |

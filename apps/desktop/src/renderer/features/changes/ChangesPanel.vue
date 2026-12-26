@@ -277,8 +277,12 @@ function diffKeyOf(path: string): string {
 const heldDiff = shallowRef<{ key: string; diff: ChangesFileDiffState | undefined } | null>(null);
 
 function diffFor(path: string): ChangesFileDiffState | undefined {
-  const key = diffKeyOf(path);
+  const key = cardDiffKey(path);
   return heldDiff.value?.key === key ? heldDiff.value.diff : store.diffOf(key);
+}
+
+function cardDiffKey(path: string): string {
+  return store.previousDiffKeyOf(viewKey.value, path) ?? diffKeyOf(path);
 }
 
 const PROBE_INTERVAL_MS = 1500;
@@ -977,7 +981,8 @@ onBeforeUnmount(() => {
                 :staging-scope="stagingScope"
                 :fixed-context="olderHost"
                 :current="currentPath === file.path"
-                :revealed="store.revealedLinesOf(diffKeyOf(file.path))"
+                :revealed="store.revealedLinesOf(cardDiffKey(file.path))"
+                :shows-previous-base="store.previousDiffKeyOf(viewKey, file.path) !== undefined"
                 :comment-target="commentOnFile(file.path)?.target"
                 :comment-pick="commentOnFile(file.path)?.pick"
                 :comment-draft="commentDraft"

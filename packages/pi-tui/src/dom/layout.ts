@@ -5,6 +5,7 @@ import {
 	type BoxStyle,
 	bordersOf,
 	type CanvasHooks,
+	dispatchEvent,
 	type Element,
 	EMPTY_RECT,
 	ensureExtras,
@@ -18,6 +19,7 @@ import {
 	layoutSymbol,
 	NO_DIRTY_CHILD,
 	NOT_MEASURED,
+	queueResizeCheck,
 	PlacedRect,
 	type Rect,
 	requestFocusReveal,
@@ -30,6 +32,8 @@ import {
 	topLayerHooksOf,
 	viewsShowFocus,
 } from "./element.ts";
+import { TuiEvent } from "./events.ts";
+import { capturingRenderRequests, deliverResizeObservations } from "./resize-observer.ts";
 import { inDocumentFrame, textSweepSymbol } from "./text.ts";
 
 export function canvasHooksOf(element: Element): CanvasHooks | undefined {
@@ -84,16 +88,52 @@ export function layoutDocument(document: TuiDocument, columns: number, rows: num
 		return;
 	}
 	inDocumentFrame(document[textSweepSymbol], () => {
-		const extras = root[layoutSymbol].extras;
-		const focused = extras?.activeElement ?? undefined;
-		const followsFocus = focused !== undefined && viewsShowFocus(focused);
-		if (pollLeaves) poll(root);
-		placeOrForget(root, 0, 0, columns, rows);
-		layoutTopLayer(root, columns, rows);
-		const waitsForRoom = followsFocus && !scrollViewsToFocus(focused);
-		applyScrollRequests(root);
-		if (waitsForRoom) requestFocusReveal(focused);
+		const layOut = (pollsLeaves: boolean): void => {
+			const extras = root[layoutSymbol].extras;
+			const focused = extras?.activeElement ?? undefined;
+			const followsFocus = focused !== undefined && viewsShowFocus(focused);
+			if (pollsLeaves) poll(root);
+			placeOrForget(root, 0, 0, columns, rows);
+			layoutTopLayer(root, columns, rows);
+			const waitsForRoom = followsFocus && !scrollViewsToFocus(focused);
+			applyScrollRequests(root);
+			if (waitsForRoom) requestFocusReveal(focused);
+		};
+		layOut(pollLeaves);
+		deliverResizeObservations(root, () => layOut(false));
+		deliverScrollEvents(root, () => {
+			layOut(false);
+			deliverResizeObservations(root, () => layOut(false));
+		});
 	});
+}
+
+function deliverScrollEvents(root: Box, layOut: () => void): void {
+	const extras = root[layoutSymbol].extras;
+	const host = extras?.host;
+	const views = extras?.scrolledViews;
+	if (!extras || host === undefined || views === undefined) return;
+	extras.scrolledViews = undefined;
+	let failure: { readonly error: unknown } | undefined;
+	const changed = capturingRenderRequests(extras, host, () => {
+		for (const view of views) {
+			if (rootOf(view) !== root) continue;
+			try {
+				dispatchEvent(view, new TuiEvent("scroll"), false);
+			} catch (error) {
+				failure ??= { error };
+			}
+		}
+	});
+	if (failure !== undefined) {
+		const { error } = failure;
+		queueMicrotask(() => {
+			throw error;
+		});
+	}
+	if (!changed) return;
+	layOut();
+	if (extras.scrolledViews !== undefined) host.requestRender();
 }
 
 /** Places the elements of the top layer, in the order they were shown, once the elements they anchor to are placed. */
@@ -281,7 +321,12 @@ function rowWidths(
 		const kept = Math.max(nowrapWidth(child, width), Math.min(KEPT_IN_ROW, intrinsicWidth(child, width)));
 		return { ...item, minSize: Math.max(item.minSize ?? 0, Math.min(kept, item.maxSize ?? kept)) };
 	});
-	return allocateStackSizes(items, bases, available, gap);
+	// Copied into a new array of small integers. Optimized code can hand back the sizes in a double array, and
+	// storing the heap numbers read from it makes V8 widen the fields of rects and layout nodes to doubles and drop
+	// the layout and paint code it compiled. Pushing keeps small-integer elements; a `map` can still produce doubles.
+	const widths: number[] = [];
+	for (const size of allocateStackSizes(items, bases, available, gap)) widths.push(size | 0);
+	return widths;
 }
 
 /** The height a child of a column takes when the column neither grows nor shrinks it. */
@@ -304,7 +349,7 @@ export function columnGapOf({ columnGap, gap }: BoxStyle): number {
 
 /** The first child of a column whose place has to be worked out again, when the column is laid out at `width`. */
 function resumeIndex(node: LayoutNode, from: number, width: number): number {
-	if (isVolatile(node) || node.flowWidth !== width) return 0;
+	if (isVolatile(node) || node.flowWidth !== width || packsAtEnd(node.style)) return 0;
 	return Math.max(0, Math.min(from, node.children.length));
 }
 
@@ -554,6 +599,7 @@ export function clearLayout(element: Element): void {
 	if (node.rect === EMPTY_RECT) return;
 	node.rect = EMPTY_RECT;
 	node.flowWidth = -1;
+	if (node.mayBeObserved) queueResizeCheck(element);
 	for (const child of node.children) clearLayout(child);
 }
 
@@ -603,6 +649,7 @@ function placeElement(element: Element, x: number, y: number, width: number, hei
 	node.rect = new PlacedRect(x, y, width, height);
 	node.dirty = false;
 	node.firstDirtyChild = NO_DIRTY_CHILD;
+	if (node.mayBeObserved) queueResizeCheck(element);
 	if (element instanceof Box) {
 		element[hooksSymbol]?.beforeLayout?.(node.rect);
 		placeContent(element, from);
@@ -645,7 +692,11 @@ function placeContent(box: Box, from: number): void {
 		else placeColumn(box, from, width, height, insets.left, insets.top);
 	} else {
 		const shrinks = (node.extras?.shrinkingChildren ?? 0) > 0;
-		const height = shrinks ? Math.max(0, rect.height - insets.top - insets.bottom) : undefined;
+		const columnAtEnd = !row && packsAtEnd(style);
+		const sidewaysBar =
+			columnAtEnd && scrollsSideways(box) ? scrollbarRows(box, contentColumns(box, width), width) : 0;
+		const height =
+			shrinks || columnAtEnd ? Math.max(0, rect.height - insets.top - insets.bottom - sidewaysBar) : undefined;
 		const bottom = row
 			? insets.top + placeRow(box, width, undefined, insets.left, insets.top)
 			: placeColumn(box, from, width, height, insets.left, insets.top);
@@ -654,10 +705,6 @@ function placeContent(box: Box, from: number): void {
 	if ((node.extras?.absoluteChildren ?? 0) > 0) placePositioned(box);
 }
 
-/**
- * Places the children with position "absolute" by their insets from the box's padding box. On an axis without insets,
- * a child goes at the start of the box's content box, lined up across the box by alignItems.
- */
 function placePositioned(box: Box): void {
 	const node = box[layoutSymbol];
 	const { rect, style } = node;
@@ -668,6 +715,7 @@ function placePositioned(box: Box): void {
 	const contentWidth = Math.max(0, innerWidth(box, rect.width));
 	const contentHeight = Math.max(0, rect.height - insets.top - insets.bottom);
 	const row = style.flexDirection === "row";
+	const atEnd = packsAtEnd(style);
 	for (const [index, child] of node.children.entries()) {
 		const childNode = child[layoutSymbol];
 		if (!childNode.placedAbsolutely) continue;
@@ -689,12 +737,14 @@ function placePositioned(box: Box): void {
 			own.minHeight,
 			own.maxHeight,
 		);
+		const alongX = atEnd ? contentWidth - ownWidth : 0;
+		const alongY = atEnd ? contentHeight - ownHeight : 0;
 		const x = horizontal
 			? borders.left + (left ?? width - right! - ownWidth)
-			: insets.left + (row ? 0 : alignOffset(style.alignItems, contentWidth - ownWidth));
+			: insets.left + (row ? alongX : alignOffset(style.alignItems, contentWidth - ownWidth));
 		const y = vertical
 			? borders.top + (top ?? height - bottom! - ownHeight)
-			: insets.top + (row ? alignOffset(style.alignItems, contentHeight - ownHeight) : 0);
+			: insets.top + (row ? alignOffset(style.alignItems, contentHeight - ownHeight) : alongY);
 		if (placeElement(child, x, y, ownWidth, ownHeight)) node.firstDirtyChild = Math.min(node.firstDirtyChild, index);
 	}
 }
@@ -718,8 +768,11 @@ function placeRow(box: Box, width: number, height: number | undefined, left: num
 	const align = style.alignItems ?? "stretch";
 	const gap = columnGapOf(style);
 	const rowGap = rowGapOf(style);
+	const scrolls = box instanceof ScrollView;
+	const lineStart = (line: RowLine | undefined): number =>
+		packsAtEnd(style) && line !== undefined ? left + endOffset(width - extent(line.widths, gap), scrolls) : left;
 	let lineIndex = 0;
-	let x = left;
+	let x = lineStart(plan.lines[0]);
 	let y = top;
 	let next = 0;
 	for (const [index, child] of children.entries()) {
@@ -728,7 +781,7 @@ function placeRow(box: Box, width: number, height: number | undefined, left: num
 		if (next === line.widths.length) {
 			y += line.height + rowGap;
 			line = plan.lines[++lineIndex]!;
-			x = left;
+			x = lineStart(line);
 			next = 0;
 		}
 		const childWidth = line.widths[next]!;
@@ -762,13 +815,16 @@ function placeColumn(
 	const start = resumeIndex(node, from, width);
 	const flow = flowColumn(node, start, width, top);
 	const scrolls = box instanceof ScrollView;
+	const atEnd = packsAtEnd(node.style);
+	const shift = (used: number): number => (atEnd && height !== undefined ? endOffset(height - used, scrolls) : 0);
 	// A scroll view lets its children take the heights they ask for, unless they do not fit and some set flexShrink;
 	// another column does when those heights, with the gaps, add up to its own, so nothing grows or shrinks. That is the
 	// usual case: a box in a column is placed at the height it asks for.
 	if (height === undefined || flow.bottom - top === height || (scrolls && flow.bottom - top < height)) {
 		node.flowWidth = width;
-		placeColumnChildren(box, start, flow.top, flow.heights, left, width, gap);
-		return flow.bottom;
+		const moved = shift(flow.bottom - top);
+		placeColumnChildren(box, start, flow.top + moved, flow.heights, left, width, gap);
+		return flow.bottom + moved;
 	}
 	const children = visibleChildren(box);
 	const asked = start === 0 ? flow.heights : flowColumn(node, 0, width, top).heights;
@@ -778,8 +834,18 @@ function placeColumn(
 	});
 	const heights = allocateStackSizes(items, asked, height, gap);
 	node.flowWidth = -1;
-	placeColumnChildren(box, 0, top, heights, left, width, gap);
-	return top + extent(heights, gap);
+	const used = extent(heights, gap);
+	const moved = shift(used);
+	placeColumnChildren(box, 0, top + moved, heights, left, width, gap);
+	return top + moved + used;
+}
+
+function packsAtEnd(style: BoxStyle): boolean {
+	return style.justifyContent === "end";
+}
+
+function endOffset(free: number, scrolls: boolean): number {
+	return scrolls ? Math.max(0, free) : free;
 }
 
 function placeColumnChildren(

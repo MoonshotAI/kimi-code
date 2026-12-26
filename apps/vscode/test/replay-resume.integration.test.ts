@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -24,7 +24,7 @@ import {
 } from "@moonshot-ai/testkit/model";
 import { Events } from "../shared/bridge";
 import type { UIStreamEvent } from "../shared/types";
-import { replaySessionToWebviewEvents } from "../src/runtime/replay-adapter";
+import { hydrateReplayAttachments, replaySessionToWebviewEvents } from "../src/runtime/replay-adapter";
 import { SessionRuntime } from "../src/runtime/session-runtime";
 
 const MODEL_ALIAS = "vscode-replay-test";
@@ -67,6 +67,7 @@ async function createReplayRig(): Promise<ReplayRig> {
         provider: "local",
         model: "mock-model",
         maxContextSize: 128_000,
+        capabilities: ["image_in"],
       },
     },
     defaultModel: MODEL_ALIAS,
@@ -336,6 +337,56 @@ describe("VS Code replay from a public Node SDK resume state", () => {
           parent_tool_call_id: "agent-call-1",
           event: { type: "ContentPart", payload: { type: "text", text: childAnswer } },
         },
+      }),
+    );
+  });
+
+  it("keeps a sent image out of wire.jsonl and restores it on resume", async () => {
+    const rig = await createReplayRig();
+    rig.replies.script(say("I see an image."));
+    const session = await rig.harness.createSession({
+      id: "ses_vscode_replay_image",
+      workDir: rig.workDir,
+      model: MODEL_ALIAS,
+    });
+    const encoded = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.alloc(8192, 7),
+    ]).toString("base64");
+    const live = watchLive(session);
+
+    await expect(
+      live.runtime.prompt([
+        { type: "text", text: "What is this?" },
+        { type: "image_url", image_url: { url: `data:image/png;base64,${encoded}` } },
+      ]),
+    ).resolves.toEqual({ status: "finished" });
+    await live.runtime.close();
+
+    const wire = await readFile(
+      join(session.summary!.sessionDir, "agents", "main", "wire.jsonl"),
+      "utf-8",
+    );
+    expect(wire).not.toContain(encoded);
+    expect(wire).toContain("kimi-file://f_attachment_");
+
+    const resumed = await rig.harness.resumeSession({ id: session.id, includeSubagents: true });
+    const state = resumed.getResumeState();
+    if (state === undefined) throw new Error("Expected public resume state");
+    const restored = await hydrateReplayAttachments(
+      replaySessionToWebviewEvents(state, resumed.id),
+      (fileId) => resumed.readAttachment(fileId),
+    );
+
+    expect(restored).toContainEqual(
+      expect.objectContaining({
+        type: "TurnBegin",
+        payload: expect.objectContaining({
+          user_input: [
+            { type: "text", text: "What is this?" },
+            { type: "image_url", image_url: { url: `data:image/png;base64,${encoded}` } },
+          ],
+        }),
       }),
     );
   });

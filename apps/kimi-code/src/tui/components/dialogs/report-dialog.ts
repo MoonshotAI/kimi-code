@@ -17,6 +17,7 @@ import {
   type TuiKeyboardEvent,
 } from '@moonshot-ai/pi-tui/dom';
 
+import { DECORATION } from '#/tui/components/dialogs/dialog-elements';
 import { BRAILLE_SPINNER_FRAMES } from '#/tui/constant/rendering';
 import type { ColorToken } from '#/tui/theme';
 import { POINTER_TEXT_ALPHA } from '#/tui/theme/theme';
@@ -47,7 +48,7 @@ export interface ReportAction {
 export class SpinnerGlyph extends Span {
   constructor(tone: ColorToken) {
     super(BRAILLE_SPINNER_FRAMES[0]);
-    Object.assign(this.style, { color: themeColor(tone), userSelect: 'none' });
+    Object.assign(this.style, { color: themeColor(tone), ...DECORATION });
   }
 }
 

@@ -1,4 +1,4 @@
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { CLI_BUILD_ENV, CLI_ENTRY_ENV, createTestHome, isolateProcessEnv, solidPng } from '@moonshot-ai/testkit/fixtures';
@@ -7,9 +7,10 @@ import { expect, test } from '@playwright/test';
 
 import { StartupFailure } from '../support/verbs';
 import { hostedClipboard } from '../surfaces/clipboard';
+import { windowsProfileEnv } from '../surfaces/environment';
 import { loadNodePty } from '../surfaces/terminal-process';
 import { startTui, TuiDriver } from '../surfaces/tui';
-import { windowsLauncher } from '../surfaces/windows-console';
+import { typedCommand, windowsLauncher } from '../surfaces/windows-console';
 
 const marker = 'PROBE_EXIT=';
 
@@ -131,6 +132,61 @@ test('a partial startup trace records only known phases and stays with its own l
     await home.remove();
   }
 });
+
+test('on Windows the product gets the profile variables a signed-in user has, and no HOME', () => {
+  expect(windowsProfileEnv('D:\\a\\_temp\\home of 用户')).toEqual({ HOME: undefined, HOMEDRIVE: 'D:', HOMEPATH: '\\a\\_temp\\home of 用户' });
+});
+
+test('the launcher types the command by name in PowerShell when the installed command is under test, and starts node itself otherwise', async () => {
+  const home = await createTestHome('tui-typed');
+  try {
+    const typed = typedCommand('C:\\Program Files\\nodejs\\kimi.cmd', ['file:///guard.mjs', 'file:///stall.mjs'], '--max-old-space-size=4096');
+    const { file } = await windowsLauncher(home, ["it's", '--yolo'], marker, { image: undefined, readsConsole: false, typed });
+    const script = await readFile(file, 'utf8');
+    expect(script).toContain('& kimi.cmd @typedArgs');
+    expect(script).toContain('$command = Get-Command kimi.cmd -ErrorAction Stop');
+    expect(script).toContain("if ($command.Source -match '\\.(cmd|bat)$') { & $env:ComSpec /d /c 'exit 0' }");
+    expect(script).toContain("$typedArgs = @('it''s', '--yolo')");
+    expect(script).toContain("$env:Path = 'C:\\Program Files\\nodejs' + ';' + $env:Path");
+    expect(script).toContain("$env:NODE_OPTIONS = '--max-old-space-size=4096 --import file:///guard.mjs --import file:///stall.mjs'");
+    expect(script).toContain('$code = $LASTEXITCODE');
+    expect(script).not.toContain('ProcessStartInfo');
+    const direct = await readFile((await windowsLauncher(home, ['main.mjs'], marker, { image: undefined, readsConsole: false })).file, 'utf8');
+    expect(direct).toContain('ProcessStartInfo');
+    expect(direct).not.toContain('typedArgs');
+    expect(typedCommand('', [], undefined)).toBeUndefined();
+    expect(typedCommand(undefined, [], undefined)).toBeUndefined();
+  } finally {
+    await home.remove();
+  }
+});
+
+if (process.platform === 'win32' && process.env['E2E_EXPECT_NO_GIT_BASH'] === '1') {
+  test('on a Windows host without Git Bash the terminal UI exits and says to install Git for Windows or set KIMI_SHELL_PATH', async () => {
+    const home = await createTestHome('tui-no-git-bash');
+    const model = createFakeModel();
+    try {
+      const failure = await startTui({ home, model }).then(
+        async driver => {
+          await driver.kill();
+          throw new Error('The terminal UI reached the editor on a host that should have no Git Bash');
+        },
+        (error: unknown) => {
+          if (!(error instanceof StartupFailure)) throw error;
+          return error;
+        },
+      );
+      const shown = failure.message.replace(/\s+/g, '');
+      const hint = 'Git Bash was not found on this Windows host. Install Git for Windows from https://gitforwindows.org/ or set KIMI_SHELL_PATH to a bash.exe.';
+      expect(shown).toContain(hint.replace(/\s+/g, ''));
+      expect(failure.message).toContain('Exit status: 1');
+      expect(model.requests('main'), 'no request reaches the model before the shell is found').toHaveLength(0);
+    } finally {
+      await model.close();
+      await home.remove();
+    }
+  });
+}
 
 if (process.platform === 'win32') {
   test('a Windows startup failure preserves the CLI status and both traces before cleanup', async () => {

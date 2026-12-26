@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 
+import { useFileWatching } from '@moonshot-ai/testkit/vitest/preset';
 import { shortPathOf } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -16,6 +17,8 @@ import {
   type WatchHandle,
   type WatchRuntime,
 } from '#/utils/watch';
+
+useFileWatching();
 
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const longTempDir = (prefix: string): Promise<string> =>

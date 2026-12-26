@@ -6,8 +6,12 @@ import { ClientConfigClient } from '@moonshot-ai/kimi-code-product/client-config
 import { getCacheDir } from '#/utils/paths';
 import { currentKimiRegion } from '#/utils/region';
 
+export function clientConfigsBaseUrl(region = currentKimiRegion()): string {
+  return process.env['KIMI_CODE_BASE_URL'] ?? kimiRegionProfile(region).baseUrl;
+}
+
 export const clientConfigs = new ClientConfigClient({
   region: currentKimiRegion,
-  baseUrlFor: (region) => process.env['KIMI_CODE_BASE_URL'] ?? kimiRegionProfile(region).baseUrl,
+  baseUrlFor: clientConfigsBaseUrl,
   cacheDir: () => join(getCacheDir(), 'client-configs'),
 });

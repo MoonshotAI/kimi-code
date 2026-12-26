@@ -23,6 +23,8 @@ describe('pluginIconUrl', () => {
     { url: 'https://catalog.example.com/icons/board.png', expected: true },
     { url: 'http://intranet.example.com/icons/board.svg', expected: true },
     { url: '/api/v1/plugin-assets/tok/board/icon.svg', expected: true },
+    { url: '/devices/device-1/api/v1/plugin-assets/tok/board/icon.svg', expected: true },
+    { url: '//remote-relay.example.com/api/v1/plugin-assets/tok/board/icon.svg', expected: false },
     { url: 'blob:http://localhost:5173/1234', expected: true },
     { url: 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg"/>', expected: true },
     { url: 'https://user:secret@catalog.example.com/icons/board.png', expected: false },

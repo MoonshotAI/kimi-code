@@ -1,8 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
+  notificationKindForStatus,
   openTabAttention,
   sessionDisplayStatus,
+  sessionPendingCounts,
+  sessionStatusEntry,
+  summarizeSessionStatuses,
+  turnEndAttention,
+  type SessionDisplayStatus,
   type SessionDisplayStatusInput,
+  type SessionPendingCounts,
+  type SessionStatusEntry,
 } from '../../../src/renderer/core/lib/sessionDisplayStatus';
 
 function input(over: Partial<SessionDisplayStatusInput> = {}): SessionDisplayStatusInput {
@@ -13,6 +21,21 @@ function input(over: Partial<SessionDisplayStatusInput> = {}): SessionDisplaySta
     approvalCount: 0,
     ...over,
   };
+}
+
+function entry(
+  over: Partial<Omit<SessionDisplayStatusInput, 'approvalCount' | 'questionCount'>> = {},
+  pending?: SessionPendingCounts,
+): SessionStatusEntry {
+  return sessionStatusEntry({ busy: false, unread: false, ...over }, pending);
+}
+
+function summarizeInputs(rows: SessionDisplayStatusInput[]) {
+  return summarizeSessionStatuses(
+    rows.map((row) =>
+      sessionStatusEntry(row, { approvals: row.approvalCount, questions: row.questionCount }),
+    ),
+  );
 }
 
 describe('sessionDisplayStatus — attention pills', () => {
@@ -103,34 +126,157 @@ describe('sessionDisplayStatus — unread / idle', () => {
   });
 });
 
+describe('sessionPendingCounts / sessionStatusEntry', () => {
+  it('uses detailed counts whenever any pending item is loaded, else falls back to one for the aggregate', () => {
+    expect(sessionPendingCounts(undefined, 'approval')).toEqual({ approvals: 1, questions: 0 });
+    expect(sessionPendingCounts(undefined, 'question')).toEqual({ approvals: 0, questions: 1 });
+    expect(sessionPendingCounts({ approvals: 0, questions: 0 }, 'approval')).toEqual({ approvals: 1, questions: 0 });
+    expect(sessionPendingCounts({ approvals: 0, questions: 2 }, 'approval')).toEqual({ approvals: 0, questions: 2 });
+    expect(sessionPendingCounts({ approvals: 3, questions: 0 }, 'question')).toEqual({ approvals: 3, questions: 0 });
+    expect(sessionPendingCounts(undefined, 'none')).toEqual({ approvals: 0, questions: 0 });
+  });
+
+  it('treats worktree setup (merged into busy) as running above aborted and unread', () => {
+    expect(entry({ busy: true, unread: true, lastTurnReason: 'failed' })).toEqual({
+      status: 'running',
+      approvals: 0,
+      questions: 0,
+    });
+  });
+});
+
+describe('summarizeSessionStatuses', () => {
+  it('returns zero counts, zero total and idle highest for empty or idle inputs', () => {
+    expect(summarizeSessionStatuses([])).toEqual({
+      counts: { approvals: 0, questions: 0, unread: 0, running: 0, aborted: 0 },
+      total: 0,
+      highest: 'idle',
+    });
+    expect(summarizeSessionStatuses([entry()]).highest).toBe('idle');
+  });
+
+  it('counts approvals and questions by pending item, and unread by session', () => {
+    const summary = summarizeSessionStatuses([
+      entry({ unread: true }),
+      entry({}, { approvals: 2, questions: 1 }),
+      entry({}, { approvals: 0, questions: 3 }),
+      entry({ pendingInteraction: 'approval' }),
+    ]);
+    expect(summary.counts).toEqual({ approvals: 3, questions: 4, unread: 1, running: 0, aborted: 0 });
+    expect(summary.total).toBe(8);
+    expect(summary.highest).toBe('awaiting-approval');
+  });
+
+  it('never counts a session as both unread and pending interaction', () => {
+    const summary = summarizeSessionStatuses([
+      entry({ unread: true }, { approvals: 0, questions: 1 }),
+      entry({ unread: true }, { approvals: 2, questions: 0 }),
+    ]);
+    expect(summary.counts.unread).toBe(0);
+    expect(summary.counts.approvals).toBe(2);
+    expect(summary.counts.questions).toBe(1);
+    expect(summary.total).toBe(3);
+  });
+
+  it('excludes running and aborted sessions from unread and from the badge total even with stale unread', () => {
+    const summary = summarizeSessionStatuses([
+      entry({ busy: true, unread: true }),
+      entry({ lastTurnReason: 'failed', unread: true }),
+      entry({ lastTurnReason: 'cancelled', unread: true }),
+    ]);
+    expect(summary.counts).toEqual({ approvals: 0, questions: 0, unread: 1, running: 1, aborted: 1 });
+    expect(summary.total).toBe(1);
+  });
+
+  it('tracks highest in single-session priority order including running', () => {
+    expect(summarizeSessionStatuses([entry({ unread: true }), entry({ busy: true })]).highest).toBe('running');
+    expect(
+      summarizeSessionStatuses([entry({ busy: true }), entry({}, { approvals: 0, questions: 1 })]).highest,
+    ).toBe('awaiting-question');
+    expect(
+      summarizeSessionStatuses([
+        entry({}, { approvals: 0, questions: 1 }),
+        entry({}, { approvals: 1, questions: 0 }),
+      ]).highest,
+    ).toBe('awaiting-approval');
+  });
+});
+
 describe('openTabAttention — status view 进行中 tab aggregation', () => {
   it('is null for an empty list, idle rows, and running-only rows', () => {
-    expect(openTabAttention([])).toBeNull();
-    expect(openTabAttention([input()])).toBeNull();
-    expect(openTabAttention([input({ busy: true })])).toBeNull();
+    expect(openTabAttention(summarizeInputs([]))).toBeNull();
+    expect(openTabAttention(summarizeInputs([input()]))).toBeNull();
+    expect(openTabAttention(summarizeInputs([input({ busy: true })]))).toBeNull();
   });
 
   it('reports unread / aborted / question / approval', () => {
-    expect(openTabAttention([input({ unread: true })])).toBe('unread');
-    expect(openTabAttention([input({ lastTurnReason: 'failed' })])).toBe('aborted');
-    expect(openTabAttention([input({ questionCount: 1 })])).toBe('question');
-    expect(openTabAttention([input({ approvalCount: 1 })])).toBe('approval');
+    expect(openTabAttention(summarizeInputs([input({ unread: true })]))).toBe('unread');
+    expect(openTabAttention(summarizeInputs([input({ lastTurnReason: 'failed' })]))).toBe('aborted');
+    expect(openTabAttention(summarizeInputs([input({ questionCount: 1 })]))).toBe('question');
+    expect(openTabAttention(summarizeInputs([input({ approvalCount: 1 })]))).toBe('approval');
   });
 
   it('priority: approval > question > aborted > unread', () => {
     expect(
-      openTabAttention([
-        input({ unread: true }),
-        input({ lastTurnReason: 'failed' }),
-        input({ questionCount: 1 }),
-        input({ approvalCount: 1 }),
-      ]),
+      openTabAttention(
+        summarizeInputs([
+          input({ unread: true }),
+          input({ lastTurnReason: 'failed' }),
+          input({ questionCount: 1 }),
+          input({ approvalCount: 1 }),
+        ]),
+      ),
     ).toBe('approval');
     expect(
-      openTabAttention([input({ unread: true }), input({ lastTurnReason: 'failed' })]),
+      openTabAttention(summarizeInputs([input({ unread: true }), input({ lastTurnReason: 'failed' })])),
     ).toBe('aborted');
     expect(
-      openTabAttention([input({ unread: true }), input({ questionCount: 1 })]),
+      openTabAttention(summarizeInputs([input({ unread: true }), input({ questionCount: 1 })])),
     ).toBe('question');
+  });
+
+  it('still lights the tab swatch when a running session coexists with unread or aborted rows', () => {
+    expect(openTabAttention(summarizeInputs([input({ busy: true }), input({ unread: true })]))).toBe('unread');
+    expect(
+      openTabAttention(summarizeInputs([input({ busy: true }), input({ lastTurnReason: 'failed' })])),
+    ).toBe('aborted');
+  });
+});
+
+describe('notificationKindForStatus — OS notification category from the shared status', () => {
+  it.each([
+    ['awaiting-approval', 'approval'],
+    ['awaiting-question', 'question'],
+    ['unread', 'turn_complete'],
+    ['running', null],
+    ['aborted', null],
+    ['idle', null],
+  ] as const)('maps %s to %s', (status: SessionDisplayStatus, expected) => {
+    expect(notificationKindForStatus(status)).toBe(expected);
+  });
+});
+
+describe('turnEndAttention — unread and completion notification share one decision', () => {
+  const base = { status: 'unread' as const, goalActive: false, compactionPending: false };
+
+  it('marks unread and notifies completion together for an unwatched unread turn end', () => {
+    expect(turnEndAttention(base)).toEqual({ markUnread: true, notifyCompletion: true });
+  });
+
+  it.each(['none', 'background'] as const)('allows continuation %s', (continuation) => {
+    expect(turnEndAttention({ ...base, continuation })).toEqual({ markUnread: true, notifyCompletion: true });
+  });
+
+  it.each(['idle', 'running', 'aborted', 'awaiting-approval', 'awaiting-question'] as const)(
+    'does neither when the resulting status is %s',
+    (status) => {
+      expect(turnEndAttention({ ...base, status })).toEqual({ markUnread: false, notifyCompletion: false });
+    },
+  );
+
+  it('does neither while a goal, compaction, or follow-up turn continues', () => {
+    expect(turnEndAttention({ ...base, goalActive: true })).toEqual({ markUnread: false, notifyCompletion: false });
+    expect(turnEndAttention({ ...base, compactionPending: true })).toEqual({ markUnread: false, notifyCompletion: false });
+    expect(turnEndAttention({ ...base, continuation: 'turn' })).toEqual({ markUnread: false, notifyCompletion: false });
   });
 });

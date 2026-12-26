@@ -23,10 +23,12 @@ import { renderSearchableListStatus, SearchableList } from '#/tui/utils/searchab
 import {
   blankRow,
   choiceLine,
+  DECORATION,
   ElementDialog,
   indented,
   listView,
   multiLine,
+  ONE_ROW,
   PointerPressTracker,
   revealRow,
   RULED_FRAME_STYLE,
@@ -36,7 +38,7 @@ import {
   wrapped,
 } from './dialog-elements';
 import { scrollingFrame } from './form-elements';
-import { KeyHints } from './key-hints';
+import { HintRow, inlineHint, KeyHints } from './key-hints';
 import { ElementButtons } from './element-button';
 
 const ELLIPSIS = '…';
@@ -228,7 +230,7 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
   }
 
   protected createElements(): LabElements {
-    const searchHint = span('  (type to search)', { color: themeColor('textMuted') });
+    const searchHint = inlineHint('  (type to search)', { color: themeColor('textMuted') });
     const title = singleLine('');
     title.append(span('Lab', { color: themeColor('primary'), bold: true }), searchHint);
     const query = span('', { color: themeColor('text') });
@@ -239,7 +241,7 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
     Object.assign(applyRow.style, { flexDirection: 'row', paddingLeft: 1 });
     const summary = span('', {});
     const summaryLine = singleLine('');
-    summaryLine.append(span('  ', { userSelect: 'none' }), summary);
+    summaryLine.append(span('  ', DECORATION), summary);
     applyRow.append(applyButton, summaryLine);
     const elements: LabElements = {
       root: scrollingFrame(RULED_FRAME_STYLE),
@@ -249,7 +251,7 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
       query,
       noMatches: singleLine('No matches', { color: themeColor('textMuted') }),
       rows: listView(),
-      tally: singleLine('', { color: themeColor('textMuted') }),
+      tally: new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }, { paddingLeft: 1 }),
       applyButton,
       summary,
       items: [],
@@ -274,7 +276,7 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
       indented(3, elements.noMatches),
       elements.rows,
       blankRow(),
-      indented(1, elements.tally),
+      elements.tally.element,
       applyRow,
     );
     this.buttons.set('apply', applyButton, () => {
@@ -306,8 +308,8 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
     });
     revealRow(elements.items[view.selectedIndex - view.page.start]?.element);
     const more = view.items.length - view.page.end;
-    elements.tally.hidden = view.query.length === 0 && more <= 0;
-    elements.tally.textContent =
+    elements.tally.element.hidden = view.query.length === 0 && more <= 0;
+    elements.tally.text =
       view.query.length > 0
         ? `${String(view.items.length)} / ${String(this.items.length)}`
         : `▼ ${String(more)} more`;
@@ -480,7 +482,7 @@ interface LabElements {
   readonly query: Span;
   readonly noMatches: TextBlock;
   readonly rows: Box;
-  readonly tally: TextBlock;
+  readonly tally: HintRow;
   readonly applyButton: TextBlock;
   readonly summary: Span;
   items: LabItemRow[];

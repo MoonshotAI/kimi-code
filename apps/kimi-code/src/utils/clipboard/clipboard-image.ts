@@ -111,8 +111,7 @@ function selectPreferredImageMimeType(candidates: string[]): string | null {
     const match = normalized.find((t) => t.base === preferred);
     if (match !== undefined) return match.raw;
   }
-  const anyImage = normalized.find((t) => t.base.startsWith('image/'));
-  return anyImage?.raw ?? null;
+  return null;
 }
 
 function videoMimeFromPath(path: string): string | null {
@@ -286,7 +285,7 @@ function readClipboardImageViaXclip(): ClipboardImage | null {
   return null;
 }
 
-function readClipboardImageViaPowerShell(): ClipboardImage | null {
+function readClipboardImageViaPowerShell(env: NodeJS.ProcessEnv): ClipboardImage | null {
   const tmpFile = join(tmpdir(), `kimi-wsl-clip-${randomUUID()}.png`);
   try {
     const winPathResult = runCommand('wslpath', ['-w', tmpFile], {
@@ -306,7 +305,11 @@ function readClipboardImageViaPowerShell(): ClipboardImage | null {
 
     const result = runCommand('powershell.exe', ['-NoProfile', '-Command', psScript], {
       timeoutMs: DEFAULT_POWERSHELL_TIMEOUT_MS,
-      env: { ...process.env, KIMI_WSL_CLIPBOARD_IMAGE_PATH: winPath },
+      env: {
+        ...process.env,
+        KIMI_WSL_CLIPBOARD_IMAGE_PATH: winPath,
+        WSLENV: [env['WSLENV'], 'KIMI_WSL_CLIPBOARD_IMAGE_PATH/w'].filter(Boolean).join(':'),
+      },
     });
     if (!result.ok) return null;
     if (result.stdout.toString('utf-8').trim() !== 'ok') return null;
@@ -404,7 +407,7 @@ export async function readClipboardMedia(options?: {
       image = readClipboardImageViaWlPaste() ?? readClipboardImageViaXclip();
     }
     if (image === null && wsl) {
-      image = readClipboardImageViaPowerShell();
+      image = readClipboardImageViaPowerShell(env);
     }
     if (image === null && !wayland) {
       const nativeFileMedia = await readClipboardFileMediaViaNativeText(clip);

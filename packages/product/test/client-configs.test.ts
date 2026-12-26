@@ -103,6 +103,17 @@ describe('fetchClientConfig', () => {
     ).resolves.toBeUndefined();
   });
 
+  it('tells a config that does not exist from a request that failed', async () => {
+    const lookup = (status: number) =>
+      client.lookup('estimated_cache_duration', configSchema, {
+        fetchImpl: (async () => jsonResponse(ENVELOPE, status)) as typeof fetch,
+      });
+
+    await expect(lookup(200)).resolves.toEqual({ status: 'found', config: CONFIG });
+    await expect(lookup(404)).resolves.toEqual({ status: 'missing' });
+    await expect(lookup(503)).resolves.toEqual({ status: 'failed' });
+  });
+
   it('returns undefined when the payload fails the caller schema', async () => {
     const fetchImpl = vi.fn(async () =>
       jsonResponse({ name: 'estimated_cache_duration', config: { version: 2, config: {} } }),
