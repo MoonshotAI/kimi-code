@@ -71,6 +71,27 @@ Desktop 连接独立服务和导入 CLI 会话都需要 CLI 构建产物。令�
 - **看不到的情况。** 颜色的变化、图片、正在输出的步骤自己收起、面板盖住对话时的闪动、对话区只有一部分被盖住、新会话第一条消息出现之前的等待。Desktop 还没有接入。
 - **红了先看帧记录。** 先当产品问题查。不要给单个场景加豁免。规则真的看错了，改 `surfaces/page-rules.ts`，并在 `surfaces/web-picture.spec.ts` 补一个正例。
 
+## 在 WebKit 上跑 Web 场景
+
+`web-webkit` 项目用 WebKit（和 Safari 同一个内核）跑一小组 Web 场景，清单是 `playwright.config.ts` 里的 `WEBKIT_SMOKE`。每条都要说得出它在 WebKit 上守什么：
+
+- `scrolls-back-through-a-long-conversation`：往回滚时被甩到别处。去掉 #7021 的修复，它在 WebKit 上每次都红，在 Chromium 上每次都绿。
+- `permission-mode-changes-what-asks`：打开菜单时改变布局，看页面会不会报 `ResizeObserver` 循环错误。
+- `selected-reply-reaches-the-model-with-the-follow-up`：双击选中文字，再从选区取文字。
+- `edited-paste-replaces-the-original-text`：往可编辑区域里粘贴。
+- `pinned-conversations-keep-the-order-the-user-drags`：网页自带的拖放。
+
+后四条守的是两种内核实现不同的浏览器功能，还没有抓到过问题。修了只在 Safari 上出的问题，就把对应的场景加进来；说不出守什么的不加。
+
+只在夜跑、完整的手动运行、或手动勾选 `webkit` 时跑，PR 不跑。
+
+本地先装一次浏览器：`pnpm --filter @moonshot-ai/e2e exec playwright install webkit`，再跑 `playwright test --project=web-webkit`。设 `E2E_WEBKIT_ALL=1` 可以跑全部 Web 场景。
+
+两类场景不要加进清单：
+
+- 把文件拖进输入框的场景：驱动用的是 Chromium 专有的调试接口。
+- 先拖动一个标签、再按住按钮拖动的场景：WebKit 在一次拖拽之后，下一次按下不发 `pointerdown`。空白页也一样，不是产品的问题。
+
 ## 三类断言：什么时候能改
 
 每个目录的 README 在「改动须知」一列里，把不显而易见的断言归到这三类：
@@ -82,6 +103,14 @@ Desktop 连接独立服务和导入 CLI 会话都需要 CLI 构建产物。令�
 | 造景 | 只为把场景造出来的取值：重试次数上限、退避秒数、文件内容、示例文案 | 随便改，只要场景仍然在测同一件事 |
 
 一条断言没写在「改动须知」里，就按契约对待。拿不准时先问，不要先改。
+
+## Windows 上和别的平台不一样的地方
+
+驱动在 Windows 上有三处和别的平台不同，各自的原因如下。改之前先看原因还成不成立。
+
+- **等待上限。** 驱动的等待上限来自 testkit 的 `TIMEOUTS`：等屏幕或页面出现某个结果最多 30 秒，等进程退出、等某个元素这类单项等待最多 10 秒，Windows 上默认都乘 2。终端和 ACP 在 CI 里设了 `TESTKIT_TIMEOUT_FACTOR=1`，用和别的平台一样的上限：2026-12-19 到 12-24 六晚夜跑里，这两个入口在 Windows 上约 6.4 万步，最长的一步 8.6 秒，最慢的几步在 Linux 上一样慢。Web 留着两倍：同样六晚里有 3 步“等回合结束”用了 31～35 秒，另有几步在 28 秒上下，这些步骤在 Linux 上不到 1 秒；每晚还有 25～72 步超过 10 秒。Desktop 也留着两倍：最长的一步 14.2 秒，离 30 秒很远，但超过 10 秒的 5 步都是一步里有多次等待的重步骤，看不出单次等待有没有超过 10 秒。本地在 Windows 上跑终端或 ACP，想和 CI 一致就自己设这个变量。
+- **终端里“这个键有没有起作用”。** 别的平台等产品画完下一帧再下结论，Windows 上只看有没有收到新输出。Windows 的控制台会把产品写的帧首尾标记立刻转发，画面内容由控制台重排后另行发出：一次 Windows 运行留下的 78 份终端录制里，570 帧有 492 帧的首尾标记之间是空的；macOS 上 163 帧没有一帧是空的。所以在 Windows 上，“一帧结束”不代表这一帧的内容已经到了。
+- **路径里的分隔符。** 断言比较界面上显示的路径、发给模型的路径时，先把 `\` 换成 `/`。服务协议只承诺工作区和会话的目录字段在 Windows 上用 `/`，并要求使用方按目录比较、忽略分隔符方向（[Local paths](../../packages/kap-server/docs/kap.md)）。比较这几个字段时只转换期望值（testkit 的 `slashPathOf`），产品那一侧保持原样。
 
 ## 场景从哪来
 
@@ -114,6 +143,7 @@ Desktop 连接独立服务和导入 CLI 会话都需要 CLI 构建产物。令�
 | [`plugins/`](scenarios/plugins/README.md) | 从插件市场装的插件，它的技能在之后的新会话里给到模型，关掉、卸载之后不再给 |
 | [`panel/`](scenarios/panel/README.md) | 每个会话记得自己在右侧开着的文件，展开和还原面板不影响等待中的审批 |
 | [`plan/`](scenarios/plan/README.md) | 批准、修改、拒绝计划和选方案的结果跟用户的选择一致，计划模式该关就关、该留就留 |
+| [`print/`](scenarios/print/README.md) | `kimi -p` 放进管道和脚本里用：回答完整到位，退出码说实话，会话接得上，中断后不留下正在跑的命令 |
 | [`providers/`](scenarios/providers/README.md) | 换成 Anthropic 或 Google 协议的模型后，带工具的对话、重启、压缩和中途换模型照常进行，发出的请求都被服务接受 |
 | [`question/`](scenarios/question/README.md) | 模型提问时用户的回答原样交给模型 |
 | [`sessions/`](scenarios/sessions/README.md) | 对一个会话的操作不影响其他会话 |

@@ -234,6 +234,8 @@ const CHANGES_REFRESH = 'Refresh';
 const CHANGES_REFRESHING = '.ctb-spin';
 const CHANGES_REFRESHED = 'Changes refreshed';
 const CHANGES_LIST = '.cp-list';
+const CHANGES_NOTICE = '.cp-empty';
+const CHANGES_LOADING = 'Loading diff…';
 const CHANGES_CARD_GAP = 12;
 const JUMP_TO_FILE = 'Jump to file';
 const JUMP_LIST = '#changes-jump-list';
@@ -421,7 +423,7 @@ const FEEDBACK_CONVERSATION = 'Submit this conversation';
 const FEEDBACK_DIAGNOSTICS = 'Submit diagnostics (logs and crash reports)';
 const ADD_FEEDBACK_MEDIA = 'Add media';
 const SUBMIT_FEEDBACK = 'Submit';
-const FEEDBACK_RECEIPT = /Feedback submitted · ID \d+/;
+const FEEDBACK_RECEIPT = /Feedback submitted · ID \d+/g;
 const RATE_UP = 'Good response';
 const RATE_DOWN = 'Poor response';
 const UNDO_RATE_UP = 'Remove like';
@@ -1257,7 +1259,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.assertEmptyInput(verb);
     const latest = await this.latestUserPosition();
     const failures = this.notices(CANNOT_CONNECT).filter({ hasText: NO_SERVICE });
-    const earlier = await failures.count();
+    await this.closeNotices(`the ${JSON.stringify(CANNOT_CONNECT)} notices left from earlier`, failures);
     if (attachment !== undefined && (await this.pickAttachment(verb, attachment)) === 'inline') {
       throw new Error(`${verb} picked ${JSON.stringify(attachment)}, but the product put it into the message text instead of the ${MEDIA_RAIL}.\n${await this.describe()}`);
     }
@@ -1265,7 +1267,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.page.context().setOffline(true);
     try {
       await this.page.keyboard.press('Enter');
-      await this.wait(`a ${JSON.stringify(CANNOT_CONNECT)} notice about ${JSON.stringify(text)}`, async () => ((await failures.count()) > earlier ? true : undefined));
+      await this.wait(`a ${JSON.stringify(CANNOT_CONNECT)} notice about ${JSON.stringify(text)}`, async () => ((await failures.count()) > 0 ? true : undefined));
       await this.wait(`${JSON.stringify(text)} to leave the conversation and come back to the message input`, async () =>
         (await this.userMessages(latest + 1, text).count()) === 0 && (await this.composerText()) === text ? true : undefined,
       );
@@ -1356,6 +1358,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   async expectGitChanges(files: GitChanges, control?: Control<GitChanges>): Promise<void> {
     const verb = 'expectGitChanges()';
     const panel = await this.openChanges(verb);
+    await this.waitForChanges(verb, panel);
     const wanted = wantedGitList(files);
     const alternative = control && wantedGitList(control.against);
     await observe(`the Changes view to show ${describeGitList(wanted)}`, {
@@ -1837,6 +1840,15 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       await this.wait('the Changes tab to open', async () => ((await selected.count()) > 0 ? true : undefined));
     }
     return panel;
+  }
+
+  private async waitForChanges(verb: string, panel: Locator): Promise<void> {
+    const loaded = panel.locator(CHANGES_LIST).or(panel.locator(CHANGES_NOTICE).filter({ hasNotText: CHANGES_LOADING }));
+    try {
+      await loaded.first().waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+    } catch (cause) {
+      throw new Error(`${verb} found the Changes view still loading: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
+    }
   }
 
   private async turnCardReading(): Promise<TurnCardReading | null> {
@@ -3556,6 +3568,15 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.waitForRemoval(target);
   }
 
+  async undoArchive(): Promise<void> {
+    const undo = this.page.getByRole('button', { name: 'Undo', exact: true });
+    if (!(await undo.isVisible())) {
+      throw new Error(`undoArchive() found no notice about an archived session; it shows only for a few seconds after archiveSession().\n${await this.describe()}`);
+    }
+    await this.press('undoArchive()', 'Undo on the notice that a session was archived', undo);
+    await this.wait('the notice about the archived session to close', async () => !(await undo.isVisible()) || undefined);
+  }
+
   async restoreSession(title: string): Promise<void> {
     const settings = await this.openSettings('restoreSession()', ARCHIVED_SETTINGS);
     try {
@@ -4715,8 +4736,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       throw new Error(`sendFeedback() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
     }
     await this.assertEmptyInput('sendFeedback()');
-    const receipts = this.notices(FEEDBACK_RECEIPT);
-    const earlier = await receipts.count();
+    const earlier = await this.feedbackReceipts();
     await this.pickCommand('sendFeedback()', FEEDBACK_COMMAND, FEEDBACK_LABEL);
     const dialog = this.page.getByRole('dialog', { name: FEEDBACK_DIALOG, exact: true });
     const signIn = this.page.getByRole('dialog', { name: SIGN_IN_DIALOG, exact: true });
@@ -4756,7 +4776,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const failure = dialog.getByRole('alert');
     const outcome = await this.wait('the feedback dialog to close and a receipt with the feedback ID to show', async () => {
       if ((await failure.count()) > 0) return 'failed' as const;
-      return !(await dialog.isVisible()) && (await receipts.count()) > earlier ? ('submitted' as const) : undefined;
+      return !(await dialog.isVisible()) && (await this.feedbackReceipts()).some((receipt) => !earlier.includes(receipt)) ? ('submitted' as const) : undefined;
     });
     if (outcome === 'failed') {
       throw new Error(`sendFeedback() submitted the feedback, but the dialog says it failed: ${JSON.stringify((await failure.allTextContents()).join(' '))}\n${await this.describe()}`);
@@ -4854,13 +4874,12 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       await this.press(verb, `the ${JSON.stringify(REPLY_FEEDBACK_CONVERSATION)} option`, dialog.getByText(REPLY_FEEDBACK_CONVERSATION, { exact: true }));
       await this.wait(`${JSON.stringify(REPLY_FEEDBACK_CONVERSATION)} to be ticked`, async () => ((await conversation.isChecked()) ? true : undefined));
     }
-    const receipts = this.notices(FEEDBACK_RECEIPT);
-    const earlier = await receipts.count();
+    const earlier = await this.feedbackReceipts();
     const failures = this.notices(REPLY_FEEDBACK_FAILED);
     await this.press(verb, `the ${JSON.stringify(SUBMIT_FEEDBACK)} button`, dialog.getByRole('button', { name: SUBMIT_FEEDBACK, exact: true }));
     const outcome = await this.wait('the feedback dialog to close and a receipt with the feedback ID to show', async () => {
       if ((await failures.count()) > 0) return 'failed' as const;
-      return !(await dialog.isVisible()) && (await receipts.count()) > earlier ? ('submitted' as const) : undefined;
+      return !(await dialog.isVisible()) && (await this.feedbackReceipts()).some((receipt) => !earlier.includes(receipt)) ? ('submitted' as const) : undefined;
     });
     if (outcome === 'failed') throw new Error(`${verb} submitted the details, but the product says ${JSON.stringify(REPLY_FEEDBACK_FAILED)}.\n${await this.describe()}`);
   }
@@ -4872,11 +4891,11 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.assertEmptyInput('sendWithoutServer()');
     const before = await this.conversationSize();
     const failures = this.notices(CANNOT_CONNECT).filter({ hasText: NO_SERVICE });
-    const earlier = await failures.count();
+    await this.closeNotices(`the ${JSON.stringify(CANNOT_CONNECT)} notices left from earlier`, failures);
     await this.typeMessage('sendWithoutServer()', text);
     await this.pressSend();
     const outcome = await this.wait(`a ${JSON.stringify(CANNOT_CONNECT)} notice instead of ${JSON.stringify(text)} going out`, async () => {
-      if ((await failures.count()) > earlier) return 'refused';
+      if ((await failures.count()) > 0) return 'refused';
       if ((await this.messageAfter(before, text)) === undefined) return undefined;
       return (await this.conversationSize()) > before + 1 ? 'sent' : undefined;
     });
@@ -4887,7 +4906,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       (await this.conversationSize()) === before && (await this.composerText()) === text && (await this.idle()) ? true : undefined,
     );
     await this.wait('the restored draft and connection error to be visible without overlapping', async () => {
-      if ((await failures.count()) <= earlier) return undefined;
+      if ((await failures.count()) === 0) return undefined;
       const [draft, error] = await Promise.all([this.composer().boundingBox(), failures.lastBox()]);
       if (!draft || !error) return undefined;
       return error.y + error.height <= draft.y || draft.y + draft.height <= error.y ||
@@ -4967,6 +4986,10 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   private notices(text?: string | RegExp): Notices {
     const shown = new Notices(this.page, this.noticeWindows, (page) => page.getByRole('status').and(page.locator(SHOWN)));
     return text === undefined ? shown : shown.filter({ hasText: text });
+  }
+
+  private async feedbackReceipts(): Promise<string[]> {
+    return (await this.notices().allTextContents()).flatMap((text) => text.match(FEEDBACK_RECEIPT) ?? []);
   }
 
   private async closeNotices(label: string, ...notices: readonly Notices[]): Promise<void> {

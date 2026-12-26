@@ -138,6 +138,7 @@ const BEGIN_FRAME = '\x1b[?2026h';
 const END_FRAME = '\x1b[?2026l';
 const CLEAR_SCREEN = '\x1b[2J';
 const INPUT_BARRIER = 'x';
+const DIALOG_CHOICE = /^(?:▶ \d+\. |→ \[\d+\] )/;
 const TERMINAL_ESCAPE = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|[\]PX^_][^\x07\x1b]*(?:\x07|\x1b\\)|(?![[\]PX^_])[@-Z\\-_])/g;
 const INCOMPLETE_ESCAPE = /\x1b(?:\[[0-9;?]*[ -/]*|[\]PX^_][^\x07\x1b]*\x1b?)?$/;
 const RESTORED_MODES = ['icanon', 'echo'] as const;
@@ -1163,6 +1164,10 @@ function showsQuestion(screen: Screen): boolean {
   return screen.input === 'question';
 }
 
+function dialogChoice(screen: Screen): string | undefined {
+  return screen.panel.map((row) => row.trim()).find((row) => DIALOG_CHOICE.test(row));
+}
+
 function questionDialog(screen: Screen): QuestionDialog | undefined {
   if (!showsQuestion(screen)) return undefined;
   const rows = screen.panel.map((row) => row.trim()).filter((row) => row !== '');
@@ -1861,6 +1866,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
   private clearTail = '';
   private redrawTail = '';
   private frames = 0;
+  private barrierLeft = false;
   private frameTail = '';
   private received = 0;
   private readonly kitty: boolean;
@@ -4766,12 +4772,26 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     const before = rowsOf(shown);
     this.write(key);
     this.write(INPUT_BARRIER);
-    await this.wait(`${label}: the input box to show the typed ${JSON.stringify(INPUT_BARRIER)} after the key`, (screen) =>
-      composerText(screen) === INPUT_BARRIER ? true : undefined,
+    const asked = (screen: Screen): boolean => showsApproval(screen) || showsQuestion(screen);
+    const typed = await this.wait(`${label}: the input box to show the typed ${JSON.stringify(INPUT_BARRIER)} after the key`, (screen) =>
+      asked(screen) ? 'asked' : composerText(screen) === INPUT_BARRIER ? 'typed' : undefined,
     );
-    this.write(KEYS.backspace);
-    const after = await this.wait(`${label}: the input box to empty again`, (screen) => (composerText(screen) === '' ? screen : undefined));
-    return rowsOf(after) === before ? undefined : after;
+    if (typed === 'typed') this.write(KEYS.backspace);
+    const emptied = typed === 'asked' ? undefined : await this.wait(`${label}: the input box to empty again`, (screen) => (asked(screen) || composerText(screen) === '' ? screen : undefined));
+    const answered = emptied !== undefined && !asked(emptied) ? emptied : await this.passDialog(label);
+    return rowsOf(answered) === before ? undefined : answered;
+  }
+
+  private async passDialog(label: string): Promise<Screen> {
+    this.barrierLeft = true;
+    const first = await this.wait(`${label}: the dialog that opened meanwhile to point at a choice`, dialogChoice);
+    this.write(KEYS.down);
+    await this.wait(`${label}: the dialog that opened meanwhile to point at another choice after the key`, (screen) => {
+      const choice = dialogChoice(screen);
+      return choice !== undefined && choice !== first ? true : undefined;
+    });
+    this.write(KEYS.up);
+    return this.wait(`${label}: the dialog that opened meanwhile to point at ${JSON.stringify(first)} again`, (screen) => (dialogChoice(screen) === first ? screen : undefined));
   }
 
   private async readAcrossPages(bottom: Screen, reached: (page: Screen) => boolean): Promise<Screen> {
@@ -5011,6 +5031,24 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
   }
 
   private async read(): Promise<Screen> {
+    const screen = await this.readScreen();
+    if (!this.barrierLeft || screen.input !== 'editor') return screen;
+    this.barrierLeft = false;
+    if (composerText(screen) !== INPUT_BARRIER) return screen;
+    this.write(KEYS.backspace);
+    const after = await until(
+      `the input box to drop the ${JSON.stringify(INPUT_BARRIER)} the driver typed before a dialog opened`,
+      async () => {
+        const current = await this.readScreen();
+        return current.input !== 'editor' || composerText(current) === '' ? current : undefined;
+      },
+      { timeoutMs: TIMEOUTS.server },
+    );
+    this.barrierLeft = after.input !== 'editor';
+    return after;
+  }
+
+  private async readScreen(): Promise<Screen> {
     await this.terminal.flush();
     const rows = this.terminal.getScrollBuffer();
     const viewport = this.terminal.getViewport();

@@ -26,7 +26,7 @@ import {
   type ReplayText,
   type RunRecord,
 } from './run-record';
-import { SURFACES, VERB_NAMES, type Surface } from './verbs';
+import { ALL_SURFACES, VERB_NAMES, type Surface } from './verbs';
 
 interface ReportedTest {
   readonly title: string;
@@ -104,7 +104,7 @@ function recordingStarts(data: RecordData | undefined, startTime: Date): Map<str
 }
 
 function isSurface(value: unknown): value is Surface {
-  return (SURFACES as readonly unknown[]).includes(value);
+  return (ALL_SURFACES as readonly unknown[]).includes(value);
 }
 
 function environmentRun(shard: ReportedConfig['shard']): RecordRun {

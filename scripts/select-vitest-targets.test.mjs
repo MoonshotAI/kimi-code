@@ -38,7 +38,7 @@ await test('reads every workspace pattern of this repository', () => {
 await test('runs a changed package and every package that depends on it, through all dependency fields', () => {
   assert.deepEqual(select(['packages/engine/src/a.ts']), {
     mode: 'some',
-    targets: ['apps/cli/', 'apps/desktop/tests/renderer/core/shortcutKeySources.test.ts', 'packages/engine/', 'packages/server/', 'tests/scenarios/'],
+    targets: ['apps/cli/', 'apps/desktop/tests/renderer/app/', 'apps/desktop/tests/renderer/core/shortcutKeySources.test.ts', 'packages/engine/', 'packages/server/', 'tests/scenarios/'],
     reason: '1 changed file(s)',
   });
   assert.deepEqual(select(['packages/ui/src/a.ts']).targets, ['apps/desktop/', 'packages/ui/']);

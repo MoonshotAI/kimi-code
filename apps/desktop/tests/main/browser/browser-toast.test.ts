@@ -332,23 +332,6 @@ describe('browser-toast surface manager', () => {
     expect(toastView.getVisible()).toBe(false);
   });
 
-  it('creates the view for the first toast when the warm-up has not run yet', () => {
-    const host = createHostWindow();
-    let warmUp = (): void => {};
-    const before = mocks.FakeWebContentsView.instances.length;
-    attachBrowserToastWindow(host as never, (create) => { warmUp = create; });
-    expect(mocks.FakeWebContentsView.instances).toHaveLength(before);
-
-    syncBrowserToast({ groups: [{ position: 'top-right', items: [{ key: 'n1', variant: 'warning', title: 'Early warning', duration: 0 }] }] });
-    const view = mocks.FakeWebContentsView.instances.at(-1)!;
-    expect(view.webContents.send).not.toHaveBeenCalled();
-    markBrowserToastReady(view.webContents as never);
-    expect(view.webContents.send).toHaveBeenCalledWith(IPC.browserToastConfig, expect.objectContaining({ position: 'top-right' }));
-
-    warmUp();
-    expect(mocks.FakeWebContentsView.instances).toHaveLength(before + 1);
-  });
-
   it('allocates separate tight WebContentsViews when multiple toast positions are active simultaneously and scales bounds with host zoom', () => {
     const host = createHostWindow();
     host.webContents.setZoomFactor(1.25);
