@@ -16,6 +16,7 @@
 
 ## 不在这里
 
+- Windows 用户从资源管理器打开 canary 桌面端：没有覆盖。E2E 用管道接应用的标准输出，这样打开时应用拿不到标准输出，只在这时出现的崩溃（如 #7159）这里照样是绿的。
 - UI 扩展的页面、面板、权限和运行时接口：`packages/kap-server/test/uiPlugins.test.ts`。开关在各渠道、各环境变量下的取值：`packages/agent-core-v2/test/features/plugin/app/flag.test.ts`。
 - 插件管理接口（列出、安装、启停、卸载、改 MCP 服务开关）的契约：`packages/kap-server/test/plugins.test.ts`。
 - 插件页的搜索、安装中和失败的显示、卸载确认：`apps/desktop/tests/renderer/features/pluginsPage.test.ts`。
