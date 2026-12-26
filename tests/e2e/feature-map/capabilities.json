@@ -110,7 +110,7 @@
     {"id": "multi-session", "name": "多个会话同时跑", "stage": "parallel", "features": ["56"]},
     {"id": "goal", "name": "目标模式", "stage": "parallel", "features": ["49", "T26", "L24", "L25", "L26", "L27"]},
     {"id": "swarm", "name": "Swarm 协作", "stage": "parallel", "features": ["50", "T06", "L19", "G26"]},
-    {"id": "projects-beta", "name": "Projects 多子会话协作", "stage": "parallel", "features": ["133", "134", "135", "136", "137", "138", "139", "140", "L28", "L29", "L30", "L31", "L32", "L33", "L34", "L35", "L36", "L37", "L38", "L39", "L40", "L41", "L42"]},
+    {"id": "projects-beta", "name": "Projects 多子会话协作", "stage": "parallel", "features": ["133", "134", "135", "136", "137", "138", "139", "140", "L28", "L29", "L30", "L31", "L32", "L33", "L34", "L35", "L36", "L37", "L38", "L39", "L40", "L41", "L42", "L43"]},
     {"id": "cron", "name": "定时任务", "stage": "parallel", "features": ["52", "L11", "L12", "L13", "G03"]},
     {"id": "retry", "name": "模型报错重试", "stage": "error", "features": ["37", "T62", "A13"]},
     {"id": "reconnect", "name": "断线重连", "stage": "error", "features": ["39"]},
