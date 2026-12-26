@@ -279,9 +279,7 @@ describe('SessionMcpService', () => {
 
     session.replaceCallerServers({});
 
-    await vi.waitFor(() => { expect(announced.at(-1)).toBe('mock connected'); });
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(announced.at(-1)).toBe('mock connected');
+    await vi.waitFor(() => { expect(announced.slice(-2)).toEqual(['mock disabled', 'mock connected']); });
     expect(session.connectionManager.resolved('mock')?.enabledNames.size).toBeGreaterThan(0);
   }, 20000);
 
