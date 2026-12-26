@@ -3,9 +3,9 @@ import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { bashPathOf, deferred, slashPathOf, solidPng, type TestHome } from '@moonshot-ai/testkit/fixtures';
+import { bashPathOf, deferred, slashPathOf, solidPng, startFakeMcpHttpServer, writeMcpConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import type { KapFrame, KapItem, KapSession, KapSocket, KapTurn, KapTurnsPage } from '@moonshot-ai/testkit/kap';
-import { agent, bash, batch, call, fakeModelConfig, held, httpError, say, streamError, think, todoList, withoutReminders, withUsage } from '@moonshot-ai/testkit/model';
+import { agent, bash, batch, call, fakeModelConfig, held, httpError, reply, say, streamError, think, todoList, withoutReminders, withUsage } from '@moonshot-ai/testkit/model';
 import { test as base, describe, expect } from 'vitest';
 
 import { scenarioFixtures, type ScenarioFixtures } from './support/scenario';
@@ -1218,6 +1218,70 @@ describe('conversation over KAP', () => {
 
     const frame = await socket.waitFor((candidate) => candidate.type === 'agent' && candidate['session_id'] === session.id && candidate['agent_id'] === side.agent_id);
     expect(frame['permission_mode']).toBe('yolo');
+  });
+
+  test('keeps each MCP screenshot with its tool call when switching from text to vision after a restart', async ({ kap, model, onTestFinished }) => {
+    const shots = [
+      { name: 'before', png: solidPng(32, 24, [220, 30, 30, 255]) },
+      { name: 'after', png: solidPng(32, 24, [30, 30, 220, 255]) },
+    ];
+    const preview = await startFakeMcpHttpServer({
+      tools: shots.map(({ name, png }) => ({
+        name,
+        reply: { content: [{ type: 'image' as const, mimeType: 'image/png', data: png.toString('base64') }] },
+      })),
+    });
+    onTestFinished(() => preview.close());
+    await writeMcpConfig(join(kap.home.dataDir, 'mcp.json'), { preview: { transport: 'http', url: preview.url, deferred: false } });
+    const text = fakeModelConfig(model, { modelName: 'text-model', capabilities: ['tool_use'] });
+    await kap.writeConfig({
+      ...text,
+      defaultPermissionMode: 'yolo',
+      models: { ...text.models, vision: { provider: 'testkit', model: 'vision-model', maxContextSize: 262_144, capabilities: ['tool_use', 'image_in'] } },
+    });
+    await kap.restart();
+
+    const { id } = await kap.createSession();
+    model.script(reply(...shots.map(({ name }) => call(`mcp__preview__${name}`, {}, { id: `shot-${name}` }))), say('Saved both.'));
+    await kap.prompt(id, 'Get the before and after screenshots.');
+    expect((await kap.waitIdle(id)).last_turn_outcome).toBe('completed');
+    const before = model.requests('main');
+    expect(before.map(request => request.view.model)).toEqual(['text-model', 'text-model']);
+    const saved = before[1]!.view;
+    expect(saved.messages.flatMap(message => message.parts).filter(part => part.type === 'image')).toEqual([]);
+    expect(model.uploads()).toHaveLength(0);
+
+    await kap.restart();
+    await kap.rest.post(`/api/v1/sessions/${id}/profile`, { agent_config: { model: 'vision' } });
+    model.script(say('Compared.'), say('The second one.'));
+    for (const prompt of ['Compare the saved screenshots.', 'Which one is blue?']) {
+      await kap.prompt(id, prompt);
+      expect((await kap.waitIdle(id)).last_turn_outcome).toBe('completed');
+      const request = model.requests('main').at(-1)!;
+      expect(request.view.model).toBe('vision-model');
+      expect(request.userTextsSinceReply).toContain(prompt);
+      expect(model.uploads()).toHaveLength(2);
+      for (const { name, png } of shots) {
+        const callId = `shot-${name}`;
+        const result = request.view.messages.find(message => message.callId === callId);
+        const images = result?.parts.filter(part => part.type === 'image');
+        expect(images, callId).toHaveLength(1);
+        const upload = model.uploads().find(file => images?.[0]?.url === `ms://${file.id}`);
+        expect(upload, callId).toMatchObject({ state: 'stored', fileContentType: 'image/png' });
+        expect(Buffer.from(await upload!.fileBytes()), callId).toEqual(png);
+      }
+    }
+
+    expect(model.requests('main')).toHaveLength(4);
+    expect(preview.requests.flatMap(request => request.rpcMethods).filter(method => method === 'tools/call')).toHaveLength(2);
+    for (const { name, png } of shots) {
+      const original = saved.messages.find(message => message.callId === `shot-${name}`);
+      const ref = original?.text.match(/kimi-file:\/\/([\w-]+)/)?.[1];
+      expect(ref, name).toBeDefined();
+      const media = await kap.rest.raw(`/api/v1/sessions/${id}/media/${ref}`);
+      expect(media.status).toBe(200);
+      expect(Buffer.from(await media.arrayBuffer()), name).toEqual(png);
+    }
   });
 
   visionTest('exposes local session media paths to the model for pasted and steered images without persisting the labels in KAP user messages', async ({ kap, model }) => {
