@@ -2,7 +2,7 @@ import type { RequestPermissionResponse } from '@agentclientprotocol/sdk';
 import type { Interaction } from '@moonshot-ai/agent-core-v2';
 import type { SessionHandle } from '@moonshot-ai/klient';
 import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/tool/toolInputDisplay';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { AcpClient } from '../src/acp-client';
 import { AcpInteractionBridge } from '../src/interaction-bridge';
@@ -391,11 +391,48 @@ describe('AcpInteractionBridge', () => {
     const bridge = new AcpInteractionBridge(conn, session.handle, SESSION_ID, true);
     await flush();
 
-    expect(permissionCalls).toHaveLength(1);
-    expect(permissionCalls[0]).toMatchObject({
-      toolCall: { toolCallId: '5:tc_q', title: 'AskUserQuestion' },
+    expect(permissionCalls).toEqual([
+      expect.objectContaining({ toolCall: expect.objectContaining({ toolCallId: '5:tc_q', title: 'AskUserQuestion' }) as object }),
+      expect.objectContaining({ toolCall: expect.objectContaining({ toolCallId: '5:tc_q', title: 'AskUserQuestion' }) as object }),
+    ]);
+    expect(session.responses).toEqual([{ id: 'question-el-1', response: { 'Pick one': 'B', 'Pick many': 'Y' } }]);
+    bridge.dispose();
+  });
+});
+
+describe('AcpInteractionBridge questions in an editor without forms', () => {
+  const labels = ['First?', 'Second?', 'Third?'];
+  const pick = (optionId: string) => ({ outcome: { outcome: 'selected' as const, optionId } });
+  const threeQuestions: Interaction = {
+    id: 'question-3',
+    kind: 'question',
+    payload: { toolCallId: 'tc_q', turnId: 5, questions: labels.map((question) => ({ question, options: [{ label: 'A' }, { label: 'B' }] })) },
+    tags: { turnId: 5 },
+    createdAt: 0,
+  };
+
+  it.each([
+    ['answers every question', [pick('q0_opt_0'), pick('q0_opt_1'), pick('q0_opt_0')], 3, { 'First?': 'A', 'Second?': 'B', 'Third?': 'A' }],
+    ['skips one question', [pick('q0_opt_0'), pick('q0_skip'), pick('q0_opt_1')], 3, { 'First?': 'A', 'Third?': 'B' }],
+    ['skips every question', [pick('q0_skip'), pick('q0_skip'), pick('q0_skip')], 3, null],
+    ['cancels at the second question', [pick('q0_opt_0'), { outcome: { outcome: 'cancelled' as const } }], 2, { 'First?': 'A' }],
+    ['cancels at the first question', [{ outcome: { outcome: 'cancelled' as const } }], 1, null],
+    ['loses the editor at the second question', [pick('q0_opt_0')], 2, { 'First?': 'A' }],
+  ])('asks one question after the other when the user %s', async (_name, replies, asked, response) => {
+    const session = makeFakeSession();
+    let next = 0;
+    const { conn, calls } = makeFakeConn(() => {
+      const reply = replies[next++];
+      if (reply === undefined) throw new Error('editor went away');
+      return reply;
     });
-    expect(session.responses).toEqual([{ id: 'question-el-1', response: { 'Pick one': 'B' } }]);
+    session.setPending([threeQuestions]);
+    const bridge = new AcpInteractionBridge(conn, session.handle, SESSION_ID);
+    await vi.waitFor(() => { expect(session.responses).not.toEqual([]); });
+
+    const shown = calls.map((call) => (call as { toolCall: { content: { content: { text: string } }[] } }).toolCall.content[0]?.content.text);
+    expect(shown).toEqual(labels.slice(0, asked).map((label, i) => `(${i + 1}/3) ${label}`));
+    expect(session.responses).toEqual([{ id: 'question-3', response }]);
     bridge.dispose();
   });
 });
