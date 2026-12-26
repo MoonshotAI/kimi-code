@@ -122,15 +122,15 @@ test('gives each card the same title after a session is reopened', { timeout: 30
   expect(titles(session.updates().slice(seen))).toEqual(live);
 });
 
-test('keeps what was already said when the process is told to exit in the middle of an answer', { timeout: 30_000 }, async ({ openEditor, model, testHome }) => {
+test.for(['close', 'disconnect'] as const)('keeps what was already said when the server ends in the middle of an answer: %s', { timeout: 30_000 }, async (ending, { openEditor, model, testHome }) => {
   const { client, openSession } = await openEditor();
   const session = await openSession();
   model.script(held('rest', say(['It parses ', 'and prints.']), 1));
   const answered = session.prompt('What does it do?').catch(() => undefined);
   await vi.waitFor(() => { expect(session.shownTexts().join('')).toBe('It parses '); });
 
-  await client.close();
-  await answered;
+  await client[ending]();
+  void answered;
 
   expect(await shownAfterReopening(testHome.dataDir, testHome.workspace, session.id)).toEqual(['user: What does it do?', 'agent: It parses ']);
 });

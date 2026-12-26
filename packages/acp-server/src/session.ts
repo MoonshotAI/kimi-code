@@ -1636,6 +1636,11 @@ export class AcpSession {
     if (driver?.turnId !== undefined) await this.promptAnswered;
   }
 
+  stopWork(): void {
+    this.ending = true;
+    this.cancel();
+  }
+
   async prepareToEnd(): Promise<void> {
     this.ending = true;
     this.abortPendingPrompts();
@@ -1669,6 +1674,8 @@ export class AcpSession {
     }
     const driver = this.driver;
     if (driver === undefined || driver.settled) return;
+    const alreadyStopping = this.ending && driver.cancelRequested;
+    if (alreadyStopping) return;
     driver.cancelRequested = true;
     for (const promptId of driver.steeredPromptIds) {
       void this.agent.cancel({ promptId }).catch(() => {});
