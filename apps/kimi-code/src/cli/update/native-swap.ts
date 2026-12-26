@@ -279,6 +279,11 @@ async function cleanupStaleSwapClaims(exePath: string, entries: readonly string[
   return swapInProgress;
 }
 
+async function executableInPlace(exePath: string): Promise<boolean> {
+  const current = await stat(exePath).catch(() => null);
+  return current?.isFile() ?? false;
+}
+
 async function sweepStaleNativeUpdateArtifacts(exePath: string): Promise<boolean> {
   const stagingDir = getNativeStagingDir(exePath);
   const entries = await readdir(stagingDir).catch(() => []);
@@ -292,8 +297,7 @@ async function sweepStaleNativeUpdateArtifacts(exePath: string): Promise<boolean
   const mutex = await acquireSwapMutex(stagingDir);
   if (mutex === null) return true;
   try {
-    const current = await stat(exePath).catch(() => null);
-    if (!current?.isFile()) return true;
+    if (!(await executableInPlace(exePath))) return true;
     for (const name of backups) {
       await unlink(join(stagingDir, name)).catch(() => {});
     }
@@ -409,6 +413,10 @@ export async function maybeRelaunchWithStagedNativeUpdate(
     return false;
   }
   try {
+    if (!(await executableInPlace(deps.exePath))) {
+      await restoreClaimedUpdate(deps.exePath, claimedPath);
+      return false;
+    }
     const stem = swapBackupStem(deps.exePath);
     let bakPath = `${stem}.bak`;
     try {

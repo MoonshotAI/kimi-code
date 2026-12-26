@@ -831,6 +831,19 @@ describe('maybeRelaunchWithStagedNativeUpdate', () => {
     expect(await readFile(swapBackup, 'utf-8')).toBe('old-binary');
   });
 
+  it('rechecks the running file after the smoke check before reusing a rollback path', async () => {
+    await seedStagedUpdate(exePath, STAGED_VERSION);
+    const spawnImpl = (() => {
+      renameSync(exePath, swapBackup);
+      return fakeChild({ stdout: `${STAGED_VERSION}\n` }).child;
+    }) as unknown as NativeSwapDeps['spawnImpl'];
+
+    await expect(maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }))).resolves.toBe(false);
+
+    expect(await readFile(swapBackup, 'utf-8')).toBe('old-binary');
+    expect(await readStagedNativeUpdate(exePath)).toMatchObject({ version: STAGED_VERSION });
+  });
+
   it('leaves every artifact alone while another instance holds a fresh swap claim', async () => {
     const stagingDir = getNativeStagingDir(exePath);
     await mkdir(stagingDir, { recursive: true });
