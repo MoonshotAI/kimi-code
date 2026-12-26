@@ -2684,8 +2684,6 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     if (drawn === undefined) throw this.failure('resize() needs the input box or a panel on screen to tell when the CLI has redrawn.', screen);
     const clears = (): number => (this.fullscreen ? this.screenClears : this.fullRedraws);
     const before = clears();
-    const received = this.received;
-    const redrawn = (): boolean => (process.platform === 'win32' ? this.received > received : clears() > before);
     this.terminal.resize(to.columns, to.rows);
     this.pty.resize(to.columns, to.rows);
     this.cast?.resize(to.columns, to.rows);
@@ -2693,7 +2691,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     const wanted = drawn - from.columns + to.columns;
     let previous: string | undefined;
     await this.wait(`the CLI to redraw its input box or panel ${wanted} columns wide after the resize and stay put`, (current) => {
-      if (!redrawn() || drawnWidth(current) !== wanted) {
+      if (clears() <= before || drawnWidth(current) !== wanted) {
         previous = undefined;
         return undefined;
       }
