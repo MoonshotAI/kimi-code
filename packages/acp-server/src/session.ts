@@ -539,29 +539,25 @@ export class AcpSession {
     for (const terminalId of this.heldTerminals.keys()) this.letGoOfTerminal(terminalId);
   }
 
-  private async contextHistory(): Promise<readonly ContextMessage[]> {
-    return (await this.agent.getContext()).history.map((message) => ({
-      ...toCoreMessage(toLlmMessage(message)),
-      id: message.id,
-      providerMessageId: message.providerMessageId,
-      name: message.name,
-      origin: message.origin,
-      isError: message.isError,
-      partial: message.partial,
-      toolCallDisplays: message.toolCallDisplays,
-      note: message.note,
-      usage: message.usage,
-      llmTiming: message.llmTiming,
-      durationMs: message.durationMs,
-    }));
-  }
-
   async replayHistory(cwd?: string): Promise<void> {
     this.detachedCalls.clear();
     let messages: readonly ContextMessage[];
     let history: readonly ContextMessage[];
     try {
-      history = await this.contextHistory();
+      history = (await this.agent.getContext()).history.map((message) => ({
+        ...toCoreMessage(toLlmMessage(message)),
+        id: message.id,
+        providerMessageId: message.providerMessageId,
+        name: message.name,
+        origin: message.origin,
+        isError: message.isError,
+        partial: message.partial,
+        toolCallDisplays: message.toolCallDisplays,
+        note: message.note,
+        usage: message.usage,
+        llmTiming: message.llmTiming,
+        durationMs: message.durationMs,
+      }));
       messages = await this.withCompactedMessages(history);
     } catch (error) {
       log.warn('acp: replayHistory could not read context memory', {
@@ -924,7 +920,10 @@ export class AcpSession {
       return undefined;
     }
     const { skillCommandMap } = this.resolveCommands();
-    const sent = async (): Promise<string[]> => sentTexts(await this.contextHistory(), skillCommandMap);
+    const sent = async (): Promise<string[]> => {
+      const { history } = await this.agent.getContext();
+      return sentTexts(history.map((message) => ({ ...toCoreMessage(toLlmMessage(message)), origin: message.origin })), skillCommandMap);
+    };
     const before = await sent();
     const modeBefore = this.currentModeId;
     const todos = await this.undoTurns(this.sessionId, turns);
