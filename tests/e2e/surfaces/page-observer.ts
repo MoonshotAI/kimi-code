@@ -28,12 +28,12 @@ export class PageObserver {
     this.eventsOf(page).push({ withdrawn });
   }
 
-  async archiveFrom(source: Page, original: Page, id: string, archive: () => Promise<void>): Promise<void> {
-    if (source === original || source.context() !== original.context() || new URL(source.url()).origin !== new URL(original.url()).origin) {
+  async archiveFrom(source: Page, peer: Page, id: string, archive: () => Promise<void>): Promise<void> {
+    if (source === peer || source.context() !== peer.context() || new URL(source.url()).origin !== new URL(peer.url()).origin) {
       throw new Error('Archiving from another tab requires two tabs of the same Web app.');
     }
     const acting = this.eventsOf(source);
-    const following = this.eventsOf(original);
+    const following = this.eventsOf(peer);
     const start = acting.length;
     const peerStart = following.length;
     const receipts = (event: PictureEvent) => 'withdrawn' in event ? [] : event.areas
@@ -42,12 +42,12 @@ export class PageObserver {
     const prior = new Set(acting.flatMap(receipts));
     let navigated = false;
     const moved = (frame: Frame) => {
-      if (frame === original.mainFrame() || frame === source.mainFrame()) navigated = true;
+      if (frame === peer.mainFrame() || frame === source.mainFrame()) navigated = true;
     };
-    for (const tab of [source, original]) tab.on('framenavigated', moved);
+    for (const tab of [source, peer]) tab.on('framenavigated', moved);
     try {
       await archive();
-      const frame = await until('a new Undo notice in the archiving tab and the row to leave the original sidebar', () => {
+      const frame = await until('a new Undo notice in the archiving tab and the row to leave the other sidebar', () => {
         if (!acting.slice(start).some(event => receipts(event).some(element => !prior.has(element)))) return undefined;
         return following.slice(peerStart).find((event): event is PageSample => {
           if ('withdrawn' in event || !event.settled || event.covered) return false;
@@ -58,7 +58,7 @@ export class PageObserver {
       if (navigated) throw new Error('A tab navigated during archiveSession().');
       this.peerArchives.set(frame, id);
     } finally {
-      for (const tab of [source, original]) tab.off('framenavigated', moved);
+      for (const tab of [source, peer]) tab.off('framenavigated', moved);
     }
   }
 
