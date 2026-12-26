@@ -6,6 +6,7 @@ import jsonObject from './json-object';
 import mediaLinksAndSystemText from './media-links-and-system-text';
 import openaiPassthroughBlankPart from './openai-passthrough-blank-part';
 import toolArgumentsNotAnObject from './tool-arguments-not-an-object';
+import toolResultsThenUserReminders from './tool-results-then-user-reminders';
 import toolResultsThenUserText from './tool-results-then-user-text';
 
 export const googleGenAIEncodeFixtures = [
@@ -17,5 +18,6 @@ export const googleGenAIEncodeFixtures = [
   mediaLinksAndSystemText,
   openaiPassthroughBlankPart,
   toolArgumentsNotAnObject,
+  toolResultsThenUserReminders,
   toolResultsThenUserText,
 ];

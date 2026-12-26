@@ -9,6 +9,7 @@ const SIGNATURES_REQUIRED = /^gemini-(?![12][.-])/;
 const PLACEHOLDER_SIGNATURES: ReadonlySet<unknown> = new Set(['skip_thought_signature_validator', 'context_engineering_is_the_way_to_go']);
 const BUDGET_ONLY = /^gemini-2\.5/;
 const NO_MODEL_ENDING = /^gemini-(?:3\.[6-9]|3\.5-flash-lite|[4-9]|[1-9]\d)/;
+const TRAILING_TOOL_TEXT_MODELS = /^gemini-4-neon(?:-|$)/;
 
 type Json = Record<string, unknown>;
 
@@ -35,6 +36,12 @@ function turnProblems(input: AcceptanceInput): Rejection[] {
     return parts.flatMap((part) => nameProblems(at, asked, asRecord(part['functionResponse'])));
   });
   const last = contents.at(-1);
+  if (last?.role === 'user' && TRAILING_TOOL_TEXT_MODELS.test(input.model ?? '')) {
+    const lastResponse = last.parts.findLastIndex((part) => isSet(part['functionResponse']));
+    if (lastResponse !== -1 && last.parts.slice(lastResponse + 1).some((part) => isSet(part['text']))) {
+      problems.push(rejection(`contents[${contents.length - 1}] (user) ends with text after its function responses, which Gemini rejects`, 'Requests ending with a model turn are not supported.'));
+    }
+  }
   if (last?.role !== 'model' || last.parts.length === 0 || !NO_MODEL_ENDING.test(input.model ?? '')) return problems;
   return [...problems, rejection(`the request ends with a model turn, which ${String(input.model)} rejects`, 'Requests ending with a model turn are not supported.')];
 }
