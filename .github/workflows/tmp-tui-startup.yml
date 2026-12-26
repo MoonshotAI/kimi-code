@@ -336,20 +336,24 @@ jobs:
   defaults:
     needs: plan
     if: contains(github.event.head_commit.message, '[defaults]')
-    name: defaults ${{ matrix.os }}
+    name: defaults ${{ matrix.os }} ${{ matrix.pair.name }} ${{ matrix.copy }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(contains(github.event.head_commit.message, '[macos-only]') && '["macos-15"]' || contains(github.event.head_commit.message, '[windows-only]') && '["windows-latest"]' || contains(github.event.head_commit.message, '[linux-only]') && '["ubuntu-latest"]' || '["ubuntu-latest","windows-latest"]') }}
+        os: [ubuntu-latest]
+        copy: [1, 2, 3]
+        pair:
+          - { name: before, base: c64a6c90da5ba1a3bccba9f8c0c3f0f1e46dca47, new: 1e9a96033bcebeaff467dd1310a87751e3f1ee22 }
+          - { name: after, base: be117e0749991bbda08cd27f0ea8cb9b3916b32b, new: 77ecf7d7b226cbda83bac0e1b6f3b53f5467327c }
     defaults:
       run:
         shell: bash
     env:
       KIMI_SKIP_DESKTOP_PTY_REBUILD: '1'
-      BASE: be117e0749991bbda08cd27f0ea8cb9b3916b32b
-      NEW: 77ecf7d7b226cbda83bac0e1b6f3b53f5467327c
+      BASE: ${{ matrix.pair.base }}
+      NEW: ${{ matrix.pair.new }}
     steps:
       - run: git config --global core.longpaths true
       - uses: actions/checkout@v6
@@ -377,7 +381,7 @@ jobs:
             mv apps/kimi-code/dist-native/bin/*/ "$RUNNER_TEMP/$1/native"
             ls -l "$RUNNER_TEMP/$1/native"
           }
-          git fetch origin main perf/early-input-box
+          git fetch --unshallow origin main perf/early-input-box
           (build old "$BASE")
           (build new "$NEW")
       - name: Build the npm bundle the floor measurement starts
@@ -401,7 +405,7 @@ jobs:
           PERF_BASE_NPM: ${{ runner.temp }}/old/apps/kimi-code/dist/main.mjs
           PERF_ROUNDS: '15'
           PERF_USAGE_SAVED: ${{ contains(github.event.head_commit.message, '[resend]') && '100' || '0' }}
-          PERF_CONDITIONS: ${{ contains(github.event.head_commit.message, '[resend]') && 'native;native-again;native-base;native, 20 saved;native-base, 20 saved;native, 100 saved;native-base, 100 saved' || contains(github.event.head_commit.message, '[ablate]') && 'native;native-again;native, test switches;native, no color query;native, no telemetry;native, no update check;native, no catalog refresh;native, trusted by env;native, 20 saved;native, 100 saved' || 'native, test switches;native-base, test switches;native;native-again;native-base;native, service+200;native-base, service+200;npm;npm-base' }}
+          PERF_CONDITIONS: ${{ contains(github.event.head_commit.message, '[resend]') && 'native;native-again;native-base;native, 20 saved;native-base, 20 saved;native, 100 saved;native-base, 100 saved' || contains(github.event.head_commit.message, '[ablate]') && 'native;native-again;native, test switches;native, no color query;native, no telemetry;native, no update check;native, no catalog refresh;native, trusted by env;native, 20 saved;native, 100 saved' || 'native;native-again;native-base' }}
         run: |
           export PERF_USE="$(node -p 'JSON.stringify({ base: process.env.PERF_BASE_NATIVE })')"
           pnpm exec vitest run --config apps/desktop/tests/perf/tui-startup/vitest.config.ts
@@ -412,7 +416,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: defaults-${{ runner.os }}
+          name: defaults-${{ runner.os }}-${{ matrix.pair.name }}-${{ matrix.copy }}
           path: ${{ runner.temp }}/tui-startup
           retention-days: 30
 
