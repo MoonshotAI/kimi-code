@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
-import { readFile, mkdir, rm, stat, utimes } from 'node:fs/promises';
-import { join } from 'node:path';
+import { lstat, mkdir, mkdtemp, opendir, readFile, rename, rm, stat, utimes } from 'node:fs/promises';
+import { dirname, join, relative } from 'node:path';
 
 import type { OldSessionState } from '../kimi-cli-schema.js';
 import { readTodoItems } from '@moonshot-ai/agent-core-v2/features/todo/todoItem';
@@ -36,7 +36,8 @@ export async function migrateOneSession(input: MigrateOneInput): Promise<Migrate
   const bucket = computeWorkdirBucket(input.workdirPath);
   const targetDir = join(targetSessionsDir(input.targetHome), bucket, `ses_${input.source.uuid}`);
 
-  if (existsSync(targetDir)) {
+  const resuming = existsSync(targetDir);
+  if (resuming) {
     const cls = await classifyExistingTarget(targetDir);
     if (cls === 'imported') {
       return { outcome: 'already-migrated', targetDir };
@@ -44,7 +45,6 @@ export async function migrateOneSession(input: MigrateOneInput): Promise<Migrate
     if (cls === 'foreign') {
       return { outcome: 'conflict', targetDir };
     }
-    await rm(targetDir, { recursive: true, force: true });
   }
 
   const oldState: Partial<OldSessionState> = await readMergedSessionState(input.source.sessionDir);
@@ -112,20 +112,27 @@ export async function migrateOneSession(input: MigrateOneInput): Promise<Migrate
     } catch {}
   }
 
+  let staging: string | undefined;
   try {
-    await mkdir(targetDir, { recursive: true, mode: 0o700 });
+    if (resuming) {
+      if (!(await canResumeEmptyImport(targetDir).catch(() => false))) return { outcome: 'conflict', targetDir };
+    } else {
+      await mkdir(dirname(targetDir), { recursive: true, mode: 0o700 });
+      staging = await mkdtemp(join(dirname(targetDir), '.migrate-'));
+    }
+    const output = staging === undefined ? targetDir : join(staging, 'session');
     const subagents =
       input.source.sessionDir === undefined
         ? []
-        : await migrateLegacySubagents(input.source.sessionDir, targetDir);
-    await writeMainAgentWire(targetDir, {
+        : await migrateLegacySubagents(input.source.sessionDir, output);
+    await writeMainAgentWire(output, {
       createdAtMs,
       messages,
       lastUsageTokenCount: extractLastUsageTokenCount(contextLines),
       todoItems: readTodoItems(oldState.todos),
       subagentTasks: subagents.map(buildSubagentTaskRecords),
     });
-    await writeSessionState(targetDir, {
+    await writeSessionState(output, {
       oldState,
       sessionId: `ses_${input.source.uuid}`,
       workdirPath: input.workdirPath,
@@ -136,14 +143,15 @@ export async function migrateOneSession(input: MigrateOneInput): Promise<Migrate
       wireProtocolFromOld,
       createdAtMs,
       subagentIds: subagents.map((s) => s.agentId),
-    });
+    }, targetDir);
+    await applyOriginalMtime(output, createdAtMs);
+    if (staging !== undefined) await rename(output, targetDir);
   } catch (error) {
-    await rm(targetDir, { recursive: true, force: true }).catch(() => {});
     const reason = error instanceof Error ? error.message : String(error);
     return { outcome: 'failed', reason };
+  } finally {
+    if (staging !== undefined) await rm(staging, { recursive: true, force: true }).catch(() => {});
   }
-
-  await applyOriginalMtime(targetDir, createdAtMs);
 
   return { outcome: 'migrated', targetDir };
 }
@@ -171,22 +179,44 @@ async function applyOriginalMtime(targetDir: string, createdAtMs: number): Promi
   } catch {}
 }
 
-type ExistingTarget = 'imported' | 'foreign' | 'debris';
+const MAX_WIRE_HEADER_BYTES = 4096;
+
+async function canResumeEmptyImport(targetDir: string): Promise<boolean> {
+  if (!(await lstat(targetDir)).isDirectory()) return false;
+  const entries = await opendir(targetDir, { recursive: true });
+  for await (const entry of entries) {
+    const path = join(entry.parentPath, entry.name);
+    const name = relative(targetDir, path);
+    if (entry.isDirectory() && (name === 'agents' || name === join('agents', 'main'))) continue;
+    if (!entry.isFile()) return false;
+    const info = await lstat(path);
+    if (!info.isFile() || info.nlink !== 1) return false;
+    if (name === 'state.json') continue;
+    if (name !== join('agents', 'main', 'wire.jsonl') || info.size > MAX_WIRE_HEADER_BYTES) return false;
+    if (info.size === 0) continue;
+    const header: unknown = JSON.parse(await readFile(path, 'utf8'));
+    if (typeof header !== 'object' || header === null || !('type' in header) || header.type !== 'metadata') return false;
+    if (Object.keys(header).some(key => !['type', 'protocol_version', 'created_at'].includes(key))) return false;
+  }
+  return true;
+}
+
+type ExistingTarget = 'imported' | 'foreign' | 'incomplete';
 
 async function classifyExistingTarget(targetDir: string): Promise<ExistingTarget> {
   let text: string;
   try {
     text = await readFile(join(targetDir, 'state.json'), 'utf-8');
-  } catch {
-    return 'debris';
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'incomplete' : 'foreign';
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
-    return 'debris';
+    return 'incomplete';
   }
-  if (typeof parsed !== 'object' || parsed === null) return 'debris';
+  if (typeof parsed !== 'object' || parsed === null) return 'incomplete';
   const custom = (parsed as { custom?: unknown }).custom;
   if (
     typeof custom === 'object' &&
