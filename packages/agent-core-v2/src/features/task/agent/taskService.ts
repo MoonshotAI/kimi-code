@@ -332,7 +332,7 @@ export class AgentTaskRequestService extends Service implements IAgentTaskServic
 
     const oldSlice = alignUtf8Slice(
       data.subarray(oldStart - baseOffset, oldEnd - baseOffset),
-      oldStart > baseOffset,
+      oldStart > 0,
       oldEnd < safeTotal,
     );
     const newSlice = alignUtf8Slice(
@@ -351,7 +351,7 @@ export class AgentTaskRequestService extends Service implements IAgentTaskServic
       oldEndBytes: oldEnd,
       newStartBytes: newStart,
       cursorBytes: safeTotal,
-      oldOutput: tailLines(decoder.decode(oldSlice), contextLineCap, oldStart > baseOffset),
+      oldOutput: tailLines(decoder.decode(oldSlice), contextLineCap, oldStart > 0),
       newOutput: decoder.decode(newSlice),
       newOutputBytes: newSlice.byteLength,
       omittedBytes,

@@ -868,6 +868,25 @@ describe('TaskOutputTool', () => {
     expect(output).toContain('last line');
   });
 
+  it('keeps the warning when a subagent stops during a read and on the next context-only read', async () => {
+    const tasks = new FakeTaskService();
+    const text = '[partial output] Incomplete\n' + 'Checking files\n'.repeat(2400) + 'draft conclusion';
+    const taskId = tasks.add(agentTaskInfo({ status: 'running', endedAt: null }), outputSnapshot(text));
+    const read = tasks.readIncrementalOutput.bind(tasks);
+    vi.spyOn(tasks, 'readIncrementalOutput').mockImplementationOnce(async (id) => {
+      tasks.settle(id, 'killed');
+      return read(id);
+    });
+    const tool = taskOutputTool(tasks);
+    const first = outputString(await executeTool(tool, context('during_stop', { task_id: taskId })));
+    const next = outputString(await executeTool(tool, context('after_stop', { task_id: taskId })));
+    for (const output of [first, next]) {
+      expect(output).toContain('draft conclusion');
+      expect(output).toContain('[partial output]');
+    }
+    expect(next).toContain('[new_output] (no new output since last check)');
+  });
+
   it('reports empty incremental output without output_path for a silent task and falls back cleanly on read failure', async () => {
     const tasks = new FakeTaskService();
     const silent = tasks.add(processTask({ taskId: 'bash-silent01', status: 'completed', endedAt: 1_700_000_001_000, exitCode: 0 }));

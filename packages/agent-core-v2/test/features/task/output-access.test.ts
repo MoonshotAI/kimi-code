@@ -380,6 +380,22 @@ describe('AgentTaskService — readOutput / getOutputSnapshot', () => {
     expect(first?.cursorBytes).toBe(Buffer.byteLength(prefix + tail));
   });
 
+  it('does not invent characters when the prior output starts outside the retained bytes', async () => {
+    const taskId = await registerProcess(fixture.channel, '构建中', 'build');
+    await manager.wait(taskId);
+    await manager.readIncrementalOutput(taskId);
+    const log = fixture.channel.outputs.taskOutputPhysicalPath(taskId);
+    // Leave just the last two bytes of the previous character in the tail buffer.
+    const appended = '编译中'.repeat(4096) + '完成';
+    appendFileSync(log, appended);
+    const next = await manager.readIncrementalOutput(taskId);
+    expect(next?.oldOutput).toBe('');
+    expect(next?.newOutput).not.toContain('\uFFFD');
+    expect(next?.newOutput).toMatch(/完成$/);
+    expect(next?.omittedBytes).toBe(4 * 1024 + 8);
+    expect(next?.newOutputBytes).toBe(Buffer.byteLength(appended) - (4 * 1024 + 8));
+  });
+
   it('handler observation reports contiguous UTF-8 byte offsets', async () => {
     const chunks: { offset: number; text: string }[] = [];
     const output = '  VITE ready\n  ➜  Local: http://localhost:5173/\n';

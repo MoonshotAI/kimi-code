@@ -287,6 +287,14 @@ export class TaskOutputTool implements ITaskOutputTool {
         fullOutputHint: fullOutputHint(output),
       }),
     ];
+    // The warning is at the start of the log, which can also drop out of the old context on a repeat read.
+    if (info.kind === 'agent' && (output.oldOutput || output.newOutput)
+      && output.newStartBytes > Buffer.byteLength(output.oldOutput)) {
+      const latest = info.status === 'running' ? this.getTask(info.taskId) ?? info : info;
+      if (latest.status !== 'completed' && (latest.status !== 'running' || latest.stopReason !== undefined)) {
+        lines.push('', '[partial output] This excerpt from the subagent is incomplete and unverified.');
+      }
+    }
     if (output.oldOutput.length > 0) {
       lines.push(
         '',
@@ -299,9 +307,6 @@ export class TaskOutputTool implements ITaskOutputTool {
         '',
         `[note: ${String(output.omittedBytes)} bytes omitted before new_output${output.outputPath !== undefined ? `; full log: ${output.outputPath}` : ''}]`,
       );
-      if (info.kind === 'agent' && info.status !== 'completed' && TERMINAL_STATUSES.has(info.status)) {
-        lines.push('[partial output] This excerpt from the subagent is incomplete and unverified.');
-      }
     }
     if (output.newOutput.length === 0) {
       lines.push('', '[new_output] (no new output since last check)');
