@@ -11,6 +11,7 @@ import { buildWeightedTips, FooterComponent } from '#/tui/components/chrome/foot
 import { ALL_TIPS, TRANSCRIPT_GROUPING_TIP } from '#/tui/constant/tips';
 import { BRAILLE_SPINNER_FRAMES, BRAILLE_SPINNER_INTERVAL_MS } from '#/tui/constant/rendering';
 import { setRainbowDance, type RainbowDanceController } from '#/tui/easter-eggs/dance';
+import { setLocale } from '#/tui/i18n';
 import { currentTheme, darkColors, lightColors } from '#/tui/theme';
 import type { ModelAlias } from '@moonshot-ai/kimi-code-sdk';
 import type { AppState } from '#/tui/types';
@@ -598,6 +599,17 @@ describe('FooterComponent worktree location', () => {
     expect(stripVTControlCharacters(rendered)).toContain('worktree fix-login  detached [+3 -1]');
     expect(rendered).toContain(chalk.hex(darkColors.accent)('fix-login'));
     expect(stripVTControlCharacters(rendered)).not.toContain('/tmp/wt');
+  });
+
+  it('names the worktree in the language in use', () => {
+    onTestFinished(() => {
+      setLocale('en');
+    });
+    setLocale('zh');
+    const footer = footerAt({ workDir: worktree.root, worktree }, 'feat/login');
+    expect(stripVTControlCharacters(footer.render(160)[0] ?? '')).toContain(
+      '工作树 fix-login  feat/login [+3 -1]',
+    );
   });
 
   it('appends the path below the worktree root including dot-prefixed subdirectories', () => {

@@ -259,7 +259,7 @@ function worktreeCwdSegments(
 ): FooterSegment[] {
   const subdir = relative(worktree.root, cwd);
   const segments: FooterSegment[] = [
-    { kind: 'styled', text: 'worktree', color: 'textDim', copy: cwd },
+    { kind: 'styled', text: t({ en: 'worktree', zh: '工作树' }), color: 'textDim', copy: cwd },
     { kind: 'plain', text: ' ', copy: cwd },
     { kind: 'styled', text: worktree.name, color: 'accent', copy: cwd },
   ];
@@ -1017,7 +1017,7 @@ export class FooterComponent implements Component, DomComponent {
       const noun = this.backgroundAgentCount === 1 ? 'agent' : 'agents';
       const text = t({
         en: `[${String(this.backgroundAgentCount)} ${noun} running]`,
-        zh: `[${String(this.backgroundAgentCount)} 个 Agent 运行中]`,
+        zh: `[${String(this.backgroundAgentCount)} 个智能体运行中]`,
       });
       taskBadges.push([{ kind: 'styled', text, color: 'primary' }]);
     }

@@ -579,7 +579,7 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
       ];
     };
     const focusedHints: string[] = [];
-    if (this.channels.length > 1) focusedHints.push(t({ en: '←→ agent', zh: '←→ 切换 Agent' }));
+    if (this.channels.length > 1) focusedHints.push(t({ en: '←→ agent', zh: '←→ 切换智能体' }));
     if (this.bodyOverflows(width)) focusedHints.push(t({ en: '↑↓ scroll', zh: '↑↓ 滚动' }));
     if (ch.entries.length > 1) {
       focusedHints.push(t({ en: 'shift+←→ update', zh: 'shift+←→ 切换进展' }));

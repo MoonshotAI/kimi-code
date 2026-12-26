@@ -262,10 +262,10 @@ export class ProgramStatusController implements ProgramStatusInteractionTracker 
         const message =
           firstLine(info.stopReason) ??
           (info.status === 'failed'
-            ? t({ en: 'Background agent failed', zh: '后台 Agent 失败' })
+            ? t({ en: 'Background agent failed', zh: '后台智能体失败' })
             : info.status === 'timed_out'
-              ? t({ en: 'Background agent timed out', zh: '后台 Agent 超时' })
-              : t({ en: 'Background agent was lost', zh: '后台 Agent 已丢失' }));
+              ? t({ en: 'Background agent timed out', zh: '后台智能体超时' })
+              : t({ en: 'Background agent was lost', zh: '后台智能体已丢失' }));
         this.settleSubagent(agentId, 'error', base, message);
         return;
       }
@@ -472,7 +472,7 @@ function childBase(
       nonEmpty(info.description) ??
       previous?.title ??
       nonEmpty(info.subagentType) ??
-      'Subagent',
+      t({ en: 'Subagent', zh: '子智能体' }),
     lastActive: previous?.lastActive ?? 0,
   };
 }

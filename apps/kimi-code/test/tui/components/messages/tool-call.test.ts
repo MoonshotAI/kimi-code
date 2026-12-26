@@ -2506,7 +2506,7 @@ describe('ToolCallComponent', () => {
       const component = makeBackgroundAgentComponent();
       component.setBackgroundTaskTerminalStatus('failed');
       setLocale('zh');
-      expect(component.getSubagentSnapshot().errorText).toBe('后台 Agent 失败');
+      expect(component.getSubagentSnapshot().errorText).toBe('后台智能体失败');
     });
 
     it('setBackgroundTaskTerminalStatus errorText is written even on first call', () => {

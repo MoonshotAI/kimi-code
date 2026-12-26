@@ -55,7 +55,7 @@ const ADD_DIR_ARG_COMPLETIONS: readonly ArgCompletionSpec[] = [
     value: 'list',
     description: {
       en: 'Show configured additional workspace directories',
-      zh: '查看已添加的额外工作目录',
+      zh: '查看工作区的额外目录',
     },
   },
 ];
@@ -278,7 +278,7 @@ export const BUILTIN_SLASH_COMMANDS = [
     aliases: [],
     description: {
       en: 'Ask a forked side agent a question',
-      zh: '在旁路对话中向 fork 出的 Agent 提问',
+      zh: '在旁路对话中向 fork 出的智能体提问',
     },
     priority: 90,
     availability: 'always',
@@ -319,7 +319,7 @@ export const BUILTIN_SLASH_COMMANDS = [
     aliases: [],
     description: {
       en: 'Open, create, or delete worktrees of this repository',
-      zh: '打开、创建或删除这个仓库的 worktree',
+      zh: '打开、创建或删除这个仓库的工作树',
     },
     priority: 80,
   },
@@ -328,7 +328,7 @@ export const BUILTIN_SLASH_COMMANDS = [
     aliases: ['task'],
     description: {
       en: 'Browse background tasks and running foreground agents',
-      zh: '浏览后台任务和运行中的前台 Agent',
+      zh: '浏览后台任务和运行中的前台智能体',
     },
     priority: 80,
     availability: 'always',
@@ -352,7 +352,7 @@ export const BUILTIN_SLASH_COMMANDS = [
     aliases: [],
     description: {
       en: 'Add or list an additional workspace directory',
-      zh: '添加或列出额外的工作目录',
+      zh: '添加或列出工作区的额外目录',
     },
     priority: 60,
     availability: 'idle-only',

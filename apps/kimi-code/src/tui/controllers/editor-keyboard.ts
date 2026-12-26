@@ -292,7 +292,7 @@ export class EditorKeyboardController {
         host.showStatus?.(
           t({
             en: 'Wait for the worktree to finish setting up.',
-            zh: 'worktree 还在创建，稍后再试。',
+            zh: '工作树还在创建，稍后再试。',
           }),
         );
         return;

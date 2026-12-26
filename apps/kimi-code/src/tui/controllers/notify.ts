@@ -22,7 +22,10 @@ function delegationText(name: string, args: Record<string, unknown>): string | u
   if (name === 'Agent') {
     const description = args['description'];
     if (typeof description !== 'string' || description.trim().length === 0) return undefined;
-    const kind = typeof args['subagent_type'] === 'string' ? args['subagent_type'] : 'subagent';
+    const kind =
+      typeof args['subagent_type'] === 'string'
+        ? args['subagent_type']
+        : t({ en: 'subagent', zh: '子智能体' });
     return t({
       en: `▸ Delegated to ${kind}: **${description.trim()}**`,
       zh: `▸ 已委派给 ${kind}：**${description.trim()}**`,

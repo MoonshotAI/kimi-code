@@ -18,7 +18,7 @@ export const WORKING_TIPS: readonly ToolbarTip[] = [
   {
     text: {
       en: '/tasks to check agent activity and background tasks',
-      zh: '/tasks 查看 Agent 活动和后台任务',
+      zh: '/tasks 查看智能体活动和后台任务',
     },
     priority: 2,
   },

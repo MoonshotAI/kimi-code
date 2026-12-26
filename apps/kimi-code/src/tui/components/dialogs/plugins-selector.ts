@@ -416,7 +416,7 @@ const THIRD_PARTY_PLUGIN_TRUST_NOTICE: LocalizedText = {
     '⚠️ This is a third-party plugin that Kimi has not reviewed. It can bundle MCP servers, ' +
     'skills, or files that run code and access your workspace. Install it only if you ' +
     'trust the source.',
-  zh: '⚠️ 这是第三方插件，未经 Kimi 审核。它可能带有 MCP 服务器、技能或其他文件，能运行代码并访问你的项目。只在信任来源时安装。',
+  zh: '⚠️ 这是第三方插件，未经 Kimi 审核。它可能带有 MCP 服务器、技能或其他文件，能运行代码并访问你的工作区。只在信任来源时安装。',
 };
 
 const MEMBERSHIP_CREDITS_INSTALL_NOTICE: LocalizedText = {
