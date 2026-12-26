@@ -1,3 +1,5 @@
+import { sep } from 'node:path';
+
 import {
   resetCapabilitiesCache,
   setCapabilities,
@@ -41,6 +43,8 @@ const BRANCH = 'feat/copy-on-click';
 const BADGE = `${BRANCH} [+5 -1 ↑2]`;
 const PULL_REQUEST = { number: 42, url: 'https://github.com/acme/kimi-code/pull/42', state: 'open' } as const;
 const WORKTREE = { root: `${HOME}/.kimi-code/worktrees/kimi-code/fix-footer`, name: 'fix-footer', repoRoot: `${HOME}/src/acme/kimi-code` };
+const WORKTREE_DIR = `${WORKTREE.root}/apps/cli`;
+const SHOWN_WORKTREE = `worktree ${WORKTREE.name}${sep}apps${sep}cli`;
 const ERROR_MESSAGE = [
   'Rate limit reached for requests per minute on this organization.',
   `Request id: req_${'7'.repeat(24)}; retry after the window resets, or lower the request rate to stay inside the plan limits.`,
@@ -364,14 +368,14 @@ describe('click to copy on the DOM host', () => {
   });
 
   it('copies the whole absolute path from a click on any part of a worktree name and folder', async () => {
-    const workDir = `${WORKTREE.root}/apps/cli`;
-    const shown = `worktree ${WORKTREE.name}/apps/cli`;
+    const workDir = WORKTREE_DIR;
+    const shown = SHOWN_WORKTREE;
     const screen = await show(true, { workDir, worktree: WORKTREE });
     try {
       expect(screenRows(screen.vt).some((row) => row.includes(`${shown}  ${BRANCH}`))).toBe(true);
       await click(screen.vt, cellOf(screen.vt, shown, 2));
       await click(screen.vt, cellOf(screen.vt, shown, shown.indexOf(WORKTREE.name) + 3));
-      await click(screen.vt, cellOf(screen.vt, shown, shown.indexOf('/apps') + 2));
+      await click(screen.vt, cellOf(screen.vt, shown, shown.indexOf('apps') + 1));
       expect(copied()).toEqual([workDir, workDir, workDir]);
       await until(screen.vt, (rows) => rows[0]!.endsWith('Copied!'));
     } finally {
@@ -639,8 +643,8 @@ describe('pointer looks of what a click copies on the DOM host', () => {
   });
 
   it('leaves a detached HEAD unlit and copies nothing from it', async () => {
-    const shown = `worktree ${WORKTREE.name}/apps/cli`;
-    const screen = await show(true, { workDir: `${WORKTREE.root}/apps/cli`, worktree: WORKTREE, branch: '' });
+    const shown = SHOWN_WORKTREE;
+    const screen = await show(true, { workDir: WORKTREE_DIR, worktree: WORKTREE, branch: '' });
     try {
       const looks = await reportDarkBackground(screen);
       const { vt } = screen;
@@ -838,8 +842,8 @@ describe('pointer shapes of what a click copies on the DOM host', () => {
   });
 
   it('shows the hand over a worktree path and the arrow over a detached HEAD', async () => {
-    const shown = `worktree ${WORKTREE.name}/apps/cli`;
-    const screen = await show(true, { workDir: `${WORKTREE.root}/apps/cli`, worktree: WORKTREE, branch: '' });
+    const shown = SHOWN_WORKTREE;
+    const screen = await show(true, { workDir: WORKTREE_DIR, worktree: WORKTREE, branch: '' });
     try {
       const { vt } = screen;
       vi.spyOn(vt, 'write');
