@@ -60,6 +60,7 @@ interface BrowserOverlayEntry {
   hostConfirmRequestId: number | null;
   restoreFocusOnHide: boolean;
   initialUrl: string;
+  loading: boolean;
 }
 
 let hostWindow: MainWindow | null = null;
@@ -240,7 +241,7 @@ function flushConfig(entry: BrowserOverlayEntry): void {
   entry.view.webContents.send(IPC.browserOverlayConfig, current);
 }
 
-function ensureEntry(): BrowserOverlayEntry {
+function attachEntry(): BrowserOverlayEntry {
   const existing = liveEntry();
   if (existing !== null) return existing;
   const host = liveHost();
@@ -273,6 +274,7 @@ function ensureEntry(): BrowserOverlayEntry {
     hostConfirmRequestId: null,
     restoreFocusOnHide: false,
     initialUrl,
+    loading: false,
   };
   overlayEntry = entry;
 
@@ -283,7 +285,14 @@ function ensureEntry(): BrowserOverlayEntry {
   });
   browserOverlayView.webContents.once('destroyed', () => destroyEntry(entry, 'replaced'));
   browserOverlayView.webContents.on('render-process-gone', () => destroyEntry(entry, 'replaced'));
-  void browserOverlayView.webContents.loadURL(initialUrl).catch((error) => {
+  return entry;
+}
+
+function ensureEntry(): BrowserOverlayEntry {
+  const entry = attachEntry();
+  if (entry.loading) return entry;
+  entry.loading = true;
+  void entry.view.webContents.loadURL(entry.initialUrl).catch((error) => {
     log.error(`[kimi-desktop] browser overlay failed to load: ${String(error)}`);
     destroyEntry(entry, 'replaced');
   });
@@ -295,6 +304,7 @@ function ensureEntry(): BrowserOverlayEntry {
 export function attachBrowserOverlayWindow(win: MainWindow, warmUp: (create: () => void) => void = (create) => create()): void {
   if (hostWindow !== null && hostWindow !== win) destroyEntry();
   hostWindow = win;
+  attachEntry();
   warmUp(() => {
     if (hostWindow === win && !win.isDestroyed()) ensureEntry();
   });
