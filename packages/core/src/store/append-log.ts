@@ -136,6 +136,7 @@ interface LogState {
   inFlightBytes: number;
   rewriteInFlight: number | undefined;
   guardWarned: boolean;
+  flushHolds: number;
   onError?: (error: unknown) => void;
 }
 
@@ -433,6 +434,15 @@ export class AppendLogStore {
     });
   }
 
+  holdFlush(scope: string, key: string): AppendLogDisposable {
+    const state = this.state(scope, key);
+    state.flushHolds += 1;
+    return disposable(() => {
+      state.flushHolds -= 1;
+      if (state.flushHolds === 0 && state.pending.length > 0) this.scheduleFlush(scope, key, state);
+    });
+  }
+
   private checkAppend(scope: string, key: string, state: LogState) {
     const guard = state.writeGuard;
     if (guard === undefined || guard()) {
@@ -484,6 +494,7 @@ export class AppendLogStore {
         inFlightBytes: 0,
         rewriteInFlight: undefined,
         guardWarned: false,
+        flushHolds: 0,
       };
       this.logs.set(id, state);
     }
@@ -491,6 +502,7 @@ export class AppendLogStore {
   }
 
   private scheduleFlush(scope: string, key: string, state: LogState): void {
+    if (state.flushHolds > 0) return;
     if (state.flushScheduled || state.flushPromise !== undefined) return;
     state.flushScheduled = true;
     queueMicrotask(() => {

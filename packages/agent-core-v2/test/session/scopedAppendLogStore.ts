@@ -68,4 +68,8 @@ export class ScopedAppendLogStore implements IAppendLogStore {
   bindWriteGuard(): IDisposable {
     return { dispose: () => undefined };
   }
+
+  holdFlush(): IDisposable {
+    return { dispose: () => undefined };
+  }
 }

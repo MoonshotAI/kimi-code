@@ -288,7 +288,12 @@ function buildHost(key: string): {
   host.set(IManagedPolicyService, stubManagedPolicyService());
   host.set(IAgentIdentity, stubAgentIdentity());
   host.set(IPluginService, stubPluginService({ sessionStarts: [] }));
-  host.set(ISessionNotify, { _serviceBrand: undefined, ready: Promise.resolve(), enabled: false });
+  host.set(ISessionNotify, {
+    _serviceBrand: undefined,
+    ready: Promise.resolve(),
+    enabled: false,
+    whenPersisted: () => Promise.resolve(),
+  });
   host.set(ISessionToolPolicyGate, { _serviceBrand: undefined, disabledTools: [], onDidChange: Event.None as Event<void> });
   host.set(IAgentToolRegistryService, new AgentToolRegistryService());
   host.set(IAgentEnvironmentService, stubAgentEnvironment(fakeEnvironment('local', 'profile')));

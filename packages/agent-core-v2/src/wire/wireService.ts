@@ -1,3 +1,4 @@
+import type { IDisposable } from '#/_base/di/lifecycle';
 import { BugIndicatingError } from '#/_base/errors/errors';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { Service } from '#/_base/di/service';
@@ -121,6 +122,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     | undefined;
   private opened = false;
   private observing = false;
+  private sealedNew = false;
   private openPromise: Promise<void> | undefined;
   private appendsDuringScan: PreparedAppend[] | undefined;
   private readonly reportedDiagnostics = new Set<string>();
@@ -167,6 +169,12 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     }
     this.appendRecord(createWireMetadataRecord());
     await this.flush();
+    this.sealedNew = true;
+  }
+
+  holdFlushOfNewJournal(): IDisposable | undefined {
+    if (!this.sealedNew || this.observing) return undefined;
+    return this.log.holdFlush(this.wireScope, AGENT_WIRE_RECORD_KEY);
   }
 
   async open(): Promise<void> {

@@ -2,7 +2,7 @@ import { join } from 'pathe';
 
 import { IInstantiationService } from '#/_base/di/instantiation';
 import type { InstantiationService } from '#/_base/di/instantiationService';
-import { Disposable } from '#/_base/di/lifecycle';
+import { Disposable, type IDisposable } from '#/_base/di/lifecycle';
 import { Emitter } from '#/_base/event';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { ILogService } from '#/_base/log/log';
@@ -250,6 +250,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     let createdHandle: IAgentScopeHandle | undefined;
     let wireView: WireService | undefined;
     let lease: SessionLockLease | undefined;
+    let journalHold: IDisposable | undefined;
     const telemetryBinding = bindTelemetryScope(this.telemetry, {
       agent_id: agentId,
       mode: 'agent',
@@ -276,6 +277,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       } else {
         await wire.seal();
         await wire.open();
+        journalHold = wire.holdFlushOfNewJournal();
       }
       stage = 'scope';
       const handle = createScopedChildHandle(
@@ -404,6 +406,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       if (didCreate) this.onDidCloseEmitter.fire(agent);
       throw error;
     } finally {
+      journalHold?.dispose();
       lease?.release();
     }
   }
