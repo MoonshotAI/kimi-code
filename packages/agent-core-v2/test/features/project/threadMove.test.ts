@@ -200,22 +200,40 @@ test('another folder: only the user trusts it, and only their words move a threa
   expect(engine.thread(id).workspace).toMatchObject({ kind: 'main' });
 });
 
-test('work left in an earlier worktree stays listed and is merged first, and the result names it', async ({ open, model }) => {
+test('work left in an earlier worktree stays listed and is merged first, and the result names the other worktree', async ({ open, model }) => {
   const engine = await openRepository(open, model);
   const commit = 'git -c user.email=t@example.com -c user.name=Thread';
-  engine.lane('Eta').script(bash(`echo dark > app.txt && ${commit} commit -qam theme`), say('Committed.'));
+  engine.lane('Eta').script(
+    bash(`echo dark > app.txt && ${commit} commit -qam theme`),
+    say('Committed.'),
+    bash(`echo wide > layout.txt && git add layout.txt && ${commit} commit -qm layout`),
+    say('Committed again.'),
+  );
   const { id } = await engine.create('Eta', { worktree: true });
   await idle(engine, id, 2);
   const first = engine.thread(id).workspace as { worktreeId: string; path: string };
   await engine.threads.move(id, { kind: 'worktree' });
-  expect((engine.thread(id).workspace as { worktreeId: string }).worktreeId).not.toBe(first.worktreeId);
+  const second = engine.thread(id).workspace as { worktreeId: string; path: string };
+  expect(second.worktreeId).not.toBe(first.worktreeId);
+  await engine.prompt(id, 'now the layout');
+  await idle(engine, id, 4);
 
   const worktrees = engine.get(IProjectWorktreeService);
   const preview = await worktrees.mergePreview(engine.projectId);
   expect(preview.items.map((item) => item.worktreeId)).toEqual([first.worktreeId]);
-  const [merged] = await worktrees.merge(engine.projectId, [id]);
-  expect(merged).toMatchObject({ threadId: id, status: 'merged' });
+
+  const coordinator = model.lane('main');
+  await until('the coordinator is idle', async () => (await engine.loop(MAIN_AGENT_ID)).canDispatchImmediately());
+  const before = coordinator.requests().length;
+  model.script(call('MergeThreads', { thread_ids: [id] }), say('Added.'));
+  await engine.prompt(MAIN_AGENT_ID, 'Add Eta to main on this computer');
+  const result = JSON.parse(lastTool(await coordinator.waitForRequest(before + 1))) as Record<string, unknown>;
+  expect(result).toMatchObject({
+    results: [{ thread_id: id, result: 'merged' }],
+    left_behind: [{ thread_id: id, worktree: second.path, unmerged_commits: 1, next: expect.stringContaining('Call MergeThreads again') }],
+  });
   expect(await readFile(join(engine.home.workspace, 'app.txt'), 'utf8')).toBe('dark\n');
+  await until('the coordinator is idle', async () => (await engine.loop(MAIN_AGENT_ID)).canDispatchImmediately());
 });
 
 test('the helpers of a thread move with it and keep their prompt cache', async ({ open, model }) => {
