@@ -40,7 +40,7 @@ For richer session workflows -- such as bidirectional session handoff (`HandOff`
        jq -rs 'map(select((.port // 0) > 0)) | sort_by((if .product == "kimi-code-desktop" then 0 else 1 end), -(.started_at // 0)) | .[] | "\(.pid)\t\(.host)\t\(.port)"' "$KIMI_HOME"/server/instances/*.json
        ```
      - Check `kill -0 "$pid"`, map `host` `"0.0.0.0"` to `"127.0.0.1"` (`"::"` / `"::1"` to `"[::1]"`), and pick the **first** `http://<host>:<port>` where `GET /api/v1/kap.md` (`Authorization: Bearer ${TOKEN}`) returns HTTP `200` (skipping older background instances from CLI < `v2.7.0` or Desktop < `v1.4.0`).
-   - **Fallback -- start an on-demand server**: if no compatible live instance responds, spawn `kimi web --port 0 --json` in the background, parse `{ origin, token }` from line 1 of `stdout`, keep that process running until active work finishes, and stop it (`SIGTERM`) afterward.
+   - **Fallback -- start an on-demand server**: if no compatible live instance responds, spawn `kimi web --port 0 --json` in the background, parse `{ origin, token }` (plus optional `allowed_urls`, each already carrying `#token=` for browser navigation, when concrete `--allowed-host` / `KIMI_CODE_ALLOWED_HOSTS` entries advertise extra URLs on the bound port) from line 1 of `stdout`, keep that process running until active work finishes, and stop it (`SIGTERM`) afterward.
 2. **Fetch the installed version's KAP usage guide and API schemas**:
    - **Current version's workflow, workspace placement & endpoint usage guide**:
      ```sh

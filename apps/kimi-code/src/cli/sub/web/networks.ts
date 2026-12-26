@@ -1,5 +1,7 @@
 import { networkInterfaces } from 'node:os';
 
+import { isLinkLocalIPv6 } from '@moonshot-ai/kap-server';
+
 export interface NetworkAddress {
   address: string;
   family: 'IPv4' | 'IPv6';
@@ -28,7 +30,7 @@ export function filterDisplayAddresses(
   const seen = new Set<string>();
   const kept: NetworkAddress[] = [];
   for (const addr of addrs) {
-    if (addr.family === 'IPv6' && isLinkLocalV6(addr.address)) {
+    if (addr.family === 'IPv6' && isLinkLocalIPv6(addr.address)) {
       continue;
     }
     if (seen.has(addr.address)) {
@@ -41,11 +43,6 @@ export function filterDisplayAddresses(
     ...kept.filter((a) => a.family === 'IPv4'),
     ...kept.filter((a) => a.family === 'IPv6'),
   ];
-}
-
-function isLinkLocalV6(address: string): boolean {
-  const first = Number.parseInt(address.split(':')[0] ?? '', 16);
-  return first >= 0xfe80 && first <= 0xfebf;
 }
 
 export function formatHostForUrl(address: string, family: NetworkAddress['family']): string {
