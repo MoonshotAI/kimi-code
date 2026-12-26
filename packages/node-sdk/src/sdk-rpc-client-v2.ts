@@ -224,6 +224,8 @@ import {
   environmentEntryInfo,
   snapshotAgentEnvironmentBinding,
   sessionWorktreeProperties,
+  worktreeSessionProperties,
+  LOCAL_ENVIRONMENT_ID,
   reloadProgramForSession,
   resumeSessionById,
   sessionDirOf,
@@ -1965,6 +1967,24 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * identical results.
    */
   override async forkSession(input: ForkSessionInput): Promise<SessionSummary> {
+    return this.withForkedSession(input, async (forkId) => {
+      const handle = await resumeSessionById(this.engineAccessor, forkId);
+      if (handle === undefined) throw SDKRpcClientV2.sessionNotFound(forkId);
+      this.wireSession(handle);
+      return this.resumedSessionSummary(handle);
+    });
+  }
+
+  /** `forkSession` without opening the fork, so nothing of it starts or stops. */
+  override async copySession(input: ForkSessionInput): Promise<SessionSummary> {
+    return this.withForkedSession(input, async (forkId) => {
+      const [summary] = await this.listSessions({ sessionId: forkId });
+      if (summary === undefined) throw SDKRpcClientV2.sessionNotFound(forkId);
+      return summary;
+    });
+  }
+
+  private withForkedSession<T>(input: ForkSessionInput, use: (forkId: string) => Promise<T>): Promise<T> {
     return this.runSessionAccessAll(
       input.forkId === undefined ? [input.id] : [input.id, input.forkId],
       async () => {
@@ -1979,10 +1999,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
               metadata: input.metadata,
               turnIndex: input.turnIndex,
             });
-            const handle = await resumeSessionById(this.engineAccessor, meta.id);
-            if (handle === undefined) throw SDKRpcClientV2.sessionNotFound(meta.id);
-            this.wireSession(handle);
-            return await this.resumedSessionSummary(handle);
+            return await use(meta.id);
           } finally {
             lease.dispose();
           }
@@ -3561,15 +3578,28 @@ export function createKimiHarness(options: KimiHarnessOptions): KimiHarness {
     sessionStartedDynamicProperties: async ({ sessionId }) => {
       const session = getLiveSessionById(rpc.engineAccessor, sessionId);
       const worktrees = rpc.engineAccessor.get(IWorktreeService);
+      const checkoutOf = (cwd: string) => worktrees.resolveCheckout(cwd);
       return {
         experimental_flags: rpc.enabledExperimentalFlags(),
         experimental_beta: rpc.experimentalBetaEnabled(),
         ...(session === undefined
-          ? {}
-          : await sessionWorktreeProperties(session, (cwd) => worktrees.resolveCheckout(cwd))),
+          ? await storedSessionWorktreeProperties(rpc, sessionId, checkoutOf)
+          : await sessionWorktreeProperties(session, checkoutOf)),
       };
     },
   });
+}
+
+async function storedSessionWorktreeProperties(
+  rpc: SDKRpcClientV2,
+  sessionId: string,
+  checkoutOf: (cwd: string) => ReturnType<IWorktreeService['resolveCheckout']>,
+) {
+  const stored = await rpc.engineAccessor.get(ISessionIndex).get(sessionId);
+  if (stored === undefined) return {};
+  const local = stored.environmentId === undefined || stored.environmentId === LOCAL_ENVIRONMENT_ID;
+  if (!local || stored.cwd === undefined) return worktreeSessionProperties(undefined);
+  return worktreeSessionProperties(await checkoutOf(stored.cwd).catch(() => undefined));
 }
 
 /** v1's `requiredWorkDir`: reject blank and normalize to the canonical spelling. */

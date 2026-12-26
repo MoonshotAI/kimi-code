@@ -280,17 +280,22 @@ export class KimiHarness {
   }
 
   async forkSession(input: ForkSessionInput): Promise<Session> {
-    const summary = await this.rpc.forkSession({
-      id: normalizeSessionId(input.id),
-      forkId: input.forkId,
-      title: input.title,
-      metadata: input.metadata,
-      turnIndex: input.turnIndex,
-    });
+    const summary = await this.rpc.forkSession({ ...input, id: normalizeSessionId(input.id) });
     const session = this.bindSessionInstance(summary);
-    await this.trackSessionStarted(summary.id, false, { source: 'fork' });
-    this.trackSessionEvent(session.id, 'session_fork');
+    await this.trackSessionForked(summary.id);
     return session;
+  }
+
+  /** Forks a session without opening the fork: use it when the user stays in the source session. */
+  async copySession(input: ForkSessionInput): Promise<SessionSummary> {
+    const summary = await this.rpc.copySession({ ...input, id: normalizeSessionId(input.id) });
+    await this.trackSessionForked(summary.id);
+    return summary;
+  }
+
+  private async trackSessionForked(forkId: string): Promise<void> {
+    await this.trackSessionStarted(forkId, false, { source: 'fork' });
+    this.trackSessionEvent(forkId, 'session_fork');
   }
 
   getSession(id: string): Session | undefined {
