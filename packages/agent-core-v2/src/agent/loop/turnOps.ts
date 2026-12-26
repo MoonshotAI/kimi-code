@@ -14,8 +14,8 @@ import { isUndoAnchorTurnPrompt } from '#/agent/undo/undoAnchor';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { AgentEvent2, type SerializedEvent2 } from '#/app/event/event2';
 import type { ContentPart, ToolDescription } from '@moonshot-ai/core/llm/message';
-import type { TurnContinuation } from '@moonshot-ai/core/loop/index';
-import { ErrorCodes, isError2 } from '#/errors';
+import type { LoopEmitted, TurnContinuation } from '@moonshot-ai/core/loop/index';
+import { ErrorCodes, isError2, toKimiErrorPayload } from '#/errors';
 import { defineState } from '#/state/state';
 
 import { isMaxStepsExceededError, type TurnResult } from './loop';
@@ -198,6 +198,34 @@ export function turnInterruptReason(
   if (isMaxStepsExceededError(result.error)) return 'max_steps';
   if (isError2(result.error) && result.error.code === ErrorCodes.PROVIDER_FILTERED) return 'filtered';
   return 'error';
+}
+
+export function turnEndedPayloadFromCore(
+  agentId: string,
+  event: Extract<LoopEmitted, { type: 'turn.ended' }>,
+  result: TurnResult,
+  extras: {
+    readonly modelSteps?: TurnModelStep[];
+    readonly replyModel?: TurnReplyModel;
+    readonly promptIds?: readonly string[];
+  } = {},
+): TurnEndedPayload {
+  const { modelSteps, replyModel, promptIds } = extras;
+  const requestId = result.type === 'cancelled' ? undefined : event.requestId;
+  return {
+    agentId,
+    turnId: event.turnId,
+    reason: result.type,
+    error: result.type === 'failed' || result.type === 'blocked' ? toKimiErrorPayload(result.error) : undefined,
+    durationMs: event.durationMs ?? 0,
+    interruptReason: result.type === 'completed' ? undefined : turnInterruptReason(result),
+    stopReason: result.type === 'completed' ? result.stopReason : undefined,
+    requestId,
+    replyModel,
+    modelSteps,
+    continuation: event.continuation,
+    ...(promptIds === undefined ? {} : { promptIds }),
+  };
 }
 
 export const turnKey = defineState(

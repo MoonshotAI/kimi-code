@@ -1,3 +1,4 @@
+import { toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import type { IEventDispatcher } from '#/state/eventDispatcher';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { stripBundledSkillBlocks } from '@moonshot-ai/core/llm/origin';
@@ -11,7 +12,7 @@ import {
   PromptSteered,
   PromptSubmitted,
 } from '#/agent/prompt/promptEvents';
-import type { LoopEmitted, TurnStartingEvent, TurnTrigger } from '@moonshot-ai/core/loop/index';
+import type { Loop, LoopEmitted, TurnStartingEvent, TurnTrigger } from '@moonshot-ai/core/loop/index';
 import type {
   PromptCompletion,
   PromptSnapshot,
@@ -298,7 +299,13 @@ export class AgentPromptProjection {
     }
   }
 
-  project(event: LoopEmitted): void {
+  subscribe(loop: Loop): IDisposable {
+    return toDisposable(loop.subscribe((event) => {
+      this.project(event);
+    }));
+  }
+
+  private project(event: LoopEmitted): void {
     if (event.type === 'turn.started' || event.type === 'turn.resumed') {
       this.announcedPromptIdsByTurn.set(event.turnId, new Set(event.promptIds));
       return;

@@ -34,6 +34,7 @@ import { SubagentSpawned, SubagentStarted, SubagentCompleted, SubagentFailed, Su
 import { defineState } from '#/state/state';
 import { IWireService } from '#/wire/wire';
 import type { WireRecord } from '#/wire/record';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 
 import { registerAppendLogStore } from '../persistence/appendLog';
 import { noopLogger, registerTestAgentWire, registerTestEventDispatcher, testWireScope } from '../wire/stubs';
@@ -237,6 +238,47 @@ beforeEach(() => {
 afterEach(() => disposables.dispose());
 
 describe('EventDispatcherService', () => {
+  it('fold updates state and participants without writing wire, firing commit hooks, or publishing the event', () => {
+    let participantValue = 0;
+    disposables.add(dispatcher.attach({
+      id: 'test.fold-participant',
+      events: [CounterSet],
+      undoable: false,
+      getState: () => ({ value: participantValue }),
+      commit: (next: { value: number }) => { participantValue = next.value; },
+      transition: (state: { value: number }, event: unknown) => ({ value: (event as CounterSet).value }),
+    }));
+    const onCommit = vi.fn();
+    const onDispatch = vi.fn();
+    const onBus = vi.fn();
+    disposables.add(dispatcher.onDidCommit(CounterSet, onCommit));
+    disposables.add(dispatcher.onDidDispatch(CounterSet, onDispatch));
+    disposables.add(bus.subscribe(CounterSet.type, onBus));
+
+    dispatcher.fold(new CounterSet({ value: 7 }));
+
+    expect(agentState.get(counterKey).value).toBe(7);
+    expect(participantValue).toBe(7);
+    expect(journal).toEqual([]);
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(onDispatch).not.toHaveBeenCalled();
+    expect(onBus).not.toHaveBeenCalled();
+  });
+
+  it('fold queues behind an active dispatch critical section and drains without writing wire', async () => {
+    let duringDispatch: number | undefined;
+    disposables.add(dispatcher.onDidCommit(CounterAdd, () => {
+      dispatcher.fold(new CounterSet({ value: 10 }));
+      duringDispatch = agentState.get(counterKey).value;
+    }));
+
+    await dispatcher.dispatch(new CounterAdd({ by: 1 }));
+
+    expect(duringDispatch).toBe(1);
+    expect(agentState.get(counterKey).value).toBe(10);
+    expect(journal.map((record) => record.type)).toEqual([CounterAdd.type]);
+  });
+
   it('persists subagent lifecycle facts and replays them without publishing or rerunning work', async () => {
     const seen: string[] = [];
     disposables.add(bus.subscribe((event) => seen.push(event.type)));
@@ -1197,6 +1239,18 @@ describe('EventDispatcherService', () => {
     const scoped = registerTestEventDispatcher(isolated);
     const states = isolated.get(IAgentStateService);
     const loopJournal = new LoopJournal(wire, 'test-agent', scoped);
+    const journalListeners = new Set<(event: LoopEmitted) => void>();
+    const emitJournal = (event: LoopEmitted): void => {
+      for (const listener of journalListeners) listener(event);
+    };
+    disposables.add(loopJournal.subscribe({
+      subscribe: (listener: (event: LoopEmitted) => void) => {
+        journalListeners.add(listener);
+        return () => {
+          journalListeners.delete(listener);
+        };
+      },
+    } as unknown as Parameters<LoopJournal['subscribe']>[0]));
 
     interface LoopSummary {
       prompts: number;
@@ -1233,14 +1287,14 @@ describe('EventDispatcherService', () => {
     await wire.open();
     await scoped.restore();
 
-    loopJournal.append({
+    emitJournal({
       type: 'turn.started', promptIds: [],
       turnId: 0,
       trigger: 'normal',
       message: { role: 'user', content: [{ type: 'text', text: 'hi' }] },
     });
-    loopJournal.append({ type: 'step.started', turnId: 0, step: 1, stepId: 'step-1' });
-    loopJournal.append({
+    emitJournal({ type: 'step.started', turnId: 0, step: 1, stepId: 'step-1' });
+    emitJournal({
       type: 'message.appended',
       turnId: 0,
       step: 1,
@@ -1261,7 +1315,7 @@ describe('EventDispatcherService', () => {
     expect(Object.isFrozen(states.get(lateKey))).toBe(true);
     expect(Object.isFrozen(lateParticipant.read())).toBe(true);
 
-    loopJournal.append({ type: 'step.ended', turnId: 0, step: 1, outcome: { type: 'done' } });
+    emitJournal({ type: 'step.ended', turnId: 0, step: 1, outcome: { type: 'done' } });
     expect(states.get(lateKey)).toEqual(states.get(earlyKey));
     expect(states.get(lateKey).loopTypes).toEqual(['step.begin', 'content.part', 'step.end']);
     expect(lateParticipant.read()).toEqual(states.get(earlyKey));

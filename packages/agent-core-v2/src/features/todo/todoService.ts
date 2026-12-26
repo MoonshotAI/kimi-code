@@ -10,7 +10,8 @@ import {
   type AgentActorContext,
   type AgentActorRestoreEvent,
 } from '#/agent/actorService/agentActorService';
-import { onCoreTurnLifecycle, turnOutcomeReason } from '#/agent/loop/coreLoopEvent';
+import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
+import { turnOutcomeReason } from '#/agent/loop/turnOutcome';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { IEventDispatcher } from '#/state/eventDispatcher';

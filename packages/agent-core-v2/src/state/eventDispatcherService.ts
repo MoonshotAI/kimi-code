@@ -77,6 +77,7 @@ interface StateMeta {
 
 interface QueuedEvent {
   readonly event: Event2<any>;
+  readonly foldOnly?: boolean;
   readonly resolve: () => void;
   readonly reject: (error: unknown) => void;
 }
@@ -618,6 +619,19 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
     }
   }
 
+  fold(event: Event2<unknown>): void {
+    if (this.dispatching) {
+      this.queue.push({
+        event,
+        foldOnly: true,
+        resolve: () => {},
+        reject: (error: unknown) => onUnexpectedError(error),
+      });
+      return;
+    }
+    this.runInDispatchCriticalSection(() => this.foldEvent(event));
+  }
+
   private runInDispatchCriticalSection<T>(action: () => T): T {
     if (this.dispatching) return action();
     this.dispatching = true;
@@ -667,7 +681,8 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
       }
       const entry = this.queue.shift()!;
       try {
-        this.executeEvent(entry.event);
+        if (entry.foldOnly === true) this.foldEvent(entry.event);
+        else this.executeEvent(entry.event);
         entry.resolve();
       } catch (error) {
         entry.reject(error);
@@ -725,6 +740,30 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
       }
       return;
     }
+    this.foldEvent(event);
+    if (cls.durable) {
+      this.wire.appendRecord(event.serialize(), cls.dehydrate);
+      const listeners = this.commitListeners.get(event.type);
+      if (listeners !== undefined) {
+        for (const listener of listeners) {
+          try {
+            listener(event);
+          } catch (error) {
+            onUnexpectedError(error);
+          }
+        }
+      }
+    }
+    if (this.didDispatchListeners.has(event.type)) this.dispatchedEvents.push(event);
+    const observable = cls.observable ||
+      (event instanceof ContextAppendMessage && event.message.origin?.kind === 'task');
+    if (observable && !this.disposed) {
+      this.eventBus.publish(event, this.agentScope?.agentContext);
+    }
+  }
+
+  private foldEvent(event: Event2<unknown>): void {
+    const cls = event.constructor as Event2Class;
     const preparedStates: PreparedAttachment[] = [];
     const stateTargets = this.stateTargets.get(event.type);
     if (stateTargets !== undefined) {
@@ -756,25 +795,6 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
         if (p.attachment.key !== undefined) this.preRestoreProjectedKeys.add(p.attachment.key);
       }
       for (const p of preparedParticipants) this.preRestoreProjectedAttachments.add(p.attachment);
-    }
-    if (cls.durable) {
-      this.wire.appendRecord(event.serialize(), cls.dehydrate);
-      const listeners = this.commitListeners.get(event.type);
-      if (listeners !== undefined) {
-        for (const listener of listeners) {
-          try {
-            listener(event);
-          } catch (error) {
-            onUnexpectedError(error);
-          }
-        }
-      }
-    }
-    if (this.didDispatchListeners.has(event.type)) this.dispatchedEvents.push(event);
-    const observable = cls.observable ||
-      (event instanceof ContextAppendMessage && event.message.origin?.kind === 'task');
-    if (observable && !this.disposed) {
-      this.eventBus.publish(event, this.agentScope?.agentContext);
     }
   }
 

@@ -1,4 +1,6 @@
 import { toDisposable } from '#/_base/di/lifecycle';
+import { Emitter } from '#/_base/event';
+import type { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import type {
   IAgentLoopService,
   LoopNotify,
@@ -220,6 +222,7 @@ export type StubLoop = IAgentLoopService & {
   readonly queue: { hasPendingRequests(): boolean };
   readonly batchStartingHooks: Array<LoopHooks['tool.batch-starting']>;
   startTurn(): StubTurn;
+  commitTurn(envelope: CoreLoopEvent): void;
   resetLoop(): Promise<void>;
   settleActive(result?: TurnResult): void;
   drainNextBatch(context?: IAgentLoopService, kinds?: readonly string[]): { readonly driver: { readonly kind: string } } | undefined;
@@ -267,6 +270,7 @@ export class StubEffectiveProfileReader {
 
 export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
   const loopHooks = createLoopHookRegistry();
+  const committedTurn = new Emitter<CoreLoopEvent>();
   const launches: number[] = []; const cancels: { turnId?: number; reason?: unknown }[] = [];
   const pending: PendingEntry[] = [];
   const batchStartingHooks: Array<LoopHooks['tool.batch-starting']> = [];
@@ -304,6 +308,8 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
   };
   const stub: StubLoop = {
     _serviceBrand: undefined, launches, cancels, startTurn, batchStartingHooks,
+    onDidCommitTurn: committedTurn.event,
+    commitTurn: (envelope) => committedTurn.fire(envelope),
     requester: {} as IAgentLoopService['requester'],
     resolveMaxOutputTokens: () => undefined,
     addLoopHook(registration) {

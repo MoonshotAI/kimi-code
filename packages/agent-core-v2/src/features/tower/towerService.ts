@@ -10,7 +10,7 @@ import { IAgentTodoService } from '#/features/todo/todoService';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService, type LoopNotifyHandle } from '#/agent/loop/loop';
-import { ToolsSettled, TurnEnded } from '#/agent/loop/turnOps';
+import { ToolsSettled, type TurnEndedPayload } from '#/agent/loop/turnOps';
 import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
 import { WarningIssued } from '#/agent/profile/profileOps';
 import { PromptSubmitted } from '#/agent/prompt/promptEvents';
@@ -257,9 +257,11 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       ),
     );
     this._register(
-      this.dispatcher.onDidDispatch(TurnEnded, (ended) => {
+      this.loop.onDidCommitTurn((envelope) => {
         if (this.agentCtx.agentId !== 'main') return;
-        if (ended.agentId !== this.agentCtx.agentId) return;
+        if (envelope.agentId !== this.agentCtx.agentId) return;
+        const ended = envelope.committed;
+        if (ended === undefined) return;
         if (ended.turnId === this.wakeTurnId) {
           this.wakeTurnId = undefined;
           if (!this.wakeAbortedForUserPrompt) {
@@ -865,7 +867,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     return this.wakePause !== undefined && Date.now() < this.wakePause.until;
   }
 
-  private settleWakeTurnOutcome(ended: TurnEnded): void {
+  private settleWakeTurnOutcome(ended: TurnEndedPayload): void {
     if (!this.isActive) return;
     if (ended.reason === 'completed') {
       this.clearWakePause();

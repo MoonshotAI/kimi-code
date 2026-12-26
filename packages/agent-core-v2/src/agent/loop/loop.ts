@@ -20,6 +20,7 @@ import type {
   SystemPromptContext,
   ApplyProfileOptions,
 } from '#/agent/profile/profile';
+import type { CoreLoopEvent } from './coreLoopEvent';
 import { LoopErrors } from './errors';
 import type { ToolCompletionFactory } from '@moonshot-ai/core/loop/tool/outcome';
 import type { ToolCallOutcome } from '@moonshot-ai/core/loop/contract/outcome';
@@ -307,6 +308,8 @@ export interface IAgentLoopService extends EffectiveProfileReader {
   registerSteerCheck(check: LoopSteerCheck): IDisposable;
 
   readonly onDidChangeQueuedSteers: Event<void>;
+
+  readonly onDidCommitTurn: Event<CoreLoopEvent>;
 
   queuedSteerState(promptId: string): QueuedSteerState | undefined;
 

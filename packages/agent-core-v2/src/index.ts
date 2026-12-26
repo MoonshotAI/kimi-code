@@ -665,6 +665,7 @@ export * from '#/_base/utils/retry';
 export * from '#/_base/utils/timer';
 import '#/agent/loop/configSection';
 export * from '#/agent/loop/coreLoopEvent';
+export * from '#/agent/loop/turnOutcome';
 export * from '#/agent/loop/legacyTurnEventProjector';
 export * from '#/agent/loop/loop';
 export * from '#/agent/loop/loopService';
