@@ -37,6 +37,7 @@ import {
 	Box,
 	type BoxHooks,
 	detach,
+	dropLostFocus,
 	type Element,
 	EMPTY_RECT,
 	ensureChildArray,
@@ -205,18 +206,6 @@ export function scrollViewComponentOf(element: Element): LegacyScrollView | unde
 
 function measureModeOf(shown: readonly BridgeNode[], placement: Placement): MeasureMode {
 	return shown.some(showsElementTree) ? "children" : placement.measureMode;
-}
-
-/**
- * Hides the element of a stack entry that its visible predicate leaves out, as display: none does in a browser, so the
- * element stays in the document with its state and gets its pointerleave. The predicate owns the hidden flag, also on
- * the element of a DomComponent.
- */
-function showEntry(element: Element, shown: boolean): void {
-	const node = element[layoutSymbol];
-	if (node.hidden !== shown) return;
-	node.hidden = !shown;
-	if (!ownedByBridge(element)) invalidateLayout(element);
 }
 
 /** Whether an element tree shows in the node: the node mounts one, or it is a container measured by its children. */
@@ -520,6 +509,7 @@ export class LegacyComponentBridge implements LegacyMeasures {
 	private attached: Element | undefined;
 	private primaryScrollView: LegacyScrollView | undefined;
 	private primaryElement: LegacyScrollElement | undefined;
+	private focusMayBeLost = false;
 
 	constructor(host: LegacyBridgeHost) {
 		this.requestViewRender = () => host.requestViewRender();
@@ -539,12 +529,14 @@ export class LegacyComponentBridge implements LegacyMeasures {
 		this.mounted = [];
 		this.primaryScrollView = undefined;
 		this.primaryElement = undefined;
+		this.focusMayBeLost = false;
 		const root =
 			component === undefined
 				? undefined
 				: this.project(component, { definite: true, insideScroll: false, measureMode: "stack", sizing: FILL });
 		this.attachRoot(document.root, root?.element);
 		this.unmountRemovedBoxes(document.root);
+		if (this.focusMayBeLost) dropLostFocus(document.root);
 		layoutDocument(document, width, height, reusableOutput === undefined);
 		document.scrollingElement = this.primaryElement ?? null;
 		const rootBox: LayoutBox = root
@@ -716,10 +708,18 @@ export class LegacyComponentBridge implements LegacyMeasures {
 			});
 			node.children.push(child);
 			const visible = entry.visible?.(this.context.viewport) ?? true;
-			if (entry.visible) showEntry(child.element, visible);
+			if (entry.visible) this.showEntry(child.element, visible);
 			if (visible) shown.push(child);
 		}
 		element.measureMode = measureModeOf(shown, placement);
+	}
+
+	private showEntry(element: Element, shown: boolean): void {
+		const node = element[layoutSymbol];
+		if (node.hidden !== shown) return;
+		node.hidden = !shown;
+		if (!ownedByBridge(element)) invalidateLayout(element);
+		if (!shown) this.focusMayBeLost = true;
 	}
 
 	private projectScroll(node: BridgeNode, legacy: ScrollLayoutNode, placement: Placement): void {

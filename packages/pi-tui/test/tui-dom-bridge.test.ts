@@ -9,9 +9,10 @@ import { VStack } from "../src/components/v-stack.ts";
 import { DOM_ELEMENT } from "../src/dom/ansi-component-element.ts";
 import { parseAnsiLine } from "../src/dom/ansi-line.ts";
 import { TuiDocument } from "../src/dom/document.ts";
-import { CellCanvas, Box as ElementBox, type PaintContext } from "../src/dom/element.ts";
+import { CellCanvas, type Element, Box as ElementBox, type PaintContext } from "../src/dom/element.ts";
 import { LegacyComponentBridge } from "../src/dom/legacy-bridge.ts";
 import { TextBlock } from "../src/dom/text.ts";
+import { Input } from "../src/dom/text-control.ts";
 import {
 	type LayoutBox,
 	type LayoutFrame,
@@ -814,6 +815,56 @@ describe("TuiDomScreen component bridge", () => {
 		shown = true;
 		assert.deepStrictEqual(await tui.draw(), ["item", "below", ""]);
 		assert.deepStrictEqual(hovers, ["enter", "leave"]);
+		tui.stop();
+	});
+
+	it("takes the focus from a field in a stack entry that its visible predicate leaves out, and keeps it away once the entry shows, as a browser does", async () => {
+		let shown = true;
+		const field = new Input();
+		const item = new ElementBox();
+		item.append(field);
+		const tui = new TestTui(10, 3);
+		const nameOf = (element: Element | null): string =>
+			element === null ? "none" : element === field ? "field" : element === tui.document.root ? "root" : "other";
+		const seen: string[] = [];
+		for (const type of ["blur", "focusout"] as const) {
+			field.addEventListener(type, (event) => {
+				seen.push(`${type}, relatedTarget ${nameOf(event.relatedTarget)}, focus ${nameOf(tui.document.activeElement)}`);
+			});
+		}
+		tui.document.root.addEventListener("keydown", (event) => seen.push(`keydown ${event.key} at ${nameOf(event.target)}`));
+		await tui.start();
+		tui.host.setLayoutRoot(
+			new VStack([
+				{
+					component: { [DOM_ELEMENT]: () => item, render: () => [], invalidate: () => {} },
+					basis: 1,
+					visible: () => shown,
+				},
+				{ component: new Text("below", 0, 0), basis: 1 },
+			]),
+		);
+		await tui.draw();
+		field.focus();
+		shown = false;
+		await tui.draw();
+		tui.terminal.sendInput("a");
+		shown = true;
+		await tui.draw();
+		tui.terminal.sendInput("b");
+		assert.deepStrictEqual(
+			[seen, nameOf(tui.document.activeElement), field.value],
+			[
+				[
+					"blur, relatedTarget none, focus none",
+					"focusout, relatedTarget none, focus none",
+					"keydown a at root",
+					"keydown b at root",
+				],
+				"none",
+				"",
+			],
+		);
 		tui.stop();
 	});
 
