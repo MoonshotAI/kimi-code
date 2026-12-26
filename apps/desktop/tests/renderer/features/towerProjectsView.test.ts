@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick, reactive } from 'vue';
+import { createApp, defineComponent, h, nextTick, reactive } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AppProjectSummary } from '../../../src/renderer/core/api';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client';
 import { clientPinia, projectsStore, sidebarOrderStore } from '../../../src/renderer/client/stores';
 import { createFakeKimiWebApi, projectDetailFixture, projectSummaryOf } from '../../../src/renderer/client/testing';
 import { createKimiI18n } from '../../../src/renderer/i18n';
+import { IconResolverKey } from '../../../src/renderer/ui';
 import TowerProjectsView from '../../../src/renderer/features/projects/TowerProjectsView.vue';
 import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 
@@ -43,18 +44,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function mount(projects: AppProjectSummary[] | null, locale: 'en' | 'zh' = 'en') {
+function mount(projects: AppProjectSummary[] | null, locale: 'en' | 'zh' = 'en', embedded = false, withIcons = false) {
   if (projects !== null) projectsStore().$patch({ projects });
   const on = {
     onOpen: vi.fn(), onNew: vi.fn(), onSettings: vi.fn(), onRename: vi.fn(),
     onArchive: vi.fn(), onRestore: vi.fn(), onLocate: vi.fn(), onDelete: vi.fn(),
   };
-  const props = reactive({ active: true });
+  const props = reactive({ active: true, embedded });
   const host = document.createElement('div');
   document.body.append(host);
   const app = createApp({ render: () => h(TowerProjectsView, { ...props, ...on }) });
   app.use(createKimiI18n({ locale }));
   app.use(clientPinia);
+  if (withIcons) app.provide(IconResolverKey, () => defineComponent({ setup: () => () => h('svg') }));
   app.mount(host);
   cleanups.push(() => app.unmount());
   const cards = () => [...host.querySelectorAll<HTMLElement>('[data-project-card]')];
@@ -260,4 +262,16 @@ it('shows 200 projects with one shared menu', () => {
   expect(ids()).toHaveLength(200);
   expect(host.querySelector<HTMLInputElement>('.find input')?.placeholder).toBe('Search 200 Tower Projects');
   expect(document.querySelectorAll('.ui-menu')).toHaveLength(0);
+});
+
+
+it('keeps the sort button labelled and offers a compact icon when embedded in a narrow column', async () => {
+  const { host } = mount(four(), 'en', true, true);
+  const sort = host.querySelector<HTMLButtonElement>('.is-embedded .tools .sort')!;
+  expect(sort.getAttribute('aria-label')).toBe('Sort Tower Projects: Recent activity');
+  expect(sort.querySelector('.sort-label')?.textContent).toBe('Recent activity');
+  expect(sort.querySelector('.sort-icon')).not.toBeNull();
+  sort.click();
+  await nextTick();
+  expect(sort.getAttribute('aria-expanded')).toBe('true');
 });
