@@ -1210,6 +1210,7 @@ export interface FeedbackOptions {
   readonly conversation?: boolean;
   readonly media?: readonly string[];
   readonly diagnostics?: boolean;
+  readonly closeEarlierReceipts?: true;
 }
 
 export type ReplyRating = 'up' | 'down' | 'none';
@@ -1220,6 +1221,7 @@ export interface ReplyFeedback {
   readonly reasons: readonly ReplyFeedbackReason[];
   readonly text?: string;
   readonly conversation?: boolean;
+  readonly closeEarlierReceipts?: true;
 }
 
 export interface KimiSignIn {

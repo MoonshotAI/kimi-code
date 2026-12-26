@@ -311,9 +311,14 @@ export class AcpServer {
     return this.inOrder(params.sessionId, () => this.endSession(params));
   }
 
+  async closeAllSessions(): Promise<void> {
+    await Promise.allSettled([...this.sessions.keys()].map((sessionId) => this.closeSession({ sessionId })));
+  }
+
   private async endSession(params: CloseSessionRequest): Promise<void> {
     const acpSession = this.sessions.get(params.sessionId);
     this.sessions.delete(params.sessionId);
+    acpSession?.stopWork();
     await acpSession?.prepareToEnd();
     try {
       await this.klient.session(params.sessionId).close();
