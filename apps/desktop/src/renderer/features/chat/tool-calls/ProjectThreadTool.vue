@@ -57,10 +57,21 @@ const line = computed<{ kind: ActivityKind; title: string; icon?: string } | und
         : { kind: 'compacted', icon: 'tower-compact-context', title: compaction.value.running ? 'projects.activity.compacting' : 'projects.activity.compacted' };
     case 'resolvethreadinteraction':
       return { kind: 'answered', title: tooLate.value ? 'projects.activity.answeredTooLate' : answerTitle(str(args.value.decision)) };
+    case 'threadmove': {
+      const where = moveTarget.value;
+      const icon = where === 'worktree' ? 'tower-worktree' : 'folder-closed';
+      const name = where === 'worktree' ? 'Worktree' : where === 'main' ? 'Main' : 'Folder';
+      return { kind: 'worktree', icon, title: `projects.activity.${running.value ? 'moving' : 'moved'}To${name}` };
+    }
     default:
       return undefined;
   }
 });
+const moveTarget = computed(() => {
+  const to = str(args.value.to);
+  return to === 'main' || to === 'folder' ? to : 'worktree';
+});
+const moveFolder = computed(() => str(args.value.path) ?? str(projectToolResult(props.tool).moved_to) ?? '');
 const lineIcon = computed(() => {
   if (kind.value !== 'resolvethreadinteraction') return line.value?.icon;
   if (tooLate.value) return 'clock';
@@ -126,6 +137,8 @@ const failure = computed(() => {
       return { icon: 'tower-start-thread', text: name ? titled(t, 'projects.activity.startFailed', { name }) : t('projects.activity.startFailedOne'), reason };
     case 'threadstop':
       return { icon: 'tower-stop-thread', text: titled(t, 'projects.activity.stopFailed', { name }), reason };
+    case 'threadmove':
+      return { icon: moveTarget.value === 'worktree' ? 'tower-worktree' : 'folder-closed', text: titled(t, 'projects.activity.moveFailed', { name }), reason };
     case 'resolvethreadinteraction':
       return { icon: 'tower-answer-thread', text: titled(t, 'projects.activity.answerFailed', { name }), reason };
     case 'rolewrite':
@@ -255,7 +268,7 @@ function openThread(id: string): void {
   <ActivityLine v-else-if="line && body" :kind="line.kind" :title="line.title" :name="first.title" :target="target" :icon="lineIcon" :status="lineStatus" :open="open" @toggle="toggle" @open="openThread">
     <Markdown :text="body" />
   </ActivityLine>
-  <ActivityLine v-else-if="line" :kind="line.kind" :title="line.title" :name="first.title" :target="target" :icon="lineIcon" :status="lineStatus" @open="openThread" />
+  <ActivityLine v-else-if="line" :kind="line.kind" :title="line.title" :name="first.title" :branch="kind === 'threadmove' ? moveFolder : undefined" :target="target" :icon="lineIcon" :status="lineStatus" @open="openThread" />
   <ToolDisclosure v-else :status="tool.status" :open="false" :expandable="false">
     <template #leading><Icon :name="quiet.icon" size="sm" /></template>
     <span class="tl-name">{{ quiet.text }}</span>

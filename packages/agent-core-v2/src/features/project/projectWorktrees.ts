@@ -17,7 +17,9 @@ export type WorktreeKeptReason =
   | 'unmerged'
   | 'unchecked'
   | 'merge_in_progress'
-  | 'submodule';
+  | 'submodule'
+  /** Its sub-session moved to another folder and left it as it was. */
+  | 'left';
 
 export type WorktreeAttention = 'missing' | 'moved' | 'broken' | 'offline';
 
@@ -174,6 +176,8 @@ export interface AcquireWorktreeInput {
   readonly branch?: string;
   readonly includeUncommitted?: boolean;
   readonly reopenOf?: ThreadWorkspace;
+  /** A move: always a new worktree, even when the thread holds one already. */
+  readonly fresh?: boolean;
 }
 
 export interface AcquireWorktreeOptions {
@@ -293,6 +297,10 @@ export interface IProjectWorktreeService {
     threadId: string,
     opts: { readonly reason: 'done' | 'deleted'; readonly sessionId?: string },
   ): Promise<ProjectWorktreeRecord | undefined>;
+  /** A thread that moved away lets go of this worktree; it is kept as it is and never becomes a spare. */
+  leave(projectId: string, worktreeId: string): Promise<ProjectWorktreeRecord>;
+  /** The files with uncommitted changes in the main folder of the session. */
+  uncommittedFiles(projectId: string, sessionId: string): Promise<readonly string[]>;
   list(projectId: string): Promise<readonly ProjectWorktreeRecord[]>;
   ownerOf(
     path: string,

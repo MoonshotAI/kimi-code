@@ -39,7 +39,7 @@ const viewRef = ref<InstanceType<typeof ThreadView>>();
 
 function threadFolder(): string | undefined {
   const workspace = thread.value?.workspace;
-  return workspace?.kind === 'main' || workspace?.link === 'attached' ? workspace.path : undefined;
+  return workspace?.kind === 'main' || workspace?.kind === 'folder' || workspace?.link === 'attached' ? workspace.path : undefined;
 }
 
 const thread = computed(() => store.threadsFor(props.sessionId).find((item) => item.id === props.threadId));

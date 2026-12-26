@@ -642,6 +642,7 @@ function toAppQuestionItem(wire: WireQuestionItem): QuestionItem {
     allowOther: wire.allow_other,
     otherLabel: wire.other_label,
     otherDescription: wire.other_description,
+    ...(wire.folder_trust === undefined ? {} : { folderTrust: { ...wire.folder_trust } }),
   };
 }
 

@@ -811,6 +811,7 @@ export interface QuestionItem {
   allowOther?: boolean;
   otherLabel?: string;
   otherDescription?: string;
+  folderTrust?: { path: string; thread: string };
 }
 
 export interface AppQuestionRequest {
@@ -3353,6 +3354,7 @@ export interface AppThreadTurnEnd {
 
 export type AppThreadWorkspace =
   | { kind: 'main'; path: string }
+  | { kind: 'folder'; path: string }
   | {
       kind: 'worktree';
       worktreeId: string;
@@ -3558,7 +3560,8 @@ export type AppWorktreeKeptReason =
   | 'unmerged'
   | 'unchecked'
   | 'merge_in_progress'
-  | 'submodule';
+  | 'submodule'
+  | 'left';
 
 export type AppWorktreeAttention = 'missing' | 'moved' | 'broken' | 'offline';
 

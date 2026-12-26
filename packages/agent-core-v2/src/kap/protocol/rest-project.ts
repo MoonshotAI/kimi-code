@@ -642,6 +642,8 @@ export type ThreadTurnEnd = z.infer<typeof threadTurnEndSchema>;
 
 export const threadWorkspaceSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('main'), path: z.string().min(1) }),
+  /** A folder outside the project's repository that the coordinator moved the sub-session to. */
+  z.object({ kind: z.literal('folder'), path: z.string().min(1) }),
   z.object({
     kind: z.literal('worktree'),
     worktree_id: z.string().min(1),
@@ -908,6 +910,7 @@ export const worktreeKeptReasonSchema = z.enum([
   'unchecked',
   'merge_in_progress',
   'submodule',
+  'left',
 ]);
 export type WorktreeKeptReason = z.infer<typeof worktreeKeptReasonSchema>;
 

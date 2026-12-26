@@ -348,7 +348,7 @@ async function mergeHooks(git: ProjectGit, mainPath: string): Promise<readonly s
   return MERGE_HOOKS.filter((name) => names.includes(name));
 }
 
-async function readMainFolder(git: ProjectGit, mainPath: string): Promise<MainFolderState> {
+export async function readMainFolder(git: ProjectGit, mainPath: string): Promise<MainFolderState> {
   const status = splitNul(
     await git.read(
       ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames'],

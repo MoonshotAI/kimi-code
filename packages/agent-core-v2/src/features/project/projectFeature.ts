@@ -47,6 +47,7 @@ import { IThreadConfigureTool, ThreadConfigureTool } from './tools/threadConfigu
 import { IThreadCreateTool, ThreadCreateTool } from './tools/threadCreateTool';
 import { IThreadListTool, ThreadListTool } from './tools/threadListTool';
 import { IThreadStopTool, ThreadStopTool } from './tools/threadStopTool';
+import { IThreadMoveTool, ThreadMoveTool } from './tools/threadMoveTool';
 import { IMergeThreadsTool, MergeThreadsTool } from './tools/mergeThreadsTool';
 import { ITurnProgressTool, TurnProgressTool } from './tools/turnProgressTool';
 import { IWrapUpTool, WrapUpTool } from './tools/wrapUpTool';
@@ -143,6 +144,7 @@ export class ProjectFeature extends Feature {
     this.registerProjectTool(IThreadListTool, ThreadListTool, 'ThreadList', isProjectCoordinator);
     this.registerProjectTool(IThreadStopTool, ThreadStopTool, 'ThreadStop', isProjectCoordinator);
     this.registerProjectTool(IThreadCompactTool, ThreadCompactTool, 'ThreadCompact', isProjectCoordinator);
+    this.registerProjectTool(IThreadMoveTool, ThreadMoveTool, 'ThreadMove', isProjectCoordinator);
     this.registerProjectTool(
       IResolveThreadInteractionTool,
       ResolveThreadInteractionTool,

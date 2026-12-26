@@ -11,10 +11,13 @@ import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { Emitter, type Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { abortError, isAbortError, isUserCancellation, userCancellationReason } from '#/_base/utils/abort';
+import { sameDir } from '#/_base/utils/workdir-slug';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { DEFAULT_PERMISSION_MODE_SECTION } from '#/agent/permissionMode/configSection';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
+import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifier';
+import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { LoopErrors } from '#/agent/loop/errors';
@@ -37,6 +40,7 @@ import {
 } from '#/features/compaction/fullCompaction';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
+import { IAgentWorkdirMoveService } from '#/features/worktree/agent/workdirMove';
 import { IAgentTaskService } from '#/features/task/agent/task';
 import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
@@ -92,6 +96,7 @@ import {
   type ThreadWorkspace,
   type ThreadWrapUp,
   type TurnProgressItem,
+  ownFolderOf,
 } from './projectTypes';
 import {
   IProjectWorktreeService,
@@ -112,6 +117,8 @@ import {
   type DeliveredAs,
   type CreatedProjectThread,
   type MovedThinking,
+  type ThreadMoveDestination,
+  type ThreadMoveResult,
 } from './sessionThreads';
 import { changesNothing, mayBeChangingFiles, percentFull, shorten, sortByAttention } from './threadOverview';
 import { addedToOutcomeSince } from './outcomeFiles';
@@ -170,6 +177,8 @@ const DISK_RETRY_MS = 60_000;
 const USAGE_FLUSH_MS = 5_000;
 const MAX_TIMER_MS = 2 ** 31 - 1;
 const MAX_KEPT_COMPACTIONS = 20;
+/** A new worktree for a move, with its setup script. */
+const MOVE_TIMEOUT_MS = 15 * 60_000;
 
 const NO_PROJECT_MESSAGE = 'Threads work only in the chat of a project, and this session does not belong to one.';
 const PROJECT_DELETED = 'Project deleted';
@@ -200,6 +209,12 @@ interface CarriedTurn {
 }
 
 /** In-memory side of a thread, and of the models of the coordinator. `phase` says whether it holds one of the project's running slots. */
+interface PendingMove {
+  readonly from: ThreadWorkspace;
+  readonly to: ThreadWorkspace;
+  readonly notes: readonly string[];
+}
+
 interface ThreadRuntime {
   phase: 'idle' | 'starting' | 'running';
   /** Held while the thread must not start a turn; prompts wait in its loop meanwhile. */
@@ -228,6 +243,8 @@ interface ThreadRuntime {
   awaitsCompaction?: boolean;
   notes: string[];
   folderNotes?: readonly string[];
+  /** A move the coordinator asked for while the thread was in a step; it is made before the next step. */
+  move?: PendingMove;
   /** The turn in which the worktree was last confirmed to still belong to this thread. */
   folderTurnId?: number;
   /** Set between the failure of a model and the turn in which the next one goes on. */
@@ -1004,6 +1021,47 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     await this.save();
   }
 
+  async move(threadId: string, destination: ThreadMoveDestination): Promise<ThreadMoveResult> {
+    await this.ready;
+    const projectId = this.sessionProject.projectId;
+    if (projectId === undefined) throw new Error2(ErrorCodes.REQUEST_INVALID, NO_PROJECT_MESSAGE);
+    const thread = this.requireThread(threadId);
+    if (this.placements.has(threadId) || thread.waitReason?.kind === 'worktree') {
+      throw new Error2(
+        ErrorCodes.REQUEST_INVALID,
+        `${thread.title} has no folder yet; it gets one when it starts. Move it after that.`,
+      );
+    }
+    if (this.runtimeOf(threadId).move !== undefined) {
+      throw new Error2(ErrorCodes.REQUEST_INVALID, `${thread.title} is already moving; it moves when its present step ends.`);
+    }
+    const from: ThreadWorkspace = thread.workspace ?? { kind: 'main', path: this.sessionCtx.cwd };
+    const leavesMain = from.kind === 'main';
+    if (destination.kind === 'main' && leavesMain) {
+      throw new Error2(ErrorCodes.REQUEST_INVALID, `${thread.title} works in the main folder already.`);
+    }
+    if (destination.kind === 'folder' && from.kind !== 'worktree' && sameFolder(from.path, destination.path)) {
+      throw new Error2(ErrorCodes.REQUEST_INVALID, `${thread.title} works in ${destination.path} already.`);
+    }
+    if (destination.kind === 'worktree' && leavesMain && destination.includeUncommitted === undefined) {
+      const files = await this.worktrees.uncommittedFiles(projectId, this.sessionCtx.sessionId);
+      if (files.length > 0) return { kind: 'uncommitted', files };
+    }
+    return this.serializeFolderWork(threadId, async () => {
+      const placed = await this.placeForMove(threadId, destination);
+      if (!this.threadsById.has(threadId)) {
+        await this.leaveWorktree(placed.workspace);
+        throw new Error2(ErrorCodes.THREAD_NOT_FOUND, `Thread "${threadId}" was deleted`);
+      }
+      const runtime = this.runtimeOf(threadId);
+      runtime.move = { from, to: placed.workspace, notes: placed.notes };
+      const loop = this.readyLoopOf(threadId);
+      const waits = loop !== undefined && loop.loop.state.turn !== undefined;
+      if (!waits) await this.makeMove(threadId);
+      return { kind: 'moved', thread: this.requireThread(threadId), from, waits, notes: placed.notes };
+    });
+  }
+
   async delete(threadId: string): Promise<void> {
     await this.ready;
     this.requireThread(threadId);
@@ -1231,11 +1289,12 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       const state = workspace.link === 'attached' ? '' : '; folder given back, prepared again when it needs files';
       return `${workspace.path} (worktree on ${branch}, from ${workspace.baseRef} at ${workspace.baseCommit.slice(0, 7)}${state})${suffix}`;
     }
+    if (workspace?.kind === 'folder') return `${workspace.path} (a folder outside the project's repository)${suffix}`;
     const others = [...this.threadsById.values()].filter(
       (other) =>
         other.id !== threadId &&
         other.status !== 'done' &&
-        other.workspace?.kind !== 'worktree' &&
+        ownFolderOf(other.workspace) === undefined &&
         !this.placements.has(other.id),
     );
     const names = sortByAttention(others)
@@ -1408,6 +1467,17 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     if (runtime.phase === 'running') runtime.phase = 'idle';
     this.closeGate(agentId);
     handle.accessor.get(IAgentLoopService).addLoopHook({
+      id: 'project-thread-move',
+      point: 'step.starting',
+      // Before the reminders, so that the one about the new folder comes with this step.
+      order: -10,
+      hook: async () => {
+        if (this.runtimeOf(agentId).move === undefined) return undefined;
+        await this.serializeFolderWork(agentId, () => this.makeMove(agentId)).catch(() => undefined);
+        return undefined;
+      },
+    });
+    handle.accessor.get(IAgentLoopService).addLoopHook({
       id: 'project-thread-folder',
       point: 'tool.batch-starting',
       hook: async (event, signal) => {
@@ -1553,6 +1623,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     runtime.turnId = undefined;
     runtime.promptOnly = undefined;
     runtime.stop = undefined;
+    if (runtime.move !== undefined) void this.serializeFolderWork(threadId, () => this.makeMove(threadId)).catch(() => undefined);
 
     const steered = isHandedOver(outcome);
     if (promptOnly || (steered && stop === undefined)) {
@@ -2127,7 +2198,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
 
   /** A thread that may change files now may need a worktree, which it did not get while its role allowed no changes. */
   private askForFolderAgain(threadId: string): void {
-    if (this.placements.has(threadId) || this.requireThread(threadId).workspace?.kind === 'worktree') return;
+    if (this.placements.has(threadId) || ownFolderOf(this.requireThread(threadId).workspace) !== undefined) return;
     this.placements.set(threadId, { threadId, lazy: true });
   }
 
@@ -3014,12 +3085,106 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     const handle = this.agentLifecycle.handleOf(threadId);
     if (handle === undefined) return;
     await handle.accessor.get(IAgentEnvironmentBindingService).rebindLocalWorkDir({ cwd: workspace.path });
+    await this.registerWorkspaceLabels(threadId, workspace);
+  }
+
+  private async placeForMove(
+    threadId: string,
+    destination: ThreadMoveDestination,
+  ): Promise<{ readonly workspace: ThreadWorkspace; readonly notes: readonly string[] }> {
+    if (destination.kind === 'main') return { workspace: { kind: 'main', path: this.sessionCtx.cwd }, notes: [] };
+    if (destination.kind === 'folder') return { workspace: { kind: 'folder', path: destination.path }, notes: [] };
+    const thread = this.requireThread(threadId);
+    const placed = await this.acquireFolder(
+      {
+        threadId,
+        threadTitle: thread.title,
+        changesNothing: changesNothing(thread),
+        request: true,
+        fresh: true,
+        ...(destination.base === undefined ? {} : { base: destination.base }),
+        ...(destination.branch === undefined ? {} : { branch: destination.branch }),
+        ...(destination.includeUncommitted === undefined ? {} : { includeUncommitted: destination.includeUncommitted }),
+      },
+      { signal: AbortSignal.timeout(MOVE_TIMEOUT_MS) },
+    );
+    if (placed.kind === 'wait') {
+      const why = placed.reason.kind === 'disk' ? 'the disk is full' : 'the worktree could not be made now';
+      throw new Error2(ErrorCodes.REQUEST_INVALID, `${thread.title} was not moved: ${why}. It works on where it was.`);
+    }
+    if (placed.workspace.kind !== 'worktree') {
+      throw new Error2(ErrorCodes.REQUEST_INVALID, `${thread.title} was not moved: no worktree could be made. ${placed.notes.join(' ')}`.trim());
+    }
+    return { workspace: placed.workspace, notes: placed.notes };
+  }
+
+  /** Makes the move the thread waits for: between two steps, or at once when it is idle. */
+  private async makeMove(threadId: string): Promise<void> {
+    const runtime = this.runtimeOf(threadId);
+    const move = runtime.move;
+    if (move === undefined) return;
+    runtime.move = undefined;
+    if (!this.threadsById.has(threadId)) {
+      await this.leaveWorktree(move.to);
+      return;
+    }
+    try {
+      const handle = this.agentLifecycle.handleOf(threadId) ?? (await this.ensureLiveAgent(threadId));
+      await this.relocateAgents(threadId, handle, move.from.path, move.to.path);
+      await this.registerWorkspaceLabels(threadId, move.to);
+    } catch (error) {
+      this.log.warn('a project thread could not move', { threadId, error: errorText(error) });
+      await this.leaveWorktree(move.to);
+      throw error;
+    }
+    await this.leaveWorktree(move.from);
+    this.update(threadId, (current) => ({ ...current, workspace: move.to }));
+    runtime.folderTurnId = runtime.turnId;
+    runtime.folderNotes = move.notes;
+    for (const note of move.notes) this.tellThread(threadId, note);
+    await this.save();
+  }
+
+  /**
+   * Gives the thread, and the helpers that share its folder, the new folder. Its system prompt and tools stay as they
+   * are, so the prompt cache holds; the workdir_moved reminder tells it at the end of its context.
+   */
+  private async relocateAgents(threadId: string, handle: IAgentScopeHandle, oldPath: string, nextPath: string): Promise<void> {
+    const changeNotifier = handle.accessor.get(IAgentChangeNotifierService);
+    changeNotifier.mute();
+    try {
+      const prepared = await handle.accessor
+        .get(IAgentWorkdirMoveService)
+        .prepareRelocation({ oldWorkDir: oldPath, nextWorkDir: nextPath });
+      await handle.accessor.get(IAgentEnvironmentBindingService).rebindLocalWorkDir({
+        cwd: nextPath,
+        originCwd: prepared.originCwd,
+        pendingBaseline: prepared.pendingBaseline,
+      });
+      for (const agent of this.agentLifecycle.list()) {
+        if (agent.agentId === threadId || this.threadIdOf(agent.agentId) !== threadId) continue;
+        const helper = this.agentLifecycle.handleOf(agent.agentId)?.accessor;
+        if (helper === undefined || !sameFolder(helper.get(IAgentEnvironmentService).workspaceRoots().workDir, oldPath)) continue;
+        await helper.get(IAgentEnvironmentBindingService).rebindLocalWorkDir({ cwd: nextPath });
+      }
+    } finally {
+      changeNotifier.unmute();
+    }
+  }
+
+  private async registerWorkspaceLabels(threadId: string, workspace: ThreadWorkspace): Promise<void> {
     const meta = (await this.sessionMetadata.read()).agents?.[threadId];
     if (meta === undefined) return;
     const { [PROJECT_THREAD_WORKTREE_LABEL_KEY]: _previous, ...labels } = meta.labels ?? {};
-    await this.sessionMetadata.registerAgent(threadId, {
-      ...meta,
-      labels: { ...labels, ...worktreeLabels(workspace) },
+    await this.sessionMetadata.registerAgent(threadId, { ...meta, labels: { ...labels, ...worktreeLabels(workspace) } });
+  }
+
+  /** A worktree the thread no longer works in stays as it is, with its branch and changes. */
+  private async leaveWorktree(workspace: ThreadWorkspace): Promise<void> {
+    const projectId = this.sessionProject.projectId;
+    if (projectId === undefined || workspace.kind !== 'worktree' || workspace.link !== 'attached') return;
+    await this.worktrees.leave(projectId, workspace.worktreeId).catch((error: unknown) => {
+      this.log.warn('could not let go of a worktree after a move', { worktreeId: workspace.worktreeId, error: errorText(error) });
     });
   }
 
@@ -3537,6 +3702,10 @@ function errorText(error: unknown): string {
   return String(error);
 }
 
+function sameFolder(left: string, right: string): boolean {
+  return left !== '' && right !== '' && sameDir(left, right);
+}
+
 function worktreeLabels(workspace: ThreadWorkspace | undefined): Record<string, string> {
   if (workspace?.kind !== 'worktree' || workspace.link !== 'attached') return {};
   return { [PROJECT_THREAD_WORKTREE_LABEL_KEY]: workspace.worktreeId };
@@ -3545,6 +3714,7 @@ function worktreeLabels(workspace: ThreadWorkspace | undefined): Record<string, 
 function workspaceEnvironment(
   workspace: ThreadWorkspace | undefined,
 ): { readonly environmentId?: string; readonly environmentCwd?: string } {
+  if (workspace?.kind === 'folder') return { environmentId: LOCAL_ENVIRONMENT_ID, environmentCwd: workspace.path };
   if (workspace?.kind !== 'worktree' || workspace.link !== 'attached') return {};
   return { environmentId: LOCAL_ENVIRONMENT_ID, environmentCwd: workspace.path };
 }

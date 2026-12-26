@@ -142,6 +142,7 @@ export default {
     unchecked: 'Can’t check its files',
     merge_in_progress: 'Merge not finished',
     submodule: 'Changes in submodules',
+    left: 'Its sub-session moved elsewhere',
   },
   attention: {
     missing: 'Folder deleted',

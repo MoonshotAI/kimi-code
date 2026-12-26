@@ -45,6 +45,20 @@ function chosen(itemId: string): string[] {
   return [];
 }
 const currentChosen = computed(() => (current.value === undefined ? [] : chosen(current.value.id)));
+const shown = computed(() => {
+  const item = current.value;
+  if (item?.folderTrust === undefined) return item;
+  const { path, thread } = item.folderTrust;
+  return {
+    ...item,
+    question: t('projects.question.trustFolder', { folder: `\`${path}\``, name: thread }),
+    body: t('workspace.trust.desc'),
+    options: item.options.map((option, index) => ({
+      ...option,
+      label: t(index === 0 ? 'projects.question.trustAndMove' : 'projects.question.dontMove'),
+    })),
+  };
+});
 
 function plain(text: string): string {
   return text.replace(/[`*_~]/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').trim();
@@ -163,17 +177,17 @@ defineExpose({ reveal });
 </script>
 
 <template>
-  <div v-if="current" class="pq" :class="{ 'is-stack': stacked }">
+  <div v-if="current && shown" class="pq" :class="{ 'is-stack': stacked }">
     <div class="pq-stack">
     <section ref="rootRef" class="pq-card" tabindex="-1" :style="{ scrollMarginBottom: `${Math.round(bottomInset ?? 0) + 12}px` }" :aria-label="t('projects.question.card')" :aria-busy="busy || undefined" @keydown="onKeydown">
       <span class="pq-sr" role="status" aria-live="polite">{{ announcement }}</span>
       <div v-if="$slots.head" class="pq-head"><slot name="head" /></div>
-      <Markdown class="pq-question" :text="current.question" :open-file="links.openFile.value" :resolve-file-path="links.resolveFilePath.value" :resolve-image="links.resolveImage.value" />
-      <Markdown v-if="current.body" class="pq-body" :text="current.body" :open-file="links.openFile.value" :resolve-file-path="links.resolveFilePath.value" :resolve-image="links.resolveImage.value" />
+      <Markdown class="pq-question" :text="shown.question" :open-file="links.openFile.value" :resolve-file-path="links.resolveFilePath.value" :resolve-image="links.resolveImage.value" />
+      <Markdown v-if="shown.body" class="pq-body" :text="shown.body" :open-file="links.openFile.value" :resolve-file-path="links.resolveFilePath.value" :resolve-image="links.resolveImage.value" />
       <p v-if="current.multiSelect" class="pq-many">{{ t('projects.question.chooseMany') }}</p>
-      <div ref="optionsRef" class="pq-options" role="group" :aria-label="plain(current.question)">
+      <div ref="optionsRef" class="pq-options" role="group" :aria-label="plain(shown.question)">
         <button
-          v-for="(option, index) in current.options"
+          v-for="(option, index) in shown.options"
           :key="option.id"
           type="button"
           class="pq-option"

@@ -351,6 +351,8 @@ export interface ThreadTurnEnd {
 
 export type ThreadWorkspace =
   | { readonly kind: 'main'; readonly path: string }
+  /** A folder outside the project's repository that the coordinator moved the thread to; it works there directly. */
+  | { readonly kind: 'folder'; readonly path: string }
   | {
       readonly kind: 'worktree';
       readonly worktreeId: string;
@@ -360,6 +362,11 @@ export type ThreadWorkspace =
       readonly baseCommit: string;
       readonly link: 'attached' | 'released' | 'missing';
     };
+
+/** The folder a thread has for itself, outside the main folder: its worktree or another folder. */
+export function ownFolderOf(workspace: ThreadWorkspace | undefined): string | undefined {
+  return workspace?.kind === 'worktree' || workspace?.kind === 'folder' ? workspace.path : undefined;
+}
 
 export interface ThreadUsage {
   readonly input: number;

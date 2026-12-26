@@ -79,7 +79,8 @@
           "unmerged",
           "unchecked",
           "merge_in_progress",
-          "submodule"
+          "submodule",
+          "left"
         ],
         "type": "string"
       },
@@ -5762,6 +5763,23 @@
                           "body": {
                             "type": "string"
                           },
+                          "folder_trust": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "path": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "thread": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "thread"
+                            ],
+                            "type": "object"
+                          },
                           "header": {
                             "type": "string"
                           },
@@ -9875,6 +9893,26 @@
               "kind": {
                 "enum": [
                   "main"
+                ],
+                "type": "string"
+              },
+              "path": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "path"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "enum": [
+                  "folder"
                 ],
                 "type": "string"
               },

@@ -37,6 +37,7 @@ function buildItem(item: QuestionItem, itemIdx: number): ProtocolQuestionItem {
   out.allow_other = true;
   if (item.otherLabel !== undefined) out.other_label = item.otherLabel;
   if (item.otherDescription !== undefined) out.other_description = item.otherDescription;
+  if (item.folderTrust !== undefined) out.folder_trust = { path: item.folderTrust.path, thread: item.folderTrust.thread };
   return out;
 }
 

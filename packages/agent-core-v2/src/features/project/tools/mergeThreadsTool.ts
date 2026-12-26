@@ -102,8 +102,15 @@ export class MergeThreadsTool implements IMergeThreadsTool {
         if (refused !== undefined) return failedToolReturn(refused);
       }
       const message = args.commit_user_changes?.trim();
-      const results = await this.worktrees.merge(projectId, ids, message ? { commitUserFiles: message } : {});
-      return textToolReturn(JSON.stringify({ results: results.map((result) => this.describe(result)), pushed: false }));
+      const elsewhere = ids.filter((id) => this.threads.getSync(id)?.workspace?.kind === 'folder');
+      const inRepo = ids.filter((id) => !elsewhere.includes(id));
+      const results = inRepo.length === 0 ? [] : await this.worktrees.merge(projectId, inRepo, message ? { commitUserFiles: message } : {});
+      return textToolReturn(
+        JSON.stringify({
+          results: [...results.map((result) => this.describe(result)), ...elsewhere.map((id) => this.outsideRepository(id))],
+          pushed: false,
+        }),
+      );
     } catch (error) {
       return failedToolReturn(error instanceof Error ? error.message : String(error));
     }
@@ -120,6 +127,17 @@ export class MergeThreadsTool implements IMergeThreadsTool {
       if (thread === undefined || !workIsFinished(thread)) return `Nothing was merged. The work of ${thread?.title ?? id} is not finished.`;
     }
     return undefined;
+  }
+
+  /** MergeThreads adds work to the project's own repository only. */
+  private outsideRepository(threadId: string): Record<string, unknown> {
+    const thread = this.threads.getSync(threadId);
+    return {
+      thread_id: threadId,
+      title: thread?.title,
+      result: 'failed',
+      reason: `${thread?.title ?? threadId} works in ${thread?.workspace?.path ?? 'another folder'}, outside the project's repository. MergeThreads adds work to the project's repository only, so there is nothing to merge; its changes are already in that folder.`,
+    };
   }
 
   private describe(result: ProjectMergeResult): Record<string, unknown> {

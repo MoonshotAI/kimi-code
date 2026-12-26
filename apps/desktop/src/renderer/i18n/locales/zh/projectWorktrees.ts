@@ -141,6 +141,7 @@ export default {
     unchecked: '无法检查其中的文件',
     merge_in_progress: '合并未完成',
     submodule: '子模块中有改动',
+    left: '子会话已移到别处',
   },
   attention: {
     missing: '文件夹已删除',

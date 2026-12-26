@@ -11,6 +11,7 @@ import type {
   ProjectThreadStatus,
   RoleLimits,
   ThreadPermissionMode,
+  ThreadWorkspace,
   ThreadWrapUp,
   TurnProgressItem,
 } from './projectTypes';
@@ -29,6 +30,30 @@ export interface CreateProjectThreadInput {
   readonly branch?: string;
   readonly includeUncommitted?: boolean;
 }
+
+/** Where the coordinator moves a thread. */
+export type ThreadMoveDestination =
+  | {
+      readonly kind: 'worktree';
+      readonly base?: string;
+      readonly branch?: string;
+      readonly includeUncommitted?: boolean;
+    }
+  | { readonly kind: 'main' }
+  /** A folder that the user trusts already; the caller checks it. */
+  | { readonly kind: 'folder'; readonly path: string };
+
+export type ThreadMoveResult =
+  /** `waits`: the thread finishes its present step first and then goes on in the new folder by itself. */
+  | {
+      readonly kind: 'moved';
+      readonly thread: ProjectThreadRecord;
+      readonly from: ThreadWorkspace;
+      readonly waits: boolean;
+      readonly notes: readonly string[];
+    }
+  /** Leaving the main folder with its uncommitted changes needs the user's word on copying them. */
+  | { readonly kind: 'uncommitted'; readonly files: readonly string[] };
 
 /** A thinking level outside the range of the role was moved to the nearest end. */
 export interface MovedThinking {
@@ -99,6 +124,11 @@ export interface ISessionThreadsService {
   retry(threadId: string): Promise<ProjectThreadRecord>;
   /** Lets a coordinator that waits for a connection try again now; false when it does not wait. */
   retryCoordinator(): boolean;
+  /**
+   * Moves a thread to another folder. A running thread finishes its present step and goes on there; an idle one moves
+   * at once. It keeps its conversation, and a move never deletes anything. A failed move leaves it where it was.
+   */
+  move(threadId: string, destination: ThreadMoveDestination): Promise<ThreadMoveResult>;
   setBrowserState(threadId: string, state: ProjectThreadRecord['browser'] | undefined): Promise<void>;
   delete(threadId: string): Promise<void>;
   /** For a project that is being deleted: ends all work of the chat, tells nobody, and empties every queue. */

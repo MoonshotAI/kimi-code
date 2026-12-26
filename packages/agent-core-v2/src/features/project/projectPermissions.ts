@@ -34,6 +34,7 @@ import {
   type ProjectDirectoryPaths,
   type ProjectThreadRecord,
   type RoleLimits,
+  ownFolderOf,
 } from './projectTypes';
 import type { ProjectScriptKind } from './projectWorktrees';
 import { allowsNoChanges, BUILT_IN_BROWSER_TOOL, noChangesRefusal, refusedByRole } from './roleAccess';
@@ -168,8 +169,7 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
         .map(canonicalPath),
     );
     const authorized = await Promise.all((meta.authorizedPaths ?? []).map(canonicalPath));
-    const worktree =
-      thread?.record?.workspace?.kind === 'worktree' ? thread.record.workspace.path : undefined;
+    const worktree = ownFolderOf(thread?.record?.workspace);
     const worktreeRoot = worktree === undefined ? undefined : await canonicalPath(worktree);
 
     for (const target of writes) {
@@ -379,9 +379,7 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
   }
 
   private baseDirOf(thread: OwningThread | undefined): string {
-    return thread?.record?.workspace?.kind === 'worktree'
-      ? thread.record.workspace.path
-      : this.workspaceCtx.workDir;
+    return ownFolderOf(thread?.record?.workspace) ?? this.workspaceCtx.workDir;
   }
 
   private async findOwningThread(): Promise<OwningThread | undefined> {
