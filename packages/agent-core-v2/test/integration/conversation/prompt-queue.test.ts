@@ -504,7 +504,7 @@ it('each finished background command is reported to the model once, and no messa
   expect(loop().cancel()).toBe(true);
   await model().hold('next answer').reached();
   commands.finish('docs');
-  await expect.poll(async () => session.rpc.getTasks({ activeOnly: true }), WAIT).toEqual([]);
+  await expect.poll(() => loop().snapshot().notificationCount, WAIT).toBe(1);
   expect(loop().cancel()).toBe(true);
   await loop().settled();
   expect(model().requests('main')).toHaveLength(11);
