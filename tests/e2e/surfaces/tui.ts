@@ -131,6 +131,7 @@ const KITTY_KEYS: Readonly<Record<string, { readonly code: number; readonly modi
   '\x02': { code: 98, modifiers: 5 },
   '\x18': { code: 120, modifiers: 5 },
   '\x0e': { code: 110, modifiers: 5 },
+  '\x1bv': { code: 118, modifiers: 3 },
 };
 const MOUSE_PRESS = 0;
 const MOUSE_DRAG = 32;
