@@ -391,7 +391,10 @@ describe('new project', () => {
     });
     type(await cloneSide(), 'atlas-labs/atlas-reader');
     await vi.waitFor(() => expect(dialog()!.textContent).toContain('Found on github.com'), { timeout: 3000 });
-    expect(dialog()!.textContent).toContain('New folder: ~/Developer/atlas-reader');
+    const target = dialog()!.querySelector<HTMLElement>('.np-target')!;
+    expect(target.textContent).toContain('New folder:');
+    expect(target.textContent).toContain('~/Developer/atlas-reader');
+    expect(target.dataset.hint).toBe('/home/user/Developer/atlas-reader');
     expect(dialog()!.querySelector<HTMLInputElement>('.np-name input, input.np-name')!.value).toBe('atlas-reader');
     button(dialog()!, 'Create').click();
     await vi.waitFor(() => expect(dialog()!.querySelector('.np-progress [role="progressbar"]')).not.toBeNull());
@@ -423,6 +426,7 @@ describe('new project', () => {
     expect(dialog()!.textContent).toContain("Git can't open this repository. If it's private, sign in to github.com once in a terminal.");
     expect(dialog()!.textContent).toContain('gh auth login');
     expect(button(dialog()!, 'Create').disabled).toBe(true);
+    expect(dialog()!.querySelector('.np-target')).toBeNull();
   });
 
   it('stays open with the reason when creating fails', async () => {

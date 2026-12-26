@@ -22,6 +22,7 @@ withDefaults(
     wide?: boolean;
     large?: boolean;
     text?: string;
+    chevron?: boolean;
     inDialog?: boolean;
     /** What a tooltip says on a computer; a phone has none, so its menu begins with it. */
     about?: string;
@@ -45,7 +46,7 @@ watch(open, (isOpen) => emit('toggle', isOpen));
 
 <template>
   <span class="more-menu-anchor">
-    <button v-if="text" type="button" class="more-menu-text" aria-haspopup="menu" :aria-expanded="open" @click.stop="toggleMenu">{{ text }}</button>
+    <button v-if="text" type="button" class="more-menu-text" aria-haspopup="menu" :aria-expanded="open" @click.stop="toggleMenu">{{ text }}<Icon v-if="chevron" class="more-menu-chevron" name="chevron-down" size="sm" /></button>
     <IconButton
       v-else
       class="more-menu-trigger"
@@ -89,6 +90,8 @@ watch(open, (isOpen) => emit('toggle', isOpen));
 .more-menu-trigger.is-open { background: var(--color-selected); color: var(--color-text); }
 .more-menu-text { padding: 0; border: 0; background: none; color: var(--color-text); font: inherit; font-weight: var(--weight-medium); cursor: pointer; }
 .more-menu-text:hover { text-decoration: underline; text-decoration-color: var(--color-line-strong); text-underline-offset: 3px; }
+.more-menu-chevron { margin-left: 2px; vertical-align: -3px; transition: transform var(--duration-base) var(--ease-out); }
+.more-menu-text[aria-expanded="true"] .more-menu-chevron { transform: rotate(180deg); }
 .more-menu-text:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; border-radius: 2px; }
 :global(.more-menu) { width: max-content; min-width: 180px; max-width: min(320px, calc(100vw - 16px)); }
 :global(.more-menu.is-wide) { min-width: 210px; }

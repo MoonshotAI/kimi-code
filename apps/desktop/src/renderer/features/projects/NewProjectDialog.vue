@@ -6,6 +6,7 @@ import { basename, copyTextToClipboard, nativePath, workspaceRootKey } from '../
 import { useIsMobile } from '../../client/composables';
 import { projectsStore, workspacesStore } from '../../client/stores';
 import { Button, Dialog, Field, Icon, IconButton, Input, isImeKeyEvent, ProgressBar, SegmentedControl, Spinner } from '../../ui';
+import MiddleName from './MiddleName.vue';
 import MoreMenu, { type MoreMenuItem } from './MoreMenu.vue';
 import ProjectFolderMenu from './ProjectFolderMenu.vue';
 import { useLocalProjectFolders } from './useProjectFolders';
@@ -278,14 +279,7 @@ const branchItems = computed<MoreMenuItem[]>(() =>
 );
 
 const target = computed(() => clone.check.value?.target);
-const targetText = computed(() => {
-  const value = target.value;
-  if (value === undefined) return '';
-  const where = t('projectDetails.newProject.newFolder', { path: shown(value.path) });
-  if (!value.renamed || repository.value === undefined) return where;
-  const taken = t('projectDetails.newProject.nameTaken', { name: repository.value.name });
-  return `${taken}${locale.value.startsWith('zh') ? '' : ' '}${where}`;
-});
+const sentenceGap = computed(() => (locale.value.startsWith('zh') ? '' : ' '));
 const existingFolder = computed(() => clone.check.value?.existingFolder);
 
 const progress = computed(() => clone.running.value);
@@ -401,6 +395,7 @@ async function copyCommand(command: string): Promise<void> {
                 v-if="clone.branch.value && branchItems.length > 1 && !busy && cloned === ''"
                 class="np-branch"
                 in-dialog
+                chevron
                 :items="branchItems"
                 :label="t('projectDetails.newProject.branchMenu')"
                 :text="t('projectDetails.newProject.branch', { branch: clone.branch.value })"
@@ -436,25 +431,28 @@ async function copyCommand(command: string): Promise<void> {
               <Icon class="np-ok" name="check" size="sm" />
               <span>{{ t('projectDetails.newProject.cloned', { path: shown(cloned) }) }}</span>
             </div>
-            <template v-else-if="target">
+            <template v-else>
               <div v-if="existingFolder" class="np-line">
                 <Icon name="folder-closed" size="sm" />
                 <span>
-                  {{ t('projectDetails.newProject.alreadyHere', { path: shown(existingFolder) }) }}
-                  <button v-if="!busy" type="button" class="np-link" @click="useExisting(existingFolder)">{{ t('projectDetails.newProject.useFolder') }}</button>
+                  {{ t('projectDetails.newProject.alreadyHere', { path: shown(existingFolder) }) }}{{ sentenceGap }}<button v-if="!busy" type="button" class="np-link" @click="useExisting(existingFolder)">{{ t('projectDetails.newProject.useFolder') }}</button>
                 </span>
               </div>
-              <div class="np-line is-quiet">
-                <span>{{ targetText }}</span>
-              </div>
+              <template v-if="target && clone.check.value?.status === 'found'">
+                <div v-if="existingFolder" class="np-line is-quiet">
+                  <span>{{ t('projectDetails.newProject.secondCopy', { name: target.name }) }}</span>
+                </div>
+                <template v-else>
+                  <div v-if="target.renamed && repository" class="np-line is-quiet">
+                    <span>{{ t('projectDetails.newProject.nameTaken', { name: repository.name }) }}</span>
+                  </div>
+                  <div class="np-line is-quiet np-target" :data-hint="target.path">
+                    <span class="np-target-label">{{ t('projectDetails.newProject.newFolder') }}</span>
+                    <MiddleName class="np-target-path" :name="shown(target.path)" />
+                  </div>
+                </template>
+              </template>
             </template>
-            <div v-else-if="existingFolder" class="np-line">
-              <Icon name="folder-closed" size="sm" />
-              <span>
-                {{ t('projectDetails.newProject.alreadyHere', { path: shown(existingFolder) }) }}
-                <button v-if="!busy" type="button" class="np-link" @click="useExisting(existingFolder)">{{ t('projectDetails.newProject.useFolder') }}</button>
-              </span>
-            </div>
           </div>
         </Field>
       </template>
@@ -543,16 +541,11 @@ async function copyCommand(command: string): Promise<void> {
 .np-warn { color: var(--color-warning); }
 .np-grow { flex: 1; min-width: 0; }
 .np-branch, .np-branch-text { flex: none; margin-left: auto; }
-.np-branch :deep(.more-menu-text) {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--color-text-muted);
-  font: inherit;
-  font-size: var(--text-sm);
-  cursor: pointer;
-}
-.np-branch :deep(.more-menu-text):hover { color: var(--color-text); }
+.np-branch :deep(.more-menu-text) { color: var(--color-text-muted); font-size: var(--text-sm); font-weight: inherit; }
+.np-branch :deep(.more-menu-text):hover, .np-branch :deep(.more-menu-text)[aria-expanded="true"] { color: var(--color-text); }
+.np-target { white-space: nowrap; }
+.np-target-label { flex: none; }
+.np-target-path { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; }
 .np-command {
   display: flex;
   align-items: center;
