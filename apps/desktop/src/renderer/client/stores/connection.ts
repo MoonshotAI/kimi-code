@@ -15,40 +15,6 @@ export function setEventConn(next: KimiEventConnection | null): void {
   eventConn.value = next;
 }
 
-const conversationSubscriptionRefs = new Map<string, number>();
-
-function conversationSubscriptionKey(sessionId: string, agentId: string): string {
-  return `${sessionId}\0${agentId}`;
-}
-
-export function subscribeConversationShared(
-  conn: KimiEventConnection | null,
-  sessionId: string,
-  agentId: string,
-): void {
-  if (conn === null) return;
-  const key = conversationSubscriptionKey(sessionId, agentId);
-  const next = (conversationSubscriptionRefs.get(key) ?? 0) + 1;
-  conversationSubscriptionRefs.set(key, next);
-  if (next === 1) conn.subscribeConversation(sessionId, agentId);
-}
-
-export function unsubscribeConversationShared(
-  conn: KimiEventConnection | null,
-  sessionId: string,
-  agentId: string,
-): void {
-  if (conn === null) return;
-  const key = conversationSubscriptionKey(sessionId, agentId);
-  const next = (conversationSubscriptionRefs.get(key) ?? 0) - 1;
-  if (next > 0) {
-    conversationSubscriptionRefs.set(key, next);
-    return;
-  }
-  conversationSubscriptionRefs.delete(key);
-  conn.unsubscribeConversation(sessionId, [agentId]);
-}
-
 const SESSION_WORK_BASELINE_RETRY_MAX_MS = 30_000;
 
 export interface SessionWorkBaselineRun {
