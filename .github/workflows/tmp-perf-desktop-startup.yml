@@ -1,4 +1,4 @@
-name: tmp first use of the menu and toast pages
+name: tmp typing while the first toast appears
 
 on:
   push:
@@ -9,6 +9,34 @@ permissions:
   actions: read
 
 jobs:
+  check:
+    name: Desktop main tests with real windows (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          ref: adc414b1e01479a342f7bf45ccbdf6ddf795c69f
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: bash scripts/test-infra/install-desktop-deps.sh
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: pnpm --filter kimi-code-app exec node -e "require('electron')"
+      - run: xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" pnpm exec vitest run apps/desktop/tests/main/browser apps/desktop/tests/main/window apps/desktop/tests/main/ipc
+      - if: ${{ !cancelled() }}
+        run: pnpm run typecheck
+      - if: ${{ !cancelled() }}
+        run: pnpm run lint
+
   build:
     name: Build ${{ matrix.side }}
     runs-on: ubuntu-latest
@@ -17,7 +45,7 @@ jobs:
       matrix:
         include:
           - { side: main, ref: 133a9ff837e19089a8da6dbbf9929d6e90647647 }
-          - { side: outside, ref: c09cd32545dfa2c04664273b72b83f63a9c98dfd }
+          - { side: outside, ref: adc414b1e01479a342f7bf45ccbdf6ddf795c69f }
     steps:
       - uses: actions/checkout@v6
         with:
@@ -43,8 +71,8 @@ jobs:
           if-no-files-found: error
           retention-days: 2
 
-  first-linux:
-    name: First use (Linux)
+  keys-linux:
+    name: System keys (Linux)
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -66,7 +94,7 @@ jobs:
       - run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium --only-shell
       - run: |
           bash scripts/test-infra/install-desktop-deps.sh
-          sudo apt-get install -y --no-install-recommends xdotool openbox ffmpeg
+          sudo apt-get install -y --no-install-recommends xdotool openbox
       - run: pnpm --filter kimi-code-app exec node -e "require('electron')"
       - name: Start a display with a window manager
         run: |
@@ -74,7 +102,7 @@ jobs:
           sleep 2
           DISPLAY=:77 openbox > /dev/null 2>&1 &
           echo "DISPLAY=:77" >> "$GITHUB_ENV"
-      - name: Open the menu and the toast for the first time
+      - name: Type with system keys while the first toast appears
         shell: bash
         env:
           TESTKIT_CLI_BUILD: dist
@@ -91,47 +119,32 @@ jobs:
               done
             done
           }
+          mkdir -p "$RUNNER_TEMP/cursor"
+          export TMP_CURSOR_DIR="$RUNNER_TEMP/cursor"
+          bash scripts/tmp-cursor/cursor.sh "$TMP_CURSOR_DIR" > "$RUNNER_TEMP/log-cursor.txt" 2>&1 &
+          sleep 5
           round=0
           for order in "main outside" "outside main"; do
             round=$((round + 1))
             for side in $order; do
               swap "$side"
-              for mode in warm early; do
-                log="$RUNNER_TEMP/log-$side-$mode-$round.txt"
-                TMP_FIRST_USE=$mode pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop --repeat-each=10 scenarios/files/removed-attachment-is-not-sent.spec.ts > "$log" 2>&1
-                node scripts/tmp-cursor/first.mjs "$side" "$mode" "$log"
-                grep -qa 'TMPFIRST {' "$log" || { tail -60 "$log"; exit 1; }
-                node scripts/tmp-cursor/first.mjs "$side" "$mode" "$log" | grep -q 'menu#2 n=10 shown=10 ' || { echo 'PROBE BROKEN'; grep -a -m2 'TMPFIRST {' "$log"; exit 1; }
-              done
+              log="$RUNNER_TEMP/log-$side-$round.txt"
+              pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop --repeat-each=10 scenarios/files/removed-attachment-is-not-sent.spec.ts > "$log" 2>&1
+              node scripts/tmp-cursor/early.mjs "$side" "$log" | tee -a "$RUNNER_TEMP/keys.txt"
+              grep -qa 'TMPPROBE {' "$log" || tail -60 "$log"
             done
           done
-          mkdir -p "$RUNNER_TEMP/frames"
-          for side in main outside; do
-            swap "$side"
-            for mode in warm early; do
-              mkdir -p "$RUNNER_TEMP/frames/$side-$mode"
-              TMP_FIRST_USE=$mode TMP_FRAMES_DIR="$RUNNER_TEMP/frames/$side-$mode" pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop --repeat-each=3 scenarios/files/removed-attachment-is-not-sent.spec.ts > "$RUNNER_TEMP/log-frames-$side-$mode.txt" 2>&1
-              for v in "$RUNNER_TEMP/frames/$side-$mode"/*.mkv; do
-                mkdir -p "${v%.mkv}"
-                ffmpeg -loglevel error -i "$v" -vf mpdecimate=hi=64*4:lo=64*2:frac=0.0005 -fps_mode vfr -frame_pts 1 "${v%.mkv}/%05d.png"
-                echo "FRAMES $side $mode $(basename "$v") distinct=$(ls "${v%.mkv}" | wc -l) at=$(ls "${v%.mkv}" | tr -d '\n' | sed 's/.png/ /g')"
-              done
-            done
-          done
-          rm -f "$RUNNER_TEMP"/frames/*/*.mkv
-          exit 0
+          grep EARLYSUM "$RUNNER_TEMP/keys.txt"
       - uses: actions/upload-artifact@v7
-        if: ${{ always() }}
+        if: ${{ !cancelled() }}
         with:
-          name: first-${{ runner.os }}-${{ strategy.job-index }}
-          path: |
-            ${{ runner.temp }}/log-*.txt
-            ${{ runner.temp }}/frames
+          name: keys-${{ runner.os }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/log-*.txt
           retention-days: 7
 
-  first-windows:
-    name: First use (Windows ${{ matrix.machine }})
-    needs: [build, first-linux]
+  keys-windows:
+    name: System keys (Windows ${{ matrix.machine }})
+    needs: [build, keys-linux]
     runs-on: windows-latest
     timeout-minutes: 75
     env:
@@ -167,7 +180,7 @@ jobs:
           $tmp = Join-Path $env:RUNNER_TEMP 'tmp'
           New-Item -ItemType Directory -Force $tmp | Out-Null
           Add-Content -Path $env:GITHUB_ENV -Value "TEMP=$tmp", "TMP=$tmp"
-      - name: Open the menu and the toast for the first time
+      - name: Type with system keys while the first toast appears
         shell: bash
         env:
           TESTKIT_CLI_BUILD: dist
@@ -184,25 +197,25 @@ jobs:
               done
             done
           }
+          mkdir -p "$RUNNER_TEMP/cursor"
+          export TMP_CURSOR_DIR="$(cygpath -w "$RUNNER_TEMP/cursor")"
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/tmp-cursor/cursor.ps1 -Dir "$TMP_CURSOR_DIR" > "$RUNNER_TEMP/log-cursor.txt" 2>&1 &
+          sleep 5
           round=0
           for order in "main outside" "outside main"; do
             round=$((round + 1))
             for side in $order; do
               swap "$side"
-              for mode in warm early; do
-                log="$RUNNER_TEMP/log-$side-$mode-$round.txt"
-                TMP_FIRST_USE=$mode pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop --repeat-each=10 scenarios/files/removed-attachment-is-not-sent.spec.ts > "$log" 2>&1
-                node scripts/tmp-cursor/first.mjs "$side" "$mode" "$log"
-                grep -qa 'TMPFIRST {' "$log" || { tail -60 "$log"; exit 1; }
-                node scripts/tmp-cursor/first.mjs "$side" "$mode" "$log" | grep -q 'menu#2 n=10 shown=10 ' || { echo 'PROBE BROKEN'; grep -a -m2 'TMPFIRST {' "$log"; exit 1; }
-              done
+              log="$RUNNER_TEMP/log-$side-$round.txt"
+              pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop --repeat-each=10 scenarios/files/removed-attachment-is-not-sent.spec.ts > "$log" 2>&1
+              node scripts/tmp-cursor/early.mjs "$side" "$log"
+              grep -qa 'TMPPROBE {' "$log" || tail -60 "$log"
             done
           done
           exit 0
       - uses: actions/upload-artifact@v7
-        if: ${{ always() }}
+        if: ${{ !cancelled() }}
         with:
-          name: first-${{ runner.os }}-${{ strategy.job-index }}
+          name: keys-${{ runner.os }}-${{ strategy.job-index }}
           path: ${{ runner.temp }}/log-*.txt
           retention-days: 7
-

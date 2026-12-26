@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
 
 import { usingClipboard } from './clipboard';
@@ -3233,7 +3233,79 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     console.log(`TMPFIRST ${JSON.stringify({ mode, loadedAtStart, initial, menu, toast, focus: log })}`);
   }
 
+  private async realCursorProbe(dir: string): Promise<void> {
+    const overlays: number[] = [];
+    const early = this.page.context().pages().filter((page) => page.url().includes('browser-overlay')).length;
+    const navigations: string[] = [];
+    const watch = (other: Page) => {
+      if (other !== this.page) other.on('framenavigated', (frame) => navigations.push(`${String(Date.now())} ${frame.url()}`));
+    };
+    this.page.context().pages().forEach(watch);
+    this.page.context().on('page', (other) => {
+      overlays.push(Date.now());
+      watch(other);
+    });
+    const input = this.page.getByRole('combobox', { name: 'Message input' });
+    const add = this.composerArea().getByRole('button', { name: 'Add', exact: true });
+    const inBox = await input.boundingBox();
+    const addBox = await add.boundingBox();
+    const at = await this.page.evaluate((mac) => ({ x: screenX + (outerWidth - innerWidth) / 2, y: screenY + (outerHeight - innerHeight), scale: mac ? 1 : devicePixelRatio, inner: `${String(innerWidth)}x${String(innerHeight)}`, outer: `${String(outerWidth)}x${String(outerHeight)}` }), process.platform === 'darwin');
+    if (!inBox || !addBox) throw new Error('TMPPROBE found no input');
+    await add.evaluate((button) => {
+      const w = window as unknown as { __tmpProbe?: string[] };
+      const log: string[] = [];
+      w.__tmpProbe = log;
+      const editor = document.querySelector('.ProseMirror');
+      let before = '';
+      const sample = () => {
+        const now = JSON.stringify({ hover: button.matches(':hover'), inEditor: editor?.contains(document.activeElement) ?? false, tips: [...document.querySelectorAll('[role=tooltip]')].map((tip) => tip.textContent).join('|') });
+        if (now !== before) log.push(`${String(Date.now())} state ${now}`);
+        before = now;
+      };
+      setInterval(sample, 5);
+      for (const type of ['pointermove', 'pointerout', 'pointerdown', 'blur', 'focus', 'keydown']) {
+        window.addEventListener(type, (event) => {
+          const e = event as PointerEvent;
+          log.push(`${String(Date.now())} ${type} ${type.startsWith('pointer') ? `${String(e.clientX)},${String(e.clientY)}` : type === 'keydown' ? (event as KeyboardEvent).key : event.target === window ? 'window' : 'element'}`);
+        }, { capture: true, passive: true });
+      }
+    });
+    const screen = (box: { x: number; y: number; width: number; height: number }) => [Math.round((at.x + box.x + box.width / 2) * at.scale), Math.round((at.y + box.y + box.height / 2) * at.scale)];
+    const inject = async (keys: number, during?: () => Promise<void>) => {
+      rmSync(join(dir, 'done.txt'), { force: true });
+      const from = Date.now();
+      writeFileSync(join(dir, 'cmd.txt'), [...screen(inBox), ...screen(addBox), keys].join(' '));
+      if (during) {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        await during();
+      }
+      while (!existsSync(join(dir, 'done.txt')) && Date.now() - from < 20_000) await new Promise((resolve) => setTimeout(resolve, 50));
+      const to = Date.now();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      return { from, to, text: await input.innerText() };
+    };
+    const raise = async () => {
+      await this.page.evaluate(() => {
+        (window as unknown as { kimiDesktop: { browserToastSync(payload: unknown): void } }).kimiDesktop.browserToastSync({ groups: [{ position: 'top-right', items: [{ key: 'tmp-0', title: 'TMPEARLY', duration: 0 }] }] });
+      });
+    };
+    const app = (globalThis as unknown as { __tmpApp: ElectronApplication }).__tmpApp;
+    const typed = await inject(100, raise);
+    const toastState = await app.evaluate(({ BaseWindow, webContents }) => {
+      const view = BaseWindow.getAllWindows().flatMap((win) => win.contentView.children as Electron.WebContentsView[]).find((child) => child.webContents.getURL().includes('surface=toast'));
+      return { shown: view?.getVisible() ?? false, focused: webContents.getFocusedWebContents()?.getURL() ?? 'none' };
+    });
+    const afterClick = await inject(26);
+    const log = await this.page.evaluate(() => (window as unknown as { __tmpProbe?: string[] }).__tmpProbe ?? []);
+    console.log(`TMPPROBE ${JSON.stringify({ early, overlays, navigations, at, target: screen(addBox), typed, afterClick, toastState, log: log.filter((line) => !line.includes('pointermove')).slice(-60) })}`);
+  }
+
   async addAttachment(path: string): Promise<void> {
+    const probeDir = process.env['TMP_CURSOR_DIR'];
+    if (probeDir) {
+      await this.realCursorProbe(probeDir);
+      throw new Error('TMPPROBE finished');
+    }
     const firstUse = process.env['TMP_FIRST_USE'];
     if (firstUse) {
       await this.firstUseProbe(firstUse);
