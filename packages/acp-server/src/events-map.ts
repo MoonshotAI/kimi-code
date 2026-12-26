@@ -189,6 +189,12 @@ function argsPath(name: string, args: unknown): string | undefined {
   return undefined;
 }
 
+function firstLineRead(name: string, args: unknown): number | undefined {
+  if (name !== 'Read' || typeof args !== 'object' || args === null) return undefined;
+  const offset = (args as Record<string, unknown>)['line_offset'];
+  return typeof offset === 'number' && Number.isInteger(offset) && offset > 0 ? offset : undefined;
+}
+
 export function toolCallLocations(
   name: string,
   args: unknown,
@@ -212,7 +218,8 @@ export function toolCallLocations(
     (candidate): candidate is string => candidate !== undefined && isAbsolute(candidate),
   );
   if (path === undefined) return undefined;
-  return [{ path }];
+  const line = firstLineRead(name, args);
+  return [line === undefined ? { path } : { path, line }];
 }
 
 function searchedDirectory(cwd: string | undefined): string {
