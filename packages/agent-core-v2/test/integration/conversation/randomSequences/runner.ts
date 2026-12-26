@@ -80,8 +80,8 @@ const BACKGROUND_OUTPUT = 'counted 4 shapes\n';
 const KILLED_EXIT_CODE = 143;
 export const MCP_SERVER = 'docs';
 export const MCP_SEARCH = 'search';
-export const MAIN_MODEL = MOCK_PROVIDER.model;
-export const OTHER_MODEL = `${MOCK_PROVIDER.model}-b`;
+const SIGNATURE_CHECKED_MODELS = { main: 'gemini-3.6-flash', other: 'gemini-3.8-flash' };
+const MOCK_MODELS = { main: MOCK_PROVIDER.model, other: `${MOCK_PROVIDER.model}-b` };
 
 const HOOKED_EVENTS: ReadonlySet<string> = new Set(['PreToolUse', 'PostToolUse', 'UserPromptSubmit']);
 const HOOK_FAILURE: HookResult = { action: 'allow', exitCode: 1, stderr: 'check-shapes.sh: line 3: jq: command not found' };
@@ -133,6 +133,10 @@ export interface SequenceConfig {
   readonly smallWindow: boolean;
   readonly toolLoading: boolean;
   readonly hooks: boolean;
+}
+
+export function sequenceModels({ provider, images }: Pick<SequenceConfig, 'provider' | 'images'>): { readonly main: string; readonly other: string } {
+  return provider === 'google-genai' && !images ? SIGNATURE_CHECKED_MODELS : MOCK_MODELS;
 }
 
 export interface ConversationOptions {
@@ -622,8 +626,9 @@ export class Conversation {
       dynamically_loaded_tools: config.toolLoading,
       ...(config.smallWindow ? { maxContextSize: SMALL_WINDOW } : {}),
     };
-    const provider = { ...MOCK_PROVIDER, type: config.provider };
-    agent.configureRuntimeModel({ ...provider, model: OTHER_MODEL }, modelCapabilities, true);
+    const models = sequenceModels(config);
+    const provider = { ...MOCK_PROVIDER, type: config.provider, model: models.main };
+    agent.configureRuntimeModel({ ...provider, model: models.other }, modelCapabilities, true);
     agent.configure({ provider, modelCapabilities });
     const loop = agent.get(IAgentLoopService);
     loop.update({ systemPrompt: loop.data().systemPrompt, environmentDisclosure: { cwd: agent.get(ISessionContext).cwd } });
