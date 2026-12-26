@@ -1715,6 +1715,7 @@ export class KimiTUI {
       content: currentTheme.fg('shellMode', `$ ${command}`),
       color: 'shellMode',
       bullet: '',
+      shellCommand: true,
     });
     const commandId = nextTranscriptId();
     const outputEntry: TranscriptEntry = {
@@ -1723,6 +1724,7 @@ export class KimiTUI {
       turnId: undefined,
       renderMode: 'plain',
       content: '',
+      shellCommand: true,
     };
     const outputComponent = new ShellRunComponent(() => {
       this.state.ui.requestRender();
@@ -3101,7 +3103,7 @@ export class KimiTUI {
     if (startsNewTurn && skillPromptId !== undefined) {
       this.promptBeforeTurn = { promptId: skillPromptId, cancelRequested: false };
     }
-    const steeredEntries: TranscriptEntry[] = input.map((item) => ({
+    const steeredEntries: TranscriptEntry[] = input.map((item, index) => ({
       id: nextTranscriptId(),
       kind: 'user',
       turnId: this.streamingUI.getTurnContext().turnId,
@@ -3114,6 +3116,7 @@ export class KimiTUI {
           ? item.imageAttachmentIds
           : undefined,
       steerPending: startsNewTurn ? undefined : true,
+      sentWithPrevious: index === 0 ? undefined : true,
     }));
     for (const entry of steeredEntries) this.appendTranscriptEntry(entry);
     if (startsNewTurn && skillPromptId !== undefined) {
