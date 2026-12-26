@@ -407,9 +407,9 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   };
 
   let reported = 0;
-  const reportFrame = (frameNumber: number): void => {
-    if (frameNumber <= reported) return;
-    reported = frameNumber;
+  const reportFrame = (): void => {
+    if (frames === reported) return;
+    reported = frames;
     if (document.visibilityState !== 'visible' || document.body === null) return;
     const late = mutations.takeRecords();
     forget(late);
@@ -428,7 +428,17 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
     last = text;
     void deliver(report).catch(() => undefined);
   };
-  channel.port1.addEventListener('message', (event: MessageEvent<number>) => reportFrame(event.data));
+
+  let messagePending = false;
+  const queueReport = (): void => {
+    if (messagePending) return;
+    messagePending = true;
+    channel.port2.postMessage(null);
+  };
+  channel.port1.addEventListener('message', () => {
+    messagePending = false;
+    reportFrame();
+  });
   channel.port1.start();
 
   let pendingLayout: ResizeObserver | undefined;
@@ -445,15 +455,16 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
     paintedTop = scroller()?.scrollTop ?? 0;
     painted = placement();
     picture = document.visibilityState === 'visible' && document.body !== null ? capture(true) : undefined;
-    channel.port2.postMessage(frames);
+    queueReport();
   };
 
   const frame = (): void => {
-    reportFrame(frames);
+    reportFrame();
     pendingLayout?.disconnect();
     if (document.documentElement !== null) {
       pendingLayout = new ResizeObserver(captureLayout);
       pendingLayout.observe(document.documentElement);
+      queueReport();
     }
     requestAnimationFrame(frame);
   };
