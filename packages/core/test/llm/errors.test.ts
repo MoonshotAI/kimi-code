@@ -539,6 +539,23 @@ describe('Anthropic error decoding', () => {
   });
 });
 
+describe('OpenAI-compatible errors sent as plain text', () => {
+  it.each([
+    { status: 502, text: 'cannot reach the cloud service', kind: 'status', retryable: true },
+    { status: 403, text: 'cloud is disabled', kind: 'auth', retryable: false },
+    { status: 429, text: 'too many requests', kind: 'rate_limit', retryable: true },
+    { status: 400, text: 'maximum context length exceeded', kind: 'context_overflow', retryable: false },
+  ])('shows the text of a $status answer and classifies it: $text', ({ status, text, kind, retryable }) => {
+    const raw = RawOpenAISDKAPIError.generate(status, { error: text }, undefined, new Headers());
+    expect(decodeOpenAIError(raw)).toMatchObject({ kind, message: text, statusCode: status, retryable });
+  });
+
+  it('shows the text of an error sent inside a stream', () => {
+    const raw = new RawOpenAISDKAPIError(undefined, 'the model failed to generate a response' as unknown as object, undefined, new Headers());
+    expect(decodeOpenAIError(raw, 'stream')).toMatchObject({ kind: 'status', message: 'the model failed to generate a response' });
+  });
+});
+
 const HTML_HEADERS = { 'content-type': 'text/html' };
 
 function htmlPage(title: string): string {
