@@ -4,7 +4,7 @@ import { Box, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 import { HintRow } from '#/tui/components/dialogs/key-hints';
 import { DETACH_HINT_TEXT } from '#/tui/constant/rendering';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
-import { t } from '#/tui/i18n';
+import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import { formatTokenCount } from '#/utils/usage/usage-format';
 
@@ -12,6 +12,8 @@ import { CardBranchRow, showCardTexts, type CardText } from './card-header';
 import type { ToolCallComponent, ToolCallSubagentSnapshot } from './tool-call';
 import { ToolCallGroupComponent, type GroupedCall } from './tool-call-group';
 import { formatElapsed } from './tool-renderers/types';
+
+const UNNAMED_AGENT: LocalizedText = { en: 'agent', zh: '智能体' };
 
 interface PhaseCounts {
   readonly done: number;
@@ -143,7 +145,7 @@ export class AgentGroupComponent extends ToolCallGroupComponent<
     const dim = (text: string) => currentTheme.dim(text);
 
     const branch1 = isLast ? '└─' : '├─';
-    const agentType = snap.agentName ?? 'agent';
+    const agentType = snap.agentName ?? t(UNNAMED_AGENT);
     const desc = snap.toolCallDescription || t({ en: '(no description)', zh: '（无描述）' });
     const tail = formatLineTail(snap);
     const namePart = currentTheme.fg('primary', agentType);
@@ -198,23 +200,23 @@ function computeHeaderLabel(
     return types.size === 1
       ? t({
           en: `${String(total)} ${[...types][0]} agents finished`,
-          zh: `${String(total)} 个 ${[...types][0]} Agent 已结束`,
+          zh: `${String(total)} 个 ${[...types][0]} 智能体已结束`,
         })
-      : t({ en: `${String(total)} agents finished`, zh: `${String(total)} 个 Agent 已结束` });
+      : t({ en: `${String(total)} agents finished`, zh: `${String(total)} 个智能体已结束` });
   }
   const parts = formatBreakdownParts(counts);
   return parts.length > 0
     ? t({
         en: `Running ${String(total)} agents (${parts.join(', ')})`,
-        zh: `正在运行 ${String(total)} 个 Agent（${parts.join('，')}）`,
+        zh: `正在运行 ${String(total)} 个智能体（${parts.join('，')}）`,
       })
-    : t({ en: `Running ${String(total)} agents`, zh: `正在运行 ${String(total)} 个 Agent` });
+    : t({ en: `Running ${String(total)} agents`, zh: `正在运行 ${String(total)} 个智能体` });
 }
 
 function mainRowTexts(snap: ToolCallSubagentSnapshot): CardText[] {
   const desc = snap.toolCallDescription || t({ en: '(no description)', zh: '（无描述）' });
   return [
-    { text: snap.agentName ?? 'agent', style: { color: themeColor('primary') } },
+    { text: snap.agentName ?? t(UNNAMED_AGENT), style: { color: themeColor('primary') } },
     { text: ' ' },
     { text: `· ${desc}${formatStatsPlain(snap)} · `, style: { dim: true } },
     ...lineTailTexts(snap),

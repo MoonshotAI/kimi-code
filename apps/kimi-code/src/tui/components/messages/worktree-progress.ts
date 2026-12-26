@@ -184,12 +184,9 @@ function progressView(progress: WorktreeProgress, spinner: string): ProgressView
             progress.phase === 'moved'
               ? t({
                   en: `Moved session to worktree ${progress.name}`,
-                  zh: `已将会话移到 worktree ${progress.name}`,
+                  zh: `已将会话移到工作树 ${progress.name}`,
                 })
-              : t({
-                  en: `Entered worktree ${progress.name}`,
-                  zh: `已进入 worktree ${progress.name}`,
-                }),
+              : t({ en: `Entered worktree ${progress.name}`, zh: `已进入工作树 ${progress.name}` }),
           token: 'text',
         },
         notes: arrivalNotes(progress).map((note) => ({ text: note, token: 'warning' })),
@@ -201,7 +198,7 @@ function progressView(progress: WorktreeProgress, spinner: string): ProgressView
         title: {
           text: t({
             en: `Created worktree ${progress.name}, couldn't move session`,
-            zh: `已创建 worktree ${progress.name}，但无法移动会话`,
+            zh: `已创建工作树 ${progress.name}，但无法移动会话`,
           }),
           token: 'text',
         },
@@ -237,11 +234,8 @@ function progressView(progress: WorktreeProgress, spinner: string): ProgressView
         title: {
           text:
             progress.name === undefined
-              ? t({ en: 'Creating worktree', zh: '创建 worktree' })
-              : t({
-                  en: `Creating worktree ${progress.name}`,
-                  zh: `创建 worktree ${progress.name}`,
-                }),
+              ? t({ en: 'Creating worktree', zh: '创建工作树' })
+              : t({ en: `Creating worktree ${progress.name}`, zh: `创建工作树 ${progress.name}` }),
           token: 'text',
         },
         notes: [],
@@ -348,11 +342,11 @@ function arrivalNotes(progress: Extract<WorktreeProgress, { phase: 'entered' | '
       progress.phase === 'moved'
         ? t({
             en: `${progress.missingSubdir} doesn't exist at this commit, so the session continues at the worktree root.`,
-            zh: `这个提交中没有 ${progress.missingSubdir}，会话从 worktree 根目录继续。`,
+            zh: `这个提交中没有 ${progress.missingSubdir}，会话从工作树根目录继续。`,
           })
         : t({
             en: `${progress.missingSubdir} doesn't exist at this commit, so the session starts at the worktree root.`,
-            zh: `这个提交中没有 ${progress.missingSubdir}，会话从 worktree 根目录开始。`,
+            zh: `这个提交中没有 ${progress.missingSubdir}，会话从工作树根目录开始。`,
           }),
     );
   }

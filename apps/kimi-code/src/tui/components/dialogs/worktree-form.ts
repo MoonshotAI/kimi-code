@@ -56,7 +56,7 @@ export interface WorktreeFormOptions {
   readonly onCancel: () => void;
 }
 
-const TITLE: LocalizedText = { en: 'New worktree', zh: '新建 worktree' };
+const TITLE: LocalizedText = { en: 'New worktree', zh: '新建工作树' };
 const TEXT_HINT: LocalizedText = {
   en: 'Tab next field · Enter create · Esc cancel',
   zh: 'Tab 下一项 · Enter 创建 · Esc 取消',

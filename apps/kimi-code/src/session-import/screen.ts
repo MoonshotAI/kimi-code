@@ -404,7 +404,7 @@ export class ImportSessionsScreenComponent extends ElementDialog<ScreenElements>
       lines.push(undefined, {
         text: t({
           en: ' Find them with /sessions; ctrl+a shows all projects.',
-          zh: ' 用 /sessions 查看，按 ctrl+a 显示所有项目的会话。',
+          zh: ' 用 /sessions 查看，按 ctrl+a 显示所有工作区的会话。',
         }),
         tone: 'textMuted',
       });

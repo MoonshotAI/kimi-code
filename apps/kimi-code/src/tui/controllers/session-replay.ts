@@ -952,9 +952,9 @@ export class SessionReplayRenderer {
 const UNFINISHED_AGENT_HEADLINES: Readonly<
   Partial<Record<BackgroundTaskNotificationOrigin['status'], LocalizedText>>
 > = {
-  lost: { en: 'agent lost in background', zh: '后台 Agent 已丢失' },
-  killed: { en: 'agent stopped', zh: 'Agent 已停止' },
-  timed_out: { en: 'agent timed out', zh: 'Agent 已超时' },
+  lost: { en: 'agent lost in background', zh: '后台智能体已丢失' },
+  killed: { en: 'agent stopped', zh: '智能体已停止' },
+  timed_out: { en: 'agent timed out', zh: '智能体已超时' },
 };
 
 const RESUME_NORMALIZATION_GOAL_PAUSE_REASONS = new Set([

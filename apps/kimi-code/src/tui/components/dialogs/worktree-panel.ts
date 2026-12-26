@@ -84,7 +84,7 @@ const SEARCH_LABEL: LocalizedText = { en: 'Search: ', zh: '搜索：' };
 const MISSING_TAG: LocalizedText = { en: 'missing', zh: '目录不存在' };
 const DETACHED_TAG: LocalizedText = { en: 'detached', zh: '分离头指针' };
 const missingNotice = (): WorktreePanelNotice => ({
-  text: t({ en: "This worktree's directory is missing.", zh: '这个 worktree 的目录不存在。' }),
+  text: t({ en: "This worktree's directory is missing.", zh: '这个工作树的目录不存在。' }),
   tone: 'warning',
   hint: t({ en: ' Press Ctrl+X to remove the git record.', zh: '按 Ctrl+X 移除 git 记录。' }),
 });
@@ -94,11 +94,11 @@ const SOURCE_DELETE_NOTICE: LocalizedText = {
 };
 const CURRENT_DELETE_NOTICE: LocalizedText = {
   en: "You're in this worktree. Leave it first, or exit Kimi Code to clean it up.",
-  zh: '你正在这个 worktree 中。先离开它，或在退出 Kimi Code 时清理。',
+  zh: '你正在这个工作树中。先离开它，或在退出 Kimi Code 时清理。',
 };
 const CURRENT_EXTERNAL_DELETE_NOTICE: LocalizedText = {
   en: "You're in this worktree. Switch to another checkout first.",
-  zh: '你正在这个 worktree 中。先切换到其他 worktree 或主仓库。',
+  zh: '你正在这个工作树中。先切换到其他工作树或主仓库。',
 };
 const MIN_NAME_WIDTH = 8;
 const MAX_SUGGESTED_WORKTREE_NAME = 64;
@@ -323,7 +323,7 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
     const searchHint = inlineHint(t(SEARCH_HINT), { color: themeColor('textMuted') });
     const title = singleLine('');
     title.append(
-      span(t({ en: 'Worktrees', zh: 'Worktree 列表' }), {
+      span(t({ en: 'Worktrees', zh: '工作树' }), {
         color: themeColor('primary'),
         bold: true,
       }),
@@ -472,13 +472,13 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
         body.emptyHeading,
         view.query.trim().length > 0
           ? t({ en: 'No matches', zh: '没有匹配项' })
-          : t({ en: 'No worktrees yet.', zh: '还没有 worktree。' }),
+          : t({ en: 'No worktrees yet.', zh: '还没有工作树。' }),
       );
       const suggested = suggestWorktreeName(view.query);
       showText(
         body.createCta,
         suggested === undefined
-          ? t({ en: '+ Create new worktree', zh: '+ 新建 worktree' })
+          ? t({ en: '+ Create new worktree', zh: '+ 新建工作树' })
           : t({ en: `+ Create "${suggested}"`, zh: `+ 新建「${suggested}」` }),
       );
       if (body.mode !== 'empty') {
@@ -536,7 +536,7 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
     const hint = hintText(view.query);
     const lines = [
       currentTheme.fg('primary', '─'.repeat(width)),
-      currentTheme.boldFg('primary', t({ en: ' Worktrees', zh: ' Worktree 列表' })) +
+      currentTheme.boldFg('primary', t({ en: ' Worktrees', zh: ' 工作树' })) +
         currentTheme.fg('textMuted', `  ${this.opts.repoName}${titleSuffix}`),
       currentTheme.fg('textMuted', ` ${hint}`),
     ];
@@ -564,10 +564,10 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
       const heading =
         view.query.trim().length > 0
           ? t({ en: '  No matches', zh: '  没有匹配项' })
-          : t({ en: '  No worktrees yet.', zh: '  还没有 worktree。' });
+          : t({ en: '  No worktrees yet.', zh: '  还没有工作树。' });
       const cta =
         suggested === undefined
-          ? t({ en: '+ Create new worktree', zh: '+ 新建 worktree' })
+          ? t({ en: '+ Create new worktree', zh: '+ 新建工作树' })
           : t({ en: `+ Create "${suggested}"`, zh: `+ 新建「${suggested}」` });
       this.emptyCreateRow = { start: 2, end: 3, index: 0 };
       return [

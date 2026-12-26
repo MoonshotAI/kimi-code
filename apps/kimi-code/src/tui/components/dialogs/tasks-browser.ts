@@ -1002,16 +1002,19 @@ export class TasksBrowserApp extends VStack implements Focusable {
       pushField(t({ en: 'Command:', zh: '命令：' }), value(singleLine(task.command)));
     }
     if (task.kind === 'agent' && task.agentId !== undefined) {
-      pushField(t({ en: 'Agent ID:', zh: 'Agent ID：' }), value(task.agentId));
+      pushField(t({ en: 'Agent ID:', zh: '智能体 ID：' }), value(task.agentId));
     }
     if (task.kind === 'agent' && task.subagentType !== undefined) {
-      pushField(t({ en: 'Agent type:', zh: 'Agent 类型：' }), value(task.subagentType));
+      pushField(t({ en: 'Agent type:', zh: '智能体类型：' }), value(task.subagentType));
     }
     if (task.kind === 'agent' && task.model !== undefined) {
       pushField(t({ en: 'Model:', zh: '模型：' }), value(this.agentModelText(task) ?? task.model));
     }
     if (task.kind === 'agent' && task.thinkingEffort !== undefined) {
-      pushField(t({ en: 'Effort:', zh: '思考强度：' }), value(thinkingEffortText(task.thinkingEffort)));
+      pushField(
+        t({ en: 'Effort:', zh: '思考强度：' }),
+        value(thinkingEffortText(task.thinkingEffort)),
+      );
     }
     if (task.kind === 'question') {
       pushField(

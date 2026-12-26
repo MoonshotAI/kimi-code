@@ -196,7 +196,7 @@ describe('WorktreeProgressComponent', () => {
       screen.state.transcriptContainer.invalidate();
       screen.state.ui.requestRender();
       await settle(screen);
-      expect(textRows(screen).join('\n')).toContain('✓ 已进入 worktree fix-login');
+      expect(textRows(screen).join('\n')).toContain('✓ 已进入工作树 fix-login');
     });
     component.dispose();
   });

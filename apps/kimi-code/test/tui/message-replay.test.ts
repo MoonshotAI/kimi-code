@@ -1068,9 +1068,9 @@ describe('KimiTUI resume message replay', () => {
   });
 
   it.each([
-    ['lost', '后台 Agent 已丢失'],
-    ['killed', 'Agent 已停止'],
-    ['timed_out', 'Agent 已超时'],
+    ['lost', '后台智能体已丢失'],
+    ['killed', '智能体已停止'],
+    ['timed_out', '智能体已超时'],
   ] as const)('says in Chinese how a replayed agent ended: %s', async (status, headline) => {
     setLocale('zh');
     const driver = await replayIntoDriver(

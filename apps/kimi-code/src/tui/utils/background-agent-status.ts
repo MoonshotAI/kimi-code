@@ -24,12 +24,12 @@ export function formatBackgroundAgentTranscript(
   const named = normalizedAgentName !== undefined ? `${normalizedAgentName} ` : '';
   const headline =
     phase === 'started'
-      ? t({ en: `${named}agent started in background`, zh: `${named}Agent 已在后台启动` })
+      ? t({ en: `${named}agent started in background`, zh: `${named}智能体已在后台启动` })
       : phase === 'completed'
-        ? t({ en: `${named}agent completed in background`, zh: `${named}Agent 已在后台完成` })
+        ? t({ en: `${named}agent completed in background`, zh: `${named}智能体已在后台完成` })
         : phase === 'killed'
-          ? t({ en: `${named}agent stopped`, zh: `${named}Agent 已停止` })
-          : t({ en: `${named}agent failed in background`, zh: `${named}Agent 在后台运行失败` });
+          ? t({ en: `${named}agent stopped`, zh: `${named}智能体已停止` })
+          : t({ en: `${named}agent failed in background`, zh: `${named}智能体在后台运行失败` });
   const tail = phase === 'failed' ? normalizeBackgroundField(extras?.error) : undefined;
   const detailParts = [
     normalizeBackgroundField(meta.model),

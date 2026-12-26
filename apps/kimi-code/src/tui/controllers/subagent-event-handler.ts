@@ -813,7 +813,7 @@ export class SubAgentEventHandler {
   ) {
     const description = event.description ?? t({
       en: `Run ${event.subagentName} agent`,
-      zh: `运行 ${event.subagentName} Agent`,
+      zh: `运行 ${event.subagentName} 智能体`,
     });
     const { turnId, step } = this.host.streamingUI.getTurnContext();
     const toolCall: ToolCallBlockData = {

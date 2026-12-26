@@ -234,7 +234,7 @@ function describeApproval(display: ToolInputDisplay, action: string): string {
     case 'agent_call':
       return t({
         en: `spawn ${display.agent_name ?? 'agent'}`,
-        zh: `启动 ${display.agent_name ?? 'agent'}`,
+        zh: display.agent_name === undefined ? '启动智能体' : `启动 ${display.agent_name}`,
       });
     case 'skill_call':
       return t({

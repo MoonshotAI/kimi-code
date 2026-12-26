@@ -44,7 +44,7 @@ const OPTIONS: readonly { value: TrustPromptChoice; label: LocalizedText }[] = [
   { value: 'distrust', label: { en: 'Exit', zh: '退出' } },
 ];
 
-const TITLE: LocalizedText = { en: 'Trust this project?', zh: '信任这个项目？' };
+const TITLE: LocalizedText = { en: 'Trust this project?', zh: '信任这个工作区？' };
 const HINT: LocalizedText = {
   en: '↑↓ navigate · Enter select · Esc exit',
   zh: '↑↓ 移动 · Enter 确认 · Esc 退出',
@@ -57,7 +57,7 @@ const ENLARGE_KEY: LocalizedText = { en: ' Esc exit.', zh: 'Esc 退出。' };
 const FOOTER_NOTES: readonly LocalizedText[] = [
   {
     en: 'Trust is remembered for this project, including future project config changes.',
-    zh: '信任会一直有效，以后这个项目的配置变更也不再询问。',
+    zh: '信任会一直有效，以后这个工作区的配置变更也不再询问。',
   },
   {
     en: 'Tool approvals follow your permission settings.',
@@ -294,7 +294,7 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
           en: `Access ${gatedAdditionalDirs.length} ${
             gatedAdditionalDirs.length === 1 ? 'folder' : 'folders'
           } outside this project`,
-          zh: `访问项目外的 ${gatedAdditionalDirs.length} 个文件夹`,
+          zh: `访问工作区外的 ${gatedAdditionalDirs.length} 个文件夹`,
         }),
         indent: 1,
         tone: 'warning',
@@ -318,10 +318,10 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
         ? instructionSources.agentProfiles.length > 0
           ? t({
               en: 'Load project instructions and agent profiles',
-              zh: '加载项目指令和自定义 Agent',
+              zh: '加载项目指令和自定义智能体',
             })
           : t({ en: 'Load project instructions', zh: '加载项目指令' })
-        : t({ en: 'Load project agent profiles', zh: '加载项目的自定义 Agent' });
+        : t({ en: 'Load project agent profiles', zh: '加载项目的自定义智能体' });
       rows.push(
         { text, indent: 1, tone: 'text' },
         {

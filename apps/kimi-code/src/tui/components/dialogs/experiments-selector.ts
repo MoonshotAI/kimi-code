@@ -541,7 +541,7 @@ const groupHeadings = (): Readonly<Record<SelectorGroup, readonly [string, strin
     t({ en: 'Experimental', zh: '实验性' }),
     t({
       en: '  Agent explorations — still evolving, review and enable as needed',
-      zh: '  探索中的 Agent 能力，还在变化，了解后按需开启',
+      zh: '  探索中的智能体能力，还在变化，了解后按需开启',
     }),
   ],
 });
@@ -579,7 +579,9 @@ function changeSummary(count: number): string {
 }
 
 function sourceLabel(source: 'config' | 'default'): string {
-  return source === 'config' ? t({ en: 'config', zh: '来自配置文件' }) : t({ en: 'default', zh: '默认值' });
+  return source === 'config'
+    ? t({ en: 'config', zh: '来自配置文件' })
+    : t({ en: 'default', zh: '默认值' });
 }
 
 function effectTimingLabel(timing: ExperimentalFeatureState['effectTiming']): string {

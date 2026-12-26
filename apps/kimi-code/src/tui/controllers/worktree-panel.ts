@@ -82,11 +82,11 @@ export class WorktreePanelController {
     const names = [...this.pendingDeletes.values()].map((pending) => pending.name);
     if (names.length === 0) return undefined;
     if (names.length === 1) {
-      return t({ en: `Deleting worktree ${names[0]}…`, zh: `正在删除 worktree ${names[0]}…` });
+      return t({ en: `Deleting worktree ${names[0]}…`, zh: `正在删除工作树 ${names[0]}…` });
     }
     return t({
       en: `Deleting ${String(names.length)} worktrees…`,
-      zh: `正在删除 ${String(names.length)} 个 worktree…`,
+      zh: `正在删除 ${String(names.length)} 个工作树…`,
     });
   }
 
@@ -370,7 +370,7 @@ export class WorktreePanelController {
     if (names.length === 1) return t({ en: `Deleting ${names[0]}…`, zh: `正在删除 ${names[0]}…` });
     return t({
       en: `Deleting ${String(names.length)} worktrees…`,
-      zh: `正在删除 ${String(names.length)} 个 worktree…`,
+      zh: `正在删除 ${String(names.length)} 个工作树…`,
     });
   }
 
@@ -515,7 +515,7 @@ function arrivalNotice(row: WorktreePanelRow, repoRoot: string): string {
     ? t({ en: `Back in ${abbreviateHome(repoRoot)}`, zh: `已回到 ${abbreviateHome(repoRoot)}` })
     : t({
         en: `Now working in worktree ${row.worktree.name}`,
-        zh: `已进入 worktree ${row.worktree.name}`,
+        zh: `已进入工作树 ${row.worktree.name}`,
       });
 }
 
@@ -536,7 +536,7 @@ function missingSubdirNotice(subdir: string, target: WorktreePanelRow['kind']): 
       })
     : t({
         en: `${subdir} doesn't exist at this commit, so the session starts at the worktree root.`,
-        zh: `这个提交中没有 ${subdir}，会话从 worktree 根目录开始。`,
+        zh: `这个提交中没有 ${subdir}，会话从工作树根目录开始。`,
       });
 }
 

@@ -182,14 +182,14 @@ function backgroundFailureMessage(
     case 'lost':
       return {
         en: 'Background agent lost (session restarted before completion)',
-        zh: '后台 Agent 已丢失（会话在它完成前重启）',
+        zh: '后台智能体已丢失（会话在它完成前重启）',
       };
     case 'killed':
-      return { en: 'Background agent killed', zh: '后台 Agent 已停止' };
+      return { en: 'Background agent killed', zh: '后台智能体已停止' };
     case 'timed_out':
-      return { en: 'Background agent timed out', zh: '后台 Agent 超时' };
+      return { en: 'Background agent timed out', zh: '后台智能体超时' };
     case 'failed':
-      return { en: 'Background agent failed', zh: '后台 Agent 失败' };
+      return { en: 'Background agent failed', zh: '后台智能体失败' };
     case 'completed':
     case undefined:
       return undefined;
@@ -492,14 +492,14 @@ export function extractKeyArgumentDetail(
 
 function formatSubagentLabel(agentName: string | undefined): string {
   const raw = agentName?.trim();
-  if (raw === undefined || raw.length === 0) return 'SubAgent';
+  if (raw === undefined || raw.length === 0) return t({ en: 'SubAgent', zh: '子智能体' });
   const label = raw
     .split(/[-_\s]+/)
     .filter((part) => part.length > 0)
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(' ');
   if (/\bagent$/i.test(label)) return label;
-  return `${label} Agent`;
+  return t({ en: `${label} Agent`, zh: `${label} 智能体` });
 }
 
 function tailNonEmptyLines(text: string, maxLines: number): string[] {
@@ -2464,8 +2464,14 @@ export class ToolCallComponent extends Container implements DomComponent {
     const phaseChip = this.formatPhaseChip();
     const headerLabel =
       this.subagentAgentName !== undefined
-        ? `subagent ${this.subagentAgentName} (${this.formatAgentId()})`
-        : `subagent (${this.formatAgentId()})`;
+        ? t({
+            en: `subagent ${this.subagentAgentName} (${this.formatAgentId()})`,
+            zh: `子智能体 ${this.subagentAgentName}（${this.formatAgentId()}）`,
+          })
+        : t({
+            en: `subagent (${this.formatAgentId()})`,
+            zh: `子智能体（${this.formatAgentId()}）`,
+          });
     this.addChild(
       new ToolTextComponent(`  ${currentTheme.dim(`↳ ${headerLabel}`)}${phaseChip}`, 0, 0, {
         paddingLeft: 2,

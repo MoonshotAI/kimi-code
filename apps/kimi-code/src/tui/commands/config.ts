@@ -796,7 +796,7 @@ export async function compactForModelSwitch(
       host.showError(
         t({
           en: "Couldn't compact while the agent is still running — model unchanged. Pause the goal or switch with Continue as-is.",
-          zh: 'Agent 还在运行，无法压缩，模型没有切换。先暂停目标，或选择「直接继续」来切换。',
+          zh: '智能体还在运行，无法压缩，模型没有切换。先暂停目标，或选择「直接继续」来切换。',
         }),
       );
     } else {
@@ -1889,7 +1889,10 @@ export async function applyFollowUpBehaviorChoice(
   const name = t(FOLLOW_UP_BEHAVIOR_NAMES[followUpBehavior]);
   if (followUpBehavior === host.state.appState.followUpBehavior) {
     host.showStatus(
-      t({ en: `Follow-up behavior already ${name}.`, zh: `运行中发送消息的方式已经是「${name}」。` }),
+      t({
+        en: `Follow-up behavior already ${name}.`,
+        zh: `运行中发送消息的方式已经是「${name}」。`,
+      }),
     );
     return;
   }

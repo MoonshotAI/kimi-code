@@ -14,7 +14,7 @@ export async function handleAddDirCommand(host: SlashCommandHost, args: string):
     const additionalDirs = session?.summary?.additionalDirs ?? host.state.appState.additionalDirs;
     if (additionalDirs.length === 0) {
       host.showStatus(
-        t({ en: 'No additional directories configured.', zh: '还没有添加额外的工作目录。' }),
+        t({ en: 'No additional directories configured.', zh: '还没有添加额外目录。' }),
       );
       return;
     }
@@ -37,7 +37,7 @@ export async function handleAddDirCommand(host: SlashCommandHost, args: string):
 
   host.mountEditorReplacement(
     new ChoicePickerComponent({
-      title: t({ en: `Add directory to workspace: ${input}`, zh: `添加工作目录：${input}` }),
+      title: t({ en: `Add directory to workspace: ${input}`, zh: `将目录添加到工作区：${input}` }),
       hint: t({
         en: '↑↓ navigate · Enter confirm · Esc cancel',
         zh: '↑↓ 移动 · Enter 确认 · Esc 取消',
@@ -64,7 +64,7 @@ export async function handleAddDirCommand(host: SlashCommandHost, args: string):
         host.showStatus(
           t({
             en: `Did not add ${input} as a working directory.`,
-            zh: `没有把 ${input} 添加为工作目录。`,
+            zh: `没有把 ${input} 添加到工作区。`,
           }),
         );
       },
@@ -74,7 +74,7 @@ export async function handleAddDirCommand(host: SlashCommandHost, args: string):
 
 function formatAdditionalDirsStatus(additionalDirs: readonly string[]): string {
   return [
-    t({ en: 'Additional directories:', zh: '额外的工作目录：' }),
+    t({ en: 'Additional directories:', zh: '额外目录：' }),
     ...additionalDirs.map((dir) => `  ${dir}`),
   ].join('\n');
 }
@@ -89,7 +89,7 @@ async function handleAddDirChoice(
 
   if (choice === 'cancel') {
     host.showStatus(
-      t({ en: `Did not add ${path} as a working directory.`, zh: `没有把 ${path} 添加为工作目录。` }),
+      t({ en: `Did not add ${path} as a working directory.`, zh: `没有把 ${path} 添加到工作区。` }),
     );
     return;
   }
@@ -108,11 +108,11 @@ async function handleAddDirChoice(
       result.persisted
         ? t({
             en: `Added workspace directory:\n  ${path}\n  Remembered in the workspace registry`,
-            zh: `已添加工作目录：\n  ${path}\n  已记住，这个项目的所有会话都能使用`,
+            zh: `已添加到工作区：\n  ${path}\n  已记住，这个工作区的所有会话都能使用`,
           })
         : t({
             en: `Added workspace directory:\n  ${path}\n  For this session only`,
-            zh: `已添加工作目录：\n  ${path}\n  仅用于本次会话`,
+            zh: `已添加到工作区：\n  ${path}\n  仅用于本次会话`,
           }),
       'success',
     );

@@ -1028,7 +1028,7 @@ export class KimiTUI {
           this.appendStartupNotice(
             t({
               en: `Additional workspace directories could not be loaded: ${formatErrorMessage(error)}`,
-              zh: `无法加载额外的工作目录：${formatErrorMessage(error)}`,
+              zh: `无法加载工作区的额外目录：${formatErrorMessage(error)}`,
             }),
           );
           return [];
@@ -1512,7 +1512,7 @@ export class KimiTUI {
         this.setShutdownHint(
           t({
             en: `Deleting worktree ${exitDeleteName}… (Ctrl+C to force quit)`,
-            zh: `正在删除 worktree ${exitDeleteName}…（Ctrl+C 强制退出）`,
+            zh: `正在删除工作树 ${exitDeleteName}…（Ctrl+C 强制退出）`,
           }),
         );
       }
@@ -1710,10 +1710,7 @@ export class KimiTUI {
     if (this.worktreeCreation.busy && text.trim().length > 0) {
       this.state.editor.setText(text);
       this.showStatus(
-        t({
-          en: 'Wait for the worktree to finish setting up.',
-          zh: 'worktree 还在创建，稍后再试。',
-        }),
+        t({ en: 'Wait for the worktree to finish setting up.', zh: '工作树还在创建，稍后再试。' }),
       );
       return;
     }
@@ -3727,10 +3724,7 @@ export class KimiTUI {
   async ensureSession(): Promise<Session | undefined> {
     if (this.session === undefined && this.worktreeCreation.busy) {
       this.showStatus(
-        t({
-          en: 'Wait for the worktree to finish setting up.',
-          zh: 'worktree 还在创建，稍后再试。',
-        }),
+        t({ en: 'Wait for the worktree to finish setting up.', zh: '工作树还在创建，稍后再试。' }),
       );
       return undefined;
     }
@@ -5648,7 +5642,7 @@ export class KimiTUI {
           en:
             `Could not check whether this project is trusted: ${formatErrorMessage(error)}\n` +
             `The project was not opened. Fix the problem and run kimi again; trust settings are kept in ${this.harness.homeDir}.`,
-          zh: `无法确认这个项目是否受信任：${formatErrorMessage(error)}\n项目没有打开。解决问题后重新运行 kimi；信任设置保存在 ${this.harness.homeDir}。`,
+          zh: `无法确认这个工作区是否受信任：${formatErrorMessage(error)}\n工作区没有打开。解决问题后重新运行 kimi；信任设置保存在 ${this.harness.homeDir}。`,
         }),
         { cause: error },
       );
@@ -5659,7 +5653,7 @@ export class KimiTUI {
     this.startEventLoop();
     const interaction = this.programStatus.startInteraction({
       kind: 'permission',
-      message: t({ en: 'Workspace trust required', zh: '需要确认是否信任这个项目' }),
+      message: t({ en: 'Workspace trust required', zh: '需要确认是否信任这个工作区' }),
     });
     let choice: TrustPromptChoice;
     try {
@@ -5734,7 +5728,7 @@ export class KimiTUI {
       this.showStatus(
         t({
           en: "Worktrees aren't available for remote environments.",
-          zh: '远程环境不支持 worktree。',
+          zh: '远程环境不支持工作树。',
         }),
         'warning',
       );
@@ -5796,7 +5790,7 @@ export class KimiTUI {
           t(
             {
               cwd: { en: 'Failed to load cwd sessions.', zh: '加载当前工作目录的会话失败。' },
-              project: { en: 'Failed to load project sessions.', zh: '加载当前项目的会话失败。' },
+              project: { en: 'Failed to load project sessions.', zh: '加载当前工作区的会话失败。' },
               all: { en: 'Failed to load all sessions.', zh: '加载全部会话失败。' },
             }[nextScope],
           ),

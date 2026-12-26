@@ -192,13 +192,13 @@ function pausedHeadline(reason: string | undefined, actor: GoalMarkerActor | und
   }
   if (reason !== undefined && reason.length > 0)
     return t({ en: `Goal paused: ${reason}`, zh: `目标已暂停：${reason}` });
-  if (actor === 'model') return t({ en: 'Goal paused by the agent.', zh: 'Agent 暂停了目标。' });
+  if (actor === 'model') return t({ en: 'Goal paused by the agent.', zh: '智能体暂停了目标。' });
   return t({ en: 'Goal paused', zh: '目标已暂停' });
 }
 
 function resumedHeadline(actor: GoalMarkerActor | undefined): string {
   if (actor === 'user') return t({ en: 'Goal resumed by the user.', zh: '你继续了目标。' });
-  if (actor === 'model') return t({ en: 'Goal resumed by the agent.', zh: 'Agent 继续了目标。' });
+  if (actor === 'model') return t({ en: 'Goal resumed by the agent.', zh: '智能体继续了目标。' });
   return t({ en: 'Goal resumed', zh: '目标已继续' });
 }
 

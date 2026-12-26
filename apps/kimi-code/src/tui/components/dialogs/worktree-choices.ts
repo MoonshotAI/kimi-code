@@ -16,7 +16,7 @@ export function createWorktreeFailedPrompt(input: {
   readonly onChoose: (choice: WorktreeFailedChoice) => void;
 }): ChoicePickerComponent {
   return new ChoicePickerComponent({
-    title: t({ en: "Couldn't create the worktree", zh: '无法创建 worktree' }),
+    title: t({ en: "Couldn't create the worktree", zh: '无法创建工作树' }),
     hint: escHint(t({ en: 'stay', zh: '留在原目录' })),
     options: [
       { value: 'retry', label: t({ en: 'Try again', zh: '重试' }) },
@@ -104,7 +104,7 @@ function worktreeDeleteOptions(removal: WorktreeRemoval): ChoiceOption[] {
   });
   return [
     { value: 'keep', label: t({ en: 'Keep it', zh: '保留' }) },
-    option('delete', `${verb} worktree`),
+    option('delete', t({ en: `${verb} worktree`, zh: `${verb}工作树` })),
     ...(removal.branch === undefined
       ? []
       : [
@@ -112,7 +112,7 @@ function worktreeDeleteOptions(removal: WorktreeRemoval): ChoiceOption[] {
             'delete-branch',
             t({
               en: `${verb} worktree and branch ${removal.branch}`,
-              zh: `${verb} worktree 和分支 ${removal.branch}`,
+              zh: `${verb}工作树和分支 ${removal.branch}`,
             }),
           ),
         ]),
@@ -165,7 +165,7 @@ function removalNotice(
     lines.push({
       text: t({
         en: 'This worktree is locked (for example, on a removable drive). Force delete is required.',
-        zh: '这个 worktree 已锁定（例如位于可移动磁盘上），需要强制删除。',
+        zh: '这个工作树已锁定（例如位于可移动磁盘上），需要强制删除。',
       }),
       tone: 'warning',
     });
@@ -189,7 +189,7 @@ function removalNotice(
         en: `${exist} only ${where}.`,
         zh:
           removal.branch === undefined
-            ? `${String(commits)} 个提交只存在于这个 worktree 中。`
+            ? `${String(commits)} 个提交只存在于这个工作树中。`
             : `${String(commits)} 个提交只存在于分支 ${removal.branch} 上。`,
       }),
       tone: 'warning',
@@ -200,7 +200,7 @@ function removalNotice(
     lines.push({
       text: t({
         en: `${sessions} worked here. Their conversation history stays available.`,
-        zh: `之前有 ${String(removal.closedSessionCount)} 个会话用过这个 worktree，对话记录会保留。`,
+        zh: `之前有 ${String(removal.closedSessionCount)} 个会话用过这个工作树，对话记录会保留。`,
       }),
       tone: 'textMuted',
     });
@@ -245,7 +245,7 @@ export function createWorktreeDeletePrompt(input: {
   return createRemovalPrompt({
     title: t({
       en: `Delete worktree ${input.removal.name}?`,
-      zh: `删除 worktree ${input.removal.name}？`,
+      zh: `删除工作树 ${input.removal.name}？`,
     }),
     removal: input.removal,
     onChoose: input.onChoose,
@@ -263,7 +263,7 @@ export function createLeaveWorktreePrompt(input: {
   return createRemovalPrompt({
     title: t({
       en: `Leaving worktree ${input.removal.name}`,
-      zh: `离开 worktree ${input.removal.name}`,
+      zh: `离开工作树 ${input.removal.name}`,
     }),
     hint: t({
       en: '↑↓ navigate · Enter select · Esc stay · Ctrl+C keep and exit',

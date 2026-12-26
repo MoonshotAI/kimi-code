@@ -63,13 +63,18 @@ const TEXT_COLOR = themeColor('text');
 const TEXT_DIM_COLOR = themeColor('textDim');
 const SESSION_TABS: readonly { readonly scope: SessionsScope; readonly label: LocalizedText }[] = [
   { scope: 'cwd', label: { en: 'Cwd', zh: '当前工作目录' } },
-  { scope: 'project', label: { en: 'Project', zh: '当前项目' } },
+  { scope: 'project', label: { en: 'Project', zh: '当前工作区' } },
   { scope: 'all', label: { en: 'All', zh: '全部' } },
 ];
 
 function sessionTitle(session: SessionRow): string {
   const title = (session.title ?? session.id).trim() || session.id;
   return formatSessionLabel({ title, metadata: session.metadata });
+}
+
+function worktreeLabel({ worktree }: SessionRow): string {
+  if (worktree === undefined) return '';
+  return t({ en: `worktree ${worktree}`, zh: `工作树 ${worktree}` });
 }
 
 export function truncatePathLeft(path: string, maxWidth: number): string {
@@ -684,7 +689,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
       const idWidth = visibleWidth(fullId);
       const aliasedDir = abbreviateHome(session.work_dir);
       const dirWidth = visibleWidth(aliasedDir);
-      const worktreeTag = session.worktree === undefined ? '' : `worktree ${session.worktree}`;
+      const worktreeTag = worktreeLabel(session);
       const missingTag = session.missing === true ? t({ en: 'missing', zh: '目录不存在' }) : '';
       const tagJoin = worktreeTag !== '' && missingTag !== '' ? ' ' : '';
       const hasTags = worktreeTag !== '' || missingTag !== '';
@@ -857,7 +862,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
 
   private scopeTitle(): string {
     if (this.scope === 'all') return t({ en: 'All sessions', zh: '全部会话' });
-    if (this.scope === 'project') return t({ en: 'Project sessions', zh: '项目会话' });
+    if (this.scope === 'project') return t({ en: 'Project sessions', zh: '工作区会话' });
     return t({ en: 'Sessions', zh: '会话' });
   }
 
@@ -871,10 +876,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
   private hint(): string {
     const parts =
       this.sessions.length === 0
-        ? [
-            this.showTabs ? t({ en: 'Tab switch', zh: 'Tab 切换' }) : undefined,
-            this.scopeHint(),
-          ]
+        ? [this.showTabs ? t({ en: 'Tab switch', zh: 'Tab 切换' }) : undefined, this.scopeHint()]
         : [
             this.list.view().query.length > 0
               ? t({ en: 'Backspace clear', zh: 'Backspace 清空' })
@@ -1126,8 +1128,10 @@ export class SessionPickerComponent extends DockSection implements Focusable {
     const aliasedDir = abbreviateHome(session.work_dir);
     const dirWidth = visibleWidth(aliasedDir);
     const tags = [
-      session.worktree === undefined ? '' : currentTheme.fg('accent', `worktree ${session.worktree}`),
-      session.missing === true ? currentTheme.fg('warning', t({ en: 'missing', zh: '目录不存在' })) : '',
+      session.worktree === undefined ? '' : currentTheme.fg('accent', worktreeLabel(session)),
+      session.missing === true
+        ? currentTheme.fg('warning', t({ en: 'missing', zh: '目录不存在' }))
+        : '',
     ].filter((tag) => tag.length > 0);
     const tagText = tags.length === 0 ? '' : metaGap + tags.join(' ');
     const tagWidth = visibleWidth(tagText);

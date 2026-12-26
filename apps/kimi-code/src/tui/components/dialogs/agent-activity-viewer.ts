@@ -85,7 +85,7 @@ export class AgentActivityViewer extends FramedScrollViewer {
   }
 
   protected renderHeaderLine(width: number): string {
-    const title = currentTheme.boldFg('primary', t({ en: ' Agent activity ', zh: ' Agent 活动 ' }));
+    const title = currentTheme.boldFg('primary', t({ en: ' Agent activity ', zh: ' 智能体活动 ' }));
     const record = this.props.record;
     const info = this.props.info;
     const segments: string[] = [];
@@ -156,7 +156,7 @@ export class AgentActivityViewer extends FramedScrollViewer {
     if (record === undefined) {
       const message =
         this.props.info?.detached === false
-          ? t({ en: 'Waiting for activity…', zh: '正在等待 Agent 活动…' })
+          ? t({ en: 'Waiting for activity…', zh: '正在等待智能体活动…' })
           : t({ en: '[no activity recorded]', zh: '[没有活动记录]' });
       return [currentTheme.dim(`${MESSAGE_INDENT}${message}`)];
     }
@@ -205,7 +205,7 @@ export class AgentActivityViewer extends FramedScrollViewer {
     if (out.length === 0 && record.status === 'running') {
       out.push(
         currentTheme.dim(
-          `${MESSAGE_INDENT}${t({ en: 'Waiting for activity…', zh: '正在等待 Agent 活动…' })}`,
+          `${MESSAGE_INDENT}${t({ en: 'Waiting for activity…', zh: '正在等待智能体活动…' })}`,
         ),
       );
     }
@@ -305,7 +305,7 @@ export function formatSubagentActivityPreview(record: SubagentActivityRecord): s
   }
   if (lines.length === 0) {
     return record.status === 'running'
-      ? t({ en: 'Waiting for activity…', zh: '正在等待 Agent 活动…' })
+      ? t({ en: 'Waiting for activity…', zh: '正在等待智能体活动…' })
       : '';
   }
   return lines.join('\n');

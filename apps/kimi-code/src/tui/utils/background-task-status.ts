@@ -9,7 +9,7 @@ const MAX_DETAIL_LENGTH = 240;
 export const USER_STOP_REASON = 'User initiated stop';
 
 const SUBJECT: Record<BackgroundTaskInfo['kind'], LocalizedText> = {
-  agent: { en: 'agent task', zh: 'Agent 任务' },
+  agent: { en: 'agent task', zh: '智能体任务' },
   question: { en: 'question task', zh: '提问任务' },
   process: { en: 'bash task', zh: 'Bash 任务' },
 };
