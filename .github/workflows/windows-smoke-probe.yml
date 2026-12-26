@@ -16,4 +16,16 @@ jobs:
       - shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/probe-launch.mjs "$RUNNER_TEMP/probe"
+        run: |
+          for version in 1.9.0-canary.20261224185049-1b73a93 1.9.0-canary.20261224082645-23f733c; do
+            for round in 1 2; do
+              echo "RESULT == $version round $round"
+              work="$RUNNER_TEMP/$round-${version##*-}"
+              gh release download "kimi-code-desktop@$version" --pattern '*-win-x64.exe' --dir "$work-download" --repo "$GITHUB_REPOSITORY"
+              start=$SECONDS
+              node scripts/release-smoke/desktop.mjs --installer "$(cygpath -w "$work-download"/*.exe)" --work "$(cygpath -w "$work")" 2>&1 | sed 's/^/RESULT /' || true
+              echo "RESULT took $((SECONDS - start)) s"
+            done
+          done
+          echo "RESULT == newest canary"
+          node scripts/release-smoke/desktop.mjs --canary --repo "$GITHUB_REPOSITORY" --work "$(cygpath -w "$RUNNER_TEMP/newest")" 2>&1 | sed 's/^/RESULT /' || true
