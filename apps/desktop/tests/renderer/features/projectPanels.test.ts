@@ -429,6 +429,63 @@ describe('new project', () => {
     expect(dialog()!.querySelector('.np-target')).toBeNull();
   });
 
+  it('picks any of thousands of branches with the worktree branch selector, which closes on its own', async () => {
+    const branches = ['main', ...Array.from({ length: 1499 }, (_, index) => `branch-${index + 1}`)];
+    scripted.checkProjectClone = async () => ({
+      status: 'found',
+      repository: { address: 'https://github.com/atlas-labs/atlas-reader.git', host: 'github.com', path: 'atlas-labs/atlas-reader', name: 'atlas-reader', ssh: false },
+      branches,
+      defaultBranch: 'main',
+      branch: 'main',
+    });
+    mount(NewProjectDialog, { open: true, defaultFolder: '/home/user/Developer/notes' });
+    type(await cloneSide(), 'atlas-labs/atlas-reader');
+    await vi.waitFor(() => expect(dialog()!.textContent).toContain('Found on github.com'), { timeout: 3000 });
+    const panel = () => document.querySelector<HTMLElement>('.cp-panel.wsb-panel');
+    const search = () => panel()!.querySelector<HTMLInputElement>('input')!;
+    const options = () => [...panel()!.querySelectorAll<HTMLElement>('[role="option"]')];
+    const chip = () => button(dialog()!, 'Branch: main');
+
+    chip().click();
+    await vi.waitFor(() => expect(document.activeElement).toBe(search()));
+    expect(dialog()!.contains(panel())).toBe(false);
+    expect(options()).toHaveLength(150);
+    expect(options()[0]!.getAttribute('aria-selected')).toBe('true');
+    panel()!.querySelector<HTMLElement>('[role="listbox"]')!.dispatchEvent(new Event('scroll'));
+    await nextTick();
+    expect(options()).toHaveLength(300);
+    search().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+    await nextTick();
+    expect(search().getAttribute('aria-activedescendant')).toBe(options().at(-1)!.id);
+    expect(options().at(-1)!.textContent).toBe('branch-1499');
+
+    search().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(panel()).toBeNull());
+    expect(dialog()).not.toBeNull();
+    expect(document.activeElement).toBe(chip());
+
+    chip().click();
+    await vi.waitFor(() => expect(panel()).not.toBeNull());
+    document.querySelector('.ui-dialog__overlay')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(panel()).toBeNull());
+    expect(dialog()).not.toBeNull();
+
+    chip().click();
+    await vi.waitFor(() => expect(panel()).not.toBeNull());
+    type(search(), 'BRANCH-1234');
+    await nextTick();
+    expect(options().map((option) => option.textContent)).toEqual(['branch-1234']);
+    type(search(), 'no-such-branch');
+    await nextTick();
+    expect(options()).toEqual([]);
+    expect(panel()!.textContent).toContain('No matching branches');
+    type(search(), 'branch-1234');
+    await nextTick();
+    search().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(panel()).toBeNull());
+    expect(button(dialog()!, 'Branch: branch-1234')).toBeTruthy();
+  });
+
   it('stays open with the reason when creating fails', async () => {
     vi.spyOn(projectActions(), 'createProject').mockRejectedValue(new Error('The folder does not exist'));
     mount(NewProjectDialog, { open: true, defaultFolder: '/home/user/a' });

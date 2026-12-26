@@ -7,11 +7,12 @@ import { useIsMobile } from '../../client/composables';
 import { projectsStore, workspacesStore } from '../../client/stores';
 import { Button, Dialog, Field, Icon, IconButton, Input, isImeKeyEvent, ProgressBar, SegmentedControl, Spinner } from '../../ui';
 import MiddleName from './MiddleName.vue';
-import MoreMenu, { type MoreMenuItem } from './MoreMenu.vue';
 import ProjectFolderMenu from './ProjectFolderMenu.vue';
 import { useLocalProjectFolders } from './useProjectFolders';
 import { useProjectClone } from './useProjectClone';
 import { shortenHomePath } from '../worktree/sessionDirectoryDisplay';
+import BranchSelectList, { matchesBranchQuery, type BranchSelectGroup, type BranchSelectRow } from '../worktree/BranchSelectList.vue';
+import CreatePicker from '../worktree/CreatePicker.vue';
 import { projectActions } from '../../client/composables/projectActions';
 
 const props = defineProps<{
@@ -270,13 +271,28 @@ function problemText(problem: AppProjectCloneFailure): string {
   }
 }
 
-const branchItems = computed<MoreMenuItem[]>(() =>
-  (clone.check.value?.branches ?? []).slice(0, 100).map((branch) => ({
-    id: branch,
-    label: branch,
-    ...(branch === clone.branch.value ? { icon: 'check' } : {}),
-  })),
-);
+const branchCount = computed(() => clone.check.value?.branches.length ?? 0);
+const branchOpen = ref(false);
+const branchQuery = ref('');
+const branchPicker = ref<InstanceType<typeof CreatePicker> | null>(null);
+const branchList = ref<InstanceType<typeof BranchSelectList> | null>(null);
+const branchGroups = computed<BranchSelectGroup[]>(() => [
+  {
+    key: 'branches',
+    rows: (clone.check.value?.branches ?? [])
+      .filter((branch) => matchesBranchQuery(branchQuery.value, branch))
+      .map((branch) => ({ key: branch, name: branch, selected: branch === clone.branch.value })),
+  },
+]);
+
+watch(branchOpen, (isOpen) => {
+  if (!isOpen) branchQuery.value = '';
+});
+
+function selectBranch(row: BranchSelectRow): void {
+  clone.branch.value = row.name;
+  branchPicker.value?.close({ focusTrigger: !isMobile.value });
+}
 
 const target = computed(() => clone.check.value?.target);
 const sentenceGap = computed(() => (locale.value.startsWith('zh') ? '' : ' '));
@@ -391,16 +407,32 @@ async function copyCommand(command: string): Promise<void> {
             <div v-else-if="clone.check.value?.status === 'found'" class="np-line">
               <Icon class="np-ok" name="check" size="sm" />
               <span class="np-grow">{{ t('projectDetails.newProject.found', { host }) }}</span>
-              <MoreMenu
-                v-if="clone.branch.value && branchItems.length > 1 && !busy && cloned === ''"
+              <CreatePicker
+                v-if="clone.branch.value && branchCount > 1 && !busy && cloned === ''"
+                ref="branchPicker"
+                v-model:open="branchOpen"
                 class="np-branch"
+                data-clone-branch
                 in-dialog
-                chevron
-                :items="branchItems"
-                :label="t('projectDetails.newProject.branchMenu')"
-                :text="t('projectDetails.newProject.branch', { branch: clone.branch.value })"
-                @select="(id: string) => (clone.branch.value = id)"
-              />
+                popup="dialog"
+                chip-class="np-branch-chip"
+                panel-class="wsb-panel"
+                :panel-width="320"
+                :label="t('projectDetails.newProject.branch', { branch: clone.branch.value })"
+                :panel-label="t('projectDetails.newProject.branchMenu')"
+                @panel-keydown="branchList?.onPanelKeydown($event)"
+              >
+                <template #chip>{{ t('projectDetails.newProject.branch', { branch: clone.branch.value }) }}</template>
+                <BranchSelectList
+                  ref="branchList"
+                  v-model:query="branchQuery"
+                  :groups="branchGroups"
+                  :label="t('projectDetails.newProject.branchMenu')"
+                  :placeholder="t('worktreeCreate.branch.searchPlaceholder')"
+                  :empty-text="t('worktreeCreate.branch.empty')"
+                  @select="selectBranch"
+                />
+              </CreatePicker>
               <span v-else-if="clone.branch.value" class="np-branch-text">{{ t('projectDetails.newProject.branch', { branch: clone.branch.value }) }}</span>
             </div>
           </div>
@@ -541,8 +573,22 @@ async function copyCommand(command: string): Promise<void> {
 .np-warn { color: var(--color-warning); }
 .np-grow { flex: 1; min-width: 0; }
 .np-branch, .np-branch-text { flex: none; margin-left: auto; }
-.np-branch :deep(.more-menu-text) { color: var(--color-text-muted); font-size: var(--text-sm); font-weight: inherit; }
-.np-branch :deep(.more-menu-text):hover, .np-branch :deep(.more-menu-text)[aria-expanded="true"] { color: var(--color-text); }
+.np-branch { min-width: 0; }
+.np-branch :deep(.np-branch-chip) {
+  gap: 2px;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border-radius: 2px;
+  background: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  line-height: 19px;
+}
+.np-branch :deep(.np-branch-chip):hover, .np-branch :deep(.np-branch-chip.open) { color: var(--color-text); }
+.np-branch :deep(.np-branch-chip:focus-visible) { box-shadow: none; outline: 2px solid var(--color-accent); outline-offset: 2px; }
 .np-target { white-space: nowrap; }
 .np-target-label { flex: none; }
 .np-target-path { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; }

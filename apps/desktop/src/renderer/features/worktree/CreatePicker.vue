@@ -12,6 +12,11 @@ const props = defineProps<{
   panelClass: string;
   panelWidth?: number;
   activeDescendant?: string;
+  /**
+   * Inside a modal dialog: the panel floats above the dialog instead of being clipped by it,
+   * and Escape or a press outside closes only the panel.
+   */
+  inDialog?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -31,7 +36,16 @@ const triggerRef = ref<HTMLButtonElement | null>(null);
 const up = ref(false);
 const alignRight = ref(false);
 const maxHeight = ref<number | null>(null);
+const floatAt = ref<{ top?: number; bottom?: number; left?: number; right?: number } | null>(null);
 const panelStyle = computed(() => ({
+  ...(props.inDialog && floatAt.value !== null
+    ? {
+        top: floatAt.value.top === undefined ? 'auto' : `${floatAt.value.top}px`,
+        bottom: floatAt.value.bottom === undefined ? 'auto' : `${floatAt.value.bottom}px`,
+        left: floatAt.value.left === undefined ? 'auto' : `${floatAt.value.left}px`,
+        right: floatAt.value.right === undefined ? 'auto' : `${floatAt.value.right}px`,
+      }
+    : {}),
   maxHeight: maxHeight.value === null ? undefined : `${maxHeight.value}px`,
   transformOrigin: `${up.value ? 'bottom' : 'top'} ${alignRight.value ? 'right' : 'left'}`,
   '--menu-pop-shift': up.value ? 'var(--space-05)' : undefined,
@@ -52,12 +66,32 @@ function place(): void {
   const width = props.panelWidth;
   alignRight.value =
     width !== undefined && rect.left + width > window.innerWidth - ALIGN_MARGIN && rect.right >= width;
+  if (!props.inDialog) return;
+  // In a dialog the chip ends its line, so the panel lines up with the chip's right edge when there is room.
+  const panelWidth = Math.min(width ?? 0, window.innerWidth - 2 * VIEWPORT_MARGIN);
+  alignRight.value = rect.right - panelWidth >= VIEWPORT_MARGIN;
+  floatAt.value = {
+    ...(up.value ? { bottom: window.innerHeight - rect.top + ANCHOR_GAP } : { top: rect.bottom + ANCHOR_GAP }),
+    ...(alignRight.value
+      ? { right: Math.round(window.innerWidth - rect.right) }
+      : { left: Math.round(Math.max(VIEWPORT_MARGIN, Math.min(rect.left, window.innerWidth - VIEWPORT_MARGIN - panelWidth))) }),
+  };
 }
 
 function onPointerDown(event: MouseEvent): void {
   const target = event.target as Node | null;
   if (target === null) return;
   if (anchorRef.value?.contains(target)) return;
+  if (props.inDialog) {
+    if (panelRef.value?.el?.contains(target)) return;
+    // Keep the press from reaching the dialog's backdrop, which would close the dialog too.
+    event.stopPropagation();
+    close();
+    setTimeout(() => {
+      if (document.activeElement === null || document.activeElement === document.body) triggerRef.value?.focus();
+    });
+    return;
+  }
   close();
 }
 
@@ -68,18 +102,30 @@ function onKeydown(event: KeyboardEvent): void {
   close({ focusTrigger: true });
 }
 
+function onScroll(event: Event): void {
+  const target = event.target as Node | null;
+  if (target !== null && panelRef.value?.el?.contains(target)) return;
+  place();
+}
+
 function listen(active: boolean): void {
   if (typeof document === 'undefined') return;
   document.removeEventListener('mousedown', onPointerDown, true);
   document.removeEventListener('keydown', onKeydown, true);
+  document.removeEventListener('scroll', onScroll, true);
   window.removeEventListener('resize', place);
   if (!active) return;
+  if (isMobile.value) {
+    document.addEventListener('keydown', onKeydown, true);
+    return;
+  }
   document.addEventListener('mousedown', onPointerDown, true);
   document.addEventListener('keydown', onKeydown, true);
   window.addEventListener('resize', place);
+  if (props.inDialog) document.addEventListener('scroll', onScroll, true);
 }
 
-watch([open, isMobile], ([isOpen, mobile]) => listen(isOpen && !mobile));
+watch([open, isMobile], ([isOpen, mobile]) => listen(isOpen && (!mobile || props.inDialog)));
 watch(isMobile, () => close());
 onScopeDispose(() => listen(false));
 
@@ -122,24 +168,26 @@ defineExpose({ close, focusPanel });
       <Icon class="chip-trigger-chev" name="chevron-down" size="sm" />
     </button>
     <slot name="extra" />
-    <Transition v-if="!isMobile" name="ui-menu-pop">
-      <Menu
-        v-if="open"
-        ref="panelRef"
-        class="cp-panel"
-        :class="[panelClass, { up, 'align-right': alignRight }]"
-        :style="panelStyle"
-        :role="popup"
-        tabindex="-1"
-        :aria-label="panelLabel"
-        :aria-activedescendant="activeDescendant"
-        @keydown="emit('panelKeydown', $event)"
-      >
-        <slot />
-      </Menu>
-    </Transition>
+    <Teleport v-if="!isMobile" to="body" :disabled="!inDialog">
+      <Transition name="ui-menu-pop">
+        <Menu
+          v-if="open"
+          ref="panelRef"
+          class="cp-panel"
+          :class="[panelClass, { up, 'align-right': alignRight && !inDialog, 'is-floating': inDialog }]"
+          :style="panelStyle"
+          :role="popup"
+          tabindex="-1"
+          :aria-label="panelLabel"
+          :aria-activedescendant="activeDescendant"
+          @keydown="emit('panelKeydown', $event)"
+        >
+          <slot />
+        </Menu>
+      </Transition>
+    </Teleport>
     <Teleport v-else to="body">
-      <BottomSheet v-model="open" :title="panelLabel" :body-scroll="false">
+      <BottomSheet v-model="open" :class="{ 'cp-sheet-in-dialog': inDialog }" :title="panelLabel" :body-scroll="false">
         <div
           class="cp-sheet"
           :class="panelClass"
@@ -182,6 +230,13 @@ defineExpose({ close, focusPanel });
 .cp-panel.up {
   top: auto;
   bottom: calc(100% + var(--space-1));
+}
+.cp-panel.is-floating {
+  position: fixed;
+  z-index: var(--z-modal-dropdown);
+}
+.cp-sheet-in-dialog {
+  z-index: var(--z-modal-dropdown);
 }
 .cp-sheet {
   display: flex;
