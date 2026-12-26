@@ -7,11 +7,11 @@ import { z } from 'zod';
 export const allowMissing = <T extends z.ZodType>(schema: T) => z.preprocess((value) => value, schema);
 
 /**
- * Trimmed, non-empty text that is forwarded to a Kimi service, limited in UTF-16 units like the clients' inputs.
- * `.max()` alone counts an emoji as one character, so it would forward text longer than the clients allow.
+ * Limits text in UTF-16 units, like the clients' inputs and hosts running an older version.
+ * `.max()` alone counts an emoji as one character, so it would accept text that they reject.
  */
-export const forwardedTextSchema = (max: number) =>
-  z.string().trim().min(1).max(max, { abort: true }).check((ctx) => {
+export const limitUtf16Length = (schema: z.ZodString, max: number) =>
+  schema.max(max, { abort: true }).check((ctx) => {
     if (ctx.value.length <= max) return;
     ctx.issues.push({ code: 'too_big', origin: 'string', maximum: max, inclusive: true, input: ctx.value });
   });

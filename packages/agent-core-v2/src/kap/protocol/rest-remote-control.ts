@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { forwardedTextSchema } from './primitives';
+import { limitUtf16Length } from './primitives';
 
 export const remoteControlStatusSchema = z.object({
   enabled: z.boolean(),
@@ -51,7 +51,7 @@ export const remoteControlDeviceParamsSchema = z.object({
 export type RemoteControlDeviceParams = z.infer<typeof remoteControlDeviceParamsSchema>;
 
 export const renameRemoteControlDeviceRequestSchema = z.object({
-  alias: forwardedTextSchema(50),
+  alias: limitUtf16Length(z.string().trim().min(1), 50),
 });
 export type RenameRemoteControlDeviceRequest = z.infer<
   typeof renameRemoteControlDeviceRequestSchema

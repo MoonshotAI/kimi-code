@@ -1779,14 +1779,21 @@ alternate = ""
     expect(tooLongUpdate.code).toBe(ErrorCode.VALIDATION_FAILED);
   });
 
-  it('counts an emoji as two characters of the content limit before reaching the feedback service', async () => {
-    const send = (content: string) =>
-      request('POST', '/feedback', { kind: 'global', source: 'user_menu', category: 'bug', content });
+  it('counts an emoji as two characters of the text limits before reaching the feedback service', async () => {
+    const send = (content: string, contact?: string) =>
+      request('POST', '/feedback', { kind: 'global', source: 'user_menu', category: 'bug', content, contact });
     const before = created().length;
 
-    const overlong = await send('😀'.repeat(1001));
-    expect(overlong.code).toBe(ErrorCode.VALIDATION_FAILED);
-    expect(overlong.msg).toBe('content: Too big: expected string to have <=2000 characters');
+    for (const count of [1001, 2001]) {
+      expect(await send('😀'.repeat(count))).toMatchObject({
+        code: ErrorCode.VALIDATION_FAILED,
+        details: [{ path: 'content', message: 'Too big: expected string to have <=2000 characters' }],
+      });
+    }
+    expect(await send('Overlong contact', `${'😀'.repeat(128)}@example.com`)).toMatchObject({
+      code: ErrorCode.VALIDATION_FAILED,
+      details: [{ path: 'contact', message: 'Too big: expected string to have <=254 characters' }],
+    });
     expect(created()).toHaveLength(before);
 
     expect((await send('😀'.repeat(1000))).code).toBe(0);
