@@ -559,6 +559,31 @@ describe('requests checked by meaning', () => {
       model.verify();
     });
 
+    it.each([false, true])('replays a reused chat call ID when the later native reply is signed: %s', async (signed) => {
+      const model = fakeModel();
+      const name = 'gemini-3-pro-preview';
+      const path = `/v1beta/models/${name}:generateContent`;
+      const step = call('Bash', {}, { id: 'f1', extensions: { extra_content: { google: { thought_signature: 'c2ln' } } } });
+      const later = signed ? call('Bash', {}, { id: 'f1', extras: { thought_signature_b64: 'bmV4dA==' } }) : step;
+      model.script(step, say('done'), later, say('done again'));
+      await post(model, '/v1/chat/completions', { model: name, tools: [chatTool('Bash', OBJECT)], messages: [{ role: 'user', content: 'look' }] });
+      const result = { role: 'user', parts: [response] };
+      const history = [ask, { role: 'model', parts: [{ ...calling.parts[0], thoughtSignature: 'c2ln' }] }, result];
+      expect((await post(model, path, { tools, contents: history })).status).toBe(200);
+      const next = [...history, { role: 'model', parts: [{ text: 'done' }] }, { role: 'user', parts: [{ text: 'again' }] }];
+      const native = await post(model, path, { tools, contents: next });
+      const { candidates } = await native.json() as { candidates: [{ content: typeof calling }] };
+      if (signed) {
+        expect(candidates[0].content.parts[0]).toMatchObject({ thoughtSignature: 'bmV4dA==' });
+        expect((await post(model, path, { tools, contents: [...next, calling, result] })).status).toBe(400);
+      } else {
+        expect(candidates[0].content).toEqual(calling);
+      }
+      expect((await post(model, path, { tools, contents: [...next, candidates[0].content, result] })).status).toBe(200);
+      if (signed) expect(model.problems()).toEqual([expect.stringContaining('without a thoughtSignature')]);
+      else model.verify();
+    });
+
     it.each([
       ['a function call without a signature on Gemini 2.5', 'gemini-2.5-pro', [ask, calling, { role: 'user', parts: [response] }], 200, 0],
       ['a function call without a signature on Gemini 3', 'gemini-3-flash-preview', [ask, calling, { role: 'user', parts: [response] }], 400, 1],
