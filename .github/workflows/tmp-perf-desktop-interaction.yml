@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 env:
-  REFERENCE: 8430db9e74dab1a7185d932d98a2b27ba1a4c146
+  REFERENCE: 415a0a45debd2bb057676880c24abb1ec56b5ff4
   FINAL: ${{ contains(github.event.head_commit.message, '[final]') }}
   PROFILE: ${{ contains(github.event.head_commit.message, '[profile]') }}
   TRACE: ${{ contains(github.event.head_commit.message, '[trace]') }}
