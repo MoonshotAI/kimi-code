@@ -23,7 +23,7 @@ scenario(
   'undoes a hook-blocked prompt without touching the turn before it and completes when the prompt is submitted again',
   {
     except: {
-      acp: 'ACP has no undo action',
+      acp: '/undo over ACP cannot put the text of a message back into the input box',
       tui: `${NO_BLOCKED_USER_MESSAGE}; turnOver() also does not recognize a hook-blocked turn`,
       desktop: NO_BLOCKED_USER_MESSAGE,
       web: NO_BLOCKED_USER_MESSAGE,

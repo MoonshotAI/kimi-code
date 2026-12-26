@@ -178,6 +178,14 @@ export function projectHistoryToSessionUpdates(
   return out;
 }
 
+export function sentTexts(messages: readonly ContextMessage[], skillCommandMap: ReadonlyMap<string, string>): string[] {
+  return messages.flatMap((message) => {
+    if (message.role !== 'user') return [];
+    const content = userContent(message, skillCommandMap, undefined);
+    return content.length === 0 ? [] : [content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join(' ')];
+  });
+}
+
 function userContent(
   message: Extract<ContextMessage, { role: 'user' }>,
   skillCommandMap: ReadonlyMap<string, string>,

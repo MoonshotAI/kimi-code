@@ -15,6 +15,11 @@ export const ACP_BUILTIN_SLASH_COMMANDS = [
     input: { hint: '<optional custom summarization instructions>' },
   },
   {
+    name: 'undo',
+    description: 'Take back your last message and everything after it (files are not changed)',
+    input: { hint: '<optional number of messages>' },
+  },
+  {
     name: 'status',
     description: 'Show current session status',
   },
@@ -55,6 +60,8 @@ export interface BuiltinCommandDeps {
   readonly thinkingEnabled: boolean;
   readonly modeId: string;
   readonly availableCommands: readonly AvailableCommand[];
+  readonly args: string;
+  readonly takeBack: (count: number) => Promise<string | undefined>;
 }
 
 export async function runBuiltinSlashCommand(
@@ -73,11 +80,34 @@ export async function runBuiltinSlashCommand(
         (await deps.klient.global.kosong.listModels()).find((item) => item.model === deps.modelId)
           ?.max_context_size,
       );
+    case 'undo':
+      return undoText(deps);
     case 'tasks':
       return tasksText(await deps.agent.getTasks({ activeOnly: true }));
     case 'mcp':
       return mcpText(await deps.agent.getMcpServers());
   }
+}
+
+const QUOTE_LENGTH = 60;
+
+function quoted(text: string): string {
+  const [...characters] = text.replaceAll(/\s+/g, ' ').trim();
+  return characters.length > QUOTE_LENGTH ? `"${characters.slice(0, QUOTE_LENGTH).join('')}…"` : `"${characters.join('')}"`;
+}
+
+async function undoText({ args, takeBack }: BuiltinCommandDeps): Promise<string> {
+  const count = args === '' ? 1 : /^[1-9]\d{0,5}$/.test(args) ? Number(args) : undefined;
+  if (count === undefined) return 'Usage: /undo [number of messages], for example /undo 2.';
+  const first = await takeBack(count);
+  if (first === undefined) {
+    return `${count === 1 ? 'Your last message was' : `Your last ${count} messages were`} blocked before ${count === 1 ? 'it' : 'they'} reached Kimi, so there was nothing to take back. Send /undo again to take back the message before ${count === 1 ? 'it' : 'them'}.`;
+  }
+  const quote = first.trim() === '' ? '' : quoted(first);
+  const taken = count === 1
+    ? `your ${quote === '' ? 'last message' : `message ${quote}`} and everything after it`
+    : `your last ${count} messages${quote === '' ? '' : `, starting with ${quote},`} and everything after them`;
+  return `Took back ${taken}. Kimi no longer sees that part, even if it is still shown here. Files, goals, scheduled tasks and running commands are unchanged.`;
 }
 
 function helpText(commands: readonly AvailableCommand[]): string {

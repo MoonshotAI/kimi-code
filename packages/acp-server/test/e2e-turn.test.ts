@@ -1527,7 +1527,7 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
 
     const { chunk, stopReason } = await runSlash(c, sessionId, '/help');
     expect(stopReason).toBe('end_turn');
-    for (const name of ['compact', 'status', 'usage', 'mcp', 'tasks', 'help']) {
+    for (const name of ['compact', 'undo', 'status', 'usage', 'mcp', 'tasks', 'help']) {
       expect(chunk).toContain(`/${name}`);
     }
     expect(model!.requests().length).toBe(0);

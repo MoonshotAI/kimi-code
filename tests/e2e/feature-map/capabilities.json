@@ -70,7 +70,7 @@
     {"id": "compact", "name": "手动压缩", "stage": "long", "features": ["40", "T25", "A20"]},
     {"id": "auto-compact", "name": "自动压缩", "stage": "long", "features": ["122", "T64", "A30", "G15", "G29"]},
     {"id": "cache", "name": "历史不被重写", "stage": "long", "features": ["123", "T65", "A31"]},
-    {"id": "undo", "name": "撤销消息", "stage": "long", "features": ["61", "T34"]},
+    {"id": "undo", "name": "撤销消息", "stage": "long", "features": ["61", "T34", "A36"]},
     {"id": "fork", "name": "分叉会话", "stage": "long", "features": ["62", "T28", "A05", "C26"]},
     {"id": "btw", "name": "旁聊", "stage": "long", "features": ["41", "T12"]},
     {"id": "browse", "name": "翻阅长对话", "stage": "long", "features": ["45", "T14"]},
