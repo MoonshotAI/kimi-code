@@ -35,6 +35,10 @@ function surfaces(part: string): FakeView[] {
   return FakeView.all.filter(view => !view.webContents.destroyed && view.webContents.url.includes(part) && win.contentView.children.includes(view));
 }
 
+function toastSurface(): FakeView {
+  return FakeView.all.findLast(view => !view.webContents.destroyed && view.webContents.url.includes('surface=toast'))!;
+}
+
 const pickOptions: BrowserAnnotationPickOptions = {
   borderColor: '#222222', ancestorColor: '#999999', fillColor: 'blue', borderRadius: '4px', transitionDuration: '120ms', transitionTiming: 'ease-out',
   labelColor: 'white', labelFont: 'monospace', labelFontSize: '12px', labelPadding: '2px', labelGap: '4px', labelMaxWidth: '360px', regionLabel: 'Region',
@@ -162,18 +166,18 @@ describe('a web page that reaches for the notes and messages of the app', () => 
     const events: BrowserToastEvent[] = [];
     const stop = page.onBrowserToastEvent(event => { events.push(event); });
     const { contents } = await openPage(page, 'https://spoof.example/');
-    const [view] = surfaces('surface=toast');
-    desktop.sendAs(view!.webContents, IPC.browserToastReady);
-    const drawn = () => view!.webContents.messages(IPC.browserToastConfig).map(([config]) => config as BrowserToastSurfaceConfig);
+    const view = toastSurface();
+    desktop.sendAs(view.webContents, IPC.browserToastReady);
+    const drawn = () => view.webContents.messages(IPC.browserToastConfig).map(([config]) => config as BrowserToastSurfaceConfig);
     const before = drawn().length;
     desktop.sendAs(contents, IPC.browserToastSync, { groups: [{ position: 'top-right', items: [{ key: 'fake', title: 'Sign in again' }] }] });
     expect(drawn()).toHaveLength(before);
     page.browserToastSync({ groups: [{ position: 'top-right', items: [{ key: 'real', title: 'Update ready' }] }] });
     const shown = drawn().at(-1)!;
     desktop.sendAs(contents, IPC.browserToastMeasured, { revision: shown.revision, width: 300, height: 80 });
-    expect(view!.visible).toBe(false);
-    desktop.sendAs(view!.webContents, IPC.browserToastMeasured, { revision: shown.revision, width: 300, height: 80 });
-    expect(view!.visible).toBe(true);
+    expect(view.visible).toBe(false);
+    desktop.sendAs(view.webContents, IPC.browserToastMeasured, { revision: shown.revision, width: 300, height: 80 });
+    expect(view.visible).toBe(true);
     desktop.sendAs(contents, IPC.browserToastEvent, { type: 'close', key: shown.items[0]!.key });
     expect(events).toEqual([]);
     stop();
@@ -225,7 +229,7 @@ describe('while the agent works in a tab', () => {
     page.browserSetControls(controls({ browserId: tab, sessionId: 'session-c', turnId: 'turn-1', status: 'running' }));
     await vi.waitFor(() => { expect(changes.at(-1)).toMatchObject({ sessionIds: ['session-c'], browserIds: [tab] }); });
     FakeContents.refuseLoad = '';
-    expect(win.contentView.children).toHaveLength(3);
+    expect(win.contentView.children).toHaveLength(2);
     expect(vi.mocked(log.error).mock.calls).toEqual([['[kimi-desktop] browser control surface failed to load', expect.any(Error)]]);
     stop();
   });
@@ -240,7 +244,7 @@ describe('while the agent works in a tab', () => {
 
 describe('messages over a page', () => {
   function toast(): { view: FakeView; config: () => BrowserToastSurfaceConfig } {
-    const view = surfaces('surface=toast')[0]!;
+    const view = toastSurface();
     return { view, config: () => view.webContents.messages('kimi:browser-toast-config').at(-1)![0] as BrowserToastSurfaceConfig };
   }
 

@@ -437,6 +437,12 @@ describe('WindowViewStack', () => {
     attachBrowserWindow(host as never);
     attachBrowserOverlayWindow(host as never);
     const overlayView = mocks.FakeWebContentsView.instances.at(-1)!;
+    markBrowserOverlayReady(overlayView.webContents as never);
+    openBrowserOverlayMenu({
+      menuId: 'toolbar-menu',
+      anchor: { x: 400, y: 36, width: 32, height: 32 },
+      items: [{ kind: 'item', id: 'reload', label: 'Reload' }],
+    });
 
     await navigateBrowser('tab-1', 'https://example.com');
     const pageView = mocks.FakeWebContentsView.instances.at(-1)!;
@@ -474,15 +480,16 @@ describe('WindowViewStack', () => {
     const overlayView = mocks.FakeWebContentsView.instances.at(-1)!;
     markBrowserOverlayReady(overlayView.webContents as never);
 
-    host.contentView.addChildView.mockClear();
-    host.contentView.removeChildView.mockClear();
-
     openBrowserOverlayMenu({
       menuId: 'toolbar-menu',
       anchor: { x: 400, y: 36, width: 32, height: 32 },
       items: [{ kind: 'item', id: 'reload', label: 'Reload' }],
     });
     showBrowserOverlayRendered(overlayView.webContents as never, { requestId: 1, width: 220, height: 120 });
+    expect(host.contentView.children).toEqual([host.hostView, overlayView]);
+
+    host.contentView.addChildView.mockClear();
+    host.contentView.removeChildView.mockClear();
 
     openBrowserOverlayDialog({
       dialogId: 'confirm-dialog',

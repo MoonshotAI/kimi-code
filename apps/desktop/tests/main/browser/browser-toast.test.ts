@@ -274,13 +274,7 @@ describe('browser-toast surface manager', () => {
     const toastView = mocks.FakeWebContentsView.instances.at(-1)!;
     expect(isBrowserToastSender(toastView.webContents as never)).toBe(true);
     expect(toastView.getVisible()).toBe(false);
-    expect(host.contentView.children).toEqual([
-      host.hostView,
-      pageView,
-      controlView,
-      toastView,
-      overlayView,
-    ]);
+    expect(host.contentView.children).toEqual([host.hostView, pageView, controlView, overlayView]);
 
     markBrowserToastReady(toastView.webContents as never);
     syncBrowserToast({
@@ -311,6 +305,13 @@ describe('browser-toast surface manager', () => {
 
     expect(toastView.getVisible()).toBe(true);
     expect(toastView.getBounds()).toEqual({ x: 892, y: 52, width: 376, height: 64 });
+    expect(host.contentView.children).toEqual([
+      host.hostView,
+      pageView,
+      controlView,
+      toastView,
+      overlayView,
+    ]);
     expect(stack.isOccluded()).toBe(false);
     expect(host.contentView.children[0]).toBe(host.hostView);
     expect(toastView.webContents.focus).not.toHaveBeenCalled();
