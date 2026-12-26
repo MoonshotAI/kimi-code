@@ -681,7 +681,7 @@ describe('subscribeLegacyTurnEvents', () => {
         step: 1,
         stepId: 's5-1',
         usage,
-        finishReason: 'tool_use',
+        finishReason: 'tool_calls',
         llmFirstTokenLatencyMs: 42,
         llmStreamDurationMs: 150,
         llmRequestBuildMs: undefined,

@@ -225,7 +225,7 @@ it('stopping twice while a command does not exit ends the turn once, with one re
   await ended;
   expect(await stops()).toHaveLength(1);
   expect(events('turn.step.completed', 'turn.step.interrupted', 'turn.ended')).toMatchObject([
-    { type: 'turn.step.completed', step: 1, finishReason: 'tool_use' },
+    { type: 'turn.step.completed', step: 1, finishReason: 'tool_calls' },
     { type: 'turn.step.interrupted', step: 2, reason: 'aborted' },
     { type: 'turn.ended', reason: 'cancelled', interruptReason: 'user_cancelled' },
   ]);

@@ -94,7 +94,7 @@ it('a conversation goes on where it stopped after the session is opened again', 
   expect(events('assistant.delta').map(({ delta }) => delta)).toEqual(['Hello', ' there.']);
   const [step] = events('turn.step.started');
   expect(events('turn.step.completed')).toMatchObject([{
-    turnId: 0, step: 1, stepId: step!.stepId, finishReason: 'end_turn', usage: { inputOther: 20, output: 5 },
+    turnId: 0, step: 1, stepId: step!.stepId, finishReason: 'completed', usage: { inputOther: 20, output: 5 },
     llmFirstTokenLatencyMs: expect.any(Number), llmStreamDurationMs: expect.any(Number),
   }]);
   const by = { provider: 'openai', model: 'mock-model' };
@@ -265,14 +265,20 @@ it('a turn says why it ended: blocked by the provider, cut off at the limit, wit
   expect(await ask('Two', finishWith({ raw: 'length' }, say('A long ans')))).toMatchObject({ reason: 'completed' });
   expect(await ask('Three', finishWith({ raw: 'tool_calls' }, say('Let me check.')))).toMatchObject({ reason: 'completed' });
   expect(await ask('Four', say('Sure.'))).toMatchObject({ reason: 'completed' });
-  const finishes = [
+  const liveFinishes = [
+    { finishReason: 'filtered', providerFinishReason: 'filtered', rawFinishReason: 'content_filter' },
+    { finishReason: 'truncated', providerFinishReason: 'truncated', rawFinishReason: 'length' },
+    { finishReason: 'tool_calls', providerFinishReason: 'tool_calls', rawFinishReason: 'tool_calls' },
+    { finishReason: 'completed', providerFinishReason: 'completed', rawFinishReason: 'stop' },
+  ];
+  const savedFinishes = [
     { finishReason: 'filtered', providerFinishReason: 'filtered', rawFinishReason: 'content_filter' },
     { finishReason: 'max_tokens', providerFinishReason: 'truncated', rawFinishReason: 'length' },
     { finishReason: 'other', providerFinishReason: 'tool_calls', rawFinishReason: 'tool_calls' },
     { finishReason: 'end_turn', providerFinishReason: 'completed', rawFinishReason: 'stop' },
   ];
-  expect(events('turn.step.completed')).toMatchObject(finishes);
-  expect(await savedSteps()).toMatchObject(finishes);
+  expect(events('turn.step.completed')).toMatchObject(liveFinishes);
+  expect(await savedSteps()).toMatchObject(savedFinishes);
   expect(conversation()).toEqual(['user: One', 'assistant: I must not', 'user: Two', 'assistant: A long ans', 'user: Three', 'assistant: Let me check.', 'user: Four']);
 
   model().lane('subagent').script(bash('ls'), finishWith('truncated', say('There are')));
@@ -354,7 +360,7 @@ it('the client is told what started each turn', async () => {
   ]);
   expect(events('turn.started')[0]).not.toHaveProperty('promptAttachments');
   expect(events('turn.started')[2]).not.toHaveProperty('prompt');
-  expect(events('turn.step.completed').map(({ turnId, step, finishReason }) => [turnId, step, finishReason])).toEqual([[3, 1, 'end_turn'], [4, 1, 'tool_use'], [5, 1, 'end_turn']]);
+  expect(events('turn.step.completed').map(({ turnId, step, finishReason }) => [turnId, step, finishReason])).toEqual([[3, 1, 'completed'], [4, 1, 'tool_calls'], [5, 1, 'completed']]);
   expect(events('turn.ended').at(-1)).toMatchObject({ turnId: 5, reason: 'completed', continuation: 'none' });
   expect(events('turn.ended').map(({ stopReason }) => stopReason)).toEqual([undefined, undefined, undefined]);
 });

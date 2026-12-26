@@ -796,7 +796,7 @@ describe('pointer looks of what a click copies on the DOM host', () => {
         emitTurnEvents(
           screen,
           { type: 'assistant.delta', delta: 'Fine.' },
-          { type: 'turn.step.completed', step: 1, finishReason: 'stop' },
+          { type: 'turn.step.completed', step: 1, finishReason: 'completed' },
           { type: 'turn.ended', reason: 'completed', continuation: 'none' },
         );
       } else {
