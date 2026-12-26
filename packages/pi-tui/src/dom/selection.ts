@@ -14,7 +14,7 @@ import { AnsiComponentElement, renderedSymbol } from "./ansi-component-element.t
 import { CellAttr, type CellBuffer } from "./cell-buffer.ts";
 import { Dialog } from "./dialog.ts";
 import {
-	elementAt,
+	elementInFlowAt,
 	firstVisibleChild,
 	forEachVisibleChild,
 	MANY_CHILDREN,
@@ -472,7 +472,7 @@ function selectionHitAt(scope: Box, { rect, clip, bound }: Placed, x: number, y:
 	const painted =
 		target.element !== scope && isContain(target.element)
 			? target
-			: (elementAt(target.element, target.rect, target.clip, target.bound, x, y, isContain) ?? target);
+			: (elementInFlowAt(target.element, target.rect, target.clip, target.bound, x, y, isContain) ?? target);
 	return { ...painted, selectable: selectableIn(scope, painted.element, selectable) };
 }
 

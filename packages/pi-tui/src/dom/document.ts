@@ -467,9 +467,9 @@ type ChildTakesPointer = (child: Element, parentTakesPointer: boolean) => boolea
 
 const byPointerEvents: ChildTakesPointer = (child, parentTakesPointer) =>
 	takesPointerBy(child[layoutSymbol].style.pointerEvents, parentTakesPointer);
-const ignoringPointerEvents: ChildTakesPointer = () => true;
+const inFlow: ChildTakesPointer = (child, parentInFlow) => parentInFlow && child[layoutSymbol].inFlow;
 
-export function elementAt(
+export function elementInFlowAt(
 	element: Element,
 	rect: Rect,
 	clip: Rect,
@@ -478,7 +478,7 @@ export function elementAt(
 	y: number,
 	opaque?: (element: Element) => boolean,
 ): Placement | undefined {
-	return deepestAt(element, rect, clip, bound, x, y, opaque, ignoringPointerEvents, true);
+	return deepestAt(element, rect, clip, bound, x, y, opaque, inFlow, true);
 }
 
 export function pointerTargetAt(

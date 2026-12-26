@@ -2085,6 +2085,24 @@ describe("TuiDomScreen text selection", () => {
 		}
 	});
 
+	it("starts a selection from a press on an absolutely positioned box set to pointerEvents none as from one on the row under it, as Chrome does", async () => {
+		const screen = new Screen(40, 4);
+		try {
+			const short = block("short");
+			short.style.width = 5;
+			const overlay = block("overlay text");
+			Object.assign(overlay.style, { position: "absolute", top: 0, left: 10, pointerEvents: "none" });
+			assert.deepStrictEqual(
+				(await screen.show(box({ flexDirection: "row" }, short, overlay), block("next line"))).slice(0, 2),
+				["short     overlay text", "next line"],
+			);
+			assert.strictEqual(await screen.select([14, 0], [0, 0]), "short");
+			assert.strictEqual(await screen.select([14, 0], [8, 1]), "overlay text\nnext line");
+		} finally {
+			screen.stop();
+		}
+	});
+
 	it("starts a press beside a box set to contain in that box, at the nearest text", async () => {
 		const screen = new Screen(40, 3);
 		try {
