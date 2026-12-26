@@ -30,8 +30,13 @@ export interface TelemetryIdentity {
   readonly userId?: string;
 }
 
+export interface TelemetrySendOptions {
+  readonly signal?: AbortSignal;
+  readonly retry?: boolean;
+}
+
 export interface TelemetryTransport {
-  send(events: readonly EnrichedTelemetryEvent[], signal?: AbortSignal): Promise<void>;
+  send(events: readonly EnrichedTelemetryEvent[], options?: TelemetrySendOptions): Promise<void>;
   saveToDisk(events: readonly EnrichedTelemetryEvent[]): void;
   retryDiskEvents(): Promise<void>;
 }
