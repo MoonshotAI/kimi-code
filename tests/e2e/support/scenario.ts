@@ -54,7 +54,7 @@ import {
   watchDisk,
   type DiskWatch,
 } from '@moonshot-ai/testkit/fixtures';
-import { fakeModelConfig, historyFeatures, startFakeModel, type BuiltInLaneName, type FakeModel, type FakeProviderOptions, type RequestFacts } from '@moonshot-ai/testkit/model';
+import { FAKE_PROVIDER_DEFAULTS, fakeModelConfig, historyFeatures, startFakeModel, type BuiltInLaneName, type FakeModel, type FakeProviderOptions, type RequestFacts } from '@moonshot-ai/testkit/model';
 import { startKimiServices, type KimiServices, type KimiServicesOptions } from '@moonshot-ai/testkit/services';
 import { expect, test as base, type TestInfo } from '@playwright/test';
 
@@ -125,6 +125,8 @@ import {
 
 export { OUTLIVES_THE_TERMINAL } from './outliving-command';
 export { referencedSession } from './session-reference';
+import { reportedContext } from './context-usage';
+export { reportedContext };
 export { feedbackArchive } from './feedback-archive';
 export { occupyImportedSession } from './imported-session';
 export { busyTerminal, desktopTakenOver, HELD_CLOSE, holdNextClose, ON_DESKTOP, ON_WEB, TERMINAL_AND_WEB, webTakenOver } from './takeover';
@@ -175,6 +177,7 @@ export interface ScenarioGit {
 export interface ScenarioOptions {
   readonly browserSite?: true;
   readonly ripgrep?: true;
+  readonly reportCachedTokens?: true;
   readonly signedOutGh?: true;
   readonly workspace?: Readonly<Record<string, string | Uint8Array>>;
   readonly folderLinks?: Readonly<Record<string, string>>;
@@ -1036,7 +1039,7 @@ class ScenarioSession {
     if (options.kimiCliSession !== undefined) await installKimiCliSession(home, options.kimiCliSession);
     if (options.git !== undefined) await createGitRepository(home.workspace, { branches: options.git.branches });
     this.gitWorkspace = options.git !== undefined;
-    const model = await startFakeModel({ requirePromptCacheKey: true, checkFileReferences: true, spacedArguments: true, serviceStreams: true, roleOf: compactionRoleOf });
+    const model = await startFakeModel({ requirePromptCacheKey: true, checkFileReferences: true, spacedArguments: true, serviceStreams: true, roleOf: compactionRoleOf, reportCachedTokens: options.reportCachedTokens === true });
     this.model = model;
     const kimi = options.kimiAccount === undefined ? undefined : await startKimiServices({ accessToken: SIGNED_IN_TOKEN, model, ...options.accountWeb });
     this.kimi = kimi;
@@ -1468,7 +1471,8 @@ class ScenarioSession {
     try {
       call.phase = 'driver';
       const observed = verb === 'queue' || verb === 'stop' || verb === 'expectReply';
-      await Reflect.apply(method, target, observed ? [...args, call] : args);
+      const passed = verb === 'compact' && client === undefined ? [args[0], this.contextBeforeCompacting()] : verb === 'expectContextUsage' ? [args[0], this.options.provider?.maxContextSize ?? FAKE_PROVIDER_DEFAULTS.maxContextSize] : observed ? [...args, call] : args;
+      await Reflect.apply(method, target, passed);
     } finally {
       if (windows && verb === 'stopTask') await windows.sample(this.launches, 'after-stop', this.driver?.processId(), this.steps);
     }
@@ -1597,6 +1601,11 @@ class ScenarioSession {
       ...(this.withoutProject === undefined ? {} : { withoutProject: this.withoutProject }),
       ...(this.serverFolderTaken === undefined ? {} : { serverFolderTaken: this.serverFolderTaken }),
     };
+  }
+
+  private contextBeforeCompacting(): number | undefined {
+    const last = this.model?.requests().findLast((request) => request.lane === 'main' || request.lane === 'compaction');
+    return last?.lane === 'main' && last.state === 'finished' && last.usage !== null ? reportedContext(last) : undefined;
   }
 
   private async restart(): Promise<void> {

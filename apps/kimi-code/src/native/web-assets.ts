@@ -179,7 +179,7 @@ export function getNativeWebAssetsDir(options: WebAssetOptions = {}): string | n
     }
     if (attempt === UNPACK_ATTEMPTS || manifest.files.length === 0 || holdsCacheLease(hashDir)) break;
   }
-  markCacheUsed(dirname(dirname(hashDir)));
+  markCacheUsed(dirname(hashDir));
   return cacheRoot;
 }
 

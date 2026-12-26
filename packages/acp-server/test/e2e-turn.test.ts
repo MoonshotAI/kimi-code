@@ -972,7 +972,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     expect(replayedUpdates).toHaveLength(1);
     expect(replayedUpdates[0]?.content).toEqual(
       expect.arrayContaining([
-        { type: 'content', content: { type: 'text', text: '[image_url]' } },
+        { type: 'content', content: { type: 'image', mimeType: 'image/png', data: solidPngBase64(1, 1) } },
       ]),
     );
     expect(JSON.stringify(replayedUpdates)).not.toContain('"source"');

@@ -36,6 +36,7 @@ import {
   type WriteTextFileRequest,
 } from '@agentclientprotocol/sdk';
 import { killProcessTree, kimiCliCommand, kimiCliEnv, TestProcess, TIMEOUTS, until, type TestHome } from '@moonshot-ai/testkit/fixtures';
+import { FAKE_PROVIDER_DEFAULTS } from '@moonshot-ai/testkit/model';
 
 import type { DriverEvidence } from '../support/record-data';
 import { recordMode, REPLAY_TYPES, WireRecorder, type Recording } from '../support/replay';
@@ -86,6 +87,8 @@ import { productEnv } from './environment';
 import { offlineStubs } from './offline';
 import { sessionMismatch } from './session-list';
 import { loadSignInPage, standInBrowser, type StandInBrowser } from './system-browser';
+
+const DEFAULT_WINDOW = FAKE_PROVIDER_DEFAULTS.maxContextSize;
 
 const IMAGE_TYPES: Readonly<Record<string, string>> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 const EDITOR_NAME = 'e2e-editor';
@@ -1233,6 +1236,29 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     const wanted = expected.map(({ id, description }) => `- ${id}: ${description} (running)`).toSorted();
     if (replies.length !== 1 || header !== title || JSON.stringify(rows.toSorted()) !== JSON.stringify(wanted)) {
       throw new Error(`listEditorTasks() expected ${JSON.stringify([title, ...wanted])} but /tasks returned ${JSON.stringify(replies)}.`);
+    }
+  }
+
+  async expectRetrying(attempt: number): Promise<void> {
+    const wanted = `retrying (attempt ${attempt})`;
+    const seen = (): string[] => this.updates.slice(this.turn?.updates ?? 0).flatMap((update) => [...JSON.stringify(update).matchAll(/retrying \(attempt \d+\)/g)].map((match) => match[0]));
+    const outcome = await this.wait(`the editor to hear that the model is retried as attempt ${attempt}`, () => {
+      if (seen().includes(wanted)) return 'shown' as const;
+      return this.turn?.done === true ? ('over' as const) : undefined;
+    });
+    if (outcome === 'over') throw new Error(`expectRetrying() wanted the editor to hear about attempt ${attempt}, but the turn ended after ${seen().length === 0 ? 'no retry notice' : JSON.stringify(seen())}.\n${this.describe()}`);
+  }
+
+  async expectContextUsage(tokens: number, window: number = DEFAULT_WINDOW): Promise<void> {
+    let latest: { readonly used?: unknown; readonly size?: unknown } | undefined;
+    try {
+      await this.wait(`the editor to receive a usage update of ${tokens} tokens`, () => {
+        latest = this.updates.findLast((update) => update.sessionUpdate === 'usage_update') as typeof latest;
+        return latest?.used === tokens && latest.size === window ? true : undefined;
+      });
+    } catch (cause) {
+      const shown = latest === undefined ? 'received no usage update' : `last received used ${String(latest.used)} of ${String(latest.size)}`;
+      throw new Error(`expectContextUsage() wanted the editor to receive the ${tokens} tokens the model reported of a ${window}-token window, but it ${shown}.\n${this.describe()}`, { cause });
     }
   }
 

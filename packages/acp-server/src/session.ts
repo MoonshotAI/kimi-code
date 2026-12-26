@@ -5,6 +5,7 @@ import type {
   ContentBlock,
   PromptResponse,
   SessionConfigOption,
+  SessionMode,
   SessionModeState,
   SessionNotification,
   ToolCall,
@@ -46,7 +47,7 @@ import {
   runBuiltinSlashCommand,
 } from './builtin-commands';
 import { buildSessionConfigOptions } from './config-options';
-import { acpBlocksToContentParts, displayBlockToDiff, materializePromptImageParts, unreadableAttachments } from './convert';
+import { acpBlocksToContentParts, displayBlockToDiff, imageUrls, materializePromptImageParts, unreadableAttachments } from './convert';
 import {
   acpToolCallId,
   answerForTurnEnd,
@@ -74,13 +75,14 @@ import {
   isAuthError,
   stringifyArgs,
 } from './events-map';
+import type { EngineChoices } from './engine-choices';
 import { AcpInteractionBridge } from './interaction-bridge';
 import { LiveToolArgs } from './live-args';
 import { LiveToolOutput } from './live-output';
 import { log } from './log';
 import { projectModelCatalog } from './model-catalog';
 import { ACP_MODES, type AcpModeId, acpModeToToggles, DEFAULT_MODE_ID } from './modes';
-import { projectHistoryToSessionUpdates, readUserImages } from './replay';
+import { projectHistoryToSessionUpdates, readImages, readShownImages } from './replay';
 import { buildAcpSkillSlashCommands, detectSlashIntent } from './slash';
 
 function leadingText(blocks: readonly ContentBlock[]): string | undefined {
@@ -275,6 +277,7 @@ export class AcpSession {
       | HostSlashCommandsSnapshot = [],
     private readonly notices = false,
     private readonly resolveTranscript?: (sessionId: string) => Promise<readonly ContextMessage[] | undefined>,
+    private readonly choices?: EngineChoices,
   ) {
     this.klient = klient;
     this.session = klient.session(sessionId);
@@ -560,7 +563,7 @@ export class AcpSession {
     const updates = projectHistoryToSessionUpdates(this.sessionId, messages, {
       cwd,
       skillCommandMap: this.resolveCommands().skillCommandMap,
-      images: await readUserImages(messages, this.resolveMediaStore?.(this.sessionId)),
+      images: await readShownImages(messages, this.resolveMediaStore?.(this.sessionId)),
       callIdPrefix: REPLAYED_CALL_ID_PREFIX,
       runningTurnId: [...this.agentStartedTurnIds].at(-1),
     });
@@ -1302,11 +1305,23 @@ export class AcpSession {
       this.letGoOfTerminal(terminalId);
       return;
     }
-    this.emitToolResult(
-      event.turnId,
-      key,
-      toolResultToSessionUpdate(this.sessionId, { ...(event as unknown as ToolResultEvent), toolCallId }, locations, diff),
-    );
+    const result = { ...(event as unknown as ToolResultEvent), toolCallId };
+    this.emitToolResult(event.turnId, key, toolResultToSessionUpdate(this.sessionId, result, locations, diff));
+    void this.showResultImages(event.turnId, key, result, locations, diff);
+  }
+
+  private async showResultImages(
+    turnId: number,
+    key: string,
+    result: ToolResultEvent,
+    locations: ToolCallLocation[] | undefined,
+    diff: ToolCallContent | undefined,
+  ): Promise<void> {
+    const urls = imageUrls(result.output);
+    if (urls.length === 0) return;
+    const images = await readImages(urls, this.resolveMediaStore?.(this.sessionId));
+    if (this.disposed || images.size === 0) return;
+    this.emitToolResult(turnId, key, toolResultToSessionUpdate(this.sessionId, result, locations, diff, images));
   }
 
   private emitToolResult(turnId: number, key: string, result: SessionNotification): void {
@@ -1690,27 +1705,37 @@ export class AcpSession {
   async configOptions(): Promise<SessionConfigOption[]> {
     const models = projectModelCatalog(await this.klient.global.kosong.listModels());
     return buildSessionConfigOptions(
-      models,
+      models.filter(({ id }) => id === this.currentModelId || this.choices?.allowsModel(id) !== false),
       this.currentModelId,
       this.currentThinkingLevel,
       this.currentModeId,
+      this.offeredModes(),
     );
   }
 
   modeState(): SessionModeState {
-    return { currentModeId: this.currentModeId, availableModes: [...ACP_MODES] };
+    return { currentModeId: this.currentModeId, availableModes: this.offeredModes() };
+  }
+
+  private offeredModes(): SessionMode[] {
+    return ACP_MODES.filter(
+      ({ id }) => id === this.currentModeId || this.choices?.allowsPermission(acpModeToToggles(id).permission) !== false,
+    );
   }
 
   async setModel(id: string): Promise<void> {
     const suffix = ',thinking';
     const hasSuffix = id.endsWith(suffix);
     const baseId = hasSuffix ? id.slice(0, -suffix.length) : id;
+    const changed = baseId !== (await this.agent.getModel());
     await this.agent.setModel(baseId);
     this.chosenModelId = baseId;
     this.replacedModel = undefined;
     this.unavailableModel = undefined;
     this.reportedUnavailableModelId = undefined;
     this.currentModelId = baseId;
+    const starting = changed && !hasSuffix ? this.choices?.startingThinking(baseId) : undefined;
+    if (starting !== undefined) await this.agent.setThinking(starting);
     this.currentThinkingLevel = await this.agent.getThinking();
     if (hasSuffix) {
       const models = projectModelCatalog(await this.klient.global.kosong.listModels());

@@ -3,6 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { findMenuOverlayWindow } from '../surfaces/desktop';
 import { readSidebar, RendererSurface } from '../surfaces/renderer';
 import { SecondTab } from '../surfaces/second-tab';
+import { clockTime } from '../support/sent-time';
 
 function renderer(page: Page): RendererSurface {
   return new RendererSurface(page, '/project', async () => page, undefined, undefined);
@@ -299,7 +300,7 @@ const checkoutCreated = '<ol><li data-step="create" data-state="done">Worktree c
 
 function worktreeRow(status: string, steps = ''): string {
   return `<div role="list"><div role="listitem" aria-posinset="1" aria-setsize="1">
-    <span>First message</span><button>Copy</button>
+    <span>First message</span><span class="msg-time">${clockTime(Date.now())}</span><button>Copy</button>
     <div data-worktree-create-block><span role="status">${status}</span>${steps}</div>
   </div></div>`;
 }
