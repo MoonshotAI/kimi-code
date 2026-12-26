@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import { promisify } from 'node:util';
 
 import { say, type FakeModel } from '@moonshot-ai/testkit/model';
@@ -16,6 +16,7 @@ import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMo
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { restoreTaskCompletions } from '#/features/task/agent/completionRestore';
 import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
+import { isTaskOutputFilePath } from '#/features/task/agent/persist';
 import { TaskStarted, TaskTerminatedNotice } from '#/features/task/agent/taskOps';
 import type { AgentTaskInfo } from '#/features/task/agent/types';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
@@ -561,6 +562,107 @@ describe('TowerExecTool', () => {
       const store = new TowerStore(repo);
       expect(await store.readUnreadInbox('all', 10)).toEqual([]);
     }, { permission: 'manual', approval });
+  });
+
+  it('scopes handover field notes to worker writes and lets main and workers read them across worktrees', async (context) => {
+    await withTowerAgent(context, async (agent, repo) => {
+      const store = new TowerStore(repo);
+      await store.startHandover({
+        vision: 'notes test',
+        boundaries: '',
+        directions: [],
+        startedAt: new Date().toISOString(),
+        deadlineAt: new Date(Date.now() + 3_600_000).toISOString(),
+        permissionModeBefore: 'auto',
+      });
+      const [mission] = await store.plan([{ title: 'M1 notes mission', scope: ['src/**'], kind: 'survey' }]);
+      const parentExecutor = agent.get(IAgentToolExecutorService);
+      const inner = new ToolExecutor<AgentToolContext>([]);
+      const workerExecutor: IAgentToolExecutorService = {
+        _serviceBrand: undefined,
+        executor: inner,
+        registerHook: () => toDisposable(() => {}),
+        registerArgumentRewriter: () => toDisposable(() => {}),
+        registerPermitting: () => toDisposable(() => {}),
+        registerResultSettler: () => toDisposable(() => {}),
+        registerRetiredTool: () => toDisposable(() => {}),
+        handlers: () => parentExecutor.handlers(),
+        handler: (taskId) => parentExecutor.handler(taskId),
+        handlerForCall: (callId) => parentExecutor.handlerForCall(callId),
+        release: (taskId) => parentExecutor.release(taskId),
+        recordDupType: () => {},
+      };
+      const workerIx = agent.get(IInstantiationService).createChild(
+        new ServiceCollection(
+          [IAgentScopeContext, { _serviceBrand: undefined, agentId: 'agent-w1', scope: (subKey?: string) => subKey ?? '' }],
+          [IAgentLoopService, { data: () => ({ profileName: TOWER_WORKER_PROFILE }) }],
+          [IAgentToolExecutorService, workerExecutor],
+        ),
+      );
+      await store.registerSpawnedAgent(
+        {
+          name: 'w1',
+          agentId: 'agent-w1',
+          sessionId: agent.get(ISessionContext).sessionId,
+          kind: 'worker',
+          missionId: mission!.id,
+          branch: mission!.branch,
+          worktree: mission!.worktree,
+          spawnedAt: new Date().toISOString(),
+        },
+        { id: mission!.id, owner: 'w1' },
+      );
+
+      const workerExec = workerIx.createInstance(TowerExecTool);
+      const workerResult = await executeTool(workerExec, {
+        args: {
+          code: `
+            const w = await tower.handover.note({ kind: 'dead-end', text: '基线缺少 LOCAL_TEST_FLAG 直接跑 pnpm test 必挂，退出码 1' });
+            await tower.handover.note({ kind: 'dead-end', text: '基线缺少 LOCAL_TEST_FLAG 直接跑 pnpm test 必挂，退出码 1' });
+            const read = await tower.handover.notes();
+            return { ok: w.ok, hasNote: read.notes.includes('LOCAL_TEST_FLAG') };
+          `,
+        },
+        ...execContext('worker_note_write'),
+      });
+      expect(workerResult.isError).toBeFalsy();
+      expect(outputText(workerResult)).toContain('"hasNote": true');
+      const notesFile = await readFile(join(repo, '.tower', 'HANDOVER-NOTES.md'), 'utf8');
+      expect(notesFile.split('**[dead-end]**').length - 1).toBe(1);
+      expect(notesFile).toContain('w1');
+
+      const mainExec = agent.get(IInstantiationService).createInstance(TowerExecTool);
+      const mainResult = await executeTool(mainExec, {
+        args: {
+          code: `
+            const read = await tower.handover.notes();
+            return { saw: read.notes.includes('LOCAL_TEST_FLAG'), noteType: typeof tower.handover.note };
+          `,
+        },
+        ...execContext('main_note_read'),
+      });
+      expect(mainResult.isError).toBeFalsy();
+      const mainOut = outputText(mainResult);
+      expect(mainOut).toContain('"saw": true');
+      expect(mainOut).toContain('"noteType": "undefined"');
+      expect((await readFile(join(repo, '.tower', 'HANDOVER-NOTES.md'), 'utf8')).includes('主控尝试伪造')).toBe(false);
+
+      await store.stopHandover('done', { byUser: true });
+      const afterStop = await executeTool(workerExec, {
+        args: {
+          code: `
+            try {
+              await tower.handover.note({ kind: 'evidence', text: 'handover 已退出后 worker 不应再写本轮交接笔记' });
+              return 'unexpected-ok';
+            } catch (e) {
+              return String(e?.message ?? e);
+            }
+          `,
+        },
+        ...execContext('worker_note_after_stop'),
+      });
+      expect(outputText(afterStop)).toContain('handover is not active');
+    });
   });
 
   it('lets a tower worker complete its mission through TowerExec while hiding main-only ops', async (context) => {
@@ -1159,5 +1261,181 @@ describe('TowerExecTool', () => {
       expect(denied.output).toContain('disabled by the active tool policy');
       expect(await readdir(findingsDir)).toEqual(findingsBefore);
     });
+  });
+
+  it('spills truncated TowerExec output to a readable file on disk and keeps small output inline', async (context) => {
+    await withTowerAgent(context, async (agent) => {
+      const execTool = agent.get(ITowerExecTool);
+      const large = await executeTool(execTool, {
+        args: {
+          code: `
+            for (let i = 0; i < 40; i++) console.log('row-' + i + '-' + 'x'.repeat(400));
+            return 'FINAL-MARKER-' + 'y'.repeat(500);
+          `,
+        },
+        ...execContext('exec_spill_large'),
+      });
+      const text = outputText(large);
+      expect(large.isError).toBe(false);
+      expect(large.truncated).toBe(true);
+      expect(text).toContain('row-0-');
+      expect(text).not.toContain('row-39-');
+      expect(text).not.toContain('FINAL-MARKER-');
+      const match = /saved to: (\S+) — use Read or Grep/.exec(text);
+      expect(match).not.toBeNull();
+      const outputPath = match![1]!;
+      const session = agent.get(ISessionContext);
+      expect(
+        isTaskOutputFilePath(
+          posix.normalize(outputPath),
+          posix.join(session.sessionDir, 'agents', agent.get(IAgentScopeContext).agentId),
+          posix,
+        ),
+      ).toBe(true);
+      const saved = await readFile(outputPath, 'utf8');
+      expect(saved).toContain(`row-0-${'x'.repeat(400)}`);
+      expect(saved).toContain(`row-39-${'x'.repeat(400)}`);
+      expect(saved).toContain(`return: FINAL-MARKER-${'y'.repeat(500)}`);
+
+      const small = await executeTool(execTool, {
+        args: { code: "console.log('short summary');" },
+        ...execContext('exec_spill_small'),
+      });
+      expect(small.truncated).toBeUndefined();
+      expect(outputText(small)).toBe('short summary');
+    });
+  });
+
+  it('allows handover.start and handover.stop via TowerExec under the default agent profile tool policy', async (context) => {
+    await withTowerAgent(context, async (agent, repo) => {
+      const execTool = agent.get(ITowerExecTool);
+      const policy = agent.get(IAgentToolPolicyService);
+      const store = new TowerStore(repo);
+      const registryNames = agent
+        .get(IAgentToolRegistryService)
+        .list()
+        .map((tool) => tool.name);
+      expect(registryNames).toContain('TowerExec');
+      expect(registryNames).not.toContain('TowerHandoverStart');
+      expect(registryNames).not.toContain('TowerHandoverStop');
+
+      const busWarningCodes: string[] = [];
+      const busSub = agent.get(IEventBus).subscribe((event) => {
+        if (event.type === 'warning' && 'code' in event && typeof event.code === 'string') {
+          busWarningCodes.push(event.code);
+        }
+      });
+      const started = await executeTool(execTool, {
+        args: {
+          code: 'const r = await tower.handover.start({ vision: "Co-op combat polish", deliveryLevel: "commercial", boundaries: "Never push or touch schema", forbiddenScopes: ["env/**"], verifyCommands: ["pnpm run lint"], hours: 2 }); console.log(JSON.stringify({ ok: r.ok, out: r.output }));',
+        },
+        ...execContext('handover_start_policy'),
+      });
+      expect(started.isError, outputText(started)).not.toBe(true);
+      expect(outputText(started)).toContain('"ok":true');
+      expect(outputText(started)).not.toContain('disabled by the active tool policy');
+      expect((await store.load()).handover?.vision).toBe('Co-op combat polish');
+      expect(busWarningCodes).toContain('tower.handover_started');
+
+      const stopped = await executeTool(execTool, {
+        args: {
+          code: 'const r = await tower.handover.stop({ reason: "converged" }); console.log(JSON.stringify({ ok: r.ok }));',
+        },
+        ...execContext('handover_stop_policy'),
+      });
+      busSub.dispose();
+      expect(stopped.isError, outputText(stopped)).not.toBe(true);
+      expect(outputText(stopped)).toContain('"ok":true');
+      expect((await store.load()).handover).toBeUndefined();
+      const savedLast = (await store.load()).lastHandover;
+      expect(savedLast?.deliveryLevel).toBe('commercial');
+      expect(savedLast?.boundaries).toBe('Never push or touch schema');
+      expect(savedLast?.forbiddenScopes).toEqual(['env/**']);
+      expect(savedLast?.verifyCommands).toEqual(['pnpm run lint']);
+      expect(busWarningCodes).toContain('tower.handover_report');
+
+      const statusAfter = await executeTool(execTool, {
+        args: {
+          code: 'const s = await tower.status(); console.log(JSON.stringify({ lastHandover: s.lastHandover ?? null }));',
+        },
+        ...execContext('handover_status_last'),
+      });
+      expect(statusAfter.isError, outputText(statusAfter)).not.toBe(true);
+      const lastPayload = JSON.parse(
+        outputText(statusAfter).slice(
+          outputText(statusAfter).indexOf('{"lastHandover":'),
+          outputText(statusAfter).lastIndexOf('}') + 1,
+        ),
+      ) as {
+        lastHandover: {
+          deliveryLevel?: string;
+          boundaries?: string;
+          forbiddenScopes?: string[];
+          verifyCommands?: string[];
+          hours?: number;
+          vision?: string;
+          inheritedMissionIds?: string[];
+        } | null;
+      };
+      expect(lastPayload.lastHandover?.deliveryLevel).toBe('commercial');
+      expect(lastPayload.lastHandover?.boundaries).toBe('Never push or touch schema');
+      expect(lastPayload.lastHandover?.forbiddenScopes).toEqual(['env/**']);
+      expect(lastPayload.lastHandover?.verifyCommands).toEqual(['pnpm run lint']);
+      expect(lastPayload.lastHandover?.vision).toBe('Co-op combat polish');
+      expect(lastPayload.lastHandover?.hours).toBe(2);
+      expect(lastPayload.lastHandover?.inheritedMissionIds).toBeUndefined();
+
+      await policy.setSessionDisabledTools(['TowerHandoverStart']);
+      const denied = await executeTool(execTool, {
+        args: {
+          code: 'const r = await tower.handover.start({ vision: "Retry", hours: 1 }); console.log(JSON.stringify({ ok: r.ok, out: r.output }));',
+        },
+        ...execContext('handover_denied_policy'),
+      });
+      expect(denied.isError, outputText(denied)).not.toBe(true);
+      expect(outputText(denied)).toContain('"ok":false');
+      expect(outputText(denied)).toContain('disabled by the active tool policy');
+      expect((await store.load()).handover).toBeUndefined();
+      expect((await store.load()).lastHandover?.vision).toBe('Co-op combat polish');
+    });
+  });
+
+  it('switches manual permission to auto once approved on handover start and restores on stop', async (context) => {
+    const requestToolApproval = vi.fn(async () => ({ kind: 'approve' as const }));
+    const approval = {
+      _serviceBrand: undefined,
+      requestToolApproval,
+      resolvePermissionResolution: async () => undefined,
+      formatDenyMessage: (message: string) => message,
+      formatApprovalRejectionMessage: (_name: unknown, result: { decision: string }) => `denied: ${result.decision}`,
+    } as unknown as IAgentToolApprovalService;
+
+    await withTowerAgent(context, async (agent) => {
+      const permissionMode = agent.get(IAgentPermissionModeService);
+      const execTool = agent.get(ITowerExecTool);
+      expect(permissionMode.mode).toBe('manual');
+
+      const started = await executeTool(execTool, {
+        args: {
+          code: 'const r = await tower.handover.start({ vision: "Manual start", hours: 1 }); console.log(JSON.stringify({ ok: r.ok, out: r.output }));',
+        },
+        ...execContext('handover_manual_start'),
+      });
+      expect(started.isError, outputText(started)).not.toBe(true);
+      expect(outputText(started)).toContain('"ok":true');
+      expect(permissionMode.mode).toBe('auto');
+      expect(requestToolApproval).toHaveBeenCalledTimes(1);
+
+      const stopped = await executeTool(execTool, {
+        args: {
+          code: 'const r = await tower.handover.stop({ reason: "done" }); console.log(JSON.stringify({ ok: r.ok, out: r.output }));',
+        },
+        ...execContext('handover_manual_stop'),
+      });
+      expect(stopped.isError, outputText(stopped)).not.toBe(true);
+      expect(outputText(stopped)).toContain('"ok":true');
+      expect(permissionMode.mode).toBe('manual');
+      expect(requestToolApproval).toHaveBeenCalledTimes(1);
+    }, { permission: 'manual', approval });
   });
 });

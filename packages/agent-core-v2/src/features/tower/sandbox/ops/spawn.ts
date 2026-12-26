@@ -47,6 +47,7 @@ import {
   type TowerState,
 } from '#/features/tower/protocol/index';
 import { IAgentTowerService, TOWER_WORKER_PROFILE } from '#/features/tower/tower';
+import { isHandoverWorkerSpawnAllowed } from '#/features/tower/handover';
 import { ITowerRateLimitService } from '#/features/tower/towerRateLimit';
 import { intersectTowerWorkerToolPolicy } from '#/features/tower/workerProfile';
 import { IConfigService } from '#/app/config/config';
@@ -231,6 +232,14 @@ export class TowerSpawnOp implements AgentCoreTool<TowerSpawnInput, TowerSpawnPr
         }
         if (mission.status === 'merged' || mission.status === 'abandoned') {
           return timedToolReturn(ctx, failedToolReturn(`mission ${mission.id} is ${mission.status} — terminal missions cannot spawn workers; no worktree or agent was created`));
+        }
+        if (!isHandoverWorkerSpawnAllowed(state.handover, Date.now())) {
+          return timedToolReturn(
+            ctx,
+            failedToolReturn(
+              'handover mode has reached its deadline (closing phase) — new worker spawns are disabled so the run can converge; finish and merge verified in-flight work, record remaining directions in .tower/HANDOVER.md, and call tower.handover.stop when ready',
+            ),
+          );
         }
         const assigned = mission;
         const runningIds = runningTowerAgentIds(this.tasks);
@@ -717,7 +726,9 @@ export class TowerSpawnOp implements AgentCoreTool<TowerSpawnInput, TowerSpawnPr
           '- Your scope marks what you investigate, not what you may change. You MUST NOT modify, add, or delete any file in the repo, and your branch must end with zero commits — a changed file makes the merge gate reject your mission as a read-only violation.\n' +
           '- Your deliverables are knowledge: record findings as tower.mission notes, send summaries to the tower and to dependent agents with tower.send, and file tower.finding for out-of-scope discoveries (all inside TowerExec).\n\n' +
           `# Communication protocol\n` +
-          '- Ambiguity is escalated, not guessed: if the mission leaves substantive doubt about what to investigate, tower.send({ to: "tower", subject: "clarify-request", body: what needs pinning down }) BEFORE acting — the tower relays to the human; you never ask the user directly.\n\n' +
+          (state.handover !== undefined
+            ? '- Ambiguity is escalated to the tower, not to the human: if the mission leaves substantive doubt about what to investigate, tower.send({ to: "tower", subject: "clarify-request", body: what needs pinning down }) BEFORE acting — the tower is the active handover decision-maker and replies to you directly; never ask the user directly.\n\n'
+            : '- Ambiguity is escalated, not guessed: if the mission leaves substantive doubt about what to investigate, tower.send({ to: "tower", subject: "clarify-request", body: what needs pinning down }) BEFORE acting — the tower relays to the human; you never ask the user directly.\n\n') +
           `# When the survey is done\n` +
           '1. Call tower.inbox.list() once and fold anything new into your summary, then tower.inbox.ack(...) — tower.complete refuses while unread messages wait in your inbox.\n' +
           '2. Call tower.complete({ report: the full survey result }). It records completed and stores survey-summary to the tower in one protocol flow — do not substitute a tower.mission status patch or a manual tower.send.\n' +
@@ -734,9 +745,11 @@ export class TowerSpawnOp implements AgentCoreTool<TowerSpawnInput, TowerSpawnPr
         `# Communication protocol\n` +
         '- All protocol calls go through the TowerExec tool (`tower.*`). Found something notable outside your scope? File it with tower.finding instead of fixing it.\n' +
         '- Keep your mission current with tower.mission: task_done as you finish tasks, note for decisions, blocker when stuck.\n' +
-        (mission.kind === 'artifact'
-          ? '- Ambiguity is escalated, not guessed: if the mission and its Context leave substantive doubt about what to deliver, tower.send({ to: "tower", subject: "clarify-request", body: what needs pinning down }) BEFORE acting — the tower relays to the human; you never ask the user directly.\n\n'
-          : '- Ambiguity is escalated, not guessed: if the mission and its Context leave substantive doubt about what to build, tower.send({ to: "tower", subject: "clarify-request", body: what needs pinning down }) BEFORE acting — the tower relays to the human; you never ask the user directly.\n\n') +
+        (state.handover !== undefined
+          ? '- Ambiguity is escalated to the tower, not to the human: if the mission leaves substantive doubt about what to build or deliver, tower.send({ to: "tower", subject: "clarify-request", body: what needs pinning down }) BEFORE acting — the tower is the active handover decision-maker and replies to you directly; never ask the user directly.\n\n'
+          : mission.kind === 'artifact'
+            ? '- Ambiguity is escalated, not guessed: if the mission and its Context leave substantive doubt about what to deliver, tower.send({ to: "tower", subject: "clarify-request", body: what needs pinning down }) BEFORE acting — the tower relays to the human; you never ask the user directly.\n\n'
+            : '- Ambiguity is escalated, not guessed: if the mission and its Context leave substantive doubt about what to build, tower.send({ to: "tower", subject: "clarify-request", body: what needs pinning down }) BEFORE acting — the tower relays to the human; you never ask the user directly.\n\n') +
         `# When the mission is done\n` +
         (mission.kind === 'artifact'
           ? '1. `git add` + `git commit` every artifact needed for acceptance in the worktree, inside your scope. Uncommitted files are excluded from acceptance and merge.\n'
@@ -796,7 +809,12 @@ export class TowerSpawnOp implements AgentCoreTool<TowerSpawnInput, TowerSpawnPr
       `1. Submit your verdict via tower.review (inside TowerExec) with target (string: "${target}"), reviewed_tip (string: the exact \`git rev-parse ${target}\` commit SHA you audited${reviewTargetTip === undefined ? '' : `; ${reviewTargetTip} at spawn`}), status ("clean" | "p1-Nitems" | "p2-Nitems"), merge ("merge" | "fix-then-merge" | "hold"), findings (string — Markdown body of ## Findings, NOT an array; pass "None" when clean), checks (optional string[] of verified checklist items), and decision (string — Markdown body of ## Decision). Re-run \`git rev-parse ${target}\` before submitting: if the branch advanced mid-review, inspect the delta up to that new tip and pass that new SHA as reviewed_tip, or report to the tower with tower.send instead of approving an unreviewed tip — omitting reviewed_tip binds to your spawn tip and refuses if the branch moved. ` +
       (targetMission?.kind === 'artifact'
         ? 'This independent review is advisory only: it cannot replace artifact acceptance recorded by reviewer=tower on the exact branch tip. '
-        : 'Only a clean review with merge verdict "merge" on the exact branch tip lets the tower merge. ') +
+        : state.handover !== undefined
+          ? 'In handover mode, merge approval comes from a review with merge verdict "merge" on the exact branch tip whose status is "clean" or "p2-Nitems". '
+          : 'Only a clean review with merge verdict "merge" on the exact branch tip lets the tower merge. ') +
+      (state.handover !== undefined
+        ? 'Handover review discipline: block only on genuine P1 issues (contract or intent violation, security/data-integrity defect, broken build or failing required verification, missing core or acceptance task, or gaming the acceptance criteria — weakened/deleted/skipped tests, loosened assertions, tautological or mock-only tests). Do not force rework loops over minor P2 polish, wording, formatting, or optional nice-to-haves: submit status "p2-Nitems" with merge "merge" for non-blocking minor notes and state them clearly in findings so the tower decides whether to address or defer them. Tasks marked (acceptance) are frozen acceptance contracts — never approve dropping or weakening them for convenience.\n'
+        : '') +
       'Standard review-result notifications are stored automatically — do not send a second manual tower.send.\n' +
       '2. Before submitting status "clean", wait for every background verification process you launched to finish and confirm its exit result — tower.review refuses "clean" while your background tasks are still running. Then finish with a structured summary of the review.' +
       extra

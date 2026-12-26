@@ -81,6 +81,14 @@ export function statusContextValues(options: StatusReportOptions): {
   };
 }
 
+function formatHandoverStatus(handover: SessionStatus['towerHandover']): string {
+  if (handover === undefined) return 'off';
+  if (handover.phase === 'closing') {
+    return `closing (winding down, deadline ${handover.deadlineAt}; any message exits)`;
+  }
+  return `on (running, ~${String(handover.remainingMinutes)}m left, deadline ${handover.deadlineAt}; any message exits)`;
+}
+
 export function statusFieldRows(options: StatusReportOptions): FieldRow[] {
   const permission = options.status?.permission ?? options.permissionMode;
   const planMode = options.status?.planMode ?? options.planMode;
@@ -112,6 +120,7 @@ export function statusFieldRows(options: StatusReportOptions): FieldRow[] {
   );
   if (options.towerAvailable) {
     rows.push({ label: 'Tower mode', value: towerMode ? 'on' : 'off' });
+    rows.push({ label: 'Handover', value: formatHandoverStatus(options.status?.towerHandover) });
   }
   rows.push({ label: 'Session', value: sessionId });
   const title = options.sessionTitle?.trim();

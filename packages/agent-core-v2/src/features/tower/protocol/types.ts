@@ -1,3 +1,5 @@
+import type { PermissionMode } from '#/agent/permissionPolicy/types';
+
 export type TowerAgentKind = 'worker' | 'reviewer';
 
 export interface TowerRosterEntry {
@@ -38,6 +40,7 @@ export interface TowerMissionTask {
   text: string;
   done: boolean;
   dropped?: boolean;
+  acceptance?: boolean;
 }
 
 export interface TowerRebaseWaiver {
@@ -77,6 +80,51 @@ export interface TowerState {
   inboxAckIds?: string[];
   roster: TowerRoster;
   missions: TowerMission[];
+  handover?: TowerHandoverState;
+  lastHandover?: TowerHandoverState;
+  scheduledHandover?: ScheduledTowerHandover;
+  handoverNeedsUserRestart?: boolean;
+  handoverFrictions?: Record<string, TowerHandoverFriction>;
+}
+
+export interface TowerHandoverFriction {
+  readonly count: number;
+  readonly detail: string;
+  readonly tip: string;
+  readonly firstAt: string;
+  readonly lastAt: string;
+}
+
+export interface ScheduledTowerHandover {
+  readonly vision: string;
+  readonly deliveryLevel?: TowerDeliveryLevel;
+  readonly boundaries: string;
+  readonly directions: readonly string[];
+  readonly forbiddenScopes?: readonly string[];
+  readonly verifyCommands?: readonly string[];
+  readonly allowExternalSideEffects?: boolean;
+  readonly startAt: string;
+  readonly hours: number;
+  readonly permissionModeBefore: PermissionMode;
+  readonly scheduledAt: string;
+}
+
+export type TowerDeliveryLevel = 'poc' | 'demo' | 'commercial';
+
+export interface TowerHandoverState {
+  readonly vision: string;
+  readonly deliveryLevel?: TowerDeliveryLevel;
+  readonly boundaries: string;
+  readonly directions: readonly string[];
+  readonly forbiddenScopes?: readonly string[];
+  readonly verifyCommands?: readonly string[];
+  readonly allowExternalSideEffects?: boolean;
+  readonly baseTipAtStart?: string;
+  readonly inheritedMissionIds?: readonly string[];
+  readonly preexistingMissionIds?: readonly string[];
+  readonly startedAt: string;
+  readonly deadlineAt: string;
+  readonly permissionModeBefore: PermissionMode;
 }
 
 export type TowerFindingType = 'bug' | 'improve' | 'vuln' | 'idea';

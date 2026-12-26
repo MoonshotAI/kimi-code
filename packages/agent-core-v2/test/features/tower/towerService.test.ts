@@ -18,19 +18,23 @@ import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle'
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { registerAppendLogStore } from '../../persistence/appendLog';
 import { createReminderStub } from '../reminder/stubs';
-import type { ContextMessage } from '#/agent/contextMemory/types';
+import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { TurnEnded } from '#/agent/loop/turnOps';
 import type { KimiErrorPayload } from '#/_base/errors/serialize';
 import { PromptSubmitted } from '#/agent/prompt/promptEvents';
+import { WarningIssued } from '#/agent/profile/profileOps';
 import { isUserCancellation, userCancellationReason } from '#/_base/utils/abort';
 import { runWillBeginStepHooks, stubLoopWithHooks, type StubLoop } from '../../agent/loop/stubs';
+import { TOWER_HANDOVER_ORIGIN_NAME, handoverAutoStopAtMs } from '#/features/tower/handover';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import type { ToolAuthorizationDecision } from '#/agent/permissionPolicy/types';
+import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
+import { stubPermissionModeService } from '../../agent/permissionMode/stubs';
 
 import { STATE_FILE, TowerStore, type TowerState } from '#/features/tower/protocol/index';
 import { TowerCompleteOp, TowerReviewOp, TowerSendOp } from '#/features/tower/sandbox/ops/messaging';
@@ -224,6 +228,7 @@ describe('AgentTowerService', () => {
     ix.stub(ITelemetryService, { track2: telemetryTrack2 });
     towerFlagOn = true;
     ix.stub(IFlagService, stubFlag((id) => towerFlagOn && id === TOWER_FLAG_ID));
+    ix.stub(IAgentPermissionModeService, stubPermissionModeService(() => 'manual'));
     liveSessions = new Map();
     ix.stub(ISessionManager, {
       get: (id: string) => {
@@ -5348,6 +5353,645 @@ describe('AgentTowerService', () => {
       expect(vetoOf(decision)?.output).toContain('could not parse');
     });
   });
+
+  describe('handover remote side-effect hold', () => {
+    let repo: string;
+    let store: TowerStore;
+
+    beforeEach(async () => {
+      repo = await mkdtemp(join(tmpdir(), 'tower-ext-hold-'));
+      await initGitRepo(repo);
+      await writeFile(join(repo, 'README.md'), '# fixture\n');
+      await execFileAsync('git', ['add', 'README.md'], { cwd: repo });
+      await execFileAsync('git', ['commit', '-m', 'initial'], { cwd: repo });
+      store = new TowerStore(repo);
+      await store.init('session-main');
+      ix.stub(ISessionContext, { cwd: repo, sessionId: 'session-main' } as unknown as ISessionContext);
+      ix.stub(IBashParserService, new BashParserService());
+    });
+
+    afterEach(async () => {
+      await rm(repo, { recursive: true, force: true });
+    });
+
+    async function startHandover(allowExternalSideEffects?: boolean): Promise<void> {
+      await store.startHandover({
+        vision: 'v',
+        boundaries: '',
+        directions: [],
+        ...(allowExternalSideEffects === true ? { allowExternalSideEffects: true } : {}),
+        startedAt: new Date().toISOString(),
+        deadlineAt: new Date(Date.now() + 3_600_000).toISOString(),
+        permissionModeBefore: 'yolo',
+      });
+    }
+
+    function extBashContext(command: string): TestToolHookContext {
+      ix.get(IAgentTowerService);
+      const call = toolCall('Bash', 'call_ext_hold');
+      return {
+        turnId: 0,
+        signal,
+        toolCall: call,
+        toolCalls: [call],
+        args: { command },
+        execution: { approvalRule: 'Bash' },
+      };
+    }
+
+    it('blocks git push, gh writes and package publish during active handover and dedupes deferred commands', async () => {
+      await startHandover();
+
+      const first = await fire(extBashContext('git push origin main'));
+      expect(vetoOf(first)?.isError).toBe(true);
+      expect(vetoOf(first)?.output).toContain('Handover holds remote side effects');
+      expect(vetoOf(first)?.output).toContain('.tower/HANDOVER-DEFERRED.md');
+      expect(permissionGateRan).toBe(false);
+
+      const spaced = await fire(extBashContext('git   push   origin main'));
+      expect(vetoOf(spaced)?.isError).toBe(true);
+      const gh = await fire(extBashContext('gh pr create --title demo'));
+      expect(vetoOf(gh)?.isError).toBe(true);
+
+      const deferredText = await readFile(join(repo, '.tower', 'HANDOVER-DEFERRED.md'), 'utf8');
+      const items = deferredText.split('\n').filter((line) => line.startsWith('- [ ] '));
+      expect(items).toHaveLength(2);
+      expect(items[0]).toContain('`git push origin main`');
+      expect(items[1]).toContain('`gh pr create --title demo`');
+    });
+
+    it.each([
+      'git -C . push origin main',
+      'bash -c "git push origin main"',
+      'eval "git push origin main"',
+      'env FOO=1 git push origin main',
+      'sudo git push origin main',
+      'gh issue close 3',
+      'gh release upload v1 dist.zip',
+      'gh api repos/a/b/issues -f title=x',
+      'gh api -X POST repos/a/b',
+      'gh api --method=PATCH repos/a/b -F a=1',
+      'npm publish',
+      'pnpm --filter web publish',
+      'yarn npm publish',
+      'git push $REMOTE_URL main',
+    ])('blocks remote side-effect variant "%s"', async (command) => {
+      await startHandover();
+      const decision = await fire(extBashContext(command));
+      expect(vetoOf(decision)?.isError).toBe(true);
+      expect(vetoOf(decision)?.output).toContain('.tower/HANDOVER-DEFERRED.md');
+      expect(permissionGateRan).toBe(false);
+      const deferredCommands = await store.readHandoverDeferredCommands();
+      expect(deferredCommands.length).toBeGreaterThan(0);
+    });
+
+    it.each([
+      'git push --dry-run origin main',
+      'git status --short',
+      'git commit --allow-empty -m local',
+      'gh pr list',
+      'gh pr view 12',
+      'gh api repos/a/b',
+      'gh api -X GET repos/a/b',
+      'npm run publish',
+      'pnpm test',
+      'pnpm build',
+    ])('allows local or read-only command "%s" during handover', async (command) => {
+      await startHandover();
+      const decision = await fire(extBashContext(command));
+      expect(decision).toBeUndefined();
+      expect(permissionGateRan).toBe(true);
+      expect(await store.readHandoverDeferredCommands()).toHaveLength(0);
+    });
+
+    it('does not block when allowExternalSideEffects is true, handover ended, or state belongs to another session', async () => {
+      await startHandover(true);
+      expect(await fire(extBashContext('git push origin main'))).toBeUndefined();
+
+      await store.stopHandover('done', { byUser: true });
+      await startHandover();
+      await store.stopHandover('done again', { byUser: true });
+      expect(await fire(extBashContext('git push origin main'))).toBeUndefined();
+
+      await startHandover();
+      const stateFile = join(repo, '.tower', 'comms', 'state.json');
+      const stored = JSON.parse(await readFile(stateFile, 'utf8')) as Record<string, unknown>;
+      await writeFile(stateFile, JSON.stringify({ ...stored, sessionId: 'other-session' }), 'utf8');
+      expect(await fire(extBashContext('git push origin main'))).toBeUndefined();
+    });
+
+    it('vetoes an unparseable external-looking command conservatively and still records it once', async () => {
+      await startHandover();
+      ix.stub(IBashParserService, {
+        parse: () => ({ ok: false as const, reason: 'aborted' as const }),
+      } as unknown as IBashParserService);
+      const decision = await fire(extBashContext('git push origin main && ('));
+      expect(vetoOf(decision)?.isError).toBe(true);
+      expect(vetoOf(decision)?.output).toContain('blocked conservatively');
+      expect(await store.readHandoverDeferredCommands()).toHaveLength(1);
+    });
+  });
+
+  describe('handover lifecycle', () => {
+    let loop: StubLoop;
+    let mode: 'manual' | 'yolo' | 'auto';
+    const baseTime = Date.parse('2031-01-01T00:00:00.000Z');
+
+    beforeEach(() => {
+      loop = stubLoopWithHooks();
+      ix.stub(IAgentLoopService, loop);
+      ix.stub(ISessionEventBus, ix.get(IEventBus) as ISessionEventBus);
+      mode = 'yolo';
+      ix.stub(IAgentPermissionModeService, {
+        _serviceBrand: undefined,
+        get mode() {
+          return mode;
+        },
+        applyStartupDefault: () => {},
+        setMode: (next: 'manual' | 'yolo' | 'auto') => {
+          mode = next;
+        },
+        setModeAndBroadcast: (next: 'manual' | 'yolo' | 'auto') => {
+          mode = next;
+        },
+        onDidChangeMode: Event.None,
+      } as unknown as IAgentPermissionModeService);
+    });
+
+    async function setupHandover(
+      hours = 2,
+      startedAtMs = baseTime,
+    ): Promise<{ repo: string; store: TowerStore; tower: IAgentTowerService; reconcileTick: () => Promise<void> }> {
+      const repo = await mkdtemp(join(tmpdir(), 'tower-handover-lifecycle-'));
+      await initGitRepo(repo);
+      await writeFile(join(repo, 'README.md'), '# fixture\n');
+      await execFileAsync('git', ['add', 'README.md'], { cwd: repo });
+      await execFileAsync('git', ['commit', '-m', 'initial'], { cwd: repo });
+      const store = new TowerStore(repo);
+      await store.init('session-main');
+      ix.stub(ISessionContext, { cwd: repo, sessionId: 'session-main' } as unknown as ISessionContext);
+      ix.stub(IAgentLifecycleService, { handleOf: () => undefined } as unknown as IAgentLifecycleService);
+      const tower = ix.get(IAgentTowerService);
+      await tower.enter();
+      const handover = await store.startHandover({
+        vision: 'Make world exploration compelling',
+        boundaries: 'Never push',
+        directions: ['Explore economy balance'],
+        verifyCommands: ['pnpm run lint', 'pnpm run test'],
+        startedAt: new Date(startedAtMs).toISOString(),
+        deadlineAt: new Date(startedAtMs + hours * 3_600_000).toISOString(),
+        permissionModeBefore: 'yolo',
+      });
+      tower.syncHandoverState?.(handover);
+      mode = 'auto';
+      const internals = tower as unknown as { reconcileTick(): Promise<void> };
+      return { repo, store, tower, reconcileTick: () => internals.reconcileTick() };
+    }
+
+    async function tickAt(reconcileTick: () => Promise<void>, nowMs: number): Promise<void> {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(nowMs);
+        await reconcileTick();
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+
+    function drainTexts(): ContextMessage[] {
+      const start = loop.history().length;
+      loop.drainNextBatch(loop);
+      return loop.history().slice(start);
+    }
+
+    function textOf(message: ContextMessage): string {
+      return message.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
+    }
+
+    async function publishHandoverTurnStart(
+      turnId: number,
+      trigger: 'normal' | 'notify',
+      origin: PromptSubmitted['origin'],
+    ): Promise<void> {
+      publishAsMain(ix, new CoreLoopEvent({
+        agentId: 'main',
+        event: {
+          type: 'turn.started', promptIds: [],
+          turnId,
+          trigger,
+          message: { role: 'user', content: [{ type: 'text', text: 'prompt' }], attributes: { origin } },
+        },
+      }));
+      publishAsMain(ix, new CoreLoopEvent({
+        agentId: 'main',
+        event: { type: 'step.started', turnId, step: 1, stepId: `step-ho-${String(turnId)}` },
+      }));
+      await Promise.resolve();
+    }
+
+    it('wakes an idle handover main agent after the idle threshold via a system_trigger origin and respects provider wake backoff', async () => {
+      const { repo, reconcileTick } = await setupHandover(2, baseTime);
+      try {
+        await tickAt(reconcileTick, baseTime + 1_000);
+        expect(loop.queue.hasPendingRequests()).toBe(false);
+        await tickAt(reconcileTick, baseTime + 30_000);
+        expect(loop.queue.hasPendingRequests()).toBe(false);
+
+        await tickAt(reconcileTick, baseTime + 62_000);
+        const messages = drainTexts();
+        expect(messages).toHaveLength(1);
+        expect(textOf(messages[0]!)).toContain('Handover continuation tick');
+        expect(messages[0]?.origin).toEqual({ kind: 'system_trigger', name: TOWER_HANDOVER_ORIGIN_NAME });
+
+        await publishHandoverTurnStart(501, 'notify', { kind: 'system_trigger', name: TOWER_HANDOVER_ORIGIN_NAME } as PromptSubmitted['origin']);
+        await ix.get(IEventDispatcher).dispatch(new TurnEnded({
+          agentId: 'main',
+          turnId: 501,
+          reason: 'failed',
+          error: { statusCode: 529, kind: 'overloaded', message: 'overloaded', retryAfterMs: 120_000, headers: null, retryable: true, requestId: 'req-ho-1' } as never,
+        }));
+        await tickAt(reconcileTick, baseTime + 64_000);
+        await tickAt(reconcileTick, baseTime + 65_000);
+        expect(loop.queue.hasPendingRequests()).toBe(false);
+      } finally {
+        await rm(repo, { recursive: true, force: true });
+      }
+    });
+
+    it('backs off idle nudges after repeated completed turns without mission or journal progress', async () => {
+      const { repo, reconcileTick } = await setupHandover(2, baseTime);
+      try {
+        let now = baseTime + 1_000;
+        await tickAt(reconcileTick, now);
+        for (let round = 0; round < 3; round += 1) {
+          now += 61_000;
+          await tickAt(reconcileTick, now);
+          expect(loop.queue.hasPendingRequests()).toBe(true);
+          drainTexts();
+          publishAsMain(ix, new CoreLoopEvent({
+            agentId: 'main',
+            event: {
+              type: 'turn.started', promptIds: [],
+              turnId: 600 + round,
+              trigger: 'notify',
+              message: { role: 'user', content: [{ type: 'text', text: 'wake' }], attributes: { origin: { kind: 'system_trigger', name: TOWER_HANDOVER_ORIGIN_NAME } as unknown as PromptOrigin } },
+            },
+          }));
+          publishAsMain(ix, new CoreLoopEvent({
+            agentId: 'main',
+            event: { type: 'step.started', turnId: 600 + round, step: 1, stepId: `step-${String(round)}` },
+          }));
+          await ix.get(IEventDispatcher).dispatch(new TurnEnded({ agentId: 'main', turnId: 600 + round, reason: 'completed' }));
+        }
+
+        await tickAt(reconcileTick, now + 1_000);
+        await tickAt(reconcileTick, now + 70_000);
+        expect(loop.queue.hasPendingRequests()).toBe(false);
+
+        await tickAt(reconcileTick, now + 16 * 60_000);
+        await tickAt(reconcileTick, now + 16 * 60_000 + 61_000);
+        expect(loop.queue.hasPendingRequests()).toBe(true);
+      } finally {
+        await rm(repo, { recursive: true, force: true });
+      }
+    });
+
+    it('enters closing phase after deadline and auto-exits after closing grace with permission restored', async () => {
+      const startedAt = baseTime - 2 * 3_600_000;
+      const { repo, store, tower, reconcileTick } = await setupHandover(2, startedAt);
+      const handover = (await store.load()).handover!;
+      try {
+        await tickAt(reconcileTick, baseTime + 1_000);
+        expect((await store.load()).handover).toBeDefined();
+        await tickAt(reconcileTick, baseTime + 62_000);
+        const closingMessages = drainTexts();
+        expect(closingMessages).toHaveLength(1);
+        expect(textOf(closingMessages[0]!)).toContain('Handover closing tick');
+
+        const dispatchSpy = vi.spyOn(ix.get(IEventDispatcher), 'dispatch');
+        await tickAt(reconcileTick, handoverAutoStopAtMs(handover) + 1_000);
+        expect((await store.load()).handover).toBeUndefined();
+        expect(tower.handoverState?.()).toBeUndefined();
+        expect(mode).toBe('yolo');
+        expect(loop.queue.hasPendingRequests()).toBe(false);
+        expect(drainTexts()).toHaveLength(0);
+
+        const reportPushes = dispatchSpy.mock.calls
+          .map((call) => call[0])
+          .filter((event): event is WarningIssued => event instanceof WarningIssued && event.code === 'tower.handover_report');
+        expect(reportPushes).toHaveLength(1);
+        expect(reportPushes[0]!.message).toContain('交接班报告（摘要）');
+        expect(reportPushes[0]!.message).toContain('时间预算与收官宽限耗尽');
+        expect(reportPushes[0]!.message).toContain('.tower/handover-reports/');
+        expect(reportPushes[0]!.message).not.toContain('`pnpm run test`');
+        const fullReport = await readFile(join(repo, '.tower', 'HANDOVER-REPORT.md'), 'utf8');
+        expect(fullReport).toContain('代码生成');
+        expect(fullReport).toContain('`pnpm run test`');
+
+        await tickAt(reconcileTick, handoverAutoStopAtMs(handover) + 5 * 60_000);
+        expect(loop.queue.hasPendingRequests()).toBe(false);
+        expect(dispatchSpy.mock.calls.filter((call) => call[0] instanceof WarningIssued && (call[0] as WarningIssued).code === 'tower.handover_report')).toHaveLength(1);
+        dispatchSpy.mockRestore();
+      } finally {
+        await rm(repo, { recursive: true, force: true });
+      }
+    });
+
+    it('auto-exits an expired handover after grace even while the main agent is running without cancelling the turn', async () => {
+      const startedAt = baseTime - 2 * 3_600_000;
+      const { repo, store, tower, reconcileTick } = await setupHandover(2, startedAt);
+      const handover = (await store.load()).handover!;
+      const idleSnapshot = loop.snapshot();
+      const snapshotSpy = vi.spyOn(loop, 'snapshot').mockReturnValue({
+        ...idleSnapshot,
+        state: 'running',
+        hasPendingRequests: false,
+      });
+      const cancelSpy = vi.spyOn(loop, 'cancel');
+      try {
+        await tickAt(reconcileTick, handoverAutoStopAtMs(handover) + 1_000);
+        expect((await store.load()).handover).toBeUndefined();
+        expect(tower.handoverState?.()).toBeUndefined();
+        expect(mode).toBe('yolo');
+        expect(cancelSpy).not.toHaveBeenCalled();
+        expect(await readFile(join(repo, '.tower', 'HANDOVER-REPORT.md'), 'utf8')).toContain('时间预算与收官宽限耗尽');
+      } finally {
+        snapshotSpy.mockRestore();
+        cancelSpy.mockRestore();
+        await rm(repo, { recursive: true, force: true });
+      }
+    });
+
+    it('does not stop persisted handover on human input when tower is inactive or workspace belongs to another session', async () => {
+      const { repo, store, tower } = await setupHandover(2, baseTime);
+      const activeSpy = vi.spyOn(tower, 'isActive', 'get');
+      try {
+        mode = 'manual';
+        activeSpy.mockReturnValue(false);
+        await publishHandoverTurnStart(88, 'normal', { kind: 'user' });
+        await tower.prepareHandoverTurn?.();
+        expect((await store.load()).handover).toBeDefined();
+        expect(mode).toBe('manual');
+        expect(tower.takeHandoverExitNotice?.()).toBeUndefined();
+
+        activeSpy.mockReturnValue(true);
+        tower.syncHandoverState?.(undefined);
+        const current = await store.load();
+        const foreignState = { ...current, sessionId: 'session-other-owner' };
+        await writeFile(store.abs(STATE_FILE), JSON.stringify(foreignState, null, 2), 'utf8');
+        await publishHandoverTurnStart(89, 'normal', { kind: 'user' });
+        await tower.prepareHandoverTurn?.();
+        expect((await store.load()).handover).toBeDefined();
+        expect((await store.load()).sessionId).toBe('session-other-owner');
+        expect(mode).toBe('manual');
+      } finally {
+        activeSpy.mockRestore();
+        await rm(repo, { recursive: true, force: true });
+      }
+    });
+
+    it('exits handover in prepareHandoverTurn on a human turn origin and exposes a one-time handoff notice', async () => {
+      const { repo, store, tower } = await setupHandover(2, baseTime);
+      try {
+        await publishHandoverTurnStart(1, 'notify', { kind: 'system_trigger', name: TOWER_HANDOVER_ORIGIN_NAME } as PromptSubmitted['origin']);
+        await tower.prepareHandoverTurn?.();
+        expect((await store.load()).handover).toBeDefined();
+        expect(mode).toBe('auto');
+
+        await publishHandoverTurnStart(2, 'normal', { kind: 'user' });
+        await tower.prepareHandoverTurn?.();
+
+        expect((await store.load()).handover).toBeUndefined();
+        expect(mode).toBe('yolo');
+        expect(tower.handoverState?.()).toBeUndefined();
+        const notice = tower.takeHandoverExitNotice?.();
+        expect(notice).toContain('Handover mode (交接状态) ended');
+        expect(notice).toContain('"yolo"');
+        expect(tower.takeHandoverExitNotice?.()).toBeUndefined();
+
+        publishAsMain(ix, new PromptSubmitted({
+          agentId: 'main',
+          promptId: 'after-exit',
+          userMessageId: 'after-exit',
+          status: 'queued',
+          content: [{ type: 'text', text: 'second message' }],
+          origin: { kind: 'user' },
+          createdAt: new Date().toISOString(),
+        }));
+        expect(tower.takeHandoverExitNotice?.()).toBeUndefined();
+
+        const restarted = await store.startHandover({
+          vision: 'Second run',
+          boundaries: 'Bounds',
+          directions: [],
+          startedAt: new Date(baseTime + 60_000).toISOString(),
+          deadlineAt: new Date(baseTime + 120_000).toISOString(),
+          permissionModeBefore: 'yolo',
+        });
+        tower.syncHandoverState?.(restarted);
+        mode = 'auto';
+        await tower.prepareHandoverTurn?.();
+        expect((await store.load()).handover?.vision).toBe('Second run');
+
+        await publishHandoverTurnStart(3, 'normal', { kind: 'user' });
+        await tower.prepareHandoverTurn?.();
+        expect((await store.load()).handover).toBeUndefined();
+        expect(mode).toBe('yolo');
+      } finally {
+        await rm(repo, { recursive: true, force: true });
+      }
+    });
+
+    async function setupTowerWithoutHandover(): Promise<{
+      repo: string;
+      store: TowerStore;
+      tower: IAgentTowerService;
+      reconcileTick: () => Promise<void>;
+    }> {
+      const repo = await mkdtemp(join(tmpdir(), 'tower-handover-sched-'));
+      await initGitRepo(repo);
+      await writeFile(join(repo, 'README.md'), '# fixture\n');
+      await execFileAsync('git', ['add', 'README.md'], { cwd: repo });
+      await execFileAsync('git', ['commit', '-m', 'initial'], { cwd: repo });
+      const store = new TowerStore(repo);
+      await store.init('session-main');
+      ix.stub(ISessionContext, { cwd: repo, sessionId: 'session-main' } as unknown as ISessionContext);
+      ix.stub(IAgentLifecycleService, { handleOf: () => undefined } as unknown as IAgentLifecycleService);
+      const tower = ix.get(IAgentTowerService);
+      await tower.enter();
+      const internals = tower as unknown as { reconcileTick(): Promise<void> };
+      return { repo, store, tower, reconcileTick: () => internals.reconcileTick() };
+    }
+
+    it('activates a due scheduled handover with full duration, activation-time board snapshot, and auto permission', async () => {
+      const { repo, store, tower, reconcileTick } = await setupTowerWithoutHandover();
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(baseTime);
+        const startAt = new Date(baseTime + 60 * 60_000).toISOString();
+        await store.scheduleHandover({
+          vision: '深夜错峰推进守恒闭环',
+          deliveryLevel: 'commercial',
+          boundaries: '不 push',
+          directions: [],
+          verifyCommands: ['pnpm run test'],
+          startAt,
+          hours: 2,
+          permissionModeBefore: 'yolo',
+          scheduledAt: new Date(baseTime).toISOString(),
+        });
+
+        await reconcileTick();
+        expect((await store.load()).handover).toBeUndefined();
+        expect(mode).toBe('yolo');
+
+        await store.plan([{ title: 'Added during waiting window', scope: ['src/wait/**'] }]);
+        const actualStartMs = baseTime + 60 * 60_000 + 2_000;
+        vi.setSystemTime(actualStartMs);
+        await reconcileTick();
+
+        const state = await store.load();
+        expect(state.scheduledHandover).toBeUndefined();
+        expect(state.handover?.deliveryLevel).toBe('commercial');
+        expect(state.handover?.inheritedMissionIds).toEqual([state.missions[0]!.id]);
+        expect(state.handover?.startedAt).toBe(new Date(actualStartMs).toISOString());
+        expect(Date.parse(state.handover!.deadlineAt) - Date.parse(state.handover!.startedAt)).toBe(2 * 3_600_000);
+        expect(mode).toBe('auto');
+        expect(tower.handoverState?.()?.vision).toBe('深夜错峰推进守恒闭环');
+        const journal = await readFile(join(repo, '.tower', 'HANDOVER.md'), 'utf8');
+        expect(journal).toContain('深夜错峰推进守恒闭环');
+        expect(loop.queue.hasPendingRequests()).toBe(true);
+      } finally {
+        vi.useRealTimers();
+        await rm(repo, { recursive: true, force: true });
+      }
+    });
+
+    it('cancels a pending scheduled handover on human message and skips schedules late past the allowed window', async () => {
+      const { repo, store, tower, reconcileTick } = await setupTowerWithoutHandover();
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(baseTime);
+        await store.scheduleHandover({
+          vision: 'Should be cancelled by human message',
+          boundaries: '',
+          directions: [],
+          startAt: new Date(baseTime + 30 * 60_000).toISOString(),
+          hours: 2,
+          permissionModeBefore: 'yolo',
+          scheduledAt: new Date(baseTime).toISOString(),
+        });
+
+        publishAsMain(ix, new PromptSubmitted({
+          agentId: 'main',
+          promptId: 'cancel-sched-msg',
+          userMessageId: 'cancel-sched-msg',
+          status: 'queued',
+          content: [{ type: 'text', text: '我回来了，先别自动交接' }],
+          origin: { kind: 'user' },
+          createdAt: new Date().toISOString(),
+        }));
+        await tower.prepareHandoverTurn?.();
+        const afterCancel = await store.load();
+        expect(afterCancel.scheduledHandover).toBeUndefined();
+        expect(afterCancel.handover).toBeUndefined();
+        expect(mode).toBe('yolo');
+
+        await store.scheduleHandover({
+          vision: 'Too late to start now',
+          boundaries: '',
+          directions: [],
+          startAt: new Date(baseTime + 60 * 60_000).toISOString(),
+          hours: 2,
+          permissionModeBefore: 'yolo',
+          scheduledAt: new Date(baseTime + 30 * 60_000).toISOString(),
+        });
+        vi.setSystemTime(baseTime + 60 * 60_000 + 40 * 60_000);
+        await reconcileTick();
+        const afterLate = await store.load();
+        expect(afterLate.scheduledHandover).toBeUndefined();
+        expect(afterLate.handover).toBeUndefined();
+        expect(mode).toBe('yolo');
+      } finally {
+        vi.useRealTimers();
+        await rm(repo, { recursive: true, force: true });
+      }
+    });
+
+    it('vetoes AskUserQuestion by tower hook during active handover even when permission is not auto', async () => {
+      const { repo, tower } = await setupHandover(2, baseTime);
+      try {
+        mode = 'yolo';
+        const during = await fire(hookContext([toolCall('AskUserQuestion', 'call_ask_during')]));
+        expect(during).toEqual({
+          kind: 'deny',
+          result: {
+            output: expect.stringContaining('AskUserQuestion is disabled during handover'),
+            isError: true,
+          },
+        });
+
+        tower.syncHandoverState?.(undefined);
+        expect(await fire(hookContext([toolCall('AskUserQuestion', 'call_ask_after')]))).toBeUndefined();
+      } finally {
+        await rm(repo, { recursive: true, force: true });
+      }
+    });
+
+    it('reports and announces the target restored mode when setMode applies asynchronously', async () => {
+      const { repo, tower } = await setupHandover(2, baseTime);
+      try {
+        const perm = ix.get(IAgentPermissionModeService);
+        const spy = vi.spyOn(perm, 'setMode').mockImplementation((next) => {
+          queueMicrotask(() => {
+            mode = next;
+          });
+        });
+        await publishHandoverTurnStart(2, 'normal', { kind: 'user' });
+        await tower.prepareHandoverTurn?.();
+        spy.mockRestore();
+
+        expect(mode).toBe('yolo');
+        const reportMd = await readFile(join(repo, '.tower', 'HANDOVER-REPORT.md'), 'utf8');
+        expect(reportMd).toContain('已恢复为 `yolo`');
+        expect(reportMd).toContain('Ask When Needed');
+        expect(reportMd).not.toContain('当前为 `auto`');
+        const notice = tower.takeHandoverExitNotice?.() ?? '';
+        expect(notice).toContain('to "yolo"');
+        expect(notice).not.toContain('to "auto"');
+        expect(notice).toContain('Ask When Needed');
+      } finally {
+        await rm(repo, { recursive: true, force: true });
+      }
+    });
+
+    it('clears the agent self-restart lock when a human speaks even if handover was already stopped', async () => {
+      const { repo, store, tower } = await setupHandover(2, baseTime);
+      try {
+        await store.stopHandover('agent chose to stop early');
+        tower.syncHandoverState?.(undefined);
+        expect((await store.load()).handoverNeedsUserRestart).toBe(true);
+
+        await publishHandoverTurnStart(77, 'normal', { kind: 'user' });
+        await tower.prepareHandoverTurn?.();
+
+        expect((await store.load()).handoverNeedsUserRestart).toBeUndefined();
+        expect(tower.takeHandoverExitNotice?.()).toBeUndefined();
+
+        const restarted = await store.startHandover({
+          vision: 'Human-requested next handover',
+          boundaries: 'Bounds',
+          directions: [],
+          startedAt: new Date(baseTime + 120_000).toISOString(),
+          deadlineAt: new Date(baseTime + 480_000).toISOString(),
+          permissionModeBefore: 'yolo',
+        });
+        expect(restarted.vision).toBe('Human-requested next handover');
+      } finally {
+        await rm(repo, { recursive: true, force: true });
+      }
+    });
+  });
 });
 
 async function injectDynamic(ctx: TestAgentContext): Promise<void> {
@@ -5431,8 +6075,96 @@ describe('TowerModeInjection', () => {
     expect(text).not.toContain('background execution is unavailable');
     expect(text).toContain('break-glass');
     expect(text).toContain('.tower/comms/');
+    expect(text).not.toContain('External entropy');
+    expect(text).not.toContain('external reference');
     expect(text).not.toContain('This supersedes any other instructions');
     expect(text).not.toContain('never create or edit files under `.tower/` by hand');
+  });
+
+  it('injects external entropy guidance in handover full and sparse reminders', async () => {
+    const now = Date.now();
+    const handover: NonNullable<TowerState['handover']> = {
+      vision: 'Make exploration rewarding',
+      deliveryLevel: 'commercial',
+      boundaries: 'Never push',
+      directions: [],
+      startedAt: new Date(now).toISOString(),
+      deadlineAt: new Date(now + 8 * 3_600_000).toISOString(),
+      permissionModeBefore: 'yolo',
+    };
+    tower.syncHandoverState?.(handover);
+
+    await injectDynamic(ctx);
+    const full = lastTowerReminder(context);
+    expect(full).toContain('Handover mode is active');
+    expect(full).toContain('Take over the live board first');
+    expect(full).toContain('first-principles supplement goals');
+    expect(full).toContain('## External entropy: break the self-referential loop');
+    expect(full).toContain('`WebSearch` only when it is in your available tools');
+    expect(full).toContain('`FetchURL`');
+    expect(full).toContain('ReadMediaFile');
+    expect(full).toContain('reference only, not a spec or a verdict');
+    expect(full).not.toContain('Pull external entropy between bets');
+    expect(full).toContain('产物交付级');
+    expect(full).toContain('商业产品级');
+
+    appendAssistantTurn(ctx, context, 'assistant one');
+    appendAssistantTurn(ctx, context, 'assistant two');
+    await injectDynamic(ctx);
+    const sparse = lastTowerReminder(context);
+    expect(sparse).toContain('Handover mode is still active');
+    expect(sparse).toContain('Delivery bar');
+    expect(sparse).toContain('商业产品级');
+    expect(sparse).toContain('Pull external entropy between bets');
+    expect(sparse).toContain('Reference only, never a spec to copy');
+  });
+
+  it('injects the handover collection playbook once as a hidden injection for /tower handover', async () => {
+    ctx.appendUserMessage([{ type: 'text', text: '/tower handover 重点做联机体验' }]);
+    await injectDynamic(ctx);
+
+    const first = towerReminderMessages(context);
+    expect(first).toHaveLength(1);
+    expect(first[0]!.origin).toMatchObject({ kind: 'injection', variant: 'tower_mode' });
+    const text = lastTowerReminder(context);
+    expect(text).toContain('Q1 header');
+    expect(text).toContain('接着当前目标和在跑任务推进（默认）');
+    expect(text).toContain('NEVER generic unrelated feature ideas when tasks are already running');
+    expect(text).toContain('Domain first-principles yardsticks for the default vision supplements');
+    expect(text).toContain('do not string-concatenate');
+    expect(text).toContain('at the end of vision');
+    expect(text).toContain('lore dumps');
+    expect(text).toContain('next-turn board state');
+    expect(text).toContain('Tower mode is active');
+
+    appendAssistantTurn(ctx, context, 'assistant thinking');
+    await injectDynamic(ctx);
+    expect(towerReminderMessages(context)).toHaveLength(1);
+
+    ctx.appendUserMessage([{ type: 'text', text: '先等一下' }]);
+    await injectDynamic(ctx);
+    expect(lastTowerReminder(context)).not.toContain('Q1 header');
+  });
+
+  it('does not inject the handover collection playbook for non-command text or active handover', async () => {
+    ctx.appendUserMessage([{ type: 'text', text: '聊聊 handover 怎么做' }]);
+    await injectDynamic(ctx);
+    expect(lastTowerReminder(context)).toContain('Tower mode is active');
+    expect(lastTowerReminder(context)).not.toContain('Q1 header');
+
+    const now = Date.now();
+    tower.syncHandoverState?.({
+      vision: 'v',
+      boundaries: '',
+      directions: [],
+      startedAt: new Date(now).toISOString(),
+      deadlineAt: new Date(now + 3_600_000).toISOString(),
+      permissionModeBefore: 'yolo',
+    });
+    ctx.appendUserMessage([{ type: 'text', text: '/tower handover' }]);
+    await injectDynamic(ctx);
+    expect(lastTowerReminder(context)).toContain('Handover mode is active');
+    expect(lastTowerReminder(context)).not.toContain('Q1 header');
   });
 
   it('injects the exit reminder when tower mode turns off after being active', async () => {
@@ -5487,6 +6219,7 @@ describe('TowerModeInjection', () => {
     const text = lastTowerReminder(context);
     expect(text).toContain('Tower mode still active');
     expect(text).toContain('TodoList is code-denied');
+    expect(text).not.toContain('external entropy');
     expect(text).not.toContain('see full instructions earlier');
   });
 

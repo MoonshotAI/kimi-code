@@ -31,6 +31,16 @@ export async function handleTowerCommand(host: SlashCommandHost, args: string): 
     host.sendNormalUserInput(TOWER_TEARDOWN_PROMPT);
     return;
   }
+  if (sub === 'handover' || sub.startsWith('handover ')) {
+    const rest = input.slice('handover'.length).trim();
+    if (!(await setTowerMode(host, true))) return;
+    host.showNotice(
+      'Handover: 收集契约中',
+      '将先盘点当前 Tower 板上已有任务、在跑 worker 和既定目标，再给出贴合现场的交接候选；交接开始后你发来的任何一条消息（任何交互）都会立即退出交接并恢复原权限，在跑 worker 不会被杀。',
+    );
+    host.sendNormalUserInput(rest.length === 0 ? '/tower handover' : `/tower handover ${rest}`);
+    return;
+  }
 
   await startTowerWithBase(host, input);
 }

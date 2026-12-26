@@ -2558,13 +2558,25 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     const contextUsage = maxContextTokens > 0 ? contextTokens / maxContextTokens : 0;
     const hasUsage =
       usage.byModel !== undefined || usage.total !== undefined || usage.currentTurn !== undefined;
+    const tower = agent.accessor.get(IAgentTowerService);
+    const handover = tower.handoverState?.();
+    const handoverDeadlineMs = handover === undefined ? undefined : Date.parse(handover.deadlineAt);
     return {
       model: profile.modelAlias,
       thinkingEffort: profile.thinkingLevel,
       permission: agent.accessor.get(IAgentPermissionModeService).mode,
       planMode: plan !== null,
       swarmMode: agent.accessor.get(IAgentSwarmService).isActive,
-      towerMode: agent.accessor.get(IAgentTowerService).isActive,
+      towerMode: tower.isActive,
+      ...(handover === undefined || handoverDeadlineMs === undefined
+        ? {}
+        : {
+            towerHandover: {
+              deadlineAt: handover.deadlineAt,
+              phase: Date.now() >= handoverDeadlineMs ? 'closing' as const : 'running' as const,
+              remainingMinutes: Math.max(0, Math.ceil((handoverDeadlineMs - Date.now()) / 60_000)),
+            },
+          }),
       loopLifecycleEvents: true,
       contextTokens,
       maxContextTokens,

@@ -1553,6 +1553,40 @@ describe('KimiTUI startup', () => {
     expect(driver.state.appState.goal).toEqual(goal);
   });
 
+  it('syncs towerHandover status into appState and clears the flag when status has no handover', async () => {
+    let currentHandover:
+      | { deadlineAt: string; phase: 'running'; remainingMinutes: number }
+      | undefined = {
+      deadlineAt: '2031-01-01T08:00:00.000Z',
+      phase: 'running',
+      remainingMinutes: 120,
+    };
+    const session = makeSession({
+      getStatus: vi.fn(async () => ({
+        model: 'k2',
+        thinkingEffort: 'off',
+        permission: currentHandover === undefined ? 'yolo' : 'auto',
+        planMode: false,
+        towerMode: true,
+        ...(currentHandover === undefined ? {} : { towerHandover: currentHandover }),
+        contextTokens: 10,
+        maxContextTokens: 100,
+        contextUsage: 0.1,
+      })),
+    });
+    const harness = makeHarness(session);
+    const driver = makeDriver(harness, makeStartupInput());
+
+    await expect(driver.init()).resolves.toBe(false);
+    await driver.setSession(session);
+    await driver.syncRuntimeState(session);
+    expect(driver.state.appState.towerHandoverActive).toBe(true);
+
+    currentHandover = undefined;
+    await driver.syncRuntimeState(session);
+    expect(driver.state.appState.towerHandoverActive).toBe(false);
+  });
+
   it('clears goal state when closing the current session', async () => {
     const goal = goalSnapshot();
     const session = makeSession({

@@ -12,6 +12,7 @@ import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService, type LoopNotifyHandle } from '#/agent/loop/loop';
 import { ToolsSettled, TurnEnded } from '#/agent/loop/turnOps';
 import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
+import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { WarningIssued } from '#/agent/profile/profileOps';
 import { PromptSubmitted } from '#/agent/prompt/promptEvents';
 import { ContextUndone } from '#/agent/undo/undoService';
@@ -65,9 +66,15 @@ import {
   selectMissionReview,
   TOWER_GIT_CONCURRENCY,
   TowerProtocolError,
+  tryGit,
+  TOWER_ROOT,
+  type TowerState,
+  type TowerHandoverState,
 } from './protocol/index';
 import {
+  analyzeHandoverExternalCommand,
   analyzeTowerBashCommand,
+  commandNeedsExternalGuard,
   commandNeedsTowerGuard,
   TOWER_BASH_GUARD_PARSE_OPTIONS,
   towerWorkspaceOwned,
@@ -109,6 +116,28 @@ import {
   towerQuotaBackoffMs,
   type TowerWakeFailureKind,
 } from './wakeBackoff';
+import {
+  TOWER_HANDOVER_ORIGIN_NAME,
+  HANDOVER_CLOSING_GRACE_MS,
+  HANDOVER_IDLE_AFTER_MS,
+  HANDOVER_IDLE_BACKOFF_MS,
+  HANDOVER_IDLE_NO_PROGRESS_LIMIT,
+  HANDOVER_JOURNAL_FILE,
+  restoreHandoverPermissionMode,
+  handoverAutoStopAtMs,
+  isHumanPromptOrigin,
+  handoverDeadlineMs,
+  handoverProgressFingerprint,
+  handoverScheduleMaxLateMs,
+  handoverDeliveryLevel,
+  handoverDeliveryLevelLabel,
+  writeHandoverJournalSeed,
+} from './handover';
+import {
+  emitHandoverReport,
+  HANDOVER_REPORT_FILE,
+  HANDOVER_STARTED_WARNING_CODE,
+} from './handoverReport';
 
 export const TOWER_MODE_TOOLS: readonly string[] = TOWER_TOOL_NAMES;
 const TOWER_FLAG_VETO_TOOLS: ReadonlySet<string> = new Set(TOWER_TOOL_NAMES);
@@ -175,6 +204,8 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     @ISessionPermissionModeCoordinator
     permissionModeCoordinator: ISessionPermissionModeCoordinator | undefined,
     @IAgentTodoService private readonly todo: IAgentTodoService | undefined,
+    @IAgentPermissionModeService
+    private readonly permissionMode: IAgentPermissionModeService,
   ) {
     super();
     this.agentState.contributeState(towerKey);
@@ -189,6 +220,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       this.dispatcher.afterRestore('tower', async () => {
         this.migrateRestoredActiveTools();
         await this.reconcileForeignTower();
+        if (this.isActive) await this.restorePersistedHandoverState();
         this.restoreTowerTools();
         if (this.isActive) {
           await this.modeMutex.current?.beforeTowerEnter();
@@ -238,19 +270,33 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
         }),
       );
     }
+    this._register(toDisposable(() => this.clearScheduledHandoverTimer()));
     this._register(
       onCoreTurnLifecycle(
         eventBus,
         {
           onStarted: (turnId, envelope, started) => {
             if (this.agentCtx.agentId !== 'main') return;
-            if (!this.isActive) return;
             if (envelope.agentId !== this.agentCtx.agentId) return;
-            if (started.origin.kind !== 'injection' || started.origin.variant !== TOWER_INBOX_WAKE_VARIANT) {
-              return;
+            if (isHumanPromptOrigin(started.origin)) {
+              this.humanTurnCount += 1;
+              if (this.humanTurnCount !== this.handoverHandledHumanTurnCount) {
+                void this.endHandoverForHumanInput();
+              }
             }
+            if (!this.isActive) return;
+            const isInboxWake =
+              started.origin.kind === 'injection' && started.origin.variant === TOWER_INBOX_WAKE_VARIANT;
+            const isHandoverWake =
+              started.origin.kind === 'system_trigger' &&
+              started.origin.name === TOWER_HANDOVER_ORIGIN_NAME;
+            if (!isInboxWake && !isHandoverWake) return;
             this.wakeTurnId = turnId;
-            this.wakeTurnBatch = this.inboxWakeLastNotified;
+            if (isHandoverWake) {
+              this.handoverWakeTurnId = turnId;
+            } else {
+              this.wakeTurnBatch = this.inboxWakeLastNotified;
+            }
             this.consecutiveAutoWakes += 1;
           },
         },
@@ -261,9 +307,13 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
         if (this.agentCtx.agentId !== 'main') return;
         if (ended.agentId !== this.agentCtx.agentId) return;
         if (ended.turnId === this.wakeTurnId) {
+          const isHandoverTurn = ended.turnId === this.handoverWakeTurnId;
           this.wakeTurnId = undefined;
+          this.handoverWakeTurnId = undefined;
           if (!this.wakeAbortedForUserPrompt) {
             this.wakeTurnBatch = undefined;
+            this.handoverAwaitingProgressCheck =
+              isHandoverTurn && this.handover !== undefined && ended.reason === 'completed';
             this.settleWakeTurnOutcome(ended);
           }
           return;
@@ -291,6 +341,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
         this.autoWakePaused = false;
         this.autoWakePausedAt = undefined;
         this.clearWakePause();
+        void this.endHandoverForHumanInput();
         if (this.inboxWakeItems.length > 0) this.scheduleInboxWake();
         const turnId = this.wakeTurnId;
         if (turnId === undefined) return;
@@ -331,6 +382,17 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
         starting: (context) => {
           if (!this.flags.enabled(TOWER_FLAG_ID)) return undefined;
           if (!this.isActive) return undefined;
+          if (context.call.name === 'AskUserQuestion') {
+            if (this.handover === undefined) return undefined;
+            return rejectToolCall(
+              context,
+              denyToolExecution(
+                this.toolApproval.formatDenyMessage(
+                  'AskUserQuestion is disabled during handover — you hold product decision-making until handover exits. Decide from the charter and evidence, record trade-offs in .tower/HANDOVER.md, and continue; if human input is genuinely required, call tower.handover.stop first so the human can answer in normal conversation.',
+                ),
+              ),
+            );
+          }
           if (context.call.name === 'CreateGoal') {
             return rejectToolCall(
               context,
@@ -464,6 +526,34 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
             this.bashParser.parse(source, TOWER_BASH_GUARD_PARSE_OPTIONS),
           );
           if (reason === undefined) return undefined;
+          return rejectToolCall(context, denyToolExecution(this.toolApproval.formatDenyMessage(reason)));
+        },
+      }),
+    );
+    this._register(
+      toolExecutor.registerHook({
+        starting: async (context) => {
+          if (context.call.name !== 'Bash') return undefined;
+          if (!this.flags.enabled(TOWER_FLAG_ID)) return undefined;
+          const args: unknown = context.args;
+          if (typeof args !== 'object' || args === null) return undefined;
+          const command = (args as { readonly command?: unknown }).command;
+          if (typeof command !== 'string' || !commandNeedsExternalGuard(command)) return undefined;
+          const store = newTowerStore(this.sessionCtx);
+          const state = await store.load().catch(() => undefined);
+          if (state?.handover === undefined || state.handover.allowExternalSideEffects === true) return undefined;
+          if (state.sessionId !== undefined && state.sessionId !== this.sessionCtx.sessionId) return undefined;
+          const reason = analyzeHandoverExternalCommand(command, (source) =>
+            this.bashParser.parse(source, TOWER_BASH_GUARD_PARSE_OPTIONS),
+          );
+          if (reason === undefined) return undefined;
+          const cwdArg = (args as { readonly cwd?: unknown }).cwd;
+          const cwd =
+            typeof cwdArg === 'string'
+              ? this.resolveBashGuardCwd(cwdArg)
+              : (this.workspaceCtx?.workDir ?? this.sessionCtx.cwd);
+          const actor = store.resolveCallerName(state, this.agentCtx.agentId);
+          await store.recordHandoverDeferredCommand({ command, cwd, actor }).catch(() => undefined);
           return rejectToolCall(context, denyToolExecution(this.toolApproval.formatDenyMessage(reason)));
         },
       }),
@@ -611,10 +701,14 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
 
   async exit(reason: TowerExitReason = 'user'): Promise<void> {
     if (!this.agentState.get(towerKey)) return;
+    if (this.agentCtx.agentId === 'main') this.handoverExitNotice = undefined;
     this.lastPublished = false;
     this.dropInboxWake();
     void this.dispatcher.dispatch(new TowerModeExit({ agentId: this.agentCtx.agentId }));
     this.telemetry.track2('tower_mode_exit', { reason });
+    if (this.agentCtx.agentId === 'main') {
+      await this.stopPersistedHandover(`tower mode exited (${reason})`).catch(() => undefined);
+    }
     await this.releaseTowerOwnership();
   }
 
@@ -639,6 +733,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     this.autoWakePaused = false;
     this.autoWakePausedAt = undefined;
     this.clearWakePause();
+    this.dropHandoverWake();
     this.stopReconcileWatch();
   }
 
@@ -833,6 +928,19 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
   private wakePause: { readonly reason: TowerWakeFailureKind; readonly until: number } | undefined;
   private readonly reconcileUnreadWokeIds = new Set<string>();
   private reconcileUnreadPending = false;
+  private handover: TowerHandoverState | undefined;
+  private handoverExitNotice: string | undefined;
+  private handoverExitPersist: Promise<void> | undefined;
+  private humanTurnCount = 0;
+  private handoverHandledHumanTurnCount = 0;
+  private handoverIdleSince: number | undefined;
+  private handoverIdleNoProgress = 0;
+  private handoverIdleBackoffUntil: number | undefined;
+  private handoverLastWakeFingerprint: string | undefined;
+  private handoverAwaitingProgressCheck = false;
+  private handoverWakePending = false;
+  private handoverWakeHandle: LoopNotifyHandle | undefined;
+  private handoverWakeTurnId: number | undefined;
 
   autoWakeState(): TowerAutoWakeState {
     return {
@@ -863,6 +971,448 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
 
   private isProviderWakePaused(): boolean {
     return this.wakePause !== undefined && Date.now() < this.wakePause.until;
+  }
+
+  handoverState(): TowerHandoverState | undefined {
+    return this.isActive ? this.handover : undefined;
+  }
+
+  takeHandoverExitNotice(): string | undefined {
+    const notice = this.handoverExitNotice;
+    this.handoverExitNotice = undefined;
+    return notice;
+  }
+
+  needsHandoverReminderPrep(): boolean {
+    return (
+      this.agentCtx.agentId === 'main' &&
+      (this.handover !== undefined ||
+        this.handoverExitPersist !== undefined ||
+        this.handoverExitNotice !== undefined ||
+        (this.isActive && this.humanTurnCount !== this.handoverHandledHumanTurnCount))
+    );
+  }
+
+  async prepareHandoverTurn(): Promise<void> {
+    if (this.agentCtx.agentId !== 'main') return;
+    if (this.humanTurnCount !== this.handoverHandledHumanTurnCount) {
+      await this.endHandoverForHumanInput();
+      return;
+    }
+    if (this.handoverExitPersist !== undefined) {
+      await this.handoverExitPersist;
+    }
+  }
+
+  private endHandoverForHumanInput(): Promise<void> {
+    this.handoverHandledHumanTurnCount = this.humanTurnCount;
+    if (!this.isActive) return Promise.resolve();
+    const active = this.handover;
+    let permissionRestored = true;
+    let permissionAfter = this.permissionMode.mode;
+    if (active !== undefined) {
+      const restore = restoreHandoverPermissionMode(this.permissionMode, active);
+      permissionAfter = restore.modeAfter;
+      permissionRestored = restore.restored;
+      const modeNote =
+        permissionAfter === 'auto'
+          ? 'Never Ask, automatic'
+          : permissionAfter === 'yolo'
+            ? 'Ask When Needed — risky actions and questions can still prompt the human'
+            : 'Always Ask — human approval is required';
+      const permissionPhrase = permissionRestored
+        ? `restored main permission mode to "${permissionAfter}" (${modeNote})`
+        : `left main permission mode at "${permissionAfter}" (${modeNote}; pre-handover mode was "${active.permissionModeBefore}")`;
+      this.handoverExitNotice = [
+        `[Handover mode (交接状态) ended — human message received. Handover is now OFF (only ordinary Tower remains on). The system has ALREADY exited handover mode, cancelled its pending handover wakes, and ${permissionPhrase}. Ordinary Tower inbox wakes can still run turns in this non-handover state${permissionAfter === 'auto' ? '' : ', and non-auto permission mode can show approval/question prompts to the human'}. The system has ALSO ALREADY shown a short code-generated summary in the TUI and saved the full report at ${join(TOWER_ROOT, HANDOVER_REPORT_FILE)} (per-run archive under .tower/handover-reports/).]`,
+        `Do NOT call tower.handover.stop, do NOT repeat or rewrite the summary's statistics, and do NOT paste the full report file into chat. In your reply, state plainly in one short sentence in the human's language that handover has exited and what permission mode is now active ("${permissionAfter}" — ${modeNote}); do not imply handover is still running. Then respond normally to the human message below.`,
+      ].join(' ');
+      this.syncHandoverState(undefined);
+    }
+    if (this.handoverExitPersist === undefined) {
+      const store = newTowerStore(this.sessionCtx);
+      const activeIds = active === undefined ? undefined : this.activeAgentIds();
+      this.handoverExitPersist = (async () => {
+        const state = await store.load().catch(() => undefined);
+        const ownsWorkspace =
+          state !== undefined &&
+          (state.sessionId === undefined || state.sessionId === this.sessionCtx.sessionId);
+        if (ownsWorkspace && (state.handover !== undefined || state.handoverNeedsUserRestart === true)) {
+          await store.stopHandover('human message received', { byUser: true });
+        }
+        if (ownsWorkspace) {
+          await this.cancelScheduledHandoverWithNotice(
+            store,
+            '开始之前收到你的新消息（定时预约在开始前被人发消息取消）',
+          );
+        }
+        if (active !== undefined) {
+          await emitHandoverReport({
+            store,
+            dispatcher: this.dispatcher,
+            agentId: this.agentCtx.agentId,
+            handover: active,
+            exitKind: 'human-message',
+            permissionAfter,
+            permissionRestored,
+            ...(activeIds === undefined ? {} : { activeAgentIds: activeIds }),
+          }).catch(() => undefined);
+        }
+      })()
+        .catch((error: unknown) => {
+          this.log.warn(
+            `tower: failed to persist handover exit on user input: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        })
+        .finally(() => {
+          this.handoverExitPersist = undefined;
+        });
+    }
+    return this.handoverExitPersist;
+  }
+
+  syncHandoverState(handover: TowerHandoverState | undefined): void {
+    if (this.agentCtx.agentId !== 'main') return;
+    const sameRun =
+      this.handover !== undefined && handover !== undefined && this.handover.startedAt === handover.startedAt;
+    if (!sameRun) {
+      this.dropHandoverWake();
+      this.handoverIdleSince = undefined;
+      this.handoverIdleNoProgress = 0;
+      this.handoverIdleBackoffUntil = undefined;
+      this.handoverLastWakeFingerprint = undefined;
+      this.handoverAwaitingProgressCheck = false;
+      this.handoverHandledHumanTurnCount = this.humanTurnCount;
+    }
+    this.handover = handover;
+  }
+
+  private async restorePersistedHandoverState(): Promise<void> {
+    if (this.agentCtx.agentId !== 'main' || !this.isActive) return;
+    const store = newTowerStore(this.sessionCtx);
+    const state = await store.load().catch(() => undefined);
+    const ownsWorkspace =
+      state !== undefined &&
+      (state.sessionId === undefined || state.sessionId === this.sessionCtx.sessionId);
+    this.syncHandoverState(ownsWorkspace ? state.handover : undefined);
+    if (ownsWorkspace) await this.tryActivateScheduledHandover(store, state);
+  }
+
+  private scheduledHandoverTimer: ReturnType<typeof setTimeout> | undefined;
+  private scheduledHandoverTimerForMs: number | undefined;
+  private scheduledHandoverActivating = false;
+
+  private clearScheduledHandoverTimer(): void {
+    if (this.scheduledHandoverTimer !== undefined) clearTimeout(this.scheduledHandoverTimer);
+    this.scheduledHandoverTimer = undefined;
+    this.scheduledHandoverTimerForMs = undefined;
+  }
+
+  private armScheduledHandoverTimer(startAtMs: number): void {
+    if (!Number.isFinite(startAtMs)) return;
+    if (this.scheduledHandoverTimer !== undefined && this.scheduledHandoverTimerForMs === startAtMs) {
+      return;
+    }
+    this.clearScheduledHandoverTimer();
+    this.scheduledHandoverTimerForMs = startAtMs;
+    this.scheduledHandoverTimer = setTimeout(
+      () => {
+        this.scheduledHandoverTimer = undefined;
+        this.scheduledHandoverTimerForMs = undefined;
+        void this.tryActivateScheduledHandover().catch((error: unknown) => {
+          this.log.warn(
+            `tower: scheduled handover activation failed: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        });
+      },
+      Math.min(Math.max(0, startAtMs - Date.now()), 2_147_000_000),
+    );
+    this.scheduledHandoverTimer.unref?.();
+  }
+
+  private async cancelScheduledHandoverWithNotice(store: TowerStore, reason: string): Promise<boolean> {
+    const cancelled = await store.cancelScheduledHandover(reason).catch(() => undefined);
+    if (cancelled === undefined) return false;
+    this.clearScheduledHandoverTimer();
+    await this.dispatcher
+      .dispatch(
+        new WarningIssued({
+          agentId: this.agentCtx.agentId,
+          code: 'tower.handover_schedule_cancelled',
+          message: `已取消定时交接（原定开始 ${cancelled.startAt}）：${reason}。如需交接请重新执行 /tower handover。`,
+        }),
+      )
+      .catch(() => undefined);
+    return true;
+  }
+
+  private notifyHandoverLoop(text: string): void {
+    this.handoverWakePending = true;
+    this.handoverWakeHandle = this.loop.notify({
+      message: {
+        role: 'user',
+        content: [{ type: 'text', text }],
+        origin: { kind: 'system_trigger', name: TOWER_HANDOVER_ORIGIN_NAME },
+      },
+      onConsume: () => {
+        this.handoverWakeHandle = undefined;
+        this.handoverWakePending = false;
+      },
+      onDrop: () => {
+        this.handoverWakeHandle = undefined;
+        this.handoverWakePending = false;
+      },
+    });
+  }
+
+  private async tryActivateScheduledHandover(
+    knownStore?: TowerStore,
+    knownState?: TowerState,
+  ): Promise<boolean> {
+    if (this.agentCtx.agentId !== 'main' || !this.isActive || this.scheduledHandoverActivating) {
+      return false;
+    }
+    const store = knownStore ?? newTowerStore(this.sessionCtx);
+    const state = knownState ?? (await store.load().catch(() => undefined));
+    if (
+      state === undefined ||
+      (state.sessionId !== undefined && state.sessionId !== this.sessionCtx.sessionId)
+    ) {
+      return false;
+    }
+    const scheduled = state.scheduledHandover;
+    if (scheduled === undefined) {
+      this.clearScheduledHandoverTimer();
+      return false;
+    }
+    const startMs = Date.parse(scheduled.startAt);
+    if (!Number.isFinite(startMs)) {
+      return this.cancelScheduledHandoverWithNotice(store, '预约开始时间格式无效');
+    }
+    const now = Date.now();
+    if (now < startMs) {
+      this.armScheduledHandoverTimer(startMs);
+      return false;
+    }
+
+    this.scheduledHandoverActivating = true;
+    try {
+      if (now - startMs > handoverScheduleMaxLateMs(scheduled.hours)) {
+        return await this.cancelScheduledHandoverWithNotice(
+          store,
+          '到点时进程未运行，恢复时已超过允许迟到窗口（最多 30 分钟或时长一半），为避免在不当时段误启动已取消',
+        );
+      }
+      try {
+        if (this.permissionMode.mode !== 'auto') this.permissionMode.setMode('auto');
+      } catch (error) {
+        return await this.cancelScheduledHandoverWithNotice(
+          store,
+          `到点启动时无法切换到 Never Ask (auto) 权限：${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      const openMissions = state.missions.filter(
+        (mission) => mission.status !== 'merged' && mission.status !== 'abandoned',
+      );
+      const liveAgents = state.roster.agents.filter((agent) => agent.diedAt === undefined);
+      const inbox = await store.inboxCounts(TOWER_NAME).catch(() => ({ unread: 0, total: 0 }));
+      const baseTipAtStart = (await tryGit(store.repoRoot, ['rev-parse', state.base])) ?? undefined;
+      const handover: TowerHandoverState = {
+        vision: scheduled.vision,
+        deliveryLevel: scheduled.deliveryLevel ?? 'demo',
+        boundaries: scheduled.boundaries,
+        directions: scheduled.directions,
+        forbiddenScopes: scheduled.forbiddenScopes ?? [],
+        verifyCommands: scheduled.verifyCommands ?? [],
+        ...(scheduled.allowExternalSideEffects === true ? { allowExternalSideEffects: true } : {}),
+        ...(baseTipAtStart === undefined ? {} : { baseTipAtStart }),
+        inheritedMissionIds: openMissions.map((mission) => mission.id),
+        preexistingMissionIds: state.missions.map((mission) => mission.id),
+        startedAt: new Date(now).toISOString(),
+        deadlineAt: new Date(now + scheduled.hours * 3_600_000).toISOString(),
+        permissionModeBefore: scheduled.permissionModeBefore,
+      };
+      const promoted = await store.promoteScheduledHandover(handover, scheduled.scheduledAt);
+      if (promoted === undefined) {
+        if (this.permissionMode.mode === 'auto' && scheduled.permissionModeBefore !== 'auto') {
+          try {
+            this.permissionMode.setMode(scheduled.permissionModeBefore);
+          } catch {}
+        }
+        this.clearScheduledHandoverTimer();
+        return false;
+      }
+      this.clearScheduledHandoverTimer();
+      this.syncHandoverState(promoted);
+      await writeHandoverJournalSeed(store, promoted, {
+        base: state.base,
+        openMissions,
+        liveAgents,
+        unreadInbox: inbox.unread,
+      });
+      await this.dispatcher
+        .dispatch(
+          new WarningIssued({
+            agentId: this.agentCtx.agentId,
+            code: HANDOVER_STARTED_WARNING_CODE,
+            message: [
+              `定时交接已到点启动（交付级：${handoverDeliveryLevelLabel(handoverDeliveryLevel(promoted))}），原定开始 ${scheduled.startAt}，本次截止 ${promoted.deadlineAt}（约 ${String(Math.round(scheduled.hours * 10) / 10)} 小时），主控权限已切到 Never Ask。`,
+              '后续你发来的任何一条消息（任何交互）都会立即退出交接状态、恢复原权限并给出交接班报告。',
+            ].join('\n'),
+          }),
+        )
+        .catch(() => undefined);
+      this.notifyHandoverLoop(
+        `[Scheduled handover started — system trigger, not a human message] The scheduled start time (${scheduled.startAt}) has arrived and handover mode is now active until ${promoted.deadlineAt}. The charter is active and main permission is Never Ask (auto). Begin the handover loop now: refresh tower.status/missions/unread inbox and .tower/HANDOVER.md Inherited Live Board, respect the charter delivery level, and take over in-flight work first. This is a system trigger, not a human message — do NOT exit handover.`,
+      );
+      return true;
+    } finally {
+      this.scheduledHandoverActivating = false;
+    }
+  }
+
+  private async stopPersistedHandover(reason: string): Promise<void> {
+    const store = newTowerStore(this.sessionCtx);
+    const state = await store.load().catch(() => undefined);
+    const ownsWorkspace =
+      state !== undefined &&
+      (state.sessionId === undefined || state.sessionId === this.sessionCtx.sessionId);
+    if (ownsWorkspace) await this.cancelScheduledHandoverWithNotice(store, `Tower 模式退出（${reason}）`);
+    if (
+      state === undefined ||
+      !ownsWorkspace ||
+      (state.handover === undefined && state.handoverNeedsUserRestart !== true)
+    ) {
+      this.syncHandoverState(undefined);
+      return;
+    }
+    const stopped = await store.stopHandover(reason, { byUser: true });
+    this.syncHandoverState(undefined);
+    if (stopped !== undefined) {
+      const restore = restoreHandoverPermissionMode(this.permissionMode, stopped);
+      await emitHandoverReport({
+        store,
+        dispatcher: this.dispatcher,
+        agentId: this.agentCtx.agentId,
+        handover: stopped,
+        exitKind: 'tower-off',
+        permissionAfter: restore.modeAfter,
+        permissionRestored: restore.restored,
+        activeAgentIds: this.activeAgentIds(),
+      }).catch(() => undefined);
+    }
+  }
+
+  private dropHandoverWake(): void {
+    const handle = this.handoverWakeHandle;
+    this.handoverWakeHandle = undefined;
+    this.handoverWakePending = false;
+    handle?.drop();
+  }
+
+  private async expireHandover(
+    store: TowerStore,
+    handover: TowerHandoverState,
+  ): Promise<void> {
+    const stopped = await store.stopHandover('handover time budget and closing grace ended');
+    this.syncHandoverState(undefined);
+    const restore =
+      stopped === undefined ? undefined : restoreHandoverPermissionMode(this.permissionMode, stopped);
+    this.log.info(`tower: handover run from ${handover.startedAt} exited after closing grace`);
+    await emitHandoverReport({
+      store,
+      dispatcher: this.dispatcher,
+      agentId: this.agentCtx.agentId,
+      handover,
+      exitKind: 'timeout-closing',
+      permissionAfter: restore?.modeAfter ?? this.permissionMode.mode,
+      permissionRestored:
+        restore?.restored ?? this.permissionMode.mode === handover.permissionModeBefore,
+      activeAgentIds: this.activeAgentIds(),
+    }).catch(() => undefined);
+  }
+
+  private async tickHandoverIdleWake(
+    store: TowerStore,
+    state: TowerState,
+    handover: TowerHandoverState,
+  ): Promise<void> {
+    const now = Date.now();
+    if (!this.mainIdle()) {
+      this.handoverIdleSince = undefined;
+      return;
+    }
+    if (this.wakePause !== undefined) return;
+    if (this.autoWakePaused) {
+      if (
+        this.autoWakePausedAt !== undefined &&
+        now - this.autoWakePausedAt >= TOWER_AUTO_WAKE_COOLDOWN_MS
+      ) {
+        this.autoWakePaused = false;
+        this.autoWakePausedAt = undefined;
+      } else {
+        return;
+      }
+    }
+    const openMissions = state.missions.filter(
+      (mission) => mission.status !== 'merged' && mission.status !== 'abandoned',
+    );
+    const tipEntries = await Promise.all(
+      openMissions.slice(0, 64).map(
+        async (mission) =>
+          [
+            mission.branch,
+            (await tryGit(store.repoRoot, ['rev-parse', mission.branch])) ?? undefined,
+          ] as const,
+      ),
+    );
+    if (!this.mainIdle() || this.handover === undefined) {
+      this.handoverIdleSince = undefined;
+      return;
+    }
+    const fingerprint = handoverProgressFingerprint(
+      state,
+      new Map<string, string | undefined>(tipEntries),
+    );
+    if (this.handoverAwaitingProgressCheck) {
+      this.handoverAwaitingProgressCheck = false;
+      if (this.handoverLastWakeFingerprint === undefined || fingerprint !== this.handoverLastWakeFingerprint) {
+        this.handoverIdleNoProgress = 0;
+      } else {
+        this.handoverIdleNoProgress += 1;
+        if (this.handoverIdleNoProgress >= HANDOVER_IDLE_NO_PROGRESS_LIMIT) {
+          this.handoverIdleNoProgress = 0;
+          this.handoverIdleBackoffUntil = now + HANDOVER_IDLE_BACKOFF_MS;
+        }
+      }
+      this.handoverLastWakeFingerprint = fingerprint;
+    }
+    if (this.handoverIdleBackoffUntil !== undefined) {
+      if (now < this.handoverIdleBackoffUntil) return;
+      this.handoverIdleBackoffUntil = undefined;
+    }
+    if (this.handoverIdleSince === undefined) {
+      this.handoverIdleSince = now;
+      return;
+    }
+    if (now - this.handoverIdleSince < HANDOVER_IDLE_AFTER_MS) return;
+
+    const closing = now >= handoverDeadlineMs(handover);
+    const text = closing
+      ? [
+          `[Handover closing tick — system continuation, not a human message] The handover deadline (${handover.deadlineAt}) has passed; handover mode exits automatically in ~${String(Math.max(1, Math.ceil((handoverAutoStopAtMs(handover) - now) / 60_000)))} min (closing grace ${String(Math.round(HANDOVER_CLOSING_GRACE_MS / 60_000))} min total).`,
+          `New worker spawns and new mission plans are blocked. Do not start new features. Converge only verified work already in flight (independent review, tests/verification), abandon what cannot land cleanly, and update Final Handoff Summary and Handoff Draft in ${join(TOWER_ROOT, HANDOVER_JOURNAL_FILE)}.`,
+          'Call tower.handover.stop once ready so you can deliver your final handoff summary to the user. Calling stop locks self-restart until the human speaks next — that is expected.',
+        ].join(' ')
+      : [
+          `[Handover continuation tick — system continuation, not a human message] You went idle while handover mode is still active (~${String(Math.max(0, Math.ceil((handoverDeadlineMs(handover) - now) / 60_000)))} min left until ${handover.deadlineAt}).`,
+          `Read ${join(TOWER_ROOT, HANDOVER_JOURNAL_FILE)} and current tower state, then run the next concrete step of the loop: meta-goal standard -> evidence-backed diagnosis of current gaps -> frozen acceptance tests first (TDD, red before build) -> implementation and independent review -> verify and re-diagnose. Follow human-supplied direction hints when given, recording any change or decline with reasons. Do not ask the human to choose, and do not fake verification or relax tests.`,
+          'If the domain standard is now met with evidence or no worthwhile bet remains within charter boundaries, call tower.handover.stop and give your handoff summary.',
+        ].join(' ');
+
+    this.handoverLastWakeFingerprint = fingerprint;
+    this.handoverIdleSince = now;
+    this.notifyHandoverLoop(text);
   }
 
   private settleWakeTurnOutcome(ended: TurnEnded): void {
@@ -932,7 +1482,13 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
   }
 
   private mainIdle(): boolean {
-    if (this.wakeDisposed || !this.isActive || this.loop === undefined || this.inboxWakePending) {
+    if (
+      this.wakeDisposed ||
+      !this.isActive ||
+      this.loop === undefined ||
+      this.inboxWakePending ||
+      this.handoverWakePending
+    ) {
       return false;
     }
     const snapshot = this.loop.snapshot();
@@ -943,8 +1499,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     if (
       this.reconcileScanning ||
       this.agentCtx.agentId !== 'main' ||
-      this.agentLifecycle === undefined ||
-      !this.mainIdle()
+      this.agentLifecycle === undefined
     ) {
       return;
     }
@@ -952,11 +1507,21 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     try {
       const store = newTowerStore(this.sessionCtx);
       const state = await store.load().catch(() => undefined);
-      if (state === undefined || !this.mainIdle()) {
+      const ownsState =
+        state !== undefined &&
+        (state.sessionId === undefined || state.sessionId === this.sessionCtx.sessionId);
+      if (!ownsState || state === undefined) {
         this.reconcilePending.clear();
         return;
       }
-      if (state.sessionId !== undefined && state.sessionId !== this.sessionCtx.sessionId) {
+      if (await this.tryActivateScheduledHandover(store, state)) return;
+      this.syncHandoverState(state.handover);
+      const activeHandover = this.handover;
+      if (activeHandover !== undefined && Date.now() >= handoverAutoStopAtMs(activeHandover)) {
+        await this.expireHandover(store, activeHandover);
+        return;
+      }
+      if (!this.mainIdle()) {
         this.reconcilePending.clear();
         return;
       }
@@ -1081,6 +1646,9 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
         if (!seen.has(agentId)) this.reconcilePending.delete(agentId);
       }
       if (enqueued) this.scheduleInboxWake();
+      if (!enqueued && activeHandover !== undefined) {
+        await this.tickHandoverIdleWake(store, state, activeHandover);
+      }
     } finally {
       this.reconcileScanning = false;
     }
@@ -1278,7 +1846,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     return lines;
   }
 
-  private activeAgentIds(): ReadonlySet<string> | undefined {
+  activeAgentIds(): ReadonlySet<string> | undefined {
     return runningTowerAgentIds(this.toolExecutor);
   }
 
