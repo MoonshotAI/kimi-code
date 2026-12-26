@@ -282,6 +282,10 @@ export function threadPlace(
     const branch = workspace.branch ?? t('projects.place.worktree');
     return { icon: 'tower-worktree', text: branch, detail: workspace.path, tone: 'quiet' };
   }
+  if (workspace?.kind === 'folder') {
+    const name = workspace.path.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) || workspace.path;
+    return { icon: 'folder-closed', text: name, detail: `${t('projects.place.otherFolder')}\n${workspace.path}`, tone: 'quiet' };
+  }
   const users = context.mainFolderUsers ?? [];
   const others = users.filter((user) => user.threadId !== thread.id);
   if (others.length === 0 || others.length === users.length) {

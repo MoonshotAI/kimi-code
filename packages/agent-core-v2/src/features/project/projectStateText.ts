@@ -1,4 +1,4 @@
-import type { ProjectThreadRecord, ProjectWorktreeMode, ThreadModelSwitch, ThreadWaitReason } from './projectTypes';
+import { ownFolderOf, type ProjectThreadRecord, type ProjectWorktreeMode, type ThreadModelSwitch, type ThreadWaitReason } from './projectTypes';
 import { describeRoleLimits } from './roleAccess';
 import type { ProjectMergePreview } from './projectWorktrees';
 import { changesNothing, percentFull, shorten } from './threadOverview';
@@ -32,7 +32,7 @@ export function formatCoordinatorState(state: CoordinatorState): string {
   const threads = state.threads.toSorted((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
   const inMainFolder = threads.filter(
     (thread) =>
-      thread.workspace?.kind !== 'worktree' &&
+      ownFolderOf(thread.workspace) === undefined &&
       (thread.status === 'working' || thread.status === 'waiting_on_you'),
   );
   const unfinished = threads.flatMap((thread) => {
@@ -119,6 +119,13 @@ export function formatThreadState(
     const branch = workspace.branch === undefined ? '' : ` on the branch ${workspace.branch}`;
     lines.push(
       `You work in your own git worktree: ${workspace.path}${branch}. Read and change files there, and commit your work there when it is finished: only committed work can be added to the user's branch.`,
+    );
+    if (mainFolder !== undefined) {
+      lines.push(`Do not change files in the project's main folder: ${mainFolder}`);
+    }
+  } else if (workspace?.kind === 'folder') {
+    lines.push(
+      `You work directly in the folder ${workspace.path}, outside the project's repository. Read and change files there; nothing there is added to the user's branch.`,
     );
     if (mainFolder !== undefined) {
       lines.push(`Do not change files in the project's main folder: ${mainFolder}`);

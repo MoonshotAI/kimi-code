@@ -12,7 +12,7 @@ import { isMcpToolName } from '#/tool/toolContract';
 
 import { ISessionMainFolderWatch, type MainFolderCall } from './mainFolderWatch';
 import { FILE_MUTATION_TOOLS, stringLeaves } from './projectPermissions';
-import type { ProjectThreadRecord } from './projectTypes';
+import { ownFolderOf, type ProjectThreadRecord } from './projectTypes';
 import { ISessionThreadsService } from './sessionThreads';
 import { readShellPaths, type ShellScope } from './shellPaths';
 
@@ -70,7 +70,7 @@ export class AgentMainFolderCallsService extends Disposable implements IAgentMai
       return { writes, readings: [] };
     }
     if (context.prepared?.readOnlyHint === true) return undefined;
-    const base = workspace?.kind === 'worktree' ? workspace.path : this.workspaceCtx.workDir;
+    const base = ownFolderOf(workspace) ?? this.workspaceCtx.workDir;
     const scope: ShellScope = { cwd: base, osHomeDir: this.bootstrap.osHomeDir, env: {} };
     if (isMcpToolName(name)) {
       return { writes: [], readings: stringLeaves(context.args).map((text) => readShellPaths(text, scope)) };

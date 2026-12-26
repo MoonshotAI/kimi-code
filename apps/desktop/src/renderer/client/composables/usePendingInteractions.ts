@@ -28,6 +28,7 @@ function toUiQuestion(q: AppQuestionRequest): UIQuestion {
       allowOther: qi.allowOther,
       otherLabel: qi.otherLabel,
       otherDescription: qi.otherDescription,
+      ...(qi.folderTrust === undefined ? {} : { folderTrust: { ...qi.folderTrust } }),
     })),
   };
 }

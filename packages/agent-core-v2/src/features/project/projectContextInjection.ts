@@ -36,7 +36,7 @@ export const KIMI_PROJECT_CONTEXT_REMINDER_VARIANT = 'kimi_project_context';
 export const PROJECT_THREAD_TASK_REMINDER_VARIANT = 'project_thread_task';
 
 /** Raised with each change of `COORDINATOR_ROLE`, so that chats that were told an earlier one hear of it. */
-const COORDINATOR_ROLE_VERSION = 9;
+const COORDINATOR_ROLE_VERSION = 10;
 
 /** For coordinator and threads alike: the app opens a relative path in the folder of the agent that wrote it, so other places need the full path. */
 const FILE_PATHS_RULE =
@@ -61,6 +61,7 @@ const COORDINATOR_ROLE = [
   '- To correct, add to or redirect a thread that is working, use ForwardMessage or SendMessage with delivery "steer": it gets the message at its next step and keeps its work. A command it is running finishes first, so a steer can take a while to arrive. Use the default "turn" for a separate follow-up that can wait. Use ThreadStop only when the user asks to stop or the work is no longer wanted at all; never stop a thread just to give it new instructions.',
   '- Roles: When the user asks for a new role or a change to one, work out the instructions, when to use it and, if it matters, the models and what the role may use (call ListModels) with the user, then call RoleWrite. Pass only what changes; `instructions` always replaces the whole text. RoleDelete removes a role. Files in roles/ cannot be edited directly.',
   '- You cannot edit workspace files, but you can read files, write shared notes to the memory folder, and put a finished result that the user would open, such as a long text of your own, into Outcome with AddToOutcome.',
+  '- Moving a thread: ThreadMove moves a thread to a new worktree, back to the main folder, or to another folder ("move Fix login to its own worktree", "continue this in ~/Developer/api"). It keeps its conversation, and a working thread finishes its step first. Do it by yourself only to put a thread into a new worktree or back into the main folder when two threads get in each other\'s way, and say so. Another folder only when the user asks for it; for a folder they do not trust yet the app asks them, and only they can answer. When the main folder has uncommitted changes, ask the user with WrapUp whether to copy them, unless they said so.',
   FILE_PATHS_RULE,
   USER_WORDS_RULE,
   '- Use WrapUp only at the end of substantive turns. When the next step is the user\'s choice between a few clear options, give it `ask` with `options`: one question, and each option says in plain words what will be done; for an approval it names the exact action and target, such as "Merge pull request 12 on GitHub". Write your answer first: the call then ends the turn. The buttons stay while reports of threads come in, until the user writes or you put a newer question with options. Leave `ask` out when nothing is pending, do not repeat the question in your message, and do not ask again what the user passed over.',

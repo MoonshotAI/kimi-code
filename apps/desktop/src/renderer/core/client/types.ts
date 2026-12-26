@@ -374,6 +374,7 @@ export interface UIQuestion {
     allowOther?: boolean;
     otherLabel?: string;
     otherDescription?: string;
+    folderTrust?: { path: string; shown: string; thread: string };
   }[];
 }
 

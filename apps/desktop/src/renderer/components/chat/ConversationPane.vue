@@ -1156,7 +1156,7 @@ defineExpose({ revealMessage, sendAsUser, sendBlocked, sessionLoading, loadCompo
         :has-dock-work="hasDockWork"
         :todos="todos"
         :pending-question="isProjectSession ? undefined : pendingQuestion"
-        :answer-placeholder="projectQuestion ? t('projects.thread.ownAnswer') : undefined"
+        :answer-placeholder="projectQuestion && !projectQuestion.questions.some((item) => item.folderTrust) ? t('projects.thread.ownAnswer') : undefined"
         :send-through="projectQuestion ? sendOrReply : undefined"
         :question-busy-kind="questionBusyKind"
         :pending-approval="pendingApproval"

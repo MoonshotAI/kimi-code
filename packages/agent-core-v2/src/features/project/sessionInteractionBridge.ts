@@ -16,6 +16,7 @@ import { ISessionMessagingService } from './sessionMessaging';
 import { ISessionProjectService } from './projectSession';
 import { ISessionThreadsService } from './sessionThreads';
 import { openQuestions } from './threadQuestions';
+import { FOLDER_TRUST_QUESTION_TAG } from './tools/threadMoveTool';
 
 export interface ResolveThreadInteractionInput {
   readonly interactionId: string;
@@ -126,6 +127,9 @@ export class SessionInteractionBridge extends Disposable implements ISessionInte
       );
     }
 
+    if (pending.tags[FOLDER_TRUST_QUESTION_TAG] !== undefined) {
+      throw new Error2(ErrorCodes.REQUEST_INVALID, 'Only the user answers whether to trust a folder. Wait for their answer.');
+    }
     const threadId = this.threadIdOf(pending);
     if (threadId === undefined) {
       throw new Error2(

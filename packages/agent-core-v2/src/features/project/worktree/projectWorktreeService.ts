@@ -78,6 +78,7 @@ import {
 import {
   mergeCandidate,
   previewMerge,
+  readMainFolder,
   threadOf,
   type MergeCandidate,
   type MergeContext,
@@ -244,18 +245,21 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
       notes,
     });
     await this.waitUntilFree(input, opts.signal);
-    const attached = await this.attachedTo(input);
+    const attached = input.fresh === true ? undefined : await this.attachedTo(input);
     if (attached !== undefined) return { kind: 'ready', workspace: workspaceOf(attached), notes: [] };
 
-    const previous = input.reopenOf?.kind === 'worktree' ? input.reopenOf : undefined;
+    const previous = input.fresh !== true && input.reopenOf?.kind === 'worktree' ? input.reopenOf : undefined;
     const settings = settingsOf(meta);
     const wanted =
-      !input.changesNothing && (settings.mode === 'always' || (settings.mode === 'coordinator' && input.request === true));
+      input.fresh === true ||
+      (!input.changesNothing && (settings.mode === 'always' || (settings.mode === 'coordinator' && input.request === true)));
     if (previous === undefined && !wanted) return inMain();
 
     const info = await readRepoInfo(this.git, this.worktrees, mainPath);
     if (info.unavailableReason !== undefined || info.repoRoot === undefined) {
-      return inMain([UNAVAILABLE_NOTES[info.unavailableReason ?? 'not_a_repo']]);
+      const note = UNAVAILABLE_NOTES[info.unavailableReason ?? 'not_a_repo'];
+      if (input.fresh === true) throw new Error2(ErrorCodes.REQUEST_INVALID, note);
+      return inMain([note]);
     }
     const context: PlacementContext = {
       input,
@@ -364,11 +368,28 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
     await Promise.all(this.upkeep);
   }
 
-  async releaseRecord(projectId: string, worktreeId: string): Promise<ProjectWorktreeRecord> {
+  async leave(projectId: string, worktreeId: string): Promise<ProjectWorktreeRecord> {
+    await this.requireProject(projectId);
+    return this.releaseRecord(projectId, worktreeId, { keep: true });
+  }
+
+  async uncommittedFiles(projectId: string, sessionId: string): Promise<readonly string[]> {
+    const mainPath = this.mainFolder(await this.requireProject(projectId), sessionId);
+    if (mainPath === undefined) return [];
+    const info = await readRepoInfo(this.git, this.worktrees, mainPath);
+    if (info.unavailableReason !== undefined || info.dirtyFiles === 0) return [];
+    return (await readMainFolder(this.git, mainPath)).dirty;
+  }
+
+  async releaseRecord(
+    projectId: string,
+    worktreeId: string,
+    opts: { readonly keep?: boolean } = {},
+  ): Promise<ProjectWorktreeRecord> {
     const operation = startOperation(this, 'release');
     try {
       const claimed = await claimRecord(this, projectId, worktreeId, operation, () => ({}));
-      const settled = await settle(this, claimed, await this.report(claimed));
+      const settled = await settle(this, claimed, await this.report(claimed), opts);
       return await updateClaimed(this, projectId, claimed, settled);
     } finally {
       endOperation(operation);
@@ -459,6 +480,7 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
         !changesNothing(thread) &&
         thread.status !== 'done' &&
         thread.workspace?.kind !== 'worktree' &&
+        thread.workspace?.kind !== 'folder' &&
         thread.waitReason?.kind !== 'worktree' &&
         thread.waitReason?.kind !== 'disk',
     );
@@ -679,7 +701,9 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
     }
     const age = ({ threadId, record }: MergeCandidate): number => known.get(threadId)?.createdAt ?? record.createdAt;
     const approved = ({ record }: MergeCandidate): number => Number(approvalOf(record) !== undefined);
-    const sorted = candidates.toSorted((a, b) => age(a) - age(b) || approved(a) - approved(b));
+    // A thread that moved on may have left a worktree with work behind; that one comes first, so it is not passed over.
+    const left = ({ record }: MergeCandidate): number => Number(record.threadId === undefined);
+    const sorted = candidates.toSorted((a, b) => age(a) - age(b) || left(a) - left(b) || approved(a) - approved(b));
     return new Map(sorted.map((candidate) => [candidate.threadId, candidate]));
   }
 

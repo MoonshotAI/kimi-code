@@ -34,9 +34,10 @@ function buildItem(item: QuestionItem, itemIdx: number): ProtocolQuestionItem {
   if (item.header !== undefined) out.header = item.header;
   if (item.body !== undefined) out.body = item.body;
   if (item.multiSelect !== undefined) out.multi_select = item.multiSelect;
-  out.allow_other = true;
+  out.allow_other = item.folderTrust === undefined;
   if (item.otherLabel !== undefined) out.other_label = item.otherLabel;
   if (item.otherDescription !== undefined) out.other_description = item.otherDescription;
+  if (item.folderTrust !== undefined) out.folder_trust = { path: item.folderTrust.path, shown: item.folderTrust.shown, thread: item.folderTrust.thread };
   return out;
 }
 

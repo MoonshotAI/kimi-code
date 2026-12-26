@@ -515,6 +515,27 @@
                           "body": {
                             "type": "string"
                           },
+                          "folder_trust": {
+                            "properties": {
+                              "path": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "shown": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "thread": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "shown",
+                              "thread"
+                            ],
+                            "type": "object"
+                          },
                           "header": {
                             "type": "string"
                           },

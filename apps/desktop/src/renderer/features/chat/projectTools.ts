@@ -9,6 +9,7 @@ const LINE_TOOLS = new Set([
   'threadcreate',
   'threadstop',
   'threadcompact',
+  'threadmove',
   'mergethreads',
   'resolvethreadinteraction',
   'rolewrite',

@@ -5,6 +5,7 @@ export const PROJECT_COORDINATOR_TOOL_NAMES = [
   'ThreadList',
   'ThreadStop',
   'ThreadCompact',
+  'ThreadMove',
   'ResolveThreadInteraction',
   'ForwardMessage',
   'MergeThreads',

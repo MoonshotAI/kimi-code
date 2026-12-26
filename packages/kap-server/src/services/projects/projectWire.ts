@@ -366,6 +366,7 @@ function toWireTurnEnd(turn: CoreThreadTurnEnd): ThreadTurnEnd {
 
 function toWireWorkspace(workspace: CoreThreadWorkspace): ThreadWorkspace {
   if (workspace.kind === 'main') return { kind: 'main', path: workspace.path };
+  if (workspace.kind === 'folder') return { kind: 'folder', path: workspace.path };
   return {
     kind: 'worktree',
     worktree_id: workspace.worktreeId,

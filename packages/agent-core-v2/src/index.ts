@@ -414,6 +414,7 @@ export * from '#/features/project/tools/threadCreateTool';
 export * from '#/features/project/tools/threadConfigureTool';
 export * from '#/features/project/tools/threadListTool';
 export * from '#/features/project/tools/threadStopTool';
+export * from '#/features/project/tools/threadMoveTool';
 export * from '#/features/project/tools/resolveThreadInteractionTool';
 export * from '#/features/project/tools/forwardMessageTool';
 export * from '#/features/project/tools/sendMessageTool';

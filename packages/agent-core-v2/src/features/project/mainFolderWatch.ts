@@ -10,7 +10,7 @@ import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceCo
 import { canonicalPath, isSameOrInsidePath } from './projectPaths';
 import { ISessionProjectService } from './projectSession';
 import { IProjectStoreService } from './projectStore';
-import type { ProjectThreadRecord, ThreadMainFolderChanges } from './projectTypes';
+import { ownFolderOf, type ProjectThreadRecord, type ThreadMainFolderChanges } from './projectTypes';
 import { shellReaches, type ShellReading } from './shellPaths';
 import { changesNothing } from './threadOverview';
 
@@ -165,7 +165,7 @@ export class SessionMainFolderWatch extends Disposable implements ISessionMainFo
 }
 
 async function reachesMainFolder(call: MainFolderCall, folder: string, thread: ProjectThreadRecord): Promise<boolean> {
-  const own = thread.workspace?.kind === 'worktree' ? thread.workspace.path : undefined;
+  const own = ownFolderOf(thread.workspace);
   // The worktree may be inside the main folder.
   const except = own === undefined ? [] : [own, await canonicalPath(own)];
   const root = await canonicalPath(folder);
@@ -191,5 +191,5 @@ async function namesAsWritten(call: MainFolderCall, file: string): Promise<boole
 
 /** A thread in a worktree, and one whose role may change nothing, should not change the main folder. */
 function mustLeaveMainFolderAlone(thread: ProjectThreadRecord): boolean {
-  return thread.workspace?.kind === 'worktree' || changesNothing(thread);
+  return ownFolderOf(thread.workspace) !== undefined || changesNothing(thread);
 }

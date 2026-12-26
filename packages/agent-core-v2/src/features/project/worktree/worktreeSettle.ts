@@ -10,6 +10,7 @@ export async function settle(
   host: WorktreeHost,
   record: ProjectWorktreeRecord,
   report: LossReport,
+  opts: { readonly keep?: boolean } = {},
 ): Promise<RecordPatch> {
   const rescuedCommits = report.folder === 'ok' ? await rescueAbandoned(host, record, report) : record.rescuedCommits;
   const landedCommits = [...new Set([...(record.landedCommits ?? []), ...report.commits.landed])];
@@ -31,6 +32,7 @@ export async function settle(
   const branch = await letGoOfBranch(host.git, record, report);
   const keptReason = reasonToKeep(record, report);
   if (keptReason !== undefined) return { ...released, ...branch, state: 'kept', keptReason };
+  if (opts.keep === true) return { ...released, ...branch, state: 'kept', keptReason: 'left' };
   const idle = record.cleanup?.status === 'failed' ? 'kept' : 'spare';
   const sameBranch = branch.branch === record.branch;
   if (sameBranch && (await deleteMergedBranch(host.git, { ...record, ...branch }, report))) {
