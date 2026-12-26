@@ -15,6 +15,8 @@ import ToolCall from './ToolCall.vue';
 import { BrowserToolContextKey } from './tool-calls/browserToolContext';
 import { browserToolContexts } from './tool-calls/browserToolPresentation';
 import { CronToolContextKey, cronToolContexts } from './tool-calls/cronToolContext';
+import { createLineArrivals } from './lineArrivals';
+import { TowerLineGateKey } from '../../ui/icons/towerMotion';
 import BlockList from './BlockList.vue';
 import TranscriptList from './TranscriptList.vue';
 import { settledSteerTurnIdsFor, syncSettledSteerTurnIds } from './steerContinuationState';
@@ -580,6 +582,13 @@ const workingLabel = computed(() => {
 provide(BrowserToolContextKey, computed(() => browserToolContexts(props.turns)));
 provide(CronToolContextKey, computed(() => cronToolContexts(props.turns)));
 provide(LatestNotifyToolCallIdKey, computed(() => latestNotifyToolCallId(props.turns)));
+const lineArrivals = createLineArrivals();
+watch(
+  () => [props.sessionId, props.turns, props.turns.length, props.turns[0]?.id, props.sessionLoading === true || props.loadingMore] as const,
+  ([sessionId, turns, , , loading]) => lineArrivals.sync({ sessionId, turns, loading }),
+  { immediate: true },
+);
+provide(TowerLineGateKey, lineArrivals);
 const notifyUserEnabled = computed(
   () => experimentalFlags.value['notify_user'] === true,
 );
