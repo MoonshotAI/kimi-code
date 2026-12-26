@@ -29,6 +29,7 @@ import { wrapWords } from '#/tui/utils/text-width';
 import {
   blankRow,
   choiceLine,
+  DECORATION,
   ElementDialog,
   indented,
   listView,
@@ -43,7 +44,7 @@ import {
   wrapped,
 } from './dialog-elements';
 import { scrollingFrame } from './form-elements';
-import { HintRow, inlineHint, KeyHints, lineWithHints } from './key-hints';
+import { HintRow, inlineHint, KeyHints } from './key-hints';
 import { ElementButtons } from './element-button';
 
 const ELLIPSIS = '…';
@@ -269,7 +270,7 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
     Object.assign(applyRow.style, { flexDirection: 'row', paddingLeft: 1 });
     const summary = span('', {});
     const summaryLine = singleLine('');
-    summaryLine.append(span('  ', { userSelect: 'none' }), summary);
+    summaryLine.append(span('  ', DECORATION), summary);
     applyRow.append(applyButton, summaryLine);
     const elements: LabElements = {
       root: scrollingFrame(RULED_FRAME_STYLE),
@@ -299,7 +300,7 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
       }
     });
     elements.root.append(
-      lineWithHints(title, { paddingLeft: 1 }),
+      indented(1, title),
       elements.hint.element,
       blankRow(),
       indented(1, search),

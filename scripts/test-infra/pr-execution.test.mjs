@@ -383,13 +383,13 @@ await test('a run without self-tests keeps every surface, takes fewer shards and
   const dom = reportPlan().find(report => report.source === 'e2e-results-windows-tui-dom');
   assert.deepEqual([dom?.projects, dom?.scenariosOnly, dom?.shard], [['tui-dom'], true, null]);
   assert.deepEqual(reportPlan().filter(report => report.scenariosOnly).length, 1);
-  assert.deepEqual(reportPlan().find(report => report.source === 'e2e-results-windows-acp')?.projects, ['acp', 'acp-bare']);
+  assert.deepEqual(reportPlan().find(report => report.source === 'e2e-results-windows-acp')?.projects, ['acp', 'acp-bare', 'print']);
   const linux = options => reportPlan(options).filter(report => report.platform === 'linux');
   const projects = plan => new Set(plan.flatMap(report => report.projects));
-  assert.deepEqual(projects(linux({ selfTests: false })), projects(linux()));
+  assert.deepEqual(projects(linux({ selfTests: false })), projects(linux().filter(report => report.source !== 'e2e-results-webkit')));
   const windows = options => reportPlan(options).filter(report => report.platform === 'win32');
   assert.deepEqual(windows({ selfTests: false }), windows());
-  const names = (plan, surface) => plan.flatMap(({ push }) => (push.name.startsWith(surface) ? [push.name] : []));
+  const names = (plan, surface) => plan.flatMap(({ push }) => (push?.name.startsWith(surface) ? [push.name] : []));
   assert.deepEqual(names(linux({ selfTests: false }), 'Desktop'), ['Desktop (optional, 1/2)', 'Desktop (optional, 2/2)']);
   assert.deepEqual(names(linux(), 'Web').at(-1), 'Web (optional, 4/4)');
   for (const name of ['desktop', 'web']) assert.match(jobs[name].steps.find(step => step.id === 'suite').run, /--shard=\$\{\{ matrix\.shard \}\}\/\$\{\{ strategy\.job-total \}\}$/);
@@ -407,6 +407,16 @@ await test('only selected PRs aggregate regular results, and PR reporting cannot
     assert.equal(upload['continue-on-error'], "${{ github.event_name == 'pull_request' }}");
     assert.equal(upload.with.path, steps.find(step => step.id === 'suite').env.E2E_RESULTS_FILE);
   }
+});
+
+await test('WebKit never runs on a pull request, whose summary leaves its report out', t => {
+  const [, condition] = /^\$\{\{([\s\S]+)\}\}$/.exec(jobs.webkit.if.trim());
+  const webkitRuns = (outputs, inputs) => Boolean(evaluate(condition, {}, { inputs, needs: { gate: { outputs } } }));
+  for (const label of ['HAS_LABEL', 'HAS_MACOS_LABEL', 'HAS_RECORDINGS_LABEL']) {
+    assert.equal(webkitRuns(pullRequestGate(t, ['tests/e2e/support/scenario.ts'], { [label]: 'true' })), false, label);
+  }
+  assert.equal(webkitRuns({ extras: 'true' }), true);
+  assert.equal(webkitRuns({ extras: 'false' }, { webkit: true }), true);
 });
 
 await test('a PR summary counts first results, rejects stale reports and distinguishes an absent catalog from zero tests', t => {
@@ -445,6 +455,15 @@ await test('a PR summary counts first results, rejects stale reports and disting
   writeFileSync(join(catalogDir, 'catalog.json'), JSON.stringify(catalog));
   assert.match(read(result), /全部通过[\s\S]*适用 2 项，已核实结束 2 项/);
   assert.match(jobs['pr-summary'].steps.at(-1).env.UPSTREAM_FAILED, /needs\.\*\.result/);
+  const webkit = { source: 'e2e-results-webkit', platform: 'linux', projects: ['web-webkit'], shard: null };
+  const web = { source: 'e2e-results-web-1', platform: 'linux', projects: ['web'], shard: { current: 1, total: 1 } };
+  const runs = [{ project: 'acp', runs: true }, { project: 'web', runs: true }, { project: 'web-webkit', runs: true }];
+  const planned = (...reports) => writeFileSync(join(catalogDir, 'catalog.json'), JSON.stringify({ ...catalog, reports: [...catalog.reports, ...reports], cases: catalog.cases.map(row => ({ ...row, projects: runs })) }));
+  planned(webkit);
+  assert.match(read(result), /全部通过[\s\S]*适用 2 项[\s\S]*计划 1 片，缺报 0 片/);
+  planned(webkit, web);
+  assert.match(read(result), /证据不足[\s\S]*缺报 1 片[\s\S]*缺少报告 e2e-results-web-1/);
+  writeFileSync(join(catalogDir, 'catalog.json'), JSON.stringify(catalog));
   assert.match(read(result, 'success', true), /用例通过，作业未成功/);
   const withWindows = { ...catalog, reports: [...catalog.reports, { source: 'e2e-results-windows-acp', platform: 'win32', projects: ['acp'], shard: null }] };
   writeFileSync(join(catalogDir, 'catalog.json'), JSON.stringify(withWindows));

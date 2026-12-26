@@ -5,12 +5,12 @@ import {
 } from '@moonshot-ai/kimi-code-product/client-configs/node';
 import { z } from 'zod';
 
-import { clientConfigs } from '#/utils/client-configs';
+import { clientConfigs, clientConfigsBaseUrl } from '#/utils/client-configs';
 import { getUpgradePolicyFile } from '#/utils/paths';
 import { readJsonFile, writeJsonFile } from '#/utils/persistence';
-import { currentKimiRegion } from '#/utils/region';
 
 const FETCH_TIMEOUT_MS = 2_000;
+const CACHED_POLICY_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1_000;
 
 const channelPolicyShape = {
   cliMinVersion: z.string().nullable(),
@@ -18,7 +18,8 @@ const channelPolicyShape = {
 };
 
 const cachedPolicySchema = z.object({
-  region: z.string(),
+  baseUrl: z.string(),
+  fetchedAt: z.number(),
   policy: z.object({
     ...channelPolicyShape,
     channels: z.record(z.string(), z.object(channelPolicyShape)),
@@ -31,16 +32,18 @@ export async function readCachedUpgradePolicy(): Promise<ClientUpgradePolicy | u
     cachedPolicySchema.optional(),
     undefined,
   ).catch(() => undefined);
-  return cached?.region === currentKimiRegion() ? cached.policy : undefined;
+  if (cached === undefined || cached.baseUrl !== clientConfigsBaseUrl()) return undefined;
+  const age = Date.now() - cached.fetchedAt;
+  return age >= 0 && age < CACHED_POLICY_MAX_AGE_MS ? cached.policy : undefined;
 }
 
 export async function refreshUpgradePolicy(): Promise<ClientUpgradePolicy | undefined> {
-  const region = currentKimiRegion();
+  const baseUrl = clientConfigsBaseUrl();
   const result = await clientConfigs.lookup(CLIENT_UPGRADE_POLICY_CONFIG_NAME, clientUpgradePolicySchema, {
     timeoutMs: FETCH_TIMEOUT_MS,
   });
   if (result.status === 'failed') return undefined;
   const policy = result.status === 'found' ? result.config : clientUpgradePolicySchema.parse({});
-  await writeJsonFile(getUpgradePolicyFile(), cachedPolicySchema, { region, policy }).catch(() => {});
+  await writeJsonFile(getUpgradePolicyFile(), cachedPolicySchema, { baseUrl, fetchedAt: Date.now(), policy }).catch(() => {});
   return policy;
 }

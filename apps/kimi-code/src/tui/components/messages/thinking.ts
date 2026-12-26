@@ -12,6 +12,7 @@ import {
   themeColor,
 } from '@moonshot-ai/pi-tui/dom';
 
+import { DECORATION } from '#/tui/components/dialogs/dialog-elements';
 import { renderHeaderContent } from '#/tui/components/messages/truncated-header-line';
 import { MESSAGE_INDENT, THINKING_PREVIEW_LINES } from '#/tui/constant/rendering';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
@@ -114,7 +115,7 @@ export class ThinkingComponent extends Box implements DomComponent {
     Object.assign(this.lineMarkerBlock.style, {
       width: MESSAGE_INDENT.length,
       flexShrink: 0,
-      userSelect: 'none',
+      ...DECORATION,
     });
     const content = new Box();
     Object.assign(content.style, { flexGrow: 1, flexBasis: 0 });
@@ -292,7 +293,7 @@ export class ThinkingComponent extends Box implements DomComponent {
     Object.assign(dom.bullet.style, {
       width: MESSAGE_INDENT.length,
       flexShrink: 0,
-      userSelect: 'none',
+      ...DECORATION,
       color: themeColor('textDim'),
     });
     Object.assign(dom.bodyColumn.style, { flexGrow: 1, flexBasis: 0 });

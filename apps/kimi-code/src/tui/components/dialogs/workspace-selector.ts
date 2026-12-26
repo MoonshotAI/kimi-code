@@ -36,7 +36,7 @@ import {
   wrappedText,
 } from './dialog-elements';
 import { scrollingFrame } from './form-elements';
-import { HintRow, inlineHint, KeyHints, lineWithHints } from './key-hints';
+import { HintRow, inlineHint, KeyHints } from './key-hints';
 
 interface WorkspaceChoice {
   readonly workspace: ManagedWorkspace;
@@ -371,7 +371,7 @@ export class WorkspaceSelectorComponent extends ElementDialog<SelectorElements> 
       if (this.scrollChoices(event.deltaY)) this.updateElements();
     });
     elements.root.append(
-      lineWithHints(title, { paddingLeft: 1 }),
+      indented(1, title),
       hint.element,
       warning,
       blankRow(),

@@ -38,10 +38,14 @@ interface LastTurnSummaryDom {
 
 interface ActivityPaneDom {
   readonly root: Box;
-  readonly detailBox: Box;
-  readonly detailText: Span;
   spinner: { readonly of: MoonLoader; readonly element: Element } | undefined;
-  detail: string | undefined;
+  detail: DetailRow | undefined;
+}
+
+interface DetailRow {
+  readonly box: Box;
+  readonly text: Span;
+  shown: string | undefined;
   look: PointerLook | undefined;
 }
 
@@ -130,28 +134,9 @@ export class ActivityPaneComponent extends Container implements DomComponent {
     if (this.dom !== undefined) return this.dom.root;
     const root = new Box();
     root.style.userSelect = 'none';
-    const detailText = new Span();
-    detailText.addEventListener('click', () => this.copyDetail?.());
-    const detailBlock = new TextBlock('');
-    detailBlock.style.color = themeColor('textDim');
-    detailBlock.append(detailText);
-    const detailBox = new Box();
-    detailBox.append(detailBlock);
-    root.append(blankRow(), detailBox);
-    const dom: ActivityPaneDom = {
-      root,
-      detailBox,
-      detailText,
-      spinner: undefined,
-      detail: undefined,
-      look: undefined,
-    };
-    bindPointerLook(detailText, (look) => {
-      dom.look = look;
-      this.paintDetail(dom);
-    });
-    this.dom = dom;
-    this.syncDetailPadding(WIDTH_BEFORE_LAYOUT);
+    root.append(blankRow());
+    this.dom = { root, spinner: undefined, detail: undefined };
+    this.lastDomWidth = WIDTH_BEFORE_LAYOUT;
     this.syncDom();
     return root;
   }
@@ -160,45 +145,70 @@ export class ActivityPaneComponent extends Container implements DomComponent {
     const { dom } = this;
     if (dom === undefined) return;
     dom.root.hidden = !this.active;
-    if (!this.active || this.spinnerRef === undefined) return;
-    if (this.spinnerRef !== dom.spinner?.of) {
+    if (this.active && this.spinnerRef !== undefined && this.spinnerRef !== dom.spinner?.of) {
       dom.spinner?.element.remove();
       const element = spinnerElement(this.spinnerRef);
-      dom.root.insertBefore(element, dom.detailBox);
+      dom.root.insertBefore(element, dom.detail?.box ?? null);
       dom.spinner = { of: this.spinnerRef, element };
     }
-    const detail = this.detail !== undefined && this.detail.trim().length > 0 ? this.detail : undefined;
-    dom.detailBox.hidden = detail === undefined;
-    if (detail !== undefined && detail !== dom.detail) {
-      dom.detail = detail;
-      if (detail.includes('\u001B')) dom.detailText.replaceChildren(...spansFromAnsi(detail));
-      else dom.detailText.textContent = detail;
+    const detail = this.active && this.detail !== undefined && this.detail.trim().length > 0 ? this.detail : undefined;
+    if (detail === undefined) {
+      dom.detail?.box.remove();
+      dom.detail = undefined;
+      return;
     }
-    dom.detailText.style.cursor = this.copyDetail === undefined ? undefined : 'pointer';
-    this.paintDetail(dom);
+    const row = (dom.detail ??= this.createDetailRow(dom.root));
+    if (detail !== row.shown) {
+      row.shown = detail;
+      if (detail.includes('\u001B')) row.text.replaceChildren(...spansFromAnsi(detail));
+      else row.text.textContent = detail;
+    }
+    row.text.style.cursor = this.copyDetail === undefined ? undefined : 'pointer';
+    this.paintDetail(row);
   }
 
-  private paintDetail(dom: ActivityPaneDom): void {
-    const look = this.copyDetail === undefined ? undefined : dom.look;
-    dom.detailText.style.backgroundColor = look === undefined ? undefined : POINTER_BACKGROUNDS[look];
+  private createDetailRow(root: Box): DetailRow {
+    const text = new Span();
+    text.addEventListener('click', () => this.copyDetail?.());
+    const block = new TextBlock('');
+    block.style.color = themeColor('textDim');
+    block.append(text);
+    const box = new Box();
+    box.append(block);
+    root.append(box);
+    padDetail(box, this.lastDomWidth);
+    const row: DetailRow = { box, text, shown: undefined, look: undefined };
+    bindPointerLook(text, (look) => {
+      row.look = look;
+      this.paintDetail(row);
+    });
+    return row;
+  }
+
+  private paintDetail(row: DetailRow): void {
+    const look = this.copyDetail === undefined ? undefined : row.look;
+    row.text.style.backgroundColor = look === undefined ? undefined : POINTER_BACKGROUNDS[look];
   }
 
   private syncDetailPadding(width: number): boolean {
     this.lastDomWidth = width;
-    const box = this.dom?.detailBox;
-    if (box === undefined) return false;
-    const padX = Math.min(ACTIVITY_DETAIL_INDENT, Math.max(0, Math.floor((width - 1) / 2)));
-    let changed = false;
-    if (box.style.paddingLeft !== padX) {
-      box.style.paddingLeft = padX;
-      changed = true;
-    }
-    if (box.style.paddingRight !== padX) {
-      box.style.paddingRight = padX;
-      changed = true;
-    }
-    return changed;
+    const box = this.dom?.detail?.box;
+    return box !== undefined && padDetail(box, width);
   }
+}
+
+function padDetail(box: Box, width: number): boolean {
+  const padX = Math.min(ACTIVITY_DETAIL_INDENT, Math.max(0, Math.floor((width - 1) / 2)));
+  let changed = false;
+  if (box.style.paddingLeft !== padX) {
+    box.style.paddingLeft = padX;
+    changed = true;
+  }
+  if (box.style.paddingRight !== padX) {
+    box.style.paddingRight = padX;
+    changed = true;
+  }
+  return changed;
 }
 
 export class LastTurnSummary implements Component, DomComponent {

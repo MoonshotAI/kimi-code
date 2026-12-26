@@ -17,6 +17,7 @@ import {
   type TuiKeyboardEvent,
 } from '@moonshot-ai/pi-tui/dom';
 
+import { DECORATION } from '#/tui/components/dialogs/dialog-elements';
 import { BRAILLE_SPINNER_FRAMES } from '#/tui/constant/rendering';
 import { t } from '#/tui/i18n';
 import type { ColorToken } from '#/tui/theme';
@@ -24,8 +25,6 @@ import { POINTER_TEXT_ALPHA } from '#/tui/theme/theme';
 import type { TUIState } from '#/tui/tui-state';
 import { copySelectionWithToast } from '#/tui/utils/copy-selection';
 import { SpinnerTicker } from '#/tui/utils/spinner-ticker';
-
-import { HintRow } from './key-hints';
 
 const TITLE_LEFT = 2;
 const TAB_GAP = 1;
@@ -50,7 +49,7 @@ export interface ReportAction {
 export class SpinnerGlyph extends Span {
   constructor(tone: ColorToken) {
     super(BRAILLE_SPINNER_FRAMES[0]);
-    Object.assign(this.style, { color: themeColor(tone), userSelect: 'none' });
+    Object.assign(this.style, { color: themeColor(tone), ...DECORATION });
   }
 }
 
@@ -89,15 +88,11 @@ export class ReportDialog {
   private readonly dialog = new Dialog();
   private readonly view = new ScrollView();
   private readonly heading = new TextBlock('');
-  private readonly headingRow = new Box();
   private readonly tabs: readonly TextBlock[];
   private readonly tabListeners: (() => void)[] = [];
   private selected: number;
   private pages: readonly (readonly Element[])[] = [];
-  private readonly footer = new HintRow(
-    { color: themeColor('textMuted') },
-    { position: 'absolute', bottom: 0, left: 2 },
-  );
+  private readonly footer = new TextBlock('');
   private readonly closeButton = new TextBlock(' Esc ');
   private readonly actionButton = new TextBlock();
   private readonly actionLabel = new Span('');
@@ -132,9 +127,14 @@ export class ReportDialog {
       scrollbarWidth: 'thin',
       overscrollBehavior: 'contain',
     });
-    Object.assign(this.heading.style, { color: themeColor('primary'), bold: true });
-    Object.assign(this.headingRow.style, { position: 'absolute', top: 0, left: TITLE_LEFT, userSelect: 'none' });
-    this.headingRow.append(this.heading);
+    Object.assign(this.heading.style, {
+      position: 'absolute',
+      top: 0,
+      left: TITLE_LEFT,
+      color: themeColor('primary'),
+      bold: true,
+      userSelect: 'none',
+    });
     if (typeof title === 'string') this.setTitle(title);
     let left = TITLE_LEFT;
     for (const tab of this.tabs) {
@@ -149,6 +149,13 @@ export class ReportDialog {
       userSelect: 'none',
       ...CONTROL,
     });
+    Object.assign(this.footer.style, {
+      position: 'absolute',
+      bottom: 0,
+      left: 2,
+      color: themeColor('textMuted'),
+      userSelect: 'none',
+    });
     const key = new Span('R');
     Object.assign(key.style, { color: themeColor('primary'), bold: true });
     this.actionLabel.style.color = themeColor('text');
@@ -160,8 +167,8 @@ export class ReportDialog {
       userSelect: 'none',
     });
     this.actionButton.hidden = true;
-    const titles = this.tabs.length > 0 ? this.tabs : [this.headingRow];
-    this.dialog.append(this.view, ...titles, this.closeButton, this.footer.element, this.actionButton);
+    const titles = this.tabs.length > 0 ? this.tabs : [this.heading];
+    this.dialog.append(this.view, ...titles, this.closeButton, this.footer, this.actionButton);
     this.listen();
   }
 
@@ -355,8 +362,8 @@ export class ReportDialog {
     } else if (view.scrollHeight > view.clientHeight) {
       footer = t({ en: ' ↑↓ scroll ', zh: ' ↑↓ 滚动 ' });
     }
-    if (this.footer.text !== footer) {
-      this.footer.text = footer;
+    if (this.footer.textContent !== footer) {
+      this.footer.textContent = footer;
       this.host.requestRender();
     }
   }

@@ -2,7 +2,7 @@ import { FileOwnerError, type ProcessEntry } from '@moonshot-ai/testkit/fixtures
 import { expect, test } from '@playwright/test';
 
 import type { DesktopShutdown } from '../support/desktop-shutdown';
-import { WindowsDesktop, type DesktopCleanup } from '../support/windows-desktop';
+import { selectedWindowsBash, WindowsDesktop, type DesktopCleanup } from '../support/windows-desktop';
 
 const home = 'D:\\automation 测\\private-case';
 const image = home + '\\user-data\\windows-bash\\' + 'a'.repeat(64) + '\\usr\\bin\\bash.exe';
@@ -151,4 +151,13 @@ test('cleanup evidence cannot replace an earlier failure even if attaching fails
     throw new Error('attachment unavailable');
   })).rejects.toBe(primary);
   expect(captured?.home).toBe('retained');
+});
+
+test('the Bash a Desktop launch selected is read from what that launch logged', () => {
+  const launched = '[launch] version=2.11.0 packaged=false\n';
+  const fallback = '[kimi-desktop] Windows Bash selected bundled=true source=fallback path="D:\\bash.exe"\n';
+  const system = '[kimi-desktop] Windows Bash selected bundled=false source=system path="C:\\Git\\bin\\bash.exe"\n';
+  expect(selectedWindowsBash(launched + fallback)).toBe(fallback.trimEnd());
+  expect(selectedWindowsBash(launched + fallback + launched + '[startup] server-ready took=900ms\n')).toBeUndefined();
+  expect(selectedWindowsBash(launched + fallback + launched + system)).toBe(system.trimEnd());
 });

@@ -7,7 +7,7 @@ import {
   themeColor,
 } from '@moonshot-ai/pi-tui/dom';
 
-import { multiLine, showText } from '#/tui/components/dialogs/dialog-elements';
+import { DECORATION, multiLine, showText } from '#/tui/components/dialogs/dialog-elements';
 import { MESSAGE_INDENT } from '#/tui/constant/rendering';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
 import { t } from '#/tui/i18n';
@@ -35,7 +35,7 @@ export class CronMessageComponent extends Box implements DomComponent {
     const marker = multiLine(STATUS_BULLET, {
       width: MESSAGE_INDENT.length,
       flexShrink: 0,
-      userSelect: 'none',
+      ...DECORATION,
       bold: true,
       color: themeColor(this.tone),
     });

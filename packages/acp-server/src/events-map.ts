@@ -26,7 +26,7 @@ import type {
 } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/tool/toolInputDisplay';
 
-import { displayBlockToAcpContent, toolResultToAcpContent } from './convert';
+import { type AcpImage, displayBlockToAcpContent, toolResultToAcpContent } from './convert';
 import type { AcpStopReason } from './types';
 
 export function assistantDeltaToSessionUpdate(
@@ -145,9 +145,10 @@ export function acpToolCallId(turnId: number, toolCallId: string): string {
 export function inferToolKind(name: string): ToolKind {
   switch (name) {
     case 'Read':
+      return 'read';
     case 'Glob':
     case 'Grep':
-      return 'read';
+      return 'search';
     case 'Write':
     case 'Edit':
       return 'edit';
@@ -423,8 +424,9 @@ export function toolResultToSessionUpdate(
   event: ToolResultEvent,
   locations?: ToolCallLocation[],
   diff?: ToolCallContent,
+  images?: ReadonlyMap<string, AcpImage>,
 ): SessionNotification {
-  const content = toolResultToAcpContent(event);
+  const content = toolResultToAcpContent(event, images);
   return {
     sessionId,
     update: {

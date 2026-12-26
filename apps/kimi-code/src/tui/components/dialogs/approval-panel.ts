@@ -42,6 +42,7 @@ import { padEndToWidth } from '#/tui/utils/text-width';
 
 import {
   blankRow,
+  DECORATION,
   fadeUnlessFocused,
   indented,
   multiLine,
@@ -270,11 +271,11 @@ function splitAnsiPrefixUnselectable(
       continue;
     }
     if (text.length <= remaining) {
-      out.push(span(text, { ...baseStyle, userSelect: 'none' }));
+      out.push(span(text, { ...baseStyle, ...DECORATION }));
       remaining -= text.length;
       continue;
     }
-    out.push(span(text.slice(0, remaining), { ...baseStyle, userSelect: 'none' }));
+    out.push(span(text.slice(0, remaining), { ...baseStyle, ...DECORATION }));
     const rest = text.slice(remaining);
     out.push(typeof node === 'string' ? rest : span(rest, baseStyle));
     remaining = 0;
@@ -351,7 +352,7 @@ function buildDisplayBlockElements(block: DisplayBlock): Box[] {
           codeBlock.append(
             span(`${String(index + 1).padStart(4)}  `, {
               color: themeColor('diffGutter'),
-              userSelect: 'none',
+              ...DECORATION,
             }),
             ...spansFromAnsi(codeLine),
           );
@@ -397,7 +398,7 @@ function buildDisplayBlockElements(block: DisplayBlock): Box[] {
         const marker = singleLine(idx === 0 ? '$ ' : '· ', {
           color: themeColor(idx === 0 ? 'accent' : 'textDim'),
           flexShrink: 0,
-          userSelect: 'none',
+          ...DECORATION,
         });
         const cmdText = new TextBlock(cmdLine);
         Object.assign(cmdText.style, {
@@ -748,7 +749,7 @@ export class ApprovalPanelComponent extends DockInputSection<ApprovalDomElements
     const { tool_name: toolName, environment, subagent, description } = this.request.data;
     const title = singleLine('');
     title.append(
-      span('▶ ', { color: themeColor('borderFocus'), bold: true, userSelect: 'none' }),
+      span('▶ ', { color: themeColor('borderFocus'), bold: true, ...DECORATION }),
       span(headerFor(toolName), { color: themeColor('borderFocus'), bold: true }),
     );
     if (environment !== undefined) {

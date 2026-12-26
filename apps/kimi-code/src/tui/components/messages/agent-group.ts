@@ -1,6 +1,7 @@
 import { Text, visibleWidth, type TUI } from '@moonshot-ai/pi-tui';
 import { Box, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 
+import { DECORATION } from '#/tui/components/dialogs/dialog-elements';
 import { HintRow } from '#/tui/components/dialogs/key-hints';
 import { DETACH_HINT_TEXT } from '#/tui/constant/rendering';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
@@ -71,7 +72,7 @@ export class AgentGroupComponent extends ToolCallGroupComponent<
     Object.assign(bullet.style, {
       width: visibleWidth(STATUS_BULLET),
       flexShrink: 0,
-      userSelect: 'none',
+      ...DECORATION,
     });
     const title = new TextBlock();
     Object.assign(title.style, { flexGrow: 1, flexBasis: 0 });
@@ -241,17 +242,17 @@ function lineTailTexts(snap: ToolCallSubagentSnapshot): CardText[] {
   switch (snap.phase) {
     case 'done':
       return [
-        { text: '✓ ', style: { color: themeColor('success'), userSelect: 'none' } },
+        { text: '✓ ', style: { color: themeColor('success'), ...DECORATION } },
         { text: t({ en: 'Completed', zh: '已完成' }), style: { color: themeColor('success') } },
       ];
     case 'failed':
       return [
-        { text: '✗ ', style: { color: themeColor('error'), userSelect: 'none' } },
+        { text: '✗ ', style: { color: themeColor('error'), ...DECORATION } },
         { text: t({ en: 'Failed', zh: '失败' }), style: { color: themeColor('error') } },
       ];
     case 'backgrounded':
       return [
-        { text: '◐ ', style: { dim: true, userSelect: 'none' } },
+        { text: '◐ ', style: { dim: true, ...DECORATION } },
         { text: t({ en: 'backgrounded', zh: '后台运行中' }), style: { dim: true } },
       ];
     case 'queued':

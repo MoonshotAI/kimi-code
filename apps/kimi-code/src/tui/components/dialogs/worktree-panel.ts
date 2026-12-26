@@ -31,6 +31,7 @@ import { abbreviateHome } from '#/utils/paths';
 import {
   blankRow,
   choiceLine,
+  DECORATION,
   fadeUnlessFocused,
   indented,
   multiLine,
@@ -43,7 +44,7 @@ import {
   singleLine,
   span,
 } from './dialog-elements';
-import { HintRow, inlineHint, KeyHints, lineWithHints } from './key-hints';
+import { HintRow, inlineHint, KeyHints } from './key-hints';
 import { truncatePathLeft } from './session-picker';
 
 export type WorktreePanelRow =
@@ -337,7 +338,7 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
     const search = indented(1, searchLine);
     const notice = new Box();
     const box = ruledHead();
-    box.append(lineWithHints(title, { paddingLeft: 1 }), hint.element, notice, blankRow(), search);
+    box.append(indented(1, title), hint.element, notice, blankRow(), search);
     this.head = { box, searchHint, hint, notice, search, query, shownNotice: undefined };
     this.updateParts();
     return box;
@@ -350,7 +351,7 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
     const createCta = span('', { color: themeColor('primary'), bold: true });
     const createRow = singleLine('');
     createRow.append(
-      span(`  ${SELECT_POINTER} `, { color: themeColor('primary'), userSelect: 'none' }),
+      span(`  ${SELECT_POINTER} `, { color: themeColor('primary'), ...DECORATION }),
       createCta,
       span(t({ en: '  from HEAD', zh: '  基于 HEAD' }), { color: themeColor('textMuted') }),
     );
@@ -709,7 +710,7 @@ function noticeRows(notice: WorktreePanelNotice | undefined): Box[] {
     const block = multiLine(line, { color: themeColor(notice.tone) });
     if (notice.hint === undefined || index < lines.length - 1) return indented(1, block);
     block.append(inlineHint(notice.hint));
-    return lineWithHints(block, { paddingLeft: 1 });
+    return indented(1, block);
   });
 }
 

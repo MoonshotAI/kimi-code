@@ -10,7 +10,7 @@ import {
 } from '@moonshot-ai/pi-tui/dom';
 
 import { WORKTREE_LISTED_FILES, WORKTREE_SHORT_SHA_LENGTH } from '#/constant/worktree';
-import { multiLine, singleLine } from '#/tui/components/dialogs/dialog-elements';
+import { DECORATION, multiLine, singleLine } from '#/tui/components/dialogs/dialog-elements';
 import { MESSAGE_INDENT } from '#/tui/constant/rendering';
 import { FAILURE_MARK, STATUS_BULLET, SUCCESS_MARK } from '#/tui/constant/symbols';
 import { WORKTREE_ERROR_OUTPUT_LINES } from '#/tui/constant/worktree';
@@ -374,7 +374,7 @@ function wrapped(prefix: string, text: string, width: number): string[] {
 }
 
 function markBlock(): TextBlock {
-  return multiLine('', { width: MESSAGE_INDENT.length, flexShrink: 0, userSelect: 'none' });
+  return multiLine('', { width: MESSAGE_INDENT.length, flexShrink: 0, ...DECORATION });
 }
 
 function outputLine(): TextBlock {

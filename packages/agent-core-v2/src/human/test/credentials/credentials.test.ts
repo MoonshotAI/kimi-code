@@ -104,6 +104,7 @@ describe('createOAuthCredentialProvider', () => {
     ).toBe(false);
     expect(provider.canRecover?.(Object.assign(new Error('x'), { statusCode: 403 }))).toBe(false);
     expect(provider.canRecover?.(new Error('boom'))).toBe(false);
+    expect(provider.canRecover?.({ kind: 'context_overflow', message: 'x', statusCode: 401, retryable: false })).toBe(false);
   });
 
   it('resolves undefined when the token source has no token', async () => {

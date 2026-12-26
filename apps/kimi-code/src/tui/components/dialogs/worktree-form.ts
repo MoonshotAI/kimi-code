@@ -25,7 +25,7 @@ import { printableChar } from '#/tui/utils/printable-key';
 import { isSettlingClick } from '#/tui/utils/terminal-focus';
 import { padEndToWidth } from '#/tui/utils/text-width';
 
-import { indented, multiLine, showText, singleLine } from './dialog-elements';
+import { DECORATION, indented, multiLine, showText, singleLine } from './dialog-elements';
 import { KeyHints } from './key-hints';
 import {
   bindHoverBackground,
@@ -396,7 +396,7 @@ export class WorktreeFormComponent implements Component, DomComponent, Focusable
       this.syncDom(false);
     });
     const movePill = this.buildSessionPillDom('move', row);
-    const gap = singleLine(OPTION_GAP, { flexShrink: 0, userSelect: 'none' });
+    const gap = singleLine(OPTION_GAP, { flexShrink: 0, ...DECORATION });
     const newPill = this.buildSessionPillDom('new', row);
     row.append(label, movePill.element, gap, newPill.element);
     return { row, label, syncLabelHover, movePill, newPill };

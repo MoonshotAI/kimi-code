@@ -841,6 +841,7 @@ export class Markdown implements DomComponent {
 			marker.style.width = markerWidth;
 			marker.style.flexShrink = 0;
 			marker.style.userSelect = "none";
+			marker.style.pointerEvents = "none";
 			const itemBox = new Box();
 			let started = false;
 			let content: Box | undefined;

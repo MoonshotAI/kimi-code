@@ -217,6 +217,40 @@ describe('turn liveness and session recency', () => {
     expect(state.sessions[0]!.updatedAt).toBe('2026-01-01T00:00:00.000Z');
   });
 
+  it('keeps a restored session in the list when a session update from before the restore arrives late', () => {
+    const restored = stateWithRow();
+    const state = reduceAppEvent(
+      restored,
+      {
+        type: 'sessionWorkChanged',
+        sessionId: SID,
+        busy: false,
+        mainTurnActive: false,
+        session: { ...restored.sessions[0]!, archived: true, archivedAt: '2026-01-02T00:00:00.000Z', title: 'Renamed' },
+      },
+      { sessionId: SID },
+    );
+    expect(state.sessions[0]).toMatchObject({ archived: false, title: 'Renamed' });
+    expect(state.sessions[0]).not.toHaveProperty('archivedAt');
+  });
+
+  it('keeps an archived row archived when a session update from before the archive arrives late', () => {
+    const archived = stateWithRow();
+    archived.sessions[0] = { ...archived.sessions[0]!, archived: true, archivedAt: '2026-01-02T00:00:00.000Z' };
+    const state = reduceAppEvent(
+      archived,
+      {
+        type: 'sessionWorkChanged',
+        sessionId: SID,
+        busy: false,
+        mainTurnActive: false,
+        session: { ...stateWithRow().sessions[0]!, archived: false },
+      },
+      { sessionId: SID },
+    );
+    expect(state.sessions[0]).toMatchObject({ archived: true, archivedAt: '2026-01-02T00:00:00.000Z' });
+  });
+
   it('preserves live model, usage, messageCount, and pullRequest when compact session snapshot arrives', () => {
     const initial = stateWithRow();
     initial.sessions[0] = {

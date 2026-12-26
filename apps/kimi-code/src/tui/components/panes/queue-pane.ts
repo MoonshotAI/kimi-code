@@ -4,7 +4,7 @@ import type { ModelAlias } from '@moonshot-ai/kimi-code-sdk';
 
 import { SELECT_POINTER } from '../../constant/symbols';
 import { isQueuedCompactionBarrier, type QueuedMessage, type ScheduledCompaction } from '../../types';
-import { singleLine as singleLineBlock, span } from '../dialogs/dialog-elements';
+import { DECORATION, singleLine as singleLineBlock, span } from '../dialogs/dialog-elements';
 import { KeyHints } from '../dialogs/key-hints';
 import { modelDisplayName } from '../dialogs/model-selector';
 import { thinkingEffortText } from '../messages/status-panel';
@@ -197,7 +197,7 @@ function createQueueItemElement(
   availableModels: Record<string, ModelAlias>,
 ): TextBlock {
   const row = singleLineBlock('');
-  row.append(span(`  ${SELECT_POINTER} `, { color: themeColor('accent'), userSelect: 'none' }));
+  row.append(span(`  ${SELECT_POINTER} `, { color: themeColor('accent'), ...DECORATION }));
   if (item.mode === 'model-switch') {
     row.append(span(modelSwitchText(item, availableModels), { color: themeColor('primary') }));
   } else if (item.mode === 'bash') {

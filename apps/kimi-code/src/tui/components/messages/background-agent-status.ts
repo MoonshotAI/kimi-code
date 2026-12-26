@@ -1,7 +1,7 @@
 import { Text, truncateToWidth } from '@moonshot-ai/pi-tui';
 import { Box, DOM_ELEMENT, type DomComponent, themeColor } from '@moonshot-ai/pi-tui/dom';
 
-import { multiLine, span } from '#/tui/components/dialogs/dialog-elements';
+import { DECORATION, multiLine, span } from '#/tui/components/dialogs/dialog-elements';
 import { MESSAGE_INDENT } from '#/tui/constant/rendering';
 import { FAILURE_MARK, STATUS_BULLET } from '#/tui/constant/symbols';
 import { t } from '#/tui/i18n';
@@ -25,7 +25,7 @@ export class BackgroundAgentStatusComponent extends Box implements DomComponent 
     const markerBlock = multiLine(this.marker, {
       width: MESSAGE_INDENT.length,
       flexShrink: 0,
-      userSelect: 'none',
+      ...DECORATION,
       color: themeColor(this.tone),
     });
     const text = multiLine(data.headline, { flexGrow: 1, flexBasis: 0, color: themeColor(this.tone) });

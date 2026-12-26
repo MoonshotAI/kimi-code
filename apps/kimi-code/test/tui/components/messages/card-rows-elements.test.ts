@@ -243,6 +243,47 @@ describe('a group of file reads on the fullscreen renderer', () => {
     await shown.pointer(35, 'M', [4, header + 3]);
     expect(shown.background([40, header])).toBe(unlit);
   });
+
+  it('keeps its header row lit while the pointer moves between its marker and its title', async () => {
+    const group = new ReadGroupComponent(undefined);
+    group.attach('r1', readCall('r1', 'src/alpha.ts'));
+    const shown = await show(60, new HoverSwatch(), group);
+    const hovered = shown.background([0, shown.rowOf('hovered swatch')]);
+    const header = shown.rowOf('Reading 1 files…');
+    expect(shown.rows()[header]).toBe('● Reading 1 files…');
+
+    for (const x of [0, 4, 1, 4, 0]) {
+      await shown.pointer(35, 'M', [x, header]);
+      expect([0, 4, 59].map((at) => shown.background([at, header])), `pointer at column ${String(x)}`).toEqual([
+        hovered,
+        hovered,
+        hovered,
+      ]);
+    }
+  });
+});
+
+describe('a tool card on the fullscreen renderer', () => {
+  it('keeps its header row lit while the pointer moves between its marker and its title', async () => {
+    const card = new ToolCallComponent(
+      { id: 'b1', name: 'Bash', args: { command: 'echo alpha\necho beta' } },
+      { tool_call_id: 'b1', output: 'alpha\nbeta', is_error: false },
+      undefined,
+      '/work',
+    );
+    const shown = await show(60, new HoverSwatch(), card);
+    const hovered = shown.background([0, shown.rowOf('hovered swatch')]);
+    const header = shown.rowOf('Ran a command');
+    expect(shown.rows()[header]?.startsWith('● Ran a command')).toBe(true);
+
+    for (const x of [0, 4, 1, 4, 0]) {
+      await shown.pointer(35, 'M', [x, header]);
+      expect([0, 4].map((at) => shown.background([at, header])), `pointer at column ${String(x)}`).toEqual([
+        hovered,
+        hovered,
+      ]);
+    }
+  });
 });
 
 describe('a group of sub agents on the fullscreen renderer', () => {

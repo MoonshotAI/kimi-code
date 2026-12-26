@@ -4,6 +4,7 @@ import { Box, Span, TextBlock, themeColor, type Element, type SpanStyle } from '
 import type { McpServerInfo, SessionUsage } from '@moonshot-ai/kimi-code-sdk';
 
 import { PRODUCT_NAME } from '#/constant/app';
+import { DECORATION } from '#/tui/components/dialogs/dialog-elements';
 import { CopyText, SpinnerGlyph } from '#/tui/components/dialogs/report-dialog';
 import {
   formatErrorLine,
@@ -145,7 +146,7 @@ export function statusReportContent(view: StatusReportView): Element[] {
   const header = new Box();
   Object.assign(header.style, { flexDirection: 'row', gap: 1 });
   header.append(
-    line(span('>_ ', 'primary', { bold: true, userSelect: 'none' }), span(PRODUCT_NAME, 'primary', { bold: true })),
+    line(span('>_ ', 'primary', { bold: true, ...DECORATION }), span(PRODUCT_NAME, 'primary', { bold: true })),
     new CopyText(`(v${options.version})`, 'textDim', `v${options.version}`),
   );
   return present([header, section(undefined, fieldRows(fields, FIELD_LABEL_MIN_WIDTH))]);
@@ -284,9 +285,9 @@ function mcpLastError(server: McpServerRow): string | undefined {
 
 function mcpStatusIcon(state: McpRowState): Inline[] {
   const tone = MCP_ROW_TONE[state];
-  const gap = span(' ', tone, { userSelect: 'none' });
+  const gap = span(' ', tone, DECORATION);
   if (state === 'pending' || state === 'reconnecting') return [new SpinnerGlyph(tone), gap];
-  return [span(MCP_ROW_ICON[state], tone, { userSelect: 'none' }), gap];
+  return [span(MCP_ROW_ICON[state], tone, DECORATION), gap];
 }
 
 function mcpSummary(servers: readonly McpServerInfo[], states: readonly McpRowState[]): string {
@@ -438,11 +439,11 @@ function fieldValue(field: Field): TextBlock {
 }
 
 function loadingLine(text: string): TextBlock {
-  return line(new SpinnerGlyph('primary'), span(' ', 'textMuted', { userSelect: 'none' }), span(text, 'textMuted'));
+  return line(new SpinnerGlyph('primary'), span(' ', 'textMuted', DECORATION), span(text, 'textMuted'));
 }
 
 function failureLine(text: string): TextBlock {
-  return line(span('✕ ', 'error', { userSelect: 'none' }), span(text, 'error'));
+  return line(span('✕ ', 'error', DECORATION), span(text, 'error'));
 }
 
 function meter(ratio: number, text: readonly Inline[]): Box {
@@ -451,16 +452,18 @@ function meter(ratio: number, text: readonly Inline[]): Box {
   return row(bar(safeUsageRatio(ratio)), value);
 }
 
-function bar(ratio: number): Box {
-  const glyphs = new TextBlock(renderProgressBar(ratio, BAR_WIDTH));
-  glyphs.style.color = themeColor(severityColor(ratioSeverity(ratio)));
-  const box = new Box();
-  Object.assign(box.style, { width: BAR_WIDTH, flexShrink: 0, userSelect: 'none' });
-  box.append(glyphs);
-  return box;
+function bar(ratio: number): TextBlock {
+  const block = new TextBlock(renderProgressBar(ratio, BAR_WIDTH));
+  Object.assign(block.style, {
+    color: themeColor(severityColor(ratioSeverity(ratio))),
+    width: BAR_WIDTH,
+    flexShrink: 0,
+    userSelect: 'none',
+  });
+  return block;
 }
 
-function row(...cells: Element[]): Box {
+function row(...cells: TextBlock[]): Box {
   const box = new Box();
   Object.assign(box.style, { flexDirection: 'row', gap: COLUMN_GAP });
   box.append(...cells);

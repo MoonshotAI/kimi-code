@@ -68,14 +68,11 @@ export class CompactionComponent extends Box implements DomComponent {
       hint: inlineHint('', { dim: true }),
       tip: inlineHint('', { color: themeColor('textDim') }),
     };
-    const headerBlock = multiLine('');
+    const headerBlock = multiLine('', { userSelect: 'none' });
     const { marker, label, detail, hint, tip: tipSpan } = this.header;
     headerBlock.append(marker, label, detail, hint, tipSpan);
-    const headerRow = new Box();
-    headerRow.style.userSelect = 'none';
-    headerRow.append(headerBlock);
     this.style.paddingTop = 1;
-    this.append(headerRow);
+    this.append(headerBlock);
     if (instruction !== undefined) {
       this.append(indented(BODY_INDENT.length, multiLine(instruction, { dim: true })));
     }

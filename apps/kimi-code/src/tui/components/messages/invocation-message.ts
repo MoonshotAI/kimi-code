@@ -1,7 +1,7 @@
 import { Container, Spacer, Text } from '@moonshot-ai/pi-tui';
 import { Box, DOM_ELEMENT, type DomComponent, themeColor } from '@moonshot-ai/pi-tui/dom';
 
-import { indented, multiLine, span } from '#/tui/components/dialogs/dialog-elements';
+import { DECORATION, indented, multiLine, span } from '#/tui/components/dialogs/dialog-elements';
 import { MESSAGE_INDENT } from '#/tui/constant/rendering';
 import { currentTheme } from '#/tui/theme';
 
@@ -25,7 +25,7 @@ export class InvocationMessageComponent extends Box implements DomComponent {
     this.lines.addChild(new Spacer(1));
     this.lines.addChild(this.headLine);
     const head = multiLine('', { bold: true, color: themeColor('primary') });
-    head.append(span(MARKER, { userSelect: 'none' }), action, span(subject, { color: themeColor('roleUser') }));
+    head.append(span(MARKER, DECORATION), action, span(subject, { color: themeColor('roleUser') }));
     this.style.paddingTop = 1;
     this.append(head);
     if (this.preview !== undefined) {

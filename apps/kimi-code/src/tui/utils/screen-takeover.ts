@@ -1,5 +1,5 @@
 import type { Component, TUI } from '@moonshot-ai/pi-tui';
-import { isViewportTUI } from '@moonshot-ai/pi-tui';
+import { Box, isViewportTUI, TuiDomScreen, VStack } from '@moonshot-ai/pi-tui';
 
 export type ScreenTakeover =
   | { readonly kind: 'children'; readonly children: readonly Component[] }
@@ -11,7 +11,7 @@ export function beginScreenTakeover(ui: TUI, viewer: Component): ScreenTakeover 
   const takeover: ScreenTakeover = isViewportTUI(ui)
     ? (() => {
         const root = ui.getLayoutRoot();
-        ui.setLayoutRoot(viewer);
+        ui.setLayoutRoot(ui instanceof TuiDomScreen && root !== undefined ? viewerOver(root, viewer) : viewer);
         return { kind: 'root', root };
       })()
     : (() => {
@@ -29,6 +29,15 @@ export function beginScreenTakeover(ui: TUI, viewer: Component): ScreenTakeover 
   return takeover;
 }
 
+function viewerOver(root: Component, viewer: Component): Component {
+  const rowless = new Box();
+  rowless.addChild(root);
+  return new VStack([
+    { component: rowless, basis: 0, grow: 0, shrink: 0, maxSize: 0 },
+    { component: viewer, basis: 0, grow: 1, shrink: 1 },
+  ]);
+}
+
 export function endScreenTakeover(ui: TUI, takeover: ScreenTakeover): void {
   const tracked = activeTakeovers.get(ui);
   if (tracked === undefined || !tracked.delete(takeover)) return;
@@ -36,7 +45,8 @@ export function endScreenTakeover(ui: TUI, takeover: ScreenTakeover): void {
     activeTakeovers.delete(ui);
   }
   if (takeover.kind === 'root') {
-    if (isViewportTUI(ui)) ui.setLayoutRoot(takeover.root);
+    if (!isViewportTUI(ui)) return;
+    ui.setLayoutRoot(takeover.root);
     return;
   }
   ui.clear();

@@ -2,7 +2,13 @@ import { truncateToWidth } from '@moonshot-ai/pi-tui';
 import { Box, DOM_ELEMENT, type DomComponent, type Span, themeColor } from '@moonshot-ai/pi-tui/dom';
 import type { GoalChange } from '@moonshot-ai/kimi-code-sdk';
 
-import { indented, multiLine, singleLine, span } from '#/tui/components/dialogs/dialog-elements';
+import {
+  DECORATION,
+  indented,
+  multiLine,
+  singleLine,
+  span,
+} from '#/tui/components/dialogs/dialog-elements';
 import { inlineHint } from '#/tui/components/dialogs/key-hints';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
 import { t } from '#/tui/i18n';
@@ -50,8 +56,8 @@ export class GoalMarkerComponent extends Box implements DomComponent {
     this.hint.append(span(EXPAND_HINT, { color: themeColor('textMuted') }));
     const head = singleLine('');
     head.append(
-      span(this.marker, { color: themeColor(accentToken), userSelect: 'none' }),
-      span(' ', { userSelect: 'none' }),
+      span(this.marker, { color: themeColor(accentToken), ...DECORATION }),
+      span(' ', DECORATION),
       span(headline, { color: themeColor(this.textToken) }),
       this.hint,
     );

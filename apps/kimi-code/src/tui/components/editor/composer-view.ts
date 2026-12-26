@@ -49,10 +49,13 @@ export class ComposerView {
   readonly root = new Box();
   readonly textArea = new TextArea();
   private readonly frame = new Box();
-  private readonly symbol = overlay({ left: 0, width: 3 });
+  private readonly symbol = overlay({ left: 0, width: 3, pointerEvents: 'none' });
   private readonly shellLabel = overlay({ left: 1 });
   private readonly shellLabelText = new Span();
-  private readonly connectors = [overlay({ left: 0 }, '├'), overlay({ right: 0 }, '┤')] as const;
+  private readonly connectors = [
+    overlay({ left: 0, pointerEvents: 'none' }, '├'),
+    overlay({ right: 0, pointerEvents: 'none' }, '┤'),
+  ] as const;
 
   constructor() {
     this.root.style.userSelect = 'contain';
@@ -130,7 +133,12 @@ export class ComposerView {
 }
 
 function overlay(
-  place: { readonly left?: number; readonly right?: number; readonly width?: number },
+  style: {
+    readonly left?: number;
+    readonly right?: number;
+    readonly width?: number;
+    readonly pointerEvents?: 'none';
+  },
   text = '',
 ): TextBlock {
   const block = new TextBlock(text);
@@ -139,7 +147,7 @@ function overlay(
     top: 0,
     userSelect: 'none',
     textWrap: 'nowrap',
-    ...place,
+    ...style,
   });
   return block;
 }

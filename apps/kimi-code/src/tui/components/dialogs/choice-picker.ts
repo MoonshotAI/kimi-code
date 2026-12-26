@@ -61,7 +61,7 @@ import {
   wrappedText,
 } from './dialog-elements';
 import { scrollingFrame } from './form-elements';
-import { HintRow, inlineHint, KeyHints, lineWithHints } from './key-hints';
+import { HintRow, inlineHint, KeyHints } from './key-hints';
 
 export interface ChoiceOption {
   readonly value: string;
@@ -412,7 +412,7 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
     elements.foot.addEventListener('wheel', onWheel);
     elements.notice.append(...this.noticeElements());
     elements.head.append(
-      lineWithHints(title, { paddingLeft: 1 }),
+      indented(1, title),
       elements.hints,
       elements.notice,
       blankRow(),

@@ -31,6 +31,7 @@ import { abbreviateHome } from '#/utils/paths';
 
 import {
   blankRow,
+  DECORATION,
   indented,
   ONE_ROW,
   PointerPressTracker,
@@ -39,7 +40,7 @@ import {
   span,
 } from './dialog-elements';
 import { ElementButtons } from './element-button';
-import { HintRow, inlineHint, KeyHints, lineWithHints } from './key-hints';
+import { HintRow, inlineHint, KeyHints } from './key-hints';
 
 export type SessionsScope = 'cwd' | 'project' | 'all';
 
@@ -466,7 +467,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
     title.append(titleText, searchHint);
     const tabs = new Box();
     Object.assign(tabs.style, { flexDirection: 'row', userSelect: 'none' });
-    const spinner = span('', { userSelect: 'none' });
+    const spinner = span('', DECORATION);
     const resuming = singleLineBlock('', { color: themeColor('textMuted') });
     resuming.append(spinner, t({ en: 'Resuming session…', zh: '正在恢复会话…' }));
     const query = span('', { color: themeColor('text') });
@@ -504,7 +505,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
       deleteLine: singleLineBlock(''),
       tabsKey: undefined,
     };
-    head.append(lineWithHints(title), tabs, elements.hint.element, resuming, elements.gap, search);
+    head.append(title, tabs, elements.hint.element, resuming, elements.gap, search);
     foot.append(elements.countGap, elements.count.element, elements.deleteGap, elements.deleteLine);
     this.elements = elements;
     this.updateElements();
@@ -512,7 +513,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
   }
 
   private createCardElements(): SessionCardElements {
-    const pointer = singleLineBlock('', { flexShrink: 0, userSelect: 'none' });
+    const pointer = singleLineBlock('', { flexShrink: 0, ...DECORATION });
     const title = singleLineBlock('');
     const time = span('', { color: themeColor('textDim') });
     const badge = span('', { color: themeColor('success'), userSelect: 'none' });
@@ -551,7 +552,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
 
     const promptText = span('', { color: themeColor('textDim') });
     const promptLine = singleLineBlock('');
-    promptLine.append(span('› ', { color: themeColor('textDim'), userSelect: 'none' }), promptText);
+    promptLine.append(span('› ', { color: themeColor('textDim'), ...DECORATION }), promptText);
     const promptBox = indented(2, promptLine);
 
     const box = new Box();

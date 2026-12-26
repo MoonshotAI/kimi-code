@@ -61,7 +61,7 @@
     {"id": "T59", "feature": "创建 worktree，选择迁移当前会话或开始新会话", "surfaces": ["tui"], "risk": "P1", "sources": ["verb:newWorktreeSession"], "tests": ["apps/kimi-code/test/tui/controllers/worktree-creation.test.ts", "apps/kimi-code/test/tui/kimi-tui-startup.test.ts"]},
     {"id": "T60", "feature": "删除 worktree，确认丢弃内容及是否删除分支", "surfaces": ["tui"], "risk": "P1", "sources": ["verb:deleteWorktree"], "tests": ["apps/kimi-code/test/tui/controllers/worktree-panel.test.ts", "apps/kimi-code/test/tui/kimi-tui-startup.test.ts"]},
     {"id": "T61", "feature": "输入并发送多行或中文提示，看到完整回复", "surfaces": ["tui"], "risk": "P0", "sources": ["verb:sendPasted"], "tests": ["apps/kimi-code/test/tui/kimi-tui-message-flow.test.ts"]},
-    {"id": "T62", "feature": "模型请求失败时看到原因，自动重试后只保留最终回答", "surfaces": ["tui"], "risk": "P1", "sources": ["request:failed", "request:cut"], "tests": ["apps/kimi-code/test/tui/kimi-tui-message-flow.test.ts"]},
+    {"id": "T62", "feature": "模型请求失败时看到原因，自动重试后只保留最终回答", "surfaces": ["tui"], "risk": "P1", "sources": ["request:failed", "request:cut", "verb:expectRetrying"], "tests": ["apps/kimi-code/test/tui/kimi-tui-message-flow.test.ts"]},
     {"id": "T63", "feature": "账户令牌失效后自动刷新并继续对话", "surfaces": ["tui"], "risk": "P0", "sources": ["setup:kimiAccount"], "tests": ["packages/agent-core-v2/test/features/providerCatalog/catalog/model/credential-recovery.test.ts"]},
     {"id": "T64", "feature": "上下文增长时自动压缩并继续当前回合", "surfaces": ["tui"], "risk": "P1", "sources": ["lane:compaction"], "tests": ["tests/scenarios/auto-compaction.test.ts"]},
     {"id": "T65", "feature": "持续对话时复用缓存前缀，日期、文件和分支变化不重写历史", "surfaces": ["tui"], "risk": "P1", "tests": ["tests/scenarios/prompt-cache.test.ts"]},

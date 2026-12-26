@@ -18171,6 +18171,11 @@ describe('activity bar', () => {
   );
 });
 
+async function measureContext(session: ReturnType<typeof makeSession>, contextTokens: number): Promise<void> {
+  const status = await session.getStatus();
+  session.getStatus.mockResolvedValue({ ...status, contextTokens });
+}
+
 describe('KimiTUI session rating survey', () => {
   beforeEach(() => {
     vi.stubEnv('KIMI_DISABLE_TELEMETRY', undefined);
@@ -18203,6 +18208,7 @@ describe('KimiTUI session rating survey', () => {
         }
         vi.useFakeTimers();
         harness.trackWithContext.mockClear();
+        await measureContext(session, 205_000);
         emitTurn(driver, 41, () => {
           driver.sessionEventHandler.handleEvent(
             { type: 'agent.status.updated', agentId: 'main', contextTokens: 205_000 } as Event,
@@ -18243,6 +18249,7 @@ describe('KimiTUI session rating survey', () => {
         }
         vi.useFakeTimers();
         harness.trackWithContext.mockClear();
+        await measureContext(session, 205_000);
         emitTurn(driver, 1, () => {
           driver.sessionEventHandler.handleEvent(
             { type: 'agent.status.updated', agentId: 'main', contextTokens: 205_000 } as Event,
@@ -18269,7 +18276,7 @@ describe('KimiTUI session rating survey', () => {
     vi.stubEnv('KIMI_CODE_HOME', homeDir);
     vi.spyOn(Math, 'random').mockReturnValue(0);
     try {
-      const { driver, harness } = await makeDriver();
+      const { driver, harness, session } = await makeDriver();
       vi.useRealTimers();
       await new Promise((resolve) => {
         setImmediate(resolve);
@@ -18282,6 +18289,7 @@ describe('KimiTUI session rating survey', () => {
       await vi.advanceTimersByTimeAsync(2_000);
       expect(driver.state.surveyContainer.children).toHaveLength(0);
 
+      await measureContext(session, 4321);
       emitTurn(driver, 5, () => {
         driver.sessionEventHandler.handleEvent(
           {
@@ -18411,7 +18419,7 @@ describe('KimiTUI session rating survey', () => {
     vi.stubEnv('KIMI_CODE_HOME', homeDir);
     vi.spyOn(Math, 'random').mockReturnValue(0);
     try {
-      const { driver, harness } = await makeDriver();
+      const { driver, harness, session } = await makeDriver();
       vi.useRealTimers();
       await new Promise((resolve) => {
         setImmediate(resolve);
@@ -18419,6 +18427,7 @@ describe('KimiTUI session rating survey', () => {
       vi.useFakeTimers();
       harness.track.mockClear();
 
+      await measureContext(session, 205_000);
       emitTurn(driver, 1, () => {
         driver.sessionEventHandler.handleEvent(
           {

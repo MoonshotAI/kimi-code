@@ -5,6 +5,15 @@ import { FileOwnerError, listProcesses, processTree, stopProcesses, TIMEOUTS, un
 import type { DesktopShutdown } from './desktop-shutdown';
 
 export const WINDOWS_CLEANUP = 'windows-desktop-cleanup';
+export const DESKTOP_LAUNCHED = '[launch] version=';
+
+export function sinceLastLaunch(log: string): string {
+  return log.slice(log.lastIndexOf(DESKTOP_LAUNCHED));
+}
+
+export function selectedWindowsBash(log: string): string | undefined {
+  return sinceLastLaunch(log).split(/\r?\n/).findLast((line) => line.includes('Windows Bash selected '));
+}
 
 type Phase = 'running' | 'before-stop' | 'after-stop' | 'before-close' | 'after-exit' | 'before-kill' | 'after-kill' | 'remove';
 type Identity = Pick<ProcessEntry, 'pid' | 'started'>;
