@@ -2408,7 +2408,20 @@ export class KimiTUI {
     this.surveyController.notifyTurnEnded(event.requestId);
     this.programStatus.finishTurn(event);
     this.state.footer.refreshGitStatus();
+    void this.refreshContextUsage();
     if (event.reason === 'completed') void this.maybeAutoGenerateSessionTitle();
+  }
+
+  private async refreshContextUsage(): Promise<void> {
+    const session = this.session;
+    if (session === undefined) return;
+    const status = await session.getStatus().catch(() => undefined);
+    if (status === undefined || this.session !== session) return;
+    this.setAppState({
+      contextTokens: status.contextTokens,
+      maxContextTokens: status.maxContextTokens,
+      contextUsage: status.contextUsage,
+    });
   }
 
   handlePromptPredictionTurnEnded(event: TurnEndedEvent): void {
