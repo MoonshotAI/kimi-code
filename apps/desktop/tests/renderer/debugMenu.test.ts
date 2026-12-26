@@ -828,4 +828,127 @@ describe('DebugMenu capsule with PR preview and custom backend environment', () 
       resetClientApi();
     }
   });
+
+  it('exposes only stage="canary" toggles in packaged Preview builds when canary.enabled is false, and stays hidden in Stable', async () => {
+    vi.stubGlobal('__KIMI_CLIENT_VERSION__', '1.9.0-preview.1');
+    (globalThis as { kimiDesktop?: unknown }).kimiDesktop = {
+      getCanaryInfo: vi.fn(async () => ({
+        enabled: false,
+        isCanaryBuild: false,
+        isRealCanaryBuild: false,
+      })),
+      getUpdateStatus: vi.fn(async () => ({ state: 'idle' })),
+      checkForUpdates: vi.fn(async () => ({ outcome: 'latest' })),
+      onUpdateStatus: vi.fn(() => () => {}),
+      downloadUpdate: vi.fn(async () => {}),
+      installUpdate: vi.fn(async () => {}),
+      getPrPreviewState: vi.fn(async () => ({
+        available: false,
+        hostVersion: '1.9.0-preview.1',
+        active: null,
+        lastRollback: null,
+      })),
+      startPrPreview: vi.fn(async () => ({ status: 'cancelled' as const })),
+      cancelPrPreviewDownload: vi.fn(async () => {}),
+      exitPrPreview: vi.fn(async () => ({ status: 'relaunching' })),
+      dismissPrPreviewRollback: vi.fn(async () => {}),
+      onPrPreviewProgress: vi.fn(() => () => {}),
+      getRuntimeEnvironmentState: vi.fn(async () => ({
+        available: true,
+        enabled: false,
+        overrides: {},
+        appliedEnabled: false,
+        appliedOverrides: {},
+      })),
+      saveRuntimeEnvironment: vi.fn(),
+    };
+
+    const setConfig = vi.fn().mockResolvedValue({ providers: {} });
+    const getMeta = vi.fn().mockResolvedValue(null);
+
+    const { IconResolverKey: DynamicIconResolverKey } = await import('../../src/renderer/ui');
+    const { createFakeKimiWebApi } = await import('../../src/renderer/client/testing');
+    const { initClientApi, resetClientApi } = await import('../../src/renderer/client/client');
+    const { useCanaryChannel } = await import('../../src/renderer/client/composables');
+    const { configStore } = await import('../../src/renderer/client/stores');
+    const { default: DebugMenu } = await import('../../src/renderer/components/DebugMenu.vue');
+
+    const canaryState = useCanaryChannel();
+    canaryState.enabled.value = false;
+    canaryState.isCanaryBuild.value = false;
+    canaryState.isRealCanaryBuild.value = false;
+
+    initClientApi(createFakeKimiWebApi({ setConfig, getMeta } as never));
+    configStore().experimentalFeatures = [
+      {
+        id: 'ui_plugins',
+        title: 'UI extensions',
+        description: 'Enable sandboxed UI plugin extensions',
+        env: 'KIMI_CODE_EXPERIMENTAL_UI_PLUGINS',
+        stage: 'canary',
+        effectTiming: 'immediate',
+        enabled: true,
+        active: true,
+        source: 'default',
+      },
+    ];
+    configStore().experimentalFlags = { ui_plugins: true };
+
+    try {
+      const i18n = createKimiI18n({ locale: 'zh' });
+      host = document.createElement('div');
+      document.body.append(host);
+      app = createApp({ render: () => h(DebugMenu) });
+      app.use(i18n);
+      app.provide(DynamicIconResolverKey, (name: string) =>
+        defineComponent({ name: `StubIcon_${name}`, render: () => h('span', { 'data-icon': name }) }),
+      );
+      app.mount(host);
+      await flushPromises();
+
+      const pill = host.querySelector<HTMLButtonElement>('.dbg-pill');
+      expect(pill).not.toBeNull();
+      pill!.click();
+      await flushPromises();
+
+      expect(document.body.querySelector('.dbg-build')?.textContent).toContain('v1.9.0-preview.1');
+      expect(document.body.querySelectorAll('[role="menuitemradio"]')).toHaveLength(0);
+      expect(document.body.querySelectorAll('[role="menuitem"]')).toHaveLength(0);
+      expect(document.body.querySelectorAll('.dbg-menu [role="separator"]')).toHaveLength(1);
+
+      const uiPluginsItem = document.body.querySelector<HTMLButtonElement>(
+        '[data-testid="debug-menu-canary-feature-ui_plugins"]',
+      )!;
+      expect(uiPluginsItem.getAttribute('aria-checked')).toBe('true');
+      uiPluginsItem.click();
+      await vi.waitFor(() => expect(uiPluginsItem.getAttribute('aria-checked')).toBe('false'));
+      expect(setConfig).toHaveBeenCalledWith({
+        experimental: { desktop: { ui_plugins: false } },
+      });
+      expect(refreshPluginsMock).toHaveBeenCalledWith(true);
+
+      app.unmount();
+      app = undefined;
+      host.remove();
+      host = undefined;
+
+      vi.resetModules();
+      vi.stubGlobal('__KIMI_CLIENT_VERSION__', '1.9.0');
+      const { default: StableDebugMenu } = await import('../../src/renderer/components/DebugMenu.vue');
+      host = document.createElement('div');
+      document.body.append(host);
+      app = createApp({ render: () => h(StableDebugMenu) });
+      app.use(createKimiI18n({ locale: 'zh' }));
+      app.provide(DynamicIconResolverKey, (name: string) =>
+        defineComponent({ name: `StubIcon_${name}`, render: () => h('span', { 'data-icon': name }) }),
+      );
+      app.mount(host);
+      await flushPromises();
+      expect(host.querySelector('.dbg-pill')).toBeNull();
+    } finally {
+      configStore().resetConfig();
+      resetClientApi();
+      vi.unstubAllGlobals();
+    }
+  });
 });

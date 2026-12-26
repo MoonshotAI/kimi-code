@@ -7262,6 +7262,16 @@ function applyPluginPageOrder<T extends { key: string }>(list: readonly T[], ord
     .map(({ entry }) => entry);
 }
 
+const allRegisteredPages: ComputedRef<UiPluginPageEntry[]> = computed(() => {
+  if (registryVersion.value < 0) return [];
+  const list: UiPluginPageEntry[] = [];
+  for (const instance of orderedInstances()) {
+    if (instance.disabledCapabilities.has('pages')) continue;
+    list.push(...instance.pages.values());
+  }
+  return applyPluginPageOrder(list, pluginPageOrder.value);
+});
+
 const registeredPages: ComputedRef<UiPluginPageEntry[]> = computed(() => {
   if (registryVersion.value < 0) return [];
   const list: UiPluginPageEntry[] = [];
@@ -7429,6 +7439,7 @@ export function useUiPlugins(): {
   setPluginDevMode: (on: boolean) => void;
   togglePluginDevMode: () => void;
   pages: ComputedRef<UiPluginPageEntry[]>;
+  allPages: ComputedRef<UiPluginPageEntry[]>;
   marketplacePages: ComputedRef<UiPluginMarketplacePageEntry[]>;
   panels: ComputedRef<UiPluginPanelEntry[]>;
   sessionCards: ComputedRef<UiPluginSessionCardEntry[]>;
@@ -7478,6 +7489,7 @@ export function useUiPlugins(): {
     setPluginDevMode: setActivePluginDevMode,
     togglePluginDevMode: toggleActivePluginDevMode,
     pages: registeredPages,
+    allPages: allRegisteredPages,
     marketplacePages: registeredMarketplacePages,
     panels: registeredPanels,
     sessionCards: registeredSessionCards,

@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, readlink, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -576,6 +576,11 @@ describe('Git plugin sources a user types by hand', () => {
       await writePluginFiles(path.join(repoDir, 'packages', id), { id, version: '1.0.0', skillName: 'shared-skill' });
     }
     await symlink('skills', path.join(repoDir, 'packages', 'linked', 'prompts'));
+    await mkdir(path.join(repoDir, 'packages', 'linked', 'nested'), { recursive: true });
+    await symlink(
+      '../skills/shared-skill/SKILL.md',
+      path.join(repoDir, 'packages', 'linked', 'nested', 'skill-link.md'),
+    );
     runGitSync(['add', '.'], repoDir);
     runGitSync(['commit', '-m', 'feat: add plugins'], repoDir);
     runGitSync(['tag', 'v1.0.0'], repoDir);
@@ -695,10 +700,24 @@ describe('Git plugin sources a user types by hand', () => {
     expect(manager.get('alpha')?.manifest?.version).toBe('1.0.0');
   });
 
-  it('accepts a plugin whose links stay inside its own folder', async () => {
+  it('accepts a plugin whose links stay inside its own folder and preserves relative symlinks after checkout cleanup', async () => {
     const linked = await manager.install('http://git.example.com/team/plugins.git#main:packages/linked');
 
     expect(linked).toMatchObject({ id: 'linked', state: 'ok', diagnostics: [], skillCount: 1 });
+    const managedRootReal = await realpath(linked.root);
+    const dirLinkPath = path.join(linked.root, 'prompts');
+    const fileLinkPath = path.join(linked.root, 'nested', 'skill-link.md');
+
+    expect((await lstat(dirLinkPath)).isSymbolicLink()).toBe(true);
+    expect(await readlink(dirLinkPath)).toBe('skills');
+    expect(await realpath(dirLinkPath)).toBe(path.join(managedRootReal, 'skills'));
+
+    expect((await lstat(fileLinkPath)).isSymbolicLink()).toBe(true);
+    expect(await readlink(fileLinkPath)).toBe('../skills/shared-skill/SKILL.md');
+    expect(await realpath(fileLinkPath)).toBe(
+      path.join(managedRootReal, 'skills', 'shared-skill', 'SKILL.md'),
+    );
+    expect(await readFile(fileLinkPath, 'utf8')).toContain('shared-skill');
   });
 
   it('downloads the plugin when an address that looks like a repository serves an archive', async () => {

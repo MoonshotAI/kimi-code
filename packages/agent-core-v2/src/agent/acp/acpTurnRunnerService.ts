@@ -105,6 +105,7 @@ interface ActiveExternalTurnRun extends ExternalHarnessRunQueue {
   readonly kind: 'acp' | 'backend';
   readonly acpSessionId?: string;
   readonly connection?: AcpStdioConnection;
+  cancelPromise?: Promise<void>;
 }
 
 interface ManagedExternalProviderSession {
@@ -366,15 +367,15 @@ export class AcpTurnRunnerService extends Service implements IAcpTurnRunnerServi
       if (run !== undefined) await this.cancelActiveRun(managed, run);
       const workDir = this.currentWorkDir();
       const workDirChanged = managed.boundWorkDir !== undefined && managed.boundWorkDir !== workDir;
-      const syncPlan = computeExternalSessionSyncPlan(
+      let syncPlan = computeExternalSessionSyncPlan(
         request.content.messages,
         workDirChanged ? { syncedFingerprints: [] } : managed.syncState,
       );
       const resetSession = syncPlan.resetSession || workDirChanged;
 
       try {
-        const promptBlocks = await this.buildPromptBlocksFromMessages(syncPlan.promptMessages);
         if (model.backendTransport !== undefined) {
+          const promptBlocks = await this.buildPromptBlocksFromMessages(syncPlan.promptMessages);
           managed.boundWorkDir = workDir;
           run = this.startBackendRun(
             managed,
@@ -389,11 +390,25 @@ export class AcpTurnRunnerService extends Service implements IAcpTurnRunnerServi
             promptBlocks,
           );
         } else {
-          await this.ensureAcpConnection(managed, model.acpTransport!, workDir, resetSession, signal);
+          const hadSyncedHistory =
+            !workDirChanged && managed.syncState.syncedFingerprints.length > 0;
+          const { createdNewSession } = await this.ensureAcpConnection(
+            managed,
+            model.acpTransport!,
+            workDir,
+            resetSession,
+            signal,
+          );
+          if (createdNewSession && hadSyncedHistory && !syncPlan.resetSession) {
+            syncPlan = computeExternalSessionSyncPlan(request.content.messages, {
+              syncedFingerprints: [],
+            });
+          }
           if (targetModelId && managed.currentModelId !== targetModelId) {
             await this.setAcpSessionModel(managed.connection!, managed.acpSessionId!, targetModelId, signal);
             managed.currentModelId = targetModelId;
           }
+          const promptBlocks = await this.buildPromptBlocksFromMessages(syncPlan.promptMessages);
           const acpBlocks: AcpContentBlock[] =
             syncPlan.priorContextText.length > 0
               ? [{ type: 'text', text: syncPlan.priorContextText }, ...promptBlocks]
@@ -684,7 +699,35 @@ export class AcpTurnRunnerService extends Service implements IAcpTurnRunnerServi
       execute: async (ctx) => {
         const state = this.externalToolsByLoopId.get(ctx.call.id);
         if (state === undefined) return textToolReturn('');
-        await waitForSignalOrWake(state.waiters, () => state.settled, ctx.signal, true);
+        const toAbortErr = (): Error =>
+          ctx.signal.reason instanceof Error ? ctx.signal.reason : abortError('Aborted');
+        const cancelOwningRun = (): Promise<void> => {
+          const owner = this.findOwnerForToolState(state);
+          return owner !== undefined
+            ? this.cancelActiveRun(owner.managed, owner.run).catch(() => undefined)
+            : Promise.resolve();
+        };
+        if (ctx.signal.aborted) {
+          await cancelOwningRun();
+          throw toAbortErr();
+        }
+        let cancelPromise: Promise<void> | undefined;
+        const onAbort = (): void => {
+          cancelPromise ??= cancelOwningRun();
+        };
+        ctx.signal.addEventListener('abort', onAbort, { once: true });
+        try {
+          await waitForSignalOrWake(state.waiters, () => state.settled, ctx.signal, true);
+        } catch (error) {
+          if (cancelPromise !== undefined) await cancelPromise;
+          throw error;
+        } finally {
+          ctx.signal.removeEventListener('abort', onAbort);
+        }
+        if (ctx.signal.aborted) {
+          if (cancelPromise !== undefined) await cancelPromise;
+          throw toAbortErr();
+        }
         return state.status === 'failed'
           ? failedToolReturn(state.outputText || `External tool "${state.title || toolName}" failed`)
           : textToolReturn(state.outputText);
@@ -692,6 +735,18 @@ export class AcpTurnRunnerService extends Service implements IAcpTurnRunnerServi
     };
     this.registeredDynamicTools.add(toolName);
     this.executor.addExecute(tool);
+  }
+
+  private findOwnerForToolState(
+    state: ExternalToolState,
+  ): { readonly managed: ManagedExternalProviderSession; readonly run: ActiveExternalTurnRun } | undefined {
+    for (const managed of this.sessions.values()) {
+      const run = managed.activeRun;
+      if (run !== undefined && run.toolByRawId.get(state.rawToolCallId) === state) {
+        return { managed, run };
+      }
+    }
+    return undefined;
   }
 
   private currentWorkDir(): string {
@@ -783,16 +838,17 @@ export class AcpTurnRunnerService extends Service implements IAcpTurnRunnerServi
     workDir: string,
     forceNewSession: boolean,
     signal?: AbortSignal,
-  ): Promise<void> {
+  ): Promise<{ readonly createdNewSession: boolean }> {
     if (!forceNewSession && managed.connection?.isAlive && managed.acpSessionId !== undefined && managed.boundWorkDir === workDir) {
-      return;
+      return { createdNewSession: false };
     }
     if (forceNewSession && managed.connection?.isAlive && managed.boundWorkDir === workDir) {
       const created = await managed.connection.request<AcpSessionNewResult>('session/new', { cwd: workDir, mcpServers: [] }, signal);
       if (!created?.sessionId) throw new Error('ACP session/new did not return a valid sessionId');
       managed.acpSessionId = created.sessionId;
       managed.currentModelId = undefined;
-      return;
+      managed.syncState = { syncedFingerprints: [] };
+      return { createdNewSession: true };
     }
     if (managed.connection !== undefined) {
       await managed.connection.close().catch(() => undefined);
@@ -821,6 +877,7 @@ export class AcpTurnRunnerService extends Service implements IAcpTurnRunnerServi
       managed.agentCapabilities = initResult?.agentCapabilities;
 
       let establishedSessionId: string | undefined;
+      let createdNewSession = false;
       if (previousSessionId !== undefined && managed.agentCapabilities?.loadSession === true) {
         try {
           await connection.request('session/load', { sessionId: previousSessionId, cwd: workDir, mcpServers: [] }, signal);
@@ -833,10 +890,15 @@ export class AcpTurnRunnerService extends Service implements IAcpTurnRunnerServi
           throw new Error('ACP session/new did not return a valid sessionId');
         }
         establishedSessionId = created.sessionId;
+        createdNewSession = true;
       }
       managed.connection = connection;
       managed.acpSessionId = establishedSessionId;
       managed.boundWorkDir = workDir;
+      if (createdNewSession) {
+        managed.syncState = { syncedFingerprints: [] };
+      }
+      return { createdNewSession };
     } catch (error) {
       await connection.close().catch(() => undefined);
       throw error;
@@ -978,19 +1040,32 @@ export class AcpTurnRunnerService extends Service implements IAcpTurnRunnerServi
     }
   }
 
-  private async cancelActiveRun(managed: ManagedExternalProviderSession, run: ActiveExternalTurnRun): Promise<void> {
+  private cancelActiveRun(managed: ManagedExternalProviderSession, run: ActiveExternalTurnRun): Promise<void> {
+    run.cancelPromise ??= this.performCancelActiveRun(managed, run);
+    return run.cancelPromise;
+  }
+
+  private async performCancelActiveRun(
+    managed: ManagedExternalProviderSession,
+    run: ActiveExternalTurnRun,
+  ): Promise<void> {
     if (!run.cancelSent) {
       run.cancelSent = true;
       run.turnAbortController.abort(abortError('Turn cancelled'));
       if (run.kind === 'acp' && run.connection && run.acpSessionId) {
-        run.connection.notify('session/cancel', { sessionId: run.acpSessionId });
+        try {
+          run.connection.notify('session/cancel', { sessionId: run.acpSessionId });
+        } catch {}
       }
     }
     settleAllExternalTools(run);
     if (!run.promptFinished) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const timedOut = await Promise.race([
-        run.promptOutcomePromise.then(() => false),
+        run.promptOutcomePromise.then(
+          () => false,
+          () => false,
+        ),
         new Promise<boolean>((resolve) => {
           timer = setTimeout(() => resolve(true), ACP_CANCEL_GRACE_MS);
           timer.unref?.();

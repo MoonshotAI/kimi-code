@@ -1563,4 +1563,444 @@ export async function runHarnessTurn(turnReq, ctx, control) {
       await server.core.accessor.get(IConfigService).reload();
     }
   });
+
+  it('cancels active ACP and backend runs during in-progress virtual tool execution, replays priorContextText when ACP session/load fails after restart, and drops POST body on 301/302/303 HTTP redirects', async () => {
+    const toolCancelTraceFile = path.join(fixturesDir, 'acp-tool-cancel-and-reload-trace.jsonl');
+    const toolHoldFile = path.join(fixturesDir, 'acp-tool-hold.flag');
+    const toolCancelAckFile = path.join(fixturesDir, 'acp-tool-cancel-ack.flag');
+
+    const acpRegressionScript = path.join(fixturesDir, 'acp-regression-agent.mjs');
+    await writeFile(
+      acpRegressionScript,
+      `import { appendFileSync, writeFileSync } from 'node:fs';
+import { StringDecoder } from 'node:string_decoder';
+
+const traceFile = process.env.ACP_REG_TRACE_FILE;
+const holdFile = process.env.ACP_REG_TOOL_HOLD_FILE;
+const cancelAckFile = process.env.ACP_REG_TOOL_CANCEL_ACK_FILE;
+
+function trace(entry) {
+  if (traceFile) appendFileSync(traceFile, JSON.stringify(entry) + '\\n', 'utf8');
+}
+function send(msg) {
+  process.stdout.write(JSON.stringify(msg) + '\\n');
+}
+
+let activeHold = null;
+let sessionSeq = 0;
+
+async function onRequest(id, method, params) {
+  if (method === 'initialize') {
+    trace({ event: 'initialize', pid: process.pid });
+    send({
+      jsonrpc: '2.0',
+      id,
+      result: {
+        protocolVersion: 1,
+        agentCapabilities: { loadSession: true },
+        agentInfo: { name: 'reg-acp', version: '1.0.0' },
+      },
+    });
+    return;
+  }
+  if (method === 'session/new') {
+    sessionSeq += 1;
+    const sessionId = 'reg_sess_' + process.pid + '_' + sessionSeq;
+    trace({ event: 'session/new', pid: process.pid, sessionId });
+    send({ jsonrpc: '2.0', id, result: { sessionId } });
+    return;
+  }
+  if (method === 'session/load') {
+    trace({ event: 'session/load', pid: process.pid, sessionId: params?.sessionId });
+    send({
+      jsonrpc: '2.0',
+      id,
+      error: { code: -32001, message: 'Persisted session expired' },
+    });
+    return;
+  }
+  if (method === 'session/set_model') {
+    send({ jsonrpc: '2.0', id, result: {} });
+    return;
+  }
+  if (method === 'session/prompt') {
+    const sessionId = params?.sessionId;
+    const blocks = Array.isArray(params?.prompt) ? params.prompt : [];
+    const text = blocks.filter((b) => b?.type === 'text').map((b) => b.text).join('\\n');
+    trace({ event: 'session/prompt', pid: process.pid, sessionId, text });
+
+    if (text.includes('HOLD_DURING_TOOL_EXEC')) {
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId,
+          update: {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'long_bash_1',
+            title: 'Bash long command',
+            kind: 'execute',
+            status: 'in_progress',
+            rawInput: { command: 'sleep 999' },
+          },
+        },
+      });
+      if (holdFile) writeFileSync(holdFile, String(sessionId), 'utf8');
+      await new Promise((resolve) => {
+        activeHold = () => {
+          activeHold = null;
+          resolve();
+        };
+      });
+      send({ jsonrpc: '2.0', id, result: { stopReason: 'cancelled' } });
+      return;
+    }
+
+    const shouldExitAfter = text.includes('EXIT_AFTER_TURN_1');
+    send({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId,
+        update: {
+          sessionUpdate: 'agent_message_chunk',
+          content: {
+            type: 'text',
+            text: shouldExitAfter ? 'Stored PINEAPPLE-42.' : 'Replayed: ' + String(text.includes('PINEAPPLE-42')),
+          },
+        },
+      },
+    });
+    send({
+      jsonrpc: '2.0',
+      id,
+      result: { stopReason: 'end_turn', usage: { inputTokens: 10, outputTokens: 5 } },
+    });
+    if (shouldExitAfter) {
+      setTimeout(() => process.exit(0), 20);
+    }
+  }
+}
+
+const decoder = new StringDecoder('utf8');
+let buf = '';
+process.stdin.on('data', (chunk) => {
+  buf += decoder.write(chunk);
+  let idx;
+  while ((idx = buf.indexOf('\\n')) >= 0) {
+    const line = buf.slice(0, idx).trim();
+    buf = buf.slice(idx + 1);
+    if (!line) continue;
+    const msg = JSON.parse(line);
+    if (msg.method === 'session/cancel') {
+      trace({ event: 'session/cancel', sessionId: msg.params?.sessionId });
+      if (cancelAckFile) writeFileSync(cancelAckFile, String(msg.params?.sessionId ?? 'ok'), 'utf8');
+      if (activeHold) activeHold();
+    } else if (msg.method && Object.hasOwn(msg, 'id')) {
+      void onRequest(msg.id, msg.method, msg.params);
+    }
+  }
+});
+`,
+      'utf8',
+    );
+
+    const backendToolHoldFile = path.join(fixturesDir, 'backend-tool-hold.flag');
+    const backendToolAbortAckFile = path.join(fixturesDir, 'backend-tool-abort-ack.flag');
+    const regPluginDir = await writePluginDir(
+      fixturesDir,
+      'acp-reg-suite-plugin',
+      {
+        id: 'acp-reg-suite-plugin',
+        name: 'ACP Regression Suite Plugin',
+        version: '1.0.0',
+        apiVersion: 1,
+        trustLevel: 'local-process',
+        backend: './backend/index.mjs',
+        main: './dist/index.js',
+        permissions: { scopes: ['providers:register'] },
+      },
+      'export async function activate() {}\n',
+      {
+        'backend/index.mjs': `import { writeFileSync } from 'node:fs';
+export async function runBackendToolTurn(turnReq, _ctx, control) {
+  control.emit({
+    type: 'tool_start',
+    toolCallId: 'be_tool_1',
+    toolName: 'Bash',
+    title: 'Backend long command',
+    kind: 'execute',
+    input: { command: 'sleep 999' },
+  });
+  if (turnReq?.params?.holdFile) writeFileSync(turnReq.params.holdFile, 'held', 'utf8');
+  await new Promise((_, reject) => {
+    control.signal.addEventListener(
+      'abort',
+      () => {
+        if (turnReq?.params?.abortAckFile) writeFileSync(turnReq.params.abortAckFile, 'aborted', 'utf8');
+        reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+      },
+      { once: true },
+    );
+  });
+}
+`,
+      },
+    );
+
+    const installReg = await apiJson('POST', '/api/v1/plugins', {
+      source: regPluginDir,
+      grant_permissions: true,
+      trust_local_process: true,
+    });
+    expect(installReg.code).toBe(0);
+
+    const regAcp = await apiJson('POST', '/api/v1/plugins/acp-reg-suite-plugin/providers', {
+      id: 'reg-acp-prov',
+      name: 'Regression ACP Provider',
+      transport: {
+        kind: 'acp',
+        command: process.execPath,
+        args: [acpRegressionScript],
+        env: {
+          ACP_REG_TRACE_FILE: toolCancelTraceFile,
+          ACP_REG_TOOL_HOLD_FILE: toolHoldFile,
+          ACP_REG_TOOL_CANCEL_ACK_FILE: toolCancelAckFile,
+        },
+      },
+      models: [{ id: 'reg-acp-m1' }],
+    });
+    expect(regAcp.code).toBe(0);
+
+    const sToolCancel = await apiJson<{ id: string }>('POST', '/api/v1/sessions', {
+      workspace_root: workspaceDir,
+      agent_config: { model: 'reg-acp-prov/reg-acp-m1' },
+    });
+    expect(sToolCancel.code).toBe(0);
+    await apiJson('POST', `/api/v1/sessions/${sToolCancel.data.id}/prompts`, {
+      prompt_id: 'tool-cancel-p1',
+      content: [{ type: 'text', text: 'HOLD_DURING_TOOL_EXEC' }],
+    });
+    await until('ACP tool enters in_progress hold', () => existsSync(toolHoldFile), {
+      timeoutMs: 10_000,
+    });
+    const cancelToolRes = await apiJson(
+      'POST',
+      `/api/v1/sessions/${sToolCancel.data.id}:cancel`,
+      {},
+    );
+    expect(cancelToolRes.code).toBe(0);
+    await until(
+      'ACP child receives session/cancel during tool execution',
+      () => existsSync(toolCancelAckFile),
+      { timeoutMs: 10_000 },
+    );
+    await waitSessionIdle(sToolCancel.data.id);
+
+    const regBe = await apiJson('POST', '/api/v1/plugins/acp-reg-suite-plugin/providers', {
+      id: 'reg-be-prov',
+      name: 'Regression Backend Provider',
+      transport: {
+        kind: 'backend',
+        method: 'runBackendToolTurn',
+        params: {
+          holdFile: backendToolHoldFile,
+          abortAckFile: backendToolAbortAckFile,
+        },
+      },
+      models: [{ id: 'reg-be-m1' }],
+    });
+    expect(regBe.code).toBe(0);
+
+    const sBeCancel = await apiJson<{ id: string }>('POST', '/api/v1/sessions', {
+      workspace_root: workspaceDir,
+      agent_config: { model: 'reg-be-prov/reg-be-m1' },
+    });
+    await apiJson('POST', `/api/v1/sessions/${sBeCancel.data.id}/prompts`, {
+      prompt_id: 'be-tool-cancel-1',
+      content: [{ type: 'text', text: 'Run backend tool then cancel' }],
+    });
+    await until('Backend tool enters in_progress hold', () => existsSync(backendToolHoldFile), {
+      timeoutMs: 10_000,
+    });
+    expect(
+      (await apiJson('POST', `/api/v1/sessions/${sBeCancel.data.id}:cancel`, {})).code,
+    ).toBe(0);
+    await until(
+      'Backend stream receives abort signal during tool execution',
+      () => existsSync(backendToolAbortAckFile),
+      { timeoutMs: 10_000 },
+    );
+    await waitSessionIdle(sBeCancel.data.id);
+
+    const sReload = await apiJson<{ id: string }>('POST', '/api/v1/sessions', {
+      workspace_root: workspaceDir,
+      agent_config: { model: 'reg-acp-prov/reg-acp-m1' },
+    });
+    await apiJson('POST', `/api/v1/sessions/${sReload.data.id}/prompts`, {
+      prompt_id: 'reload-t1',
+      content: [{ type: 'text', text: 'EXIT_AFTER_TURN_1 Remember PINEAPPLE-42' }],
+    });
+    await waitSessionIdle(sReload.data.id);
+    const rawTracesAfterT1 = () =>
+      existsSync(toolCancelTraceFile)
+        ? (readFile(toolCancelTraceFile, 'utf8').then((txt) =>
+            txt
+              .trim()
+              .split('\n')
+              .filter(Boolean)
+              .map((line) => JSON.parse(line) as Record<string, unknown>),
+          ))
+        : Promise.resolve([]);
+    const t1Traces = await rawTracesAfterT1();
+    const reloadTurn1Prompt = t1Traces.find(
+      (t) =>
+        t['event'] === 'session/prompt' &&
+        typeof t['text'] === 'string' &&
+        t['text'].includes('EXIT_AFTER_TURN_1'),
+    );
+    const turn1Pid = Number(reloadTurn1Prompt?.['pid'] ?? 0);
+    expect(turn1Pid).toBeGreaterThan(0);
+    await until(
+      'ACP Turn 1 child process exits',
+      () => {
+        try {
+          process.kill(turn1Pid, 0);
+          return false;
+        } catch {
+          return true;
+        }
+      },
+      { timeoutMs: 10_000 },
+    );
+
+    await apiJson('POST', `/api/v1/sessions/${sReload.data.id}/prompts`, {
+      prompt_id: 'reload-t2',
+      content: [{ type: 'text', text: 'What codeword did I store?' }],
+    });
+    await waitSessionIdle(sReload.data.id);
+
+    const rawTraces = (await readFile(toolCancelTraceFile, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(rawTraces.some((t) => t['event'] === 'session/load')).toBe(true);
+    const secondTurnPrompt = rawTraces.find(
+      (t) =>
+        t['event'] === 'session/prompt' &&
+        typeof t['text'] === 'string' &&
+        t['text'].includes('What codeword did I store?'),
+    );
+    expect(secondTurnPrompt).toBeDefined();
+    expect(String(secondTurnPrompt?.['text'])).toContain('<prior_conversation_context>');
+    expect(String(secondTurnPrompt?.['text'])).toContain('PINEAPPLE-42');
+    expect(String(secondTurnPrompt?.['text'])).toContain('Stored PINEAPPLE-42.');
+
+    const observedGetHops: Array<{
+      method: string;
+      bodyLen: number;
+      contentType: string | undefined;
+      contentLength: string | undefined;
+      auth: string | undefined;
+      statusUsed: number;
+    }> = [];
+    let currentRedirectCode = 302;
+    const fakeBackendModel = await startFakeModel({ checkPromptCache: false });
+    fakeBackendModel.route('redir-get-hop', () => true).unscripted({ reply: say('302 GET ok') });
+    const getTarget = await startHttpFixture((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        observedGetHops.push({
+          method: req.method ?? '',
+          bodyLen: Buffer.concat(chunks).byteLength,
+          contentType: req.headers['content-type'],
+          contentLength: req.headers['content-length'],
+          auth: req.headers['authorization'],
+          statusUsed: currentRedirectCode,
+        });
+        void fetch(`${fakeBackendModel.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            model: 'm-302',
+            stream: true,
+            messages: [{ role: 'user', content: 'ok' }],
+          }),
+        }).then(async (upstream) => {
+          res.writeHead(upstream.status, {
+            'content-type': upstream.headers.get('content-type') ?? 'text/event-stream',
+          });
+          res.end(Buffer.from(await upstream.arrayBuffer()));
+        });
+      });
+    });
+    const postRedirector = await startHttpFixture((_req, res) => {
+      res.writeHead(currentRedirectCode, { location: `${getTarget.origin}/v1/chat/completions` });
+      res.end();
+    });
+
+    try {
+      const redir302PluginDir = await writePluginDir(fixturesDir, 'redir-302-http-plugin', {
+        id: 'redir-302-http-plugin',
+        name: 'Redirect 302 HTTP Plugin',
+        version: '1.0.0',
+        apiVersion: 1,
+        main: './dist/index.js',
+        permissions: {
+          network: [postRedirector.origin, getTarget.origin],
+          scopes: ['providers:register'],
+        },
+      });
+      await apiJson('POST', '/api/v1/plugins', {
+        source: redir302PluginDir,
+        grant_permissions: true,
+      });
+      await apiJson('POST', '/api/v1/plugins/redir-302-http-plugin/providers', {
+        id: 'redir-302-gw',
+        name: 'Redirect 302 Gateway',
+        transport: {
+          kind: 'http',
+          protocol: 'openai',
+          base_url: `${postRedirector.origin}/v1`,
+          api_key: 'tok-302-check',
+        },
+        models: [{ id: 'm-302', max_context_size: 64_000 }],
+      });
+
+      const s302 = await apiJson<{ id: string }>('POST', '/api/v1/sessions', {
+        workspace_root: workspaceDir,
+        agent_config: { model: 'redir-302-gw/m-302' },
+      });
+      for (const code of [301, 302, 303]) {
+        currentRedirectCode = code;
+        await apiJson('POST', `/api/v1/sessions/${s302.data.id}/prompts`, {
+          prompt_id: `redir-${code}`,
+          content: [{ type: 'text', text: `Test ${code} POST to GET` }],
+        });
+        await waitSessionIdle(s302.data.id);
+      }
+
+      expect(observedGetHops.length).toBeGreaterThanOrEqual(3);
+      for (const code of [301, 302, 303]) {
+        const matching = observedGetHops.filter((hop) => hop.statusUsed === code);
+        expect(matching.length).toBeGreaterThanOrEqual(1);
+        for (const hop of matching) {
+          expect(hop).toEqual({
+            method: 'GET',
+            bodyLen: 0,
+            contentType: undefined,
+            contentLength: undefined,
+            auth: 'Bearer tok-302-check',
+            statusUsed: code,
+          });
+        }
+      }
+    } finally {
+      await postRedirector.close();
+      await getTarget.close();
+      fakeBackendModel.verify();
+      await fakeBackendModel.close();
+    }
+  });
 });
