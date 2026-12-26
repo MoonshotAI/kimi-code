@@ -3,6 +3,7 @@ import { useKimiI18n } from '../../../i18n';
 import type { AppSkillEntry } from '../../../core/api';
 import type { IconName } from '../../../ui/icons/icons';
 import { itemProjectLabel, matchesItemQuery } from '../plugins/itemUtils';
+import { isSkillShadowedByProject } from './useSkills';
 
 export interface SkillsPanelGroups {
   custom: AppSkillEntry[];
@@ -26,11 +27,41 @@ export interface SkillsPanelMenuItem {
   separatorBefore?: boolean;
 }
 
+export function skillOverrideHint(
+  entry: AppSkillEntry,
+  options: {
+    t: (key: string, params?: Record<string, unknown>) => string;
+    projectNameOf?: (projectId: string | undefined) => string | undefined;
+    enabledGlobalNames: ReadonlySet<string>;
+  },
+): string | undefined {
+  const override = entry.overriddenBy;
+  if (isSkillShadowedByProject(entry)) {
+    const projectId = override?.projectId;
+    const name = options.projectNameOf?.(projectId) ?? projectId ?? '';
+    return options.t('plugins.skills.shadowedByProject', { project: name });
+  }
+  if (override?.source === 'plugin') {
+    return options.t('plugins.skills.overriddenByPlugin', { name: override.plugin?.name ?? '' });
+  }
+  if (override?.source === 'builtin') return options.t('plugins.skills.overriddenByBuiltin');
+  if (override !== undefined) return options.t('plugins.skills.overriddenByGlobal');
+  if (
+    entry.source === 'custom' &&
+    entry.scope === 'project' &&
+    options.enabledGlobalNames.has(entry.name)
+  ) {
+    return options.t('plugins.skills.overridesGlobal');
+  }
+  return undefined;
+}
+
 export function useSkillsPanel(options: {
   search: () => string;
   groups: () => SkillsPanelGroups;
   customTitle: () => string | undefined;
   projectNameOf: () => ((projectId: string | undefined) => string | undefined) | undefined;
+  enabledGlobalNames: () => ReadonlySet<string>;
   canManagePlugin: () => ((entry: AppSkillEntry) => boolean) | undefined;
   onOpenDetails: (entry: AppSkillEntry) => void;
   onManagePlugin: (pluginId: string) => void;
@@ -66,18 +97,12 @@ export function useSkillsPanel(options: {
     return itemProjectLabel(entry, options.projectNameOf());
   }
 
-  function overriddenTooltip(entry: AppSkillEntry): string {
-    const override = entry.overriddenBy;
-    if (override === undefined) return '';
-    if (override.source === 'plugin') {
-      return t('plugins.skills.overriddenByPlugin', { name: override.plugin?.name ?? '' });
-    }
-    if (override.source === 'builtin') return t('plugins.skills.overriddenByBuiltin');
-    if (override.scope === 'project') {
-      const name = options.projectNameOf()?.(override.projectId) ?? override.projectId ?? '';
-      return t('plugins.skills.overriddenByProject', { name });
-    }
-    return t('plugins.skills.overriddenByGlobal');
+  function overrideHint(entry: AppSkillEntry): string | undefined {
+    return skillOverrideHint(entry, {
+      t,
+      projectNameOf: options.projectNameOf(),
+      enabledGlobalNames: options.enabledGlobalNames(),
+    });
   }
 
   function menuItems(entry: AppSkillEntry): SkillsPanelMenuItem[] {
@@ -110,7 +135,7 @@ export function useSkillsPanel(options: {
     emptyCustomText,
     searching,
     projectLabel,
-    overriddenTooltip,
+    overrideHint,
     menuItems,
     onMenuSelect,
   };

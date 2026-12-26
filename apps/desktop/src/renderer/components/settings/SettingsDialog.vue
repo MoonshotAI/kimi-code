@@ -266,7 +266,7 @@ defineExpose({ confirmDiscard });
                 tooltip-arrow
                 @click.stop="openExtensionsInMainWindow"
               >
-                <Icon name="arrow-up-right" size="sm" />
+                <Icon name="external-link" size="sm" />
               </IconButton>
             </div>
           </template>

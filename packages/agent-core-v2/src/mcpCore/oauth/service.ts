@@ -11,7 +11,11 @@ import type { ILogger as Logger } from '#/_base/log/log';
 import { abortable, createDeadlineAbortSignal } from '#/_base/utils/abort';
 import { ErrorCodes, Error2, isError2 } from '#/errors';
 
-import { startCallbackServer, type CallbackServer } from './callback-server';
+import {
+  OAuthCallbackDeniedError,
+  startCallbackServer,
+  type CallbackServer,
+} from './callback-server';
 import {
   META_SUFFIX,
   McpOAuthClientProvider,
@@ -61,6 +65,23 @@ export interface BeginAuthorizationResult {
 export class McpOAuthCallbackTimeout extends Error {
   constructor() {
     super('OAuth callback timed out');
+  }
+}
+
+export class McpOAuthCancelledError extends Error2 {
+  constructor(message = 'OAuth authorization was cancelled') {
+    super(ErrorCodes.MCP_OAUTH_FAILED, message, { details: { reason: 'cancelled' } });
+    this.name = 'McpOAuthCancelledError';
+  }
+}
+
+export class McpOAuthConfigError extends Error2 {
+  constructor(message: string, options?: { readonly cause?: unknown }) {
+    super(ErrorCodes.MCP_OAUTH_FAILED, message, {
+      details: { reason: 'config' },
+      cause: options?.cause,
+    });
+    this.name = 'McpOAuthConfigError';
   }
 }
 
@@ -621,9 +642,20 @@ export class McpOAuthService {
                 deadline === undefined ? waitSignal : AbortSignal.any([waitSignal, deadline.signal]),
               );
             } catch (error) {
+              const timedOut = deadline?.timedOut() === true;
+              if (
+                !timedOut &&
+                (waiter.signal.aborted ||
+                  (controller.signal.aborted && !this.shuttingDown) ||
+                  error instanceof OAuthCallbackDeniedError)
+              ) {
+                throw new McpOAuthCancelledError(
+                  error instanceof Error ? error.message : String(error),
+                );
+              }
               throw wrapAuthError(
                 `OAuth flow for "${serverName}" failed`,
-                deadline?.timedOut() ? new McpOAuthCallbackTimeout() : error,
+                timedOut ? new McpOAuthCallbackTimeout() : error,
               );
             } finally {
               deadline?.clear();
@@ -838,14 +870,20 @@ function isConcurrentGrant(tokens: StoredMcpOAuthTokens, now: number, connectedA
   return connectedAt === undefined || tokens.obtained_at >= connectedAt;
 }
 
+const MISSING_CLIENT_CONFIG_PATTERNS = [
+  'does not support dynamic client registration',
+  'OAuth client information must be saveable for dynamic registration',
+  'Existing OAuth client information is required',
+  'requires a client_secret',
+] as const;
+
 function wrapAuthError(prefix: string, error: unknown): Error2 {
   if (isError2(error)) {
     return error;
   }
-  if (error instanceof Error) {
-    return new Error2(ErrorCodes.MCP_OAUTH_FAILED, `${prefix}: ${error.message}`, {
-      cause: error,
-    });
+  const message = error instanceof Error ? error.message : String(error);
+  if (MISSING_CLIENT_CONFIG_PATTERNS.some((pattern) => message.includes(pattern))) {
+    return new McpOAuthConfigError(`${prefix}: ${message}`, { cause: error });
   }
-  return new Error2(ErrorCodes.MCP_OAUTH_FAILED, `${prefix}: ${String(error)}`, { cause: error });
+  return new Error2(ErrorCodes.MCP_OAUTH_FAILED, `${prefix}: ${message}`, { cause: error });
 }

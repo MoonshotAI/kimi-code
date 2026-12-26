@@ -51,7 +51,40 @@ const titleParts = computed(() => splitHighlightParts(props.title, props.highlig
     ]"
   >
     <div class="ext-item__summary" :class="{ 'ext-row-hover': hoverable }">
+      <div
+        v-if="$slots['title-action']"
+        class="ext-item__main ext-item__main--composite"
+        :class="{ 'ext-item__main--clickable': clickable }"
+      >
+        <button
+          v-if="clickable"
+          type="button"
+          class="ext-item__hit"
+          :aria-label="title"
+          :data-plugin-row="rowId"
+          @click="emit('select')"
+        />
+        <ItemIcon :src="iconUrl" :icon="icon" :size="iconSize" />
+        <span class="ext-item__text">
+          <span class="ext-item__title">
+            <span class="ext-item__name" :class="{ 'ext-item__name--wrap': wrapTitle }">
+              <template v-for="(part, index) in titleParts" :key="index">
+                <span v-if="part.match" class="ext-item__match">{{ part.text }}</span>
+                <template v-else>{{ part.text }}</template>
+              </template>
+            </span>
+            <slot name="badge" />
+            <span class="ext-item__title-action" @click.stop>
+              <slot name="title-action" />
+            </span>
+          </span>
+          <slot name="detail">
+            <span v-if="description" class="ext-item__desc">{{ description }}</span>
+          </slot>
+        </span>
+      </div>
       <component
+        v-else
         :is="clickable ? 'button' : 'div'"
         :type="clickable ? 'button' : undefined"
         class="ext-item__main"
@@ -93,6 +126,34 @@ const titleParts = computed(() => splitHighlightParts(props.title, props.highlig
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+.ext-item__main--composite {
+  position: relative;
+}
+
+.ext-item__hit {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  cursor: pointer;
+}
+
+.ext-item__hit:focus-visible {
+  outline: none;
+  box-shadow: var(--p-focus-ring);
+}
+
+.ext-item__title-action {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  margin-left: calc(-1 * var(--space-1));
 }
 
 .ext-item__main {

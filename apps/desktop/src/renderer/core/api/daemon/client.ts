@@ -48,6 +48,7 @@ import type {
   AppMcpEntryConfig,
   AppMcpEntryContent,
   AppMcpParseResult,
+  AppMcpTestResult,
   AppMcpServerLocator,
   AppExportedPluginPackage,
   AppPluginCapabilities,
@@ -309,6 +310,7 @@ import type {
   WireMcpEntry,
   WireMcpEntryContent,
   WireMcpParseResult,
+  WireMcpTestResult,
   WireMcpServerAuthInspection,
   WireManagedWorkspacesResult,
   WireModel,
@@ -2117,6 +2119,24 @@ export class DaemonKimiWebApi implements KimiWebApi {
   async parseMcpEntries(text: string, options?: ReadRequestOptions): Promise<AppMcpParseResult> {
     const data = await this.http.post<WireMcpParseResult>('/mcp/entries:parse', { text }, { ...options, sensitive: true });
     return toAppMcpParseResult(data);
+  }
+
+  async testMcpEntry(
+    name: string,
+    entry: AppMcpEntryConfig,
+    target: AppMcpEditTarget = { scope: 'global' },
+    options?: ReadRequestOptions,
+  ): Promise<AppMcpTestResult> {
+    const data = await this.http.post<WireMcpTestResult>('/mcp/entries:test', {
+      name,
+      entry,
+      ...(target.scope === 'project' ? { project_id: target.projectId } : {}),
+    }, { ...options, sensitive: true });
+    return {
+      status: data.status,
+      message: data.message,
+      ...(data.tool_count === undefined ? {} : { toolCount: data.tool_count }),
+    };
   }
 
   async saveMcpEntries(

@@ -23,13 +23,13 @@ import {
   trackExtensionManageCustomAddView,
   trackExtensionManageDetailViewed,
   skillEntryKey,
+  skillOverrideHint,
   usePluginCapabilityGuides,
   usePluginDetails,
   isCustomMarketplaceTab,
   type CustomMarketplaceTabKey,
   usePluginRowStates,
   showSuccessToast,
-  shouldOpenMcpAfterInstall,
   useExtensionsPageData,
   type InstalledKindTab,
   usePluginsSearch,
@@ -45,9 +45,7 @@ import {
   requestPluginDetailsFocus,
   useKimiConnection,
 } from '../../client/composables';
-import { workspacesStore } from '../../client/stores';
 import ConfirmDialog from '../dialogs/ConfirmDialog.vue';
-import { shortenHomePath } from '../worktree/sessionDirectoryDisplay';
 import AddMenu from './AddMenu.vue';
 import ListState from './ListState.vue';
 import SearchField from './SearchField.vue';
@@ -96,13 +94,22 @@ const { refreshAuthorizations, attentionFor } = usePluginRowStates(installedRows
 
 const skills = useSkills({ locale });
 const mcp = useMcpEntries();
-const { workspacesView } = useWorkspaceViews();
+const { workspacesView, visibleWorkspace } = useWorkspaceViews();
 const localProjects = computed(() =>
   workspacesView.value
     .filter((workspace) => workspace.hostId === undefined)
     .map((workspace) => ({ id: workspace.id, name: workspace.name })),
 );
 const projectNameById = computed(() => new Map(localProjects.value.map((project) => [project.id, project.name])));
+const projectNameOf = (id: string | undefined): string | undefined =>
+  id !== undefined ? projectNameById.value.get(id) : undefined;
+const currentProject = computed(() => {
+  const workspace = visibleWorkspace.value;
+  return workspace !== null && workspace.hostId === undefined
+    ? { id: workspace.id, name: workspace.name }
+    : null;
+});
+const currentProjectId = computed(() => currentProject.value?.id ?? null);
 
 const pageRef = ref<HTMLElement | null>(null);
 const scrolling = ref(false);
@@ -143,6 +150,7 @@ const {
   skills,
   mcp,
   localProjects,
+  currentProjectId,
   refreshAuthorizations,
   connectEvents: connectEventsIfNeeded,
 });
@@ -157,7 +165,13 @@ const {
   onDelete: onMcpDelete,
   onAuthorized: onMcpAuthorized,
   onSaved: onMcpSaved,
-} = useMcpPanelActions({ mcp, mcpProjectId });
+} = useMcpPanelActions({ mcp, mcpProjectId, currentProjectId });
+
+const mcpProjectScope = computed(() =>
+  currentProject.value === null
+    ? null
+    : { name: currentProject.value.name, serverNames: mcp.projectServerNames.value },
+);
 
 const { selectedRow, openDetails, closeDetails, clearDetails } = usePluginDetails({
   activeView: topTab,
@@ -393,7 +407,6 @@ const {
   skills,
   selectedSkillKey,
   projectNameById,
-  formatPath: (path) => shortenHomePath(path, workspacesStore().fsHome),
 });
 
 const {
@@ -584,13 +597,6 @@ function onPluginAdded(name: string): void {
   if (topTab.value !== 'installed') selectTopTab('installed');
   showSuccessToast(t('plugins.installSucceeded', { name }));
 }
-
-function onPluginInstalledInView(row: PluginViewModel): void {
-  onPluginInstalled(row);
-  if (topTab.value === 'installed' || !shouldOpenMcpAfterInstall(row, state.installed)) return;
-  clearDetails();
-  showInstalledTab('mcp');
-}
 </script>
 
 <template>
@@ -633,14 +639,15 @@ function onPluginInstalledInView(row: PluginViewModel): void {
             :row="selectedRow"
             :source-view="topTab"
             :cu-permission-waiting="cuPermissionWaiting"
-            @installed="onPluginInstalledInView"
+            @installed="onPluginInstalled"
             @open-webbridge-guide="openWebBridgeGuide('detail')"
             @request-cu-permissions="guides.requestCuPermissionsFromDetail"
           />
           <SkillDetailsView
             v-else-if="selectedSkill"
             :skill="selectedSkill"
-            :project-name="selectedSkill.projectId !== undefined ? projectNameById.get(selectedSkill.projectId) : undefined"
+            :project-name="projectNameOf(selectedSkill.projectId)"
+            :override-hint="skillOverrideHint(selectedSkill, { t, projectNameOf, enabledGlobalNames: skills.enabledGlobalNames.value })"
             :busy="selectedSkill.path !== undefined && skills.busy[selectedSkill.path] === true"
             :list-files="skills.listFiles"
             :read-file="skills.readFile"
@@ -862,7 +869,7 @@ function onPluginInstalledInView(row: PluginViewModel): void {
               :catalog-unavailable="topTab === 'marketplace' && (state.catalogError !== null || state.capabilitiesLoadFailed)"
               :attention-for="attentionFor"
               @details="openPluginDetails"
-              @installed="onPluginInstalledInView"
+              @installed="onPluginInstalled"
             />
             <InstalledPlugins
               v-else
@@ -885,14 +892,15 @@ function onPluginInstalledInView(row: PluginViewModel): void {
             :error-kind="skills.errorKind.value"
             :busy="skills.busy"
             :custom-title="skillsProjectName"
-            :project-name-of="(id) => (id !== undefined ? projectNameById.get(id) : undefined)"
+            :project-name-of="projectNameOf"
+            :enabled-global-names="skills.enabledGlobalNames.value"
             :can-manage-plugin="(entry) => entry.plugin !== undefined && skills.isPluginInstalled(entry.plugin.id) !== undefined"
             :expansion="skillsExpansion"
             @open-details="openSkillDetails"
             @toggle="onSkillToggle"
             @delete="openSkillDelete"
             @manage-plugin="openPluginById"
-            @retry="skills.refresh(skillsProjectId)"
+            @retry="skills.refresh(skillsProjectId, currentProjectId)"
           />
 
           <McpPanel
@@ -905,7 +913,10 @@ function onPluginInstalledInView(row: PluginViewModel): void {
             :error-kind="mcp.errorKind.value"
             :busy="mcp.busy"
             :project-id="mcpProjectId"
-            :project-name-of="(id) => (id !== undefined ? projectNameById.get(id) : undefined)"
+            :project-name-of="projectNameOf"
+            :enabled-global-names="mcp.enabledGlobalNames.value"
+            :enabled-project-names="mcp.enabledProjectNames.value"
+            :shadow-project-id="mcp.shadowProjectId.value"
             :expansion="mcpExpansion"
             @edit="openEditMcp"
             @toggle="onMcpToggle"
@@ -928,6 +939,8 @@ function onPluginInstalledInView(row: PluginViewModel): void {
     <McpEntryDialog
       :open="mcpDialogOpen"
       :entry="editingMcpEntry"
+      :global-entries="mcp.globalCustomEntries.value"
+      :project-scope="mcpProjectScope"
       :delete-busy="editingMcpEntry !== null && mcp.busy[mcpEntryKey(editingMcpEntry)] === true"
       @close="mcpDialogOpen = false"
       @saved="onMcpSaved"

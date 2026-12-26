@@ -3,7 +3,8 @@ import { useKimiI18n } from '../../../i18n';
 import type { AppMcpEntry, AppMcpEntryTransport } from '../../../core/api';
 import { customMcpAuthStateKey, type McpAuthorizationTarget, type McpAuthorizationViewState, type useMcpAuthorization } from './useMcpAuthorization';
 import { mcpEntryKey, mcpTargetOf } from './useMcpEntries';
-import { isMcpAuthAuthorized, isMcpAuthCancellable, isMcpAuthVisible } from './mcpAuthPresentation';
+import { mcpTransportLabel } from './mcpPresentation';
+import { isMcpAuthAuthorized, isMcpAuthCancellable, isMcpAuthVisible, type McpAuthErrorKind } from './mcpAuthPresentation';
 import { useMcpAuthFlow, type McpAuthOutcome } from './useMcpAuthFlow';
 import { itemProjectLabel, matchesItemQuery } from '../plugins/itemUtils';
 import { useDeleteConfirm } from '../plugins/useDeleteConfirm';
@@ -41,11 +42,19 @@ export function useMcpPanel(options: {
   busy: () => Record<string, boolean> | undefined;
   projectId: () => string | null;
   projectNameOf: () => ((projectId: string | undefined) => string | undefined) | undefined;
+  enabledGlobalNames: () => ReadonlySet<string>;
+  enabledProjectNames: () => ReadonlySet<string>;
+  shadowProjectId: () => string | null;
   authorization: ReturnType<typeof useMcpAuthorization>;
   onEdit: (entry: AppMcpEntry) => void;
   onDelete: (entry: AppMcpEntry) => void;
   onManagePlugin: (pluginId: string) => void;
-  onAuthorized: (entry: AppMcpEntry, result: 'success' | 'cancelled' | 'failed', error: string | undefined) => void;
+  onAuthorized: (
+    entry: AppMcpEntry,
+    result: 'success' | 'cancelled' | 'failed',
+    error: string | undefined,
+    errorKind: McpAuthErrorKind | undefined,
+  ) => void;
 }) {
   const { t } = useKimiI18n();
   const { states } = options.authorization;
@@ -81,13 +90,24 @@ export function useMcpPanel(options: {
   }
 
   function transportLabel(transport: AppMcpEntryTransport): string {
-    if (transport === 'stdio') return t('plugins.mcp.transportStdio');
-    if (transport === 'sse') return t('plugins.mcp.transportSse');
-    return t('plugins.mcp.transportHttp');
+    return mcpTransportLabel(transport, t);
   }
 
   function projectLabel(entry: AppMcpEntry): string {
     return itemProjectLabel(entry, options.projectNameOf());
+  }
+
+  function overrideHint(entry: AppMcpEntry): string | undefined {
+    if (entry.source !== 'custom' || entry.overriddenBy !== undefined) return undefined;
+    if (entry.scope === 'global' && options.enabledProjectNames().has(entry.name)) {
+      const projectId = options.shadowProjectId();
+      const name = (projectId === null ? undefined : options.projectNameOf()?.(projectId)) ?? projectId ?? '';
+      return t('plugins.mcp.shadowedByProject', { project: name });
+    }
+    if (entry.scope === 'project' && options.enabledGlobalNames().has(entry.name)) {
+      return t('plugins.mcp.overridesGlobal');
+    }
+    return undefined;
   }
 
   function authStateKeyOf(entry: AppMcpEntry): string {
@@ -143,8 +163,6 @@ export function useMcpPanel(options: {
     }
     if (canResetAuth(entry)) {
       items.push({ key: 'reset-auth', label: t('plugins.cancelAuthorization'), icon: 'log-out', danger: true });
-    } else if (isMcpAuthCancellable(authState(entry))) {
-      items.push({ key: 'cancel-auth', label: t('plugins.cancelAuthorization'), icon: 'log-out', danger: true });
     }
     if (custom) {
       items.push({ key: 'delete', label: t('plugins.delete'), icon: 'trash', danger: true });
@@ -166,11 +184,11 @@ export function useMcpPanel(options: {
   const authFlow = useMcpAuthFlow({
     authorization: options.authorization,
     requireIdle: false,
-    onSettled: ({ outcome, error }) => {
+    onSettled: ({ outcome, error, errorKind }) => {
       const entry = pendingAuthEntry.value;
       if (entry === null) return;
       pendingAuthEntry.value = null;
-      options.onAuthorized(entry, OUTCOME_RESULT[outcome], error);
+      options.onAuthorized(entry, OUTCOME_RESULT[outcome], error, errorKind);
     },
   });
 
@@ -200,6 +218,20 @@ export function useMcpPanel(options: {
     close: closeDelete,
   } = useDeleteConfirm<AppMcpEntry>((entry) => options.busy()?.[mcpEntryKey(entry)] === true);
 
+  function canCancelAuth(entry: AppMcpEntry): boolean {
+    return isMcpAuthCancellable(authState(entry));
+  }
+
+  function waitingAuthorizationUrl(entry: AppMcpEntry): string | undefined {
+    const state = authState(entry);
+    return state?.phase === 'waiting' ? state.authorizationUrl : undefined;
+  }
+
+  function openAuthorizationLink(entry: AppMcpEntry): void {
+    const url = waitingAuthorizationUrl(entry);
+    if (url !== undefined) window.open(url, '_blank', 'noopener,noreferrer');
+  }
+
   function cancelAuth(entry: AppMcpEntry): void {
     void authFlow.cancel(authStateKeyOf(entry));
   }
@@ -208,7 +240,6 @@ export function useMcpPanel(options: {
     if (key === 'edit') options.onEdit(entry);
     if (key === 'delete') openDelete(entry);
     if (key === 'reset-auth') resetTarget.value = entry;
-    if (key === 'cancel-auth') cancelAuth(entry);
     if (key === 'manage-plugin' && entry.plugin !== undefined) options.onManagePlugin(entry.plugin.id);
   }
 
@@ -220,9 +251,14 @@ export function useMcpPanel(options: {
     displayName,
     transportLabel,
     projectLabel,
+    overrideHint,
     authState,
     authVisible,
     isMcpAuthAuthorized,
+    canCancelAuth,
+    waitingAuthorizationUrl,
+    openAuthorizationLink,
+    cancelAuth,
     menuItems,
     hasActions,
     onRowSelect,

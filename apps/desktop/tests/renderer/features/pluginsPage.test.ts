@@ -13,6 +13,7 @@ import {
   requestMarketplaceFocus,
   requestPluginDetailsFocus,
   requestPluginsInstalledListFocus,
+  useExtensionsNavigation,
   usePlugins,
   useSkills,
   useMcpAuthorization,
@@ -475,7 +476,7 @@ describe('ExtensionsView', () => {
 
     const pluginRow = host.querySelector<HTMLElement>('[data-plugin-row="acme-org"]')!;
     const managedRow = pluginRow.closest<HTMLElement>('.ext-item')!;
-    expect(pluginRow.textContent).toContain('Enterprise');
+    expect([...managedRow.querySelectorAll('.ext-tag')].map((tag) => tag.textContent?.trim())).toEqual(['Enterprise']);
     expect(host.querySelector('[data-origin="managed"]')?.contains(pluginRow)).toBe(true);
     const sectionTitles = [...host.querySelectorAll<HTMLElement>('.pp-installed-section')]
       .filter((section) => section.style.display !== 'none')
@@ -492,7 +493,9 @@ describe('ExtensionsView', () => {
       .click();
     await settle();
     expect(host.querySelector('.plugin-details')?.textContent).toContain('Acme Org');
-    expect(host.querySelector('.plugin-details')?.textContent).toContain('Enterprise');
+    expect(
+      [...host.querySelectorAll('.plugin-details__name-line .ui-badge')].map((badge) => badge.textContent?.trim()),
+    ).toEqual(['Enterprise']);
     expect(host.querySelector('.plugin-details__tagline')?.textContent?.trim()).toBe('Organization standards');
     const detailsToggle = host.querySelector<HTMLButtonElement>('.plugin-details .plugin-actions [role="switch"]');
     expect(detailsToggle?.disabled).toBe(true);
@@ -1483,8 +1486,12 @@ describe('ExtensionsView', () => {
     await settle();
 
     const brokenRow = host.querySelector<HTMLElement>('[data-plugin-row="broken-scripts"]')!.closest('.ext-item')!;
-    const brokenIcon = brokenRow.querySelector<HTMLElement>('.plugin-actions__broken-icon')!;
-    expect(brokenIcon.getAttribute('aria-label')).toBe('插件文件已损坏，无法使用。需要重新安装或修复插件');
+    const title = brokenRow.querySelector<HTMLElement>('.ext-item__title')!;
+    expect(title.children[0]?.classList.contains('ext-item__name')).toBe(true);
+    const brokenIcon = title.children[1]?.querySelector<HTMLElement>('.plugin-broken-badge');
+    expect(brokenIcon?.getAttribute('role')).toBe('img');
+    expect(brokenIcon?.getAttribute('tabindex')).toBe('0');
+    expect(brokenIcon?.getAttribute('aria-label')).toBe('插件文件已损坏，无法使用。需要重新安装或修复插件');
     const rowSwitch = brokenRow.querySelector<HTMLButtonElement>('[role="switch"]')!;
     expect(rowSwitch.getAttribute('aria-checked')).toBe('false');
     expect(rowSwitch.disabled).toBe(true);
@@ -1493,7 +1500,10 @@ describe('ExtensionsView', () => {
     host.querySelector<HTMLButtonElement>('[data-plugin-row="broken-scripts"]')!.click();
     await settle();
     expect(host.querySelector('.plugin-details__path')?.textContent).toBe('~/code/my-scripts');
-    expect(host.querySelector('.plugin-details .plugin-actions__broken-icon')).not.toBeNull();
+    const detailNameLine = host.querySelector<HTMLElement>('.plugin-details__name-line')!;
+    expect(detailNameLine.children[0]?.classList.contains('plugin-details__name')).toBe(true);
+    expect(detailNameLine.children[1]?.querySelector('.plugin-broken-badge')?.getAttribute('aria-label'))
+      .toBe('插件文件已损坏，无法使用。需要重新安装或修复插件');
     const detailSwitch = host.querySelector<HTMLButtonElement>('.plugin-details [role="switch"]')!;
     expect(detailSwitch.getAttribute('aria-checked')).toBe('false');
     expect(detailSwitch.disabled).toBe(true);
@@ -2948,7 +2958,12 @@ describe('ExtensionsView', () => {
       mcpServers: [{ name: 'vercel', runtimeName: 'plugin-vercel:vercel', enabled: true, transport: 'http' }],
     });
     vi.mocked(authorization.authorize).mockImplementationOnce(async () => {
-      authorization.states['plugin-vercel:vercel'] = { status: 'oauth-required', phase: 'idle', error: 'oauth down' };
+      authorization.states['plugin-vercel:vercel'] = {
+        status: 'oauth-required',
+        phase: 'idle',
+        error: 'Incompatible auth server: does not support dynamic client registration',
+        errorKind: 'config',
+      };
     });
 
     clickButton('已安装');
@@ -2970,7 +2985,7 @@ describe('ExtensionsView', () => {
     const failureToast = fakes.toast.mock.calls.find(([options]) => options.title === '授权失败，请检查 MCP 配置中的认证信息')?.[0];
     failureToast?.actions?.[0]?.onClick({ dismiss: vi.fn() });
     await settle();
-    expect(fakes.copyText).toHaveBeenCalledWith('oauth down');
+    expect(fakes.copyText).toHaveBeenCalledWith('Incompatible auth server: does not support dynamic client registration');
     expect(fakes.toast).toHaveBeenLastCalledWith(expect.objectContaining({ variant: 'success', title: '已复制' }), undefined);
     expect(host.querySelector('.ext-item__title .ext-status-badge--warning')?.textContent?.trim()).toBe('待授权');
     expect(host.querySelector('.ext-item__actions button')?.textContent?.trim()).toBe('授权');
@@ -3670,6 +3685,25 @@ describe('ExtensionsView', () => {
     expect(fakes.track).toHaveBeenCalledWith('extension_manage_tab_switched', { level: 'primary', target_tab: 'market' });
   });
 
+  it('lands on the installed tab when opened with a requested tab and keeps the current tab otherwise', async () => {
+    await mountPanel('zh');
+    const selectedTab = () => host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim();
+    expect(selectedTab()).toBe('市场');
+
+    const { openExtensions } = useExtensionsNavigation();
+    openExtensions({ tab: 'installed' });
+    await settle();
+    expect(selectedTab()).toBe('已安装');
+
+    host.querySelector<HTMLButtonElement>('.ext-page-tab')!.click();
+    await settle();
+    expect(selectedTab()).toBe('市场');
+
+    openExtensions();
+    await settle();
+    expect(selectedTab()).toBe('市场');
+  });
+
   it('shows needs-auth before needs-config on installed rows and starts OAuth from the row action', async () => {
     fakes.isMacosDesktop = true;
     rowData.push(row('github', {
@@ -3835,7 +3869,7 @@ describe('ExtensionsView', () => {
       expect.objectContaining({ variant: 'success', title: '已重新安装 Demo' }),
       undefined,
     );
-    expect(item.querySelector('.plugin-actions__broken-icon')).toBeNull();
+    expect(item.querySelector('.plugin-broken-badge')).toBeNull();
   });
 
   it('offers repair for a capability plugin whose local app is missing, ahead of update', async () => {

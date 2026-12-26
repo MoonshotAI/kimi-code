@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { computed, createApp, h, nextTick, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../../src/renderer/i18n';
@@ -14,7 +16,8 @@ const fakes = vi.hoisted(() => ({
   workspaces: [
     { id: 'p-1', name: 'KC 项目 1', root: '/work/kimi-code' },
     { id: 'p-ssh', name: 'remote-box', root: '/srv/app', hostId: 'ssh-1' },
-  ],
+  ] as { id: string; name: string; root: string; hostId?: string }[],
+  activeWorkspaceId: null as string | null,
   track: vi.fn(),
   toast: vi.fn(),
 }));
@@ -24,7 +27,10 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
   return {
     ...actual,
     useKimiConnection: () => ({ connectEventsIfNeeded: vi.fn() }),
-    useWorkspaceViews: () => ({ workspacesView: computed(() => fakes.workspaces) }),
+    useWorkspaceViews: () => ({
+      workspacesView: computed(() => fakes.workspaces),
+      visibleWorkspace: computed(() => fakes.workspaces.find((item) => item.id === fakes.activeWorkspaceId) ?? null),
+    }),
   };
 });
 
@@ -59,6 +65,7 @@ const apiMock = {
   listMcpEntries: vi.fn(),
   readMcpEntry: vi.fn(),
   parseMcpEntries: vi.fn(),
+  testMcpEntry: vi.fn(),
   saveMcpEntries: vi.fn(),
   setMcpEntryEnabled: vi.fn(),
   deleteMcpEntry: vi.fn(),
@@ -176,6 +183,27 @@ function dialogButton(label: string): HTMLButtonElement {
   return button!;
 }
 
+function testBanner(): HTMLElement {
+  const banner = dialog()?.querySelector<HTMLElement>('.mcp-form__test-result');
+  expect(banner).toBeDefined();
+  return banner!;
+}
+
+function serverRows(): HTMLElement[] {
+  return [...(dialog()?.querySelectorAll<HTMLElement>('.mcp-form__server-row') ?? [])];
+}
+
+function reasonLines(): string[] {
+  return [...testBanner().querySelectorAll<HTMLElement>('.mcp-form__test-reason')]
+    .map((item) => item.textContent?.trim() ?? '');
+}
+
+function serversJson(names: readonly string[]): string {
+  return JSON.stringify({
+    mcpServers: Object.fromEntries(names.map((name) => [name, { url: `https://${name}.example.com/mcp` }])),
+  });
+}
+
 async function openAddMcpDialog(): Promise<void> {
   host.querySelector<HTMLButtonElement>('.ext-add-btn')!.click();
   await settle();
@@ -184,6 +212,28 @@ async function openAddMcpDialog(): Promise<void> {
 async function refreshMcpTab(): Promise<void> {
   host.querySelector<HTMLButtonElement>('.ext-header__refresh')!.click();
   await settle();
+}
+
+async function chooseFirstProjectScope(): Promise<void> {
+  host.querySelector<HTMLButtonElement>('.ext-scope__trigger')!.click();
+  await settle();
+  [...document.body.querySelectorAll<HTMLElement>('.ext-scope__menu .ui-menu-item')][1]!.click();
+  await settle();
+  [...document.body.querySelectorAll<HTMLElement>('.ext-scope__submenu .ui-menu-item')][0]!.click();
+  await settle();
+}
+
+async function readTooltip(element: HTMLElement): Promise<string | undefined> {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+  try {
+    document.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 10, clientY: 10 }));
+    element.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 24, clientY: 18 }));
+    vi.advanceTimersByTime(200);
+  } finally {
+    vi.useRealTimers();
+  }
+  await settle();
+  return document.querySelector('.ui-tip__bubble')?.textContent ?? undefined;
 }
 
 async function typeJson(value: string): Promise<void> {
@@ -205,6 +255,7 @@ beforeEach(() => {
     }
   });
   vi.clearAllMocks();
+  fakes.activeWorkspaceId = null;
   vi.stubGlobal('ResizeObserver', class {
     observe(): void {}
     unobserve(): void {}
@@ -277,6 +328,7 @@ beforeEach(() => {
     return { servers, errors: [] };
   });
   apiMock.saveMcpEntries.mockResolvedValue([entry({ name: 'pg' })]);
+  apiMock.testMcpEntry.mockResolvedValue({ status: 'connected', message: 'Connected to MCP server with 2 tools', toolCount: 2 });
 
   host = document.createElement('div');
   document.body.append(host);
@@ -360,14 +412,9 @@ describe('ExtensionsView MCP tab', () => {
     await openMcpTab();
     apiMock.listMcpEntries.mockClear();
 
-    host.querySelector<HTMLButtonElement>('.ext-scope__trigger')!.click();
-    await settle();
-    [...document.body.querySelectorAll<HTMLElement>('.ext-scope__menu .ui-menu-item')][1]!.click();
-    await settle();
-    [...document.body.querySelectorAll<HTMLElement>('.ext-scope__submenu .ui-menu-item')][0]!.click();
-    await settle();
+    await chooseFirstProjectScope();
 
-    expect(apiMock.listMcpEntries).toHaveBeenCalledWith({ sources: ['custom'], scopes: ['project'], projectId: 'p-1' });
+    expect(apiMock.listMcpEntries).toHaveBeenCalledWith({ sources: ['custom'], scopes: ['project', 'global'], projectId: 'p-1' });
     expect(group('custom')?.querySelector('.ext-group-title')?.textContent?.trim()).toBe('自定义服务器');
     expect(group('custom')?.textContent).toContain('proj-pg');
     expect(group('custom')?.textContent).not.toContain('linear');
@@ -412,7 +459,7 @@ describe('ExtensionsView MCP tab', () => {
     expect(rowByTitle('pg').querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('false');
   });
 
-  it('marks a custom server overridden by a managed server and disables its switch while keeping the menu', async () => {
+  it('marks a custom server overridden by an enterprise server, hides its switch, and keeps the menu', async () => {
     apiMock.listMcpEntries.mockImplementation(async (query?: AppMcpEntriesQuery) =>
       query?.sources?.includes('custom')
         ? [entry({ name: 'pg', overriddenBy: { source: 'managed' } })]
@@ -422,13 +469,14 @@ describe('ExtensionsView MCP tab', () => {
     await openMcpTab();
 
     const customRow = group('custom')!.querySelector<HTMLElement>('.ext-item')!;
-    expect(customRow.querySelector('.ext-status-badge--muted')?.textContent).toContain('已被覆盖');
-    const toggle = customRow.querySelector<HTMLButtonElement>('[role="switch"]')!;
-    expect(toggle.getAttribute('aria-checked')).toBe('false');
-    expect(toggle.disabled).toBe(true);
-    toggle.click();
-    await settle();
-    expect(apiMock.setMcpEntryEnabled).not.toHaveBeenCalled();
+    const badge = customRow.querySelector<HTMLElement>('.ext-status-badge--muted')!;
+    expect(badge.textContent).toContain('已被覆盖');
+    expect(
+      [...customRow.querySelectorAll<HTMLButtonElement>('.ext-item__actions button')]
+        .map((item) => item.getAttribute('aria-label')),
+    ).toEqual(['更多操作']);
+
+    expect(await readTooltip(badge)).toBe('当前生效的是企业版本');
 
     customRow.querySelector<HTMLButtonElement>('[aria-label="更多操作"]')!.click();
     await settle();
@@ -456,8 +504,17 @@ describe('ExtensionsView MCP tab', () => {
       .click();
     await settle();
     expect(apiMock.beginMcpAuth).toHaveBeenCalledWith({ source: 'plugin', pluginId: 'acme', serverName: 'tools' });
-    expect(rowByTitle('tools').querySelector('.ext-status-badge--muted')?.textContent).toContain('等待授权');
-    expect(actionButtons('tools')).toEqual(['打开授权链接']);
+    const waitingRow = rowByTitle('tools');
+    expect(waitingRow.querySelector('.ext-item__title .ext-status-badge--muted')?.textContent).toContain('等待授权');
+    expect(waitingRow.querySelector('.ext-item__desc')?.textContent).toContain('Acme 内部工具服务');
+    const openLink = waitingRow.querySelector<HTMLButtonElement>('.ext-item__title .ext-item__title-action button[aria-label="打开授权链接"]')!;
+    expect(openLink).not.toBeNull();
+    const externalLinkPath = /d="([^"]+)"/.exec(getIcon('external-link')?.svg ?? '')?.[1];
+    expect(externalLinkPath).toBeTruthy();
+    expect(openLink.innerHTML).toContain(externalLinkPath!);
+    expect(actionButtons('tools')).toEqual(['取消授权']);
+    openLink.click();
+    expect(window.open).toHaveBeenCalledWith('https://auth.example.com/authorize', '_blank', 'noopener,noreferrer');
 
     authByName = { linear: 'oauth-authorized', 'plugin-acme:tools': 'oauth-required' };
     apiMock.getMcpAuthStatuses.mockImplementation(async () =>
@@ -545,7 +602,7 @@ describe('ExtensionsView MCP tab', () => {
     expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('市场');
   });
 
-  it('opens the MCP tab after installing a marketplace plugin that provides MCP servers', async () => {
+  it('stays on the marketplace with the search intact after installing a plugin that provides MCP servers', async () => {
     apiMock.listPluginMarketplace.mockResolvedValue([
       {
         id: 'supabase',
@@ -575,18 +632,26 @@ describe('ExtensionsView MCP tab', () => {
     });
     await mountView();
 
-    host.querySelector<HTMLButtonElement>('[data-plugin-row="supabase"]')!
-      .closest('.ext-item')!
-      .querySelector<HTMLButtonElement>('.plugin-actions__quick-install')!
-      .click();
+    const search = host.querySelector<HTMLInputElement>('.ext-search input')!;
+    search.value = 'supa';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+    search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await nextTick();
+    search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     await settle();
 
-    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('已安装');
-    expect(host.querySelector('.ext-kind-tab[aria-selected="true"]')?.textContent?.trim()).toBe('MCP');
-    expect(group('plugin')?.textContent).toContain('supabase');
+    const supabaseRow = () => host.querySelector<HTMLButtonElement>('[data-plugin-row="supabase"]')!.closest('.ext-item')!;
+    supabaseRow().querySelector<HTMLButtonElement>('.plugin-actions__quick-install')!.click();
+    await settle();
+
+    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('市场');
+    expect(host.querySelector<HTMLInputElement>('.ext-search input')?.value).toBe('supa');
+    expect(supabaseRow().querySelector('.plugin-actions__installed')?.getAttribute('aria-label')).toBe('已安装');
+    expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'success', title: '已安装 Supabase' }));
   });
 
-  it('shows the recognized server count in place of the example hint while adding', async () => {
+  it('shows a selectable list for multiple servers and keeps the example hint for one', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     await mountView();
     await openMcpTab();
@@ -595,19 +660,303 @@ describe('ExtensionsView MCP tab', () => {
 
     const exampleHint = '参考示例格式填写，支持远程（Streamable HTTP）与本地命令（stdio）配置';
     const hintText = () => dialog()!.querySelector('.mcp-form__hint')?.textContent?.trim();
+    const recognizedHead = () => dialog()!.querySelector('.mcp-form__recognized-head')?.textContent?.trim();
     expect(hintText()).toBe(exampleHint);
+    expect(dialogButton('测试连接').disabled).toBe(true);
 
     await typeJson('bad-json');
     expect(hintText()).toBe(exampleHint);
+    expect(dialogButton('测试连接').disabled).toBe(true);
 
-    await typeJson('{"mcpServers":{"context7":{"url":"https://mcp.context7.com/mcp"},"local":{"command":"npx"}}}');
-    expect(hintText()).toBe('已识别 2 个 MCP 服务器');
+    await typeJson(serversJson(['context7', 'local']));
+    expect(recognizedHead()).toBe('已识别 2 个 MCP 服务器');
+    expect(serverRows().map((row) => row.querySelector('.mcp-form__server-name')?.textContent?.trim())).toEqual(['context7', 'local']);
+    expect(serverRows().map((row) => row.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked)).toEqual([true, true]);
+    expect(dialogButton('测试连接').disabled).toBe(false);
 
-    await typeJson('{"mcpServers":{"context7":{"url":"https://mcp.context7.com/mcp"}}}');
-    expect(hintText()).toBe('已识别 1 个 MCP 服务器');
+    for (const row of serverRows()) row.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    await settle();
+    expect(dialogButton('测试连接').disabled).toBe(true);
+    expect(dialogButton('保存').disabled).toBe(true);
+
+    serverRows()[0]!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    await settle();
+    expect(dialogButton('测试连接').disabled).toBe(false);
+    expect(dialogButton('保存').disabled).toBe(false);
+
+    await typeJson(serversJson(['context7']));
+    expect(hintText()).toBe(exampleHint);
+    expect(dialogButton('测试连接').disabled).toBe(false);
 
     await typeJson('');
     expect(hintText()).toBe(exampleHint);
+    expect(dialogButton('测试连接').disabled).toBe(true);
+  });
+
+  it('shows the connecting state on the footer test button and checked rows, then the all-success banner', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const pending = new Map<string, (result: { status: 'connected'; message: string; toolCount: number }) => void>();
+    apiMock.testMcpEntry.mockImplementation((name: string) => new Promise((resolve) => {
+      pending.set(name, resolve);
+    }));
+    await mountView();
+    await openMcpTab();
+    await openAddMcpDialog();
+    await settle();
+
+    await typeJson(serversJson(['docs', 'remote-api', 'context7']));
+    serverRows()[2]!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    await settle();
+
+    dialogButton('测试连接').click();
+    await settle();
+
+    const testingButton = dialogButton('连接中…');
+    expect(testingButton.disabled).toBe(true);
+    expect(testingButton.querySelector('.ui-spinner')).toBeDefined();
+    expect(dialogButton('保存').disabled).toBe(false);
+    expect(serverRows().map((row) => row.querySelector('.mcp-form__server-status')?.className)).toEqual([
+      'mcp-form__server-status mcp-form__server-status--testing',
+      'mcp-form__server-status mcp-form__server-status--testing',
+      'mcp-form__server-status mcp-form__server-status--idle',
+    ]);
+    expect(apiMock.testMcpEntry.mock.calls.map(([name]) => name)).toEqual(['docs', 'remote-api']);
+
+    for (const resolve of pending.values()) resolve({ status: 'connected', message: 'ok', toolCount: 1 });
+    await settle();
+
+    expect(testBanner().classList.contains('mcp-form__test-result--success')).toBe(true);
+    expect(testBanner().querySelector('.mcp-form__test-result-title')?.textContent?.trim()).toBe('全部连接成功（2 个）');
+    expect(dialogButton('测试连接').disabled).toBe(false);
+  });
+
+  it('shows a single-server success banner and replaces it with the failure banner after editing and retesting', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await mountView();
+    await openMcpTab();
+    await openAddMcpDialog();
+    await settle();
+
+    await typeJson(serversJson(['docs']));
+    dialogButton('测试连接').click();
+    await settle();
+
+    expect(testBanner().classList.contains('mcp-form__test-result--success')).toBe(true);
+    expect(testBanner().textContent?.trim()).toBe('连接成功');
+    expect(dialogButton('保存').disabled).toBe(false);
+
+    apiMock.testMcpEntry.mockResolvedValue({ status: 'failed', message: 'HTTP 404 Not Found' });
+    await typeJson(serversJson(['docs-v2']));
+    dialogButton('测试连接').click();
+    await settle();
+
+    expect(testBanner().classList.contains('mcp-form__test-result--failed')).toBe(true);
+    expect(testBanner().querySelector('.mcp-form__test-result-title')?.textContent?.trim()).toBe('连接失败');
+    expect(reasonLines()).toEqual(['Not Found，请检查服务器地址']);
+  });
+
+  it('copies sanitized raw error details for a single failure and switches the action to copied', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    apiMock.testMcpEntry.mockResolvedValue({
+      status: 'failed',
+      message: 'Streamable HTTP error: 404 at /Users/alice/mcp?token=abc123',
+    });
+    await mountView();
+    await openMcpTab();
+    await openAddMcpDialog();
+    await settle();
+
+    await typeJson(serversJson(['docs']));
+    dialogButton('测试连接').click();
+    await settle();
+
+    expect(reasonLines()).toEqual(['Not Found，请检查服务器地址']);
+    dialogButton('复制错误详情').click();
+    await settle();
+
+    expect(writeText).toHaveBeenCalledWith('docs：\nStreamable HTTP error: 404 at ~/mcp?token=[redacted]');
+    expect(dialogButton('已复制').textContent?.trim()).toBe('已复制');
+  });
+
+  it('caps a mixed failure banner at two reason lines with an ellipsis and keeps the success note below', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    const longUpstream = 'Streamable HTTP error: Error POSTing to endpoint (HTTP 502): upstream connect error or disconnect/reset before headers';
+    const messages: Record<string, { status: 'connected' | 'failed'; message: string }> = {
+      docs: { status: 'failed', message: 'HTTP 404 Not Found' },
+      'remote-api': { status: 'failed', message: longUpstream },
+      'local-db': { status: 'failed', message: 'Timed out after 1200ms' },
+      search: { status: 'failed', message: 'HTTP 401 Unauthorized' },
+      files: { status: 'failed', message: 'spawn ENOENT' },
+      analytics: { status: 'failed', message: 'connection refused' },
+      context7: { status: 'connected', message: 'Connected' },
+    };
+    apiMock.testMcpEntry.mockImplementation(async (name: string) => messages[name]!);
+    await mountView();
+    await openMcpTab();
+    await openAddMcpDialog();
+    await settle();
+
+    const names = Object.keys(messages);
+    await typeJson(serversJson(names));
+    dialogButton('测试连接').click();
+    await settle();
+
+    expect(testBanner().classList.contains('mcp-form__test-result--failed')).toBe(true);
+    expect(testBanner().querySelector('.mcp-form__test-result-title')?.textContent?.trim()).toBe('6 个连接失败');
+    expect(reasonLines()).toEqual([
+      'docs：Not Found，请检查服务器地址',
+      `remote-api：${longUpstream}…`,
+    ]);
+    expect(testBanner().querySelector('.mcp-form__test-others')?.textContent?.trim()).toBe('其余 1 个连接成功');
+    expect(serverRows().map((row) => row.querySelector('.mcp-form__server-status')?.classList[1])).toEqual([
+      'mcp-form__server-status--failed',
+      'mcp-form__server-status--failed',
+      'mcp-form__server-status--failed',
+      'mcp-form__server-status--failed',
+      'mcp-form__server-status--failed',
+      'mcp-form__server-status--failed',
+      'mcp-form__server-status--success',
+    ]);
+
+    dialogButton('复制错误详情').click();
+    await settle();
+    expect(writeText).toHaveBeenCalledWith([
+      'docs：\nHTTP 404 Not Found',
+      `remote-api：\n${longUpstream}`,
+      'local-db：\nTimed out after 1200ms',
+      'search：\nHTTP 401 Unauthorized',
+      'files：\nspawn ENOENT',
+      'analytics：\nconnection refused',
+    ].join('\n\n'));
+  });
+
+  it('drops a trailing period before the overflow ellipsis and maps timeout and authorization reasons', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const messages: Record<string, string> = {
+      docs: 'Timed out after 1200ms',
+      'remote-api': 'upstream reset.',
+      search: 'HTTP 403 Forbidden',
+    };
+    apiMock.testMcpEntry.mockImplementation(async (name: string) => ({ status: 'failed', message: messages[name]! }));
+    await mountView();
+    await openMcpTab();
+    await openAddMcpDialog();
+    await settle();
+
+    await typeJson(serversJson(Object.keys(messages)));
+    dialogButton('测试连接').click();
+    await settle();
+
+    expect(testBanner().querySelector('.mcp-form__test-result-title')?.textContent?.trim()).toBe('3 个连接失败');
+    expect(reasonLines()).toEqual([
+      'docs：连接超时，请检查网络或服务器地址',
+      'remote-api：upstream reset…',
+    ]);
+  });
+
+  it('bounds the failure banner and the recognized list height with single-line ellipsis', () => {
+    const sfc = readFileSync(resolve(__dirname, '../../../src/renderer/features/plugins/mcp/McpEntryDialog.vue'), 'utf8');
+    const css = Array.from(sfc.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g), (match) => match[1]).join('\n');
+    const rule = (selector: string) => css.match(new RegExp(`\\${selector}\\s*\\{([^}]*)\\}`))?.[1] ?? '';
+
+    expect(rule('.mcp-form__test-result')).toContain('max-height: 106px');
+    expect(rule('.mcp-form__test-result')).toContain('overflow: hidden');
+    expect(rule('.mcp-form__test-result')).toContain('border-radius: var(--radius-md)');
+    expect(rule('.mcp-form__test-result')).not.toMatch(/^\s*border(-color|-width|-style)?:/m);
+    expect(rule('.mcp-form__test-result--failed')).toContain('background: var(--color-danger-soft)');
+    expect(rule('.mcp-form__test-result--success')).toContain('background: var(--color-success-soft)');
+    expect(rule('.mcp-form__test-reason')).toContain('text-overflow: ellipsis');
+    expect(rule('.mcp-form__test-reason')).toContain('white-space: nowrap');
+    expect(rule('.mcp-form__server-list')).toContain('max-height: 154px');
+    expect(rule('.mcp-form__server-list')).toContain('overflow-y: auto');
+  });
+
+  it('cancels an in-flight test when the JSON changes', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let observedSignal: AbortSignal | undefined;
+    apiMock.testMcpEntry.mockImplementation((_name: string, _entry: unknown, _target: unknown, options?: { signal?: AbortSignal }) => {
+      observedSignal = options?.signal;
+      return new Promise((_resolve, reject) => {
+        options?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+      });
+    });
+    await mountView();
+    await openMcpTab();
+    await openAddMcpDialog();
+    await settle();
+
+    await typeJson(serversJson(['docs']));
+    dialogButton('测试连接').click();
+    await settle();
+    expect(dialogButton('连接中…').disabled).toBe(true);
+
+    await typeJson(serversJson(['docs', 'remote-api']));
+    expect(observedSignal?.aborted).toBe(true);
+    expect(dialogButton('测试连接').disabled).toBe(false);
+  });
+
+  it('saves only the checked servers', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await mountView();
+    await openMcpTab();
+    await openAddMcpDialog();
+    await settle();
+
+    await typeJson(serversJson(['docs', 'remote-api', 'context7']));
+    serverRows()[1]!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    await settle();
+    dialogButton('保存').click();
+    await vi.advanceTimersByTimeAsync(10);
+    await settle();
+
+    expect(apiMock.saveMcpEntries).toHaveBeenCalledWith(
+      { scope: 'global' },
+      'create',
+      [
+        { name: 'docs', entry: { url: 'https://docs.example.com/mcp' } },
+        { name: 'context7', entry: { url: 'https://context7.example.com/mcp' } },
+      ],
+      undefined,
+    );
+  });
+
+  it('tests the edited server from the footer-left button and shows the failure banner', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    apiMock.readMcpEntry.mockResolvedValue({
+      name: 'pg',
+      scope: 'global',
+      configPath: '/Users/me/.kimi-code/mcp.json',
+      entry: { command: 'npx', args: ['-y', 'pg'] },
+    });
+    apiMock.testMcpEntry.mockResolvedValue({ status: 'failed', message: 'HTTP 404 Not Found' });
+    await mountView();
+    await openMcpTab();
+
+    rowByTitle('pg').querySelector<HTMLElement>('.ext-item__main')!.click();
+    await settle();
+    await vi.advanceTimersByTimeAsync(350);
+    await settle();
+
+    const footerLabels = [...dialog()!.querySelectorAll<HTMLButtonElement>('.ui-dialog__foot button')]
+      .map((button) => button.textContent?.trim());
+    expect(footerLabels).toEqual(['测试连接', '删除', '取消', '保存']);
+
+    dialogButton('测试连接').click();
+    await settle();
+
+    expect(apiMock.testMcpEntry).toHaveBeenCalledWith(
+      'pg',
+      { command: 'npx', args: ['-y', 'pg'] },
+      { scope: 'global' },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    expect(testBanner().querySelector('.mcp-form__test-result-title')?.textContent?.trim()).toBe('连接失败');
+    expect(reasonLines()).toEqual(['Not Found，请检查服务器地址']);
+    expect(dialogButton('保存').disabled).toBe(false);
   });
 
   it('validates JSON on save, rejects type sse, and saves without probing the connection', async () => {
@@ -736,8 +1085,18 @@ describe('ExtensionsView MCP tab', () => {
 
     expect(dialog()).toBeNull();
     const confirm = () => [...document.body.querySelectorAll<HTMLElement>('[role="dialog"]')]
-      .find((item) => item.textContent?.includes('覆盖同名 MCP 服务器'));
-    expect(confirm()?.textContent).toContain('pg');
+      .find((item) => item.textContent?.includes('替换同名 MCP 服务器'));
+    expect(confirm()?.textContent).toContain('全局已有名为「pg」的 MCP 服务器，替换后原来的配置会被覆盖');
+    expect(
+      [...confirm()!.querySelectorAll<HTMLElement>('.ext-same-name__item')].map((item) => [
+        item.querySelector('.ext-same-name__label')?.textContent?.trim(),
+        item.querySelector('.ext-same-name__name')?.textContent?.trim(),
+        item.querySelector('.ext-same-name__meta')?.textContent?.trim(),
+      ]),
+    ).toEqual([
+      ['将添加', 'pg', '全局｜自定义｜本地｜npx'],
+      ['将被替换', 'pg', '全局｜自定义｜本地｜npx -y pg'],
+    ]);
 
     [...confirm()!.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === '取消')!.click();
     await settle();
@@ -747,7 +1106,7 @@ describe('ExtensionsView MCP tab', () => {
     dialogButton('保存').click();
     await vi.advanceTimersByTimeAsync(10);
     await settle();
-    [...confirm()!.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === '覆盖')!.click();
+    [...confirm()!.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === '替换')!.click();
     await settle();
 
     expect(apiMock.saveMcpEntries).toHaveBeenLastCalledWith(
@@ -964,7 +1323,12 @@ describe('ExtensionsView MCP tab', () => {
     await vi.waitFor(() =>
       expect(rowByTitle('tools').querySelector('.ext-status-badge--warning')?.textContent).toContain('待授权'),
     );
-    apiMock.beginMcpAuth.mockRejectedValueOnce(new Error('oauth down'));
+    apiMock.beginMcpAuth.mockRejectedValueOnce(new DaemonApiError({
+      code: 40929,
+      msg: 'failed to start OAuth flow for "tools": Incompatible auth server: does not support dynamic client registration',
+      requestId: 'req-config',
+      details: { reason: 'config' },
+    }));
     fakes.toast.mockClear();
     [...rowByTitle('tools').querySelectorAll<HTMLButtonElement>('button')]
       .find((item) => item.textContent?.trim() === '授权')!
@@ -975,6 +1339,40 @@ describe('ExtensionsView MCP tab', () => {
     expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({
       variant: 'danger',
       title: '授权失败，请检查 MCP 配置中的认证信息',
+      actions: [expect.objectContaining({ label: '复制错误详情' })],
+    }));
+  });
+
+  it('toasts a retryable authorization failure when OAuth fails for a non-configuration reason', async () => {
+    authByName = { linear: 'oauth-required' };
+    let rejectComplete!: (error: unknown) => void;
+    apiMock.completeMcpAuth.mockImplementationOnce(() => new Promise<null>((_resolve, reject) => {
+      rejectComplete = reject;
+    }));
+    await mountView();
+    await openMcpTab();
+    await vi.waitFor(() =>
+      expect([...rowByTitle('linear').querySelectorAll('button')].some((item) => item.textContent?.trim() === '授权')).toBe(true),
+    );
+
+    [...rowByTitle('linear').querySelectorAll<HTMLButtonElement>('button')]
+      .find((item) => item.textContent?.trim() === '授权')!
+      .click();
+    await settle();
+    fakes.toast.mockClear();
+
+    rejectComplete(new DaemonApiError({
+      code: 40929,
+      msg: 'OAuth flow for "linear" failed: OAuth callback timed out',
+      requestId: 'req-timeout',
+    }));
+    await settle();
+
+    expect(rowByTitle('linear').querySelector('.ext-status-badge--warning')?.textContent).toContain('待授权');
+    expect([...rowByTitle('linear').querySelectorAll('button')].some((item) => item.textContent?.trim() === '授权')).toBe(true);
+    expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({
+      variant: 'danger',
+      title: '授权失败，请稍后重试',
       actions: [expect.objectContaining({ label: '复制错误详情' })],
     }));
   });
@@ -1012,8 +1410,24 @@ describe('ExtensionsView MCP tab', () => {
     });
   });
 
-  it('cancels a pending authorization from the row menu without showing an error toast', async () => {
+  it('returns to pending authorization when cancelling a waiting row even if completion rejects first', async () => {
     authByName = { linear: 'oauth-required' };
+    let rejectComplete!: (error: unknown) => void;
+    let resolveCancel!: (value: null) => void;
+    apiMock.completeMcpAuth.mockImplementationOnce(() => new Promise<null>((_resolve, reject) => {
+      rejectComplete = reject;
+    }));
+    apiMock.cancelMcpAuth.mockImplementationOnce(() => {
+      rejectComplete(new DaemonApiError({
+        code: 40929,
+        msg: 'OAuth flow for "linear" failed: OAuth authorization wait cancelled',
+        requestId: 'req-cancel',
+        details: { reason: 'cancelled' },
+      }));
+      return new Promise<null>((resolve) => {
+        resolveCancel = resolve;
+      });
+    });
     await mountView();
     await openMcpTab();
     await vi.waitFor(() =>
@@ -1024,16 +1438,29 @@ describe('ExtensionsView MCP tab', () => {
       .find((item) => item.textContent?.trim() === '授权')!
       .click();
     await settle();
-    fakes.toast.mockClear();
 
-    rowByTitle('linear').querySelector<HTMLButtonElement>('[aria-label="更多操作"]')!.click();
+    const waitingRow = rowByTitle('linear');
+    expect(waitingRow.querySelector('.ext-item__title .ext-status-badge--muted')?.textContent).toContain('等待授权');
+    expect(waitingRow.querySelector('.ext-item__title .ext-item__title-action button[aria-label="打开授权链接"]')).not.toBeNull();
+    waitingRow.querySelector<HTMLButtonElement>('[aria-label="更多操作"]')!.click();
     await settle();
-    [...document.body.querySelectorAll<HTMLButtonElement>('.ext-row-menu__menu [role="menuitem"]')]
+    expect(
+      [...document.body.querySelectorAll<HTMLButtonElement>('.ext-row-menu__menu [role="menuitem"]')]
+        .map((item) => item.textContent?.trim()),
+    ).toEqual(['编辑', '删除']);
+    document.body.click();
+    await settle();
+
+    [...rowByTitle('linear').querySelectorAll<HTMLButtonElement>('.ext-item__actions button')]
       .find((item) => item.textContent?.trim() === '取消授权')!
       .click();
     await settle();
+    resolveCancel(null);
+    await settle();
 
     expect(apiMock.cancelMcpAuth).toHaveBeenCalledWith('flow-1');
+    expect(rowByTitle('linear').querySelector('.ext-status-badge--warning')?.textContent).toContain('待授权');
+    expect([...rowByTitle('linear').querySelectorAll('button')].some((item) => item.textContent?.trim() === '授权')).toBe(true);
     expect(fakes.track).toHaveBeenCalledWith('extension_manage_oauth_finished', {
       object_type: 'mcp',
       entry: 'status_badge',
@@ -1041,7 +1468,42 @@ describe('ExtensionsView MCP tab', () => {
       origin: 'custom',
       outcome: 'cancelled',
     });
-    expect(fakes.toast).not.toHaveBeenCalled();
+  });
+
+  it('returns to pending authorization when the browser callback denies access', async () => {
+    authByName = { linear: 'oauth-required' };
+    let rejectComplete!: (error: unknown) => void;
+    apiMock.completeMcpAuth.mockImplementationOnce(() => new Promise<null>((_resolve, reject) => {
+      rejectComplete = reject;
+    }));
+    await mountView();
+    await openMcpTab();
+    await vi.waitFor(() =>
+      expect([...rowByTitle('linear').querySelectorAll('button')].some((item) => item.textContent?.trim() === '授权')).toBe(true),
+    );
+
+    [...rowByTitle('linear').querySelectorAll<HTMLButtonElement>('button')]
+      .find((item) => item.textContent?.trim() === '授权')!
+      .click();
+    await settle();
+
+    rejectComplete(new DaemonApiError({
+      code: 40929,
+      msg: 'OAuth flow for "linear" failed: OAuth error: access_denied',
+      requestId: 'req-denied',
+      details: { reason: 'cancelled' },
+    }));
+    await settle();
+
+    expect(rowByTitle('linear').querySelector('.ext-status-badge--warning')?.textContent).toContain('待授权');
+    expect([...rowByTitle('linear').querySelectorAll('button')].some((item) => item.textContent?.trim() === '授权')).toBe(true);
+    expect(fakes.track).toHaveBeenCalledWith('extension_manage_oauth_finished', {
+      object_type: 'mcp',
+      entry: 'status_badge',
+      target_id: 'linear',
+      origin: 'custom',
+      outcome: 'cancelled',
+    });
   });
 
   it('deletes a custom MCP server after confirmation and offers no delete for plugin or managed servers', async () => {
@@ -1104,5 +1566,123 @@ describe('ExtensionsView MCP tab', () => {
     expect(dialog()).toBeNull();
     expect(group('custom')?.textContent).not.toContain('pg');
     expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ title: '已删除服务器 pg' }));
+  });
+
+  it('warns before adding a global server whose name exists in the current project and saves on confirm', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    fakes.activeWorkspaceId = 'p-1';
+    apiMock.listMcpEntries.mockImplementation(async (query?: AppMcpEntriesQuery) => {
+      if (!query?.sources?.includes('custom')) return fixedEntries();
+      const global = [entry({ name: 'linear', transport: 'http', summary: 'https://mcp.example.com/linear' })];
+      if (query.projectId !== 'p-1') return global;
+      return [
+        ...global,
+        entry({ name: 'docs', scope: 'project', projectId: 'p-1', projectDir: '/work/kimi-code', enabled: false }),
+      ];
+    });
+    await mountView();
+    await openMcpTab();
+    await openAddMcpDialog();
+
+    const payload = '{"mcpServers":{"docs":{"command":"npx","args":["-y","docs"]}}}';
+    await typeJson(payload);
+    dialogButton('保存').click();
+    await vi.advanceTimersByTimeAsync(10);
+    await settle();
+
+    const confirm = () => [...document.body.querySelectorAll<HTMLElement>('[role="dialog"]')]
+      .find((item) => item.textContent?.includes('已存在同名 MCP 服务器'));
+    expect(confirm()?.textContent)
+      .toContain('「KC 项目 1」项目中存在同名 MCP，在该项目会话中当前同名全局 MCP 将被项目 MCP 覆盖');
+
+    [...confirm()!.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === '取消')!.click();
+    await settle();
+    expect(dialog()?.querySelector('textarea')?.value).toBe(payload);
+
+    dialogButton('保存').click();
+    await vi.advanceTimersByTimeAsync(10);
+    await settle();
+    [...confirm()!.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === '继续添加')!.click();
+    await settle();
+
+    expect(apiMock.saveMcpEntries).toHaveBeenCalledWith(
+      { scope: 'global' },
+      'create',
+      [{ name: 'docs', entry: { command: 'npx', args: ['-y', 'docs'] } }],
+      undefined,
+    );
+    expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'success', title: '已保存' }));
+  });
+
+  it('keeps the last entry when one JSON repeats a server name', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await mountView();
+    await openMcpTab();
+    await openAddMcpDialog();
+
+    await typeJson('{"mcpServers":{"docs":{"command":"first"},"docs":{"command":"last"}}}');
+    dialogButton('保存').click();
+    await vi.advanceTimersByTimeAsync(10);
+    await settle();
+
+    expect(apiMock.saveMcpEntries).toHaveBeenCalledWith(
+      { scope: 'global' },
+      'create',
+      [{ name: 'docs', entry: { command: 'last' } }],
+      undefined,
+    );
+    expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'success', title: '已保存' }));
+  });
+
+  it('shows an info hint on a global server shadowed by the current project and keeps its switch usable', async () => {
+    fakes.activeWorkspaceId = 'p-1';
+    apiMock.listMcpEntries.mockImplementation(async (query?: AppMcpEntriesQuery) => {
+      if (!query?.sources?.includes('custom')) return fixedEntries();
+      const global = [entry({ name: 'docs', transport: 'http', summary: 'https://global.example.com/mcp' })];
+      if (query.projectId !== 'p-1') return global;
+      return [
+        ...global,
+        entry({ name: 'docs', scope: 'project', projectId: 'p-1', projectDir: '/work/kimi-code', transport: 'http' }),
+      ];
+    });
+    apiMock.setMcpEntryEnabled.mockResolvedValue(entry({ name: 'docs', enabled: false }));
+    await mountView();
+    await openMcpTab();
+
+    const row = rowByTitle('docs');
+    const info = row.querySelector<HTMLElement>('.ext-override-info')!;
+    expect(info.getAttribute('aria-label'))
+      .toBe('「KC 项目 1」项目中存在同名 MCP，在该项目会话中当前同名全局 MCP 将被项目 MCP 覆盖');
+    expect(await readTooltip(info))
+      .toBe('「KC 项目 1」项目中存在同名 MCP，在该项目会话中当前同名全局 MCP 将被项目 MCP 覆盖');
+
+    const toggle = row.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    expect(toggle.disabled).toBe(false);
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    toggle.click();
+    await settle();
+    expect(apiMock.setMcpEntryEnabled).toHaveBeenCalledWith({ scope: 'global' }, 'docs', false);
+  });
+
+  it('shows an info hint after the source tag on a project server overriding an enabled global one', async () => {
+    apiMock.listMcpEntries.mockImplementation(async (query?: AppMcpEntriesQuery) => {
+      if (!query?.sources?.includes('custom')) return fixedEntries();
+      if (query.projectId !== 'p-1') return globalEntries();
+      return [
+        ...globalEntries(),
+        entry({ name: 'pg', scope: 'project', projectId: 'p-1', projectDir: '/work/kimi-code', summary: 'npx -y project-pg' }),
+      ];
+    });
+    await mountView();
+    await openMcpTab();
+    await chooseFirstProjectScope();
+
+    const title = rowByTitle('pg').querySelector<HTMLElement>('.ext-item__title')!;
+    expect(
+      [...title.querySelectorAll<HTMLElement>('.ext-item__name, .ext-source, .ext-override-info')]
+        .map((item) => item.className),
+    ).toEqual(['ext-item__name', 'ext-source', 'ext-override-info']);
+    expect(await readTooltip(title.querySelector<HTMLElement>('.ext-override-info')!))
+      .toBe('在该项目中会覆盖同名全局 MCP');
   });
 });

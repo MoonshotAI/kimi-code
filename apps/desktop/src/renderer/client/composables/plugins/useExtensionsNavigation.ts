@@ -1,8 +1,13 @@
+import { ref } from 'vue';
 import { getStandaloneMainViewRoute } from '../../client/sessionRoute';
 import { sessionShellStore } from '../../stores/sessionShell';
+import type { PluginSourceView } from './usePluginDetails';
+
+const requestedTab = ref<PluginSourceView | null>(null);
 
 export function useExtensionsNavigation() {
-  function openExtensions(): void {
+  function openExtensions(options?: { tab?: PluginSourceView }): void {
+    requestedTab.value = options?.tab ?? null;
     getStandaloneMainViewRoute()?.open('extensions');
   }
 
@@ -11,5 +16,11 @@ export function useExtensionsNavigation() {
     getStandaloneMainViewRoute()?.close();
   }
 
-  return { openExtensions, closeExtensions };
+  function consumeRequestedTab(): PluginSourceView | null {
+    const tab = requestedTab.value;
+    requestedTab.value = null;
+    return tab;
+  }
+
+  return { openExtensions, closeExtensions, requestedTab, consumeRequestedTab };
 }

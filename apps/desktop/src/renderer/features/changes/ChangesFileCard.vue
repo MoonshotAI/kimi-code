@@ -188,7 +188,7 @@ function gapLabel(count: number): string {
       <span class="cfc-actions">
         <Spinner v-if="diff?.refreshing" size="sm" class="cfc-refresh-spinner" />
         <IconButton size="sm" :label="t('diff.openInTab')" :tooltip="t('diff.openInTab')" @click.stop="emit('openTab')">
-          <Icon name="arrow-up-right" size="sm" />
+          <Icon name="external-link" size="sm" />
         </IconButton>
         <IconButton size="sm" :label="t('diff.moreActions')" :tooltip="t('diff.moreActions')" @click.stop="emit('more', $event)">
           <Icon name="dots-horizontal" size="sm" />

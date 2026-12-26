@@ -5,6 +5,7 @@ import { isMembershipCreditPlugin, type PluginViewModel, type PluginRowStatusBad
 import ExtensionRow from './ExtensionRow.vue';
 import McpAuthActions from './McpAuthActions.vue';
 import PluginActions from './PluginActions.vue';
+import PluginBrokenBadge from './PluginBrokenBadge.vue';
 import PluginMembershipBadge from './PluginMembershipBadge.vue';
 import PluginStatus from './PluginStatus.vue';
 import StatusBadge from './StatusBadge.vue';
@@ -56,6 +57,7 @@ const actionsSurface = computed(() => (props.marketplace === true ? 'marketplace
     @select="emit('details')"
   >
     <template #badge>
+      <PluginBrokenBadge v-if="row.installedPlugin?.state === 'error'" />
       <PluginMembershipBadge v-if="membershipPlugin" />
       <span
         v-if="row.installedPlugin?.managed"

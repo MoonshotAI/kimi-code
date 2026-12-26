@@ -319,22 +319,34 @@ describe('choosing the plugin to add', () => {
     expect(api.installPlugin).not.toHaveBeenCalled();
   });
 
-  it('frames the form only while a folder is held over it', async () => {
+  it('sizes the source input and the folder button to the 32px row', async () => {
     render(AddPluginDialog, { open: true }, { plugins: [clientPinia] });
     await settle();
-    const framed = () => source().closest('form')!.classList.contains('pp-custom-form--drag');
+    expect(source().classList.contains('ui-input--sm')).toBe(true);
+    const browse = screen.getByRole('button', { name: msg('settings.plugins.browseFolder') });
+    expect(browse.textContent?.trim()).toBe('Choose folder');
+    expect(browse.classList.contains('ui-button--md')).toBe(true);
+    expect(browse.parentElement).toBe(source().parentElement);
+  });
+
+  it('covers the dialog with the drop card only while a folder is held over it', async () => {
+    render(AddPluginDialog, { open: true }, { plugins: [clientPinia] });
+    await settle();
+    const overlay = () => screen.getByRole('dialog').querySelector<HTMLElement>('.pp-drop-overlay')!;
+    expect(textOf(overlay().querySelector('.drop-card')!)).toBe(msg('settings.plugins.dropToInstall'));
+    const shown = () => overlay().classList.contains('show');
     const hold = async (type: 'dragover' | 'dragleave') => {
       source().dispatchEvent(new Event(type, { bubbles: true, cancelable: true }));
       await settle();
     };
-    expect(framed()).toBe(false);
+    expect(shown()).toBe(false);
     await hold('dragover');
-    expect(framed()).toBe(true);
+    expect(shown()).toBe(true);
     await hold('dragleave');
-    expect(framed()).toBe(false);
+    expect(shown()).toBe(false);
     await hold('dragover');
     await drop(dropped('notes', '/plugins/notes', true));
-    expect(framed()).toBe(false);
+    expect(shown()).toBe(false);
     expect(source().value).toBe('/plugins/notes');
   });
 
@@ -346,6 +358,9 @@ describe('choosing the plugin to add', () => {
     typeInto(source(), '/plugins/empty');
     await settle();
     await press(msg('settings.plugins.install'));
+    source().dispatchEvent(new Event('dragover', { bubbles: true, cancelable: true }));
+    await settle();
+    expect(screen.getByRole('dialog').querySelector('.pp-drop-overlay')?.classList.contains('show')).toBe(false);
     await drop(dropped('board', '/plugins/board', true));
     expect(source().value).toBe('/plugins/empty');
     refuse(new Error('Plugin root does not exist: /plugins/empty'));

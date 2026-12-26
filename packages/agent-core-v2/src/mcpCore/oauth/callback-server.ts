@@ -19,10 +19,24 @@ export class OAuthCallbackClosedError extends Error {
   }
 }
 
+export class OAuthCallbackDeniedError extends Error {
+  constructor(description?: string) {
+    super(description ? `OAuth error: access_denied — ${description}` : 'OAuth error: access_denied');
+    this.name = 'OAuthCallbackDeniedError';
+  }
+}
+
 const SUCCESS_HTML =
   '<!doctype html><html><head><meta charset="utf-8"><title>Authorized</title></head>' +
   '<body style="font-family:system-ui,sans-serif;padding:2rem;">' +
   '<h1>Sign-in complete</h1>' +
+  '<p>You can close this tab and return to the application.</p>' +
+  '</body></html>';
+
+const CANCELLED_HTML =
+  '<!doctype html><html><head><meta charset="utf-8"><title>Authorization cancelled</title></head>' +
+  '<body style="font-family:system-ui,sans-serif;padding:2rem;">' +
+  '<h1>Sign-in cancelled</h1>' +
   '<p>You can close this tab and return to the application.</p>' +
   '</body></html>';
 
@@ -91,12 +105,15 @@ export async function startCallbackServer(): Promise<CallbackServer> {
     const errorParam = url.searchParams.get('error');
     if (errorParam !== null) {
       const description = url.searchParams.get('error_description') ?? '';
-      res.writeHead(400, { 'content-type': 'text/html; charset=utf-8' }).end(ERROR_HTML);
+      const denied = errorParam === 'access_denied';
+      res
+        .writeHead(400, { 'content-type': 'text/html; charset=utf-8' })
+        .end(denied ? CANCELLED_HTML : ERROR_HTML);
       settle({
         status: 'rejected',
-        reason: new Error(
-          `OAuth error: ${errorParam}${description ? ` — ${description}` : ''}`,
-        ),
+        reason: denied
+          ? new OAuthCallbackDeniedError(description || undefined)
+          : new Error(`OAuth error: ${errorParam}${description ? ` — ${description}` : ''}`),
       });
       return;
     }

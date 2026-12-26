@@ -1,6 +1,14 @@
-import type { AppPluginSummary } from '../../../core/api';
+import type { IconName } from '../../../ui/icons/icons';
 import type { PluginInstallConflict, PluginViewModel } from './usePlugins';
 import { classifyPluginSourceType, pluginOriginOf, type PluginSourceType } from './pluginsTelemetry';
+
+export interface SameNameCompareEntry {
+  label: string;
+  name: string;
+  meta: string;
+  icon: IconName;
+  iconUrl?: string;
+}
 
 export function matchesPluginSearch(row: PluginViewModel, search: string): boolean {
   const query = search.trim().toLocaleLowerCase();
@@ -90,14 +98,16 @@ export function formatPluginOverwriteMeta(side: PluginOverwriteSide, t: Translat
   return t('plugins.addPluginOverwriteVersionSource', { version: formatPluginVersion(side.version), source });
 }
 
-export function shouldOpenMcpAfterInstall(
-  row: PluginViewModel,
-  installed: readonly AppPluginSummary[],
-): boolean {
-  const entry = row.catalogEntry;
-  if (entry === undefined || entry.capabilityId !== undefined) return false;
-  const plugin = row.installedPlugin ??
-    installed.find((item) => item.catalogId === entry.id) ??
-    installed.find((item) => item.id === entry.id);
-  return (plugin?.mcpServerCount ?? 0) > 0;
+export function pluginOverwriteItems(comparison: PluginOverwriteComparison, t: Translate): SameNameCompareEntry[] {
+  const toEntry = (label: string, side: PluginOverwriteSide): SameNameCompareEntry => ({
+    label,
+    name: side.name,
+    meta: formatPluginOverwriteMeta(side, t),
+    icon: 'plugin',
+    ...(side.iconUrl === undefined ? {} : { iconUrl: side.iconUrl }),
+  });
+  return [
+    toEntry(t('plugins.addPluginOverwriteIncoming'), comparison.incoming),
+    toEntry(t('plugins.addPluginOverwriteExisting'), comparison.existing),
+  ];
 }

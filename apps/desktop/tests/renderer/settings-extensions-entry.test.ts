@@ -64,7 +64,7 @@ it('jumps to the main-window extensions page from the settings nav without selec
   app.use(i18n);
   app.use(clientPinia);
   app.provide(KimiI18nKey, { t: (key: string) => key });
-  app.provide(IconResolverKey, () => defineComponent({ render: () => h('svg') }));
+  app.provide(IconResolverKey, (name: string) => defineComponent({ render: () => h('svg', { 'data-icon': name }) }));
   app.mount(host);
   await flush();
 
@@ -75,6 +75,7 @@ it('jumps to the main-window extensions page from the settings nav without selec
 
   const entry = document.querySelector<HTMLElement>('[data-settings-link="extensions"]')!;
   const jumpButton = entry.querySelector<HTMLButtonElement>('button[aria-label="在主窗口打开扩展"]')!;
+  expect(jumpButton.querySelector('svg')?.getAttribute('data-icon')).toBe('external-link');
   const selectedTab = () => document.querySelector<HTMLElement>('.settings-tab-list [aria-selected="true"]')?.textContent?.trim();
 
   entry.click();
