@@ -14,7 +14,10 @@ const mocks = vi.hoisted(() => {
       this.destroyed = true;
       this.emit('destroyed');
     });
-    loadURL = vi.fn(async () => undefined);
+    static refuseLoad = false;
+    loadURL = vi.fn(async () => {
+      if (FakeWebContents.refuseLoad) throw new Error('refused');
+    });
     setWindowOpenHandler = vi.fn();
     setZoomFactor = vi.fn();
     on(event: string, cb: (...args: unknown[]) => void): void {
@@ -320,6 +323,74 @@ describe('browser overlay lifecycle', () => {
       requestId: 1,
       placement: 'bottom-end',
     });
+  });
+
+  it('loads the page outside the window and puts it in the window for the first menu', () => {
+    const host = createHost();
+    let warmUp = (): void => {};
+    attachBrowserOverlayWindow(host as never, (create) => { warmUp = create; });
+    expect(mocks.FakeWebContentsView.instances).toHaveLength(0);
+
+    warmUp();
+    const view = mocks.FakeWebContentsView.instances[0]!;
+    expect(view.webContents.loadURL).toHaveBeenCalledOnce();
+    markBrowserOverlayReady(view.webContents as never);
+    expect(host.contentView.children).not.toContain(view);
+
+    openBrowserOverlayMenu(request);
+    expect(host.contentView.children.at(-1)).toBe(view);
+    expect(mocks.FakeWebContentsView.instances).toHaveLength(1);
+  });
+
+  it('shows a menu opened before the page has loaded once it is ready', () => {
+    const host = createHost();
+    let warmUp = (): void => {};
+    attachBrowserOverlayWindow(host as never, (create) => { warmUp = create; });
+
+    openBrowserOverlayMenu(request);
+    const view = mocks.FakeWebContentsView.instances[0]!;
+    expect(host.contentView.children).not.toContain(view);
+    markBrowserOverlayReady(view.webContents as never);
+    expect(host.contentView.children.at(-1)).toBe(view);
+    expect(view.webContents.send).toHaveBeenCalledWith(
+      IPC.browserOverlayConfig,
+      expect.objectContaining({ menuId: 'panel-tabs.add', requestId: 1 }),
+    );
+
+    warmUp();
+    expect(mocks.FakeWebContentsView.instances).toHaveLength(1);
+  });
+
+  it('keeps the page of the next menu outside the window until it is ready after the last one crashed', () => {
+    const host = createHost();
+    let warmUp = (): void => {};
+    attachBrowserOverlayWindow(host as never, (create) => { warmUp = create; });
+    warmUp();
+    const failed = mocks.FakeWebContentsView.instances[0]!;
+    failed.webContents.emit('render-process-gone', {}, { reason: 'crashed' });
+
+    openBrowserOverlayMenu(request);
+    const view = mocks.FakeWebContentsView.instances[1]!;
+    expect(host.contentView.children).not.toContain(view);
+    markBrowserOverlayReady(view.webContents as never);
+    expect(host.contentView.children).not.toContain(failed);
+    expect(host.contentView.children.at(-1)).toBe(view);
+  });
+
+  it('reports the menu closed when its page fails to load and loads a new page for the next one', async () => {
+    const host = createHost();
+    attachBrowserOverlayWindow(host as never, () => undefined);
+    mocks.FakeWebContents.refuseLoad = true;
+    openBrowserOverlayMenu(request);
+    mocks.FakeWebContents.refuseLoad = false;
+    await vi.waitFor(() => {
+      expect(host.webContents.send).toHaveBeenCalledWith(IPC.browserOverlayClosed, { menuId: 'panel-tabs.add', reason: 'replaced' });
+    });
+    openBrowserOverlayMenu(request);
+    const view = mocks.FakeWebContentsView.instances[1]!;
+    expect(host.contentView.children).not.toContain(view);
+    markBrowserOverlayReady(view.webContents as never);
+    expect(host.contentView.children.at(-1)).toBe(view);
   });
 
   it('ignores an activation from a replaced native menu', () => {

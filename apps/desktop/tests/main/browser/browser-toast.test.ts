@@ -273,13 +273,7 @@ describe('browser-toast surface manager', () => {
     const toastView = mocks.FakeWebContentsView.instances.at(-1)!;
     expect(isBrowserToastSender(toastView.webContents as never)).toBe(true);
     expect(toastView.getVisible()).toBe(false);
-    expect(host.contentView.children).toEqual([
-      host.hostView,
-      pageView,
-      controlView,
-      toastView,
-      overlayView,
-    ]);
+    expect(host.contentView.children).toEqual([host.hostView, pageView, controlView, overlayView]);
 
     markBrowserToastReady(toastView.webContents as never);
     syncBrowserToast({
@@ -310,6 +304,13 @@ describe('browser-toast surface manager', () => {
 
     expect(toastView.getVisible()).toBe(true);
     expect(toastView.getBounds()).toEqual({ x: 892, y: 52, width: 376, height: 64 });
+    expect(host.contentView.children).toEqual([
+      host.hostView,
+      pageView,
+      controlView,
+      toastView,
+      overlayView,
+    ]);
     expect(stack.isOccluded()).toBe(false);
     expect(host.contentView.children[0]).toBe(host.hostView);
     expect(toastView.webContents.focus).not.toHaveBeenCalled();
@@ -329,6 +330,61 @@ describe('browser-toast surface manager', () => {
       height: 0,
     });
     expect(toastView.getVisible()).toBe(false);
+  });
+
+  it('loads the page outside the window and puts it in the window for the first toast', () => {
+    const host = createHostWindow();
+    let warmUp = (): void => {};
+    const before = mocks.FakeWebContentsView.instances.length;
+    attachBrowserToastWindow(host as never, (create) => { warmUp = create; });
+    expect(mocks.FakeWebContentsView.instances).toHaveLength(before);
+
+    warmUp();
+    const view = mocks.FakeWebContentsView.instances.at(-1)!;
+    expect(view.webContents.loadURL).toHaveBeenCalledOnce();
+    markBrowserToastReady(view.webContents as never);
+    expect(host.contentView.children).toEqual([host.hostView]);
+
+    syncBrowserToast({ groups: [{ position: 'top-right', items: [{ key: 'n1', variant: 'warning', title: 'Warning', duration: 0 }] }] });
+    expect(host.contentView.children).toEqual([host.hostView, view]);
+    expect(mocks.FakeWebContentsView.instances).toHaveLength(before + 1);
+  });
+
+  it('shows a toast raised before the page has loaded once it is ready', () => {
+    const host = createHostWindow();
+    let warmUp = (): void => {};
+    const before = mocks.FakeWebContentsView.instances.length;
+    attachBrowserToastWindow(host as never, (create) => { warmUp = create; });
+
+    syncBrowserToast({ groups: [{ position: 'top-right', items: [{ key: 'n1', variant: 'warning', title: 'Early warning', duration: 0 }] }] });
+    const view = mocks.FakeWebContentsView.instances.at(-1)!;
+    expect(host.contentView.children).toEqual([host.hostView]);
+    markBrowserToastReady(view.webContents as never);
+    expect(host.contentView.children).toEqual([host.hostView, view]);
+    expect(view.webContents.send).toHaveBeenCalledWith(IPC.browserToastConfig, expect.objectContaining({ position: 'top-right' }));
+
+    warmUp();
+    expect(mocks.FakeWebContentsView.instances).toHaveLength(before + 1);
+  });
+
+  it('shows the next notice in a new page after the page crashes, and keeps that page out of the window until it is ready', () => {
+    const host = createHostWindow();
+    attachBrowserToastWindow(host as never);
+    const crashed = mocks.FakeWebContentsView.instances.at(-1)!;
+    markBrowserToastReady(crashed.webContents as never);
+    syncBrowserToast({ groups: [{ position: 'top-right', items: [{ key: 'n1', variant: 'warning', title: 'First', duration: 0 }] }] });
+    expect(host.contentView.children).toContain(crashed);
+
+    crashed.webContents.emit('render-process-gone');
+    expect(host.contentView.children).toEqual([host.hostView]);
+
+    syncBrowserToast({ groups: [{ position: 'top-right', items: [{ key: 'n2', variant: 'warning', title: 'Second', duration: 0 }] }] });
+    const rebuilt = mocks.FakeWebContentsView.instances.at(-1)!;
+    expect(rebuilt).not.toBe(crashed);
+    expect(host.contentView.children).toEqual([host.hostView]);
+    markBrowserToastReady(rebuilt.webContents as never);
+    expect(host.contentView.children).toEqual([host.hostView, rebuilt]);
+    expect(rebuilt.webContents.send).toHaveBeenCalledWith(IPC.browserToastConfig, expect.objectContaining({ items: [expect.objectContaining({ title: 'Second' })] }));
   });
 
   it('allocates separate tight WebContentsViews when multiple toast positions are active simultaneously and scales bounds with host zoom', () => {
@@ -353,6 +409,7 @@ describe('browser-toast surface manager', () => {
 
     const secondToastView = mocks.FakeWebContentsView.instances.at(-1)!;
     expect(secondToastView).not.toBe(firstToastView);
+    expect(host.contentView.children).toEqual([host.hostView, firstToastView]);
     markBrowserToastReady(secondToastView.webContents as never);
 
     const firstCfg = firstToastView.webContents.send.mock.calls.at(-1)?.[1] as { revision: number };

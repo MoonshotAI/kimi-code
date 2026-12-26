@@ -1,4 +1,5 @@
-import type { ElectronApplication, Page } from '@playwright/test';
+import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
+import { expect, type ElectronApplication, type Page } from '@playwright/test';
 
 import type { NoticeWindow } from './notices';
 
@@ -9,8 +10,9 @@ export class DesktopNotices {
 
   constructor(private readonly app: ElectronApplication) {}
 
-  windows(): Promise<readonly NoticeWindow[]> {
-    return Promise.all(this.app.windows().filter((candidate) => candidate.url() === NOTICE_OVERLAY).map(async (page) => {
+  async windows(): Promise<readonly NoticeWindow[]> {
+    await expect.poll(async () => this.pages().length >= (await this.opened()), { message: 'every notice page Desktop opened can be read', timeout: TIMEOUTS.wait }).toBe(true);
+    return Promise.all(this.pages().map(async (page) => {
       const view = await this.app.evaluate(({ BaseWindow, webContents }, target) => {
         const contents = webContents.fromDevToolsTargetId(target);
         const found = BaseWindow.getAllWindows()
@@ -20,6 +22,14 @@ export class DesktopNotices {
       }, await this.targetOf(page));
       return { page, shown: view?.shown ?? false, x: view?.x ?? 0, y: view?.y ?? 0 };
     }));
+  }
+
+  private pages(): Page[] {
+    return this.app.windows().filter((candidate) => candidate.url() === NOTICE_OVERLAY);
+  }
+
+  private opened(): Promise<number> {
+    return this.app.evaluate(({ webContents }, url) => webContents.getAllWebContents().filter((contents) => contents.getURL() === url).length, NOTICE_OVERLAY);
   }
 
   private async targetOf(page: Page): Promise<string> {
