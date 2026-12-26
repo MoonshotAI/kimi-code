@@ -14,8 +14,9 @@ name: Main status
 # rerun starts this workflow again. A second red in a row is announced.
 # CI runs on main share one concurrency group that cancels the run in progress
 # and keeps only the newest waiting run, so a rerun must not start while a
-# newer one waits: it would push that one out. Cancelled runs with a newer push
-# are ignored, and CI is recovered after one green run.
+# newer one waits: it would push that one out. An attempt cancelled by a newer
+# push is ignored, but a failed attempt before it still counts. CI is recovered
+# after one green run.
 # The main-status-ci artifact remembers what was already announced, so each
 # red spell is announced once. When sending fails, no state is kept and the
 # next run tries again.
