@@ -53,6 +53,8 @@ export interface ISessionMcpService extends ISessionMcpHandle {
   isSourceEnabled(sourceId: string): boolean;
   listSources(): readonly SessionMcpSourceInfo[];
   upsertServer(name: string, config: McpServerConfig): Promise<void>;
+  readonly callerServers: Readonly<Record<string, McpServerConfig>>;
+  replaceCallerServers(servers: Readonly<Record<string, McpServerConfig>>): void;
 }
 
 export const ISessionMcpService = ISessionMcpHandle as ServiceIdentifier<ISessionMcpService>;
@@ -71,6 +73,9 @@ export class SessionMcpService extends Disposable implements ISessionMcpService 
   private readonly runtimeEmitter = new Emitter<void>();
   private runtimeEntries: Readonly<Record<string, McpServerConfig>> = {};
   private runtimeSource?: McpSource;
+  private readonly callerEmitter = new Emitter<void>();
+  private callerEntries: Readonly<Record<string, McpServerConfig>>;
+  private callerSource?: McpSource;
   private readonly stdioCwd: () => string;
   private reconcileTail: Promise<void> = Promise.resolve();
   private shutdown?: Promise<void>;
@@ -112,11 +117,8 @@ export class SessionMcpService extends Disposable implements ISessionMcpService 
         }),
       );
     }
-    if (Object.keys(ephemeralServers).length > 0) {
-      this.attachSource(
-        this.createSessionSource('caller', MCP_SOURCE_PRIORITY.caller, () => ephemeralServers),
-      );
-    }
+    this.callerEntries = ephemeralServers;
+    this.attachCallerSource();
     this.projectEffectiveEntries();
     const configReady = Promise.all([
       this.config.ready,
@@ -209,6 +211,28 @@ export class SessionMcpService extends Disposable implements ISessionMcpService 
     this.projectEffectiveEntries();
     await this.scheduleAcquire();
     await this.reconcileTail;
+  }
+
+  get callerServers(): Readonly<Record<string, McpServerConfig>> {
+    return this.callerEntries;
+  }
+
+  replaceCallerServers(servers: Readonly<Record<string, McpServerConfig>>): void {
+    if (this.shutdown !== undefined) return;
+    this.callerEntries = { ...servers };
+    if (this.callerSource === undefined) this.attachCallerSource();
+    else this.callerEmitter.fire();
+  }
+
+  private attachCallerSource(): void {
+    if (Object.keys(this.callerEntries).length === 0) return;
+    this.callerSource = this.createSessionSource(
+      'caller',
+      MCP_SOURCE_PRIORITY.caller,
+      () => this.callerEntries,
+      this.callerEmitter.event,
+    );
+    this.attachSource(this.callerSource);
   }
 
   override dispose(): void {
@@ -381,6 +405,7 @@ export class SessionMcpService extends Disposable implements ISessionMcpService 
               ],
         ),
       );
+      if (generation === this.acquireGeneration) this.projectEffectiveEntries();
     };
     const next = this.reconcileTail.catch(() => undefined).then(work);
     this.reconcileTail = next;

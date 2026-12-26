@@ -1,6 +1,7 @@
 import { Container, visibleWidth, type TuiMouseDispatchResult, type TuiMouseEvent } from '@moonshot-ai/pi-tui';
 import { Box, DOM_ELEMENT, type DomComponent, spansFromAnsi, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 
+import { DECORATION } from '#/tui/components/dialogs/dialog-elements';
 import { Markdown } from '#/tui/components/markdown/markdown';
 import { MESSAGE_INDENT } from '#/tui/constant/rendering';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
@@ -47,7 +48,7 @@ export class AssistantMessageComponent extends Box implements DomComponent {
     super();
     this.showBullet = showBullet;
     this.contentContainer = new Container();
-    Object.assign(this.lineMarker.style, { flexShrink: 0, userSelect: 'none' });
+    Object.assign(this.lineMarker.style, { flexShrink: 0, ...DECORATION });
     Object.assign(this.lineContent.style, { flexGrow: 1, flexBasis: 0 });
     Object.assign(this.lineView.style, { flexDirection: 'row', paddingTop: 1 });
     this.lineView.append(this.lineMarker, this.lineContent);
@@ -183,7 +184,7 @@ export class AssistantMessageComponent extends Box implements DomComponent {
 
   private buildElement(): MessageElements {
     const dom: MessageElements = { marker: new TextBlock(), content: new Box(), markdown: undefined };
-    Object.assign(dom.marker.style, { flexShrink: 0, userSelect: 'none', color: themeColor('text') });
+    Object.assign(dom.marker.style, { flexShrink: 0, ...DECORATION, color: themeColor('text') });
     this.syncMarker(dom.marker);
     Object.assign(dom.content.style, { flexGrow: 1, flexBasis: 0 });
     Object.assign(this.style, { flexDirection: 'row', paddingTop: 1 });

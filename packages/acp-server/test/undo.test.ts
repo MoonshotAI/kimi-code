@@ -137,7 +137,7 @@ test('/undo after a message that a hook blocked keeps the message before it', { 
   expect(await session.prompt('BLOCKME')).toMatchObject({ stopReason: 'refusal' });
 
   await session.prompt('/undo');
-  expect(session.shownTexts().at(-1)).toBe('Your last message was blocked before it reached Kimi, so there was nothing to take back. Send /undo again to take back the message before it.');
+  expect(session.shownTexts().at(-1)).toBe('Your last message was blocked before it reached Kimi, so there was nothing to take back. Send /undo 2 to take back the last message that did.');
   await session.prompt('Go on.');
   expect(model.requests().at(-1)!.texts('user').join('\n')).toContain('Precious.');
 
@@ -147,6 +147,8 @@ test('/undo after a message that a hook blocked keeps the message before it', { 
   await session.prompt('/undo 2');
   expect(session.shownTexts().at(-1)).toContain('"Go further."');
   await session.prompt('/undo');
+  expect(session.shownTexts().at(-1)).toContain('Send /undo 2 to take back the last message that did.');
+  await session.prompt('/undo 2');
   expect(session.shownTexts().at(-1)).toContain('"Go on."');
 });
 
@@ -202,6 +204,18 @@ for (const reopen of ['session/resume', 'session/load', 'session/fork', 'a resta
     await prompt('/undo');
     await prompt('Go on.');
     expect(model.requests().at(-1)!.texts('user').join('\n')).toContain('Precious.');
+
+    await prompt('BLOCKME');
+    await prompt('/undo');
+    const again = await client.send(reopen === 'a restart' ? 'session/load' : reopen, { ...params, sessionId }) as { sessionId?: string };
+    const reopened = again.sessionId ?? sessionId;
+    if (reopen !== 'session/fork') model.expectCacheBreak('the undone message is gone');
+    model.script(say('Four.'));
+    await client.send('session/prompt', { sessionId: reopened, prompt: [{ type: 'text', text: '/undo 2' }] });
+    await client.send('session/prompt', { sessionId: reopened, prompt: [{ type: 'text', text: 'Start over.' }] });
+    const texts = model.requests().at(-1)!.texts('user').join('\n');
+    expect(texts).toContain('Precious.');
+    expect(texts).not.toContain('Go on.');
   });
 }
 

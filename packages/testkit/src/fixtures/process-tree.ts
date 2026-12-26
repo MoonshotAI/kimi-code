@@ -17,6 +17,7 @@ const WINDOWS_PROCESS_QUERY = [
   '[pscustomobject]@{ pid = [int]$_.ProcessId; parent = [int]$_.ParentProcessId;',
   "started = if ($_.CreationDate) { [string]$_.CreationDate.ToFileTimeUtc() } else { '0' };",
   'executable = $_.ExecutablePath;',
+  'activity = "$($_.KernelModeTime + $_.UserModeTime) $($_.ReadOperationCount + $_.WriteOperationCount + $_.OtherOperationCount)";',
   'command = if ($_.CommandLine) { $_.CommandLine } else { $_.Name } } } | ConvertTo-Json -Compress',
 ].join(' ');
 
@@ -27,12 +28,14 @@ export interface ProcessEntry {
   readonly started: string;
   readonly command: string;
   readonly executable?: string;
+  readonly activity?: string;
 }
 
 export interface LeftoverOptions {
   readonly timeoutMs?: number;
   readonly onListing?: (table: readonly ProcessEntry[], survivors: readonly ProcessEntry[]) => void;
   readonly describe?: (entry: ProcessEntry) => string;
+  readonly settle?: (left: readonly ProcessEntry[]) => Promise<boolean>;
 }
 
 export async function listProcesses(timeoutMs: number = TIMEOUTS.server): Promise<readonly ProcessEntry[]> {
@@ -107,7 +110,7 @@ export async function stopProcesses(entries: readonly ProcessEntry[], describe =
 
 export async function stopLeftoverProcesses(tree: readonly ProcessEntry[], options?: LeftoverOptions): Promise<string | undefined> {
   const left = await processesLeftBehind(tree, options);
-  if (left.length === 0) return undefined;
+  if (left.length === 0 || (await options?.settle?.(left)) === true) return undefined;
   const listed = left.map((entry) => `- ${(options?.describe ?? describeProcess)(entry)}`).join('\n');
   try {
     await stopProcesses(left, options?.describe);
@@ -192,13 +195,14 @@ async function listWindowsProcesses(timeoutMs: number): Promise<readonly Process
   const parsed: unknown = JSON.parse(stdout);
   const records: readonly unknown[] = Array.isArray(parsed) ? parsed : [parsed];
   return records.flatMap((record) => {
-    const { pid, parent, started, command, executable } = record as Record<string, unknown>;
+    const { pid, parent, started, command, executable, activity } = record as Record<string, unknown>;
     if (typeof pid !== 'number' || typeof parent !== 'number') return [];
     return [{
       pid, parent,
       started: typeof started === 'string' ? started : '0',
       command: typeof command === 'string' ? command : '',
       ...(typeof executable === 'string' ? { executable } : {}),
+      ...(typeof activity === 'string' ? { activity } : {}),
     }];
   });
 }

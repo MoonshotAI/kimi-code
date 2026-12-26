@@ -19,6 +19,7 @@ export {
 	type Cursor,
 	Element,
 	type FlexItemStyle,
+	type PointerEvents,
 	type Rect,
 	type ScrollLogicalPosition,
 	type ScrollStyle,

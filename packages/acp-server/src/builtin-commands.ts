@@ -61,8 +61,10 @@ export interface BuiltinCommandDeps {
   readonly modeId: string;
   readonly availableCommands: readonly AvailableCommand[];
   readonly args: string;
-  readonly takeBack: (count: number) => Promise<string | undefined>;
+  readonly takeBack: (count: number) => Promise<TakenBack>;
 }
+
+export type TakenBack = { readonly first: string } | { readonly enough: number | undefined };
 
 export async function runBuiltinSlashCommand(
   name: Exclude<AcpBuiltinSlashCommandName, 'compact'>,
@@ -99,11 +101,12 @@ function quoted(text: string): string {
 async function undoText({ args, takeBack }: BuiltinCommandDeps): Promise<string> {
   const count = args === '' ? 1 : /^[1-9]\d{0,5}$/.test(args) ? Number(args) : undefined;
   if (count === undefined) return 'Usage: /undo [number of messages], for example /undo 2.';
-  const first = await takeBack(count);
-  if (first === undefined) {
-    return `${count === 1 ? 'Your last message was' : `Your last ${count} messages were`} blocked before ${count === 1 ? 'it' : 'they'} reached Kimi, so there was nothing to take back. Send /undo again to take back the message before ${count === 1 ? 'it' : 'them'}.`;
+  const result = await takeBack(count);
+  if (!('first' in result)) {
+    const next = result.enough === undefined ? 'No earlier message has reached Kimi.' : `Send /undo ${result.enough} to take back the last message that did.`;
+    return `${count === 1 ? 'Your last message was' : `Your last ${count} messages were`} blocked before ${count === 1 ? 'it' : 'they'} reached Kimi, so there was nothing to take back. ${next}`;
   }
-  const quote = first.trim() === '' ? '' : quoted(first);
+  const quote = result.first.trim() === '' ? '' : quoted(result.first);
   const taken = count === 1
     ? `your ${quote === '' ? 'last message' : `message ${quote}`} and everything after it`
     : `your last ${count} messages${quote === '' ? '' : `, starting with ${quote},`} and everything after them`;

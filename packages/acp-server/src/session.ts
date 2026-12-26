@@ -13,7 +13,7 @@ import type {
   ToolCallLocation,
 } from '@agentclientprotocol/sdk';
 import { RequestError } from '@agentclientprotocol/sdk';
-import { HookResult, onCoreLoopEvent, toKimiErrorPayload, turnOutcomeReason, type ContextMessage, type IEventBus, type ISessionMediaStore, type SentPrompt, type TodoItem } from '@moonshot-ai/agent-core-v2';
+import { HookResult, onCoreLoopEvent, toKimiErrorPayload, turnOutcomeReason, type ContextMessage, type IEventBus, type ISessionMediaStore, type PermissionMode, type SentPrompt, type TodoItem } from '@moonshot-ai/agent-core-v2';
 import type { TurnEndedPayload } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { toCoreMessage } from '@moonshot-ai/agent-core-v2/human/message';
@@ -45,6 +45,7 @@ import {
   ACP_BUILTIN_SLASH_COMMANDS,
   type AcpBuiltinSlashCommandName,
   runBuiltinSlashCommand,
+  type TakenBack,
 } from './builtin-commands';
 import { buildSessionConfigOptions } from './config-options';
 import { acpBlocksToContentParts, displayBlockToDiff, imageUrls, materializePromptImageParts, unreadableAttachments } from './convert';
@@ -89,6 +90,10 @@ function leadingText(blocks: readonly ContentBlock[]): string | undefined {
   const first = blocks[0];
   if (first !== undefined && first.type === 'text') return first.text;
   return undefined;
+}
+
+function busy(): RequestError {
+  return RequestError.invalidRequest({ code: TURN_AGENT_BUSY_CODE }, 'another turn is already in progress');
 }
 
 function isBlankText(block: ContentBlock): boolean {
@@ -212,7 +217,6 @@ interface CompactionPrompt {
 const REPLAYED_CALL_ID_PREFIX = 'replayed:';
 
 export class AcpSession {
-  private readonly reportedBlocked = new Set<string>();
   private readonly klient: Klient;
   private readonly session: SessionHandle;
   private readonly agent: AgentHandle;
@@ -783,9 +787,14 @@ export class AcpSession {
     return this.driver === driver && !driver.settled && driver.cancelRequested !== true;
   }
 
+  private waitsBehindAgent(driver: TurnDriver): boolean {
+    return driver.turnId === undefined && driver.awaitingSteer !== true && driver.awaitingHandoff !== true && this.agentStartedTurnIds.size > 0;
+  }
+
   private steerableDriver(): TurnDriver | undefined {
     const driver = this.driver;
-    return driver !== undefined && this.isSteerableDriver(driver) ? driver : undefined;
+    if (driver === undefined || this.waitsBehindAgent(driver)) return undefined;
+    return this.isSteerableDriver(driver) ? driver : undefined;
   }
 
   async steer(blocks: readonly ContentBlock[]): Promise<SteeringResponse> {
@@ -795,7 +804,7 @@ export class AcpSession {
       return promptRequired;
     }
     const content = await this.preparePromptContent(blocks);
-    if (content === undefined || !this.isSteerableDriver(targetDriver)) {
+    if (content === undefined || this.steerableDriver() !== targetDriver) {
       return promptRequired;
     }
     const promptId = `acp-steer-${randomUUID()}`;
@@ -841,7 +850,7 @@ export class AcpSession {
 
   private async compactionBetweenTurnsEnded(): Promise<boolean> {
     if (!this.compacting || this.compactionPrompts.size > 0) return true;
-    this.assertNoActiveTurn();
+    this.assertNoUnansweredPrompt();
     const pending = { aborted: false };
     this.pendingPromptAborts.add(pending);
     try {
@@ -862,7 +871,7 @@ export class AcpSession {
     args: string,
     content: readonly ContentPart[],
   ): Promise<PromptResponse> {
-    this.assertNoActiveTurn();
+    if (this.hasRunningTurn()) throw busy();
     const promptId = randomUUID();
     return this.driveLaunch(promptId, () =>
       this.agent.activateSkill({
@@ -908,16 +917,13 @@ export class AcpSession {
     return { stopReason: 'end_turn' };
   }
 
-  private async takeBack(count: number): Promise<string | undefined> {
+  private async takeBack(count: number): Promise<TakenBack> {
     if (this.undoTurns === undefined) throw new Error('This host cannot take back messages.');
-    const blocked = this.sentMessages().slice(-count).filter(({ outcome }) => outcome === 'blocked');
-    const turns = count - blocked.length;
-    const passOverBlocked = (): void => {
-      for (const { promptId } of blocked) if (promptId !== undefined) this.reportedBlocked.add(promptId);
-    };
+    const messages = this.sentPrompts(this.sessionId);
+    const turns = count - messages.slice(-count).filter(({ outcome }) => outcome === 'blocked').length;
     if (turns === 0) {
-      passOverBlocked();
-      return undefined;
+      const reached = messages.findLastIndex(({ outcome }) => outcome !== 'blocked');
+      return { enough: reached < 0 ? undefined : messages.length - reached };
     }
     const { skillCommandMap } = this.resolveCommands();
     const sent = async (): Promise<string[]> => {
@@ -927,22 +933,17 @@ export class AcpSession {
     const before = await sent();
     const modeBefore = this.currentModeId;
     const todos = await this.undoTurns(this.sessionId, turns);
-    passOverBlocked();
     if (todos !== undefined) this.emit(todoListToSessionUpdate(this.sessionId, todos));
     const mode = this.readMode?.();
     if (mode === 'plan' && modeBefore !== 'plan') await this.setMode('plan');
     else if (mode !== undefined && mode !== this.currentModeId) await this.publishMode(mode);
     void this.emitUsageUpdate();
-    return before[(await sent()).length] ?? '';
-  }
-
-  private sentMessages(): readonly SentPrompt[] {
-    return this.sentPrompts(this.sessionId).filter(({ promptId }) => promptId === undefined || !this.reportedBlocked.has(promptId));
+    return { first: before[(await sent()).length] ?? '' };
   }
 
   private adviceOnRejection(message: string): string {
     if (!CONTENT_REJECTION.test(message)) return message;
-    const sent = this.sentMessages();
+    const sent = this.sentPrompts(this.sessionId);
     const accepted = sent.findLastIndex(({ outcome, error }) => outcome === 'ended' || (outcome === 'failed' && !CONTENT_REJECTION.test(error ?? '')));
     const count = sent.length - 1 - accepted;
     const kept = `${message.replace(/\.?\s*$/, '')}. The rejected content stays in this session, so later messages can be rejected too.`;
@@ -989,20 +990,15 @@ export class AcpSession {
     return buildAcpSkillSlashCommands(this.skills).commandMap;
   }
 
-  private assertNoActiveTurn(): void {
-    if (this.hasRunningTurn()) {
-      throw RequestError.invalidRequest(
-        { code: TURN_AGENT_BUSY_CODE },
-        'another turn is already in progress',
-      );
-    }
+  private assertNoUnansweredPrompt(): void {
+    if (this.driver !== undefined && !this.driver.settled) throw busy();
   }
 
   private driveTurn(input: readonly ContentPart[]): Promise<PromptResponse> {
-    this.assertNoActiveTurn();
+    this.assertNoUnansweredPrompt();
     const promptId = randomUUID();
     return this.driveLaunch(promptId, () =>
-      this.agent.prompt({ input, promptId, rejectIfBusy: true }),
+      this.agent.prompt({ input, promptId }),
     );
   }
 
@@ -1147,9 +1143,12 @@ export class AcpSession {
   private dispatchTurnEvent(turnId: number, dispatch: () => void): void {
     const driver = this.driver;
     if (this.agentStartedTurnIds.has(turnId)) {
-      if (driver !== undefined && !driver.settled && driver.turnId === undefined && driver.early.length > 0) {
-        driver.early.push({ kind: 'agentStartedTurnEvent', dispatch });
-        return;
+      if (driver !== undefined && !driver.settled && driver.turnId === undefined) {
+        if (driver.early.some((early) => early.kind === 'turnEvent')) {
+          driver.early.push({ kind: 'agentStartedTurnEvent', dispatch });
+          return;
+        }
+        for (const early of driver.early.splice(0)) early.dispatch();
       }
       dispatch();
       return;
@@ -1170,7 +1169,8 @@ export class AcpSession {
 
   private dispatchUnscoped(dispatch: () => void): void {
     const driver = this.driver;
-    if (driver === undefined || driver.settled || driver.turnId !== undefined) {
+    const heldBack = driver?.early.length !== 0 || this.agentStartedTurnIds.size === 0;
+    if (driver === undefined || driver.settled || driver.turnId !== undefined || !heldBack) {
       dispatch();
       return;
     }
@@ -1661,10 +1661,8 @@ export class AcpSession {
   }
 
   cancel(): void {
-    if (this.driver === undefined || this.driver.settled) {
-      for (const turnId of this.agentStartedTurnIds) this.cancelTurn(turnId);
-    }
     this.cancelPrompt();
+    for (const turnId of this.agentStartedTurnIds) this.cancelTurn(turnId);
   }
 
   async stopPrompt(): Promise<void> {
@@ -1690,7 +1688,7 @@ export class AcpSession {
     }
   }
 
-  private cancelPrompt(): void {
+  cancelPrompt(): void {
     this.abortPendingPrompts();
     for (const compaction of this.compactionPrompts) {
       compaction.cancelRequested = true;
@@ -1714,7 +1712,6 @@ export class AcpSession {
     const turnIds = new Set<number>(driver.pendingSteeredTurnIds);
     if (driver.turnId !== undefined) turnIds.add(driver.turnId);
     if (turnIds.size === 0) {
-      if (this.agentStartedTurnIds.size > 0 && !driver.awaitingSteer) return;
       void this.agent.cancel({ promptId: driver.promptId }).catch((error) => {
         log.warn('acp: cancel by promptId failed', {
           sessionId: this.sessionId,
@@ -1768,8 +1765,12 @@ export class AcpSession {
 
   private offeredModes(): SessionMode[] {
     return ACP_MODES.filter(
-      ({ id }) => id === this.currentModeId || this.choices?.allowsPermission(acpModeToToggles(id).permission) !== false,
+      ({ id }) => id === 'plan' || id === this.currentModeId || this.allowsPermission(acpModeToToggles(id).permission),
     );
+  }
+
+  private allowsPermission(permission: PermissionMode): boolean {
+    return this.choices?.allowsPermission(permission) !== false;
   }
 
   async setModel(id: string): Promise<void> {
@@ -1844,7 +1845,10 @@ export class AcpSession {
       } else {
         await this.agent.cancelPlan();
       }
-      await this.agent.setPermission(permission);
+      // Planning works under any permission mode. When policy rules out manual approvals, the current mode is set
+      // again, because setting it is also what rejects a session that another client uses or has changed.
+      const kept = plan && !this.allowsPermission(permission) ? this.choices?.currentPermission(this.sessionId) : undefined;
+      await this.agent.setPermission(kept ?? permission);
       requestedMode = id;
     } finally {
       this.modeChangesInFlight -= 1;
