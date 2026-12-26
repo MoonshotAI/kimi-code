@@ -110,6 +110,7 @@ await test('leaves the slow process tests to main unless the pull request change
   const kept = (...changed) => slow.filter(file => !leftForMain(changed).tests.includes(file)).map(file => file.split('/').at(-1).replace('.test.ts', ''));
   assert.deepEqual(kept('tests/scenarios/two-clients.test.ts'), ['two-clients']);
   assert.deepEqual(kept('packages/agent-core-v2/src/features/swarm/swarm.ts'), ['swarm-mode']);
+  assert.deepEqual(kept('packages/agent-core-v2/src/persistence/backends/node-fs/sessionLockService.ts'), ['two-clients']);
   assert.deepEqual(kept('packages/core/src/llm/index.ts'), ['providers']);
   assert.deepEqual(kept('tests/scenarios/AGENTS.md', 'apps/kimi-code/README.md', 'apps/kimi-code/src/tui/kimi-tui.ts'), []);
   assert.deepEqual(kept('apps/kimi-code/src/cli/run-prompt.ts'), ['print-mcp-start', 'print-background-config', 'print-sessions', 'foreground-shutdown']);
