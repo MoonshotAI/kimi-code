@@ -63,7 +63,7 @@ class AcpProcessService implements IHostProcessService {
       shellCommand: args[1] ?? '',
       terminalId: handle.id,
     });
-    return new AcpTerminalProcess(handle);
+    return new AcpTerminalProcess(handle, this.connection);
   }
 }
 
@@ -102,7 +102,10 @@ class AcpTerminalProcess implements IHostProcess {
   private readonly waitPromise: Promise<number>;
   private released = false;
 
-  constructor(private readonly handle: IAcpTerminalHandle) {
+  constructor(
+    private readonly handle: IAcpTerminalHandle,
+    private readonly connection: IAcpConnection,
+  ) {
     this.stdin = new Writable({
       write(_chunk, _encoding, callback) {
         callback();
@@ -138,7 +141,7 @@ class AcpTerminalProcess implements IHostProcess {
     this.released = true;
     this.stopPolling();
     try {
-      await this.handle.release();
+      await this.connection.releaseTerminal(this.handle);
     } catch {
     }
   }

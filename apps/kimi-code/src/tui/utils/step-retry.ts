@@ -16,3 +16,8 @@ export function formatStepRetryDetail(retry: StepRetryState): string {
     ? `${detail.slice(0, RETRY_DETAIL_MAX_CHARS - 1)}…`
     : detail;
 }
+
+export function formatStepRetryError(retry: StepRetryState): string {
+  const code = retry.statusCode === undefined ? '' : String(retry.statusCode);
+  return [code, retry.errorName, retry.errorMessage.trim()].filter((part) => part.length > 0).join(' · ');
+}

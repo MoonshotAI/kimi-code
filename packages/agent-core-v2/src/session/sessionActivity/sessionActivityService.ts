@@ -12,6 +12,7 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import type { TurnEndReason } from '#/agent/loop/turnEvents';
 import { turnKey } from '#/agent/loop/turnOps';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { ContextUndone } from '#/agent/undo/undoService';
 import { TaskStarted, TaskTerminatedNotice } from '#/features/task/agent/taskOps';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import {
@@ -196,6 +197,11 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
       }),
     );
     subscriptions.add(
+      bus.subscribe(ContextUndone, () =>
+        this.patchFold(handle.id, (fold) => ({ ...fold, lastTurnReason: recordedTurnReason(handle) })),
+      ),
+    );
+    subscriptions.add(
       bus.subscribe(TaskStarted, (event) =>
         this.patchFold(handle.id, (fold) => ({
           ...fold,
@@ -336,14 +342,15 @@ function readCompacting(handle: IAgentScopeHandle): boolean {
   return compaction.compacting !== null || (compaction.pendingManual ?? null) !== null;
 }
 
+function recordedTurnReason(handle: IAgentScopeHandle): SessionTurnOutcome | undefined {
+  if (handle.id !== MAIN_AGENT_ID) return undefined;
+  const states = tryGet(handle, IAgentStateService);
+  return states?.has(turnKey) === true ? mapTurnReason(states.get(turnKey).lastEnded?.reason) : undefined;
+}
+
 function seedFold(handle: IAgentScopeHandle): AgentWorkFold {
   const loop = tryGet(handle, IAgentLoopService);
   const toolExecutor = tryGet(handle, IAgentToolExecutorService);
-  const states = tryGet(handle, IAgentStateService);
-  const lastEnded =
-    handle.id === MAIN_AGENT_ID && states?.has(turnKey) === true
-      ? states.get(turnKey).lastEnded
-      : undefined;
   const loopState = loop?.loop?.state;
   return {
     turnActive: loop?.snapshot().state === 'running',
@@ -353,7 +360,7 @@ function seedFold(handle: IAgentScopeHandle): AgentWorkFold {
     ) ?? []),
     compacting: readCompacting(handle),
     lastTurnReason:
-      loop?.snapshot().state === 'running' ? undefined : mapTurnReason(lastEnded?.reason),
+      loop?.snapshot().state === 'running' ? undefined : recordedTurnReason(handle),
   };
 }
 

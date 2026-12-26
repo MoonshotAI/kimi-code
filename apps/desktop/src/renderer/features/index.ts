@@ -46,7 +46,7 @@ export { default as ChatPane } from './chat/ChatPane.vue';
 export { default as TurnFailedCard } from './chat/TurnFailedCard.vue';
 export { default as ConversationToc, type ConversationTocItem } from './chat/ConversationToc.vue';
 export { default as CronNotice } from './chat/CronNotice.vue';
-export { default as DiffView } from './chat/DiffView.vue';
+export { default as ChangesPanel } from './changes/ChangesPanel.vue';
 export { default as MediaLightbox } from './chat/MediaLightbox.vue';
 export { default as FileContextMenuHost } from './chat/FileContextMenuHost.vue';
 export {
@@ -125,7 +125,6 @@ export { openPastedTextDialog, usePastedTextStats } from './dialogs/pastedTextDi
 export { default as ModelSwitchConfirmDialog } from './dialogs/ModelSwitchConfirmDialog.vue';
 export { default as SearchSessionsDialog } from './dialogs/SearchSessionsDialog.vue';
 export { default as WorkspaceEditDialog } from './dialogs/WorkspaceEditDialog.vue';
-export { default as MobileTopBar } from './mobile/MobileTopBar.vue';
 export { default as AddProviderPage } from './settings/AddProviderPage.vue';
 export { default as BrowserTabTitleSetting } from './settings/BrowserTabTitleSetting.vue';
 export { default as FontSettingsPage } from './settings/FontSettingsPage.vue';
@@ -165,6 +164,7 @@ export { default as PluginDeepLinkInstallDialog } from './plugins/PluginDeepLink
 export { default as PluginPermissionDialog } from './plugins/PluginPermissionDialog.vue';
 export { default as PluginQuickActionsMenu } from './plugins/PluginQuickActionsMenu.vue';
 export { default as PluginRuntimePermissionHost } from './plugins/PluginRuntimePermissionHost.vue';
+export { default as PluginSandboxStatusGate } from './plugins/PluginSandboxStatusGate.vue';
 export { default as PluginUiGovernanceSection } from './plugins/PluginUiGovernanceSection.vue';
 export { default as SessionInfoPluginCards } from './plugins/SessionInfoPluginCards.vue';
 export {
@@ -212,6 +212,7 @@ export { default as SessionListPanel } from './sidebar/SessionListPanel.vue';
 export { default as WorkspaceDirectory } from './sidebar/WorkspaceDirectory.vue';
 export { default as WorkspaceHoverCard } from './sidebar/WorkspaceHoverCard.vue';
 export { useWorkspaceHoverCard } from './sidebar/useWorkspaceHoverCard';
+export { useSidebarHighlight } from './sidebar/useSidebarHighlight';
 export { default as RcDeviceSwitcher } from './sidebar/RcDeviceSwitcher.vue';
 export { useWorkspaceRename } from './sidebar/useWorkspaceRename';
 

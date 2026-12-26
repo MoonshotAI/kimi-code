@@ -1,8 +1,15 @@
 export interface RenderPluginHostHtmlOptions {
   readonly bridgeSrc?: string;
+  readonly inlineBridgeJs?: string;
+  readonly cspNonce?: string;
   readonly cssSrc?: string;
+  readonly inlineCss?: string;
   readonly pluginId?: string;
   readonly entrySrc?: string;
+  readonly inlineEntryBase64?: string;
+  readonly inlineEntryMime?: string;
+  readonly allowEntrySrcFallback?: boolean;
+  readonly inlineModuleMapJson?: string;
   readonly theme?: 'light' | 'dark';
 }
 
@@ -13,6 +20,25 @@ function escapeHtmlAttr(value: string): string {
     .replaceAll("'", '&#39;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;');
+}
+
+function escapeInlineStyleCss(css: string): string {
+  return css.replace(/<\/(style)/gi, '<\\/$1');
+}
+
+function escapeInlineScriptJs(js: string): string {
+  return js.replace(/<\/(script)/gi, '<\\/$1').replace(/<!--/g, '<\\!--');
+}
+
+function sanitizeBase64Payload(b64: string): string {
+  return b64.replace(/[^A-Za-z0-9+/=_-]/g, '');
+}
+
+function escapeInlineJsonScript(jsonText: string): string {
+  return jsonText
+    .replaceAll('<', '\\u003c')
+    .replaceAll('>', '\\u003e')
+    .replaceAll('&', '\\u0026');
 }
 
 export function renderPluginHostHtml(
@@ -31,13 +57,32 @@ export function renderPluginHostHtml(
     opts.pluginId !== undefined ? ` data-plugin-id="${escapeHtmlAttr(opts.pluginId)}"` : '';
   const entryAttr =
     opts.entrySrc !== undefined ? ` data-entry-src="${escapeHtmlAttr(opts.entrySrc)}"` : '';
+  const stylesheetMarkup =
+    opts.inlineCss !== undefined
+      ? `<style id="kimi-plugin-ui-css">${escapeInlineStyleCss(opts.inlineCss)}</style>`
+      : `<link rel="stylesheet" href="${escapeHtmlAttr(cssSrc)}" />`;
+  const fallbackAttr = opts.allowEntrySrcFallback === true ? ' data-allow-src-fallback="true"' : '';
+  const inlineEntryMarkup =
+    opts.inlineEntryBase64 !== undefined
+      ? `\n    <script id="kimi-plugin-entry-b64" type="application/octet-stream" data-mime="${escapeHtmlAttr(opts.inlineEntryMime ?? 'text/javascript')}"${fallbackAttr}>${sanitizeBase64Payload(opts.inlineEntryBase64)}</script>`
+      : '';
+  const inlineModulesMarkup =
+    opts.inlineModuleMapJson !== undefined
+      ? `\n    <script id="kimi-plugin-modules-json" type="application/json">${escapeInlineJsonScript(opts.inlineModuleMapJson)}</script>`
+      : '';
+  const nonceAttr =
+    opts.cspNonce !== undefined ? ` nonce="${escapeHtmlAttr(opts.cspNonce)}"` : '';
+  const bridgeScriptMarkup =
+    opts.inlineBridgeJs !== undefined
+      ? `<script type="module"${nonceAttr}>${escapeInlineScriptJs(opts.inlineBridgeJs)}</script>`
+      : `<script type="module" src="${escapeHtmlAttr(bridgeSrc)}"></script>`;
 
   return `<!doctype html>
 <html data-color-scheme="${theme}">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <link rel="stylesheet" href="${escapeHtmlAttr(cssSrc)}" />
+    ${stylesheetMarkup}
     <style>
       html, body, #kimi-plugin-root {
         width: 100%;
@@ -46,6 +91,14 @@ export function renderPluginHostHtml(
         padding: 0;
         box-sizing: border-box;
       }
+      #kimi-plugin-root > [data-kimi-slot] {
+        width: 100%;
+        height: 100%;
+        box-sizing: border-box;
+      }
+      #kimi-plugin-root > [data-kimi-slot][hidden] {
+        display: none !important;
+      }
       html[data-kimi-view-mode="sessionCard"],
       html[data-kimi-view-mode="sessionCard"] body {
         height: auto;
@@ -53,7 +106,8 @@ export function renderPluginHostHtml(
         background: transparent;
         overflow-x: hidden;
       }
-      html[data-kimi-view-mode="sessionCard"] #kimi-plugin-root {
+      html[data-kimi-view-mode="sessionCard"] #kimi-plugin-root,
+      html[data-kimi-view-mode="sessionCard"] #kimi-plugin-root > [data-kimi-slot] {
         height: auto;
         min-height: 0;
         background: transparent;
@@ -61,8 +115,8 @@ export function renderPluginHostHtml(
     </style>
   </head>
   <body>
-    <div id="kimi-plugin-root"${pluginAttr}${entryAttr}></div>
-    <script type="module" src="${escapeHtmlAttr(bridgeSrc)}"></script>
+    <div id="kimi-plugin-root"${pluginAttr}${entryAttr}></div>${inlineEntryMarkup}${inlineModulesMarkup}
+    ${bridgeScriptMarkup}
   </body>
 </html>
 `;
@@ -145,11 +199,15 @@ function bytesToBase64(input) {
         ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
         : new Uint8Array(0);
   if (typeof Buffer !== 'undefined' && typeof Buffer.from === 'function') {
-    return Buffer.from(bytes).toString('base64');
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
   }
   let binary = '';
-  for (let i = 0; i < bytes.byteLength; i += 1) {
-    binary += String.fromCharCode(bytes[i]);
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.byteLength; i += chunkSize) {
+    const slice = bytes.subarray(i, i + chunkSize);
+    for (let j = 0; j < slice.byteLength; j += 1) {
+      binary += String.fromCharCode(slice[j]);
+    }
   }
   return btoa(binary);
 }
@@ -158,7 +216,9 @@ function base64ToBytes(b64) {
   if (typeof b64 !== 'string' || b64.length === 0) return new Uint8Array(0);
   if (typeof Buffer !== 'undefined' && typeof Buffer.from === 'function') {
     const buf = Buffer.from(b64, 'base64');
-    return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+    const out = new Uint8Array(buf.byteLength);
+    out.set(buf);
+    return out;
   }
   const binary = atob(b64);
   const out = new Uint8Array(binary.length);
@@ -168,19 +228,143 @@ function base64ToBytes(b64) {
   return out;
 }
 
+function createStandardAbortError(signal) {
+  if (signal && signal.reason !== undefined) return signal.reason;
+  if (typeof DOMException === 'function') return new DOMException('The operation was aborted.', 'AbortError');
+  return Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' });
+}
+
+function readUserActivationFlag() {
+  return typeof navigator !== 'undefined' && navigator?.userActivation ? Boolean(navigator.userActivation.isActive) : undefined;
+}
+
+function isBlobLike(v) {
+  if (!v || typeof v !== 'object') return false;
+  return (typeof Blob !== 'undefined' && v instanceof Blob) || (typeof v.size === 'number' && typeof v.type === 'string' && (typeof v.arrayBuffer === 'function' || typeof v.slice === 'function'));
+}
+
+async function readBlobToBytes(blob) {
+  if (typeof blob.arrayBuffer === 'function') return new Uint8Array(await blob.arrayBuffer());
+  if (typeof FileReader === 'function') {
+    return new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(r.result instanceof ArrayBuffer ? new Uint8Array(r.result) : new Uint8Array(0));
+      r.onerror = () => reject(r.error || new Error('Failed to read Blob bytes'));
+      r.readAsArrayBuffer(blob);
+    });
+  }
+  if (typeof Response === 'function') return new Uint8Array(await new Response(blob).arrayBuffer());
+  throw new TypeError('Cannot read Blob bytes in this runtime');
+}
+
+async function encodeSaveDataInput(data, explicitMime) {
+  const mime = typeof explicitMime === 'string' && explicitMime.trim() ? explicitMime.trim() : '';
+  if (typeof data === 'string') return { bytesBase64: bytesToBase64(new TextEncoder().encode(data)), mimeType: mime || 'text/plain;charset=utf-8' };
+  if (isBlobLike(data)) return { bytesBase64: bytesToBase64(await readBlobToBytes(data)), mimeType: mime || data.type || 'application/octet-stream' };
+  if (typeof ArrayBuffer !== 'undefined' && (data instanceof ArrayBuffer || ArrayBuffer.isView(data))) return { bytesBase64: bytesToBase64(data), mimeType: mime || 'application/octet-stream' };
+  throw new TypeError('ctx.ui.saveFile data must be a string, Blob, ArrayBuffer, or ArrayBufferView');
+}
+
+const DATA_URL_BASE64_RE = /^data:([^;,]+)?(?:;charset=[^;,]+)?;base64,([\\s\\S]*)$/i;
+const COMPOSER_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
+
+async function normalizeComposerAttachmentItem(rawItem) {
+  if (rawItem == null) throw new TypeError('Invalid composer image attachment');
+  const isBuf = (v) => typeof ArrayBuffer !== 'undefined' && (v instanceof ArrayBuffer || ArrayBuffer.isView(v));
+  let rawData = rawItem, explicitName, explicitMime;
+  if (typeof rawItem === 'object' && !isBlobLike(rawItem) && !isBuf(rawItem)) {
+    rawData = rawItem.data;
+    if (typeof rawItem.name === 'string' && rawItem.name.trim()) explicitName = rawItem.name.trim();
+    const m = typeof rawItem.mimeType === 'string' && rawItem.mimeType.trim() ? rawItem.mimeType : typeof rawItem.type === 'string' ? rawItem.type : '';
+    if (m.trim()) explicitMime = m.trim();
+  }
+  let bytes, mimeType = explicitMime || 'image/png';
+  if (typeof rawData === 'string') {
+    const m = DATA_URL_BASE64_RE.exec(rawData.trim());
+    if (m && !explicitMime && m[1]?.trim()) mimeType = m[1].trim();
+    bytes = base64ToBytes((m ? m[2] : rawData.trim()).replace(/\\s+/g, ''));
+  } else if (isBlobLike(rawData)) {
+    if (!explicitMime && rawData.type) mimeType = rawData.type;
+    if (!explicitName && typeof rawData.name === 'string' && rawData.name.trim()) explicitName = rawData.name.trim();
+    bytes = await readBlobToBytes(rawData);
+  } else if (isBuf(rawData)) {
+    bytes = rawData;
+  } else {
+    throw new TypeError('Composer attachment data must be a Blob, ArrayBuffer, Uint8Array, or base64 data URL');
+  }
+  if (bytes.byteLength <= 0) throw new Error('Composer image attachment cannot be empty');
+  if (bytes.byteLength > COMPOSER_ATTACHMENT_MAX_BYTES) throw new Error('Composer image attachment exceeds 10 MB limit');
+  return { ...(explicitName ? { name: explicitName } : {}), mimeType, dataBase64: bytesToBase64(bytes) };
+}
+
 function toHybridDisposable(cleanup) {
   let disposed = false;
-  const run = () => {
-    if (disposed) return;
-    disposed = true;
-    cleanup();
-  };
+  const run = () => { if (!disposed) { disposed = true; cleanup(); } };
   run.dispose = run;
   return run;
 }
 
 function createNoopDisposable() {
-  return toHybridDisposable(() => {});
+  const noop = toHybridDisposable(() => {});
+  noop.setTitle = () => Promise.resolve();
+  return noop;
+}
+
+const DEFAULT_RPC_TIMEOUT_MS = 15000;
+const WORKSPACE_IO_RPC_TIMEOUT_MS = 35000;
+const WORKTREE_RPC_TIMEOUT_MS = 135000;
+const READY_RETRY_INTERVAL_MS = 150;
+const MAX_READY_RETRIES = 60;
+const NO_DEFAULT_TIMEOUT_RPC_METHODS = new Set(['ui.pickFile', 'ui.saveFile', 'session.runPrompt', 'session.ask', 'session.sendPrompt', 'session.generateTitle', 'session.compact', 'mcp.callTool', 'net.fetch', 'backend.call', 'plugins.install', 'plugins.exportPackage']);
+const WORKSPACE_IO_RPC_METHODS = new Set(['workspace.getGitStatus', 'workspace.listFiles', 'workspace.readText']);
+const WORKTREE_RPC_METHODS = new Set(['workspace.createSession', 'workspace.removeWorktree', 'workspace.deleteSession', 'workspace.forkSession', 'session.fork']);
+const resolveDefaultRpcTimeoutMs = (m) => (typeof m !== 'string' ? DEFAULT_RPC_TIMEOUT_MS : NO_DEFAULT_TIMEOUT_RPC_METHODS.has(m) ? 0 : WORKTREE_RPC_METHODS.has(m) ? WORKTREE_RPC_TIMEOUT_MS : WORKSPACE_IO_RPC_METHODS.has(m) ? WORKSPACE_IO_RPC_TIMEOUT_MS : DEFAULT_RPC_TIMEOUT_MS);
+const splitRpcTimeout = (o) => {
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return [{}, undefined];
+  const { timeoutMs, ...rest } = o;
+  return [rest, typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) ? { timeoutMs } : undefined];
+};
+
+function normalizeTitleSpecInput(rawTitle) {
+  if (typeof rawTitle === 'string') return rawTitle;
+  if (rawTitle && typeof rawTitle === 'object' && !Array.isArray(rawTitle)) {
+    const out = {};
+    for (const [k, v] of Object.entries(rawTitle)) if (typeof v === 'string') out[k] = v;
+    return out;
+  }
+  return undefined;
+}
+
+function lookupLocaleVal(obj, rawKey) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return undefined;
+  const pick = (v) => (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' ? String(v) : v && typeof v === 'object' && typeof v.title === 'string' ? v.title : undefined);
+  if (Object.hasOwn(obj, rawKey)) { const d = pick(obj[rawKey]); if (d !== undefined) return d; }
+  const parts = String(rawKey).split('.');
+  if (parts.length <= 1) return undefined;
+  let cur = obj;
+  for (const p of parts) { if (!cur || typeof cur !== 'object' || Array.isArray(cur) || !Object.hasOwn(cur, p)) return undefined; cur = cur[p]; }
+  return pick(cur);
+}
+
+function translatePluginKey(localesMap, activeLocale, key, params, fallback) {
+  const lookupKey = String(key ?? ''), hasParams = Boolean(params && typeof params === 'object' && !Array.isArray(params));
+  const interp = (s) => (!hasParams ? String(s ?? '') : String(s ?? '').replace(/\\{([A-Za-z0-9_.-]+)\\}/g, (m, t) => (Object.hasOwn(params, t) && params[t] != null ? String(params[t]) : m)));
+  const fb = typeof fallback === 'string' ? fallback : typeof params === 'string' && fallback === undefined ? params : undefined;
+  if (localesMap && typeof localesMap === 'object') {
+    const norm = String(activeLocale || '').trim().replace(/_/g, '-').toLowerCase(), prefix = norm.split('-')[0] || '';
+    const entries = Object.entries(localesMap).filter(([, d]) => d && typeof d === 'object' && !Array.isArray(d)).map(([k, d]) => [String(k).trim().replace(/_/g, '-').toLowerCase(), d]);
+    const ordered = [], seen = new Set(), push = (d) => { if (d && !seen.has(d)) { seen.add(d); ordered.push(d); } };
+    for (const [k, d] of entries) if (k === norm) push(d);
+    if (prefix) {
+      for (const [k, d] of entries) if (k === prefix) push(d);
+      for (const [, d] of entries.filter(([k]) => k.split('-')[0] === prefix).sort(([a], [b]) => a.localeCompare(b))) push(d);
+    }
+    for (const dict of ordered) {
+      const found = lookupLocaleVal(dict, lookupKey) ?? (dict.messages && typeof dict.messages === 'object' ? lookupLocaleVal(dict.messages, lookupKey) : undefined);
+      if (found !== undefined) return interp(found);
+    }
+  }
+  return interp(fb !== undefined ? fb : lookupKey);
 }
 
 let nextSeq = 1;
@@ -349,68 +533,48 @@ async function normalizeNetFetchArgs(input, init = {}) {
   let method = typeof init?.method === 'string' ? init.method : undefined;
   let headers = {};
   let body;
+  let bodyBase64 = typeof init?.bodyBase64 === 'string' ? init.bodyBase64 : typeof init?.body_base64 === 'string' ? init.body_base64 : undefined;
   if (typeof Request !== 'undefined' && input instanceof Request) {
     url = input.url;
     if (!method) method = input.method;
     headers = normalizeFetchHeaders(input.headers);
-    if (init?.headers) {
-      Object.assign(headers, normalizeFetchHeaders(init.headers));
-    }
-    if (init?.body === undefined && method !== 'GET' && method !== 'HEAD') {
-      try {
-        const text = await input.clone().text();
-        if (text.length > 0) body = text;
-      } catch {}
+    if (init?.headers) Object.assign(headers, normalizeFetchHeaders(init.headers));
+    const upperMethod = (method || 'GET').toUpperCase();
+    if (init?.body === undefined && bodyBase64 === undefined && upperMethod !== 'GET' && upperMethod !== 'HEAD') {
+      try { const buf = await input.clone().arrayBuffer(); if (buf.byteLength > 0) bodyBase64 = bytesToBase64(new Uint8Array(buf)); } catch {}
     }
   } else {
     url = String(input ?? '');
     headers = normalizeFetchHeaders(init?.headers);
   }
   if (url && !url.includes('://') && typeof window !== 'undefined' && window.location?.href) {
-    try {
-      url = new URL(url, window.location.href).href;
-    } catch {}
+    try { url = new URL(url, window.location.href).href; } catch {}
   }
-  if (init?.body !== undefined && init?.body !== null) {
-    const rawBody = init.body;
-    if (typeof rawBody === 'string') {
-      body = rawBody;
-    } else if (typeof URLSearchParams !== 'undefined' && rawBody instanceof URLSearchParams) {
-      body = rawBody.toString();
-      const hasCt = Object.keys(headers).some((k) => k.toLowerCase() === 'content-type');
-      if (!hasCt) headers['content-type'] = 'application/x-www-form-urlencoded;charset=UTF-8';
-    } else if (typeof Blob !== 'undefined' && rawBody instanceof Blob) {
-      body = await rawBody.text();
+  if (init?.body != null) {
+    const rawBody = init.body, hasCt = () => Object.keys(headers).some((k) => k.toLowerCase() === 'content-type');
+    if (typeof rawBody === 'string') { body = rawBody; bodyBase64 = undefined; }
+    else if (typeof URLSearchParams !== 'undefined' && rawBody instanceof URLSearchParams) {
+      body = rawBody.toString(); bodyBase64 = undefined;
+      if (!hasCt()) headers['content-type'] = 'application/x-www-form-urlencoded;charset=UTF-8';
+    } else if (isBlobLike(rawBody)) {
+      bodyBase64 = bytesToBase64(await readBlobToBytes(rawBody)); body = undefined;
+      if (rawBody.type && !hasCt()) headers['content-type'] = rawBody.type;
     } else if (typeof ArrayBuffer !== 'undefined' && (rawBody instanceof ArrayBuffer || ArrayBuffer.isView(rawBody))) {
-      body = new TextDecoder().decode(rawBody);
-    } else {
-      body = String(rawBody);
-    }
+      bodyBase64 = bytesToBase64(rawBody); body = undefined;
+    } else { body = String(rawBody); bodyBase64 = undefined; }
   }
-  const rawRedirect =
-    init?.redirect !== undefined
-      ? init.redirect
-      : typeof Request !== 'undefined' && input instanceof Request
-        ? input.redirect
-        : undefined;
-  const redirect =
-    rawRedirect === 'follow' || rawRedirect === 'manual' || rawRedirect === 'error'
-      ? rawRedirect
-      : undefined;
+  const rawRedirect = init?.redirect !== undefined ? init.redirect : typeof Request !== 'undefined' && input instanceof Request ? input.redirect : undefined;
+  const redirect = rawRedirect === 'follow' || rawRedirect === 'manual' || rawRedirect === 'error' ? rawRedirect : undefined;
   const timeoutMs = typeof init?.timeoutMs === 'number' && Number.isFinite(init.timeoutMs) ? init.timeoutMs : undefined;
-  return {
-    url,
-    method,
-    headers,
-    body,
-    timeoutMs,
-    ...(redirect !== undefined ? { redirect } : {}),
-  };
+  return { url, ...(method !== undefined ? { method } : {}), headers, ...(body !== undefined ? { body } : {}), ...(bodyBase64 !== undefined ? { bodyBase64 } : {}), ...(timeoutMs !== undefined ? { timeoutMs } : {}), ...(redirect !== undefined ? { redirect } : {}) };
 }
 
 function isExternalHttpUrlForProxy(rawUrl) {
   if (typeof rawUrl !== 'string' || rawUrl.length === 0) return false;
-  let resolved = rawUrl;
+  const trimmed = rawUrl.trim();
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith('blob:') || lower.startsWith('data:')) return false;
+  let resolved = trimmed;
   if (!resolved.includes('://') && typeof window !== 'undefined' && window.location?.href) {
     try {
       resolved = new URL(resolved, window.location.href).href;
@@ -441,27 +605,7 @@ export function createPluginFetch(
       }
       return origFetch(input, init);
     }
-    if (typeof origFetch !== 'function') {
-      return ctx.net.fetch(input, init);
-    }
-    const backupInput = typeof Request !== 'undefined' && input instanceof Request ? input.clone() : input;
-    const reqSignal =
-      init?.signal !== undefined
-        ? init.signal
-        : typeof Request !== 'undefined' && backupInput instanceof Request
-          ? backupInput.signal
-          : undefined;
-    try {
-      return await origFetch(input, init);
-    } catch (error) {
-      if (reqSignal?.aborted || (error && typeof error === 'object' && error.name === 'AbortError')) {
-        throw error;
-      }
-      if (error instanceof TypeError) {
-        return ctx.net.fetch(backupInput, init);
-      }
-      throw error;
-    }
+    return ctx.net.fetch(input, init);
   };
 }
 
@@ -547,12 +691,22 @@ function toRunPromptStreamChunk(ev) {
 }
 
 export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
-  const viewMode = initialEnv.viewMode === 'sessionCard' ? 'sessionCard' : 'primary';
+  const viewMode =
+    initialEnv.viewMode === 'sessionCard'
+      ? 'sessionCard'
+      : initialEnv.viewMode === 'page'
+        ? 'page'
+        : 'primary';
   const targetCardId = typeof initialEnv.targetCardId === 'string' ? initialEnv.targetCardId : '';
+  const targetPageId = typeof initialEnv.targetPageId === 'string' ? initialEnv.targetPageId : '';
 
   const pendingRpc = new Map();
   const eventListeners = new Map();
+  const sessionEventSubs = new Set();
+  const recentEventIds = new Set();
+  const recentEventIdQueue = [];
   const pages = new Map();
+  const marketplacePages = new Map();
   const panels = new Map();
   const sessionCards = new Map();
   const sessionCardHandles = new Map();
@@ -563,9 +717,11 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
   const commands = new Map();
   const mentionSources = new Map();
   const activeMountCleanups = new Map();
+  const viewSlots = new Map();
   const subscriptions = [];
   const pendingCardMountPromises = [];
   const watchedSessionCounts = new Map();
+  let bridgeDisposed = false;
 
   let currentEnv = {
     pluginId: typeof initialEnv.pluginId === 'string' ? initialEnv.pluginId : '',
@@ -578,60 +734,90 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
     uriScheme: initialEnv.uriScheme === 'kimi-code-canary' ? 'kimi-code-canary' : 'kimi-code',
   };
 
+  let interfaceLocales = initialEnv.interfaceLocales && typeof initialEnv.interfaceLocales === 'object' && !Array.isArray(initialEnv.interfaceLocales) ? { ...initialEnv.interfaceLocales } : {};
   syncDocumentTheme(currentEnv.theme);
+  let effectiveScopes = Array.isArray(initialEnv.effectiveScopes) ? [...initialEnv.effectiveScopes] : null;
+  let declaredMarketplaceIds = Array.isArray(initialEnv.declaredMarketplaceIds) ? [...initialEnv.declaredMarketplaceIds] : null;
+  let sessionEventsSubscribed = false, globalSessionSubCount = 0, pluginsChangesSubscribed = false;
 
-  let effectiveScopes = Array.isArray(initialEnv.effectiveScopes)
-    ? [...initialEnv.effectiveScopes]
-    : null;
-  let sessionEventsSubscribed = false;
-  let pluginsChangesSubscribed = false;
-
-  function disposeAllSubscriptions() {
-    while (subscriptions.length > 0) {
-      const sub = subscriptions.pop();
-      try {
-        if (typeof sub === 'function') {
-          sub();
-        } else if (sub && typeof sub.dispose === 'function') {
-          sub.dispose();
-        }
-      } catch {}
+  function rejectAllPendingRpc(reasonMessage, preserveSelfReload) {
+    for (const [id, pending] of Array.from(pendingRpc.entries())) {
+      if (preserveSelfReload && (pending.method === 'runtime.reload' || pending.method === 'plugins.reload')) continue;
+      pendingRpc.delete(id);
+      if (pending.timer !== null) clearTimeout(pending.timer);
+      pending.reject(Object.assign(new Error(reasonMessage), { code: 'SANDBOX_DISPOSED' }));
     }
-    for (const [key] of Array.from(activeMountCleanups.entries())) {
-      const sep = key.indexOf(':');
-      if (sep > 0) {
-        unmountRegisteredView(key.slice(0, sep), key.slice(sep + 1));
+  }
+
+  let bridgeDisposing = false;
+
+  function disposeAllSubscriptions(permanentlyCloseBridge = false) {
+    const prevDisposing = bridgeDisposing;
+    bridgeDisposing = true;
+    try {
+      sessionEventSubs.clear();
+      globalSessionSubCount = 0;
+      while (subscriptions.length > 0) {
+        const sub = subscriptions.pop();
+        try { if (typeof sub === 'function') sub(); else if (sub && typeof sub.dispose === 'function') sub.dispose(); } catch {}
       }
+      for (const key of new Set([...activeMountCleanups.keys(), ...viewSlots.keys()])) {
+        const sep = key.indexOf(':');
+        if (sep > 0) unmountRegisteredView(key.slice(0, sep), key.slice(sep + 1));
+      }
+      if (permanentlyCloseBridge) bridgeDisposed = true;
+      rejectAllPendingRpc('Plugin sandbox disposed before RPC completed', !permanentlyCloseBridge);
+    } finally {
+      bridgeDisposing = prevDisposing;
     }
   }
 
   function addChannelListener(channel, cb) {
     let set = eventListeners.get(channel);
-    if (!set) {
-      set = new Set();
-      eventListeners.set(channel, set);
-    }
+    if (!set) { set = new Set(); eventListeners.set(channel, set); }
     set.add(cb);
-    return toHybridDisposable(() => {
-      set.delete(cb);
-    });
+    return toHybridDisposable(() => set.delete(cb));
   }
 
   function emitChannel(channel, payload) {
     const set = eventListeners.get(channel);
-    if (!set) return;
-    for (const cb of Array.from(set)) {
-      try {
-        cb(payload);
-      } catch {}
+    if (set) for (const cb of Array.from(set)) try { cb(payload); } catch {}
+  }
+
+  function isDuplicateEventId(eventId) {
+    if (typeof eventId !== 'string' || !eventId) return false;
+    if (recentEventIds.has(eventId)) return true;
+    recentEventIds.add(eventId);
+    recentEventIdQueue.push(eventId);
+    if (recentEventIdQueue.length > 512) { const old = recentEventIdQueue.shift(); if (old !== undefined) recentEventIds.delete(old); }
+    return false;
+  }
+
+  function emitSessionEvent(ev) {
+    emitChannel('session.event', ev);
+    if (sessionEventSubs.size === 0) return;
+    const called = new Set();
+    for (const entry of Array.from(sessionEventSubs)) {
+      if ((entry.filterSessionId && ev?.sessionId && ev.sessionId !== entry.filterSessionId) || called.has(entry.cb)) continue;
+      called.add(entry.cb);
+      try { entry.cb(ev); } catch {}
     }
   }
 
-  function rpc(method, params = {}) {
+  function rpc(method, params = {}, options) {
+    if (bridgeDisposed) return Promise.reject(Object.assign(new Error('Plugin sandbox is disposed (cannot invoke "' + method + '")'), { code: 'SANDBOX_DISPOSED' }));
     const id = nextId('rpc');
+    const timeoutMs = options && typeof options.timeoutMs === 'number' && Number.isFinite(options.timeoutMs) ? options.timeoutMs : resolveDefaultRpcTimeoutMs(method);
     return new Promise((resolve, reject) => {
-      pendingRpc.set(id, { resolve, reject });
-      port.postMessage({ type: 'rpc.request', id, method, params });
+      const timer = timeoutMs > 0 ? setTimeout(() => {
+        if (pendingRpc.delete(id)) {
+          try { port.postMessage({ type: 'rpc.cancel', id }); } catch {}
+          reject(Object.assign(new Error('Bridge RPC "' + method + '" timed out after ' + timeoutMs + 'ms'), { name: 'TimeoutError', code: 'RPC_TIMEOUT' }));
+        }
+      }, timeoutMs) : null;
+      pendingRpc.set(id, { resolve, reject, timer, method });
+      try { port.postMessage({ type: 'rpc.request', id, method, params }); }
+      catch (e) { pendingRpc.delete(id); if (timer !== null) clearTimeout(timer); reject(e instanceof Error ? e : new Error(String(e))); }
     });
   }
 
@@ -850,69 +1036,84 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
     return done;
   }
 
-  async function mountRegisteredView(viewKind, viewId, targetContainer) {
+  function canUseDomChildSlots(c) {
+    return Boolean(c && typeof c.appendChild === 'function' && (c.ownerDocument || (typeof document !== 'undefined' ? document : null))?.createElement);
+  }
+  const clearEl = (el) => { if (!el) return; if (typeof el.replaceChildren === 'function') el.replaceChildren(); else el.innerHTML = ''; };
+  const getRoot = (t) => t ?? rootContainer ?? (typeof document !== 'undefined' ? document.getElementById('kimi-plugin-root') : null);
+
+  async function mountRegisteredView(viewKind, viewId, targetContainer, mountArgs) {
     const key = viewKind + ':' + viewId;
-    const prevCleanup = activeMountCleanups.get(key);
-    if (typeof prevCleanup === 'function') {
-      try {
-        prevCleanup();
-      } catch {}
-      activeMountCleanups.delete(key);
-    }
-    const store =
-      viewKind === 'panel'
-        ? panels
-        : viewKind === 'sessionCard'
-          ? sessionCards
-          : pages;
-    const def = store.get(viewId);
-    const container =
-      targetContainer ??
-      rootContainer ??
-      (typeof document !== 'undefined' ? document.getElementById('kimi-plugin-root') : null);
+    const store = viewKind === 'panel' ? panels : viewKind === 'sessionCard' ? sessionCards : viewKind === 'marketplacePage' ? marketplacePages : pages;
+    const def = store.get(viewId) ?? (viewKind === 'marketplacePage' ? pages.get(viewId) : undefined), container = getRoot(targetContainer);
     if (!def || !container) return false;
-    if (
-      typeof def.html === 'string' &&
-      typeof def.mount !== 'function' &&
-      typeof def.render !== 'function'
-    ) {
-      container.innerHTML = def.html;
-      activeMountCleanups.set(key, () => {
-        container.replaceChildren();
-      });
+    const hasParams = mountArgs?.hasParams === true, paramsVal = hasParams ? mountArgs.params : undefined, useDomSlots = canUseDomChildSlots(container);
+    for (const [otherKey, other] of viewSlots.entries()) {
+      if (otherKey === key || !other.mounted) continue;
+      if (other.isDomSlot && other.el) { other.el.hidden = true; other.el.style.display = 'none'; }
+      else if (!other.isDomSlot && other.visible) { other.savedHtml = container.innerHTML; other.visible = false; }
+    }
+    const existing = viewSlots.get(key);
+    if (existing?.mounted && mountArgs?.remount !== true && viewKind === 'panel' && def.keepAlive === true) {
+      if (existing.isDomSlot && existing.el) { existing.el.hidden = false; existing.el.style.display = ''; }
+      else if (existing.savedHtml !== undefined) container.innerHTML = existing.savedHtml;
+      existing.visible = true;
+      if (hasParams && typeof def.onParams === 'function') await def.onParams(paramsVal);
       return true;
     }
+    const prevCleanup = existing?.cleanup ?? activeMountCleanups.get(key);
+    if (typeof prevCleanup === 'function') try { prevCleanup(); } catch {}
+    activeMountCleanups.delete(key);
+    let slotEl = container;
+    if (useDomSlots) {
+      if (existing?.isDomSlot && existing.el) { slotEl = existing.el; clearEl(slotEl); }
+      else { slotEl = (container.ownerDocument || document).createElement('div'); slotEl.setAttribute('data-kimi-slot', key); container.appendChild(slotEl); }
+      slotEl.hidden = false; slotEl.style.display = '';
+    } else clearEl(slotEl);
     const fn = typeof def.mount === 'function' ? def.mount : def.render;
-    if (typeof fn === 'function') {
-      const secondArg = viewKind === 'sessionCard' ? sessionCardHandles.get(viewId) : undefined;
-      const cleanup = secondArg !== undefined ? await fn(container, secondArg) : await fn(container);
-      if (typeof cleanup === 'function') {
-        activeMountCleanups.set(key, cleanup);
-      } else if (cleanup && typeof cleanup.dispose === 'function') {
-        activeMountCleanups.set(key, () => cleanup.dispose());
-      }
+    if (typeof def.html === 'string' && typeof fn !== 'function') {
+      slotEl.innerHTML = def.html;
+      const cleanupFn = () => clearEl(slotEl);
+      viewSlots.set(key, { el: slotEl, mounted: true, visible: true, cleanup: cleanupFn, savedHtml: undefined, isDomSlot: useDomSlots });
+      activeMountCleanups.set(key, cleanupFn);
       return true;
     }
-    return false;
+    if (typeof fn !== 'function') return false;
+    const rawCleanup = viewKind === 'sessionCard' || (viewKind === 'panel' && hasParams) ? await fn(slotEl, viewKind === 'sessionCard' ? sessionCardHandles.get(viewId) : paramsVal) : await fn(slotEl);
+    const cleanupFn = typeof rawCleanup === 'function' ? rawCleanup : rawCleanup && typeof rawCleanup.dispose === 'function' ? () => rawCleanup.dispose() : null;
+    viewSlots.set(key, { el: slotEl, mounted: true, visible: true, cleanup: cleanupFn, savedHtml: undefined, isDomSlot: useDomSlots });
+    if (cleanupFn) activeMountCleanups.set(key, cleanupFn);
+    return true;
+  }
+
+  function hideRegisteredView(viewKind, viewId) {
+    const slot = viewSlots.get(viewKind + ':' + viewId);
+    if (!slot?.mounted) return true;
+    if (slot.isDomSlot && slot.el) { slot.el.hidden = true; slot.el.style.display = 'none'; }
+    else { const c = getRoot(); if (c && slot.visible) { slot.savedHtml = c.innerHTML; clearEl(c); } }
+    slot.visible = false;
+    return true;
+  }
+
+  async function deliverPanelParams(viewId, paramsVal) {
+    const def = panels.get(viewId);
+    if (!def || typeof def.onParams !== 'function') return false;
+    await def.onParams(paramsVal);
+    return true;
   }
 
   function unmountRegisteredView(viewKind, viewId) {
-    const key = viewKind + ':' + viewId;
-    const cleanup = activeMountCleanups.get(key);
+    const key = viewKind + ':' + viewId, slot = viewSlots.get(key);
+    viewSlots.delete(key);
+    const cleanup = slot?.cleanup ?? activeMountCleanups.get(key);
     activeMountCleanups.delete(key);
-    if (typeof cleanup === 'function') {
-      try {
-        cleanup();
-      } catch {}
-    }
-    const container =
-      rootContainer ??
-      (typeof document !== 'undefined' ? document.getElementById('kimi-plugin-root') : null);
-    if (container) {
-      container.replaceChildren();
-    }
+    if (typeof cleanup === 'function') try { cleanup(); } catch {}
+    if (slot?.isDomSlot && slot.el) { if (typeof slot.el.remove === 'function') slot.el.remove(); else slot.el.parentNode?.removeChild(slot.el); }
+    else { const c = getRoot(); if (c && (!slot || slot.visible)) clearEl(c); }
     return true;
   }
+
+  const resolveCallbackViewKind = (a) => (a?.viewKind === 'panel' || a?.viewKind === 'sessionCard' || a?.viewKind === 'marketplacePage' ? a.viewKind : 'page');
 
   async function dispatchCallback(msg) {
     const { kind, targetId, args, context } = msg;
@@ -942,7 +1143,9 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         if (typeof tool.present === 'function') {
           const p = await tool.present(args ?? {});
           if (p && typeof p === 'object') {
-            if (!label && typeof p.label === 'string') label = p.label;
+            if (!label && typeof p.label === 'string' && p.label.trim().length > 0) {
+              label = p.label.trim();
+            }
             if (typeof p.summary === 'string') summary = p.summary;
           }
         }
@@ -997,22 +1200,16 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         return null;
       }
       case 'ui.mount': {
-        const viewKind =
-          args?.viewKind === 'panel'
-            ? 'panel'
-            : args?.viewKind === 'sessionCard'
-              ? 'sessionCard'
-              : 'page';
-        return await mountRegisteredView(viewKind, targetId);
+        return await mountRegisteredView(resolveCallbackViewKind(args), targetId, undefined, args);
+      }
+      case 'ui.hide': {
+        return hideRegisteredView(resolveCallbackViewKind(args), targetId);
+      }
+      case 'ui.panelParams': {
+        return await deliverPanelParams(targetId, args?.params);
       }
       case 'ui.unmount': {
-        const viewKind =
-          args?.viewKind === 'panel'
-            ? 'panel'
-            : args?.viewKind === 'sessionCard'
-              ? 'sessionCard'
-              : 'page';
-        return unmountRegisteredView(viewKind, targetId);
+        return unmountRegisteredView(resolveCallbackViewKind(args), targetId);
       }
       default:
         throw new Error('Unsupported callback kind: ' + String(kind));
@@ -1027,6 +1224,7 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
       const pending = pendingRpc.get(msg.id);
       if (!pending) return;
       pendingRpc.delete(msg.id);
+      if (pending.timer !== null) clearTimeout(pending.timer);
       if (msg.ok) {
         pending.resolve(msg.result);
       } else {
@@ -1038,7 +1236,9 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
     }
 
     if (msg.type === 'event') {
+      if (isDuplicateEventId(msg.eventId)) return;
       if (msg.channel === 'env.change' && msg.payload && typeof msg.payload === 'object') {
+        const prevLocale = currentEnv.locale;
         currentEnv = {
           ...currentEnv,
           pluginId: typeof msg.payload.pluginId === 'string' ? msg.payload.pluginId : currentEnv.pluginId,
@@ -1049,17 +1249,37 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
           hostKind: msg.payload.hostKind === 'web' ? 'web' : msg.payload.hostKind === 'desktop' ? 'desktop' : currentEnv.hostKind,
           uriScheme: msg.payload.uriScheme === 'kimi-code-canary' ? 'kimi-code-canary' : msg.payload.uriScheme === 'kimi-code' ? 'kimi-code' : currentEnv.uriScheme,
         };
+        if (
+          msg.payload.interfaceLocales &&
+          typeof msg.payload.interfaceLocales === 'object' &&
+          !Array.isArray(msg.payload.interfaceLocales)
+        ) {
+          interfaceLocales = { ...msg.payload.interfaceLocales };
+        }
         if (Array.isArray(msg.payload.effectiveScopes)) {
           effectiveScopes = [...msg.payload.effectiveScopes];
         }
+        if (Array.isArray(msg.payload.declaredMarketplaceIds)) {
+          declaredMarketplaceIds = [...msg.payload.declaredMarketplaceIds];
+        }
         syncDocumentTheme(currentEnv.theme);
         emitChannel('env.change', { ...currentEnv });
+        if (currentEnv.locale !== prevLocale) {
+          emitChannel('i18n.change', currentEnv.locale);
+        }
         return;
       }
       if (msg.channel === 'permissions.change' && msg.payload && typeof msg.payload === 'object') {
         if (Array.isArray(msg.payload.effectiveScopes)) {
           effectiveScopes = [...msg.payload.effectiveScopes];
         }
+        if (Array.isArray(msg.payload.declaredMarketplaceIds)) {
+          declaredMarketplaceIds = [...msg.payload.declaredMarketplaceIds];
+        }
+        return;
+      }
+      if (msg.channel === 'session.event') {
+        emitSessionEvent(msg.payload);
         return;
       }
       emitChannel(msg.channel, msg.payload);
@@ -1100,8 +1320,14 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
     delete(key, opts) {
       return rpc('storage.delete', { key, scope: resolveStorageScope(opts) }).then(() => undefined);
     },
-    keys(opts) {
-      return rpc('storage.listKeys', { scope: resolveStorageScope(opts) });
+    remove(key, opts) { return rpc('storage.delete', { key, scope: resolveStorageScope(opts) }).then(() => undefined); },
+    clear(opts) { return rpc('storage.clear', { scope: resolveStorageScope(opts) }).then(() => undefined); },
+    keys(opts) { return rpc('storage.listKeys', { scope: resolveStorageScope(opts) }); },
+    onChange(scopeOrListener, maybeListener) {
+      if (typeof scopeOrListener === 'function') return addChannelListener('storage.changed', scopeOrListener);
+      const filterScope = scopeOrListener === 'global' || scopeOrListener === 'workspace' ? scopeOrListener : scopeOrListener && typeof scopeOrListener === 'object' ? resolveStorageScope(scopeOrListener) : null;
+      if (!filterScope || typeof maybeListener !== 'function') throw new TypeError('ctx.storage.onChange requires a listener function');
+      return addChannelListener('storage.changed', (ev) => { if (ev?.scope === filterScope) maybeListener(ev); });
     },
   };
 
@@ -1146,7 +1372,7 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
   };
 
   function registerMentionImpl(def) {
-    if (viewMode === 'sessionCard') {
+    if (viewMode !== 'primary') {
       return createNoopDisposable();
     }
     mentionSources.set(def.id, def);
@@ -1173,6 +1399,47 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
     return rpc('runtime.openExternal', { url }).then(() => undefined);
   }
 
+  const pickSignal = (s) => (s && typeof s === 'object' && ('aborted' in s || typeof s.addEventListener === 'function') ? s : undefined);
+  async function rpcAbortable(method, payload, signal, abortMethod, abortPayload, rpcOpts) {
+    if (signal?.aborted) throw createStandardAbortError(signal);
+    if (!signal || typeof signal.addEventListener !== 'function') return rpc(method, payload, rpcOpts);
+    let onAbort = null, aborted = false;
+    const p = rpc(method, payload, rpcOpts);
+    void p.catch(() => {});
+    const abortP = new Promise((_, reject) => {
+      onAbort = () => { if (!aborted) { aborted = true; void rpc(abortMethod, abortPayload).catch(() => {}); reject(createStandardAbortError(signal)); } };
+      if (signal.aborted) onAbort(); else signal.addEventListener('abort', onAbort, { once: true });
+    });
+    try { return await Promise.race([p, abortP]); }
+    finally { if (onAbort && typeof signal.removeEventListener === 'function') signal.removeEventListener('abort', onAbort); }
+  }
+  const attachSetTitle = (target, viewKind, id, store) => {
+    target.setTitle = (newTitle) => {
+      if (store) { const cur = store.get(id); if (cur) store.set(id, { ...cur, title: newTitle }); }
+      return rpc('ui.setViewTitle', { viewKind, id, title: normalizeTitleSpecInput(newTitle) }).then(() => undefined, () => undefined);
+    };
+    return target;
+  };
+  const titleProp = (t) => (typeof t === 'string' ? (t.trim() ? { title: t } : {}) : t !== undefined ? { title: t } : {});
+
+  const i18nApi = Object.freeze({
+    get locale() { return currentEnv.locale; },
+    t(key, params, fallback) { return translatePluginKey(interfaceLocales, currentEnv.locale, key, params, fallback); },
+    onChange(listener) {
+      if (typeof listener !== 'function') throw new TypeError('ctx.i18n.onChange requires a listener function');
+      return addChannelListener('i18n.change', listener);
+    },
+  });
+
+  function shouldPreserveExistingMount(viewKind, id, prevDef, nextDef) {
+    if (!prevDef || !nextDef || prevDef.url !== nextDef.url || prevDef.html !== nextDef.html) return false;
+    const prevFn = prevDef.mount ?? prevDef.render, nextFn = nextDef.mount ?? nextDef.render;
+    if (Boolean(prevFn) !== Boolean(nextFn)) return false;
+    if (prevFn === nextFn) return true;
+    const key = viewKind + ':' + id;
+    return Boolean(viewSlots.get(key)?.mounted || activeMountCleanups.has(key)) && JSON.stringify(normalizeTitleSpecInput(prevDef.title)) !== JSON.stringify(normalizeTitleSpecInput(nextDef.title));
+  }
+
   const ctx = {
     get pluginId() {
       return currentEnv.pluginId;
@@ -1185,6 +1452,7 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
     },
     sdkVersion: '1.0',
     subscriptions,
+    i18n: i18nApi,
     env: {
       get() {
         return { ...currentEnv };
@@ -1257,67 +1525,33 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
     },
     net: {
       async fetch(input, init = {}) {
-        const rawSignal =
-          init && init.signal !== undefined
-            ? init.signal
-            : typeof Request !== 'undefined' && input instanceof Request
-              ? input.signal
-              : undefined;
-        const signal =
-          rawSignal && typeof rawSignal === 'object' && typeof rawSignal.addEventListener === 'function'
-            ? rawSignal
-            : undefined;
-        const toAbortError = () =>
-          signal?.reason ?? new DOMException('The operation was aborted.', 'AbortError');
-        if (signal?.aborted) {
-          throw toAbortError();
-        }
+        const signal = pickSignal(init?.signal !== undefined ? init.signal : typeof Request !== 'undefined' && input instanceof Request ? input.signal : undefined);
+        if (signal?.aborted) throw createStandardAbortError(signal);
         const normalized = await normalizeNetFetchArgs(input, init);
-        if (signal?.aborted) {
-          throw toAbortError();
-        }
-        let res;
-        if (signal) {
-          let onAbort = null;
-          const abortPromise = new Promise((_, reject) => {
-            onAbort = () => {
-              reject(toAbortError());
-            };
-            if (signal.aborted) {
-              onAbort();
-              return;
-            }
-            signal.addEventListener('abort', onAbort, { once: true });
-          });
-          try {
-            res = await Promise.race([rpc('net.fetch', normalized), abortPromise]);
-          } finally {
-            if (onAbort && typeof signal.removeEventListener === 'function') {
-              signal.removeEventListener('abort', onAbort);
-            }
-          }
-        } else {
-          res = await rpc('net.fetch', normalized);
-        }
+        const fetchRequestId = nextId('fetch');
+        const res = await rpcAbortable('net.fetch', { ...normalized, fetchRequestId }, signal, 'net.fetchAbort', { fetchRequestId });
         const status = typeof res?.status === 'number' ? res.status : 200;
         const nullBody = status === 101 || status === 204 || status === 205 || status === 304;
-        const bodyText = typeof res?.body_text === 'string'
-          ? res.body_text
-          : typeof res?.bodyText === 'string'
-            ? res.bodyText
-            : '';
-        const statusText = typeof res?.status_text === 'string'
-          ? res.status_text
-          : typeof res?.statusText === 'string'
-            ? res.statusText
-            : '';
-        return new Response(nullBody ? null : bodyText, {
-          status,
-          statusText,
-          headers: res?.headers ?? {},
-        });
+        const bodyBase64 = typeof res?.body_base64 === 'string' ? res.body_base64 : typeof res?.bodyBase64 === 'string' ? res.bodyBase64 : undefined;
+        const bodyText = typeof res?.body_text === 'string' ? res.body_text : typeof res?.bodyText === 'string' ? res.bodyText : typeof res?.body === 'string' ? res.body : '';
+        const statusText = typeof res?.status_text === 'string' ? res.status_text : typeof res?.statusText === 'string' ? res.statusText : '';
+        const response = new Response(nullBody ? null : bodyBase64 !== undefined ? base64ToBytes(bodyBase64) : bodyText, { status, statusText, headers: res?.headers ?? {} });
+        if (typeof res?.redirected === 'boolean') try { Object.defineProperty(response, 'redirected', { value: res.redirected, configurable: true }); } catch {}
+        return response;
       },
     },
+    backend: Object.freeze({
+      async call(method, args, options) {
+        if (typeof method !== 'string' || !method.trim()) throw new TypeError('ctx.backend.call requires a non-empty method string');
+        const hasArgs = arguments.length >= 2 && args !== undefined;
+        const opts = options && typeof options === 'object' && !Array.isArray(options) ? options : undefined;
+        const signal = pickSignal(opts?.signal);
+        const timeoutMs = opts && typeof opts.timeoutMs === 'number' && Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0 ? Math.floor(opts.timeoutMs) : 120_000;
+        const callRequestId = nextId('bcall');
+        const res = await rpcAbortable('backend.call', { method: method.trim(), ...(hasArgs ? { args, hasArgs: true } : {}), timeoutMs, callRequestId }, signal, 'backend.callAbort', { callRequestId }, { timeoutMs });
+        return res && typeof res === 'object' && Object.hasOwn(res, 'result') ? res.result : res;
+      },
+    }),
     mcp: {
       callTool(serverName, toolName, args = {}) {
         return rpc('mcp.callTool', { serverName, toolName, args });
@@ -1338,26 +1572,29 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
           bytes,
         };
       },
+      async saveFile(opts) {
+        if (!opts || typeof opts !== 'object' || Array.isArray(opts)) throw new TypeError('ctx.ui.saveFile requires an options object');
+        const fileName = typeof opts.fileName === 'string' ? opts.fileName.trim() : '';
+        if (!fileName) throw new TypeError('ctx.ui.saveFile requires a non-empty fileName');
+        if (opts.data == null) throw new TypeError('ctx.ui.saveFile requires data');
+        const userActivated = readUserActivationFlag(), encoded = await encodeSaveDataInput(opts.data, opts.mimeType);
+        const res = await rpc('ui.saveFile', { fileName, ...encoded, ...(userActivated !== undefined ? { userActivated } : {}) });
+        return res && typeof res === 'object' && res.saved === true ? { saved: true, fileName: typeof res.fileName === 'string' && res.fileName ? res.fileName : fileName } : { saved: false };
+      },
       registerPage(def) {
-        if (viewMode === 'sessionCard') {
-          return createNoopDisposable();
-        }
+        const pageId = String(def?.id ?? '');
+        if (viewMode === 'sessionCard' || (viewMode === 'page' && pageId !== targetPageId)) return createNoopDisposable();
+        const prevDef = pages.get(def.id), hasMount = typeof (def.mount ?? def.render) === 'function';
+        const preserveMount = viewMode === 'page' || shouldPreserveExistingMount('page', def.id, prevDef, def);
+        const normalizedTitle = normalizeTitleSpecInput(def.title);
         pages.set(def.id, def);
-        void rpc('ui.registerPage', {
-          id: def.id,
-          title: def.title,
-          icon: def.icon,
-          url: def.url,
-          html: def.html,
-          hasMount: typeof (def.mount ?? def.render) === 'function',
-        }).catch(() => {});
-        return {
-          dispose() {
-            pages.delete(def.id);
-            unmountRegisteredView('page', def.id);
-            void rpc('ui.unregisterPage', { id: def.id }).catch(() => {});
-          },
-        };
+        void rpc('ui.registerPage', { id: def.id, ...(normalizedTitle !== undefined ? { title: normalizedTitle } : {}), icon: def.icon, url: def.url, html: def.html, hasMount, ...(preserveMount ? { preserveMount: true } : {}) }).catch(() => {});
+        if (viewMode === 'page' && pageId === targetPageId && (hasMount || typeof def.html === 'string') && !viewSlots.get('page:' + pageId)?.mounted) pendingCardMountPromises.push(mountRegisteredView('page', pageId));
+        return attachSetTitle(toHybridDisposable(() => {
+          if (pages.get(def.id) === def) pages.delete(def.id);
+          unmountRegisteredView('page', def.id);
+          if (viewMode === 'primary') void rpc('ui.unregisterPage', { id: def.id }).catch(() => {});
+        }), 'page', def.id, pages);
       },
       openPage(id) {
         return rpc('ui.openPage', { id }).then(() => undefined);
@@ -1365,59 +1602,89 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
       closePage(id) {
         return rpc('ui.closePage', { id }).then(() => undefined);
       },
-      registerPanel(def) {
-        if (viewMode === 'sessionCard') {
+      registerMarketplacePage(idOrDef, maybeDef) {
+        if (viewMode !== 'primary') {
           return createNoopDisposable();
         }
-        panels.set(def.id, def);
-        void rpc('ui.registerPanel', {
-          id: def.id,
-          title: def.title,
-          icon: def.icon,
-          expandable: def.expandable,
-          keepAlive: def.keepAlive,
-          url: def.url,
-          html: def.html,
-          hasMount: typeof (def.mount ?? def.render) === 'function',
-        }).catch(() => {});
-        return {
-          dispose() {
-            panels.delete(def.id);
-            unmountRegisteredView('panel', def.id);
-            void rpc('ui.unregisterPanel', { id: def.id }).catch(() => {});
-          },
+        const isObjFirst = idOrDef !== null && typeof idOrDef === 'object' && !Array.isArray(idOrDef);
+        const marketplaceId = isObjFirst
+          ? String(idOrDef.id ?? idOrDef.marketplaceId ?? '').trim()
+          : String(idOrDef ?? '').trim();
+        const rawDef = isObjFirst
+          ? idOrDef
+          : typeof maybeDef === 'function'
+            ? { mount: maybeDef }
+            : maybeDef && typeof maybeDef === 'object' && !Array.isArray(maybeDef)
+              ? maybeDef
+              : null;
+        if (!marketplaceId) {
+          throw new TypeError('ctx.ui.registerMarketplacePage requires a non-empty marketplaceId');
+        }
+        if (!rawDef) {
+          throw new TypeError('ctx.ui.registerMarketplacePage requires a page definition');
+        }
+        const normalizedTitle = normalizeTitleSpecInput(rawDef.title);
+        const payload = {
+          marketplaceId,
+          ...(typeof normalizedTitle === 'string' ? (normalizedTitle.trim() ? { title: normalizedTitle.trim() } : {}) : titleProp(normalizedTitle)),
+          ...(typeof rawDef.url === 'string' ? { url: rawDef.url } : {}),
+          ...(typeof rawDef.html === 'string' ? { html: rawDef.html } : {}),
+          hasMount: typeof (rawDef.mount ?? rawDef.render) === 'function',
         };
+        if (Array.isArray(effectiveScopes) && !effectiveScopes.includes('plugins:manage')) {
+          void rpc('ui.registerMarketplacePage', payload).catch(() => {});
+          throw Object.assign(new Error('Plugin "' + currentEnv.pluginId + '" lacks permission scope "plugins:manage"'), { code: 'PERMISSION_DENIED' });
+        }
+        if (Array.isArray(declaredMarketplaceIds) && !declaredMarketplaceIds.includes(marketplaceId)) {
+          void rpc('ui.registerMarketplacePage', payload).catch(() => {});
+          throw Object.assign(new Error('Plugin "' + currentEnv.pluginId + '" does not declare marketplace "' + marketplaceId + '"'), { code: 'INVALID_MARKETPLACE_ID' });
+        }
+        const def = { ...rawDef, id: marketplaceId };
+        marketplacePages.set(marketplaceId, def);
+        void rpc('ui.registerMarketplacePage', payload).catch(() => { if (marketplacePages.get(marketplaceId) === def) marketplacePages.delete(marketplaceId); });
+        return attachSetTitle(toHybridDisposable(() => {
+          if (marketplacePages.get(marketplaceId) === def) {
+            marketplacePages.delete(marketplaceId);
+            unmountRegisteredView('marketplacePage', marketplaceId);
+            void rpc('ui.unregisterMarketplacePage', { marketplaceId }).catch(() => {});
+          }
+        }), 'marketplacePage', marketplaceId, null);
       },
-      openPanel(id) {
-        return rpc('ui.openPanel', { id }).then(() => undefined);
+      registerPanel(def) {
+        if (viewMode !== 'primary') return createNoopDisposable();
+        const preserveMount = shouldPreserveExistingMount('panel', def.id, panels.get(def.id), def);
+        const normalizedTitle = normalizeTitleSpecInput(def.title);
+        panels.set(def.id, def);
+        void rpc('ui.registerPanel', { id: def.id, ...(normalizedTitle !== undefined ? { title: normalizedTitle } : {}), icon: def.icon, expandable: def.expandable, keepAlive: def.keepAlive, url: def.url, html: def.html, hasMount: typeof (def.mount ?? def.render) === 'function', ...(preserveMount ? { preserveMount: true } : {}) }).catch(() => {});
+        return attachSetTitle(toHybridDisposable(() => {
+          if (panels.get(def.id) === def) panels.delete(def.id);
+          unmountRegisteredView('panel', def.id);
+          void rpc('ui.unregisterPanel', { id: def.id }).catch(() => {});
+        }), 'panel', def.id, panels);
+      },
+      openPanel(id, params) {
+        return rpc('ui.openPanel', { id, ...(arguments.length >= 2 && params !== undefined ? { hasParams: true, params } : {}) }).then(() => undefined);
+      },
+      closePanel(id) {
+        return rpc('ui.closePanel', { ...(typeof id === 'string' && id ? { id } : {}) }).then(() => undefined);
       },
       registerSessionCard(def) {
         const cardId = String(def?.id ?? '');
-        if (viewMode === 'sessionCard' && cardId !== targetCardId) {
-          return {
-            setSummary() {},
-            update() {},
-            dispose() {},
-          };
+        if (viewMode === 'page' || (viewMode === 'sessionCard' && cardId !== targetCardId)) {
+          return { setSummary() {}, setTitle: () => Promise.resolve(), update() {}, dispose() {} };
         }
-
-        const hasMount = typeof (def.mount ?? def.render) === 'function';
-        const cardPrefix = cardId + ':';
+        const hasMount = typeof (def.mount ?? def.render) === 'function', cardPrefix = cardId + ':';
         sessionCards.set(cardId, def);
-
         void rpc('ui.registerSessionCard', {
           id: cardId,
-          ...(typeof def.title === 'string' && def.title.trim().length > 0
-            ? { title: def.title }
-            : {}),
+          ...titleProp(normalizeTitleSpecInput(def.title)),
           ...(typeof def.order === 'number' ? { order: def.order } : {}),
           ...(typeof def.collapsed === 'boolean' ? { collapsed: def.collapsed } : {}),
           ...(typeof def.url === 'string' ? { url: def.url } : {}),
           ...(typeof def.html === 'string' ? { html: def.html } : {}),
           hasMount,
         }).catch(() => {});
-
-        const cardHandle = {
+        const cardHandle = attachSetTitle({
           setSummary(text, tone) {
             void rpc('ui.setSessionCardSummary', {
               id: cardId,
@@ -1509,7 +1776,7 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
             }
             void rpc('ui.unregisterSessionCard', { id: cardId }).catch(() => {});
           },
-        };
+        }, 'sessionCard', cardId, sessionCards);
 
         sessionCardHandles.set(cardId, cardHandle);
 
@@ -1544,27 +1811,24 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
           : typeof maybeCbOrOpts?.sessionId === 'string'
             ? maybeCbOrOpts.sessionId.trim()
             : '';
-        const wrapped = filterSessionId
-          ? (ev) => {
-              if (!ev || !ev.sessionId || ev.sessionId === filterSessionId) {
-                cb(ev);
-              }
-            }
-          : cb;
-        const sub = addChannelListener('session.event', wrapped);
+        const entry = { cb, filterSessionId };
+        sessionEventSubs.add(entry);
         if (filterSessionId) {
           void retainSessionWatch(filterSessionId, false).catch(() => {});
-        } else if (!sessionEventsSubscribed) {
-          sessionEventsSubscribed = true;
-          void rpc('session.subscribeEvents', {}).catch(() => {});
+        } else {
+          globalSessionSubCount += 1;
+          if (!sessionEventsSubscribed) {
+            sessionEventsSubscribed = true;
+            void rpc('session.subscribeEvents', {}).catch(() => {});
+          }
         }
         return toHybridDisposable(() => {
-          sub();
+          if (!sessionEventSubs.delete(entry)) return;
           if (filterSessionId) {
             releaseSessionWatch(filterSessionId);
           } else {
-            const set = eventListeners.get('session.event');
-            if (sessionEventsSubscribed && (!set || set.size === 0)) {
+            globalSessionSubCount = Math.max(0, globalSessionSubCount - 1);
+            if (sessionEventsSubscribed && globalSessionSubCount === 0) {
               sessionEventsSubscribed = false;
               void rpc('session.unsubscribeEvents', {}).catch(() => {});
             }
@@ -1666,6 +1930,12 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
       getCurrent() {
         return rpc('workspace.getCurrent', {});
       },
+      getGitStatus(opts = {}) { const [p, rOpts] = splitRpcTimeout(opts); return rpc('workspace.getGitStatus', p, rOpts); },
+      listFiles(opts = {}) { const [p, rOpts] = splitRpcTimeout(opts); return rpc('workspace.listFiles', p, rOpts); },
+      readText(relativePath, opts = {}) {
+        const [extra, rOpts] = splitRpcTimeout(opts);
+        return rpc('workspace.readText', { path: typeof relativePath === 'string' ? relativePath : String(relativePath ?? ''), ...(typeof extra.maxBytes === 'number' && Number.isFinite(extra.maxBytes) ? { maxBytes: extra.maxBytes } : {}) }, rOpts);
+      },
       listWorkspaces() {
         return rpc('workspace.listWorkspaces', {});
       },
@@ -1673,7 +1943,8 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         return rpc('workspace.listSessions', opts);
       },
       createSession(input = {}) {
-        return rpc('workspace.createSession', input);
+        const [p, rOpts] = splitRpcTimeout(input);
+        return rpc('workspace.createSession', p, rOpts);
       },
       openSession(input) {
         const sessionId = typeof input === 'string' ? input : input?.sessionId;
@@ -1683,20 +1954,20 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         const sessionId = typeof input === 'string' ? input : input?.sessionId;
         return rpc('workspace.activateSession', { sessionId }).then(() => undefined);
       },
-      removeMergedWorktree(input) {
+      removeMergedWorktree(input, maybeOpts) {
         const sessionId = typeof input === 'string' ? input : input?.sessionId;
-        return rpc('workspace.removeWorktree', { sessionId });
+        const [, rOpts] = splitRpcTimeout(typeof input === 'object' && input ? input : maybeOpts);
+        return rpc('workspace.removeWorktree', { sessionId }, rOpts);
       },
-      removeWorktree(input) {
+      removeWorktree(input, maybeOpts) {
         const sessionId = typeof input === 'string' ? input : input?.sessionId;
-        return rpc('workspace.removeWorktree', { sessionId });
+        const [, rOpts] = splitRpcTimeout(typeof input === 'object' && input ? input : maybeOpts);
+        return rpc('workspace.removeWorktree', { sessionId }, rOpts);
       },
       forkSession(sessionIdOrOpts, maybeOpts) {
-        const payload =
-          typeof sessionIdOrOpts === 'string'
-            ? { ...(maybeOpts || {}), sessionId: sessionIdOrOpts }
-            : { ...(sessionIdOrOpts || {}) };
-        return rpc('workspace.forkSession', payload);
+        const raw = typeof sessionIdOrOpts === 'string' ? { ...(maybeOpts || {}), sessionId: sessionIdOrOpts } : { ...(sessionIdOrOpts || {}) };
+        const [payload, rOpts] = splitRpcTimeout(raw);
+        return rpc('workspace.forkSession', payload, rOpts);
       },
       archiveSession(input) {
         const sessionId = typeof input === 'string' ? input : input?.sessionId;
@@ -1707,26 +1978,27 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         return rpc('workspace.restoreSession', { sessionId });
       },
       deleteSession(input, maybeOpts) {
-        const payload =
-          typeof input === 'string'
-            ? { ...(maybeOpts || {}), sessionId: input }
-            : { ...(input || {}) };
-        return rpc('workspace.deleteSession', payload);
+        const raw = typeof input === 'string' ? { ...(maybeOpts || {}), sessionId: input } : { ...(input || {}) };
+        const [payload, rOpts] = splitRpcTimeout(raw);
+        return rpc('workspace.deleteSession', payload, rOpts);
       },
     },
     tools: {
       register(def) {
-        if (viewMode === 'sessionCard') {
-          return createNoopDisposable();
-        }
+        if (viewMode !== 'primary') return createNoopDisposable();
+        const staticTitle = typeof def.title === 'string' && def.title.trim() ? def.title.trim() : undefined;
+        const titleTemplate = typeof def.titleTemplate === 'string' && def.titleTemplate.trim() ? def.titleTemplate.trim() : undefined;
         tools.set(def.name, def);
         void rpc('tools.register', {
           name: def.name,
           overwrite: def.overwrite === true,
+          ...(def.disclosure !== undefined ? { disclosure: def.disclosure } : {}),
           description: def.description,
           parameters: def.parameters ?? { type: 'object', properties: {} },
           hasPresent: typeof def.present === 'function',
           hasTitle: typeof def.title === 'function',
+          ...(staticTitle !== undefined ? { title: staticTitle } : {}),
+          ...(titleTemplate !== undefined ? { titleTemplate } : {}),
         }).catch(() => {});
         return {
           dispose() {
@@ -1744,7 +2016,7 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         if (typeof fn !== 'function') {
           throw new TypeError('ctx.hooks.on requires a callback function');
         }
-        if (viewMode === 'sessionCard') {
+        if (viewMode !== 'primary') {
           return createNoopDisposable();
         }
         const matcher =
@@ -1765,7 +2037,7 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
     },
     commands: {
       register(def) {
-        if (viewMode === 'sessionCard') {
+        if (viewMode !== 'primary') {
           return createNoopDisposable();
         }
         commands.set(def.name, def);
@@ -1783,14 +2055,59 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         };
       },
     },
+    providers: Object.freeze({
+      async register(input) {
+        if (!input || typeof input !== 'object' || Array.isArray(input)) {
+          throw new TypeError('ctx.providers.register requires a provider configuration object');
+        }
+        const rawId = typeof input.id === 'string' ? input.id.trim() : '';
+        if (!rawId) {
+          throw new TypeError('ctx.providers.register requires a non-empty provider id');
+        }
+        const res = await rpc('providers.register', { provider: input });
+        const providerId =
+          res && typeof res === 'object' && typeof res.providerId === 'string' && res.providerId
+            ? res.providerId
+            : rawId;
+        return {
+          async dispose() {
+            if (bridgeDisposing) {
+              return;
+            }
+            await rpc('providers.unregister', { providerId });
+          },
+        };
+      },
+      async unregister(providerId) {
+        const cleanId = typeof providerId === 'string' ? providerId.trim() : '';
+        if (!cleanId) {
+          throw new TypeError('ctx.providers.unregister requires a non-empty providerId');
+        }
+        if (bridgeDisposing) {
+          return undefined;
+        }
+        await rpc('providers.unregister', { providerId: cleanId });
+        return undefined;
+      },
+    }),
     composer: {
       registerMention: registerMentionImpl,
       registerMentionSource: registerMentionImpl,
-      insertReference(input) {
-        if (!input || typeof input !== 'object' || Array.isArray(input)) {
-          throw new TypeError('ctx.composer.insertReference requires an options object');
+      async insertReference(input) {
+        if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TypeError('ctx.composer.insertReference requires an options object');
+        const rawItems = [...(input.image != null ? [input.image] : []), ...(Array.isArray(input.attachments) ? input.attachments : [])];
+        const attachments = [];
+        let totalBytes = 0;
+        for (const item of rawItems) {
+          const norm = await normalizeComposerAttachmentItem(item);
+          totalBytes += Math.floor((norm.dataBase64.length * 3) / 4);
+          if (totalBytes > COMPOSER_ATTACHMENT_MAX_BYTES) throw new Error('Composer image attachments exceed 10 MB total limit');
+          attachments.push(norm);
         }
-        return rpc('composer.insertReference', { ...input }).then(() => undefined);
+        const payload = {};
+        for (const [k, v] of Object.entries(input)) if (k !== 'image' && k !== 'attachments') payload[k] = v;
+        if (attachments.length > 0) payload.attachments = attachments;
+        await rpc('composer.insertReference', payload);
       },
     },
     plugins: Object.freeze({
@@ -1842,6 +2159,13 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
           pluginId: typeof pluginId === 'string' ? pluginId : '',
         }).then(() => undefined);
       },
+      exportPackage(pluginIdOrOpts, maybeOpts) {
+        const isObj = pluginIdOrOpts !== null && typeof pluginIdOrOpts === 'object' && !Array.isArray(pluginIdOrOpts);
+        const pluginId = typeof pluginIdOrOpts === 'string' ? pluginIdOrOpts : isObj && typeof pluginIdOrOpts.pluginId === 'string' ? pluginIdOrOpts.pluginId : '';
+        const save = (isObj && pluginIdOrOpts.save === true) || Boolean(maybeOpts && typeof maybeOpts === 'object' && maybeOpts.save === true);
+        const userActivated = save ? readUserActivationFlag() : undefined;
+        return rpc('plugins.exportPackage', { pluginId, ...(save ? { save: true } : {}), ...(userActivated !== undefined ? { userActivated } : {}) });
+      },
     }),
   };
 
@@ -1854,6 +2178,8 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
       }
     },
   });
+
+  Object.defineProperty(ctx, '__disposeBridge', { enumerable: false, configurable: false, value: () => disposeAllSubscriptions(true) });
 
   Object.defineProperty(ctx, '__reportSessionCardHeight', {
     enumerable: false,
@@ -1908,30 +2234,210 @@ function attachSessionCardAutoHeightObserver(root, cardId, reportHeight) {
   }
 }
 
-function setupHostBootstrap() {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return;
-  const root = document.getElementById('kimi-plugin-root');
+const RELATIVE_IMPORT_SPECIFIER_RE =
+  /(?:\\bfrom\\s*|\\bimport\\s*\\(\\s*|\\bimport\\s+)(['"])(\\.\\.?\\/[^'"\\r\\n]+)\\1/g;
+const retainedModuleBlobUrls = [];
+
+function normalizePosixRelPath(rawPath) {
+  const parts = String(rawPath || '').replace(/\\\\/g, '/').split('/');
+  const out = [];
+  for (const part of parts) {
+    if (!part || part === '.') continue;
+    if (part === '..') {
+      if (out.length === 0) return null;
+      out.pop();
+      continue;
+    }
+    out.push(part);
+  }
+  return out.length > 0 ? out.join('/') : null;
+}
+
+function resolveRelativeModuleSpec(fromModulePath, rawSpec) {
+  const cleanSpec = String(rawSpec || '').split('?', 1)[0].split('#', 1)[0];
+  const slashIdx = fromModulePath.lastIndexOf('/');
+  const baseParts = slashIdx >= 0 ? fromModulePath.slice(0, slashIdx).split('/') : [];
+  for (const seg of cleanSpec.split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') {
+      if (baseParts.length === 0) return null;
+      baseParts.pop();
+      continue;
+    }
+    baseParts.push(seg);
+  }
+  return baseParts.length > 0 ? baseParts.join('/') : null;
+}
+
+async function importInlineModuleBytes(bytes, mime = 'text/javascript') {
+  const canUseBlobUrl =
+    typeof Blob !== 'undefined' &&
+    typeof URL !== 'undefined' &&
+    typeof URL.createObjectURL === 'function';
+  if (!canUseBlobUrl) {
+    return import('data:' + mime + ';base64,' + bytesToBase64(bytes));
+  }
+  const blobUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
+  try {
+    return await import(blobUrl);
+  } catch (error) {
+    if (error && typeof error === 'object' && error.code === 'ERR_UNSUPPORTED_ESM_URL_SCHEME') {
+      return await import('data:' + mime + ';base64,' + bytesToBase64(bytes));
+    }
+    throw error;
+  } finally {
+    if (typeof URL.revokeObjectURL === 'function') {
+      URL.revokeObjectURL(blobUrl);
+    }
+  }
+}
+
+function createSubmoduleObjectUrl(sourceText, mime = 'text/javascript') {
+  const bytes = new TextEncoder().encode(sourceText);
+  const isNodeRuntime =
+    typeof process !== 'undefined' &&
+    Boolean(process && process.versions && process.versions.node);
+  if (
+    !isNodeRuntime &&
+    typeof Blob !== 'undefined' &&
+    typeof URL !== 'undefined' &&
+    typeof URL.createObjectURL === 'function'
+  ) {
+    const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
+    retainedModuleBlobUrls.push(url);
+    return url;
+  }
+  return 'data:' + mime + ';base64,' + bytesToBase64(bytes);
+}
+
+function buildLinkedEntrySourceFromModuleMap(payload) {
+  if (!payload || typeof payload !== 'object') return null;
+  const entryKey = normalizePosixRelPath(payload.entry);
+  const rawModules = payload.modules;
+  if (!entryKey || !rawModules || typeof rawModules !== 'object') return null;
+  const decodedSources = new Map();
+  const decoder = new TextDecoder('utf-8');
+  for (const [key, b64] of Object.entries(rawModules)) {
+    const norm = normalizePosixRelPath(key);
+    if (norm && typeof b64 === 'string') {
+      decodedSources.set(norm, decoder.decode(base64ToBytes(b64)));
+    }
+  }
+  if (!decodedSources.has(entryKey)) return null;
+
+  const visiting = new Set();
+  const linkedUrls = new Map();
+
+  function linkModule(modPath, isEntry) {
+    if (!isEntry && linkedUrls.has(modPath)) return linkedUrls.get(modPath);
+    if (visiting.has(modPath)) return null;
+    const rawCode = decodedSources.get(modPath);
+    if (typeof rawCode !== 'string') return null;
+    visiting.add(modPath);
+    let cycleDetected = false;
+    const rewritten = rawCode.replace(RELATIVE_IMPORT_SPECIFIER_RE, (full, quote, spec) => {
+      const targetPath = resolveRelativeModuleSpec(modPath, spec);
+      if (!targetPath || !decodedSources.has(targetPath)) return full;
+      const childUrl = linkModule(targetPath, false);
+      if (!childUrl) {
+        cycleDetected = true;
+        return full;
+      }
+      const prefixEnd = full.indexOf(quote);
+      return full.slice(0, prefixEnd) + quote + childUrl + quote;
+    });
+    visiting.delete(modPath);
+    if (cycleDetected) return null;
+    if (isEntry) return rewritten;
+    const url = createSubmoduleObjectUrl(rewritten);
+    linkedUrls.set(modPath, url);
+    return url;
+  }
+
+  return linkModule(entryKey, true);
+}
+
+export async function loadSandboxedPluginModule(options = {}) {
+  const doc = options.document ?? (typeof document !== 'undefined' ? document : null);
+  const bakedEntrySrc = typeof options.entrySrc === 'string' ? options.entrySrc : '';
+  const locationHref =
+    typeof options.locationHref === 'string'
+      ? options.locationHref
+      : typeof window !== 'undefined' && window.location
+        ? window.location.href
+        : '';
+  const bootVersion = typeof options.bootVersion === 'string' ? options.bootVersion : '';
+
+  const moduleMapEl = doc ? doc.getElementById('kimi-plugin-modules-json') : null;
+  const inlineEntryEl = doc ? doc.getElementById('kimi-plugin-entry-b64') : null;
+  const inlineMime =
+    (inlineEntryEl && inlineEntryEl.getAttribute('data-mime')) || 'text/javascript';
+  const allowSrcFallback = Boolean(
+    inlineEntryEl && inlineEntryEl.getAttribute('data-allow-src-fallback') === 'true',
+  );
+
+  if (moduleMapEl && typeof moduleMapEl.textContent === 'string' && moduleMapEl.textContent.trim()) {
+    let parsedMap = null;
+    try {
+      parsedMap = JSON.parse(moduleMapEl.textContent);
+    } catch {}
+    const linkedEntrySource = buildLinkedEntrySourceFromModuleMap(parsedMap);
+    if (typeof linkedEntrySource === 'string') {
+      return importInlineModuleBytes(new TextEncoder().encode(linkedEntrySource), inlineMime);
+    }
+  }
+
+  const inlineB64 =
+    inlineEntryEl && typeof inlineEntryEl.textContent === 'string'
+      ? inlineEntryEl.textContent.trim()
+      : '';
+  if (inlineB64.length > 0) {
+    try {
+      return await importInlineModuleBytes(base64ToBytes(inlineB64), inlineMime);
+    } catch (inlineError) {
+      if (!allowSrcFallback || !bakedEntrySrc || !(inlineError instanceof TypeError)) {
+        throw inlineError;
+      }
+    }
+  }
+
+  if (!bakedEntrySrc) {
+    throw new Error('Plugin host HTML has no server-verified entry module');
+  }
+  const resolvedEntryUrl = new URL(bakedEntrySrc, locationHref);
+  if (bootVersion && !resolvedEntryUrl.searchParams.has('v')) {
+    resolvedEntryUrl.searchParams.set('v', bootVersion);
+  }
+  return import(resolvedEntryUrl.href);
+}
+
+export function setupHostBootstrap(targetWindow, targetDocument) {
+  const win = targetWindow ?? (typeof window !== 'undefined' ? window : null);
+  const doc = targetDocument ?? (typeof document !== 'undefined' ? document : null);
+  if (!win || !doc) return;
+  const root = doc.getElementById('kimi-plugin-root');
   if (!root) return;
 
-  const bakedPluginId = root.getAttribute('data-plugin-id') || '';
-  const bakedEntrySrc = root.getAttribute('data-entry-src') || '';
-  const params = new URLSearchParams(window.location.search);
-  const handshakeNonce = params.get('nonce') || '';
-  const initialTheme = params.get('theme');
-  const viewMode = params.get('mode') === 'sessionCard' ? 'sessionCard' : 'primary';
-  const targetCardId = params.get('cardId') || '';
+  const bakedPluginId = root.getAttribute('data-plugin-id') || '', bakedEntrySrc = root.getAttribute('data-entry-src') || '';
+  const params = new URLSearchParams(win.location ? win.location.search : ''), handshakeNonce = params.get('nonce') || '';
+  const initialTheme = params.get('theme'), rawMode = params.get('mode');
+  const viewMode = rawMode === 'sessionCard' ? 'sessionCard' : rawMode === 'page' ? 'page' : 'primary';
+  const targetCardId = params.get('cardId') || '', targetPageId = params.get('pageId') || '';
+  if ((viewMode === 'sessionCard' || viewMode === 'page') && doc.documentElement) doc.documentElement.setAttribute('data-kimi-view-mode', viewMode);
+  if (initialTheme === 'dark' || initialTheme === 'light') syncDocumentTheme(initialTheme);
 
-  if (viewMode === 'sessionCard' && document.documentElement) {
-    document.documentElement.setAttribute('data-kimi-view-mode', 'sessionCard');
-  }
-  if (initialTheme === 'dark' || initialTheme === 'light') {
-    syncDocumentTheme(initialTheme);
-  }
+  let initialized = false, hostPort = null, activeCtx = null, readyRetryTimer = null, readyRetries = 0;
+  const stopReadyRetry = () => { if (readyRetryTimer !== null) { clearInterval(readyRetryTimer); readyRetryTimer = null; } };
 
-  let initialized = false;
-  let hostPort = null;
+  win.addEventListener('pagehide', () => {
+    stopReadyRetry();
+    if (activeCtx && typeof activeCtx.__disposeBridge === 'function') try { activeCtx.__disposeBridge(); } catch {}
+    if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      while (retainedModuleBlobUrls.length > 0) { const url = retainedModuleBlobUrls.pop(); if (url) URL.revokeObjectURL(url); }
+    }
+  });
 
-  window.addEventListener('error', (ev) => {
+  win.addEventListener('error', (ev) => {
     if (!hostPort) return;
     const msg = ev?.error instanceof Error ? ev.error.message : String(ev?.message ?? 'Uncaught sandbox error');
     try {
@@ -1939,7 +2445,7 @@ function setupHostBootstrap() {
     } catch {}
   });
 
-  window.addEventListener('unhandledrejection', (ev) => {
+  win.addEventListener('unhandledrejection', (ev) => {
     if (!hostPort) return;
     const reason = ev?.reason;
     const msg = reason instanceof Error ? reason.message : String(reason ?? 'Unhandled promise rejection');
@@ -1948,39 +2454,41 @@ function setupHostBootstrap() {
     } catch {}
   });
 
-  window.addEventListener('message', async (event) => {
+  win.addEventListener('message', async (event) => {
     if (initialized) return;
-    if (window.parent && event.source !== window.parent) return;
+    if (win.parent && event.source !== win.parent) return;
     const data = event.data;
     if (!data || data.type !== 'kimi.plugin.init') return;
     const port = event.ports && event.ports[0];
     if (!port) return;
     initialized = true;
+    stopReadyRetry();
     hostPort = port;
 
     const initEnv = {
       ...data,
       viewMode,
       targetCardId,
+      targetPageId,
       pluginId: bakedPluginId || (typeof data.pluginId === 'string' ? data.pluginId : ''),
     };
     const ctx = createKimiBridge(port, initEnv, root);
-    if (typeof globalThis.fetch === 'function') {
-      const origFetch = globalThis.fetch.bind(globalThis);
-      globalThis.fetch = createPluginFetch(ctx, origFetch);
-    } else {
-      globalThis.fetch = createPluginFetch(ctx, null);
+    activeCtx = ctx;
+    if (win === (typeof window !== 'undefined' ? window : null)) {
+      if (typeof globalThis.fetch === 'function') {
+        const origFetch = globalThis.fetch.bind(globalThis);
+        globalThis.fetch = createPluginFetch(ctx, origFetch);
+      } else {
+        globalThis.fetch = createPluginFetch(ctx, null);
+      }
     }
     try {
-      if (!bakedEntrySrc) {
-        throw new Error('Plugin host HTML has no server-verified entry module');
-      }
-      const resolvedEntryUrl = new URL(bakedEntrySrc, window.location.href);
-      const bootVersion = params.get('v');
-      if (bootVersion && !resolvedEntryUrl.searchParams.has('v')) {
-        resolvedEntryUrl.searchParams.set('v', bootVersion);
-      }
-      const mod = await import(resolvedEntryUrl.href);
+      const mod = await loadSandboxedPluginModule({
+        document: doc,
+        entrySrc: bakedEntrySrc,
+        locationHref: win.location ? win.location.href : '',
+        bootVersion: params.get('v') || '',
+      });
       const activate = typeof mod.activate === 'function' ? mod.activate : mod.default;
       if (typeof activate === 'function') {
         await activate(ctx);
@@ -1997,6 +2505,12 @@ function setupHostBootstrap() {
           pluginId: ctx.pluginId,
           cardId: targetCardId,
         });
+      } else if (viewMode === 'page' && targetPageId) {
+        port.postMessage({
+          type: 'kimi.plugin.page.activated',
+          pluginId: ctx.pluginId,
+          pageId: targetPageId,
+        });
       } else {
         port.postMessage({ type: 'kimi.plugin.activated', pluginId: ctx.pluginId });
       }
@@ -2008,26 +2522,21 @@ function setupHostBootstrap() {
     }
   });
 
-  if (window.parent && window.parent !== window) {
-    if (viewMode === 'sessionCard' && targetCardId) {
-      window.parent.postMessage(
-        {
-          type: 'kimi.plugin.card.ready',
-          pluginId: bakedPluginId || undefined,
-          cardId: targetCardId,
-          nonce: handshakeNonce,
-        },
-        '*',
-      );
-    } else {
-      window.parent.postMessage(
-        {
-          type: 'kimi.plugin.ready',
-          pluginId: bakedPluginId || undefined,
-          nonce: handshakeNonce,
-        },
-        '*',
-      );
+  if (win.parent && win.parent !== win) {
+    const postReady = (isRetry) => {
+      if (initialized || !win.parent || win.parent === win) { stopReadyRetry(); return; }
+      const base = { pluginId: bakedPluginId || undefined, nonce: handshakeNonce, ...(isRetry ? { retry: true } : {}) };
+      const msg = viewMode === 'sessionCard' && targetCardId ? { type: 'kimi.plugin.card.ready', cardId: targetCardId, ...base }
+        : viewMode === 'page' && targetPageId ? { type: 'kimi.plugin.page.ready', pageId: targetPageId, ...base }
+        : { type: 'kimi.plugin.ready', ...base };
+      win.parent.postMessage(msg, '*');
+    };
+    postReady(false);
+    if (!initialized) {
+      readyRetryTimer = setInterval(() => {
+        if (initialized || readyRetries >= MAX_READY_RETRIES) stopReadyRetry();
+        else { readyRetries += 1; postReady(true); }
+      }, READY_RETRY_INTERVAL_MS);
     }
   }
 }

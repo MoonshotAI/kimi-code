@@ -187,3 +187,23 @@ export function resolveConfigPath(input: {
 export function ensureKimiHome(homeDir: string): void {
   mkdirSync(homeDir, { recursive: true, mode: 0o700 });
 }
+
+const STABLE_RELEASE_VERSION_RE =
+  /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:\+[0-9A-Za-z.-]+)?$/;
+
+export function isPreReleaseOrDevBootstrap(
+  bootstrap: Pick<IBootstrapService, 'clientIdentity' | 'getEnv'>,
+): boolean {
+  const version = bootstrap.clientIdentity.version.trim();
+  if (version === '0.0.0' || !STABLE_RELEASE_VERSION_RE.test(version)) {
+    return true;
+  }
+  return (
+    bootstrap.getEnv('KIMI_DESKTOP_DEV_SUPERVISOR') === '1' ||
+    bootstrap.getEnv('KIMI_DESKTOP_CANARY') === 'true' ||
+    bootstrap.getEnv('KIMI_CODE_DEV_SERVER') === '1' ||
+    bootstrap.getEnv('NODE_ENV') === 'development' ||
+    Boolean(bootstrap.getEnv('KIMI_RENDERER_DEV_URL')?.trim()) ||
+    Boolean(bootstrap.getEnv('TSX_TSCONFIG_PATH')?.trim())
+  );
+}

@@ -1,4 +1,4 @@
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { appendFile, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -54,17 +54,19 @@ describe('acp-server config surface', () => {
     altThinking?: boolean;
     altSupportEfforts?: readonly string[];
     altDefaultEffort?: string;
+    thinkingToml?: string;
+    providerType?: 'openai' | 'kimi';
   }): Promise<TestClient> {
     homeDir = await mkdtemp(join(tmpdir(), 'acp-config-'));
     if (opts?.fakeModel === true) {
       const main = fakeModelConfig(UNUSED_MODEL_ENDPOINT, {
-        type: 'openai',
+        type: opts.providerType ?? 'openai',
         capabilities: opts?.thinking === true ? ['thinking'] : undefined,
         supportEfforts: opts?.supportEfforts,
         defaultEffort: opts?.defaultEffort,
       });
       const alt = fakeModelConfig(UNUSED_MODEL_ENDPOINT, {
-        type: 'openai',
+        type: opts.providerType ?? 'openai',
         alias: ALT_MODEL_ID,
         providerAlias: FAKE_PROVIDER_DEFAULTS.alias,
         modelName: 'testkit-model-alt',
@@ -77,6 +79,7 @@ describe('acp-server config surface', () => {
         defaultPlanMode: opts?.defaultPlanMode,
         models: { ...main.models, ...alt.models },
       });
+      if (opts?.thinkingToml !== undefined) await appendFile(join(homeDir, 'config.toml'), `\n[thinking]\n${opts.thinkingToml}\n`);
     } else if (opts?.defaultPlanMode === true) {
       await writeFile(join(homeDir, 'config.toml'), 'default_plan_mode = true\n');
     }
@@ -382,6 +385,60 @@ describe('acp-server config surface', () => {
     },
     30_000,
   );
+
+  it.each([
+    { name: 'its default effort', thinking: undefined, expected: 'high' },
+    { name: 'the configured effort', thinking: 'effort = "low"', expected: 'low' },
+    { name: 'thinking off when the user turned it off for new sessions', thinking: 'enabled = false', expected: 'off' },
+  ])('starts a model picked in a session with $name, like a new session on that model', async ({ thinking, expected }) => {
+    await boot({ fakeModel: true, altThinking: true, altSupportEfforts: ['low', 'medium', 'high'], altDefaultEffort: 'high', thinkingToml: thinking });
+    const { sessionId } = await newSession();
+
+    const { configOptions } = (await client!.send('session/set_config_option', { sessionId, configId: 'model', value: ALT_MODEL_ID })) as NewSessionResult;
+
+    expect(configOptions.find((option) => option.id === 'thinking')?.currentValue).toBe(expected);
+    await expect(client!.server.klient.session(sessionId).agent('main').getThinking()).resolves.toBe(expected);
+  }, 30_000);
+
+  it.each([
+    { name: 'has no thinking', altThinking: false, altSupportEfforts: undefined, expected: 'off', listed: undefined },
+    { name: 'does not support that effort', altThinking: true, altSupportEfforts: ['low', 'high'], expected: 'high', listed: 'high' },
+  ])('switches from a Kimi model at the configured effort to one that $name', async ({ altThinking, altSupportEfforts, expected, listed }) => {
+    await boot({
+      fakeModel: true,
+      providerType: 'kimi',
+      thinking: true,
+      supportEfforts: ['low', 'max'],
+      defaultEffort: 'max',
+      altThinking,
+      altSupportEfforts,
+      altDefaultEffort: altSupportEfforts?.at(-1),
+      thinkingToml: 'effort = "max"',
+    });
+    const { sessionId } = await newSession();
+
+    const { configOptions } = (await client!.send('session/set_config_option', { sessionId, configId: 'model', value: ALT_MODEL_ID })) as NewSessionResult;
+
+    expect(configOptions.find((option) => option.id === 'model')?.currentValue).toBe(ALT_MODEL_ID);
+    expect(configOptions.find((option) => option.id === 'thinking')?.currentValue).toBe(listed);
+    await expect(client!.server.klient.session(sessionId).agent('main').getThinking()).resolves.toBe(expected);
+  }, 30_000);
+
+  it('gives a model its thinking back after a detour through a model without thinking, and keeps the level when the same model is picked again', async () => {
+    await boot({ fakeModel: true, altThinking: true, altSupportEfforts: ['low', 'medium', 'high'], altDefaultEffort: 'high' });
+    const { sessionId, configOptions } = await newSession();
+    const plain = configOptions.find((option) => option.id === 'model')!.currentValue;
+    const set = async (configId: string, value: string): Promise<string | undefined> => {
+      const answer = (await client!.send('session/set_config_option', { sessionId, configId, value })) as NewSessionResult;
+      return answer.configOptions.find((option) => option.id === 'thinking')?.currentValue;
+    };
+
+    expect(await set('model', ALT_MODEL_ID)).toBe('high');
+    expect(await set('model', plain)).toBeUndefined();
+    expect(await set('model', ALT_MODEL_ID)).toBe('high');
+    expect(await set('thinking', 'low')).toBe('low');
+    expect(await set('model', ALT_MODEL_ID)).toBe('low');
+  }, 30_000);
 
   it(
     'session/new advertises the thinking toggle for a thinking-capable model',

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { watch } from 'vue';
 import type { AppSession, KimiWebApi, ReadRequestOptions, SessionGroupsPage } from '../../../src/renderer/core/api';
 import { sessionUrl, STORAGE_KEYS, UI_PREFERENCE_KEYS, uiPreferences } from '../../../src/renderer/core/lib';
 import { createWorkspaceBoot, type WorkspaceBootDeps, type UseWorkspaceBoot } from '../../../src/renderer/client/client/boot';
@@ -9,6 +10,9 @@ import { sessionReadScope, workspaceReadScope } from '../../../src/renderer/clie
 import { authStore } from '../../../src/renderer/client/stores/auth';
 import { configStore } from '../../../src/renderer/client/stores/config';
 import { connectionStore } from '../../../src/renderer/client/stores/connection';
+import { effortSwitchStore } from '../../../src/renderer/client/stores/effortSwitch';
+import { modelSwitchConfirmStore } from '../../../src/renderer/client/stores/modelSwitchConfirm';
+import { modelsStore } from '../../../src/renderer/client/stores/models';
 import { sessionListStore, setSessionListHooks } from '../../../src/renderer/client/stores/sessionList';
 import { sessionShellStore } from '../../../src/renderer/client/stores/sessionShell';
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
@@ -130,6 +134,8 @@ function setup() {
     unpinSessions: vi.fn(),
     sessionSelection: { selectSession, fetchSessionIntoList, backfillPinnedSession },
     resumeObservationReads: vi.fn(),
+    prefetchConversation: vi.fn(),
+    settleWorkspaceTrust: vi.fn(async () => {}),
   };
   const boot = createWorkspaceBoot(deps as unknown as WorkspaceBootDeps);
   boots.push(boot);
@@ -225,6 +231,51 @@ describe('workspace boot foreground and follow-up reads', () => {
     expect(sessionsStore().activeSessionId).toBe('url-target');
   });
 
+  it.each([
+    { path: '/', opened: 'recent' },
+    { path: sessionUrl('live'), opened: 'live' },
+  ])('asks for the conversation of the session it is about to open before anything renders: $path', async ({ path, opened }) => {
+    vi.stubGlobal('window', { location: { pathname: path } });
+    const { boot, deps } = setup();
+    const rendered = vi.fn();
+    const stop = watch(() => sessionsStore().sessions, rendered);
+
+    await boot.load();
+    stop();
+
+    expect(deps.prefetchConversation).toHaveBeenCalledExactlyOnceWith(opened);
+    expect(deps.prefetchConversation.mock.invocationCallOrder[0]).toBeLessThan(rendered.mock.invocationCallOrder[0]!);
+    expect(deps.sessionSelection.selectSession.mock.calls.map(([id]) => id)).toEqual([opened]);
+
+    sessionsStore().setActiveSessionId(undefined);
+    await boot.load();
+    expect(deps.prefetchConversation).toHaveBeenCalledOnce();
+  });
+
+  it('renders the list once the workspace trust is known, so the composer is not blocked behind it', async () => {
+    const trust = deferred<void>();
+    const { boot, deps } = setup();
+    deps.settleWorkspaceTrust.mockReturnValue(trust.promise);
+    const pending = boot.load();
+    await vi.waitFor(() => expect(deps.settleWorkspaceTrust).toHaveBeenCalledOnce());
+    expect(sessionsStore().sessions).toEqual([]);
+
+    trust.resolve();
+    await pending;
+    expect(sessionsStore().activeSessionId).toBe('recent');
+
+    await boot.load();
+    expect(deps.settleWorkspaceTrust).toHaveBeenCalledOnce();
+  });
+
+  it('opens the session without waiting for a slow workspace trust read', async () => {
+    const { boot, deps } = setup();
+    deps.settleWorkspaceTrust.mockReturnValue(new Promise<void>(() => {}));
+    await boot.load();
+    expect(boot.initialized.value).toBe(true);
+    expect(sessionsStore().activeSessionId).toBe('recent');
+  });
+
   it('does not replace an unresolved URL target with the most recent session on transient failure', async () => {
     vi.stubGlobal('window', { location: { pathname: sessionUrl('url-target') } });
     const { boot, deps } = setup();
@@ -289,6 +340,94 @@ describe('workspace boot foreground and follow-up reads', () => {
     expect(api.listSessions).toHaveBeenCalledWith({ pageSize: 50, include: 'git' }, { background: true, signal: expect.any(AbortSignal) });
     flat.resolve({ items: [], hasMore: false, nextPageToken: null, total: 0 });
     await vi.waitFor(() => expect(sessionListStore().flatSessionsSeeded).toBe(true));
+  });
+});
+
+describe('workspace boot cloud prefetch', () => {
+  function captureIdle() {
+    const pending: Array<() => void> = [];
+    const original = (globalThis as { requestIdleCallback?: unknown }).requestIdleCallback;
+    const requestIdle = vi.fn((run: () => void) => {
+      pending.push(run);
+      return pending.length;
+    });
+    vi.stubGlobal('requestIdleCallback', requestIdle);
+    return {
+      requestIdle,
+      flush: () => {
+        for (const run of pending.splice(0)) run();
+      },
+      restore: () => vi.stubGlobal('requestIdleCallback', original),
+    };
+  }
+
+  function spyCloudReads() {
+    return {
+      catalog: vi.spyOn(modelsStore(), 'loadCatalogProviders').mockResolvedValue(),
+      modelSwitch: vi.spyOn(modelSwitchConfirmStore(), 'refresh').mockResolvedValue(),
+      effortSwitch: vi.spyOn(effortSwitchStore(), 'refresh').mockResolvedValue(),
+    };
+  }
+
+  it('holds cloud-backed reads until the app is initialized and idle, and never loads the provider catalog', async () => {
+    const idle = captureIdle();
+    try {
+      const reads = spyCloudReads();
+      const groups = deferred<SessionGroupsPage>();
+      api.listSessionGroups.mockReturnValue(groups.promise);
+      const { boot } = setup();
+      const pending = boot.load();
+      await vi.waitFor(() => expect(api.listSessionGroups).toHaveBeenCalledOnce());
+      expect(idle.requestIdle).not.toHaveBeenCalled();
+      groups.resolve(page(['recent']));
+      await pending;
+
+      expect(boot.initialized.value).toBe(true);
+      expect(idle.requestIdle).toHaveBeenCalledOnce();
+      expect(reads.catalog).not.toHaveBeenCalled();
+      expect(reads.modelSwitch).not.toHaveBeenCalled();
+      expect(reads.effortSwitch).not.toHaveBeenCalled();
+
+      idle.flush();
+      expect(reads.catalog).not.toHaveBeenCalled();
+      expect(reads.modelSwitch).toHaveBeenCalledExactlyOnceWith({ signal: expect.any(AbortSignal) });
+      expect(reads.effortSwitch).toHaveBeenCalledExactlyOnceWith({ signal: expect.any(AbortSignal) });
+    } finally {
+      idle.restore();
+    }
+  });
+
+  it('drops the prefetch when the boot is cancelled before the app goes idle', async () => {
+    const idle = captureIdle();
+    try {
+      const reads = spyCloudReads();
+      const { boot } = setup();
+      await boot.load();
+      boot.cancel();
+      idle.flush();
+
+      expect(reads.catalog).not.toHaveBeenCalled();
+      expect(reads.modelSwitch).not.toHaveBeenCalled();
+      expect(reads.effortSwitch).not.toHaveBeenCalled();
+    } finally {
+      idle.restore();
+    }
+  });
+
+  it('does not prefetch while the server still requires authentication', async () => {
+    const idle = captureIdle();
+    try {
+      const reads = spyCloudReads();
+      vi.spyOn(authStore(), 'checkAuth').mockResolvedValue('server-auth-required' as never);
+      const { boot } = setup();
+      await boot.load();
+      idle.flush();
+
+      expect(boot.initialized.value).toBe(false);
+      expect(reads.modelSwitch).not.toHaveBeenCalled();
+    } finally {
+      idle.restore();
+    }
   });
 });
 
@@ -417,6 +556,22 @@ describe('workspace boot cancellation', () => {
     expect(bootLogs.info).toHaveBeenCalledWith('[boot] sessions.workspaces.home ok', { runId: 1, durationMs: expect.any(Number) });
     expect(bootLogs.info).toHaveBeenCalledWith('[boot] sessions.initial ok', { runId: 1, durationMs: expect.any(Number) });
     expect(bootLogs.info).toHaveBeenCalledWith('[boot] session.select ok', { runId: 1, durationMs: expect.any(Number) });
+  });
+
+  it('asks for the session list alongside the server details on the first load only', async () => {
+    const { boot, deps } = setup();
+    const models = deferred<void>();
+    deps.modelProvider.loadModels.mockReturnValueOnce(models.promise);
+    const pending = boot.load();
+    await vi.waitFor(() => expect(api.listSessionGroups).toHaveBeenCalledOnce());
+    models.resolve();
+    await pending;
+
+    await boot.load();
+
+    expect(api.listSessionGroups).toHaveBeenCalledTimes(2);
+    const reloadAuthCheck = vi.mocked(authStore().checkAuth).mock.invocationCallOrder.at(-1)!;
+    expect(api.listSessionGroups.mock.invocationCallOrder.at(-1)).toBeGreaterThan(reloadAuthCheck);
   });
 
   it('logs a pending request and its eventual API error details', async () => {

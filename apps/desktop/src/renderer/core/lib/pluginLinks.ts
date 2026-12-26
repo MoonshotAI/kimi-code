@@ -1,3 +1,6 @@
+import { deviceUrl, readDeviceIdFromLocation, stripRcDevicePrefix } from './rcDevices';
+import { withRouteQuery } from './sessionRoute';
+
 export const PLUGIN_LINK_PREFIX = 'kimi-code://plugins/';
 export const CANARY_PLUGIN_LINK_PREFIX = 'kimi-code-canary://plugins/';
 
@@ -98,14 +101,23 @@ const WEB_CALLBACK_PREFIX = '/plugin-callback/';
 export function parseWebPluginCallbackLocation(
   loc: Pick<Location, 'pathname' | 'search'>,
 ): ParsedPluginDeepLink | null {
-  if (!loc.pathname.startsWith(WEB_CALLBACK_PREFIX)) return null;
-  const tail = loc.pathname.slice(WEB_CALLBACK_PREFIX.length);
+  const strippedPathname = stripRcDevicePrefix(loc.pathname);
+  if (!strippedPathname.startsWith(WEB_CALLBACK_PREFIX)) return null;
+  const tail = strippedPathname.slice(WEB_CALLBACK_PREFIX.length);
   if (tail.length === 0) return null;
   const slashIdx = tail.indexOf('/');
   const rawPluginId = slashIdx === -1 ? tail : tail.slice(0, slashIdx);
   const rawRest = slashIdx === -1 ? '' : tail.slice(slashIdx);
   const candidate = `${PLUGIN_LINK_PREFIX}${rawPluginId}${rawRest}${loc.search ?? ''}`;
   return parsePluginDeepLink(candidate);
+}
+
+export function resolveWebPluginCallbackReplaceUrl(
+  loc: Pick<Location, 'pathname' | 'search'>,
+): string {
+  const deviceId = readDeviceIdFromLocation(loc);
+  const basePath = deviceId !== undefined ? deviceUrl(deviceId) : '/';
+  return withRouteQuery(basePath, loc.search ?? '');
 }
 
 export function mayContainPluginLink(text: string): boolean {
@@ -284,6 +296,51 @@ export function hasDeclaredPluginUiPermissions(
     perms.openExternal === true ||
     (perms.kimi !== undefined && perms.kimi.length > 0)
   );
+}
+
+export interface PluginApprovalInspectionTarget {
+  readonly managed?: boolean;
+  readonly state?: string;
+  readonly trustLevel?: string;
+  readonly ui?: {
+    readonly trustLevel?: string;
+    readonly permissions?: Parameters<typeof hasDeclaredPluginUiPermissions>[0];
+  };
+  readonly uiGovernance?: {
+    readonly trustLevel?: string;
+    readonly localProcessTrusted?: boolean;
+    readonly hasPendingPermissions?: boolean;
+    readonly grantedPermissions?: Parameters<typeof hasDeclaredPluginUiPermissions>[0];
+    readonly pendingPermissions?: Parameters<typeof hasDeclaredPluginUiPermissions>[0];
+  };
+}
+
+export function isPluginLocalProcessUntrusted(
+  plugin: PluginApprovalInspectionTarget | undefined,
+): boolean {
+  if (plugin === undefined || plugin.managed === true || plugin.state === 'error') return false;
+  const trustLevel =
+    plugin.trustLevel ?? plugin.uiGovernance?.trustLevel ?? plugin.ui?.trustLevel ?? 'sandbox';
+  return trustLevel === 'local-process' && plugin.uiGovernance?.localProcessTrusted !== true;
+}
+
+export function doesPluginHavePendingApproval(
+  plugin: PluginApprovalInspectionTarget | undefined,
+): boolean {
+  if (plugin === undefined || plugin.managed === true || plugin.state === 'error') return false;
+  if (isPluginLocalProcessUntrusted(plugin)) return true;
+  if (plugin.uiGovernance !== undefined) {
+    return plugin.uiGovernance.hasPendingPermissions === true;
+  }
+  return hasDeclaredPluginUiPermissions(plugin.ui?.permissions);
+}
+
+export function doesPluginNeedInitialApproval(
+  plugin: PluginApprovalInspectionTarget | undefined,
+): boolean {
+  if (!doesPluginHavePendingApproval(plugin) || plugin === undefined) return false;
+  if (isPluginLocalProcessUntrusted(plugin)) return true;
+  return !hasDeclaredPluginUiPermissions(plugin.uiGovernance?.grantedPermissions);
 }
 
 function parseSemverTuple(raw: string | undefined): {

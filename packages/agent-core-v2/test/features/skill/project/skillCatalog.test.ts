@@ -2,6 +2,7 @@ import { mkdtemp, mkdir, realpath, rename, rm, symlink, writeFile } from 'node:f
 import { tmpdir } from 'node:os';
 import { parse } from 'node:path';
 
+import { useFileWatching } from '@moonshot-ai/testkit/vitest/preset';
 import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { join } from 'pathe';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -61,6 +62,8 @@ import { stubSkill } from '../catalog/stubs';
 import { stubProviderService } from '../../../app/provider/stubs';
 import { stubLog } from '../../../_base/log/stubs';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
+
+useFileWatching();
 
 const scopedTestServices: ScopedTestServices = {
   app: (add) => {
@@ -216,8 +219,7 @@ function workspaceContextStub(workDir: string): IProjectContext {
 }
 
 function workspaceDirsStub(
-  sharedAdditionalDirs: readonly string[] = [],
-  additionalDirs: readonly string[] = sharedAdditionalDirs,
+  additionalDirs: readonly string[] = [],
   ready: Promise<void> = Promise.resolve(),
 ): IProjectDirs {
   return {
@@ -225,17 +227,12 @@ function workspaceDirsStub(
     ready,
     primary: '/workspace',
     additionalDirs,
-    sharedAdditionalDirs,
     primaryByWorkspace: {},
     onDidChange: () => ({ dispose: () => {} }),
     addDir: async () => {
       throw new Error('addDir is not used by these tests');
     },
-    mergeAdditionalDirs: async () => {},
     reload: async () => {},
-    sessionInfo: () => {
-      throw new Error('sessionInfo is not used by these tests');
-    },
   };
 }
 
@@ -336,7 +333,7 @@ describe('WorkspaceSkillCatalogService', () => {
       [],
       undefined,
       undefined,
-      workspaceDirsStub([], [], Promise.reject(new Error('invalid workspace directories'))),
+      workspaceDirsStub([], Promise.reject(new Error('invalid workspace directories'))),
     );
 
     try {
@@ -359,7 +356,7 @@ describe('WorkspaceSkillCatalogService', () => {
       undefined,
       undefined,
       {
-        ...workspaceDirsStub([], [], Promise.reject(new Error('invalid workspace directories'))),
+        ...workspaceDirsStub([], Promise.reject(new Error('invalid workspace directories'))),
         onDidChange: dirChanges.event,
       },
     );
@@ -487,7 +484,7 @@ describe('WorkspaceSkillCatalogService', () => {
     let additionalDirs: readonly string[] = [];
     const dirs: IProjectDirs = {
       ...workspaceDirsStub(),
-      get sharedAdditionalDirs() {
+      get additionalDirs() {
         return additionalDirs;
       },
       onDidChange: dirChanges.event,
@@ -554,34 +551,6 @@ describe('WorkspaceSkillCatalogService', () => {
 
       expect(catalog.catalog.getSkill('primary-only')).toBeDefined();
       expect(catalog.catalog.getSkill('secondary-only')).toBeDefined();
-    } finally {
-      host.dispose();
-      await rm(base, { recursive: true, force: true });
-    }
-  });
-
-  it('excludes session-only directories from the shared workspace catalog', async () => {
-    const base = await mkdtemp(join(tmpdir(), 'skill-catalog-session-only-'));
-    const primary = join(base, 'primary');
-    const secondary = join(base, 'secondary');
-    await seedCatalogSkill(primary, 'primary-only', 'from primary');
-    await seedCatalogSkill(secondary, 'session-only', 'from session-only');
-    const { host, workspace } = makeHost(
-      new FileSkillDiscovery(stubLog()),
-      workspaceContextStub(primary),
-      [],
-      undefined,
-      undefined,
-      workspaceDirsStub([], [secondary]),
-    );
-
-    try {
-      const catalog = workspace.accessor.get(IProjectSkillCatalog);
-      await catalog.load();
-
-      expect(catalog.catalog.getSkill('primary-only')).toBeDefined();
-      expect(catalog.catalog.getSkill('session-only')).toBeUndefined();
-      expect(watchMockState.calls.map((call) => call.path)).not.toContain(slashPathOf(await realpath(secondary)));
     } finally {
       host.dispose();
       await rm(base, { recursive: true, force: true });
@@ -660,7 +629,7 @@ describe('WorkspaceSkillCatalogService', () => {
     let additionalDirs = [secondary];
     const dirs: IProjectDirs = {
       ...workspaceDirsStub(),
-      get sharedAdditionalDirs() {
+      get additionalDirs() {
         return additionalDirs;
       },
       onDidChange: dirChanges.event,

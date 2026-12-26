@@ -3,7 +3,9 @@ import { vi } from 'vitest';
 import Sidebar from '../../src/renderer/components/Sidebar.vue';
 import { initClientApi, resetClientApi } from '../../src/renderer/client/client/api';
 import { setKimiClientDeps } from '../../src/renderer/client/client/deps';
-import { startKimiClient, useKimiWebClient } from '../../src/renderer/client/client/useKimiWebClient';
+import { startKimiClient } from '../../src/renderer/client/client/startKimiClient';
+import { useWorkspaceBoot } from '../../src/renderer/client/composables/useWorkspaceBoot';
+import { useFlatSessions } from '../../src/renderer/client/composables/useFlatSessions';
 import {
   pinnedOrderStore,
   sessionListStore,
@@ -102,7 +104,6 @@ export async function openSidebar(scene: SidebarScene = {}) {
   pinnedOrderStore().commitOrder(scene.pinnedOrder ?? []);
   warningsStore().setWarnings([]);
 
-  const client = useKimiWebClient();
   const emitted: Array<[string, ...unknown[]]> = [];
   const on = (name: string) => (...args: unknown[]) => {
     emitted.push([name, ...args]);
@@ -120,7 +121,7 @@ export async function openSidebar(scene: SidebarScene = {}) {
         onEditWorkspace: on('editWorkspace'),
         onAddWorkspacePaths: on('addWorkspacePaths'),
         onGenerateTitle: async (id: string, report: (title: string | null) => void) => {
-          report(await client.regenerateSessionTitle(id));
+          report(await sessionListStore().regenerateSessionTitle(id));
         },
         onDeleteWorkspace: on('deleteWorkspace'),
         onOpenSettings: on('openSettings'),
@@ -131,7 +132,10 @@ export async function openSidebar(scene: SidebarScene = {}) {
       h(AppToasts),
     ],
   });
-  await client.load();
+  await useWorkspaceBoot().load();
+  void useFlatSessions().ensureFlatSessions();
+  void sessionListStore().ensureDoneSessions();
+  await settle();
   sessionsStore().activeSessionId = scene.active;
   await settle();
   async function reopen(): Promise<void> {
@@ -140,7 +144,7 @@ export async function openSidebar(scene: SidebarScene = {}) {
     wide.value = true;
     await settle();
   }
-  return { client, emitted, sidebar: () => sidebar.value!, listSessions, view, reopen };
+  return { emitted, sidebar: () => sidebar.value!, listSessions, view, reopen };
 }
 
 const UNSEEN = '[hidden], [aria-hidden="true"], [inert]:not([inert="false"]), [style*="display: none"]';

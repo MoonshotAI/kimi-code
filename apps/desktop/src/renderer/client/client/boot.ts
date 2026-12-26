@@ -12,7 +12,6 @@ import { traceKeyEvent } from '../lib/trace';
 import { isMobileDeviceFamily } from '../composables/useIsMobile';
 import { authStore, type AuthCheckResult } from '../stores/auth';
 import { configStore } from '../stores/config';
-import { modelsStore } from '../stores/models';
 import { modelSwitchConfirmStore } from '../stores/modelSwitchConfirm';
 import { effortSwitchStore } from '../stores/effortSwitch';
 import { sessionListStore, type FiredSessionGroupPage } from '../stores/sessionList';
@@ -31,6 +30,7 @@ import { followUiPreferences, loadPinnedSessions, UI_PREFERENCE_KEYS } from '../
 import { sessionShellStore } from '../stores/sessionShell';
 
 const FIRST_LOAD_AUTH_RETRY_MS = 2000;
+const CLOUD_PREFETCH_IDLE_TIMEOUT_MS = 2000;
 const BOOT_STEP_PENDING_LOG_MS = 10_000;
 
 function bootErrorDetails(error: unknown): Record<string, unknown> {
@@ -97,6 +97,14 @@ async function traceBootStep<T>(
   }
 }
 
+function whenIdle(signal: AbortSignal, task: () => void): void {
+  const run = () => {
+    if (!signal.aborted) task();
+  };
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: CLOUD_PREFETCH_IDLE_TIMEOUT_MS });
+  else setTimeout(run, 0);
+}
+
 export interface WorkspaceBootDeps {
   connectEventsIfNeeded?: () => void;
   modelProvider: UseModelProviderState;
@@ -104,7 +112,34 @@ export interface WorkspaceBootDeps {
   leaveToDraft: () => void;
   unpinSessions: (ids: string[]) => void;
   sessionSelection: UseSessionSelection;
+  prefetchConversation?: (sessionId: string) => void;
+  settleWorkspaceTrust?: () => Promise<void>;
   resumeObservationReads?: () => void;
+}
+
+const TRUST_BEFORE_LIST_MS = 50;
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+function onMobileDevice(): boolean {
+  return isMobileDeviceFamily({
+    userAgent: typeof navigator === 'undefined' ? '' : navigator.userAgent,
+    maxTouchPoints: typeof navigator === 'undefined' ? 0 : (navigator.maxTouchPoints ?? 0),
+    hasDesktopBridge: hasDesktopBridge(),
+  });
+}
+
+function landingSessionId(): string | undefined {
+  const { activeSessionId, sessions } = sessionsStore();
+  if (activeSessionId !== undefined || typeof window === 'undefined') return undefined;
+  const requested = readSessionIdFromLocation(routeLocation());
+  if (requested === undefined && onMobileDevice()) return undefined;
+  const id = requested ?? sessions[0]?.id;
+  return id !== undefined && sessions.some((session) => session.id === id) && !sessionListStore().hasDeletedTombstone(id) ? id : undefined;
 }
 
 export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
@@ -194,10 +229,17 @@ export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
       const api = getClientApi();
       deps.connectEventsIfNeeded?.();
       bootStage.value = 'server';
-      void modelsStore().loadCatalogProviders();
       void deps.modelProvider.loadProviders();
-      void modelSwitchConfirmStore().refresh({ signal: run.signal });
-      void effortSwitchStore().refresh({ signal: run.signal });
+      const loadConfig = () => trace('config', 'load', (reportError) => configStore().loadConfig(reportError));
+      const requestFirstPage = () => {
+        let groups!: FiredSessionGroupPage;
+        const firstPage = trace('sessions', 'first-page', (reportError) => {
+          groups = sessionListStore().fireFirstSessionGroupPage(options, reportError);
+          return groups.firstPage;
+        });
+        return { ...groups, firstPage };
+      };
+      const early = firstLoad ? { config: loadConfig(), firstPage: requestFirstPage() } : undefined;
       await Promise.all([
         trace('server', 'health', () => api.getHealth()).catch(() => null),
         trace('server', 'server-meta', (reportError) => configStore().refreshServerMeta(reportError)),
@@ -208,23 +250,25 @@ export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
       if (!firstLoad) await trace('auth', 'check', (reportError) => authStore().checkAuth(reportError));
       options.signal.throwIfAborted();
       bootStage.value = 'config';
-      await trace('config', 'load', (reportError) => configStore().loadConfig(reportError));
+      await (early?.config ?? loadConfig());
       options.signal.throwIfAborted();
 
       bootStage.value = 'sessions';
-      let firedGroups!: FiredSessionGroupPage;
-      const firstPage = trace('sessions', 'first-page', (reportError) => {
-        firedGroups = sessionListStore().fireFirstSessionGroupPage(options, reportError);
-        return firedGroups.firstPage;
-      });
+      const firedGroups = early?.firstPage ?? requestFirstPage();
       options.signal = firedGroups.signal;
       await loadWorkspaces((step, request) => trace('sessions', `workspaces.${step}`, request));
       options.signal.throwIfAborted();
       const initialLoad = await trace('sessions', 'initial', (reportError) =>
-        sessionListStore().loadInitialSessionsByWorkspace({ ...firedGroups, firstPage }, reportError));
+        sessionListStore().loadInitialSessionsByWorkspace(firedGroups, reportError));
       options.signal.throwIfAborted();
       if (initialLoad !== undefined) {
+        if (firstLoad && deps.settleWorkspaceTrust !== undefined) {
+          await Promise.race([deps.settleWorkspaceTrust(), wait(TRUST_BEFORE_LIST_MS)]);
+          options.signal.throwIfAborted();
+        }
         sessionListStore().setSessionsPreservingLiveUsage(initialLoad.sessions);
+        const landing = firstLoad ? landingSessionId() : undefined;
+        if (landing !== undefined) deps.prefetchConversation?.(landing);
       }
       const liveHydrateIds = sessionListStore().takePendingLiveHydrateIds();
       const hydratedLiveIds = new Set<string>();
@@ -298,11 +342,7 @@ export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
         deepLinkMainView === 'chat' &&
         urlSessionId === undefined &&
         activePluginPageKey.value === null &&
-        isMobileDeviceFamily({
-          userAgent: typeof navigator === 'undefined' ? '' : navigator.userAgent,
-          maxTouchPoints: typeof navigator === 'undefined' ? 0 : (navigator.maxTouchPoints ?? 0),
-          hasDesktopBridge: hasDesktopBridge(),
-        });
+        onMobileDevice();
       if (firstLoad && !sessionsStore().activeSessionId && allowMostRecent && !mobileRootLanding && nextSession !== undefined) {
         await hydrateTarget(nextSession.id);
         if (!sessionsStore().activeSessionId && !sessionListStore().hasDeletedTombstone(nextSession.id)) {
@@ -349,7 +389,13 @@ export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
     } finally {
       if (controller === run && !options.signal.aborted) {
         sessionShellStore().loading = false;
-        if (authResolved) initialized.value = true;
+        if (authResolved) {
+          initialized.value = true;
+          whenIdle(run.signal, () => {
+            void modelSwitchConfirmStore().refresh({ signal: run.signal });
+            void effortSwitchStore().refresh({ signal: run.signal });
+          });
+        }
       }
       traceKeyEvent('app:load:complete', {
         status: traceStatus,

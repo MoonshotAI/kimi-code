@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { projectHistoryToSessionUpdates, type ReplayContext } from '../src/replay';
+import { projectHistoryToSessionUpdates, readShownImages, type ReplayContext } from '../src/replay';
 
 import type { SessionNotification } from '@agentclientprotocol/sdk';
 import type { ContextMessage } from '@moonshot-ai/agent-core-v2';
@@ -89,6 +89,16 @@ describe('projectHistoryToSessionUpdates', () => {
       toolCallId: '1:c1',
       status: 'completed',
     });
+  });
+
+  it('ends a call that was cut off before it had a result', () => {
+    const messages: ContextMessage[] = [
+      { role: 'assistant', content: [], toolCalls: [{ type: 'function', id: 'c1', name: 'Read', arguments: '{"path":"a.ts"}' }] },
+    ];
+
+    const updates = projectHistoryToSessionUpdates(SESSION_ID, messages);
+
+    expect(updates.at(-1)?.update).toMatchObject({ sessionUpdate: 'tool_call_update', toolCallId: '1:c1', status: 'failed' });
   });
 
   it('marks an errored tool result as failed', () => {
@@ -184,6 +194,31 @@ describe('projectHistoryToSessionUpdates replays what the user saw', () => {
     ];
 
     expect(userTexts(messages)).toEqual(['Summarise the plan.', 'Read the notes first.']);
+  });
+
+  it.each([
+    ['separate texts', ['Sharing the following file as context: /w/notes.md', 'Summarize it\nFocus on risks', 'Thanks'], 'Sharing the following file as context: /w/notes.md\nSummarize it\nFocus on risks\nThanks'],
+    ['texts that already end or start with a space or a line break', ['First\n', 'second ', 'third', '\r\nfourth'], 'First\nsecond third\r\nfourth'],
+    ['a file named inside a sentence', ['Compare (', '/w/a.ts:3-9', ') with ', 'C:/w/b c.ts', ', please'], 'Compare (/w/a.ts:3-9) with C:/w/b c.ts, please'],
+  ])('keeps the parts of one message readable when the editor joins them: %s', (_name, parts, shown) => {
+    const messages: ContextMessage[] = [{ role: 'user', content: parts.map((text) => ({ type: 'text', text })) }];
+
+    expect(userTexts(messages).join('')).toBe(shown);
+  });
+
+  it('adds no line break where a video that cannot be shown stood inside a sentence', () => {
+    const messages: ContextMessage[] = [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'Look at (' },
+          { type: 'video_url', videoUrl: { url: 'https://example.com/demo.mp4' } },
+          { type: 'text', text: ') now' },
+        ],
+      },
+    ];
+
+    expect(userTexts(messages).join('')).toBe('Look at () now');
   });
 
   it('keeps only the typed text of a prompt that carried hook output and a bundled skill', () => {
@@ -356,6 +391,24 @@ describe('projectHistoryToSessionUpdates replays what the user saw', () => {
     expect(locations()).toEqual([undefined, [{ path: '/elsewhere/b.txt' }], undefined, undefined, undefined]);
   });
 
+  it.each([
+    ['D:/work/app', 'D:\\work\\app'],
+    ['//server/share/app', '\\\\server\\share\\app'],
+    ['/home/dev/app', '/home/dev/app'],
+  ])('names the project %s that a search covered as %s, the way its own system writes it', (cwd, shown) => {
+    const messages: ContextMessage[] = [
+      {
+        role: 'assistant',
+        content: [],
+        toolCalls: [{ type: 'function', id: 'g1', name: 'Grep', arguments: '{"pattern":"two"}' }],
+      },
+      { role: 'tool', toolCallId: 'g1', content: [{ type: 'text', text: 'No matches found' }] },
+    ];
+
+    expect(projectHistoryToSessionUpdates(SESSION_ID, messages, { cwd }).at(-1)?.update)
+      .toMatchObject({ sessionUpdate: 'tool_call_update', title: `Searching for 'two' in ${shown}` });
+  });
+
   it('locates a file tool call from the display it recorded, as the live card does', () => {
     const read: ContextMessage[] = [
       {
@@ -379,5 +432,32 @@ describe('projectHistoryToSessionUpdates replays what the user saw', () => {
       locations: [{ path: '/work/a.txt' }],
       content: expect.arrayContaining([expect.objectContaining({ type: 'diff', path: '/work/a.txt', oldText: 'a', newText: 'b' })]),
     });
+  });
+});
+
+describe('readShownImages', () => {
+  const picture = (data: string) => ({ type: 'image_url' as const, imageUrl: { url: `data:image/png;base64,${data}` } });
+
+  const shownPictures = async (messages: readonly ContextMessage[], maxChars: number) => {
+    const calls = messages.flatMap((message): ContextMessage[] => message.role === 'tool'
+      ? [{ role: 'assistant', content: [], toolCalls: [{ type: 'function', id: message.toolCallId ?? '', name: 'Read', arguments: '{}' }] }, message]
+      : [message]);
+    const updates = projectHistoryToSessionUpdates('s', calls, { images: await readShownImages(calls, undefined, maxChars) });
+    return [...JSON.stringify(updates).matchAll(/"data":"(\w+)"/g)].map(([, data]) => data);
+  };
+
+  it('keeps every picture the user sent, and the newest tool pictures that fit', async () => {
+    const messages: ContextMessage[] = [
+      { role: 'user', content: [picture('AAAAAAAA')] },
+      ...['BBBB', 'CCCC', 'DDDD'].map((data): ContextMessage => ({ role: 'tool', content: [picture(data)], toolCallId: data })),
+    ];
+
+    expect(await shownPictures(messages, 8)).toEqual(['AAAAAAAA', 'CCCC', 'DDDD']);
+  });
+
+  it('counts a picture every time a tool result shows it, and keeps the newest', async () => {
+    const messages = ['BBBB', 'CCCC', 'CCCC', 'CCCC'].map((data, i): ContextMessage => ({ role: 'tool', content: [picture(data)], toolCallId: String(i) }));
+
+    expect(await shownPictures(messages, 8)).toEqual(['CCCC', 'CCCC']);
   });
 });

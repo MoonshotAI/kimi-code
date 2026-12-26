@@ -4,8 +4,11 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { OAuthUnauthorizedError, RetryableRefreshError } from '@moonshot-ai/kimi-code-account';
+import type { ExperimentalSurface } from '#/app/flag/flagRegistry';
 import { KIMI_REGION_PROFILES } from '#/features/serviceRegion/profile';
 import { gt, valid } from 'semver';
+
+import { homeRelativePath } from '#/_base/utils/paths';
 
 import { isRemoteOrGitPluginSource } from './source';
 
@@ -64,22 +67,31 @@ export const KIMI_CODE_PLUGIN_MARKETPLACE_URL_ENV = 'KIMI_CODE_PLUGIN_MARKETPLAC
 export const PLUGIN_MARKETPLACE_CLASSIFICATIONS = ['official', 'third_party'] as const;
 export const PLUGIN_MARKETPLACE_TIERS = ['official', 'curated'] as const;
 export const PLUGIN_MARKETPLACE_PLATFORMS = ['macos', 'windows', 'linux', 'cloud'] as const;
-export const PLUGIN_MARKETPLACE_CLIENTS = ['desktop', 'cli'] as const;
+export const PLUGIN_MARKETPLACE_CLIENTS = ['desktop', 'web', 'cli'] as const;
 
 export type PluginMarketplaceClassification = (typeof PLUGIN_MARKETPLACE_CLASSIFICATIONS)[number];
 export type PluginMarketplaceTier = (typeof PLUGIN_MARKETPLACE_TIERS)[number];
 export type PluginMarketplacePlatform = 'darwin' | 'win32' | 'linux' | 'cloud';
 export type PluginClient = (typeof PLUGIN_MARKETPLACE_CLIENTS)[number];
 
-export function pluginClientForIdentity(identity: string): PluginClient {
-  return identity === 'kimi_code_desktop' ? 'desktop' : 'cli';
+export function pluginClientForIdentity(
+  identity: string,
+  surface?: ExperimentalSurface,
+): PluginClient {
+  if (identity === 'kimi_code_desktop' || surface === 'desktop') return 'desktop';
+  if (surface === 'web') return 'web';
+  return 'cli';
 }
 
 export function marketplaceEntrySupportsClient(
   entry: Pick<PluginMarketplaceEntry, 'clients'>,
   client: PluginClient,
 ): boolean {
-  return entry.clients === undefined || entry.clients.includes(client);
+  if (entry.clients === undefined) return true;
+  if (client === 'web') {
+    return entry.clients.includes('web') || entry.clients.includes('desktop');
+  }
+  return entry.clients.includes(client);
 }
 
 export function marketplaceEntryInstallableOnHost(
@@ -528,7 +540,7 @@ function parseLocale(value: unknown, id: string): PluginMarketplaceLocale | unde
       throw new TypeError(`Plugin marketplace entry ${id} locale "${key}" must be an object.`);
     }
     locale[key] = {
-      displayName: stringField(block, 'displayName'),
+      displayName: stringField(block, 'displayName') ?? stringField(block, 'name'),
       cliDescription: stringField(block, 'cliDescription'),
       longDescription: stringField(block, 'longDescription'),
       shortDescription: stringField(block, 'shortDescription'),
@@ -569,7 +581,7 @@ function resolveEntrySource(source: string, location: MarketplaceLocation): stri
     return trimmed;
   }
   if (trimmed.startsWith('file://')) return fileURLToPath(trimmed);
-  if (trimmed === '~' || trimmed.startsWith('~/')) {
+  if (homeRelativePath(trimmed, homedir()) !== undefined) {
     return resolveLocalPath(trimmed, '');
   }
   if (isAbsolute(trimmed)) return trimmed;
@@ -580,8 +592,8 @@ function resolveEntrySource(source: string, location: MarketplaceLocation): stri
 }
 
 function resolveLocalPath(input: string, workDir: string): string {
-  if (input === '~') return homedir();
-  if (input.startsWith('~/')) return join(homedir(), input.slice(2));
+  const inHome = homeRelativePath(input, homedir());
+  if (inHome !== undefined) return join(homedir(), inHome);
   return isAbsolute(input) ? input : resolve(workDir, input);
 }
 

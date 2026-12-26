@@ -539,6 +539,7 @@ describe('a turn that fails after the editor asked to cancel it', () => {
       hostCommands: [],
       agentStartedTurnIds: new Set<number>(),
       pendingPromptAborts: new Set(),
+      compactionPrompts: new Set(),
       terminalsAwaitingCall: [],
       conn: { sessionUpdate: async () => {} },
       imageLimits: { maxEdgePx: () => MAX_IMAGE_EDGE_PX },
@@ -664,6 +665,10 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
     say(turnId: number, text: string): void;
     endTurn(turnId: number): void;
     agentText(): string;
+    agentEvent(name: string, event: unknown): void;
+    createTerminal(terminalId: string, shellCommand: string): void;
+    releaseTerminal(terminalId: string): Promise<void> | undefined;
+    updates: readonly SessionNotification[];
   }> {
     const updates: SessionNotification[] = [];
     const agentListeners = new Map<string, (event: unknown) => void>();
@@ -672,6 +677,7 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
     let launch: ((launched: unknown) => void) | undefined;
     let rejectLaunch: ((error: unknown) => void) | undefined;
     let sentPromptId: string | undefined;
+    let terminals: Parameters<SessionArgs[3]['onTerminalCreated']> | undefined;
     const agent = {
       events: {
         on: (name: string, listener: (event: unknown) => void) => {
@@ -698,9 +704,9 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
     };
     const session = new AcpSession(
       { sessionUpdate: async (notification: SessionNotification) => { updates.push(notification); } } as unknown as SessionArgs[0],
-      { session: () => handle, global: { kosong: { listModels: async () => [] } } } as unknown as SessionArgs[1],
+      { session: () => handle, events: { on: () => unsubscribed }, global: { kosong: { listModels: async () => [{ model: 'k2' }] } } } as unknown as SessionArgs[1],
       'session-test',
-      { onTerminalCreated: () => () => {} } as unknown as SessionArgs[3],
+      { onTerminalCreated: (...listeners: Parameters<SessionArgs[3]['onTerminalCreated']>) => { terminals = listeners; return () => {}; } } as unknown as SessionArgs[3],
       false,
       undefined,
       () => ({
@@ -719,6 +725,10 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
     };
     return {
       session,
+      updates,
+      agentEvent,
+      createTerminal: (terminalId, shellCommand) => { terminals?.[0]({ sessionId: 'session-test', terminalId, shellCommand }); },
+      releaseTerminal: (terminalId) => terminals?.[1]?.(terminalId),
       promptSent: () => launch !== undefined,
       launch: (turnId) => {
         if (launch === undefined) throw new Error('the session has not launched a turn yet');
@@ -831,7 +841,7 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
     };
     const session = new AcpSession(
       { sessionUpdate: async (notification: SessionNotification) => { updates.push(notification); } } as unknown as SessionArgs[0],
-      { session: () => handle, global: { kosong: { listModels: async () => [] } } } as unknown as SessionArgs[1],
+      { session: () => handle, events: { on: () => unsubscribed }, global: { kosong: { listModels: async () => [{ model: 'k2' }] } } } as unknown as SessionArgs[1],
       'session-test',
       { onTerminalCreated: () => () => {} } as unknown as SessionArgs[3],
       false,
@@ -904,6 +914,29 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
     await expect(promptAnswer).resolves.toEqual({ stopReason: 'end_turn' });
   });
 
+  test('lets go of a terminal once the turn fails without a result for its command', async () => {
+    const { session, startTurn, agentEvent, createTerminal, releaseTerminal, updates } = await sessionWithHeldLaunch();
+    startTurn(7, { kind: 'task' });
+    agentEvent('tool.call.started', { turnId: 7, toolCallId: 'call', name: 'Bash', args: { command: 'make' } });
+    createTerminal('terminal-1', 'make');
+    const released = releaseTerminal('terminal-1');
+    expect(released).toBeInstanceOf(Promise);
+
+    agentEvent('turn.ended', { turnId: 7, reason: 'failed' });
+
+    await expect(released).resolves.toBeUndefined();
+    expect(updates.at(-1)?.update).toMatchObject({ sessionUpdate: 'tool_call_update', status: 'failed' });
+    session.dispose();
+  });
+
+  test('releases a terminal at once when the editor never saw its command', async () => {
+    const { session, createTerminal, releaseTerminal } = await sessionWithHeldLaunch();
+    createTerminal('terminal-1', 'make');
+
+    expect(releaseTerminal('terminal-1')).toBeUndefined();
+    session.dispose();
+  });
+
   test('ignores late steer RPC responses for finished turns, uses unique promptIds across sessions, and cancels pending steered turns', async () => {
     const createHarness = async () => {
       const agentListeners = new Map<string, (event: unknown) => void>();
@@ -946,7 +979,7 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
       };
       const session = new AcpSession(
         { sessionUpdate: async () => {} } as unknown as SessionArgs[0],
-        { session: () => handle, global: { kosong: { listModels: async () => [] } } } as unknown as SessionArgs[1],
+        { session: () => handle, events: { on: () => unsubscribed }, global: { kosong: { listModels: async () => [{ model: 'k2' }] } } } as unknown as SessionArgs[1],
         'session-test',
         { onTerminalCreated: () => () => {} } as unknown as SessionArgs[3],
         false,
@@ -1080,7 +1113,7 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
       };
       const session = new AcpSession(
         { sessionUpdate: async (notification: SessionNotification) => { updates.push(notification); } } as unknown as SessionArgs[0],
-        { session: () => handle, global: { kosong: { listModels: async () => [] } } } as unknown as SessionArgs[1],
+        { session: () => handle, events: { on: () => unsubscribed }, global: { kosong: { listModels: async () => [{ model: 'k2' }] } } } as unknown as SessionArgs[1],
         'session-test',
         { onTerminalCreated: () => () => {} } as unknown as SessionArgs[3],
         false,

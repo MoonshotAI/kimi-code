@@ -169,14 +169,19 @@ describe('createTaskbarAttention', () => {
     expect(calls.flashes).toEqual([true, false]);
   });
 
-  it('stops flashing on window focus', () => {
+  it('stops flashing on window focus without clearing the overlay badge', () => {
     const { win, calls, state } = mockWindow();
     state.focused = false;
     const controller = createTaskbarAttention(win, badgeFactory);
     controller.update(1, '1 unread');
     controller.update(2, '2 unread');
+    state.focused = true;
     calls.focusListeners.forEach((listener) => listener());
     expect(calls.flashes).toEqual([true, false]);
+    expect(calls.overlays).toEqual([
+      { icon: BADGE, description: '1 unread' },
+      { icon: BADGE, description: '2 unread' },
+    ]);
   });
 
   it('ignores updates after the window is destroyed', () => {

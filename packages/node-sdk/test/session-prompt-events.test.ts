@@ -291,7 +291,8 @@ describe('Session.prompt events', () => {
         }),
       );
       expect(systemPromptOf(model.requests()[0])).toContain('You are Kimi Code CLI');
-      expect(systemPromptOf(model.requests()[0])).toContain('Available skills');
+      expect(systemPromptOf(model.requests()[0])).not.toContain('Available skills');
+      expect(historyOf(model.requests()[0])).toContain('Available skills');
     } finally {
       await harness.close();
     }

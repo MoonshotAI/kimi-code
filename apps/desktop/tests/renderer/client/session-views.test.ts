@@ -37,12 +37,9 @@ const {
   mobileWorkspaceGroups,
   pinnedSessions,
   pinnedEntries,
-  attentionBySession,
   pendingBySession,
-  attentionByWorkspace,
   activeSessionTitle,
   activeSessionPinned,
-  activeLastTurnReason,
   isMainTurnActive,
   recentSessionsForWorkspace,
 } = useSessionViews();
@@ -257,6 +254,20 @@ describe('sessionsForView', () => {
 
     expect(tags).toEqual({ local: undefined, ready: 'worktree' });
   });
+
+  it('projects worktree setup into busy and running status even with stale unread or failure', () => {
+    seedWorkspaces();
+    const settingUp = {
+      ...sessionRow('setting-up', { updatedAt: T1, lastTurnReason: 'failed' }),
+      worktree: sessionWorktree('running'),
+    };
+    sessionsStore().setSessions([settingUp]);
+    sessionViewsStore().markUnread('setting-up');
+
+    const [row] = sessionsForView.value;
+    expect(row).toMatchObject({ id: 'setting-up', busy: true, status: 'running', unread: true, environment: 'settingUp' });
+    expect(workspaceGroups.value.find((g) => g.workspace.id === 'ws-a')?.sessions[0]?.status).toBe('running');
+  });
 });
 
 describe('workspaceGroups / mobileWorkspaceGroups', () => {
@@ -356,7 +367,6 @@ describe('workspaceGroups / mobileWorkspaceGroups', () => {
     expect(flatSessionsAll.value.map((s) => s.id)).toEqual(['s-local']);
     expect(pinnedSessions.value).toEqual([]);
     expect(recentSessionsForWorkspace('ws-b', 6, [])).toEqual([]);
-    expect(attentionByWorkspace.value['ws-b']).toBeUndefined();
 
     hostsStore().applySnapshot([{ id: 'devbox', host: 'dev.test', status: 'ready' }]);
     expect(workspaceGroups.value.find((g) => g.workspace.id === 'ws-b')?.sessions.map((s) => s.id)).toEqual(['s-remote']);
@@ -451,6 +461,25 @@ describe('flatSessionsAll', () => {
       workspaceName: 'Alpha',
       cwdLabel: 'a',
       updatedAt: T3,
+    });
+  });
+
+  it('exempts running, setting-up and aborted sessions older than the frontier', () => {
+    seedWorkspaces();
+    sessionsStore().setSessions([
+      sessionRow('s-new', { updatedAt: T3 }),
+      sessionRow('s-old-idle', { updatedAt: T1 }),
+      sessionRow('s-old-running', { updatedAt: T1, mainTurnActive: true }),
+      sessionRow('s-old-aborted', { updatedAt: T1, lastTurnReason: 'failed' }),
+      { ...sessionRow('s-old-setting-up', { updatedAt: T1 }), worktree: sessionWorktree('running') },
+    ]);
+    sessionViewsStore().setFlatSessionsFrontier(Date.parse(T2));
+
+    expect(Object.fromEntries(flatSessionsAll.value.map((r) => [r.id, r.status]))).toEqual({
+      's-new': 'idle',
+      's-old-running': 'running',
+      's-old-setting-up': 'running',
+      's-old-aborted': 'aborted',
     });
   });
 
@@ -559,38 +588,24 @@ describe('active session projections', () => {
     sessionsStore().setActiveSessionId(undefined);
     expect(activeSessionPinned.value).toBe(false);
   });
-
-  it('exposes the active session last turn reason, null when unset or no active session', () => {
-    sessionsStore().setSessions([
-      sessionRow('s1', { lastTurnReason: 'cancelled' }),
-      sessionRow('s2'),
-    ]);
-
-    expect(activeLastTurnReason.value).toBeNull();
-
-    sessionsStore().setActiveSessionId('s1');
-    expect(activeLastTurnReason.value).toBe('cancelled');
-
-    sessionsStore().setActiveSessionId('s2');
-    expect(activeLastTurnReason.value).toBeNull();
-  });
 });
 
-describe('attention projections', () => {
-  it('includes local browser approval counts in sidebar and workspace attention', () => {
+describe('pending interaction projections', () => {
+  it('includes local browser approval counts in pending details and row status', () => {
     seedWorkspaces();
     sessionsStore().setSessions([sessionRow('s1')]);
     const store = sessionViewsStore();
     store.localApprovalCounts = { s1: 1 };
     approvalsStore().setSessionApprovals('s1', [{ approvalId: 'a1' } as AppApprovalRequest]);
-    expect(attentionBySession.value.s1).toBe(2);
+
     expect(pendingBySession.value.s1?.approvals).toBe(2);
-    expect(Object.values(attentionByWorkspace.value).reduce((sum, count) => sum + count, 0)).toBe(2);
+    expect(sessionsForView.value[0]).toMatchObject({ id: 's1', status: 'awaiting-approval', approvals: 2 });
+
     store.localApprovalCounts = {};
-    expect(attentionBySession.value.s1).toBe(1);
+    expect(sessionsForView.value[0]).toMatchObject({ id: 's1', status: 'awaiting-approval', approvals: 1 });
   });
 
-  it('aggregates approvals and questions per session and rolls them up per workspace', () => {
+  it('projects approvals and questions per session with approval taking display priority', () => {
     seedWorkspaces();
     sessionsStore().setSessions([
       sessionRow('s1'),
@@ -603,22 +618,39 @@ describe('attention projections', () => {
     approvalsStore().setSessionQuestions('s1', [{ questionId: 'q1' } as AppQuestionRequest]);
     approvalsStore().setSessionApprovals('s2', [{ approvalId: 'a3' } as AppApprovalRequest]);
 
-    expect(attentionBySession.value).toEqual({ s1: 3, s2: 1 });
     expect(pendingBySession.value).toEqual({
       s1: { approvals: 2, questions: 1 },
       s2: { approvals: 1, questions: 0 },
     });
-    expect(attentionByWorkspace.value).toEqual({ 'ws-a': 3, 'ws-b': 1 });
+    expect(sessionsForView.value.map((s) => [s.id, s.status, s.approvals, s.questions])).toEqual([
+      ['s1', 'awaiting-approval', 2, 1],
+      ['s2', 'awaiting-approval', 1, 0],
+    ]);
   });
 
-  it('ignores empty lists and sessions outside the pool in the workspace rollup', () => {
+  it('derives row status from the list-level pendingInteraction when details are not loaded', () => {
+    seedWorkspaces();
+    sessionsStore().setSessions([
+      sessionRow('s1', { pendingInteraction: 'approval' }),
+      sessionRow('s2', { workspaceId: 'ws-b', cwd: '/repo/b', pendingInteraction: 'question' }),
+      sessionRow('s3'),
+    ]);
+
+    expect(sessionsForView.value.map((s) => [s.id, s.status])).toEqual([
+      ['s1', 'awaiting-approval'],
+      ['s2', 'awaiting-question'],
+      ['s3', 'idle'],
+    ]);
+  });
+
+  it('keeps approvals of sessions outside the pool out of visible session rows', () => {
     seedWorkspaces();
     sessionsStore().setSessions([sessionRow('s1')]);
     approvalsStore().setSessionApprovals('s1', []);
     approvalsStore().setSessionApprovals('s-gone', [{ approvalId: 'a1' } as AppApprovalRequest]);
 
-    expect(attentionBySession.value).toEqual({ 's-gone': 1 });
-    expect(attentionByWorkspace.value).toEqual({});
+    expect(pendingBySession.value).toEqual({ 's-gone': { approvals: 1, questions: 0 } });
+    expect(sessionsForView.value.map((s) => [s.id, s.status])).toEqual([['s1', 'idle']]);
   });
 });
 
@@ -653,6 +685,28 @@ describe('unread persistence', () => {
     expect(sessionViewsStore().unreadBySession).toEqual({ s2: true });
     expect(JSON.parse(memStorage.get(STORAGE_KEYS.manualUnread)!)).toEqual({});
     expect(JSON.parse(memStorage.get(STORAGE_KEYS.unread)!)).toEqual({ s2: true });
+  });
+
+  it('does not write to storage or notify again when clearing an already-read session', () => {
+    const setItem = vi.spyOn(localStorage, 'setItem');
+    const views = sessionViewsStore();
+
+    views.clearUnread('s-read');
+    views.clearAutomaticUnread('s-read');
+
+    expect(setItem).not.toHaveBeenCalled();
+
+    views.markManualUnread('s-manual');
+    setItem.mockClear();
+    views.clearAutomaticUnread('s-manual');
+    expect(setItem).not.toHaveBeenCalled();
+    expect(views.unreadBySession['s-manual']).toBe(true);
+
+    views.clearUnread('s-manual');
+    expect(setItem).toHaveBeenCalledTimes(1);
+    setItem.mockClear();
+    views.clearUnread('s-manual');
+    expect(setItem).not.toHaveBeenCalled();
   });
 
   it('reloads from storage keeping only truthy entries', () => {
@@ -875,6 +929,34 @@ describe('view identity stability', () => {
     expect(after[0]).not.toBe(before[0]);
     expect(after[0]).toMatchObject({ id: 's1', title: 'renamed' });
     expect(after[1]).toBe(before[1]);
+  });
+
+  it('keeps an unrelated workspace group and its session array identical when approvals or unread change in another workspace', () => {
+    seedTwo();
+    const before = workspaceGroups.value;
+    const alphaBefore = before.find((g) => g.workspace.id === 'ws-a')!;
+    const betaBefore = before.find((g) => g.workspace.id === 'ws-b')!;
+
+    approvalsStore().setSessionApprovals('s1', [{ approvalId: 'a1' } as AppApprovalRequest]);
+
+    const afterApproval = workspaceGroups.value;
+    const alphaAfter = afterApproval.find((g) => g.workspace.id === 'ws-a')!;
+    expect(alphaAfter).not.toBe(alphaBefore);
+    expect(alphaAfter.sessions[0]).toMatchObject({ id: 's1', status: 'awaiting-approval', approvals: 1 });
+    expect(afterApproval.find((g) => g.workspace.id === 'ws-b')).toBe(betaBefore);
+    expect(afterApproval.find((g) => g.workspace.id === 'ws-b')?.sessions).toBe(betaBefore.sessions);
+
+    approvalsStore().setSessionApprovals('s1', []);
+    sessionViewsStore().markManualUnread('s1');
+
+    const afterUnread = workspaceGroups.value;
+    expect(afterUnread.find((g) => g.workspace.id === 'ws-a')?.sessions[0]).toMatchObject({
+      id: 's1',
+      status: 'unread',
+      unread: true,
+    });
+    expect(afterUnread.find((g) => g.workspace.id === 'ws-b')).toBe(betaBefore);
+    expect(afterUnread.find((g) => g.workspace.id === 'ws-b')?.sessions).toBe(betaBefore.sessions);
   });
 
   it('keeps untouched workspace groups and their session arrays when another workspace changes', () => {

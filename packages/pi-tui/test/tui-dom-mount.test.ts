@@ -7,9 +7,8 @@ import { Text } from "../src/components/text.ts";
 import { VStack } from "../src/components/v-stack.ts";
 import { parseAnsiLine } from "../src/dom/ansi-line.ts";
 import { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
-import { CellBuffer } from "../src/dom/cell-buffer.ts";
 import { Dialog } from "../src/dom/dialog.ts";
-import { paintDocument, TuiDocument, topLayerRects } from "../src/dom/document.ts";
+import { topLayerRects } from "../src/dom/document.ts";
 import {
 	Box,
 	CellCanvas,
@@ -18,11 +17,9 @@ import {
 	ScrollView as ScrollViewElement,
 	topLayerOf,
 } from "../src/dom/element.ts";
-import { LegacyComponentBridge } from "../src/dom/legacy-bridge.ts";
 import { Popover } from "../src/dom/popover.ts";
 import { TextBlock } from "../src/dom/text.ts";
 import { Input } from "../src/dom/text-control.ts";
-import { getScrollViewBox } from "../src/layout.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
 import type { Component, TuiMouseEvent, TuiMouseEventResult } from "../src/tui.ts";
 import { visibleWidth } from "../src/utils.ts";
@@ -505,7 +502,7 @@ describe("TuiDomScreen scroll content lines", () => {
 	before(() => setCapabilities({ images: null, trueColor: true, hyperlinks: true }));
 	after(() => resetCapabilitiesCache());
 
-	it("builds the lines of scroll content only when something reads them", async () => {
+	it("never renders a mounted tree as lines, not even for a prompt key", async () => {
 		const mounted = new Mounted("first", "second", "third", "fourth");
 		mounted.box.append(new TextCanvas("first", "second"), new TextCanvas("third", "fourth"));
 		const status = new Lines("status");
@@ -525,36 +522,12 @@ describe("TuiDomScreen scroll content lines", () => {
 		assert.deepStrictEqual(tui.screen(), ["status 2", "third", "fourth"]);
 		status.setLines("status 3");
 		assert.deepStrictEqual(await tui.draw(), ["status 3", "third", "fourth"]);
-		assert.strictEqual(mounted.renders, 0);
 
 		tui.terminal.sendInput("\x1b[1;6A");
 		await tui.flush();
-		assert.ok(mounted.renders > 0);
-		const renders = mounted.renders;
 		status.setLines("status 4");
 		await tui.draw();
-		assert.strictEqual(mounted.renders, renders);
-		tui.stop();
-	});
-
-	it("jumps to the prompts that a mounted tree marks in its lines, at the rows where it paints them", async () => {
-		const turns = [["> one", "a", "b"], ["> two", "c"], ["> three", "d", "e", "f"]];
-		const mounted = new Mounted(...turns.flatMap(([prompt, ...answer]) => [`\x1b]133;A\x07${prompt}`, ...answer]));
-		mounted.box.append(...turns.map((turn) => new TextCanvas(...turn)));
-		const content = new VStack([new Text("header", 0, 0), { component: mounted, basis: "auto" }]);
-		const tui = new TestTui(20, 3);
-		await tui.start();
-		tui.host.setLayoutRoot(new ScrollView(content, { follow: "end", primary: true, scrollbar: "hidden" }));
-		assert.deepStrictEqual(await tui.draw(), ["d", "e", "f"]);
-		const jump = async (key: string) => {
-			tui.terminal.sendInput(key);
-			await tui.flush();
-			return tui.screen();
-		};
-		assert.deepStrictEqual(await jump("\x1b[1;6A"), ["> three", "d", "e"]);
-		assert.deepStrictEqual(await jump("\x1b[1;6A"), ["> two", "c", "> three"]);
-		assert.deepStrictEqual(await jump("\x1b[1;6A"), ["> one", "a", "b"]);
-		assert.deepStrictEqual(await jump("\x1b[1;6B"), ["> two", "c", "> three"]);
+		assert.strictEqual(mounted.renders, 0);
 		tui.stop();
 	});
 
@@ -714,6 +687,23 @@ describe("TuiDomScreen search", () => {
 		tui.stop();
 	});
 
+	it("leaves a match unmarked where an element painted later covers it, when the search opens after frames without one", async () => {
+		const mounted = new Mounted();
+		const cover = new TextBlock("[x]");
+		Object.assign(cover.style, { position: "absolute", top: 0, left: 8 });
+		mounted.box.append(new TextBlock("alpha needle beta"), cover);
+		const tui = new TestTui(40, 8);
+		await tui.start();
+		tui.host.setLayoutRoot(new ScrollView(mounted, { primary: true, scrollbar: "hidden" }));
+		await tui.draw();
+		assert.strictEqual((await tui.draw())[0], "alpha ne[x]e beta");
+		tui.host.openSearch("needle");
+		await tui.flush();
+
+		assert.deepStrictEqual(searchMarks(tui, 0), { current: [6, 7, 11], other: [] });
+		tui.stop();
+	});
+
 	it("leaves a zero-width character of a TextBlock out of the text it searches, as the screen shows none", async () => {
 		const mounted = new Mounted();
 		mounted.box.append(new TextBlock("a\u200Bb c"), new TextBlock("x\uFEFFy"));
@@ -734,6 +724,36 @@ describe("TuiDomScreen search", () => {
 		assert.deepStrictEqual(await find("ab", 0), ["1/1", [0, 1]]);
 		assert.deepStrictEqual(await find("xy", 1), ["1/1", [0, 1]]);
 		assert.deepStrictEqual(await find("x y", 1), ["No matches", []]);
+		tui.stop();
+	});
+
+	it("finds no match under the ellipsis of a lineClamp or in the rows it hides, as the screen shows neither", async () => {
+		const cut = new TextBlock("abcdefgh\nnext");
+		Object.assign(cut.style, { width: 6, lineClamp: 1 });
+		const clamped = new TextBlock("one\nneedle");
+		Object.assign(clamped.style, { lineClamp: 1, flexGrow: 1 });
+		const tall = new Box();
+		Object.assign(tall.style, { width: 1, height: 3 });
+		const row = new Box();
+		row.style.flexDirection = "row";
+		row.append(clamped, tall);
+		const mounted = new Mounted();
+		mounted.box.append(cut, row);
+		const tui = new TestTui(40, 8);
+		await tui.start();
+		tui.host.setLayoutRoot(new ScrollView(mounted, { primary: true, scrollbar: "hidden" }));
+		await tui.draw();
+		assert.deepStrictEqual(tui.screen().slice(0, 4), ["abcde…", "one…", "", ""]);
+		const find = async (query: string) => {
+			tui.host.openSearch(query);
+			await tui.flush();
+			return tui.screen().join("\n").match(/\d+\/\d+|No matches/)?.[0];
+		};
+
+		assert.deepStrictEqual(
+			[await find("abcde"), await find("def"), await find("one"), await find("needle")],
+			["1/1", "No matches", "1/1", "No matches"],
+		);
 		tui.stop();
 	});
 
@@ -992,7 +1012,7 @@ describe("TuiDomScreen search", () => {
 		tui.stop();
 	});
 
-	it("keeps the search in the overlay stack, which gives it the focus back from an overlay shown over it", async () => {
+	it("keeps the search in the overlay stack, and shows no other overlay over it", async () => {
 		const mounted = new Mounted();
 		mounted.box.append(new TextBlock("alpha needle"));
 		const tui = new TestTui(80, 8);
@@ -1005,11 +1025,10 @@ describe("TuiDomScreen search", () => {
 		assert.ok(tui.host.hasOverlayEntries);
 		assert.deepStrictEqual(tui.screen()[1], `${" ".repeat(47)}┌${"─".repeat(30)}┐`);
 
-		const prompt = new Lines("prompt");
-		const handle = tui.host.showOverlay(prompt, { anchor: "bottom-left" });
-		await tui.flush();
-		assert.strictEqual(tui.host.getFocusedComponent(), prompt);
-		handle.hide();
+		assert.throws(
+			() => tui.host.showOverlay(new Lines("prompt"), { anchor: "bottom-left" }),
+			/TuiDomScreen draws no overlays/,
+		);
 		assert.strictEqual(tui.host.getFocusedComponent(), search);
 		tui.terminal.sendInput("needle");
 		await tui.flush();
@@ -1066,58 +1085,5 @@ describe("TuiDomScreen search", () => {
 		await click(tui, nextCol, 3);
 		assert.match(box()[1] ?? "", / 2\/2 │$/);
 		tui.stop();
-	});
-});
-
-class Ruler extends CellCanvas {
-	static override readonly reportsLayoutChanges = true;
-
-	static line(width: number): string {
-		return `\x1b[3${width % 8}m${String(width).padStart(width, "-")}\x1b[39m`;
-	}
-
-	protected override measureWidth(width: number): number {
-		return width;
-	}
-
-	protected override measureHeight(): number {
-		return 1;
-	}
-
-	protected override paint(context: PaintContext): void {
-		context.writeLine(parseAnsiLine(Ruler.line(context.width)), 0, 0);
-	}
-}
-
-function cellsOf(buffer: CellBuffer) {
-	return { chars: buffer.chars, fg: [...buffer.fg], bg: [...buffer.bg], attrs: [...buffer.attrs], links: buffer.links };
-}
-
-describe("LegacyComponentBridge scroll content lines", () => {
-	it("are the cells that a mounted tree paints, at the width it is laid out at", () => {
-		const head = ["\x1b[31mone\x1b[39m", "two"];
-		const tail = ["\x1b[1mthree\x1b[22m", "four"];
-		const box = new Box();
-		box.style.paddingLeft = 1;
-		box.append(new TextCanvas(...head), new Ruler(), new TextCanvas(...tail));
-		const mounted: DomComponent = {
-			[DOM_ELEMENT]: () => box,
-			render: (width) => [...head, Ruler.line(width - 1), ...tail].map((line) => ` ${line}`),
-			invalidate: () => {},
-		};
-		const view = new ScrollView(mounted, { scrollbar: "always" });
-		const bridge = new LegacyComponentBridge({ requestViewRender: () => {} });
-		const document = new TuiDocument({ requestRender: () => {} });
-		bridge.layout(document, view, 12, 3, undefined);
-		view.scrollTo(2);
-		const frame = bridge.layout(document, view, 12, 3, undefined);
-
-		const painted = new CellBuffer(12, 3);
-		paintDocument(document, painted);
-		const lines = getScrollViewBox(frame, view)?.scrollContentLines?.() ?? [];
-		const expected = new CellBuffer(12, 3);
-		lines.slice(2, 5).forEach((line, y) => expected.writeLine(parseAnsiLine(line), 0, y, 0, 12));
-		assert.deepStrictEqual(cellsOf(painted), cellsOf(expected));
-		assert.strictEqual(painted.rowText(0), " --------10 ");
 	});
 });

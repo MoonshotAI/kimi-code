@@ -40,6 +40,8 @@ export class AcpInteractionBridge {
     private readonly schedule: (dispatch: () => void) => void = (dispatch) => {
       dispatch();
     },
+    private readonly cardOf: (turnId: number, toolCallId: string) => { readonly callId: string; readonly args?: unknown } = (_turnId, callId) => ({ callId }),
+    private readonly followSubagentCall: (agentId: string, turnId: number, toolCallId: string, cardId: string) => void = () => {},
   ) {
     this.subscription = session.events.on('interactions.changed', (pending) => {
       this.withdrawResolved(pending);
@@ -129,10 +131,16 @@ export class AcpInteractionBridge {
 
   private async handleApproval(req: ApprovalRequest): Promise<ApprovalResult> {
     const { agentId } = req;
+    const ofMainAgent = agentId === undefined || agentId === MAIN_AGENT_ID;
+    const card = ofMainAgent && req.turnId !== undefined && req.toolCallId !== undefined ? this.cardOf(req.turnId, req.toolCallId) : undefined;
     const toolCall = buildPermissionToolCallUpdate(
-      req,
-      agentId === undefined || agentId === MAIN_AGENT_ID ? undefined : await this.subagentName(agentId),
+      card === undefined ? req : { ...req, toolCallId: card.callId },
+      ofMainAgent ? undefined : await this.subagentName(agentId),
+      card?.args,
     );
+    if (!ofMainAgent && req.turnId !== undefined && req.toolCallId !== undefined) {
+      this.followSubagentCall(agentId, req.turnId, req.toolCallId, toolCall.toolCallId);
+    }
     const options = approvalRequestToPermissionOptions(req);
     try {
       const response = await this.conn.requestPermission({
@@ -187,7 +195,7 @@ export class AcpInteractionBridge {
     }
     const rawToolCallId = req.toolCallId ?? 'ask-user';
     const toolCallId =
-      req.turnId !== undefined ? acpToolCallId(req.turnId, rawToolCallId) : rawToolCallId;
+      req.turnId !== undefined ? acpToolCallId(req.turnId, this.cardOf(req.turnId, rawToolCallId).callId) : rawToolCallId;
     if (this.elicitationForm) {
       try {
         const response = await this.conn.createElicitation(

@@ -16,6 +16,33 @@ import type { FeedbackDiagnosticsArchive } from '../../../shared/feedback-diagno
 
 export type DialogOptions = Record<string, unknown>;
 
+export type SaveFileRequest = {
+  defaultName: string;
+  bytes: Uint8Array;
+  mimeType?: string;
+};
+
+export type SaveFileResult = {
+  saved: boolean;
+  fileName?: string;
+};
+
+function asSaveFileResult(value: unknown): SaveFileResult {
+  if (typeof value !== 'object' || value === null) {
+    return { saved: false };
+  }
+  const candidate = value as { saved?: unknown; fileName?: unknown };
+  if (candidate.saved === true) {
+    return {
+      saved: true,
+      ...(typeof candidate.fileName === 'string' && candidate.fileName.length > 0
+        ? { fileName: candidate.fileName }
+        : {}),
+    };
+  }
+  return { saved: false };
+}
+
 export type OpenInApp = { id: string; label: string; preferred?: boolean };
 export type OpenInResult = { ok: boolean; error?: string };
 
@@ -112,8 +139,10 @@ export type SystemBridge = Omit<NativeTerminalBridge, 'inspectNativeTerminals'> 
   collectFeedbackDiagnostics: () => Promise<FeedbackDiagnosticsArchive>;
   onFailureToast: (cb: (kind: DesktopFailureKind, url?: string) => void) => () => void;
   updateServerCredential: (token: string) => Promise<void>;
+  whenServerReachable: () => Promise<void>;
   showOpenDialog: (opts: DialogOptions) => Promise<{ canceled: boolean; filePaths: string[] }>;
   showSaveDialog: (opts: DialogOptions) => Promise<{ canceled: boolean; filePath?: string }>;
+  saveFile: (request: SaveFileRequest) => Promise<SaveFileResult>;
   getPathForFile: (file: File) => string | null;
   listOpenInApps: (filePath?: string) => Promise<OpenInApp[]>;
   openInApp: (appId: string, path: string) => Promise<OpenInResult>;
@@ -123,7 +152,10 @@ export type SystemBridge = Omit<NativeTerminalBridge, 'inspectNativeTerminals'> 
   getPreventSleepState: () => Promise<PreventSleepState>;
   setPreventLidSleep: (enabled: boolean) => Promise<PreventSleepState>;
   log: (level: 'info' | 'warn' | 'error', message: string, detail?: unknown) => void;
-  reportStartupMilestone: (milestone: 'ui-mounted' | 'ui-ready' | 'boot-stage', stage?: string) => void;
+  reportStartupMilestone: (
+    milestone: 'ui-mounted' | 'ui-ready' | 'ui-visible' | 'ui-usable' | 'boot-stage',
+    stage?: string,
+  ) => void;
   track: (event: string, properties?: Record<string, unknown>) => void;
   isScreenshotSupported: () => boolean;
   captureScreenshot: () => Promise<ScreenshotCaptureResult>;
@@ -159,8 +191,28 @@ export const systemBridge: SystemBridge = {
     return () => ipcRenderer.removeListener('kimi:failure-toast', listener);
   },
   updateServerCredential: (token) => ipcRenderer.invoke('kimi:server-credential', token),
+  whenServerReachable: async () => {
+    await ipcRenderer.invoke('kimi:server-reachable');
+  },
   showOpenDialog: (opts) => ipcRenderer.invoke('kimi:dialog-open', opts),
   showSaveDialog: (opts) => ipcRenderer.invoke('kimi:dialog-save', opts),
+  saveFile: async (request) => {
+    if (
+      typeof request !== 'object' ||
+      request === null ||
+      typeof request.defaultName !== 'string' ||
+      request.defaultName.trim() === '' ||
+      !(request.bytes instanceof Uint8Array)
+    ) {
+      throw new Error('saveFile: invalid request');
+    }
+    const payload: SaveFileRequest = {
+      defaultName: request.defaultName,
+      bytes: request.bytes,
+      ...(typeof request.mimeType === 'string' ? { mimeType: request.mimeType } : {}),
+    };
+    return asSaveFileResult(await ipcRenderer.invoke('kimi:save-file', payload));
+  },
   getPathForFile: (file) => {
     try {
       const path = webUtils.getPathForFile(file);
@@ -188,11 +240,14 @@ export const systemBridge: SystemBridge = {
     ipcRenderer.send('kimi:renderer-log', { level, message, detail });
   },
   reportStartupMilestone: (milestone, stage) => {
-    if (milestone !== 'ui-mounted' && milestone !== 'ui-ready' && milestone !== 'boot-stage') return;
     if (milestone === 'boot-stage') {
       if (typeof stage === 'string' && stage !== '') ipcRenderer.send('kimi:startup-milestone', { milestone, stage });
       return;
     }
+    if (
+      milestone !== 'ui-mounted' && milestone !== 'ui-ready' &&
+      milestone !== 'ui-visible' && milestone !== 'ui-usable'
+    ) return;
     ipcRenderer.send('kimi:startup-milestone', { milestone });
   },
   track: (event, properties) => {

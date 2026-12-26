@@ -7,6 +7,8 @@ import {
   NETWORK_GUARD_PRELOAD,
   networkGuardEnv,
   readNetworkViolations,
+  STALL_PRELOAD,
+  stallWatchEnv,
   TIMEOUTS,
   until,
   type FetchStub,
@@ -35,6 +37,11 @@ export interface TerminalProcessOptions {
   readonly columns: number;
   readonly rows: number;
 }
+
+export type ShellOptions = Pick<TerminalProcessOptions, 'label' | 'cwd' | 'env' | 'logDir' | 'fetchStubs' | 'columns' | 'rows'> & {
+  readonly shell: string;
+  readonly line: string;
+};
 
 export interface TerminalExit {
   readonly code: number;
@@ -88,15 +95,22 @@ export class TerminalProcess {
     if (!existsSync(options.command.entry)) throw new Error(`${options.label} cannot start: ${options.command.entry} does not exist`);
     const { spawn } = await loadNodePty();
     const networkLog = join(options.logDir, `network-${randomUUID()}.log`);
-    const imports = [...(options.command.imports ?? []), NETWORK_GUARD_PRELOAD.href].flatMap((specifier) => ['--import', specifier]);
+    const imports = [...(options.command.imports ?? []), NETWORK_GUARD_PRELOAD.href, STALL_PRELOAD.href].flatMap((specifier) => ['--import', specifier]);
     const pty = spawn(process.execPath, [...imports, options.command.entry, ...options.args], {
       name: 'xterm-256color',
       cols: options.columns,
       rows: options.rows,
       cwd: options.cwd,
-      env: { ...options.env, ...options.command.env, ...networkGuardEnv(networkLog, options.fetchStubs) },
+      env: { ...options.env, ...options.command.env, ...networkGuardEnv(networkLog, options.fetchStubs), ...stallWatchEnv(options.logDir, 'server') },
     });
     return new TerminalProcess(pty, options.label, networkLog, new VirtualTerminal(options.columns, options.rows));
+  }
+
+  static async startShell({ shell, line, label, cwd, env, logDir, fetchStubs, columns, rows }: ShellOptions): Promise<TerminalProcess> {
+    const { spawn } = await loadNodePty();
+    const networkLog = join(logDir, `network-${randomUUID()}.log`);
+    const pty = spawn(shell, ['-c', line], { name: 'xterm-256color', cols: columns, rows, cwd, env: { ...env, ...networkGuardEnv(networkLog, fetchStubs) } });
+    return new TerminalProcess(pty, label, networkLog, new VirtualTerminal(columns, rows));
   }
 
   get pid(): number {
@@ -124,6 +138,11 @@ export class TerminalProcess {
     );
     if ('exited' in outcome) throw new Error(`${this.label} exited before printing ${description}.\n${this.describe()}`);
     return outcome.line;
+  }
+
+  async rows(): Promise<readonly string[]> {
+    await this.screen.flush();
+    return this.screen.getScrollBuffer().map((row) => row.trimEnd());
   }
 
   interrupt(): void {

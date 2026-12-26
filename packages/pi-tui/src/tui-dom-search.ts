@@ -34,7 +34,7 @@ import type { TuiPointerEvent } from "./dom/events.ts";
 import type { HighlightRange } from "./dom/highlight.ts";
 import { Image } from "./dom/image.ts";
 import { canvasHooksOf, clearLayout } from "./dom/layout.ts";
-import { selectableText, TextBlock, textChangesOf, withTemporaryText } from "./dom/text.ts";
+import { rowEllipsis, selectableText, TextBlock, textChangesOf, withTemporaryText } from "./dom/text.ts";
 import { Input } from "./dom/text-control.ts";
 import type { LayoutBox } from "./layout.ts";
 import type { SearchIndex } from "./tui-alt-screen.ts";
@@ -259,21 +259,21 @@ function readBorders(sides: number, rect: Rect, shown: Rect): RowFragments[] {
 }
 
 /**
- * The graphemes a TextBlock paints, where it paints them: graphemes without width paint nothing, and a block that cuts
- * its text with an ellipsis paints nothing after the cut, where the ellipsis stops a match.
+ * The graphemes a TextBlock paints, where it paints them: graphemes without width paint nothing, a row cut with an
+ * ellipsis paints nothing after the cut, where the ellipsis stops a match, and rows a lineClamp hides paint nothing.
  */
 function readText(block: TextBlock, rect: Rect, shown: Rect): RowFragments[] {
 	const rows: RowFragments[] = [];
 	withTemporaryText(() => {
-		const { layout } = selectableText(block, true);
+		const { layout, rows: shownRows } = selectableText(block, true);
 		const source = layout.text;
 		if (source === "") return;
-		const ellipsis = block[layoutSymbol].style.textOverflow === "ellipsis";
 		const right = shown.x + shown.width;
-		const endLine = Math.min(layout.lines.length, shown.y + shown.height);
+		const endLine = Math.min(shownRows, shown.y + shown.height);
 		for (let row = Math.max(0, shown.y); row < endLine; row++) {
 			const line = layout.lines[row]!;
-			const cut = ellipsis && line.width > rect.width ? rect.width - 1 : Number.POSITIVE_INFINITY;
+			const ellipsis = rowEllipsis(block, layout, row, rect.width);
+			const shownEnd = ellipsis?.cut ?? line.end;
 			const fragments: Fragment[] = [];
 			let x = 0;
 			let runStart = -1;
@@ -283,7 +283,7 @@ function readText(block: TextBlock, rect: Rect, shown: Rect): RowFragments[] {
 				fragments.push(text(runCol, runCol + end - runStart, source.slice(runStart, end), true, runStart));
 				runStart = -1;
 			};
-			for (let grapheme = layout.graphemeIndexAt(line.start); layout.graphemeStart(grapheme) < line.end; grapheme++) {
+			for (let grapheme = layout.graphemeIndexAt(line.start); layout.graphemeStart(grapheme) < shownEnd; grapheme++) {
 				const width = layout.graphemeWidth(grapheme);
 				const start = layout.graphemeStart(grapheme);
 				// A zero-width grapheme shows nothing and adds no text. It ends the run, as a run takes a column for
@@ -291,11 +291,6 @@ function readText(block: TextBlock, rect: Rect, shown: Rect): RowFragments[] {
 				if (width === 0) {
 					endRun(start);
 					continue;
-				}
-				if (x + width > cut) {
-					endRun(start);
-					if (cut >= 0 && x >= shown.x && x < right) fragments.push(barrier(x, x + 1));
-					break;
 				}
 				const end = layout.graphemeEnd(grapheme);
 				const col = x;
@@ -312,7 +307,9 @@ function readText(block: TextBlock, rect: Rect, shown: Rect): RowFragments[] {
 				endRun(start);
 				if (visible && !WHITESPACE.test(value)) fragments.push(text(col, x, value, false, start));
 			}
-			endRun(line.end);
+			endRun(shownEnd);
+			const at = ellipsis?.column;
+			if (at !== undefined && at < rect.width && at >= shown.x && at < right) fragments.push(barrier(at, at + 1));
 			if (fragments.length > 0) rows[row] = fragments;
 		}
 	});
@@ -640,6 +637,8 @@ export class SearchBoxElement extends Box {
 		Object.assign(this.navigation.style, { position: "absolute", right: 2, bottom: 0, flexDirection: "row" });
 		this.navigation.append(new TextBlock(" "), this.previous, this.separator, this.next, new TextBlock(" "));
 		this.append(frame, this.navigation);
+		this.previous.style.cursor = "pointer";
+		this.next.style.cursor = "pointer";
 		this.lightUpUnderPointer(this.previous);
 		this.lightUpUnderPointer(this.next);
 		this.addEventListener("pointerdown", (event) => {

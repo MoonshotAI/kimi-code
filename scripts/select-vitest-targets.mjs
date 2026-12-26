@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 export const MAX_SHARDS = 5;
-export const TEST_FILES_PER_SHARD = 320;
+export const SHARD_COST_MS = 1_700_000;
 
 export const RUN_ALL = [
   /^package\.json$/,
@@ -40,6 +40,7 @@ export const NO_VITEST = [
 export const UNDECLARED_READS = [
   { from: /^tests\/scenarios\/support\/perf-stats\.ts$/, tests: 'apps/desktop/tests/perf/interaction/compare.test.ts' },
   { from: /^(?:packages\/|apps\/desktop\/src\/)/, tests: 'apps/desktop/tests/renderer/core/shortcutKeySources.test.ts' },
+  { from: /^(?:packages\/|apps\/kimi-code\/src\/)/, tests: 'apps/desktop/tests/renderer/app/' },
   { from: /^tests\/scenarios\/recordings\//, tests: 'apps/desktop/tests/renderer/core/replay/' },
   { from: /^tests\/scenarios\/capabilities\//, tests: 'packages/acp-server/test/kap-parity.test.ts' },
   { from: /^packages\/agent-core-v2\/docs\//, tests: 'apps/vis/web/test/renderers.test.ts' },
@@ -48,8 +49,34 @@ export const UNDECLARED_READS = [
   { from: /^packages\/kap-server\/src\/services\/plugins\/pluginBridgeRuntime\.ts$/, tests: 'apps/desktop/tests/renderer/client/uiPluginLifecycle.test.ts' },
   { from: /^packages\/kap-server\/src\/services\/plugins\/pluginBridgeRuntime\.ts$/, tests: 'apps/desktop/tests/renderer/client/uiPluginRequests.test.ts' },
   { from: /^packages\/kap-server\/src\/services\/plugins\/pluginBridgeRuntime\.ts$/, tests: 'apps/desktop/tests/renderer/client/uiPluginSessions.test.ts' },
+  { from: /^packages\/kap-server\/src\/services\/plugins\/pluginBridgeRuntime\.ts$/, tests: 'apps/desktop/tests/renderer/features/pluginDynamicProviderSelector.test.ts' },
   { from: /^packages\/kap-server\/schema\/asyncapi\.json$/, tests: 'apps/desktop/tests/renderer/core/api.test.ts' },
 ];
+
+const SCENARIO_TOOLS = /^(?:packages\/testkit\/src\/|tests\/scenarios\/(?!.*\.(?:test\.ts|md)$))/;
+const CLI_OUTSIDE_TUI = /^(?:packages\/testkit\/src\/|apps\/kimi-code\/(?!(?:src|test)\/tui\/|.*\.md$))/;
+const SESSION_LOCK = /^packages\/agent-core-v2\/src\/persistence\/(?:backends\/node-fs|interface)\/sessionLock/;
+
+export const AFTER_MERGE = [
+  { test: 'tests/scenarios/process-cleanup.test.ts', unless: [SCENARIO_TOOLS, /^packages\/agent-core-v2\/src\/(?:features\/(?:mcp|task)|mcpCore|os)\//] },
+  { test: 'tests/scenarios/prompt-cache.test.ts', unless: [SCENARIO_TOOLS, /^packages\/agent-core-v2\/src\/(?:agent\/(?:contextMemory|prompt)|features\/(?:compaction|reminder))\//] },
+  { test: 'tests/scenarios/two-clients.test.ts', unless: [SCENARIO_TOOLS, /^packages\/kap-server\/src\/(?:routes|transport)\//, SESSION_LOCK, /^packages\/agent-core-v2\/src\/app\/sessionTakeover\//] },
+  { test: 'tests/scenarios/providers.test.ts', unless: [SCENARIO_TOOLS, /^packages\/(?:core\/src\/llm|agent-core-v2\/src\/features\/providerCatalog)\//] },
+  { test: 'tests/scenarios/session-lifecycle.test.ts', unless: [SCENARIO_TOOLS, /^packages\/agent-core-v2\/src\/features\/compaction\//] },
+  { test: 'tests/scenarios/compaction-cache-recovery.test.ts', unless: [SCENARIO_TOOLS, /^packages\/agent-core-v2\/src\/features\/compaction\//] },
+  { test: 'tests/scenarios/concurrent-file-writes.test.ts', unless: [SCENARIO_TOOLS, /^packages\/kap-server\/src\/(?:routes\/|services\/writableHostFiles\.ts$)/] },
+  { test: 'tests/scenarios/swarm-mode.test.ts', unless: [SCENARIO_TOOLS, /^packages\/agent-core-v2\/src\/features\/swarm\//] },
+  { test: 'apps/kimi-code/test/cli/print-mcp-start.test.ts', unless: [CLI_OUTSIDE_TUI, /^packages\/agent-core-v2\/src\/(?:features\/mcp|mcpCore)\//] },
+  { test: 'apps/kimi-code/test/cli/print-background-config.test.ts', unless: [CLI_OUTSIDE_TUI, /^packages\/agent-core-v2\/src\/features\/task\//] },
+  { test: 'apps/kimi-code/test/cli/print-sessions.test.ts', unless: [CLI_OUTSIDE_TUI, SESSION_LOCK, /^packages\/agent-core-v2\/src\/app\/session/] },
+  { test: 'apps/kimi-code/test/cli/web/foreground-shutdown.test.ts', unless: [CLI_OUTSIDE_TUI, /^packages\/kap-server\/src\/(?:start|instanceRegistry)\.ts$/] },
+];
+
+export const SECOND_TUI_RUN = {
+  project: 'cli-tui-dom',
+  tests: 'apps/kimi-code/test/tui/',
+  unless: [/^packages\/pi-tui\//, /^apps\/kimi-code\/(?:(?:src|test)\/tui\/|test\/setup|vitest\.)/],
+};
 
 const DEPENDENCY_FIELDS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
 const TEST_FILE = /\.(?:test|e2e|integration)\.[cm]?tsx?$/;
@@ -111,9 +138,40 @@ export function selectTargets({ changed, dependents }) {
   return { mode: covered.length === 0 ? 'none' : 'some', targets: covered, reason: `${changed.length} changed file(s)` };
 }
 
-export function shardCount(testFiles) {
-  if (testFiles === 0) return 0;
-  return Math.min(MAX_SHARDS, Math.ceil(testFiles / TEST_FILES_PER_SHARD));
+export function leftForMain(changed) {
+  const touched = patterns => changed.some(path => patterns.some(pattern => pattern.test(path)));
+  return {
+    tests: AFTER_MERGE.filter(({ test, unless }) => !changed.includes(test) && !touched(unless)).map(({ test }) => test),
+    tuiOnce: !touched(SECOND_TUI_RUN.unless),
+  };
+}
+
+export function withoutTests(target, leftOut, entriesOf) {
+  if (leftOut.includes(target)) return [];
+  if (!target.endsWith('/') || !leftOut.some(test => test.startsWith(target))) return [target];
+  return entriesOf(target).flatMap(entry => withoutTests(`${target}${entry}`, leftOut, entriesOf));
+}
+
+export function shardCount(costMs) {
+  if (costMs === 0) return 0;
+  return Math.min(MAX_SHARDS, Math.ceil(costMs / SHARD_COST_MS));
+}
+
+export function costOf(files, dirs, timings, tuiOnce) {
+  const listed = new Map();
+  for (const [key, ms] of Object.entries(timings.files)) {
+    const [project, path] = [key.slice(0, key.indexOf(' ')), key.slice(key.indexOf(' ') + 1)];
+    const second = project === SECOND_TUI_RUN.project ? 'second' : 'first';
+    listed.set(`${second} ${path}`, Math.max(ms, listed.get(`${second} ${path}`) ?? 0));
+  }
+  let sum = 0;
+  for (const file of files) {
+    const dir = dirs.find(candidate => file.startsWith(`${candidate}/`));
+    const path = dir === undefined ? file : file.slice(dir.length + 1);
+    sum += listed.get(`first ${path}`) ?? timings.defaultMs;
+    if (!tuiOnce && file.startsWith(SECOND_TUI_RUN.tests)) sum += listed.get(`second ${path}`) ?? timings.defaultMs;
+  }
+  return sum;
 }
 
 function readManifests(root) {
@@ -131,12 +189,16 @@ function readManifests(root) {
   return manifests;
 }
 
-function countTestFiles(path) {
-  if (!existsSync(path)) return 0;
-  if (!statSync(path).isDirectory()) return TEST_FILE.test(path) ? 1 : 0;
-  return readdirSync(path, { withFileTypes: true })
+function entriesIn(root, dir) {
+  return readdirSync(join(root, dir), { withFileTypes: true })
     .filter(entry => entry.name !== 'node_modules' && (entry.isDirectory() || TEST_FILE.test(entry.name)))
-    .reduce((sum, entry) => sum + countTestFiles(join(path, entry.name)), 0);
+    .map(entry => (entry.isDirectory() ? `${entry.name}/` : entry.name));
+}
+
+function testFilesIn(root, target) {
+  if (!existsSync(join(root, target))) return [];
+  if (!statSync(join(root, target)).isDirectory()) return TEST_FILE.test(target) ? [target] : [];
+  return entriesIn(root, target).flatMap(entry => testFilesIn(root, `${target}${entry}`));
 }
 
 function changedFiles(root) {
@@ -146,17 +208,33 @@ function changedFiles(root) {
 }
 
 function plan(root, pullRequest) {
-  const all = { mode: 'all', shards: MAX_SHARDS, targets: [] };
+  const all = { mode: 'all', shards: MAX_SHARDS, targets: [], leftOut: [] };
   if (!pullRequest) return { ...all, reason: 'not a pull request' };
   const changed = changedFiles(root);
   if (changed === undefined) return { ...all, reason: 'could not diff the merge commit against its base' };
-  const selection = selectTargets({ changed, dependents: dependentsOf(readManifests(root)) });
+  const manifests = readManifests(root);
+  const selection = selectTargets({ changed, dependents: dependentsOf(manifests) });
   if (selection.mode === 'all') return { ...all, reason: selection.reason };
-  const counted = selection.targets.map(target => ({ target, files: countTestFiles(join(root, target)) })).filter(entry => entry.files > 0);
-  const files = counted.reduce((sum, entry) => sum + entry.files, 0);
-  const targets = counted.map(entry => entry.target);
+  const left = leftForMain(changed);
+  const found = selection.targets.flatMap(target => withoutTests(target, left.tests, dir => entriesIn(root, dir)))
+    .map(target => ({ target, files: testFilesIn(root, target) })).filter(entry => entry.files.length > 0);
+  const targets = found.map(entry => entry.target);
   if (targets.some(target => /\s/.test(target))) return { ...all, reason: 'a selected path contains whitespace' };
-  return { mode: files === 0 ? 'none' : 'some', shards: shardCount(files), targets, reason: `${selection.reason}, ${files} test file(s) selected` };
+  const files = found.flatMap(entry => entry.files);
+  const reached = path => selection.targets.some(target => path.startsWith(target));
+  const tuiOnce = left.tuiOnce && reached(SECOND_TUI_RUN.tests);
+  const dirs = Object.keys(manifests).toSorted((x, y) => y.length - x.length);
+  const timings = JSON.parse(readFileSync(join(root, 'scripts/vitest-timings.json'), 'utf8'));
+  const cost = costOf(files, dirs, timings, tuiOnce);
+  return {
+    mode: files.length === 0 ? 'none' : 'some',
+    shards: shardCount(cost),
+    targets: selection.targets,
+    filters: targets,
+    projects: tuiOnce ? `--project=!${SECOND_TUI_RUN.project}` : '',
+    leftOut: [...left.tests.filter(reached), ...(tuiOnce ? [`${SECOND_TUI_RUN.tests} (${SECOND_TUI_RUN.project})`] : [])],
+    reason: `${selection.reason}, ${files.length} test file(s) selected`,
+  };
 }
 
 function main() {
@@ -171,17 +249,19 @@ function main() {
   try {
     result = plan(root, values['pull-request']);
   } catch (error) {
-    result = { mode: 'all', shards: MAX_SHARDS, targets: [], reason: `the selection failed: ${error instanceof Error ? error.message : String(error)}` };
+    result = { mode: 'all', shards: MAX_SHARDS, targets: [], leftOut: [], reason: `the selection failed: ${error instanceof Error ? error.message : String(error)}` };
   }
-  const filters = result.targets.map(target => join(root, target));
+  const filters = (result.filters ?? []).map(target => join(root, target));
   console.log(`Vitest selection: ${result.mode}, ${result.shards} shard(s) (${result.reason})`);
   for (const target of result.targets) console.log(`  ${target}`);
+  for (const test of result.leftOut) console.log(`  after merge: ${test}`);
   if (process.env.GITHUB_OUTPUT) {
-    appendFileSync(process.env.GITHUB_OUTPUT, `mode=${result.mode}\nshards=${result.shards}\nfilters=${filters.join(' ')}\n`);
+    appendFileSync(process.env.GITHUB_OUTPUT, `mode=${result.mode}\nshards=${result.shards}\nfilters=${[result.projects, ...filters].filter(Boolean).join(' ')}\n`);
   }
   if (values.summary && process.env.GITHUB_STEP_SUMMARY) {
     const lines = [`### Vitest selection: ${result.mode}`, '', `${result.reason}. Running on ${result.shards} shard(s).`];
     if (result.targets.length > 0) lines.push('', ...result.targets.map(target => `- \`${target}\``));
+    if (result.leftOut.length > 0) lines.push('', 'Left to the full run on main and the nightly run, because this pull request does not change what they guard:', '', ...result.leftOut.map(test => `- \`${test}\``));
     if (result.mode !== 'all') lines.push('', 'Run the CI workflow manually on this branch to run every test.');
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`);
   }

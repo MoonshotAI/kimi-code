@@ -18,8 +18,6 @@ export interface ReloadNotificationGuard {
 
 export interface IAgentChangeNotifierService {
   readonly _serviceBrand: undefined;
-  notifyAgentsMdChanges(): Promise<void>;
-  notifyWorkspaceDirsChanges(): Promise<void>;
   notifyAllChanges(): Promise<void>;
   prepareForReload(): ReloadNotificationGuard;
   seedBeliefs(seed: BeliefsSeed): Promise<void>;

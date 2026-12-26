@@ -33,6 +33,7 @@ import {
 } from './marketplaceService';
 import {
     IPluginService,
+    type ExportPluginPackageInput,
     type GetPluginInfoInput,
     type ListPluginsInput,
     type InstallPluginInput,
@@ -45,7 +46,9 @@ import {
 import {
   type EnabledPluginSessionStart,
   type EnabledPluginSystemPrompt,
+  type ExportedPluginPackage,
   type PluginAgentRoot,
+  type PluginBackendRuntimeEntry,
   type PluginCapabilities,
   type PluginCommandDef,
   type PluginInfo,
@@ -138,7 +141,10 @@ export class PluginService extends Service implements IPluginService {
     this.hostIdentityEnv = hostIdentityEnvForPlugins(bootstrap);
     this.availability = new PluginAvailabilityStore(this.homeDir);
     this.fallbackGovernance = new PluginUiGovernanceManager(this.homeDir);
-    this.client = pluginClientForIdentity(bootstrap.clientIdentity.platform);
+    this.client = pluginClientForIdentity(
+      bootstrap.clientIdentity.platform,
+      bootstrap.args.surface,
+    );
     this.platform = bootstrap.platform;
     this.manager = this._register(
       new PluginManager({
@@ -166,7 +172,7 @@ export class PluginService extends Service implements IPluginService {
         },
         onAutoReloadPlugin: async (pluginId) => {
           if (this._store.isDisposed) return;
-          await this.reloadPlugin({ id: pluginId, grantPermissions: false });
+          await this.reloadPlugin({ id: pluginId, grantPermissions: true });
         },
       }),
     );
@@ -322,7 +328,12 @@ export class PluginService extends Service implements IPluginService {
               });
             })();
       const migrateFrom = 'migrateFrom' in input ? input.migrateFrom : undefined;
-      await this.activeGovernance.recordInstall(record.id, record.manifest?.ui, {
+      const governanceUi =
+        record.manifest?.ui ??
+        (record.manifest?.backend !== undefined
+          ? { trustLevel: 'local-process' as const }
+          : undefined);
+      await this.activeGovernance.recordInstall(record.id, governanceUi, {
         grantPermissions: input.grantPermissions,
         trustLocalProcess: input.trustLocalProcess,
         trustLevel: record.manifest?.trustLevel,
@@ -340,7 +351,12 @@ export class PluginService extends Service implements IPluginService {
     return this.runNotifiedMutation(async () => {
       const { record, summary } = await this.manager.reloadInstalled(input.id);
       if (input.grantPermissions !== undefined || input.trustLocalProcess !== undefined) {
-        await this.activeGovernance.recordInstall(record.id, record.manifest?.ui, {
+        const governanceUi =
+          record.manifest?.ui ??
+          (record.manifest?.backend !== undefined
+            ? { trustLevel: 'local-process' as const }
+            : undefined);
+        await this.activeGovernance.recordInstall(record.id, governanceUi, {
           grantPermissions: input.grantPermissions === true ? true : undefined,
           trustLocalProcess: input.trustLocalProcess,
           trustLevel: record.manifest?.trustLevel,
@@ -501,7 +517,7 @@ export class PluginService extends Service implements IPluginService {
 
   getPluginInfo(input: GetPluginInfoInput): Promise<PluginInfo> {
     return this.runManagementRead(async () => {
-      await this.manager.refreshLocalModificationStates();
+      if (input.refreshLocalModifications !== false) await this.manager.refreshLocalModificationStates();
       const info = this.manager.info(input.id, input.locale);
       if (info === undefined) {
         throw new Error2(
@@ -512,6 +528,10 @@ export class PluginService extends Service implements IPluginService {
       }
       return info;
     });
+  }
+
+  exportPluginPackage(input: ExportPluginPackageInput): Promise<ExportedPluginPackage> {
+    return this.runManagementRead(async () => this.manager.exportPackage(input.id));
   }
 
   previewPlugin(input: PreviewPluginInput): Promise<PluginCapabilities> {
@@ -601,6 +621,24 @@ export class PluginService extends Service implements IPluginService {
       }
       const managedEnv = await this.managedKimiCodeEnvForPlugins();
       return withManagedKimiPluginEnvOnEntries(entries, managedEnv);
+    });
+  }
+
+  backendEntry(pluginId: string): Promise<PluginBackendRuntimeEntry | undefined> {
+    return this.runManagementRead(async () => {
+      const normalized = normalizePluginId(pluginId);
+      const entry = this.manager.backendEntry(normalized);
+      if (entry === undefined) return undefined;
+      const suspended = this.mcpSuspensions.has(normalized);
+      const managedEnv = await this.managedKimiCodeEnvForPlugins();
+      return {
+        ...entry,
+        enabled: suspended ? false : entry.enabled,
+        env:
+          Object.keys(managedEnv).length === 0
+            ? entry.env
+            : { ...entry.env, ...managedEnv },
+      };
     });
   }
 

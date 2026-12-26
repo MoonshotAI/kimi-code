@@ -406,7 +406,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     }
   }, 30_000);
 
-  it('rejects invalid _session/steering params and unknown sessions with invalidParams', async () => {
+  it('rejects invalid _session/steering params with invalidParams and unknown sessions with resourceNotFound', async () => {
     const c = await boot();
     const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as { sessionId: string };
 
@@ -415,7 +415,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     ).rejects.toThrow(/-32602/);
     await expect(
       c.send('_session/steering', { sessionId: 'session_missing', prompt: [{ type: 'text', text: 'hi' }] }),
-    ).rejects.toThrow(/-32602/);
+    ).rejects.toThrow(/-32002/);
   }, 30_000);
 
   it('replays a file tool card at the session directory, even when the editor loads the session through a link to it', async () => {
@@ -689,7 +689,8 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     };
     expect(elicitation.mode).toBe('form');
     expect(elicitation.toolCallId).toContain('call_q');
-    expect(elicitation.requestedSchema?.required).toEqual(['q0', 'q1']);
+    expect(elicitation.requestedSchema?.required).toBeUndefined();
+    expect(Object.keys(elicitation.requestedSchema?.properties ?? {})).toEqual(['q0', 'q0_other', 'q1', 'q1_other']);
     expect(elicitation.requestedSchema?.properties?.['q0']?.type).toBe('string');
     expect(elicitation.requestedSchema?.properties?.['q1']?.type).toBe('array');
 
@@ -971,7 +972,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     expect(replayedUpdates).toHaveLength(1);
     expect(replayedUpdates[0]?.content).toEqual(
       expect.arrayContaining([
-        { type: 'content', content: { type: 'text', text: '[image_url]' } },
+        { type: 'content', content: { type: 'image', mimeType: 'image/png', data: solidPngBase64(1, 1) } },
       ]),
     );
     expect(JSON.stringify(replayedUpdates)).not.toContain('"source"');
@@ -1122,11 +1123,12 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
 
     const step1 = updates.filter((u) => u.toolCallId === '0:call_step1');
     expect(step1[0]).toMatchObject({ sessionUpdate: 'tool_call', status: 'pending', title: 'Bash' });
-    expect(step1.at(-1)).toMatchObject({
+    expect(step1.at(-2)).toMatchObject({
       sessionUpdate: 'tool_call_update',
       status: 'in_progress',
       content: [{ type: 'content', content: { type: 'text', text: '{"command":"echo hi"}' } }],
     });
+    expect(step1.at(-1)).toEqual({ sessionUpdate: 'tool_call_update', toolCallId: '0:call_step1', status: 'failed' });
     expect(updates.filter((u) => u.toolCallId === '0:call_step2')).toHaveLength(1);
   }, 30_000);
 
@@ -1478,20 +1480,21 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
     c: TestClient,
     sessionId: string,
     text: string,
-  ): Promise<{ chunk: string; stopReason: string }> {
+  ): Promise<{ chunk: string; chunks: string[]; stopReason: string }> {
     const before = c.sessionUpdates().length;
     const result = (await c.send('session/prompt', {
       sessionId,
       prompt: [{ type: 'text', text }],
     })) as { stopReason: string };
     type Update = { sessionUpdate?: string; content?: { text?: string } };
-    const chunk = c
+    const chunks = c
       .sessionUpdates()
       .slice(before)
       .map((m) => (m.params as { update?: Update }).update)
-      .find((u) => u?.sessionUpdate === 'agent_message_chunk');
-    expect(chunk).toBeDefined();
-    return { chunk: chunk?.content?.text ?? '', stopReason: result.stopReason };
+      .filter((u) => u?.sessionUpdate === 'agent_message_chunk')
+      .map((u) => u?.content?.text ?? '');
+    expect(chunks).not.toEqual([]);
+    return { chunk: chunks[0]!, chunks, stopReason: result.stopReason };
   }
 
   it('/usage answers with the context token usage and never calls the model', async () => {
@@ -1572,7 +1575,7 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
     expect(model!.requests().length).toBe(0);
   }, 30_000);
 
-  it('/compact triggers engine compaction (fire-and-forget) after a turn', async () => {
+  it('/compact compacts the conversation before it answers', async () => {
     const c = await boot();
     const sessionId = await newSession(c);
 
@@ -1586,10 +1589,10 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
 
     const { chunk, stopReason } = await runSlash(c, sessionId, '/compact');
     expect(stopReason).toBe('end_turn');
-    expect(chunk).toContain('Context compaction started');
+    expect(chunk).toContain('Compacting conversation context…');
   }, 30_000);
 
-  it('/compact reports the completion summary as a follow-up agent_message_chunk', async () => {
+  it('/compact reports the completion summary before it answers', async () => {
     const c = await boot();
     const sessionId = await newSession(c);
 
@@ -1601,33 +1604,16 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
     expect(result.stopReason).toBe('end_turn');
     model!.script(say('compaction summary'));
 
-    const { chunk, stopReason } = await runSlash(c, sessionId, '/compact keep it short');
+    const { chunk, chunks, stopReason } = await runSlash(c, sessionId, '/compact keep it short');
     expect(stopReason).toBe('end_turn');
-    expect(chunk).toContain('Context compaction started');
+    expect(chunk).toContain('Compacting conversation context with instruction: keep it short');
 
-    const completion = await waitForChunk(c, 'Compaction completed.');
+    const completion = chunks.at(-1);
+    expect(completion).toContain('Compaction completed.');
     expect(completion).toContain('Messages compacted:');
     expect(completion).toContain('Tokens before:');
     expect(completion).toContain('Tokens after:');
   }, 30_000);
-
-  async function waitForChunk(c: TestClient, needle: string, timeoutMs = 10_000): Promise<string> {
-    type Update = { sessionUpdate?: string; content?: { text?: string } };
-    const deadline = Date.now() + timeoutMs;
-    for (;;) {
-      const hit = c
-        .sessionUpdates()
-        .map((m) => (m.params as { update?: Update }).update)
-        .find(
-          (u) => u?.sessionUpdate === 'agent_message_chunk' && u.content?.text?.includes(needle),
-        );
-      if (hit !== undefined) return hit.content?.text ?? '';
-      if (Date.now() > deadline) {
-        throw new Error(`timed out waiting for an agent_message_chunk containing '${needle}'`);
-      }
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-  }
 
   it('/compact on an empty history surfaces the engine refusal and never calls the model', async () => {
     const c = await boot();

@@ -260,6 +260,11 @@ function copyOutput(): void {
 .bp-status-muted {
   color: var(--color-text-muted);
 }
+@media (hover: none) {
+  .bp {
+    padding-bottom: max(var(--space-3), env(safe-area-inset-bottom));
+  }
+}
 .bp-status-danger {
   color: var(--color-danger);
 }

@@ -6,10 +6,13 @@ import { ScrollView } from "../src/components/scroll-view.ts";
 import { Text } from "../src/components/text.ts";
 import type { StackEntry, StackEntryOptions } from "../src/components/stack.ts";
 import { VStack } from "../src/components/v-stack.ts";
+import { DOM_ELEMENT } from "../src/dom/ansi-component-element.ts";
 import { parseAnsiLine } from "../src/dom/ansi-line.ts";
 import { TuiDocument } from "../src/dom/document.ts";
-import { CellCanvas, type PaintContext } from "../src/dom/element.ts";
+import { CellCanvas, type Element, Box as ElementBox, type PaintContext } from "../src/dom/element.ts";
 import { LegacyComponentBridge } from "../src/dom/legacy-bridge.ts";
+import { TextBlock } from "../src/dom/text.ts";
+import { Input } from "../src/dom/text-control.ts";
 import {
 	type LayoutBox,
 	type LayoutFrame,
@@ -22,8 +25,6 @@ import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.t
 import {
 	type Component,
 	CURSOR_MARKER,
-	type OverlayBounds,
-	type OverlayOptions,
 	renderFakeCursor,
 	type TuiBase,
 	type ViewportTUI,
@@ -106,7 +107,6 @@ interface Tree {
 	readonly leaves: TextLeaf[];
 	readonly scrolls: ScrollView[];
 	readonly boxes: Box[];
-	readonly overlay: { component: Component; options: OverlayOptions } | undefined;
 }
 
 class TreeBuilder {
@@ -239,31 +239,7 @@ function buildTree(seed: number, columns: number): Tree {
 	const random = createRandom(seed);
 	const builder = new TreeBuilder(random, columns);
 	const root = builder.node(0);
-	const overlay = random.chance(0.4)
-		? {
-				component: builder.node(MAX_DEPTH - 1),
-				options: {
-					...(random.chance(0.5) ? { width: random.int(1, columns) } : { width: `${random.int(10, 90)}%` }),
-					...(random.chance(0.5) ? { maxHeight: random.int(1, 6) } : {}),
-					...(random.chance(0.7)
-						? {
-								anchor: random.pick([
-									"top-left",
-									"top-center",
-									"top-right",
-									"center",
-									"bottom-left",
-									"bottom-center",
-									"bottom-right",
-								] as const),
-							}
-						: { row: random.int(0, 4), col: random.int(0, 4) }),
-					...(random.chance(0.3) ? { margin: random.int(0, 2) } : {}),
-					...(random.chance(0.3) ? { offsetX: random.int(-2, 2), offsetY: random.int(-2, 2) } : {}),
-				} satisfies OverlayOptions,
-			}
-		: undefined;
-	return { root, leaves: builder.leaves, scrolls: builder.scrolls, boxes: builder.boxes, overlay };
+	return { root, leaves: builder.leaves, scrolls: builder.scrolls, boxes: builder.boxes };
 }
 
 type Host = TuiBase & ViewportTUI;
@@ -337,62 +313,20 @@ function cellsLookDifferent(a: VirtualTerminalCell, b: VirtualTerminalCell): boo
 
 type Cells = VirtualTerminalCell[][];
 
-const BLANK_CELL: VirtualTerminalCell = {
-	chars: " ",
-	width: 1,
-	fgMode: 0,
-	fg: -1,
-	bgMode: 0,
-	bg: -1,
-	bold: false,
-	dim: false,
-	italic: false,
-	underline: false,
-	blink: false,
-	inverse: false,
-	invisible: false,
-	strikethrough: false,
-};
-
 function cellsOf(terminal: RecordingTerminal): Cells {
 	return Array.from({ length: terminal.rows }, (_, y) =>
 		Array.from({ length: terminal.columns }, (_, x) => terminal.getCell(x, y)),
 	);
 }
 
-function halfOfCutWideChar(cell: VirtualTerminalCell): VirtualTerminalCell {
-	return { ...cell, chars: " ", width: 1 };
-}
-
-function domCellsWithOverlay(before: Cells, altWithOverlay: Cells, bounds: OverlayBounds): Cells {
-	const contentOffset = Math.max(0, bounds.row + bounds.height - before.length);
-	const right = bounds.col + bounds.width;
-	return altWithOverlay.map((cells, y) => {
-		const covered = y >= bounds.row && y < bounds.row + bounds.height;
-		const row = before[y + contentOffset];
-		return cells.map((cell, x) => {
-			if (covered && x >= bounds.col && x < right) return cell;
-			const content = row?.[x] ?? BLANK_CELL;
-			if (covered && x === bounds.col - 1 && content.width === 2) return halfOfCutWideChar(content);
-			if (covered && x === right && content.width === 0) return halfOfCutWideChar(row![x - 1]!);
-			return content;
-		});
-	});
-}
-
 function screenText(cells: Cells): string[] {
 	return cells.map((row) => row.map((cell) => cell.chars).join("").trimEnd());
 }
 
-async function compare(
-	alt: Run,
-	dom: Run,
-	where: string,
-	expect: (cells: Cells) => Cells = (cells) => cells,
-): Promise<void> {
+async function compare(alt: Run, dom: Run, where: string): Promise<void> {
 	await alt.terminal.flush();
 	await dom.terminal.flush();
-	const expected = expect(cellsOf(alt.terminal));
+	const expected = cellsOf(alt.terminal);
 	const actual = cellsOf(dom.terminal);
 	assert.deepStrictEqual(screenText(actual), screenText(expected), `${where}: screen text`);
 	expected.forEach((cells, y) => {
@@ -453,25 +387,6 @@ async function compareTree(seed: number, tree: number): Promise<void> {
 		run.tui.renderNow();
 	}
 	await compare(alt, dom, `${label} after scrolling`);
-
-	if (alt.tree.overlay) {
-		const before = cellsOf(alt.terminal);
-		const handles = runs.map((run) => {
-			const overlay = run.tree.overlay!;
-			const handle = run.tui.showOverlay(overlay.component, overlay.options);
-			run.tui.renderNow();
-			return handle;
-		});
-		const bounds = handles[0]!.getBounds();
-		await compare(alt, dom, `${label} with an overlay`, (cells) =>
-			bounds ? domCellsWithOverlay(before, cells, bounds) : cells,
-		);
-		for (const [index, handle] of handles.entries()) {
-			handle.hide();
-			runs[index]!.tui.renderNow();
-		}
-		await compare(alt, dom, `${label} without the overlay`);
-	}
 
 	for (const run of runs) {
 		run.terminal.resize(nextColumns, nextRows);
@@ -847,6 +762,112 @@ describe("TuiDomScreen component bridge", () => {
 		tui.stop();
 	});
 
+	it("keeps the element of the root, once in the document, when the next root holds that root", async () => {
+		const old = new Text("old", 0, 0);
+		const tui = new TestTui(10, 3);
+		await tui.start();
+		tui.host.setLayoutRoot(old);
+		assert.deepStrictEqual(await tui.draw(), ["old", "", ""]);
+		const [element] = tui.document.root.children;
+		tui.host.setLayoutRoot(
+			new VStack([
+				{ component: new Text("new", 0, 0), basis: 1 },
+				{ component: old, basis: 1 },
+			]),
+		);
+		assert.deepStrictEqual(await tui.draw(), ["new", "old", ""]);
+		const [tree, ...others] = tui.document.root.children;
+		assert.deepStrictEqual(others, []);
+		assert.strictEqual(tree!.children[1], element);
+		assert.ok(element!.isConnected);
+		tui.host.setLayoutRoot(old);
+		assert.deepStrictEqual(await tui.draw(), ["old", "", ""]);
+		assert.deepStrictEqual(tui.document.root.children, [element]);
+		tui.stop();
+	});
+
+	it("keeps the element of a stack entry in the document, hidden, while its visible predicate leaves it out", async () => {
+		let shown = true;
+		const item = new ElementBox();
+		item.append(new TextBlock("item"));
+		const hovers: string[] = [];
+		item.addEventListener("pointerenter", () => hovers.push("enter"));
+		item.addEventListener("pointerleave", () => hovers.push("leave"));
+		const tui = new TestTui(10, 3);
+		await tui.start();
+		tui.host.setLayoutRoot(
+			new VStack([
+				{
+					component: { [DOM_ELEMENT]: () => item, render: () => ["item"], invalidate: () => {} },
+					basis: 1,
+					visible: () => shown,
+				},
+				{ component: new Text("below", 0, 0), basis: 1 },
+			]),
+		);
+		assert.deepStrictEqual(await tui.draw(), ["item", "below", ""]);
+		tui.terminal.sendInput("\x1b[<35;1;1M");
+		await tui.draw();
+		shown = false;
+		assert.deepStrictEqual(await tui.draw(), ["below", "", ""]);
+		assert.ok(item.isConnected);
+		tui.terminal.sendInput("\x1b[<35;1;3M");
+		shown = true;
+		assert.deepStrictEqual(await tui.draw(), ["item", "below", ""]);
+		assert.deepStrictEqual(hovers, ["enter", "leave"]);
+		tui.stop();
+	});
+
+	it("takes the focus from a field in a stack entry that its visible predicate leaves out, and keeps it away once the entry shows, as a browser does", async () => {
+		let shown = true;
+		const field = new Input();
+		const item = new ElementBox();
+		item.append(field);
+		const tui = new TestTui(10, 3);
+		const nameOf = (element: Element | null): string =>
+			element === null ? "none" : element === field ? "field" : element === tui.document.root ? "root" : "other";
+		const seen: string[] = [];
+		for (const type of ["blur", "focusout"] as const) {
+			field.addEventListener(type, (event) => {
+				seen.push(`${type}, relatedTarget ${nameOf(event.relatedTarget)}, focus ${nameOf(tui.document.activeElement)}`);
+			});
+		}
+		tui.document.root.addEventListener("keydown", (event) => seen.push(`keydown ${event.key} at ${nameOf(event.target)}`));
+		await tui.start();
+		tui.host.setLayoutRoot(
+			new VStack([
+				{
+					component: { [DOM_ELEMENT]: () => item, render: () => [], invalidate: () => {} },
+					basis: 1,
+					visible: () => shown,
+				},
+				{ component: new Text("below", 0, 0), basis: 1 },
+			]),
+		);
+		await tui.draw();
+		field.focus();
+		shown = false;
+		await tui.draw();
+		tui.terminal.sendInput("a");
+		shown = true;
+		await tui.draw();
+		tui.terminal.sendInput("b");
+		assert.deepStrictEqual(
+			[seen, nameOf(tui.document.activeElement), field.value],
+			[
+				[
+					"blur, relatedTarget none, focus none",
+					"focusout, relatedTarget none, focus none",
+					"keydown a at root",
+					"keydown b at root",
+				],
+				"none",
+				"",
+			],
+		);
+		tui.stop();
+	});
+
 	it("shows a component that moves out of a collapsed box into a scroll view right away, as TuiAltScreen does", async () => {
 		const screens: Record<"alt" | "dom", string[][]> = { alt: [], dom: [] };
 		for (const host of ["alt", "dom"] as const) {
@@ -894,25 +915,6 @@ describe("TuiDomScreen component bridge", () => {
 		tui.host.setLayoutRoot(new Text("1\n2\n3\n4", 0, 0));
 		assert.deepStrictEqual(await tui.draw(), ["native", "1", "2"]);
 		assert.deepStrictEqual(tui.cell(0, 0), { ...tui.cell(0, 0), chars: "n", fgMode: 1, fg: 1 });
-		tui.stop();
-	});
-
-	it("draws overlays over the elements the host added itself", async () => {
-		const tui = new TestTui(12, 3);
-		await tui.start();
-		tui.document.root.append(new TextCanvas("native text"));
-		tui.host.setLayoutRoot(new Text("legacy", 0, 0));
-		tui.host.showOverlay(new Text("OVER\nOVER", 0, 0), { row: 0, col: 2, width: 4 });
-		assert.deepStrictEqual(await tui.draw(), ["naOVER text", "leOVER", ""]);
-		tui.stop();
-	});
-
-	it("keeps the text right of an overlay in place when the overlay cuts wide characters", async () => {
-		const tui = new TestTui(10, 1);
-		await tui.start();
-		tui.host.setLayoutRoot(new Text("你好世界", 0, 0));
-		tui.host.showOverlay(new Text("XX", 0, 0), { row: 0, col: 3, width: 2 });
-		assert.deepStrictEqual(await tui.draw(), ["你 XX 界"]);
 		tui.stop();
 	});
 

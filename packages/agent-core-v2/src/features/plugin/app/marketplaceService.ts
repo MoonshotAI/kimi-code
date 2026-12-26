@@ -131,7 +131,10 @@ export class PluginMarketplaceService implements IPluginMarketplaceService {
         { details: { marketplaceId } },
       );
     }
-    const client = pluginClientForIdentity(this.bootstrap.clientIdentity.platform);
+    const client = pluginClientForIdentity(
+      this.bootstrap.clientIdentity.platform,
+      this.bootstrap.args.surface,
+    );
     if (!marketplaceEntryInstallableOnHost(entry, client, this.bootstrap.platform)) {
       throw new Error2(
         ErrorCodes.VALIDATION_FAILED,

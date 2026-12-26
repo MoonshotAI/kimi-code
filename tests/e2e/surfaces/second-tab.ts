@@ -60,6 +60,10 @@ export class SecondTab implements SecondClientDriver {
     return this.surface.expectStopped();
   }
 
+  restoreSession(title: string): Promise<void> {
+    return this.surface.restoreSession(title);
+  }
+
   waitIdle(): Promise<void> {
     return this.surface.waitIdle();
   }

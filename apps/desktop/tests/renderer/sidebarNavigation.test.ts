@@ -2,9 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, containing, msg, screen, settle, typeInto, within } from './features/helpers/dom';
 import { openAllPluginsManager, useAppDialogs } from '../../src/renderer/client/composables/useAppDialogs';
+import { useActiveSession, useSessionRoute, useWorkspaceNavigation } from '../../src/renderer/client/composables';
 import { toastWithManage } from '../../src/renderer/client/composables/useWorktreeManageDialogs';
 import { useUiPlugins } from '../../src/renderer/client/plugins';
-import { hostsStore, sessionsStore } from '../../src/renderer/client/stores';
+import { hostsStore, sessionShellStore, sessionsStore } from '../../src/renderer/client/stores';
 import { DaemonApiError, type KimiWebApi } from '../../src/renderer/core/api';
 import {
   animationsDone,
@@ -42,6 +43,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  sessionShellStore().mainView = 'chat';
+  useUiPlugins().activePluginPageKey.value = null;
   closeSidebar();
   Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
   vi.useRealTimers();
@@ -181,7 +184,7 @@ describe('searching sessions and projects', () => {
 
   it('opens a project it found and shows it even when the list was flat and folded', async () => {
     const { sessions, workspaces, cache } = scene();
-    const { client } = await openSidebar({ sessions, workspaces });
+    await openSidebar({ sessions, workspaces });
     titled('api').click();
     await settle();
     screen.getByLabel('List options').click();
@@ -199,7 +202,7 @@ describe('searching sessions and projects', () => {
 
     expect(order(['web', 'api', 'Fix login', 'Add cache'])).toEqual(['web', 'Fix login', 'api', 'Add cache']);
     expect(shown.at(-1)).toBe(api.id);
-    await eventually(() => expect(client.activeSessionId.value).toBe(cache.id));
+    await eventually(() => expect(useActiveSession().activeSessionId.value).toBe(cache.id));
   });
 
   it('unfolds the pinned section for a pinned project', async () => {
@@ -492,13 +495,13 @@ describe('the tabs for open sessions, finished sessions and projects', () => {
   });
 
   it('marks the current project in the list of projects', async () => {
-    const { client } = await openSidebar(finished());
+    await openSidebar(finished());
     await showTab('Projects');
     const current = (): string[] => ['web', 'api'].filter((name) => titled(name).closest('.ws-dir')!.classList.contains('on'));
-    client.openWorkspace(api.id);
+    useWorkspaceNavigation().openWorkspace(api.id);
     await settle();
     expect(current()).toEqual(['api']);
-    client.openWorkspace(web.id);
+    useWorkspaceNavigation().openWorkspace(web.id);
     await settle();
     expect(current()).toEqual(['web']);
   });
@@ -634,13 +637,13 @@ describe('the tabs for open sessions, finished sessions and projects', () => {
   });
 
   it('opens the session management from the list options', async () => {
-    const { client } = await openSidebar(finished());
+    await openSidebar(finished());
     screen.getByLabel('List options').click();
     await settle();
     await choose(screen.getByRole('menu'), 'Manage Sessions');
     await menuGone();
-    expect(client.mainView.value).toBe('sessionAdmin');
-    client.closeSessionAdmin();
+    expect(sessionShellStore().mainView).toBe('sessionAdmin');
+    useSessionRoute().closeSessionAdmin();
   });
 
   it('says that nothing is finished yet and that there is no project', async () => {
@@ -681,21 +684,73 @@ describe('the buttons around the list', () => {
   });
 
   it('switches to the extensions and back', async () => {
-    const { client } = await openSidebar({ workspaces: [web] });
+    await openSidebar({ workspaces: [web] });
     const button = screen.getByRole('button', { name: 'Extensions' });
 
     button.click();
     await settle();
-    expect(client.mainView.value).toBe('extensions');
+    expect(sessionShellStore().mainView).toBe('extensions');
     button.click();
     await settle();
-    expect(client.mainView.value).not.toBe('extensions');
+    expect(sessionShellStore().mainView).not.toBe('extensions');
 
     openAllPluginsManager();
     await settle();
-    expect(client.mainView.value).toBe('extensions');
+    expect(sessionShellStore().mainView).toBe('extensions');
     button.click();
     await settle();
+  });
+
+  it('hands the list selection to the extensions page, session admin or a plugin page and takes it back on return', async () => {
+    const login = chat('Fix login', web);
+    await openSidebar({ workspaces: [web, api], sessions: [login], active: login.id });
+    const selectedTitles = () => [...document.querySelectorAll('.se.on')].map((row) => row.textContent?.trim());
+    const button = screen.getByRole('button', { name: 'Extensions' });
+
+    expect(selectedTitles()).toEqual([expect.stringContaining('Fix login')]);
+
+    button.click();
+    await settle();
+    expect(button.getAttribute('aria-current')).toBe('page');
+    expect(selectedTitles()).toEqual([]);
+
+    screen.getByRole('button', { name: /^Search/ }).click();
+    await settle();
+    expect(screen.getByRole('dialog').querySelectorAll('.sd-row.active')).toHaveLength(0);
+    screen.getByRole('button', { name: /^Search/ }).click();
+    await settle();
+
+    button.click();
+    await settle();
+    expect(selectedTitles()).toEqual([expect.stringContaining('Fix login')]);
+
+    sessionShellStore().mainView = 'sessionAdmin';
+    await settle();
+    expect(selectedTitles()).toEqual([]);
+
+    sessionShellStore().mainView = 'chat';
+    useUiPlugins().activePluginPageKey.value = 'acme:board';
+    await settle();
+    expect(selectedTitles()).toEqual([]);
+
+    useUiPlugins().activePluginPageKey.value = null;
+    await settle();
+    expect(selectedTitles()).toEqual([expect.stringContaining('Fix login')]);
+  });
+
+  it('drops the highlighted project header while the extensions page is showing', async () => {
+    await openSidebar({ workspaces: [web, api] });
+    const highlightedHeaders = () => [...document.querySelectorAll('.gh.on')].map((el) => el.textContent?.trim());
+
+    expect(highlightedHeaders()).toHaveLength(1);
+
+    screen.getByRole('button', { name: 'Extensions' }).click();
+    await settle();
+    expect(highlightedHeaders()).toEqual([]);
+
+    screen.getByRole('button', { name: 'Extensions' }).click();
+    await settle();
+    expect(highlightedHeaders()).toHaveLength(1);
   });
 });
 

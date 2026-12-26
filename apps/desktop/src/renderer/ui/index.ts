@@ -29,6 +29,7 @@ export { default as SegmentedControl } from './components/ui/SegmentedControl.vu
 export { default as Select } from './components/ui/Select.vue';
 export { default as Skeleton } from './components/ui/Skeleton.vue';
 export { default as ProgressBar } from './components/ui/ProgressBar.vue';
+export { default as RefreshIconButton } from './components/ui/RefreshIconButton.vue';
 export { default as Spinner } from './components/ui/Spinner.vue';
 export { default as StatusDot } from './components/ui/StatusDot.vue';
 export { default as Switch } from './components/ui/Switch.vue';
@@ -37,6 +38,7 @@ export { default as Toast } from './components/ui/Toast.vue';
 export * from './components/ui/toastTypes';
 export { useToastTimer, type ToastTimer } from './components/ui/useToastTimer';
 export { default as Tooltip } from './components/ui/Tooltip.vue';
+export { default as TooltipBubble } from './components/ui/TooltipBubble.vue';
 
 export { openDialogCount, openSheetCount, pushDialog, removeDialog } from './composables/dialogStack';
 export {
@@ -67,6 +69,7 @@ export {
   type OverlayScrollbarThumb,
   type UseOverlayScrollbar,
 } from './composables/useOverlayScrollbar';
+export { useSpinCycle } from './composables/useSpinCycle';
 export { IconResolverKey, SIZE_PX, type IconSize } from './iconResolver';
 
 export { default as MetricBadge } from './components/ui/MetricBadge.vue';

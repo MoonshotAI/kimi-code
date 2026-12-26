@@ -3,6 +3,7 @@ import type { Component } from "../tui.ts";
 import { visibleWidth } from "../utils.ts";
 import {
 	type Box,
+	type BoxStyle,
 	type CanvasHooks,
 	Element,
 	ensureExtras,
@@ -15,8 +16,7 @@ export const DOM_ELEMENT = Symbol("pi-tui.dom.element");
 
 /**
  * A component that is also an element tree. TuiDomScreen mounts its box where the component sits and lays out and
- * paints the elements; hosts that draw lines of text still call render(). TuiDomScreen reads render(width) too when it
- * copies or jumps between prompts, so it should return the rows the box paints at that width.
+ * paints the elements; hosts that draw lines of text still call render().
  */
 export interface DomComponent extends Component {
 	/** Returns the same box for as long as the component shows it. */
@@ -44,7 +44,7 @@ const NO_LINES: readonly string[] = [];
  * element tree of a DomComponent, with image lines placed as they are for other components.
  */
 export class AnsiComponentElement extends Element {
-	declare readonly style: FlexItemStyle;
+	declare readonly style: FlexItemStyle & Pick<BoxStyle, "cursor">;
 	readonly component: Component;
 	/** @internal */
 	readonly [renderedSymbol]: RenderedLines = { lines: NO_LINES, lineOffset: 0 };

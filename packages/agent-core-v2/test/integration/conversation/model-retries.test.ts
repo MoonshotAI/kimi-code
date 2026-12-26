@@ -58,7 +58,13 @@ async function ask(text: string, ...steps: Step[]): Promise<Told<'turn.ended'>> 
 }
 
 const client = (kind: string) => session.allEvents.filter(({ type, event }) => type !== '[wire]' && event === kind).map(({ args }) => args);
-const conversation = () => model().requests('main').at(-1)!.view.messages.map(({ role, text: said }) => `${role}: ${said}`);
+const isAgentsMdReminder = (text: string) => text.startsWith('<system-reminder>') && text.includes('# Project information');
+const conversation = () =>
+  model()
+    .requests('main')
+    .at(-1)!
+    .view.messages.filter(({ text }) => !isAgentsMdReminder(text))
+    .map(({ role, text: said }) => `${role}: ${said}`);
 const tracked = (event: string) => telemetry.filter((record) => record.event === event).map(({ properties }) => properties);
 const savedSteps = async (kind: string) => (await session.persistedWireRecords()).filter(({ type }) => type === 'context.append_loop_event').map(({ event }) => event as Record<string, unknown>).filter(({ type }) => type === kind);
 

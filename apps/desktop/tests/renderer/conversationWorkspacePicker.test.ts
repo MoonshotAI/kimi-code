@@ -1,341 +1,235 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createApp, h, nextTick, ref, type App } from 'vue';
-import { createKimiI18n } from '../../src/renderer/i18n';
-import { IconResolverKey } from '../../src/renderer/ui';
-import type { AppHost, AppWorkspace, WorkspaceGitBranches } from '../../src/renderer/core/api';
-import { ModelDisplayKey, SubagentEffortKey } from '../../src/renderer/client/contracts';
-import { hostsStore, workspacesStore } from '../../src/renderer/client/stores';
-import { useNewSessionEnvironment } from '../../src/renderer/client/composables';
-import { initClientApi } from '../../src/renderer/client/client/api';
-import { createFakeKimiWebApi } from '../../src/renderer/client/testing/fakeKimiWebApi';
+import { describe, expect, it, vi } from 'vitest';
 
-const mockEnvironment = ref<'local' | 'worktree' | 'settingUp' | 'invalid'>('local');
-const mockTrustReadPending = ref(false);
-const mockTurnEnd = ref<{ outcome: string; end_reason?: string } | null>(null);
-const mockTurnError = ref<{ code?: string; message?: string; endReason?: string } | null>(null);
+import ConversationPane from '../../src/renderer/components/chat/ConversationPane.vue';
+import { appWorkspace, sessionWorktree, workspaceGitBranches } from '../../src/renderer/client/testing';
+import type { AppHost, AppWorkspace } from '../../src/renderer/core/api';
+import type { ConversationTurn } from '../../src/renderer/core/conversation/types';
+import { within } from './features/helpers/dom';
+import { pressKey, settle, typeInto, useLiveUi } from './support/liveUi';
 
-vi.mock('../../src/renderer/client/client', () => ({
-  sessionObservationOptions: () => ({}),
-  turnFileChangesFetcher: () => async () => [],
-  useKimiWebClient: () => ({
-    onboarded: ref(true),
-    dangerousBypassAuth: ref(false),
-    turns: ref([]),
-    pendingApprovals: ref([]),
-    tasks: ref([]),
-    todos: ref([]),
-    goal: ref(null),
-    questions: ref([]),
-    turnActive: ref(false),
-    isStartingFirstPrompt: ref(false),
-    compaction: ref({ state: 'idle' }),
-    sessionLoading: ref(false),
-    hasMoreMessages: ref(false),
-    loadingMoreMessages: ref(false),
-    historyWindowState: ref({ startIndex: 0, totalCount: 0 }),
-    sessionPlans: ref([]),
-    draftEntry: ref('newChat'),
-    draftEntryNonce: ref(0),
-    status: ref({ cwd: '/work/local', modelId: 'k2', contextUsage: 0, tokenUsage: { input: 0, output: 0 } }),
-    activeTurnError: mockTurnError,
-    activeTurnRetry: ref(null),
-    activeTurnEnd: mockTurnEnd,
-    recentSessionsForWorkspace: () => [],
-    activeSessionId: ref(undefined),
-    activeSessionWorktree: ref(undefined),
-    activeSessionEnvironment: mockEnvironment,
-    sessionById: () => undefined,
-    loadOlderMessages: vi.fn(),
-    reorderQueuedPrompts: vi.fn(),
-    editQueuedPrompt: vi.fn(),
-    forkFromTurn: vi.fn(),
-  }),
-}));
+const localProject = appWorkspace('ws-local', { name: 'local-app', root: '/Users/me/local-app' });
+const remoteProject: AppWorkspace = { ...appWorkspace('ws-remote', { name: 'trainer', root: '/home/ubuntu/trainer' }), hostId: 'host-gpu' };
+const uncheckedProject = appWorkspace('ws-unchecked', { name: 'fresh-clone', root: '/Users/me/fresh-clone' });
+const blockedReason = '当前分支禁止直接提交生产配置，请走审批流程。';
 
-vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
-  return {
-    ...actual,
-    useComposerAutoFocus: vi.fn(),
-    useWorkspaceTrust: () => ({
-      trustDenied: ref(false),
-      trustReadPending: mockTrustReadPending,
-      trustRejected: ref(false),
-      trustGateOpen: ref(false),
-      busy: ref(false),
-      trustWorkspace: vi.fn(),
-      rejectTrust: vi.fn(),
-      gateSubmitForTrust: () => true,
-    }),
-  };
-});
+let answerTrust: (() => void) | undefined;
 
-vi.mock('../../src/renderer/markdown', () => ({
-  Markdown: { render: () => null },
-}));
-
-vi.mock('../../src/renderer/features', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../src/renderer/features')>();
-  const stub = { render: () => null };
-  return {
-    ...actual,
-    ChatPane: stub,
-    Composer: {
-      props: { sessionSubmitBlockedReason: String },
-      setup: (props: { sessionSubmitBlockedReason?: string }) => () =>
-        h('div', { 'data-test-composer': '' }, props.sessionSubmitBlockedReason),
+const ui = useLiveUi({
+  locale: 'zh',
+  workspaces: [localProject, remoteProject],
+  sessions: [
+    { id: 'idle', workspaceId: localProject.id },
+    { id: 'creating-worktree', workspaceId: localProject.id },
+    { id: 'blocked', workspaceId: localProject.id },
+    { id: 'failed', workspaceId: localProject.id },
+    { id: 'completed', workspaceId: localProject.id },
+  ],
+  server: {
+    getWorkspaceGitBranches: async () => workspaceGitBranches({ branches: [{ name: 'main', committedAt: '2026-11-18T00:00:00.000Z', remoteRef: 'origin/main' }] }),
+    getWorkspaceTrust: (workspaceId: string) => {
+      if (workspaceId !== uncheckedProject.id) return Promise.resolve({ trusted: true });
+      return new Promise((resolve) => {
+        answerTrust = () => resolve({ trusted: true });
+      });
     },
-    ConversationToc: stub,
-    KimiCodeWordmark: stub,
-    KimiMascotPeek: { setup: (_: unknown, { expose }: { expose: (api: unknown) => void }) => { expose({ playEntrance: vi.fn() }); return () => null; } },
-    OpenInMenu: stub,
-    WorkspaceRecentSessions: stub,
-    WorkspaceTrustDialog: stub,
-  };
+  },
 });
 
-import DesktopConversationPane from '../../src/renderer/components/chat/ConversationPane.vue';
-
-let app: App | undefined;
-let host: HTMLDivElement | undefined;
-
-beforeEach(() => {
-  initClientApi(createFakeKimiWebApi());
-  vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
-  mockEnvironment.value = 'local';
-  mockTrustReadPending.value = false;
-  mockTurnEnd.value = null;
-  mockTurnError.value = null;
-  workspacesStore().workspaces = [];
-  workspacesStore().storedActiveWorkspaceId = null;
-  useNewSessionEnvironment().reset();
-  hostsStore().byId = {};
-  hostsStore().loaded = true;
-  hostsStore().connecting = {};
-});
-
-afterEach(() => {
-  app?.unmount();
-  host?.remove();
-  app = undefined;
-  host = undefined;
-  document.body.innerHTML = '';
-});
-
-function sshHost(id: string, extra: Partial<AppHost> = {}): AppHost {
-  return { id, host: `${id}.example.test`, status: 'ready', ...extra };
+function serverReportsHosts(...hosts: AppHost[]): Promise<void> {
+  ui.server.onEvent({ type: 'hostsChanged', hosts }, { sessionId: '' });
+  return settle();
 }
 
-function mountPane(component: unknown) {
-  const onSelectWorkspace = vi.fn();
-  const onAddWorkspace = vi.fn();
-  const onInterrupt = vi.fn();
-  host = document.createElement('div');
-  document.body.append(host);
-  app = createApp({
-    render: () =>
-      h(component as never, {
-        supportsReplyFeedback: false,
-        status: { cwd: '/work/local', modelId: 'k2', contextUsage: 0, tokenUsage: { input: 0, output: 0 } },
-        working: false,
-        onSelectWorkspace,
-        onAddWorkspace,
-        onInterrupt,
-      }),
+function gpuHost(extra: Partial<AppHost> = {}): AppHost {
+  return { id: 'host-gpu', name: 'GPU 开发机', host: 'ubuntu@10.0.0.8', status: 'ready', ...extra };
+}
+
+async function showNewChat(workspaceId?: string) {
+  const picked: string[] = [];
+  let addRequests = 0;
+  await ui.openNewChat(workspaceId);
+  const { screen } = await ui.mount(ConversationPane, {
+    supportsReplyFeedback: false,
+    status: { cwd: '/Users/me/local-app', modelId: 'kimi-k3', contextUsage: 0, tokenUsage: { input: 0, output: 0 } },
+    working: false,
+    onSelectWorkspace: (id: string) => picked.push(id),
+    onAddWorkspace: () => { addRequests += 1; },
   });
-  app.use(createKimiI18n({ locale: 'zh' }));
-  app.provide(IconResolverKey, (name: string) => ({ render: () => h('svg', { 'data-icon': name }) }));
-  app.provide(ModelDisplayKey, (alias: string | undefined) => alias);
-  app.provide(SubagentEffortKey, () => undefined);
-  app.mount(host);
-  return { el: host, onSelectWorkspace, onAddWorkspace, onInterrupt };
+  return { screen, picked, addRequests: () => addRequests };
 }
 
-const localWs: AppWorkspace = { id: 'ws-local', name: 'local-app', root: '/Users/me/local-app', kind: 'managed', additionalDirs: [], sessionCount: 1 };
-const remoteWs: AppWorkspace = { id: 'ws-remote', name: 'trainer', root: '/home/ubuntu/trainer', hostId: 'host-gpu', kind: 'managed', additionalDirs: [], sessionCount: 1 };
-const repo: WorkspaceGitBranches = {
-  isRepo: true,
-  remotes: ['origin'],
-  headBranch: 'main',
-  dirty: false,
-  branches: [{ name: 'main', committedAt: '2026-11-18T00:00:00.000Z', remoteRef: 'origin/main' }],
-};
-
-function showProjects(): void {
-  workspacesStore().workspaces = [localWs, remoteWs];
-  workspacesStore().storedActiveWorkspaceId = 'ws-local';
+async function showSession(sessionId: string, turns: readonly ConversationTurn[] = []) {
+  await ui.openSession(sessionId);
+  ui.server.onConversation?.(sessionId, 'main', { type: 'turns', turns, has_more: false });
+  await settle();
+  const { screen } = await ui.mount(ConversationPane, {
+    sessionId,
+    supportsReplyFeedback: false,
+    status: { cwd: '/Users/me/local-app', modelId: 'kimi-k3', contextUsage: 0, tokenUsage: { input: 0, output: 0 } },
+    working: false,
+  });
+  return screen;
 }
 
-function showLocalProject(): void {
-  workspacesStore().workspaces = [localWs];
-  workspacesStore().storedActiveWorkspaceId = 'ws-local';
+function endedTurn(extra: Partial<ConversationTurn>): ConversationTurn {
+  return { turn_id: 'turn-1', ordinal: 1, kind: 'agent', status: 'ended', started_at: '2026-11-18T00:00:00.000Z', steps: [], items: [], ...extra };
 }
 
-function pressEscape(): void {
-  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+function follows(earlier: Element, later: Element): boolean {
+  return (earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 }
 
-describe.each([['desktop', DesktopConversationPane]])('%s ConversationPane project picker with SSH hosts', (_platform, Pane) => {
-  it('passes the pending project trust reason to the new-session composer only while trust is being checked', async () => {
-    showProjects();
-    mockTrustReadPending.value = true;
-    const { el } = mountPane(Pane);
-    await nextTick();
-    const composer = () => el.querySelector('[data-test-composer]');
-    expect(composer()?.textContent).toBe('正在检查信任状态…');
+describe('new chat project picker with SSH hosts', () => {
+  it('lists projects with their host, leaves hosts without a project out, and finds a project by its host address', async () => {
+    await serverReportsHosts(gpuHost(), { id: 'host-idle', name: '空闲机', host: 'idle.example.test', status: 'ready' });
+    const { screen, picked } = await showNewChat(localProject.id);
 
-    mockTrustReadPending.value = false;
-    await nextTick();
-    expect(composer()?.textContent).toBe('');
+    screen.getByRole('button', { name: 'local-app' }).click();
+    await settle();
+
+    const list = within(screen.getByRole('listbox', { name: '切换项目' }));
+    expect(list.getAllByRole('option').map(option => option.textContent)).toEqual([
+      'local-app/Users/me/local-app',
+      'trainerGPU 开发机 · /home/ubuntu/trainer',
+    ]);
+
+    typeInto(within(screen.getByRole('dialog', { name: '切换项目' })).getByRole('textbox') as HTMLInputElement, '10.0.0.8');
+    await settle();
+
+    const found = list.getAllByRole('option');
+    expect(found.map(option => option.textContent)).toEqual(['trainerGPU 开发机 · /home/ubuntu/trainer']);
+    found[0]!.click();
+    await settle();
+    expect(picked).toEqual(['ws-remote']);
   });
 
-  it('lists projects with their host and leaves SSH hosts out of the picker', async () => {
-    hostsStore().byId = {
-      'host-gpu': sshHost('host-gpu', { name: 'GPU 开发机', host: 'ubuntu@10.0.0.8', status: 'ready' }),
-      'host-idle': sshHost('host-idle', { name: '空闲机' }),
-    };
-    showProjects();
+  it('keeps a project whose host failed to connect listed but not selectable', async () => {
+    await serverReportsHosts(gpuHost({ status: 'disconnected', connectError: 'Connection refused' }));
+    const { screen, picked, addRequests } = await showNewChat(localProject.id);
 
-    const { el, onSelectWorkspace } = mountPane(Pane);
-    await nextTick();
+    screen.getByRole('button', { name: 'local-app' }).click();
+    await settle();
 
-    el.querySelector<HTMLButtonElement>('.ws-chip')!.click();
-    await nextTick();
+    const remote = screen.getByRole('option', { name: /trainer/ }) as HTMLButtonElement;
+    expect(remote.textContent).toContain('GPU 开发机 · /home/ubuntu/trainer');
+    expect(remote.disabled).toBe(true);
+    remote.click();
+    await settle();
+    expect(picked).toEqual([]);
+    expect(screen.queryByRole('dialog', { name: '切换项目' })).not.toBeNull();
 
-    const rows = [...el.querySelectorAll<HTMLButtonElement>('.ws-list .ws-row')];
-    expect(rows.map((row) => row.querySelector('.ws-name')?.textContent)).toEqual(['local-app', 'trainer']);
-    expect(rows[1]?.querySelector('.ui-menu-item__description')?.textContent).toBe('GPU 开发机 · /home/ubuntu/trainer');
-
-    const search = el.querySelector<HTMLInputElement>('.ws-search input')!;
-    search.value = '10.0.0.8';
-    search.dispatchEvent(new Event('input'));
-    await nextTick();
-
-    const filtered = [...el.querySelectorAll<HTMLButtonElement>('.ws-list .ws-row')];
-    expect(filtered.map((row) => row.querySelector('.ws-name')?.textContent)).toEqual(['trainer']);
-    filtered[0]!.click();
-    await nextTick();
-    expect(onSelectWorkspace).toHaveBeenCalledExactlyOnceWith('ws-remote');
+    within(screen.getByRole('dialog', { name: '切换项目' })).getByRole('button', { name: '添加项目' }).click();
+    await settle();
+    expect(addRequests()).toBe(1);
+    expect(screen.queryByRole('dialog', { name: '切换项目' })).toBeNull();
   });
 
-  it('disables projects whose host failed to connect', async () => {
-    hostsStore().byId = {
-      'host-gpu': sshHost('host-gpu', { name: 'GPU 开发机', status: 'disconnected', connectError: 'Connection refused' }),
-    };
-    showProjects();
+  it('tells the user the trust check is running until the server answers it', async () => {
+    await ui.addProject(uncheckedProject);
+    const { screen } = await showNewChat(uncheckedProject.id);
 
-    const { el, onSelectWorkspace } = mountPane(Pane);
-    await nextTick();
+    expect(screen.getByRole('button', { name: 'fresh-clone' })).not.toBeNull();
+    expect(screen.queryByText('正在检查信任状态…')).not.toBeNull();
+    expect(screen.queryByRole('status', { name: '正在确认项目信任状态，完成后即可发送' })).not.toBeNull();
 
-    el.querySelector<HTMLButtonElement>('.ws-chip')!.click();
-    await nextTick();
-
-    const remoteRow = el.querySelectorAll<HTMLButtonElement>('.ws-list .ws-row')[1]!;
-    expect(remoteRow.disabled).toBe(true);
-    expect(remoteRow.querySelector('.ui-menu-item__description')?.textContent).toContain('GPU 开发机 · /home/ubuntu/trainer');
-    remoteRow.click();
-    await nextTick();
-    expect(onSelectWorkspace).not.toHaveBeenCalled();
-    expect(el.querySelector('.ws-panel')).not.toBeNull();
-  });
-
-  it('offers only add project when no project exists, even with an SSH host configured', async () => {
-    hostsStore().byId = {
-      'host-dev': sshHost('host-dev', { name: 'devbox', host: 'devbox', status: 'ready' }),
-    };
-
-    const { el, onAddWorkspace } = mountPane(Pane);
-    await nextTick();
-
-    const chip = el.querySelector<HTMLButtonElement>('.ws-chip')!;
-    chip.click();
-    await nextTick();
-    expect(onAddWorkspace).toHaveBeenCalledOnce();
-    expect(el.querySelector('.ws-panel')).toBeNull();
+    answerTrust?.();
+    await vi.waitFor(() => expect(screen.queryByText('正在检查信任状态…')).toBeNull());
+    expect(screen.queryByRole('status', { name: '正在确认项目信任状态，完成后即可发送' })).toBeNull();
   });
 });
 
-describe('desktop ConversationPane worktree create flow', () => {
-  it('places the Environment button right of the project selector and the branch button after it', async () => {
-    showLocalProject();
-    const store = useNewSessionEnvironment();
-    store.branchesByWorkspace = { 'ws-local': { status: 'ready', info: repo } };
+describe('new chat environment and branch buttons', () => {
+  it('puts the environment button after the project button, and the branch button after it once a worktree is chosen', async () => {
+    await serverReportsHosts();
+    const { screen } = await showNewChat(localProject.id);
 
-    const { el } = mountPane(DesktopConversationPane);
-    await nextTick();
+    const project = screen.getByRole('button', { name: 'local-app' });
+    const environment = screen.getByRole('button', { name: '运行环境: 本地' });
+    expect(environment.textContent?.trim()).toBe('本地');
+    expect(follows(project, environment)).toBe(true);
+    expect(screen.queryByRole('button', { name: /main/ })).toBeNull();
 
-    const row = el.querySelector<HTMLElement>('.ws-pill-row')!;
-    expect([...row.children].map((child) => child.className.split(' ')[0])).toEqual(['ws-anchor', 'wce']);
-    expect(row.querySelector('.wce-chip-name')?.textContent).toBe('本地');
-    expect(row.querySelector('.wsb')).toBeNull();
+    environment.click();
+    await settle();
+    screen.getByRole('menuitemradio', { name: /工作树/ }).click();
 
-    store.selectEnvironment('worktree');
-    await nextTick();
-    expect([...row.children].map((child) => child.className.split(' ')[0])).toEqual(['ws-anchor', 'wce', 'wsb']);
-    expect(row.querySelector('.wce-chip-name')?.textContent).toBe('工作树');
-    expect(row.querySelector('.wsb-chip-name')?.textContent).toBe('main');
-  });
+    const branch = await vi.waitFor(() => screen.getByRole('button', { name: /main/ }));
+    const worktree = screen.getByRole('button', { name: '运行环境: 工作树' });
+    expect(worktree.textContent?.trim()).toBe('工作树');
+    expect(branch.textContent?.trim()).toBe('main');
+    expect(follows(project, worktree)).toBe(true);
+    expect(follows(worktree, branch)).toBe(true);
 
-  it('hides both buttons when there is no project', async () => {
-    const { el } = mountPane(DesktopConversationPane);
-    await nextTick();
-    expect(el.querySelector('.wce')).toBeNull();
-    expect(el.querySelector('.wsb')).toBeNull();
-  });
-
-  it('stops worktree creation on a double Esc even though no turn is running', async () => {
-    showLocalProject();
-    const { onInterrupt } = mountPane(DesktopConversationPane);
-    await nextTick();
-
-    pressEscape();
-    pressEscape();
-    expect(onInterrupt).not.toHaveBeenCalled();
-
-    mockEnvironment.value = 'settingUp';
-    await nextTick();
-    pressEscape();
-    expect(onInterrupt).not.toHaveBeenCalled();
-    pressEscape();
-    expect(onInterrupt).toHaveBeenCalledTimes(1);
+    worktree.click();
+    await settle();
+    screen.getByRole('menuitemradio', { name: /本地/ }).click();
+    await vi.waitFor(() => expect(screen.queryByRole('button', { name: /main/ })).toBeNull());
   });
 });
 
-describe('desktop ConversationPane blocked first prompt', () => {
-  const reason = '当前分支禁止直接提交生产配置，请走审批流程。';
+describe('interrupting from the conversation', () => {
+  it('cancels a worktree that is still being created on a double Esc, and sends nothing while nothing is running', async () => {
+    await showSession('creating-worktree');
 
-  it('shows the hook-blocked card between the project row and the empty composer', async () => {
-    showLocalProject();
-    mockTurnEnd.value = { outcome: 'failed', end_reason: 'blocked' };
-    mockTurnError.value = { code: 'prompt.blocked', message: reason, endReason: 'blocked' };
+    pressKey('Escape');
+    pressKey('Escape');
+    await settle();
+    expect(ui.sent('sessionWorktreeAction')).toEqual([]);
+    expect(ui.sent('cancelSession')).toEqual([]);
 
-    const { el } = mountPane(DesktopConversationPane);
-    await nextTick();
+    await ui.changeSession('creating-worktree', { worktree: sessionWorktree('running') });
+    pressKey('Escape');
+    await settle();
+    expect(ui.sent('sessionWorktreeAction')).toEqual([]);
+    pressKey('Escape');
+    await settle();
+    expect(ui.sent('sessionWorktreeAction').map(args => args.slice(0, 2))).toEqual([['creating-worktree', 'cancel']]);
+  });
+});
 
-    const card = el.querySelector<HTMLElement>('.empty-turn-failed');
-    expect(card?.getAttribute('role')).toBe('alert');
-    expect(card?.previousElementSibling?.classList.contains('ws-pill-row')).toBe(true);
-    expect(card?.nextElementSibling?.hasAttribute('data-test-composer')).toBe(true);
-    expect(card?.querySelector('.tf-title')?.textContent).toBe('提示词已被 Hook 拦截');
-    expect(card?.querySelector('.tf-sub')?.textContent).toBe(reason);
-    expect(card?.querySelector('.tf-meta')?.textContent).toBe('prompt.blocked');
-    expect(card?.querySelector('button')).toBeNull();
+describe('first prompt blocked by a hook', () => {
+  it('shows the reason between the project button and the still empty composer, with nothing to click', async () => {
+    const screen = await showSession('blocked', [endedTurn({
+      outcome: 'failed', end_reason: 'blocked', error: { code: 'prompt.blocked', message: blockedReason },
+    })]);
+
+    const card = screen.getByRole('alert');
+    expect(card.textContent).toContain('提示词已被 Hook 拦截');
+    expect(card.textContent).toContain(blockedReason);
+    expect(card.textContent).toContain('prompt.blocked');
+    expect(within(card).queryByRole('button')).toBeNull();
+    expect(follows(screen.getByRole('button', { name: 'local-app' }), card)).toBe(true);
+    expect(follows(card, screen.getByRole('combobox', { name: '消息输入框' }))).toBe(true);
   });
 
   it.each([
-    ['no ended turn', null, null],
-    ['a failed turn that was not blocked', { outcome: 'failed', end_reason: 'error' }, { code: 'provider.api_error', message: 'boom' }],
-    ['a completed turn', { outcome: 'completed' }, null],
-  ])('keeps the empty state without a card after %s', async (_case, end, error) => {
-    showLocalProject();
-    mockTurnEnd.value = end;
-    mockTurnError.value = error;
+    ['no ended turn', 'idle', []],
+    ['a failed turn that was not blocked', 'failed', [endedTurn({ outcome: 'failed', end_reason: 'error', error: { code: 'provider.api_error', message: 'boom' } })]],
+    ['a completed turn', 'completed', [endedTurn({ outcome: 'completed' })]],
+  ] as const)('does not show the blocked reason after %s', async (_case, sessionId, turns) => {
+    const screen = await showSession(sessionId, turns);
 
-    const { el } = mountPane(DesktopConversationPane);
-    await nextTick();
+    expect(screen.queryByText('提示词已被 Hook 拦截')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('combobox', { name: '消息输入框' })).not.toBeNull();
+  });
+});
 
-    expect(el.querySelector('.turn-failed')).toBeNull();
-    expect(el.querySelector('[data-test-composer]')).not.toBeNull();
+describe('new chat without any project', () => {
+  it('offers only add project, even with an SSH host configured, and shows no environment or branch button', async () => {
+    await serverReportsHosts({ id: 'host-dev', name: 'devbox', host: 'devbox', status: 'ready' });
+    await ui.removeProject(uncheckedProject.id);
+    await ui.removeProject(localProject.id);
+    await ui.removeProject(remoteProject.id);
+    const { screen, addRequests } = await showNewChat();
+
+    expect(screen.queryByRole('button', { name: /运行环境/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /main/ })).toBeNull();
+
+    screen.getByRole('button', { name: '添加项目' }).click();
+    await settle();
+    expect(addRequests()).toBe(1);
+    expect(screen.queryByRole('dialog', { name: '切换项目' })).toBeNull();
   });
 });

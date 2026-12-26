@@ -401,7 +401,16 @@ export class ExternalHooksRunnerService extends Disposable implements IExternalH
     return new Promise<HookResult>((resolve) => {
       let settled = false;
       const timer = setTimeout(() => {
-        timeoutController.abort(new Error(`Runtime JS hook timed out after ${timeoutMs}ms`));
+        const timeoutMsg = `Runtime JS hook "${hook.event}" (${hook.id}) timed out after ${timeoutMs}ms`;
+        timeoutController.abort(new Error(timeoutMsg));
+        this.log.warn(timeoutMsg, {
+          event: hook.event,
+          pluginId: hook.pluginId,
+          hookId: hook.id,
+        });
+        void this.governance
+          ?.appendDiagnostic(hook.pluginId, { kind: 'timeout', message: timeoutMsg })
+          .catch(() => undefined);
         settle({ action: 'allow', timedOut: true });
       }, timeoutMs);
       timer.unref?.();
@@ -434,7 +443,7 @@ export class ExternalHooksRunnerService extends Disposable implements IExternalH
 
   private async isRuntimeHookActive(pluginId: string): Promise<boolean> {
     try {
-      const info = await this.plugins.getPluginInfo({ id: pluginId });
+      const info = await this.plugins.getPluginInfo({ id: pluginId, refreshLocalModifications: false });
       if (!info.enabled || info.state !== 'ok') return false;
       if (this.governance === undefined) return true;
       return await this.governance.hasActiveScope(
@@ -573,6 +582,22 @@ export function parseRuntimeJsHookOutput(raw: unknown): HookResult {
     }
   }
 
+  const rawAppendToolOutput =
+    raw['appendToolOutput'] !== undefined
+      ? raw['appendToolOutput']
+      : specific?.['appendToolOutput'];
+  let appendToolOutput: string | undefined;
+  let invalidAppendToolOutput: string | undefined;
+  if (rawAppendToolOutput !== undefined && rawAppendToolOutput !== null) {
+    if (typeof rawAppendToolOutput === 'string') {
+      if (rawAppendToolOutput.length > 0) {
+        appendToolOutput = rawAppendToolOutput;
+      }
+    } else {
+      invalidAppendToolOutput = 'appendToolOutput must be a string';
+    }
+  }
+
   return {
     action: 'allow',
     message,
@@ -581,6 +606,8 @@ export function parseRuntimeJsHookOutput(raw: unknown): HookResult {
     invalidUpdatedInput,
     updatedToolOutput,
     invalidUpdatedToolOutput,
+    appendToolOutput,
+    invalidAppendToolOutput,
     structuredOutput: true,
   };
 }

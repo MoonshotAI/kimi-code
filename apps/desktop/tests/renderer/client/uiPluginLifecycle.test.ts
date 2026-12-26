@@ -5,6 +5,7 @@ import type { AppPluginUiPermissions, KimiWebApi } from '../../../src/renderer/c
 import { usePlugins } from '../../../src/renderer/client/composables/plugins/usePlugins';
 import {
   configureUiPluginHostDelegates,
+  consumeWebPluginCallbackLocation,
   dispatchPluginDeepLink,
   ensurePluginSandboxBooted,
   ensurePluginSessionCardFrame,
@@ -20,6 +21,7 @@ import {
   useUiPlugins,
 } from '../../../src/renderer/client/plugins';
 import { workspacesStore } from '../../../src/renderer/client/stores/workspaces';
+import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 import {
   closePluginBench,
   connectPlugin,
@@ -185,6 +187,95 @@ describe('a plugin cannot act for another plugin', () => {
     expect(written.mock.calls).toEqual([['thief', { path: 'notes.txt', content: 'x', encoding: 'utf8' }]]);
     expect(called.mock.calls).toEqual([['thief', 'tracker', 'list', { a: 1 }]]);
     expect(usePlugins().state.installed.map((item) => item.uiGovernance?.dataDirBytes)).toEqual([0, 9]);
+  });
+
+  it('attaches the active sessionId to backend.call, ignores spoofed sessionId from sandbox params, and forwards backend.callAbort signals', async () => {
+    let backendAbortSignal: AbortSignal | undefined;
+    const calledBackend = vi.fn(
+      async (
+        _pluginId: string,
+        _method: string,
+        _args?: unknown,
+        options?: { signal?: AbortSignal },
+      ) => {
+        backendAbortSignal = options?.signal;
+        return { result: { pages: 3 } };
+      },
+    );
+    bench({
+      callPluginBackend: calledBackend as never,
+    });
+    const { request } = await connectPlugin({
+      id: 'latex-preview',
+      summary: { hasBackend: true },
+    });
+
+    sessionsStore().activeSessionId = null;
+    await request('backend.call', {
+      method: 'compilePdf',
+      args: { texFile: 'main.tex' },
+      hasArgs: true,
+      sessionId: 'spoofed-session-id',
+      callRequestId: 'bcall-1',
+    });
+
+    sessionsStore().activeSessionId = 'session-active-42';
+    const backendOut = await request('backend.call', {
+      method: 'compilePdf',
+      args: { texFile: 'appendix.tex' },
+      hasArgs: true,
+      timeoutMs: 90_000,
+      sessionId: 'spoofed-session-id',
+      callRequestId: 'bcall-2',
+    });
+    expect(backendOut).toEqual({ result: { pages: 3 } });
+
+    expect(calledBackend.mock.calls).toEqual([
+      [
+        'latex-preview',
+        'compilePdf',
+        { texFile: 'main.tex' },
+        expect.objectContaining({ hasArgs: true, timeoutMs: 120_000 }),
+      ],
+      [
+        'latex-preview',
+        'compilePdf',
+        { texFile: 'appendix.tex' },
+        expect.objectContaining({
+          hasArgs: true,
+          sessionId: 'session-active-42',
+          timeoutMs: 90_000,
+        }),
+      ],
+    ]);
+
+    let resolvePendingBackend!: () => void;
+    calledBackend.mockImplementationOnce(
+      async (
+        _pluginId: string,
+        _method: string,
+        _args?: unknown,
+        options?: { signal?: AbortSignal },
+      ) => {
+        backendAbortSignal = options?.signal;
+        await new Promise<void>((resolve) => {
+          resolvePendingBackend = resolve;
+          options?.signal?.addEventListener('abort', () => resolve(), { once: true });
+        });
+        return { result: null };
+      },
+    );
+    const pendingCall = request('backend.call', {
+      method: 'longCompile',
+      callRequestId: 'bcall-abort-9',
+    });
+    const abortReply = await request('backend.callAbort', {
+      callRequestId: 'bcall-abort-9',
+    });
+    expect(abortReply).toEqual({ aborted: true });
+    expect(backendAbortSignal?.aborted).toBe(true);
+    resolvePendingBackend();
+    await pendingCall;
   });
 
   it('cannot remove the tools, hooks, commands and cards another plugin registered', async () => {
@@ -435,6 +526,37 @@ describe('the agent uses a plugin tool', () => {
     expect(payloads).toEqual([{ command: 'rm' }]);
   });
 
+  it('keeps disclosure:inline on tools across initial registration and WebSocket reconnect re-registration', async () => {
+    const { ctx } = await connectPlugin({
+      id: 'board',
+      permissions: { scopes: [...EXTENDS.scopes!, 'session:read'] },
+    });
+    ctx.tools.register({
+      name: 'inline_lookup',
+      description: 'Inline look up',
+      parameters: { type: 'object' },
+      disclosure: 'inline',
+      execute: () => 1,
+    });
+    await eventually(() =>
+      expect(connection.registerPluginTool).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'inline_lookup', disclosure: 'inline' }),
+      ),
+    );
+
+    connection.registerPluginTool.mockClear();
+    connection.bridge!.onReconnected!();
+    await eventually(() =>
+      expect(connection.registerPluginTool).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'inline_lookup',
+          overwrite: true,
+          disclosure: 'inline',
+        }),
+      ),
+    );
+  });
+
   it('registers tools, hooks and watched sessions again after the connection drops', async () => {
     const { ctx } = await connectPlugin({
       id: 'board',
@@ -479,7 +601,7 @@ describe('a plugin draws its pages and panels', () => {
   const show = (viewKind: 'page' | 'panel', viewId: string) =>
     setActivePluginHostTarget({ pluginId: 'board', viewKind, viewId });
 
-  it('swaps views in its frame and cleans up the one before', async () => {
+  it('swaps views in its frame and cleans up the one before once that one has finished drawing', async () => {
     const { ctx, root } = await connectPlugin({ id: 'board' });
     const log: string[] = [];
     const view = (id: string) => ({
@@ -497,6 +619,7 @@ describe('a plugin draws its pages and panels', () => {
 
     show('page', 'home');
     await eventually(() => expect(root.innerHTML).toBe('home'));
+    await ctx.permissions.contains({});
     show('panel', 'side');
     await eventually(() => expect(root.innerHTML).toBe('side'));
     expect(log).toEqual(['mount home', 'unmount home', 'mount side']);
@@ -661,6 +784,29 @@ describe('a plugin that is still starting', () => {
     ctx.onDeepLink((link: { path: string }) => links.push(link.path));
     post({ type: 'kimi.plugin.activated', pluginId: 'board' });
     await eventually(() => expect(links).toEqual(['/oauth']));
+  });
+
+  it('consumes RC /devices/<deviceId>/plugin-callback/<pluginId> URLs and preserves the RC prefix on replaceState', async () => {
+    const { ctx } = await connectPlugin({ id: 'team.sample' });
+    const links: unknown[] = [];
+    ctx.onDeepLink((link: unknown) => links.push(link));
+    await ctx.permissions.contains({});
+    window.history.replaceState(null, '', '/devices/dev_abc/plugin-callback/team.sample/oauth?rc=1&code=1&state=s');
+    try {
+      expect(consumeWebPluginCallbackLocation()?.pluginId).toBe('team.sample');
+      expect(`${window.location.pathname}${window.location.search}`).toBe('/devices/dev_abc/?rc=1');
+      await eventually(() =>
+        expect(links).toEqual([
+          {
+            path: '/oauth',
+            query: { rc: '1', code: '1', state: 's' },
+            rawUrl: 'kimi-code://plugins/team.sample/oauth?rc=1&code=1&state=s',
+          },
+        ]),
+      );
+    } finally {
+      window.history.replaceState(null, '', '/');
+    }
   });
 
   it('shows why it failed to start, and the notice goes away when it recovers', async () => {

@@ -18,22 +18,27 @@ const test = base.extend<HomeFixtures & ModelFixtures & EditorFixtures>({
 });
 
 const INVALID_PARAMS = '"code":-32602';
+const UNKNOWN_SESSION = ['"code":-32002', 'Unknown sessionId: gone', '"data":{"sessionId":"gone"}'];
 const AUTH_REQUIRED = '"code":-32000';
 
-test('refuses a session, mode or option it does not know and keeps the open session usable', { timeout: 30_000 }, async ({ openEditor, model }) => {
+test('refuses a session, mode or option it does not know and keeps the open session usable', { timeout: 30_000 }, async ({ openEditor, model, testHome }) => {
   const { client, openSession } = await openEditor();
   const session = await openSession();
   const sessionId = session.id;
-  for (const [method, params, named] of [
-    ['session/set_mode', { sessionId: 'gone', modeId: 'plan' }, 'Unknown sessionId: gone'],
-    ['session/set_config_option', { sessionId: 'gone', configId: 'mode', value: 'plan' }, 'Unknown sessionId: gone'],
-    ['session/prompt', { sessionId: 'gone', prompt: [] }, 'Unknown sessionId: gone'],
-    ['session/set_mode', { sessionId, modeId: 'turbo' }, 'Unknown modeId: turbo'],
-    ['session/set_config_option', { sessionId, configId: 'mode', value: 'turbo' }, 'Unknown modeId: turbo'],
+  const cwd = testHome.workspace;
+  for (const [method, params, answer] of [
+    ['session/set_mode', { sessionId: 'gone', modeId: 'plan' }, UNKNOWN_SESSION],
+    ['session/set_config_option', { sessionId: 'gone', configId: 'mode', value: 'plan' }, UNKNOWN_SESSION],
+    ['session/set_model', { sessionId: 'gone', modelId: 'any' }, UNKNOWN_SESSION],
+    ['session/prompt', { sessionId: 'gone', prompt: [] }, UNKNOWN_SESSION],
+    ['session/load', { sessionId: 'gone', cwd, mcpServers: [] }, UNKNOWN_SESSION],
+    ['session/resume', { sessionId: 'gone', cwd, mcpServers: [] }, UNKNOWN_SESSION],
+    ['session/fork', { sessionId: 'gone', cwd, mcpServers: [] }, UNKNOWN_SESSION],
+    ['session/set_mode', { sessionId, modeId: 'turbo' }, [INVALID_PARAMS, 'Unknown modeId: turbo']],
+    ['session/set_config_option', { sessionId, configId: 'mode', value: 'turbo' }, [INVALID_PARAMS, 'Unknown modeId: turbo']],
   ] as const) {
     const refused = client.send(method, params);
-    await expect(refused, method).rejects.toThrow(INVALID_PARAMS);
-    await expect(refused, method).rejects.toThrow(named);
+    for (const part of answer) await expect(refused, method).rejects.toThrow(part);
   }
   client.notify('session/cancel', { sessionId: 'gone' });
   model.script(say('Still here.'));
@@ -103,6 +108,39 @@ test('answers a prompt that a hook blocks as a refusal without calling the model
   expect(await session.prompt('Here is my password.')).toMatchObject({ stopReason: 'refusal' });
 
   expect(model.requests('main')).toEqual([]);
+});
+
+test('tells the user why a hook blocked the prompt', { timeout: 30_000 }, async ({ openEditor }) => {
+  const config = { hooks: [{ event: 'UserPromptSubmit', command: nodeShellCommand(`process.stderr.write('No secrets, please.'); process.exitCode = 2;`) }] };
+  const plain = await (await openEditor({ config })).openSession();
+  const withNotices = await (await openEditor({ config, capabilities: { session: { notices: {} } } })).openSession();
+
+  await plain.prompt('Here is my password.');
+  await withNotices.prompt('Here is my password.');
+
+  expect(plain.shownTexts().join('').trim()).toBe('UserPromptSubmit hook blocked: No secrets, please.');
+  expect(withNotices.shownTexts()).toEqual([]);
+  expect(withNotices.updates()).toContainEqual({
+    sessionUpdate: 'notice', severity: 'warning', title: 'UserPromptSubmit hook blocked', description: 'No secrets, please.',
+  });
+});
+
+test('warns once when hooks cannot run, and stays silent about hooks that ran', { timeout: 30_000 }, async ({ openEditor, model }) => {
+  const { openSession } = await openEditor({
+    config: {
+      defaultPermissionMode: 'yolo',
+      hooks: [
+        { event: 'UserPromptSubmit', command: nodeShellCommand(`console.log('Prefer small changes.');`) },
+        { event: 'PreToolUse', command: nodeShellCommand(`process.exitCode = 7;`) },
+      ],
+    },
+  });
+  const session = await openSession();
+  model.script(bash('echo one'), bash('echo two'), say('Done.'));
+
+  await session.prompt('Run both.');
+
+  expect(session.shownTexts()).toEqual([expect.stringContaining('Warning: A PreToolUse hook failed to execute: exited with exit code 7.'), 'Done.']);
 });
 
 async function cancelWhileSessionStarts(openEditor: EditorFixtures['openEditor'], text: string, config: EditorOptions['config'] = {}) {

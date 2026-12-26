@@ -12,7 +12,7 @@ export function taskToolPreparation(
     prepared: {
       description,
       approvalRule: toolName,
-      matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, ruleSubject),
+      matchesRule: (ruleArgs, decision) => matchesGlobRuleSubject(ruleArgs, ruleSubject, decision),
     },
   };
 }

@@ -251,7 +251,11 @@ export class AgentTurnProjection {
     return this.active?.current?.tools ?? [];
   }
 
-  enrich(event: LoopEmitted, toolExecutor: IAgentToolExecutorService): LoopEmitted {
+  enrich(
+    event: LoopEmitted,
+    toolExecutor: IAgentToolExecutorService,
+    fallbackHandlers?: Pick<IAgentToolExecutorService, 'handler'>,
+  ): LoopEmitted {
     switch (event.type) {
       case 'prompt.notified': {
         const promptId = event.message.attributes?.promptId;
@@ -259,7 +263,10 @@ export class AgentTurnProjection {
         return { type: 'prompt.steered', promptIds: [promptId], messages: [event.message] };
       }
       case 'tool.started': {
-        const handler = event.taskId === undefined ? undefined : toolExecutor.handler(event.taskId);
+        const handler =
+          event.taskId === undefined
+            ? undefined
+            : (toolExecutor.handler(event.taskId) ?? fallbackHandlers?.handler(event.taskId));
         const prepared = handler?.snapshot().prepared;
         const execution = prepared === undefined
           ? undefined
@@ -267,7 +274,10 @@ export class AgentTurnProjection {
         return { ...event, display: execution?.display };
       }
       case 'tool.ended': {
-        const handler = event.taskId === undefined ? undefined : toolExecutor.handler(event.taskId);
+        const handler =
+          event.taskId === undefined
+            ? undefined
+            : (toolExecutor.handler(event.taskId) ?? fallbackHandlers?.handler(event.taskId));
         const snapshot = handler?.snapshot();
         const settled = snapshot?.result;
         const hasResult = settled !== undefined && hasSettledToolResult(settled);
@@ -315,7 +325,10 @@ export class AgentTurnProjection {
     const ending = this.projectNow(event, loop);
     if (ending !== undefined) {
       this.ending.add(ending);
-      void ending.finally(() => this.ending.delete(ending));
+      const settled = (): void => {
+        this.ending.delete(ending);
+      };
+      void ending.then(settled, settled);
     }
     if (event.type === 'turn.ended') {
       this.promptOnlyTurnIds.delete(event.turnId);

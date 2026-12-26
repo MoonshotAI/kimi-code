@@ -54,6 +54,7 @@ import type {
   SkillSummary,
   PluginCommandDef,
   ThinkingEffort,
+  SessionAttachmentContent,
   UploadFileOptions,
   Unsubscribe,
 } from '#/types';
@@ -286,7 +287,11 @@ export class Session {
       path: normalized,
       persist: options?.persist ?? true,
     });
-    this.summary = { ...this.requireSummary(), additionalDirs: result.additionalDirs };
+    this.summary = {
+      ...this.requireSummary(),
+      additionalDirs: result.additionalDirs,
+      sessionAdditionalDirs: result.sessionAdditionalDirs,
+    };
     return result;
   }
 
@@ -334,6 +339,11 @@ export class Session {
   async attachFile(data: Uint8Array, options: Pick<UploadFileOptions, 'name' | 'mimeType'>): Promise<string> {
     this.ensureOpen();
     return this.rpc.attachFile({ sessionId: this.id, data, options });
+  }
+
+  async readAttachment(fileId: string): Promise<SessionAttachmentContent | undefined> {
+    this.ensureOpen();
+    return this.rpc.readAttachment({ sessionId: this.id, fileId });
   }
 
   async getEnvironment(): Promise<AgentEnvironmentBinding> {

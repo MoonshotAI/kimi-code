@@ -533,7 +533,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	private readonly openUrl?: (url: string) => void;
 	private readonly onRightClickPaste?: () => void;
 	private copyOnSelect: boolean;
-	private readonly copySelection?: (text: string) => Promise<boolean | string>;
+	protected readonly copySelection?: (text: string) => Promise<boolean | string>;
 
 	constructor(
 		terminal: Terminal,
@@ -1100,6 +1100,10 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		return false;
 	}
 
+	protected jumpsBetweenPrompts(): boolean {
+		return true;
+	}
+
 	/** Focused overlays and components that capture viewport input receive viewport keys instead of the transcript. */
 	protected shouldDeferViewportInput(): boolean {
 		if (this.isTranscriptInert()) return true;
@@ -1140,23 +1144,8 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 
 		const wheelEvent = this.parseWheelEvent(data);
 		if (wheelEvent) {
-			if (this.takeWheel(wheelEvent)) return { consume: true };
-			const lines = this.wheelScroll.next(wheelEvent.direction, performance.now());
-			// SGR mouse button codes use bit 3 (value 8) for the Alt modifier.
-			const wheelDelta =
-				wheelEvent.direction * ((wheelEvent.button & 8) !== 0 ? lines * ALT_WHEEL_SCROLL_MULTIPLIER : lines);
-			const event = this.createMouseEvent("wheel", wheelEvent.button, wheelEvent.x, wheelEvent.y, { wheelDelta });
-			if (this.handleDocumentPointer(event, this.pointerGestureActive()) !== "host") {
-				this.stopScrollbarHover();
-				return { consume: true };
-			}
-			const overlay = this.dispatchMouseToOverlay(event);
-			const result = overlay.result ?? (overlay.hit ? undefined : this.dispatchMouseToLayout(event));
-			if (result) {
-				if (this.applyMouseDispatchResult(event, result)) this.requestRender();
-				return { consume: true };
-			}
-			this.routeWheel(wheelEvent, wheelDelta);
+			this.scrollUnderPointer(wheelEvent.x, wheelEvent.y, () => this.handleWheelEvent(wheelEvent));
+			this.afterPointerEvent();
 			return { consume: true };
 		}
 		const mouseEvent = this.parseSgrMouseEvent(data);
@@ -1165,6 +1154,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 				return { consume: true };
 			}
 			this.handleMouseEvent(mouseEvent);
+			this.afterPointerEvent();
 			return { consume: true };
 		}
 		if (this.isMouseSequence(data)) return { consume: true };
@@ -1230,10 +1220,12 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 			return { consume: true };
 		}
 		if (primaryScrollable && keybindings.matches(data, "tui.altScreen.previousPrompt")) {
+			if (!this.jumpsBetweenPrompts()) return undefined;
 			if (!isRelease) this.scrollToPrompt(-1);
 			return { consume: true };
 		}
 		if (primaryScrollable && keybindings.matches(data, "tui.altScreen.nextPrompt")) {
+			if (!this.jumpsBetweenPrompts()) return undefined;
 			if (!isRelease) this.scrollToPrompt(1);
 			return { consume: true };
 		}
@@ -1371,6 +1363,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 					? "move"
 					: "drag"
 				: "press";
+		if (type === "move" && this.movesEndPresses()) this.releaseLostPress();
 		const event = this.createMouseEvent(type, raw.button, raw.x, raw.y);
 		const route = this.handleDocumentPointer(event, this.pointerGestureActive());
 		if (route !== "host") {
@@ -1440,6 +1433,26 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 
 		if (this.handleRightClickPaste(raw)) return;
 		this.handleSelectionMouseEvent(raw, overlay.hit);
+	}
+
+	private handleWheelEvent(wheelEvent: WheelEvent): void {
+		if (this.takeWheel(wheelEvent)) return;
+		const lines = this.wheelScroll.next(wheelEvent.direction, performance.now());
+		// SGR mouse button codes use bit 3 (value 8) for the Alt modifier.
+		const wheelDelta =
+			wheelEvent.direction * ((wheelEvent.button & 8) !== 0 ? lines * ALT_WHEEL_SCROLL_MULTIPLIER : lines);
+		const event = this.createMouseEvent("wheel", wheelEvent.button, wheelEvent.x, wheelEvent.y, { wheelDelta });
+		if (this.handleDocumentPointer(event, this.pointerGestureActive()) !== "host") {
+			this.stopScrollbarHover();
+			return;
+		}
+		const overlay = this.dispatchMouseToOverlay(event);
+		const result = overlay.result ?? (overlay.hit ? undefined : this.dispatchMouseToLayout(event));
+		if (result) {
+			if (this.applyMouseDispatchResult(event, result)) this.requestRender();
+			return;
+		}
+		this.routeWheel(wheelEvent, wheelDelta);
 	}
 
 	private parseWheelEvent(data: string): WheelEvent | undefined {
@@ -1526,6 +1539,28 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 
 	/** Called when the terminal loses focus, so the pointer is no longer over the screen. */
 	protected pointerLeftTerminal(): void {}
+
+	protected afterPointerEvent(): void {}
+
+	protected get draggingScrollbar(): boolean {
+		return this.scrollbarDrag !== undefined;
+	}
+
+	protected get insideMultiplexer(): boolean {
+		return this.modes.insideMultiplexer;
+	}
+
+	/**
+	 * Runs `scroll`, which scrolls by a turn of the wheel at the cell. A held selection stays as it is, and its release
+	 * extends it to the cell.
+	 */
+	protected scrollUnderPointer(_x: number, _y: number, scroll: () => void): void {
+		scroll();
+	}
+
+	protected movesEndPresses(): boolean {
+		return false;
+	}
 
 	/**
 	 * @internal Whether a listener cancelled the click a host with a document of its own sent for the release being
@@ -1770,6 +1805,14 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		}
 		this.stopSelectionAutoScroll();
 		selection.pressAt(event.x, event.y, overOverlay);
+		this.requestRender();
+	}
+
+	private releaseLostPress(): void {
+		const release = this.textSelection.releaseLost();
+		if (!release) return;
+		this.stopSelectionAutoScroll();
+		if (this.copyOnSelect && release.startedSelection) void this.copySelectionToClipboard();
 		this.requestRender();
 	}
 

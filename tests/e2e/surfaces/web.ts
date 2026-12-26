@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
 import { FAKE_MCP_OAUTH_APPROVE, installedKimiCliEntry, kimiCliCommand, repoPath, TIMEOUTS, until, type TestHome } from '@moonshot-ai/testkit/fixtures';
-import { chromium, test, type BrowserContext, type Page } from '@playwright/test';
+import { chromium, test, webkit, type BrowserContext, type Page } from '@playwright/test';
 
 import type { Diagnostics } from '../support/diagnostics';
 import { recordMode } from '../support/replay';
@@ -12,7 +12,7 @@ import { offlineStubs } from './offline';
 import { LAN_HOSTNAME, LOOPBACK_AND_LAN_HOSTS, OFFLINE_NAMES, OFFLINE_NAMES_WITH_LAN_HOST, PageDriver, reasonOf, SERVER_TOKEN_DIALOG } from './page-driver';
 import { SecondTab } from './second-tab';
 import { PageObserver } from './page-observer';
-import { slowDownSocket } from './session-load-lag';
+import { slowDownSocket, type ServerMessageGate } from './session-load-lag';
 import { TerminalProcess } from './terminal-process';
 import { dynamicPorts, workerWebPorts, type PortRange } from './web-port';
 
@@ -23,6 +23,7 @@ const VIEWPORTS: Readonly<Record<WindowSize, { readonly width: number; readonly 
   normal: { width: 1440, height: 900 },
   narrow: { width: 390, height: 844 },
   tall: { width: 1440, height: 1200 },
+  small: { width: 1024, height: 720 },
 };
 
 interface WebLaunch {
@@ -36,12 +37,15 @@ interface WebLaunch {
   readonly overLan: boolean;
   readonly typedToken: SurfaceLaunch['serverToken'];
   readonly withoutProject: boolean;
+  readonly serverMessages: ServerMessageGate | undefined;
 }
 
 interface ServerAddress {
   readonly address: string;
   readonly port: string;
 }
+
+const NOTHING_BUT_LOOPBACK = { server: 'http://127.0.0.1:9', bypass: '127.0.0.1,localhost' };
 
 function startServerProcess(home: TestHome, account: KimiAccount | undefined, port: string, workspaceTrust: SurfaceLaunch['workspaceTrust'], overLan: boolean, desktop = false): Promise<TerminalProcess> {
   return TerminalProcess.start({
@@ -103,10 +107,11 @@ class WebDriver extends PageDriver {
   private readonly overLan: boolean;
   private readonly typedToken: SurfaceLaunch['serverToken'];
   private readonly withoutProject: boolean;
+  private readonly serverMessages: ServerMessageGate | undefined;
   private open = true;
   private size: WindowSize;
 
-  constructor(server: TerminalProcess, context: BrowserContext, private readonly filter: Diagnostics, picture: PageObserver, { size, home, account, port, launch, lastPrompt, workspaceTrust, overLan, typedToken, withoutProject }: WebLaunch) {
+  constructor(server: TerminalProcess, context: BrowserContext, private readonly filter: Diagnostics, picture: PageObserver, { size, home, account, port, launch, lastPrompt, workspaceTrust, overLan, typedToken, withoutProject, serverMessages }: WebLaunch) {
     super(context, home.root, 'web', launch, account, overLan ? LOOPBACK_AND_LAN_HOSTS : undefined, picture);
     this.size = size;
     this.server = server;
@@ -119,6 +124,24 @@ class WebDriver extends PageDriver {
     this.overLan = overLan;
     this.typedToken = typedToken;
     this.withoutProject = withoutProject;
+    this.serverMessages = serverMessages;
+  }
+
+  holdServerMessages(): Promise<void> {
+    this.serverMessageGate('holdServerMessages()').hold();
+    return Promise.resolve();
+  }
+
+  releaseServerMessages(): Promise<void> {
+    this.serverMessageGate('releaseServerMessages()').release();
+    return Promise.resolve();
+  }
+
+  private serverMessageGate(verb: string): ServerMessageGate {
+    if (this.serverMessages === undefined) {
+      throw new Error(`${verb} needs a scenario that sets serverMessagesCanBeHeld; without it what the server sends goes straight to the page.`);
+    }
+    return this.serverMessages;
   }
 
   async forDesktop(corrected: boolean): Promise<DesktopServer> {
@@ -417,7 +440,7 @@ function launchPort(reopen: SurfaceLaunch['reopen'], ownPorts: PortRange): strin
   return String(ownPorts.low + ((Number(previous) - ownPorts.low + 1) % count));
 }
 
-export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, variant, serverToken, withoutProject, sessionLoadLagMs, serverMessageGapMs }: SurfaceLaunch, diagnostics: Diagnostics, desktop = false): Promise<WebDriver> {
+export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, variant, serverToken, withoutProject, sessionLoadLagMs, serverMessageGapMs, serverMessagesCanBeHeld }: SurfaceLaunch, diagnostics: Diagnostics, desktop = false): Promise<WebDriver> {
   const installed = installedKimiCliEntry();
   const root = installed === undefined ? repoPath('apps', 'kimi-code') : dirname(dirname(installed));
   const assets = join(root, 'web-dist', 'index.html');
@@ -428,6 +451,7 @@ export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, vari
   const ownPorts = workerWebPorts(test.info().parallelIndex);
   const wanted = reopen === undefined ? undefined : launchPort(reopen, ownPorts);
   const overLan = variant === 'insecure-origin';
+  const inWebKit = variant === 'webkit';
   const server = await startServerProcess(home, kimiAccount, wanted ?? String(ownPorts.low), workspaceTrust, overLan, desktop);
   let context: BrowserContext | undefined;
   let driver: WebDriver | undefined;
@@ -446,17 +470,17 @@ export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, vari
       );
     }
     const size = reopen?.state.size ?? 'normal';
-    context = await chromium.launchPersistentContext(join(home.root, 'web-profile'), {
-      args: overLan ? OFFLINE_NAMES_WITH_LAN_HOST : [OFFLINE_NAMES],
+    context = await (inWebKit ? webkit : chromium).launchPersistentContext(join(home.root, 'web-profile'), {
+      ...(inWebKit ? { proxy: NOTHING_BUT_LOOPBACK, env: { ...process.env, CHARSET: 'UTF-8' } } : { args: overLan ? OFFLINE_NAMES_WITH_LAN_HOST : [OFFLINE_NAMES] }),
       headless: process.env['E2E_HEADED'] !== '1',
       timeout: TIMEOUTS.server,
       locale: 'en-US',
       viewport: VIEWPORTS[size],
       ...(recordMode() === 'on' ? { recordVideo: { dir: join(home.root, `web-${reopen?.launch ?? 1}-video`), size: VIEWPORTS[size] } } : {}),
     });
-    slowDownSocket(context, { subscribeLagMs: sessionLoadLagMs, serverMessageGapMs });
+    const serverMessages = slowDownSocket(context, { subscribeLagMs: sessionLoadLagMs, serverMessageGapMs, serverMessagesCanBeHeld });
     const picture = await PageObserver.attach(context);
-    driver = new WebDriver(server, context, diagnostics, picture, { size, home, account: kimiAccount, port, launch: reopen?.launch ?? 1, lastPrompt: reopen?.lastPrompt, workspaceTrust, overLan, typedToken: serverToken, withoutProject: withoutProject === true });
+    driver = new WebDriver(server, context, diagnostics, picture, { size, home, account: kimiAccount, port, launch: reopen?.launch ?? 1, lastPrompt: reopen?.lastPrompt, workspaceTrust, overLan, typedToken: serverToken, withoutProject: withoutProject === true, serverMessages });
     await driver.ready(overLan ? onLanHost(address) : address);
     return driver;
   } catch (error) {

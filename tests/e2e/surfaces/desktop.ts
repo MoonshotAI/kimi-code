@@ -3,7 +3,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { basename, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { ELECTRON_BROWSER_PRELOAD, killProcessTree, NETWORK_GUARD_PRELOAD, networkGuardEnv, readNetworkViolations, repoPath, systemBrowserEnv, TIMEOUTS, until, WaitTimeoutError, type TestHome } from '@moonshot-ai/testkit/fixtures';
+import { ELECTRON_BROWSER_PRELOAD, killProcessTree, NETWORK_GUARD_PRELOAD, networkGuardEnv, readNetworkViolations, repoPath, STALL_PRELOAD, stallWatchEnv, systemBrowserEnv, TIMEOUTS, until, WaitTimeoutError, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import { _electron, errors, type ElectronApplication, type Frame, type Page } from '@playwright/test';
 
 import { ShutdownObserver } from '../support/desktop-shutdown';
@@ -131,8 +131,8 @@ class DesktopDriver extends PageDriver {
       outcome = await until(
         'the Desktop app to load its main window or show the failure page again',
         async () => {
-          if (page.url().startsWith(MAIN_PAGE)) return 'started' as const;
-          return navigations > 0 && (await this.showsServerFailure(page)) ? ('failed' as const) : undefined;
+          if (navigations > 0 && (await this.showsServerFailure(page))) return 'failed' as const;
+          return page.url().startsWith(MAIN_PAGE) && (await this.serverStarted()) ? ('started' as const) : undefined;
         },
         { timeoutMs: TIMEOUTS.server },
       );
@@ -158,13 +158,19 @@ class DesktopDriver extends PageDriver {
     const outcome = await until(
       'the Desktop app to show the failure page or its main window',
       async () => {
-        if (page.url().startsWith(MAIN_PAGE)) return 'started' as const;
-        return (await this.showsServerFailure(page)) ? ('failed' as const) : undefined;
+        if (await this.showsServerFailure(page)) return 'failed' as const;
+        return page.url().startsWith(MAIN_PAGE) && (await this.serverStarted()) ? ('started' as const) : undefined;
       },
       { timeoutMs: TIMEOUTS.server },
     );
     if (outcome === 'failed') this.failurePage = page;
     else await this.enter(page);
+  }
+
+  private async serverStarted(): Promise<boolean> {
+    if (this.external) return true;
+    const log = await readFile(this.desktopLog, 'utf8').catch(() => '');
+    return log.slice(log.lastIndexOf('[launch] version=')).includes('[startup] server-ready');
   }
 
   private showsServerFailure(page: Page): Promise<boolean> {
@@ -453,23 +459,23 @@ export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, 
   await mkdir(join(home.home, 'Downloads'), { recursive: true });
   const networkLog = join(home.root, `desktop-network-${launch}.log`);
   const workspace = reopen === undefined ? [`--workspace=${home.workspace}`] : [];
-  const windowsHome = process.platform === 'win32' ? { HOME: undefined, HOMEDRIVE: '', HOMEPATH: '' } : {};
   const softwareRendering = process.platform === 'linux' && process.env['E2E_DESKTOP_SOFTWARE_RENDERING'] === '1' ? ['--disable-gpu'] : [];
   const app = await _electron.launch({
-    args: ['-r', fileURLToPath(NETWORK_GUARD_PRELOAD), '-r', fileURLToPath(ELECTRON_BROWSER_PRELOAD), ...softwareRendering, desktop, `--user-data-dir=${join(home.root, 'user-data')}`, '--lang=en-US', ...workspace, OFFLINE_NAMES],
+    args: ['-r', fileURLToPath(NETWORK_GUARD_PRELOAD), '-r', fileURLToPath(ELECTRON_BROWSER_PRELOAD), '-r', fileURLToPath(STALL_PRELOAD), ...softwareRendering, desktop, `--user-data-dir=${join(home.root, 'user-data')}`, '--lang=en-US', ...workspace, OFFLINE_NAMES],
     cwd: home.workspace,
     env: {
       ...productEnv(home, kimiAccount, {
-        ...windowsHome,
         ...(external ? { KIMI_SERVER_URL: external.origin, KIMI_CODE_HOME: join(home.root, 'desktop-home') } : {}),
         ELECTRON_RUN_AS_NODE: undefined,
         LANG: 'en_US.UTF-8',
         KIMI_DESKTOP_E2E: process.env['E2E_HEADED'] === '1' ? '1' : 'quiet',
         KIMI_DESKTOP_NO_SHELL_ENV: '1',
+        KIMI_DESKTOP_ENGINE_PROCESS: process.env['E2E_DESKTOP_ENGINE_PROCESS'] || undefined,
         KIMI_DESKTOP_UNSAFE_LOCAL_PAGES: localPages ? '1' : undefined,
         ...(workspaceTrust === undefined ? {} : { KIMI_CODE_TRUST_WORKSPACE: undefined }),
       }),
       ...networkGuardEnv(networkLog, offlineStubs()),
+      ...stallWatchEnv(home.root, 'desktop'),
       ...systemBrowserEnv(browserLogOf(home.root)),
     },
     timeout: TIMEOUTS.server,

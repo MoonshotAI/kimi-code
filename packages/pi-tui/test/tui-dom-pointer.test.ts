@@ -10,7 +10,7 @@ import { setTerminalColors } from "../src/dom/document.ts";
 import { Box, type Element, ScrollView } from "../src/dom/element.ts";
 import type { TuiPointerEvent, TuiWheelEvent } from "../src/dom/events.ts";
 import { Popover } from "../src/dom/popover.ts";
-import { TextBlock } from "../src/dom/text.ts";
+import { Span, TextBlock } from "../src/dom/text.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
 import type { Component, TuiMouseEvent, TuiMouseEventResult } from "../src/tui.ts";
 import type { TuiDomScreenOptions } from "../src/tui-dom-screen.ts";
@@ -284,6 +284,162 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 		}
 	});
 
+	it("sends the pointer events over the text of a span to the span, and those over the rest of its block to the block, as a browser does with an inline element", async () => {
+		const screen = new Screen(10, 3);
+		const span = new Span("error text here");
+		const text = block("x ");
+		text.append(span);
+		const names = new Map<Element, string>([
+			[span, "span"],
+			[text, "text"],
+		]);
+		const clicks: string[] = [];
+		try {
+			await screen.show(new VStack([{ component: mounted(column(text)), basis: 3, shrink: 0 }]));
+			assert.deepStrictEqual(screen.tui.screen().slice(0, 2), ["x error", "text here"]);
+			const hover = hovers(span);
+			record(clicks, "root", screen.root, names, { types: ["click"] });
+
+			await screen.input(move([3, 0]), move([8, 0]), move([4, 1]), move([9, 1]));
+			assert.deepStrictEqual(hover, ["enter", "leave", "enter", "leave"]);
+			for (const cell of [[3, 0], [8, 0], [0, 0], [4, 1], [9, 1]] as const) await screen.click(cell);
+			assert.deepStrictEqual(clicks, [
+				"root click span 3,0 1",
+				"root click text 8,0 1",
+				"root click text 0,0 1",
+				"root click span 4,1 1",
+				"root click text 9,1 1",
+			]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("clicks the text block of a pressed span that left the document before the release while the block stayed, as when the block shows new text", async () => {
+		const screen = new Screen(10, 2);
+		const text = block("");
+		text.append(new Span("before"));
+		const names = new Map<Element, string>([[text, "text"]]);
+		const clicks: string[] = [];
+		try {
+			await screen.show(new VStack([{ component: mounted(column(text)), basis: 2, shrink: 0 }]));
+			record(clicks, "root", screen.root, names, { types: ["click"] });
+
+			await screen.input(press([2, 0]));
+			text.replaceChildren(new Span("after"));
+			await screen.tui.draw();
+			await screen.input(release([2, 0]));
+			assert.deepStrictEqual(clicks, ["root click text 2,0 1"]);
+
+			await screen.input(press([2, 0]));
+			text.remove();
+			await screen.tui.draw();
+			await screen.input(release([2, 0]));
+			assert.deepStrictEqual(clicks, ["root click text 2,0 1"]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("sends the pointer events over the ellipsis of a lineClamp to the text it cuts, and none over the rows it hides to the spans in them, as Chrome does", async () => {
+		const screen = new Screen(12, 3);
+		const command = new Span("npm test\nnpm run lint");
+		const text = block("");
+		text.append(command);
+		Object.assign(text.style, { lineClamp: 1, flexGrow: 1 });
+		const tall = new Box();
+		Object.assign(tall.style, { width: 1, height: 3 });
+		const names = new Map<Element, string>([
+			[command, "command"],
+			[text, "text"],
+		]);
+		const clicks: string[] = [];
+		try {
+			await screen.show(new VStack([{ component: mounted(row(text, tall)), basis: 3, shrink: 0 }]));
+			assert.deepStrictEqual(screen.tui.screen(), ["npm test…", "", ""]);
+			const hover = hovers(command);
+			record(clicks, "root", screen.root, names, { types: ["click"] });
+
+			await screen.input(move([2, 1]), move([8, 0]), move([9, 0]), move([4, 2]));
+			assert.deepStrictEqual(hover, ["enter", "leave"]);
+			for (const cell of [[8, 0], [2, 1], [9, 0]] as const) await screen.click(cell);
+			assert.deepStrictEqual(clicks, ["root click command 8,0 1", "root click text 2,1 1", "root click text 9,0 1"]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("lights the ellipsis of a lineClamp with the text it cuts while a press on the ellipsis holds that text", async () => {
+		const screen = new Screen(12, 2);
+		const command = new Span("npm test\nnpm run lint");
+		command.addEventListener("pointerdown", () => (command.style.backgroundColor = rgbColor(200, 0, 0)));
+		command.addEventListener("pointerup", () => (command.style.backgroundColor = undefined));
+		const text = block("");
+		text.append(command);
+		text.style.lineClamp = 1;
+		const looks = () => [0, 7, 8, 9].map((x) => screen.tui.cell(x, 0).bg.toString(16));
+		try {
+			await screen.show(new VStack([{ component: mounted(column(text)), basis: 2, shrink: 0 }]));
+			const [idle] = looks();
+			await screen.input(press([8, 0]));
+			assert.deepStrictEqual(looks(), ["c80000", "c80000", "c80000", idle]);
+			await screen.input(release([8, 0]));
+			assert.deepStrictEqual(looks(), [idle, idle, idle, idle]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("gives the ellipsis of a row to the last thing the row shows, as Chrome does: the span a cut ends in or right after, plain text, or the line break a lineClamp stops at", async () => {
+		const screen = new Screen(12, 5);
+		const cutAfter = new Span("aaaaaaaaa");
+		const cutBefore = new Span("bbbbb");
+		const afterSpan = block("");
+		afterSpan.append(cutAfter, cutBefore);
+		const afterPlain = block("ccccccccc");
+		afterPlain.append(new Span("bbbbb"));
+		for (const cut of [afterSpan, afterPlain]) {
+			Object.assign(cut.style, { width: 10, flexShrink: 0, textWrap: "nowrap", textOverflow: "ellipsis" });
+		}
+		const shown = new Span("npm test");
+		const plainBreak = block("");
+		plainBreak.append(shown, "\nnpm run lint");
+		const spanBreak = block("");
+		const breakSpan = new Span("\nnpm run lint");
+		spanBreak.append(new Span("npm test"), breakSpan);
+		const inside = new Span("abcdefgh\nnext");
+		const cutClamp = block("");
+		cutClamp.append(inside);
+		cutClamp.style.width = 6;
+		for (const clamped of [plainBreak, spanBreak, cutClamp]) clamped.style.lineClamp = 1;
+		const names = new Map<Element, string>([
+			[cutAfter, "a"],
+			[cutBefore, "b"],
+			[afterPlain, "plain"],
+			[plainBreak, "plain break"],
+			[breakSpan, "break span"],
+			[inside, "inside"],
+		]);
+		const clicks: string[] = [];
+		try {
+			const content = column(afterSpan, afterPlain, plainBreak, spanBreak, cutClamp);
+			await screen.show(new VStack([{ component: mounted(content), basis: 5, shrink: 0 }]));
+			assert.deepStrictEqual(screen.tui.screen(), ["aaaaaaaaa…", "ccccccccc…", "npm test…", "npm test…", "abcde…"]);
+			record(clicks, "root", screen.root, names, { types: ["click"] });
+
+			for (const cell of [[9, 0], [9, 1], [8, 2], [8, 3], [5, 4]] as const) await screen.click(cell);
+			assert.deepStrictEqual(clicks, [
+				"root click a 9,0 1",
+				"root click plain 9,1 1",
+				"root click plain break 8,2 1",
+				"root click break span 8,3 1",
+				"root click inside 5,4 1",
+			]);
+		} finally {
+			screen.stop();
+		}
+	});
+
 	it("sends the moves and the release of a press to whatever is under the pointer, in the top layer or not, as Chrome does without pointer capture", async () => {
 		const screen = new Screen(20, 6);
 		const text = block("drag over the menu");
@@ -373,38 +529,6 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 			await screen.click([9, 0]);
 			assert.deepStrictEqual(screen.opened, ["https://example.com/a"]);
 			assert.deepStrictEqual(clicks, ["5,0", "9,0"]);
-		} finally {
-			screen.stop();
-		}
-	});
-
-	it("sends a press on the Jump to end label to the scrolling element, and jumps only when its pointerdown was not cancelled", async () => {
-		const screen = new Screen(20, 4, { scrollToEndIndicator: () => "[end]" });
-		const content = column(...lines(20));
-		const names = new Map<Element, string>();
-		const events: string[] = [];
-		try {
-			const view = new LegacyScrollView(mounted(content), { primary: true, follow: "end", scrollbar: "hidden" });
-			await screen.show(view);
-			await screen.input(wheel("up", [0, 0]));
-			const label = screen.locate("[end]");
-			const page = screen.tui.document.scrollingElement!;
-			names.set(page, "page");
-			record(events, "root", screen.root, names, { types: ["pointerdown"] });
-			const hover = hovers(content.children[view.scrollTop + label[1]]!);
-			await screen.input(move([0, label[1]]), move([label[0] + 1, label[1]]));
-			assert.deepStrictEqual(hover, ["enter", "leave"]);
-
-			const uncancel = cancel(screen.root, "pointerdown");
-			await screen.click([label[0] + 1, label[1]]);
-			assert.strictEqual(view.isFollowingEnd, false);
-			uncancel();
-			await screen.click([label[0] + 1, label[1]]);
-			assert.strictEqual(view.isFollowingEnd, true);
-			assert.deepStrictEqual(events, [
-				`root pointerdown page ${label[0] + 1},${label[1]}`,
-				`root pointerdown page ${label[0] + 1},${label[1]}`,
-			]);
 		} finally {
 			screen.stop();
 		}
@@ -563,39 +687,6 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 		}
 	});
 
-	it("sends the pointer events over a legacy overlay to the root, and gives them to the overlay only when pointerdown was not cancelled", async () => {
-		const screen = new Screen(20, 4);
-		const under = block("under the overlay");
-		const names = new Map<Element, string>([[under, "under"]]);
-		const events: string[] = [];
-		const overlay = new Legacy(["menu"], (event) => (event.type === "press" ? { capture: true } : { handled: true }));
-		try {
-			await screen.show(new VStack([{ component: mounted(column(under)), basis: 4, shrink: 0 }]));
-			screen.tui.host.showOverlay(overlay, { row: 0, col: 0, width: 4, nonCapturing: true });
-			await screen.tui.draw();
-			names.set(screen.root, "root");
-			record(events, "root", screen.root, names, { types: ["pointerdown", "click"] });
-			const hover = hovers(under);
-			await screen.input(move([6, 0]), move([1, 0]));
-			assert.deepStrictEqual(hover, ["enter", "leave"]);
-
-			const uncancel = cancel(screen.root, "pointerdown");
-			await screen.click([1, 0]);
-			assert.deepStrictEqual(overlay.mouse, ["move 1,0"]);
-			uncancel();
-			await screen.click([1, 0]);
-			assert.deepStrictEqual(overlay.mouse, ["move 1,0", "press 1,0", "release 1,0", "click 1,0 1"]);
-			assert.deepStrictEqual(events, [
-				"root pointerdown root 1,0",
-				"root click root 1,0 1",
-				"root pointerdown root 1,0",
-				"root click root 1,0 2",
-			]);
-		} finally {
-			screen.stop();
-		}
-	});
-
 	it("gives a legacy component its presses, drags and releases in its own coordinates and its clicks as before, none after a cancelled pointerdown and no click after a cancelled click", async () => {
 		const screen = new Screen(20, 4);
 		const top = block("top");
@@ -701,35 +792,6 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 			await screen.tui.host.copyActiveSelectionToClipboard();
 			assert.deepStrictEqual(details, [1, 2, 3]);
 			assert.deepStrictEqual(screen.copied, ["beta", "alpha beta gamma"]);
-		} finally {
-			screen.stop();
-		}
-	});
-
-	it("puts the pointer in document rows while an overlay pushes the content up, and finds the overlay in screen rows", async () => {
-		const screen = new Screen(20, 4);
-		const content = column(...lines(4));
-		const names = new Map<Element, string>(content.children.map((child, index) => [child, `line ${index}`]));
-		const events: string[] = [];
-		try {
-			await screen.show(new VStack([{ component: mounted(content), basis: 4, shrink: 0 }]));
-			screen.tui.host.showOverlay(new Legacy(["o0", "o1", "o2", "o3", "o4"], () => undefined), {
-				row: 0,
-				col: 10,
-				width: 2,
-				nonCapturing: true,
-			});
-			assert.deepStrictEqual(await screen.tui.draw(), ["line 1    o0", "line 2    o1", "line 3    o2", "          o3"]);
-			names.set(screen.root, "root");
-			record(events, "root", screen.root, names, { types: ["pointerdown"] });
-			await screen.click([1, 0]);
-			await screen.click([11, 0]);
-			await screen.click([1, 2]);
-			assert.deepStrictEqual(events, [
-				"root pointerdown line 1 1,1",
-				"root pointerdown root 11,1",
-				"root pointerdown line 3 1,3",
-			]);
 		} finally {
 			screen.stop();
 		}
@@ -1023,31 +1085,9 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 		}
 	});
 
-	it("takes the wheel with Shift held over a legacy overlay as a turn up or down, though a view under the overlay scrolls sideways", async (t) => {
+	it("takes the wheel with Shift held over a legacy scroll bar as a turn up or down, though the views under it scroll sideways", async (t) => {
 		const time = clock(t);
-		const screen = new Screen(20, 6);
-		const view = strip(40);
-		const overlay = new Legacy(["menu"], (event) => (event.type === "wheel" ? { handled: true } : undefined));
-		try {
-			await screen.show(page(column(view, ...lines(10))));
-			screen.tui.host.showOverlay(overlay, { row: 0, col: 0, width: 4, nonCapturing: true });
-			await screen.tui.draw();
-			time.tick(16);
-			await screen.input(turn(69, [1, 0]));
-			assert.deepStrictEqual([view.scrollLeft, overlay.mouse], [0, ["wheel 1,0"]]);
-
-			// Beside the overlay, after the wheel rests, the same turn scrolls the view sideways.
-			time.tick(250);
-			await screen.input(turn(69, [8, 0]));
-			assert.deepStrictEqual([view.scrollLeft, overlay.mouse], [2, ["wheel 1,0"]]);
-		} finally {
-			screen.stop();
-		}
-	});
-
-	it("takes the wheel with Shift held over the jump-to-end label and over a legacy scroll bar as a turn up or down, though the views under them scroll sideways", async (t) => {
-		const time = clock(t);
-		const screen = new Screen(20, 4, { scrollToEndIndicator: () => "[end]" });
+		const screen = new Screen(20, 4);
 		const strips = Array.from({ length: 20 }, () => strip(40));
 		const view = new LegacyScrollView(mounted(column(...strips)), {
 			primary: true,
@@ -1062,15 +1102,13 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 		try {
 			await screen.show(view);
 			await screen.input(wheel("up", [0, 0]));
-			const label = screen.locate("[end]");
 			const top = view.scrollTop;
-			await turnAfterRest([label[0] + 1, label[1]], 68);
+			await turnAfterRest([19, 1], 68);
 			assert.strictEqual(view.scrollTop, top - 1);
 			await turnAfterRest([19, 1], 69);
 			assert.strictEqual(view.scrollTop, top);
 			assert.deepStrictEqual(strips.filter((each) => each.scrollLeft !== 0), []);
 
-			// Beside them, the same turn scrolls the view under the pointer sideways.
 			await turnAfterRest([2, 1], 69);
 			assert.deepStrictEqual([view.scrollTop, strips[top + 1]!.scrollLeft], [top, 2]);
 		} finally {

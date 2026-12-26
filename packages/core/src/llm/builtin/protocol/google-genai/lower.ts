@@ -125,7 +125,7 @@ export function lowerMessage(message: Message, module: GoogleGenAIModule): Nativ
           break;
       }
     }
-    const modernFunctionResponses = /^gemini-(?:[3-9]|[1-9]\d)-/i.test(module.model.spec.name);
+    const modernFunctionResponses = /^gemini-(?:[3-9]|[1-9]\d)(?:[.-]|$)/i.test(module.model.spec.name);
     const nestedParts = modernFunctionResponses
       ? mediaParts.filter(
           (part) =>

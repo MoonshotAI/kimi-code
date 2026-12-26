@@ -8,7 +8,7 @@ import { partialEvidence, sourceOf } from './test-infra/shard-progress.mjs';
 import { journeyCatalog, previousCatalog, withHistoricalCatalog } from './test-infra/journey-history.mjs';
 import { kindOf, readCaseCatalog } from './e2e-catalog.mjs';
 import { COVERAGE_NIGHTS, loadRunMap } from './e2e-feature-coverage.mjs';
-import { commitsBetween, newestMainArtifactRun, ranSelfTests, recentRuns } from './main-history.mjs';
+import { commitsBetween, isNightlyRun, newestMainArtifactRun, ranSelfTests, recentRuns } from './main-history.mjs';
 import { crossNight, downloadHistory, EARLIER_NIGHTS, ghDownload, markText, MOST_NIGHTS, nightIndex, nightRecord, resultPart, validCase } from './nightly-history.mjs';
 import { PERF_JOB, readMetricDocuments, REPEAT_JOB, scorecard, scorecardMarkdown } from './nightly-scorecard.mjs';
 
@@ -49,6 +49,7 @@ const SHARD = /, \d+\/\d+\)$/;
 const PULL_REQUEST = /^(.*?)\s*\(#(\d+)\)$/;
 
 const NEVER_AT_NIGHT = /^(?:Check PR E2E execution|Windows .+ after Linux) \(/;
+const DAYTIME_JOB = /^(?:Build|TUI|ACP|Desktop|Web)(?:\s|\()/;
 
 function settled(conclusion) {
   return conclusion === 'success' || conclusion === 'skipped';
@@ -333,6 +334,14 @@ function partSection(run, part, jobs, results, { candidates, history, execution,
   return elements;
 }
 
+function nightlyFailureCard(run, elements, triage, rehearsal) {
+  return {
+    config: { wide_screen_mode: true },
+    header: { template: 'red', title: { tag: 'plain_text', content: `${rehearsal ? REHEARSAL : ''}每晚测试没通过 · ${beijingDate(run.run_started_at ?? run.created_at)}` } },
+    elements: triage === undefined ? elements : [...elements, triageRequest(triage, run.html_url)],
+  };
+}
+
 export function failureCard({ run, jobs, results, triage, rehearsal = false, candidates, history = [], scorecardLine, execution, catalog }) {
   if (!somethingFailed(jobs, results)) return undefined;
   const readable = results.filter(result => result.unreadable === undefined);
@@ -348,12 +357,22 @@ export function failureCard({ run, jobs, results, triage, rehearsal = false, can
     { tag: 'note', elements: [{ tag: 'plain_text', content: '各作业的报告和失败附件在运行页的 Artifacts 里' }] },
     { tag: 'action', actions: [button('查看这次运行', run.html_url, 'primary')] },
   );
-  if (triage !== undefined) elements.push(triageRequest(triage, run.html_url));
-  return {
-    config: { wide_screen_mode: true },
-    header: { template: 'red', title: { tag: 'plain_text', content: `${rehearsal ? REHEARSAL : ''}每晚测试没通过 · ${beijingDate(run.run_started_at ?? run.created_at)}` } },
-    elements,
-  };
+  return nightlyFailureCard(run, elements, triage, rehearsal);
+}
+
+export function briefFailureCard({ run, jobs, results, triage, rehearsal = false, resultsDownloadFailed = false }) {
+  if (!somethingFailed(jobs, results)) return undefined;
+  const broken = jobReport(jobs).broken.length;
+  const readable = results.filter(result => result.unreadable === undefined);
+  const failed = readable.reduce((sum, result) => sum + result.failures.length + result.errors.length, 0);
+  const missing = readable.length < results.length || resultsDownloadFailed;
+  const countLines = broken === 0 && failed === 0
+    ? ['部分结果文件未读全，没能统计失败数']
+    : [`没通过作业 ${broken} 个，失败用例/错误 ${failed} 条`, ...(missing ? ['部分结果文件未读全'] : [])];
+  return nightlyFailureCard(run, [
+    plain([`${run.head_branch}@${run.head_sha.slice(0, 9)} · ${EVENTS[run.event] ?? run.event}`, ...countLines]),
+    { tag: 'action', actions: [button('查看运行详情', run.html_url, 'primary')] },
+  ], triage, rehearsal);
 }
 
 export function signature(timestamp, secret) {
@@ -429,7 +448,7 @@ function passedIn(candidate, jobs, scenarioOnly) {
 async function basesFor(github, run, names, scenarioOnly) {
   const window = { workflow: run.workflow_id, currentRunId: run.id, createdBefore: run.created_at };
   const pushes = await github.recentRuns({ ...window, event: 'push', status: 'success', most: MOST_PUSHES });
-  const nights = await github.recentRuns({ ...window, event: 'schedule', most: MOST_NIGHTS });
+  const nights = await github.recentRuns({ ...window, event: 'schedule', most: MOST_NIGHTS, match: isNightlyRun });
   const bases = new Map();
   for (const candidate of [...pushes, ...nights].toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))) {
     const pending = names.filter(name => !bases.has(name));
@@ -481,8 +500,79 @@ export async function interruptedShards({ jobs, github, catalog, run }) {
   }));
 }
 
-export async function notify({ runId, runUrl, resultsDir, resultsDownloadFailed = false, triage, rehearsal = false, github, post, loadHistory = async () => ({ history: [], problems: [] }), metrics = { documents: [], problems: [] }, featureMap, mapForRun, catalog, write = () => {} }) {
+export function daytimeFailureCard({ run, jobs, results, resultsDownloadFailed = false }) {
+  const broken = jobs.filter(job => DAYTIME_JOB.test(job.name) && job.status === 'completed' && !settled(job.conclusion));
+  const readable = results.filter(result => result.unreadable === undefined && result.platform === 'linux');
+  const groups = new Map();
+  const add = (place, line) => groups.set(place, [...(groups.get(place) ?? []), line]);
+  for (const result of readable) {
+    for (const failure of result.failures) {
+      add(placeOf(result, failure.project), `· ${failure.title}${CASE_STATUSES[failure.status] ?? ''}${failure.note ? `：${shortened(failure.note)}` : ''}`);
+    }
+  }
+  const errors = readable.flatMap(result => result.errors.map(error => `· 用例以外的错误：${shortened(error)}`));
+  const failedCount = readable.reduce((sum, result) => sum + result.failures.length, 0);
+  if (broken.length === 0 && failedCount === 0 && errors.length === 0) return undefined;
+  const elements = [plain([`main@${run.head_sha.slice(0, 9)} · 白天定时 E2E（仅 Linux 用户场景）`])];
+  if (broken.length > 0) elements.push(heading(`没通过的作业（${broken.length} 个）`), plain(broken.map(jobLine)));
+  if (groups.size > 0 || errors.length > 0) {
+    elements.push(heading(failedCount > 0 ? `没通过的用例（${failedCount} 条）` : '用例以外的错误'));
+    elements.push(plain([...caseLines(groups, '运行页的摘要'), ...errors]));
+  }
+  if (resultsDownloadFailed) elements.push(plain(['部分结果文件没读到，完整的失败列表见运行页和作业日志']));
+  elements.push({ tag: 'hr' }, { tag: 'action', actions: [button('查看这次运行', run.html_url, 'primary')] });
+  return {
+    config: { wide_screen_mode: true },
+    header: { template: 'red', title: { tag: 'plain_text', content: `白天定时 E2E 没通过 · ${beijingDate(run.run_started_at ?? run.created_at)}` } },
+    elements,
+  };
+}
+
+export function briefDaytimeFailureCard({ run, jobs, results, resultsDownloadFailed = false }) {
+  const broken = jobs.filter(job => DAYTIME_JOB.test(job.name) && job.status === 'completed' && !settled(job.conclusion)).length;
+  const readable = results.filter(result => result.unreadable === undefined && result.platform === 'linux');
+  const failed = readable.reduce((sum, result) => sum + result.failures.length + result.errors.length, 0);
+  if (broken === 0 && failed === 0) return undefined;
+  const lines = [
+    `main@${run.head_sha.slice(0, 9)} · 白天定时 E2E`,
+    `没通过作业 ${broken} 个，失败用例/错误 ${failed} 条`,
+    ...(resultsDownloadFailed ? ['部分结果文件未读全'] : []),
+  ];
+  return {
+    config: { wide_screen_mode: true },
+    header: { template: 'red', title: { tag: 'plain_text', content: `白天定时 E2E 没通过 · ${beijingDate(run.run_started_at ?? run.created_at)}` } },
+    elements: [
+      plain(lines),
+      { tag: 'action', actions: [button('查看运行详情', run.html_url, 'primary')] },
+    ],
+  };
+}
+
+function detailsMarkdown(title, card, triage) {
+  const elements = triage === undefined ? card.elements : card.elements.slice(0, -1);
+  const blocks = elements.map(element => {
+    if (element.tag === 'hr') return '---';
+    if (element.tag === 'note') return element.elements.map(item => item.content).join('\n');
+    if (element.tag === 'action') return element.actions.map(action => `[${action.text.content}](${action.url})`).join('\n');
+    return element.text?.content ?? '';
+  }).filter(block => block !== '');
+  return `\n## ${title}\n\n${blocks.join('\n\n')}\n`;
+}
+
+export async function notifyDaytime({ runId, resultsDir, resultsDownloadFailed = false, github, post, appendSummary = async () => {} }) {
+  const run = await github.run(runId);
+  const jobs = await github.jobs(runId, run.run_attempt);
+  const results = readResults(resultsDir);
+  const detailed = daytimeFailureCard({ run, jobs, results, resultsDownloadFailed });
+  if (detailed === undefined) return 'passed';
+  await appendSummary(detailsMarkdown('白天定时 E2E 失败详情', detailed));
+  await post(briefDaytimeFailureCard({ run, jobs, results, resultsDownloadFailed }));
+  return 'posted';
+}
+
+export async function notify({ runId, runUrl, resultsDir, resultsDownloadFailed = false, triage, rehearsal = false, github, post, appendSummary = async () => {}, loadHistory = async () => ({ history: [], problems: [] }), metrics = { documents: [], problems: [] }, featureMap, mapForRun, catalog, write = () => {} }) {
   let card;
+  let summary;
   try {
     const run = await github.run(runId);
     const jobs = await github.jobs(runId, run.run_attempt);
@@ -497,11 +587,14 @@ export async function notify({ runId, runUrl, resultsDir, resultsDownloadFailed 
     if (catalog?.commit === record.run.sha && catalog?.reports?.length) record.journeyCatalog = journeyCatalog(catalog);
     write({ record, scorecard: scores });
     if (!somethingFailed(jobs, results)) return scores.execution?.complete === false || scores.repeatExecution?.problems.length ? 'incomplete' : 'passed';
-    card = failureCard({ run, jobs, results, triage, rehearsal, candidates: await candidatesFor(github, run, jobs, results), history, scorecardLine: scores.headline, execution: scores.execution, catalog });
+    const detailed = failureCard({ run, jobs, results, triage, rehearsal, candidates: await candidatesFor(github, run, jobs, results), history, scorecardLine: scores.headline, execution: scores.execution, catalog });
+    summary = detailsMarkdown('每晚测试失败详情', detailed, triage);
+    card = briefFailureCard({ run, jobs, results, triage, rehearsal, resultsDownloadFailed });
   } catch (error) {
     await post(unknownOutcomeCard({ runUrl, reason: error.message, triage, rehearsal }));
     throw error;
   }
+  await appendSummary(summary);
   await post(card);
   return 'posted';
 }
@@ -519,6 +612,7 @@ async function main() {
       'metrics-dir': { type: 'string' },
       'metrics-download-failed': { type: 'boolean', default: false },
       'case-catalog': { type: 'string' },
+      daytime: { type: 'boolean', default: false },
       'record-out': { type: 'string' },
       'scorecard-out': { type: 'string' },
     },
@@ -531,11 +625,13 @@ async function main() {
     GH_TOKEN: process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN,
     ...(dryRun
       ? {}
-      : {
-          FEISHU_E2E_WEBHOOK: process.env.FEISHU_E2E_WEBHOOK,
-          FEISHU_E2E_SECRET: process.env.FEISHU_E2E_SECRET,
-          FEISHU_E2E_TRIAGE_USER: process.env.FEISHU_E2E_TRIAGE_USER,
-        }),
+      : values.daytime
+        ? { FEISHU_E2E_WEBHOOK: process.env.FEISHU_E2E_WEBHOOK, FEISHU_E2E_SECRET: process.env.FEISHU_E2E_SECRET }
+        : {
+            FEISHU_E2E_WEBHOOK: process.env.FEISHU_E2E_WEBHOOK,
+            FEISHU_E2E_SECRET: process.env.FEISHU_E2E_SECRET,
+            FEISHU_E2E_TRIAGE_USER: process.env.FEISHU_E2E_TRIAGE_USER,
+          }),
   };
   const missing = Object.entries(settings)
     .filter(([, value]) => value === undefined || value === '')
@@ -549,9 +645,19 @@ async function main() {
   const post = dryRun
     ? async card => console.log(JSON.stringify(card, null, 2))
     : card => send({ webhook: settings.FEISHU_E2E_WEBHOOK, secret: settings.FEISHU_E2E_SECRET, card });
+  const appendSummary = markdown => {
+    const summary = process.env.GITHUB_STEP_SUMMARY;
+    if (summary !== undefined && summary !== '') appendFileSync(summary, markdown);
+  };
+  const resultsDownloadFailed = values['results-download-failed'];
+  if (values.daytime) {
+    const outcome = await notifyDaytime({ runId: settings.GITHUB_RUN_ID, resultsDir: settings['--results-dir'], resultsDownloadFailed, github, post, appendSummary });
+    if (outcome === 'passed') console.log(`Every Linux job of daytime run ${settings.GITHUB_RUN_ID} passed; nothing was sent to Feishu.`);
+    else console.log(dryRun ? 'Printed the daytime Feishu card above instead of sending it (--dry-run).' : 'Posted a summary card with the run link to Feishu.');
+    return;
+  }
   const runUrl = `${process.env.GITHUB_SERVER_URL ?? 'https://github.com'}/${settings.GITHUB_REPOSITORY}/actions/runs/${settings.GITHUB_RUN_ID}`;
   const rehearsal = values.rehearsal;
-  const resultsDownloadFailed = values['results-download-failed'];
   const historyDir = values['history-dir'];
   const loadHistory = async run => {
     if (historyDir === undefined) return { history: [], problems: [] };
@@ -573,14 +679,13 @@ async function main() {
       mkdirSync(dirname(path), { recursive: true });
       writeFileSync(path, `${JSON.stringify(content)}\n`);
     }
-    const summary = process.env.GITHUB_STEP_SUMMARY;
-    if (summary !== undefined && summary !== '') appendFileSync(summary, scorecardMarkdown(card));
+    appendSummary(scorecardMarkdown(card));
     console.log(card.headline);
   };
-  const outcome = await notify({ runId: settings.GITHUB_RUN_ID, runUrl, resultsDir: settings['--results-dir'], resultsDownloadFailed, triage, rehearsal, github, post, loadHistory, metrics, mapForRun: loadRunMap, catalog: readCaseCatalog(values['case-catalog']), write });
+  const outcome = await notify({ runId: settings.GITHUB_RUN_ID, runUrl, resultsDir: settings['--results-dir'], resultsDownloadFailed, triage, rehearsal, github, post, appendSummary, loadHistory, metrics, mapForRun: loadRunMap, catalog: readCaseCatalog(values['case-catalog']), write });
   if (outcome === 'incomplete') console.warn('::warning::Incomplete E2E evidence. See the run summary for missing reports and cases.');
   else if (outcome === 'passed') console.log(`Every job of run ${settings.GITHUB_RUN_ID} passed; nothing was sent to Feishu.`);
-  else console.log(dryRun ? 'Printed the Feishu card above instead of sending it (--dry-run).' : 'Posted the failed jobs and cases to Feishu.');
+  else console.log(dryRun ? 'Printed the Feishu card above instead of sending it (--dry-run).' : 'Posted a summary card with the run link to Feishu.');
 }
 
 if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) await main();

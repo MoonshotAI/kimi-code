@@ -42,6 +42,9 @@ export default {
   tabMcp: 'MCP',
   filterAll: 'All',
   customMarketplaceUnavailable: 'This marketplace source is unreachable',
+  customMarketplacePendingPermissionsBanner:
+    'This marketplace plugin requested new permissions to enable its full experience.',
+  customMarketplaceApprovePermissionsAction: 'Review & allow',
   scopeGlobal: 'Global',
   scopeProject: 'Projects',
   searchProjects: 'Search projects',

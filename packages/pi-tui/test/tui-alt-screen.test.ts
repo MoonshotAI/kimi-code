@@ -2661,6 +2661,93 @@ describe("TuiAltScreen", () => {
 		tui.stop();
 	});
 
+	it("keeps a held drag where it is while the wheel scrolls, and extends it to the pointer on the release", async () => {
+		const terminal = new VirtualTerminal(20, 6);
+		const copied: string[] = [];
+		const tui = new TuiAltScreen(terminal, undefined, undefined, {
+			copySelection: async (text) => {
+				copied.push(text);
+				return true;
+			},
+		});
+		showTranscript(tui, Array.from({ length: 12 }, (_, index) => `line ${index + 1}`).join("\n"));
+		tui.start();
+		await terminal.waitForRender();
+		const highlighted = () =>
+			Array.from({ length: 6 }, (_, y) =>
+				Array.from({ length: 20 }, (_, x) => terminal.getCell(x, y))
+					.filter((cell) => cell.inverse)
+					.map((cell) => cell.chars)
+					.join("")
+					.trimEnd(),
+			);
+
+		terminal.sendInput("\x1b[<0;1;4M");
+		terminal.sendInput("\x1b[<32;4;5M");
+		terminal.sendInput("\x1b[<65;4;5M");
+		terminal.sendInput("\x1b[<65;4;5M");
+		await terminal.waitForRender();
+		assert.deepStrictEqual(highlighted(), ["", "line 4", "line", "", "", ""]);
+
+		terminal.sendInput("\x1b[<0;4;5m");
+		await terminal.waitForRender();
+		assert.deepStrictEqual(copied, ["line 4\nline 5\nline 6\nline"]);
+		tui.stop();
+	});
+
+	it("keeps a press held through a report of the pointer moving with no button, until its release", async () => {
+		const start = async (columns: number, rows: number, lines: readonly string[]) => {
+			const terminal = new VirtualTerminal(columns, rows);
+			const copied: string[] = [];
+			const opened: string[] = [];
+			const tui = new TuiAltScreen(terminal, undefined, undefined, {
+				copySelection: async (text) => {
+					copied.push(text);
+					return true;
+				},
+				openUrl: (url) => opened.push(url),
+			});
+			showTranscript(tui, lines.join("\n"));
+			tui.start();
+			await terminal.waitForRender();
+			const input = async (...sequences: string[]) => {
+				for (const data of sequences) terminal.sendInput(data);
+				await terminal.waitForRender();
+			};
+			const highlighted = () =>
+				Array.from({ length: rows }, (_, y) =>
+					Array.from({ length: columns }, (_, x) => terminal.getCell(x, y))
+						.filter((cell) => cell.inverse)
+						.map((cell) => cell.chars)
+						.join("")
+						.trimEnd(),
+				);
+			return { tui, copied, opened, input, highlighted };
+		};
+		const numbered = (count: number) => Array.from({ length: count }, (_, index) => `line ${index + 1}`);
+
+		const drag = await start(20, 6, numbered(12));
+		await drag.input("\x1b[<0;1;4M", "\x1b[<32;4;5M", "\x1b[<35;6;6M");
+		assert.deepStrictEqual(drag.highlighted(), ["", "", "", "line 4", "line", ""]);
+		await drag.input("\x1b[<65;6;6M", "\x1b[<65;6;6M");
+		assert.deepStrictEqual(drag.highlighted(), ["", "line 4", "line", "", "", ""]);
+		assert.deepStrictEqual(drag.copied, []);
+		await drag.input("\x1b[<0;6;6m");
+		assert.deepStrictEqual(drag.copied, ["line 4\nline 5\nline 6\nline 7\nline 8"]);
+		drag.tui.stop();
+
+		const link = await start(30, 4, [
+			`read the ${hyperlink("docs", "https://example.com/docs")} first`,
+			...numbered(8),
+		]);
+		await link.input("\x1b[<0;11;1M", "\x1b[<35;13;3M", "\x1b[<65;13;3M", "\x1b[<65;13;3M");
+		assert.deepStrictEqual(link.highlighted(), ["", "", "", ""]);
+		assert.deepStrictEqual([link.copied, link.opened], [[], []]);
+		await link.input("\x1b[<0;13;3m");
+		assert.deepStrictEqual([link.copied, link.opened], [["ocs first\nline 1\nline 2\nline 3\nline 4"], []]);
+		link.tui.stop();
+	});
+
 	it("snaps mouse selection to CJK, emoji, and combining grapheme boundaries", async () => {
 		const terminal = new RecordingTerminal(20, 2);
 		const tui = new TuiAltScreen(terminal);

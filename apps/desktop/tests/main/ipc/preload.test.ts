@@ -35,6 +35,7 @@ const WHITELIST = [
   'getPrPreviewState',
   'onPrPreviewProgress',
   'onPrPreviewState',
+  'openPrPreviewWindow',
   'startPrPreview',
   'browserAutomationUiRespond',
   'browserBack',
@@ -184,11 +185,13 @@ const WHITELIST = [
   'setPreventSystemSleep',
   'showOpenDialog',
   'showSaveDialog',
+  'saveFile',
   'showSelectionContextMenu',
   'showWindow',
   'togglePluginDebugDevTools',
   'track',
   'updateServerCredential',
+  'whenServerReachable',
   'writeClipboardText',
 ];
 
@@ -211,11 +214,15 @@ describe('kimiDesktop preload bridge', () => {
     exposed.reportStartupMilestone('ui-ready', 'ignored');
     exposed.reportStartupMilestone('boot-stage', 'sessions');
     exposed.reportStartupMilestone('boot-stage');
+    exposed.reportStartupMilestone('ui-visible');
+    exposed.reportStartupMilestone('ui-usable');
     exposed.reportStartupMilestone('unknown' as 'ui-ready');
     expect(send.mock.calls).toEqual([
       ['kimi:startup-milestone', { milestone: 'ui-mounted' }],
       ['kimi:startup-milestone', { milestone: 'ui-ready' }],
       ['kimi:startup-milestone', { milestone: 'boot-stage', stage: 'sessions' }],
+      ['kimi:startup-milestone', { milestone: 'ui-visible' }],
+      ['kimi:startup-milestone', { milestone: 'ui-usable' }],
     ]);
   });
 

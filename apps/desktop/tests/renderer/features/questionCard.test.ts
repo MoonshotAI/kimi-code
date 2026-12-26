@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick, type App } from 'vue';
+import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../../src/renderer/markdown', async () => {
@@ -173,5 +173,97 @@ describe('QuestionCard multi-select answers', () => {
     await card.toggle('Lint');
 
     expect(card.submitted()).toEqual({ kind: 'multiWithOther', optionIds: [], otherText: 'Also run the benchmarks' });
+  });
+});
+
+describe('QuestionCard with several questions', () => {
+  function pair(questionId: string, first: string, second: string): UIQuestion {
+    return {
+      questionId,
+      sessionId: 's-1',
+      questions: [
+        { id: 'q_0', question: first, options: [{ id: 'opt_0_0', label: 'Staging' }, { id: 'opt_0_1', label: 'Production' }], multiSelect: false },
+        { id: 'q_1', question: second, options: [{ id: 'opt_1_0', label: 'All at once' }, { id: 'opt_1_1', label: 'Canary first' }], multiSelect: false },
+      ],
+    };
+  }
+
+  async function mountPair() {
+    const asked = ref(pair('q-1', 'Where should it go?', 'How should it roll out?'));
+    const onAnswer = vi.fn();
+    const onDismiss = vi.fn();
+    host = document.createElement('div');
+    document.body.append(host);
+    app = createApp({ render: () => h(QuestionCard, { question: asked.value, onAnswer, onDismiss }) });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(IconResolverKey, (name: string) => ({ render: () => h('svg', { 'data-icon': name }) }));
+    app.mount(host);
+    await nextTick();
+    const card = host;
+    return {
+      asked,
+      onAnswer,
+      onDismiss,
+      shown: () => ({
+        title: card.querySelector('.qtitle')?.textContent,
+        selected: [...card.querySelectorAll('.qopt.selected .qopt-label')].map((el) => el.textContent),
+      }),
+      async pick(label: string) {
+        [...card.querySelectorAll<HTMLElement>('.qopt')].find((el) => el.querySelector('.qopt-label')?.textContent === label)!.click();
+        await nextTick();
+      },
+      async press(kind: 'qback' | 'qmain' | 'qmin' | 'qclose' | 'qdismiss') {
+        card.querySelector<HTMLButtonElement>(`button.${kind}`)!.click();
+        await nextTick();
+      },
+    };
+  }
+
+  it('keeps what was picked when the user goes back a question, and submits both answers', async () => {
+    const card = await mountPair();
+    await card.pick('Production');
+    await card.press('qmain');
+    expect(card.shown()).toEqual({ title: 'How should it roll out?', selected: [] });
+    await card.pick('Canary first');
+    await card.press('qback');
+    expect(card.shown()).toEqual({ title: 'Where should it go?', selected: ['Production'] });
+
+    await card.press('qmain');
+    expect(card.shown()).toEqual({ title: 'How should it roll out?', selected: ['Canary first'] });
+    await card.press('qmain');
+    expect(card.onAnswer.mock.calls.map(([id, response]) => [id, response.answers])).toEqual([
+      ['q-1', { q_0: { kind: 'single', optionId: 'opt_0_1' }, q_1: { kind: 'single', optionId: 'opt_1_1' } }],
+    ]);
+  });
+
+  it('can be put aside and brought back with what was picked, and is dismissed only with its own buttons', async () => {
+    const card = await mountPair();
+    await card.pick('Production');
+    await card.press('qmin');
+    expect(host!.querySelector('.qcard')!.classList.contains('minimized')).toBe(true);
+    expect(card.shown().title).toBe('Where should it go?');
+    host!.querySelector<HTMLElement>('.qh')!.click();
+    await nextTick();
+    expect(host!.querySelector('.qcard')!.classList.contains('minimized')).toBe(false);
+    expect(card.shown().selected).toEqual(['Production']);
+    expect(card.onDismiss).not.toHaveBeenCalled();
+    await card.press('qclose');
+    await card.press('qdismiss');
+    expect(card.onDismiss.mock.calls.map(([id]) => id)).toEqual(['q-1', 'q-1']);
+    expect(card.onAnswer).not.toHaveBeenCalled();
+  });
+
+  it('starts a new set of questions from its first one with nothing picked', async () => {
+    const card = await mountPair();
+    await card.pick('Production');
+    await card.press('qmain');
+    await card.pick('Canary first');
+
+    card.asked.value = pair('q-2', 'Who should review it?', 'When should it ship?');
+    await nextTick();
+    expect(card.shown()).toEqual({ title: 'Who should review it?', selected: [] });
+    await card.pick('Staging');
+    await card.press('qmain');
+    expect(card.shown()).toEqual({ title: 'When should it ship?', selected: [] });
   });
 });

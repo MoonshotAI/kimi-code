@@ -155,7 +155,7 @@ describe('KimiTUI signal handlers', () => {
     expect(exitSpy).toHaveBeenCalledWith(129);
   });
 
-  it('registers SIGTERM, SIGINT, SIGHUP, and SIGCONT on POSIX, only SIGTERM and SIGINT on Windows', () => {
+  it('registers SIGTERM, SIGINT and SIGHUP on every platform, and SIGCONT only on POSIX', () => {
     Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
     const posix = makeDriver();
     const posixCaptured = captureHandlers(posix.driver);
@@ -171,7 +171,7 @@ describe('KimiTUI signal handlers', () => {
     const winCaptured = captureHandlers(win.driver);
     expect(winCaptured.signalHandlers.has('SIGTERM')).toBe(true);
     expect(winCaptured.signalHandlers.has('SIGINT')).toBe(true);
-    expect(winCaptured.signalHandlers.has('SIGHUP')).toBe(false);
+    expect(winCaptured.signalHandlers.has('SIGHUP')).toBe(true);
     expect(winCaptured.signalHandlers.has('SIGCONT')).toBe(false);
     winCaptured.restore();
     win.driver.unregisterSignalHandlers();
@@ -375,6 +375,46 @@ describe('KimiTUI signal handlers', () => {
 
       expect(tui.onExit).toHaveBeenCalledWith(130);
       expect(countsAtExit).toEqual(before);
+      finishClose();
+      await stopping;
+    });
+
+    it('keeps shutting down when a Kitty keyboard terminal reports that Ctrl+C was let go', async () => {
+      const inputListeners: Array<(data: string) => unknown> = [];
+      vi.spyOn(driver.state.ui, 'addInputListener').mockImplementation((listener) => {
+        inputListeners.push(listener);
+        return () => {};
+      });
+      tui.onExit = vi.fn(async () => {});
+      const stopping = tui.stop();
+      await vi.waitFor(() => {
+        expect(closeHarness).toHaveBeenCalledOnce();
+      });
+
+      expect(inputListeners.at(-1)?.('\u001B[99;5:3u')).toBeUndefined();
+      expect(tui.onExit).not.toHaveBeenCalled();
+
+      finishClose();
+      await stopping;
+      expect(tui.onExit).toHaveBeenCalledExactlyOnceWith(undefined);
+    });
+
+    it('still force quits when Ctrl+C is pressed again in a Kitty keyboard terminal', async () => {
+      const inputListeners: Array<(data: string) => unknown> = [];
+      vi.spyOn(driver.state.ui, 'addInputListener').mockImplementation((listener) => {
+        inputListeners.push(listener);
+        return () => {};
+      });
+      tui.onExit = vi.fn(async () => {});
+      const stopping = tui.stop();
+      await vi.waitFor(() => {
+        expect(closeHarness).toHaveBeenCalledOnce();
+      });
+
+      inputListeners.at(-1)?.('\u001B[99;5:3u');
+      expect(inputListeners.at(-1)?.('\u001B[99;5u')).toEqual({ consume: true });
+
+      expect(tui.onExit).toHaveBeenCalledWith(130);
       finishClose();
       await stopping;
     });

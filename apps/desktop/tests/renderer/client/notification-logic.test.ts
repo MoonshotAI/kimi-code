@@ -6,7 +6,6 @@ import {
   approvalNotificationCopy,
   completionNotificationCopy,
   questionNotificationCopy,
-  shouldNotifyCompletion,
 } from '../../../src/renderer/client/composables/useNotification';
 import { notificationsStore } from '../../../src/renderer/client/stores/notifications';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
@@ -151,38 +150,6 @@ describe('notification copy', () => {
       title: 'Kimi Code · 待回答',
       body: '有提问等待你回答',
     });
-  });
-});
-
-describe('shouldNotifyCompletion', () => {
-  it('returns true only for idle + no pending approval + no pending question', () => {
-    expect(shouldNotifyCompletion('idle', false, false)).toBe(true);
-  });
-
-  it('returns false for aborted', () => {
-    expect(shouldNotifyCompletion('aborted', false, false)).toBe(false);
-  });
-
-  it('returns false when pending approval exists', () => {
-    expect(shouldNotifyCompletion('idle', true, false)).toBe(false);
-  });
-
-  it('returns false when pending question exists', () => {
-    expect(shouldNotifyCompletion('idle', false, true)).toBe(false);
-  });
-
-  it.each(['none', 'background'] as const)('returns true when continuation is %s', (continuation) => {
-    expect(shouldNotifyCompletion('idle', false, false, continuation)).toBe(true);
-  });
-
-  it('returns false while another turn follows', () => {
-    expect(shouldNotifyCompletion('idle', false, false, 'turn')).toBe(false);
-  });
-
-  it.each(['none', 'background'] as const)('still blocks aborted turns and pending interactions when continuation is %s', (continuation) => {
-    expect(shouldNotifyCompletion('aborted', false, false, continuation)).toBe(false);
-    expect(shouldNotifyCompletion('idle', true, false, continuation)).toBe(false);
-    expect(shouldNotifyCompletion('idle', false, true, continuation)).toBe(false);
   });
 });
 

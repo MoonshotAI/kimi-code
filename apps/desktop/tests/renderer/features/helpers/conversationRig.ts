@@ -20,9 +20,19 @@ import type {
 import type { ConversationStatus } from '../../../../src/renderer/types';
 import { initClientApi } from '../../../../src/renderer/client/client/api';
 import { setKimiClientDeps } from '../../../../src/renderer/client/client/deps';
-import { startKimiClient, useKimiWebClient } from '../../../../src/renderer/client/client/useKimiWebClient';
+import { startKimiClient } from '../../../../src/renderer/client/client/startKimiClient';
+import { registerSendFlowHost, type SendFlowHost } from '../../../../src/renderer/client/composables/sendFlowHost';
+import { useActiveSession } from '../../../../src/renderer/client/composables/useActiveSession';
+import { useMessageEdit } from '../../../../src/renderer/client/composables/useMessageEdit';
+import { useOnboarding } from '../../../../src/renderer/client/composables/useOnboarding';
+import { usePromptPipeline } from '../../../../src/renderer/client/composables/usePromptPipeline';
+import { usePromptSubmission } from '../../../../src/renderer/client/composables/usePromptSubmission';
+import { useQueuedPrompts } from '../../../../src/renderer/client/composables/useQueuedPrompts';
+import { useSessionActivity } from '../../../../src/renderer/client/composables/useSessionActivity';
+import { useSessionSelection } from '../../../../src/renderer/client/composables/useSessionSelection';
+import { useWorkspaceBoot } from '../../../../src/renderer/client/composables/useWorkspaceBoot';
 import { useWorkspaceViews } from '../../../../src/renderer/client/composables/useWorkspaceViews';
-import { warningsStore, workspacesStore } from '../../../../src/renderer/client/stores';
+import { sessionShellStore, warningsStore, workspacesStore } from '../../../../src/renderer/client/stores';
 import { createFakeKimiWebApi } from '../../../../src/renderer/client/testing';
 import ConversationPane from '../../../../src/renderer/components/chat/ConversationPane.vue';
 import { AppToasts, ConfirmDialogHost } from '../../../../src/renderer/features';
@@ -271,9 +281,8 @@ async function boot(): Promise<void> {
   setKimiClientDeps({ t: msg, locale: () => 'en' });
   initClientApi(createFakeKimiWebApi(scripted));
   startKimiClient();
-  const client = useKimiWebClient();
-  client.setOnboarded(true);
-  await client.load();
+  useOnboarding().setOnboarded(true);
+  await useWorkspaceBoot().load();
 }
 
 export interface ConversationOptions {
@@ -286,9 +295,14 @@ export interface ConversationOptions {
   provide?: Array<[InjectionKey<unknown> | string, unknown]>;
 }
 
+export const watchSubmit = () => vi.spyOn(usePromptSubmission(), 'submit').mockResolvedValue();
+export const watchSteerQueued = () => vi.spyOn(usePromptSubmission(), 'steerQueuedPrompt').mockResolvedValue();
+export const watchContinue = () => vi.spyOn(usePromptSubmission(), 'continueActiveSession').mockResolvedValue();
+export const watchInterrupt = () => vi.spyOn(usePromptPipeline(), 'abortCurrentPrompt').mockResolvedValue(true);
+export const watchEditMessage = () => vi.spyOn(useMessageEdit(), 'editMessage').mockResolvedValue();
+
 export interface OpenedConversation {
   sessionId: string;
-  client: ReturnType<typeof useKimiWebClient>;
   wire: KimiEventHandlers;
   frame: (frame: ConversationFrame, sessionId?: string, agentId?: string) => void;
   agentStatus: (state: Partial<AppAgentState>, sessionId?: string, agentId?: string) => void;
@@ -317,15 +331,13 @@ export async function enterConversation(options: ConversationOptions = {}): Prom
   const sessionId = addSession(options.turns, options.session, options.hasMore);
   booted ??= boot();
   await booted;
-  const client = useKimiWebClient();
   warningsStore().setWarnings([]);
-  if (useWorkspaceViews().activeWorkspaceId.value !== 'workspace-1') await client.selectSession(addSession([]));
+  if (useWorkspaceViews().activeWorkspaceId.value !== 'workspace-1') await useSessionSelection().selectSession(addSession([]));
   workspacesStore().clearWorkspaceTrustState(['workspace-2', 'workspace-3'], true);
-  await client.selectSession(sessionId);
-  if (options.turns !== undefined) await eventually(() => { if (client.sessionLoading.value) throw new Error('Conversation is still loading'); });
+  await useSessionSelection().selectSession(sessionId);
+  if (options.turns !== undefined) await eventually(() => { if (sessionShellStore().sessionLoading) throw new Error('Conversation is still loading'); });
   return {
     sessionId,
-    client,
     wire: handlers!,
     frame: (next, sid = sessionId, agentId = 'main') => handlers!.onConversation?.(sid, agentId, next),
     agentStatus: (state, sid = sessionId, agentId = 'main') =>
@@ -335,16 +347,20 @@ export async function enterConversation(options: ConversationOptions = {}): Prom
 
 export async function openConversation(options: ConversationOptions = {}): Promise<ConversationRig> {
   const opened = await enterConversation(options);
-  const { sessionId, client, frame, agentStatus } = opened;
+  const { sessionId, frame, agentStatus } = opened;
+  const { activeSessionId } = useActiveSession();
+  const { queued } = useQueuedPrompts();
+  const { working } = useSessionActivity();
   const props = reactive<Record<string, unknown>>({ supportsReplyFeedback: false, status, conversationWidth: 900, ...options.props });
   const handle = ref<PaneHandle | null>(null);
+  registerSendFlowHost({ composer: () => handle.value } as unknown as SendFlowHost);
   const shell = defineComponent({
     render: () => [
       h(ConversationPane as never, {
         ref: handle,
-        sessionId: client.activeSessionId.value ?? undefined,
-        queued: client.queued.value,
-        working: client.working.value,
+        sessionId: activeSessionId.value ?? undefined,
+        queued: queued.value,
+        working: working.value,
         ...props,
         ...options.on,
       }),

@@ -2,12 +2,22 @@ import type { TextAttributes } from "../colors.ts";
 import { getCapabilities, MAX_HYPERLINK_URL_LENGTH } from "../terminal-image.ts";
 import { graphemesOf, graphemeWidth, normalizeTerminalOutput, THAI_LAO_AM_REGEX } from "../utils.ts";
 import type { ParsedLine } from "./ansi-line.ts";
-import { backgroundOver, CellAttr, CONTINUATION, cellColor, SPACE } from "./cell-buffer.ts";
+import {
+	backgroundOver,
+	CellAttr,
+	CONTINUATION,
+	cellColor,
+	mixTableGeneration,
+	refersToMix,
+	SPACE,
+	TRANSPARENT,
+} from "./cell-buffer.ts";
 import {
 	type BoxStyle,
 	boxAround,
 	type CanvasHooks,
 	type CharStyle,
+	type Cursor,
 	dropLostFocus,
 	Element,
 	hooksSymbol,
@@ -19,6 +29,7 @@ import {
 	type Rect,
 	rootOf,
 	type SpanStyle,
+	selectableWithin,
 	styleChangedSymbol,
 	type TextBlockStyle,
 } from "./element.ts";
@@ -31,7 +42,9 @@ interface RunStyle {
 	readonly bg: number;
 	readonly attrs: number;
 	readonly link: string;
+	readonly href: string;
 	readonly userSelect: BoxStyle["userSelect"];
+	readonly cursor: Cursor | undefined;
 }
 
 // A class rather than an object literal: V8 shares hidden classes between literals that have as many properties and
@@ -72,6 +85,7 @@ class BlockContent implements CanvasHooks {
 	runs: readonly StyleRun[] = NO_RUNS;
 	fill = 0;
 	hasThaiLaoAm = false;
+	mixGeneration: number | undefined = undefined;
 	layout: TextLayout | undefined = undefined;
 	laidOutIn = NO_FRAME;
 	previouslyLaidOutIn = NO_FRAME;
@@ -83,12 +97,15 @@ class BlockContent implements CanvasHooks {
 
 	measureWidth(width: number): number {
 		// The widest logical line is the same at every width, so the text is not wrapped again at this one.
-		return layOut(this, this.layout?.width ?? width).maxHardLineWidth;
+		const layout = layOut(this, this.layout?.width ?? width);
+		const clamp = lineClampOf(this.block);
+		if (clamp === undefined) return layout.maxHardLineWidth;
+		const { widest, last, more } = layout.firstHardLines(clamp);
+		return more ? Math.max(widest, last + 1) : widest;
 	}
 
 	measureHeight(width: number): number {
-		const layout = layOut(this, width);
-		return layout.text === "" ? 0 : layout.lines.length;
+		return shownRows(this.block, layOut(this, width));
 	}
 
 	paint(context: PaintContext): void {
@@ -97,7 +114,7 @@ class BlockContent implements CanvasHooks {
 	}
 }
 
-const UNSTYLED: RunStyle = { fg: 0, bg: 0, attrs: 0, link: "", userSelect: undefined };
+const UNSTYLED: RunStyle = { fg: 0, bg: 0, attrs: 0, link: "", href: "", userSelect: undefined, cursor: undefined };
 
 export const TEXT_ATTRIBUTES: readonly (readonly [keyof TextAttributes, number])[] = [
 	["bold", CellAttr.Bold],
@@ -113,7 +130,7 @@ export const TAB_WIDTH = 3;
 
 function resolveStyle(
 	outer: RunStyle,
-	style: CharStyle & Pick<BoxStyle, "userSelect">,
+	style: CharStyle & Pick<BoxStyle, "userSelect" | "cursor">,
 	href: string | undefined,
 ): RunStyle {
 	let attrs = outer.attrs;
@@ -125,17 +142,21 @@ function resolveStyle(
 	const bg =
 		style.backgroundColor === undefined ? outer.bg : backgroundOver(cellColor(style.backgroundColor), outer.bg);
 	const link = href ? linkOpening(href) : outer.link;
+	const url = href || outer.href;
 	const userSelect = style.userSelect ?? outer.userSelect;
+	const cursor = href ? (style.cursor ?? "auto") : (style.cursor ?? outer.cursor);
 	if (
 		fg === outer.fg &&
 		bg === outer.bg &&
 		attrs === outer.attrs &&
 		link === outer.link &&
-		userSelect === outer.userSelect
+		url === outer.href &&
+		userSelect === outer.userSelect &&
+		cursor === outer.cursor
 	) {
 		return outer;
 	}
-	return { fg, bg, attrs, link, userSelect };
+	return { fg, bg, attrs, link, href: url, userSelect, cursor };
 }
 
 function linkOpening(url: string): string {
@@ -163,6 +184,10 @@ function flatten(content: BlockContent): void {
 	content.renderedText = text;
 	content.runs = runs;
 	content.fill = base.bg;
+	content.mixGeneration =
+		refersToMix(base.bg) || runs.some(({ style }) => refersToMix(style.fg) || refersToMix(style.bg))
+			? mixTableGeneration()
+			: undefined;
 	content.hasThaiLaoAm = THAI_LAO_AM_REGEX.test(text);
 	content.stale = false;
 }
@@ -269,7 +294,9 @@ const NO_WRAP = 0x3fffffff;
 
 function layOut(content: BlockContent, width: number): TextLayout {
 	const built = content.layout === undefined;
-	if (content.stale) flatten(content);
+	if (content.stale || (content.mixGeneration !== undefined && content.mixGeneration !== mixTableGeneration())) {
+		flatten(content);
+	}
 	const wrapWidth = content.block[layoutSymbol].style.textWrap === "nowrap" ? NO_WRAP : width;
 	if (content.layout) content.layout.update(content.renderedText, wrapWidth);
 	else content.layout = new TextLayout(content.renderedText, wrapWidth);
@@ -295,7 +322,7 @@ function runIndexAt(runs: readonly StyleRun[], offset: number): number {
 	return low;
 }
 
-function blockAround(node: TextBlock | Span): TextBlock | undefined {
+export function blockAround(node: TextBlock | Span): TextBlock | undefined {
 	let element: Element | null = node;
 	while (element instanceof Span) element = element.parent;
 	return element instanceof TextBlock ? element : undefined;
@@ -444,6 +471,7 @@ class RowCells implements ParsedLine {
 	bg = new Uint32Array(0);
 	attrs = new Uint8Array(0);
 	readonly links: string[] = [];
+	readonly hrefs: string[] = [];
 	readonly cursorColumn = null;
 
 	reserve(width: number): void {
@@ -454,50 +482,106 @@ class RowCells implements ParsedLine {
 		this.attrs = new Uint8Array(size);
 	}
 
-	set(x: number, char: string, fg: number, bg: number, attrs: number, link: string): void {
+	set(x: number, char: string, fg: number, bg: number, attrs: number, link: string, href: string): void {
 		this.chars[x] = char;
 		this.fg[x] = fg;
-		this.bg[x] = bg;
+		this.bg[x] = bg === 0 ? TRANSPARENT : bg;
 		this.attrs[x] = attrs;
 		this.links[x] = link;
+		this.hrefs[x] = href;
 	}
 
 	setGrapheme(x: number, grapheme: string, width: number, style: RunStyle): void {
-		this.set(x, grapheme, style.fg, style.bg, style.attrs, style.link);
-		for (let cell = 1; cell < width; cell++) this.set(x + cell, CONTINUATION, style.fg, style.bg, style.attrs, style.link);
+		const { fg, bg, attrs, link, href } = style;
+		this.set(x, grapheme, fg, bg, attrs, link, href);
+		for (let cell = 1; cell < width; cell++) this.set(x + cell, CONTINUATION, fg, bg, attrs, link, href);
 	}
 }
 
 const row = new RowCells();
 const unitStrings: string[] = [];
 
+function lineClampOf(block: TextBlock): number | undefined {
+	const clamp = block[layoutSymbol].style.lineClamp;
+	return clamp === undefined || clamp < 1 ? undefined : Math.floor(clamp);
+}
+
+function shownRows(block: TextBlock, layout: TextLayout): number {
+	const rows = layout.text === "" ? 0 : layout.lines.length;
+	const clamp = lineClampOf(block);
+	return clamp === undefined ? rows : Math.min(rows, clamp);
+}
+
+/** The ellipsis that ends a row where the row cuts its text. */
+export interface RowEllipsis {
+	/** The column it takes, right after the graphemes the row still shows. */
+	readonly column: number;
+	/** The offset of the first grapheme it hides, or the end of its row where it only hides the rows after it. */
+	readonly cut: number;
+	/** The end of the text it stands for: the end of its row, or of the whole text where it ends a lineClamp. */
+	readonly end: number;
+	/**
+	 * The offset of the text it belongs to, which gives it its style and the pointer events over it. As in Chrome, that
+	 * is the last thing its row shows: the line break that ends the row where the row keeps all its text, otherwise the
+	 * last grapheme the row shows, or the first one it hides where it shows none.
+	 */
+	readonly owner: number;
+}
+
+/**
+ * The ellipsis of a row: a row cut at the right edge with textOverflow "ellipsis" has one, and so does the last row a
+ * lineClamp shows when more text follows. It takes the column after the graphemes that fit in front of it, and the
+ * rest of the row does not show.
+ */
+export function rowEllipsis(
+	block: TextBlock,
+	layout: TextLayout,
+	line: number,
+	width: number,
+): RowEllipsis | undefined {
+	const row = layout.lines[line]!;
+	const shown = shownRows(block, layout);
+	const endsClamp = line === shown - 1 && shown < layout.lines.length;
+	if (!endsClamp && !(block[layoutSymbol].style.textOverflow === "ellipsis" && row.width > width)) return undefined;
+	const room = Math.min(row.width, width - 1);
+	let column = 0;
+	let last: number | undefined;
+	let index = layout.graphemeIndexAt(row.start);
+	for (; layout.graphemeStart(index) < row.end; index++) {
+		const cells = layout.graphemeWidth(index);
+		if (cells === 0) continue;
+		if (column + cells > room) break;
+		last = layout.graphemeStart(index);
+		column += cells;
+	}
+	const cut = Math.min(layout.graphemeStart(index), row.end);
+	const owner = cut === row.end && row.hardBreak ? row.end : (last ?? cut);
+	return { column, cut, end: endsClamp ? layout.text.length : row.end, owner };
+}
+
 function paintText(content: BlockContent, layout: TextLayout, context: PaintContext): void {
-	const { renderedText: text, runs, fill } = content;
+	const { renderedText: text, runs, fill, block } = content;
 	const lines = text === "" ? [] : layout.lines;
+	const shown = shownRows(block, layout);
 	const { visible } = context;
 	const end = visible.y + visible.height;
-	const ellipsis = content.block[layoutSymbol].style.textOverflow === "ellipsis";
-	for (let y = visible.y; y < (fill === 0 ? Math.min(end, lines.length) : end); y++) {
-		const line = lines[y];
+	for (let y = visible.y; y < (fill === 0 ? Math.min(end, shown) : end); y++) {
+		const line = y < shown ? lines[y] : undefined;
 		row.reserve(Math.max(line?.width ?? 0, context.width));
 		let x = 0;
 		if (line) {
-			const cut = ellipsis && line.width > context.width ? context.width - 1 : Number.POSITIVE_INFINITY;
+			const ellipsis = rowEllipsis(block, layout, y, context.width);
+			const shownEnd = ellipsis?.cut ?? line.end;
 			let runIndex = runIndexAt(runs, line.start);
 			let style = runs[runIndex]!.style;
 			let nextRun = runs[runIndex + 1]?.start ?? text.length;
-			for (let index = layout.graphemeIndexAt(line.start); layout.graphemeStart(index) < line.end; index++) {
+			for (let index = layout.graphemeIndexAt(line.start); layout.graphemeStart(index) < shownEnd; index++) {
 				const width = layout.graphemeWidth(index);
 				if (width === 0) continue;
 				const start = layout.graphemeStart(index);
 				while (start >= nextRun) {
 					style = runs[++runIndex]!.style;
 					nextRun = runs[runIndex + 1]?.start ?? text.length;
-				}
-				if (x + (text.charCodeAt(start) === TAB ? TAB_WIDTH : width) > cut) {
-					if (cut >= 0) row.setGrapheme(x, "…", 1, style);
-					x += 1;
-					break;
 				}
 				const length = layout.graphemeEnd(index) - start;
 				const code = text.charCodeAt(start);
@@ -510,9 +594,15 @@ function paintText(content: BlockContent, layout: TextLayout, context: PaintCont
 				}
 				x += width;
 			}
+			if (ellipsis) {
+				if (ellipsis.column < context.width) {
+					row.setGrapheme(x, "…", 1, runs[runIndexAt(runs, ellipsis.owner)]!.style);
+				}
+				x += 1;
+			}
 		}
 		row.width = fill === 0 ? x : Math.max(x, context.width);
-		for (let cell = x; cell < row.width; cell++) row.set(cell, SPACE, 0, fill, 0, "");
+		for (let cell = x; cell < row.width; cell++) row.set(cell, SPACE, 0, fill, 0, "", "");
 		context.writeLine(row, 0, y);
 	}
 }
@@ -526,11 +616,14 @@ function paintDecomposed(grapheme: string, x: number, style: RunStyle): void {
 	}
 }
 
-/** One rect for each row the text between two rendered offsets takes, from the text's top left corner. */
-function textRects(layout: TextLayout, start: number, end: number): Rect[] {
+/**
+ * One rect for each of the first `rows` rows the text between two rendered offsets takes, from the text's top left
+ * corner.
+ */
+function textRects(layout: TextLayout, start: number, end: number, rows: number): Rect[] {
 	const { lines } = layout;
 	const rects: Rect[] = [];
-	for (let line = layout.lineIndexAt(start); line < lines.length && lines[line]!.start < end; line++) {
+	for (let line = layout.lineIndexAt(start); line < rows && lines[line]!.start < end; line++) {
 		const { start: lineStart, end: lineEnd } = lines[line]!;
 		let left = -1;
 		let right = 0;
@@ -549,13 +642,61 @@ function textRects(layout: TextLayout, start: number, end: number): Rect[] {
 	return rects;
 }
 
+/**
+ * The offset of the text a block shows at a cell: the grapheme painted there, or the text the ellipsis there belongs
+ * to. Undefined for a cell that shows no text: past its row, in a row a lineClamp hides, or under a grapheme the right
+ * edge cuts.
+ */
+function offsetPaintedAt(
+	block: TextBlock,
+	layout: TextLayout,
+	width: number,
+	column: number,
+	line: number,
+): number | undefined {
+	if (line < 0 || line >= shownRows(block, layout) || column < 0 || column >= width) return undefined;
+	const ellipsis = rowEllipsis(block, layout, line, width);
+	if (ellipsis && column >= ellipsis.column) return column === ellipsis.column ? ellipsis.owner : undefined;
+	const row = layout.lines[line]!;
+	let x = 0;
+	for (let index = layout.graphemeIndexAt(row.start); layout.graphemeStart(index) < row.end; index++) {
+		const cells = layout.graphemeWidth(index);
+		if (cells === 0) continue;
+		if (x + cells > width) return undefined;
+		if (column < x + cells) return layout.graphemeStart(index);
+		x += cells;
+	}
+	return undefined;
+}
+
+function spanContaining(container: TextBlock | Span, offset: number): Span | undefined {
+	for (const span of childrenOf(container)) {
+		const { renderedStart, renderedEnd } = span[contentSymbol];
+		if (offset >= renderedStart && offset < renderedEnd) return spanContaining(span, offset) ?? span;
+	}
+	return undefined;
+}
+
+export function spanAt(block: TextBlock, column: number, lineIndex: number): Span | undefined {
+	if (childrenOf(block).length === 0) return undefined;
+	const content = block[contentSymbol];
+	const width = Math.max(1, block[layoutSymbol].rect.width);
+	const offset = withTemporaryText(() => offsetPaintedAt(block, layOut(content, width), width, column, lineIndex));
+	return offset === undefined ? undefined : spanContaining(block, offset);
+}
+
 export interface SelectableText {
+	readonly block: TextBlock;
 	readonly layout: TextLayout;
+	readonly width: number;
 	readonly ranges: readonly number[];
+	/** The rows the block shows: those of its layout, or as many as its lineClamp. */
+	readonly rows: number;
 }
 
 export function selectableText(block: TextBlock, selectable: boolean): SelectableText {
-	const layout = layOut(block[contentSymbol], Math.max(1, block[layoutSymbol].rect.width));
+	const width = Math.max(1, block[layoutSymbol].rect.width);
+	const layout = layOut(block[contentSymbol], width);
 	const { runs, renderedText } = block[contentSymbol];
 	const ranges: number[] = [];
 	for (let index = 0; index < runs.length; index++) {
@@ -565,19 +706,40 @@ export function selectableText(block: TextBlock, selectable: boolean): Selectabl
 		if (ranges.at(-1) === start) ranges[ranges.length - 1] = end;
 		else ranges.push(start, end);
 	}
-	return { layout, ranges };
+	return { block, layout, width, ranges, rows: shownRows(block, layout) };
 }
 
 export function isTextSelectable(block: TextBlock, renderedOffset: number): boolean {
 	const content = block[contentSymbol];
 	if (content.stale) flatten(content);
 	const own = content.runs[runIndexAt(content.runs, renderedOffset)]?.style.userSelect;
-	if (own !== undefined) return own !== "none";
-	for (let parent = block.parent; parent; parent = parent.parent) {
-		const inherited = parent[layoutSymbol].style.userSelect;
-		if (inherited !== undefined) return inherited !== "none";
-	}
-	return true;
+	return own !== undefined ? own !== "none" : selectableWithin(block.parent);
+}
+
+export interface TextHit {
+	readonly onText: boolean;
+	readonly cursor: Cursor | undefined;
+	readonly hasLink: boolean;
+	readonly selectable: boolean;
+}
+
+const OFF_TEXT: TextHit = { onText: false, cursor: undefined, hasLink: false, selectable: false };
+
+export function textCursorAt(block: TextBlock, localX: number, localY: number): TextHit {
+	const { width } = block.getBoundingClientRect();
+	if (width <= 0) return OFF_TEXT;
+	return withTemporaryText(() => {
+		const content = block[contentSymbol];
+		const offset = offsetPaintedAt(block, layOut(content, width), width, localX, localY);
+		return offset === undefined ? OFF_TEXT : hitAt(content, offset, block);
+	});
+}
+
+function hitAt(content: BlockContent, offset: number, block: TextBlock): TextHit {
+	const run = content.runs[runIndexAt(content.runs, offset)]?.style;
+	if (!run) return OFF_TEXT;
+	const selectable = run.userSelect !== undefined ? run.userSelect !== "none" : selectableWithin(block.parent);
+	return { onText: true, cursor: run.cursor, hasLink: run.href !== "", selectable };
 }
 
 /**
@@ -625,7 +787,10 @@ export class TextBlock extends Element {
 	}
 }
 
-/** A stretch of text inside a TextBlock. With an href it is a link, as <a href> is. */
+/**
+ * A stretch of text inside a TextBlock. With an href it is a link, as <a href> is. Pointer events over its text go to
+ * it, as to an inline element in a browser.
+ */
 export class Span extends Element {
 	declare readonly style: SpanStyle;
 	/** @internal */
@@ -703,7 +868,7 @@ export class Span extends Element {
 		const rects = withTemporaryText(() => {
 			const layout = layOut(content, width);
 			const { renderedStart, renderedEnd } = this[contentSymbol];
-			return textRects(layout, renderedStart, renderedEnd);
+			return textRects(layout, renderedStart, renderedEnd, shownRows(block, layout));
 		});
 		return rects.map((rect) => ({ ...rect, x: x + rect.x, y: y + rect.y }));
 	}

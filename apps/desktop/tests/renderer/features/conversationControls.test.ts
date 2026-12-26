@@ -3,15 +3,18 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 
 vi.mock('../../../src/renderer/markdown', () => import('./helpers/plainMarkdown'));
 
+import { usePromptPipeline } from '../../../src/renderer/client/composables/usePromptPipeline';
+import { useSessionSelection } from '../../../src/renderer/client/composables/useSessionSelection';
+import { useWorkspaceNavigation } from '../../../src/renderer/client/composables/useWorkspaceNavigation';
 import { OpenInServiceKey } from '../../../src/renderer/client/contracts';
 import { approvalsStore, sessionsStore } from '../../../src/renderer/client/stores';
 import { liveComposerEditorFor } from '../../../src/renderer/editor/runtime';
-import { setContextInspectorEnabled } from '../../../src/renderer/core/composables';
-import { composerSessionScope } from '../../../src/renderer/core/lib';
+import { setContextInspectorEnabled, useSidebarTabs } from '../../../src/renderer/core/composables';
+import { composerSessionScope, parseSessionIdOrLink } from '../../../src/renderer/core/lib';
 import { openDialogCount } from '../../../src/renderer/ui';
 import type { AppApprovalRequest, AppGoal } from '../../../src/renderer/core/api';
 import { cleanup, containing, getByRole, msg, nextMillisecond, pointerDown, press, queryByRole, screen, settle, textOf } from './helpers/dom';
-import { addSession, appSessionOf, eventually, exchange, openConversation, reply, restoreLayout, stackMessages, stubBrowser, turnOf, userMessage } from './helpers/conversationRig';
+import { addSession, appSessionOf, eventually, exchange, openConversation, reply, restoreLayout, stackMessages, stubBrowser, turnOf, userMessage, watchContinue, watchInterrupt, watchSubmit } from './helpers/conversationRig';
 
 const talk = [exchange(0, 'Which port does it use?', 'It listens on 8080.')];
 const composer = (): HTMLElement => document.querySelector<HTMLElement>('[contenteditable="true"]')!;
@@ -166,6 +169,46 @@ describe('the options of a conversation', () => {
     await choose('header.archiveSession');
     await eventually(() => expect(archiveSession.mock.calls).toEqual([[rig.sessionId]]));
     await eventually(() => expect(sessionsStore().activeSessionId).not.toBe(rig.sessionId));
+  });
+
+  it('fork and export exactly this conversation', async () => {
+    const forkSession = vi.fn(async (_id: string) => appSessionOf('forked'));
+    const exportSession = vi.fn(async (_id: string) => ({ blob: new Blob(['zip']), fileName: 'conversation.zip' }));
+    const saved: string[] = [];
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:export', revokeObjectURL: () => {} }));
+    const save = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { saved.push(this.download); });
+    onTestFinished(() => save.mockRestore());
+    const rig = await openConversation({ turns: talk, api: { forkSession, exportSession } as never });
+    await openOptions();
+    menuItem(msg('header.exportSession')).click();
+    await eventually(() => expect(saved).toEqual(['conversation.zip']));
+    expect(exportSession.mock.calls.map(([id]) => id)).toEqual([rig.sessionId]);
+    await eventually(() => expect(screen.queryByRole('menuitem', { name: msg('header.forkSession') })).toBeNull());
+    await openOptions();
+    menuItem(msg('header.forkSession')).click();
+    await eventually(() => expect(forkSession.mock.calls.map(([id]) => id)).toEqual([rig.sessionId]));
+  });
+
+  it('copy a link to this conversation where the application can open one', async () => {
+    vi.stubGlobal('kimiDesktop', { sessionLinksSupported: true });
+    const rig = await openConversation({ turns: talk });
+    await openOptions();
+    menuItem(msg('header.copySessionLink')).click();
+    await eventually(() => expect(menuItem(msg('header.copied'))).toBeInstanceOf(HTMLElement));
+    expect(writeText.mock.calls.map(([text]) => parseSessionIdOrLink(text))).toEqual([rig.sessionId]);
+    expect(writeText.mock.calls[0]![0]).not.toBe(rig.sessionId);
+  });
+
+  it('reopen a conversation that was marked as done', async () => {
+    useSidebarTabs().setSidebarTabs(true);
+    onTestFinished(() => useSidebarTabs().setSidebarTabs(false));
+    const restoreSession = vi.fn(async (id: string) => appSessionOf(id));
+    const rig = await openConversation({ turns: talk, session: { archived: true }, api: { restoreSession } });
+    await openOptions();
+    menuItem(msg('header.reopenSession')).click();
+    await eventually(() => expect(restoreSession.mock.calls).toEqual([[rig.sessionId]]));
+    await eventually(() => expect(screen.queryByRole('menu')).toBeNull());
+    await eventually(() => expect(sessionsStore().sessions.find(({ id }) => id === rig.sessionId)?.archived).toBeFalsy());
   });
 
   it('leave out what an archived conversation cannot do', async () => {
@@ -555,8 +598,8 @@ describe('writing from outside the composer', () => {
   });
 
   it('sends what was written with Enter', async () => {
-    const onSubmit = vi.fn();
-    const rig = await openConversation({ turns: talk, on: { onSubmit } });
+    const onSubmit = watchSubmit();
+    const rig = await openConversation({ turns: talk });
     rig.pane.fillComposerDraft('Run the tests');
     await settle();
     press(composer(), 'Enter');
@@ -565,8 +608,8 @@ describe('writing from outside the composer', () => {
   });
 
   it('keeps a file added to an earlier question that was called back with the arrow keys', async () => {
-    const onSubmit = vi.fn();
-    const rig = await openConversation({ turns: talk, on: { onSubmit } });
+    const onSubmit = watchSubmit();
+    const rig = await openConversation({ turns: talk });
     rig.pane.fillComposerDraft('Run the tests');
     await settle();
     press(composer(), 'Enter');
@@ -586,9 +629,9 @@ describe('writing from outside the composer', () => {
   });
 
   it('is not sent, and not lost, while the project is not trusted', async () => {
-    const onSubmit = vi.fn();
+    const onSubmit = watchSubmit();
     const getWorkspaceTrust = vi.fn(async () => ({ trusted: false }));
-    const rig = await openConversation({ turns: talk, on: { onSubmit }, session: { workspaceId: 'workspace-2', cwd: '/elsewhere' }, api: { getWorkspaceTrust } });
+    const rig = await openConversation({ turns: talk, session: { workspaceId: 'workspace-2', cwd: '/elsewhere' }, api: { getWorkspaceTrust } });
     await eventually(() => expect(getWorkspaceTrust).toHaveBeenCalled());
     await settle();
     rig.pane.fillComposerDraft('Run the tests');
@@ -662,8 +705,8 @@ describe('choosing the project of a new conversation', () => {
 describe('stopping a running reply with Escape', () => {
   const again = () => screen.queryByRole('button', { name: msg('composer.interruptConfirm') }) !== null;
   const start = async () => {
-    const onInterrupt = vi.fn();
-    const rig = await openConversation({ turns: talk, on: { onInterrupt } });
+    const onInterrupt = watchInterrupt();
+    const rig = await openConversation({ turns: talk });
     rig.startTurn(1, [userMessage('u1', 'Move it to 9090')]);
     await settle();
     return { rig, onInterrupt };
@@ -732,8 +775,8 @@ describe('stopping a running reply with Escape', () => {
 describe('a reply that broke off', () => {
   const resume = () => screen.queryByRole('button', { name: containing(msg('conversation.turnFailedResume')) });
   const breakOff = async (options: Parameters<typeof openConversation>[0] = {}) => {
-    const onContinue = vi.fn();
-    const rig = await openConversation({ turns: talk, on: { onContinue }, ...options });
+    const onContinue = watchContinue();
+    const rig = await openConversation({ turns: talk, ...options });
     rig.startTurn(1, [userMessage('u1', 'Move it to 9090'), reply('a1', 'Moving')]);
     rig.endTurn(1, 'failed');
     await eventually(() => expect(resume()).not.toBeNull());
@@ -777,9 +820,9 @@ describe('moving to another conversation', () => {
     { on: 'a desktop', mobile: false, ready: true },
     { on: 'a phone, where the keyboard would cover it', mobile: true, ready: false },
   ])('has the composer ready for typing: $ready on $on', async ({ mobile, ready }) => {
-    const rig = await openConversation({ turns: talk, props: { mobile } });
+    await openConversation({ turns: talk, props: { mobile } });
     composer().blur();
-    await rig.client.selectSession(addSession([exchange(0, 'Which host?', 'It runs on localhost.')]));
+    await useSessionSelection().selectSession(addSession([exchange(0, 'Which host?', 'It runs on localhost.')]));
     await eventually(() => expect(document.body.textContent).toContain('It runs on localhost.'));
     await settle();
     expect(document.activeElement === composer()).toBe(ready);
@@ -791,10 +834,11 @@ describe('moving to another conversation', () => {
       accept = () => resolve({ promptId: 'p1' });
     }));
     const created = addSession([]);
-    const rig = await openConversation({ turns: talk, api: { submitPrompt, createSession: async () => appSessionOf(created), updateSession: async () => appSessionOf(created) } as never });
-    rig.client.openWorkspaceDraft('workspace-1');
+    await openConversation({ turns: talk, api: { submitPrompt, createSession: async () => appSessionOf(created), updateSession: async () => appSessionOf(created) } as never });
+    useWorkspaceNavigation().openWorkspaceDraft('workspace-1');
     await settle();
-    const started = rig.client.startSessionAndSendPrompt('workspace-1', rig.client.createPromptEnvelope({ text: 'Move it to 9090' }));
+    const { startSessionAndSendPrompt, createPromptEnvelope } = usePromptPipeline();
+    const started = startSessionAndSendPrompt('workspace-1', createPromptEnvelope({ text: 'Move it to 9090' }));
     await eventually(() => expect(submitPrompt).toHaveBeenCalledTimes(1));
     await settle();
     const field = () => document.querySelector<HTMLElement>('[data-composer-input], .ProseMirror')!;

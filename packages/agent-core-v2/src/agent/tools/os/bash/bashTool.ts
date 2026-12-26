@@ -39,10 +39,12 @@ import {
 import { ToolOutputAccumulator } from '#/tool/output-accumulator';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
+import { Emitter, Event } from '#/_base/event';
 import { renderPrompt } from '#/_base/utils/render-prompt';
 import { sliceOnCodePointBoundary } from '@moonshot-ai/core/utils/code-points';
 import { isAbortError, userCancellationReason } from '#/_base/utils/abort';
 import bashDescriptionTemplate from './bash.md?raw';
+import { trackCommandStop } from './commandStops';
 import {
   BASH_INTERRUPTED_BY_USER,
   type BashInput,
@@ -141,7 +143,7 @@ export class BashTool implements IBashTool {
           language: 'bash',
         },
         approvalRule: literalRulePattern(this.name, args.command),
-        matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.command),
+        matchesRule: (ruleArgs, decision) => matchesGlobRuleSubject(ruleArgs, args.command, decision),
         stop: ({ abandon }) => {
           abandon(failedToolReturn('Aborted before command started'));
         },
@@ -242,6 +244,11 @@ export class BashTool implements IBashTool {
       stopWhileStarting = context;
     };
     let detached = startsInBackground;
+    const detachedChanged = new Emitter<void>();
+    const markDetached = (): void => {
+      detached = true;
+      detachedChanged.fire();
+    };
     // Only a command that writes straight to its output file can outlive this process.
     const keepsRunning = (): boolean =>
       detached && proc.outputFile !== undefined && resolveAgentTaskConfig(this.config)?.keepAliveOnExit === true;
@@ -249,12 +256,17 @@ export class BashTool implements IBashTool {
       (reason === CLOSED || reason instanceof SessionClosedError) && keepsRunning();
     let proc: IHostProcess;
     try {
+      proc = await this.spawn(lease.environment.process!, view, args.cwd, command, candidateOutputFile);
       proc = lease.track(
-        await this.spawn(lease.environment.process!, view, args.cwd, command, candidateOutputFile),
+        proc,
         this.ctx.sessionId,
         {
           endLeftovers: resolveAgentTaskConfig(this.config)?.keepAliveOnExit !== true,
           keepOnExit: keepsRunning,
+          onDidChangeKeepOnExit: Event.any(
+            detachedChanged.event,
+            Event.map(this.config.onDidSectionChange, () => undefined),
+          ),
         },
       );
     } catch (error) {
@@ -303,12 +315,17 @@ export class BashTool implements IBashTool {
       }, OUTPUT_FILE_SIZE_CHECK_MS);
       sizeHandle.unref?.();
     }
+    let markEnded = (): void => {};
+    const ended = new Promise<void>((resolve) => {
+      markEnded = resolve;
+    });
     const forceStop = async (): Promise<void> => {
       try {
         if (proc.exitCode === null) await proc.kill('SIGKILL');
       } finally {
         await disposeProcess(proc);
         lease.dispose();
+        markEnded();
       }
     };
     const setFields = (status: 'running' | 'completed' | 'failed' | 'timed_out' | 'killed', exitCode: number | null): void => {
@@ -335,7 +352,7 @@ export class BashTool implements IBashTool {
         timeoutHandle = undefined;
         if (!detached) {
           detachScenario = 'foreground_detached';
-          detached = true;
+          markDetached();
           unfollow?.();
           const started = this.backgroundStartedResult(taskId, proc, description, {
             title: 'Command timed out and moved to background',
@@ -347,6 +364,7 @@ export class BashTool implements IBashTool {
         }
         timedOut = true;
         stopReason = 'Timed out';
+        trackCommandStop(ended);
         void proc.kill('SIGTERM').catch(() => {});
         const graceMs = resolveAgentTaskConfig(this.config)?.killGracePeriodMs ?? 5_000;
         forceHandle = setTimeout(() => {
@@ -357,7 +375,7 @@ export class BashTool implements IBashTool {
       timeoutHandle.unref?.();
     };
     const requestDetach = (output: string, scenario: 'background_started' | 'foreground_detached' | 'foreground_detached_by_user', brief?: string): void => {
-      detached = true;
+      markDetached();
       unfollow?.();
       detachScenario = scenario === 'background_started' ? 'foreground_detached_by_user' : scenario;
       ctx.detach(output, {
@@ -368,7 +386,7 @@ export class BashTool implements IBashTool {
     };
     ctx.onDetach(() => {
       if (!detached) armTimeout(this.detachTimeoutMs());
-      detached = true;
+      markDetached();
       unfollow?.();
       const started = this.backgroundStartedResult(
         taskId,
@@ -418,6 +436,7 @@ export class BashTool implements IBashTool {
       if (typeof reason === 'string') stopReason = reason;
       else if (isAbortError(reason)) stopReason = userCancellationReason().message;
       else if (reason instanceof Error) stopReason = reason.message;
+      trackCommandStop(ended);
       void proc.kill('SIGTERM').catch(() => {});
       const graceMs = resolveAgentTaskConfig(this.config)?.killGracePeriodMs ?? 5_000;
       forceHandle = setTimeout(() => {
@@ -483,6 +502,7 @@ export class BashTool implements IBashTool {
       if (sizeHandle !== undefined) clearInterval(sizeHandle);
       if (timeoutHandle !== undefined) clearTimeout(timeoutHandle);
       if (forceHandle !== undefined) clearTimeout(forceHandle);
+      markEnded();
     }
   }
 
