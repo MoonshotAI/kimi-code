@@ -1372,11 +1372,17 @@ class LoopActor implements Loop {
       if (this.mailbox.hasNotify) return { type: 'done', cause: { by: 'loop', reason: 'notify' } };
       return;
     }
+    const prepended: Message[] = [];
     const run = await (async (): Promise<TurnStartingRun> => {
       try {
         return await runTurnStarting(
           this.hook,
-          { turnId: state.id, trigger: state.trigger, pending: turn.pending },
+          {
+            turnId: state.id,
+            trigger: state.trigger,
+            pending: turn.pending,
+            ...(state.promptOnly ? {} : { prepend: (message: Message) => { prepended.push(message); } }),
+          },
           ctx.signal,
         );
       } catch (error) {
@@ -1385,6 +1391,12 @@ class LoopActor implements Loop {
     })();
     if (this.turn !== turn || ctx.signal.aborted) return;
     this.transition(() => {
+      if (run.blocked === undefined && prepended.length > 0) {
+        turn.pending = [
+          ...prepended.map((message) => ({ kind: 'remind' as const, message })),
+          ...turn.pending,
+        ];
+      }
       const reports = hookFailureReports('turn.starting', run.failures);
       turn.pending.push(...reports.map(({ message }) => ({ kind: 'notify' as const, message })));
       this.report('turn.starting', turn, state.step, reports, false);
