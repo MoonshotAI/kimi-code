@@ -1,7 +1,11 @@
 import {
+  getLiveSessionById,
+  IAgentLifecycleService,
+  IAgentPermissionModeService,
   IConfigService,
   IManagedPolicyService,
   IProviderCatalogService,
+  MAIN_AGENT_ID,
   modelPolicyViolation,
   permissionModePolicyViolation,
   requiresStrictThinkingValidation,
@@ -16,6 +20,7 @@ import { resolveThinkingEffortForModel, type ThinkingDefaults } from '@moonshot-
 export interface EngineChoices {
   allowsModel(alias: string): boolean;
   allowsPermission(mode: PermissionMode): boolean;
+  currentPermission(sessionId: string): PermissionMode | undefined;
   startingThinking(alias: string): string | undefined;
 }
 
@@ -47,6 +52,9 @@ export function engineChoices(core: Scope): EngineChoices {
       const honoured = pinned !== undefined && permissionModePolicyViolation(permission, pinned) === undefined ? pinned : undefined;
       return permissionModePolicyViolation(permission, mode, honoured) === undefined;
     },
+    currentPermission: (sessionId) =>
+      getLiveSessionById(core.accessor, sessionId)
+        ?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)?.accessor.get(IAgentPermissionModeService).mode,
     startingThinking: (alias) => {
       const model = modelOf(alias);
       if (model === undefined) return undefined;
