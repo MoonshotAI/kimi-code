@@ -44,10 +44,16 @@ interface FileLock {
   readonly owners: readonly (Identity & { readonly observed: boolean })[];
 }
 
+export interface IdleShells {
+  readonly launch: number;
+  readonly pids: readonly number[];
+}
+
 export interface DesktopCleanup {
   readonly samples: readonly Sample[];
   readonly home: 'retained' | 'removed' | 'failed';
   readonly firstFailure?: FileLock;
+  readonly idleShells?: readonly IdleShells[];
   readonly pending: readonly number[];
 }
 
@@ -63,6 +69,11 @@ function relative(root: string, path: string): string | undefined {
   return part.replaceAll('\\', '/');
 }
 
+export const IDLE_SHELLS_LEFT = 'idle bash left after quit';
+const MAX_IDLE_SHELLS = 2;
+const IDLE_CHECKS = 5;
+const CONSOLE_HOST = /^[a-z]:\\windows\\system32\\conhost\.exe$/i;
+
 const RUNTIME = /^user-data\/windows-bash\/([a-f0-9]{64})\/usr\/bin\/(bash|sh|sleep|tee)\.exe$/i;
 
 export class WindowsDesktop {
@@ -71,12 +82,14 @@ export class WindowsDesktop {
   private readonly known: Identity[] = [];
   private removal: DesktopCleanup['home'] = 'retained';
   private firstFailure: FileLock | undefined;
+  readonly idleShells: IdleShells[] = [];
 
   constructor(
     private readonly root: string,
     private readonly lookup = windowsFileOwners,
     private readonly list = () => listProcesses(4_000),
     private readonly stop: (entries: readonly ProcessEntry[]) => Promise<void> = stopProcesses,
+    private readonly intervalMs = 1_000,
   ) {}
 
   listing(launch: number, phase: Phase, step?: number) {
@@ -99,9 +112,10 @@ export class WindowsDesktop {
     };
   }
 
-  observeExit(launch: number, phase: 'after-exit' | 'after-kill') {
+  observeExit(launch: number, phase: 'after-exit' | 'after-kill', allowIdleShells = false) {
     return {
       onListing: this.listing(launch, phase),
+      ...(allowIdleShells ? { settle: (left: readonly ProcessEntry[]) => this.settleIdleShells(left, launch) } : {}),
       describe: (entry: ProcessEntry) => `pid ${entry.pid} (parent ${entry.parent}, started ${entry.started})`,
     };
   }
@@ -116,7 +130,7 @@ export class WindowsDesktop {
         async () => {
           const table = await this.list();
           this.listing(launch, 'after-exit')(table, []);
-          left = table.filter(entry => entry.executable !== undefined && RUNTIME.test(relative(this.root, entry.executable) ?? ''));
+          left = this.bundled(table);
           return left.length === 0;
         },
         { timeoutMs, intervalMs: 1_000 },
@@ -125,6 +139,7 @@ export class WindowsDesktop {
     } catch (error) {
       if (!(error instanceof WaitTimeoutError) || error.cause !== undefined) throw error;
     }
+    if (await this.settleIdleShells(left, launch)) return undefined;
     const listed = left.map(entry => `- pid ${entry.pid} (parent ${entry.parent}): ${win32.basename(entry.executable ?? '')}`).join('\n');
     try {
       await this.stop(left);
@@ -132,6 +147,44 @@ export class WindowsDesktop {
     } catch (error) {
       return `${left.length} process(es):\n${listed}\n${error instanceof Error ? error.message : String(error)}`;
     }
+  }
+
+  private bundled(table: readonly ProcessEntry[]): readonly ProcessEntry[] {
+    return table.filter(entry => entry.executable !== undefined && RUNTIME.test(relative(this.root, entry.executable) ?? ''));
+  }
+
+  private async exitOnTheirOwn(entries: readonly ProcessEntry[]): Promise<boolean> {
+    let looks = 0;
+    const seen = await until('the programs held by the idle shells to exit', async () => {
+      const table = entries.length === 0 ? [] : await this.list();
+      if (!table.some(entry => entries.some(waited => sameProcess(waited, entry)))) return 'gone';
+      looks += 1;
+      return looks > IDLE_CHECKS && 'running';
+    }, { timeoutMs: TIMEOUTS.server, intervalMs: this.intervalMs });
+    return seen === 'gone';
+  }
+
+  private async settleIdleShells(left: readonly ProcessEntry[], launch: number): Promise<boolean> {
+    const shells = this.bundled(await this.list());
+    if (shells.length === 0 || shells.length > MAX_IDLE_SHELLS || shells.some(entry => win32.basename(entry.executable!).toLowerCase() !== 'bash.exe')) return false;
+    const heldByShells = left.filter(entry => !shells.some(shell => sameProcess(shell, entry)));
+    if (!heldByShells.every(entry => CONSOLE_HOST.test(entry.executable ?? ''))) return false;
+    let looks = 0;
+    const seen = await until('the shells left behind to work, or to stay idle', async () => {
+      const table = await this.list();
+      this.listing(launch, 'after-exit')(table, []);
+      const others = table.filter(entry => !shells.some(shell => sameProcess(shell, entry)));
+      const children = others.some(entry => shells.some(shell => entry.parent === shell.pid && BigInt(entry.started) >= BigInt(shell.started)));
+      const idle = this.bundled(table).every(entry => shells.some(shell => sameProcess(shell, entry) && shell.activity !== undefined && shell.activity === entry.activity));
+      if (children || !idle) return 'working';
+      looks += 1;
+      return looks > IDLE_CHECKS && 'idle';
+    }, { timeoutMs: TIMEOUTS.server, intervalMs: this.intervalMs });
+    if (seen === 'working') return false;
+    await this.stop(shells);
+    if (!(await this.exitOnTheirOwn(heldByShells))) return false;
+    this.idleShells.push({ launch, pids: shells.map(entry => entry.pid) });
+    return true;
   }
 
   async sample(launch: number, phase: Phase, pid?: number, step?: number): Promise<void> {
@@ -216,6 +269,7 @@ export class WindowsDesktop {
     return {
       samples: this.samples, home: this.removal,
       ...(this.firstFailure ? { firstFailure: this.firstFailure } : {}),
+      ...(this.idleShells.length ? { idleShells: this.idleShells } : {}),
       pending: shutdowns.filter(s => s.context === 'pending').map(s => s.launch),
     };
   }

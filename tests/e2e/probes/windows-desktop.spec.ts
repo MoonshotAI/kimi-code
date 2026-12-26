@@ -75,6 +75,79 @@ test('a program of the bundled shell that exits by itself, or was never seen aft
   expect(stopped).toEqual([]);
 });
 
+const idle: ProcessEntry = { ...shell, parent: 4242, activity: '156250 90' };
+const second = { ...idle, pid: 6200 };
+
+async function leftWith(first: readonly ProcessEntry[], later: (check: number) => readonly ProcessEntry[]) {
+  const listingsBeforeSecondLook = 3;
+  let listings = 0;
+  const list = async () => {
+    listings += 1;
+    return listings <= listingsBeforeSecondLook ? first : later(listings - listingsBeforeSecondLook);
+  };
+  const stopped: number[] = [];
+  const tracker = new WindowsDesktop(home, undefined, list, async (entries) => { stopped.push(...entries.map(entry => entry.pid)); }, 1);
+  tracker.observeExit(1, 'after-exit').onListing(first, []);
+  const left = await tracker.leftAfterExit(1, 0);
+  return { left, stopped, idleShells: tracker.report([]).idleShells };
+}
+
+test('up to two idle shells left after the app exits are recorded and stopped, not reported', async () => {
+  expect(await leftWith([idle], () => [idle])).toEqual({ left: undefined, stopped: [5804], idleShells: [{ launch: 1, pids: [5804] }] });
+  expect(await leftWith([idle, second], () => [idle, second])).toEqual({ left: undefined, stopped: [5804, 6200], idleShells: [{ launch: 1, pids: [5804, 6200] }] });
+});
+
+test('an idle shell already known before the app closed is recorded the same way, unless another program is left or shells are held', async () => {
+  const stopped: number[] = [];
+  const tracker = new WindowsDesktop(home, undefined, async () => [idle, second], async (entries) => { stopped.push(...entries.map(entry => entry.pid)); }, 1);
+  const { settle } = tracker.observeExit(1, 'after-exit', true);
+  const program: ProcessEntry = { ...idle, pid: 7100, executable: 'C:\\node\\node.exe' };
+  expect(await settle?.([idle])).toBe(true);
+  expect(tracker.report([]).idleShells).toEqual([{ launch: 1, pids: [5804, 6200] }]);
+  expect(stopped).toEqual([5804, 6200]);
+  const tables = [[idle, program]];
+  const withProgram = new WindowsDesktop(home, undefined, async () => tables.shift() ?? [idle], async () => {}, 1);
+  expect(await withProgram.observeExit(1, 'after-exit', true).settle?.([idle, program])).toBe(false);
+  expect(withProgram.report([]).idleShells).toBeUndefined();
+  expect(tracker.observeExit(1, 'after-exit').settle).toBeUndefined();
+});
+
+for (const [what, afterStop, settled] of [
+  ['exits once the idle shell using it is stopped is part of the same leftover', [], true],
+  ['stays after the idle shell using it is stopped is still reported', ['console'], false],
+] as const) {
+  test(`a console host that ${what}`, async () => {
+    const consoleHost: ProcessEntry = { pid: 7200, parent: 55, started: '123440', command: 'conhost.exe 0x4', executable: 'C:\\Windows\\system32\\conhost.exe', activity: '625000 2313' };
+    let table: ProcessEntry[] = [consoleHost, idle];
+    const tracker = new WindowsDesktop(home, undefined, async () => table, async () => { table = afterStop.map(() => consoleHost); }, 1);
+    const { settle } = tracker.observeExit(1, 'after-exit', true);
+    expect(await settle?.([consoleHost])).toBe(settled);
+    expect(tracker.report([]).idleShells).toEqual(settled ? [{ launch: 1, pids: [5804] }] : undefined);
+    table = [consoleHost];
+    expect(await settle?.([consoleHost])).toBe(false);
+  });
+}
+
+const worked = { ...idle, activity: '312500 90' };
+const own: ProcessEntry = { pid: 7000, parent: idle.pid, started: '123460', command: 'node server.js', executable: 'C:\\node\\node.exe', activity: '0 0' };
+const { activity: _activity, ...unmeasured } = idle;
+
+for (const [what, first, later] of [
+  ['a third idle shell', [idle, second, { ...idle, pid: 6300 }], undefined],
+  ['another program of the bundled shell', [{ ...idle, executable: image.replace('bash.exe', 'sleep.exe') }], undefined],
+  ['a shell that used the processor', [idle], (check: number) => [check === 5 ? worked : idle]],
+  ['a shell that wrote a file without measurable processor time', [idle], (check: number) => [check === 5 ? { ...idle, activity: '156250 91' } : idle]],
+  ['a shell that started a program of its own', [idle], (check: number) => (check === 3 ? [idle, own] : [idle])],
+  ['a shell replaced by another one', [idle], () => [{ ...idle, pid: 6400 }]],
+  ['a shell whose activity is unknown', [unmeasured], undefined],
+] as const) {
+  test(`${what} left after the app exits is still reported`, async () => {
+    const { left, idleShells } = await leftWith(first, later ?? (() => first));
+    expect(left).toContain(`${first.length} process(es)`);
+    expect(idleShells).toBeUndefined();
+  });
+}
+
 test('only a bundled runtime in this isolated home counts, never a matching command line', () => {
   const tracker = new WindowsDesktop(home);
   const paths = [image.replace(home, home + '-other'), image.replace('usr', '..'), 'C:\\Git\\bin\\bash.exe', 'bash.exe', image.replace('bash.exe', 'bash.exe.old')];
