@@ -353,6 +353,16 @@ export async function loadTuiConfig(
   }
 }
 
+export async function readTuiConfigFile(
+  filePath: string = getTuiConfigPath(),
+): Promise<TuiConfig | undefined> {
+  try {
+    return normalizeTuiConfig(parseTuiConfigShape(await readFile(filePath, 'utf-8')), () => undefined);
+  } catch {
+    return undefined;
+  }
+}
+
 function parseTuiConfigShape(tomlText: string): TuiConfigFileShape {
   const raw = tomlText.trim().length === 0 ? {} : (parseToml(withoutByteOrderMark(tomlText)) as Record<string, unknown>);
   return TuiConfigFileSchema.parse(raw);
