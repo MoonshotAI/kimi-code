@@ -237,6 +237,14 @@ export function scorecard({ record: original, history, metricDocuments = [], pro
   const record = { ...original, execution };
   const nights = [record, ...history.slice(0, EARLIER_NIGHTS)];
   const problems = [...readProblems, ...(execution?.problems ?? []), ...(map?.problems ?? []).map(problem => `功能地图：${problem}`)];
+  const codeCoverage = metricDocuments.find(doc =>
+    doc.source === 'e2e-code-coverage' && doc.commit === original.run.sha && doc.platform === 'linux');
+  const missing = codeCoverage?.metrics.find(item => item.name === 'e2e.code_coverage.jobs_missing')?.value;
+  const partial = codeCoverage?.metrics.find(item => item.name === 'e2e.code_coverage.jobs_partial')?.value;
+  if (missing > 0) {
+    const recovered = partial > 0 ? `，其中 ${partial} 个已恢复部分批次` : '';
+    problems.push(`E2E 代码覆盖率不完整，${missing} 个作业缺少完整结果${recovered}。请勿用本次数据比较覆盖率变化。`);
+  }
   problems.push(...interactionProblems(record, metricDocuments));
   if (mismatch) problems.push('功能地图与运行的提交不一致，未计算旅程覆盖');
   const runCatalog = catalog?.commit === record.run.sha ? catalog : undefined;

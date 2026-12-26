@@ -330,6 +330,8 @@ function classOf(unitRan, e2eRan) {
 export function codeCoverageReport({ jobs, unitSummary, root, commit }) {
   const e2e = jobs.filter((job) => job.data !== undefined).reduce((merged, job) => mergeLines(merged, job.data), emptyLines());
   const missing = jobs.filter((job) => !(job.data?.processes > 0)).map((job) => job.name);
+  const partial = jobs.filter(job => job.partial).map(job => job.partial);
+  const incomplete = jobs.filter(job => job.partial || !(job.data?.processes > 0));
   const unit = unitSummary === undefined ? undefined : new Map(coverageFiles(unitSummary, root).map((entry) => [entry.file, entry]));
   const collected = [...e2e.files].filter(([file]) => !NOT_COLLECTED.test(file));
   const lines = collected.reduce((sum, [, entry]) => sum + entry.lines.size, 0);
@@ -354,7 +356,8 @@ export function codeCoverageReport({ jobs, unitSummary, root, commit }) {
     metric('e2e.code_coverage.tests_failed', e2e.tests.failed, 'tests', 'count'),
     metric('e2e.code_coverage.processes', e2e.processes, 'processes', 'count'),
     metric('e2e.code_coverage.unreadable_processes', e2e.unreadable, 'processes', 'count'),
-    metric('e2e.code_coverage.jobs_missing', missing.length, 'jobs', 'count'),
+    metric('e2e.code_coverage.jobs_missing', incomplete.length, 'jobs', 'count'),
+    ...(partial.length ? [metric('e2e.code_coverage.jobs_partial', partial.length, 'jobs', 'count')] : []),
     metric('e2e.code_coverage.loaded_files', collected.length, 'files', 'count'),
     ...(lines === 0 ? [] : [metric('e2e.code_coverage.loaded_lines', executed / lines, 'ratio', 'ratio')]),
     ...(unit === undefined
@@ -369,7 +372,7 @@ export function codeCoverageReport({ jobs, unitSummary, root, commit }) {
           ),
         ]),
   ];
-  return { document: { schema: 1, source: SOURCE, commit, platform: 'linux', metrics }, e2e, missing, unitMissing: unit === undefined, files, packages, lines, executed, loaded: collected.length };
+  return { document: { schema: 1, source: SOURCE, commit, platform: 'linux', metrics }, e2e, missing, partial, unitMissing: unit === undefined, files, packages, lines, executed, loaded: collected.length };
 }
 
 function count(files, kind, name) {
@@ -384,6 +387,10 @@ export function codeCoverageMarkdown(report) {
     `跑了 ${e2e.tests.ran} 条用例，${e2e.tests.failed} 条没通过（插桩让产品变慢，这里只记数，E2E 通不通过以正常作业为准）；收了 ${e2e.processes} 个进程的覆盖率，${e2e.unreadable} 个没读出来。`,
   ];
   if (missing.length > 0) out.push('', `这些作业没交来覆盖数据（没跑完，或者一个产品进程都没采到），下面的「没执行到」会偏多：${missing.map((name) => `\`${name}\``).join('、')}。`);
+  if (report.partial.length) {
+    const batches = report.partial.map(({ job, completed, total }) => `\`${job}\` ${completed}/${total} 批`);
+    out.push('', '**覆盖率不完整。** 以下作业已恢复的部分结果计入上方用例数和失败数，未采到的代码可能被误列为未执行。', '', ...batches.map(line => `- ${line}`));
+  }
   if (e2e.runsWithoutResults > 0) out.push('', `有 ${e2e.runsWithoutResults} 批用例没写出结果文件，用例数会偏少。`);
   if (report.unitMissing) {
     out.push('', `这晚没拿到单测覆盖率，分不出四类；E2E 加载了 ${report.loaded} 个产品文件。`);
@@ -439,14 +446,36 @@ function readSourceFrom(root) {
   };
 }
 
+function batchStamp(job, completed, total, attempt = process.env.GITHUB_RUN_ATTEMPT) {
+  if (!job || !Number.isSafeInteger(completed) || !Number.isSafeInteger(total) || completed < 1 || completed > total) {
+    throw new Error('Invalid coverage batch position');
+  }
+  const { GITHUB_RUN_ID: run, GITHUB_SHA: commit } = process.env;
+  if (!run || !attempt || !commit) throw new Error('Missing coverage run identity');
+  return { job, run, attempt, commit, completed, total };
+}
+
+function matchesBatch(stamp, expected) {
+  return Object.entries(expected).every(([key, value]) => stamp?.[key] === value);
+}
+
 function reduceCommand(args) {
-  const { values } = parseArgs({ args, options: { raw: { type: 'string' }, into: { type: 'string' }, results: { type: 'string' }, root: { type: 'string', default: ROOT } } });
+  const { values } = parseArgs({ args, options: {
+    raw: { type: 'string' }, into: { type: 'string' }, results: { type: 'string' }, root: { type: 'string', default: ROOT },
+    job: { type: 'string' }, batch: { type: 'string' }, total: { type: 'string' },
+  } });
   if (values.raw === undefined || values.into === undefined) throw new Error('reduce needs --raw <NODE_V8_COVERAGE directory> and --into <lines.json>');
   const root = resolve(values.root);
-  const data = existsSync(values.into) ? readLinesDocument(JSON.parse(readFileSync(values.into, 'utf8'))) : emptyLines();
+  const previous = existsSync(values.into) ? JSON.parse(readFileSync(values.into, 'utf8')) : undefined;
+  const progress = values.job === undefined ? undefined : batchStamp(values.job, Number(values.batch), Number(values.total));
+  if (progress && (progress.completed === 1 ? previous !== undefined
+    : !matchesBatch(previous?.progress, { ...progress, completed: progress.completed - 1 }))) {
+    throw new Error('Coverage batches must belong to one job and run consecutively');
+  }
+  const data = previous === undefined ? emptyLines() : readLinesDocument(previous);
   const results = values.results === undefined ? undefined : existsSync(values.results) ? JSON.parse(readFileSync(values.results, 'utf8')) : null;
   const read = reduceRaw({ rawDir: values.raw, data, root, readSource: readSourceFrom(root), results });
-  writeOut(values.into, `${JSON.stringify(linesDocument(data))}\n`);
+  writeOut(values.into, `${JSON.stringify({ ...linesDocument(data), progress })}\n`);
   for (const path of read) rmSync(path, { force: true });
   console.log(`Reduced ${read.length} coverage files into ${values.into}: ${data.processes} processes, ${data.unreadable} unreadable, ${data.files.size} product files, ${data.tests.ran} tests ran, ${data.tests.failed} failed.`);
 }
@@ -454,7 +483,11 @@ function reduceCommand(args) {
 function verifyCommand(args) {
   const { values } = parseArgs({ args, options: { lines: { type: 'string' } } });
   if (values.lines === undefined) throw new Error('verify needs --lines <lines.json>');
-  const data = existsSync(values.lines) ? readLinesDocument(JSON.parse(readFileSync(values.lines, 'utf8'))) : undefined;
+  const document = existsSync(values.lines) ? JSON.parse(readFileSync(values.lines, 'utf8')) : undefined;
+  if (document?.progress && document.progress.completed !== document.progress.total) {
+    throw new Error('Incomplete coverage batch sequence');
+  }
+  const data = document === undefined ? undefined : readLinesDocument(document);
   if (data === undefined) throw new Error(`No product process wrote V8 coverage in this job: ${values.lines} was never written`);
   if (data.processes === 0) {
     throw new Error(
@@ -464,10 +497,62 @@ function verifyCommand(args) {
   console.log(`${values.lines}: ${data.processes} product processes wrote coverage.`);
 }
 
-function jobData(dir, name) {
-  const path = join(dir, `${LINES_ARTIFACT_PREFIX}${name}`, 'lines.json');
-  if (!existsSync(path)) return undefined;
-  return readLinesDocument(JSON.parse(readFileSync(path, 'utf8')));
+function producerAttempts() {
+  const attempts = new Map();
+  const executions = new Set();
+  const jobs = JSON.parse(process.env.COVERAGE_PRODUCERS || '[]');
+  for (const { name, run_attempt: attempt, started_at: start, completed_at: end } of jobs.toSorted((a, b) => a.run_attempt - b.run_attempt)) {
+    const match = /^E2E code coverage \((\w+)(?: (\d+)\/\d+)?\)$/.exec(name);
+    if (!match || !Number.isSafeInteger(attempt) || attempt < 1 || attempt > Number(process.env.GITHUB_RUN_ATTEMPT)) continue;
+    const id = match[1].toLowerCase() + (match[2] ? '-' + match[2] : '');
+    if (start && end) {
+      const execution = `${id}/${start}/${end}`;
+      if (executions.has(execution)) continue;
+      executions.add(execution);
+    }
+    attempts.set(id, attempt);
+  }
+  return attempts;
+}
+
+function readJob(dir, name, entries, attempt) {
+  const prefix = LINES_ARTIFACT_PREFIX + name;
+  const start = `${prefix}-checkpoint-${process.env.GITHUB_RUN_ID}-${attempt}-`;
+  const candidates = entries.flatMap(entry => {
+    if (entry === prefix) return [{ entry, rank: Infinity }];
+    if (entry === 'lines.json' && entries.length === 1) return [{ entry, rank: 0 }];
+    if (!entry.startsWith(start)) return [];
+    const parts = /^([1-9]\d*)-of-([1-9]\d*)$/.exec(entry.slice(start.length));
+    if (!parts || Number(parts[1]) >= Number(parts[2])) return [];
+    return [{ entry, rank: Number(parts[1]) }];
+  });
+  for (const { entry } of candidates.toSorted((a, b) => b.rank - a.rank)) {
+    try {
+      const single = entry === 'lines.json';
+      const path = single ? join(dir, entry) : join(dir, entry, 'lines.json');
+      const document = JSON.parse(readFileSync(path, 'utf8'));
+      const { progress } = document;
+      if (single && progress?.job !== name) continue;
+      let partial;
+      const legacyFinal = entry === prefix && progress === undefined;
+      if (!legacyFinal) {
+        const stamp = batchStamp(name, progress?.completed, progress?.total, attempt);
+        if (!matchesBatch(progress, stamp)) throw new Error('coverage identity mismatch');
+        if (stamp.completed < stamp.total) partial = stamp;
+        const expected = partial ? `${start}${stamp.completed}-of-${stamp.total}` : prefix;
+        if (!single && entry !== expected) throw new Error('unexpected coverage batch position');
+      }
+      const data = readLinesDocument(document);
+      const counters = [data.processes, data.unreadable, data.tests.ran, data.tests.failed, data.runsWithoutResults];
+      if (counters.some(value => !Number.isSafeInteger(value) || value < 0) || data.tests.ran < data.tests.failed) {
+        throw new Error('invalid coverage counts');
+      }
+      return { name, data, partial };
+    } catch (error) {
+      console.warn(`Ignoring unusable coverage artifact ${entry}: ${error.message}`);
+    }
+  }
+  return { name };
 }
 
 function reportCommand(args) {
@@ -486,14 +571,18 @@ function reportCommand(args) {
   if (values.e2e === undefined || values.jobs === undefined || values['metrics-out'] === undefined || values['list-out'] === undefined || values['lines-out'] === undefined) {
     throw new Error('report needs --e2e, --jobs, --metrics-out, --list-out and --lines-out');
   }
-  const handedIn = existsSync(values.e2e) ? readdirSync(values.e2e).filter((name) => name.startsWith(LINES_ARTIFACT_PREFIX)).map((name) => name.slice(LINES_ARTIFACT_PREFIX.length)) : [];
-  const jobs = [...new Set([...values.jobs.split(','), ...handedIn])].map((name) => ({ name, data: jobData(values.e2e, name) }));
+  const entries = existsSync(values.e2e) ? readdirSync(values.e2e) : [];
+  const attempts = producerAttempts();
+  const jobs = [...new Set(values.jobs.split(','))].map(name =>
+    readJob(values.e2e, name, entries, attempts.get(name)?.toString() ?? process.env.GITHUB_RUN_ATTEMPT));
   const unitPath = values['unit-summary'];
   const unitSummary = unitPath !== undefined && existsSync(unitPath) ? JSON.parse(readFileSync(unitPath, 'utf8')) : undefined;
   const report = codeCoverageReport({ jobs, unitSummary, root: resolve(values.root), commit: process.env.GITHUB_SHA ?? '' });
   writeOut(values['metrics-out'], `${JSON.stringify(report.document)}\n`);
   writeOut(values['list-out'], classList(report.files));
-  writeOut(values['lines-out'], `${JSON.stringify(linesDocument(report.e2e))}\n`);
+  const lines = linesDocument(report.e2e);
+  if (report.partial.length) lines.partial = report.partial;
+  writeOut(values['lines-out'], `${JSON.stringify(lines)}\n`);
   const markdown = codeCoverageMarkdown(report);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, markdown);
   console.log(markdown);
