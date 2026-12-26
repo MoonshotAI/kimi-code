@@ -29,3 +29,16 @@ it('keeps scheduling the draft when the first key reached the page but its ackno
   expect(keys).toHaveLength(draft.length);
   expect(keys[0]!.done).toBeGreaterThanOrEqual(keys.at(-1)!.sent);
 });
+
+it('stops sending keys after a failed press and reports the original error', async () => {
+  const failure = new Error('The page closed');
+  const press = vi.fn<() => Promise<void>>().mockRejectedValueOnce(failure).mockResolvedValue(undefined);
+  const wait = vi.spyOn(scheduler, 'wait');
+  try {
+    await expect(typeDraft({ keyboard: { press } } as unknown as Page)).rejects.toBe(failure);
+    await Promise.allSettled(wait.mock.results.map(result => result.value));
+    expect(press).toHaveBeenCalledTimes(1);
+  } finally {
+    wait.mockRestore();
+  }
+});

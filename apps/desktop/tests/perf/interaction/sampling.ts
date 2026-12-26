@@ -10,14 +10,20 @@ export const draft = 'Check the layout.';
 
 export async function typeDraft(page: Page) {
   const start = performance.now();
-  const keys = await Promise.all(Array.from(draft, async (ch, index) => {
+  const pending = new AbortController();
+  const strokes = Array.from(draft, async (ch, index) => {
     const due = start + index * 92;
     const remaining = due - performance.now();
-    if (remaining > 0) await scheduler.wait(remaining);
+    if (remaining > 0) await scheduler.wait(remaining, { signal: pending.signal });
     const sent = performance.now();
     await page.keyboard.press(ch === ' ' ? 'Space' : ch);
     return { due, sent, done: performance.now() };
-  }));
+  });
+  const keys = await Promise.all(strokes).catch(async (error: unknown) => {
+    pending.abort();
+    await Promise.allSettled(strokes);
+    throw error;
+  });
   await expect.poll(async () => (await input(page).innerText()).trim()).toBe(draft);
   return keys;
 }
