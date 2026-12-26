@@ -107,7 +107,7 @@ Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截
 | 方法 | 状态 | 说明 |
 | --- | --- | --- |
 | `session/set_model` | 是 | 从 ACP 0.23 不稳定面保留下来的扩展方法，等价于 `set_config_option({configId:'model'})` |
-| `_session/steering` | 是 | 向正在运行的轮次注入补充消息（对应 TUI 的 `Ctrl-S` steering）。接受 `{ sessionId, prompt }`，运行中返回 `{ outcome: 'injected' }`，原 `session/prompt` 继续保持挂起直到包含该补充的整个轮次结束；无运行中轮次时返回 `{ outcome: 'promptRequired', reason: 'noRunningTurn' }`，不消费输入，由客户端改用 `session/prompt` 发起新轮次 |
+| `_session/steering` | 是 | 向正在运行的轮次注入补充消息（对应 TUI 的 `Ctrl-S` steering）。接受 `{ sessionId, prompt }`，运行中返回 `{ outcome: 'injected' }`，原 `session/prompt` 继续保持挂起直到包含该补充的整个轮次结束；没有运行中的轮次，或只有 Agent 自己发起的轮次在运行时，返回 `{ outcome: 'promptRequired', reason: 'noRunningTurn' }`，不消费输入，由客户端改用 `session/prompt` 发起新轮次 |
 
 上述未列出的方法一律返回 `methodNotFound`。
 

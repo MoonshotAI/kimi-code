@@ -107,7 +107,7 @@ If the editor returns an error or an unrecognized option during tool approval, K
 | Method | Implemented | Description |
 | --- | --- | --- |
 | `session/set_model` | Yes | Carried over from the ACP 0.23 unstable surface as an extension method; equivalent to `set_config_option({configId:'model'})` |
-| `_session/steering` | Yes | Injects a follow-up message into a running turn (equivalent to `Ctrl-S` steering in the TUI). Accepts `{ sessionId, prompt }` and returns `{ outcome: 'injected' }` when a turn is running, keeping the original `session/prompt` pending until the turn including the steered input finishes. When no turn is running, returns `{ outcome: 'promptRequired', reason: 'noRunningTurn' }` without consuming the input, so the client can submit it via `session/prompt` |
+| `_session/steering` | Yes | Injects a follow-up message into a running turn (equivalent to `Ctrl-S` steering in the TUI). Accepts `{ sessionId, prompt }` and returns `{ outcome: 'injected' }` when a turn is running, keeping the original `session/prompt` pending until the turn including the steered input finishes. When no turn is running, or only a turn the agent started on its own, returns `{ outcome: 'promptRequired', reason: 'noRunningTurn' }` without consuming the input, so the client can submit it via `session/prompt` |
 
 All methods not listed above return `methodNotFound`.
 

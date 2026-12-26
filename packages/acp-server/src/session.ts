@@ -780,9 +780,14 @@ export class AcpSession {
     return this.driver === driver && !driver.settled && driver.cancelRequested !== true;
   }
 
+  private waitsBehindAgent(driver: TurnDriver): boolean {
+    return driver.turnId === undefined && driver.awaitingSteer !== true && driver.awaitingHandoff !== true && this.agentStartedTurnIds.size > 0;
+  }
+
   private steerableDriver(): TurnDriver | undefined {
     const driver = this.driver;
-    return driver !== undefined && this.isSteerableDriver(driver) ? driver : undefined;
+    if (driver === undefined || this.waitsBehindAgent(driver)) return undefined;
+    return this.isSteerableDriver(driver) ? driver : undefined;
   }
 
   async steer(blocks: readonly ContentBlock[]): Promise<SteeringResponse> {
@@ -792,7 +797,7 @@ export class AcpSession {
       return promptRequired;
     }
     const content = await this.preparePromptContent(blocks);
-    if (content === undefined || !this.isSteerableDriver(targetDriver)) {
+    if (content === undefined || this.steerableDriver() !== targetDriver) {
       return promptRequired;
     }
     const promptId = `acp-steer-${randomUUID()}`;
@@ -1120,8 +1125,8 @@ export class AcpSession {
 
   private dispatchUnscoped(dispatch: () => void): void {
     const driver = this.driver;
-    const waitsBehindAgent = this.agentStartedTurnIds.size > 0 && driver?.early.length === 0;
-    if (driver === undefined || driver.settled || driver.turnId !== undefined || waitsBehindAgent) {
+    const heldBack = driver?.early.length !== 0 || this.agentStartedTurnIds.size === 0;
+    if (driver === undefined || driver.settled || driver.turnId !== undefined || !heldBack) {
       dispatch();
       return;
     }
@@ -1600,8 +1605,8 @@ export class AcpSession {
   }
 
   cancel(): void {
-    for (const turnId of this.agentStartedTurnIds) this.cancelTurn(turnId);
     this.cancelPrompt();
+    for (const turnId of this.agentStartedTurnIds) this.cancelTurn(turnId);
   }
 
   async stopPrompt(): Promise<void> {
@@ -1627,7 +1632,7 @@ export class AcpSession {
     }
   }
 
-  private cancelPrompt(): void {
+  cancelPrompt(): void {
     this.abortPendingPrompts();
     for (const compaction of this.compactionPrompts) {
       compaction.cancelRequested = true;

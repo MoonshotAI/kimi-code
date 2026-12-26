@@ -374,7 +374,7 @@ export class AcpServer {
     }
     const onAbort = (): void => {
       try {
-        acpSession.cancel();
+        acpSession.cancelPrompt();
       } catch (error) {
         log.warn('acp: error while cancelling session', {
           sessionId: params.sessionId,
