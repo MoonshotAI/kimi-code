@@ -529,6 +529,7 @@ describe('requests checked by meaning', () => {
     const placeholder = { role: 'model', parts: [{ ...calling.parts[0], thoughtSignature: 'skip_thought_signature_validator' }] };
     const response = { functionResponse: { id: 'f1', name: 'Bash', response: { output: 'ok' } } };
     const image = (mimeType: string) => ({ inlineData: { mimeType, data: 'AAAA' } });
+    const signedChatCall = call('Bash', {}, { id: 'f1', extensions: { extra_content: { google: { thought_signature: 'c2ln' } } } });
 
     it.each([
       { extra_content: { google: { thought_signature: 'c2ln' } } },
@@ -553,19 +554,17 @@ describe('requests checked by meaning', () => {
     it('ignores OpenAI extensions that the native Gemini reply never sent', async () => {
       const model = fakeModel();
       const path = '/v1beta/models/gemini-3-pro-preview:generateContent';
-      model.script(call('Bash', {}, { id: 'f1', extensions: { extra_content: { google: { thought_signature: 'c2ln' } } } }), say('done'));
+      model.script(signedChatCall, say('done'));
       await post(model, path, { tools, contents: [ask] });
       expect((await post(model, path, { tools, contents: [ask, calling, { role: 'user', parts: [response] }] })).status).toBe(200);
       model.verify();
     });
 
-    it.each([false, true])('replays a reused chat call ID when the later native reply is signed: %s', async (signed) => {
+    async function reuseChatCallId(later: ReturnType<typeof call>) {
       const model = fakeModel();
       const name = 'gemini-3-pro-preview';
       const path = `/v1beta/models/${name}:generateContent`;
-      const step = call('Bash', {}, { id: 'f1', extensions: { extra_content: { google: { thought_signature: 'c2ln' } } } });
-      const later = signed ? call('Bash', {}, { id: 'f1', extras: { thought_signature_b64: 'bmV4dA==' } }) : step;
-      model.script(step, say('done'), later, say('done again'));
+      model.script(signedChatCall, say('done'), later, say('done again'));
       await post(model, '/v1/chat/completions', { model: name, tools: [chatTool('Bash', OBJECT)], messages: [{ role: 'user', content: 'look' }] });
       const result = { role: 'user', parts: [response] };
       const history = [ask, { role: 'model', parts: [{ ...calling.parts[0], thoughtSignature: 'c2ln' }] }, result];
@@ -573,15 +572,24 @@ describe('requests checked by meaning', () => {
       const next = [...history, { role: 'model', parts: [{ text: 'done' }] }, { role: 'user', parts: [{ text: 'again' }] }];
       const native = await post(model, path, { tools, contents: next });
       const { candidates } = await native.json() as { candidates: [{ content: typeof calling }] };
-      if (signed) {
-        expect(candidates[0].content.parts[0]).toMatchObject({ thoughtSignature: 'bmV4dA==' });
-        expect((await post(model, path, { tools, contents: [...next, calling, result] })).status).toBe(400);
-      } else {
-        expect(candidates[0].content).toEqual(calling);
-      }
-      expect((await post(model, path, { tools, contents: [...next, candidates[0].content, result] })).status).toBe(200);
-      if (signed) expect(model.problems()).toEqual([expect.stringContaining('without a thoughtSignature')]);
-      else model.verify();
+      const replay = (content: typeof calling) => post(model, path, { tools, contents: [...next, content, result] });
+      return { model, returned: candidates[0].content, replay };
+    }
+
+    it('accepts an unsigned native reply that reuses a signed chat call ID', async () => {
+      const { model, returned, replay } = await reuseChatCallId(signedChatCall);
+      expect(returned).toEqual(calling);
+      expect((await replay(returned)).status).toBe(200);
+      model.verify();
+    });
+
+    it('still requires a signature when both replies with a reused call ID were signed', async () => {
+      const later = call('Bash', {}, { id: 'f1', extras: { thought_signature_b64: 'bmV4dA==' } });
+      const { model, returned, replay } = await reuseChatCallId(later);
+      expect(returned.parts[0]).toMatchObject({ thoughtSignature: 'bmV4dA==' });
+      expect((await replay(calling)).status).toBe(400);
+      expect((await replay(returned)).status).toBe(200);
+      expect(model.problems()).toEqual([expect.stringContaining('without a thoughtSignature')]);
     });
 
     it.each([
