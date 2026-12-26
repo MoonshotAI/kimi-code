@@ -82,6 +82,13 @@ function projectToggle(project: string): HTMLElement {
   return view().getByRole('button', { name: new RegExp(`^${project} `) });
 }
 
+async function expandProject(project: string): Promise<void> {
+  const toggle = projectToggle(project);
+  if (toggle.getAttribute('aria-expanded') === 'true') return;
+  toggle.click();
+  await nextTick();
+}
+
 function batchButton(): HTMLButtonElement {
   return view().getByRole('button', { name: msg('worktreeManage.batchDelete') }) as HTMLButtonElement;
 }
@@ -202,16 +209,17 @@ describe('Worktrees settings page', () => {
     expect(ensureLoaded).not.toHaveBeenCalled();
   });
 
-  it('groups worktrees by project with a count and disk usage', () => {
+  it('groups worktrees by project with a count and disk usage, collapsed by default', () => {
     mount({ total: 2.3 * GB });
 
     expect(view().getByRole('heading', { name: msg('worktreeManage.title') })).toBeTruthy();
-    expect(textOf(projectToggle('kimi-worktree-demo'))).toBe(
-      `kimi-worktree-demo ${msg('worktreeManage.projectSummary', { n: 1 })} · 60 MB`,
-    );
-    expect(textOf(projectToggle('kimi-code-app'))).toBe(`kimi-code-app ${msg('worktreeManage.projectSummary', { n: 4 })} · 2.3 GB`);
-    const card = projectToggle('kimi-code-app').closest('section')!;
-    expect(['demo', 'badge', 'login', 'retry', 'task-3'].map((name) => card.contains(row(name)))).toEqual([false, true, true, true, true]);
+    const demoToggle = projectToggle('kimi-worktree-demo');
+    const appToggle = projectToggle('kimi-code-app');
+    expect(textOf(demoToggle)).toBe(`kimi-worktree-demo ${msg('worktreeManage.projectSummary', { n: 1 })} · 60 MB`);
+    expect(textOf(appToggle)).toBe(`kimi-code-app ${msg('worktreeManage.projectSummary', { n: 4 })} · 2.3 GB`);
+    expect(demoToggle.getAttribute('aria-expanded')).toBe('false');
+    expect(appToggle.getAttribute('aria-expanded')).toBe('false');
+    expect(rowPaths()).toEqual([]);
     const total = view().getByText(msg('worktreeManage.total', { size: '2.3 GB' }));
     expect(total.parentElement!.querySelector('[data-icon="alert-triangle"]')).toBeNull();
   });
@@ -237,12 +245,13 @@ describe('Worktrees settings page', () => {
     ['hello', { title: 'Hello', label: 'worktreeManage.labelDeleted', notes: ['kimi/hello', '60 MB'], open: false, deletable: true }],
     ['badge', { title: 'Sidebar badge', notes: [msg('worktreeManage.deleting')], open: false, deletable: false }],
     ['queued', { title: 'queued', notes: [msg('worktreeManage.deleting')], open: false, deletable: false }],
-  ])('describes the %s worktree row and offers only the actions it allows', (name, expected) => {
+  ])('describes the %s worktree row and offers only the actions it allows', async (name, expected) => {
     mount({
       items: [...fixture(), worktree('hello'), worktree('queued')],
       removals: [failedRemoval('hello', 'in_use', 'busy'), deletingRemoval('badge'), deletingRemoval('queued', 'waiting')],
       deleted: { '/wt/hello': 'Hello' },
     });
+    await expandProject(name === 'demo' ? 'kimi-worktree-demo' : 'kimi-code-app');
 
     const text = textOf(row(name));
     expect(text.startsWith(expected.label === undefined ? expected.title : `${expected.title} ${msg(expected.label)}`)).toBe(true);
@@ -251,35 +260,39 @@ describe('Worktrees settings page', () => {
     expect(rowButton(name, msg('worktreeManage.delete')) !== null).toBe(expected.deletable);
   });
 
-  it('sets a directory title apart from a session title', () => {
+  it('sets a directory title apart from a session title', async () => {
     mount();
+    await expandProject('kimi-code-app');
+    await expandProject('kimi-worktree-demo');
 
     expect(within(row('task-3')).getByText('task-3').classList.contains('is-directory')).toBe(true);
     expect(within(row('demo')).getByText('Reply hello').classList.contains('is-directory')).toBe(false);
   });
 
-  it('opens the first active associated session', () => {
+  it('opens the first active associated session', async () => {
     mount();
+    await expandProject('kimi-code-app');
 
     rowButton('login', msg('worktreeManage.openSession'))!.click();
 
     expect(openSession).toHaveBeenCalledExactlyOnceWith('s-login');
   });
 
-  it('collapses and expands a project card', async () => {
+  it('expands and collapses a single project card while keeping the others collapsed', async () => {
     mount();
     const toggle = projectToggle('kimi-code-app');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(rowPaths()).toEqual([]);
+
+    await expandProject('kimi-code-app');
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(projectToggle('kimi-worktree-demo').getAttribute('aria-expanded')).toBe('false');
+    expect(rowPaths()).toEqual(['/wt/badge', '/wt/login', '/wt/retry', '/wt/task-3']);
 
     toggle.click();
     await nextTick();
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    await vi.waitFor(() => expect(rowPaths()).toEqual(['/wt/demo']), { interval: 1 });
-
-    toggle.click();
-    await nextTick();
-    expect(toggle.getAttribute('aria-expanded')).toBe('true');
-    expect(rowPaths()).toHaveLength(5);
+    await vi.waitFor(() => expect(rowPaths()).toEqual([]), { interval: 1 });
   });
 
   it('recomputes sizes from the refresh button', () => {
@@ -292,6 +305,7 @@ describe('Worktrees settings page', () => {
 
   it('refuses to delete while the associated session is running', async () => {
     mount();
+    await expandProject('kimi-code-app');
     const button = rowButton('badge', msg('worktreeManage.delete'))!;
 
     expect(button.getAttribute('aria-disabled')).toBe('true');
@@ -304,6 +318,7 @@ describe('Worktrees settings page', () => {
 
   it('asks for confirmation after refreshing the status of the clicked worktree', async () => {
     mount();
+    await expandProject('kimi-code-app');
 
     rowButton('login', msg('worktreeManage.delete'))!.click();
     await settle();
@@ -315,14 +330,16 @@ describe('Worktrees settings page', () => {
   it.each<[string, 'in_use' | 'unknown', string]>([
     ['the directory is in use', 'in_use', 'worktreeManage.failedInUse'],
     ['the cause is unknown', 'unknown', 'worktreeManage.failedGeneric'],
-  ])('explains a failed deletion when %s', (_label, reason, key) => {
+  ])('explains a failed deletion when %s', async (_label, reason, key) => {
     mount({ removals: [failedRemoval('demo', reason, 'fatal: boom')] });
+    await expandProject('kimi-worktree-demo');
 
     expect(textOf(row('demo'))).toContain(msg(key));
   });
 
   it('expands and collapses the raw output of a failed deletion', async () => {
     mount({ removals: [failedRemoval('demo', 'in_use', 'Directory not empty')] });
+    await expandProject('kimi-worktree-demo');
     const show = rowButton('demo', msg('worktreeManage.viewOutput'))!;
     expect(show.getAttribute('aria-expanded')).toBe('false');
     expect(within(row('demo')).queryByText('Directory not empty')).toBeNull();
@@ -338,14 +355,76 @@ describe('Worktrees settings page', () => {
     expect(within(row('demo')).queryByText('Directory not empty')).toBeNull();
   });
 
-  it('clears the failures the user has seen when the page closes', () => {
+  it('auto-expands groups with failed deletions on open and clears them when the page closes', async () => {
     const { store } = mount({
-      removals: [failedRemoval('demo', 'in_use', 'busy'), failedRemoval('gone', 'in_use', 'busy'), deletingRemoval('login')],
+      items: [...fixture(), worktree('other', { workspaceId: 'ws-other', workspaceName: 'other-project', repoRoot: '/code/other' })],
+      removals: [
+        failedRemoval('demo', 'in_use', 'busy'),
+        failedRemoval('login', 'in_use', 'busy'),
+        failedRemoval('gone', 'in_use', 'busy'),
+        deletingRemoval('retry'),
+      ],
     });
+    await nextTick();
+
+    expect(projectToggle('kimi-worktree-demo').getAttribute('aria-expanded')).toBe('true');
+    expect(projectToggle('kimi-code-app').getAttribute('aria-expanded')).toBe('true');
+    expect(projectToggle('other-project').getAttribute('aria-expanded')).toBe('false');
+    expect(rowPaths()).toEqual(['/wt/demo', '/wt/badge', '/wt/login', '/wt/retry', '/wt/task-3']);
 
     rendered.unmount();
 
-    expect(store.removals.map((entry) => entry.path)).toEqual(['/wt/gone', '/wt/login']);
+    expect(store.removals.map((entry) => entry.path)).toEqual(['/wt/gone', '/wt/retry']);
+  });
+
+  it('keeps a viewed failed group collapsed after the user closes it and expands groups on new failures', async () => {
+    const { store } = mount({ removals: [failedRemoval('demo', 'in_use', 'busy')] });
+    await nextTick();
+
+    const demoToggle = projectToggle('kimi-worktree-demo');
+    const appToggle = projectToggle('kimi-code-app');
+    expect(demoToggle.getAttribute('aria-expanded')).toBe('true');
+    expect(appToggle.getAttribute('aria-expanded')).toBe('false');
+
+    demoToggle.click();
+    await nextTick();
+    await settle();
+    expect(demoToggle.getAttribute('aria-expanded')).toBe('false');
+    await vi.waitFor(() => expect(rowPaths()).toEqual([]), { interval: 1 });
+
+    store.removals = [...store.removals, failedRemoval('login', 'in_use', 'busy')];
+    await nextTick();
+    expect(appToggle.getAttribute('aria-expanded')).toBe('true');
+    expect(demoToggle.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('re-expands a collapsed group when a retried removal fails again', async () => {
+    const retry = Promise.withResolvers<{ removed: boolean; branchDeleted: boolean }>();
+    api.removeWorktree.mockReturnValueOnce(retry.promise);
+    const { store } = mount({ removals: [failedRemoval('demo', 'in_use', 'first attempt')] });
+    await nextTick();
+
+    const demoToggle = projectToggle('kimi-worktree-demo');
+    expect(demoToggle.getAttribute('aria-expanded')).toBe('true');
+    expect(within(row('demo')).getByText(msg('worktreeManage.failedInUse'))).toBeTruthy();
+
+    store.retryFailedRemovals(['/wt/demo']);
+    await nextTick();
+    expect(textOf(row('demo'))).toContain(msg('worktreeManage.deleting'));
+
+    demoToggle.click();
+    await nextTick();
+    await vi.waitFor(() => expect(rowPaths()).toEqual([]), { interval: 1 });
+    expect(demoToggle.getAttribute('aria-expanded')).toBe('false');
+
+    retry.reject(new Error('still locked'));
+    await vi.waitFor(() => expect(demoToggle.getAttribute('aria-expanded')).toBe('true'), { interval: 1 });
+    expect(textOf(row('demo'))).toContain(msg('worktreeManage.failedGeneric'));
+
+    demoToggle.click();
+    await nextTick();
+    rendered.unmount();
+    expect(store.removals).toEqual([]);
   });
 
   it('states when there is nothing to manage and retries a failed load', async () => {
@@ -399,11 +478,14 @@ describe('batch mode', () => {
     expect(view().getByRole('button', { name: msg('worktreeManage.cancelBatch') })).toBeTruthy();
     expect(deleteSelectedButton()!.disabled).toBe(true);
     expect(view().queryByRole('button', { name: msg('worktreeManage.batchDelete') })).toBeNull();
-    const rowBoxes = ['Reply hello', 'Sidebar badge', 'Fix login redirect', 'Retry requests', 'task-3'].map(rowCheckbox);
     const projectBoxes = ['kimi-worktree-demo', 'kimi-code-app'].map(projectCheckbox);
-    expect(view().getAllByRole('checkbox')).toEqual([projectBoxes[0], rowBoxes[0], projectBoxes[1], ...rowBoxes.slice(1)]);
+    expect(view().getAllByRole('checkbox')).toEqual(projectBoxes);
     expect(view().queryAllByRole('button', { name: msg('worktreeManage.delete') })).toEqual([]);
     expect(view().queryAllByRole('button', { name: msg('worktreeManage.openSession') })).toEqual([]);
+
+    await expandProject('kimi-code-app');
+    const rowBoxes = ['Sidebar badge', 'Fix login redirect', 'Retry requests', 'task-3'].map(rowCheckbox);
+    expect(view().getAllByRole('checkbox')).toEqual([...projectBoxes, ...rowBoxes]);
     expect(rowCheckbox('Sidebar badge').disabled).toBe(true);
   });
 
@@ -411,14 +493,17 @@ describe('batch mode', () => {
     mount();
     await enterBatch();
 
+    expect(rowPaths()).toEqual([]);
     projectCheckbox('kimi-code-app').click();
     await nextTick();
 
     expect(view().getByText(selectedCount(3))).toBeTruthy();
-    expect(
-      ['Fix login redirect', 'Retry requests', 'task-3', 'Sidebar badge', 'Reply hello'].map((title) => rowCheckbox(title).checked),
-    ).toEqual([true, true, true, false, false]);
     expect(projectCheckbox('kimi-code-app').checked).toBe(true);
+
+    await expandProject('kimi-code-app');
+    expect(
+      ['Fix login redirect', 'Retry requests', 'task-3', 'Sidebar badge'].map((title) => rowCheckbox(title).checked),
+    ).toEqual([true, true, true, false]);
 
     rowCheckbox('Retry requests').click();
     await nextTick();
@@ -427,6 +512,7 @@ describe('batch mode', () => {
 
     projectCheckbox('kimi-code-app').click();
     await nextTick();
+    expect(view().getByText(selectedCount(3))).toBeTruthy();
     projectCheckbox('kimi-code-app').click();
     await nextTick();
     expect(view().getByText(selectedCount(0))).toBeTruthy();
@@ -435,6 +521,7 @@ describe('batch mode', () => {
   it('ignores a click on a worktree whose session is running', async () => {
     mount();
     await enterBatch();
+    await expandProject('kimi-code-app');
 
     rowCheckbox('Sidebar badge').click();
     await nextTick();
@@ -447,6 +534,8 @@ describe('batch mode', () => {
     api.removeWorktree.mockReturnValue(new Promise(() => undefined));
     mount();
     await enterBatch();
+    await expandProject('kimi-code-app');
+    await expandProject('kimi-worktree-demo');
     rowCheckbox('Fix login redirect').click();
     rowCheckbox('Reply hello').click();
     await nextTick();
@@ -469,6 +558,7 @@ describe('batch mode', () => {
   it('leaves batch mode on Cancel and forgets the selection', async () => {
     mount();
     await enterBatch();
+    await expandProject('kimi-code-app');
     rowCheckbox('Fix login redirect').click();
     await nextTick();
 
