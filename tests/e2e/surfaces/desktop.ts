@@ -9,6 +9,7 @@ import { _electron, errors, type ElectronApplication, type Frame, type Page } fr
 import { ShutdownObserver } from '../support/desktop-shutdown';
 import { recordMode } from '../support/replay';
 import { StartupFailure, type BrowserControl, type Diagnostic, type KimiAccount, type PageDialogAnswerer, type ReopenState, type SitePermissionSetting, type SurfaceDriver, type SurfaceLaunch, type TerminalCloseAnswer } from '../support/verbs';
+import { selectedWindowsBash, sinceLastLaunch } from '../support/windows-desktop';
 import type { DesktopServer } from './web';
 import { DesktopNotices } from './desktop-notices';
 import { productEnv } from './environment';
@@ -170,7 +171,7 @@ class DesktopDriver extends PageDriver {
   private async serverStarted(): Promise<boolean> {
     if (this.external) return true;
     const log = await readFile(this.desktopLog, 'utf8').catch(() => '');
-    return log.slice(log.lastIndexOf('[launch] version=')).includes('[startup] server-ready');
+    return sinceLastLaunch(log).includes('[startup] server-ready');
   }
 
   private showsServerFailure(page: Page): Promise<boolean> {
@@ -180,8 +181,7 @@ class DesktopDriver extends PageDriver {
   private async enter(page: Page): Promise<void> {
     const expectedBash = process.env['E2E_EXPECT_WINDOWS_BASH'];
     if (expectedBash && !this.external) {
-      const selection = await until('Desktop to log the selected Windows Bash', async () =>
-        (await readFile(this.desktopLog, 'utf8')).split(/\r?\n/).findLast(line => line.includes('Windows Bash selected ')), { timeoutMs: TIMEOUTS.server });
+      const selection = await until('Desktop to log the Windows Bash this launch selected', async () => selectedWindowsBash(await readFile(this.desktopLog, 'utf8')), { timeoutMs: TIMEOUTS.server });
       const expected = `bundled=${expectedBash === 'fallback'} source=${expectedBash} `;
       if (!selection.includes(expected)) throw new Error(`Expected Windows Bash ${expected.trim()}, got ${selection}`);
     }

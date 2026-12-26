@@ -132,6 +132,7 @@ const KITTY_KEYS: Readonly<Record<string, { readonly code: number; readonly modi
   '\x02': { code: 98, modifiers: 5 },
   '\x18': { code: 120, modifiers: 5 },
   '\x0e': { code: 110, modifiers: 5 },
+  '\x1bv': { code: 118, modifiers: 3 },
 };
 const MOUSE_PRESS = 0;
 const MOUSE_DRAG = 32;
@@ -3190,7 +3191,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
   private async highlighted(y: number, from: number, to: number): Promise<string | undefined> {
     const composer = await this.composerNow();
     if (composer === undefined) return undefined;
-    const { x: cursor } = this.terminal.getCursorPosition();
+    const cursor = READS_THE_DRAWN_CURSOR ? undefined : this.terminal.getCursorPosition().x;
     const background = (x: number): string => {
       const { inverse, bgMode, bg } = this.terminal.getCell(x, y);
       return `${inverse} ${bgMode} ${bg}`;
