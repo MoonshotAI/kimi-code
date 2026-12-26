@@ -526,7 +526,7 @@ function readJob(dir, name, entries, attempt) {
     if (!parts || Number(parts[1]) >= Number(parts[2])) return [];
     return [{ entry, rank: Number(parts[1]) }];
   });
-  for (const { entry } of candidates.sort((a, b) => b.rank - a.rank)) {
+  for (const { entry } of candidates.toSorted((a, b) => b.rank - a.rank)) {
     try {
       const single = entry === 'lines.json';
       const path = single ? join(dir, entry) : join(dir, entry, 'lines.json');
