@@ -22,6 +22,8 @@ export type { OperationFailureOptions } from '../contracts';
 
 export interface WarningContext {
   activeSessionId?: string;
+  sessionTitle?: string;
+  resolveSessionTitle?: (sessionId: string) => string | undefined;
   connection?: ConnectionState;
 }
 
@@ -52,17 +54,31 @@ export function warningDetail(labelKey: string, value: unknown): AppNoticeDetail
 function errorDetails(
   operation: string,
   err: unknown,
-  sessionId: string | undefined,
+  opts: OperationFailureOptions,
   context: WarningContext,
 ): AppNoticeDetail[] {
   const network = isDaemonNetworkError(err);
   const api = isDaemonApiError(err);
   const timestamp = network || api ? err.timestamp : undefined;
   const durationMs = network || api ? err.durationMs : undefined;
+  const hasExplicitSessionId = 'sessionId' in opts;
+  const resolvedSessionId = hasExplicitSessionId ? opts.sessionId : context.activeSessionId;
+  const liveSessionTitle =
+    resolvedSessionId !== undefined
+      ? (context.resolveSessionTitle?.(resolvedSessionId)?.trim() || undefined)
+      : undefined;
+  const fallbackSessionTitle =
+    opts.sessionTitle?.trim() ||
+    (resolvedSessionId !== undefined && resolvedSessionId === context.activeSessionId
+      ? context.sessionTitle?.trim()
+      : undefined) ||
+    undefined;
+  const resolvedSessionTitle = liveSessionTitle ?? fallbackSessionTitle;
 
   const details: Array<AppNoticeDetail | undefined> = [
     warningDetail('operation', operation),
-    warningDetail('sessionId', sessionId ?? context.activeSessionId),
+    warningDetail('session', resolvedSessionTitle),
+    warningDetail('sessionId', resolvedSessionId),
     warningDetail('connection', context.connection),
     warningDetail('timestamp', formatTimestamp(timestamp ?? Date.now())),
   ];
@@ -131,7 +147,7 @@ export function operationFailureNotice(
     severity: 'error',
     title,
     message,
-    details: errorDetails(operation, err, opts.sessionId, context),
+    details: errorDetails(operation, err, opts, context),
   };
 }
 

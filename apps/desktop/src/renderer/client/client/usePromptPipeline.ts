@@ -48,7 +48,11 @@ import { sessionRatingStore } from '../stores/sessionRating';
 import { sessionViewsStore } from '../stores/sessionViews';
 import { sessionsStore } from '../stores/sessions';
 import { workspacesStore } from '../stores/workspaces';
-import { useWarningActions } from '../composables/useWarningActions';
+import {
+  captureWarningSession,
+  capturedWarningSessionOptions,
+  useWarningActions,
+} from '../composables/useWarningActions';
 import { useWorkspaceViews } from '../composables/useWorkspaceViews';
 import type { UseModelProviderState, PersistSessionProfilePatch } from './useModelProviderState';
 import type { UseSideChat, SideChatTarget } from './useSideChat';
@@ -473,6 +477,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
     if (!promptStore().tryBeginStartingFirstPrompt(workspaceId)) {
       return { sessionId: null, promptRejected: false, concurrent: true };
     }
+    const sessionSnapshot = captureWarningSession();
     let createdId: string | null = null;
     try {
       const sid = await createDraftSession(workspaceId);
@@ -481,7 +486,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
       const outcome = await submitPromptInternal(sid, prompt, { throughWorktreeHold: true });
       return { sessionId: sid, promptRejected: outcome === 'rejected', ...(outcome === 'stopped' ? { promptStopped: true } : {}) };
     } catch (err) {
-      pushOperationFailure('startSessionAndSendPrompt', err);
+      pushOperationFailure('startSessionAndSendPrompt', err, capturedWarningSessionOptions(sessionSnapshot, createdId));
       return { sessionId: createdId, promptRejected: false };
     } finally {
       promptStore().endStartingFirstPrompt(workspaceId);
@@ -498,6 +503,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
   ): Promise<{ sessionId: string | null; activated: boolean }> {
     if (!promptStore().tryBeginStartingFirstPrompt(workspaceId)) return { sessionId: null, activated: false };
     const savedSnapshot = snapshot === undefined ? undefined : structuredClone(snapshot);
+    const sessionSnapshot = captureWarningSession();
     let createdId: string | null = null;
     try {
       const sid = await createDraftSession(workspaceId);
@@ -506,7 +512,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
       const activated = await modelProvider.activateSkill(skillName, args, attachments, sid, { snapshot: savedSnapshot, skillPath });
       return { sessionId: sid, activated };
     } catch (err) {
-      pushOperationFailure('startSessionAndActivateSkill', err);
+      pushOperationFailure('startSessionAndActivateSkill', err, capturedWarningSessionOptions(sessionSnapshot, createdId));
       return { sessionId: createdId, activated: false };
     } finally {
       promptStore().endStartingFirstPrompt(workspaceId);
@@ -519,6 +525,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
   ): Promise<{ sessionId: string; target: SideChatTarget | null; sent: boolean } | null> {
     if (prompt !== undefined && typeof prompt !== 'string') prompt = structuredClone(prompt);
     if (!promptStore().tryBeginStartingFirstPrompt(workspaceId)) return null;
+    const sessionSnapshot = captureWarningSession();
     let createdId: string | null = null;
     try {
       const sid = await createDraftSession(workspaceId, { local: true });
@@ -530,7 +537,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
       }
       return { sessionId: sid, target: result.target, sent: result.sent };
     } catch (err) {
-      pushOperationFailure('startSessionAndOpenSideChat', err);
+      pushOperationFailure('startSessionAndOpenSideChat', err, capturedWarningSessionOptions(sessionSnapshot, createdId));
       return createdId ? { sessionId: createdId, target: null, sent: false } : null;
     } finally {
       promptStore().endStartingFirstPrompt(workspaceId);
@@ -940,6 +947,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
   }
 
   async function uploadImage(file: Blob, name?: string, onProgress?: (loaded: number, total: number) => void, signal?: AbortSignal): Promise<{ fileId: string; name: string; mediaType: string } | null> {
+    const sessionSnapshot = captureWarningSession();
     try {
       const api = getClientApi();
       const hostId = visibleWorkspace.value?.hostId;
@@ -947,7 +955,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
       return { fileId: result.id, name: result.name, mediaType: result.mediaType };
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return null;
-      pushOperationFailure('uploadImage', err);
+      pushOperationFailure('uploadImage', err, capturedWarningSessionOptions(sessionSnapshot));
       return null;
     }
   }

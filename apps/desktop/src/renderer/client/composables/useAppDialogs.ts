@@ -254,7 +254,7 @@ export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
       deps.openQuickModelMenu(targetSid);
       return;
     }
-    await refreshAllProviders();
+    await (targetSid === undefined ? refreshAllProviders() : refreshAllProviders(targetSid));
   }
 
   registerModelPickerOpener(openModelPicker);

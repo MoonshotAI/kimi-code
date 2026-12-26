@@ -31,6 +31,7 @@ export default {
     request: '请求',
     requestId: 'Request ID',
     responsePreview: '响应预览',
+    session: '会话',
     sessionId: 'Session ID',
     stack: '堆栈',
     status: 'HTTP 状态',

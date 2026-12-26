@@ -31,6 +31,7 @@ export default {
     request: 'Request',
     requestId: 'Request ID',
     responsePreview: 'Response preview',
+    session: 'Session',
     sessionId: 'Session ID',
     stack: 'Stack',
     status: 'HTTP status',

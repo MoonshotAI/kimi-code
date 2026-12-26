@@ -31,6 +31,8 @@ import { t } from './deps';
 import { configStore } from '../stores/config';
 import { modeStore } from '../stores/mode';
 import { sessionsStore } from '../stores/sessions';
+import type { OperationFailureOptions } from '../contracts';
+import { captureWarningSession, capturedWarningSessionOptions } from '../composables/useWarningActions';
 
 const PROFILE_PERSIST_FAILED = new Error('profile persist failed');
 
@@ -52,7 +54,7 @@ export interface UseModelProviderStateDeps {
   pushOperationFailure: (
     operation: string,
     err: unknown,
-    opts?: { title?: string; message?: string; sessionId?: string },
+    opts?: OperationFailureOptions,
   ) => void;
   persistSessionProfile: (
     patch: PersistSessionProfilePatch,
@@ -403,6 +405,7 @@ export function useModelProviderState(deps: UseModelProviderStateDeps) {
   }
 
   async function deleteProvider(id: string): Promise<DeleteProviderResult | null> {
+    const sessionSnapshot = captureWarningSession();
     try {
       const result = await api().deleteProvider(id);
       forgetRefreshFailures();
@@ -410,7 +413,7 @@ export function useModelProviderState(deps: UseModelProviderStateDeps) {
       await checkAuth();
       return result;
     } catch (err) {
-      pushOperationFailure('deleteProvider', err);
+      pushOperationFailure('deleteProvider', err, capturedWarningSessionOptions(sessionSnapshot));
       return null;
     }
   }
@@ -426,6 +429,7 @@ export function useModelProviderState(deps: UseModelProviderStateDeps) {
     result: ProviderRefreshResult,
     coveredProviderIds: readonly string[],
     hostId?: string,
+    sessionSnapshot?: Pick<OperationFailureOptions, 'sessionId' | 'sessionTitle'>,
   ): void {
     const keyFor = (providerId: string): string => `${hostId ?? ''}:${providerId}`;
     const failedByProvider = new Map(
@@ -434,6 +438,7 @@ export function useModelProviderState(deps: UseModelProviderStateDeps) {
     for (const id of coveredProviderIds) {
       if (!failedByProvider.has(id)) refreshFailureSignatures.delete(keyFor(id));
     }
+    const sessionOpts = sessionSnapshot ? capturedWarningSessionOptions(sessionSnapshot) : undefined;
     for (const [provider, reason] of failedByProvider) {
       const key = keyFor(provider);
       if (refreshFailureSignatures.get(key) === reason) continue;
@@ -444,49 +449,52 @@ export function useModelProviderState(deps: UseModelProviderStateDeps) {
           provider: providerDisplayName(provider, t, store.providers),
           reason,
         }),
+        ...sessionOpts,
       });
     }
   }
 
   async function refreshProvider(id: string): Promise<void> {
+    const sessionSnapshot = captureWarningSession();
     try {
       const result = await api().refreshProvider(id);
-      notifyProviderRefreshFailures('refreshProvider', result, [id]);
+      notifyProviderRefreshFailures('refreshProvider', result, [id], undefined, sessionSnapshot);
       await Promise.all([loadProviders(), loadModels(), loadConfig()]);
       await checkAuth();
     } catch (err) {
-      pushOperationFailure('refreshProvider', err);
+      pushOperationFailure('refreshProvider', err, capturedWarningSessionOptions(sessionSnapshot));
     }
   }
 
-  async function refreshAllProviders(): Promise<void> {
+  function coveredProviders(result: ProviderRefreshResult): string[] {
+    return [
+      ...result.changed.map((change) => change.providerId),
+      ...result.unchanged,
+      ...result.failed.map((failure) => failure.provider),
+    ];
+  }
+
+  async function refreshAllProviders(sessionId?: string): Promise<void> {
+    const sessionSnapshot = captureWarningSession(sessionId);
     const hostId = store.activeHostId;
     if (hostId !== undefined) {
       if (hostsStore().hostFor(hostId)?.status !== 'ready') return;
       try {
         const result = await getDeviceApi(hostId).refreshAllProviders();
-        notifyProviderRefreshFailures('refreshAllProviders', result, [
-          ...result.changed.map((change) => change.providerId),
-          ...result.unchanged,
-          ...result.failed.map((failure) => failure.provider),
-        ], hostId);
+        notifyProviderRefreshFailures('refreshAllProviders', result, coveredProviders(result), hostId, sessionSnapshot);
         await Promise.all([store.loadHostCatalog(hostId), hostsStore().loadAccount(hostId)]);
       } catch (err) {
-        pushOperationFailure('refreshAllProviders', err);
+        pushOperationFailure('refreshAllProviders', err, capturedWarningSessionOptions(sessionSnapshot));
       }
       return;
     }
     try {
       const result = await api().refreshAllProviders();
-      notifyProviderRefreshFailures('refreshAllProviders', result, [
-        ...result.changed.map((change) => change.providerId),
-        ...result.unchanged,
-        ...result.failed.map((failure) => failure.provider),
-      ]);
+      notifyProviderRefreshFailures('refreshAllProviders', result, coveredProviders(result), undefined, sessionSnapshot);
       await Promise.all([loadProviders(), loadModels(), loadConfig()]);
       await checkAuth();
     } catch (err) {
-      pushOperationFailure('refreshAllProviders', err);
+      pushOperationFailure('refreshAllProviders', err, capturedWarningSessionOptions(sessionSnapshot));
     }
   }
 
