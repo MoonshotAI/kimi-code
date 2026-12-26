@@ -901,7 +901,7 @@ describe('conversation over KAP', () => {
     const session = await kap.createSession();
     await socket.subscribe(session.id);
     const expectShown = (sessionId: string) =>
-      expect.poll(() => socket.frames.findLast((frame) => isMainContextFrame(frame, sessionId))?.['context_tokens'], { timeout: TIMEOUTS.server });
+      expect.poll(() => socket.frames.findLast((frame) => isMainContextFrame(frame, sessionId))?.['context_tokens'], { timeout: TIMEOUTS.wait });
 
     await kap.prompt(session.id, 'short question');
     await kap.waitIdle(session.id);
