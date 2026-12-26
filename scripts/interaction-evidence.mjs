@@ -25,7 +25,10 @@ export const indicators = {
   output: ['panel', 'feedback'],
 };
 
-const casesPerFile = { background: 3, instrument: 4 };
+const casesPerFile = { background: 3, instrument: 5 };
+
+const reference = 'fba05fe11870560d3235453eb4bd5e4d0d66ae06';
+const windowsReference = '885e1d565921212b10caebe41b8043c803e9d0e0';
 
 const weekly = ['web', 'desktop', 'sessions', 'windows', 'web', 'macos', 'sessions'];
 
@@ -37,6 +40,7 @@ export function interactionJobs(day, selection = 'scheduled') {
     return {
       name, os: name === 'windows' ? 'windows-latest' : name === 'macos' ? 'macos-15' : 'ubuntu-latest',
       browser: name !== 'sessions', desktop: name === 'desktop',
+      reference: name === 'windows' ? windowsReference : reference,
       files: groups[name].join(' '),
     };
   });
@@ -163,7 +167,7 @@ export function interactionSummary(metrics, problems = []) {
     rows.set(profile, row);
   }
   if (!rows.size) return [];
-  const lines = ['### 交互性能', '', '版本对照在同机比较四对。至少三对同时越过两条线才提示疑似回归。工作树恢复按候选四次的耗时预算单列。达到一秒的操作另列，启动和加载也可能超过一秒。缺报见本页数据问题。', ''];
+  const lines = ['### 交互性能', '', '版本对照在同机比较四对。至少三对同时越过两条线才提示疑似回归。工作树恢复按候选四次的耗时预算单列。达到一秒的操作另列，启动、加载和整段任务也可能超过一秒。缺报见本页数据问题。', ''];
   for (const [profile, row] of rows) {
     const incomplete = problems.some(problem => problem.startsWith(`交互性能 ${profile} `));
     const status = incomplete ? '证据不完整' : '无';

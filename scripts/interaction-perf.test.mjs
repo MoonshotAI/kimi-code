@@ -15,9 +15,18 @@ await test('runs the daily comparison on every UTC day and covers all profiles i
   assert.throws(() => interactionJobs(9, 'bad'));
 });
 
+await test('pins the cost comparison to the new message layout without moving the other five references', () => {
+  const jobs = interactionJobs(0, 'all');
+  const windows = jobs.find(job => job.name === 'windows');
+  assert.equal(windows.reference, '885e1d565921212b10caebe41b8043c803e9d0e0');
+  assert.deepEqual(new Set(jobs.filter(job => job !== windows).map(job => job.reference)),
+    new Set(['fba05fe11870560d3235453eb4bd5e4d0d66ae06']));
+  assert.deepEqual(interactionJobs(3).find(job => job.name === 'windows'), windows);
+});
+
 await test('checks the coding task on everyday Web and in the desktop rotation', () => {
   const jobs = interactionJobs(0, 'all').filter(job => job.files.split(' ').includes('coding'));
-  assert.deepEqual(jobs.map(job => job.name).sort(), ['daily', 'desktop']);
+  assert.deepEqual(jobs.map(job => job.name).toSorted(), ['daily', 'desktop']);
   assert.deepEqual(indicators.coding, ['compose', 'mention', 'sent', 'dispatch', 'review', 'approve', 'changes', 'diff', 'resume', 'total']);
 });
 

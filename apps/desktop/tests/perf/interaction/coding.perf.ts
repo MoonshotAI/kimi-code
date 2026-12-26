@@ -6,7 +6,8 @@ import { bash, edit, read, say } from '@moonshot-ai/testkit/model';
 import type { Page } from '@playwright/test';
 import { expect, it } from 'vitest';
 
-import { diffReadable, input, withRenderer } from './browser';
+import { input, withRenderer } from './browser';
+import { codingVisible } from './coding-view';
 import { continueInSession } from './continue';
 import { seed, withSession } from './fixture';
 import { paired } from './paired';
@@ -23,28 +24,29 @@ async function newTask(page: Page) {
   await page.getByText(marker, { exact: true }).first().waitFor();
   const begin = performance.now();
   await page.getByRole('button', { name: /^New Session/ }).first().click();
-  await page.locator('.chat-scroll .empty-composer, .chat-scroll .chat-empty').first().waitFor();
+  await page.waitForFunction(() => document.querySelector('.chat-scroll .empty-composer, .chat-scroll .chat-empty') !== null);
   const editor = input(page);
   await editor.click();
   const ready = performance.now();
   await page.keyboard.type('@receipt');
   const option = page.getByRole('option').filter({ hasText: 'receipt.ts' });
+  await page.waitForFunction(() => Array.from(document.querySelectorAll('[role="option"] .mention-name')).some(el => el.textContent === 'receipt.ts' && el.checkVisibility()));
   await option.click();
-  await editor.getByText('receipt.ts', { exact: false }).first().waitFor();
+  await page.waitForFunction(() => document.querySelector<HTMLElement>('[role="combobox"][aria-label="Message input"]')?.innerText.includes('receipt.ts'));
   const selected = performance.now();
   await page.keyboard.insertText(prompt);
   const sent = performance.now();
   await page.keyboard.press('Enter');
-  await page.locator('.chat-scroll').getByRole('listitem').filter({ hasText: prompt }).first().waitFor();
+  await page.waitForFunction(codingVisible, { prompt });
   return { begin, ready, selected, sent, shown: performance.now() };
 }
 
 async function showChange(page: Page) {
   const file = page.locator('.turn-files').getByRole('button', { name: path, exact: true });
-  await file.click({ trial: true });
+  await page.waitForFunction(codingVisible, { reply: result, file: path });
   const click = performance.now();
   await file.click();
-  await page.waitForFunction(diffReadable, { previous, changed });
+  await page.waitForFunction(codingVisible, { previous, changed });
   return { click, shown: performance.now() };
 }
 
@@ -73,10 +75,9 @@ it('starts a task, edits the selected file, runs an approved check and follows u
       const before = model.requests('main').length;
       model.script(read(path), edit({ path, old_string: previous, new_string: changed }), bash(command), say(result), say('The tax flag is on.'));
       const start = await newTask(page);
-      const card = page.locator('.appr').filter({ has: page.locator('.shell-cmd').filter({ hasText: command }) });
+      const card = page.locator('.appr').filter({ has: page.getByText('$ ' + command, { exact: true }) });
       const approve = card.getByRole('button', { name: 'Approve', exact: true, disabled: false });
-      await card.locator('.shell-cmd').filter({ hasText: command }).waitFor();
-      await approve.click({ trial: true });
+      await page.waitForFunction(codingVisible, { command });
       const review = performance.now();
       const id = /\/sessions\/([^/?#]+)/.exec(page.url())?.[1];
       if (!id) throw new Error('Missing task session while approving the check');
@@ -86,7 +87,6 @@ it('starts a task, edits the selected file, runs an approved check and follows u
       expect(model.requests('main').length - before).toBe(3);
       const click = performance.now();
       await approve.click();
-      await page.getByText(result, { exact: true }).last().waitFor();
       const diff = await showChange(page);
       const follow = await continueInSession(page, session, id, diff.shown, 'What changed?', 'The tax flag is on.');
       expect(follow.requests).toHaveLength(1);
