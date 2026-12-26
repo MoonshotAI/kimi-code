@@ -11,6 +11,7 @@ import { codingVisible } from './coding-view';
 import { continueInSession } from './continue';
 import { seed, withSession } from './fixture';
 import { paired } from './paired';
+import { syncClock } from './sampling';
 
 const path = 'src/receipt.ts';
 const previous = 'export const showTax = false;';
@@ -39,6 +40,35 @@ async function newTask(page: Page) {
   await page.keyboard.press('Enter');
   await page.waitForFunction(codingVisible, { prompt });
   return { begin, ready, selected, sent, shown: performance.now() };
+}
+
+async function observeFileClick(page: Page) {
+  const before = await syncClock(page);
+  const clicks = await page.evaluateHandle(path => {
+    const times: number[] = [];
+    function record(event: MouseEvent) {
+      if (!event.isTrusted || !(event.target instanceof Element)) return;
+      const file = event.target.closest('.turn-files button');
+      if (file?.getAttribute('aria-label') === path) times.push(performance.now());
+    }
+    document.addEventListener('click', record, true);
+    return () => {
+      document.removeEventListener('click', record, true);
+      return times;
+    };
+  }, path);
+  return async ({ click, shown }: { click: number; shown: number }) => {
+    const times = await clicks.evaluate(stop => stop());
+    await clicks.dispose();
+    expect(times).toHaveLength(1);
+    const after = await syncClock(page);
+    const uncertainty = Math.max(before.uncertainty, after.uncertainty, Math.abs(before.offset - after.offset));
+    expect(uncertainty).toBeLessThanOrEqual(25);
+    const received = times[0]! + before.offset;
+    expect(received).toBeGreaterThanOrEqual(click - uncertainty);
+    expect(received).toBeLessThanOrEqual(shown + uncertainty);
+    return { clickWait: received - click, clickToDiff: shown - received, uncertainty };
+  };
 }
 
 async function showChange(page: Page) {
@@ -85,6 +115,7 @@ it('starts a task, edits the selected file, runs an approved check and follows u
       expect(await readdir(home.workspace)).not.toContain('checked.txt');
       expect(await readFile(join(home.workspace, path), 'utf8')).toBe(changed + '\n');
       expect(model.requests('main').length - before).toBe(3);
+      const finishClick = await observeFileClick(page);
       const click = performance.now();
       await approve.click();
       const diff = await showChange(page);
@@ -122,6 +153,7 @@ it('starts a task, edits the selected file, runs an approved check and follows u
           approval: review - requests[2]!.settledAt!,
           response: requests[3]!.settledAt! - requests[3]!.receivedAt,
           echo: follow.durations.echo,
+          ...await finishClick(diff),
         },
       };
     });

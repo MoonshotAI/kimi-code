@@ -70,7 +70,7 @@ import { Diagnostics } from './diagnostics';
 import { attachMetric } from './metrics';
 import { checkPastedImage } from './pasted-image';
 import type { DesktopShutdown } from './desktop-shutdown';
-import { WindowsDesktop, WINDOWS_CLEANUP } from './windows-desktop';
+import { IDLE_SHELLS_LEFT, WindowsDesktop, WINDOWS_CLEANUP } from './windows-desktop';
 import { HeldCommand, type HeldExit } from './held-command';
 import { CLEANUP_ERROR, CLOSING_TITLE, DEFINED_AT, EXCLUSIONS, fullRequests, plainValue, RECORD_DATA, requestSummaries, scenarioLocation, SELF_TEST, type ActionCall, type CheckSource, type ClosingChecks, type DiskChange, type RecordData, type SelfTestTarget, type SourceLocation, type StepRequests } from './record-data';
 import { keepsRecordings, PRODUCT_LOG, recordMode, type Recording, type RecordingStart } from './replay';
@@ -115,6 +115,7 @@ import {
   type EditorMcpServer,
   type FileChange,
   type GitChanges,
+  type ReleaseChannel,
   type SurfaceLaunch,
   type SurfacesOf,
   type ToolExpectation,
@@ -137,7 +138,7 @@ export type { SecondTerminal };
 
 export { mp4Video, solidPng } from '@moonshot-ai/testkit/fixtures';
 export { TIMEOUTS };
-export { offersPluginSkill, publishPlugin, type MarketplacePlugin } from './plugins';
+export { offersPluginSkill, publishPlugin, RELEASE_BOARD, RELEASE_BOARD_GRANTS, type MarketplacePlugin } from './plugins';
 export const localPageUrl = (path: string): string => pathToFileURL(path).href;
 
 export { BROWSER_PERMISSION, browse, browserTab, browserElement, browserDialog, lastBrowserText, openBrowserPage, showsBrowserPage, uploadBrowserFile } from './browser';
@@ -209,6 +210,7 @@ export interface ScenarioOptions {
   readonly serverToken?: NonNullable<SurfaceLaunch['serverToken']>;
   readonly withoutProject?: true;
   readonly serverFolderTaken?: true;
+  readonly releaseChannel?: ReleaseChannel;
   readonly except?: Readonly<Partial<Record<Surface, string>>>;
   readonly onlyOn?: readonly Surface[];
   readonly reason?: string;
@@ -983,6 +985,7 @@ class ScenarioSession {
   private externalServer: DesktopServer | undefined;
   private withoutProject: true | undefined;
   private serverFolderTaken: true | undefined;
+  private releaseChannel: SurfaceLaunch['releaseChannel'];
   private configuredModel: string | undefined;
   private readonly configEdits = new Set<string>();
   private exceptPlatforms: readonly string[] = [];
@@ -1017,6 +1020,7 @@ class ScenarioSession {
     this.serverToken = options.serverToken;
     this.withoutProject = options.withoutProject;
     this.serverFolderTaken = options.serverFolderTaken;
+    this.releaseChannel = options.releaseChannel;
     this.exceptPlatforms = Object.keys(options.exceptPlatforms ?? {});
     this.testInfo = testInfo;
     this.workspaceTrust = options.workspaceTrust;
@@ -1606,6 +1610,7 @@ class ScenarioSession {
     | 'serverToken'
     | 'withoutProject'
     | 'serverFolderTaken'
+    | 'releaseChannel'
   > {
     const kimi = this.kimi;
     return {
@@ -1627,6 +1632,7 @@ class ScenarioSession {
       ...(this.serverToken === undefined ? {} : { serverToken: this.serverToken }),
       ...(this.withoutProject === undefined ? {} : { withoutProject: this.withoutProject }),
       ...(this.serverFolderTaken === undefined ? {} : { serverFolderTaken: this.serverFolderTaken }),
+      ...(this.releaseChannel === undefined ? {} : { releaseChannel: this.releaseChannel }),
     };
   }
 
@@ -1743,7 +1749,7 @@ class ScenarioSession {
     if (driver.processId() === undefined) {
       try {
         const windows = driver === this.driver ? this.windowsDesktop : undefined;
-        const left = await stopLeftoverProcesses(running, windows?.observeExit(this.launches, 'after-exit'));
+        const left = await stopLeftoverProcesses(running, windows?.observeExit(this.launches, 'after-exit', this.holds.size === 0));
         if (left !== undefined) processProblem(`The product exited but left processes it had started still running: ${left}`);
         const strays = this.holds.size === 0 ? await windows?.leftAfterExit(this.launches) : undefined;
         if (strays !== undefined) processProblem(`The Desktop app exited but left commands of its bundled shell still running: ${strays}`);
@@ -2007,6 +2013,11 @@ class ScenarioSession {
       testInfo.annotations.push({ type: 'unfinished close', description });
       console.warn(`[Desktop] ${testInfo.title} — ${description}`);
     }
+    for (const { launch, pids } of this.windowsDesktop?.idleShells ?? []) {
+      const description = `${pids.length} process(es) after Desktop launch ${launch}, stopped by the test: pid ${pids.join(', ')}.`;
+      testInfo.annotations.push({ type: IDLE_SHELLS_LEFT, description });
+      console.warn(`[Desktop] ${testInfo.title} — ${IDLE_SHELLS_LEFT}: ${description}`);
+    }
     const data: RecordData = {
       timeOrigin: Date.now() - performance.now(),
       launches: this.launches,
@@ -2032,6 +2043,7 @@ class ScenarioSession {
         args: options.args ?? null,
         kimiCliSession: options.kimiCliSession === undefined ? null : true,
         serverToken: options.serverToken ?? null,
+        releaseChannel: options.releaseChannel ?? null,
         configEdits: [...this.configEdits],
       },
       disk,
@@ -2259,6 +2271,12 @@ function assertScenarioOptions(title: string, options: ScenarioOptions): void {
   }
   if (options.serverFolderTaken !== undefined && (options.onlyOn?.length !== 1 || options.onlyOn[0] !== 'desktop')) {
     throw new Error(`Scenario "${title}" keeps the local server from starting, which only Desktop answers with a failure page the user can retry from; the terminal UI and kimi acp start no local server, and kimi web exits. Limit the scenario to Desktop.`);
+  }
+  if (options.releaseChannel !== undefined && (!options.onlyOn?.length || options.onlyOn.some((surface) => surface !== 'web' && surface !== 'desktop'))) {
+    throw new Error(`Scenario "${title}" picks a release channel, which only the Web and Desktop drivers start; limit the scenario to them.`);
+  }
+  if (options.releaseChannel !== undefined && options.serverToken !== undefined) {
+    throw new Error(`Scenario "${title}" picks a release channel and an external server; the driver starts that server without the channel. Leave one of them out.`);
   }
   if (options.kimiCliSession !== undefined && (options.onlyOn?.length !== 1 || options.onlyOn[0] !== 'tui')) {
     throw new Error(`Scenario "${title}" migrates kimi-cli data, which only the terminal UI offers to do when it starts; limit the scenario to the TUI.`);
