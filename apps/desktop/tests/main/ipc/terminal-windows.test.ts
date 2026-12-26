@@ -73,6 +73,18 @@ describe('a new terminal on Windows', () => {
     expect(pty.spawn.mock.calls.map(([file]) => file)).toEqual([ALIAS]);
   });
 
+  it('starts Windows PowerShell when Windows refuses to run the PowerShell 7 it lists', async () => {
+    disk.aliases.add(ALIAS);
+    pty.spawn.mockImplementationOnce(() => { throw new Error('Cannot create process, error code: 1920'); });
+    expect(await page.createNativeTerminal()).toMatchObject({ shell: 'powershell' });
+    expect(pty.spawn.mock.calls.map(([file]) => file)).toEqual([ALIAS, WINDOWS_POWERSHELL]);
+  });
+
+  it('reports the failure when no shell starts', async () => {
+    pty.spawn.mockImplementationOnce(() => { throw new Error('first'); }).mockImplementationOnce(() => { throw new Error('no shell starts'); });
+    await expect(page.createNativeTerminal()).rejects.toThrow('no shell starts');
+  });
+
   it('starts Windows PowerShell when there is no PowerShell 7', async () => {
     await page.createNativeTerminal();
     expect(pty.spawn.mock.calls.map(([file]) => file)).toEqual([WINDOWS_POWERSHELL]);
