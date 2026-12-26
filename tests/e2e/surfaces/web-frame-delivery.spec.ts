@@ -45,3 +45,36 @@ for (const painted of [true, false]) {
     }
   });
 }
+
+test('the page observer sees a one-frame title while the page adjusts another element during layout', async ({ page }) => {
+  const observer = await PageObserver.attach(page.context());
+  await page.goto('data:text/html,<header class="chat-header">Trip plan</header><aside style="width:100px">Details</aside>');
+  await expect.poll(() => observer.readings()).toContain('Trip plan');
+
+  const adjusted = await page.evaluate(async () => {
+    const header = document.querySelector('header')!;
+    const details = document.querySelector('aside')!;
+    const frame = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
+    const layout = new ResizeObserver(([entry]) => {
+      if (entry && entry.contentRect.width > 100) details.style.setProperty('--panel-width', entry.contentRect.width + 'px');
+    });
+    layout.observe(details);
+    await frame();
+    await frame();
+    header.textContent = 'New session';
+    details.style.width = '101px';
+    await frame();
+    header.textContent = 'Trip plan';
+    await frame();
+    layout.disconnect();
+    header.textContent = 'Done';
+    return details.style.getPropertyValue('--panel-width');
+  });
+
+  expect(adjusted).toBe('101px');
+  await expect.poll(() => observer.readings()).toContain('Done');
+  const problems = observer.problems();
+  expect(problems, observer.readings()).toHaveLength(1);
+  expect(problems[0]).toContain('(flash)');
+  expect(problems[0]).toContain('Trip plan');
+});

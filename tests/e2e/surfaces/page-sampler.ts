@@ -431,8 +431,10 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   channel.port1.addEventListener('message', (event: MessageEvent<number>) => reportFrame(event.data));
   channel.port1.start();
 
-  const layout = new ResizeObserver(() => {
-    layout.disconnect();
+  let pendingLayout: ResizeObserver | undefined;
+  const captureLayout: ResizeObserverCallback = (_, observer) => {
+    observer.disconnect();
+    pendingLayout = undefined;
     frames += 1;
     const changes = mutations.takeRecords();
     forget(changes);
@@ -444,11 +446,15 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
     painted = placement();
     picture = document.visibilityState === 'visible' && document.body !== null ? capture(true) : undefined;
     channel.port2.postMessage(frames);
-  });
+  };
 
   const frame = (): void => {
     reportFrame(frames);
-    if (document.documentElement !== null) layout.observe(document.documentElement);
+    pendingLayout?.disconnect();
+    if (document.documentElement !== null) {
+      pendingLayout = new ResizeObserver(captureLayout);
+      pendingLayout.observe(document.documentElement);
+    }
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
