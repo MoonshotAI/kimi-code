@@ -17,6 +17,7 @@ import { KapProcess } from '@moonshot-ai/testkit/kap';
 import { createFakeModel, fakeModelConfig, type FakeModel } from '@moonshot-ai/testkit/model';
 import { startKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
 import { afterAll, afterEach, beforeAll, beforeEach, onTestFailed, vi } from 'vitest';
+import type { App } from 'vue';
 
 import {
   accessibleName,
@@ -206,8 +207,19 @@ export async function openApp(options: OpenAppOptions = {}): Promise<RunningApp>
       '',
       `/?kimi_origin=${encodeURIComponent(kap.origin)}#token=${kap.token}`,
     );
-    document.body.innerHTML = '<div id="app"></div>';
+    const root: HTMLDivElement & { __vue_app__?: App } = document.createElement('div');
+    root.id = 'app';
+    document.body.replaceChildren(root);
+    const unmount = () => {
+      try {
+        root.__vue_app__?.unmount();
+      } finally {
+        root.remove();
+      }
+    };
+    closers.unshift(unmount);
     await import('../../../../src/renderer/main');
+    if (!root.__vue_app__) throw new Error('The renderer did not mount a Vue app on #app');
     await eventually(() => {
       getByRole(document.body, 'button', { name: label.newSession });
       if (queryByRole(document.body, 'status', { name: label.connecting }) !== null)
@@ -221,6 +233,7 @@ export async function openApp(options: OpenAppOptions = {}): Promise<RunningApp>
       home,
       close: () =>
         closeAll([
+          unmount,
           () => kap.close(),
           () => kimi.close(),
           () => model.verify(),
