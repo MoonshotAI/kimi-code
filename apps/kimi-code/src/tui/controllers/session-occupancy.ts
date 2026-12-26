@@ -285,7 +285,7 @@ function takeoverDeclineMessage(result: SessionTakeoverResult): string {
     case 'busy':
       return t({
         en: 'The other instance is running a turn right now. Try again once it finishes.',
-        zh: '另一个实例的当前回合还在运行。等它结束后再试。',
+        zh: '另一个实例正在生成回复。等它完成后再试。',
       });
     case 'compacting':
       return t({
