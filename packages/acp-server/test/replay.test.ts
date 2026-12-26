@@ -196,6 +196,31 @@ describe('projectHistoryToSessionUpdates replays what the user saw', () => {
     expect(userTexts(messages)).toEqual(['Summarise the plan.', 'Read the notes first.']);
   });
 
+  it.each([
+    ['separate texts', ['Sharing the following file as context: /w/notes.md', 'Summarize it\nFocus on risks', 'Thanks'], 'Sharing the following file as context: /w/notes.md\nSummarize it\nFocus on risks\nThanks'],
+    ['texts that already end or start with a space or a line break', ['First\n', 'second ', 'third', '\r\nfourth'], 'First\nsecond third\r\nfourth'],
+    ['a file named inside a sentence', ['Compare (', '/w/a.ts:3-9', ') with ', 'C:/w/b c.ts', ', please'], 'Compare (/w/a.ts:3-9) with C:/w/b c.ts, please'],
+  ])('keeps the parts of one message readable when the editor joins them: %s', (_name, parts, shown) => {
+    const messages: ContextMessage[] = [{ role: 'user', content: parts.map((text) => ({ type: 'text', text })) }];
+
+    expect(userTexts(messages).join('')).toBe(shown);
+  });
+
+  it('adds no line break where a video that cannot be shown stood inside a sentence', () => {
+    const messages: ContextMessage[] = [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'Look at (' },
+          { type: 'video_url', videoUrl: { url: 'https://example.com/demo.mp4' } },
+          { type: 'text', text: ') now' },
+        ],
+      },
+    ];
+
+    expect(userTexts(messages).join('')).toBe('Look at () now');
+  });
+
   it('keeps only the typed text of a prompt that carried hook output and a bundled skill', () => {
     const messages: ContextMessage[] = [
       {

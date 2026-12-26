@@ -409,6 +409,27 @@ describe('classifyKimiQuotaError', () => {
     expect(kimiAnthropicProtocol.decodeError(RawAnthropicSDKAPIError.generate(403, { type: 'error', error }, undefined, new Headers()))).toMatchObject({ kind: 'quota_exhausted', statusCode: 403 });
   });
 
+  it('as a Kimi user, I want a 401 for a conversation too long for the model reported as context overflow, not as a login failure', () => {
+    const message = 'k3-256k supports only 256K context.';
+    const expected = { kind: 'context_overflow', message, statusCode: 401 };
+    const error = { type: 'invalid_request_error', message };
+    expect(kimiOpenAIProtocol.decodeError(RawOpenAISDKAPIError.generate(401, { error }, undefined, new Headers()))).toMatchObject(expected);
+    expect(kimiAnthropicProtocol.decodeError(RawAnthropicSDKAPIError.generate(401, { type: 'error', error }, undefined, new Headers()))).toMatchObject(expected);
+  });
+
+  it.each([
+    'Invalid Authentication',
+    'The API Key appears to be invalid or may have expired.',
+    'Your current plan supports only 256K context. Upgrade to use 1M context.',
+    'This key supports only organization context.',
+    'k3-256k supports only 256K context. Upgrade your plan to use 1M context.',
+    '',
+  ])('as a Kimi user, I want every other 401 to stay a login failure: %s', (message) => {
+    const error = { type: 'invalid_authentication_error', message };
+    expect(kimiOpenAIProtocol.decodeError(RawOpenAISDKAPIError.generate(401, { error }, undefined, new Headers()))).toMatchObject({ kind: 'auth' });
+    expect(kimiAnthropicProtocol.decodeError(RawAnthropicSDKAPIError.generate(401, { type: 'error', error }, undefined, new Headers()))).toMatchObject({ kind: 'auth' });
+  });
+
   it('as a Kimi user, I want a rejected key to stay a login failure even when it mentions the usage limit', () => {
     const error = { type: 'invalid_authentication_error', message: "You've reached your 5-hour usage limit." };
     expect(kimiOpenAIProtocol.decodeError(RawOpenAISDKAPIError.generate(401, { error }, undefined, new Headers()))).toMatchObject({ kind: 'auth' });
