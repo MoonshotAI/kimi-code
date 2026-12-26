@@ -10,15 +10,14 @@ export const draft = 'Check the layout.';
 
 export async function typeDraft(page: Page) {
   const start = performance.now();
-  const keys = [];
-  for (const [index, ch] of Array.from(draft).entries()) {
+  const keys = await Promise.all(Array.from(draft, async (ch, index) => {
     const due = start + index * 92;
     const remaining = due - performance.now();
     if (remaining > 0) await scheduler.wait(remaining);
     const sent = performance.now();
     await page.keyboard.press(ch === ' ' ? 'Space' : ch);
-    keys.push({ due, sent, done: performance.now() });
-  }
+    return { due, sent, done: performance.now() };
+  }));
   await expect.poll(async () => (await input(page).innerText()).trim()).toBe(draft);
   return keys;
 }

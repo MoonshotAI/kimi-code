@@ -28,6 +28,7 @@ import { MARKDOWN_CODE_THEME, MARKDOWN_CODE_THEME_DARK } from './lib/codeTheme';
 import { isMarkdownCodeHeader, markdownFenceSources } from './lib/codePreview';
 import { listMarkerWidth } from './lib/listMarkerWidth';
 import { HistoryImageCacheKey } from './lib/historyImages';
+import { isDirectImage, useLocalImageUrls } from './lib/localImageUrls';
 import { createMarkdownImageSizes, MarkdownImageSizesKey, pendingImageIndex, pendingImageSrc, type ImageSize } from './lib/imageSizes';
 import { copyCodeBlockFallback, copyTextToClipboard } from './lib/clipboard';
 import { markdownTableSources } from './lib/tableSource';
@@ -204,9 +205,7 @@ const staleImages = new Set<string>();
 const images = computed(() => imageSources(markdownBody.value));
 const placements = computed(() => imagePlacements(markdownBody.value, images.value));
 
-function isDirectImage(url: string): boolean {
-  return url.startsWith('blob:') || /^data:image\/(?:png|gif|jpe?g|webp|avif|bmp);base64,/i.test(url);
-}
+const displayImageUrl = useLocalImageUrls(() => images.value.map(({ src }) => resolvedImages.get(src)));
 
 function directImage(token: string): { url: string; path?: string } | undefined {
   const index = pendingImageIndex(token);
@@ -214,7 +213,7 @@ function directImage(token: string): { url: string; path?: string } | undefined 
   const original = images.value[index]?.src;
   if (!original || !isLocalImageSrc(original)) return;
   const url = resolvedImages.get(original);
-  if (url && isDirectImage(url)) return { url, path: localImagePath(original) };
+  if (url && isDirectImage(url)) return { url: displayImageUrl(url), path: localImagePath(original) };
 }
 
 provide(MarkdownImageUrlsKey, directImage);
@@ -325,7 +324,7 @@ function imageSourceOf(src: string): { key: string; pending: boolean } {
     return { key, pending: !resolvedImages.has(key) };
   }
   for (const [original, resolved] of resolvedImages) {
-    if (resolved === src) return { key: original, pending: false };
+    if (resolved === src || displayImageUrl(resolved) === src) return { key: original, pending: false };
   }
   return { key: src, pending: false };
 }
