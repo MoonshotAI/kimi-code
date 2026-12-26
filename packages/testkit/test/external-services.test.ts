@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { startMcpIssuer } from '#/fixtures/index';
+import { startFakeMcpHttpServer, startMcpIssuer } from '#/fixtures/index';
 import { createFakeModel } from '#/model/fake-model';
 import { createGitHubSource, createKimiServices, createWebbridge, serviceError, startOAuthServer } from '#/services/index';
 
@@ -140,6 +140,16 @@ describe('scripted service behavior', () => {
     expect(await refresh.json()).toEqual({ error: 'invalid_grant' });
     expect(broken.counts.refresh).toBe(1);
     expect((await fetch(`${broken.url}/register`, { method: 'POST' })).status).toBe(404);
+  });
+
+  it('sets no idle limit on MCP connections, so a stalled process cannot lose a call to one', async ({ onTestFinished }) => {
+    const server = await startFakeMcpHttpServer({ tools: [] });
+    onTestFinished(() => server.close());
+
+    const response = await fetch(server.url, { method: 'POST', body: '{}' });
+
+    expect(response.headers.get('connection')).toBe('keep-alive');
+    expect(response.headers.get('keep-alive')).toBeNull();
   });
 
   it('keeps custom file ids and never exposes failed uploads to reads', async ({ onTestFinished }) => {
