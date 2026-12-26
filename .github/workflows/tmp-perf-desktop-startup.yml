@@ -29,7 +29,7 @@ jobs:
       - run: pnpm --filter kimi-code-app run typecheck
       - run: node scripts/checks/run-all.mjs lint:checks
         if: ${{ !cancelled() }}
-      - run: pnpm exec vitest run --project kimi-code-app apps/desktop/tests/main/browser apps/desktop/tests/main/window || pnpm --filter kimi-code-app exec vitest run tests/main/browser tests/main/window
+      - run: pnpm exec vitest run apps/desktop/tests/main/browser apps/desktop/tests/main/window
         if: ${{ !cancelled() }}
 
   build:
