@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
 
@@ -3162,7 +3163,67 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     this.steered = [];
   }
 
+  private async firstUseProbe(mode: string): Promise<void> {
+    const pages = (kind: string) => this.page.context().pages().filter((page) => page.url().includes('browser-overlay.html') && page.url().includes('surface=toast') === (kind === 'toast'));
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const loadedAtStart = pages('toast').length + pages('menu').length;
+    if (mode !== 'early') {
+      while (pages('toast').length === 0 || pages('menu').length === 0) await sleep(50);
+      await sleep(2000);
+    }
+    const input = this.page.getByRole('combobox', { name: 'Message input' });
+    await input.click();
+    await this.page.evaluate(() => {
+      const w = window as unknown as { __tmpFocus: string[] };
+      w.__tmpFocus = [];
+      for (const type of ['blur', 'focus']) window.addEventListener(type, (event) => { if (event.target === window) w.__tmpFocus.push(`${type}@${String(Date.now())}`); }, true);
+    });
+    const frames = process.env['TMP_FRAMES_DIR'];
+    const open = async (kind: 'menu' | 'toast', run: number) => {
+      const recorder = frames ? spawn('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'x11grab', '-framerate', '60', '-video_size', '1920x1080', '-i', process.env['DISPLAY'] ?? ':77', '-t', '4', '-c:v', 'libx264', '-qp', '0', '-preset', 'ultrafast', join(frames, `${kind}-${String(run)}-${String(Date.now())}.mkv`)]) : undefined;
+      if (recorder) await sleep(1000);
+      const from = await this.page.evaluate(({ kind, run }) => {
+        const bridge = (window as unknown as { kimiDesktop: Record<string, (payload: unknown) => void> }).kimiDesktop;
+        const at = Date.now();
+        if (kind === 'menu') bridge['browserOverlayOpenMenu']!({ menuId: `tmp-${String(run)}`, anchor: { x: 500, y: 250, width: 60, height: 24 }, initialFocus: 'first-item', items: [{ kind: 'item', id: 'a', label: 'TMPMENU one' }, { kind: 'item', id: 'b', label: 'TMPMENU two' }, { kind: 'item', id: 'c', label: 'TMPMENU three' }] });
+        else bridge['browserToastSync']!({ groups: [{ position: 'top-right', items: [{ key: `tmp-${String(run)}`, title: 'TMPTOAST', message: 'A message', duration: 0 }] }] });
+        return at;
+      }, { kind, run });
+      let shown: { at: number; focus: boolean } | undefined;
+      while (!shown && Date.now() - from < 10_000) {
+        for (const page of pages(kind)) {
+          shown = await page.evaluate(({ text, from }) => {
+            const entries = performance.getEntriesByType('visibility-state').filter((entry) => entry.name === 'visible').map((entry) => performance.timeOrigin + entry.startTime).filter((at) => at >= from);
+            if (document.visibilityState !== 'visible' || !document.body.innerText.includes(text) || entries.length === 0) return undefined;
+            return { at: entries.at(-1)!, focus: document.hasFocus() };
+          }, { text: kind === 'menu' ? 'TMPMENU three' : 'TMPTOAST', from }).catch(() => undefined);
+          if (shown) break;
+        }
+        if (!shown) await sleep(5);
+      }
+      await sleep(300);
+      const overlayFocus = await pages(kind)[0]?.evaluate(() => document.hasFocus()).catch(() => undefined);
+      const hostFocus = await this.page.evaluate(() => document.hasFocus());
+      if (kind === 'menu') await pages('menu')[0]?.keyboard.press('Escape');
+      else await this.page.evaluate(() => (window as unknown as { kimiDesktop: { browserToastSync(payload: unknown): void } }).kimiDesktop.browserToastSync({ groups: [] }));
+      await sleep(800);
+      if (recorder && recorder.exitCode === null) await new Promise((resolve) => recorder.once('exit', resolve));
+      const after = await this.page.evaluate(() => ({ focus: document.hasFocus(), inEditor: document.querySelector('.ProseMirror')?.contains(document.activeElement) ?? false }));
+      const hidden = await pages(kind)[0]?.evaluate(() => document.visibilityState).catch(() => undefined);
+      return { ms: shown ? Math.round((shown.at - from) * 10) / 10 : null, overlayFocus, hostFocus, after, hidden };
+    };
+    const menu = [await open('menu', 1), await open('menu', 2), await open('menu', 3)];
+    const toast = [await open('toast', 1), await open('toast', 2), await open('toast', 3)];
+    const focus = await this.page.evaluate(() => (window as unknown as { __tmpFocus: string[] }).__tmpFocus.map((line) => line.split('@')[0]));
+    console.log(`TMPFIRST ${JSON.stringify({ mode, loadedAtStart, menu, toast, focus })}`);
+  }
+
   async addAttachment(path: string): Promise<void> {
+    const firstUse = process.env['TMP_FIRST_USE'];
+    if (firstUse) {
+      await this.firstUseProbe(firstUse);
+      throw new Error('TMPFIRST finished');
+    }
     if (!(await this.idle())) {
       throw new Error(`addAttachment() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
     }
