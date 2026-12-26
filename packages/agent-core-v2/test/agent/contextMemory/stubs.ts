@@ -2,20 +2,85 @@ import type { ServiceRegistration } from '#/_base/di/test';
 import { buildContextCompactionShape, defaultCompactionRetention, type ContextCompactionShape, type ContextCompactionShapeInput } from '#/agent/contextMemory/compactionHandoff';
 import { ContextApplyCompaction, ContextSpliced } from '#/agent/contextMemory/contextEvents';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import { contextFromHistoryEntry, historyEntryFromContext } from '#/agent/loop/history';
+import { contextFromHistoryEntry } from '#/agent/loop/history';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IEventBus, type ISessionEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
 import { IWireService } from '#/wire/wire';
-import type { Message } from '@moonshot-ai/core/llm/message';
+import {
+  createAssistantMessage,
+  createSystemMessage,
+  createToolMessage,
+  createUserMessage,
+  type AssistantMessageAttributes,
+  type Message,
+  type MessageAttributes,
+  type ToolMessageAttributes,
+  type UserMessageAttributes,
+} from '@moonshot-ai/core/llm/message';
+import { emptyUsage, toPublicUsage } from '@moonshot-ai/core/llm/usage';
 import type { IEventDispatcher } from '#/state/eventDispatcher';
 
 import { stubAgentWire } from '../../wire/stubs';
 import { stubAgentContext } from '../agentContext/stubs';
 import { stubLoopWithHooks, type StubLoop } from '../loop/stubs';
 
+export function coreMessageFromContext(entry: ContextMessage): Message {
+  const base: MessageAttributes = {
+    ...(entry.origin === undefined ? {} : { origin: entry.origin }),
+    ...(entry.partial === true ? { partial: true } : {}),
+    ...(entry.llmTiming === undefined ? {} : { llmTiming: entry.llmTiming }),
+    ...(entry.note === undefined ? {} : { note: entry.note }),
+    ...(entry.durationMs === undefined ? {} : { durationMs: entry.durationMs }),
+  };
+  switch (entry.role) {
+    case 'system':
+      return createSystemMessage(
+        entry.content,
+        Object.keys(base).length === 0 ? undefined : base,
+        entry.tools,
+      );
+    case 'user': {
+      const attributes: UserMessageAttributes = {
+        ...base,
+        ...(entry.id === undefined ? {} : { promptId: entry.id }),
+      };
+      return createUserMessage(
+        entry.content,
+        Object.keys(attributes).length === 0 ? undefined : attributes,
+      );
+    }
+    case 'assistant': {
+      const usage = entry.usage === undefined
+        ? (entry.partial === true ? undefined : emptyUsage())
+        : toPublicUsage(entry.usage);
+      const attributes: AssistantMessageAttributes = {
+        ...base,
+        ...(entry.providerMessageId === undefined ? {} : { messageId: entry.providerMessageId }),
+        ...(usage === undefined ? {} : { usage }),
+      };
+      return createAssistantMessage(
+        entry.content,
+        entry.toolCalls,
+        Object.keys(attributes).length === 0 ? undefined : attributes,
+      );
+    }
+    case 'tool': {
+      const attributes: ToolMessageAttributes = {
+        ...base,
+        ...(entry.isError === true ? { isError: true } : {}),
+      };
+      return createToolMessage(
+        entry.toolCallId,
+        entry.content,
+        Object.keys(attributes).length === 0 ? undefined : attributes,
+      );
+    }
+  }
+}
+
 export function appendContext(loop: IAgentLoopService, ...messages: readonly ContextMessage[]): void {
-  loop.remind(...messages.map(historyEntryFromContext));
+  loop.remind(...messages.map(coreMessageFromContext));
   loop.flushReminders();
 }
 
@@ -32,7 +97,7 @@ export function compactContext(
   );
   const { messages: _messages, ...result } = shape;
   void _messages;
-  loop.replaceHistory(shape.messages.map(historyEntryFromContext), 'compaction', () => {
+  loop.replaceHistory(shape.messages.map(coreMessageFromContext), 'compaction', () => {
     if (effects === undefined) return;
     void effects.dispatcher.dispatch(new ContextApplyCompaction({ agentId: 'main', ...result }));
   });

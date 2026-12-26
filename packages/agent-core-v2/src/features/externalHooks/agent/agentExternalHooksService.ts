@@ -17,7 +17,6 @@ import {
   onCoreTurnLifecycle,
   type CoreTurnStart,
 } from '#/agent/loop/coreLoopEvent';
-import { historyEntryFromContext } from '#/agent/loop/history';
 import {
   IAgentLoopService,
   type LoopStepTool,
@@ -39,7 +38,7 @@ import {
 } from '#/agent/toolApproval/toolApprovalService';
 import { IEventBus } from '#/app/event/eventBus';
 import { AgentEvent2 } from '#/app/event/event2';
-import type { ContentPart, UserMessage } from '@moonshot-ai/core/llm/message';
+import { createUserMessage, type ContentPart, type UserMessage } from '@moonshot-ai/core/llm/message';
 import type { ToolDecision, ToolPrepareContext } from '@moonshot-ai/core/tool/types';
 import { denyToolExecution } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService, type AgentToolContext } from '#/agent/toolExecutor/toolExecutor';
@@ -509,18 +508,10 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     const additionalContext = collectAdditionalContext(results);
     if (additionalContext === undefined) return;
     this.loop.remind(
-      historyEntryFromContext({
-        role: 'user',
-        content: [
-          {
-            type: 'text',
-            text: wrapSystemReminder(
-              `PostToolBatch hook additional context:\n${additionalContext}`,
-            ),
-          },
-        ],
-        origin: { kind: 'injection', variant: 'post_tool_batch_hook' },
-      }),
+      createUserMessage(
+        wrapSystemReminder(`PostToolBatch hook additional context:\n${additionalContext}`),
+        { origin: { kind: 'injection', variant: 'post_tool_batch_hook' } as PromptOrigin },
+      ),
     );
   }
 

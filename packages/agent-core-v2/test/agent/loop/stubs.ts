@@ -16,7 +16,7 @@ import type { LoopHooks } from '@moonshot-ai/core/loop/contract/hook';
 import { createPolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
 import { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
 import type { Message, UserMessage } from '@moonshot-ai/core/llm/message';
-import { contextFromHistoryEntry, historyEntryFromContext } from '#/agent/loop/history';
+import { contextFromHistoryEntry } from '#/agent/loop/history';
 import { UNKNOWN_CAPABILITY, type ModelCapability } from '#/features/providerCatalog/catalog/capability';
 
 export type TestPromptWaitMode = 'launched' | 'launched-or-completed' | 'completed' | 'settled';
@@ -485,7 +485,7 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
       for (const entry of batch) {
         entry.onConsume?.();
         if (context !== undefined && entry.message !== undefined && entry.message.content.length > 0) {
-          context.replaceHistory([...context.history(), entry.message].map(historyEntryFromContext), 'fork');
+          context.replaceHistory([...context.history(), entry.message], 'fork');
         }
       }
       return { driver: { kind: batch[0]!.kind } };

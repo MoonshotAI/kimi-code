@@ -14,13 +14,13 @@ import { parseBooleanEnv } from '#/_base/utils/env';
 import { parseToolCallArguments } from '#/tool/tool-args-parse';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { historyEntryFromContext } from '#/agent/loop/history';
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IEventBus } from '#/app/event/eventBus';
 import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
 import { IAgentToolExecutorService, type ToolCallDupType } from '#/agent/toolExecutor/toolExecutor';
-import type { ContentPart } from '@moonshot-ai/core/llm/message';
+import { createUserMessage, type ContentPart } from '@moonshot-ai/core/llm/message';
 import {
   IAgentToolDedupeService,
   REPEAT_BREAKER_STOP_REASON,
@@ -403,10 +403,8 @@ export class AgentToolDedupeService extends Service implements IAgentToolDedupeS
         action = 'stop';
       } else if (streak >= REPEAT_REMINDER_3_START) {
         if (streak === REPEAT_FORCE_STOP_STREAK) {
-          this.loop.remind(historyEntryFromContext({
-            role: 'user',
-            content: [{ type: 'text', text: REMINDER_TEXT_3.trim() }],
-            origin: { kind: 'injection', variant: 'tool_dedupe_repeat_breaker' },
+          this.loop.remind(createUserMessage(REMINDER_TEXT_3.trim(), {
+            origin: { kind: 'injection', variant: 'tool_dedupe_repeat_breaker' } as PromptOrigin,
           }));
         } else {
           finalResult = appendReminder(result, REMINDER_TEXT_3);

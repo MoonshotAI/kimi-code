@@ -3,10 +3,10 @@ import { Service } from "#/_base/di/service";
 import { defineState } from '#/state/state';
 import { estimateMessageTokens } from '@moonshot-ai/core/llm/context-usage';
 import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
-import { buildCompactionSummaryText, buildContextCompactionShape, compactionProtectedTailStart, isRealUserInput } from '#/agent/contextMemory/compactionHandoff';
+import { buildCompactionSummaryText, buildContextCompactionShape, compactionProtectedTailStart, compactionUserMessageDisposition } from '#/agent/contextMemory/compactionHandoff';
 import { ContextApplyCompaction } from '#/agent/contextMemory/contextEvents';
 import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from '#/agent/loop/history';
-import type { ContextMessage } from '#/agent/contextMemory/types';
+import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
 import {
@@ -1676,6 +1676,12 @@ function collectSummary(
   };
 }
 
+function isCoreRealUserInput(message: Message): boolean {
+  if (message.role !== 'user') return false;
+  const origin = message.attributes?.origin as PromptOrigin | undefined;
+  return compactionUserMessageDisposition(origin) === 'keep';
+}
+
 function historySafeToCompact(
   current: readonly Message[],
   original: readonly Message[],
@@ -1684,8 +1690,10 @@ function historySafeToCompact(
   if (!original.every((message, index) => message === current[index])) return false;
   return current
     .slice(original.length)
-    .map((message) => contextFromHistoryEntry(message))
-    .every((message) => isRealUserInput(message) || message.origin?.kind === 'injection');
+    .every((message) => {
+      const origin = message.attributes?.origin as PromptOrigin | undefined;
+      return isCoreRealUserInput(message) || origin?.kind === 'injection';
+    });
 }
 
 export function shrinkCompactionHistoryAfterOverflow<T extends Message>(
