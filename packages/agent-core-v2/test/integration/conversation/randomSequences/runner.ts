@@ -333,6 +333,22 @@ export function turnOfRequest(facts: Pick<RequestFacts, 'metadata' | 'view'>): n
   return undefined;
 }
 
+// Check the first request before a tool can change the mode during the turn.
+export function planModeProblems(request: ModelRequest | undefined, active: boolean): string[] {
+  if (request === undefined) return [];
+  const notices = request.texts('user').flatMap(remindersIn).filter((text) =>
+    text.startsWith('Plan mode is active') || text.startsWith('Plan mode still active') || text.startsWith('Plan mode is no longer active'),
+  );
+  const last = notices.at(-1);
+  const exit = 'Plan mode is no longer active';
+  if (last?.startsWith(exit) && notices.at(-2)?.startsWith(exit)) {
+    return [`request #${String(request.index)}: the model received consecutive plan exit notices`];
+  }
+  const toldActive = last !== undefined && !last.startsWith(exit);
+  if (toldActive === active) return [];
+  return [`request #${String(request.index)}: plan mode is ${active ? 'on' : 'off'} but the latest plan reminder is ${last?.slice(0, 32) ?? 'missing'}`];
+}
+
 export function remindersAfterPrompt(request: ModelRequest, prompt: string): readonly string[] | undefined {
   const messages = request.view.messages;
   const at = messages.findLastIndex((message) => message.role === 'user' && message.text.includes(prompt));
@@ -941,11 +957,13 @@ export class Conversation {
     }
     const text = `Fork ${String(this.forkTexts.length + 1)}: check the shapes.`;
     this.forkTexts.push(text);
+    const planning = (await fork.rpc.getPlan({})) !== null;
     model.script(say('The fork is done.'));
     ledger.act();
     await fork.rpc.prompt({ input: [{ type: 'text', text }] });
     await loop.settled();
     await this.untilStopHooksRan(ledger);
+    problems.push(...planModeProblems(model.requests('main')[0], planning));
     const last = model.requests().findLast((request) => request.lane !== 'compaction');
     const carried = last?.view.messages.filter((message) => message.role !== 'assistant' && withoutReminders(message.text).includes(text)).length ?? 0;
     if (carried !== 1) problems.push(`${last === undefined ? 'the fork sent no request, so it' : `request #${String(last.index)}, the last one the fork sent,`} carries ${JSON.stringify(text)} ${String(carried)} times; the prompt sent to a fork reaches its model exactly once`);

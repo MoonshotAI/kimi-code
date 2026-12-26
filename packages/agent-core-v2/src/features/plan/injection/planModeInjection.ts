@@ -5,6 +5,7 @@ import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentPlanService } from '#/features/plan/plan';
 import type { PlanFilePath } from '#/features/plan/plan';
 import type { IAgentReminderService } from '#/features/reminder/reminderService';
+import { systemReminderContent } from '#/features/reminder/systemReminder';
 import { defineState } from '#/state/state';
 
 import PLAN_MODE_EXIT_REMINDER from './plan-mode-exit-reminder.md?raw';
@@ -18,6 +19,7 @@ import PLAN_MODE_SPARSE_REMINDER from './plan-mode-sparse-reminder.md?raw';
 const PLAN_MODE_DEDUP_MIN_TURNS = 2;
 const PLAN_MODE_FULL_REFRESH_TURNS = 5;
 const PLAN_MODE_INJECTION_VARIANT = 'plan_mode';
+const PLAN_MODE_EXIT = 'exit';
 
 export const planWasActiveKey = defineState<boolean>('plan.wasActive', () => false);
 
@@ -32,12 +34,17 @@ export class PlanModeInjection extends Service {
     this.states.contributeState(planWasActiveKey);
 
     this._register(
-      injector.register(PLAN_MODE_INJECTION_VARIANT, async ({ lastInjectedAt: injectedAt }) => {
+      injector.register<typeof PLAN_MODE_EXIT>(PLAN_MODE_INJECTION_VARIANT, async ({ lastInjectedAt: injectedAt, lastInjection, lastDisclosure }) => {
         const data = await this.plan.status();
         if (data === null) {
-          if (!this.states.get(planWasActiveKey)) return undefined;
-          this.states.set(planWasActiveKey, false);
-          return PLAN_MODE_EXIT_REMINDER;
+          // A fork or restart keeps the model's instructions but resets the live reentry flag.
+          const wasActive = this.states.get(planWasActiveKey);
+          if (wasActive) this.states.set(planWasActiveKey, false);
+          if (!lastInjection && !wasActive) return undefined;
+          if (lastDisclosure === PLAN_MODE_EXIT) return undefined;
+          // Older sessions recorded both kinds of reminder without a disclosure.
+          if (lastInjection && systemReminderContent(lastInjection)?.startsWith('Plan mode is no longer active.')) return undefined;
+          return { content: PLAN_MODE_EXIT_REMINDER, disclosure: PLAN_MODE_EXIT };
         }
         const planFilePath = data.path;
         if (!this.states.get(planWasActiveKey)) {
