@@ -26,7 +26,7 @@ vi.mock('@pierre/diffs/worker', () => ({
   WorkerPoolManager: class {
     stats = { managerState: 'initialized', queuedTasks: 0, activeTasks: 0, workersFailed: false };
     working = true;
-    report = (_: unknown) => {};
+    report?: (stats: unknown) => void;
     constructor(...args: unknown[]) {
       seen.pools.push(args);
     }
@@ -61,7 +61,7 @@ async function poolsFor(...messages: { text: string; streaming?: boolean }[]) {
 
 beforeEach(() => {
   vi.resetModules();
-  vi.stubGlobal('Worker', class {});
+  vi.stubGlobal('Worker', vi.fn());
   seen.options.length = 0;
   seen.pools.length = 0;
 });
@@ -100,15 +100,25 @@ it('stops the worker once it has been idle and starts it again for the next long
   vi.useFakeTimers();
   const [pool] = await poolsFor({ text: code(5000) });
   const fake = pool as unknown as { stats: object; report: (stats: object) => void };
-  fake.report({ ...fake.stats, activeTasks: 1 });
+  const idle = fake.stats;
+  const setStats = (stats: object) => { fake.stats = stats; fake.report(stats); };
+  setStats({ ...idle, activeTasks: 1 });
   vi.advanceTimersByTime(WORKER_IDLE_MS * 2);
   expect(pool!.isWorkingPool()).toBe(true);
-  fake.report(fake.stats);
+  setStats(idle);
   vi.advanceTimersByTime(WORKER_IDLE_MS);
   expect(pool!.isWorkingPool()).toBe(false);
   await poolsFor({ text: code(5000) });
   expect(pool!.isWorkingPool()).toBe(true);
   expect(seen.pools).toHaveLength(1);
+});
+
+it('keeps the worker when new code arrives just before the idle time ends', async () => {
+  vi.useFakeTimers();
+  const [pool] = await poolsFor({ text: code(5000) });
+  Object.assign(pool!, { stats: { ...pool!.getStats(), activeTasks: 1 } });
+  vi.advanceTimersByTime(WORKER_IDLE_MS * 2);
+  expect(pool!.isWorkingPool()).toBe(true);
 });
 
 it('does not restart a worker that failed to start', async () => {

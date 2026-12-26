@@ -986,7 +986,7 @@ watch([() => numberedDiffs.size, segments], async () => {
         :themes="CODE_THEMES"
         :code-block-options="codeBlockOptions"
         :code-block-props="codeBlockProps"
-        :final="final"
+        :final="final || i < segments.length - 1"
         :show-tooltips="false"
         :smooth-streaming="streaming && i === segments.length - 1"
         :batch-rendering="allowBatchRender"

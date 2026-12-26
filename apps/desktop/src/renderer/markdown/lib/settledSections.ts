@@ -2,7 +2,7 @@ export const SECTION_MIN_LINES = 60;
 
 const FENCE = /^( {0,3})(`{3,}|~{3,})(.*)$/;
 const HEADING = /^#{1,6}[ \t]/;
-const HTML_LINE = /^ {0,3}<[a-z/!?]/i;
+const HTML_OR_CONTAINER_LINE = /^ {0,3}(?:<[a-z/!?]|:::)/i;
 const CODE_SPAN = /(`+)(?!`).*?[^`]\1(?!`)/g;
 const TASK_BOX = /^\s*(?:[-*+]|\d+[.)])\s+\[[ x]\]\s/i;
 const REFERENCE = /\[[^\]]*\](?!\()/;
@@ -30,7 +30,7 @@ export function splitSettledSections(text: string): string[] {
     } else if (match && !(match[2]!.startsWith('`') && match[3]!.includes('`'))) {
       fence = { indent: match[1]!.length, mark: match[2]! };
     } else {
-      if (HTML_LINE.test(line)) break;
+      if (HTML_OR_CONTAINER_LINE.test(line)) break;
       if (!mathOpen && previousBlank && sectionLines >= SECTION_MIN_LINES && HEADING.test(line)) {
         sections.push(text.slice(sectionStart, start));
         sectionStart = start;

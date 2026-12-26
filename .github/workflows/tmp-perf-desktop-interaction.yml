@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 env:
-  REFERENCE: 415a0a45debd2bb057676880c24abb1ec56b5ff4
+  REFERENCE: 8430db9e74dab1a7185d932d98a2b27ba1a4c146
   FINAL: ${{ contains(github.event.head_commit.message, '[final]') }}
   PROFILE: ${{ contains(github.event.head_commit.message, '[profile]') }}
   TRACE: ${{ contains(github.event.head_commit.message, '[trace]') }}
@@ -149,11 +149,15 @@ jobs:
       - if: ${{ !cancelled() }}
         run: pnpm --filter kimi-code-app run test
       - if: ${{ !cancelled() }}
-        name: The new tests fail on the old source
+        name: Compare split and whole rendering
+        run: pnpm --filter kimi-code-app exec vitest run src/renderer/markdown/lib/settledFuzz.test.ts --disable-console-intercept
+      - if: ${{ !cancelled() }}
+        name: The new tests fail on the previous source
         run: |
-          git fetch --depth 1 origin 415a0a45debd2bb057676880c24abb1ec56b5ff4
-          git checkout FETCH_HEAD -- apps/desktop/src/renderer/markdown/Markdown.vue
-          if pnpm --filter kimi-code-app exec vitest run src/renderer/markdown/MarkdownCodeHighlight.test.ts; then exit 1; fi
+          git fetch --depth 1 origin 8430db9e74dab1a7185d932d98a2b27ba1a4c146
+          git checkout FETCH_HEAD -- apps/desktop/src/renderer/markdown/Markdown.vue apps/desktop/src/renderer/markdown/lib/codeHighlightWorker.ts
+          if pnpm --filter kimi-code-app exec vitest run src/renderer/markdown/MarkdownSettledSections.test.ts -t 'last line of a settled section'; then exit 1; fi
+          if pnpm --filter kimi-code-app exec vitest run src/renderer/markdown/MarkdownCodeHighlight.test.ts -t 'just before the idle time ends'; then exit 1; fi
           git checkout HEAD -- apps/desktop/src
   history:
     name: Mounted history budget
