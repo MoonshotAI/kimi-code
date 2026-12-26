@@ -71,6 +71,11 @@ describe('readTowerWakeFailure — provider overload and transient failures', ()
       { kind: 'overloaded', retryAfterMs: 45_000 },
     ],
     [
+      'retry-after header in fractional seconds',
+      { kind: 'rate_limit', message: 'slow down', retryAfterMs: null, headers: { 'Retry-After': '1.9' }, retryable: true },
+      { kind: 'overloaded', retryAfterMs: 1_900 },
+    ],
+    [
       'retry-after-ms header',
       { kind: 'rate_limit', message: 'slow down', retryAfterMs: null, headers: { 'retry-after-ms': '1500' }, retryable: true },
       { kind: 'overloaded', retryAfterMs: 1_500 },
@@ -116,6 +121,19 @@ describe('readTowerWakeFailure — provider overload and transient failures', ()
     ['non-provider payload with non-matching cause', { code: 'internal', message: 'boom', cause: null }],
   ])('ignores %s', (_label, error) => {
     expect(readTowerWakeFailure(error)).toBeUndefined();
+  });
+
+  it('reads an HTTP-date retry-after header from tower failures', () => {
+    const futureDate = new Date(Date.now() + 90_000).toUTCString();
+    const failure = readTowerWakeFailure({
+      kind: 'rate_limit',
+      message: 'slow down',
+      retryAfterMs: null,
+      headers: { 'Retry-After': futureDate },
+      retryable: true,
+    });
+    expect(failure?.kind).toBe('overloaded');
+    expect(failure?.retryAfterMs).toBeGreaterThan(80_000);
   });
 });
 

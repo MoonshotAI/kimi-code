@@ -6,7 +6,7 @@ import {
   APIError as RawOpenAISDKAPIError,
   OpenAIError as RawOpenAISDKError,
 } from 'openai';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { classifyKimiQuotaError } from '#/llm/builtin/provider/kimi/errors';
 import {
@@ -20,6 +20,7 @@ import {
 } from '#/llm/builtin/protocol/google-genai/decode';
 import { decodeError as decodeOpenAIError } from '#/llm/builtin/protocol/openai/decode';
 import { createDecoder as createOpenAIResponsesDecoder } from '#/llm/builtin/protocol/openai-responses/decode';
+import { parseRetryAfterMs } from '#/llm/protocol/kit/http';
 import { isRetryableError } from '#/llm/policy/retry';
 import type { LlmRemoteErrorMessage } from '#/llm/response';
 
@@ -750,5 +751,33 @@ describe('OpenAI Responses stream errors', () => {
       message: '',
       retryable: true,
     });
+  });
+});
+
+describe('parseRetryAfterMs', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ['integer delay seconds', '12', 12_000],
+    ['zero delay seconds', '0', 0],
+    ['fractional delay seconds above 1s', '1.9', 1_900],
+    ['fractional delay seconds below 1s', '0.9', 900],
+    ['trimmed delay seconds', ' 2.5 ', 2_500],
+    ['IMF-fixdate', 'Tue, 22 Dec 2026 11:02:19 GMT', 3_276],
+    ['RFC 850 date', 'Tuesday, 22-Dec-26 11:02:19 GMT', 3_276],
+    ['asctime date', 'Tue Dec 22 11:02:19 2026', 3_276],
+    ['asctime single-digit day', 'Tue Dec  2 11:02:19 2026', 0],
+    ['elapsed HTTP-date clamped to zero', 'Tue, 22 Dec 2026 11:02:10 GMT', 0],
+    ['invalid calendar date', 'Tue, 31 Feb 2026 00:00:00 GMT', null],
+    ['negative delay seconds', '-1', null],
+    ['trailing garbage after digits', '12abc', null],
+    ['empty header value', '   ', null],
+    ['non-date string', 'later', null],
+  ])('parses %s (%s) -> %s', (_label, value, expected) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(Date.parse('Tue, 22 Dec 2026 11:02:19 GMT') - 3_276));
+    expect(parseRetryAfterMs(new Headers({ 'retry-after': value }))).toBe(expected);
   });
 });

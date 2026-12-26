@@ -1,3 +1,5 @@
+import { parseRetryAfterMs } from '@moonshot-ai/core/llm/protocol/kit/http';
+
 export const TOWER_OVERLOAD_BASE_BACKOFF_MS = 60_000;
 export const TOWER_OVERLOAD_MAX_BACKOFF_MS = 15 * 60_000;
 export const TOWER_QUOTA_BASE_BACKOFF_MS = 15 * 60_000;
@@ -91,11 +93,15 @@ function readRetryAfterMs(source: Record<string, unknown>): number | undefined {
   if (headers === undefined) return undefined;
   for (const [name, value] of Object.entries(headers)) {
     if (typeof value !== 'string') continue;
-    const parsed = positiveMs(Number(value.trim()));
-    if (parsed === undefined) continue;
     const lower = name.toLowerCase();
-    if (lower === 'retry-after-ms') return parsed;
-    if (lower === 'retry-after') return parsed * 1000;
+    if (lower === 'retry-after-ms') {
+      const parsed = positiveMs(Number(value.trim()));
+      if (parsed !== undefined) return parsed;
+    } else if (lower === 'retry-after') {
+      const ms = parseRetryAfterMs({ 'retry-after': value });
+      const parsed = ms === null ? undefined : positiveMs(ms);
+      if (parsed !== undefined) return parsed;
+    }
   }
   return undefined;
 }
