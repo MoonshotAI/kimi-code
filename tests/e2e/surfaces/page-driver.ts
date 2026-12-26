@@ -340,6 +340,14 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().expectQueued(text);
   }
 
+  expectRetrying(attempt: number): Promise<void> {
+    return this.window().expectRetrying(attempt);
+  }
+
+  expectContextUsage(tokens: number, window?: number): Promise<void> {
+    return this.window().expectContextUsage(tokens, window);
+  }
+
   background(): Promise<void> {
     return this.window().background();
   }
@@ -676,8 +684,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().startCompaction();
   }
 
-  compact(instruction?: string): Promise<void> {
-    return this.window().compact(instruction);
+  compact(instruction?: string, reported?: number): Promise<void> {
+    return this.window().compact(instruction, reported);
   }
 
   openSession(title: string): Promise<void> {
@@ -990,6 +998,7 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
       },
       undefined,
       () => this.noticeWindows(),
+      () => this.picture?.workingLabels(page) ?? [],
     );
   }
 

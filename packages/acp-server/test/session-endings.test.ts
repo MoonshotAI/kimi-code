@@ -1,5 +1,5 @@
 import { access, readdir, rm, writeFile } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 
 import type { LoadSessionResponse, SessionNotification } from '@agentclientprotocol/sdk';
@@ -575,8 +575,13 @@ test('does not fork a working session into an empty one when its history file is
   model.script(held('answer', say('Red it is.')));
   const prompt = session.prompt('Make it red.');
   await model.hold('answer').reached();
-  const files = await readdir(testHome.dataDir, { recursive: true });
-  await rm(join(testHome.dataDir, files.find((file) => file.includes(session.id) && basename(file) === 'wire.jsonl')!));
+  const sessions = join(testHome.dataDir, 'sessions');
+  const projects = (await readdir(sessions)).filter((name) => !name.startsWith('.'));
+  const histories = await Promise.all(projects.map(async (project) => {
+    const history = join(sessions, project, session.id, 'agents', 'main', 'wire.jsonl');
+    return access(history).then(() => history, () => undefined);
+  }));
+  await rm(histories.find((history) => history !== undefined)!);
 
   await expect(client.send('session/fork', { sessionId: session.id, cwd: testHome.workspace })).rejects.toThrow('history file is missing or empty');
   model.hold('answer').release();
