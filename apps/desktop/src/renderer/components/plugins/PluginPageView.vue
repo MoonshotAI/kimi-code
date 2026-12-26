@@ -31,8 +31,9 @@ const {
 const hostSlotEl = ref<HTMLElement | null>(null);
 const pluginQuickMenuRef = ref<InstanceType<typeof PluginQuickActionsMenu> | null>(null);
 const { hasValidIconUrl, markIconUrlFailed } = useFailedIconUrls();
+const resolvablePages = uiPlugins.allPages ?? pages;
 const activePage = computed<UiPluginPageEntry | null>(
-  () => pages.value.find((entry) => entry.key === activePluginPageKey.value) ?? null,
+  () => resolvablePages.value.find((entry) => entry.key === activePluginPageKey.value) ?? null,
 );
 
 function bindPageIframe(pageKey: string, el: unknown): void {

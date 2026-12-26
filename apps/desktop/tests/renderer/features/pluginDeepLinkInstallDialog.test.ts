@@ -168,7 +168,6 @@ describe('PluginDeepLinkInstallDialog', () => {
       {
         source: SOURCE,
         grantPermissions: true,
-        trustLocalProcess: false,
       },
       { overwrite: true },
     );
@@ -177,6 +176,63 @@ describe('PluginDeepLinkInstallDialog', () => {
       updated: false,
     });
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('preserves localProcessTrusted when updating an already-trusted local-process plugin via deep link', async () => {
+    const trustedSummary = summary({
+      version: '1.0.0',
+      trustLevel: 'local-process',
+      uiGovernance: {
+        grantedPermissions: {},
+        pendingPermissions: {},
+        hasPendingApproval: false,
+        localProcessTrusted: true,
+        disabledCapabilities: [],
+        scopeMode: 'all',
+        enabledWorkspaceIds: [],
+        dataDirBytes: 0,
+      },
+    });
+    api.listPluginsState.mockResolvedValue({
+      plugins: [trustedSummary],
+      uiPluginsEnabled: true,
+      hostVersion: '1.5.0',
+    });
+    api.previewPlugin.mockResolvedValue(
+      capabilities({
+        target: {
+          id: 'demo',
+          displayName: 'Demo Board',
+          version: '1.1.0',
+          description: 'Updated local-process plugin.',
+          hookCount: 1,
+        },
+        trustLevel: 'local-process',
+      }),
+    );
+    api.installPlugin.mockResolvedValue(summary({ ...trustedSummary, version: '1.1.0' }));
+
+    mount();
+    await settle();
+
+    expect(query('plugin-local-process-warning')).toBeNull();
+    const confirm = query<HTMLButtonElement>('plugin-deep-link-install-confirm')!;
+    expect(confirm.textContent).toContain('Update');
+    expect(confirm.disabled).toBe(false);
+    confirm.click();
+    await settle();
+
+    expect(api.installPlugin).toHaveBeenCalledExactlyOnceWith(
+      {
+        source: SOURCE,
+        grantPermissions: true,
+      },
+      { overwrite: true },
+    );
+    expect(onInstalled).toHaveBeenCalledExactlyOnceWith({
+      plugin: expect.objectContaining({ id: 'demo', version: '1.1.0' }),
+      updated: true,
+    });
   });
 
   it('gates local-process plugins behind the trust checkbox', async () => {

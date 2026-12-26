@@ -4809,4 +4809,132 @@ describe('ExtensionsView', () => {
     }
   });
 
+  it('shows failure retry toast instead of refreshSucceeded when custom marketplace page reload or group refresh fails', async () => {
+    const { usePlugins: useRealPlugins } = await import(
+      '../../../src/renderer/client/composables/plugins/usePlugins'
+    );
+    const hubOwner = installed('team-hub', 'custom', {
+      displayName: 'Team Hub',
+      version: '1.0.0',
+      assetToken: 'token-team-hub',
+      source: 'git',
+      trustLevel: 'sandbox',
+      ui: {
+        apiVersion: 1,
+        main: './dist/index.js',
+        entryPath: 'dist/index.js',
+        permissions: { scopes: ['plugins:manage'] },
+        pages: [{ id: 'hub-page', title: 'Team Hub' }],
+        marketplaces: [
+          {
+            id: 'team-catalog',
+            title: 'Team Hub',
+            url: 'https://catalog.example.com/marketplace.json',
+            page: 'hub-page',
+          },
+        ],
+      },
+      uiGovernance: {
+        grantedPermissions: { scopes: ['plugins:manage'] },
+        pendingPermissions: {},
+        hasPendingApproval: false,
+        localProcessTrusted: false,
+        disabledCapabilities: [],
+        effectivePermissions: { scopes: ['plugins:manage'] },
+        scopeMode: 'all',
+        enabledWorkspaceIds: [],
+        dataDirBytes: 0,
+      },
+    });
+
+    initClientApi(
+      createFakeKimiWebApi({
+        getPluginAssetUrl: (token, assetPath) =>
+          `http://127.0.0.1:4173/api/v1/plugin-assets/${token}/${assetPath}`,
+        listPluginsState: async () => ({
+          plugins: [hubOwner],
+          uiPluginsEnabled: true,
+          hostVersion: '1.9.0',
+        }),
+        reloadPlugin: async () => hubOwner,
+      }),
+    );
+
+    rowData.push(row('team-hub', { installedPlugin: hubOwner, displayName: 'Team Hub' }));
+    customGroupData.push({
+      key: 'custom:team-hub:team-catalog',
+      id: 'team-catalog',
+      pluginId: 'team-hub',
+      title: 'Team Hub',
+      rows: [],
+    });
+
+    plugins = makePlugins(rowData);
+    plugins.state.uiPluginsEnabled = true;
+    plugins.state.installed = [hubOwner];
+    useRealPlugins().state.installed = [];
+    authorization = makeAuthorization();
+    fakes.current = plugins;
+    fakes.skills = makeSkills();
+    fakes.authorization = authorization;
+    registerUiPluginMetadata(hubOwner);
+
+    app = createApp({ render: () => h(ExtensionsView) });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
+    app.mount(host);
+    await settle();
+
+    clickButton('Team Hub');
+    await settle();
+    expect(host.querySelector('[data-testid="ext-custom-marketplace-slot"]')).not.toBeNull();
+
+    fakes.toast.mockClear();
+    host.querySelector<HTMLButtonElement>('[aria-label="Refresh"]')!.click();
+    await settle();
+
+    expect(fakes.toast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'Failed to refresh',
+        variant: 'danger',
+        actions: [expect.objectContaining({ label: 'Retry' })],
+      }),
+      undefined,
+    );
+    expect(fakes.toast).not.toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'Refresh successful' }),
+      undefined,
+    );
+
+    useRealPlugins().state.installed = [hubOwner];
+    customGroupData[0]!.error = 'HTTP 502';
+    fakes.toast.mockClear();
+    host.querySelector<HTMLButtonElement>('[aria-label="Refresh"]')!.click();
+
+    await vi.waitFor(() => {
+      expect(fakes.toast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: 'Failed to refresh',
+          variant: 'danger',
+        }),
+        undefined,
+      );
+    });
+    expect(fakes.toast).not.toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'Refresh successful' }),
+      undefined,
+    );
+
+    customGroupData[0]!.error = undefined;
+    fakes.toast.mockClear();
+    host.querySelector<HTMLButtonElement>('[aria-label="Refresh"]')!.click();
+
+    await vi.waitFor(() => {
+      expect(fakes.toast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: 'Refresh successful', variant: 'success' }),
+        undefined,
+      );
+    });
+  });
+
 });

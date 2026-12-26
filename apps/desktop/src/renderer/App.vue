@@ -457,13 +457,15 @@ const extensionsMarketplaceHostView = ref<{
   viewKind: 'marketplacePage';
   viewId: string;
 } | null>(null);
+const uiPluginsState = useUiPlugins();
 const {
   pages: registeredPluginPages,
   panels: registeredPluginPanels,
   pendingRuntimePermissionRequest,
   activePluginPageKey,
   closePluginPage,
-} = useUiPlugins();
+} = uiPluginsState;
+const resolvablePluginPages = uiPluginsState.allPages ?? registeredPluginPages;
 let pluginDebugBootRequested = false;
 let pluginDebugAutoFocused = false;
 if (pluginDebugId !== null) {
@@ -486,7 +488,7 @@ if (pluginDebugId !== null) {
     () =>
       [
         initialized.value,
-        registeredPluginPages.value,
+        resolvablePluginPages.value,
         registeredPluginPanels.value,
         activeSessionId.value,
         mainView.value,
@@ -975,7 +977,7 @@ const activePluginHostView = computed<{
     }
   }
   if (activePluginPageKey.value !== null) {
-    const page = registeredPluginPages.value.find(
+    const page = resolvablePluginPages.value.find(
       (entry) => entry.key === activePluginPageKey.value,
     );
     if (page?.usesHostFrame && page.frameSrc === undefined) {

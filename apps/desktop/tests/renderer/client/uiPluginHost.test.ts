@@ -3142,6 +3142,49 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
       const exportedByObj = await hubCtx.plugins.exportPackage({ pluginId: 'acme-board' });
       expect(exportedByObj.pluginId).toBe('acme-board');
       expect(exportPackageSpy).toHaveBeenCalledTimes(2);
+
+      let boundPageMounted = 0;
+      let boundPageCleaned = 0;
+      const boundPageDisp = hubCtx.ui.registerPage({
+        id: 'bound-static-hub',
+        title: 'Ops Bound Hub',
+        mount(el: { innerHTML: string }) {
+          boundPageMounted += 1;
+          el.innerHTML = '<div>Ops Bound Marketplace View</div>';
+          return () => {
+            boundPageCleaned += 1;
+          };
+        },
+      });
+
+      await vi.waitFor(() => {
+        expect(uiPlugins.pages.value.some((p) => p.id === 'bound-static-hub')).toBe(false);
+        expect(uiPlugins.allPages.value.some((p) => p.key === 'team-hub:bound-static-hub')).toBe(
+          true,
+        );
+      });
+
+      await hubCtx.ui.openPage('bound-static-hub');
+      expect(uiPlugins.activePluginPageKey.value).toBe('team-hub:bound-static-hub');
+      expect(
+        uiPlugins.allPages.value.find((p) => p.key === uiPlugins.activePluginPageKey.value)?.title,
+      ).toBe('Ops Bound Hub');
+      uiPlugins.closePluginPage({ syncUrl: false });
+
+      uiPlugins.setActivePluginHostTarget({
+        pluginId: 'team-hub',
+        viewKind: 'marketplacePage',
+        viewId: 'ops-catalog',
+      });
+      await vi.waitFor(() => {
+        expect(boundPageMounted).toBe(1);
+        expect(container.innerHTML).toContain('Ops Bound Marketplace View');
+      });
+
+      boundPageDisp.dispose();
+      expect(boundPageCleaned).toBe(1);
+      expect(container.innerHTML).toBe('');
+      uiPlugins.setActivePluginHostTarget(null);
     } finally {
       channel.port1.close();
       channel.port2.close();

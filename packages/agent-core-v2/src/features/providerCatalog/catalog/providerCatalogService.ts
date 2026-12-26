@@ -1427,10 +1427,12 @@ function createGuardedPluginHttpFetch(
         method,
         headers,
         redirect: 'manual',
-        ...(body !== undefined ? { body } : {}),
+        body: body ?? undefined,
       };
       if (body !== undefined && body !== null && typeof body === 'object' && 'getReader' in body) {
         (reqInit as RequestInit & { duplex?: string }).duplex = 'half';
+      } else if ((body === undefined || body === null) && 'duplex' in reqInit) {
+        delete (reqInit as RequestInit & { duplex?: string }).duplex;
       }
       const res = await baseFetch(currentUrl, reqInit);
       if (!REDIRECT_STATUS_CODES.has(res.status)) return res;
@@ -1457,11 +1459,18 @@ function createGuardedPluginHttpFetch(
           { details: { code: 'HOST_NOT_ALLOWED', url: nextUrl } },
         );
       }
-      if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST')) {
+      if (
+        (res.status === 303 && method !== 'HEAD') ||
+        ((res.status === 301 || res.status === 302) && method === 'POST')
+      ) {
         method = 'GET';
         body = undefined;
         headers.delete('content-length');
         headers.delete('content-type');
+        headers.delete('content-encoding');
+        headers.delete('content-language');
+        headers.delete('content-location');
+        headers.delete('transfer-encoding');
       }
       currentUrl = nextUrl;
     }
