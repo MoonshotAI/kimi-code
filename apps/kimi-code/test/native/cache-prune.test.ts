@@ -203,6 +203,18 @@ describe('cache of other CLI versions', () => {
     expect(existsSync(unit('native', '1.0.0'))).toBe(true);
   });
 
+  it('counts a start of kimi web as a use of the web UI of its version', async () => {
+    exited(runVersion('1.0.0'));
+    lastUsed(unit('web', '1.0.0'), 60);
+    seenUnused(unit('web', '1.0.0'), 8);
+    makeUnit('web', '1.1.0', 1);
+
+    exited(runVersion('1.0.0'));
+    await prune('2.0.0');
+
+    expect(existsSync(unit('web', '1.0.0'))).toBe(true);
+  });
+
   it('keeps the web UI of an older version while a kimi web process still serves it', async () => {
     const served = runVersion('1.0.0');
     expect(served).not.toBeNull();
