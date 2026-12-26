@@ -297,7 +297,6 @@ const APPROVE_PLAN = 'Approve plan';
 const REVISE_PLAN = 'Revise';
 const REJECT_AND_EXIT = 'Reject and Exit';
 const PLAN_APPROACH_LABEL = '.popt-label';
-const POINTER_CHECK_MS = TIMEOUTS.wait / 5;
 const MANUALLY_STOPPED = 'Manually stopped';
 const STOP_MARK_QUIET_MS = 200;
 const CONTINUE = 'Continue';
@@ -1075,7 +1074,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       throw new Error(`undo() needs the message ${JSON.stringify(prompt)} in the conversation once, but found it ${await target.count()} times.\n${await this.describe()}`);
     }
     await (await reach(target)).hover({ timeout: TIMEOUTS.wait });
-    await this.pressBeside(target, 'undo()', UNDO_MESSAGE, target.getByRole('button', { name: UNDO_MESSAGE, exact: true }));
+    await this.press('undo()', UNDO_MESSAGE, target.getByRole('button', { name: UNDO_MESSAGE, exact: true }));
     await this.press('undo()', CONFIRM, this.page.getByRole('dialog', { name: UNDO_DIALOG, exact: true }).getByRole('button', { name: CONFIRM, exact: true }));
     await this.wait('the withdrawn message to leave the conversation and come back to the message input', async () =>
       (await this.composerText()) !== '' && (await this.conversationSize()) < size ? true : undefined,
@@ -1456,7 +1455,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       throw new Error(`${verb} found no line ${JSON.stringify(line)} in the diff of ${JSON.stringify(path)}: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
     }
     const button = row.getByRole('button', { name: COMMENT_ON_LINE }).last();
-    if (typeof lines === 'string') await this.pressBeside(row, verb, `the comment button on ${JSON.stringify(line)}`, button);
+    if (typeof lines === 'string') await this.press(verb, `the comment button on ${JSON.stringify(line)}`, button);
     else await this.dragCommentButton(verb, button, this.changesRow(panel, path, lines.to), lines.to);
     await this.wait('the comment box to open', async () => ((await box.getByRole('textbox').isVisible()) ? true : undefined));
     await box.getByRole('textbox').pressSequentially(text, { timeout: TIMEOUTS.wait });
@@ -2419,7 +2418,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
         throw new Error(`installPlugin() found ${JSON.stringify(name)} already installed: the row has no ${JSON.stringify(INSTALL_PLUGIN)} button and reads ${JSON.stringify(squashed((await row.textContent()) ?? ''))}.\n${await this.describe()}`);
       }
       await (await reach(row)).hover({ timeout: TIMEOUTS.wait });
-      await this.pressBeside(row, 'installPlugin()', `${INSTALL_PLUGIN} on ${name}`, install);
+      await this.press('installPlugin()', `${INSTALL_PLUGIN} on ${name}`, install);
       const failure = await this.wait(`${name} to finish installing`, async () => {
         if (await extensions.getByRole('tab', { name: MCP_TAB, exact: true, selected: true }).isVisible()) return [];
         const error = row.getByRole('alert');
@@ -2462,7 +2461,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     try {
       const row = await this.pluginRow(verb, extensions, name, 'installed');
       await (await reach(row)).hover({ timeout: TIMEOUTS.wait });
-      await this.pressBeside(row, verb, `${JSON.stringify(PLUGIN_MORE_ACTIONS)} on ${name}`, row.getByRole('button', { name: PLUGIN_MORE_ACTIONS, exact: true }));
+      await this.press(verb, `${JSON.stringify(PLUGIN_MORE_ACTIONS)} on ${name}`, row.getByRole('button', { name: PLUGIN_MORE_ACTIONS, exact: true }));
       await this.press(verb, `${JSON.stringify(UNINSTALL_PLUGIN_MENU_ITEM)} in the menu of ${name}`, this.page.getByRole('menuitem', { name: UNINSTALL_PLUGIN_MENU_ITEM, exact: true }));
       await this.wait(`the ${JSON.stringify(UNINSTALL_PLUGIN_CONFIRM)} confirmation`, async () => ((await confirm.isVisible()) ? true : undefined));
       await this.press(verb, `${JSON.stringify(UNINSTALL_PLUGIN)} in the confirmation`, confirm.getByRole('button', { name: UNINSTALL_PLUGIN, exact: true }));
@@ -3058,7 +3057,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     } catch (cause) {
       throw new Error(`removeAttachment() could not point at ${JSON.stringify(name)} in the ${MEDIA_RAIL}: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
     }
-    await this.pressBeside(item, 'removeAttachment()', `the remove button of ${JSON.stringify(name)}`, item.getByRole('button', { name: ATTACHMENT_REMOVE }));
+    await this.press('removeAttachment()', `the remove button of ${JSON.stringify(name)}`, item.getByRole('button', { name: ATTACHMENT_REMOVE }));
     await this.wait(`${JSON.stringify(name)} to leave the ${MEDIA_RAIL}`, async () => ((await item.count()) === 0 ? true : undefined));
   }
 
@@ -3521,7 +3520,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       const found = await rows.count();
       if (found !== 1) throw new Error(`forkAfter() needs the reply ${JSON.stringify(reply)} in the conversation once, but found it ${found} times.\n${await this.describe()}`);
       await (await reach(rows)).hover({ timeout: TIMEOUTS.wait });
-      await this.pressBeside(rows, 'forkAfter()', FORK_FROM_HERE, rows.getByRole('button', { name: FORK_FROM_HERE, exact: true }));
+      await this.press('forkAfter()', FORK_FROM_HERE, rows.getByRole('button', { name: FORK_FROM_HERE, exact: true }));
     });
   }
 
@@ -3643,9 +3642,8 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if ((await group.count()) !== 1) throw new Error(`${verb} needs one project named ${JSON.stringify(name)} in the sidebar.\n${await this.describe()}`);
     const id = await group.getAttribute(PROJECT_ID, { timeout: TIMEOUTS.wait });
     if (!id) throw new Error(`${verb} could not identify the project ${JSON.stringify(name)}.`);
-    const title = group.getByText(name, { exact: true }).first();
-    await (await reach(title)).hover({ timeout: TIMEOUTS.wait });
-    await this.pressBeside(title, verb, 'the project options', group.getByRole('button', { name: 'Options', exact: true }).first());
+    await (await reach(group.getByText(name, { exact: true }).first())).hover({ timeout: TIMEOUTS.wait });
+    await this.press(verb, 'the project options', group.getByRole('button', { name: 'Options', exact: true }).first());
     return this.sidebar().locator(`[${PROJECT_ID}=${quoted(id)}]`);
   }
 
@@ -3770,7 +3768,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (!(await file.isVisible())) throw new Error(`${verb} needs ${path} selected in the file tree.`);
     const before = await this.conversationSize();
     await (await reach(file)).hover({ timeout: TIMEOUTS.wait });
-    await this.pressBeside(file, verb, 'More actions', file.getByRole('button', { name: 'More actions' }));
+    await this.press(verb, 'More actions', file.getByRole('button', { name: 'More actions' }));
     await this.press(verb, 'Add to chat', this.page.getByRole('menuitem', { name: 'Add to chat', exact: true }));
     const name = basename(path);
     await this.wait('the selected filename in the composer', async () => (await this.composerText()) === name || undefined);
@@ -3784,9 +3782,8 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const name = this.workspaceName();
     const group = this.projectGroup(name);
     if ((await group.count()) !== 1) throw new Error(`removeWorkspace() found no project ${JSON.stringify(name)} in the sidebar.\n${await this.describe()}`);
-    const title = group.getByText(name, { exact: true }).first();
-    await (await reach(title)).hover({ timeout: TIMEOUTS.wait });
-    await this.pressBeside(title, 'removeWorkspace()', 'the project options', group.getByRole('button', { name: 'Options', exact: true }).first());
+    await (await reach(group.getByText(name, { exact: true }).first())).hover({ timeout: TIMEOUTS.wait });
+    await this.press('removeWorkspace()', 'the project options', group.getByRole('button', { name: 'Options', exact: true }).first());
     await this.press('removeWorkspace()', REMOVE_PROJECT, this.page.getByRole('menuitem', { name: REMOVE_PROJECT, exact: true }));
     const confirm = this.page.getByRole('dialog').filter({ hasText: `Remove "${name}" from the sidebar?` });
     await this.press('removeWorkspace()', 'Remove', confirm.getByRole('button', { name: 'Remove', exact: true }));
@@ -5773,9 +5770,8 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const verb = 'newSessionIn()';
     const group = this.projectGroup(project);
     if ((await group.count()) !== 1) throw new Error(`${verb} needs one project named ${JSON.stringify(project)} in the sidebar.\n${await this.describe()}`);
-    const title = group.getByText(project, { exact: true }).first();
-    await (await reach(title)).hover({ timeout: TIMEOUTS.wait });
-    await this.pressBeside(title, verb, 'New session in this project', group.getByRole('button', { name: 'New session in this project', exact: true }));
+    await (await reach(group.getByText(project, { exact: true }).first())).hover({ timeout: TIMEOUTS.wait });
+    await this.press(verb, 'New session in this project', group.getByRole('button', { name: 'New session in this project', exact: true }));
     await this.wait('a new, empty conversation', async () => ((await this.conversationSize()) === 0 && (await this.emptyConversationReady()) ? true : undefined));
   }
 
@@ -6164,28 +6160,6 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     } catch (cause) {
       throw new Error(`${verb} could not press ${name}: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
     }
-  }
-
-  private async pressBeside(area: Locator, verb: string, name: string, control: Locator): Promise<void> {
-    const deadline = Date.now() + TIMEOUTS.wait;
-    const pointedAt = area.and(area.page().locator(':hover'));
-    const place = (): Promise<{ x: number; y: number } | null> => area.boundingBox({ timeout: POINTER_CHECK_MS }).catch(() => null);
-    const from = await place();
-    for (;;) {
-      try {
-        await (await reach(control)).click({ trial: true, timeout: POINTER_CHECK_MS });
-        break;
-      } catch (cause) {
-        if (Date.now() >= deadline) throw new Error(`${verb} could not press ${name}: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
-      }
-      if ((await pointedAt.count()) > 0) continue;
-      const now = await place();
-      if (from === null || now === null || Math.abs(now.x - from.x) > 1 || Math.abs(now.y - from.y) > 1) {
-        throw new Error(`${verb} could not press ${name}: what it pointed at moved away, from ${JSON.stringify(from)} to ${JSON.stringify(now)}.\n${await this.describe()}`);
-      }
-      await area.hover({ timeout: POINTER_CHECK_MS }).catch(() => undefined);
-    }
-    await this.press(verb, name, control);
   }
 
   private async shows(areas: Locator | Notices, hasText: string | RegExp, text: string): Promise<boolean> {
