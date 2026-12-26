@@ -156,6 +156,7 @@ const props = withDefaults(
     turnError?: { code?: string; message?: string; statusCode?: number; requestId?: string; endReason?: string } | null;
     turnRetry?: ChatTurnRetry | null;
     modelContext?: ModelContextSnapshot | null;
+    hasComposerDraft?: () => boolean;
   }>(),
   {
     approvals: () => [],
@@ -1046,13 +1047,23 @@ let undoFallbackTimer: ReturnType<typeof setTimeout> | null = null;
 const UNDO_FALLBACK_MS = 2500;
 
 async function onUndo(turn: ChatTurn): Promise<void> {
-  if (
-    await confirm({
-      title: t('conversation.undo'),
-      message: t('conversation.undoConfirm'),
-      variant: 'primary',
-    })
-  ) {
+  const overwritingDraft = props.hasComposerDraft?.() === true;
+  const options = overwritingDraft
+    ? {
+        title: t('conversation.undo'),
+        blocks: [
+          { type: 'text' as const, text: t('conversation.undoConfirm') },
+          { type: 'text' as const, text: t('conversation.undoConfirmOverwriteDraft') },
+        ],
+        confirmLabel: t('conversation.undoOverwriteAction'),
+        variant: 'danger' as const,
+      }
+    : {
+        title: t('conversation.undo'),
+        message: t('conversation.undoConfirm'),
+        variant: 'primary' as const,
+      };
+  if (await confirm(options)) {
     confirmEditMessage(turn);
   }
 }

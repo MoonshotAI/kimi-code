@@ -5,6 +5,12 @@ import type { UIQuestion } from '../../core/client/types';
 import type { QuestionAnswer, QuestionResponse } from '../../core/api';
 import { Markdown } from '../../markdown';
 import { Button, Icon, IconButton, isImeKeyEvent, openDialogCount } from '../../ui';
+import {
+  clearQuestionDraft,
+  getQuestionDraft,
+  questionDraftFingerprint,
+  saveQuestionDraft,
+} from './questionDraftState';
 
 const props = defineProps<{
   question: UIQuestion;
@@ -18,68 +24,83 @@ const emit = defineEmits<{
   dismiss: [questionId: string];
 }>();
 
-const step = ref(0);
+const initialDraft = getQuestionDraft(props.question.questionId, questionDraftFingerprint(props.question));
+const step = ref(
+  initialDraft && initialDraft.step >= 0 && initialDraft.step < props.question.questions.length
+    ? initialDraft.step
+    : 0,
+);
 
-const minimized = ref(false);
+const minimized = ref(initialDraft?.minimized ?? false);
 const paneMounted = ref(!minimized.value);
 const paneEl = ref<HTMLElement | null>(null);
 const paneAnimating = ref(false);
 let paneAnim: Animation | undefined;
 let paneTimer: ReturnType<typeof setTimeout> | null = null;
+let switchingQuestion = false;
 
-function settlePane(open: boolean): void {
-  const el = paneEl.value;
-  if (!el) return;
-  el.style.height = open ? 'auto' : '0px';
+function resetPaneTimer(): void {
+  if (paneTimer === null) return;
+  clearTimeout(paneTimer);
+  paneTimer = null;
+}
+
+function stopPaneAnim(): void {
+  paneAnim?.cancel();
+  paneAnim = undefined;
+}
+
+function applyPaneOpenState(open: boolean): void {
+  if (paneEl.value) paneEl.value.style.height = open ? 'auto' : '0px';
   paneAnimating.value = false;
 }
 
-function runPane(open: boolean): void {
+function animatePaneHeight(open: boolean): void {
   const el = paneEl.value;
   if (!el) return;
-  if (typeof el.animate !== 'function' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    settlePane(open);
+  if (typeof el.animate !== 'function' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true) {
+    applyPaneOpenState(open);
     return;
   }
-  paneAnim?.cancel();
-  const from = el.getBoundingClientRect().height;
+  stopPaneAnim();
+  const startPx = `${el.getBoundingClientRect().height}px`;
   el.style.height = 'auto';
-  const to = open ? el.getBoundingClientRect().height : 0;
-  el.style.height = `${from}px`;
+  const targetPx = open ? `${el.getBoundingClientRect().height}px` : '0px';
+  el.style.height = startPx;
   paneAnimating.value = true;
-  paneAnim = el.animate(
-    [{ height: `${from}px` }, { height: `${to}px` }],
-    { duration: 220, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
-  );
-  paneAnim.onfinish = () => {
+  const anim = el.animate([{ height: startPx }, { height: targetPx }], {
+    duration: 220,
+    easing: 'cubic-bezier(0.2, 0, 0, 1)',
+  });
+  paneAnim = anim;
+  anim.onfinish = () => {
     paneAnim = undefined;
-    settlePane(open);
+    applyPaneOpenState(open);
   };
 }
 
-watch(minimized, (isMin) => {
-  if (paneTimer !== null) {
-    clearTimeout(paneTimer);
-    paneTimer = null;
-  }
-  if (!isMin) {
-    if (paneMounted.value) {
-      void nextTick(() => runPane(true));
-      return;
-    }
-    paneMounted.value = true;
-    void nextTick(() => {
-      const el = paneEl.value;
-      if (el) el.style.height = '0px';
-      runPane(true);
-    });
+watch(minimized, (collapsed) => {
+  resetPaneTimer();
+  if (switchingQuestion) {
+    stopPaneAnim();
+    paneAnimating.value = false;
+    paneMounted.value = !collapsed;
     return;
   }
-  runPane(false);
-  paneTimer = setTimeout(() => {
-    paneTimer = null;
-    paneMounted.value = false;
-  }, 260);
+  if (collapsed) {
+    animatePaneHeight(false);
+    paneTimer = setTimeout(() => {
+      paneTimer = null;
+      paneMounted.value = false;
+    }, 260);
+    return;
+  }
+  const newlyMounted = !paneMounted.value;
+  if (newlyMounted) paneMounted.value = true;
+  void nextTick(() => {
+    if (newlyMounted && paneEl.value) paneEl.value.style.height = '0px';
+    animatePaneHeight(true);
+  });
 });
 
 function expandFromBar(): void {
@@ -110,7 +131,8 @@ function isCurrentAnswered(): boolean {
   return isQuestionAnswered(current.value.id);
 }
 
-const answers = ref<Record<string, QuestionAnswer>>({});
+const answers = ref<Record<string, QuestionAnswer>>(initialDraft?.answers ?? {});
+let seededQuestionIds = new Set<string>(initialDraft?.seededQuestionIds ?? []);
 
 function isRecommendedOption(option: { label: string }): boolean {
   return /[(（]\s*(?:recommended|推荐)\s*[)）]\s*$/i.test(option.label);
@@ -120,6 +142,8 @@ function seedRecommendedAnswers(): void {
   const next = { ...answers.value };
   let changed = false;
   for (const q of props.question.questions) {
+    if (seededQuestionIds.has(q.id)) continue;
+    seededQuestionIds.add(q.id);
     if (next[q.id]) continue;
     const recommended = q.options.filter(isRecommendedOption);
     if (recommended.length === 0) continue;
@@ -133,11 +157,30 @@ function seedRecommendedAnswers(): void {
 
 watch(
   () => props.question.questionId,
-  () => {
-    step.value = 0;
-    minimized.value = false;
-    answers.value = {};
-    otherTexts.value = {};
+  (nextId) => {
+    const fingerprint = questionDraftFingerprint(props.question);
+    const restored = getQuestionDraft(nextId, fingerprint);
+    switchingQuestion = true;
+    try {
+      seededQuestionIds = new Set(restored?.seededQuestionIds ?? []);
+      const maxStep = Math.max(0, props.question.questions.length - 1);
+      step.value = restored ? Math.min(Math.max(0, restored.step), maxStep) : 0;
+      minimized.value = restored?.minimized ?? false;
+      paneMounted.value = !minimized.value;
+      answers.value = restored?.answers ?? {};
+      otherTexts.value = restored?.otherTexts ?? {};
+      seedRecommendedAnswers();
+    } finally {
+      switchingQuestion = false;
+    }
+    saveQuestionDraft(nextId, {
+      fingerprint,
+      step: step.value,
+      minimized: minimized.value,
+      answers: answers.value,
+      otherTexts: otherTexts.value,
+      seededQuestionIds: [...seededQuestionIds],
+    });
   },
 );
 
@@ -223,17 +266,44 @@ const submitting = computed(() => props.busyKind === 'answer');
 const dismissing = computed(() => props.busyKind === 'dismiss');
 const busy = computed(() => !!props.busyKind);
 
+if (initialDraft) {
+  otherTexts.value = initialDraft.otherTexts;
+}
+
+function persistCurrentDraft(questionId = props.question.questionId): void {
+  saveQuestionDraft(questionId, {
+    fingerprint: questionDraftFingerprint(props.question),
+    step: step.value,
+    minimized: minimized.value,
+    answers: answers.value,
+    otherTexts: otherTexts.value,
+    seededQuestionIds: [...seededQuestionIds],
+  });
+}
+
+persistCurrentDraft();
+
+watch(
+  [step, minimized, answers, otherTexts],
+  () => {
+    if (!switchingQuestion) persistCurrentDraft();
+  },
+  { deep: true },
+);
+
 function submit(): void {
   if (busy.value || !canSubmit()) return;
   const response: QuestionResponse = {
     answers: answers.value,
     method: 'click',
   };
+  clearQuestionDraft(props.question.questionId);
   emit('answer', props.question.questionId, response);
 }
 
 function dismiss(): void {
   if (busy.value) return;
+  clearQuestionDraft(props.question.questionId);
   emit('dismiss', props.question.questionId);
 }
 

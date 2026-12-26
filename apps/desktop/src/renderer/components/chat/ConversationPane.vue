@@ -43,6 +43,7 @@ import { OpenShortcutSettingsKey } from '../../lib/shortcutSettings';
 import { sortBashTasks } from '../../lib/bashTaskOrder';
 import { reviveQuoteBlockLinks } from '../../editor/model';
 import type { AttachmentEntry } from '../../editor/features/attachment';
+import { loadComposerTargetForEdit } from './loadComposerForEdit';
 import { FetchTurnFileChangesKey, ModelDisplayKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveDetachableTaskKey, SubagentEffortKey } from '../../client/contracts';
 import { sessionObservationOptions, toast, turnFileChangesFetcher } from '../../client/client';
 import { track } from '../../lib/track';
@@ -327,17 +328,13 @@ function loadComposerForEdit(
   restoreEntries?: AttachmentEntry[],
   snapshot?: ComposerDocumentSnapshot,
 ): boolean {
-  const composer = dockedComposerRef.value ?? emptyComposerRef.value;
-  if (!composer) return false;
-  const ok = composer.loadForEdit(value, snapshot);
-  if (ok === false) return false;
-  if (snapshot !== undefined) return true;
-  if (restoreEntries !== undefined && composer.restoreDraftEntries) {
-    composer.restoreDraftEntries(restoreEntries);
-    return true;
-  }
-  composer.loadAttachmentsForEdit(attachments ?? []);
-  return true;
+  return loadComposerTargetForEdit(
+    dockedComposerRef.value ?? emptyComposerRef.value,
+    value,
+    attachments,
+    restoreEntries,
+    snapshot,
+  );
 }
 
 function insertComposerQuote(quote: string, comment?: string, source?: string): boolean {
@@ -600,6 +597,7 @@ useTranscriptStabilityProbe(panesRef);
 type ComposerHandle = {
   loadForEdit: (value: string, snapshot?: ComposerDocumentSnapshot) => boolean | void;
   fillDraft?: (value: string, mode?: 'replace' | 'append') => boolean | void;
+  getUnsentDraft?: () => { text: string; snapshot?: ComposerDocumentSnapshot } | null;
   rememberInHistory?: (text: string, snapshot?: ComposerDocumentSnapshot) => void;
   insertQuote?: (quote: string, comment?: string, source?: string) => boolean | void;
   insertPathMention?: (path: string, kind: 'file' | 'folder') => boolean | void;
@@ -629,6 +627,10 @@ function bindChatDock(el: RefArg): void {
       fillDraft:
         'fillDraft' in el && typeof el.fillDraft === 'function'
           ? el.fillDraft.bind(el)
+          : undefined,
+      getUnsentDraft:
+        'getUnsentDraft' in el && typeof el.getUnsentDraft === 'function'
+          ? el.getUnsentDraft.bind(el)
           : undefined,
       rememberInHistory:
         'rememberInHistory' in el && typeof el.rememberInHistory === 'function'
@@ -1096,6 +1098,7 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
               :turn-error="turnError"
               :turn-retry="turnRetry"
               :model-context="modelContext"
+              :has-composer-draft="() => !isComposerEmpty()"
               @resume-turn="handleResumeTurn"
               @fork-turn="handleForkTurn"
               @open-media="emit('openMedia', $event)"
