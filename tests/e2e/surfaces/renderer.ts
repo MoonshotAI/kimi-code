@@ -1,4 +1,5 @@
-import { existsSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
 
 import { usingClipboard } from './clipboard';
@@ -6,7 +7,7 @@ import { dropFile } from './drop-file';
 import { Notices, type NoticeWindows } from './notices';
 import { TIMEOUTS, until, WaitTimeoutError } from '@moonshot-ai/testkit/fixtures';
 import { FAKE_PROVIDER_DEFAULTS } from '@moonshot-ai/testkit/model';
-import type { Locator, Page } from '@playwright/test';
+import type { ElectronApplication, Locator, Page } from '@playwright/test';
 
 import { describeUsage, figureMatches, usageMismatch, type ShownUsage } from '../support/context-usage';
 import { mostlyColored } from '../support/pasted-image';
@@ -3162,7 +3163,154 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     this.steered = [];
   }
 
+  private async firstUseProbe(mode: string): Promise<void> {
+    const app = (globalThis as unknown as { __tmpApp: ElectronApplication }).__tmpApp;
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const loaded = () => app.evaluate(({ webContents }) => webContents.getAllWebContents().filter((contents) => contents.getURL().includes('browser-overlay.html') && !contents.isLoading()).length);
+    await app.evaluate(({ app: electronApp, webContents, View }) => {
+      const g = globalThis as unknown as { __tmpLog: Array<{ at: number; what: string; page: string }> };
+      g.__tmpLog = [];
+      const name = (url: string) => (url.includes('surface=toast') ? 'toast' : url.includes('browser-overlay.html') ? 'menu' : 'app');
+      const proto = View.prototype as unknown as { setVisible: (this: unknown, visible: boolean) => void };
+      const original = proto.setVisible;
+      proto.setVisible = function (this: unknown, visible: boolean) {
+        original.call(this, visible);
+        const contents = (this as { webContents?: Electron.WebContents }).webContents;
+        if (contents) g.__tmpLog.push({ at: Date.now(), what: visible ? 'show' : 'hide', page: name(contents.getURL()) });
+      };
+      const watch = (contents: Electron.WebContents) => {
+        contents.on('focus', () => g.__tmpLog.push({ at: Date.now(), what: 'focus', page: name(contents.getURL()) }));
+      };
+      webContents.getAllWebContents().forEach(watch);
+      electronApp.on('web-contents-created', (_event, contents) => { watch(contents); });
+    });
+    const loadedAtStart = await loaded();
+    if (mode !== 'early') {
+      while ((await loaded()) < 2) await sleep(50);
+      await sleep(2000);
+    }
+    const state = () => app.evaluate(({ BaseWindow, webContents }) => {
+      const views = BaseWindow.getAllWindows().flatMap((win) => win.contentView.children as Electron.WebContentsView[]);
+      const of = (part: string, toast: boolean) => views.find((view) => { const url = view.webContents.getURL(); return url.includes(part) && url.includes('surface=toast') === toast; });
+      const kind = (url: string) => (url.includes('surface=toast') ? 'toast' : url.includes('browser-overlay.html') ? 'menu' : 'app');
+      const focused = webContents.getFocusedWebContents();
+      const read = (view: Electron.WebContentsView | undefined) => ({ attached: view !== undefined, visible: view?.getVisible() ?? false });
+      return { menu: read(of('browser-overlay.html', false)), toast: read(of('browser-overlay.html', true)), focused: focused ? kind(focused.getURL()) : 'none' };
+    });
+    const input = this.page.getByRole('combobox', { name: 'Message input' });
+    await input.click();
+    await sleep(100);
+    const initial = await state();
+    const frames = process.env['TMP_FRAMES_DIR'];
+    const open = async (kind: 'menu' | 'toast', run: number) => {
+      const file = frames ? join(frames, `${kind}-${String(run)}-${String(Date.now())}.mkv`) : '';
+      const recorder = frames ? spawn('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'x11grab', '-framerate', '60', '-video_size', '1920x1080', '-i', process.env['DISPLAY'] ?? ':77', '-t', '4', '-c:v', 'libx264', '-qp', '0', '-preset', 'ultrafast', file]) : undefined;
+      if (recorder) await sleep(1200);
+      const from = await this.page.evaluate(({ kind, run }) => {
+        const bridge = (window as unknown as { kimiDesktop: Record<string, (payload: unknown) => void> }).kimiDesktop;
+        const at = Date.now();
+        if (kind === 'menu') bridge['browserOverlayOpenMenu']!({ menuId: `tmp-${String(run)}`, anchor: { x: 500, y: 250, width: 60, height: 24 }, initialFocus: 'first-item', items: [{ kind: 'item', id: 'a', label: 'TMPMENU one' }, { kind: 'item', id: 'b', label: 'TMPMENU two' }, { kind: 'item', id: 'c', label: 'TMPMENU three' }] });
+        else bridge['browserToastSync']!({ groups: [{ position: 'top-right', items: [{ key: `tmp-${String(run)}`, title: 'TMPTOAST', message: 'A message', duration: 0 }] }] });
+        return at;
+      }, { kind, run });
+      const shownAt = () => app.evaluate((_electron, { kind, from }) => (globalThis as unknown as { __tmpLog: Array<{ at: number; what: string; page: string }> }).__tmpLog.find((entry) => entry.at >= from && entry.what === 'show' && entry.page === kind)?.at, { kind, from });
+      let at = await shownAt();
+      while (at === undefined && Date.now() - from < 5000) {
+        await sleep(20);
+        at = await shownAt();
+      }
+      await sleep(400);
+      const shown = await state();
+      if (kind === 'menu') await this.page.context().pages().find((page) => page.url().includes('browser-overlay.html') && !page.url().includes('surface=toast'))?.keyboard.press('Escape');
+      else await this.page.evaluate(() => (window as unknown as { kimiDesktop: { browserToastSync(payload: unknown): void } }).kimiDesktop.browserToastSync({ groups: [] }));
+      await sleep(800);
+      if (recorder && recorder.exitCode === null) await new Promise((resolve) => recorder.once('exit', resolve));
+      return { ms: at === undefined ? null : at - from, visible: shown[kind].visible, focused: shown.focused, after: (await state())[kind].visible, afterFocused: (await state()).focused };
+    };
+    const menu = [await open('menu', 1), await open('menu', 2), await open('menu', 3)];
+    const toast = [await open('toast', 1), await open('toast', 2), await open('toast', 3)];
+    const log = await app.evaluate(() => (globalThis as unknown as { __tmpLog: Array<{ at: number; what: string; page: string }> }).__tmpLog.filter((entry) => entry.what === 'focus').map((entry) => entry.page).join('>'));
+    console.log(`TMPFIRST ${JSON.stringify({ mode, loadedAtStart, initial, menu, toast, focus: log })}`);
+  }
+
+  private async realCursorProbe(dir: string): Promise<void> {
+    const overlays: number[] = [];
+    const early = this.page.context().pages().filter((page) => page.url().includes('browser-overlay')).length;
+    const navigations: string[] = [];
+    const watch = (other: Page) => {
+      if (other !== this.page) other.on('framenavigated', (frame) => navigations.push(`${String(Date.now())} ${frame.url()}`));
+    };
+    this.page.context().pages().forEach(watch);
+    this.page.context().on('page', (other) => {
+      overlays.push(Date.now());
+      watch(other);
+    });
+    const input = this.page.getByRole('combobox', { name: 'Message input' });
+    const add = this.composerArea().getByRole('button', { name: 'Add', exact: true });
+    const inBox = await input.boundingBox();
+    const addBox = await add.boundingBox();
+    const at = await this.page.evaluate((mac) => ({ x: screenX + (outerWidth - innerWidth) / 2, y: screenY + (outerHeight - innerHeight), scale: mac ? 1 : devicePixelRatio, inner: `${String(innerWidth)}x${String(innerHeight)}`, outer: `${String(outerWidth)}x${String(outerHeight)}` }), process.platform === 'darwin');
+    if (!inBox || !addBox) throw new Error('TMPPROBE found no input');
+    await add.evaluate((button) => {
+      const w = window as unknown as { __tmpProbe?: string[] };
+      const log: string[] = [];
+      w.__tmpProbe = log;
+      const editor = document.querySelector('.ProseMirror');
+      let before = '';
+      const sample = () => {
+        const now = JSON.stringify({ hover: button.matches(':hover'), inEditor: editor?.contains(document.activeElement) ?? false, tips: [...document.querySelectorAll('[role=tooltip]')].map((tip) => tip.textContent).join('|') });
+        if (now !== before) log.push(`${String(Date.now())} state ${now}`);
+        before = now;
+      };
+      setInterval(sample, 5);
+      for (const type of ['pointermove', 'pointerout', 'pointerdown', 'blur', 'focus', 'keydown']) {
+        window.addEventListener(type, (event) => {
+          const e = event as PointerEvent;
+          log.push(`${String(Date.now())} ${type} ${type.startsWith('pointer') ? `${String(e.clientX)},${String(e.clientY)}` : type === 'keydown' ? (event as KeyboardEvent).key : event.target === window ? 'window' : 'element'}`);
+        }, { capture: true, passive: true });
+      }
+    });
+    const screen = (box: { x: number; y: number; width: number; height: number }) => [Math.round((at.x + box.x + box.width / 2) * at.scale), Math.round((at.y + box.y + box.height / 2) * at.scale)];
+    const inject = async (keys: number, during?: () => Promise<void>) => {
+      rmSync(join(dir, 'done.txt'), { force: true });
+      const from = Date.now();
+      writeFileSync(join(dir, 'cmd.txt'), [...screen(inBox), ...screen(addBox), keys].join(' '));
+      if (during) {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        await during();
+      }
+      while (!existsSync(join(dir, 'done.txt')) && Date.now() - from < 20_000) await new Promise((resolve) => setTimeout(resolve, 50));
+      const to = Date.now();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      return { from, to, text: await input.innerText() };
+    };
+    const raise = async () => {
+      await this.page.evaluate(() => {
+        (window as unknown as { kimiDesktop: { browserToastSync(payload: unknown): void } }).kimiDesktop.browserToastSync({ groups: [{ position: 'top-right', items: [{ key: 'tmp-0', title: 'TMPEARLY', duration: 0 }] }] });
+      });
+    };
+    const app = (globalThis as unknown as { __tmpApp: ElectronApplication }).__tmpApp;
+    const typed = await inject(100, raise);
+    const toastState = await app.evaluate(({ BaseWindow, webContents }) => {
+      const view = BaseWindow.getAllWindows().flatMap((win) => win.contentView.children as Electron.WebContentsView[]).find((child) => child.webContents.getURL().includes('surface=toast'));
+      return { shown: view?.getVisible() ?? false, focused: webContents.getFocusedWebContents()?.getURL() ?? 'none' };
+    });
+    const afterClick = await inject(26);
+    const log = await this.page.evaluate(() => (window as unknown as { __tmpProbe?: string[] }).__tmpProbe ?? []);
+    console.log(`TMPPROBE ${JSON.stringify({ early, overlays, navigations, at, target: screen(addBox), typed, afterClick, toastState, log: log.filter((line) => !line.includes('pointermove')).slice(-60) })}`);
+  }
+
   async addAttachment(path: string): Promise<void> {
+    const probeDir = process.env['TMP_CURSOR_DIR'];
+    if (probeDir) {
+      await this.realCursorProbe(probeDir);
+      throw new Error('TMPPROBE finished');
+    }
+    const firstUse = process.env['TMP_FIRST_USE'];
+    if (firstUse) {
+      await this.firstUseProbe(firstUse);
+      throw new Error('TMPFIRST finished');
+    }
     if (!(await this.idle())) {
       throw new Error(`addAttachment() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
     }
