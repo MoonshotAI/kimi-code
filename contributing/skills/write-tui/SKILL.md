@@ -42,4 +42,5 @@ host.showStatus(t({ en: 'Theme unchanged.', zh: '主题没有变化。' }));
 - A Chinese character takes two columns, and a Chinese sentence has no spaces. Measure with `visibleWidth`, pad with `padEndToWidth`, wrap with `wrapWords`.
 - A component that stays on screen reads its text while drawing or in `invalidate()`, so a language change reaches it.
 - Text sent to the model, saved to a session or written to a file stays English. Text from the engine, plugins, skills and models is shown as received.
-- Chinese terms follow the glossary in [docs/AGENTS.md](../../../docs/AGENTS.md); key hints follow [DESIGN.md](./DESIGN.md) section 4.
+- The TUI has its own wording, but a product concept has the same Chinese name as in the desktop app, for example 计划模式, 技能, 回合, 子智能体 and 工作树. Look up others in `apps/desktop/src/renderer/i18n/locales/zh`. Three names are settled for the TUI: 工作区 is a folder-level workspace (项目 in the desktop app), 工作空间 is the workspace of an account, and 智能体 is an agent.
+- Key hints follow [DESIGN.md](./DESIGN.md) section 4.
