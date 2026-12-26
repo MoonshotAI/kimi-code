@@ -465,9 +465,16 @@ function isEmpty(rect: Rect): boolean {
 	return rect.width === 0 || rect.height === 0;
 }
 
-/** The deepest element at the cell in the scope, without going into a box set to contain. */
+/**
+ * The element at the cell in the scope where a selection point goes, without going into a box set to contain: as in a
+ * browser, the deepest one painted there in the element that takes the pointer, whatever pointerEvents it sets.
+ */
 function hitTest(scope: Box, { rect, clip, bound }: Placed, x: number, y: number, selectable: boolean): Hit {
-	const hit = elementAt(scope, rect, clip, bound, x, y, isContain) ?? { element: scope, rect, clip, bound };
+	const target = elementAt(scope, rect, clip, bound, x, y, isContain) ?? { element: scope, rect, clip, bound };
+	const hit =
+		target.element !== scope && isContain(target.element)
+			? target
+			: (elementAt(target.element, target.rect, target.clip, target.bound, x, y, isContain, null) ?? target);
 	return { ...hit, selectable: selectableIn(scope, hit.element, selectable) };
 }
 
@@ -848,8 +855,10 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 	}
 
 	/**
-	 * Where a press at the cell starts a selection. One in a dialog selects in the dialog, as in a box set to contain;
-	 * one on the backdrop of a modal dialog, over another element of the top layer or over an overlay starts none.
+	 * Where a press at the cell starts a selection. As in a browser, the element that takes the pointer there decides
+	 * whether it starts one, and the closest box set to contain around that element bounds it. One in a dialog selects
+	 * in the dialog, as in a box set to contain; one on the backdrop of a modal dialog, over another element of the top
+	 * layer or over an overlay starts none.
 	 */
 	pressAt(x: number, y: number, overOverlay: boolean): ElementPoint | undefined {
 		const dialog = dialogAt(this.document, x, y);
@@ -861,13 +870,11 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 		const column = clamp(x, clip.x, clip.x + clip.width - 1);
 		const row = clamp(y, clip.y, clip.y + clip.height - 1);
 		return this.inFrame(() => {
+			const pressed = elementAt(base, placed.rect, clip, placed.bound, column, row) ?? { ...placed, element: base };
+			const selectable = selectableWithin(pressed.element.parent);
+			if (!startsSelection({ ...pressed, selectable }, column, row)) return undefined;
 			let scope: Box = base;
-			let hit = hitTest(scope, placed, column, row, selectableWithin(scope.parent));
-			while (hit.element !== scope && isContain(hit.element)) {
-				scope = hit.element;
-				hit = hitTest(scope, hit, column, row, hit.selectable);
-			}
-			if (!startsSelection(hit, column, row)) return undefined;
+			for (let at = pressed.element; at !== base && scope === base; at = at.parent!) if (isContain(at)) scope = at;
 			let point = this.pointIn(scope, column, row, undefined);
 			// A press beside a box set to contain starts at the nearest text in it, as on any margin. From the box's edge, a
 			// drag could only take all of the box or none of it.

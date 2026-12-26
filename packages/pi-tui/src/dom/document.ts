@@ -468,7 +468,8 @@ export function placeChild(box: Box, rect: Rect, clip: Rect, bound: Rect, child:
  * one painted there last, and where it is placed. As in a browser, an element that does not take the pointer is passed
  * over, while a child of it can take it again, and a text block that does not take it counts where a span in it that
  * does shows. Undefined when none of them shows at the cell. The search does not go into a descendant `opaque` accepts.
- * `elementTakesPointer` tells whether the element takes the pointer, which its descendants inherit.
+ * `elementTakesPointer` tells whether the element takes the pointer, which its descendants inherit; null reads no
+ * pointerEvents, to find the element painted at the cell, as a browser finds where in an element a selection goes.
  */
 export function elementAt(
 	element: Element,
@@ -478,7 +479,7 @@ export function elementAt(
 	x: number,
 	y: number,
 	opaque?: (element: Element) => boolean,
-	elementTakesPointer = takesPointer(element),
+	elementTakesPointer: boolean | null = takesPointer(element),
 ): Placement | undefined {
 	const shows = containsCell(clip, x, y);
 	if (element instanceof Box && (shows || overflows(element))) {
@@ -486,7 +487,9 @@ export function elementAt(
 		if (hit) return hit;
 	}
 	if (!shows) return undefined;
-	if (!elementTakesPointer && !(element instanceof TextBlock && spanAt(element, x - rect.x, y - rect.y))) return undefined;
+	if (elementTakesPointer === false && !(element instanceof TextBlock && spanAt(element, x - rect.x, y - rect.y))) {
+		return undefined;
+	}
 	return { element, rect, clip, bound };
 }
 
@@ -498,7 +501,7 @@ function childAt(
 	x: number,
 	y: number,
 	opaque: ((element: Element) => boolean) | undefined,
-	boxTakesPointer: boolean,
+	boxTakesPointer: boolean | null,
 ): Placement | undefined {
 	const { children, style } = box[layoutSymbol];
 	if (children.length === 0) return undefined;
@@ -542,11 +545,12 @@ function hitChild(
 	x: number,
 	y: number,
 	opaque: ((element: Element) => boolean) | undefined,
-	parentTakesPointer: boolean,
+	parentTakesPointer: boolean | null,
 ): Placement | undefined {
-	const childTakesPointer = takesPointerBy(child[layoutSymbol].style.pointerEvents, parentTakesPointer);
+	const childTakesPointer =
+		parentTakesPointer === null ? null : takesPointerBy(child[layoutSymbol].style.pointerEvents, parentTakesPointer);
 	if (!opaque?.(child)) return elementAt(child, rect, clip, bound, x, y, opaque, childTakesPointer);
-	return childTakesPointer && containsCell(clip, x, y) ? { element: child, rect, clip, bound } : undefined;
+	return childTakesPointer !== false && containsCell(clip, x, y) ? { element: child, rect, clip, bound } : undefined;
 }
 
 function containsCell(rect: Rect, x: number, y: number): boolean {

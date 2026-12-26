@@ -283,8 +283,9 @@ export type UserSelect = "text" | "none" | "contain";
  * text, such as a list marker, sets userSelect "none" as well: a press on it then starts a selection in the text under
  * it, and a copy leaves it out.
  *
- * Unlike CSS, a box set to userSelect "contain" that does not take the pointer hides its children set to "auto" from
- * selection: a press on one of them selects as a press on what is under the box would.
+ * Unlike a browser, which follows the link around the element a click goes to, the host opens the link painted at the
+ * cell: a click on a link set to "none" opens it, and one through an element set to "none" painted over a link, such as
+ * a Popover, does not.
  */
 export type PointerEvents = "auto" | "none";
 

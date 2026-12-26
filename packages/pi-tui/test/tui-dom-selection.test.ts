@@ -2039,6 +2039,52 @@ describe("TuiDomScreen text selection", () => {
 		}
 	});
 
+	it("starts and ends a selection over text set to pointerEvents none where the pointer is, as Chrome does, since selecting does not read it", async () => {
+		const screen = new Screen(30, 5);
+		try {
+			const none = (text: string): TextBlock => {
+				const element = block(text);
+				element.style.pointerEvents = "none";
+				return element;
+			};
+			const span = new Span("auto span");
+			span.style.pointerEvents = "auto";
+			const mixed = block("before ", span, " after");
+			mixed.style.pointerEvents = "none";
+			assert.deepStrictEqual(
+				(await screen.show(none("alpha beta gamma"), block("first line"), none("second none line"), block("third line"), mixed)).slice(0, 5),
+				["alpha beta gamma", "first line", "second none line", "third line", "before auto span after"],
+			);
+			assert.strictEqual(await screen.select([8, 0], [15, 0]), "ta gamma");
+			assert.strictEqual(await screen.select([3, 2], [9, 3]), "ond none line\nthird line");
+			assert.strictEqual(await screen.select([2, 1], [8, 2]), "rst line\nsecond no");
+			assert.strictEqual(await screen.select([4, 4], [21, 4]), "re auto span after");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("starts a selection from a press on a child set back to pointerEvents auto in a box set to contain and to none as from one on a child of any box set to contain, within that box", async () => {
+		const screen = new Screen(30, 4);
+		try {
+			const child = block("auto child text");
+			Object.assign(child.style, { pointerEvents: "auto", userSelect: "text" });
+			const button = block("[ button ]");
+			Object.assign(button.style, { pointerEvents: "auto", userSelect: "none" });
+			const faded = contained(child, block("none child text"), button);
+			faded.style.pointerEvents = "none";
+			assert.deepStrictEqual(
+				(await screen.show(box({ userSelect: "none" }, faded, block("text after the box")))).slice(0, 4),
+				["auto child text", "none child text", "[ button ]", "text after the box"],
+			);
+			assert.strictEqual(await screen.select([5, 0], [29, 3]), "child text\nnone child text");
+			assert.strictEqual(await screen.select([2, 1], [5, 0]), undefined);
+			assert.strictEqual(await screen.select([2, 2], [5, 0]), undefined);
+		} finally {
+			screen.stop();
+		}
+	});
+
 	it("starts a press beside a box set to contain in that box, at the nearest text", async () => {
 		const screen = new Screen(40, 3);
 		try {
