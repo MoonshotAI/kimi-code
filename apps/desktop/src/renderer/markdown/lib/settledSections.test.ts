@@ -35,7 +35,7 @@ it.each([
   expect(splitSettledSections(text)).toEqual([text]);
 });
 
-it.each(['See [the docs][docs].', 'See [docs].', 'A claim.[^1]', '[docs]: https://example.com'])('does not cut after %s, which a later definition can change', reference => {
+it.each(['See [the docs][docs].', 'See [docs].', 'See [the\ndocs].', 'See [the docs][the\ndocs].', 'A claim.[^1]', '[docs]: https://example.com'])('does not cut after %s, which a later definition can change', reference => {
   const text = `${settled.trimEnd()}\n${reference}\n\n## Two\n\nMore`;
   expect(splitSettledSections(text)).toEqual([text]);
 });
