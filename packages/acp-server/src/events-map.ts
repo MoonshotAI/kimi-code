@@ -234,6 +234,8 @@ export function replayedToolTitle(name: string, args: unknown, cwd?: string): st
       return titled(background ? 'Starting background: ' : 'Running: ', text('command'), 50);
     case 'Read':
       return titled('Reading ', text('path'));
+    case 'ReadMediaFile':
+      return titled('Reading media: ', text('path'));
     case 'Write':
       return titled('Writing ', text('path'));
     case 'Edit':
@@ -244,6 +246,8 @@ export function replayedToolTitle(name: string, args: unknown, cwd?: string): st
       return titled('Searching for ', text('pattern') && `'${text('pattern')}' in ${text('path') ?? searchedDirectory(cwd)}`);
     case 'Agent':
       return titled(`Launching ${background ? 'background ' : ''}${text('resume') === undefined ? (text('subagent_type') ?? 'coder') : 'subagent'} agent: `, text('description'));
+    case 'AgentSwarm':
+      return titled('Launching agent swarm: ', text('description'));
     case 'FetchURL':
       return titled('Fetching: ', text('url'), 50);
     case 'WebSearch':
@@ -257,6 +261,22 @@ export function replayedToolTitle(name: string, args: unknown, cwd?: string): st
     }
     case 'ExitPlanMode':
       return 'Presenting plan and exiting plan mode';
+    case 'AskUserQuestion':
+      return (args as Record<string, unknown>)['background'] === true ? undefined : 'Asking user questions';
+    case 'TaskList':
+      return 'Listing background tasks';
+    case 'TaskStop':
+      return titled('Stopping task ', text('task_id'));
+    case 'CreateGoal':
+      return 'Creating a goal';
+    case 'GetGoal':
+      return 'Reading the current goal';
+    case 'UpdateGoal':
+      return titled('Setting goal status: ', text('status'));
+    case 'CronList':
+      return 'Listing scheduled cron jobs';
+    case 'CronDelete':
+      return titled('Deleting cron ', text('id'));
     default:
       return undefined;
   }
