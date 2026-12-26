@@ -236,6 +236,8 @@ export class AcpSession {
   private disposed = false;
   private readonly mcpFailures = new Map<string, string>();
   private readonly shownMcpFailures = new Set<string>();
+  private readonly startingMcpServers = new Set<string>();
+  private readonly startedMcpServers = new Set<string>();
   private configWarnings: readonly string[] = [];
   private shownConfigWarnings: ReadonlySet<string> = new Set();
   private reportedUnavailableModelId: string | undefined;
@@ -730,16 +732,22 @@ export class AcpSession {
   }
 
   private noteMcpServer({ name, status, error }: Pick<McpServerEntry, 'name' | 'status' | 'error'>): void {
-    if (status === 'failed') this.mcpFailures.set(name, mcpFailureMessage(name, error));
+    if (status === 'pending') {
+      if (!this.startedMcpServers.has(name)) this.startingMcpServers.add(name);
+      return;
+    }
+    this.startingMcpServers.delete(name);
+    this.startedMcpServers.add(name);
+    if (status === 'failed') this.mcpFailures.set(name, error ?? '');
     else this.mcpFailures.delete(name);
   }
 
   private reportMcpFailures(): void {
-    for (const [name, message] of this.mcpFailures) {
-      if (this.shownMcpFailures.has(name)) continue;
-      this.shownMcpFailures.add(name);
-      this.emitWarning('MCP server failed', message);
-    }
+    if (this.startingMcpServers.size > 0) return;
+    const failures = [...this.mcpFailures].filter(([name]) => !this.shownMcpFailures.has(name));
+    if (failures.length === 0) return;
+    for (const [name] of failures) this.shownMcpFailures.add(name);
+    this.emitWarning(failures.length === 1 ? 'MCP server failed' : 'MCP servers failed', mcpFailureMessage(failures));
   }
 
   private reportConfigWarnings(): void {

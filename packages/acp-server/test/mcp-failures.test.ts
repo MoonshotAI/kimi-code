@@ -101,10 +101,29 @@ test('warns about a server that keeps crashing only once, and not again when the
   expect(notices(session)).toEqual([expect.stringContaining('"crashing"'), expect.stringContaining('"shots"')]);
 });
 
+test('names every server that did not start in one warning', T, async ({ openEditor, testHome }) => {
+  await writeFile(join(testHome.workspace, 'slow.mjs'), "import { existsSync } from 'node:fs';\nsetInterval(() => { if (existsSync('fail')) process.exit(3); }, 20);\n");
+  const slow = { name: 'slow', command: process.execPath, args: ['slow.mjs'], env: [] };
+  const { client, openSession } = await openEditor({ capabilities: NOTICES });
+  const session = await openSession({ mcpServers: [MISSING, slow] });
+  await vi.waitFor(async () => {
+    const seen = await client.server.klient.session(session.id).agent('main').getMcpServers();
+    expect(seen.find(({ name }) => name === 'shots')?.error).toContain('no-such-program');
+  }, 10_000);
+  expect(notices(session)).toEqual([]);
+
+  await writeFile(join(testHome.workspace, 'fail'), '');
+  await vi.waitFor(() => {
+    expect(notices(session)).toEqual([
+      expect.stringMatching(/^These MCP servers failed, so their tools are not available:\nshots: .*no-such-program-for-this-test.*\nslow: .*\nSend \/mcp/),
+    ]);
+  }, 10_000);
+});
+
 test.for([
   ['the last line of a Python traceback', 'MCP error -32000: Connection closed\nstderr: Traceback (most recent call last):\n' + '  File "server.py", line 1, in main\n    run()\n'.repeat(20) + "KeyError: 'API_BASE'", "Connection closed stderr: Traceback (most recent call last): KeyError: 'API_BASE'. Send"],
   ['whole emoji in a long reason', '😀'.repeat(400), `: ${'😀'.repeat(150)}…${'😀'.repeat(150)}. Send`],
   ['no terminal colors or control characters', '\u001B[31mred\u001B[0m\u0000 text\u0007', ': red text. Send'],
-])('shows %s', ([, error, expected]) => {
-  expect(mcpFailureMessage('shots', error)).toContain(expected);
+] as const)('shows %s', ([, error, expected]) => {
+  expect(mcpFailureMessage([['shots', error]])).toContain(expected);
 });
