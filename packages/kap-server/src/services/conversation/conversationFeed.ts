@@ -822,6 +822,7 @@ function changedFields<T extends object>(before: T, after: T): Partial<T> {
 }
 
 function sameJson(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
   return canonicalJson(a) === canonicalJson(b);
 }
 
