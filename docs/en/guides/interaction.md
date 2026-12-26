@@ -91,10 +91,20 @@ Always Ask mode also runs shell commands such as `ls`, `cat`, `rg`, `find`, or `
 
 ### Plan mode
 
-In Plan mode the agent first outputs an action plan and waits for your approval before modifying any files — useful for complex or high-risk tasks. Only you can turn Plan mode on; the agent never enters it on its own, even when you ask it to in chat.
+In Plan mode the agent first outputs an action plan and waits for your approval before carrying it out — useful for complex or high-risk tasks. Only you can turn Plan mode on; the agent never enters it on its own, even when you ask it to in chat.
 
 - Toggle: `Shift-Tab` or `/plan`
 - Clear the current plan: `/plan clear` (only while idle)
+
+While planning, `Write` and `Edit` can change only the plan file. Shell commands and MCP tools can still change files: Plan mode does not block them or add an approval, and your permission mode decides whether they run.
+
+| Permission mode | Shell commands and MCP tools while planning |
+| --- | --- |
+| Always Ask | Ask first; read-only shell commands run without asking |
+| Ask When Needed | Run without asking; dangerous commands such as `rm -rf` still ask |
+| Never Ask | Run without asking |
+
+To confirm these calls one by one while planning, use Always Ask mode. Permission rules in your [configuration file](../configuration/config-files.md#permission) apply in Plan mode too.
 
 After producing a plan the agent pauses for your review — you can approve it, reject it, or ask for revisions. Exiting Plan mode always requires your confirmation, in every permission mode, including Never Ask.
 
