@@ -1799,8 +1799,10 @@ export class AcpSession {
       } else {
         await this.agent.cancelPlan();
       }
-      // Planning works under any permission mode, so a policy that rules out manual approvals keeps its own.
-      if (!plan || this.allowsPermission(permission)) await this.agent.setPermission(permission);
+      // Planning works under any permission mode. When policy rules out manual approvals, the current mode is set
+      // again, because setting it is also what rejects a session that another client uses or has changed.
+      const kept = plan && !this.allowsPermission(permission) ? this.choices?.currentPermission(this.sessionId) : undefined;
+      await this.agent.setPermission(kept ?? permission);
       requestedMode = id;
     } finally {
       this.modeChangesInFlight -= 1;

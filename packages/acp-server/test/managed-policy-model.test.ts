@@ -10,7 +10,7 @@ import {
 } from '@moonshot-ai/agent-core-v2';
 import { removeDirectory, writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
 import { bash, createFakeModel, say as answer, type FakeModel } from '@moonshot-ai/testkit/model';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { createTestClient, type TestClient } from './_helpers/acpClient';
 
@@ -177,4 +177,18 @@ describe('when managed policy blocks the model of a session', () => {
       .map(({ currentModeId }) => currentModeId);
     expect(shown).toEqual(['plan', pinned]);
   });
+
+  it('refuses to plan in a session that another client has used, under a policy without manual approvals', async () => {
+    const first = await connect({ 'policy.toml': '[permission]\nallowed_modes = ["yolo", "auto"]\n' });
+    const { sessionId } = (await first.send('session/new', { cwd: homeDir, mcpServers: [] })) as SessionAnswer;
+    llm.script(answer('One.'), answer('Two.'));
+    await say(first, sessionId);
+    const second = await connect();
+    onTestFinished(() => first.close());
+    await vi.waitFor(() => load(second, sessionId), { timeout: 10_000, interval: 200 });
+    await say(second, sessionId);
+    await second.send('session/close', { sessionId });
+
+    await expect(first.send('session/set_mode', { sessionId, modeId: 'plan' })).rejects.toThrow(/session\.stale/);
+  }, 20_000);
 });
