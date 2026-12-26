@@ -351,10 +351,11 @@ describe('AcpInteractionBridge', () => {
       toolCallId: '5:tc_q',
       mode: 'form',
       requestedSchema: {
-        required: ['q0', 'q1'],
         properties: {
           q0: { type: 'string', title: 'One' },
-          q1: { type: 'array', minItems: 1 },
+          q0_other: { type: 'string', title: 'Other' },
+          q1: { type: 'array' },
+          q1_other: { type: 'string', title: 'Other' },
         },
       },
     });

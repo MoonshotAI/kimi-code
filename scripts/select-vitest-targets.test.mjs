@@ -38,7 +38,7 @@ await test('reads every workspace pattern of this repository', () => {
 await test('runs a changed package and every package that depends on it, through all dependency fields', () => {
   assert.deepEqual(select(['packages/engine/src/a.ts']), {
     mode: 'some',
-    targets: ['apps/cli/', 'apps/desktop/tests/renderer/core/shortcutKeySources.test.ts', 'packages/engine/', 'packages/server/', 'tests/scenarios/'],
+    targets: ['apps/cli/', 'apps/desktop/tests/renderer/app/', 'apps/desktop/tests/renderer/core/shortcutKeySources.test.ts', 'packages/engine/', 'packages/server/', 'tests/scenarios/'],
     reason: '1 changed file(s)',
   });
   assert.deepEqual(select(['packages/ui/src/a.ts']).targets, ['apps/desktop/', 'packages/ui/']);
@@ -109,6 +109,9 @@ await test('leaves the slow process tests to main unless the pull request change
   assert.deepEqual(leftForMain(['packages/agent-core-v2/src/agent/undo/undo.ts']), { tests: slow, tuiOnce: true });
   const kept = (...changed) => slow.filter(file => !leftForMain(changed).tests.includes(file)).map(file => file.split('/').at(-1).replace('.test.ts', ''));
   assert.deepEqual(kept('tests/scenarios/two-clients.test.ts'), ['two-clients']);
+  for (const path of ['persistence/backends/node-fs/sessionLockService.ts', 'persistence/interface/sessionLock.ts', 'app/sessionTakeover/sessionTakeoverService.ts']) {
+    assert.deepEqual(kept(`packages/agent-core-v2/src/${path}`), ['two-clients', 'print-sessions'], path);
+  }
   assert.deepEqual(kept('packages/agent-core-v2/src/features/swarm/swarm.ts'), ['swarm-mode']);
   assert.deepEqual(kept('packages/core/src/llm/index.ts'), ['providers']);
   assert.deepEqual(kept('tests/scenarios/AGENTS.md', 'apps/kimi-code/README.md', 'apps/kimi-code/src/tui/kimi-tui.ts'), []);

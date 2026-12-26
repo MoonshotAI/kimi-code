@@ -4,6 +4,7 @@ import { consumeDraftPromotionOnSessionChange } from '../client/draftPromotion';
 import { sessionReadScope } from '../client/observationScope';
 import { permissionsStore } from '../stores/permissions';
 import { promptStore } from '../stores/prompt';
+import { sessionListStore } from '../stores/sessionList';
 import { sessionsStore } from '../stores/sessions';
 import { settleDraftInputHistory } from './useInputHistory';
 import { useWorkspaceViews } from './useWorkspaceViews';
@@ -14,13 +15,14 @@ function mergeSessionRowDurable(sessionId: string, row: Partial<AppSession>, bef
   sessionsStore().updateSession(sessionId, (s) => ({
     ...s,
     title: s.title === before?.title ? (row.title ?? s.title) : s.title,
-    archived: row.archived ?? s.archived,
-    archivedAt: row.archivedAt ?? s.archivedAt,
     updatedAt:
       row.updatedAt !== undefined && row.updatedAt > s.updatedAt ? row.updatedAt : s.updatedAt,
     lastPrompt: s.lastPrompt === before?.lastPrompt ? (row.lastPrompt ?? s.lastPrompt) : s.lastPrompt,
     messageCount: row.messageCount ?? s.messageCount,
   }));
+  if (row.archived !== undefined) {
+    void sessionListStore().checkArchivedAgainstUpdate(sessionId, row.archived, row.workspaceId);
+  }
 }
 
 export function useSessionMutations() {

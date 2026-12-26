@@ -16,7 +16,8 @@ import { createTestClient, type TestClient } from './_helpers/acpClient';
 
 interface SessionAnswer {
   readonly sessionId: string;
-  readonly configOptions: ReadonlyArray<{ readonly id: string; readonly currentValue: string }>;
+  readonly configOptions: ReadonlyArray<{ readonly id: string; readonly currentValue: string; readonly options: ReadonlyArray<{ readonly value: string }> }>;
+  readonly modes: { readonly currentModeId: string; readonly availableModes: ReadonlyArray<{ readonly id: string }> };
 }
 
 const DENIED = 'acme/denied';
@@ -111,6 +112,41 @@ describe('when managed policy blocks the model of a session', () => {
     }, { timeout: 4_000 });
     await acp.send('session/list');
     expect(JSON.stringify(acp.sessionUpdates()).split('blocked by managed policy').length - 1).toBe(1);
+  });
+
+  it.each<{ name: string; policy: Readonly<Record<string, string>>; models: string[]; modes: string[] }>([
+    { name: 'denied model', policy: DENY, models: [ALLOWED], modes: ['default', 'plan', 'auto', 'yolo'] },
+    { name: 'pinned model', policy: { 'config.toml': `default_model = "${ALLOWED}"\n` }, models: [ALLOWED], modes: ['default', 'plan', 'auto', 'yolo'] },
+    { name: 'allowed permission modes', policy: { 'policy.toml': '[permission]\nallowed_modes = ["manual", "yolo"]\n' }, models: [ALLOWED, DENIED], modes: ['default', 'plan', 'yolo'] },
+    { name: 'pinned permission mode it does not allow', policy: { 'config.toml': 'default_permission_mode = "auto"\n', 'policy.toml': '[permission]\nallowed_modes = ["manual", "yolo"]\n' }, models: [ALLOWED, DENIED], modes: ['default', 'plan', 'yolo'] },
+    { name: 'pinned permission mode', policy: { 'config.toml': 'default_permission_mode = "auto"\n' }, models: [ALLOWED, DENIED], modes: ['auto'] },
+  ])('offers only the choices a policy with a $name accepts', async ({ policy, models, modes }) => {
+    const acp = await connect(policy);
+    const opened = (await acp.send('session/new', { cwd: homeDir, mcpServers: [] })) as SessionAnswer;
+    const offered = (id: string): Set<string> => new Set(opened.configOptions.find((option) => option.id === id)!.options.map(({ value }) => value));
+
+    expect(offered('model')).toEqual(new Set(models));
+    expect(offered('mode')).toEqual(new Set(modes));
+    expect(opened.modes.availableModes.map(({ id }) => id)).toEqual(modes);
+    for (const modeId of modes) await expect(acp.send('session/set_mode', { sessionId: opened.sessionId, modeId })).resolves.toEqual({});
+    for (const value of models) {
+      await expect(acp.send('session/set_config_option', { sessionId: opened.sessionId, configId: 'model', value })).resolves.toBeDefined();
+    }
+  });
+
+  it('offers only the models of the providers a policy allows', async () => {
+    const model = { model: 'allowed', maxContextSize: 131_072 };
+    const provider = { type: 'openai', baseUrl: llm.baseUrl, apiKey: 'sk-test' } as const;
+    await writeKimiConfig(homeDir, {
+      defaultModel: ALLOWED,
+      providers: { acme: provider, other: provider },
+      models: { [ALLOWED]: { provider: 'acme', ...model }, plain: { provider: 'other', ...model } },
+    });
+    const acp = await connect({ 'policy.toml': '[models]\nallowed_providers = ["acme"]\n' });
+
+    const { configOptions } = (await acp.send('session/new', { cwd: homeDir, mcpServers: [] })) as SessionAnswer;
+
+    expect(configOptions.find((option) => option.id === 'model')?.options.map(({ value }) => value)).toEqual([ALLOWED]);
   });
 
   it('says which model a new session uses instead of a denied default', async () => {

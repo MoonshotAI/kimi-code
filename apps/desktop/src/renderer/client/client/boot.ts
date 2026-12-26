@@ -12,6 +12,7 @@ import { traceKeyEvent } from '../lib/trace';
 import { isMobileDeviceFamily } from '../composables/useIsMobile';
 import { authStore, type AuthCheckResult } from '../stores/auth';
 import { configStore } from '../stores/config';
+import { connectionStore } from '../stores/connection';
 import { modelSwitchConfirmStore } from '../stores/modelSwitchConfirm';
 import { effortSwitchStore } from '../stores/effortSwitch';
 import { sessionListStore, type FiredSessionGroupPage } from '../stores/sessionList';
@@ -32,7 +33,6 @@ import { sessionShellStore } from '../stores/sessionShell';
 const FIRST_LOAD_AUTH_RETRY_MS = 2000;
 const CLOUD_PREFETCH_IDLE_TIMEOUT_MS = 2000;
 const BOOT_STEP_PENDING_LOG_MS = 10_000;
-const PERF_DELAY_MS = typeof window === 'undefined' ? 0 : Number(new URLSearchParams(window.location.search).get('perf_delay') ?? 0);
 
 function bootErrorDetails(error: unknown): Record<string, unknown> {
   const value = typeof error === 'object' && error !== null ? error as Record<string, unknown> : undefined;
@@ -251,7 +251,6 @@ export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
       if (!firstLoad) await trace('auth', 'check', (reportError) => authStore().checkAuth(reportError));
       options.signal.throwIfAborted();
       bootStage.value = 'config';
-      if (PERF_DELAY_MS > 0) await new Promise((resolve) => setTimeout(resolve, PERF_DELAY_MS));
       await (early?.config ?? loadConfig());
       options.signal.throwIfAborted();
 
@@ -263,11 +262,17 @@ export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
       const initialLoad = await trace('sessions', 'initial', (reportError) =>
         sessionListStore().loadInitialSessionsByWorkspace(firedGroups, reportError));
       options.signal.throwIfAborted();
+      let missedEventIds: string[] = [];
       if (initialLoad !== undefined) {
         if (firstLoad && deps.settleWorkspaceTrust !== undefined) {
           await Promise.race([deps.settleWorkspaceTrust(), wait(TRUST_BEFORE_LIST_MS)]);
           options.signal.throwIfAborted();
         }
+        const alreadyListed = new Set(sessionsStore().sessions.map((s) => s.id));
+        missedEventIds = initialLoad.sessions
+          .map((s) => s.id)
+          .filter((id) => !alreadyListed.has(id) &&
+            connectionStore().sessionEventCount(id) !== (firedGroups.eventCountsAtRequest.get(id) ?? 0));
         sessionListStore().setSessionsPreservingLiveUsage(initialLoad.sessions);
         const landing = firstLoad ? landingSessionId() : undefined;
         if (landing !== undefined) deps.prefetchConversation?.(landing);
@@ -368,9 +373,10 @@ export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
       if (initialLoad?.finishInBackground !== undefined) {
         void initialLoad.finishInBackground(backgroundOptions);
       }
-      for (const id of liveHydrateIds) {
-        if (hydratedLiveIds.has(id)) continue;
-        void sessionListStore().hydrateLiveSession(id, backgroundOptions).then(() => {
+      for (const id of new Set([...liveHydrateIds, ...missedEventIds])) {
+        const missedEvents = missedEventIds.includes(id);
+        if (hydratedLiveIds.has(id) && !missedEvents) continue;
+        void sessionListStore().hydrateLiveSession(id, backgroundOptions, undefined, missedEvents).then(() => {
           if (backgroundOptions.signal.aborted || sessionListStore().hasDeletedTombstone(id) ||
             sessionListStore().hasArchiveTombstone(id)) return;
         });

@@ -322,15 +322,33 @@ describe('browser overlay lifecycle', () => {
     });
   });
 
-  it('creates the view for the first menu when the warm-up has not run yet', () => {
+  it('loads the page outside the window and puts it in the window for the first menu', () => {
     const host = createHost();
     let warmUp = (): void => {};
     attachBrowserOverlayWindow(host as never, (create) => { warmUp = create; });
     expect(mocks.FakeWebContentsView.instances).toHaveLength(0);
 
+    warmUp();
+    const view = mocks.FakeWebContentsView.instances[0]!;
+    expect(view.webContents.loadURL).toHaveBeenCalledOnce();
+    markBrowserOverlayReady(view.webContents as never);
+    expect(host.contentView.children).not.toContain(view);
+
+    openBrowserOverlayMenu(request);
+    expect(host.contentView.children.at(-1)).toBe(view);
+    expect(mocks.FakeWebContentsView.instances).toHaveLength(1);
+  });
+
+  it('shows a menu opened before the page has loaded once it is ready', () => {
+    const host = createHost();
+    let warmUp = (): void => {};
+    attachBrowserOverlayWindow(host as never, (create) => { warmUp = create; });
+
     openBrowserOverlayMenu(request);
     const view = mocks.FakeWebContentsView.instances[0]!;
+    expect(host.contentView.children).not.toContain(view);
     markBrowserOverlayReady(view.webContents as never);
+    expect(host.contentView.children.at(-1)).toBe(view);
     expect(view.webContents.send).toHaveBeenCalledWith(
       IPC.browserOverlayConfig,
       expect.objectContaining({ menuId: 'panel-tabs.add', requestId: 1 }),
@@ -338,6 +356,21 @@ describe('browser overlay lifecycle', () => {
 
     warmUp();
     expect(mocks.FakeWebContentsView.instances).toHaveLength(1);
+  });
+
+  it('loads a new page for the next menu when loading outside the window failed', () => {
+    const host = createHost();
+    let warmUp = (): void => {};
+    attachBrowserOverlayWindow(host as never, (create) => { warmUp = create; });
+    warmUp();
+    const failed = mocks.FakeWebContentsView.instances[0]!;
+    failed.webContents.emit('render-process-gone', {}, { reason: 'crashed' });
+
+    openBrowserOverlayMenu(request);
+    const view = mocks.FakeWebContentsView.instances[1]!;
+    markBrowserOverlayReady(view.webContents as never);
+    expect(host.contentView.children).not.toContain(failed);
+    expect(host.contentView.children.at(-1)).toBe(view);
   });
 
   it('ignores an activation from a replaced native menu', () => {

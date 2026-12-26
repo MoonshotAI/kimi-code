@@ -334,6 +334,28 @@ await test('keeps CI red history continuous across a superseded cancellation wit
   assert.match(textOf(posted[0]), /lint：连续 2 次合入都没通过（失败）/);
 });
 
+await test('keeps the first CI failure of a push whose rerun a newer push cancelled, and announces the second red push', async () => {
+  const { visit, posted, reruns, titles } = world();
+  const first = push(1, { [LINT]: 'failure' });
+  await visit([{ ...first, conclusion: 'failure' }]);
+  assert.deepEqual([reruns, titles()], [[1], []]);
+  await visit([
+    { ...repeated(first, { [LINT]: 'cancelled' }), conclusion: 'cancelled' },
+    { ...push(2, { [LINT]: 'failure' }), conclusion: 'failure' },
+  ]);
+  assert.deepEqual([reruns, titles()], [[1], ['主线 CI 没通过 · lint']]);
+  assert.match(textOf(posted[0]), /lint：连续 2 次合入都没通过（失败）/);
+});
+
+await test('does not announce CI when a newer push cancelled the rerun of the only red push and is green itself', async () => {
+  const { visit, reruns, titles } = world();
+  await visit([
+    { ...repeated(push(1, { [LINT]: 'failure' }), { [LINT]: 'cancelled' }), conclusion: 'cancelled' },
+    { ...push(2, { [LINT]: 'success' }), conclusion: 'success' },
+  ]);
+  assert.deepEqual([reruns, titles()], [[], []]);
+});
+
 await test('still judges the latest CI push cancellation and non-cancelled failures as red', async () => {
   const cancelled = world();
   await cancelled.visit([

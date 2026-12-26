@@ -1,6 +1,6 @@
 import { bash, edit, read, type ModelRequest } from '@moonshot-ai/testkit/model';
 
-import { expect, KIMI, PROTOCOLS, RESPONSES, scenario, solidPng } from '../../support/scenario';
+import { expect, KIMI, PROTOCOLS, RESPONSES, reportedContext, scenario, solidPng } from '../../support/scenario';
 
 const SIGN = solidPng(16, 12, [200, 30, 30, 255]);
 
@@ -13,6 +13,7 @@ for (const { name, provider, calls, answer, carries } of [KIMI, ...PROTOCOLS, RE
     `reads an image and a file, edits the file and goes on with tools after a restart, on a model with the ${name} protocol`,
     {
       provider,
+      reportCachedTokens: true,
       workspace: { 'sign.png': SIGN, 'notes.txt': 'gate: closed\n' },
       config: { defaultPermissionMode: 'auto' },
     },
@@ -32,6 +33,7 @@ for (const { name, provider, calls, answer, carries } of [KIMI, ...PROTOCOLS, RE
       await workspace.expectFile('notes.txt', 'gate: open\n');
 
       await product.restart();
+      await product.expectContextUsage(reportedContext(model.requests('main').at(-1)));
       await product.send('Record the check.');
       await product.waitIdle();
       await product.expectReply('The check is recorded.');

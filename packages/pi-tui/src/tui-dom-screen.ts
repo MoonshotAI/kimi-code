@@ -306,7 +306,9 @@ export class TuiDomScreen extends AltScreenTuiBase {
 
 	/**
 	 * Focuses what has autoFocus in the element of the focused component, once for each element that the component shows,
-	 * as soon as that is in the document and no modal dialog is open. Returns whether it moved the focus.
+	 * as soon as that is in the document, no modal dialog is open and it can take the focus. Returns whether it moved the
+	 * focus. As in a browser, a refused focus is not remembered: it may come from what the last frame hid, so the next
+	 * layout tries again.
 	 */
 	private giveInitialFocus(): boolean {
 		const focused = super.getFocusedComponent();
@@ -316,10 +318,10 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			return false;
 		}
 		if (box === this.focusedBox || topModalOf(this.document.root) !== undefined) return false;
+		const initial = this.document.activeElement === null ? findInitialFocus(box, true) : undefined;
+		if (initial && !canFocusElement(initial)) return false;
 		this.focusedBox = box;
-		if (this.document.activeElement !== null) return false;
-		const initial = findInitialFocus(box, true);
-		if (!initial || !canFocusElement(initial)) return false;
+		if (!initial) return false;
 		initial.focus();
 		return true;
 	}

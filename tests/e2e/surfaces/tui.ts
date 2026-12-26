@@ -77,6 +77,7 @@ import {
 import { mismatch, observe, ObservedMismatch, sameRows } from './observation';
 import { CastRecorder, recordMode, REPLAY_TYPES, SECOND_TERMINAL_CAST, type Recording } from '../support/replay';
 import { productEnv } from './environment';
+import { describeUsage, usageMismatch, type ShownUsage } from '../support/context-usage';
 import { hasTaskAbove, lastEntryStopsTheTurn, mayRead, pinnedProvesSent, promptBlockedSince, rowsSince, squash, taskDetails, TURN_STOPPED, WORKTREE_FORM_HINT, WORKTREE_FORM_TITLE, worktreeForm, worktreeLayer, worktreePanel, type WorktreeRow } from './tui-evidence';
 import { offlineStubs } from './offline';
 import { typedCommand, windowsLauncher } from './windows-console';
@@ -138,6 +139,7 @@ const BEGIN_FRAME = '\x1b[?2026h';
 const END_FRAME = '\x1b[?2026l';
 const CLEAR_SCREEN = '\x1b[2J';
 const INPUT_BARRIER = 'x';
+const DIALOG_CHOICE = /^(?:▶ \d+\. |→ \[\d+\] )/;
 const TERMINAL_ESCAPE = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|[\]PX^_][^\x07\x1b]*(?:\x07|\x1b\\)|(?![[\]PX^_])[@-Z\\-_])/g;
 const INCOMPLETE_ESCAPE = /\x1b(?:\[[0-9;?]*[ -/]*|[\]PX^_][^\x07\x1b]*\x1b?)?$/;
 const RESTORED_MODES = ['icanon', 'echo'] as const;
@@ -882,6 +884,18 @@ function goalState(screen: Screen): GoalState {
   return badge === 'active' || badge === 'paused' || badge === 'blocked' ? badge : 'none';
 }
 
+const DEFAULT_WINDOW = FAKE_PROVIDER_DEFAULTS.maxContextSize;
+const TUI_RETRYING = /Retrying \((\d+)\/\d+\)/;
+const TUI_RETRYING_ALL = /Retrying \((\d+)\/\d+\)/g;
+const RETRY_TAIL = 32;
+const VT_CONTROL = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
+const CONTEXT_USAGE = /context: (\d+)% \((\S+)\/(\S+)\)/;
+
+function contextUsage(screen: Screen): ShownUsage | undefined {
+  const match = screen.viewport.map((row) => CONTEXT_USAGE.exec(row)).findLast((found) => found !== null);
+  return match ? { used: match[2]!, max: match[3]!, percent: Number(match[1]) } : undefined;
+}
+
 function footerModes(screen: Screen, models: readonly string[]): readonly SessionMode[] | undefined {
   let rest = screen.viewport.findLast((row) => namesSessionModel(row, models))?.trimStart();
   if (rest === undefined) return undefined;
@@ -1161,6 +1175,10 @@ function planSuggestions(screen: Screen, feedback: string): number {
 
 function showsQuestion(screen: Screen): boolean {
   return screen.input === 'question';
+}
+
+function dialogChoice(screen: Screen): string | undefined {
+  return screen.panel.map((row) => row.trim()).find((row) => DIALOG_CHOICE.test(row));
 }
 
 function questionDialog(screen: Screen): QuestionDialog | undefined {
@@ -1861,7 +1879,10 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
   private clearTail = '';
   private redrawTail = '';
   private frames = 0;
+  private barrierLeft = false;
   private frameTail = '';
+  private retryTail = '';
+  private retryNotices: string[] = [];
   private received = 0;
   private readonly kitty: boolean;
   private readonly fullscreen: boolean;
@@ -1942,6 +1963,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
         this.countFullRedraws(text);
         this.countFrames(text);
         this.followNotifications(text);
+        this.followRetries(text);
         if (this.kitty) this.followKeyboard(text);
         this.show(text);
       });
@@ -2767,6 +2789,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       throw this.failure('send() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
     }
     this.assertEmptyInput('send()', screen);
+    this.retryNotices = [];
     await this.type(text);
     await this.enter(text, screen);
     this.steered = [];
@@ -3669,6 +3692,35 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     );
     if ('over' in settled) throw this.failure(`steerQueued() did not see ${JSON.stringify(text)} reach the turn before it ended.`, settled.over);
     this.queued = this.queued.filter((message) => message.text !== text);
+  }
+
+  async expectRetrying(attempt: number): Promise<void> {
+    const shown = (): boolean => this.retryNotices.some((notice) => TUI_RETRYING.exec(notice)?.[1] === String(attempt));
+    const outcome = await this.wait(`the CLI to say it is making attempt ${attempt}`, (screen) => {
+      for (const row of screen.viewport) {
+        const match = TUI_RETRYING.exec(row);
+        if (match && !this.retryNotices.includes(match[0])) this.retryNotices.push(match[0]);
+      }
+      if (shown()) return 'shown' as const;
+      return this.turnOver(screen) ? ('over' as const) : undefined;
+    });
+    if (outcome === 'over' && !shown()) throw this.failure(`expectRetrying() wanted the CLI to say it is making attempt ${attempt}, but the turn ended after it showed ${this.retryNotices.length === 0 ? 'no retry' : JSON.stringify(this.retryNotices)}.`, await this.read());
+  }
+
+  async expectContextUsage(tokens: number, window: number = DEFAULT_WINDOW): Promise<void> {
+    let shown: ShownUsage | undefined;
+    let problem = 'it shows no context usage';
+    let screen: Screen | undefined;
+    try {
+      await until(`the status line to show ${tokens} tokens of context`, async () => {
+        screen = await this.read();
+        shown = contextUsage(screen);
+        problem = shown === undefined ? 'it shows no context usage' : usageMismatch(shown, tokens, window) ?? '';
+        return problem === '' ? true : undefined;
+      }, { timeoutMs: TIMEOUTS.wait });
+    } catch {
+      throw this.failure(`expectContextUsage() wanted the status line to show the ${tokens} tokens the model reported, but ${problem} (${describeUsage(shown)}).`, screen ?? (await this.read()));
+    }
   }
 
   async expectQueued(text: string): Promise<void> {
@@ -4766,12 +4818,26 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     const before = rowsOf(shown);
     this.write(key);
     this.write(INPUT_BARRIER);
-    await this.wait(`${label}: the input box to show the typed ${JSON.stringify(INPUT_BARRIER)} after the key`, (screen) =>
-      composerText(screen) === INPUT_BARRIER ? true : undefined,
+    const asked = (screen: Screen): boolean => showsApproval(screen) || showsQuestion(screen);
+    const typed = await this.wait(`${label}: the input box to show the typed ${JSON.stringify(INPUT_BARRIER)} after the key`, (screen) =>
+      asked(screen) ? 'asked' : composerText(screen) === INPUT_BARRIER ? 'typed' : undefined,
     );
-    this.write(KEYS.backspace);
-    const after = await this.wait(`${label}: the input box to empty again`, (screen) => (composerText(screen) === '' ? screen : undefined));
-    return rowsOf(after) === before ? undefined : after;
+    if (typed === 'typed') this.write(KEYS.backspace);
+    const emptied = typed === 'asked' ? undefined : await this.wait(`${label}: the input box to empty again`, (screen) => (asked(screen) || composerText(screen) === '' ? screen : undefined));
+    const answered = emptied !== undefined && !asked(emptied) ? emptied : await this.passDialog(label);
+    return rowsOf(answered) === before ? undefined : answered;
+  }
+
+  private async passDialog(label: string): Promise<Screen> {
+    this.barrierLeft = true;
+    const first = await this.wait(`${label}: the dialog that opened meanwhile to point at a choice`, dialogChoice);
+    this.write(KEYS.down);
+    await this.wait(`${label}: the dialog that opened meanwhile to point at another choice after the key`, (screen) => {
+      const choice = dialogChoice(screen);
+      return choice !== undefined && choice !== first ? true : undefined;
+    });
+    this.write(KEYS.up);
+    return this.wait(`${label}: the dialog that opened meanwhile to point at ${JSON.stringify(first)} again`, (screen) => (dialogChoice(screen) === first ? screen : undefined));
   }
 
   private async readAcrossPages(bottom: Screen, reached: (page: Screen) => boolean): Promise<Screen> {
@@ -5011,6 +5077,24 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
   }
 
   private async read(): Promise<Screen> {
+    const screen = await this.readScreen();
+    if (!this.barrierLeft || screen.input !== 'editor') return screen;
+    this.barrierLeft = false;
+    if (composerText(screen) !== INPUT_BARRIER) return screen;
+    this.write(KEYS.backspace);
+    const after = await until(
+      `the input box to drop the ${JSON.stringify(INPUT_BARRIER)} the driver typed before a dialog opened`,
+      async () => {
+        const current = await this.readScreen();
+        return current.input !== 'editor' || composerText(current) === '' ? current : undefined;
+      },
+      { timeoutMs: TIMEOUTS.server },
+    );
+    this.barrierLeft = after.input !== 'editor';
+    return after;
+  }
+
+  private async readScreen(): Promise<Screen> {
     await this.terminal.flush();
     const rows = this.terminal.getScrollBuffer();
     const viewport = this.terminal.getViewport();
@@ -5099,6 +5183,12 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     if (key === undefined || (this.keyboardFlags & KITTY_DISAMBIGUATE) === 0) return input;
     const press = key.modifiers === 1 ? `\x1b[${key.code}u` : `\x1b[${key.code};${key.modifiers}u`;
     return (this.keyboardFlags & KITTY_EVENT_TYPES) === 0 ? press : `${press}\x1b[${key.code};${key.modifiers}:3u`;
+  }
+
+  private followRetries(text: string): void {
+    const scanned = this.retryTail + text.replace(VT_CONTROL, '');
+    for (const match of scanned.matchAll(TUI_RETRYING_ALL)) if (this.retryNotices.at(-1) !== match[0]) this.retryNotices.push(match[0]);
+    this.retryTail = scanned.slice(-RETRY_TAIL);
   }
 
   private countFrames(text: string): void {

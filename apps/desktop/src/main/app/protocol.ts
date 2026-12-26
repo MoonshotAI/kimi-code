@@ -80,8 +80,6 @@ export function rendererUrl(
   params.set('kimi_vibrancy', vibrancy ? '1' : '0');
   if (nativeTitleBar) params.set('kimi_native_titlebar', '1');
   if (debug) params.set('kimi_debug', '1');
-  const perfDelay = process.env['KIMI_PERF_DELAY_CONFIG_MS'];
-  if (perfDelay !== undefined) params.set('perf_delay', perfDelay);
   const hash = token === undefined ? '' : `#token=${encodeURIComponent(token)}`;
   return `${base}?${params.toString()}${hash}`;
 }

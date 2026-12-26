@@ -38,7 +38,6 @@ import { nativeTerminalDraftKey, useNativeTerminal } from './composables/useNati
 import { handlePluginsShelfEvent } from './client/composables';
 import { consumeSessionIntent } from './lib/session-intent';
 import { reportStartupMilestone } from './lib/startupMilestones';
-import { watchSessionVisible } from './lib/sessionVisible';
 import './style.css';
 
 const desktopVariant = typeof __KIMI_CODE_DESKTOP__ !== 'undefined' && __KIMI_CODE_DESKTOP__;
@@ -120,10 +119,7 @@ if (isWindowsDesktop) document.documentElement.classList.add('windows-desktop');
 if (hasCustomTitleBar) document.documentElement.classList.add('custom-titlebar');
 
 app.mount('#app');
-if (desktopVariant) {
-  reportStartupMilestone('ui-mounted');
-  watchSessionVisible();
-}
+if (desktopVariant) reportStartupMilestone('ui-mounted');
 
 if (isDesktop) {
   const bridge = (window as unknown as { kimiDesktop?: { setTheme: (s: 'light' | 'dark' | 'system') => void } }).kimiDesktop;

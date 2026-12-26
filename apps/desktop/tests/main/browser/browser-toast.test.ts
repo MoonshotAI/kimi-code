@@ -332,17 +332,35 @@ describe('browser-toast surface manager', () => {
     expect(toastView.getVisible()).toBe(false);
   });
 
-  it('creates the view for the first toast when the warm-up has not run yet', () => {
+  it('loads the page outside the window and puts it in the window for the first toast', () => {
     const host = createHostWindow();
     let warmUp = (): void => {};
     const before = mocks.FakeWebContentsView.instances.length;
     attachBrowserToastWindow(host as never, (create) => { warmUp = create; });
     expect(mocks.FakeWebContentsView.instances).toHaveLength(before);
 
+    warmUp();
+    const view = mocks.FakeWebContentsView.instances.at(-1)!;
+    expect(view.webContents.loadURL).toHaveBeenCalledOnce();
+    markBrowserToastReady(view.webContents as never);
+    expect(host.contentView.children).toEqual([host.hostView]);
+
+    syncBrowserToast({ groups: [{ position: 'top-right', items: [{ key: 'n1', variant: 'warning', title: 'Warning', duration: 0 }] }] });
+    expect(host.contentView.children).toEqual([host.hostView, view]);
+    expect(mocks.FakeWebContentsView.instances).toHaveLength(before + 1);
+  });
+
+  it('shows a toast raised before the page has loaded once it is ready', () => {
+    const host = createHostWindow();
+    let warmUp = (): void => {};
+    const before = mocks.FakeWebContentsView.instances.length;
+    attachBrowserToastWindow(host as never, (create) => { warmUp = create; });
+
     syncBrowserToast({ groups: [{ position: 'top-right', items: [{ key: 'n1', variant: 'warning', title: 'Early warning', duration: 0 }] }] });
     const view = mocks.FakeWebContentsView.instances.at(-1)!;
-    expect(view.webContents.send).not.toHaveBeenCalled();
+    expect(host.contentView.children).toEqual([host.hostView]);
     markBrowserToastReady(view.webContents as never);
+    expect(host.contentView.children).toEqual([host.hostView, view]);
     expect(view.webContents.send).toHaveBeenCalledWith(IPC.browserToastConfig, expect.objectContaining({ position: 'top-right' }));
 
     warmUp();

@@ -153,7 +153,7 @@ export type SystemBridge = Omit<NativeTerminalBridge, 'inspectNativeTerminals'> 
   setPreventLidSleep: (enabled: boolean) => Promise<PreventSleepState>;
   log: (level: 'info' | 'warn' | 'error', message: string, detail?: unknown) => void;
   reportStartupMilestone: (
-    milestone: 'ui-mounted' | 'ui-ready' | 'ui-visible' | 'ui-usable' | 'session-visible' | 'boot-stage',
+    milestone: 'ui-mounted' | 'ui-ready' | 'ui-visible' | 'ui-usable' | 'boot-stage',
     stage?: string,
   ) => void;
   track: (event: string, properties?: Record<string, unknown>) => void;
@@ -240,7 +240,7 @@ export const systemBridge: SystemBridge = {
     ipcRenderer.send('kimi:renderer-log', { level, message, detail });
   },
   reportStartupMilestone: (milestone, stage) => {
-    if (milestone === 'boot-stage' || milestone === 'session-visible') {
+    if (milestone === 'boot-stage') {
       if (typeof stage === 'string' && stage !== '') ipcRenderer.send('kimi:startup-milestone', { milestone, stage });
       return;
     }
