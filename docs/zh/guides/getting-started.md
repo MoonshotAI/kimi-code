@@ -38,7 +38,7 @@ irm https://code.kimi.com/kimi-code/install.ps1 | iex
 
 ### npm 安装
 
-npm 包要求 Node.js 24.15.0 或更高版本。Windows 用户请使用 24.16.0 或更高版本，以避开 24.15.0 的崩溃问题。安装前可以先查看当前版本。
+npm 包要求 Node.js 24.15.0 或更高版本。在 Windows 上，建议使用 Node.js 24.x 最新的长期支持版（至少 24.16.0），以避开 24.15.0 的崩溃问题。安装前可以先查看当前版本。
 
 ```sh
 node --version
