@@ -48,6 +48,7 @@ import {
 	rowEllipsis,
 	type SelectableText,
 	selectableText,
+	Span,
 	spanAt,
 	TextBlock,
 	textSweepSymbol,
@@ -237,6 +238,13 @@ function selectionBaseAt(document: TuiDocument, x: number, y: number): Box | und
 function overInertContent(document: TuiDocument, x: number, y: number): boolean {
 	const hit = hitTest(document, x, y);
 	return hit?.backdrop === true && hit.element === document.root;
+}
+
+function hrefAround(element: Element): string | undefined {
+	for (let at: Element | null = element; at instanceof Span; at = at.parent) {
+		if (at.href) return at.href;
+	}
+	return undefined;
 }
 
 function commonAncestor(a: Element, b: Element): Box | undefined {
@@ -850,11 +858,17 @@ class TextCollector {
 export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 	private readonly document: TuiDocument;
 	private readonly cells: () => CellBuffer | undefined;
+	private readonly onLegacyScrollbar: (x: number, y: number) => boolean;
 	private readonly linesBeforeEffects = new Map<AnsiComponentElement, readonly string[]>();
 
-	constructor(document: TuiDocument, cells: () => CellBuffer | undefined) {
+	constructor(
+		document: TuiDocument,
+		cells: () => CellBuffer | undefined,
+		onLegacyScrollbar: (x: number, y: number) => boolean,
+	) {
 		this.document = document;
 		this.cells = cells;
+		this.onLegacyScrollbar = onLegacyScrollbar;
 	}
 
 	pressAt(x: number, y: number, overOverlay: boolean): ElementPoint | undefined {
@@ -949,9 +963,11 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 	}
 
 	linkAt(x: number, y: number): string | undefined {
+		const hit = hitTest(this.document, x, y);
+		if (!hit || (!hit.layer && this.onLegacyScrollbar(x, y))) return undefined;
+		if (!(hit.element instanceof AnsiComponentElement)) return hrefAround(hit.element);
 		const cells = this.cells();
-		if (!cells || !selectionBaseAt(this.document, x, y)) return undefined;
-		return cells.hrefs[clamp(y, 0, cells.height - 1) * cells.width + clamp(x, 0, cells.width - 1)] || undefined;
+		return cells?.hrefs[clamp(y, 0, cells.height - 1) * cells.width + clamp(x, 0, cells.width - 1)] || undefined;
 	}
 
 	isAttached(point: ElementPoint): boolean {

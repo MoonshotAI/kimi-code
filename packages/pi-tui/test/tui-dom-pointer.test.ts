@@ -37,6 +37,19 @@ function block(text: string): TextBlock {
 	return new TextBlock(text);
 }
 
+function line(...content: (string | Span)[]): TextBlock {
+	const text = block("");
+	text.append(...content);
+	return text;
+}
+
+function link(url: string, ...content: (string | Span)[]): Span {
+	const span = new Span();
+	span.href = url;
+	span.append(...content);
+	return span;
+}
+
 function row(...children: Element[]): Box {
 	const box = new Box();
 	box.style.flexDirection = "row";
@@ -547,6 +560,52 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 		}
 	});
 
+	it("opens the link around the element a click goes to, as Chrome follows it: under a popover set to pointerEvents none, and around a span set to none or back to auto, but not a link set to none", async () => {
+		const screen = new Screen(40, 6);
+		const none = link("https://example.com/none", "none link");
+		none.style.pointerEvents = "none";
+		const icon = new Span("+");
+		icon.style.pointerEvents = "none";
+		const auto = new Span("auto");
+		auto.style.pointerEvents = "auto";
+		const holder = link("https://example.com/auto", "none ", auto);
+		holder.style.pointerEvents = "none";
+		const popover = new Popover();
+		Object.assign(popover.style, { top: 0, left: 5, pointerEvents: "none" });
+		popover.closeOnOutsideClick = true;
+		popover.append(block("popover"));
+		try {
+			await screen.show(
+				page(
+					column(
+						line("page ", link("https://example.com/under", "the link under")),
+						line("row ", none, " after"),
+						line("row ", link("https://example.com/icon", "icon ", icon)),
+						line("row ", holder, " end"),
+						popover,
+					),
+				),
+			);
+			popover.show();
+			assert.deepStrictEqual((await screen.tui.draw()).slice(0, 4), [
+				"page popoverk under",
+				"row none link after",
+				"row icon +",
+				"row none auto end",
+			]);
+
+			for (const cell of [[8, 0], [6, 1], [9, 2], [10, 3], [5, 3]] as const) await screen.click(cell);
+			assert.deepStrictEqual(screen.opened, [
+				"https://example.com/under",
+				"https://example.com/icon",
+				"https://example.com/auto",
+			]);
+			assert.strictEqual(popover.open, false);
+		} finally {
+			screen.stop();
+		}
+	});
+
 	it("clicks the text block of a pressed span that left the document before the release while the block stayed, as when the block shows new text", async () => {
 		const screen = new Screen(10, 2);
 		const text = block("");
@@ -803,6 +862,32 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 			await screen.input(press([19, 0]), drag([19, 3]), release([19, 3]));
 			assert.strictEqual(view.scrollTop, 0);
 			assert.deepStrictEqual(events, ["root pointerdown line 0 19,0"]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("opens no link under a legacy scroll bar drawn over it, also while a search leaves the bar's presses to the content", async () => {
+		const screen = new Screen(20, 8);
+		const rows = Array.from({ length: 20 }, (_, index) =>
+			line(link(`https://example.com/${index}`, `${String(index).padStart(2, "0")}abcdefghijklmnopqr`)),
+		);
+		try {
+			const view = new LegacyScrollView(mounted(column(...rows)), {
+				primary: true,
+				scrollbar: "auto",
+				scrollbarHideDelayMs: 60_000,
+			});
+			await screen.show(view);
+			assert.match((await screen.input(wheel("down", [0, 0])))[0]!, /^01abcdefghijklmnopq┃$/);
+			await screen.click([19, 0]);
+			view.scrollTo(0);
+			screen.tui.host.openSearch("abc");
+			assert.match((await screen.tui.draw())[0]!, /^00abcdefghijklmnopq[┃█]$/);
+			await screen.click([19, 0]);
+			assert.deepStrictEqual(screen.opened, []);
+			await screen.click([18, 4]);
+			assert.deepStrictEqual(screen.opened, ["https://example.com/4"]);
 		} finally {
 			screen.stop();
 		}
