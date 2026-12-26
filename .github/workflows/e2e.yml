@@ -222,6 +222,22 @@ on:
         description: Keep the terminal replays, ACP message logs, traces and videos of passing cases too
         type: boolean
         default: false
+      revert:
+        description: Temporary. A patch under scripts/revert-probes to apply before building, without .patch
+        type: string
+        default: ''
+      repeat:
+        description: Temporary. Repeat each Windows case this many times
+        type: string
+        default: ''
+      variant:
+        description: Temporary. Run only the Windows terminal job of this mode (dom, kitty or regular)
+        type: string
+        default: ''
+      tag:
+        description: Temporary. Keeps runs with the same inputs apart
+        type: string
+        default: ''
   schedule:
     - cron: '7 20 * * *'
     - cron: '35 5 * * *'
@@ -243,7 +259,7 @@ permissions:
 # joins the branch's group, so it stops the suite still running or queued
 # there and frees those runners.
 concurrency:
-  group: e2e-${{ github.event.pull_request.head.ref || github.ref_name }}-${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || inputs.notify || inputs.notify_run_id != '')) || (github.event.action == 'labeled' && github.event.label.name != 'e2e' && github.event.label.name != 'e2e-macos' && github.event.label.name != 'e2e-recordings')) && github.run_id || '' }}
+  group: e2e-${{ inputs.revert }}-${{ inputs.repeat }}-${{ inputs.variant }}-${{ inputs.tag }}-${{ inputs.surface }}-${{ github.event.pull_request.head.ref || github.ref_name }}-${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || inputs.notify || inputs.notify_run_id != '')) || (github.event.action == 'labeled' && github.event.label.name != 'e2e' && github.event.label.name != 'e2e-macos' && github.event.label.name != 'e2e-recordings')) && github.run_id || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && !inputs.notify && inputs.notify_run_id == '') }}
 
 # Run records and the case catalog name the commit under test. On a pull
@@ -389,11 +405,14 @@ jobs:
           SYSTEM: ${{ inputs.system }}
           CASES: ${{ inputs.cases }}
           FULL: ${{ inputs.full }}
+          VARIANT: ${{ inputs.variant }}
           WINDOWS_JOBS: |
             [
               { "surface": "tui", "shard": 1, "shards": 2 },
               { "surface": "tui", "shard": 2, "shards": 2 },
               { "surface": "tui", "variant": "dom", "shard": 1, "shards": 1, "scenariosOnly": true },
+              { "surface": "tui", "variant": "kitty", "shard": 1, "shards": 1, "scenariosOnly": true },
+              { "surface": "tui", "variant": "regular", "shard": 1, "shards": 1, "scenariosOnly": true },
               { "surface": "acp", "shard": 1, "shards": 1, "extraProjects": "--project=acp-bare --project=print" },
               { "surface": "desktop", "shard": 1, "shards": 5 },
               { "surface": "desktop", "shard": 2, "shards": 5 },
@@ -446,8 +465,8 @@ jobs:
           if [[ "$system" != windows ]]; then linux=${surface/all/tui acp desktop web}; fi
           # A few named cases do not need shards, nor a second machine for another terminal mode.
           pick() {
-            jq -c --arg surface "$surface" --arg cases "$cases" \
-              'map(select($surface == "all" or .surface == $surface)) | if $cases == "" then . else map(select(.shard == 1 and (.variant | not)) | .shards = 1) end' <<<"$1"
+            jq -c --arg surface "$surface" --arg cases "$cases" --arg variant "$VARIANT" \
+              'map(select($surface == "all" or .surface == $surface)) | if $variant != "" then map(select(.variant == $variant)) elif $cases == "" then map(select((.variant // "dom") == "dom")) else map(select(.shard == 1 and (.variant | not)) | .shards = 1) end' <<<"$1"
           }
           windows='[]'
           if [[ "$system" != linux ]]; then windows=$(pick "$WINDOWS_JOBS"); fi
@@ -534,6 +553,11 @@ jobs:
           path: ${{ runner.temp }}/e2e-catalog/
           if-no-files-found: ignore
           retention-days: 7
+      - name: Take one fix back out before building
+        if: ${{ inputs.revert != '' }}
+        env:
+          REVERT: ${{ inputs.revert }}
+        run: git apply --verbose "scripts/revert-probes/$REVERT.patch"
       - run: pnpm run build
       - uses: actions/upload-artifact@v7
         with:
@@ -968,12 +992,14 @@ jobs:
           $tmp = Join-Path $env:RUNNER_TEMP 'tmp'
           New-Item -ItemType Directory -Force $tmp | Out-Null
           Add-Content -Path $env:GITHUB_ENV -Value "TEMP=$tmp", "TMP=$tmp"
+      - name: Temporary. Exit codes of killed and crashed processes
+        run: node scripts/revert-probes/exit-codes.mjs
       - name: Run the scenarios and driver self-tests on Windows
         id: suite
-        run: pnpm --filter @moonshot-ai/e2e exec playwright test ${{ needs.gate.outputs.filter }} --project=${{ matrix.surface }}${{ matrix.variant && format('-{0}', matrix.variant) || '' }} ${{ matrix.extraProjects }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
+        run: pnpm --filter @moonshot-ai/e2e exec playwright test ${{ needs.gate.outputs.filter }} --project=${{ matrix.surface }}${{ matrix.variant && format('-{0}', matrix.variant) || '' }} ${{ matrix.extraProjects }} --shard=${{ matrix.shard }}/${{ matrix.shards }} ${{ inputs.repeat != '' && format('--repeat-each={0}', inputs.repeat) || '' }}
         env:
           TESTKIT_CLI_BUILD: dist
-          E2E_SCENARIOS_ONLY: ${{ (needs.gate.outputs.self_tests == 'false' || matrix.scenariosOnly) && '1' || '' }}
+          E2E_SCENARIOS_ONLY: ${{ (needs.gate.outputs.self_tests == 'false' || (matrix.scenariosOnly && inputs.cases == '')) && '1' || '' }}
           E2E_SUITE_MINUTES: '80'
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
           E2E_PROGRESS_SOURCE: e2e-results-windows-${{ matrix.surface }}${{ matrix.variant && format('-{0}', matrix.variant) || '' }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}

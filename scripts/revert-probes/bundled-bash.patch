@@ -1,0 +1,12 @@
+diff --git a/apps/desktop/src/engine/windows-bash-runtime.ts b/apps/desktop/src/engine/windows-bash-runtime.ts
+index f8ad72acd5..5aff991327 100644
+--- a/apps/desktop/src/engine/windows-bash-runtime.ts
++++ b/apps/desktop/src/engine/windows-bash-runtime.ts
+@@ -194,6 +194,7 @@ export async function resolveWindowsBashEnv(host: EngineHostInfo, options: Windo
+       if (!(error instanceof ProbeShellNotFoundError)) throw error;
+     }
+   }
++  if (host.version !== '') return undefined;
+   const root = bundledRoot(host, options);
+   checkRuntime(root, fileExists);
+   const runtimeRoot = redirected ? await rootForTemp(host, root, temp) : root;

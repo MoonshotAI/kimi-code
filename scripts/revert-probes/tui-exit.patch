@@ -1,0 +1,13 @@
+diff --git a/apps/kimi-code/src/cli/run-shell.ts b/apps/kimi-code/src/cli/run-shell.ts
+index c8f6402cf9..929b910b6c 100644
+--- a/apps/kimi-code/src/cli/run-shell.ts
++++ b/apps/kimi-code/src/cli/run-shell.ts
+@@ -279,7 +279,7 @@ export async function runShell(
+       await tui.exitForegroundTask(exitCode);
+       return;
+     }
+-    if (process.platform === 'win32' && exitCode === 0) {
++    if (process.platform === 'win32' && exitCode === -1) {
+       process.exitCode = exitCode;
+       await finalizeHeadlessRun(process, [process.stdout, process.stderr], () => exitCode, {
+         drainTimeoutMs: CLI_SHUTDOWN_TIMEOUT_MS,

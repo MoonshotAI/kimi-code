@@ -1,0 +1,28 @@
+diff --git a/apps/desktop/src/engine/engine-host.ts b/apps/desktop/src/engine/engine-host.ts
+index f064e2d1fb..b8a178d10c 100644
+--- a/apps/desktop/src/engine/engine-host.ts
++++ b/apps/desktop/src/engine/engine-host.ts
+@@ -81,8 +81,7 @@ export async function createEngineHost(options: EngineHostOptions): Promise<Engi
+ 
+   const environments = server.core.accessor.get(IEnvironmentService);
+   const killTrackedProcessesSync = (): void => {
+-    server.core.dispose();
+-    environments.killTrackedProcessesSync();
++    void environments;
+   };
+   let sessionCleanup: IDisposable | undefined;
+   try {
+diff --git a/apps/desktop/src/main/app/lifecycle.ts b/apps/desktop/src/main/app/lifecycle.ts
+index 6bdd4d4250..93d0f95184 100644
+--- a/apps/desktop/src/main/app/lifecycle.ts
++++ b/apps/desktop/src/main/app/lifecycle.ts
+@@ -250,7 +250,8 @@ export function main(): void {
+     const pendingShutdown: Promise<unknown>[] = [];
+     if (serverCloseWaitArmed) {
+       serverCloseWaitArmed = false;
+-      pendingShutdown.push(closeServerBeforeQuit());
++      void closeServerHandle().catch(() => undefined);
++      void closeServerBeforeQuit;
+     }
+     if (telemetryFlushArmed) {
+       const flush = shutdownServerTelemetry();

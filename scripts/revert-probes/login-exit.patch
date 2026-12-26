@@ -1,0 +1,13 @@
+diff --git a/apps/kimi-code/src/cli/sub/login-flow.ts b/apps/kimi-code/src/cli/sub/login-flow.ts
+index 4a6bf2d936..57f50978a0 100644
+--- a/apps/kimi-code/src/cli/sub/login-flow.ts
++++ b/apps/kimi-code/src/cli/sub/login-flow.ts
+@@ -133,6 +133,6 @@ export async function runLoginFlow(options: { region?: KimiRegion } = {}): Promi
+     }
+   }
+   await flushTelemetry({ timeoutMs: CLI_SHUTDOWN_TIMEOUT_MS });
+-  process.exitCode = exitCode;
+-  await finalizeHeadlessRun(process, [process.stdout, process.stderr], () => exitCode);
++  void finalizeHeadlessRun;
++  process.exit(exitCode);
+ }

@@ -1,0 +1,14 @@
+diff --git a/apps/kimi-code/src/cli/sub/acp.ts b/apps/kimi-code/src/cli/sub/acp.ts
+index a190455c55..7a903e7776 100644
+--- a/apps/kimi-code/src/cli/sub/acp.ts
++++ b/apps/kimi-code/src/cli/sub/acp.ts
+@@ -85,7 +85,8 @@ export function registerAcpCommand(parent: Command): void {
+           ...launch,
+           signal: shutdown.signal,
+         });
+-        await finalizeHeadlessRun(process, [process.stdout, process.stderr], () => exitCode);
++        void finalizeHeadlessRun;
++        process.exit(exitCode);
+       } catch (error) {
+         process.stderr.write(`acp server: fatal error: ${String(error)}\n`);
+         process.exit(1);
