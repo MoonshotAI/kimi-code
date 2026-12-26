@@ -22,8 +22,12 @@ name: Release artifacts
 # - desktop: installs the newest Desktop canary from the GitHub pre-releases,
 #   starts it with an empty home and checks from outside that it gets ready,
 #   answers on its embedded server, packaged its tray icon and, except on
-#   Windows, quits cleanly. The canary is built from main around 03:24 UTC, so
-#   it is often not the commit this run tests; the results name its version.
+#   Windows, quits cleanly. On Windows it starts a second time without a
+#   console, as Explorer starts it: with its output on a pipe, the canary of
+#   #7159 passed here while it crashed for every user who opened it. The
+#   canary is built from main around 03:24 UTC, so it is often not the commit
+#   this run tests, and a problem shows up only after it was released; the
+#   results name its version.
 #
 # Each check writes its result under e2e-results-artifacts-<id>, which the
 # notify job lists in a part of its own. The CLI, VSIX and Desktop checks also
