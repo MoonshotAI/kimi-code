@@ -2038,7 +2038,9 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     let wasLive = false;
     try {
       return await this.runSessionAccess(input.id, async () => {
-        wasLive = this.liveSession(input.id) !== undefined;
+        const live = this.liveSession(input.id);
+        wasLive = live !== undefined;
+        if (live !== undefined) await this.flushLiveAgents(live);
         const mainWireFold = this.startMainWireFold(input.id, input.replayTurnLimit);
         const handle = await resumeSessionById(this.engineAccessor, input.id, {
           additionalDirs: input.additionalDirs,
@@ -2055,6 +2057,11 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       if (!wasLive) await closeSessionById(this.engineAccessor, input.id).catch(() => {});
       throw restateEngineError(error);
     }
+  }
+
+  private async flushLiveAgents(session: ISessionScopeHandle): Promise<void> {
+    const agents = session.accessor.get(IAgentLifecycleService);
+    await Promise.all(agents.list().map(({ agentId }) => agents.handleOf(agentId)?.accessor.get(IWireService).flush()));
   }
 
   /**

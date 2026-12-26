@@ -178,9 +178,7 @@ export class BridgeHandler {
       },
       resumeSession: async (sessionId) => {
         const current = this.runtime.getSession(sessionId);
-        const session =
-          current?.session ??
-          (await this.runtime.harness.resumeSession({ id: sessionId, includeSubagents: true }));
+        const session = await this.runtime.harness.resumeSession({ id: sessionId, includeSubagents: true });
         if (!areSameFsPath(session.workDir, this.requireWorkDir(webviewId))) {
           if (current === undefined) {
             await session.close().catch((error: unknown) => {

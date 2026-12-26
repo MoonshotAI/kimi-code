@@ -524,6 +524,29 @@ describe("Webview RPC boundary (validates requests before host dispatch)", () =>
     await vi.waitFor(() => expect(showLogs).toHaveBeenCalledOnce());
   });
 
+  it("shows the current history when a second panel opens a chat that is already open", async () => {
+    const session = createResumedSession("session-1", root);
+    host.harness.resumeSession.mockResolvedValue(session as never);
+    const open = (webviewId: string) =>
+      bridge.handle(
+        { id: "rpc-1", method: Methods.LoadKimiSessionHistory, params: { kimiSessionId: "session-1" } },
+        webviewId,
+      );
+
+    await open("view-1");
+    const state = session.getResumeState();
+    host.harness.resumeSession.mockImplementationOnce(async () => {
+      session.getResumeState = () => ({ ...state, agents: { main: { ...state.agents.main, plan: {} as never } } });
+      return session as never;
+    });
+
+    await expect(open("view-2")).resolves.toMatchObject({
+      result: expect.arrayContaining([
+        expect.objectContaining({ type: "StatusUpdate", payload: expect.objectContaining({ plan_mode: true }) }),
+      ]),
+    });
+  });
+
   it("returns a readable error when persisted session state is corrupt without wedging the bridge", async () => {
     host.harness.resumeSession.mockRejectedValueOnce(
       new Error("Session state is invalid JSON at line 4"),
