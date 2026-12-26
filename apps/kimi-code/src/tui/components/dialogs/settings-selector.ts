@@ -25,7 +25,7 @@ const settingsOptions = () => [
   },
   {
     value: 'language',
-    label: 'Language / 语言',
+    label: t({ en: 'Language', zh: '语言' }),
     description: t({ en: 'Change the terminal UI language.', zh: '更改终端界面语言。' }),
   },
   {
