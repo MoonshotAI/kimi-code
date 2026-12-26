@@ -74,6 +74,7 @@ export interface RefreshResult {
   readonly unchanged: readonly string[];
   readonly failed: ReadonlyArray<{ readonly provider: string; readonly reason: string }>;
   readonly retiredDefault?: RetiredDefaultModel;
+  readonly configChanged?: boolean;
 }
 
 export interface RetiredDefaultModel {
@@ -355,6 +356,8 @@ export async function refreshProviderModels(
     }
   }
 
+  let hasRegistryConfigChange = false;
+
   for (const [registryId, registry] of Object.entries(config.providerRegistries ?? {})) {
     const providerIds = Object.keys(config.providers).filter((providerId) => {
       const provider = readProvider(config, providerId);
@@ -485,6 +488,9 @@ export async function refreshProviderModels(
           retiredDefault = retired;
           host.onDefaultRetired?.(retired);
         }
+        if (hasUnreportedConfigChange) {
+          hasRegistryConfigChange = true;
+        }
       }
     } catch (error) {
       const reportedIds = targetId !== undefined ? [targetId] : providerIds;
@@ -497,5 +503,11 @@ export async function refreshProviderModels(
     }
   }
 
-  return { changed, unchanged, failed, retiredDefault };
+  return {
+    changed,
+    unchanged,
+    failed,
+    retiredDefault,
+    ...(hasRegistryConfigChange ? { configChanged: true } : {}),
+  };
 }

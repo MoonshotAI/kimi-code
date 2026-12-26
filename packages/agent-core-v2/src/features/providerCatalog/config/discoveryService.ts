@@ -119,7 +119,7 @@ export class ProviderDiscoveryService extends Disposable implements IProviderDis
       providerId: options.providerId,
     });
     const response = mapRefreshResult(result);
-    if (response.changed.length > 0) {
+    if (response.changed.length > 0 || result.configChanged === true) {
       this.events.publish(new ModelCatalogChanged({ payload: response }));
     }
     return response;

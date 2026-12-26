@@ -504,6 +504,8 @@ export function applyCustomRegistryProvider(
   if (entry.feedback_url !== undefined) providerRecord['feedbackUrl'] = entry.feedback_url;
   if (isRecord(existing) && typeof existing['displayName'] === 'string') {
     providerRecord['displayName'] = existing['displayName'];
+  } else if (typeof entry.name === 'string' && entry.name.length > 0) {
+    providerRecord['displayName'] = entry.name;
   }
   config.providers[providerKey] = providerRecord as ManagedKimiConfigShape['providers'][string];
 
