@@ -28,6 +28,7 @@ it.each([
   ['a formula', `$$\n${lines(SECTION_MIN_LINES)}\n`],
   ['a bracketed formula', `\\[\n${lines(SECTION_MIN_LINES)}\n`],
   ['an HTML block', `<details>\n\n${lines(SECTION_MIN_LINES)}\n`],
+  ['a callout box', `::: warning\n\n${lines(SECTION_MIN_LINES)}\n`],
   ['a paragraph without a blank line', lines(SECTION_MIN_LINES)],
 ])('does not cut inside %s', (_, open) => {
   const text = `${open}## Two\n\nMore`;
