@@ -239,6 +239,7 @@ export interface ConnectPluginInput {
   permissions?: AppPluginUiPermissions;
   manifest?: AppPluginUiManifest;
   summary?: Partial<AppPluginSummary>;
+  root?: ViewRoot;
 }
 
 export async function installPlugin(input: ConnectPluginInput): Promise<AppPluginSummary> {
@@ -254,15 +255,14 @@ export async function installPlugin(input: ConnectPluginInput): Promise<AppPlugi
 export async function connectPlugin(input: ConnectPluginInput): Promise<LoadedPlugin> {
   await installPlugin(input);
   void ensurePluginSandboxBooted(input.id);
-  const plugin = await loadPluginFrame(input.id);
+  const plugin = await loadPluginFrame(input.id, input.root);
   plugin.post({ type: 'kimi.plugin.activated', pluginId: input.id });
   await plugin.ctx.permissions.contains({});
   return plugin;
 }
 
-async function runPlugin(id: string, port: MessagePort, env: Record<string, unknown>): Promise<ConnectedPlugin> {
+async function runPlugin(id: string, port: MessagePort, env: Record<string, unknown>, root: ViewRoot): Promise<ConnectedPlugin> {
   const { createKimiBridge } = await loadPluginBridge();
-  const root = viewRoot();
   const ctx = createKimiBridge(port, env, root);
   let seq = 0;
   const post = (message: unknown) => {
@@ -323,7 +323,7 @@ export interface LoadedPlugin extends ConnectedPlugin {
   src: string;
 }
 
-export async function loadPluginFrame(id: string): Promise<LoadedPlugin> {
+export async function loadPluginFrame(id: string, root: ViewRoot = viewRoot()): Promise<LoadedPlugin> {
   const src = await eventually(() => {
     const found = useUiPlugins().hostFrames.value.find((candidate) => candidate.pluginId === id);
     if (found === undefined) throw new Error(`No frame for ${id}`);
@@ -334,7 +334,7 @@ export async function loadPluginFrame(id: string): Promise<LoadedPlugin> {
   frame.say({ type: 'kimi.plugin.ready', pluginId: id, nonce: new URL(src).searchParams.get('nonce') });
   const [init] = frame.received;
   if (init?.port === undefined) throw new Error(`The host did not accept the frame of ${id}`);
-  return { ...(await runPlugin(id, init.port, init.data)), frame, src };
+  return { ...(await runPlugin(id, init.port, init.data, root)), frame, src };
 }
 
 export function diagnosticsOf(pluginId: string): Array<{ kind: string; method?: string; message: string }> {

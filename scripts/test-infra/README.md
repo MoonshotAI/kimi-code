@@ -216,3 +216,15 @@ node scripts/test-infra/shard-progress.mjs "$dir/job.log" "$dir/catalog.json" "$
 - 只读取当前工作流支持的时限表达式和固定整数。变更作业名、矩阵或时限分支时，运行 `node --test scripts/test-infra/push-budget.test.mjs` 和 `node scripts/test-infra/check-catalog.mjs` 核对。历史作业名变更后不猜测对应关系。
 
 未要求录屏的 PR 在 ACP 测试步骤内启用 [Node 模块编译缓存](https://nodejs.org/docs/latest-v24.x/api/module.html#module-compile-cache)。目录位于运行器临时目录，按运行号和尝试隔离，不上传和跨作业恢复。每条场景照常创建产品进程、用户目录和工作区。比较启动时间时应分别看使用缓存的普通作业和未启用缓存的夜跑。覆盖率、性能基线和手动运行均不启用这项优化。
+
+## Linux 夜跑的 E2E 代码覆盖率
+
+插桩按原生分片分批跑，普通 E2E 的首轮判定、失败复跑和额外抽样单独统计。每次归并后，除末批以外，把累计的 `lines.json` 保存到 `e2e-code-coverage-lines-<job>-checkpoint-<run>-<attempt>-<completed>-of-<total>`。快照上传失败会告警，后续批次继续。末批仍按原名上传完整文件，上传失败会让作业失败。当前最长计划为 ACP 的 18 批。调整矩阵时同步检查工作流里的批次数上限。
+
+汇总时每个作业只取一份。完整文件优先，缺失时按批次序号倒序查找可用的快照。核对工作流运行号、提交、作业名、该作业最近的尝试号和批次位置。只重跑部分作业时从 Actions 分页读取各作业的尝试号，未重跑的作业仍有效。GitHub 会把沿用的作业复制到新尝试，为它分配新的作业 ID，但保留原来的开始和结束时间。按作业名和这两个时间去重，同一次执行取最早出现的尝试号，再选该作业最新的一次执行。查询失败则告警，只接收本次尝试的数据。离线复算带进度的归档时，设置对应的 `GITHUB_RUN_ID`、`GITHUB_RUN_ATTEMPT` 和 `GITHUB_SHA`。选择性重跑时还要提供 `COVERAGE_PRODUCERS`，内容为作业列表的 JSON 数组，每项含 `name`、`run_attempt`、`started_at` 和 `completed_at`。旧版完整文件仍可读取。
+
+没有任何 V8 数据时保留已知的用例数和失败数，照旧判定该作业失败并标为缺少覆盖率。仅有一份归档时，下载动作将文件放在根目录，汇总依据文件中的进度核对其归属。
+
+`e2e.code_coverage.jobs_missing` 统计缺完整结果的作业数，`jobs_partial` 是其中恢复到部分数据的作业数。恢复的测试与首错计入插桩统计。部分结果只能证明已经观察到的执行，不能据此断言其余代码从未执行，也不应比较整晚覆盖率。若运行器在首批上传前丢失，仍只能报缺。
+
+在仓库根运行 `node --test scripts/e2e-code-coverage.test.mjs scripts/e2e-coverage-checkpoints.test.mjs scripts/nightly-scorecard.test.mjs`，验证计划、归并、快照选择与记分卡。

@@ -271,6 +271,47 @@ function problemsOf(events: readonly PictureEvent[]): readonly { readonly rule: 
   }
 }
 
+test('an archive in another tab explains only the row that was archived', async ({ page }) => {
+  const observer = await PageObserver.attach(page.context());
+  const other = await page.context().newPage();
+  const body = `<aside class="side"><b data-session-id="current">Current</b><b data-session-id="b">Beta</b><b data-session-id="c">Gamma</b></aside>
+    <div class="app-toasts"></div>
+    <button onclick="document.querySelector('[data-session-id=b]').remove(); document.querySelector('.app-toasts').innerHTML='<button>Undo</button> or view archived chats in <button>Settings</button>'">Archive</button>
+    <div class="chat-header">
+      <button onclick="document.querySelector('[data-session-id=b]').remove()">Deliver archive</button>
+      <button onclick="document.querySelector('[data-session-id=c]').remove()">Lose another row</button>
+    </div>`;
+  const address = `data:text/html,${encodeURIComponent(body)}`;
+  await page.clock.install();
+  await page.goto(address);
+  await expect.poll(() => observer.readings()).toMatch(/frame \d+: .*sidebar .*Beta/);
+  await page.clock.fastForward(6000);
+  await other.goto(address);
+  await observer.archiveFrom(other, page, 'b', async () => {
+    await other.getByRole('button', { name: 'Archive', exact: true }).click();
+    await page.getByRole('button', { name: 'Deliver archive' }).press('Enter');
+  });
+  expect(observer.problems()).toEqual([]);
+  await page.getByRole('button', { name: 'Lose another row' }).press('Enter');
+  await expect.poll(() => observer.problems().join('\n')).toContain('the sidebar no longer lists "Gamma"');
+});
+
+test('a confirmed archive in another tab accounts for one session in one frame', () => {
+  const list = sessions('Current', 'Same title', 'Same title');
+  const sidebar = (at: number, ...removed: string[]) =>
+    frame({ at, areas: [area('sidebar', list.filter(text => !removed.includes(text.slot)))] });
+  const before = [sidebar(0), sidebar(9000)];
+  const drop = sidebar(9016, 'session-1');
+  const archived = new WeakMap([[drop, 'session-1']]);
+  const rules = (frames: PageSample[]) => pictureProblems([...before, ...frames], archived).map(problem => problem.rule);
+  expect(pictureProblems([...before, drop]).map(problem => problem.rule)).toEqual(['lost']);
+  expect(rules([drop])).toEqual([]);
+  expect(pictureProblems([...before, drop], new WeakMap([[drop, 'session-2']])).map(problem => problem.rule)).toEqual(['lost']);
+  const both = sidebar(9016, 'session-1', 'session-2');
+  expect(pictureProblems([...before, both], new WeakMap([[both, 'session-1']])).map(problem => problem.rule)).toEqual(['lost']);
+  expect(rules([drop, sidebar(9020), sidebar(9040, 'session-1')])).toContain('lost');
+});
+
 test('the picture rules accept every steady picture', () => {
   const flagged = Object.entries(steady).map(([name, events]) => ({ name, problems: problemsOf(events) })).filter(({ problems }) => problems.length > 0);
   expect(flagged).toEqual([]);
