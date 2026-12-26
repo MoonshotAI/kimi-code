@@ -37,6 +37,8 @@ import {
 } from './events-map';
 import { log } from './log';
 
+const FILE_REFERENCE = /^(?:\/|[A-Za-z]:\/)[^\r\n]*$/;
+
 export interface ReplayContext {
   readonly cwd?: string;
   readonly skillCommandMap?: ReadonlyMap<string, string>;
@@ -163,15 +165,25 @@ function userContent(
   const command = commandTexts(message, skillCommandMap);
   const blocks: ContentBlock[] = (command ?? []).map((text) => ({ type: 'text', text }));
   if (!isRealUserInput(message)) return blocks;
+  let textBefore: string | undefined;
   for (const part of stripBundledSkillBlocks(message)) {
-    if (part.type === 'image_url') {
-      const image = images?.get(part.imageUrl.url);
+    if (part.type !== 'text') {
+      const image = part.type === 'image_url' ? images?.get(part.imageUrl.url) : undefined;
       if (image !== undefined) blocks.push({ type: 'image', ...image });
-    } else if (command === undefined && part.type === 'text' && part.text && !isUserPromptSubmitHookPart(part)) {
-      blocks.push(userTextToAcpContent(part.text));
+      textBefore = undefined;
+    } else if (command === undefined && part.text && !isUserPromptSubmitHookPart(part)) {
+      const block = userTextToAcpContent(part.text);
+      const text = block.type === 'text' ? block.text : undefined;
+      blocks.push(text !== undefined && startsNewLine(textBefore, text) ? { type: 'text', text: `\n${text}` } : block);
+      textBefore = text;
     }
   }
   return blocks;
+}
+
+function startsNewLine(before: string | undefined, text: string): boolean {
+  if (before === undefined || /\s$/.test(before) || /^\s/.test(text)) return false;
+  return !FILE_REFERENCE.test(before) && !FILE_REFERENCE.test(text);
 }
 
 function commandTexts(
