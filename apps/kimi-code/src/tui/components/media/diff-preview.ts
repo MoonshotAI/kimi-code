@@ -31,6 +31,41 @@ export interface DiffLine {
   code: string;
 }
 
+function buildDeletionTable(oldLines: readonly string[], newLines: readonly string[]) {
+  const m = oldLines.length;
+  const n = newLines.length;
+  if (m === 0 || n === 0) return () => false;
+  const longest = Math.max(m, n);
+
+  for (let radius = Math.max(8, Math.abs(m - n)); ; radius *= 4) {
+    const lengths = new Uint32Array(n + 1);
+    const rows: Uint8Array[] = [];
+    for (let i = 1; i <= m; i++) {
+      const start = Math.max(1, i - radius);
+      const end = Math.min(n, i + radius);
+      const deletes = new Uint8Array(end - start + 1);
+      rows.push(deletes);
+      let diagonal = lengths[start - 1]!;
+      let left = 0;
+      for (let j = start; j <= end; j++) {
+        const above = lengths[j]!;
+        if (oldLines[i - 1] === newLines[j - 1]) {
+          left = diagonal + 1;
+        } else if (above > left) {
+          left = above;
+          deletes[j - start] = 1;
+        }
+        diagonal = above;
+        lengths[j] = left;
+      }
+    }
+    const maxUnmatched = longest - lengths[n]!;
+    if (maxUnmatched <= radius) {
+      return (i: number, j: number) => rows[i - 1]![j - Math.max(1, i - radius)] === 1;
+    }
+  }
+}
+
 export function computeDiffLines(
   oldText: string,
   newText: string,
@@ -43,18 +78,7 @@ export function computeDiffLines(
   const m = oldLines.length;
   const n = newLines.length;
 
-  const dp: number[][] = Array.from({ length: m + 1 }, () =>
-    Array.from({ length: n + 1 }, () => 0),
-  );
-  for (let i = 1; i <= m; i++) {
-    for (let j = 1; j <= n; j++) {
-      if (oldLines[i - 1] === newLines[j - 1]) {
-        dp[i]![j] = dp[i - 1]![j - 1]! + 1;
-      } else {
-        dp[i]![j] = Math.max(dp[i - 1]![j]!, dp[i]![j - 1]!);
-      }
-    }
-  }
+  const shouldDelete = buildDeletionTable(oldLines, newLines);
 
   const reversed: DiffLine[] = [];
   let i = m;
@@ -64,7 +88,7 @@ export function computeDiffLines(
       reversed.push({ kind: 'context', lineNum: newStart + j - 1, code: newLines[j - 1]! });
       i--;
       j--;
-    } else if (j > 0 && (i === 0 || dp[i]![j - 1]! >= dp[i - 1]![j]!)) {
+    } else if (j > 0 && (i === 0 || !shouldDelete(i, j))) {
       reversed.push({ kind: 'add', lineNum: newStart + j - 1, code: newLines[j - 1]! });
       j--;
     } else {
