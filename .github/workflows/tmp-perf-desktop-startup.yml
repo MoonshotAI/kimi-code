@@ -1,4 +1,4 @@
-name: tmp load hidden pages outside the window
+name: tmp startup with hidden pages outside the window
 
 on:
   push:
@@ -8,344 +8,26 @@ permissions:
   contents: read
   actions: read
 
+concurrency:
+  group: tmp-perf-desktop-startup-${{ github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   build:
-    name: Build ${{ matrix.side }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      matrix:
-        include:
-          - { side: deferred }
-          - { side: detached }
-          - { side: eager }
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-          fetch-depth: 50
-      - run: |
-          git checkout -q be117e0749
-          if [ '${{ matrix.side }}' = detached ]; then git checkout ${{ github.sha }} -- apps/desktop/src/main/browser; fi
-          git diff HEAD --stat
-      - if: matrix.side == 'eager'
-        run: |
-          sed -i 's/(win, warmUpAfterStartup)/(win)/; /import { warmUpAfterStartup }/d' apps/desktop/src/main/window/main-window.ts
-          git diff | grep '^[-+]'
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm run build
-      - uses: actions/upload-artifact@v7
-        with:
-          name: side-${{ matrix.side }}
-          path: |
-            apps/kimi-code/dist/
-            apps/kimi-code/web-dist/
-            apps/kimi-code/native/
-            apps/desktop/out/
-            apps/desktop/desktop-dist/
-          if-no-files-found: error
-          retention-days: 2
-
-  keys-linux:
-    name: System keys (Linux)
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-          fetch-depth: 50
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: side-*
-          path: ${{ runner.temp }}/sides
-      - run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium --only-shell
-      - run: |
-          bash scripts/test-infra/install-desktop-deps.sh
-          sudo apt-get install -y --no-install-recommends xdotool openbox
-      - run: pnpm --filter kimi-code-app exec node -e "require('electron')"
-      - name: Start a display with a window manager
-        run: |
-          Xvfb :77 -screen 0 1920x1080x24 > /dev/null 2>&1 &
-          sleep 2
-          DISPLAY=:77 openbox > /dev/null 2>&1 &
-          echo "DISPLAY=:77" >> "$GITHUB_ENV"
-      - name: Type with system keys while the hidden pages load
-        shell: bash
-        env:
-          TESTKIT_CLI_BUILD: dist
-          E2E_SCENARIOS_ONLY: '1'
-          E2E_HEADED: '1'
-          E2E_DESKTOP_SOFTWARE_RENDERING: ${{ runner.os == 'Linux' && '1' || '' }}
-        run: |
-          set +e +o pipefail
-          swap() {
-            for app in kimi-code desktop; do
-              for entry in "$RUNNER_TEMP/sides/side-$1/$app"/*; do
-                rm -rf "apps/$app/$(basename "$entry")"
-                cp -R "$entry" "apps/$app/" || echo "COPY FAILED $1 $entry"
-              done
-            done
-          }
-          mkdir -p "$RUNNER_TEMP/cursor"
-          export TMP_CURSOR_DIR="$RUNNER_TEMP/cursor"
-          bash scripts/tmp-cursor/cursor.sh "$TMP_CURSOR_DIR" > "$RUNNER_TEMP/log-cursor.txt" 2>&1 &
-          sleep 5
-          round=0
-          for order in "eager detached deferred" "deferred detached eager"; do
-            round=$((round + 1))
-            for side in $order; do
-              swap "$side"
-              log="$RUNNER_TEMP/log-$side-$round.txt"
-              pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop --repeat-each=10 scenarios/files/removed-attachment-is-not-sent.spec.ts > "$log" 2>&1
-              node scripts/tmp-cursor/report.mjs "$side" "$log" | tee -a "$RUNNER_TEMP/keys.txt"
-              grep -qa 'TMPPROBE {' "$log" || tail -60 "$log"
-            done
-          done
-          grep KEYSUM "$RUNNER_TEMP/keys.txt"
-          good=$(grep -cE 'KEYSUM detached runs=10 complete=10 .* completeWithToast=10 ' "$RUNNER_TEMP/keys.txt")
-          [ "$good" = 2 ]
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: keys-${{ runner.os }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/log-*.txt
-          retention-days: 7
-
-  keys-windows:
-    name: System keys (Windows ${{ matrix.machine }})
-    needs: [build, keys-linux]
-    runs-on: windows-latest
-    timeout-minutes: 75
-    env:
-      E2E_EXPECT_WINDOWS_BASH: fallback
-    strategy:
-      fail-fast: false
-      matrix:
-        machine: [1, 2]
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-          fetch-depth: 50
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: side-*
-          path: ${{ runner.temp }}/sides
-      - run: pnpm --filter kimi-code-app exec node -e "require('electron')"
-      - uses: actions/cache/restore@v5
-        with:
-          path: apps/desktop/resources-stage/windows-bash-cache
-          key: windows-bash-packages-${{ hashFiles('apps/desktop/build/windows-bash-packages.lock.json') }}
-      - run: pnpm --filter kimi-code-app run prepare:windows-bash
-      - run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium
-      - name: Keep temporary files on the local disk
-        run: |
-          $tmp = Join-Path $env:RUNNER_TEMP 'tmp'
-          New-Item -ItemType Directory -Force $tmp | Out-Null
-          Add-Content -Path $env:GITHUB_ENV -Value "TEMP=$tmp", "TMP=$tmp"
-      - name: Type with system keys while the hidden pages load
-        shell: bash
-        env:
-          TESTKIT_CLI_BUILD: dist
-          E2E_SCENARIOS_ONLY: '1'
-          E2E_HEADED: '1'
-          E2E_DESKTOP_SOFTWARE_RENDERING: ${{ runner.os == 'Linux' && '1' || '' }}
-        run: |
-          set +e +o pipefail
-          swap() {
-            for app in kimi-code desktop; do
-              for entry in "$RUNNER_TEMP/sides/side-$1/$app"/*; do
-                rm -rf "apps/$app/$(basename "$entry")"
-                cp -R "$entry" "apps/$app/" || echo "COPY FAILED $1 $entry"
-              done
-            done
-          }
-          mkdir -p "$RUNNER_TEMP/cursor"
-          export TMP_CURSOR_DIR="$(cygpath -w "$RUNNER_TEMP/cursor")"
-          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/tmp-cursor/cursor.ps1 -Dir "$TMP_CURSOR_DIR" > "$RUNNER_TEMP/log-cursor.txt" 2>&1 &
-          sleep 5
-          round=0
-          for order in "eager detached deferred" "deferred detached eager"; do
-            round=$((round + 1))
-            for side in $order; do
-              swap "$side"
-              log="$RUNNER_TEMP/log-$side-$round.txt"
-              pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop --repeat-each=10 scenarios/files/removed-attachment-is-not-sent.spec.ts > "$log" 2>&1
-              node scripts/tmp-cursor/report.mjs "$side" "$log"
-              grep -qa 'TMPPROBE {' "$log" || tail -60 "$log"
-            done
-          done
-          exit 0
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: keys-${{ runner.os }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/log-*.txt
-          retention-days: 7
-
-  keys-macos:
-    name: System keys (macOS)
-    needs: [build, keys-linux]
-    runs-on: macos-15
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-          fetch-depth: 50
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: side-*
-          path: ${{ runner.temp }}/sides
-      - run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium --only-shell
-      - run: pnpm --filter kimi-code-app exec node -e "require('electron')"
-      - run: swiftc -O scripts/tmp-cursor/cursor.swift -o "$RUNNER_TEMP/cursor-bin"
-      - name: Type with system keys while the hidden pages load
-        shell: bash
-        env:
-          TESTKIT_CLI_BUILD: dist
-          E2E_SCENARIOS_ONLY: '1'
-          E2E_HEADED: '1'
-          E2E_DESKTOP_SOFTWARE_RENDERING: ${{ runner.os == 'Linux' && '1' || '' }}
-        run: |
-          set +e +o pipefail
-          swap() {
-            for app in kimi-code desktop; do
-              for entry in "$RUNNER_TEMP/sides/side-$1/$app"/*; do
-                rm -rf "apps/$app/$(basename "$entry")"
-                cp -R "$entry" "apps/$app/" || echo "COPY FAILED $1 $entry"
-              done
-            done
-          }
-          mkdir -p "$RUNNER_TEMP/cursor"
-          export TMP_CURSOR_DIR="$RUNNER_TEMP/cursor"
-          "$RUNNER_TEMP/cursor-bin" "$TMP_CURSOR_DIR" > "$RUNNER_TEMP/log-cursor.txt" 2>&1 &
-          sleep 5
-          round=0
-          for order in "eager detached deferred" "deferred detached eager"; do
-            round=$((round + 1))
-            for side in $order; do
-              swap "$side"
-              log="$RUNNER_TEMP/log-$side-$round.txt"
-              pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop --repeat-each=10 scenarios/files/removed-attachment-is-not-sent.spec.ts > "$log" 2>&1
-              node scripts/tmp-cursor/report.mjs "$side" "$log"
-              grep -qa 'TMPPROBE {' "$log" || tail -60 "$log"
-            done
-          done
-          exit 0
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: keys-${{ runner.os }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/log-*.txt
-          retention-days: 7
-
-  hover-windows:
-    name: Remove an attachment (Windows ${{ matrix.machine }})
-    needs: [build, keys-linux]
-    runs-on: windows-latest
-    timeout-minutes: 110
-    env:
-      E2E_EXPECT_WINDOWS_BASH: fallback
-    strategy:
-      fail-fast: false
-      matrix:
-        machine: [1, 2, 3, 4]
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-          fetch-depth: 50
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: side-*
-          path: ${{ runner.temp }}/sides
-      - run: pnpm --filter kimi-code-app exec node -e "require('electron')"
-      - uses: actions/cache/restore@v5
-        with:
-          path: apps/desktop/resources-stage/windows-bash-cache
-          key: windows-bash-packages-${{ hashFiles('apps/desktop/build/windows-bash-packages.lock.json') }}
-      - run: pnpm --filter kimi-code-app run prepare:windows-bash
-      - run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium
-      - name: Keep temporary files on the local disk
-        run: |
-          $tmp = Join-Path $env:RUNNER_TEMP 'tmp'
-          New-Item -ItemType Directory -Force $tmp | Out-Null
-          Add-Content -Path $env:GITHUB_ENV -Value "TEMP=$tmp", "TMP=$tmp"
-      - name: Repeat the case on both builds in turns
-        shell: bash
-        env:
-          TESTKIT_CLI_BUILD: dist
-          E2E_SCENARIOS_ONLY: '1'
-        run: |
-          set +e +o pipefail
-          swap() {
-            for app in kimi-code desktop; do
-              for entry in "$RUNNER_TEMP/sides/side-$1/$app"/*; do
-                rm -rf "apps/$app/$(basename "$entry")"
-                cp -R "$entry" "apps/$app/" || echo "COPY FAILED $1 $entry"
-              done
-            done
-          }
-          round=0
-          for order in "eager detached" "detached eager" "eager detached" "detached eager"; do
-            round=$((round + 1))
-            for side in $order; do
-              swap "$side"
-              log="$RUNNER_TEMP/log-$side-$round.txt"
-              pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop --repeat-each=10 scenarios/files/removed-attachment-is-not-sent.spec.ts > "$log" 2>&1
-              echo "RESULT $side round=$round $(grep -aE '^ +[0-9]+ (passed|failed|skipped|did not run)' "$log" | tr -s ' ' | tr '\n' ' ') button=$(grep -ac 'Error: removeAttachment() could not press' "$log")"
-              grep -aE '^ +Error: ' "$log" | sort | uniq -c | cut -c1-240 | head -5
-              grep -qaE '^ +[0-9]+ passed' "$log" || tail -40 "$log"
-            done
-          done
-          exit 0
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: hover-${{ matrix.machine }}
-          path: ${{ runner.temp }}/log-*.txt
-          retention-days: 7
-
-  package:
-    name: Package ${{ matrix.side }} for the startup comparison
-    runs-on: ubuntu-latest
+    name: Package ${{ matrix.side }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
+      fail-fast: false
+      max-parallel: 2
       matrix:
-        side: [detached, eager]
+        os: [windows-latest, macos-15]
+        side: [candidate, baseline]
+    defaults:
+      run:
+        shell: bash
     env:
+      NODE_OPTIONS: ${{ startsWith(matrix.os, 'macos') && '--max-old-space-size=4096' || '' }}
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       KIMI_DESKTOP_NOTARIZE: 'false'
     steps:
@@ -359,39 +41,51 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - if: matrix.side != 'detached'
-        run: git checkout be117e0749 -- apps/desktop/src/main/browser/browser-overlay.ts apps/desktop/src/main/browser/browser-toast.ts
-      - if: matrix.side == 'eager'
+      - if: matrix.side == 'baseline'
         run: |
-          sed -i 's/(win, warmUpAfterStartup)/(win)/; /import { warmUpAfterStartup }/d' apps/desktop/src/main/window/main-window.ts
+          git checkout be117e0749 -- apps/desktop/src/main/browser/browser-overlay.ts apps/desktop/src/main/browser/browser-toast.ts
+          perl -pi -e 's/\(win, warmUpAfterStartup\)/(win)/; $_ = "" if /import \{ warmUpAfterStartup \}/' apps/desktop/src/main/window/main-window.ts
+          ! grep -n warmUpAfterStartup apps/desktop/src/main/window/main-window.ts
       - run: git diff HEAD --stat
-      - run: pnpm --filter kimi-code-app run dist --dir
-      - run: cd apps/desktop/dist-app && tar -czf app.tgz linux-unpacked && test -s app.tgz
+      - name: Package the app the way users install it, without the installer
+        run: pnpm --filter kimi-code-app run dist --dir
+      - name: Pack the app
+        run: |
+          cd apps/desktop/dist-app
+          ls -la
+          if [[ "$RUNNER_OS" == macOS ]]; then codesign --force --deep --sign - "mac-arm64/Kimi Code.app"; fi
+          for dir in linux-unpacked win-unpacked mac-arm64; do
+            if [[ -d "$dir" ]]; then tar -czf app.tgz "$dir"; fi
+          done
+          test -s app.tgz
       - uses: actions/upload-artifact@v7
         with:
-          name: app-${{ matrix.side }}
+          name: app-${{ matrix.side }}-${{ matrix.os }}
           path: apps/desktop/dist-app/app.tgz
           compression-level: 0
           if-no-files-found: error
           retention-days: 3
 
   measure:
-    name: Startup of ${{ matrix.candidate }} against ${{ matrix.reference }} (Linux)
-    needs: package
-    runs-on: ubuntu-latest
+    name: Measure ${{ matrix.suites }} (${{ matrix.os }})
+    needs: build
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { candidate: detached, reference: eager }
+          - { os: windows-latest, suites: compare }
+          - { os: macos-15, suites: compare }
+    defaults:
+      run:
+        shell: bash
     env:
       KIMI_SKIP_DESKTOP_PTY_REBUILD: '1'
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-          fetch-depth: 50
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v6
         with:
@@ -400,32 +94,67 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - uses: actions/download-artifact@v8
         with:
-          name: app-${{ matrix.candidate }}
+          name: app-candidate-${{ matrix.os }}
           path: .tmp/candidate
       - uses: actions/download-artifact@v8
         with:
-          name: app-${{ matrix.reference }}
+          name: app-baseline-${{ matrix.os }}
           path: .tmp/reference
-      - run: |
-          for side in candidate reference; do tar -xzf ".tmp/$side/app.tgz" -C ".tmp/$side"; done
+      - name: Unpack the reference
+        run: |
+          cd .tmp/reference
+          tar -xzf app.tgz
+          case "$RUNNER_OS" in
+            Linux) app="$PWD/linux-unpacked/kimi-code" ;;
+            macOS) app="$PWD/mac-arm64/Kimi Code.app" ;;
+            Windows) app="$(cygpath -w "$PWD/win-unpacked/Kimi Code.exe")" ;;
+          esac
+          test -e "$app"
+          echo "PERF_REFERENCE_APP=$app" >> "$GITHUB_ENV"
+      - name: Unpack the app
+        run: |
+          cd .tmp/candidate
+          tar -xzf app.tgz
+          case "$RUNNER_OS" in
+            Linux) app="$PWD/linux-unpacked/kimi-code" ;;
+            macOS) app="$PWD/mac-arm64/Kimi Code.app" ;;
+            Windows) app="$(cygpath -w "$PWD/win-unpacked/Kimi Code.exe")" ;;
+          esac
+          test -e "$app"
+          echo "PERF_STARTUP_APP=$app" >> "$GITHUB_ENV"
+      - name: Prepare the Linux display
+        if: runner.os == 'Linux'
+        run: |
           bash scripts/test-infra/install-desktop-deps.sh
           sudo apt-get install -y --no-install-recommends imagemagick
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Seed the profile and measure
         env:
+          SUITES: ${{ matrix.suites }}
+          PERF_CHECK_FIRST_PAGE: ${{ matrix.first_page }}
           PERF_STARTUP_PROFILE: ${{ runner.temp }}/startup-profile
         run: |
-          export PERF_STARTUP_APP="$PWD/.tmp/candidate/linux-unpacked/kimi-code"
-          export PERF_REFERENCE_APP="$PWD/.tmp/reference/linux-unpacked/kimi-code"
+          prefix=()
+          if [[ "$RUNNER_OS" == Linux ]]; then prefix=(xvfb-run --auto-servernum --server-args="-screen 0 1600x1000x24"); fi
           bench() {
-            PERF_BENCH_MODE=$1 PERF_STARTUP_RUNS=$2 PERF_CPU_PROFILE=0 PERF_SAMPLES_DIR="$RUNNER_TEMP/samples/$1" \
-              xvfb-run --auto-servernum --server-args="-screen 0 1600x1000x24" pnpm exec vitest run --config apps/desktop/tests/perf/startup/vitest.config.ts bench
+            PERF_BENCH_MODE=$1 PERF_STARTUP_RUNS=$2 PERF_CPU_PROFILE=$3 PERF_SAMPLES_DIR="$RUNNER_TEMP/samples/$1" \
+              ${prefix[@]+"${prefix[@]}"} pnpm exec vitest run --config apps/desktop/tests/perf/startup/vitest.config.ts bench
           }
-          NODE_OPTIONS=--max-old-space-size=4096 bench seed 1
-          bench compare 20
+          NODE_OPTIONS=--max-old-space-size=4096 bench seed 1 0
+          for suite in $SUITES; do
+            case "$suite" in
+              validate-*) bench "$suite" 20 0 ;;
+              compare) bench compare 20 0 ;;
+              responsive) bench compare 5 0 ;;
+              baseline) bench baseline 15 1 ;;
+              inspect) bench baseline 1 1 ;;
+            esac
+          done
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: startup-${{ matrix.candidate }}-${{ matrix.reference }}
+          name: startup-${{ matrix.os }}-${{ strategy.job-index }}
           path: ${{ runner.temp }}/samples
+          if-no-files-found: warn
           retention-days: 14
+
