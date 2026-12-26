@@ -1,11 +1,32 @@
 // @vitest-environment jsdom
+import { say } from '@moonshot-ai/testkit/model';
 import { beforeAll, expect, it, vi } from 'vitest';
 
-import { openApp, takeAppErrors, type RunningApp } from './support/app';
+import { conversation, eventually, openApp, skipWelcome, takeAppErrors, type RunningApp } from './support/app';
 
 let app: RunningApp;
 beforeAll(async () => {
-  app = await openApp();
+  const reply = 'The trail opens in June.';
+  app = await openApp({
+    before: async (kap, model) => {
+      const session = await kap.createSession();
+      model.script(say(reply));
+      await kap.prompt(session.id, 'When does the trail open?');
+      await kap.waitIdle(session.id);
+    },
+  });
+  try {
+    await skipWelcome();
+    await eventually(() => {
+      const items = conversation().queryAllByRole('listitem');
+      if (!items.some(item => item.textContent?.includes(reply))) {
+        throw new Error('The saved conversation has not displayed the model reply');
+      }
+    });
+  } catch (error) {
+    await app.close();
+    throw error;
+  }
 }, 180_000);
 
 function selectionTimers() {
