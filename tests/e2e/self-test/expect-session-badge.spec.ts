@@ -13,6 +13,7 @@ selfTest('expectSessionBadge', {
         await product.send('Ask the second question.');
         await model.hold('working').reached();
         await product.openSession('Ask the first question.');
+        await product.expectSessionBadge('Ask the second question.', 'working');
         model.hold('working').release();
         await product.expectSessionBadge('Ask the second question.', 'unread');
         await product.expectSessionBadge('Ask the first question.', 'none');
@@ -56,6 +57,7 @@ selfTest('expectSessionBadge', {
         await product.waitIdle();
         await expect(product.expectSessionBadge('Ask the only question.', 'unread')).rejects.toThrow('but it shows no mark');
         await expect(product.expectSessionBadge('Ask the only question.', 'approval')).rejects.toThrow('but it shows no mark');
+        await expect(product.expectSessionBadge('Ask the only question.', 'working')).rejects.toThrow('but it shows no mark');
         await expect(product.expectSessionBadge('A title nobody wrote', 'none')).rejects.toThrow('no session has that title');
         await product.expectReply('The only answer.');
       },

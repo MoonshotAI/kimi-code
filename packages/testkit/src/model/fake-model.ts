@@ -484,10 +484,12 @@ export class FakeModelImpl implements FakeModel {
   }
 
   private playbackOf(step: ScriptedStep, record: RecordedRequest, codec: ProtocolCodec, sink: PlaybackSink): Playback {
+    const usage = step.kind === 'reply' ? resolveUsage(step, record.rawBody, this.cachedTokensOf(step, record)) : null;
+    record.reported(usage);
     const context: EncodeContext = {
       responseId: (step.kind === 'reply' ? step.responseId : undefined) ?? `testkit-${record.index}`,
       model: record.view.model ?? DEFAULT_MODELS[0] ?? 'testkit-model',
-      usage: step.kind === 'reply' ? resolveUsage(step, record.rawBody, this.cachedTokensOf(step, record)) : null,
+      usage,
       callId: (callIndex, call) => call.id ?? this.callId(record.index, callIndex),
       asServed: this.options.serviceStreams === true,
     };
