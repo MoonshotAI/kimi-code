@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Badge, Checkbox, Icon, IconButton, Link, Spinner, Tooltip } from '../../ui';
 import { formatWorktreeSize, worktreeFailureText, type WorktreeManageRow } from '../../client/lib';
+import { sizeText } from '../projects/settings/format';
 import WorktreeOutput from './WorktreeOutput.vue';
 
 const props = defineProps<{
@@ -11,6 +12,7 @@ const props = defineProps<{
   selected: boolean;
   outputOpen: boolean;
   pending?: boolean;
+  risk?: { text: string; waiting: boolean };
 }>();
 
 const emit = defineEmits<{
@@ -31,7 +33,7 @@ const note = computed(() => {
   return row.sessionsInUse > 1 ? t('worktreeManage.sessionsInUse', { n: row.sessionsInUse }) : '';
 });
 
-const details = computed(() => [size.value, note.value].filter((part) => part !== '').join(' · '));
+const details = computed(() => props.risk !== undefined ? '' : [size.value, note.value].filter((part) => part !== '').join(' · '));
 
 const blockedHint = computed(() => (props.row.busy ? t('worktreeManage.sessionRunning') : null));
 
@@ -50,7 +52,7 @@ function onSelect(): void {
 </script>
 
 <template>
-  <div class="manage-row" :class="{ 'is-deleting': row.status === 'deleting' }" :data-path="row.path">
+  <div class="manage-row" :class="{ 'is-project': risk !== undefined, 'is-deleting': row.status === 'deleting' }" :data-path="row.path">
     <Tooltip v-if="batchMode" :text="blockedHint">
       <span class="manage-row__check">
         <Checkbox
@@ -83,6 +85,10 @@ function onSelect(): void {
       </div>
       <WorktreeOutput v-if="failure !== null && outputOpen && row.output" class="manage-row__output" :text="row.output" />
     </div>
+    <template v-if="risk !== undefined">
+      <span class="manage-row__risk" :class="{ 'is-waiting': risk.waiting }">{{ risk.text }}</span>
+      <span class="manage-row__size">{{ sizeText(row.sizeBytes) }}</span>
+    </template>
     <div class="manage-row__actions">
       <span v-if="row.status === 'deleting'" class="manage-row__deleting">
         <Spinner size="xs" />
@@ -122,6 +128,12 @@ function onSelect(): void {
   margin: 0 var(--space-4);
   border-top: var(--p-hairline) solid var(--color-line);
 }
+.manage-row.is-project { min-height: 52px; margin: 0; padding: 7px var(--space-3) 7px var(--space-4); }
+.is-project .manage-row__name { font-weight: var(--weight-option-label); line-height: 20px; }
+.is-project .manage-row__meta { margin-top: 0; font-size: 11.5px; line-height: 17px; color: var(--color-text-muted); }
+.manage-row__risk { flex: none; font-size: var(--text-xs); line-height: 18px; color: var(--color-text-muted); }
+.manage-row__risk.is-waiting { font-weight: var(--weight-medium); color: var(--color-warning); }
+.manage-row__size { flex: none; width: 52px; font-size: var(--text-xs); text-align: right; color: var(--color-text-muted); }
 .manage-row__check {
   display: inline-flex;
   flex: none;

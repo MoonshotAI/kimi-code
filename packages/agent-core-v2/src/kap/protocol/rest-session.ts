@@ -453,6 +453,7 @@ export type CancelPromptPredictionResponse = z.infer<typeof cancelPromptPredicti
 
 export const compactSessionBodySchema = z.object({
   instruction: z.string().optional(),
+  agent_id: z.string().min(1).optional().describe('A project thread to compact; the main agent when absent.'),
   prompt_id: z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/).optional(),
 });
 

@@ -1,7 +1,10 @@
 import {
+  ATTACHED_FILE_NOTICE,
   IMAGE_COMPRESSION_CAPTION_OPENING,
   matchSingleMediaPathTag,
   parseDaemonFileUrl,
+  type ProjectMessageOrigin,
+  type ProjectMessageRecord,
   type PromptOrigin,
 } from '@moonshot-ai/agent-core-v2';
 import type { LoopRecordedEvent } from '@moonshot-ai/agent-core-v2/agent/contextMemory/loopEventFold';
@@ -31,6 +34,7 @@ import type {
   UserMessageItem,
   UserMessageOrigin,
 } from '../../protocol/conversation';
+import { toWireMessageReport } from '../projects/projectWire';
 import { interactionOutcome } from './interactionWire';
 import type { TaskNotification } from './taskNotifications';
 
@@ -49,7 +53,6 @@ const EXIT_PLAN_MODE = 'ExitPlanMode';
 const PLAN_SAVED_TO_MARKER = 'Plan saved to: ';
 const PLAN_BODY_MARKERS = ['## Approved Plan:\n', '## Plan (auto-approved, not user-reviewed):\n'];
 const CRON_FIRE_ENVELOPE = /^<cron-fire [^\n]*>\n<prompt>\n([\s\S]*)\n<\/prompt>\n<\/cron-fire>$/;
-const ATTACHED_FILE_NOTICE = /^Attached file "(.+)" \((.+), (\d+) bytes\): (.+) — open it with the Read tool$/s;
 const FILE_ID = String.raw`f_(?:[0-9A-Za-z]{26}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})`;
 const UPLOADED_FILE_PATH = new RegExp(String.raw`(?:^|[\\/])(${FILE_ID})-[^\\/]*$`);
 const CACHED_MEDIA_PATH = new RegExp(String.raw`(?:^|[\\/])(${FILE_ID})\.[^\\/.]+$`);
@@ -372,9 +375,30 @@ export function userMessageOriginOf(origin: PromptOrigin | undefined): UserMessa
       return origin.name === 'goal_continuation' ? { kind: 'goal' } : { kind: 'system' };
     case 'retry':
       return { kind: 'retry' };
+    case 'project_message':
+      return {
+        kind: 'project_message',
+        message_id: origin.messageId,
+        from_agent_id: origin.fromAgentId,
+        from_label: origin.fromLabel,
+        summary: origin.summary,
+        delivery: origin.delivery,
+        ...(origin.forwarded === true ? { forwarded: true } : {}),
+        ...(origin.note !== undefined ? { note: origin.note } : {}),
+        ...projectMessageExtras(origin),
+      };
     default:
       return { kind: 'system' };
   }
+}
+
+function projectMessageExtras(
+  origin: ProjectMessageOrigin & Pick<ProjectMessageRecord, 'report' | 'recipients'>,
+): Pick<Extract<UserMessageOrigin, { kind: 'project_message' }>, 'report' | 'recipients'> {
+  return {
+    ...(origin.report === undefined ? {} : { report: toWireMessageReport(origin.report) }),
+    ...(origin.recipients === undefined ? {} : { recipients: [...origin.recipients] }),
+  };
 }
 
 function mediaFields(part: MediaPart): { readonly url?: unknown; readonly name?: unknown } | undefined {

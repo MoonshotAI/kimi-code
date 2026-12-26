@@ -1,6 +1,8 @@
 import {
+  getOrRestoreAgent,
   IAgentFileHistoryService,
   resumeSessionById,
+  type ISessionScopeHandle,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
 import { z } from 'zod';
@@ -14,11 +16,21 @@ import {
   fileHistoryContentQuerySchema,
   fileHistoryContentResponseSchema,
 } from '../protocol/rest-file-history';
-import { ensureMainAgent } from '../transport/mainAgent';
+import { ensureMainAgent, MAIN_AGENT_ID } from '../transport/mainAgent';
 
 const sessionIdParamSchema = z.object({
   session_id: z.string().min(1),
 });
+
+async function historyOf(
+  session: ISessionScopeHandle,
+  agentId: string = MAIN_AGENT_ID,
+): Promise<IAgentFileHistoryService | undefined> {
+  const agent = agentId === MAIN_AGENT_ID
+    ? await ensureMainAgent(session)
+    : await getOrRestoreAgent(session, agentId);
+  return agent?.accessor.get(IAgentFileHistoryService);
+}
 
 export function registerFileHistoryRoutes(app: GetRouteHost, core: Scope): void {
   const changesRoute = defineRoute(
@@ -32,7 +44,7 @@ export function registerFileHistoryRoutes(app: GetRouteHost, core: Scope): void 
         [ErrorCode.SESSION_NOT_FOUND]: {},
         [ErrorCode.WIRE_VERSION_TOO_LOW]: {},
       },
-      description: "List one turn's file changes from the turn-level file history",
+      description: "List one turn's file changes from the turn-level file history. agent_id, the id of a Project thread, selects the turns of that thread; without it they are those of the main agent.",
       tags: ['sessions'],
     },
     async (req, reply) => {
@@ -44,8 +56,11 @@ export function registerFileHistoryRoutes(app: GetRouteHost, core: Scope): void 
         );
         return;
       }
-      const agent = await ensureMainAgent(session);
-      const history = agent.accessor.get(IAgentFileHistoryService);
+      const history = await historyOf(session, req.query.agent_id);
+      if (history === undefined) {
+        reply.send(errEnvelope(ErrorCode.SESSION_NOT_FOUND, `agent ${req.query.agent_id} does not exist`, req.id));
+        return;
+      }
       reply.send(
         okEnvelope(
           {
@@ -74,7 +89,7 @@ export function registerFileHistoryRoutes(app: GetRouteHost, core: Scope): void 
         [ErrorCode.SESSION_NOT_FOUND]: {},
         [ErrorCode.WIRE_VERSION_TOO_LOW]: {},
       },
-      description: "A file's content as captured at a turn's file-history checkpoint",
+      description: "A file's content as captured at a turn's file-history checkpoint, of the agent agent_id names or else of the main agent",
       tags: ['sessions'],
     },
     async (req, reply) => {
@@ -86,8 +101,11 @@ export function registerFileHistoryRoutes(app: GetRouteHost, core: Scope): void 
         );
         return;
       }
-      const agent = await ensureMainAgent(session);
-      const history = agent.accessor.get(IAgentFileHistoryService);
+      const history = await historyOf(session, req.query.agent_id);
+      if (history === undefined) {
+        reply.send(errEnvelope(ErrorCode.SESSION_NOT_FOUND, `agent ${req.query.agent_id} does not exist`, req.id));
+        return;
+      }
       const content = await history.contentAt(req.query.turn_number, req.query.path, req.query.phase);
       reply.send(okEnvelope({ content: content ?? null }, req.id));
     },

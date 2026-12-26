@@ -64,6 +64,7 @@ export const sessionSchema = z.object({
   git: sessionGitSchema.optional(),
   worktree: sessionWorktreeSchema.optional(),
   host_id: z.string().optional(),
+  project_id: z.string().min(1).optional(),
   client_kind: clientKindSchema.optional(),
   visibility: z.array(visibilityClientKindSchema).optional(),
   session_access: sessionAccessSchema.optional(),
@@ -89,6 +90,7 @@ export const sessionCreateSchema = z
       .optional(),
     workspace_id: workspaceIdSchema.optional(),
     workspace_root: z.string().min(1).optional(),
+    project_id: z.string().min(1).optional(),
     worktree: worktreeSetupRequestSchema.optional(),
   })
   .superRefine((value, ctx) => {

@@ -48,6 +48,7 @@ let observer: MutationObserver | null = null;
 let paneResizeObserver: ResizeObserver | null = null;
 let scrollRingTimer: ReturnType<typeof setTimeout> | null = null;
 let lastAutoRefreshAt = 0;
+let reveals = 0;
 
 interface RingRect {
   top: string;
@@ -165,7 +166,7 @@ function runSearch(reveal: 'first' | 'backward' | false = 'first'): void {
   if (reveal !== false) {
     const first = firstMatchInView(found);
     current.value = reveal === 'backward' ? (first - 1 + found.length) % found.length : first;
-    revealMatch();
+    void revealMatch();
     return;
   }
   const kept =
@@ -187,9 +188,14 @@ function firstMatchInView(ranges: Range[]): number {
   return index === -1 ? 0 : index;
 }
 
-function revealMatch(): void {
-  const range = matches.value[current.value];
+async function revealMatch(): Promise<void> {
+  const reveal = ++reveals;
   setSearchHighlights(matches.value, current.value);
+  // A folded message with the match in it unfolds first. That changes the chat, so the ranges may be new afterwards.
+  const unfolds = matches.value[current.value]?.startContainer.parentElement?.dispatchEvent(new Event('beforematch', { bubbles: true, cancelable: true })) === false;
+  if (unfolds) await nextTick();
+  if (reveal !== reveals) return;
+  const range = matches.value[current.value];
   if (range !== undefined) props.reveal(range);
   updateRings();
 }
@@ -197,7 +203,7 @@ function revealMatch(): void {
 function step(delta: number): void {
   if (total.value === 0) return;
   current.value = (current.value + delta + total.value) % total.value;
-  revealMatch();
+  void revealMatch();
 }
 
 function onInputKeydown(event: KeyboardEvent): void {

@@ -6,10 +6,12 @@ import { useInteractionNotifications } from '../../../src/renderer/client/compos
 import { useSessionCleanup } from '../../../src/renderer/client/composables/useSessionCleanup';
 import { approvalsStore } from '../../../src/renderer/client/stores/approvals';
 import { modeStore } from '../../../src/renderer/client/stores/mode';
+import { projectsStore } from '../../../src/renderer/client/stores/projects';
 import { promptStore } from '../../../src/renderer/client/stores/prompt';
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { appSession } from '../../../src/renderer/client/testing/worktreeFixtures';
+import { projectActions } from '../../../src/renderer/client/composables/projectActions';
 
 function approval(sessionId: string): AppApprovalRequest {
   return { approvalId: `a-${sessionId}`, sessionId, toolName: 'Bash' } as AppApprovalRequest;
@@ -35,6 +37,8 @@ describe('useSessionCleanup', () => {
     promptStore().setInFlight('s1', true);
     modeStore().planModeBySession['s1'] = true;
     markInteractionNotified('s1', 'a-s1');
+    projectActions().setSessionThreads('s1', []);
+    projectActions().setSessionThreads('s2', []);
     const { forgetSession } = useSessionCleanup();
 
     forgetSession('s1');
@@ -45,5 +49,6 @@ describe('useSessionCleanup', () => {
     expect(promptStore().inFlightBySession['s1']).toBeUndefined();
     expect(modeStore().planModeBySession['s1']).toBeUndefined();
     expect(markInteractionNotified('s1', 'a-s1')).toBe(true);
+    expect(Object.keys(projectsStore().threadsBySession)).toEqual(['s2']);
   });
 });

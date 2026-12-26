@@ -152,7 +152,7 @@ describe('what the open session is waiting for', () => {
     }
 
     expect(usePendingInteractions().questions.value).toEqual([{
-      questionId: 'q1', sessionId: 'asks', toolCallId: 'call-q',
+      questionId: 'q1', sessionId: 'asks', agentId: 'main', toolCallId: 'call-q',
       questions: [{
         id: 'db', question: 'Which database?', header: 'Database', body: 'Pick one', multiSelect: true, allowOther: true,
         otherLabel: 'Another', otherDescription: 'Type its name',

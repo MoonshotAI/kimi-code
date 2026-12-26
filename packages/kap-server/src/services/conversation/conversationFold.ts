@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 
 import {
   PROVIDER_FILTERED_ERROR_CODE,
+  isReplyContextPart,
   type ContextMessage,
 } from '@moonshot-ai/agent-core-v2';
 import { isUserPromptSubmitHookPart } from '@moonshot-ai/agent-core-v2/agent/contextMemory/hookParts';
@@ -549,7 +550,7 @@ function userMessage(
 ): UserMessageItem {
   const origin = message.origin;
   const hidden = origin?.kind === 'retry' || (origin?.kind === 'system_trigger' && origin.name !== 'subagent');
-  const content = hidden ? [] : stripBundledSkillBlocks(message).filter((part) => !isUserPromptSubmitHookPart(part));
+  const content = hidden ? [] : stripBundledSkillBlocks(message).filter((part) => !isUserPromptSubmitHookPart(part) && !isReplyContextPart(part));
   return userMessageItem(id, placement, promptId, origin, content, time);
 }
 

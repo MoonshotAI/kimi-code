@@ -154,6 +154,7 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
         await participants.beforeExecute?.(context);
         await internalHook.beforeExecute?.(context);
       },
+      confirming: (context) => participants.confirming?.(context),
       afterExecute: (context) => participants.afterExecute?.(context),
       observe: (event) => {
         participants.observe?.(event);
@@ -207,6 +208,14 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
 
   registerPermitting(hook: AgentToolPermitHook): IDisposable {
     return this.mountImplementer({ point: 'permitting', hook });
+  }
+
+  registerConfirming(hook: AgentToolPermitHook): IDisposable {
+    const id = `toolExecutor:confirm:${++this.hookSeq}`;
+    this.hookRegistry.addToolHook({ id, point: 'confirming', hook });
+    return toDisposable(() => {
+      this.hookRegistry.remove(id);
+    });
   }
 
   registerResultSettler(hook: AgentToolResultSettleHook): IDisposable {

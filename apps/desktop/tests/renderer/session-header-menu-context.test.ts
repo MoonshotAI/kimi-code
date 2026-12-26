@@ -26,7 +26,7 @@ vi.mock('../../src/renderer/core/lib',async(importOriginal)=>({sessionLink:(awai
 vi.mock('../../src/renderer/core/composables',()=>({useSidebarTabs:()=>({sidebarTabs:ref(false)})}));
 vi.mock('../../src/renderer/features',()=>({OpenInMenu:{}}));
 vi.mock('../../src/renderer/client/contracts',()=>({track(){}}));
-vi.mock('../../src/renderer/client/composables',()=>({useWorkspaceViews:()=>({visibleWorkspace:ref(null),activePanelRoot:ref(''),isLocalWorkspace:ref(true)}),useSessionViews:()=>({activeSessionTitle:ref('A'),activeSessionPinned:ref(false),activeSessionArchived:sessionArchived}),useSessionActions:()=>({forkSession:mocks.fork,reloadSession:mocks.reload}),useSessionToasts:()=>({archiveSessionWithToast:mocks.archive,restoreSessionWithToast:vi.fn(),exportSessionWithToast:mocks.exportSession}), useConversationStatus: () => ({ gitInfo: mocks.client.gitInfo, status: mocks.client.status }), useActiveSession: () => ({ activeSessionEnvironment: mocks.client.activeSessionEnvironment, activeSessionId: mocks.client.activeSessionId }) }));
+vi.mock('../../src/renderer/client/composables',()=>({useWorkspaceViews:()=>({visibleWorkspace:ref(null),activePanelRoot:ref(''),isLocalWorkspace:ref(true)}),useSessionViews:()=>({activeSessionTitle:ref('A'),activeSessionPinned:ref(false),activeSessionPinnable:ref(true),activeSessionArchived:sessionArchived}),useSessionActions:()=>({forkSession:mocks.fork,reloadSession:mocks.reload}),useSessionToasts:()=>({archiveSessionWithToast:mocks.archive,restoreSessionWithToast:vi.fn(),exportSessionWithToast:mocks.exportSession}), useConversationStatus: () => ({ gitInfo: mocks.client.gitInfo, status: mocks.client.status }), useActiveSession: () => ({ activeSessionEnvironment: mocks.client.activeSessionEnvironment, activeSessionId: mocks.client.activeSessionId }) }));
 vi.mock('../../src/renderer/client/stores',()=>({sessionListStore:()=>({renameSession:vi.fn()})}));
 vi.mock('../../src/renderer/client/panel',()=>({panelApiKey:Symbol()}));
 vi.mock('../../src/renderer/composables/useNativeTerminal',()=>({useNativeTerminal:()=>({})}));
@@ -98,7 +98,7 @@ function mountHeader() {
   vi.stubGlobal('document', { addEventListener() {}, removeEventListener() {} });
   vi.stubGlobal('window', { addEventListener() {}, removeEventListener() {} });
   const app = renderer.createApp(defineComponent(() => {
-    (ChatHeader as unknown as { setup: (props: unknown, context: unknown) => unknown }).setup({}, { expose() {}, emit });
+    (ChatHeader as unknown as { setup: (props: unknown, context: unknown) => unknown }).setup({ forkEnabled: true }, { expose() {}, emit });
     return () => h('div');
   }));
   app.provide(ssrContextKey, {});

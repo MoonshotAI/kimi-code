@@ -1,7 +1,6 @@
 import { ErrorCodes, Error2 } from '#/errors';
 import type { McpServerConfig } from './config-schema';
 import type { ILogger as Logger } from '#/_base/log/log';
-import type { ToolDescription as Tool } from '@moonshot-ai/core/llm/message';
 import { HostProcessError, HostProcessErrorCode } from '#/os/interface/hostProcess';
 import { McpError } from '@modelcontextprotocol/sdk/types.js';
 
@@ -20,7 +19,13 @@ import {
 } from './client-shared';
 import { StdioMcpClient } from './client-stdio';
 import type { McpOAuthService } from '#/mcpCore/oauth/service';
-import { assertMcpInputSchema, type MCPClient, type MCPToolDefinition } from './types';
+import {
+  assertMcpInputSchema,
+  type MCPClient,
+  type MCPListedTool,
+  type MCPTool,
+  type MCPToolDefinition,
+} from './types';
 
 export type McpServerStatus = 'pending' | 'connected' | 'failed' | 'disabled' | 'needs-auth' | 'removed';
 
@@ -55,7 +60,7 @@ interface InternalEntry {
   nextRetryAt?: number;
   error?: string;
   client?: RuntimeMcpClient;
-  tools?: readonly Tool[];
+  tools?: readonly MCPTool[];
   rawTools?: readonly MCPToolDefinition[];
   enabledNames?: ReadonlySet<string>;
   connectedAt?: number;
@@ -73,10 +78,11 @@ export interface McpConnectionView {
   ):
     | {
         client: MCPClient;
-        tools: readonly Tool[];
+        tools: readonly MCPTool[];
         rawTools: readonly MCPToolDefinition[];
         enabledNames: ReadonlySet<string>;
         deferred: boolean;
+        source?: string;
       }
     | undefined;
   getRemoteServerUrl(name: string): string | undefined;
@@ -136,7 +142,7 @@ type McpEntryEvent =
       readonly type: 'handshakeSucceeded';
       readonly attemptId: number;
       readonly client: RuntimeMcpClient;
-      readonly tools: readonly Tool[];
+      readonly tools: readonly MCPTool[];
       readonly rawTools: readonly MCPToolDefinition[];
       readonly enabledNames: ReadonlySet<string>;
     }
@@ -149,7 +155,7 @@ type McpEntryEvent =
   | {
       readonly type: 'toolsChanged';
       readonly client: RuntimeMcpClient;
-      readonly tools: readonly Tool[];
+      readonly tools: readonly MCPTool[];
       readonly rawTools: readonly MCPToolDefinition[];
       readonly enabledNames: ReadonlySet<string>;
     }
@@ -171,7 +177,7 @@ interface TransitionPlan {
   readonly rescheduleRetry?: boolean;
   readonly forceEmit?: boolean;
   readonly client?: RuntimeMcpClient;
-  readonly tools?: readonly Tool[];
+  readonly tools?: readonly MCPTool[];
   readonly rawTools?: readonly MCPToolDefinition[];
   readonly enabledNames?: ReadonlySet<string>;
   readonly error?: string;
@@ -246,7 +252,7 @@ export class McpConnectionManager implements McpConnectionView {
   ):
     | {
         client: MCPClient;
-        tools: readonly Tool[];
+        tools: readonly MCPTool[];
         rawTools: readonly MCPToolDefinition[];
         enabledNames: ReadonlySet<string>;
         deferred: boolean;
@@ -962,7 +968,7 @@ export class McpConnectionManager implements McpConnectionView {
   private async connectAndDiscoverTools(
     client: RuntimeMcpClient,
     config: McpServerConfig,
-  ): Promise<{ tools: Tool[]; rawTools: MCPToolDefinition[] }> {
+  ): Promise<{ tools: MCPTool[]; rawTools: MCPToolDefinition[] }> {
     await client.connect();
     return this.discoverTools(client, config);
   }
@@ -970,8 +976,8 @@ export class McpConnectionManager implements McpConnectionView {
   private async discoverTools(
     client: RuntimeMcpClient,
     config: McpServerConfig,
-  ): Promise<{ tools: Tool[]; rawTools: MCPToolDefinition[] }> {
-    let mcpTools: MCPToolDefinition[];
+  ): Promise<{ tools: MCPTool[]; rawTools: MCPToolDefinition[] }> {
+    let mcpTools: MCPListedTool[];
     try {
       mcpTools = await client.listTools();
     } catch (error) {
@@ -981,11 +987,12 @@ export class McpConnectionManager implements McpConnectionView {
     }
     try {
       return {
-        rawTools: mcpTools,
+        rawTools: mcpTools.map(({ readOnlyHint: _hint, ...definition }) => definition),
         tools: mcpTools.map((mcpTool) => ({
           name: mcpTool.name,
           description: mcpTool.description,
           parameters: assertMcpInputSchema(mcpTool.name, mcpTool.inputSchema),
+          ...(mcpTool.readOnlyHint === true ? { readOnlyHint: true as const } : {}),
         })),
       };
     } catch (error) {
@@ -1061,7 +1068,7 @@ function publicEntriesEqual(a: McpServerEntry, b: McpServerEntry): boolean {
   );
 }
 
-function computeEnabledNames(config: McpServerConfig, tools: readonly Tool[]): Set<string> {
+function computeEnabledNames(config: McpServerConfig, tools: readonly MCPTool[]): Set<string> {
   const all = tools.map((t) => t.name);
   const enabledFilter =
     config.enabledTools !== undefined ? new Set(config.enabledTools) : undefined;

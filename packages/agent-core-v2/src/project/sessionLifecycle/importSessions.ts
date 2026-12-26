@@ -1,5 +1,5 @@
 import type { ServicesAccessor } from '#/_base/di/instantiation';
-import { isVisibleToClient, type VisibilityClientKind } from '#/app/clientKind/clientKind';
+import { isProjectChat, isVisibleToClient, listedVisibility, type VisibilityClientKind } from '#/app/clientKind/clientKind';
 import { IProjectService } from '#/app/project/project';
 import { ISessionIndex } from '#/app/sessionIndex/sessionIndex';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
@@ -29,8 +29,8 @@ async function importSession(
   return manager.withLifecycleSerialization(sessionId, async () => {
     const summary = await accessor.get(ISessionIndex).get(sessionId);
     if (summary === undefined) return notFound(sessionId);
-    if (isVisibleToClient(summary.visibility, target)) {
-      return { ok: true as const, visibility: summary.visibility };
+    if (isProjectChat(summary) || isVisibleToClient(summary.visibility, target)) {
+      return { ok: true as const, visibility: listedVisibility(summary) };
     }
 
     await accessor.get(IProjectService).addVisibleClients(summary.projectId, [target]);

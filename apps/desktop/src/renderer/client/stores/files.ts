@@ -41,9 +41,12 @@ export const useFilesStore = defineStore('kimi.files', () => {
   const fileDiffRefreshing = ref(false);
   let fileDiffRequestSeq = 0;
   const selectedDiffRoot = ref<string | undefined>();
+  const selectedDiffAgentId = ref<string | undefined>();
 
   const gitStatusBySession = ref<Record<string, GitStatusEntry>>({});
   const gitStatusBySessionRoot = ref<Record<string, Record<string, GitStatusEntry>>>({});
+  const gitStatusByAgentKey = ref<Record<string, GitStatusEntry>>({});
+  const gitStatusLoadingAgentKeys = ref<ReadonlySet<string>>(new Set());
   const gitStatusProblems = ref<Record<string, 'failed' | 'unavailable'>>({});
   const gitStatusRequestSeqBySessionRoot = new Map<string, number>();
   let gitStatusRequestSeq = 0;
@@ -55,8 +58,9 @@ export const useFilesStore = defineStore('kimi.files', () => {
     path: string,
     root: string | undefined,
     preserveCurrent: boolean,
+    agentId?: string,
   ): { requestSeq: number; cacheKey: string; preserve: boolean; signal: AbortSignal } {
-    const cacheKey = `${sid}:${root ?? ''}:${path}`;
+    const cacheKey = `${sid}:${agentId ?? ''}:${root ?? ''}:${path}`;
     const requestSeq = ++fileDiffRequestSeq;
     fileDiffAbortController?.abort();
     const controller = new AbortController();
@@ -66,6 +70,7 @@ export const useFilesStore = defineStore('kimi.files', () => {
       preserveCurrent && selectedDiffPath.value === path && selectedDiffRoot.value === root && fileDiffLoadedKey.value === cacheKey;
     selectedDiffPath.value = path;
     selectedDiffRoot.value = root;
+    selectedDiffAgentId.value = agentId;
     if (preserve) {
       fileDiffRefreshing.value = true;
     } else {
@@ -116,6 +121,7 @@ export const useFilesStore = defineStore('kimi.files', () => {
     fileDiffAbortController = undefined;
     selectedDiffPath.value = null;
     selectedDiffRoot.value = undefined;
+    selectedDiffAgentId.value = undefined;
     fileDiffLines.value = [];
     fileDiffTexts.value = null;
     fileDiffEmptyFile.value = false;
@@ -160,7 +166,34 @@ export const useFilesStore = defineStore('kimi.files', () => {
     return gitStatusBySessionRoot.value[sessionId]?.[root];
   }
 
+  function agentKey(sessionId: string, agentId: string): string {
+    return `${sessionId}\0agent:${agentId}`;
+  }
+
+  function setAgentGitStatus(sessionId: string, agentId: string, status: GitStatusEntry): void {
+    gitStatusByAgentKey.value = { ...gitStatusByAgentKey.value, [agentKey(sessionId, agentId)]: status };
+  }
+
+  function setAgentGitStatusLoading(sessionId: string, agentId: string, loading: boolean): void {
+    const key = agentKey(sessionId, agentId);
+    const next = new Set(gitStatusLoadingAgentKeys.value);
+    if (loading) next.add(key);
+    else next.delete(key);
+    gitStatusLoadingAgentKeys.value = next;
+  }
+
+  function gitStatusForAgent(sessionId: string, agentId: string): GitStatusEntry | undefined {
+    return gitStatusByAgentKey.value[agentKey(sessionId, agentId)];
+  }
+
+  function gitStatusLoadingForAgent(sessionId: string, agentId: string): boolean {
+    return gitStatusLoadingAgentKeys.value.has(agentKey(sessionId, agentId));
+  }
+
   function clearSessionGitStatus(sid: string): void {
+    gitStatusByAgentKey.value = Object.fromEntries(
+      Object.entries(gitStatusByAgentKey.value).filter(([key]) => !key.startsWith(`${sid}\0`)),
+    );
     delete gitStatusBySession.value[sid];
     delete gitStatusBySessionRoot.value[sid];
     for (const key of Object.keys(gitStatusProblems.value)) {
@@ -287,6 +320,7 @@ export const useFilesStore = defineStore('kimi.files', () => {
   return {
     selectedDiffPath,
     selectedDiffRoot,
+    selectedDiffAgentId,
     fileDiffLines,
     fileDiffLoading,
     fileDiffTexts,
@@ -309,6 +343,10 @@ export const useFilesStore = defineStore('kimi.files', () => {
     setSessionGitStatus,
     setSessionRootGitStatus,
     gitStatusForRoot,
+    setAgentGitStatus,
+    setAgentGitStatusLoading,
+    gitStatusForAgent,
+    gitStatusLoadingForAgent,
     setGitStatusProblem,
     gitStatusReading,
     clearSessionGitStatus,

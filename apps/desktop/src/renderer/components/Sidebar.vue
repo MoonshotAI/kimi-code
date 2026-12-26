@@ -32,9 +32,9 @@ import { resolvePluginIcon, useFailedIconUrls } from '../composables/usePluginIc
 import { useSessionMentions, useSidebarTabs } from '../core/composables';
 import { resolvedBindingKeys, shortcutTooltip } from '../composables/useShortcuts';
 import { canOpenDirectoryInNative, openDirectoryInNative } from '../lib/nativeOpenIn';
-import { useExtensionsNavigation, useSessionViews, useWorkspaceViews, useSidebarSessionLists } from '../client/composables';
+import { useExtensionsNavigation, useSessionViews, useWorkspaceViews, useSidebarSessionLists, useProjectsNavigation } from '../client/composables';
 import { useUiPlugins, type UiPluginPageEntry } from '../client/plugins';
-import { sessionsStore, workspacesStore, sessionListStore, configStore, warningsStore, sessionShellStore } from '../client/stores';
+import { projectsStore, sessionsStore, workspacesStore, sessionListStore, configStore, warningsStore, sessionShellStore } from '../client/stores';
 import { track } from '../client/contracts';
 import type { SessionCreatedSource } from '../../shared/track-events';
 import { Icon, IconButton, Kbd, Menu, MenuItem, Pill, SegmentedControl } from '../ui';
@@ -85,6 +85,12 @@ withDefaults(
 const emit = defineEmits<{
   select: [selection: { sessionId: string; source: SessionCreatedSource }];
   create: [];
+  openProject: [projectId: string];
+  newProject: [];
+  projectSettings: [projectId: string];
+  renameProject: [projectId: string, name: string];
+  archiveProject: [projectId: string];
+  deleteProject: [projectId: string];
   createInWorkspace: [workspaceId: string];
   addWorkspace: [];
   editWorkspace: [workspace: WorkspaceView];
@@ -104,6 +110,7 @@ const { flatSessions, doneSessions } = useSidebarSessionLists();
 const { loadAllSessions, ensureDoneSessions } = sessionListStore();
 const workspaces = workspacesStore();
 const sessionStore = sessionsStore();
+const projects = projectsStore();
 const { pages: pluginPages, activePluginPageKey, openPluginPage, closePluginPage } = useUiPlugins();
 const { hasValidIconUrl, markIconUrlFailed } = useFailedIconUrls();
 const pluginQuickMenuRef = ref<InstanceType<typeof PluginQuickActionsMenu> | null>(null);
@@ -130,6 +137,7 @@ function onPluginPageContextMenu(event: MouseEvent, page: UiPluginPageEntry): vo
 const {
   sessionsForView: sessions,
   pinnedSessions,
+  projectSessions,
   workspaceGroups,
 } = useSessionViews();
 const { activeWorkspaceId } = useWorkspaceViews();
@@ -173,6 +181,14 @@ function onExtensionsClick(): void {
   openExtensions();
 }
 
+const { openProjects, closeProjects } = useProjectsNavigation();
+const projectsPageOpen = computed(() => mainView.value === 'projects' && activePluginPageKey.value === null);
+
+function onProjectsClick(): void {
+  if (projectsPageOpen.value) closeProjects();
+  else openProjects();
+}
+
 const searchWorkspaces = computed(() => workspaceGroups.value.map((g) => g.workspace));
 
 function onSearchSelectSession(sessionId: string): void {
@@ -194,7 +210,7 @@ watch(sidebarTabs, (on) => {
 });
 
 const openAttention = computed(() =>
-  openTabAttention(summarizeSessionStatuses([...pinnedSessions.value, ...flatSessions.value])),
+  openTabAttention(summarizeSessionStatuses([...pinnedSessions.value, ...projectSessions.value, ...flatSessions.value])),
 );
 
 const doneAttention = computed(() =>
@@ -447,6 +463,17 @@ function onLogoClick(): void {
           <Icon class="search-icon" name="layout-grid" />
           <span class="search-input">{{ t('sidebar.extensions') }}</span>
         </button>
+        <button
+          class="search projects-entry"
+          :class="{ 'is-active': projectsPageOpen }"
+          type="button"
+          data-testid="tower-projects"
+          :aria-current="projectsPageOpen ? 'page' : undefined"
+          @click.stop="onProjectsClick"
+        >
+          <Icon class="search-icon" :name="projectsPageOpen ? 'tower-project-selected' : 'tower-project'" />
+          <span class="search-input">{{ t('projects.page.title') }}</span>
+        </button>
         <button class="search" type="button" @click="onSearchButtonClick">
           <Icon class="search-icon" name="search" />
           <span class="search-input">{{ t('sidebar.search') }}</span>
@@ -513,6 +540,7 @@ function onLogoClick(): void {
       <SessionListPanel
         ref="panelRef"
         :status-tab="statusTab"
+        :projects-page-open="projectsPageOpen"
         :can-edit-workspace="true"
         :workspace-hover-enabled="desktopBridge"
         :can-open-workspace-directory="canOpenWorkspaceDirectory"
@@ -524,6 +552,12 @@ function onLogoClick(): void {
         @edit-workspace="emit('editWorkspace', $event)"
         @generate-title="(id, done) => emit('generateTitle', id, done)"
         @delete-workspace="(id) => emit('deleteWorkspace', id)"
+        @open-project="(id) => { closePluginPage({ syncUrl: false }); emit('openProject', id); }"
+        @new-project="emit('newProject')"
+        @project-settings="emit('projectSettings', $event)"
+        @rename-project="(id, name) => emit('renameProject', id, name)"
+        @archive-project="emit('archiveProject', $event)"
+        @delete-project="emit('deleteProject', $event)"
       />
 
       <!-- Footer: account area (user menu) pinned under the session list, with
@@ -585,6 +619,7 @@ function onLogoClick(): void {
       v-if="showSearch"
       :sessions="sessions"
       :workspaces="searchWorkspaces"
+      :projects="projects.sidebarProjects"
       :active-id="highlightedSessionId"
       @select="onSearchSelectSession"
       @select-workspace="onSearchSelectWorkspace"
@@ -863,7 +898,7 @@ function onLogoClick(): void {
 }
 
 .search { font: inherit; }
-.extensions-entry.is-active { background: var(--sb-active, var(--color-selected)); }
+:is(.extensions-entry, .projects-entry).is-active { background: var(--sb-active, var(--color-selected)); }
 .search:focus-visible {
   background: var(--sb-hover);
   color: var(--color-text);

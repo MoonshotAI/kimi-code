@@ -3,9 +3,12 @@ import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppSession } from '../../../api/types';
 import { useSessionToasts, useWorkspaceViews } from '../../../client/composables';
-import { hostsStore, sessionListStore, workspacesStore } from '../../../client/stores';
+import { hostsStore, projectsStore, sessionListStore, workspacesStore } from '../../../client/stores';
 import { logWarn, nativePath, workspaceRootKey } from '../../../core/lib';
 import { Button, Icon, SegmentedControl, Select } from '../../../ui';
+import ArchivedProjects from '../../../components/settings/ArchivedProjects.vue';
+import ProjectEmpty from '../../projects/empty/ProjectEmpty.vue';
+import { projectActions } from '../../../client/composables/projectActions';
 
 const props = defineProps<{
   active: boolean;
@@ -39,9 +42,9 @@ async function loadAllArchived(): Promise<void> {
 watch(
   () => props.active,
   (active) => {
-    if (active && !archivedLoaded.value) {
-      void loadAllArchived();
-    }
+    if (!active) return;
+    void projectActions().loadProjects({ background: true }).catch(() => undefined);
+    if (!archivedLoaded.value) void loadAllArchived();
   },
   { immediate: true },
 );
@@ -83,6 +86,24 @@ const filteredArchived = computed<AppSession[]>(() => {
   }
   return rows;
 });
+
+const archivedProjects = computed(() => {
+  if (archiveWsFilter.value !== 'all') return [];
+  const q = archiveQuery.value.trim().toLowerCase();
+  const list = projectsStore().projects.filter(
+    (project) => project.archivedAt !== undefined && (q === '' || project.name.toLowerCase().includes(q)),
+  );
+  return list.toSorted((a, b) =>
+    archiveSort.value === 'name-asc'
+      ? a.name.localeCompare(b.name, 'zh')
+      : archiveSort.value === 'created-desc'
+        ? b.createdAt.localeCompare(a.createdAt)
+        : (b.archivedAt ?? '').localeCompare(a.archivedAt ?? ''),
+  );
+});
+const nothingArchived = computed(
+  () => archivedItems.value.length === 0 && projectsStore().projects.every((project) => project.archivedAt === undefined),
+);
 
 const groupedArchived = computed<{ id: string; label: string; path?: string; items: AppSession[] }[]>(() => {
   const map = new Map<string, { id: string; label: string; path?: string; items: AppSession[] }>();
@@ -148,6 +169,7 @@ function archiveTime(iso: string): string {
       />
     </div>
 
+    <ArchivedProjects v-if="archivedProjects.length > 0" :projects="archivedProjects" :format-time="archiveTime" />
     <div v-if="archivedLoading" class="archive-empty">
       {{ t('settings.archivedLoadingAll') }}
     </div>
@@ -179,8 +201,9 @@ function archiveTime(iso: string): string {
           </div>
         </section>
       </div>
-      <div v-else class="archive-empty">
-        {{ archivedItems.length === 0 ? t('settings.archivedEmpty') : t('settings.archivedNoMatch') }}
+      <ProjectEmpty v-else-if="nothingArchived && projectsStore().projects.length > 0" kind="archive" size="lg" />
+      <div v-else-if="archivedProjects.length === 0" class="archive-empty">
+        {{ nothingArchived ? t('settings.archivedEmpty') : t('settings.archivedNoMatch') }}
       </div>
     </template>
   </section>

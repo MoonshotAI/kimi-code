@@ -195,6 +195,7 @@ const workspaceStub: IProjectService = {
     throw new Error('not used in these tests');
   },
   readProjectConfigDirs: async () => [],
+  markProjectChatFolders: async () => {},
   delete: async () => {},
 };
 

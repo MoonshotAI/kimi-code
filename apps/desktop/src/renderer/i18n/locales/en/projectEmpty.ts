@@ -1,0 +1,33 @@
+export default {
+  tower: 'Give a larger piece of work to one agent. It splits the work into sub-sessions and coordinates them.',
+  towerMode:
+    'Tower mode is for one task inside a session. A Tower Project lasts: it keeps its sub-sessions, roles, files and memory.',
+  projects: 'For work that takes many sub-sessions.',
+  projectsSearch: 'No Tower Projects match “{query}”.',
+  threads: 'The agent splits your work into sub-sessions that run side by side. Say what you want done, and they show up here.',
+  search: 'No sub-sessions match “{query}”. Search looks at titles and roles.',
+  filesSearch: 'Nothing matches “{query}”. Search looks at names, also inside folders.',
+  worktreesSearch: 'No worktrees match “{query}”. Search looks at sub-sessions and branches.',
+  instructions: 'Every sub-session reads these before it starts. Write down what you would otherwise repeat.',
+  files: 'Files here are shared with every sub-session. Drop some in, or ask the agent to add them.',
+  made: 'Reports, plans and other files worth opening show up here.',
+  roles: 'A role gives a sub-session its own instructions, models and tools, for example to review or to write.',
+  memory: 'What the agent learns about this project is noted here, so the next sub-session already knows it.',
+  worktrees:
+    'A worktree is a sub-session’s own copy of the code, so that sub-sessions don’t get in each other’s way. They are listed here once sub-sessions start.',
+  norepo:
+    'Worktrees need a Git repository, and this folder isn’t one yet. Until then, every sub-session works in the main folder.',
+  usage: 'See which sub-sessions and roles use the most tokens. The numbers start when the first turn ends.',
+  archive: 'Archived Tower Projects keep their sub-sessions and files. Bring one back whenever you need it.',
+  folder: 'This folder is empty. What you put into it on your Mac shows up here.',
+  folderElsewhere: 'This folder is empty. What you put into it on your computer shows up here.',
+  newProject: 'New Tower Project',
+  newThread: 'New sub-session',
+  writeInstructions: 'Write instructions',
+  addFiles: 'Add files',
+  addRole: 'Add a role',
+  addNote: 'Add a note',
+  createRepository: 'Create a repository',
+  dismiss: 'Don’t show this again',
+  clearSearch: 'Clear search',
+};

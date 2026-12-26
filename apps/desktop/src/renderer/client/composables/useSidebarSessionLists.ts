@@ -137,6 +137,7 @@ function createSidebarSessionLists() {
           lastPrompt: s.lastPrompt,
           updatedAt,
           workspaceId,
+          ...(s.projectId ? { projectId: s.projectId } : {}),
           workspaceName: ws?.name,
           hostId: ws?.hostId,
           archived: true,

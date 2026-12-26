@@ -126,8 +126,31 @@ export function useWorkspaceFiles() {
   const { pushOperationFailure } = useWarningActions();
   const { activeWorkspaceId, visibleWorkspace, mergedWorkspaces } = useWorkspaceViews();
 
-  async function loadGitStatus(sessionId: string, options?: ReadRequestOptions & { root?: string }): Promise<void> {
+  async function loadAgentGitStatus(
+    sessionId: string,
+    agentId: string,
+    options: ReadRequestOptions & { root?: string },
+  ): Promise<void> {
+    const requestKey = `${sessionId}\0agent:${agentId}`;
+    const requestSeq = store.nextGitStatusRequestSeq(requestKey);
+    store.setAgentGitStatusLoading(sessionId, agentId, true);
+    try {
+      const result = await getClientApi().getGitStatus(sessionId, { root: options.root, agentId }, options);
+      if (store.isGitStatusRequestCurrent(requestKey, requestSeq)) {
+        store.setAgentGitStatus(sessionId, agentId, result);
+      }
+    } catch (error) {
+      logWarn('[loadGitStatus] status unavailable for thread', agentId, error);
+    } finally {
+      if (store.isGitStatusRequestCurrent(requestKey, requestSeq)) {
+        store.setAgentGitStatusLoading(sessionId, agentId, false);
+      }
+    }
+  }
+
+  async function loadGitStatus(sessionId: string, options?: ReadRequestOptions & { root?: string; agentId?: string }): Promise<void> {
     if (options?.signal?.aborted) return;
+    if (options?.agentId !== undefined) return loadAgentGitStatus(sessionId, options.agentId, options);
     const root = options?.root;
     const requestKey = root === undefined ? sessionId : `${sessionId}\0${root}`;
     const requestSeq = store.nextGitStatusRequestSeq(requestKey);

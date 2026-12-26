@@ -12,7 +12,7 @@ export function focusClosedPanelToggle(): void {
 
 export function focusAfterTabClose(): void {
   void nextTick(() => {
-    const next = document.querySelector<HTMLElement>('.ptb-tab.on .ptb-tab-main');
+    const next = document.querySelector<HTMLElement>('.ptb-tab.on .ptb-tab-main, .ptb-fixed-tab.on');
     if (next) {
       next.focus();
       return;

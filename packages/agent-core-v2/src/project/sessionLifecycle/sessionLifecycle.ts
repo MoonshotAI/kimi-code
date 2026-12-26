@@ -23,6 +23,7 @@ export interface CreateSessionOptions {
   readonly mcpServers?: Readonly<Record<string, McpServerConfig>>;
   readonly disabledMcpSources?: readonly string[];
   readonly clientKind?: ClientKind;
+  readonly kimiProjectId?: string;
   readonly prepare?: (session: ISessionScopeHandle) => Promise<void>;
 }
 

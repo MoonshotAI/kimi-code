@@ -19,6 +19,7 @@ import { useInteractionNotifications } from './useInteractionNotifications';
 import { useMainTurnLifecycle } from './useMainTurnLifecycle';
 import { usePinnedOrdering } from './usePinnedOrdering';
 import { useSideChat } from './useSideChat';
+import { projectActions } from './projectActions';
 
 function forgetSession(sessionId: string): void {
   const { auxiliaryConversations, mainConversations, mainConversationProjector } = useConversations();
@@ -43,6 +44,7 @@ function forgetSession(sessionId: string): void {
   filesStore().clearSessionGitStatus(sessionId);
   filesStore().clearSessionFileTree(sessionId);
   sessionInfoStore().$resetSession(sessionId);
+  projectActions().$resetSession(sessionId);
   promptStore().clearOptimisticMessages(sessionId);
   forgetInteractionNotifications(sessionId);
   forgetMainTurnState(sessionId);

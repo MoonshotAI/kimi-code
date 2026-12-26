@@ -1,62 +1,43 @@
 <script setup lang="ts">
-import { createComposerSnapshot, parseComposerSnapshot, textToDoc, type ComposerDocumentSnapshot } from '../../editor/model';
+import { createComposerSnapshot, parseComposerSnapshot, textToDoc, type ComposerDocumentSnapshot, reviveQuoteBlockLinks } from '../../editor/model';
 import { computed, inject, nextTick, onMounted, onUnmounted, provide, ref, watch, type ComponentPublicInstance } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import type { ChatTurn, ConversationStatus, OpenMediaRequest, QueuedPromptView, TaskItem, TurnAttachment, UIQuestion } from '../../types';
 import type { QuestionResponse } from '../../api/types';
 import { useSidebarTabs } from '../../core/composables';
-import { BottomSheet, ChatPane, JumpToBottomPill, TurnFailedCard } from '../../features';
-import { HostNotice, resolveCompactPhase, WorkspaceIcon } from '../../features/support';
-import { hostsStore, configStore, sessionShellStore, promptStore } from '../../client/stores';
-import { ErrorBoundary } from '../../features';
+import { BottomSheet, canChoose, ChatPane, choiceText, JumpToBottomPill, ModelSwitchLine, openQuestions, openWrapUpQuestion, ProjectQuestionCard, ProjectQuestionHint, questionDraft, replyToQuestion, TurnFailedCard, useCoordinatorSwitches, WrapUpChoicesKey, ErrorBoundary, Composer, WorkspaceTrustDialog, WorkspaceRecentSessions, ConversationToc, type ConversationTocItem, KimiCodeWordmark, KimiMascotPeek, CreateEnvironmentPicker, CreateSourceBranchPicker, turnHasOutput, turnTocTitle } from '../../features';
+import { HostNotice, resolveCompactPhase, WorkspaceIcon, WorkspacePickMenu } from '../../features/support';
+import { hostsStore, configStore, sessionShellStore, promptStore, approvalsStore, sessionRuntimeStore } from '../../client/stores';
 import ChatHeader from './ChatHeader.vue';
 import ViewToggles from './ViewToggles.vue';
-import { Composer } from '../../features';
-import { WorkspaceTrustDialog } from '../../features';
 import ChatDock from './ChatDock.vue';
 import SessionInfoPanel from './SessionInfoPanel.vue';
 import { useSessionInfoLayout, useSessionInfoMotion } from '../../composables/useSessionInfoLayout';
 import { toHtmlEl, useTranscriptScrollBinding } from '../../composables/useTranscriptScroll';
 import { useTranscriptStabilityProbe } from '../../composables/useTranscriptStabilityProbe';
 import WorkspaceHome from './WorkspaceHome.vue';
-import { WorkspaceRecentSessions } from '../../features';
-import { ConversationToc, type ConversationTocItem } from '../../features';
 import TranscriptSearch from './TranscriptSearch.vue';
-import { KimiCodeWordmark, KimiMascotPeek } from '../../features';
-import { CreateEnvironmentPicker, CreateSourceBranchPicker } from '../../features';
-import { Icon, isImeKeyEvent, Menu, MenuItem, MenuSearch, menuNavigationIndex, Spinner, Tooltip } from '../../ui';
-import {
-  closestRegion,
-  filterWorkspaces,
-  isEditableTarget,
-  isFindKeyEvent,
-  isMacosDesktop,
-  isSelectAllKeyEvent,
-  safeRemove,
-  selectContentsOf,
-  STORAGE_KEYS,
-  type MainView,
-} from '../../core/lib';
+import { Icon, isImeKeyEvent, Spinner, Tooltip } from '../../ui';
+import { closestRegion, filterWorkspaces, isEditableTarget, isFindKeyEvent, isMacosDesktop, isSelectAllKeyEvent, safeRemove, selectContentsOf, STORAGE_KEYS, type MainView } from '../../core/lib';
 import { osGlobalFailures, resolvedBindingKeys } from '../../composables/useShortcuts';
 import { OpenShortcutSettingsKey } from '../../lib/shortcutSettings';
 import { sortBashTasks } from '../../lib/bashTaskOrder';
-import { reviveQuoteBlockLinks } from '../../editor/model';
 import type { AttachmentEntry } from '../../editor/features/attachment';
 import { FetchTurnFileChangesKey, ModelDisplayKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveDetachableTaskKey, SubagentEffortKey } from '../../client/contracts';
 import { sessionObservationOptions, toast, turnFileChangesFetcher } from '../../client/client';
 import { track } from '../../lib/track';
-import { useApprovalActions, useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useWorkspaceTrust, useWorkspaceViews, useSidebarSessionLists, useSessionActions, useMainComposerEvents, useMessageEdit, usePromptPipeline, usePromptSubmission, useCompactionStatus, useMainTranscript, useTaskViews, useConversationViews, usePendingInteractions, useSessionActivity, useActiveSession } from '../../client/composables';
-import { sessionRuntimeStore } from '../../client/stores';
-import { useAppDialogs } from '../../client/composables';
+import { isProjectChatRequest, useApprovalActions, useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useWorkspaceTrust, useWorkspaceViews, useSidebarSessionLists, useSessionActions, useMainComposerEvents, useMessageEdit, usePromptPipeline, usePromptSubmission, useCompactionStatus, useMainTranscript, useTaskViews, useConversationViews, usePendingInteractions, useSessionActivity, useActiveSession, type ComposerSubmitPayload, useAppDialogs } from '../../client/composables';
 import { restoreSendDraftAtOrigin, seedEntriesForTurnAttachments, type SelectionActionPayload } from '../../client/lib';
 import type { PanelTab } from '../../client/composables';
 import type { PanelLauncherType } from '../../client/panel';
 import type { PanelLauncherItem } from '../../lib/panelLauncher';
-import { turnHasOutput, turnTocTitle } from '../../features';
 import type { TurnFileChange } from '../../features';
 import type { SlashCommand } from '../../core/lib';
 import { feedbackTurnTarget } from '../../composables/useDesktopFeedback';
+import ProjectChatHeader from '../projects/ProjectChatHeader.vue';
+import ProjectDock from '../projects/ProjectDock.vue';
+import { ProjectShellKey } from '../projects/useProjectShell';
 import TurnFeedbackActions from '../feedback/TurnFeedbackActions.vue';
 import TurnFeedbackStatus from '../feedback/TurnFeedbackStatus.vue';
 
@@ -79,6 +60,7 @@ const props = defineProps<{
   mainView?: MainView;
   panelTabs?: PanelTab[];
   availableTabs?: PanelLauncherItem[];
+  covered?: boolean;
 }>();
 
 const feedbackCommands: readonly SlashCommand[] = [{ name: '/feedback', desc: 'feedback.send', noArgs: true }];
@@ -113,7 +95,9 @@ const screenshotProps = computed(() => ({
   onConfigureScreenshotShortcut: configureScreenshotShortcut,
 }));
 const { draftEntry, draftEntryNonce } = storeToRefs(promptStore());
-const { turns, activeModelContext: modelContext } = useMainTranscript();
+const projectShell = inject(ProjectShellKey, null);
+const isProjectSession = computed(() => projectShell?.projectId.value !== undefined);
+const { turns, activeModelContext: modelContext, revealTurnId } = useMainTranscript();
 const { tasks } = useTaskViews();
 const {
   goal,
@@ -142,11 +126,16 @@ const { compaction, pendingCompaction } = useCompactionStatus();
 const { config } = storeToRefs(configStore());
 const { recentSessionsForWorkspace } = useSidebarSessionLists();
 const { forkSession } = useSessionActions();
-const { respondQuestion, respondApproval } = useApprovalActions();
+const { respondQuestion, respondApproval, dismissQuestion } = useApprovalActions();
 const { anyOverlayOpen } = useAppDialogs();
 const { debugModeEnabled, showDebugContext, toggleDebugContext } = useDebugContextOverlay();
 
 const compactPhase = computed(() => resolveCompactPhase(compaction.value, pendingCompaction?.value));
+const modelSwitches = useCoordinatorSwitches({
+  sessionId: () => props.sessionId,
+  turns: () => turns.value,
+  hasEarlierTurns: () => hasMoreMessages.value,
+});
 const {
   workspacesView: workspaces,
   activeWorkspaceId,
@@ -193,7 +182,7 @@ const showTrustDialog = computed(
 
 const sessionInfoSessionId = computed(() => props.sessionId ?? '');
 const sessionInfoEligible = computed(() =>
-  !props.mobile && (props.mainView ?? 'chat') === 'chat' && !isEmptyDraft.value,
+  !props.mobile && (props.mainView ?? 'chat') === 'chat' && !isEmptyDraft.value && !isProjectSession.value,
 );
 const conversationWidth = computed(() => props.conversationWidth ?? 0);
 const activeSessionId = computed(() => props.sessionId);
@@ -215,7 +204,6 @@ function onRejectTrust(): void {
 }
 
 const wsPickOpen = ref(false);
-const wsPanelRef = ref<InstanceType<typeof Menu> | null>(null);
 const wsChipRef = ref<HTMLButtonElement | null>(null);
 const wsPickUp = ref(false);
 const wsPickMaxHeight = ref<string | null>(null);
@@ -233,50 +221,17 @@ const showWorkspaceHome = computed(
 const hasWorkspaces = computed(() => workspaces.value.length > 0);
 
 const workspaceQuery = ref('');
-const wsSearchRef = ref<InstanceType<typeof MenuSearch> | null>(null);
 const filteredWorkspaces = computed(() =>
   filterWorkspaces(workspaces.value, workspaceQuery.value, hostsStore().searchTerms),
 );
 
-watch(wsPickOpen, async (open) => {
-  if (!open) {
-    workspaceQuery.value = '';
-    return;
-  }
-  await nextTick();
-  if (!props.mobile) wsSearchRef.value?.focus();
+watch(wsPickOpen, (open) => {
+  if (!open) workspaceQuery.value = '';
 });
 
 function closeWsPick(restoreFocus = false): void {
   wsPickOpen.value = false;
   if (restoreFocus) wsChipRef.value?.focus();
-}
-
-function wsPanelItems(): HTMLElement[] {
-  return [...(wsPanelRef.value?.el?.querySelectorAll<HTMLElement>('.ui-menu-item:not(:disabled)') ?? [])];
-}
-
-function focusWsItem(key: string, shiftKey = false): boolean {
-  const items = wsPanelItems();
-  const current = items.indexOf(document.activeElement as HTMLElement);
-  const next = menuNavigationIndex(key, shiftKey, current, items.length);
-  if (next === null || next < 0) return false;
-  items[next]?.focus();
-  return true;
-}
-
-function onWsPanelKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    event.stopPropagation();
-    closeWsPick(true);
-    return;
-  }
-  if (event.key === 'Tab') return;
-  if (focusWsItem(event.key)) {
-    event.preventDefault();
-    event.stopPropagation();
-  }
 }
 
 function toggleWsPick(event: MouseEvent): void {
@@ -384,10 +339,16 @@ function clearComposerAfterDispatch(expectedSnapshot?: ComposerDocumentSnapshot)
 }
 
 const backgroundTasks = computed(() => tasks.value.filter((t) => t.runInBackground === true));
+const askCallIds = computed(() => new Set(isProjectSession.value
+  ? [
+      ...questions.value.flatMap((q) => (q.toolCallId === undefined ? [] : [q.toolCallId])),
+      ...turns.value.flatMap((turn) => (turn.tools ?? []).filter((tool) => tool.name === 'AskUserQuestion').map((tool) => tool.id)),
+    ]
+  : []));
 const bashTasks = computed(() =>
   sortBashTasks(
     backgroundTasks.value.filter(
-      (t) => t.kind === 'bash' || (t.kind === 'tool' && !t.id.startsWith('question-')),
+      (t) => t.kind === 'bash' || (t.kind === 'tool' && !t.id.startsWith('question-') && !askCallIds.value.has(t.parentToolCallId ?? t.id)),
     ),
   ),
 );
@@ -512,8 +473,33 @@ function startSessionInfoEnter(element: Element): void {
 }
 
 const pendingQuestion = computed<UIQuestion | undefined>(() =>
-  questions.value.length > 0 ? questions.value[0] : undefined,
+  isProjectSession.value
+    ? questions.value.find((question) => isProjectChatRequest(question.agentId))
+    : questions.value[0],
 );
+
+const projectQuestion = computed(() => (isProjectSession.value ? pendingQuestion.value : undefined));
+const projectQuestionCard = ref<InstanceType<typeof ProjectQuestionCard> | null>(null);
+const projectQuestionShown = ref(true);
+const projectQuestionBelow = ref(true);
+const projectQuestionsOpen = computed(() => {
+  const q = projectQuestion.value;
+  return q === undefined ? 0 : Math.max(1, openQuestions(q, questionDraft(q.questionId).answers).length);
+});
+watch(() => projectQuestion.value?.questionId, () => { projectQuestionShown.value = true; });
+
+function sendOrReply(payload: ComposerSubmitPayload, send: (payload: ComposerSubmitPayload) => void): void {
+  const question = projectQuestion.value;
+  if (question === undefined) {
+    send(payload);
+    return;
+  }
+  const asking = turnActive.value;
+  void replyToQuestion(question, payload, respondQuestion).then((replied) => {
+    if (replied === 'answered') clearComposerAfterDispatch(payload.snapshot);
+    else if (replied === 'skipped') send(asking ? { ...payload, forceQueue: true } : payload);
+  });
+}
 
 const questionBusyKind = computed<'answer' | 'dismiss' | undefined>(() => {
   const q = pendingQuestion.value;
@@ -521,14 +507,47 @@ const questionBusyKind = computed<'answer' | 'dismiss' | undefined>(() => {
   return props.pendingQuestionActions?.[q.questionId];
 });
 
-const pendingApproval = computed(() =>
-  approvals.value.length > 0 ? approvals.value[0] : undefined,
-);
+const pendingApproval = computed(() => {
+  if (!isProjectSession.value) return approvals.value[0];
+  const own = new Set(
+    (approvalsStore().approvalsBySession[props.sessionId ?? ''] ?? [])
+      .filter((request) => isProjectChatRequest(request.agentId))
+      .map((request) => request.approvalId),
+  );
+  return approvals.value.find((approval) => own.has(approval.approvalId));
+});
 
 const approvalBusy = computed<boolean>(() => {
   const a = pendingApproval.value;
   if (!a) return false;
   return !!props.pendingApprovalActions?.[a.approvalId];
+});
+
+const sendingChoice = ref(false);
+const openChoiceId = computed(() => {
+  if (!isProjectSession.value || (props.queued?.length ?? 0) > 0) return undefined;
+  return openWrapUpQuestion(turns.value)?.toolId;
+});
+const choicesDisabled = computed(() =>
+  sendingChoice.value || sessionLoading.value || props.working === true || turnActive.value
+  || pendingQuestion.value !== undefined || pendingApproval.value !== undefined);
+const sendBlocked = computed(() => choicesDisabled.value || (props.queued?.length ?? 0) > 0);
+
+function sendAsUser(text: string): void {
+  if (sendBlocked.value || trustSubmitBlockedReason.value !== undefined || !gateSubmit()) return;
+  sendingChoice.value = true;
+  void Promise.resolve(composerEvents.submit({ text, attachments: [], preserveDraft: true })).finally(() => {
+    sendingChoice.value = false;
+  });
+}
+
+provide(WrapUpChoicesKey, {
+  openId: openChoiceId,
+  disabled: choicesDisabled,
+  choose: (question, option, items) => {
+    if (question.toolId !== openChoiceId.value || !canChoose(question, option, items)) return;
+    sendAsUser(choiceText(option, items));
+  },
 });
 
 const transcriptSearchOpen = ref(false);
@@ -774,7 +793,7 @@ async function handleResumeTurn(): Promise<void> {
 }
 
 function handleForkTurn(payload: { turnIndex: number }): void {
-  if (!props.sessionId) return;
+  if (!props.sessionId || isProjectSession.value) return;
   void forkSession(props.sessionId, payload.turnIndex);
 }
 
@@ -822,8 +841,22 @@ async function selectAllRegion(target: EventTarget | null): Promise<void> {
   if (chat) selectContentsOf(chat);
 }
 
+function projectThreadViewFor(event: KeyboardEvent): Element | null {
+  if (!isProjectSession.value) return null;
+  const inside = event.target instanceof Element ? event.target.closest('[data-thread-view]') : null;
+  return inside ?? (props.covered === true ? document.querySelector('.project-left [data-thread-view], .project-left') : null);
+}
+
 function onKeyDown(event: KeyboardEvent): void {
   if (event.target instanceof Element && event.target.closest('.terminal-host') !== null) {
+    return;
+  }
+  const threadView = projectThreadViewFor(event);
+  if (threadView !== null) {
+    if (isSelectAllKeyEvent(event) && !anyOverlayOpen.value && !isEditableTarget(event.target)) {
+      event.preventDefault();
+      selectContentsOf(threadView);
+    }
     return;
   }
   onTranscriptKeyDown(event);
@@ -883,7 +916,7 @@ function fillComposerDraft(value: string, mode: 'replace' | 'append' = 'replace'
 
 useComposerAutoFocus({
   sessionId: () => props.sessionId,
-  mobile: () => props.mobile === true,
+  mobile: () => props.mobile === true || props.covered === true,
   starting: () => starting.value,
   dockedComposer: dockedComposerRef,
   emptyComposer: emptyComposerRef,
@@ -897,16 +930,22 @@ const showEmptyToggles = computed(
   () => !props.mobile && turns.value.length === 0 && !sessionLoading.value,
 );
 
-defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, openModelMenu: (targetSid?: string) => (dockedComposerRef.value ?? emptyComposerRef.value)?.openModelMenu?.(targetSid), notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
+function revealMessage(messageId: string): void {
+  void nextTick(() => (chatPaneRef.value as { revealMessage?: (id: string) => void } | null)?.revealMessage?.(messageId));
+}
+
+defineExpose({ revealMessage, sendAsUser, sendBlocked, sessionLoading, loadComposerForEdit, fillComposerDraft, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, openModelMenu: (targetSid?: string) => (dockedComposerRef.value ?? emptyComposerRef.value)?.openModelMenu?.(targetSid), notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
 </script>
 
 <template>
-  <section class="con" :class="{ mobile }">
+  <section class="con" :class="{ mobile, 'is-project': isProjectSession }">
+    <ProjectChatHeader v-if="!mobile && isProjectSession" />
     <ChatHeader
-      v-if="!mobile && !(turns.length === 0 && !sessionLoading)"
+      v-else-if="!mobile && !(turns.length === 0 && !sessionLoading)"
       :session-info-enabled="sessionInfoVisible"
       :debug-context-enabled="debugModeEnabled && Boolean(sessionId)"
       :debug-context-active="showDebugContext"
+      :fork-enabled="!isProjectSession"
       @copy-all="(onCopied) => chatPaneRef?.copyConversation(onCopied)"
       @copy-final-summary="(onCopied) => chatPaneRef?.copyFinalSummary(onCopied)"
       @toggle-pin="(id) => emit('togglePin', id)"
@@ -980,51 +1019,19 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
                     <Icon class="chip-trigger-chev" name="chevron-down" size="sm" />
                   </button>
                 </Tooltip>
-                <Menu
+                <WorkspacePickMenu
                   v-if="wsPickOpen && !mobile"
-                  ref="wsPanelRef"
                   class="ws-panel"
                   :class="{ up: wsPickUp }"
                   :style="wsPickMaxHeight ? { maxHeight: wsPickMaxHeight } : undefined"
-                  role="dialog"
-                  :aria-label="t('conversation.switchWorkspace')"
-                  @keydown="onWsPanelKeydown"
-                >
-                  <MenuSearch
-                    ref="wsSearchRef"
-                    v-model="workspaceQuery"
-                    class="ws-search"
-                    divider
-                    :placeholder="t('workspace.projectSearchPlaceholder')"
-                    @navigate="focusWsItem"
-                    @escape="closeWsPick(true)"
-                    @click.stop
-                    @keydown.stop
-                  />
-                  <div class="ws-list" role="listbox" :aria-label="t('conversation.switchWorkspace')">
-                    <MenuItem
-                      v-for="w in filteredWorkspaces"
-                      :key="w.id"
-                      class="ws-row"
-                      role="option"
-                      :selected="w.id === activeWorkspaceId"
-                      :description="hostsStore().workspacePathLabel(w, t)"
-                      :disabled="hostsStore().blocked(w.hostId)"
-                      @click.stop="pickWorkspace(w.id)"
-                    >
-                      <template #icon><WorkspaceIcon :host-id="w.hostId" status="all" /></template>
-                      <span class="ws-name">{{ w.name }}</span>
-                    </MenuItem>
-                    <div v-if="filteredWorkspaces.length === 0" class="ws-empty">
-                      {{ t('workspace.projectSearchNoResults') }}
-                    </div>
-                  </div>
-                  <MenuItem separator />
-                  <MenuItem role="button" @click.stop="closeWsPick(); emit('addWorkspace')">
-                    <Icon name="folder-plus" />
-                    <span>{{ t('conversation.addWorkspace') }}</span>
-                  </MenuItem>
-                </Menu>
+                  :workspaces="workspaces"
+                  :selected-id="activeWorkspaceId"
+                  :label="t('conversation.switchWorkspace')"
+                  :add-label="t('conversation.addWorkspace')"
+                  @pick="pickWorkspace"
+                  @add="closeWsPick(); emit('addWorkspace')"
+                  @close="closeWsPick"
+                />
               </div>
               <button v-else type="button" class="chip-trigger ws-chip ws-ghost" @click="emit('addWorkspace')">
                 <Icon name="folder-plus" />
@@ -1071,7 +1078,7 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
               ref="chatPaneRef"
               :key="sessionId ?? 'no-session'"
               :session-id="sessionId"
-              :fork-enabled="sessionId !== undefined"
+              :fork-enabled="sessionId !== undefined && !isProjectSession"
               :fork-pending="forkPending"
               :turns="turns"
               :window-history="true"
@@ -1082,6 +1089,7 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
               :approvals="approvals"
               :questions="questions"
               :turn-active="turnActive"
+              :reveal-turn-id="revealTurnId"
               :working="working"
               :session-loading="sessionLoading"
               :compaction="compaction"
@@ -1106,6 +1114,22 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
               @reorder-queue="handleReorderQueue"
               @steer-queued="steerQueuedPrompt"
             >
+              <template v-if="modelSwitches.size > 0" #after-turn="{ turn }">
+                <ModelSwitchLine v-for="item in modelSwitches.get(turn.id)" :key="`${item.at}:${item.to}`" class="model-switch-line" :item="item" />
+              </template>
+              <template v-if="projectQuestion" #after-turns>
+                <ProjectQuestionCard
+                  ref="projectQuestionCard"
+                  :key="projectQuestion.questionId"
+                  :question="projectQuestion"
+                  :busy-kind="questionBusyKind"
+                  :bottom-inset="dockHeight"
+                  @answer="handleQuestionAnswer"
+                  @dismiss="dismissQuestion"
+                  @reply-in-chat="focusComposer"
+                  @visible="(shown, below) => { projectQuestionShown = shown; projectQuestionBelow = below; }"
+                />
+              </template>
               <template v-if="supportsReplyFeedback" #assistant-reply-actions="{ turn }">
                 <TurnFeedbackActions :target="feedbackTurnTarget(sessionId, turn)" />
               </template>
@@ -1131,7 +1155,9 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
         :todo-done-count="todoDoneCount"
         :has-dock-work="hasDockWork"
         :todos="todos"
-        :pending-question="pendingQuestion"
+        :pending-question="isProjectSession ? undefined : pendingQuestion"
+        :answer-placeholder="projectQuestion && !projectQuestion.questions.some((item) => item.folderTrust) ? t('projects.thread.ownAnswer') : undefined"
+        :send-through="projectQuestion ? sendOrReply : undefined"
         :question-busy-kind="questionBusyKind"
         :pending-approval="pendingApproval"
         :approval-busy="approvalBusy"
@@ -1152,6 +1178,8 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
       >
         <template #notice>
           <HostNotice class="dock-host-notice" :host-id="activeHostId" />
+          <ProjectQuestionHint v-if="projectQuestion && !projectQuestionShown" :count="projectQuestionsOpen" :below="projectQuestionBelow" @show="projectQuestionCard?.reveal()" />
+          <ProjectDock v-if="isProjectSession" />
         </template>
       </ChatDock>
       <JumpToBottomPill
@@ -1269,6 +1297,12 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
   container-type: inline-size;
 }
 
+.con.is-project {
+  --transcript-gutter: 0px;
+}
+
+.model-switch-line { margin-top: 14px; }
+
 .empty-drag {
   position: absolute;
   top: 0;
@@ -1340,6 +1374,11 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
 @container (width < 320px) {
   .con:not(.mobile):not(:has(> .conversation-toc)) .chat-main {
     --transcript-gutter: 0px;
+  }
+}
+@container (width < 840px) {
+  .con.is-project > .conversation-toc {
+    visibility: hidden;
   }
 }
 .chat-layout > .session-info-slide-enter-active.is-sidebar,
@@ -1533,21 +1572,6 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
 @keyframes ws-pop-up {
   from { opacity: 0; transform: translateY(var(--space-1)) scale(0.99); }
   to { opacity: 1; transform: translateY(0) scale(1); }
-}
-
-.ws-list {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
-.ws-empty {
-  padding: var(--space-3) var(--space-2);
-  color: var(--color-text-faint);
-  font-size: var(--text-sm);
-  text-align: center;
-  user-select: none;
 }
 
 .con { background: var(--color-bg); }

@@ -248,9 +248,15 @@ export interface NewerReleaseSession {
   readonly problem: string;
 }
 
+export interface OutsideFolder {
+  readonly path: string;
+  remove(): Promise<void>;
+}
+
 export interface ScenarioContext<S extends Surface> {
   readonly site: BrowserSite;
   readonly outsideFile: (path: string) => string;
+  readonly outsideFolder: (path: string) => OutsideFolder;
   readonly product: ProductOn<S>;
   readonly model: FakeModel;
   readonly kimi: KimiServices;
@@ -273,6 +279,7 @@ export type ScenarioBody<S extends Surface> = (context: ScenarioContext<S>) => P
 interface RunningContext {
   readonly site: BrowserSite;
   readonly outsideFile: (path: string) => string;
+  readonly outsideFolder: (path: string) => OutsideFolder;
   readonly product: Actions;
   readonly model: FakeModel;
   readonly kimi: KimiServices;
@@ -1098,6 +1105,15 @@ class ScenarioSession {
         if (!Object.hasOwn(options.outsideFiles ?? {}, key)) throw new Error(`outsideFile() needs a file declared in outsideFiles, got ${JSON.stringify(path)}`);
         return join(home.root, OUTSIDE_FOLDER, key);
       },
+      outsideFolder: (path) => {
+        const key = workspaceKey(path);
+        if (!Object.keys(options.outsideFiles ?? {}).some((file) => file.startsWith(`${key}/`))) throw new Error(`outsideFolder() needs a folder of a file declared in outsideFiles, got ${JSON.stringify(path)}`);
+        const folder = join(home.root, OUTSIDE_FOLDER, key);
+        return {
+          path: folder,
+          remove: () => base.step(`工作区外的文件夹 ${path} 在磁盘上被删掉`, () => rm(folder, { recursive: true }), stepOptions({ action: 'outsideFolder.remove', args: [path] }, callerLocation())),
+        };
+      },
       product: this.userActions(),
       model,
       get kimi(): KimiServices {
@@ -1397,6 +1413,7 @@ class ScenarioSession {
           }
           this.browserSignal?.throwIfAborted();
           call.phase = 'dispatch';
+          if (this.frames === 'every-step' && client === undefined) this.driver?.keepDialogPictures?.();
           await this.dispatch(verb, args, client, call);
           call.outcome = 'returned';
         } catch (error) {
@@ -1406,6 +1423,7 @@ class ScenarioSession {
           throw error;
         } finally {
           this.stepRequests.push({ step: number, before, after: this.requestCount() });
+          await this.showDialogs(number);
         }
         if (rebuildsHistory(verb, args)) this.rebuilds.push({ step: `${number} ${title}`, before, after: this.requestCount() });
         const checksAbsence = verb === 'expectTranscript' && args[1] === 0;
@@ -1525,6 +1543,14 @@ class ScenarioSession {
       this.conversation = this.conversations.find((item) => item.title === recovered) ?? { title: recovered };
     }
     if (verb === 'removeWorkspace') this.conversation = {};
+    if (verb === 'startProject') {
+      if (this.conversation.title !== undefined) {
+        this.conversation = {};
+        this.conversations.push(this.conversation);
+      }
+      this.conversation.title = String(args[0]);
+    }
+    if (verb === 'openProject') this.conversation = this.conversations.find((conversation) => conversation.title === args[0]) ?? { title: String(args[0]) };
     if (verb === 'fork' || verb === 'forkAfter') {
       const { title } = this.conversation;
       const lastPrompt = verb === 'fork' ? this.conversation.lastPrompt : undefined;
@@ -1798,6 +1824,13 @@ class ScenarioSession {
   private nextStep(): string {
     this.steps += 1;
     return String(this.steps).padStart(2, '0');
+  }
+
+  private async showDialogs(step: string): Promise<void> {
+    if (this.testInfo === undefined) return;
+    for (const [index, { name, png }] of (this.driver?.takeDialogPictures?.() ?? []).entries()) {
+      await this.diagnostics.attach(this.testInfo, `${step}.${index + 1} 打开着的${name}.png`, { body: png, contentType: 'image/png' });
+    }
   }
 
   private async show(name: string, client?: OtherClient): Promise<void> {

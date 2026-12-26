@@ -136,6 +136,8 @@ function imageConversionCommand(
   }
 }
 
+export const IMAGE_OMITTED_NOTICE_PREFIX = '[Image omitted: ';
+
 export function buildUnsupportedImageNotice(
   mimeType: string,
   name?: string,
@@ -146,7 +148,7 @@ export function buildUnsupportedImageNotice(
       ? `unsupported image format ${mimeType}`
       : `"${name}" uses unsupported image format ${mimeType}`;
   return (
-    `[Image omitted: ${what}. The current model provider accepts only ` +
+    `${IMAGE_OMITTED_NOTICE_PREFIX}${what}. The current model provider accepts only ` +
     `${acceptedFormatsText(providerType)} — convert it to PNG or JPEG and try again.]`
   );
 }
@@ -154,7 +156,7 @@ export function buildUnsupportedImageNotice(
 export function buildMalformedImageNotice(url: string): string {
   const shown = url.length > 80 ? `${url.slice(0, 80)}…` : url;
   return (
-    `[Image omitted: "${shown}" is not a valid data URL (its header or payload ` +
+    `${IMAGE_OMITTED_NOTICE_PREFIX}"${shown}" is not a valid data URL (its header or payload ` +
     'could not be parsed). Re-encode the image as PNG or JPEG and try again.]'
   );
 }

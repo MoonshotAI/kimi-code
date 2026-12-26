@@ -47,6 +47,7 @@ const props = withDefaults(
     root?: string;
     roots?: readonly string[];
     turnNumber?: number | null;
+    agentId?: string;
   }>(),
   { sessionId: null, roots: () => [], turnNumber: null },
 );
@@ -78,7 +79,8 @@ const toolbarRef = ref<InstanceType<typeof ChangesToolbar>>();
 const pointerInside = ref(false);
 const focusInside = ref(false);
 
-const viewKey = computed(() => changesViewKey(props.sessionId ?? '', props.root));
+const viewKey = computed(() => changesViewKey(props.sessionId ?? '', props.root, props.agentId));
+const target = computed(() => ({ root: props.root, agentId: props.agentId }));
 const panelState = computed(() => store.panelStateOf(viewKey.value));
 const currentPath = computed({
   get: () => panelState.value.currentPath,
@@ -244,16 +246,16 @@ watch(
 watch(
   () => [
     props.sessionId,
-    props.root,
+    target.value,
     view.value?.scope,
     view.value?.commitSha,
     view.value?.baseRef,
     view.value?.turnNumber,
     view.value?.turnNumbers.join(','),
   ] as const,
-  ([sessionId, root]) => {
+  ([sessionId, next]) => {
     if (!sessionId) return;
-    void loadChanges(sessionId, { root });
+    void loadChanges(sessionId, next);
   },
   { immediate: true },
 );
@@ -330,7 +332,7 @@ async function runProbe(): Promise<void> {
   const sessionId = props.sessionId;
   if (sessionId && panelShown()) {
     try {
-      const reloaded = await probeChanges(sessionId, { root: props.root });
+      const reloaded = await probeChanges(sessionId, target.value);
       const shown = reloaded ? [] : onScreenFiles();
       for (const file of shown) {
         if (store.diffOf(diffKeyOf(file.path))?.error) requestFileDiff(file, true);
@@ -338,7 +340,7 @@ async function runProbe(): Promise<void> {
       const onWorktree = scope.value === 'uncommitted' || scope.value === 'unstaged';
       const onScreen = onWorktree ? shown.filter((file) => file.status !== 'deleted') : [];
       if (onScreen.length > 0) {
-        const changed = new Set(await probeFileChanges(sessionId, onScreen.map((file) => file.path), { root: props.root }));
+        const changed = new Set(await probeFileChanges(sessionId, onScreen.map((file) => file.path), target.value));
         for (const file of onScreen) {
           if (changed.has(file.path)) requestFileDiff(file, true);
         }
@@ -372,7 +374,7 @@ function onVisibilityChange(): void {
 function requestFileDiff(file: ChangeFileSummary, force = false): void {
   if (!props.sessionId) return;
   void loadChangeDiff(props.sessionId, file.path, {
-    root: props.root,
+    ...target.value,
     cwd: props.cwd,
     sourcePath: file.sourcePath,
     originalPath: file.originalPath,
@@ -518,7 +520,7 @@ function onSelectBase(ref: string): void {
 }
 
 async function checkBaseRef(ref: string): Promise<BaseCheck> {
-  return props.sessionId ? checkBase(props.sessionId, ref, { root: props.root }) : 'failed';
+  return props.sessionId ? checkBase(props.sessionId, ref, target.value) : 'failed';
 }
 
 const missingBase = computed(() => (scope.value === 'branch' ? view.value?.missingBase ?? null : null));
@@ -701,7 +703,7 @@ async function onRefresh(): Promise<void> {
   if (!props.sessionId) return;
   const key = viewKey.value;
   refreshRequested.value = true;
-  const done = await refreshChanges(props.sessionId, { root: props.root });
+  const done = await refreshChanges(props.sessionId, target.value);
   refreshRequested.value = false;
   if (!done) return;
   await nextTick();

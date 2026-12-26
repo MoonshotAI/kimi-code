@@ -720,7 +720,7 @@ describe('large, missing and unreadable files', () => {
   it('opens files outside the project by their full path', async () => {
     work.outside.set('/work/shared/lib.ts', { content: 'shared', mime: 'text/plain' });
     work.outside.set('/home/dev/notes.txt', { content: 'home', mime: 'text/plain' });
-    await open('../shared/./lib.ts');
+    await open('/work/shared/./lib.ts');
     expect(sourceLines()).toEqual(['shared']);
     expect(reads()).toEqual([]);
     cleanup();
@@ -1132,7 +1132,7 @@ describe('the plan above the message box', () => {
     const mention = screen.getByRole('button', { name: 'src/main.ts' });
     expect(mention.title).toBe('/work/app/src/main.ts');
     await click(mention);
-    expect(openFile.mock.calls).toEqual([[{ path: 'src/main.ts', assumed: true }]]);
+    expect(openFile.mock.calls).toEqual([[{ path: '/work/app/src/main.ts', assumed: true }]]);
     expect(screen.queryByText('/work/plans/refactor.md')).toBeNull();
   });
 

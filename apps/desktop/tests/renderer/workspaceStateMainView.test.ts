@@ -9,7 +9,8 @@ import {
   setKimiClientDeps, initClientApi, resetClientApi, getClientApi,
 } from '../../src/renderer/client/client';
 import { checkOperationFailures, createFakeKimiWebApi, createWorkspaceRig } from '../../src/renderer/client/testing';
-import { useExtensionsNavigation, useWorkspaceViews } from '../../src/renderer/client/composables';
+import { useExtensionsNavigation, useProjectsNavigation, useWorkspaceViews } from '../../src/renderer/client/composables';
+import appSource from '../../src/renderer/App.vue?raw';
 
 
 beforeEach(() => {
@@ -799,5 +800,161 @@ describe('extensions main view', () => {
     closeExtensions();
     expect(sessionShellStore().mainView).toBe('chat');
     expect(url.path()).toBe('/sessions/s1');
+  });
+});
+
+describe('Tower Projects main view', () => {
+  it('opens at /projects and closes back to the chat that was open', () => {
+    const { url } = createState({ initialPath: '/sessions/s1', sessions: [pooledSession('s1')], activeSessionId: 's1' });
+    const { openProjects, closeProjects } = useProjectsNavigation();
+
+    closeProjects();
+    expect(url.added()).toBe(0);
+    openProjects();
+    expect(sessionShellStore().mainView).toBe('projects');
+    expect(url.path()).toBe('/projects');
+
+    closeProjects();
+    expect(sessionShellStore().mainView).toBe('chat');
+    expect(sessionsStore().activeSessionId).toBe('s1');
+    expect(url.path()).toBe('/sessions/s1');
+  });
+
+  it('is still there after a restart, with the last session behind it', async () => {
+    const { url, ws } = createState({ initialPath: '/projects', sessions: [pooledSession('s1')] });
+    await ws.load();
+    expect(sessionShellStore().mainView).toBe('projects');
+    expect(sessionsStore().activeSessionId).toBe('s1');
+    expect(url.path()).toBe('/projects');
+    expect(url.added()).toBe(0);
+  });
+
+  it('takes the place of Extensions and the other way round; closing one never uncovers the other', () => {
+    const { url } = createState({ initialPath: '/sessions/s1', sessions: [pooledSession('s1')], activeSessionId: 's1' });
+    const { openExtensions, closeExtensions } = useExtensionsNavigation();
+    const { openProjects, closeProjects } = useProjectsNavigation();
+
+    openExtensions();
+    openProjects();
+    expect(sessionShellStore().mainView).toBe('projects');
+    closeExtensions();
+    expect(sessionShellStore().mainView).toBe('projects');
+    closeProjects();
+    expect(sessionShellStore().mainView).toBe('chat');
+
+    openProjects();
+    openExtensions();
+    closeProjects();
+    expect(sessionShellStore().mainView).toBe('extensions');
+    expect(url.path()).toBe('/extensions');
+  });
+
+  it('gives way to the chat of the project that is chosen, also when that chat was open behind it, or to a link to a session', async () => {
+    const { url, ws } = await createBoundState({
+      initialPath: '/sessions/s1', sessions: [pooledSession('s1'), pooledSession('s2')], activeSessionId: 's1',
+    });
+    const { openProjects } = useProjectsNavigation();
+    for (const id of ['s1', 's2', 's1']) {
+      openProjects();
+      await ws.selectSession(id);
+      expect(sessionShellStore().mainView).toBe('chat');
+      expect(url.path()).toBe(`/sessions/${id}`);
+    }
+    openProjects();
+    await ws.sessionRouter().push('/sessions/s2');
+    expect(sessionShellStore().mainView).toBe('chat');
+    expect(sessionsStore().activeSessionId).toBe('s2');
+  });
+
+  it('is part of back and forward, next to Extensions', async () => {
+    const { ws } = await createBoundState({
+      initialPath: '/sessions/s1', sessions: [pooledSession('s1')], activeSessionId: 's1',
+    });
+    useProjectsNavigation().openProjects();
+    useExtensionsNavigation().openExtensions();
+    await ws.selectSession('s1');
+
+    for (const [step, view] of [
+      [goBack, 'extensions'], [goBack, 'projects'], [goBack, 'chat'], [goForward, 'projects'], [goForward, 'extensions'],
+    ] as const) {
+      await step();
+      await vi.waitFor(() => expect(sessionShellStore().mainView).toBe(view));
+    }
+    expect(sessionsStore().activeSessionId).toBe('s1');
+  });
+
+  it('stays when the project behind it is deleted or archived, and closes to a new session then', () => {
+    const { url } = createState({ initialPath: '/sessions/s1', sessions: [pooledSession('s1')], activeSessionId: 's1' });
+    const { openProjects, closeProjects, clearChatBehindProjects } = useProjectsNavigation();
+    expect(clearChatBehindProjects()).toBe(false);
+    expect(sessionsStore().activeSessionId).toBe('s1');
+
+    openProjects();
+    expect(clearChatBehindProjects()).toBe(true);
+    expect(sessionShellStore().mainView).toBe('projects');
+    expect(url.path()).toBe('/projects');
+    expect(sessionsStore().activeSessionId).toBeUndefined();
+
+    closeProjects();
+    expect(sessionShellStore().mainView).toBe('chat');
+    expect(url.path()).toBe('/');
+  });
+});
+
+describe('one main-area page at a time (Extensions, Tower Projects, sessions)', () => {
+  it('leaving Extensions for a session or a new session shows only the chat', async () => {
+    const { url, ws } = createState({
+      initialPath: '/sessions/s1',
+      sessions: [pooledSession('s1'), pooledSession('s2')],
+      activeSessionId: 's1',
+    });
+    const { openExtensions } = useExtensionsNavigation();
+
+    openExtensions();
+    await ws.selectSession('s2');
+    expect(sessionShellStore().mainView).toBe('chat');
+    expect(url.path()).toBe('/sessions/s2');
+
+    openExtensions();
+    await ws.selectSession('s2');
+    expect(sessionShellStore().mainView).toBe('chat');
+
+    openExtensions();
+    ws.openDraft();
+    expect(sessionShellStore().mainView).toBe('chat');
+    expect(url.path()).toBe('/');
+  });
+
+  it('back and forward go through the Extensions page', async () => {
+    const { url, ws } = await createBoundState({
+      initialPath: '/sessions/s1',
+      sessions: [pooledSession('s1'), pooledSession('s2')],
+      activeSessionId: 's1',
+    });
+    await ws.selectSession('s2');
+    useExtensionsNavigation().openExtensions();
+
+    await goBack();
+    await vi.waitFor(() => expect(sessionShellStore().mainView).toBe('chat'));
+    expect(sessionsStore().activeSessionId).toBe('s2');
+    expect(url.path()).toBe('/sessions/s2');
+
+    await goForward();
+    await vi.waitFor(() => expect(sessionShellStore().mainView).toBe('extensions'));
+  });
+
+  it('App.vue shows each main-area page only for its own main view', () => {
+    const phoneShell = appSource.slice(appSource.indexOf('<MobileAppShell'), appSource.indexOf('</MobileAppShell>'));
+    expect(phoneShell).toContain('<TowerProjectsView');
+    const mainArea = appSource.replace(phoneShell, '');
+    const shownWhen = (tagOrClass: string) => {
+      const start = mainArea.indexOf(tagOrClass);
+      expect(start).toBeGreaterThan(-1);
+      return mainArea.slice(mainArea.lastIndexOf('<', start), mainArea.indexOf('>', start));
+    };
+    expect(shownWhen('<ConversationPane')).toContain("v-show=\"mainView === 'chat'");
+    expect(shownWhen('<SessionAdminView')).toContain("v-show=\"mainView === 'sessionAdmin'");
+    expect(shownWhen('<ExtensionsView')).toContain("v-show=\"mainView === 'extensions'");
+    expect(shownWhen('<TowerProjectsView')).toContain("v-show=\"mainView === 'projects'");
   });
 });

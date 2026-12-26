@@ -2,7 +2,7 @@ import { createDecorator } from '#/_base/di/instantiation';
 import type { IDisposable } from '#/_base/di/lifecycle';
 import type { Event } from '#/_base/event';
 import { Error2, isError2, type Error2Options } from '#/_base/errors/errors';
-import type { ContextMessage } from '#/agent/contextMemory/types';
+import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import type { AgentTaskInfo } from '#/features/task/agent/types';
 import type { FinishReason, LlmTiming } from '@moonshot-ai/core/llm/response';
 import type { ContentPart, Message, ToolCall, ToolDescription as Tool, UserMessage } from '@moonshot-ai/core/llm/message';
@@ -189,6 +189,11 @@ export interface PromptSnapshot {
   readonly result?: TurnResult;
 }
 
+export interface RestoredPrompt {
+  readonly content: readonly ContentPart[];
+  readonly origin?: PromptOrigin;
+}
+
 export interface PromptPayload {
   readonly input: readonly ContentPart[];
   readonly promptId?: string;
@@ -351,6 +356,9 @@ export interface IAgentLoopService extends EffectiveProfileReader {
   flushReminders(): void;
 
   promptSnapshot(id: string): PromptSnapshot | undefined;
+
+  /** A prompt that ran before this agent was last loaded, as it was accepted. */
+  restoredPrompt(id: string): RestoredPrompt | undefined;
 }
 
 export const IAgentLoopService = createDecorator<IAgentLoopService>('agentLoopService');

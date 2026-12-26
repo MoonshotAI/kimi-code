@@ -9,7 +9,11 @@ import {
   ISessionContext,
   ISessionIndex,
   ISessionMediaStore,
+  ISessionMessagingService,
   ISessionSkillCatalog,
+  ISessionThreadsService,
+  MAIN_AGENT_ID,
+  getOrRestoreAgent,
 
   IProjectService,
   ISkillManager,
@@ -18,6 +22,7 @@ import {
   isUserActivatableSkillType,
   reloadOnStale,
   resumeSessionById,
+  type IAgentScopeHandle,
   type ISessionScopeHandle,
   type Scope,
   type SkillEntry,
@@ -40,6 +45,7 @@ import {
   environmentMediaTargets,
   type PromptMediaPreparation,
 } from '../lib/promptMedia';
+import { acceptedPromptOf, isSameActivation, promptIdConflict } from '../lib/promptResend';
 import { requestLog } from '../lib/requestLog';
 import { defineRoute, type GetRouteHost, type PostRouteHost } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
@@ -436,6 +442,18 @@ export function registerSkillsRoutes(app: SkillsRouteHost, core: Scope): void {
   );
 }
 
+function isMainAgent(agentId: string | undefined): boolean {
+  return agentId === undefined || agentId === MAIN_AGENT_ID;
+}
+
+async function targetAgent(session: ISessionScopeHandle, agentId: string | undefined): Promise<IAgentScopeHandle> {
+  if (agentId === undefined || agentId === MAIN_AGENT_ID) return ensureMainAgentHandle(session);
+  const known = (await session.accessor.get(ISessionThreadsService).get(agentId)) !== undefined;
+  const agent = known ? await getOrRestoreAgent(session, agentId) : undefined;
+  if (agent === undefined) throw new Error2(ErrorCodes.AGENT_NOT_FOUND, `agent ${agentId} does not exist`);
+  return agent;
+}
+
 export async function runSkillActivation(
   core: Scope,
   session_id: string,
@@ -449,6 +467,18 @@ export async function runSkillActivation(
   const activateOnce = async (): Promise<unknown> => {
     const resolved = await resolveActivatedSession(core, session_id, context.requestId);
     if ('envelope' in resolved) throw new Error2(ErrorCodes.SESSION_NOT_FOUND, resolved.envelope.msg);
+    const { prompt_id } = body;
+    if (prompt_id !== undefined) {
+      const loop = (await targetAgent(resolved.handle, body.agent_id)).accessor.get(IAgentLoopService);
+      const accepted = acceptedPromptOf(loop, prompt_id);
+      if (accepted !== undefined) {
+        const media = resolved.handle.accessor.get(ISessionMediaStore);
+        const isSent = ({ path, args, attachments = [] }: ActivateSkillRequest) =>
+          isSameActivation(accepted, { skill: { name: skillId, path, args }, attachments }, media);
+        if (!(await isSent(body)) && !(await isSent(request))) throw promptIdConflict(prompt_id);
+        return { activated: true, skill_name: skillId, prompt_id };
+      }
+    }
 
     let preparedMedia: PromptMediaPreparation | undefined;
     try {
@@ -456,8 +486,8 @@ export async function runSkillActivation(
       const attachmentParts: ContentPart[] = [];
       if (attachments.length > 0) {
         if (contentHasPathRefs(attachments)) {
-          const mainAgent = await ensureMainAgentHandle(resolved.handle);
-          if (mainAgent.accessor.get(IAgentEnvironmentBindingService).current.environmentId !== 'local') {
+          const agent = await targetAgent(resolved.handle, body.agent_id);
+          if (agent.accessor.get(IAgentEnvironmentBindingService).current.environmentId !== 'local') {
             throw new Error2(
               ErrorCodes.REQUEST_INVALID,
               'file attachments by server-local path require the local environment',
@@ -487,10 +517,10 @@ export async function runSkillActivation(
           core.accessor.get(IFileService),
         );
         const sessionDir = resolved.handle.accessor.get(ISessionContext).sessionDir;
-        const mainAgent = await ensureMainAgentHandle(resolved.handle);
+        const agent = await targetAgent(resolved.handle, body.agent_id);
         const environmentMedia = environmentMediaTargets(
-          mainAgent.accessor.get(IAgentEnvironmentBindingService).current,
-          mainAgent.accessor.get(IAgentEnvironmentService),
+          agent.accessor.get(IAgentEnvironmentBindingService).current,
+          agent.accessor.get(IAgentEnvironmentService),
         );
         try {
           preparedMedia = await resolvePromptMediaFiles(
@@ -498,7 +528,7 @@ export async function runSkillActivation(
             core.accessor.get(IFileService),
             core.accessor.get(IBootstrapService).cacheDir,
             {
-              providerType: mainAgent.accessor
+              providerType: agent.accessor
                 .get(IAgentLoopService)
                 .getModelProviderType(),
               resolveAttachmentsTarget: environmentMedia.resolveAttachmentsTarget ?? (async () => ({
@@ -514,13 +544,14 @@ export async function runSkillActivation(
         );
         attachmentParts.push(...contentToCoreParts(preparedMedia.content));
       }
-      const mainAgent = await ensureMainAgentHandle(resolved.handle);
+      const agent = await targetAgent(resolved.handle, body.agent_id);
       const promptAttachments =
         preparedMedia !== undefined && preparedMedia.attachments.length > 0
           ? preparedMedia.attachments
           : undefined;
-      const activation = mainAgent.accessor.get(IAgentSkillService);
-      const settlement = watchPromptSettlements(mainAgent.accessor.get(IEventBus));
+      if (!isMainAgent(body.agent_id)) resolved.handle.accessor.get(ISessionMessagingService).resetBounceCounter();
+      const activation = agent.accessor.get(IAgentSkillService);
+      const settlement = watchPromptSettlements(agent.accessor.get(IEventBus));
       const staging = preparedMedia;
       let activated: Awaited<ReturnType<typeof activation.activate>>;
       try {
@@ -529,6 +560,7 @@ export async function runSkillActivation(
           path: body.path,
           args: body.args,
           promptId: promptId,
+          ...(isMainAgent(body.agent_id) ? {} : { delivery: 'queue' as const }),
           clientMetadata: body.metadata === undefined ? undefined : [structuredClone(body.metadata)],
           content: attachmentParts,
           attachments: promptAttachments,

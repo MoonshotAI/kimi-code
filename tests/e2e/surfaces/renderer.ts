@@ -62,6 +62,18 @@ import {
   type PictureColor,
   type PlanModeState,
   type WorktreeRecovery,
+  type DialogPicture,
+  type ProjectFileRow,
+  type ProjectRole,
+  type ProjectSettings,
+  type ProjectDeletion,
+  type RoleChange,
+  type ProjectWorktreeRow,
+  type ScriptReview,
+  type InterfaceLanguage,
+  type ThreadAnswerPlace,
+  type ThreadExpectation,
+  type ThreadStatus,
   type ToolExpectation,
   type ToolName,
   type ToolStatus,
@@ -141,6 +153,18 @@ const FORK_FROM_HERE = 'Fork from here';
 const DELETE_SESSION = 'Delete session';
 const PERMANENTLY_DELETE = 'Permanently delete';
 const DETAIL_PANEL = 'Detail panel';
+const PROJECT_LINE = '.act, .pm, .u-forward';
+export const OUTSIDE_THREADS = ':not([data-thread-view] *)';
+const THREAD_STATUS: Readonly<Record<string, ThreadStatus>> = {
+  'Waiting on you': 'waiting on you',
+  Working: 'working',
+  Idle: 'idle',
+  Done: 'done',
+  'Couldn’t finish': 'failed',
+  Stopped: 'stopped',
+  Interrupted: 'interrupted',
+  'Waiting to start': 'queued',
+};
 const STOP_TASK = 'stop';
 const RENDERER_TASK_STATUS: { readonly [S in TaskStatus]: string } = { running: 'running', done: 'Done', failed: 'Failed', stopped: 'Stopped' };
 const TASKS_PILL = /^(?:Bash|Background tasks)\b/;
@@ -184,7 +208,7 @@ const NO_UNCOMMITTED_FILES = /There are no uncommitted (?:files|or unpushed chan
 const UNRECOVERABLE = 'cannot be recovered after deletion.';
 const ALSO_DELETE_BRANCH = /^Also delete (?:the )?local branch/;
 const DELETION_FAILED = 'Deletion failed';
-const ARCHIVED_SETTINGS = 'Archived Sessions';
+const ARCHIVED_SETTINGS = 'Archived';
 const AGENT_SETTINGS = 'Agent & Sessions';
 const GLOBAL_INSTRUCTIONS = 'Global AGENTS.md';
 const SUBAGENT_MODELS = 'Available models';
@@ -689,6 +713,10 @@ export function allRatingRowsVisible(view: ConversationView | undefined): boolea
     view.last?.position === view.count && view.last.size === view.count;
 }
 
+function escaped(text: string): string {
+  return text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+}
+
 function attributesOf(rows: Locator, name: string): Promise<(string | null)[]> {
   return rows.evaluateAll((elements, attribute) => elements.map((element) => element.getAttribute(attribute)), name);
 }
@@ -713,7 +741,7 @@ export async function readSidebar(sidebar: Locator): Promise<SessionRowReading[]
     (sidebars, selectors) => {
       if (sidebars.length === 0) return undefined;
       return sidebars.flatMap((element) =>
-        [...element.querySelectorAll(`[${selectors.id}]`)].map((row) => ({
+        [...element.querySelectorAll(`[${selectors.id}]:not([data-project-id])`)].map((row) => ({
           id: row.getAttribute(selectors.id) ?? '',
           ...(row.classList.contains('on') ? { active: true } : {}),
           title: row.querySelector(selectors.title)?.classList.contains(selectors.untitled) === true
@@ -747,6 +775,7 @@ interface BackgroundReports {
 }
 
 export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>, 'stopServer' | 'startServer'> {
+  dialogPictures: DialogPicture[] | undefined;
   private readonly page: Page;
   private readonly workspace: string;
   private readonly menus: MenuPage;
@@ -3003,7 +3032,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (await this.interruptButton().isVisible()) return false;
     if (await this.queueShown()) return false;
     if (await this.turnAwaitsWorktree()) return false;
-    return this.composer().isVisible();
+    return (await this.composer().isVisible()) || (await this.expandedThread().isVisible());
   }
 
   private async turnAwaitsWorktree(): Promise<boolean> {
@@ -5189,7 +5218,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   }
 
   private composer(): Locator {
-    return this.page.getByRole('combobox', { name: 'Message input' });
+    return this.page.getByRole('combobox', { name: 'Message input' }).and(this.page.locator(OUTSIDE_THREADS));
   }
 
   private sidebar(): Locator {
@@ -5212,7 +5241,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   }
 
   private interruptButton(): Locator {
-    return this.page.getByRole('button', { name: INTERRUPT });
+    return this.page.getByRole('button', { name: INTERRUPT }).and(this.page.locator(OUTSIDE_THREADS));
   }
 
   private approveButton(): Locator {
@@ -5414,6 +5443,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   private conversation(): Locator {
     return this.page
       .locator(LIST)
+      .and(this.page.locator(OUTSIDE_THREADS))
       .filter({ has: this.page.getByRole('button', { name: 'Copy', exact: true }) })
       .first();
   }
@@ -6376,6 +6406,864 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
 
   private backgroundNotices(): Locator {
     return this.conversation().locator(STATE).filter({ hasText: BACKGROUND_NOTICE });
+  }
+
+  async startProject(name: string): Promise<void> {
+    const verb = 'startProject()';
+    if ((await this.kimiProjectRow(name).count()) > 0) throw new Error(`${verb} found the project ${JSON.stringify(name)} already in the sidebar.\n${await this.describe()}`);
+    await this.press(verb, 'New Tower Project', this.sidebar().getByRole('button', { name: 'New Tower Project', exact: true }).first());
+    const dialog = this.page.getByRole('dialog', { name: 'New Tower Project', exact: true });
+    const create = dialog.getByRole('button', { name: 'Create', exact: true });
+    await this.wait('the New Tower Project dialog', async () => ((await create.isVisible()) ? true : undefined));
+    if (await create.isEnabled()) throw new Error(`${verb} could create a project without a name.\n${await this.describe()}`);
+    await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(name, { timeout: TIMEOUTS.wait });
+    await this.pictureDialog('新建项目对话框');
+    await this.press(verb, 'Create', create);
+    await this.wait(`the project ${JSON.stringify(name)} to open with its welcome message`, async () =>
+      !(await dialog.isVisible()) && (await this.projectIsOpen(name)) && (await this.conversation().getByText('What should we work on first?').isVisible()) ? true : undefined,
+    );
+  }
+
+  async openProject(name: string): Promise<void> {
+    const verb = 'openProject()';
+    const row = this.kimiProjectRow(name);
+    if ((await row.count()) !== 1) throw new Error(`${verb} needs one project named ${JSON.stringify(name)} in the sidebar.\n${await this.describe()}`);
+    await this.press(verb, name, row);
+    await this.wait(`the project ${JSON.stringify(name)} to open`, async () => ((await this.projectIsOpen(name)) ? true : undefined));
+  }
+
+  async expectThreads(threads: readonly ThreadExpectation[], control?: Control<readonly ThreadExpectation[]>): Promise<void> {
+    const verb = 'expectThreads()';
+    await this.showThreadList(verb);
+    const rows = (list: readonly ThreadExpectation[]): string[] => list.map(({ title, status }) => `${title}: ${status}`).toSorted();
+    const wanted = rows(threads);
+    await observe('the sub-sessions in the list', {
+      read: async () => (await this.listedThreads()).toSorted(),
+      matches: (shown) => sameRows(shown, wanted),
+      alternative: control && ((shown) => sameRows(shown, rows(control.against))),
+      difference: async (shown) => `The Sub-sessions tab lists ${JSON.stringify(shown)} instead of ${JSON.stringify(wanted)}.\n${await this.describe()}`,
+      timeoutMs: TIMEOUTS.server,
+    });
+  }
+
+  async sendInThread(title: string, text: string, reply: string): Promise<void> {
+    const verb = 'sendInThread()';
+    const view = await this.openThreadView(verb, title);
+    const input = view.locator('[contenteditable="true"]').first();
+    await input.click({ timeout: TIMEOUTS.wait });
+    await this.page.keyboard.type(text);
+    await this.wait(`the message to be ready in the thread ${title}`, async () => ((await view.getByRole('button', { name: SEND, exact: true, disabled: false }).isVisible()) ? true : undefined));
+    await this.page.keyboard.press('Enter');
+    await this.wait(`the thread ${title} to answer ${JSON.stringify(reply)}`, async () =>
+      (await view.getByText(reply, { exact: false }).first().isVisible()) && !(await view.getByRole('button', { name: INTERRUPT }).isVisible()) ? true : undefined,
+    );
+  }
+
+  async answerThread(title: string, option: string, from: ThreadAnswerPlace): Promise<void> {
+    const verb = 'answerThread()';
+    if (from === 'thread') {
+      const card = this.projectQuestionCard(await this.openThreadView(verb, title));
+      await this.press(verb, option, this.questionOption(card, option));
+      await this.wait(`the question of ${title} to close`, async () => ((await this.questionOption(card, option).count()) === 0 ? true : undefined));
+      return;
+    }
+    await this.showThreadList(verb);
+    const dock = this.page.locator('.project-dock');
+    const card = this.projectQuestionCard(dock).filter({ has: this.page.getByRole('button', { name: title, exact: true }) });
+    await this.wait('a question in the project chat', async () => ((await dock.locator('.qs').isVisible()) ? true : undefined));
+    const folded = dock.locator('.qs-closed');
+    if (await folded.isVisible()) await this.press(verb, 'the folded question', folded);
+    const next = dock.getByRole('button', { name: 'Next sub-session that asks', exact: true });
+    while (!(await card.isVisible()) && (await next.isVisible()) && (await next.isEnabled())) await this.press(verb, 'Next sub-session that asks', next);
+    await this.press(verb, option, this.questionOption(card, option));
+    await this.wait(`the question of ${title} to leave the project chat`, async () => ((await this.questionOption(card, option).count()) === 0 ? true : undefined));
+  }
+
+  async expectProjectLine(text: string, control?: Control<string>): Promise<void> {
+    const shows = (lines: readonly string[], wanted: string): boolean => lines.some((line) => line.includes(wanted));
+    await observe(`the project chat to show the line ${JSON.stringify(text)}`, {
+      read: () => this.projectLines(),
+      matches: (lines) => shows(lines, text),
+      alternative: control && ((lines) => shows(lines, control.against)),
+      difference: async (lines) => `expectProjectLine() wanted the line ${JSON.stringify(text)}, but the project chat has the lines ${JSON.stringify(lines)}.\n${await this.describe()}`,
+      timeoutMs: TIMEOUTS.server,
+    });
+  }
+
+  async followProjectLine(text: string, thread: string): Promise<void> {
+    const verb = 'followProjectLine()';
+    const line = this.conversation().locator(PROJECT_LINE).filter({ hasText: text }).last();
+    while ((await line.count()) === 0) {
+      const view = await this.steadyView('the project chat to stop moving');
+      if ((await line.count()) > 0) break;
+      if (view.earlier === 'none' && view.first?.position === 1) throw new Error(`${verb} found no line with ${JSON.stringify(text)}, also after scrolling up to the start. Lines: ${JSON.stringify(await this.projectLines())}\n${await this.describe()}`);
+      await this.wheel(verb, -1);
+    }
+    await this.press(verb, thread, line.getByRole('button', { name: thread, exact: true }).first());
+    await this.wait(`the thread ${thread} to open`, async () => ((await this.threadView(thread).isVisible()) ? true : undefined));
+  }
+
+  async continueThreads(): Promise<void> {
+    const verb = 'continueThreads()';
+    const button = this.page.locator('.project-dock').getByRole('button', { name: 'Continue all', exact: true });
+    await this.wait('the notice about interrupted threads', async () => ((await button.isVisible()) ? true : undefined));
+    await this.press(verb, 'Continue all', button);
+    await this.wait('the notice about interrupted threads to close', async () => ((await button.count()) === 0 ? true : undefined));
+  }
+
+  async addProjectFolder(folder: string, how: 'drop' | 'path' = 'path'): Promise<void> {
+    const verb = 'addProjectFolder()';
+    const details = await this.showProjectDetails(verb);
+    if (how === 'drop') {
+      await dropFile(this.page, details.locator('[data-empty="files"]').or(details.getByRole('button', { name: /^Associated Files/ })).first(), folder);
+    } else {
+      await this.press(verb, 'Add to Associated Files', details.getByRole('button', { name: 'Add to Associated Files', exact: true }));
+      await this.press(verb, 'Folder', this.page.getByRole('menuitem', { name: 'Folder', exact: true }));
+      const dialog = this.page.getByRole('dialog', { name: 'Add a folder', exact: true });
+      await this.fill(verb, 'Path', dialog.getByRole('textbox', { name: 'Path', exact: true }), folder);
+      await this.press(verb, 'Add', dialog.getByRole('button', { name: 'Add', exact: true }));
+    }
+    const ask = this.page.getByRole('dialog', { name: 'Let this project read it?' });
+    const listed = details.getByRole('button', { name: new RegExp(`^${escaped(basename(folder))}, `) });
+    const outcome = await this.wait(`the folder ${JSON.stringify(folder)} to be added, or the question whether the project may read it`, async () =>
+      (await ask.isVisible()) ? 'asked' as const : (await listed.isVisible()) ? 'added' as const : undefined,
+    );
+    if (outcome === 'asked') await this.allowFolder(verb, folder, ask);
+    await this.wait(`the folder ${JSON.stringify(folder)} in Associated Files`, async () => ((await listed.isVisible()) ? true : undefined));
+    await this.wait('the hint about dropping files to go away', async () => ((await this.page.locator('.drop-overlay.show').count()) === 0 ? true : undefined));
+  }
+
+  private async allowFolder(verb: string, folder: string, ask: Locator): Promise<void> {
+    const said = await ask.innerText({ timeout: TIMEOUTS.wait });
+    if (!said.includes(`${folder} is outside the project folder.`)) throw new Error(`${verb} was asked to let the project read something else than ${folder}:\n${said}`);
+    await this.pictureDialog('读取文件夹的提问');
+    await this.press(verb, 'Allow', ask.getByRole('button', { name: 'Allow', exact: true }));
+  }
+
+  async expectProjectFiles(files: readonly ProjectFileRow[], control?: Control<readonly ProjectFileRow[]>): Promise<void> {
+    const verb = 'expectProjectFiles()';
+    const details = (await this.showProjectDetails(verb)).getByRole('region', { name: 'Associated Files', exact: true });
+    const rows = (list: readonly ProjectFileRow[]): string[] => list.map(({ name, note }) => `${name}, ${note}`).toSorted();
+    const wanted = rows(files);
+    const modes = details.getByRole('group', { name: 'View', exact: true });
+    if (files.length === 0) {
+      await this.wait('Associated Files to be empty', async () => ((await details.locator('[data-empty="files"]').isVisible()) ? true : undefined));
+      return;
+    }
+    for (const [view, item] of [['Gallery', '.file-tile'], ['List', '.file-row']] as const) {
+      const mode = modes.getByRole('button', { name: view, exact: true });
+      await this.wait('the Associated Files views', async () => ((await mode.isVisible()) ? true : undefined));
+      if ((await mode.getAttribute('aria-pressed')) !== 'true') await this.press(verb, view, mode);
+      await observe(`the ${view} of Associated Files`, {
+        read: async () => (await attributesOf(details.locator(`${item} .dt-main`), 'aria-label')).map(String).toSorted(),
+        matches: (shown) => sameRows(shown, wanted),
+        alternative: control && ((shown) => sameRows(shown, rows(control.against))),
+        difference: async (shown) => `The ${view} of Associated Files shows ${JSON.stringify(shown)} instead of ${JSON.stringify(wanted)}.\n${await this.describe()}`,
+      });
+    }
+  }
+
+  async createRole(role: ProjectRole): Promise<void> {
+    const verb = 'createRole()';
+    const details = await this.showProjectDetails(verb);
+    const row = this.roleRow(details, role.name);
+    if ((await row.count()) > 0) throw new Error(`${verb} found the role ${JSON.stringify(role.name)} already in the list.\n${await this.describe()}`);
+    await this.press(verb, 'Add a role', details.getByRole('button', { name: 'Add a role', exact: true }));
+    await this.press(verb, 'Create it yourself', this.page.getByRole('menuitem', { name: 'Create it yourself', exact: true }));
+    const dialog = this.page.getByRole('dialog', { name: 'New role', exact: true });
+    await this.fill(verb, 'Name', dialog.getByRole('textbox', { name: 'Name', exact: true }), role.name);
+    const look = dialog.getByRole('button', { name: 'Icon and colour', exact: true });
+    await this.press(verb, 'Icon and colour', look);
+    const picker = this.page.getByRole('group', { name: 'Icon and colour', exact: true });
+    await this.press(verb, role.colour, picker.getByRole('button', { name: role.colour, exact: true }));
+    await this.press(verb, role.icon, picker.getByRole('button', { name: role.icon, exact: true }));
+    await this.pictureDialog('图标和颜色选择器');
+    await this.press(verb, 'Icon and colour', look);
+    await this.fill(verb, 'When to use it', dialog.getByRole('textbox', { name: 'When to use it', exact: true }), role.whenToUse);
+    await this.fill(verb, 'Instructions', dialog.getByRole('textbox', { name: 'Instructions', exact: true }), role.instructions);
+    await this.pictureDialog('角色对话框');
+    await this.press(verb, 'Save', dialog.getByRole('button', { name: 'Save', exact: true }));
+    await this.wait(`the role ${JSON.stringify(role.name)} in the list`, async () => (!(await dialog.isVisible()) && (await row.isVisible()) ? true : undefined));
+  }
+
+  async expectRole(role: ProjectRole, control?: Control<ProjectRole>): Promise<void> {
+    const verb = 'expectRole()';
+    const details = await this.showProjectDetails(verb);
+    const row = this.roleRow(details, role.name);
+    await this.wait(`the role ${JSON.stringify(role.name)} in the list`, async () => ((await row.isVisible()) ? true : undefined));
+    await this.press(verb, role.name, row);
+    const dialog = this.page.getByRole('dialog', { name: 'Edit role', exact: true });
+    const text = (name: string): Promise<string> => dialog.getByRole('textbox', { name, exact: true }).inputValue({ timeout: TIMEOUTS.wait });
+    const look = dialog.getByRole('button', { name: 'Icon and colour', exact: true });
+    await this.press(verb, 'Icon and colour', look);
+    const chosen = this.page.getByRole('group', { name: 'Icon and colour', exact: true }).locator('button[aria-pressed="true"]');
+    const same = (shown: ProjectRole, wanted: ProjectRole): boolean => (Object.keys(wanted) as (keyof ProjectRole)[]).every((key) => shown[key] === wanted[key]);
+    try {
+      await observe(`the role ${JSON.stringify(role.name)}`, {
+        read: async (): Promise<ProjectRole> => {
+          const [colour = '', icon = ''] = (await attributesOf(chosen, 'aria-label')).map(String);
+          return { name: await text('Name'), whenToUse: await text('When to use it'), instructions: await text('Instructions'), icon, colour };
+        },
+        matches: (shown) => same(shown, role),
+        alternative: control && ((shown) => same(shown, control.against)),
+        difference: (shown) => `The role dialog shows ${JSON.stringify(shown)} instead of ${JSON.stringify(role)}.`,
+      });
+    } finally {
+      await this.press(verb, 'Icon and colour', look);
+      await this.press(verb, 'Cancel', dialog.getByRole('button', { name: 'Cancel', exact: true }));
+    }
+    await this.wait('the role dialog to close', async () => ((await dialog.count()) === 0 ? true : undefined));
+  }
+
+  async changeRoleByPrompt(name: string, text: string): Promise<void> {
+    const verb = 'changeRoleByPrompt()';
+    if (!(await this.idle())) throw new Error(`${verb} needs an idle product.\n${await this.describe()}`);
+    await this.assertEmptyInput(verb);
+    const details = await this.showProjectDetails(verb);
+    const row = this.roleRow(details, name).locator('xpath=..');
+    if ((await row.count()) !== 1) throw new Error(`${verb} found no role ${JSON.stringify(name)}.\n${await this.describe()}`);
+    await row.hover({ timeout: TIMEOUTS.wait });
+    await this.press(verb, `the menu of ${name}`, row.getByRole('button', { name: 'More', exact: true }));
+    await this.press(verb, 'Change with a prompt', this.page.getByRole('menuitem', { name: 'Change with a prompt', exact: true }));
+    const start = `Change the role ${name}:`;
+    await this.wait(`the message input to begin with ${JSON.stringify(start)}`, async () => ((await this.composerText()) === start ? true : undefined));
+    const before = await this.conversationSize();
+    await this.page.keyboard.type(text);
+    await this.enter(`${start} ${text}`, before);
+  }
+
+  async expectRoleChange(role: string, change: RoleChange, control?: Control<RoleChange>): Promise<void> {
+    const verb = 'expectRoleChange()';
+    const title = `Changed the role ${role}`;
+    await this.expectProjectLine(title);
+    const line = this.conversation().locator('.act').filter({ hasText: title }).last();
+    const toggle = line.locator('.act-toggle');
+    if ((await toggle.getAttribute('aria-expanded', { timeout: TIMEOUTS.wait })) !== 'true') await this.press(verb, title, toggle);
+    const same = (shown: readonly string[], wanted: RoleChange): boolean => sameRows(shown, [wanted.field, 'Before', wanted.before, 'After', wanted.after]);
+    await observe(`what changed in the role ${JSON.stringify(role)}`, {
+      read: async () => {
+        const section = line.locator('.role-change').filter({ has: this.page.locator('.role-change-field').getByText(change.field, { exact: true }) });
+        if ((await section.count()) !== 1) return [];
+        return [change.field, ...(await section.locator('.role-change-grid > *').allInnerTexts()).map((text) => text.trim())];
+      },
+      matches: (shown) => same(shown, change),
+      alternative: control && ((shown) => same(shown, control.against)),
+      difference: async (shown) => `The line ${JSON.stringify(title)} shows ${JSON.stringify(shown)} instead of ${JSON.stringify(change)}.\n${await this.describe()}`,
+    });
+  }
+
+  async writeMemoryNote(file: string, text: string): Promise<void> {
+    const verb = 'writeMemoryNote()';
+    const settings = await this.openProjectSettings(verb, 'Memory');
+    const add = settings.getByRole('button', { name: 'Add a note', exact: true });
+    await this.wait('the memory notes', async () => ((await add.isVisible()) ? true : undefined));
+    const note = settings.getByRole('button').filter({ has: this.page.getByText(file, { exact: true }) }).and(settings.locator('.note'));
+    if ((await note.count()) > 0) {
+      await this.press(verb, file, note);
+      await this.fill(verb, file, settings.getByRole('textbox', { name: file, exact: true }), text);
+    } else {
+      await this.press(verb, 'Add a note', add);
+      await this.fill(verb, 'Name', settings.getByRole('textbox', { name: 'Name', exact: true }), file);
+      await this.fill(verb, 'Note', settings.getByRole('textbox', { name: 'Note', exact: true }), text);
+    }
+    const save = settings.getByRole('button', { name: 'Save', exact: true });
+    await this.pictureDialog('项目设置的 Memory 页');
+    await this.press(verb, 'Save', save);
+    const saved = settings.getByRole('textbox', { name: file, exact: true });
+    await this.wait(`the note ${JSON.stringify(file)} to be saved`, async () =>
+      (await saved.isVisible()) && (await saved.inputValue()) === text && (await save.isDisabled()) ? true : undefined,
+    );
+    await this.closeProjectSettings(verb, settings);
+  }
+
+  async changeProjectSettings(change: ProjectSettings): Promise<void> {
+    const verb = 'changeProjectSettings()';
+    const settings = await this.openProjectSettings(verb, 'General');
+    if (change.name !== undefined) {
+      const box = settings.getByRole('textbox', { name: 'Name', exact: true });
+      await this.fill(verb, 'Name', box, change.name);
+      await box.press('Enter');
+      await this.wait(`the sidebar to show the project as ${JSON.stringify(change.name)}`, async () => ((await this.kimiProjectRow(change.name!).count()) === 1 ? true : undefined));
+    }
+    if (change.goal !== undefined) await this.fill(verb, 'Description', settings.getByRole('textbox', { name: 'Description', exact: true }), change.goal);
+    if (change.threadsAtOnce !== undefined) await this.pickSetting(verb, settings, 'Sub-sessions at once', String(change.threadsAtOnce));
+    if (change.notifyMe !== undefined || change.notifyThreads !== undefined) await this.press(verb, 'Notifications', settings.getByRole('button', { name: 'Notifications', exact: true }));
+    if (change.notifyThreads !== undefined) await this.pickSetting(verb, settings, 'Sub-sessions', change.notifyThreads);
+    if (change.notifyMe !== undefined || change.notifyThreads !== undefined) await this.pictureDialog('项目设置的 Notifications 页');
+    if (change.notifyMe !== undefined) {
+      const notify = settings.getByRole('switch', { name: 'Notify me about this project', exact: true });
+      if ((await notify.getAttribute('aria-checked', { timeout: TIMEOUTS.wait })) !== String(change.notifyMe)) await this.press(verb, 'Notify me about this project', notify);
+      await this.wait('the notification switch to change', async () => ((await notify.getAttribute('aria-checked')) === String(change.notifyMe) ? true : undefined));
+    }
+    await this.closeProjectSettings(verb, settings);
+  }
+
+  async expectProjectSettings(wanted: ProjectSettings, control?: Control<ProjectSettings>): Promise<void> {
+    const verb = 'expectProjectSettings()';
+    const settings = await this.openProjectSettings(verb, 'General');
+    const same = (shown: ProjectSettings, other: ProjectSettings): boolean => (Object.keys(other) as (keyof ProjectSettings)[]).every((key) => shown[key] === other[key]);
+    const notifies = wanted.notifyMe !== undefined || wanted.notifyThreads !== undefined;
+    try {
+      await observe('the project settings', {
+        read: async (): Promise<ProjectSettings> => {
+          await this.press(verb, 'General', settings.getByRole('button', { name: 'General', exact: true }));
+          const limit = (await settings.getByRole('combobox', { name: 'Sub-sessions at once', exact: true }).innerText({ timeout: TIMEOUTS.wait })).trim();
+          const general: ProjectSettings = {
+            name: await settings.getByRole('textbox', { name: 'Name', exact: true }).inputValue({ timeout: TIMEOUTS.wait }),
+            goal: await settings.getByRole('textbox', { name: 'Description', exact: true }).inputValue({ timeout: TIMEOUTS.wait }),
+            threadsAtOnce: limit === 'No limit' ? limit : Number(limit),
+          };
+          await this.pictureOnce('项目设置的 General 页');
+          if (!notifies) return general;
+          await this.press(verb, 'Notifications', settings.getByRole('button', { name: 'Notifications', exact: true }));
+          return {
+            ...general,
+            notifyMe: (await settings.getByRole('switch', { name: 'Notify me about this project', exact: true }).getAttribute('aria-checked', { timeout: TIMEOUTS.wait })) === 'true',
+            notifyThreads: (await settings.getByRole('combobox', { name: 'Sub-sessions', exact: true }).innerText({ timeout: TIMEOUTS.wait })).trim() as ProjectSettings['notifyThreads'],
+          };
+        },
+        matches: (shown) => same(shown, wanted),
+        alternative: control && ((shown) => same(shown, control.against)),
+        difference: (shown) => `Project settings show ${JSON.stringify(shown)} instead of ${JSON.stringify(wanted)}.`,
+      });
+    } finally {
+      await this.closeProjectSettings(verb, settings);
+    }
+  }
+
+  async expectProjects(names: readonly string[], control?: Control<readonly string[]>): Promise<void> {
+    const section = this.sidebar().getByRole('region', { name: 'Tower Projects', exact: true });
+    await observe('the projects in the sidebar', {
+      read: async () => {
+        const shown = (await section.locator('.project-name').allInnerTexts()).map((name) => name.trim());
+        return shown.length === 0 && !(await section.locator('[data-empty="projects"]').isVisible()) ? undefined : shown;
+      },
+      matches: (shown) => sameRows(shown, names),
+      alternative: control && ((shown) => sameRows(shown, control.against)),
+      difference: async (shown) => `The sidebar lists the projects ${JSON.stringify(shown)} instead of ${JSON.stringify(names)}.\n${await this.describe()}`,
+    });
+  }
+
+  async archiveProject(name: string): Promise<void> {
+    const verb = 'archiveProject()';
+    await this.chooseInProjectMenu(verb, name, 'Archive');
+    await this.wait(`the project ${JSON.stringify(name)} to leave the sidebar`, async () => ((await this.kimiProjectRow(name).count()) === 0 ? true : undefined));
+  }
+
+  async deleteProject(name: string, says: ProjectDeletion): Promise<void> {
+    const verb = 'deleteProject()';
+    await this.chooseInProjectMenu(verb, name, 'Delete');
+    const dialog = this.page.getByRole('dialog', { name: `Delete “${name}”?`, exact: true });
+    const remove = dialog.getByRole('button', { name: 'Delete Tower Project', exact: true });
+    await this.wait('the dialog that says what is deleted', async () => ((await remove.isVisible()) && (await remove.isEnabled()) ? true : undefined));
+    const lists = async (title: string): Promise<string[]> =>
+      (await dialog.locator('.lists > div').filter({ has: this.page.getByRole('heading', { name: title, exact: true }) }).getByRole('listitem').allInnerTexts()).map((text) => text.replaceAll(/\s+/g, ' ').trim());
+    const shown: ProjectDeletion = { deleted: await lists('This is deleted'), stays: await lists('This stays') };
+    if (!sameRows(shown.deleted, says.deleted) || !sameRows(shown.stays, says.stays)) {
+      await this.press(verb, 'Cancel', dialog.getByRole('button', { name: 'Cancel', exact: true }));
+      throw new Error(`${verb} read ${JSON.stringify(shown)} in the dialog instead of ${JSON.stringify(says)}, so it cancelled.`);
+    }
+    await this.pictureDialog('删除项目对话框');
+    await this.press(verb, 'Delete Tower Project', remove);
+    await this.wait(`the project ${JSON.stringify(name)} to leave the sidebar`, async () => (!(await dialog.isVisible()) && (await this.kimiProjectRow(name).count()) === 0 ? true : undefined));
+  }
+
+  private roleRow(details: Locator, name: string): Locator {
+    return details.getByRole('button', { name: new RegExp(`^${escaped(name)}, `) });
+  }
+
+  private async pickSetting(verb: string, settings: Locator, name: string, option: string): Promise<void> {
+    const box = settings.getByRole('combobox', { name, exact: true });
+    await this.press(verb, name, box);
+    await this.press(verb, option, this.page.getByRole('option', { name: option, exact: true }));
+    await this.wait(`${name} to show ${option}`, async () => ((await box.innerText({ timeout: TIMEOUTS.wait })).trim() === option ? true : undefined));
+  }
+
+  private async chooseInProjectMenu(verb: string, name: string, item: string): Promise<void> {
+    const row = this.kimiProjectRow(name);
+    if ((await row.count()) !== 1) throw new Error(`${verb} needs one project named ${JSON.stringify(name)} in the sidebar.\n${await this.describe()}`);
+    await row.hover({ timeout: TIMEOUTS.wait });
+    await this.press(verb, `the menu of ${name}`, row.getByRole('button', { name: 'More', exact: true }));
+    const choice = this.page.getByRole('menuitem', { name: item, exact: true });
+    if (item !== 'Tower Project settings') await this.pictureDialog('项目菜单');
+    await this.press(verb, item, choice);
+  }
+
+  private async openProjectSettings(verb: string, tab: 'General' | 'Notifications' | 'Memory' | 'Worktrees'): Promise<Locator> {
+    const current = this.sidebar().getByRole('region', { name: 'Tower Projects', exact: true }).locator('.project-row[aria-current="page"] .project-name');
+    if ((await current.count()) !== 1) throw new Error(`${verb} needs an open project.\n${await this.describe()}`);
+    const name = (await current.innerText({ timeout: TIMEOUTS.wait })).trim();
+    await this.chooseInProjectMenu(verb, name, 'Tower Project settings');
+    const settings = this.page.getByRole('dialog', { name: `Project settings, ${name}`, exact: true });
+    await this.press(verb, tab, settings.getByRole('button', { name: tab, exact: true }));
+    return this.page.getByRole('dialog', { name: /^Project settings, / });
+  }
+
+  private async closeProjectSettings(verb: string, settings: Locator): Promise<void> {
+    await this.press(verb, 'Close', settings.getByRole('button', { name: 'Close', exact: true }));
+    await this.wait('the project settings to close', async () => ((await settings.count()) === 0 ? true : undefined));
+  }
+
+  private async showProjectDetails(verb: string): Promise<Locator> {
+    const panel = await this.showProjectTab(verb, 'Details');
+    await this.wait('the Details view', async () => {
+      if (await panel.getByRole('region', { name: 'Roles', exact: true }).isVisible()) return true;
+      const back = panel.getByRole('button', { name: 'Back to Details', exact: true });
+      if (await back.isVisible()) await this.press(verb, 'Back to Details', back);
+      return undefined;
+    });
+    return panel;
+  }
+
+  async forwardToThread(title: string, text: string): Promise<void> {
+    const verb = 'forwardToThread()';
+    if (!(await this.idle())) throw new Error(`${verb} needs an idle product.\n${await this.describe()}`);
+    await this.assertEmptyInput(verb);
+    const before = await this.conversationSize();
+    await this.press(verb, 'the message input', this.composer());
+    const typed = title.split(' ')[0] ?? title;
+    await this.page.keyboard.type(`@${typed}`);
+    const option = this.page.getByRole('option').and(this.page.locator(SHOWN)).filter({ has: this.page.locator(MENTION_NAME).filter({ hasText: exactly(title) }) });
+    try {
+      await this.wait(`the @ menu to offer the thread ${JSON.stringify(title)}`, async () => ((await option.count()) === 1 ? true : undefined));
+    } catch (cause) {
+      const offered = await this.page.getByRole('option').and(this.page.locator(SHOWN)).allTextContents();
+      throw new Error(`${verb} typed @${typed}, but the @ menu does not offer the thread ${JSON.stringify(title)}. It offers: ${JSON.stringify(offered)}.`, { cause });
+    }
+    await this.pictureDialog('@ 菜单');
+    await this.press(verb, `${title} in the @ menu`, option);
+    await this.wait(`the message input to hold the thread ${JSON.stringify(title)}`, async () => ((await this.composerText()).includes(title) ? true : undefined));
+    await this.page.keyboard.type(text);
+    await this.enter(`${title} ${text}`, before);
+  }
+
+  async queueInThread(title: string, text: string): Promise<void> {
+    const verb = 'queueInThread()';
+    const view = await this.openThreadView(verb, title);
+    if (!(await view.getByRole('button', { name: INTERRUPT }).isVisible())) throw new Error(`${verb} needs the thread ${JSON.stringify(title)} to be working.\n${await this.describe()}`);
+    await view.locator('[contenteditable="true"]').first().click({ timeout: TIMEOUTS.wait });
+    await this.page.keyboard.type(text);
+    await this.page.keyboard.press('ControlOrMeta+Enter');
+    await this.wait(`the message ${JSON.stringify(text)} to wait in the thread ${title}`, async () => ((await this.queuedInThread(view, text).count()) === 1 ? true : undefined));
+  }
+
+  async commandInThread(title: string, command: string): Promise<void> {
+    const verb = 'commandInThread()';
+    const view = await this.openThreadView(verb, title);
+    const input = view.locator('[contenteditable="true"]').first();
+    await input.click({ timeout: TIMEOUTS.wait });
+    const [name = '', ...rest] = command.split(' ');
+    await this.page.keyboard.type(name);
+    const known = view.locator('.slash-item').filter({ has: this.page.locator('.slash-name').filter({ hasText: exactly(name.slice(1)) }) });
+    await this.wait(`the menu of the thread ${title} to offer ${name}`, async () => ((await known.count()) === 1 ? true : undefined));
+    await this.page.keyboard.type(` ${rest.join(' ')}`);
+    await this.page.keyboard.press('Enter');
+    await this.wait(`the command ${JSON.stringify(command)} to leave the message box of ${title}`, async () => ((await input.innerText()).trim() === '' ? true : undefined));
+  }
+
+  async expectThreadCommands(title: string, names: readonly string[], control?: Control<readonly string[]>): Promise<void> {
+    const view = await this.openThreadView('expectThreadCommands()', title);
+    await view.locator('[contenteditable="true"]').first().click({ timeout: TIMEOUTS.wait });
+    await this.page.keyboard.type('/');
+    try {
+      await observe(`the commands in the message box of the thread ${title}`, {
+        read: async () => (await view.locator('.slash-item:not(.is-skill) .slash-name').allInnerTexts()).map((text) => text.trim()),
+        matches: (shown) => sameRows(shown, names),
+        alternative: control && ((shown) => sameRows(shown, control.against)),
+        difference: async (shown) => `The thread ${JSON.stringify(title)} offers the commands ${JSON.stringify(shown)} instead of ${JSON.stringify(names)}.\n${await this.describe()}`,
+      });
+      await this.pictureOnce('thread-commands');
+    } finally {
+      await this.page.keyboard.press('Backspace');
+    }
+  }
+
+  async sendNowInThread(title: string, text: string): Promise<void> {
+    const verb = 'sendNowInThread()';
+    const view = await this.openThreadView(verb, title);
+    const queued = this.queuedInThread(view, text);
+    if ((await queued.count()) !== 1) throw new Error(`${verb} found no waiting message ${JSON.stringify(text)} in the thread ${JSON.stringify(title)}.\n${await this.describe()}`);
+    await queued.hover({ timeout: TIMEOUTS.wait });
+    await this.press(verb, 'Send now', queued.getByRole('button', { name: 'Send now', exact: true }));
+    await this.wait(`the message ${JSON.stringify(text)} to leave the queue`, async () => ((await queued.count()) === 0 ? true : undefined));
+  }
+
+  async expectThreadAt(title: string, text: string): Promise<void> {
+    const view = this.threadView(title);
+    await this.wait(`the thread ${JSON.stringify(title)} to show the message ${JSON.stringify(text)}`, async () =>
+      (await view.isVisible()) && (await this.onScreen(view.locator('.thread-view-scroll'), view.getByText(text).first())) ? true : undefined,
+    );
+  }
+
+  async returnToProjectChat(title: string, text: string): Promise<void> {
+    const verb = 'returnToProjectChat()';
+    const view = this.threadView(title);
+    if (!(await view.isVisible())) throw new Error(`${verb} needs the thread ${JSON.stringify(title)} to be open.\n${await this.describe()}`);
+    const message = view.locator('[data-message-id]').filter({ hasText: text });
+    if ((await message.count()) === 0) throw new Error(`${verb} found no message from the project chat with ${JSON.stringify(text)} in the thread ${JSON.stringify(title)}.\n${await this.describe()}`);
+    await this.press(verb, 'the project chat', message.first().getByRole('button', { name: /^(?:Coordinator|Forwarded from the project chat)$/ }).first());
+    await this.wait(`the project chat to show the message ${JSON.stringify(text)}`, async () =>
+      (await this.onScreen(this.scroller(), this.conversation().getByText(text).first())) ? true : undefined,
+    );
+  }
+
+  private queuedInThread(view: Locator, text: string): Locator {
+    return view.locator('.q-stack > *').filter({ has: this.page.locator('.q-text').filter({ hasText: exactly(text) }) });
+  }
+
+  private async onScreen(area: Locator, item: Locator): Promise<boolean> {
+    if ((await item.count()) === 0) return false;
+    const [frame, box] = [await area.boundingBox(), await item.boundingBox()];
+    return frame !== null && box !== null && box.y < frame.y + frame.height && box.y + box.height > frame.y;
+  }
+
+  async openThread(title: string): Promise<void> {
+    await this.openThreadView('openThread()', title);
+  }
+
+  async expectProjectWorktrees(rows: readonly ProjectWorktreeRow[], control?: Control<readonly ProjectWorktreeRow[]>): Promise<void> {
+    const verb = 'expectProjectWorktrees()';
+    const settings = await this.openProjectSettings(verb, 'Worktrees');
+    const texts = (list: readonly ProjectWorktreeRow[]): string[] => list.map(({ title, status }) => `${title}: ${status}`).toSorted();
+    const wanted = texts(rows);
+    try {
+      await this.wait('the worktrees of the project', async () => ((await settings.getByRole('radiogroup', { name: 'Use worktrees', exact: true }).isVisible()) ? true : undefined));
+      await observe('the worktrees of the project', {
+        read: async () => {
+          const shown: string[] = [];
+          for (const row of await settings.locator('.worktree').all()) {
+            const title = (await row.locator('.ps-title').innerText({ timeout: TIMEOUTS.wait })).trim();
+            shown.push(`${title}: ${(await row.locator('.ps-status').innerText({ timeout: TIMEOUTS.wait })).replaceAll(/\s+/g, ' ').trim()}`);
+          }
+          return shown.toSorted();
+        },
+        matches: (shown) => sameRows(shown, wanted),
+        alternative: control && ((shown) => sameRows(shown, texts(control.against))),
+        difference: async (shown) => `The Worktrees page of the project lists ${JSON.stringify(shown)} instead of ${JSON.stringify(wanted)}.\n${await this.describe()}`,
+      });
+      await this.pictureDialog('项目设置的 Worktrees 页');
+    } finally {
+      await this.closeProjectSettings(verb, settings);
+    }
+  }
+
+  async expectManagedWorktrees(project: string, titles: readonly string[]): Promise<void> {
+    const verb = 'expectManagedWorktrees()';
+    const settings = await this.openSettings(verb, WORKTREE_SETTINGS);
+    try {
+      const section = settings.locator('.wtp-project').filter({ has: this.page.getByText(project, { exact: true }) });
+      const manage = section.getByRole('button', { name: 'Manage in Tower Project', exact: true });
+      await this.wait(`the worktrees of the project ${JSON.stringify(project)}`, async () => ((await manage.isVisible()) ? true : undefined));
+      const shown = await section.innerText({ timeout: TIMEOUTS.wait });
+      await this.pictureDialog('应用设置的 Worktrees 页');
+      const missing = titles.filter((title) => !shown.includes(title));
+      if (missing.length > 0) throw new Error(`${verb} did not find ${JSON.stringify(missing)} under the project ${JSON.stringify(project)}; it shows:\n${shown}`);
+      const others = (await section.getByRole('button').allTextContents()).map((text) => text.trim()).filter((text) => text !== 'Manage in Tower Project');
+      if (others.length > 0) throw new Error(`${verb} found other buttons on worktrees that only the project manages: ${JSON.stringify(others)}.`);
+      const deletable = (await settings.locator(WORKTREE_ROW).allTextContents()).filter((row) => titles.some((title) => row.includes(title)));
+      if (deletable.length > 0) throw new Error(`${verb} found worktrees of the project among those that can be deleted here: ${JSON.stringify(deletable)}.`);
+    } finally {
+      await this.closeSettings(verb, settings);
+    }
+  }
+
+  async markThreadDone(title: string): Promise<void> {
+    const verb = 'markThreadDone()';
+    await this.chooseInThreadMenu(verb, title, 'Mark done');
+    await this.showThreadList(verb);
+    await this.wait(`the thread ${JSON.stringify(title)} to be listed as done`, async () => ((await this.listedThreads()).includes(`${title}: done`) ? true : undefined));
+  }
+
+  async mergeThreads(titles: readonly string[]): Promise<void> {
+    const verb = 'mergeThreads()';
+    const option = 'Add to main on this computer';
+    const box = this.conversation().locator('.wrap-up-box');
+    const plain = box.getByRole('button', { name: option, exact: true });
+    await this.wait(`the project chat to offer ${JSON.stringify(option)}`, async () => ((await plain.isVisible()) ? true : undefined));
+    if (titles.length > 1) {
+      for (const title of titles) await this.press(verb, title, box.locator('.wrap-up-item').filter({ hasText: exactly(title) }));
+    }
+    const answer = titles.length > 1 ? `${option}: ${titles.join(', ')}` : option;
+    await this.press(verb, answer, box.getByRole('button', { name: answer, exact: true, disabled: false }));
+    await this.wait('the question to close', async () => ((await box.count()) === 0 ? true : undefined));
+    await this.waitIdle();
+  }
+
+  async removeProjectWorktree(title: string, files: readonly string[], choice: 'cancel' | 'remove'): Promise<void> {
+    const verb = 'removeProjectWorktree()';
+    const settings = await this.openProjectSettings(verb, 'Worktrees');
+    try {
+      const row = settings.locator('.worktree').filter({ has: this.page.locator('.ps-title').filter({ hasText: exactly(title) }) });
+      await this.wait(`the worktree of ${JSON.stringify(title)}`, async () => ((await row.count()) === 1 ? true : undefined));
+      const menu = row.getByRole('button', { name: 'More', exact: true });
+      await this.press(verb, `the menu of ${title}`, menu);
+      const remove = this.page.getByRole('menuitem', { name: 'Remove…', exact: true });
+      await this.wait('the menu of the worktree', async () => ((await remove.isVisible()) ? true : undefined));
+      if (!(await remove.isEnabled())) {
+        await this.press(verb, `the menu of ${title}, to close it`, menu);
+        throw new Error(`${verb} cannot remove the worktree of ${JSON.stringify(title)}: its thread still uses the folder.`);
+      }
+      await this.press(verb, 'Remove…', remove);
+      const dialog = this.page.getByRole('dialog').filter({ has: this.page.getByText('Remove this worktree?', { exact: true }) }).last();
+      await this.answerLoss(verb, dialog, files, choice === 'cancel' ? 'Cancel' : files.length > 0 ? 'Save copies and remove' : 'Remove');
+      await this.wait(choice === 'cancel' ? 'the worktree to stay in the list' : 'the worktree to leave the list', async () => ((await row.count()) === (choice === 'cancel' ? 1 : 0) ? true : undefined));
+    } finally {
+      await this.closeProjectSettings(verb, settings);
+    }
+  }
+
+  async deleteThread(title: string, files: readonly string[], choice: 'cancel' | 'delete'): Promise<void> {
+    const verb = 'deleteThread()';
+    await this.chooseInThreadMenu(verb, title, 'Delete');
+    await this.answerLoss(verb, this.page.getByRole('dialog', { name: `Delete “${title}”?`, exact: true }), files, choice === 'cancel' ? 'Cancel' : 'Delete');
+    await this.showThreadList(verb);
+    await this.wait(choice === 'cancel' ? 'the thread to stay in the list' : 'the thread to leave the list', async () => ((await this.listedThreads()).some((row) => row.startsWith(`${title}: `)) === (choice === 'cancel') ? true : undefined));
+  }
+
+  async writeSetupScript(text: string): Promise<void> {
+    const verb = 'writeSetupScript()';
+    const settings = await this.openProjectSettings(verb, 'Worktrees');
+    const script = settings.locator('[data-script="setup"]');
+    await this.press(verb, 'the setup script', script.getByRole('button', { name: /^(?:Write a setup script|Edit)/ }));
+    const dialog = this.page.getByRole('dialog', { name: 'Setup script', exact: true });
+    await this.fill(verb, 'Script', dialog.getByRole('textbox', { name: 'Script', exact: true }), text);
+    await this.pictureDialog('准备脚本对话框');
+    await this.press(verb, 'Save', dialog.getByRole('button', { name: 'Save', exact: true }));
+    await this.wait('the setup script to be approved', async () => (!(await dialog.isVisible()) && (await script.getByText('Approved', { exact: true }).isVisible()) ? true : undefined));
+    await this.closeProjectSettings(verb, settings);
+  }
+
+  async expectSetupScript(status: string, control?: Control<string>): Promise<void> {
+    const verb = 'expectSetupScript()';
+    const settings = await this.openProjectSettings(verb, 'Worktrees');
+    try {
+      await observe('the status of the setup script', {
+        read: async () => (await settings.locator('[data-script="setup"] .ps-status').innerText({ timeout: TIMEOUTS.wait })).trim(),
+        matches: (shown) => shown === status,
+        alternative: control && ((shown) => shown === control.against),
+        difference: (shown) => `The setup script is shown as ${JSON.stringify(shown)} instead of ${JSON.stringify(status)}.`,
+      });
+    } finally {
+      await this.closeProjectSettings(verb, settings);
+    }
+  }
+
+  async reviewSetupScript(review: ScriptReview, choice: 'use' | 'keep'): Promise<void> {
+    const verb = 'reviewSetupScript()';
+    const settings = await this.openProjectSettings(verb, 'Worktrees');
+    const script = settings.locator('[data-script="setup"]');
+    const open = script.getByRole('button', { name: 'Review change', exact: true });
+    try {
+      await this.press(verb, 'Review change', open);
+      const dialog = this.page.getByRole('dialog', { name: 'Review the setup script', exact: true });
+      const changes = dialog.getByRole('table', { name: 'Changes', exact: true });
+      await this.wait('the changes of the setup script', async () => ((await changes.isVisible()) ? true : undefined));
+      const lines = async (kind: 'del' | 'add'): Promise<string[]> => (await changes.locator(`.line.is-${kind} > span`).allInnerTexts()).map((line) => line.trim());
+      const shown = { removed: await lines('del'), added: await lines('add') };
+      const said = await dialog.innerText({ timeout: TIMEOUTS.wait });
+      await this.pictureDialog('脚本审阅对话框');
+      if (!sameRows(shown.removed, review.removed) || !sameRows(shown.added, review.added) || !said.includes(review.changedBy)) {
+        await this.page.keyboard.press('Escape');
+        await this.wait('the review to close', async () => ((await dialog.count()) === 0 ? true : undefined));
+        throw new Error(`${verb} wanted ${JSON.stringify(review)}, but the review says:\n${said}`);
+      }
+      const answer = choice === 'use' ? 'Use this version' : 'Keep the old one';
+      await this.press(verb, answer, dialog.getByRole('button', { name: answer, exact: true }));
+      await this.wait('the setup script to be approved', async () => (!(await dialog.isVisible()) && (await script.getByText('Approved', { exact: true }).isVisible()) ? true : undefined));
+    } finally {
+      await this.closeProjectSettings(verb, settings);
+    }
+  }
+
+  private async answerLoss(verb: string, dialog: Locator, files: readonly string[], answer: string): Promise<void> {
+    const button = dialog.getByRole('button', { name: answer, exact: true });
+    const confirm = dialog.getByRole('button', { name: /^(?:Delete|Remove|Save copies and remove)$/ });
+    await this.wait('the dialog to say what would be lost', async () => ((await confirm.isVisible()) && (await confirm.isEnabled()) ? true : undefined));
+    const shown = (await dialog.locator('.files code').allInnerTexts()).map((file) => file.trim());
+    await this.pictureDialog('会丢什么的对话框');
+    if (!sameRows(shown.toSorted(), files.toSorted())) {
+      await this.press(verb, 'Cancel', dialog.getByRole('button', { name: 'Cancel', exact: true }));
+      throw new Error(`${verb} was told about the uncommitted files ${JSON.stringify(shown)} instead of ${JSON.stringify(files)}, so it cancelled.`);
+    }
+    await this.press(verb, answer, button);
+    await this.wait('the dialog to close', async () => ((await dialog.count()) === 0 ? true : undefined));
+  }
+
+  private async chooseInThreadMenu(verb: string, title: string, item: string): Promise<void> {
+    const view = await this.openThreadView(verb, title);
+    await this.press(verb, `the menu of ${title}`, view.locator('.thread-title').getByRole('button', { name: 'More', exact: true }));
+    const choice = this.page.getByRole('menuitem', { name: item, exact: true });
+    await this.pictureDialog('子会话菜单');
+    await this.press(verb, item, choice);
+  }
+
+  async takeOverThreadPage(title: string): Promise<void> {
+    const verb = 'takeOverThreadPage()';
+    const bar = await this.openThreadPage(verb, title);
+    const take = bar.getByRole('button', { name: 'Take over', exact: true });
+    if (!(await take.isVisible())) throw new Error(`${verb} found that the thread ${JSON.stringify(title)} is not in control of its page: ${JSON.stringify(await bar.innerText({ timeout: TIMEOUTS.wait }))}.`);
+    await this.press(verb, 'Take over', take);
+    await this.wait('the page to say that the user is in control', async () => ((await bar.getByText('You are in control.', { exact: true }).isVisible()) ? true : undefined));
+  }
+
+  async handBackThreadPage(title: string): Promise<void> {
+    const verb = 'handBackThreadPage()';
+    const bar = await this.openThreadPage(verb, title);
+    const back = bar.getByRole('button', { name: 'Hand back', exact: true });
+    if (!(await back.isVisible())) throw new Error(`${verb} found that the user is not in control of the page of ${JSON.stringify(title)}: ${JSON.stringify(await bar.innerText({ timeout: TIMEOUTS.wait }))}.`);
+    await this.press(verb, 'Hand back', back);
+    await this.wait('the user to give up control of the page', async () => ((await back.count()) === 0 ? true : undefined));
+  }
+
+  private async openThreadPage(verb: string, title: string): Promise<Locator> {
+    await this.showThreadList(verb);
+    const row = this.page.locator('.thread-row').filter({ has: this.page.locator('.thread-row-title').filter({ hasText: exactly(title) }) });
+    const open = row.getByRole('button', { name: 'Open its browser page', exact: true });
+    try {
+      await this.wait(`the row of ${JSON.stringify(title)} to offer its browser page`, async () => ((await open.isVisible()) ? true : undefined));
+    } catch (cause) {
+      throw new Error(`${verb} found no browser page of the thread ${JSON.stringify(title)}.\n${await this.describe()}`, { cause });
+    }
+    await this.press(verb, 'Open its browser page', open);
+    const bar = this.page.locator(`.thread-bar${SHOWN}`).filter({ hasText: title });
+    await this.wait(`the page of ${JSON.stringify(title)} to come forward`, async () => ((await bar.isVisible()) ? true : undefined));
+    return bar;
+  }
+
+  async switchLanguage(language: InterfaceLanguage): Promise<void> {
+    const verb = 'switchLanguage()';
+    await this.press(verb, 'Settings', this.page.getByRole('button', { name: /^(?:Settings|设置)$/ }).first());
+    const settings = this.page.getByRole('dialog', { name: /^(?:Settings|设置)$/ });
+    await this.press(verb, 'General', settings.getByRole('tab', { name: /^(?:General|通用)$/ }));
+    const choice = settings.locator('.language-row').getByRole('tab', { name: language, exact: true });
+    await this.wait('the language setting', async () => ((await choice.isVisible()) ? true : undefined));
+    if ((await choice.getAttribute('aria-selected')) === 'true') throw new Error(`${verb} found the interface already in ${language}.`);
+    await this.press(verb, language, choice);
+    const close = settings.getByRole('button', { name: language === 'English' ? CLOSE_SETTINGS : '关闭 (Esc)', exact: true });
+    await this.wait(`the settings to be in ${language}`, async () => ((await close.isVisible()) ? true : undefined));
+    await this.press(verb, 'Close', close);
+    await this.wait('the settings to close', async () => ((await settings.count()) === 0 ? true : undefined));
+  }
+
+  async startChineseProject(name: string): Promise<void> {
+    const verb = 'startChineseProject()';
+    const projects = this.page.getByRole('region', { name: 'Tower 项目', exact: true });
+    const create = projects.getByRole('button', { name: '新建 Tower 项目', exact: true }).first();
+    if (!(await create.isVisible())) throw new Error(`${verb} needs the interface in Chinese.\n${await this.describe()}`);
+    await this.press(verb, '新建 Tower 项目', create);
+    const dialog = this.page.getByRole('dialog', { name: '新建 Tower 项目', exact: true });
+    await this.fill(verb, '名称', dialog.getByRole('textbox', { name: '名称', exact: true }), name);
+    await this.press(verb, '创建', dialog.getByRole('button', { name: '创建', exact: true }));
+    await this.wait('the Chinese welcome message', async () => {
+      if (!(await this.page.getByText('我是这个 Tower 项目的协调者').isVisible())) return undefined;
+      return (await this.page.getByText('先从哪里开始？', { exact: true }).isVisible()) ? true : undefined;
+    });
+    await this.press(verb, '详情', this.page.getByRole('button', { name: '详情', exact: true }));
+    await this.wait('the panel with the Chinese labels 子会话, 详情 and 角色', async () =>
+      (await this.page.getByRole('button', { name: '子会话', exact: true }).isVisible()) && (await this.page.getByRole('button', { name: '详情', exact: true }).isVisible()) && (await this.page.getByRole('region', { name: '角色', exact: true }).isVisible()) ? true : undefined,
+    );
+  }
+
+  async expectQueuedInThread(title: string, texts: readonly string[], control?: Control<readonly string[]>): Promise<void> {
+    const view = await this.openThreadView('expectQueuedInThread()', title);
+    await observe(`the messages that wait in the thread ${title}`, {
+      read: async () => (await view.locator('.q-stack .q-text').allInnerTexts()).map((text) => text.trim()),
+      matches: (shown) => sameRows(shown, texts),
+      alternative: control && ((shown) => sameRows(shown, control.against)),
+      difference: async (shown) => `The thread ${JSON.stringify(title)} has the messages ${JSON.stringify(shown)} waiting instead of ${JSON.stringify(texts)}.\n${await this.describe()}`,
+    });
+  }
+
+  private async pictureOnce(name: string): Promise<void> {
+    if (this.dialogPictures?.some((picture) => picture.name === name) !== true) await this.pictureDialog(name);
+  }
+
+  private async pictureDialog(name: string): Promise<void> {
+    if (this.dialogPictures === undefined) return;
+    this.dialogPictures.push({ name, png: await this.page.screenshot({ scale: 'css', caret: 'initial', animations: 'disabled', timeout: TIMEOUTS.wait }) });
+  }
+
+  private kimiProjectRow(name: string): Locator {
+    return this.sidebar().getByRole('region', { name: 'Tower Projects', exact: true }).locator('.project-row').filter({ has: this.page.locator('.project-name').filter({ hasText: exactly(name) }) });
+  }
+
+  private async projectIsOpen(name: string): Promise<boolean> {
+    return (await this.kimiProjectRow(name).getAttribute('aria-current', { timeout: TIMEOUTS.wait }).catch(() => null)) === 'page' && (await this.composer().isVisible());
+  }
+
+  private threadView(title: string): Locator {
+    return this.page.locator('[data-thread-view]').and(this.page.getByRole('region', { name: title, exact: true }));
+  }
+
+  private expandedThread(): Locator {
+    return this.page.locator('[data-thread-view]').filter({ has: this.page.getByRole('button', { name: /^Back to the project chat/ }) });
+  }
+
+  private async showProjectTab(verb: string, name: 'Sub-sessions' | 'Details'): Promise<Locator> {
+    const panel = this.detailPanel();
+    const tab = panel.locator('[aria-pressed]').and(panel.getByRole('button', { name: new RegExp(`^${name}`) }));
+    const details = this.page.getByRole('button', { name: 'Details', exact: true });
+    await this.wait(`${name} in the panel`, async () => {
+      if (!(await tab.isVisible())) {
+        if (await details.isVisible()) await this.press(verb, 'Details', details);
+        return undefined;
+      }
+      if ((await tab.getAttribute('aria-pressed')) === 'true') return true;
+      await this.press(verb, name, tab);
+      return undefined;
+    });
+    return panel;
+  }
+
+  private async showThreadList(verb: string): Promise<void> {
+    const panel = await this.showProjectTab(verb, 'Sub-sessions');
+    const find = panel.getByRole('textbox', { name: 'Search sub-sessions', exact: true });
+    await this.wait('the list of sub-sessions', async () => {
+      if (await find.isVisible()) return true;
+      const back = panel.getByRole('button', { name: 'Back to sub-sessions', exact: true });
+      if (await back.isVisible()) await this.press(verb, 'Back to sub-sessions', back);
+      return undefined;
+    });
+    if ((await find.inputValue({ timeout: TIMEOUTS.wait })) !== '') await find.fill('', { timeout: TIMEOUTS.wait });
+    for (const group of ['Working', 'Idle', 'Done']) {
+      const head = panel.getByRole('region', { name: group, exact: true }).locator('.thread-group-label');
+      const folded = await head.evaluateAll((labels) => labels.length === 1 && labels[0]?.getAttribute('aria-expanded') === 'false');
+      if (folded) await this.press(verb, group, head);
+    }
+  }
+
+  private async listedThreads(): Promise<string[]> {
+    const names = await this.page.locator('[data-thread-row]').evaluateAll((rows) => rows.map((row) => row.getAttribute('aria-label') ?? ''));
+    return names.map((name) => {
+      const [title = '', status = ''] = name.split(', ');
+      return `${title}: ${THREAD_STATUS[status] ?? status}`;
+    });
+  }
+
+  private async openThreadView(verb: string, title: string): Promise<Locator> {
+    const view = this.threadView(title);
+    if (!(await view.isVisible())) {
+      await this.showThreadList(verb);
+      const rows = this.page.locator('[data-thread-row]');
+      const at = (await rows.evaluateAll((all) => all.map((row) => row.getAttribute('aria-label') ?? ''))).findIndex((name) => name.startsWith(`${title}, `));
+      if (at < 0) throw new Error(`${verb} found no thread ${JSON.stringify(title)}; the list shows ${JSON.stringify(await this.listedThreads())}.\n${await this.describe()}`);
+      await this.press(verb, title, rows.nth(at));
+    }
+    await this.wait(`the thread ${title} to open`, async () => ((await view.locator('[contenteditable="true"]').first().isVisible()) ? true : undefined));
+    return view;
+  }
+
+  private projectQuestionCard(area: Locator): Locator {
+    return area.getByRole('region', { name: 'Question from the agent', exact: true });
+  }
+
+  private questionOption(card: Locator, option: string): Locator {
+    return card.locator('.pq-option').filter({ has: this.page.getByText(option, { exact: true }) });
+  }
+
+  private async projectLines(): Promise<string[]> {
+    const texts = await this.conversation().locator(PROJECT_LINE).allInnerTexts();
+    return texts.map((text) => text.replaceAll(/\s+/g, ' ').trim());
   }
 
   private settle(

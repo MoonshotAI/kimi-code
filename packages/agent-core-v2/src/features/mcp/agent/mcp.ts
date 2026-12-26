@@ -1,17 +1,17 @@
-import type { ToolDescription as KosongTool } from '@moonshot-ai/core/llm/message';
 
 import { createDecorator } from "#/_base/di/instantiation";
 import { type IDisposable } from "#/_base/di/lifecycle";
 import type { McpServerEntry } from '#/mcpCore/connection-manager';
 import type { McpOAuthService } from '#/mcpCore/oauth/service';
-import type { MCPClient, MCPToolDefinition } from '#/mcpCore/types';
+import type { MCPClient, MCPTool, MCPToolDefinition } from '#/mcpCore/types';
 
 export interface McpResolvedServer {
   readonly client: MCPClient;
-  readonly tools: readonly KosongTool[];
+  readonly tools: readonly MCPTool[];
   readonly rawTools: readonly MCPToolDefinition[];
   readonly enabledNames: ReadonlySet<string>;
   readonly deferred: boolean;
+  readonly source?: string;
 }
 
 export interface IAgentMcpService {

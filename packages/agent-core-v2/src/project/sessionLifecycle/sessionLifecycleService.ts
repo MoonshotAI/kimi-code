@@ -28,7 +28,7 @@ import { IProjectPermissionRulesService } from '#/agent/permissionRules/projectP
 import { IAgentTaskService } from '#/features/task/agent/task';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IBusinessSystemPromptService } from '#/app/businessSystemPrompt/businessSystemPrompt';
-import { initialVisibility, type ClientKind, type VisibilityClientKind } from '#/app/clientKind/clientKind';
+import { initialVisibility, storedVisibility, type ClientKind, type VisibilityClientKind } from '#/app/clientKind/clientKind';
 import { IConfigService } from '#/app/config/config';
 import type { IEnvironmentService } from '#/app/environment/environment';
 import { IEventService } from '#/app/event/event';
@@ -69,6 +69,7 @@ import {
     IAgentWorkdirMoveService,
     type PreparedWorkdirRelocation,
 } from '#/features/worktree/agent/workdirMove';
+import { agentsInOwnWorktree } from '#/features/project/worktree/threadBinding';
 import { canonicalPath, resolveWorktreeCheckout, worktreesDirFor } from '#/features/worktree/app/worktreeCheckout';
 import {
     sessionWorktreeProperties,
@@ -284,9 +285,12 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       .catch(() => undefined);
     const handle = await this.materializeSession({ ...effective, sessionId }, environment, workdir);
     const clientKind = opts.clientKind ?? this.bootstrap.clientKind;
-    const visibility = initialVisibility(clientKind);
+    const visibility = storedVisibility({
+      visibility: initialVisibility(clientKind),
+      kimiProjectId: opts.kimiProjectId,
+    });
     try {
-      await this.addProjectVisibleClient(clientKind);
+      await this.addProjectVisibleClient(clientKind, opts.kimiProjectId !== undefined);
       if (environment !== undefined) {
         await handle.accessor.get(ISessionMetadata).update(
           environment.environmentId === LOCAL_ENVIRONMENT_ID
@@ -296,6 +300,12 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
                 environmentCwd: environment.cwd,
                 cwd: workDir,
               },
+          { touchUpdatedAt: false },
+        );
+      }
+      if (opts.kimiProjectId !== undefined) {
+        await handle.accessor.get(ISessionMetadata).update(
+          { kimiProjectId: opts.kimiProjectId },
           { touchUpdatedAt: false },
         );
       }
@@ -313,8 +323,12 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
               environmentCwd: environment?.cwd,
             })
           : undefined;
-      const defaultPlanMode = this.config.get<boolean>(DEFAULT_PLAN_MODE_SECTION) === true;
-      const defaultSwarmMode = parseBooleanEnv(this.bootstrap.getEnv(SWARM_MODE_ENV)) === true;
+      const defaultPlanMode =
+        opts.kimiProjectId === undefined &&
+        this.config.get<boolean>(DEFAULT_PLAN_MODE_SECTION) === true;
+      const defaultSwarmMode =
+        opts.kimiProjectId === undefined &&
+        parseBooleanEnv(this.bootstrap.getEnv(SWARM_MODE_ENV)) === true;
       if (defaultPlanMode || defaultSwarmMode) {
         const mainAgent = main ?? (await ensureMainAgent(handle));
         const mainHandle = agents.handleOf(mainAgent.agentId);
@@ -489,10 +503,12 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
           pendingBaseline: relocation.pendingBaseline,
         });
       }
+      const { agents: agentMetas } = await input.oldHandle.accessor.get(ISessionMetadata).read();
+      const inOwnWorktree = agentsInOwnWorktree(agentMetas);
       const liveAgentIds = new Set<string>();
       for (const agent of agents.list()) {
         liveAgentIds.add(agent.agentId);
-        if (agent.agentId === MAIN_AGENT_ID) continue;
+        if (agent.agentId === MAIN_AGENT_ID || inOwnWorktree.has(agent.agentId)) continue;
         const subHandle = agents.handleOf(agent.agentId);
         if (subHandle !== undefined) {
           await subHandle.accessor
@@ -507,7 +523,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         }
       }
       for (const agentId of Object.keys(input.oldMeta.agents ?? {})) {
-        if (agentId === MAIN_AGENT_ID || liveAgentIds.has(agentId)) continue;
+        if (agentId === MAIN_AGENT_ID || liveAgentIds.has(agentId) || inOwnWorktree.has(agentId)) continue;
         await this.appendColdAgentLocalBinding(input.sessionId, agentId, {
           cwd: input.nextEnvironmentCwd,
         });
@@ -695,6 +711,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         lastTurnReason: restoredMeta.lastTurnReason,
         clientKind: restoredMeta.clientKind,
         visibility: restoredMeta.visibility,
+        kimiProjectId: restoredMeta.kimiProjectId,
       }),
     );
     await this.appendSessionIndexEntry(sessionId, oldWorkDir, restoredMeta.clientKind, restoredMeta.visibility);
@@ -713,7 +730,9 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       },
     });
     const agentIds = new Set<string>([MAIN_AGENT_ID, ...Object.keys(oldMeta.agents ?? {})]);
+    const inOwnWorktree = agentsInOwnWorktree(oldMeta.agents);
     for (const agentId of agentIds) {
+      if (agentId !== MAIN_AGENT_ID && inOwnWorktree.has(agentId)) continue;
       await this.appendColdAgentLocalBinding(
         sessionId,
         agentId,
@@ -1019,7 +1038,9 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     }
   }
 
-  private async addProjectVisibleClient(clientKind: ClientKind | undefined): Promise<void> {
+  private async addProjectVisibleClient(clientKind: ClientKind | undefined, projectChat: boolean): Promise<void> {
+    // A project chat leaves the folder as it is, except one of an ACP client, where nobody would see the chat.
+    if (projectChat && (await this.projects.get(this.workspaceId))?.clientKind !== 'acp') return;
     await this.projects.addVisibleClients(this.workspaceId, initialVisibility(clientKind));
   }
 
@@ -1176,6 +1197,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       disabledMcpSources: opts?.disabledMcpSources,
     }, environment, await this.openWorkdir(environment, workDir, environment?.environmentId !== LOCAL_ENVIRONMENT_ID));
     try {
+      await handle.accessor.get(ISessionMetadata).ready;
       await handle.accessor.get(ISessionSnapshotService).initializeOnce(
         'organizationInstructions',
         async () => null,
@@ -1516,7 +1538,10 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       }
       const hostCwd = sourceHandle?.accessor.get(ISessionContext).cwd ?? sourceMeta?.cwd ?? this.projectContext.cwd;
       const clientKind = opts.clientKind ?? this.bootstrap.clientKind;
-      const visibility = initialVisibility(clientKind);
+      const visibility = storedVisibility({
+        visibility: initialVisibility(clientKind),
+        kimiProjectId: sourceMeta?.kimiProjectId,
+      });
       const meta: SessionMeta = {
         id: targetId,
         version: SESSION_META_VERSION,
@@ -1537,13 +1562,14 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         lastTurnReason: turnSlice === undefined ? sourceMeta?.lastTurnReason : turnSlice.lastTurnReason,
         clientKind,
         visibility,
+        kimiProjectId: sourceMeta?.kimiProjectId,
       };
       await this.docs.set(
         sessionScopeOf(this.handlerScope, targetId),
         'state.json',
         encodeSessionMeta(meta),
       );
-      await this.addProjectVisibleClient(clientKind);
+      await this.addProjectVisibleClient(clientKind, meta.kimiProjectId !== undefined);
       this.indexMirror.record(
         buildSessionSummary({
           id: targetId,
@@ -1561,6 +1587,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
           lastTurnReason: meta.lastTurnReason,
           clientKind: meta.clientKind,
           visibility: meta.visibility,
+          kimiProjectId: meta.kimiProjectId,
         }),
       );
       await this.appendSessionIndexEntry(

@@ -17,6 +17,7 @@ const props = defineProps<{
   change: TurnFileChange;
   daemonTurnId?: number;
   sessionId?: string;
+  agentId?: string;
   cwd?: string;
 }>();
 
@@ -54,8 +55,8 @@ onActivated(() => {
 });
 
 watch(
-  () => [props.daemonTurnId, props.change, props.sessionId, reloadSeq.value] as const,
-  async ([turnId, change, sessionId], _previous, onCleanup) => {
+  () => [props.daemonTurnId, props.change, props.sessionId, reloadSeq.value, props.agentId] as const,
+  async ([turnId, change, sessionId, , agentId], _previous, onCleanup) => {
     needsReload = false;
     let active = true;
     let worker: Worker | undefined;
@@ -79,10 +80,11 @@ watch(
       return;
     }
     loading.value = true;
+    const owner = agentId === undefined ? [sessionId] as const : [sessionId, agentId] as const;
     try {
       const [start, end] = await Promise.all([
-        fetchTurnFileContent(turnId, change.path, 'start', sessionId),
-        fetchTurnFileContent(turnId, change.path, 'end', sessionId),
+        fetchTurnFileContent(turnId, change.path, 'start', ...owner),
+        fetchTurnFileContent(turnId, change.path, 'end', ...owner),
       ]);
       if (!active) return;
       if (start === undefined || end === undefined) {

@@ -43,10 +43,15 @@ import ModelSelectMenu from './ModelSelectMenu.vue';
 import ModelSelectSheet from './ModelSelectSheet.vue';
 import { clampModelMenuMaxHeight } from './modelMenuLayout';
 import ComposerContextUsage from './ComposerContextUsage.vue';
+import type { ComposerMode } from './ComposerAddMenu.vue';
+import type { ComposerThreadState } from './composerThread';
 import { clampToolbarPopupToViewport, cssPx } from './toolbarPopup';
 
 const props = defineProps<{
   isSideChat: boolean;
+  thread?: ComposerThreadState;
+  modes?: readonly ComposerMode[];
+  permissionModes?: readonly PermissionMode[];
   hasUpload: boolean;
   hideContext?: boolean;
   hostSetupId?: string;
@@ -66,6 +71,8 @@ const emit = defineEmits<{
   login: [];
   interrupt: [];
   send: [];
+  selectPermission: [mode: PermissionMode];
+  selectModel: [modelId: string, thinking: ThinkingLevel | undefined];
 }>();
 
 const { t, locale } = useI18n();
@@ -84,8 +91,10 @@ const { pluginDevMode, togglePluginDevMode } = useUiPlugins();
 
 const towerEnabled = computed(() => experimentalFlags.value['tower'] === true);
 const uiPluginsEnabled = computed(() => experimentalFlags.value['ui_plugins'] === true);
-const swarmOn = computed(() => swarmMode.value === true);
-const towerOn = computed(() => towerMode.value === true);
+const attachOnly = computed(() => props.isSideChat || props.thread !== undefined);
+const offersMode = (mode: ComposerMode): boolean => props.modes === undefined || props.modes.includes(mode);
+const swarmOn = computed(() => swarmMode.value === true && offersMode('swarm'));
+const towerOn = computed(() => towerMode.value === true && offersMode('tower'));
 const pluginDevOn = computed(() => pluginDevMode.value === true);
 const hasModeChips = computed(
   () =>
@@ -250,10 +259,12 @@ onUnmounted(() => {
   document.removeEventListener('click', onDocClick, true);
 });
 
+const activeModelId = computed(() => props.thread?.modelId ?? status.value?.modelId);
+const activeThinking = computed(() => props.thread?.thinking ?? thinking.value);
 const currentModel = computed(() =>
-  models.value?.find((m) => m.id === status.value?.modelId),
+  models.value?.find((m) => m.id === activeModelId.value),
 );
-const thinkingLevel = computed(() => effectiveThinkingLevel(currentModel.value, thinking.value));
+const thinkingLevel = computed(() => effectiveThinkingLevel(currentModel.value, activeThinking.value));
 
 function formatThinkingSuffix(model: AppModel | undefined, level: ThinkingLevel): string {
   if (!isThinkingOn(level)) return '';
@@ -269,6 +280,12 @@ const PERM_MODES: { mode: PermissionMode; icon: IconName; color: string; labelKe
   { mode: 'yolo', icon: 'shield-question', color: 'var(--color-warning)', labelKey: 'status.permissionYolo', descKey: 'status.permissionYoloDesc' },
   { mode: 'auto', icon: 'full-access', color: 'var(--color-danger)', labelKey: 'status.permissionAuto', descKey: 'status.permissionAutoDesc' },
 ];
+const offeredPermModes = computed(() => {
+  const modes = props.permissionModes;
+  const planOffered = props.modes === undefined || props.modes.includes('plan');
+  const options = planOffered ? PERM_MODES : PERM_MODES.map((option) => (option.mode === 'auto' ? { ...option, descKey: 'status.permissionAutoDescNoPlan' } : option));
+  return modes === undefined ? options : options.filter((option) => modes.includes(option.mode));
+});
 
 const menuMeasureRef = ref<HTMLElement | null>(null);
 const permissionDescriptionWidth = ref('');
@@ -371,11 +388,16 @@ onUnmounted(() => {
 });
 
 function choosePermission(mode: PermissionMode): void {
-  setPermission(mode);
+  if (props.thread !== undefined) emit('selectPermission', mode);
+  else setPermission(mode);
   closePermDropdown();
 }
 
-const permInfo = computed(() => PERM_MODES.find((p) => p.mode === status.value?.permission));
+const permissionMode = computed(() => (props.thread !== undefined ? props.thread.permission : status.value?.permission));
+const showsPermission = computed(() =>
+  props.thread !== undefined ? props.thread.permission !== undefined : Boolean(status.value) && !props.isSideChat,
+);
+const permInfo = computed(() => PERM_MODES.find((p) => p.mode === permissionMode.value));
 const permLabel = computed(() => (permInfo.value ? t(permInfo.value.labelKey) : ''));
 const permIcon = computed<IconName>(() => permInfo.value?.icon ?? 'hand');
 
@@ -494,7 +516,7 @@ const providerModelsSnapshot = ref<AppModel[]>([]);
 const webModelMenuMaxHeight = ref(480);
 const modelDropdownRef = ref<InstanceType<typeof ModelSelectMenu> | null>(null);
 trackMenuSurface(dropdownOpen, modelDropdownRef);
-const menuDraftModelId = ref<string | undefined>(status.value?.modelId);
+const menuDraftModelId = ref<string | undefined>(activeModelId.value);
 const menuDraftEffortSegment = ref<string>();
 let menuSelectionPicked = false;
 let menuOpenedSessionId: string | null | undefined;
@@ -511,7 +533,7 @@ const menuDefaultThinkingLevel = computed(() =>
     menuModel.value,
     thinkingLevelForModelSwitch(
       menuModel.value,
-      menuTargetSessionId === sessionId.value ? thinking.value : undefined,
+      menuTargetSessionId === sessionId.value ? activeThinking.value : undefined,
       menuTargetSessionId !== sessionId.value || menuModel.value?.id !== currentModel.value?.id,
     ),
   ),
@@ -528,6 +550,9 @@ const previewingCurrentSession = computed(
 const pillModelLabel = computed(() => {
   if (previewingCurrentSession.value && menuModel.value !== undefined) {
     return menuModel.value.displayName || menuModel.value.model;
+  }
+  if (props.thread !== undefined) {
+    return currentModel.value?.displayName || currentModel.value?.model || activeModelId.value || status.value?.model || '';
   }
   return status.value?.model ?? '';
 });
@@ -597,7 +622,7 @@ function prepareModelMenu(targetSid?: string): void {
     menuTargetSessionId !== null && menuTargetSessionId !== undefined && menuTargetSessionId !== sessionId.value;
   const initialModelId = isBackgroundTarget
     ? sessionsStore().sessions.find((session) => session.id === menuTargetSessionId)?.model
-    : status.value?.modelId;
+    : activeModelId.value;
   const initialModel = catalog.find((model) => model.id === initialModelId);
   menuAnchorModelId = initialModelId;
   menuDraftModelId.value = initialModelId;
@@ -705,6 +730,12 @@ function commitModelMenuDraft(): void {
     menuDraftEffortSegment.value !== undefined && menuThinkingLevel.value !== menuDefaultThinkingLevel.value
       ? menuThinkingLevel.value
       : undefined;
+  if (props.thread !== undefined) {
+    if (menuSelectionPicked || modelId !== activeModelId.value || effort !== undefined) {
+      emit('selectModel', modelId, effort ?? menuThinkingLevel.value);
+    }
+    return;
+  }
   void applyModelMenuDraft(
     { modelId, ...(effort === undefined ? {} : { effort }), picked: menuSelectionPicked },
     {
@@ -806,15 +837,15 @@ onUnmounted(() => {
 
 const nativeMenuHost = useComposerNativeMenuHost();
 const nativeMenuId = `composer-${++composerMenuSequence}`;
-const nativePermissionItems = computed<NativeMenuItem[]>(() => PERM_MODES.map(option => ({
+const nativePermissionItems = computed<NativeMenuItem[]>(() => offeredPermModes.value.map(option => ({
   kind: 'item', id: option.mode, label: t(option.labelKey), description: t(option.descKey), icon: option.icon,
-  selected: option.mode === status.value?.permission,
+  selected: option.mode === permissionMode.value,
   ...(option.mode === 'manual' ? {} : { tone: option.mode === 'auto' ? 'danger' as const : 'warning' as const }),
 })));
 const nativePermissionMenu = nativeMenuHost?.register({
   id: `${nativeMenuId}-permission`, width: 220, autoWidth: true, placement: 'top-start',
   items: () => nativePermissionItems.value,
-  onSelect: id => { if (PERM_MODES.some(option => option.mode === id)) choosePermission(id as PermissionMode); },
+  onSelect: id => { if (offeredPermModes.value.some(option => option.mode === id)) choosePermission(id as PermissionMode); },
 });
 const nativeModelMenu = nativeMenuHost?.register({
   id: `${nativeMenuId}-models`, width: 240, maxHeight: 480, placement: 'top-end',
@@ -832,7 +863,7 @@ watch(dropdownOpen, (open, wasOpen) => {
   nativeModelMenu?.close();
   if (wasOpen && (!nativeModelMenu?.available || menuOpenedInSheet)) commitModelMenuDraft();
 });
-watch(() => status.value?.modelId, (modelId) => {
+watch(activeModelId, (modelId) => {
   if (!dropdownOpen.value) menuDraftModelId.value = modelId;
 });
 watchEffect(() => { if (nativePermissionMenu?.open.value) nativePermissionMenu.refresh(); });
@@ -857,7 +888,7 @@ defineExpose({
 
     <div class="toolbar-left">
       <IconButton
-        v-if="isSideChat && hasUpload"
+        v-if="attachOnly && hasUpload"
         class="composer-attach"
         size="md"
         :label="t('composer.addFilesDesc')"
@@ -868,7 +899,7 @@ defineExpose({
         <Icon name="attachment" />
       </IconButton>
       <IconButton
-        v-else-if="!isSideChat"
+        v-else-if="!attachOnly"
         class="composer-attach"
         size="md"
         :label="t('composer.addMenu')"
@@ -881,11 +912,11 @@ defineExpose({
         <Icon name="plus" />
       </IconButton>
 
-      <Tooltip v-if="status && !isSideChat" :text="toolbarLabelsCollapsed ? permLabel : null">
+      <Tooltip v-if="showsPermission" :text="toolbarLabelsCollapsed ? permLabel : null">
         <span
           ref="permPillRef"
           class="perm-pill"
-          :class="['perm-' + status.permission, { open: permDropdownOpen }]"
+          :class="['perm-' + permissionMode, { open: permDropdownOpen }]"
           role="button"
           tabindex="0"
           :aria-label="permLabel"
@@ -900,7 +931,7 @@ defineExpose({
 
       <Transition name="ui-menu-pop">
         <Menu
-          v-if="permDropdownOpen && status && (!nativePermissionMenu?.available || isMobile)"
+          v-if="permDropdownOpen && showsPermission && (!nativePermissionMenu?.available || isMobile)"
           ref="permDropdownRef"
           class="perm-dropdown"
           :class="{ 'flip-down': permMenuDropDown }"
@@ -908,13 +939,13 @@ defineExpose({
           @click.stop
         >
           <MenuItem
-            v-for="opt in PERM_MODES"
+            v-for="opt in offeredPermModes"
             :key="opt.mode"
             class="pd-row"
-            :class="{ 'is-current': opt.mode === status.permission }"
-            :active="opt.mode === status.permission"
+            :class="{ 'is-current': opt.mode === permissionMode }"
+            :active="opt.mode === permissionMode"
             role="menuitemradio"
-            :aria-checked="opt.mode === status.permission"
+            :aria-checked="opt.mode === permissionMode"
             @click="choosePermission(opt.mode)"
           >
             <span class="pd-icon"><Icon :name="opt.icon" size="md" :style="{ color: opt.color }" /></span>
@@ -922,7 +953,7 @@ defineExpose({
               <span class="pd-name" :style="{ color: opt.color }">{{ t(opt.labelKey) }}</span>
               <span class="pd-desc">{{ t(opt.descKey) }}</span>
             </span>
-            <span class="pd-check"><Icon v-if="opt.mode === status.permission" name="check" size="sm" style="color: var(--color-accent)" /></span>
+            <span class="pd-check"><Icon v-if="opt.mode === permissionMode" name="check" size="sm" style="color: var(--color-accent)" /></span>
           </MenuItem>
         </Menu>
       </Transition>
@@ -983,6 +1014,7 @@ defineExpose({
       <ComposerContextUsage
         v-if="status && !isSideChat"
         ref="contextUsage"
+        :thread="thread"
         :toolbar="toolbarRef"
         :hidden="hideContext"
         :other-menu-open="dropdownOpen || permDropdownOpen || addMenuOpen"

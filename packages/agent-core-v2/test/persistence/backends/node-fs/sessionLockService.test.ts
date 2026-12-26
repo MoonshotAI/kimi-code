@@ -65,6 +65,17 @@ describe('SessionLockService', () => {
     mocks.execFileSync.mockReset();
   });
 
+  it('a write after shutdown leaves no lock behind and still respects the next owner', () => {
+    serviceA.hold(SID);
+    serviceA.dispose();
+    expect(serviceA.tryHold(SID)).toBe(true);
+    serviceA.lease(SID).release();
+    expect(existsSync(lockPath(homeDir, SID))).toBe(false);
+    expect(serviceB.tryHold(SID)).toBe(true);
+    expect(serviceA.tryHold(SID)).toBe(false);
+    expect(readLockFile(homeDir, SID).clientIdentity).toBe('client_b');
+  });
+
   it('hold publishes a lock and release removes it', () => {
     serviceA.hold(SID);
     expect(existsSync(lockPath(homeDir, SID))).toBe(true);

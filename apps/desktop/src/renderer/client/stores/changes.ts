@@ -182,8 +182,13 @@ function sameLines(a: readonly DiffViewLine[], b: readonly DiffViewLine[]): bool
   });
 }
 
-export function changesViewKey(sessionId: string, root?: string): string {
-  return `${sessionId}\0${root ?? ''}`;
+export function changesViewKey(sessionId: string, root?: string, agentId?: string): string {
+  return agentId === undefined ? `${sessionId}\0${root ?? ''}` : `${sessionId}\0${root ?? ''}\0${agentId}`;
+}
+
+export function changesViewTarget(key: string): { root?: string; agentId?: string } {
+  const [, root = '', agentId] = key.split('\0');
+  return { ...(root === '' ? {} : { root }), ...(agentId === undefined ? {} : { agentId }) };
 }
 
 export function lacksChangeDetails(status: GitStatusEntry | null): boolean {

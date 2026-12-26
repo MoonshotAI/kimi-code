@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick, type App } from 'vue';
-import { afterEach, expect, it } from 'vitest';
+import { computed, createApp, h, nextTick, type App } from 'vue';
+import { afterEach, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { panelApiKey } from '../../../src/renderer/client/panel';
+import { ProjectChatContextKey } from '../../../src/renderer/features/chat/projectChatContext';
 import TurnFilesSummary from '../../../src/renderer/features/chat/TurnFilesSummary.vue';
 
 let app: App | undefined;
@@ -78,6 +79,45 @@ it('reserves the completed card layout while the expected changes load', () => {
     expect(skeleton).toEqual(done);
     expect(done.rows).toBe(Math.min(count, 3));
   }
+});
+
+function mountInProject(side: 'chat' | 'thread', props: Record<string, unknown>) {
+  const openTurnDiff = vi.fn();
+  host = document.createElement('div');
+  document.body.append(host);
+  app = createApp({ render: () => h(TurnFilesSummary, { turnId: 'turn-1', ...props }) });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.provide(panelApiKey, { openTurnDiff } as never);
+  app.provide(ProjectChatContextKey, { scope: computed(() => ({})), side: computed(() => side) } as never);
+  app.mount(host);
+  return { root: host, openTurnDiff };
+}
+
+it('shows what the coordinator changed as one line that opens the change', async () => {
+  const memory = { path: '/h/projects/atlas/memory/MEMORY.md', added: 1, removed: 0 };
+  const one = mountInProject('chat', { changes: [memory] });
+  expect(one.root.textContent).toBe('Changed MEMORY.md');
+  expect(one.root.querySelector('.turn-files')).toBeNull();
+  one.root.querySelector<HTMLElement>('.act-name')!.click();
+  expect(one.openTurnDiff.mock.calls[0]?.[0]).toMatchObject({ turnId: 'turn-1', change: memory });
+  app?.unmount();
+  host?.remove();
+
+  const notes = { ...memory, path: '/h/projects/atlas/memory/notes.md' };
+  const two = mountInProject('chat', { changes: [memory, notes] });
+  expect(two.root.textContent).toBe('Changed 2 files');
+  two.root.querySelector<HTMLElement>('.act-toggle')!.click();
+  await nextTick();
+  const names = [...two.root.querySelectorAll<HTMLElement>('.act-items .act-name')];
+  expect(names.map((name) => name.textContent)).toEqual(['MEMORY.md', 'notes.md']);
+  names[1]!.click();
+  expect(two.openTurnDiff.mock.calls[0]?.[0]).toMatchObject({ change: notes });
+});
+
+it('keeps the card in a thread', () => {
+  const { root } = mountInProject('thread', { changes: [{ path: '/w/src/a.ts', added: 1, removed: 0 }], cwd: '/w' });
+  expect(root.querySelector('.turn-files .tf-title')?.textContent).toBe('1 file changed');
+  expect(root.querySelector('.tf-dir')?.textContent).toBe('src');
 });
 
 it('lists every changed file once the card is expanded and folds back to the first three', async () => {

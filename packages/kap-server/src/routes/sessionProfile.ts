@@ -76,5 +76,8 @@ export async function updateSessionProfile(
     archived: meta.archived,
     archivedAt: meta.archivedAt,
     custom: meta.custom,
+    clientKind: meta.clientKind,
+    visibility: meta.visibility,
+    kimiProjectId: meta.kimiProjectId,
   };
 }

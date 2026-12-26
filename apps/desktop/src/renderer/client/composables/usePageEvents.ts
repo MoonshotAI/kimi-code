@@ -1,6 +1,8 @@
 import { STORAGE_KEYS } from '../../core/lib';
 import { recoverConnection } from '../client/connectionRecovery';
 import { sessionViewsStore } from '../stores/sessionViews';
+import { PROJECT_NEWS_STORAGE_KEY, projectNewsStore } from '../stores/projectNews';
+import { SIDEBAR_ORDER_STORAGE_KEY, sidebarOrderStore } from '../stores/sidebarOrder';
 import { sessionsStore } from '../stores/sessions';
 import { isUserWatching } from './useUserWatching';
 
@@ -15,7 +17,8 @@ function onUnreadStorageChange(event: StorageEvent): void {
   if (event.key === STORAGE_KEYS.unread || event.key === STORAGE_KEYS.manualUnread) {
     sessionViewsStore().reloadUnread();
     clearActiveUnread();
-  }
+  } else if (event.key === PROJECT_NEWS_STORAGE_KEY) projectNewsStore().reloadSeen();
+  else if (event.key === SIDEBAR_ORDER_STORAGE_KEY) sidebarOrderStore().reloadOrder();
 }
 
 function onDocumentVisibilityChange(): void {

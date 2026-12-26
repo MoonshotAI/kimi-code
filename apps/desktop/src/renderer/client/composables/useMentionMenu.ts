@@ -5,6 +5,7 @@ import { encodePluginItemUrl, skillDirectoryName, skillIdentity, skillSourceKind
 import type { AttachmentEntry } from '../../editor/features/attachment';
 import type { TextFieldLike } from '../../editor/runtime';
 import type { SessionMentionCandidate } from '../lib/sessionReferences';
+import type { ThreadMentionCandidate } from '../lib/threadReferences';
 
 export interface AttachmentMentionCandidate {
   entry: AttachmentEntry;
@@ -16,6 +17,7 @@ export function mentionItemKey(item: MentionItem, includeFileKind = true): strin
   if (item.kind === 'attachment') return `attachment:${item.attachment.entry.attId}`;
   if (item.kind === 'session-group') return 'session-group';
   if (item.kind === 'session') return `session:${item.session.id}`;
+  if (item.kind === 'thread') return `thread:${item.thread.id}`;
   if (item.kind === 'plugin-group') return `plugin-group:${item.source.key}`;
   if (item.kind === 'plugin-item') return `plugin-item:${item.sourceKey}:${item.itemId}`;
   if (item.kind === 'skill') return `skill:${skillIdentity(item.skill)}`;
@@ -65,6 +67,11 @@ export type MentionItem =
       session: SessionMentionCandidate;
       matchPositions?: number[];
     }
+  | {
+      kind: 'thread';
+      thread: ThreadMentionCandidate;
+      matchPositions?: number[];
+    }
   | { kind: 'plugin-group'; source: MentionPluginSource }
   | {
       kind: 'plugin-item';
@@ -87,7 +94,8 @@ export type MentionEntry =
   | { kind: 'file' | 'folder'; path: string; name: string }
   | { kind: 'skill'; name: string; path: string }
   | { kind: 'session'; name: string; path: string }
-  | { kind: 'plugin'; name: string; path: string };
+  | { kind: 'plugin'; name: string; path: string }
+  | { kind: 'thread'; name: string; path: string };
 
 export interface FileSearchOptions {
   signal?: AbortSignal;
@@ -113,6 +121,7 @@ export interface MentionMenuDeps {
   attachments?: () => AttachmentMentionCandidate[];
   browsers?: () => BrowserMentionCandidate[];
   sessions?: () => SessionMentionCandidate[];
+  threads?: () => readonly ThreadMentionCandidate[];
   searchSessions?: SessionSearch;
   pluginSources?: () => MentionPluginSource[];
   searchPluginSource?: (sourceKey: string, query: string) => Promise<MentionPluginCandidate[]>;
@@ -286,8 +295,31 @@ function rankSessions(sessions: readonly SessionMentionCandidate[], token: strin
     }));
 }
 
+function threadMatchTier(thread: ThreadMentionCandidate, query: string): number {
+  if (query === '') return 1;
+  const title = thread.title.toLowerCase();
+  if (thread.id.toLowerCase() === query) return 5;
+  if (title.startsWith(query)) return 4;
+  if (title.includes(query)) return 3;
+  if (thread.role?.toLowerCase().includes(query) === true) return 2;
+  return subsequencePositions(title, query) !== null ? 1 : 0;
+}
+
+function rankThreads(threads: readonly ThreadMentionCandidate[], token: string): MentionItem[] {
+  const query = token.toLowerCase();
+  return threads
+    .map((thread, index) => ({ thread, index, tier: threadMatchTier(thread, query) }))
+    .filter(({ tier }) => tier > 0)
+    .toSorted((left, right) => right.tier - left.tier || left.index - right.index)
+    .map(({ thread }) => ({
+      kind: 'thread' as const,
+      thread,
+      matchPositions: contiguousMatchPositions(thread.title, token),
+    }));
+}
+
 export function useMentionMenu(deps: MentionMenuDeps) {
-  const { text, editorRef, searchFiles, skills, attachments, browsers, sessions, searchSessions, pluginSources, searchPluginSource, insertMention, completeMention } = deps;
+  const { text, editorRef, searchFiles, skills, attachments, browsers, sessions, threads, searchSessions, pluginSources, searchPluginSource, insertMention, completeMention } = deps;
 
   const open = ref(false);
   const fileItems = ref<FileItem[]>([]);
@@ -323,6 +355,9 @@ export function useMentionMenu(deps: MentionMenuDeps) {
       matchPositions: contiguousMatchPositions(candidate.label, query.value),
     }));
   });
+  const threadItems = computed<MentionItem[]>(() =>
+    localItemsEnabled.value ? rankThreads(threads?.() ?? [], query.value) : [],
+  );
   const menuLoading = computed(() =>
     pluginSubmenuSource.value !== null
       ? pluginSearching.value
@@ -393,8 +428,8 @@ export function useMentionMenu(deps: MentionMenuDeps) {
       : [];
     const secondaryGroups: MentionItem[] = [...sessionGroup, ...pluginGroups];
     return query.value === ''
-      ? [...mediaAttachments, ...browserItems, ...secondaryGroups, ...groupedLocalItems]
-      : [...mediaAttachments, ...browserItems, ...groupedLocalItems, ...secondaryGroups];
+      ? [...threadItems.value, ...mediaAttachments, ...browserItems, ...secondaryGroups, ...groupedLocalItems]
+      : [...threadItems.value, ...mediaAttachments, ...browserItems, ...groupedLocalItems, ...secondaryGroups];
   });
 
   let searchSeq = 0;
@@ -704,7 +739,7 @@ export function useMentionMenu(deps: MentionMenuDeps) {
   );
 
   watch(
-    () => [attachments?.(), browsers?.(), pluginSources?.()],
+    () => [attachments?.(), browsers?.(), threads?.(), pluginSources?.()],
     () => {
       if (dismissed) return;
       if (
@@ -733,6 +768,7 @@ export function useMentionMenu(deps: MentionMenuDeps) {
   ): MentionEntry {
     if (item.kind === 'browser') return { kind: 'browser', captureId: item.browser.captureId, name: item.browser.label };
     if (item.kind === 'session') return { kind: 'session', name: item.session.title, path: item.session.id };
+    if (item.kind === 'thread') return { kind: 'thread', name: item.thread.title, path: item.thread.id };
     if (item.kind === 'plugin-item') {
       return {
         kind: 'plugin',
@@ -795,7 +831,7 @@ export function useMentionMenu(deps: MentionMenuDeps) {
       insertMention(toEntry(item), { start: mt.start, end: mt.end });
       return;
     }
-    if (item.kind === 'skill' || item.kind === 'attachment' || item.kind === 'browser' || item.kind === 'session' || item.kind === 'plugin-item') return;
+    if (item.kind === 'skill' || item.kind === 'attachment' || item.kind === 'browser' || item.kind === 'session' || item.kind === 'thread' || item.kind === 'plugin-item') return;
     const val = text.value;
     text.value = val.slice(0, mt.start) + item.file.path + val.slice(mt.end);
     void nextTick(() => {
@@ -819,7 +855,7 @@ export function useMentionMenu(deps: MentionMenuDeps) {
   function complete(item: MentionItem): void {
     const mt = getMentionToken();
     if (!mt) return;
-    if (item.kind === 'attachment' || item.kind === 'browser' || item.kind === 'session-group' || item.kind === 'session' || item.kind === 'plugin-group' || item.kind === 'plugin-item') {
+    if (item.kind === 'attachment' || item.kind === 'browser' || item.kind === 'session-group' || item.kind === 'session' || item.kind === 'thread' || item.kind === 'plugin-group' || item.kind === 'plugin-item') {
       select(item);
       return;
     }

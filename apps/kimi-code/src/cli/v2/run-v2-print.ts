@@ -34,6 +34,7 @@ import {
   createCloudAppender,
   ensureMainAgent,
   isVisibleToClient,
+  listedVisibility,
   visibilityClientKind,
   reloadOnStale,
   ErrorCodes,
@@ -532,7 +533,7 @@ async function resolveNativeSession(
     let previous;
     for (;;) {
       const page = await services.get(IProjectSessions).listForWorkdir(workDir, { limit: 20, before });
-      previous = page.items.find((item) => isVisibleToClient(item.visibility, view));
+      previous = page.items.find((item) => isVisibleToClient(listedVisibility(item), view));
       if (previous !== undefined || page.nextCursor === undefined) break;
       before = page.nextCursor;
     }

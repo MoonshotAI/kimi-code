@@ -1,6 +1,7 @@
 export interface QuestionOption {
   readonly label: string;
   readonly description?: string;
+  readonly recommended?: boolean;
 }
 
 export interface QuestionItem {
@@ -11,6 +12,8 @@ export interface QuestionItem {
   readonly multiSelect?: boolean;
   readonly otherLabel?: string;
   readonly otherDescription?: string;
+  /** The question asks the user to trust a folder before a thread of a Tower Project moves there. */
+  readonly folderTrust?: { readonly path: string; readonly shown: string; readonly thread: string };
 }
 
 export type QuestionAnswerMethod = 'enter' | 'space' | 'number_key';

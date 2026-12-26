@@ -17,6 +17,7 @@ import {
   type WorktreeProjectGroup,
 } from '../../core/lib';
 import { getClientApi } from '../client/api';
+import { isLiveProjectWorktree } from '../lib/worktreeManage';
 import { clientPinia } from './pinia';
 
 export type WorktreeRemovalState = 'waiting' | 'deleting' | 'deleted' | 'failed';
@@ -228,6 +229,7 @@ export const useWorktreesStore = defineStore('kimi.worktrees', () => {
       const existing = existingIndex === -1 ? undefined : next[existingIndex];
       if (existing !== undefined && (existing.state === 'waiting' || existing.state === 'deleting')) continue;
       const worktree = items.value.find((item) => item.path === request.path);
+      if (worktree !== undefined && isLiveProjectWorktree(worktree)) continue;
       const entry: WorktreeRemovalItem = {
         path: request.path,
         name: worktree?.name ?? existing?.name ?? request.path,

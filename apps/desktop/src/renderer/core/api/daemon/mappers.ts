@@ -1,4 +1,5 @@
 
+import { camelKeys, snakeKeys } from '../../lib/caseKeys';
 import type {
   AppCapabilityInstallProgress,
   AppCapabilityStatus,
@@ -24,6 +25,18 @@ import type {
   AppPluginMcpServerInfo,
   AppPluginSkillInfo,
   AppPluginSummary,
+  AppProjectChangeArea,
+  AppProjectDetail,
+  AppProjectFile,
+  AppProjectMemoryDetail,
+  AppProjectMemoryEntry,
+  AppProjectRole,
+  AppProjectRoleAccess,
+  AppProjectSummary,
+  AppProjectThread,
+  PutProjectRoleInput,
+  PutProjectRoleResult,
+  SessionThreadsSnapshot,
   AppPluginUiGovernance,
   AppPluginUiManifest,
   AppPluginUiPermissions,
@@ -90,6 +103,15 @@ import type {
   WirePluginMcpServerInfo,
   WirePluginSkillInfo,
   WirePluginSummary,
+  WireProjectDetail,
+  WireProjectFile,
+  WireProjectMemoryDetail,
+  WireProjectMemoryEntry,
+  WireProjectRole,
+  WireProjectSummary,
+  WireProjectThread,
+  WireListSessionThreadsResponse,
+  WirePutProjectRoleResponse,
   WirePluginUiGovernance,
   WirePluginUiManifest,
   WirePluginUiPermissions,
@@ -171,6 +193,7 @@ export function toAppSession(wire: WireSession): AppSession {
     },
     messageCount: 0,
     workspaceId: wire.workspace_id && wire.workspace_id.length > 0 ? wire.workspace_id : undefined,
+    ...(wire.project_id !== undefined && wire.project_id.length > 0 ? { projectId: wire.project_id } : {}),
     parentSessionId:
       typeof wire.metadata?.['parent_session_id'] === 'string'
         ? wire.metadata['parent_session_id']
@@ -280,6 +303,7 @@ export function toAppWorktree(wire: WireWorktree): AppWorktree {
     origin: wire.origin,
     sizeBytes: wire.size_bytes,
     sessions: (wire.sessions ?? []).map(toAppWorktreeSessionRef),
+    ...(wire.project === undefined ? {} : { project: camelKeys(wire.project) }),
   };
 }
 
@@ -603,6 +627,7 @@ function toAppQuestionOption(wire: WireQuestionOption): QuestionOption {
     id: wire.id,
     label: wire.label,
     description: wire.description,
+    ...(wire.recommended === undefined ? {} : { recommended: wire.recommended }),
   };
 }
 
@@ -617,6 +642,7 @@ function toAppQuestionItem(wire: WireQuestionItem): QuestionItem {
     allowOther: wire.allow_other,
     otherLabel: wire.other_label,
     otherDescription: wire.other_description,
+    ...(wire.folder_trust === undefined ? {} : { folderTrust: { ...wire.folder_trust } }),
   };
 }
 
@@ -670,6 +696,7 @@ export function toAppInteractionEvent(interaction: WireInteraction): AppEvent {
         approvalId: interaction.interaction_id,
         sessionId,
         agentId: interaction.agent_id,
+        threadId: interaction.thread_id,
         toolCallId: interaction.tool_call_id ?? interaction.interaction_id,
         toolName: interaction.request.tool_name,
         action: interaction.request.action,
@@ -685,6 +712,7 @@ export function toAppInteractionEvent(interaction: WireInteraction): AppEvent {
       questionId: interaction.interaction_id,
       sessionId,
       agentId: interaction.agent_id,
+      threadId: interaction.thread_id,
       toolCallId: interaction.tool_call_id,
       questions: interaction.request.questions.map(toAppQuestionItem),
     },
@@ -1372,6 +1400,56 @@ export function toAppEvent(wire: WireEvent): AppEvent {
       return { type: 'uiPreferencesChanged', revision: event.revision, changed: event.changed as Record<string, unknown> };
     }
 
+    case 'project.updated': {
+      const event = wire as {
+        readonly project_id?: unknown;
+        readonly areas?: unknown;
+        readonly area?: unknown;
+        readonly created_at?: unknown;
+        readonly updated_at?: unknown;
+      };
+      const areas = Array.isArray(event.areas)
+        ? (event.areas.filter((item): item is string => typeof item === 'string') as AppProjectChangeArea[])
+        : typeof event.area === 'string'
+          ? [event.area as AppProjectChangeArea]
+          : undefined;
+      if (typeof event.project_id === 'string' && areas !== undefined) {
+        const updatedAt =
+          typeof event.updated_at === 'string'
+            ? event.updated_at
+            : typeof event.created_at === 'string'
+              ? event.created_at
+              : undefined;
+        return {
+          type: 'projectUpdated',
+          projectId: event.project_id,
+          areas,
+          ...(updatedAt === undefined ? {} : { updatedAt }),
+        };
+      }
+      return { type: 'unknown', raw: wire };
+    }
+
+    case 'session.threads.updated': {
+      const event = wire as {
+        readonly session_id?: unknown;
+        readonly thread_id?: unknown;
+        readonly threads?: unknown;
+      };
+      if (typeof event.session_id === 'string') {
+        const rawThreads = Array.isArray(event.threads)
+          ? (event.threads as WireProjectThread[]).map((thread) => toAppProjectThread(thread))
+          : undefined;
+        return {
+          type: 'sessionThreadsUpdated',
+          sessionId: event.session_id,
+          ...(typeof event.thread_id === 'string' ? { threadId: event.thread_id } : {}),
+          ...(rawThreads === undefined ? {} : { threads: rawThreads }),
+        };
+      }
+      return { type: 'unknown', raw: wire };
+    }
+
     case 'event.session.access_changed': {
       const w = wire as unknown as {
         session_id: string;
@@ -1524,12 +1602,69 @@ function isPlainAutoReview(raw: unknown): AppConfig['autoReview'] {
   };
 }
 
+export function toAppProjectFile(wire: WireProjectFile): AppProjectFile {
+  return camelKeys(wire);
+}
+
+export function toAppProjectMemoryEntry(wire: WireProjectMemoryEntry): AppProjectMemoryEntry {
+  return camelKeys(wire);
+}
+
+export function toAppProjectMemoryDetail(wire: WireProjectMemoryDetail): AppProjectMemoryDetail {
+  return camelKeys(wire);
+}
+
+function toAppProjectRole(wire: WireProjectRole): AppProjectRole {
+  const { access, ...role } = wire;
+  return { ...camelKeys(role), ...(access === undefined ? {} : { access: toAppRoleAccess(access) }) };
+}
+
+function toAppRoleAccess(wire: NonNullable<WireProjectRole['access']>): AppProjectRoleAccess {
+  return { off: wire.off, servers: wire.servers, newServers: wire.new_servers };
+}
+
+export function toWireProjectRoleInput(input: PutProjectRoleInput): Record<string, unknown> {
+  const { access, ...fields } = input;
+  if (access === undefined || access === null) return { ...snakeKeys(fields), ...(access === null ? { access } : {}) };
+  return {
+    ...snakeKeys(fields),
+    access: { off: access.off, servers: access.servers, new_servers: access.newServers },
+  };
+}
+
+export function toPutProjectRoleResult(wire: WirePutProjectRoleResponse): PutProjectRoleResult {
+  return {
+    role: toAppProjectRole(wire.role),
+    created: wire.created,
+    changes: wire.changes.map((change) => ({
+      ...change,
+      field: change.field === 'when_to_use' ? 'whenToUse' : change.field,
+    })),
+  };
+}
+
+export function toAppProjectSummary(wire: WireProjectSummary): AppProjectSummary {
+  return camelKeys(wire);
+}
+
+export function toAppProjectDetail(wire: WireProjectDetail): AppProjectDetail {
+  const { roles, pins, ...detail } = wire;
+  return { ...camelKeys(detail), pins: camelKeys(pins), roles: roles.map(toAppProjectRole) };
+}
+
+export function toAppProjectThread(wire: WireProjectThread): AppProjectThread {
+  return camelKeys(wire);
+}
+
+export function toSessionThreadsSnapshot(wire: WireListSessionThreadsResponse): SessionThreadsSnapshot {
+  const { threads, pendingMessages = [], mainFolderUsers = [] } = camelKeys(wire);
+  return { threads, pendingMessages, mainFolderUsers };
+}
+
 export function wireEventSessionId(wire: WireEvent): string {
-  if (wire.type === 'event.session.access_changed' && 'session_id' in wire) {
-    const sid = (wire as { session_id?: unknown }).session_id;
-    if (typeof sid === 'string') return sid;
-  }
-  return 'session' in wire ? (wire.session as WireSession).id : '__global__';
+  if ('session' in wire) return (wire.session as WireSession).id;
+  if ('session_id' in wire && typeof wire.session_id === 'string') return wire.session_id;
+  return '__global__';
 }
 
 function toAppLockHolder(wire: {

@@ -4,6 +4,7 @@ import { bytesToHex } from '@noble/hashes/utils.js';
 import { v4 as randomUUID } from 'uuid';
 import { buildRestUrl, buildWsUrl } from '../config';
 import { noopTracer } from '../../contracts';
+import { camelKeys, snakeKeys } from '../../lib/caseKeys';
 import type { ClientIdentity, CredentialStore, Tracer } from '../../contracts';
 import type { UiPreferenceOperation } from '@moonshot-ai/kimi-code-product/ui-preferences';
 import {
@@ -63,6 +64,36 @@ import type {
   AppPluginNetFetchResult,
   AppPluginPreviewInput,
   AppPluginSummary,
+  AppProjectDetail,
+  DeleteSessionThreadResult,
+  PutProjectRoleResult,
+  AppProjectFile,
+  AppProjectMemoryDetail,
+  AppProjectMemoryEntry,
+  AppProjectFileSearchHit,
+  AppProjectFolderEntry,
+  AppProjectFreeSpacePlan,
+  AppProjectMergePreview,
+  AppProjectMergeResult,
+  AppProjectRepoInfo,
+  AppProjectClone,
+  AppProjectCloneCheck,
+  CheckProjectCloneInput,
+  StartProjectCloneInput,
+  AppProjectScriptKind,
+  AppProjectScriptState,
+  AppProjectUsage,
+  AppProjectDailyUsage,
+  AppProjectWorktree,
+  AppProjectWorktreeForgetResult,
+  AppProjectWorktreeInventory,
+  AppProjectWorktreeRemoval,
+  AppWorktreeLossCheck,
+  RemoveProjectWorktreesInput,
+  UpdateProjectFileInput,
+  AppProjectSummary,
+  AppProjectThread,
+  AppProjectToolServer,
   AppPluginUiGovernance,
   AppPluginWorkspaceGitStatus,
   AppPluginWorkspaceGitStatusInput,
@@ -80,6 +111,18 @@ import type {
   PluginWsToolResultInput,
   PluginWsToolUnregisterInput,
   AppSession,
+  AddProjectFileInput,
+  AttachProjectSessionInput,
+  CheckProjectPathAccessResult,
+  CreateProjectInput,
+  CreateProjectSessionInput,
+  CreateProjectThreadInput,
+  CreatedProjectThread,
+  ProjectSessionActionResult,
+  PutProjectRoleInput,
+  SessionThreadsSnapshot,
+  UpdateProjectInput,
+  UpdateProjectThreadInput,
   AppSessionProfileUpdate,
   UpdateSessionInput,
   AppSessionRatingReport,
@@ -236,6 +279,15 @@ import {
   toAppCustomPluginMarketplace,
   toAppPluginMarketplaceEntry,
   toAppPluginSummary,
+  toAppProjectDetail,
+  toAppProjectFile,
+  toAppProjectMemoryDetail,
+  toAppProjectMemoryEntry,
+  toAppProjectSummary,
+  toAppProjectThread,
+  toPutProjectRoleResult,
+  toWireProjectRoleInput,
+  toSessionThreadsSnapshot,
   toAppPluginUiGovernance,
   toWirePluginUiPermissions,
   toAppProvider,
@@ -286,6 +338,7 @@ import type {
   WireAuthResult,
   WireCapabilityStatus,
   WireCatalogProvider,
+  WireCheckProjectPathAccessResponse,
   WireConfig,
   WireCreateProviderModel,
   WireCreateProviderRequest,
@@ -340,6 +393,39 @@ import type {
   WirePluginNetFetchResponse,
   WirePluginPackageExportResponse,
   WirePluginSummary,
+  WireListProjectsResponse,
+  WireListSessionThreadsResponse,
+  WireProjectDetail,
+  WireProjectFile,
+  WireProjectMemoryDetail,
+  WireProjectMemoryEntry,
+  WireDeleteSessionThreadResponse,
+  WireListProjectToolsResponse,
+  WirePutProjectRoleResponse,
+  WireProjectSessionActionResponse,
+  WireProjectSummary,
+  WireProjectThread,
+  WireCreatedProjectThread,
+  WireProjectModelFallback,
+  WireContinueSessionThreadsResponse,
+  WireForgetProjectWorktreesResponse,
+  WireInspectProjectWorktreesResponse,
+  WireLeaveProjectWorktreesOnBranchResponse,
+  WireListProjectFileEntriesResponse,
+  WireListProjectScriptsResponse,
+  WireMergeProjectThreadsResponse,
+  WireProjectFreeSpacePlan,
+  WireProjectMergePreview,
+  WireProjectRepoInfo,
+  WireProjectClone,
+  WireProjectCloneCheck,
+  WireProjectScriptState,
+  WireProjectUsage,
+  WireProjectDailyUsage,
+  WireProjectWorktreesResponse,
+  WireRemoveProjectWorktreesResponse,
+  WireSearchProjectFilesResponse,
+  WireSendNowResponse,
   WirePluginUiGovernance,
   WirePluginWorkspaceGitStatusResponse,
   WirePluginWorkspaceListFilesResponse,
@@ -486,6 +572,18 @@ export interface DaemonKimiWebApiOptions {
   credentialStore?: CredentialStore;
   includeHosts?: boolean;
   reachable?: Promise<void>;
+}
+
+function projectFileContentPath(
+  projectId: string,
+  fileId: string,
+  options?: { path?: string; head?: number },
+): string {
+  const params = new URLSearchParams();
+  if (options?.path !== undefined) params.set('path', options.path);
+  if (options?.head !== undefined) params.set('head', String(options.head));
+  const query = params.toString();
+  return `/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}/content${query === '' ? '' : `?${query}`}`;
 }
 
 export class DaemonKimiWebApi implements KimiWebApi {
@@ -689,6 +787,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     cwd?: string;
     model?: string;
     workspaceId?: string;
+    projectId?: string;
     planMode?: boolean;
     hidden?: boolean;
     tools?: 'none' | 'default';
@@ -702,6 +801,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
       metadata,
     };
     if (input.workspaceId !== undefined) body['workspace_id'] = input.workspaceId;
+    if (input.projectId !== undefined) body['project_id'] = input.projectId;
     if (input.title !== undefined) body['title'] = input.title;
     if (input.hidden !== undefined) body['hidden'] = input.hidden;
     if (input.worktree !== undefined) body['worktree'] = toWireWorktreeSetupRequest(input.worktree);
@@ -797,15 +897,15 @@ export class DaemonKimiWebApi implements KimiWebApi {
   async getTurnFileChanges(
     sessionId: string,
     turnNumber: number,
-    options?: ReadRequestOptions,
+    { agentId, ...options }: ReadRequestOptions & { agentId?: string } = {},
   ): Promise<TurnFileHistoryChange[] | 'unrecorded'> {
     const data = await this.http.get<{
       changes?: TurnFileHistoryChange[];
       recorded?: boolean;
     }>(
       `/sessions/${encodeURIComponent(sessionId)}/file-history/changes`,
-      { turn_number: turnNumber },
-      { ...options, background: options?.background ?? true },
+      { turn_number: turnNumber, agent_id: agentId },
+      { ...options, background: options.background ?? true },
     );
     if (data.recorded === false) return 'unrecorded';
     return data.changes ?? [];
@@ -816,10 +916,11 @@ export class DaemonKimiWebApi implements KimiWebApi {
     turnNumber: number,
     path: string,
     phase?: 'start' | 'end',
+    agentId?: string,
   ): Promise<TurnFileHistoryContent | null> {
     const data = await this.http.get<{ content?: TurnFileHistoryContent | null }>(
       `/sessions/${encodeURIComponent(sessionId)}/file-history/content`,
-      { turn_number: turnNumber, path, phase },
+      { turn_number: turnNumber, path, phase, agent_id: agentId },
     );
     return data.content ?? null;
   }
@@ -1165,10 +1266,10 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return { continued: data.continued };
   }
 
-  async compactSession(sessionId: string, instruction?: string): Promise<{ acceptedAs: 'compact' | 'queue'; promptId: string }> {
+  async compactSession(sessionId: string, instruction?: string, agentId?: string): Promise<{ acceptedAs: 'compact' | 'queue'; promptId: string }> {
     const data = await this.http.post<{ accepted_as: 'compact' | 'queue'; prompt_id: string }>(
       `/sessions/${encodeURIComponent(sessionId)}:compact`,
-      instruction ? { instruction } : {},
+      { ...(instruction ? { instruction } : {}), ...(agentId === undefined ? {} : { agent_id: agentId }) },
     );
     return { acceptedAs: data.accepted_as, promptId: data.prompt_id };
   }
@@ -1421,6 +1522,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     if (options?.skillPath !== undefined) body['path'] = options.skillPath;
     if (options?.metadata !== undefined) body['metadata'] = options.metadata;
     if (options?.promptId !== undefined) body['prompt_id'] = options.promptId;
+    if (options?.agentId !== undefined) body['agent_id'] = options.agentId;
     if (args !== undefined && args.length > 0) body['args'] = args;
     if (attachments !== undefined && attachments.length > 0) {
       body['attachments'] = attachments.map(toWireMessageContent);
@@ -2354,6 +2456,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
   ): Promise<GitStatusEntry> {
     const body: Record<string, unknown> = {};
     if (input?.root !== undefined) body['root'] = input.root;
+    if (input?.agentId !== undefined) body['agent_id'] = input.agentId;
     if (input?.paths !== undefined) body['paths'] = input.paths;
     if (input?.includePullRequest !== undefined) body['include_pull_request'] = input.includePullRequest;
     if (input?.includeUntracked !== undefined) body['include_untracked'] = input.includeUntracked;
@@ -2392,10 +2495,11 @@ export class DaemonKimiWebApi implements KimiWebApi {
 
   async getGitStatusBatch(
     sessionId: string,
-    input: { roots: string[]; includePullRequest?: boolean; includeUntracked?: boolean },
+    input: { roots: string[]; agentId?: string; includePullRequest?: boolean; includeUntracked?: boolean },
     options?: ReadRequestOptions,
   ): Promise<GitStatusBatchResult> {
     const body: Record<string, unknown> = { roots: input.roots };
+    if (input.agentId !== undefined) body['agent_id'] = input.agentId;
     if (input.includePullRequest !== undefined) body['include_pull_request'] = input.includePullRequest;
     if (input.includeUntracked !== undefined) body['include_untracked'] = input.includeUntracked;
     const data = await this.http.post<WireGitStatusBatchResult>(
@@ -2422,11 +2526,13 @@ export class DaemonKimiWebApi implements KimiWebApi {
   async getFileDiff(
     sessionId: string,
     path: string,
-    input?: { root?: string; scope?: GitChangeScope; ref?: string; base?: string; contextLines?: number; originalPath?: string },
+    input?: { root?: string; agentId?: string; scope?: GitChangeScope; ref?: string; base?: string; contextLines?: number; originalPath?: string },
     options?: ReadRequestOptions,
   ): Promise<{ path: string; diff: string; truncated: boolean; binary?: boolean }> {
     const body: Record<string, unknown> = { path };
     if (input?.root !== undefined) body['root'] = input.root;
+    if (input?.agentId !== undefined) body['agent_id'] = input.agentId;
+    if (input?.agentId !== undefined) body['agent_id'] = input.agentId;
     if (input?.scope !== undefined) body['scope'] = input.scope;
     if (input?.ref !== undefined) body['ref'] = input.ref;
     if (input?.base !== undefined) body['base'] = input.base;
@@ -3223,6 +3329,507 @@ export class DaemonKimiWebApi implements KimiWebApi {
           ? { maxBytes: opts.maxBytes }
           : undefined,
     );
+  }
+
+  async listProjects(
+    options?: ReadRequestOptions & { archived?: 'false' | 'true' | 'all' },
+  ): Promise<AppProjectSummary[]> {
+    const data = await this.http.get<WireListProjectsResponse>(
+      '/projects',
+      options?.archived === undefined ? undefined : { archived: options.archived },
+      options,
+    );
+    return data.projects.map(toAppProjectSummary);
+  }
+
+  async createProject(input: CreateProjectInput): Promise<AppProjectDetail> {
+    return toAppProjectDetail(await this.http.post<WireProjectDetail>('/projects', snakeKeys(input)));
+  }
+
+  async getProject(projectId: string, options?: ReadRequestOptions): Promise<AppProjectDetail> {
+    const data = await this.http.get<WireProjectDetail>(
+      `/projects/${encodeURIComponent(projectId)}`,
+      undefined,
+      options,
+    );
+    return toAppProjectDetail(data);
+  }
+
+  async updateProject(projectId: string, input: UpdateProjectInput): Promise<AppProjectSummary> {
+    const data = await this.http.patch<WireProjectSummary>(
+      `/projects/${encodeURIComponent(projectId)}`,
+      snakeKeys(input),
+    );
+    return toAppProjectSummary(data);
+  }
+
+  async deleteProject(projectId: string): Promise<{ deleted: true; projectId: string }> {
+    const data = await this.http.delete<{ deleted: true; project_id: string }>(
+      `/projects/${encodeURIComponent(projectId)}`,
+    );
+    return { deleted: data.deleted, projectId: data.project_id };
+  }
+
+  async updateProjectInstructions(
+    projectId: string,
+    content: string,
+  ): Promise<{ projectId: string; content: string }> {
+    const data = await this.http.put<{ project_id: string; content: string }>(
+      `/projects/${encodeURIComponent(projectId)}/instructions`,
+      { content },
+    );
+    return { projectId: data.project_id, content: data.content };
+  }
+
+  async getProjectMemory(
+    projectId: string,
+    file: string,
+    options?: ReadRequestOptions,
+  ): Promise<AppProjectMemoryDetail> {
+    const data = await this.http.get<WireProjectMemoryDetail>(
+      `/projects/${encodeURIComponent(projectId)}/memory/${encodeURIComponent(file)}`,
+      undefined,
+      options,
+    );
+    return toAppProjectMemoryDetail(data);
+  }
+
+  async putProjectMemory(
+    projectId: string,
+    file: string,
+    content: string,
+  ): Promise<AppProjectMemoryEntry> {
+    const data = await this.http.put<WireProjectMemoryEntry>(
+      `/projects/${encodeURIComponent(projectId)}/memory/${encodeURIComponent(file)}`,
+      { content },
+    );
+    return toAppProjectMemoryEntry(data);
+  }
+
+  async deleteProjectMemory(projectId: string, file: string): Promise<{ deleted: true; file: string }> {
+    return this.http.delete<{ deleted: true; file: string }>(
+      `/projects/${encodeURIComponent(projectId)}/memory/${encodeURIComponent(file)}`,
+    );
+  }
+
+  async putProjectRole(
+    projectId: string,
+    roleId: string,
+    input: PutProjectRoleInput,
+  ): Promise<PutProjectRoleResult> {
+    const data = await this.http.put<WirePutProjectRoleResponse>(
+      `/projects/${encodeURIComponent(projectId)}/roles/${encodeURIComponent(roleId)}`,
+      toWireProjectRoleInput(input),
+    );
+    return toPutProjectRoleResult(data);
+  }
+
+  async deleteProjectRole(projectId: string, role: string): Promise<{ deleted: true; role: string }> {
+    return this.http.delete<{ deleted: true; role: string }>(
+      `/projects/${encodeURIComponent(projectId)}/roles/${encodeURIComponent(role)}`,
+    );
+  }
+
+  async projectTools(projectId: string, options?: ReadRequestOptions): Promise<AppProjectToolServer[]> {
+    const data = await this.http.get<WireListProjectToolsResponse>(
+      `/projects/${encodeURIComponent(projectId)}/tools`,
+      undefined,
+      options,
+    );
+    return data.servers;
+  }
+
+  async addProjectFile(projectId: string, input: AddProjectFileInput): Promise<AppProjectFile> {
+    const data = await this.http.post<WireProjectFile>(
+      `/projects/${encodeURIComponent(projectId)}/files`,
+      snakeKeys(input),
+    );
+    return toAppProjectFile(data);
+  }
+
+  async checkProjectFileAccess(
+    projectId: string,
+    path: string,
+  ): Promise<CheckProjectPathAccessResult> {
+    const data = await this.http.post<WireCheckProjectPathAccessResponse>(
+      `/projects/${encodeURIComponent(projectId)}/access/check`,
+      { path },
+    );
+    return {
+      status: data.status,
+      resolvedPath: data.resolved_path,
+      ...(data.is_directory === undefined ? {} : { isDirectory: data.is_directory }),
+      ...(data.reason === undefined ? {} : { reason: data.reason }),
+    };
+  }
+
+  async grantProjectFileAccess(projectId: string, path: string): Promise<AppProjectSummary> {
+    const data = await this.http.post<WireProjectSummary>(
+      `/projects/${encodeURIComponent(projectId)}/access/grant`,
+      { path },
+    );
+    return toAppProjectSummary(data);
+  }
+
+  async uploadProjectFile(
+    projectId: string,
+    input: { file: Blob; name?: string; note?: string; signal?: AbortSignal },
+  ): Promise<AppProjectFile> {
+    const form = new FormData();
+    const fileName = input.name ?? (input.file instanceof File ? input.file.name : 'attachment');
+    form.append('file', input.file, fileName);
+    if (input.note !== undefined && input.note.length > 0) {
+      form.append('note', input.note);
+    }
+    const data = await this.http.postForm<WireProjectFile>(
+      `/projects/${encodeURIComponent(projectId)}/files`,
+      form,
+      { signal: input.signal },
+    );
+    return toAppProjectFile(data);
+  }
+
+  async deleteProjectFile(
+    projectId: string,
+    fileId: string,
+  ): Promise<{ deleted: true; fileId: string }> {
+    const data = await this.http.delete<{ deleted: true; file_id: string }>(
+      `/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}`,
+    );
+    return { deleted: data.deleted, fileId: data.file_id };
+  }
+
+  async downloadProjectFile(
+    projectId: string,
+    fileId: string,
+    opts?: MediaBlobOptions & { maxBytes?: number; path?: string; head?: number },
+  ): Promise<Blob> {
+    const { path, head, ...blobOptions } = opts ?? {};
+    return this.http.getBlob(
+      projectFileContentPath(projectId, fileId, { path, head }),
+      undefined,
+      blobOptions,
+    );
+  }
+
+  async createProjectSession(
+    projectId: string,
+    input?: CreateProjectSessionInput,
+  ): Promise<ProjectSessionActionResult> {
+    const data = await this.http.post<
+      WireProjectSessionActionResponse & { model_fallback?: WireProjectModelFallback }
+    >(
+      `/projects/${encodeURIComponent(projectId)}/sessions`,
+      snakeKeys(input ?? {}),
+    );
+    return {
+      project: toAppProjectSummary(data.project),
+      session: toAppSession(data.session),
+      ...(data.model_fallback === undefined ? {} : { modelFallback: camelKeys(data.model_fallback) }),
+    };
+  }
+
+  async attachProjectSession(
+    projectId: string,
+    input: AttachProjectSessionInput,
+  ): Promise<ProjectSessionActionResult> {
+    const body: Record<string, unknown> = { session_id: input.sessionId };
+    if (input.setAsPrimary !== undefined) body['set_as_primary'] = input.setAsPrimary;
+    const data = await this.http.post<WireProjectSessionActionResponse>(
+      `/projects/${encodeURIComponent(projectId)}/sessions:attach`,
+      body,
+    );
+    return { project: toAppProjectSummary(data.project), session: toAppSession(data.session) };
+  }
+
+  async listSessionThreadsSnapshot(
+    sessionId: string,
+    options?: ReadRequestOptions,
+  ): Promise<SessionThreadsSnapshot> {
+    const data = await this.http.get<WireListSessionThreadsResponse>(
+      `/sessions/${encodeURIComponent(sessionId)}/threads`,
+      undefined,
+      options,
+    );
+    return toSessionThreadsSnapshot(data);
+  }
+
+  async listSessionThreads(
+    sessionId: string,
+    options?: ReadRequestOptions,
+  ): Promise<AppProjectThread[]> {
+    const snapshot = await this.listSessionThreadsSnapshot(sessionId, options);
+    return snapshot.threads;
+  }
+
+  async createSessionThread(
+    sessionId: string,
+    input: CreateProjectThreadInput,
+  ): Promise<CreatedProjectThread> {
+    const data = await this.http.post<WireCreatedProjectThread>(
+      `/sessions/${encodeURIComponent(sessionId)}/threads`,
+      snakeKeys(input),
+    );
+    return camelKeys(data);
+  }
+
+  async updateSessionThread(
+    sessionId: string,
+    threadId: string,
+    input: UpdateProjectThreadInput,
+  ): Promise<AppProjectThread> {
+    const data = await this.http.patch<WireProjectThread>(
+      `/sessions/${encodeURIComponent(sessionId)}/threads/${encodeURIComponent(threadId)}`,
+      snakeKeys(input),
+    );
+    return toAppProjectThread(data);
+  }
+
+  async deleteSessionThread(
+    sessionId: string,
+    threadId: string,
+  ): Promise<DeleteSessionThreadResult> {
+    const data = await this.http.delete<WireDeleteSessionThreadResponse>(
+      `/sessions/${encodeURIComponent(sessionId)}/threads/${encodeURIComponent(threadId)}`,
+    );
+    return camelKeys(data);
+  }
+
+  async continueSessionThreads(sessionId: string, threadIds?: string[]): Promise<AppProjectThread[]> {
+    const data = await this.http.post<WireContinueSessionThreadsResponse>(
+      `/sessions/${encodeURIComponent(sessionId)}/threads:continue`,
+      snakeKeys({ threadIds }),
+    );
+    return data.threads.map(toAppProjectThread);
+  }
+
+  async sendQueuedPromptNow(sessionId: string, agentId: string, promptId: string): Promise<void> {
+    await this.http.post<WireSendNowResponse>(
+      `/sessions/${encodeURIComponent(sessionId)}/agents/${encodeURIComponent(agentId)}/queue/${encodeURIComponent(promptId)}:send_now`,
+      {},
+    );
+  }
+
+  async sendPendingProjectMessageNow(sessionId: string, messageId: string): Promise<void> {
+    await this.http.post<WireSendNowResponse>(
+      `/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}:send_now`,
+      {},
+    );
+  }
+
+  async updateProjectFile(
+    projectId: string,
+    fileId: string,
+    input: UpdateProjectFileInput,
+  ): Promise<AppProjectFile> {
+    const data = await this.http.patch<WireProjectFile>(
+      `/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}`,
+      snakeKeys(input),
+    );
+    return toAppProjectFile(data);
+  }
+
+  async listProjectFileEntries(
+    projectId: string,
+    fileId: string,
+    path?: string,
+    options?: ReadRequestOptions,
+  ): Promise<AppProjectFolderEntry[]> {
+    const data = await this.http.get<WireListProjectFileEntriesResponse>(
+      `/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}/entries`,
+      path === undefined ? undefined : { path },
+      options,
+    );
+    return camelKeys(data).entries;
+  }
+
+  async searchProjectFiles(
+    projectId: string,
+    q: string,
+    options?: ReadRequestOptions & { limit?: number },
+  ): Promise<AppProjectFileSearchHit[]> {
+    const data = await this.http.get<WireSearchProjectFilesResponse>(
+      `/projects/${encodeURIComponent(projectId)}/files:search`,
+      { q, limit: options?.limit },
+      options,
+    );
+    return camelKeys(data).items;
+  }
+
+  async revokeProjectFileAccess(projectId: string, path: string): Promise<AppProjectSummary> {
+    const data = await this.http.post<WireProjectSummary>(
+      `/projects/${encodeURIComponent(projectId)}/access/revoke`,
+      { path },
+    );
+    return toAppProjectSummary(data);
+  }
+
+  async retryCoordinator(projectId: string): Promise<void> {
+    await this.http.post(`/projects/${encodeURIComponent(projectId)}/retry`, {});
+  }
+
+  async getProjectUsage(projectId: string, options?: ReadRequestOptions): Promise<AppProjectUsage> {
+    const data = await this.http.get<WireProjectUsage>(
+      `/projects/${encodeURIComponent(projectId)}/usage`,
+      undefined,
+      options,
+    );
+    return camelKeys(data);
+  }
+
+  async getProjectDailyUsage(
+    projectId: string,
+    timeZone: string | undefined,
+    options?: ReadRequestOptions,
+  ): Promise<AppProjectDailyUsage> {
+    const data = await this.http.get<WireProjectDailyUsage>(
+      `/projects/${encodeURIComponent(projectId)}/usage/daily`,
+      { time_zone: timeZone },
+      options,
+    );
+    return camelKeys(data);
+  }
+
+  async getProjectWorktrees(
+    projectId: string,
+    options?: ReadRequestOptions,
+  ): Promise<AppProjectWorktreeInventory> {
+    const data = await this.http.get<WireProjectWorktreesResponse>(
+      `/projects/${encodeURIComponent(projectId)}/worktrees`,
+      undefined,
+      options,
+    );
+    return camelKeys(data);
+  }
+
+  async inspectProjectWorktrees(
+    projectId: string,
+    worktreeIds: string[],
+  ): Promise<AppWorktreeLossCheck[]> {
+    const data = await this.http.post<WireInspectProjectWorktreesResponse>(
+      `/projects/${encodeURIComponent(projectId)}/worktrees:inspect`,
+      snakeKeys({ worktreeIds }),
+    );
+    return camelKeys(data).items;
+  }
+
+  async removeProjectWorktrees(
+    projectId: string,
+    input: RemoveProjectWorktreesInput,
+  ): Promise<AppProjectWorktreeRemoval[]> {
+    const data = await this.http.post<WireRemoveProjectWorktreesResponse>(
+      `/projects/${encodeURIComponent(projectId)}/worktrees:remove`,
+      snakeKeys(input),
+    );
+    return camelKeys(data).results;
+  }
+
+  async forgetProjectWorktrees(
+    projectId: string,
+    worktreeIds: string[],
+  ): Promise<AppProjectWorktreeForgetResult[]> {
+    const data = await this.http.post<WireForgetProjectWorktreesResponse>(
+      `/projects/${encodeURIComponent(projectId)}/worktrees:forget`,
+      snakeKeys({ worktreeIds }),
+    );
+    return camelKeys(data).results;
+  }
+
+  async leaveProjectWorktreesOnBranch(
+    projectId: string,
+    worktreeIds: string[],
+  ): Promise<AppProjectWorktree[]> {
+    const data = await this.http.post<WireLeaveProjectWorktreesOnBranchResponse>(
+      `/projects/${encodeURIComponent(projectId)}/worktrees:leave_on_branch`,
+      snakeKeys({ worktreeIds }),
+    );
+    return camelKeys(data).items;
+  }
+
+  async getProjectMergePreview(
+    projectId: string,
+    threadIds?: string[],
+  ): Promise<AppProjectMergePreview> {
+    const data = await this.http.get<WireProjectMergePreview>(
+      `/projects/${encodeURIComponent(projectId)}/worktrees:merge_preview`,
+      threadIds === undefined ? undefined : { thread_ids: threadIds.join(',') },
+    );
+    return camelKeys(data);
+  }
+
+  async mergeProjectThreads(projectId: string, threadIds: string[]): Promise<AppProjectMergeResult[]> {
+    const data = await this.http.post<WireMergeProjectThreadsResponse>(
+      `/projects/${encodeURIComponent(projectId)}/worktrees:merge`,
+      snakeKeys({ threadIds }),
+    );
+    return camelKeys(data).results;
+  }
+
+  async getProjectFreeSpacePlan(projectId: string): Promise<AppProjectFreeSpacePlan> {
+    const data = await this.http.get<WireProjectFreeSpacePlan>(
+      `/projects/${encodeURIComponent(projectId)}/worktrees:free_space`,
+    );
+    return camelKeys(data);
+  }
+
+  async initProjectRepo(projectId: string): Promise<AppProjectRepoInfo> {
+    const data = await this.http.post<WireProjectRepoInfo>(
+      `/projects/${encodeURIComponent(projectId)}/worktrees:init_repo`,
+      {},
+    );
+    return camelKeys(data);
+  }
+
+  async checkProjectClone(input: CheckProjectCloneInput): Promise<AppProjectCloneCheck> {
+    return camelKeys(await this.http.post<WireProjectCloneCheck>('/project_clones:check', snakeKeys(input)));
+  }
+
+  async startProjectClone(input: StartProjectCloneInput): Promise<AppProjectClone> {
+    return camelKeys(await this.http.post<WireProjectClone>('/project_clones', snakeKeys(input)));
+  }
+
+  async getProjectClone(cloneId: string): Promise<AppProjectClone> {
+    const data = await this.http.get<WireProjectClone>(
+      `/project_clones/${encodeURIComponent(cloneId)}`,
+      undefined,
+      { background: true },
+    );
+    return camelKeys(data);
+  }
+
+  async cancelProjectClone(cloneId: string): Promise<AppProjectClone> {
+    return camelKeys(await this.http.post<WireProjectClone>('/project_clones:cancel', { clone_id: cloneId }));
+  }
+
+  async getProjectScripts(projectId: string): Promise<AppProjectScriptState[]> {
+    const data = await this.http.get<WireListProjectScriptsResponse>(
+      `/projects/${encodeURIComponent(projectId)}/scripts`,
+    );
+    return camelKeys(data).scripts;
+  }
+
+  async putProjectScript(
+    projectId: string,
+    kind: AppProjectScriptKind,
+    content: string,
+  ): Promise<AppProjectScriptState> {
+    const data = await this.http.put<WireProjectScriptState>(
+      `/projects/${encodeURIComponent(projectId)}/scripts/${kind}`,
+      { content },
+    );
+    return camelKeys(data);
+  }
+
+  async approveProjectScript(
+    projectId: string,
+    kind: AppProjectScriptKind,
+    sha256: string,
+  ): Promise<AppProjectScriptState> {
+    const data = await this.http.post<WireProjectScriptState>(
+      `/projects/${encodeURIComponent(projectId)}/scripts/${kind}:approve`,
+      { sha256 },
+    );
+    return camelKeys(data);
   }
 
   connectEvents(handlers: KimiEventHandlers): KimiEventConnection {

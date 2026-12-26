@@ -28,6 +28,8 @@ const props = defineProps<{
   agentName?: string;
   requestId?: string;
   busy?: boolean;
+  /** The working folder of the agent that asks; the session's folder when not given. */
+  cwd?: string;
 }>();
 
 const emit = defineEmits<{
@@ -36,7 +38,7 @@ const emit = defineEmits<{
 
 const panelApi = inject(panelApiKey, undefined);
 const { status } = useConversationStatus();
-const assumedFilePathResolver = computed(() => createCwdAssumedResolver(status.value.cwd));
+const assumedFilePathResolver = computed(() => createCwdAssumedResolver(props.cwd ?? status.value.cwd));
 
 const { t } = useI18n();
 

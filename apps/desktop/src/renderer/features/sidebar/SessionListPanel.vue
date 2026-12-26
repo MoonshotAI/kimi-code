@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, watch }
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import '../lib/anchored-menu.css';
-import type { PinnedEntry, WorkspaceView } from '../../core/client/types';
+import type { PinnedEntry, Session, WorkspaceView } from '../../core/client/types';
 import {
   copyTextToClipboard,
   followUiPreferences,
@@ -22,12 +22,11 @@ import {
   type DropPosition,
   type PinnedInsertTarget,
   type SidebarViewMode,
-  type WorkspaceSortMode,
 } from '../../core/lib';
 import { useSidebarTabs, useAppearance } from '../../core/composables';
 import { SESSIONS_EXPAND_BATCH } from '../../client/client';
-import { usePinnedOrdering, useSessionViews, useWorkspaceNavigation, useWorkspaceViews, useSidebarSessionLists, useFlatSessions, useSessionActions, useSessionToasts, useSessionAdmin, useWorkspaceBoot, whenActiveSessionShown } from '../../client/composables';
-import { cliSessionImportStore, hostsStore, workspacesStore, sessionListStore } from '../../client/stores';
+import { usePinnedOrdering, useSessionViews, useWorkspaceNavigation, useWorkspaceViews, useSidebarSessionLists, useFlatSessions, useSessionActions, useSessionToasts, useSessionAdmin, useWorkspaceBoot, whenActiveSessionShown, projectActions } from '../../client/composables';
+import { cliSessionImportStore, hostsStore, projectNewsStore, projectsStore, sessionViewsStore, sidebarOrderStore, sortProjects, sessionsStore, workspacesStore, sessionListStore, type ProjectOrder } from '../../client/stores';
 import WorkspaceIcon from '../WorkspaceIcon.vue';
 import { track } from '../../client/contracts';
 import { Icon, IconButton, Menu, MenuItem, Tooltip, useOverlayScrollbar } from '../../ui';
@@ -37,7 +36,10 @@ import WorkspaceGroup from '../WorkspaceGroup.vue';
 import WorkspaceMenu from './WorkspaceMenu.vue';
 import WorkspaceDirectory from './WorkspaceDirectory.vue';
 import WorkspaceHoverCard from './WorkspaceHoverCard.vue';
+import ProjectRows from './ProjectRows.vue';
 import SidebarSectionHeader from './SidebarSectionHeader.vue';
+import SortMenuItems from './SortMenuItems.vue';
+import { useSessionSorting } from './useSessionSorting';
 import { useWorkspaceHoverCard } from './useWorkspaceHoverCard';
 import { useSidebarHighlight } from './useSidebarHighlight';
 import { useWorkspaceRename } from './useWorkspaceRename';
@@ -45,19 +47,20 @@ import {
   scopedActiveSessionId,
   workspaceIdsContainingSession,
 } from './groupScopedProps';
-import { useSessionDrag, usePinnedReturnTarget, useWorkspaceReorder } from '../composables/useSessionDrag';
+import { useSessionDrag, usePinnedReturnTarget, useRowReorder, useWorkspaceReorder } from '../composables/useSessionDrag';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 
 const props = withDefaults(
   defineProps<{
     statusTab: 'open' | 'done' | 'workspaces';
+    projectsPageOpen?: boolean;
     canEditWorkspace?: boolean;
     workspaceHoverEnabled?: boolean;
     canOpenWorkspaceDirectory?: boolean;
   }>(),
-  { canEditWorkspace: false, workspaceHoverEnabled: false, canOpenWorkspaceDirectory: false },
+  { projectsPageOpen: false, canEditWorkspace: false, workspaceHoverEnabled: false, canOpenWorkspaceDirectory: false },
 );
 
 const emit = defineEmits<{
@@ -67,6 +70,12 @@ const emit = defineEmits<{
   editWorkspace: [workspace: WorkspaceView];
   generateTitle: [id: string, done: (title: string | null) => void];
   deleteWorkspace: [id: string];
+  openProject: [projectId: string];
+  newProject: [];
+  projectSettings: [projectId: string];
+  renameProject: [projectId: string, name: string];
+  archiveProject: [projectId: string];
+  deleteProject: [projectId: string];
   openWorkspaceDirectory: [path: string];
   'update:statusTab': [tab: 'open' | 'done' | 'workspaces'];
 }>();
@@ -76,7 +85,7 @@ const {
   doneSessionsLoadingMore: doneLoadingMore,
 } = storeToRefs(sessionListStore());
 const {
-  sidebarFlatSessions: flatSessions,
+  sidebarFlatSessions: flatSessionRows,
   sidebarFlatSessionsHasMore: flatHasMore,
   doneSessions,
   doneSessionsHasMore: doneHasMore,
@@ -95,15 +104,53 @@ const {
 } = useSessionToasts();
 const { openSessionAdmin: openAdmin } = useSessionAdmin();
 const workspaces = workspacesStore();
+const sessionStore = sessionsStore();
 const { openWorkspace } = useWorkspaceNavigation();
 
 const {
-  workspaceGroups: allGroups,
-  unpinnedWorkspaceGroups: groups,
+  projectSessions,
+  allWorkspaceGroups,
+  workspaceGroups,
+  unpinnedWorkspaceGroups,
   pinnedWorkspaceGroups,
   pinnedSessions,
   pinnedEntries: viewPinnedEntries,
 } = useSessionViews();
+const projectRowsRef = ref<InstanceType<typeof ProjectRows> | null>(null);
+const projects = projectsStore();
+const sidebarOrder = sidebarOrderStore();
+const projectsSectionCollapsed = computed(() => sidebarOrder.projectsCollapsed);
+const sidebarProjects = computed(() =>
+  sortProjects(
+    projects.sidebarProjects
+      .filter((project) => !project.archived)
+      .map((project) => ({ ...project, ...projectNewsStore().projectNews(project) })),
+    sidebarOrder.projectOrder,
+    sidebarOrder.projectIds,
+    locale.value,
+  ),
+);
+const sidebarProjectIds = computed(() => sidebarProjects.value.map((project) => project.id));
+const mainChatIds = computed(() => new Map(projects.sidebarProjects.map((project) => [project.id, project.coordinatorSessionId])));
+const activeProjectId = computed(() => {
+  const session = sessionStore.sessions.find((item) => item.id === sessionStore.activeSessionId);
+  if (session?.projectId === undefined) return undefined;
+  return (mainChatIds.value.get(session.projectId) ?? session.id) === session.id ? session.projectId : undefined;
+});
+const otherChatsByProject = computed(() => {
+  const chats = new Map<string, Session[]>();
+  for (const session of projectSessions.value) {
+    const id = session.projectId;
+    if (id === undefined || !mainChatIds.value.has(id) || mainChatIds.value.get(id) === session.id) continue;
+    chats.set(id, [...(chats.get(id) ?? []), { ...session, cwdLabel: undefined }]);
+  }
+  return chats;
+});
+const strayProjectChats = computed(() =>
+  projects.listLoaded
+    ? projectSessions.value.filter((session) => session.projectId !== undefined && !mainChatIds.value.has(session.projectId))
+    : [],
+);
 const { pinSession, unpinSession, togglePinSession, pinWorkspace, togglePinWorkspace, reorderPinned } = usePinnedOrdering();
 const pinnedWorkspaceIds = computed(() => workspaces.pinnedWorkspaceIds);
 const pinnedWorkspaceIdsSet = computed(() => new Set(pinnedWorkspaceIds.value));
@@ -123,7 +170,18 @@ const pinnedEntries = computed<PinnedEntry[]>(() => {
   ];
 });
 const { activeWorkspaceId } = useWorkspaceViews();
-const workspaceSortMode = computed(() => workspaces.workspaceSortMode);
+const pendingBySession = computed(() => {
+  const pending: Record<string, { approvals: number; questions: number }> = {};
+  for (const row of [...pinnedSessions.value, ...projectSessions.value, ...workspaceGroups.value.flatMap((group) => group.sessions)]) {
+    pending[row.id] = { approvals: row.approvals ?? 0, questions: row.questions ?? 0 };
+  }
+  return pending;
+});
+const { sortSessions, sortGroups, groupOrder } = useSessionSorting(pendingBySession);
+const allGroups = computed(() => sortGroups(workspaceGroups.value));
+const groups = computed(() => sortGroups(unpinnedWorkspaceGroups.value));
+const flatSessions = computed(() => sortSessions(flatSessionRows.value));
+const doneRegularSessions = computed(() => doneSessions.value.filter((s) => !s.projectId));
 const { activeSessionId: activeId, activeWorkspaceId: highlightedWorkspaceId } = useSidebarHighlight();
 
 const {
@@ -301,9 +359,11 @@ const {
 
 const { onDragOver: onGroupDragOver, onDrop: onGroupDrop } = useWorkspaceReorder({
   getOrder: () => allGroups.value.map((g) => g.workspace.id),
-  onReorder: (next) => void workspaces.reorderWorkspaces(next),
+  onReorder: (next) => {
+    void workspaces.reorderWorkspaces(next);
+    setGroupOrder('manual');
+  },
   enabled: () =>
-    workspaceSortMode.value === 'manual' &&
     !pinnedWorkspaceIdsSet.value.has(workspaceDragId.value ?? ''),
 });
 
@@ -380,18 +440,34 @@ const pinnedWorkspaceRowCount = computed(() =>
   pinnedWorkspaceGroups.value.reduce((total, group) => total + pinnedGroupRowCount(group), 0),
 );
 
+const projectRowCount = computed(() =>
+  projectsSectionCollapsed.value
+    ? 0
+    : sidebarProjects.value.reduce((count, { id }) => count + 1 + (otherChatsByProject.value.get(id)?.length ?? 0), 0),
+);
+const sharesRoom = computed(() => props.statusTab === 'open' && sidebarProjects.value.length > 0);
+
 const siblingOrder = computed<string[]>(() => {
   if (props.statusTab === 'open') {
     const pinnedSiblingIds = pinnedEntries.value.flatMap((entry) =>
       entry.kind === 'workspace' ? visibleGroupRowIds(entry.group) : [entry.session.id],
     );
+    const projectSiblingIds = projectsSectionCollapsed.value
+      ? []
+      : sidebarProjects.value.flatMap((project) => [
+          ...(project.coordinatorSessionId === undefined ? [] : [project.coordinatorSessionId]),
+          ...(otherChatsByProject.value.get(project.id) ?? []).map((chat) => chat.id),
+        ]);
+    const strayIds = strayProjectChats.value.map((chat) => chat.id);
     if (listMode.value === 'flat') {
-      return [...pinnedSiblingIds, ...flatSessions.value.map((s) => s.id)];
+      return [...pinnedSiblingIds, ...projectSiblingIds, ...strayIds, ...flatSessions.value.map((s) => s.id)];
     }
-    return [...pinnedSiblingIds, ...groups.value.flatMap((g) => visibleGroupRowIds(g))];
+    return [...pinnedSiblingIds, ...projectSiblingIds, ...strayIds, ...groups.value.flatMap((g) => visibleGroupRowIds(g))];
   }
   if (props.statusTab === 'done') {
-    if (listMode.value === 'flat') return doneSessions.value.map((s) => s.id);
+    if (listMode.value === 'flat') {
+      return doneRegularSessions.value.map((s) => s.id);
+    }
     return doneGroups.value.flatMap((g) => g.sessions.map((s) => s.id));
   }
   return allGroups.value.map((g) => g.workspace.id);
@@ -442,10 +518,10 @@ function groupActiveId(workspaceId: string): string {
 }
 
 const doneGroups = computed(() =>
-  allGroups.value
+  sortGroups(allWorkspaceGroups.value)
     .map((g) => ({
       workspace: g.workspace,
-      sessions: doneSessions.value
+      sessions: doneRegularSessions.value
         .filter((s) => s.workspaceId === g.workspace.id)
         .map((s) => ({ ...s, cwdLabel: undefined })),
     }))
@@ -464,6 +540,7 @@ watch(
       if (!flatShown) void ensureFlatSessions();
       if (!doneShown) void ensureDoneSessions();
     });
+    void projectActions().loadProjects({ background: true }).catch(() => undefined);
   },
   { immediate: true },
 );
@@ -497,9 +574,19 @@ function chooseListMode(mode: SidebarViewMode): void {
   closeViewMenu();
 }
 
-function chooseSortMode(mode: WorkspaceSortMode): void {
-  workspaces.setWorkspaceSortMode(mode);
+function setGroupOrder(order: ProjectOrder): void {
+  const plain = order === 'manual' || order === 'recent';
+  sidebarOrder.setWorkspaceOrder(plain ? undefined : order);
+  if (plain) workspaces.setWorkspaceSortMode(order);
+}
+
+const sortable = computed(() => listMode.value === 'grouped' || props.statusTab === 'open');
+const listOrder = computed(() => (listMode.value === 'grouped' ? groupOrder.value : sidebarOrder.sessionOrder));
+
+function chooseOrder(order: ProjectOrder): void {
   closeViewMenu();
+  if (listMode.value === 'grouped') setGroupOrder(order);
+  else sidebarOrder.setOrder('sessions', order, flatSessions.value.map((session) => session.id));
 }
 
 function openSessionAdmin(): void {
@@ -529,6 +616,33 @@ const {
   isTarget: () => flatLikeListActive.value,
   onReturn: (id) => unpinSession(id),
 });
+
+const {
+  over: sessionDragOver,
+  onDragOver: onSessionRowDragOver,
+  onDrop: onSessionRowDrop,
+  onDragLeave: onSessionRowDragLeave,
+} = useRowReorder({
+  list: 'sessions',
+  getOrder: () => (flatLikeListActive.value ? flatSessions.value.map((session) => session.id) : []),
+  onMove: (id, targetId, position) =>
+    sidebarOrder.move('sessions', flatSessions.value.map((session) => session.id), id, targetId, position),
+});
+
+function onSessionsDragOver(event: DragEvent): void {
+  onSessionsPinnedDragOver(event);
+  onSessionRowDragOver(event);
+}
+
+function onSessionsDrop(event: DragEvent): void {
+  onSessionsPinnedDrop(event);
+  onSessionRowDrop(event);
+}
+
+function onSessionsDragLeave(event: DragEvent): void {
+  onSessionsPinnedDragLeave(event);
+  onSessionRowDragLeave(event);
+}
 
 function handleGhClick(wsId: string, e: MouseEvent): void {
   closeWorkspaceHover();
@@ -607,9 +721,14 @@ function flashSessionRow(sessionId: string, row: HTMLElement): void {
 function locateSession(sessionId: string): void {
   const pinnedGroup = pinnedWorkspaceGroups.value.find((g) => g.sessions.some((s) => s.id === sessionId));
   const pinned = !!pinnedGroup || pinnedSessions.value.some((s) => s.id === sessionId);
+  const inProjectsSection = sidebarProjects.value.some((project) =>
+    project.coordinatorSessionId === sessionId || otherChatsByProject.value.get(project.id)?.some((chat) => chat.id === sessionId) === true);
   if (pinned) {
     revealPinnedSection();
     if (pinnedGroup && isCollapsed(pinnedGroup.workspace.id)) toggleCollapse(pinnedGroup.workspace.id);
+  } else if (inProjectsSection) {
+    if (props.statusTab !== 'open') emit('update:statusTab', 'open');
+    sidebarOrder.setProjectsCollapsed(false);
   } else {
     if (props.statusTab !== 'open') emit('update:statusTab', 'open');
     setSessionsCollapsed(false);
@@ -619,12 +738,16 @@ function locateSession(sessionId: string): void {
     }
   }
   void nextTick(() => {
-    const root = pinned ? (pinnedListRef.value?.$el as HTMLElement | null) : sessionsEl.value;
+    const root = pinned
+      ? (pinnedListRef.value?.$el as HTMLElement | null)
+      : inProjectsSection
+        ? (projectRowsRef.value?.$el as HTMLElement | null)
+        : sessionsEl.value;
     const row = [...(root?.querySelectorAll<HTMLElement>('[data-session-id]') ?? [])].find(
       (el) => el.dataset.sessionId === sessionId,
     );
     if (!row) return;
-    row.scrollIntoView({ block: pinned ? 'nearest' : 'start', behavior: scrollBehavior() });
+    row.scrollIntoView({ block: pinned || inProjectsSection ? 'nearest' : 'start', behavior: scrollBehavior() });
     flashSessionRow(sessionId, row);
   });
 }
@@ -725,6 +848,17 @@ const openGroupListeners = {
   onUpdateRenameValue: updateRenameValue,
 };
 
+const projectChatListeners = {
+  onSelect: onSelectSession,
+  onRename: (id: string, title: string) => void renameSession(id, title),
+  onGenerateTitle: (id: string, done: (title: string | null) => void) => emit('generateTitle', id, done),
+  onArchive: (id: string) => void archiveSessionWithToast(id),
+  onDelete: (id: string) => void deleteSessionWithToast(id),
+  onReload: onReloadSession,
+  onExport: (id: string) => void exportSessionWithToast(id),
+  onPin: onPinSession,
+};
+
 const doneSessionListeners = {
   onSelect: onSelectSession,
   onRename: (id: string, title: string) => void renameSession(id, title),
@@ -750,7 +884,7 @@ defineExpose({
   <div class="session-list-panel">
     <div
       class="sessions-head"
-      :class="{ 'sessions-head--scrolled': sessionsScrolled }"
+      :class="{ 'sessions-head--scrolled': sessionsScrolled, 'sessions-head--shared': sharesRoom }"
     >
       <PinnedSessionList
         v-if="pinnedEntries.length > 0 && statusTab === 'open'"
@@ -759,6 +893,7 @@ defineExpose({
         :entries="pinnedEntries"
         :pinned-workspace-ids="pinnedWorkspaceIds"
         :workspace-row-count="pinnedWorkspaceRowCount"
+        :project-row-count="projectRowCount"
         :active-id="activeId"
         state-tag="open"
         :flash-session-id="flashSessionId"
@@ -796,6 +931,43 @@ defineExpose({
           />
         </template>
       </PinnedSessionList>
+      <ProjectRows
+        v-if="statusTab === 'open'"
+        ref="projectRowsRef"
+        :projects="sidebarProjects"
+        :loaded="projects.listLoaded"
+        :order="sidebarOrder.projectOrder"
+        :hint-dismissed="sidebarOrder.projectsHintDismissed"
+        @dismiss-hint="sidebarOrder.dismissProjectsHint()"
+        :active-project-id="projectsPageOpen ? undefined : activeProjectId"
+        :collapsed="projectsSectionCollapsed"
+        @update:collapsed="sidebarOrder.setProjectsCollapsed($event)"
+        @open="emit('openProject', $event)"
+        @new="emit('newProject')"
+        @settings="emit('projectSettings', $event)"
+        @rename="(id, name) => emit('renameProject', id, name)"
+        @archive="emit('archiveProject', $event)"
+        @delete="emit('deleteProject', $event)"
+        @sort="sidebarOrder.setOrder('projects', $event, sidebarProjectIds)"
+        @move="(id, targetId, position) => sidebarOrder.move('projects', sidebarProjectIds, id, targetId, position)"
+      >
+        <template #chats="{ projectId }">
+          <SessionRow
+            v-for="s in otherChatsByProject.get(projectId) ?? []"
+            :key="s.id"
+            :data-session-id="s.id"
+            :class="{ 'se-locate-flash': flashSessionId === s.id }"
+            :session="s"
+            nested
+            :active="s.id === activeId"
+            :approval-count="s.approvals ?? 0"
+            :question-count="s.questions ?? 0"
+            :unread="s.unread ?? false"
+            state-tag="open"
+            v-bind="projectChatListeners"
+          />
+        </template>
+      </ProjectRows>
       <SidebarSectionHeader
         :title="sectionHeaderTitle"
         :collapsed="sessionsCollapsed"
@@ -860,24 +1032,42 @@ defineExpose({
       :class="{
         scrolling: sessionsScrolling,
         'sessions--collapsed': sessionsCollapsed,
+        'sessions--shared': sharesRoom,
         'pinned-drag-active': flatLikeListActive && pinnedDragSession !== null,
         'flat-pinned-drop-hover': flatPinnedDropHover,
       }"
       :inert="sessionsCollapsed || undefined"
       @scroll="onSessionsScroll"
-      @dragover="onSessionsPinnedDragOver"
-      @drop="onSessionsPinnedDrop"
-      @dragleave="onSessionsPinnedDragLeave"
+      @dragover="onSessionsDragOver"
+      @drop="onSessionsDrop"
+      @dragleave="onSessionsDragLeave"
       @mouseenter="onSessionsListMouseEnter"
       @mouseleave="onSessionsListMouseLeave"
     >
       <template v-if="statusTab === 'open'">
+        <SessionRow
+          v-for="s in strayProjectChats"
+          :key="s.id"
+          :data-session-id="s.id"
+          :class="{ 'se-locate-flash': flashSessionId === s.id }"
+          :session="s"
+          :active="s.id === activeId"
+          :approval-count="s.approvals ?? 0"
+          :question-count="s.questions ?? 0"
+          :unread="s.unread ?? false"
+          state-tag="open"
+          v-bind="projectChatListeners"
+        />
         <template v-if="listMode === 'flat'">
           <SessionRow
             v-for="s in flatSessions"
             :key="s.id"
             :data-session-id="s.id"
-            :class="{ 'se-locate-flash': flashSessionId === s.id }"
+            :class="{
+              'se-locate-flash': flashSessionId === s.id,
+              'se-drop-before': sessionDragOver?.id === s.id && sessionDragOver.position === 'before',
+              'se-drop-after': sessionDragOver?.id === s.id && sessionDragOver.position === 'after',
+            }"
             :session="s"
             :active="s.id === activeId"
             state-tag="open"
@@ -958,7 +1148,7 @@ defineExpose({
       <template v-else-if="statusTab === 'done'">
         <template v-if="listMode === 'flat'">
           <SessionRow
-            v-for="s in doneSessions"
+            v-for="s in doneRegularSessions"
             :key="s.id"
             :session="s"
             :active="s.id === activeId"
@@ -1094,23 +1284,7 @@ defineExpose({
             <Icon v-if="listMode === 'grouped'" name="check" size="sm" />
           </span>
         </MenuItem>
-        <template v-if="listMode === 'grouped'">
-          <div class="view-menu-label anchored-menu-label">{{ t('sidebar.sortGroup') }}</div>
-          <MenuItem @click="chooseSortMode('manual')">
-            <Icon name="grip" size="sm" />
-            {{ t('sidebar.sortManual') }}
-            <span class="view-menu-check anchored-menu-check">
-              <Icon v-if="workspaceSortMode === 'manual'" name="check" size="sm" />
-            </span>
-          </MenuItem>
-          <MenuItem @click="chooseSortMode('recent')">
-            <Icon name="clock" size="sm" />
-            {{ t('sidebar.sortRecent') }}
-            <span class="view-menu-check anchored-menu-check">
-              <Icon v-if="workspaceSortMode === 'recent'" name="check" size="sm" />
-            </span>
-          </MenuItem>
-        </template>
+        <SortMenuItems v-if="sortable" :title="t('sidebar.sortGroup')" :order="listOrder" @choose="chooseOrder" />
         <template v-if="sidebarTabs">
           <MenuItem separator />
           <MenuItem @click="openSessionAdmin">
@@ -1164,6 +1338,14 @@ defineExpose({
 }
 .sessions-head--scrolled::after { opacity: 1; }
 
+.sessions-head--shared {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.sessions-head--shared > * { flex: none; }
+.sessions-head--shared > .project-section { flex: 0 1 auto; }
+.sessions-head .pinned + .project-section { margin-top: var(--space-3); }
 .sessions-head .pinned + .side-section-label {
   margin-top: var(--space-1);
 }
@@ -1192,7 +1374,9 @@ defineExpose({
     transform var(--duration-base) var(--ease-out),
     visibility 0s;
 }
+.sessions--shared { min-height: clamp(64px, min(22vh, 60vh - 225px), 200px); }
 .sessions.sessions--collapsed {
+  min-height: 0;
   overflow-y: hidden;
   pointer-events: none;
   opacity: 0;
@@ -1245,6 +1429,9 @@ defineExpose({
 
 .ws-drop-target.drop-before { box-shadow: inset 0 2px 0 var(--color-accent); }
 .ws-drop-target.drop-after { box-shadow: inset 0 -2px 0 var(--color-accent); }
+
+.se-drop-before { box-shadow: inset 0 2px 0 var(--color-accent); }
+.se-drop-after { box-shadow: inset 0 -2px 0 var(--color-accent); }
 
 .done-gh {
   display: flex;

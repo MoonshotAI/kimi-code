@@ -11,6 +11,8 @@ function isAlreadyResolvedError(err: unknown): boolean {
   return isDaemonApiError(err) && err.code === ALREADY_RESOLVED_CODE;
 }
 
+export type QuestionAnswerOutcome = 'answered' | 'already-resolved' | 'failed';
+
 export function useApprovalActions() {
   const approvals = approvalsStore();
   const { pushOperationFailure } = useWarningActions();
@@ -52,20 +54,22 @@ export function useApprovalActions() {
   async function respondQuestion(
     questionId: string,
     response: QuestionResponse,
-  ): Promise<void> {
+  ): Promise<QuestionAnswerOutcome> {
     const sid = sessionsStore().activeSessionId;
-    if (!sid) return;
-    if (!approvals.beginQuestionAction(sid, questionId, 'answer')) return;
+    if (!sid) return 'failed';
+    if (!approvals.beginQuestionAction(sid, questionId, 'answer')) return 'failed';
     const generation = approvals.actionGeneration(sid);
     try {
       await getClientApi().respondQuestion(sid, questionId, response);
       approvals.removePendingQuestion(sid, questionId);
+      return 'answered';
     } catch (err) {
       if (isAlreadyResolvedError(err)) {
         approvals.removePendingQuestion(sid, questionId);
-      } else {
-        pushOperationFailure('respondQuestion', err, { sessionId: sid });
+        return 'already-resolved';
       }
+      pushOperationFailure('respondQuestion', err, { sessionId: sid });
+      return 'failed';
     } finally {
       if (approvals.actionGeneration(sid) === generation) {
         approvals.endQuestionAction(questionId);

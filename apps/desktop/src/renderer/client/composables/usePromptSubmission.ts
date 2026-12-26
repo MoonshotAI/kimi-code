@@ -12,6 +12,7 @@ export interface SteerPayload extends SendDraft {
 
 export interface SubmitPayload extends SteerPayload {
   forceQueue?: boolean;
+  preserveDraft?: boolean;
 }
 
 export interface PromptSubmissionDeps {
@@ -75,9 +76,10 @@ export function createPromptSubmission({ host, drafts, gates, pipeline }: Prompt
   async function dispatchSubmit(payload: SubmitPayload, release: () => void): Promise<void> {
     const gateSid = activeSessionId.value;
     const gateWsId = activeWorkspaceId.value;
-    if (!(await gates.passAuthGate(payload))) return;
+    const { preserveDraft = false } = payload;
+    if (!(await gates.passAuthGate(payload, preserveDraft))) return;
     if (activeSessionId.value !== gateSid || activeWorkspaceId.value !== gateWsId) {
-      drafts.restoreAtOrigin(gateSid, payload);
+      if (!preserveDraft) drafts.restoreAtOrigin(gateSid, payload);
       return;
     }
     const prompt = pipeline.createPromptEnvelope({
@@ -111,12 +113,13 @@ export function createPromptSubmission({ host, drafts, gates, pipeline }: Prompt
       return;
     }
     release();
-    drafts.clearAfterDispatch(payload.snapshot);
+    if (!preserveDraft) drafts.clearAfterDispatch(payload.snapshot);
     const outcome = await pipeline.sendPrompt(
       prompt,
       payload.editText ?? payload.restoreText,
       { recoverConflicts: true, forceQueue: payload.forceQueue },
     );
+    if (preserveDraft) return;
     if (outcome === 'rejected' || outcome === 'stopped') drafts.restoreUnsent(generation, gateSid, payload);
   }
 

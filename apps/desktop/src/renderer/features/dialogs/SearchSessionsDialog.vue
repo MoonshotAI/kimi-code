@@ -3,6 +3,8 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { Session, WorkspaceView } from '../../core/client/types';
 import { highlightHtml, pathSearchKey, snippet } from '../../core/lib';
+import type { SidebarProject } from '../../client/stores';
+import { projectIconName, roleColorVar } from '../projects/roleIcons';
 import { Dialog, EmptyState, Icon, Input, isImeKeyEvent, Kbd, Tooltip } from '../../ui';
 
 const { t } = useI18n();
@@ -11,6 +13,7 @@ const props = defineProps<{
   sessions: Session[];
   workspaces: WorkspaceView[];
   activeId: string;
+  projects?: readonly SidebarProject[];
 }>();
 
 const emit = defineEmits<{
@@ -27,6 +30,9 @@ const listRef = ref<HTMLElement | null>(null);
 
 interface Hit {
   session: Session;
+  title: string;
+  place: string;
+  project?: SidebarProject;
   inTitle: boolean;
   inWorkspace: boolean;
   snippetText: string;
@@ -51,6 +57,8 @@ const RESULT_CAP = 200;
 const EMPTY_QUERY_WORKSPACE_CAP = 3;
 const WORKSPACE_RESULT_CAP = 50;
 
+const projectById = computed(() => new Map(props.projects?.map((project) => [project.id, project])));
+
 const items = computed<Item[]>(() => {
   const q = query.value.trim().toLowerCase();
   const workspaces: Item[] = [];
@@ -69,9 +77,11 @@ const items = computed<Item[]>(() => {
   }
   const sessions: Item[] = [];
   for (const s of props.sessions) {
-    const title = s.title ?? '';
+    const project = s.projectId === undefined ? undefined : projectById.value.get(s.projectId);
+    const isMainChat = project?.coordinatorSessionId === s.id;
+    const title = (isMainChat ? project?.name : s.title) ?? '';
     const last = s.lastPrompt ?? '';
-    const ws = s.workspaceName ?? '';
+    const ws = (isMainChat ? s.workspaceName : project?.name ?? s.workspaceName) ?? '';
     const inTitle = q.length > 0 && title.toLowerCase().includes(q);
     const inLast = q.length > 0 && last.toLowerCase().includes(q);
     const inWorkspace = q.length > 0 && ws.toLowerCase().includes(q);
@@ -81,6 +91,9 @@ const items = computed<Item[]>(() => {
       key: `s:${s.id}`,
       hit: {
         session: s,
+        title,
+        place: ws || (s.workspaceId ?? ''),
+        project,
         inTitle,
         inWorkspace,
         snippetText: last ? snippet(last, query.value) : '',
@@ -238,15 +251,22 @@ onMounted(() => {
               @mousemove="selectedIndex = i"
             >
               <span class="sd-line1">
+                <Icon
+                  v-if="item.hit.project"
+                  class="sd-folder"
+                  :name="projectIconName(item.hit.project.icon)"
+                  size="sm"
+                  :style="item.hit.project.color ? { color: roleColorVar(item.hit.project.color) } : undefined"
+                />
                 <!-- eslint-disable-next-line vue/no-v-html -- highlightHtml escapes the source before injecting <mark>. -->
-                <span class="sd-title" v-html="highlightHtml(item.hit.session.title, item.hit.inTitle ? query : '')"></span>
+                <span class="sd-title" v-html="highlightHtml(item.hit.title, item.hit.inTitle ? query : '')"></span>
                 <span class="sd-time">{{ item.hit.session.time }}</span>
               </span>
               <span class="sd-line2">
                 <!-- eslint-disable-next-line vue/no-v-html -- highlightHtml escapes the source before injecting <mark>. -->
                 <span
                   class="sd-meta-ws"
-                  v-html="highlightHtml(item.hit.session.workspaceName ?? item.hit.session.workspaceId ?? '', item.hit.inWorkspace ? query : '')"
+                  v-html="highlightHtml(item.hit.place, item.hit.inWorkspace ? query : '')"
                 ></span>
                 <template v-if="item.hit.snippetText">
                   <span class="sd-meta-sep" aria-hidden="true">·</span>
@@ -415,6 +435,10 @@ onMounted(() => {
   align-items: baseline;
   gap: var(--space-2);
   min-width: 0;
+}
+.sd-line1 > .sd-folder {
+  align-self: center;
+  margin-left: calc(-1 * (var(--sd-gutter) + var(--sd-gap)));
 }
 .sd-title {
   flex: 1;

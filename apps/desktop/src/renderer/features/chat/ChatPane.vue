@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import { docToText, composerSnapshotDocument, parseComposerSnapshot, type ComposerDocumentSnapshot } from '../../editor/model';
+import { docToText, composerSnapshotDocument, parseComposerSnapshot, type ComposerDocumentSnapshot, parseAttachmentLinks, serializeMention, stripAttachmentLinks } from '../../editor/model';
 import { browserReferenceAnchor, useComposerBrowserReferenceHost } from '../composer/browserReferences';
 import BrowserReferenceDetails from '../composer/BrowserReferenceDetails.vue';
 import { useBrowserReferenceDetails } from '../composer/browserReferenceDetails';
-import { composerSnapshotFromMetadata, rebindComposerSnapshotMedia } from '../../client/lib';
+import { composerSnapshotFromMetadata, rebindComposerSnapshotMedia, editRefillAttachments, SELECTION_QUOTE_ENABLED, isContextClick, selectionHitByPointer, selectionOwnedByRoot, selectionQuoteAnchor, type SelectionActionPayload, type SelectionQuoteAnchor } from '../../client/lib';
 import { computed, inject, nextTick, onMounted, onUnmounted, provide, reactive, ref, watch, watchSyncEffect, type Component } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
-import type { ChatTurn, ApprovalBlock, OpenMediaRequest, ToolMedia, QueuedPromptView, TurnAttachment, UIQuestion } from '../../core/client/types';
+import type { ChatTurn, ApprovalBlock, OpenMediaRequest, ToolMedia, QueuedPromptView, TurnAttachment, UIQuestion, TurnFileChange } from '../../core/client/types';
 import type { ModelContextSnapshot } from '../../core/conversation';
 import type { AppSessionRatingResponse, AppSessionWorktree, CompactionStatus } from '../../core/api';
 import { collectTurnImages, formatProviderErrorMessage, turnAttachmentToMedia } from '../../core/client';
@@ -15,10 +15,13 @@ import ToolCall from './ToolCall.vue';
 import { BrowserToolContextKey } from './tool-calls/browserToolContext';
 import { browserToolContexts } from './tool-calls/browserToolPresentation';
 import { CronToolContextKey, cronToolContexts } from './tool-calls/cronToolContext';
+import { createLineArrivals } from './lineArrivals';
+import { TowerLineGateKey } from '../../ui/icons/towerMotion';
 import BlockList from './BlockList.vue';
 import TranscriptList from './TranscriptList.vue';
 import { settledSteerTurnIdsFor, syncSettledSteerTurnIds } from './steerContinuationState';
-import { PinScrollKey, TranscriptScrollKey } from '../../core/contracts';
+import { FilePathLabelKey, PinScrollKey, RevealScrollKey, TranscriptScrollKey } from '../../core/contracts';
+import { foldersOfReader, shortFilePath } from '../lib/displayPath';
 import ActivityRun from './ActivityRun.vue';
 import CreateProgressBlock from '../worktree/CreateProgressBlock.vue';
 import TurnFold from './TurnFold.vue';
@@ -32,17 +35,25 @@ import { createHistoryImageCache, HistoryImageCacheKey, Markdown, tableSelection
 import { FetchTurnFileChangesKey, LatestNotifyToolCallIdKey, NotifyUserEnabledKey, SelectionContextMenuKey, SessionRatingKey } from '../../client/contracts';
 import { useTurnFileStats } from './useTurnFileStats';
 import { editedFileCount } from '../lib/fileStaleness';
-import type { TurnFileChange } from '../../core/client/types';
 import ThinkingBlock from './ThinkingBlock.vue';
 import SessionRatingRow from './SessionRatingRow.vue';
 import ActivityNotice from './ActivityNotice.vue';
 import LiveCompactionRow from './LiveCompactionRow.vue';
 import CronNotice from './CronNotice.vue';
 import GoalNotice from './GoalNotice.vue';
+import { projectsStore, sessionsStore, configStore, warningsStore } from '../../client/stores';
+import PeerIcon from './PeerIcon.vue';
+import ProjectLine from './ProjectLine.vue';
+import ProjectMessage from './ProjectMessage.vue';
+import FileAttachmentPills from './FileAttachmentPills.vue';
+import ProjectMessageTurn from './ProjectMessageTurn.vue';
+import { ProjectChatContextKey, createProjectChatContext } from './projectChatContext';
+import { groupFoldId, THREAD_BRIEF_REF } from './projectMessageView';
+import { useProjectTranscript } from './useProjectTranscript';
 import MessageTime from './MessageTime.vue';
 import MediaLightbox from './MediaLightbox.vue';
 import { openFileContextMenu } from './fileContextMenu';
-import { createChatFilePathResolver, turnToolFilePaths } from './turnFilePathIndex';
+import { createChatFilePathResolver, imageSourceIn, turnToolFilePaths } from './turnFilePathIndex';
 import MediaRail from './MediaRail.vue';
 import WorkingIndicator from './WorkingIndicator.vue';
 import TurnFailedCard from './TurnFailedCard.vue';
@@ -53,37 +64,11 @@ import { Icon, IconButton, Spinner, Button, Tooltip } from '../../ui';
 import { useActivityRunFolding, useConfirmDialog, useDebugContextOverlay, useIsMobile, useTaskActions, useTurnFolding, useWorkspaceFiles, useActiveSkills, usePromptPipeline, useActiveSession } from '../../client/composables';
 import { panelApiKey } from '../../client/panel';
 import { copyTextToClipboard, formatMessageTime, formatTokens, sessionWorktreeHoldsPrompts } from '../../core/lib';
-import { editRefillAttachments } from '../../client/lib';
-import { SELECTION_QUOTE_ENABLED, isContextClick, selectionHitByPointer, selectionOwnedByRoot, selectionQuoteAnchor, type SelectionActionPayload, type SelectionQuoteAnchor } from '../../client/lib';
-import { configStore, warningsStore } from '../../client/stores';
-import { parseAttachmentLinks, serializeMention, stripAttachmentLinks } from '../../editor/model';
-import { attachmentIconSvg, attachmentTargetFor, buildMessageCopyFlavor } from '../../editor/features/attachment';
-import { canUndoSkillActivation, canUndoSkillActivations, skillActivationEditText, skillActivationsBubbleText, skillActivationsEditText, skillSnapshotWithVariantPaths, skillActivationHasPill, startMentionSelectionSync, truncateMentionName } from '../../editor/features/mention';
+import { attachmentTargetFor, buildMessageCopyFlavor } from '../../editor/features/attachment';
+import { canUndoSkillActivation, canUndoSkillActivations, skillActivationEditText, skillActivationsBubbleText, skillActivationsEditText, skillSnapshotWithVariantPaths, skillActivationHasPill, startMentionSelectionSync } from '../../editor/features/mention';
 import { ComposerText, copyComposerSnapshot, copyTextWithFlavor } from '../../editor/transcript';
-import {
-  activityRunTailIndex as getActivityRunTailIndex,
-  canCopyUserTurn,
-  continuationChains,
-  estimateUserTurnHeight,
-  isoMs,
-  flattenAssistantFold,
-  latestNotifyToolCallId,
-  latestSettledDaemonTurnIds,
-  mergeChainFileChanges,
-  renderBlockKey,
-  splitAssistantFold,
-  toolNoteCue,
-  streamingTailIndex as getStreamingTailIndex,
-  turnInteractionParked,
-  turnActivitySeedMs,
-  turnBlocks,
-  turnHasOutput,
-  turnToMarkdown,
-  turnVisibleFinalText,
-  userTurnDisplayText,
-  type AssistantFold,
-  type AssistantRenderBlock,
-} from '../chatTurnRendering';
+import { activityRunTailIndex as getActivityRunTailIndex, canCopyUserTurn, continuationChains, estimateUserTurnHeight, isoMs, flattenAssistantFold, latestNotifyToolCallId, latestSettledDaemonTurnIds, mergeChainFileChanges, renderBlockKey, splitAssistantFold, toolNoteCue, streamingTailIndex as getStreamingTailIndex, turnInteractionParked, turnActivitySeedMs, turnBlocks, turnHasOutput, turnToMarkdown, turnVisibleFinalText, userTurnDisplayText, type AssistantFold, type AssistantRenderBlock } from '../chatTurnRendering';
+import { projectActions } from '../../client/composables/projectActions';
 
 const { t, locale } = useI18n();
 const mediaLabels = computed(() => ({
@@ -95,7 +80,7 @@ const pastedTextMeta = (lineCount: number): string => t('composer.pastedTextLine
 const isMobile = useIsMobile();
 const queueSteerLabel = computed(() => t(isMobile.value ? 'composer.queueSteerMobile' : 'composer.queueSteer'));
 const { activeSessionId } = useActiveSession();
-const { cancelScheduledCompaction, unqueue } = usePromptPipeline();
+const { cancelScheduledCompaction: cancelMainCompaction, unqueue: unqueueMain } = usePromptPipeline();
 const { skills } = useActiveSkills();
 const { resolveImageUrl } = useWorkspaceFiles();
 const { experimentalFlags } = storeToRefs(configStore());
@@ -127,6 +112,7 @@ const props = withDefaults(
   defineProps<{
     turns: ChatTurn[];
     sessionId?: string | null;
+    threadId?: string;
     forkEnabled?: boolean;
     forkPending?: boolean;
     cwd?: string;
@@ -135,6 +121,7 @@ const props = withDefaults(
     approvals?: { approvalId: string; block: ApprovalBlock; agentName?: string; toolCallId?: string }[];
     questions?: UIQuestion[];
     turnActive?: boolean;
+    revealTurnId?: string | null;
     working?: boolean;
     sessionLoading?: boolean;
     compaction?: CompactionStatus | null;
@@ -163,6 +150,7 @@ const props = withDefaults(
     worktree: null,
     turnFilesInteractive: true,
     turnActive: false,
+    revealTurnId: null,
     working: false,
     compaction: null,
     hasMoreMessages: false,
@@ -202,6 +190,8 @@ const worktreeHoldsPrompts = computed(() =>
 );
 
 defineSlots<{
+  'after-turn'?: (props: { turn: ChatTurn }) => unknown;
+  'after-turns'?: () => unknown;
   'assistant-reply-actions'?: (props: { turn: ChatTurn | undefined }) => unknown;
   'assistant-reply-status'?: (props: { turn: ChatTurn | undefined }) => unknown;
 }>();
@@ -270,8 +260,10 @@ function turnStateSettled(state: ChatTurn['daemonTurnState']): boolean {
 }
 
 const streamingTurnId = computed<string | null>(() => {
-  if (!props.turnActive || props.turns.length === 0) return null;
-  const last = props.turns.at(-1)!;
+  const last = props.turns.at(-1);
+  if (last === undefined) return null;
+  if (props.revealTurnId && last.id === props.revealTurnId) return last.id;
+  if (!props.turnActive) return null;
   return last.role === 'assistant' && !turnStateSettled(last.daemonTurnState) ? last.id : null;
 });
 
@@ -590,6 +582,13 @@ const workingLabel = computed(() => {
 provide(BrowserToolContextKey, computed(() => browserToolContexts(props.turns)));
 provide(CronToolContextKey, computed(() => cronToolContexts(props.turns)));
 provide(LatestNotifyToolCallIdKey, computed(() => latestNotifyToolCallId(props.turns)));
+const lineArrivals = createLineArrivals();
+watch(
+  () => [props.sessionId, props.turns, props.turns.length, props.turns[0]?.id, props.sessionLoading === true || props.loadingMore] as const,
+  ([sessionId, turns, , , loading]) => lineArrivals.sync({ sessionId, turns, loading }),
+  { immediate: true },
+);
+provide(TowerLineGateKey, lineArrivals);
 const notifyUserEnabled = computed(
   () => experimentalFlags.value['notify_user'] === true,
 );
@@ -606,12 +605,17 @@ const emit = defineEmits<{
   resumeTurn: [];
   forkTurn: [payload: { turnIndex: number }];
   quoteAction: [payload: SelectionActionPayload];
+  cancelCompaction: [];
 }>();
 
 const panelApi = inject(panelApiKey, undefined);
 
 const onOpenMedia = (payload: OpenMediaRequest) =>
   emit('openMedia', { ...payload, images: payload.images ?? collectTurnImages(props.turns) });
+function cancelScheduledCompaction(): void {
+  if (props.threadId === undefined) void cancelMainCompaction();
+  else emit('cancelCompaction');
+}
 const onDetach = (toolCallId: string) => void detachTask(toolCallId);
 
 const selectionContextMenu = inject(SelectionContextMenuKey, undefined);
@@ -826,8 +830,7 @@ function turnResolvers(turn: ChatTurn): TurnResolvers {
   if (hit?.key === key) return hit;
   const fn = createChatFilePathResolver(turn, cwd);
   const imageFn = (src: string): Promise<string> => {
-    const resolved = fn(src);
-    return resolved !== null && !resolved.assumed ? resolveImageUrl(resolved.path) : resolveImageUrl(src);
+    return resolveImageUrl(imageSourceIn(src, fn));
   };
   const entry = { key, fn, imageFn };
   turnResolverCache.set(id, entry);
@@ -1108,7 +1111,7 @@ function copyConversation(onCopied?: (ok: boolean) => void): void {
   }
   const lines: string[] = [];
   for (const turn of props.turns) {
-    if (turn.role === 'compaction' || turn.role === 'cron' || turn.role === 'goal') continue;
+    if (turn.role === 'compaction' || turn.role === 'cron' || turn.role === 'goal' || turn.role === 'project_message') continue;
     const roleLabel = turn.role === 'user' ? 'User' : 'Assistant';
     const content = turnToMarkdown(turn);
     if (content.trim()) {
@@ -1203,8 +1206,50 @@ function copyFinalSummary(onCopied?: (ok: boolean) => void): void {
   });
 }
 
-if (props.windowHistory) provide(HistoryImageCacheKey, createHistoryImageCache());
+const projectSessionId = computed(() => props.sessionId ?? sessionsStore().activeSessionId ?? undefined);
+const highlightMessageId = ref<string>();
+let highlightTimer: ReturnType<typeof setTimeout> | undefined;
 const historyState = props.historyState ?? new Map<string, unknown>();
+const projectChat = createProjectChatContext({
+  sessionId: () => projectSessionId.value,
+  threadId: () => props.threadId,
+  highlightId: () => highlightMessageId.value,
+  searching: () => props.renderAllHistory,
+  history: historyState,
+});
+const isProjectChat = computed(() => projectChat.scope.value !== undefined);
+provide(ProjectChatContextKey, projectChat);
+provide(FilePathLabelKey, computed(() => {
+  const folders = foldersOfReader(props.cwd, projectChat.folders.value);
+  return (path: string) => shortFilePath(path, folders);
+}));
+const projectTranscript = useProjectTranscript({
+  turns: () => props.turns,
+  threadId: () => props.threadId,
+  enabled: () => isProjectChat.value,
+  running: () => props.turnActive,
+  complete: () => !props.hasMoreMessages,
+  visibleBlocks: assistantVisibleBlocks,
+  waitsOnYou: (threadId) => projectChat.threadOf(threadId)?.status === 'waiting_on_you',
+  // A report the user opened on its own keeps its place when more arrive around it.
+  standsAlone: (messageId) => projectChat.unfolded(messageId) !== undefined && projectChat.unfolded(groupFoldId(messageId)) === undefined,
+});
+
+function sendQueuedNow(promptId: string): void {
+  const sessionId = projectSessionId.value;
+  if (sessionId !== undefined) void projectActions().sendQueuedNow(sessionId, props.threadId ?? 'main', promptId).catch(() => {});
+}
+
+function removeQueued(promptId: string): void {
+  const sessionId = projectSessionId.value;
+  if (props.threadId !== undefined && sessionId !== undefined) {
+    void projectActions().removeQueuedThreadPrompt(sessionId, props.threadId, promptId).catch(() => {});
+  } else {
+    void unqueueMain(promptId);
+  }
+}
+
+if (props.windowHistory) provide(HistoryImageCacheKey, createHistoryImageCache());
 const transcriptHost = inject(TranscriptScrollKey, null);
 const transcriptList = props.windowHistory && transcriptHost !== null;
 const transcriptAuxRefs = new Map<string, (el: unknown) => void>();
@@ -1227,6 +1272,7 @@ function historyTurnKind(turn: ChatTurn): string {
   return turn.role;
 }
 function historyTurnEstimate(turn: ChatTurn): number {
+  if (projectTranscript.isHidden(turn)) return 1;
   return estimateTurnHeight(turn) + (turn.role === 'assistant' ? 10 : 16);
 }
 const historyList = computed<{ is: Component; key: string; props: Record<string, unknown> }>(() => transcriptList
@@ -1240,11 +1286,73 @@ const historyList = computed<{ is: Component; key: string; props: Record<string,
       key: `blocks:${props.sessionId ?? 'empty'}`,
       props: { items: props.turns, itemKey: historyTurnKey },
     });
-const historyRef = ref<{ reveal: (key: string) => Promise<HTMLElement | null>; release: () => void } | null>(null);
+const historyRef = ref<{ reveal?: (key: string) => Promise<HTMLElement | null>; release?: () => void } | null>(null);
 async function revealTurn(id: string): Promise<HTMLElement | null> {
-  return await historyRef.value?.reveal(id) ?? null;
+  return await historyRef.value?.reveal?.(id) ?? null;
 }
-defineExpose({ copyConversation, copyFinalSummary, revealTurn });
+
+const revealScroll = inject(RevealScrollKey, undefined);
+let revealRun = 0;
+
+async function loadOlderTurns(): Promise<boolean> {
+  const loading = (): boolean => props.sessionLoading || props.loadingMore;
+  if (!loading()) {
+    if (!props.hasMoreMessages || props.loadingMoreError) return false;
+    const before = props.turns;
+    emit('loadOlderMessages');
+    await nextTick();
+    if (!loading()) return props.turns !== before;
+  }
+  await new Promise<void>((resolve) => {
+    watch(loading, () => resolve(), { once: true, flush: 'post' });
+  });
+  return true;
+}
+
+function messageElement(found: { turnId: string; messageId: string }): HTMLElement | undefined {
+  const rows = [...(chatRootRef.value?.querySelectorAll<HTMLElement>('[data-message-id], [data-turn-id]') ?? [])];
+  return rows.find((element) => element.dataset['messageId'] === found.messageId) ?? rows.find((element) => element.dataset['turnId'] === found.turnId);
+}
+
+async function revealMessage(reference: string): Promise<boolean> {
+  const run = ++revealRun;
+  const scrolls = revealScroll?.userScrolls();
+  const wanted = (): boolean => run === revealRun && revealScroll?.userScrolls() === scrolls;
+  const find = () => (reference === THREAD_BRIEF_REF && props.hasMoreMessages ? undefined : projectTranscript.resolve(reference));
+  let found = find();
+  while (found === undefined) {
+    if (!(await loadOlderTurns()) || !wanted()) return false;
+    found = find();
+  }
+  highlightMessageId.value = found.messageId;
+  if (highlightTimer !== undefined) clearTimeout(highlightTimer);
+  highlightTimer = setTimeout(() => {
+    highlightTimer = undefined;
+    highlightMessageId.value = undefined;
+  }, 2200);
+  if (transcriptList) await revealTurn(found.turnId);
+  await nextTick();
+  const element = messageElement(found);
+  if (element !== undefined && wanted()) {
+    if (revealScroll === undefined) element.scrollIntoView?.({ block: 'center' });
+    else revealScroll.reveal(element);
+  }
+  historyRef.value?.release?.();
+  return true;
+}
+onUnmounted(() => {
+  if (highlightTimer !== undefined) clearTimeout(highlightTimer);
+});
+defineExpose({ copyConversation, copyFinalSummary, revealTurn, revealMessage });
+
+/**
+ * The reply's work goes on in the next turn, so its row waits for the end of the chain.
+ * A message from a thread between the two (a project chat) starts a reply of its own:
+ * two reports that arrive together each get an answer with its own row.
+ */
+function runGoesOn(index: number): boolean {
+  return props.turns[index]?.daemonTurnContinuation === 'turn' && props.turns[index + 1]?.role !== 'project_message';
+}
 
 function isAssistantRunEnd(index: number): boolean {
   const turn = props.turns[index];
@@ -1490,7 +1598,7 @@ function turnParked(turn: ChatTurn): boolean {
 const EMPTY_FOLD: AssistantFold = { folded: [], visible: [] };
 function assistantFold(turn: ChatTurn): AssistantFold {
   if (turn.role !== 'assistant') return EMPTY_FOLD;
-  return splitAssistantFold(turn, { notifyUserEnabled: notifyUserEnabled.value });
+  return splitAssistantFold(turn, { notifyUserEnabled: notifyUserEnabled.value, project: projectChat.scope.value, keepOrderAfterLines: projectChat.side.value === 'chat' });
 }
 
 function assistantVisibleBlocks(turn: ChatTurn): AssistantRenderBlock[] {
@@ -1504,6 +1612,7 @@ function estimateTurnHeight(turn: ChatTurn): number {
     const attachments = (turn.attachments?.length ?? 0) + (turn.inlineAttachments?.length ?? 0);
     return estimateUserTurnHeight(userTextContent(turn), attachments, expandedUserTurns.has(turn.id), USER_TEXT_CLAMP_LINES);
   }
+  if (turn.role === 'project_message' && turn.projectMessage?.forwarded !== true) return 20;
   if (turn.role !== 'assistant') return 60;
   const fold = assistantFold(turn);
   const folded = !props.inspector && turnFolding.value && fold.folded.length > 0 && turn.id !== streamingTurnId.value;
@@ -1512,7 +1621,7 @@ function estimateTurnHeight(turn: ChatTurn): number {
   for (const block of visible) {
     if (block.kind === 'text' && block.text) height += Math.max(24, Math.ceil(block.text.length / 50) * 24);
     else if (block.kind === 'activity-run') height += (props.inspector || !activityRunFolding.value ? block.items.length : 1) * 28;
-    else if (block.kind === 'thinking' || block.kind === 'tool' || block.kind === 'notification' || block.kind === 'context') height += 28;
+    else if (block.kind === 'project' || block.kind === 'thinking' || block.kind === 'tool' || block.kind === 'notification' || block.kind === 'context') height += 28;
   }
   return height;
 }
@@ -1524,7 +1633,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 </script>
 
 <template>
-  <div class="chat" :class="{ 'chat-unwindowed': !windowHistory }" :data-first-kind="turns[0]?.role" ref="chatRootRef" tabindex="-1" @mouseup="onChatMouseup" @keyup="onChatKeyup" @pointerdown="onChatPointerdown" @contextmenu="onChatContextMenu">
+  <div class="chat" :class="{ 'chat-unwindowed': !windowHistory, 'chat--project': isProjectChat }" :data-first-kind="turns[0]?.role" ref="chatRootRef" tabindex="-1" @mouseup="onChatMouseup" @keyup="onChatKeyup" @pointerdown="onChatPointerdown" @contextmenu="onChatContextMenu">
     <BrowserReferenceDetails :state="browserDetails.state.value" @resolve="browserDetails.finish" />
     <div v-if="sessionLoadingVisible" :ref="transcriptAux('loading')" class="chat-loading">
       <Spinner size="sm" />
@@ -1563,16 +1672,22 @@ function streamingTailIndex(turn: ChatTurn): number | null {
         :compacting="isCompacting"
         :instruction="pendingCompaction?.instruction"
         :started-at="compaction?.startedAt"
-        @cancel="void cancelScheduledCompaction()"
+        @cancel="cancelScheduledCompaction"
       />
-      <div class="chat-row" :data-row-kind="turn.role" :data-row-key="windowHistory ? undefined : turn.id">
+      <div
+        class="chat-row"
+        :class="{ 'chat-row--none': projectTranscript.isHidden(turn), 'chat-row--lines': projectTranscript.hasLines(turn) }"
+        :style="projectTranscript.gapStyle(turn, ti)"
+        :data-row-kind="turn.role"
+        :data-row-key="windowHistory ? undefined : turn.id"
+      >
       <SessionContextPrelude v-if="ti === 0 && !hasMoreMessages && contextPrelude" :snapshot="contextPrelude" />
       <div v-if="turn.contextBefore?.length" class="context-cues context-cues--before">
         <ContextCueRow v-for="cue in turn.contextBefore" :key="cue.id" :cue="cue" />
       </div>
       <template v-if="turn.role === 'user'">
         <div class="u-turn">
-          <div class="u-bub turn-anchor" :class="{ undoing: undoingTurnId === turn.id }" :data-turn-id="turn.id">
+          <div class="u-bub turn-anchor" :class="{ undoing: undoingTurnId === turn.id, 'is-marked': highlightMessageId === turn.id || projectTranscript.receipts(turn).some((receipt) => receipt.messageId === highlightMessageId) }" :data-turn-id="turn.id">
             <MediaRail
               v-if="mediaAttachments(turn).length > 0"
               class="u-media-rail"
@@ -1580,34 +1695,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
               :label="t('composer.mediaAttachments')"
               @activate="(att, img) => openRailMedia(att, img, turn.id)"
             />
-            <div v-if="fileAttachments(turn).length > 0" class="u-atts">
-              <template v-for="(att, ai) in fileAttachments(turn)" :key="ai">
-                <button
-                  v-if="att.url !== ''"
-                  type="button"
-                  class="attachment-pill attachment-file"
-                  :data-attachment-id="att.fileId ?? att.name ?? ''"
-                  data-attachment-kind="file"
-                  :data-attachment-name="att.name ?? ''"
-                  :data-attachment-url="att.url"
-                  :data-attachment-file-id="att.fileId"
-                  :data-attachment-media-type="att.mediaType"
-                  :data-attachment-size="att.size"
-                  :aria-label="att.name"
-                ><span class="attachment-pill-icon" aria-hidden="true" v-html="attachmentIconSvg()" /><span class="attachment-pill-name">{{ truncateMentionName(att.name ?? '') }}</span></button>
-                <span
-                  v-else
-                  class="attachment-pill attachment-file"
-                  :data-attachment-id="att.fileId ?? att.name ?? ''"
-                  data-attachment-kind="file"
-                  :data-attachment-name="att.name ?? ''"
-                  :data-attachment-file-id="att.fileId"
-                  :data-attachment-media-type="att.mediaType"
-                  :data-attachment-size="att.size"
-                  :aria-label="att.name"
-                ><span class="attachment-pill-icon" aria-hidden="true" v-html="attachmentIconSvg()" /><span class="attachment-pill-name">{{ truncateMentionName(att.name ?? '') }}</span></span>
-              </template>
-            </div>
+            <FileAttachmentPills v-if="fileAttachments(turn).length > 0" :attachments="fileAttachments(turn)" />
             <!-- Plugin command card (replaces expanded body) -->
             <div v-if="turn.pluginCommand" class="skill-act">
               <div class="skill-act-head">
@@ -1645,6 +1733,11 @@ function streamingTailIndex(turn: ChatTurn): number | null {
                 <Icon class="u-text-toggle-car" name="chevron-down" size="sm" aria-hidden="true" />
               </button>
             </div>
+          </div>
+          <div v-for="receipt in projectTranscript.receipts(turn)" :key="`${receipt.messageId}:${receipt.threadId}`" class="u-forward" :data-message-id="receipt.messageId" :data-block-key="`message:${receipt.messageId}`">
+            <Icon class="u-forward-arrow" name="tower-forwarded-message" size="sm" /><PeerIcon :agent="receipt.threadId" />
+            <i18n-t tag="span" class="u-forward-to" keypath="projects.message.forwardedTo" scope="global"><template #name><button type="button" class="u-forward-name" :disabled="!projectChat.linked.value" @click="projectChat.openPeer(receipt.threadId, receipt.messageId)">{{ projectChat.titleOf(receipt.threadId) }}</button></template></i18n-t>
+            <span v-if="projectChat.queuedFor(receipt.messageId).includes(receipt.threadId)" class="u-forward-queue"><span class="u-forward-queued"><Icon name="tower-queued-message" size="sm" />{{ t('projects.message.queued') }}</span><button type="button" class="u-forward-now" @click="projectChat.sendNow(receipt.messageId)"><Icon name="tower-send-now" size="sm" />{{ t('projects.message.sendNow') }}</button></span>
           </div>
           <div v-if="turn.createdAt || canEditTurn(turn) || steerReceiptPhase(turn)" class="u-meta">
             <Tooltip v-if="steerReceiptPhase(turn)" :text="steerReceiptTooltip(turn)">
@@ -1745,10 +1838,31 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 
       <GoalNotice v-else-if="turn.role === 'goal'" :text="turn.text" :turn-id="turn.id" :created-at="turn.createdAt" />
 
+      <ProjectMessageTurn
+        v-else-if="turn.role === 'project_message' && !projectTranscript.isMerged(turn)"
+        :turn="turn"
+        :group="projectTranscript.groupOf(turn)"
+        :brief="projectTranscript.isBrief(turn)"
+        :refs="projectTranscript.reportRefs.value"
+        :waiting="projectTranscript.waiting.value"
+      >
+        <template v-if="turn.attachments?.length" #attachments>
+          <MediaRail
+            v-if="mediaAttachments(turn).length > 0"
+            class="u-media-rail"
+            :attachments="mediaAttachments(turn)"
+            :label="t('composer.mediaAttachments')"
+            @activate="(att, img) => openRailMedia(att, img, turn.id)"
+          />
+          <FileAttachmentPills v-if="fileAttachments(turn).length > 0" :attachments="fileAttachments(turn)" />
+        </template>
+      </ProjectMessageTurn>
+      <template v-else-if="turn.role === 'project_message'" />
+
       <!-- Assistant turn → left-aligned, no name/role label. Everything before
            the final text block folds into a TurnFold row once the turn
            settles; the final text (and any trailing blocks) stays visible. -->
-      <div v-else class="a-msg turn-anchor" :data-turn-id="turn.id">
+      <div v-else class="a-msg turn-anchor" :class="{ 'is-marked': highlightMessageId === turn.id }" :data-turn-id="turn.id">
         <TurnFold
           v-if="!inspector && turnFolding && assistantFold(turn).folded.length > 0"
           data-block-key="fold"
@@ -1787,12 +1901,13 @@ function streamingTailIndex(turn: ChatTurn): number | null {
             <ToolCall :data-block-key="renderBlockKey(blk, bi)" :tool="blk.tool" mobile :resolve-file-path="turnFilePathResolver(turn)" :resolve-image="turnImageResolver(turn)" @open-media="onOpenMedia" @detach="onDetach" />
             <ContextCueRow v-if="showDebugContext && blk.tool.note" :cue="toolNoteCue(blk.tool)!" />
           </template>
+          <ProjectLine v-else-if="blk.kind === 'project'" :data-block-key="renderBlockKey(blk, bi)" :tools="blk.tools" :question="blk.question" />
           <NotificationCard v-else-if="blk.kind === 'notification'" :data-block-key="renderBlockKey(blk, bi)" :items="blk.items" />
           <ContextCueRow v-else-if="blk.kind === 'context'" :data-block-key="renderBlockKey(blk, bi)" :cue="blk.cue" />
           <template v-if="debugModeEnabled && (blk.kind === 'thinking' || blk.kind === 'text' || blk.kind === 'tool')"><RequestDebugRow v-for="(debug, di) in blk.debug ?? []" :key="di" :debug="debug" /></template>
         </template></BlockList>
         <BrowserSources
-          v-if="!inspector && turn.id !== streamingTurnId && isAssistantRunEnd(ti) && turn.daemonTurnContinuation !== 'turn'"
+          v-if="!inspector && turn.id !== streamingTurnId && isAssistantRunEnd(ti) && !runGoesOn(ti)"
           :turns="stableAssistantRun(ti)"
         />
         <!-- Per-turn file-change summary — suppressed in inspector mode: the
@@ -1808,7 +1923,19 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           :cwd="props.cwd"
           :interactive="turnFilesInteractive"
         />
-        <div v-if="!inspector && turn.id !== streamingTurnId && isAssistantRunEnd(ti) && turn.daemonTurnContinuation !== 'turn' && (props.turns[ti + 1]?.steered !== true || forkEntryAvailable(turn)) && (assistantRunHasOutput(ti) || forkEntryAvailable(turn)) && (assistantRunFinalText(ti).trim().length > 0 || turnTimeLabel(turn) || forkEntryAvailable(turn))" class="a-msg-ft" data-block-key="footer">
+        <!-- The report repeats the answer above it, so only the message's line stands for it. -->
+        <ProjectMessage
+          v-if="projectTranscript.sentRef(turn)"
+          class="a-sent"
+          head-only
+          :message="{ id: projectTranscript.sentRef(turn)!, direction: 'to', peer: { kind: 'coordinator' }, body: '', createdAt: turn.endedAt ?? turn.createdAt }"
+          :open="false"
+          side="thread"
+          :linked="projectChat.linked.value"
+          :highlight="highlightMessageId === projectTranscript.sentRef(turn)"
+          @open-peer="projectChat.openPeer"
+        />
+        <div v-if="!inspector && !projectTranscript.onlyLines(turn) && turn.id !== streamingTurnId && isAssistantRunEnd(ti) && !runGoesOn(ti) && (props.turns[ti + 1]?.steered !== true || forkEntryAvailable(turn)) && (assistantRunHasOutput(ti) || forkEntryAvailable(turn)) && (assistantRunFinalText(ti).trim().length > 0 || turnTimeLabel(turn) || forkEntryAvailable(turn))" class="a-msg-ft" data-block-key="footer">
           <div class="a-msg-meta">
             <Tooltip :text="t('filePreview.copy')">
             <button
@@ -1864,8 +1991,10 @@ function streamingTailIndex(turn: ChatTurn): number | null {
         <ContextCueRow v-for="cue in turn.contextAfter" :key="cue.id" :cue="cue" />
       </div>
       </div>
+      <slot name="after-turn" :turn="turn" />
       </template>
     </component>
+    <slot name="after-turns" />
 
     <!-- Model-request failure (e.g. provider 429 after retry exhaustion): the
          turn died and nothing resumes it on its own — a persistent card, since
@@ -1919,14 +2048,14 @@ function streamingTailIndex(turn: ChatTurn): number | null {
       :compacting="isCompacting"
       :instruction="pendingCompaction?.instruction"
       :started-at="compaction?.startedAt"
-      @cancel="void cancelScheduledCompaction()"
+      @cancel="cancelScheduledCompaction"
     />
 
     <!-- Inline queue — pending user messages shown after the running turn.
          The head row steers into the running turn; click to edit, × to
          remove, drag the grip to reorder. -->
-    <div v-if="queued.length > 0" :ref="transcriptAux('queue')" class="q-stack">
-      <div class="q-head">
+    <div v-if="queued.length > 0" :ref="transcriptAux('queue')" class="q-stack" :class="{ 'q-stack--project': isProjectChat }">
+      <div v-if="!isProjectChat" class="q-head">
         <span class="q-title">
           <Icon name="mail" size="sm" />
           {{ t('composer.queueLabel') }} · <b>{{ t('composer.queuePending', { n: queued.length }) }}</b>
@@ -1945,7 +2074,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
         @dragover="onQueueDragOver(qi, $event)"
         @drop="onQueueDrop(qi, $event)"
       >
-        <Tooltip v-if="qi === 0 && !worktreeHoldsPrompts" :text="queueSteerLabel">
+        <Tooltip v-if="qi === 0 && !worktreeHoldsPrompts && !isProjectChat" :text="queueSteerLabel">
           <button
             type="button"
             class="q-send"
@@ -2032,11 +2161,14 @@ function streamingTailIndex(turn: ChatTurn): number | null {
             tone="danger"
             :label="t('composer.remove')"
             :disabled="item.sending === true"
-            @click.stop="void unqueue(item.id)"
+            @click.stop="removeQueued(item.id)"
           >
             <Icon name="close" size="sm" />
           </IconButton>
           </Tooltip>
+        </div>
+        <div v-if="isProjectChat" class="u-forward">
+          <span class="u-forward-queue">{{ t('projects.message.queued') }}<button v-if="!worktreeHoldsPrompts" type="button" class="u-forward-now" @click="sendQueuedNow(item.id)">{{ t('projects.message.sendNow') }}</button></span>
         </div>
       </div>
     </div>
@@ -2633,22 +2765,8 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   }
 }
 
-.u-atts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
-  margin-bottom: var(--space-2);
-}
 .u-media-rail {
   margin-bottom: var(--space-2);
-}
-.u-atts button.attachment-pill {
-  appearance: none;
-  border: none;
-  background: none;
-  padding-block: 0;
-  font-family: inherit;
-  font-size: inherit;
 }
 
 .sending-placeholder {
@@ -3069,6 +3187,82 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   bottom: -5px;
 }
 
+.chat-row--none { display: none; }
+.chat-row--lines > .a-msg { width: 100%; max-width: 100%; }
+/* Project lines keep the gaps of ordinary tool lines, so the two kinds read as one column. */
+.a-msg :deep(.project-line) { margin-top: var(--chat-group-gap); }
+.a-msg > .msg + :deep(.project-line),
+.a-msg > :deep(.block-list > .history-row:has(> .msg) + .history-row > .project-line) { margin-top: var(--chat-strip-gap); }
+.a-msg > :deep(.project-line:first-child),
+.a-msg > :deep(.block-list > .history-row:first-child > .project-line) { margin-top: 0; }
+/* :where() keeps these below the card rules that follow, which hold 12px around a card. */
+.a-msg > :deep(:where(.project-line, .tool-line) + .project-line),
+.a-msg > :deep(.project-line + :is(.tool-line, .think, .activity-run)),
+.a-msg > :deep(.block-list > .history-row:where(:has(> .project-line, > .tool-line)) + .history-row > .project-line),
+.a-msg > :deep(.block-list > .history-row:where(:has(> .project-line)) + .history-row > :is(.tool-line, .think, .activity-run)) { margin-top: var(--chat-strip-tight); }
+.a-msg > :deep(:where(.project-line:has(.act.is-open), .tool-line.open) + .project-line),
+.a-msg > :deep(.project-line:where(:has(.act.is-open)) + :is(.tool-line, .think, .activity-run)),
+.a-msg > :deep(.block-list > .history-row:where(:has(> .project-line .act.is-open, > .tool-line.open)) + .history-row > .project-line),
+.a-msg > :deep(.block-list > .history-row:where(:has(> .project-line .act.is-open)) + .history-row > :is(.tool-line, .think, .activity-run)) { margin-top: var(--chat-group-gap); }
+/* The steps card or an open question inside a reply keeps 12px to whatever sits around it. */
+.a-msg :deep(.project-line:has(> :is(.thread-steps, .wrap-up.is-open))),
+.a-msg :deep(.project-line:has(> :is(.thread-steps, .wrap-up.is-open)) + *),
+.a-msg > :deep(.block-list > .history-row:has(> .project-line > :is(.thread-steps, .wrap-up.is-open)) > .project-line),
+.a-msg > :deep(.block-list > .history-row:has(> .project-line > :is(.thread-steps, .wrap-up.is-open)) + .history-row > *) { margin-top: 12px; }
+.a-msg > :deep(.project-line:first-child:has(> :is(.thread-steps, .wrap-up.is-open))),
+.a-msg > :deep(.block-list > .history-row:first-child:has(> .project-line > :is(.thread-steps, .wrap-up.is-open)) > .project-line) { margin-top: 0; }
+/* Text after a card: the 12px above stand for the paragraph's own space. */
+.a-msg :deep(.project-line:has(> .thread-steps) + .msg .markdown-renderer > .node-slot:first-child),
+.a-msg > :deep(.block-list > .history-row:has(> .project-line > .thread-steps) + .history-row > .msg .markdown-renderer > .node-slot:first-child) { padding-top: 0; }
+.chat--project .a-msg { position: relative; }
+/* Earlier replies show their action row on hover only. It keeps its place in
+   the flow while hidden, so nothing moves and it never covers what follows. */
+@media (hover: hover) {
+  .chat--project .chat-row:has(~ .chat-row) .a-msg-ft,
+  .chat--project :deep(.history-row:has(~ .history-row)) .a-msg-ft {
+    opacity: 0;
+  }
+  .chat--project .a-msg:is(:hover, :focus-within) .a-msg-ft { opacity: 1; }
+}
+.u-bub { transition: background-color .5s; }
+.u-bub.is-marked { background: var(--color-accent-soft); }
+.u-forward {
+  align-self: flex-end;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 78%;
+  margin-top: 5px;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  line-height: 20px;
+}
+.u-forward-arrow { flex: none; }
+.u-forward-to { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.u-forward-name, .u-forward-now { padding: 0; border: 0; background: none; font: inherit; cursor: pointer; }
+.u-forward-name { color: var(--color-text); }
+.u-forward-name:disabled { cursor: default; }
+.u-forward-name:not(:disabled):hover { text-decoration: underline; text-decoration-color: var(--color-line-strong); text-underline-offset: 3px; }
+.u-forward-queue { flex: none; display: inline-flex; gap: 10px; }
+.u-forward-to + .u-forward-queue { margin-left: 6px; }
+.u-forward-queued, .u-forward-now { align-items: center; gap: 4px; }
+.u-forward-queued { display: inline-flex; }
+.u-forward-now { display: none; color: var(--color-link); }
+.u-turn:is(:hover, :focus-within) .u-forward-now { display: inline-flex; }
+@media (hover: none) {
+  .u-forward-now { display: inline-flex; position: relative; }
+  .u-forward-now::before { content: ''; position: absolute; inset: -11px; }
+}
+.u-forward-now:hover { text-decoration: underline; text-underline-offset: 3px; }
+.u-forward-name:focus-visible, .u-forward-now:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; border-radius: var(--radius-xs); }
+.a-msg > .a-sent, .a-msg > .a-sent + .a-msg-ft { margin-top: 6px; }
+.a-msg.is-marked { border-radius: var(--radius-md); background: var(--color-accent-soft); }
+.q-stack--project { gap: 14px; }
+.q-stack--project .q-turn { flex-direction: column; align-items: flex-end; gap: 0; }
+@media (hover: hover) {
+  .q-stack--project .q-grip { opacity: 0; }
+  .q-stack--project .q-bub:hover .q-grip { opacity: 1; }
+}
 </style>
 
 <style scoped src="./clamp-toggle.css"></style>

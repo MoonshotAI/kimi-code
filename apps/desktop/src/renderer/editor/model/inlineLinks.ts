@@ -1,6 +1,6 @@
 import { parse, postprocess, preprocess } from 'micromark';
 import { decodeURIComponentOrRaw, unescapeLinkDest, unescapeLinkText } from './linkCodec';
-import { ATTACHMENT_LINK_BASE, COMPOSER_LINK_SCHEME, QUOTE_LINK_BASE, classifyMentionHref, decodeQuoteAttrs, decodeSessionMention, decodeSkillMention, serializeAttachment, serializeMention, type AttachmentAttrs, type AttachmentKind, type MentionAttrs, type QuoteAttrs } from './wireCodec';
+import { ATTACHMENT_LINK_BASE, COMPOSER_LINK_SCHEME, QUOTE_LINK_BASE, classifyMentionHref, decodeQuoteAttrs, decodeSessionMention, decodeSkillMention, decodeThreadMention, serializeAttachment, serializeMention, type AttachmentAttrs, type AttachmentKind, type MentionAttrs, type QuoteAttrs } from './wireCodec';
 import { BROWSER_REFERENCE_LINK_BASE, PASTED_TEXT_LINK_BASE, type BrowserReferenceAttrs, type PastedTextAttrs } from './wireCodec';
 import { isBrowserReferenceId } from '../../core/browserReference';
 import { SESSION_LINK_PREFIX, replaceWithSourceMap, trimSpans, type SourceMappedText, type TextReplacement } from '../../core/lib';
@@ -197,6 +197,9 @@ function classifyLinkCandidate(candidate: LinkCandidate, attachmentKindFor?: Att
   }
   if (kind === 'session') {
     return { type: 'mention', start, end, attrs: { kind, name: unescapeLinkText(rawText), path: decodeSessionMention(rawDest)! }, rawDest };
+  }
+  if (kind === 'thread') {
+    return { type: 'mention', start, end, attrs: { kind, name: unescapeLinkText(rawText), path: decodeThreadMention(rawDest)! }, rawDest };
   }
   if (kind === 'plugin') {
     return { type: 'mention', start, end, attrs: { kind, name: unescapeLinkText(rawText), path: rawDest }, rawDest };

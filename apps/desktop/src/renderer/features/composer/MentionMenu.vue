@@ -34,8 +34,9 @@ const { t } = useI18n();
 
 const rowKey = (item: MentionItem): string => mentionItemKey(item, false);
 
-function rowSection(item: MentionItem): 'media' | 'file' | 'skill' | 'browser' | 'session' {
+function rowSection(item: MentionItem): 'media' | 'file' | 'skill' | 'browser' | 'session' | 'thread' {
   if (item.kind === 'browser') return 'browser';
+  if (item.kind === 'thread') return 'thread';
   if (item.kind === 'attachment') {
     return item.attachment.entry.kind === 'image' || item.attachment.entry.kind === 'video'
       ? 'media'
@@ -59,6 +60,7 @@ function startsSection(index: number): boolean {
 
 function sectionLabel(item: MentionItem): string {
   if (item.kind === 'browser') return t('browserReference.group');
+  if (item.kind === 'thread') return t('mention.threads');
   if (rowSection(item) === 'media') return t('composer.imagesAndVideos');
   if (item.kind === 'skill') return t('mention.skills');
   if (rowSection(item) === 'session') return '';
@@ -80,8 +82,23 @@ function rowIcon(item: MentionItem): string {
   if (item.kind === 'attachment') return attachmentKindIconSvg(item.attachment.entry.kind);
   if (item.kind === 'skill') return mentionIconSvg('skill', '', item.skill.name);
   if (item.kind === 'session-group' || item.kind === 'session') return mentionIconSvg('session', '', '');
+  if (item.kind === 'thread') return mentionIconSvg('thread', '', '');
   if (item.kind === 'plugin-group' || item.kind === 'plugin-item') return mentionIconSvg('plugin', '', '');
   return fileMentionIconSvg(item.file.path, item.file.name, item.kind === 'folder');
+}
+
+function threadSpans(item: Extract<MentionItem, { kind: 'thread' }>): MentionMatchSpan[] {
+  return mentionMatchSpans(item.thread.title, item.matchPositions, 0);
+}
+
+function threadMeta(item: Extract<MentionItem, { kind: 'thread' }>): string {
+  const statusMap: Partial<Record<typeof item.thread.status, string>> = {
+    working: t('mention.threadWorking'),
+    waiting_on_you: t('mention.threadWaiting'),
+    idle: t('mention.threadIdle'),
+    done: t('mention.threadDone'),
+  };
+  return [item.thread.role, statusMap[item.thread.status]].filter((part) => part !== undefined && part !== '').join(' · ');
 }
 
 function secondaryGroupLabel(
@@ -250,6 +267,11 @@ defineExpose({ el: menuEl });
             <span class="mention-name" :class="{ 'mention-session-title': row.kind !== 'skill' }"><template v-for="(span, k) in rowTitleSpans(row)" :key="k"><span v-if="span.hit" class="mention-hit">{{ span.text }}</span><template v-else>{{ span.text }}</template></template></span>
             <span v-if="row.kind === 'skill'" class="mention-meta">{{ row.skill.description }}</span>
             <span v-if="rowTrailingDir(row)" class="mention-dir">{{ rowTrailingDir(row) }}</span>
+          </template>
+          <template v-else-if="row.kind === 'thread'">
+            <span class="mention-icon" v-html="rowIcon(row)" aria-hidden="true" />
+            <span class="mention-name mention-session-title"><template v-for="(span, k) in threadSpans(row)" :key="k"><span v-if="span.hit" class="mention-hit">{{ span.text }}</span><template v-else>{{ span.text }}</template></template></span>
+            <span v-if="threadMeta(row)" class="mention-dir">{{ threadMeta(row) }}</span>
           </template>
           <template v-else>
             <span class="mention-icon" v-html="rowIcon(row)" aria-hidden="true" />

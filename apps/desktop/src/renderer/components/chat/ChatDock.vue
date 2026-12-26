@@ -21,14 +21,15 @@ import { TodoCard } from '../../features';
 import { WorkPill } from '../../features';
 import { WorkPanelHead } from '../../features';
 import { Icon, IconButton, isImeKeyEvent, StatusDot } from '../../ui';
-import { useApprovalActions, useConfirmDialog, useTaskActions, useGoalActions, useConversationViews, useActiveSession, useMainComposerEvents, useSessionModes } from '../../client/composables';
-import { sessionAccessStore, tasksStore, warningsStore } from '../../client/stores';
+import { useApprovalActions, useConfirmDialog, useTaskActions, useGoalActions, useConversationViews, useActiveSession, useMainComposerEvents, useSessionModes, type ComposerSubmitPayload } from '../../client/composables';
+import { sessionAccessStore, sessionsStore, tasksStore, warningsStore } from '../../client/stores';
 import { panelApiKey } from '../../client/panel';
 import { MobilePredictionHostKey } from '../../client/contracts';
 import { createDockMetricsPublisher, dockTasksPillPriority, LIVE_PILL_PRIORITY, planDockPillCollapse, publishDockHeightPx } from '../../client/lib';
 import type { DockPillKey } from '../../client/lib';
 import type { SlashCommand } from '../../core/lib';
 import { formatDuration } from '../../features';
+import { useProjectChatComposer } from '../../features/projects/projectComposer';
 import { useAppDialogs } from '../../client/composables';
 
 const props = defineProps<{
@@ -48,6 +49,8 @@ const props = defineProps<{
   approvalBusy?: boolean;
   mobile?: boolean;
   statusNote?: string;
+  answerPlaceholder?: string;
+  sendThrough?: (payload: ComposerSubmitPayload, send: (payload: ComposerSubmitPayload) => void) => void;
   sessionSubmitBlockedReason?: string;
   sessionSubmitBlockedTooltip?: string;
   beforeSubmit?: () => boolean;
@@ -79,7 +82,15 @@ const { controlGoal } = useGoalActions();
 const { planMode, planArmed, togglePlanMode } = useSessionModes();
 const { anyOverlayOpen } = useAppDialogs();
 const { dismissQuestion } = useApprovalActions();
-const composerEvents = useMainComposerEvents({ onDispatch: () => emit('dispatch') });
+const mainComposerEvents = useMainComposerEvents({ onDispatch: () => emit('dispatch') });
+const composerEvents = {
+  ...mainComposerEvents,
+  submit: (payload: ComposerSubmitPayload) => {
+    if (props.sendThrough === undefined) return mainComposerEvents.submit(payload);
+    emit('dispatch');
+    props.sendThrough(payload, (sent) => void mainComposerEvents.submit(sent));
+  },
+};
 const { cancelTask } = useTaskActions();
 const { pendingTaskCancellations } = storeToRefs(tasksStore());
 const goalEditing = ref(false);
@@ -88,6 +99,12 @@ watch(() => props.dockPanel, (panel) => {
 });
 
 const panelApi = inject(panelApiKey, undefined);
+const activeSession = computed(() => {
+  const sid = activeSessionId.value;
+  return sid ? sessionsStore().sessions.find((session) => session.id === sid) : undefined;
+});
+const isProjectSession = computed(() => Boolean(activeSession.value?.projectId));
+const projectComposer = useProjectChatComposer(() => activeSessionId.value);
 const mobilePredictionHost = ref<HTMLElement | null>(null);
 provide(MobilePredictionHostKey, mobilePredictionHost);
 const focusComposer = computed(
@@ -95,6 +112,7 @@ const focusComposer = computed(
     !props.mobile &&
     panelApi?.isExpanded() === true &&
     panelApi.activeTabType() !== 'btw' &&
+    panelApi.activeTabType() !== 'project-threads' &&
     !panelApi.activeTabPurePreview(),
 );
 const panelExpanded = computed(() => panelApi?.isExpanded() === true);
@@ -648,9 +666,9 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
     </Transition>
 
     <div ref="mobilePredictionHost" class="dock-pred-host"></div>
-    <div v-if="hasDockWork || planMode || latestPlan" ref="workbarRef" class="dock-workbar">
+    <div v-if="(hasDockWork || (!isProjectSession && (planMode || latestPlan)))" ref="workbarRef" class="dock-workbar">
       <WorkPill
-        v-if="goal"
+        v-if="goal && !isProjectSession"
         icon="target"
         :label="goalPillLabel"
         :active="dockPanel === 'goal'"
@@ -669,7 +687,7 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
            local intent, carried solely by the composer's inline pill, whose ×
            cancels it. Cancelling the live mode lives in the panel head. -->
       <WorkPill
-        v-if="planMode || latestPlan"
+        v-if="(planMode || latestPlan) && !isProjectSession"
         icon="file-edit"
         :label="t('status.planLabel')"
         :active="dockPanel === 'plan'"
@@ -708,7 +726,7 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
         </template>
       </WorkPill>
       <WorkPill
-        v-if="(todos?.length ?? 0) > 0"
+        v-if="(todos?.length ?? 0) > 0 && !isProjectSession"
         :icon="todoAllDone ? 'check-list' : 'list'"
         :label="todosPillLabel"
         :active="dockPanel === 'todos'"
@@ -768,6 +786,9 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
         :style="composerHidden ? { display: 'none' } : undefined"
         :submit-disabled="isSessionReadOnly"
         :status-note="props.statusNote"
+        :placeholder-text="props.answerPlaceholder"
+        :answering="props.answerPlaceholder !== undefined"
+        v-bind="projectComposer"
         :session-submit-blocked-reason="props.sessionSubmitBlockedReason"
         :session-submit-blocked-tooltip="props.sessionSubmitBlockedTooltip"
         :before-submit="props.beforeSubmit"

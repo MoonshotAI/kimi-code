@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { browserApprovalBrowserIds } from '../../lib/browserPageDialogs';
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
+import { computed, inject, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Favicon, Icon, IconButton, Kbd, Menu, MenuItem, Spinner, Tooltip } from '../../ui';
 import { ICONS, type IconName } from '../../ui/icons/icons';
@@ -25,6 +25,7 @@ import { PanelContextMenu, PanelTabLabel } from '../../features';
 import { panelLauncherItems } from '../../lib/panelLauncher';
 import { registerBrowserOverlayMenu } from '../../lib/browserOverlayMenu';
 import { browserTabMenuItems, isBrowserTabAction, type BrowserTabAction } from '../../lib/browserTabMenu';
+import { BrowserPageControlKey } from '../browser/pageControl';
 import { focusAfterTabClose, focusClosedPanelToggle } from './tabCloseFocus';
 import { panelTabContextItems, usePanelTabContextMenu } from '../../lib/panelTabContextMenu';
 import { useNativeTerminal } from '../../composables/useNativeTerminal';
@@ -69,6 +70,12 @@ const { t, locale } = useI18n();
 const isMobile = useIsMobile();
 const { state: pluginsShelfState, setEnabled: setPluginEnabled } = usePlugins({ locale });
 
+const fixedTabs = computed(() => props.tabs.filter((tab) => panelRegistry[tab.type].fixed === true));
+const movableTabs = computed(() =>
+  fixedTabs.value.length === 0 ? props.tabs : props.tabs.filter((tab) => panelRegistry[tab.type].fixed !== true),
+);
+const fixedActive = computed(() => fixedTabs.value.some((tab) => tab.id === props.activeTabId));
+
 const pendingBrowserIds = computed(() => new Set(browserApprovalBrowserIds.value));
 
 function awaitsPermission(tab: PanelTab): boolean {
@@ -86,6 +93,16 @@ function iconOf(tab: PanelTab): IconName {
 
 function controlStatus(tab: PanelTab): 'running' | 'paused' | 'unknown' | undefined {
   return tab.type === 'browser' ? (tab.payload as BrowserTabPayload | undefined)?.controlled?.status : undefined;
+}
+
+const pageControls = inject(BrowserPageControlKey, null);
+function pageControlOf(tab: PanelTab): { icon: IconName; label: string } | null {
+  if (tab.type !== 'browser') return null;
+  const state = pageControls?.stateOf((tab.payload as BrowserTabPayload | undefined)?.browserId ?? '') ?? null;
+  if (state === null) return null;
+  return state.control === 'user'
+    ? { icon: 'hand', label: t('panel.pageYours') }
+    : { icon: 'robot', label: t('panel.pageUsedBy', { name: state.threadTitle ?? t('panel.coordinator') }) };
 }
 
 function tabTooltipText(tab: PanelTab): string | undefined {
@@ -145,10 +162,10 @@ function isMovableTerminal(id: string): boolean {
   return ptyId !== undefined && terminalStore.panelTabOf(ptyId) !== undefined;
 }
 const drag = usePanelTabDrag({
-  tabs: () => props.tabs,
+  tabs: () => movableTabs.value,
   container: tabsEl,
   enabled: () => props.visible,
-  move: (id, index) => emit('move', id, index),
+  move: (id, index) => emit('move', id, index + fixedTabs.value.length),
   start: () => { closeContextMenu(); closeAddMenu(); },
   external: {
     hover: (x, y, id) => (isMovableTerminal(id) ? bottomPanelDropTargets.hover(x, y) : null),
@@ -198,13 +215,13 @@ function onTabAnimationEnd(id: string, event: AnimationEvent): void {
 }
 
 function onTabKeydown(event: KeyboardEvent, index: number): void {
-  const tabs = props.tabs;
+  const tabs = movableTabs.value;
   if (event.isComposing) return;
   if (event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
     const tab = tabs[index];
     if (!tab) return;
     event.preventDefault();
-    emit('move', tab.id, index + (event.key === 'ArrowLeft' ? -1 : 1));
+    emit('move', tab.id, fixedTabs.value.length + index + (event.key === 'ArrowLeft' ? -1 : 1));
     void nextTick(() => tabEls.get(tab.id)?.focus());
     return;
   }
@@ -250,8 +267,8 @@ const contextMenu = usePanelTabContextMenu({
       : undefined;
     const managed = summary?.managed === true;
     return panelTabContextItems(t, {
-      index: props.tabs.findIndex(item => item.id === tabId),
-      count: props.tabs.length,
+      index: movableTabs.value.findIndex(item => item.id === tabId),
+      count: movableTabs.value.length,
       move: tabId !== null && isMovableTerminal(tabId) ? 'bottom' : undefined,
       ...(pluginId
         ? {
@@ -377,7 +394,7 @@ const browserTabOverlayMenu = registerBrowserOverlayMenu({
     hasWebUrl: browserContextTabId !== null && /^https?:/i.test(props.browserStates[browserContextTabId]?.url ?? ''),
     canCopyUrl: browserContextTabId !== null && /^(https?|file):/i.test(props.browserStates[browserContextTabId]?.url ?? ''),
     muted: Boolean(browserContextTabId && props.browserStates[browserContextTabId]?.muted),
-    index: props.tabs.findIndex(tab => tab.id === browserContextTabId), count: props.tabs.length,
+    index: movableTabs.value.findIndex(tab => tab.id === browserContextTabId), count: movableTabs.value.length,
   }),
   onSelect: itemId => {
     const tabId = browserContextTabId;
@@ -542,7 +559,7 @@ const addItems = computed(() =>
       btw: props.canOpenBtw,
     },
     t,
-  ),
+  ).filter((item) => item.type !== 'btw' || fixedTabs.value.length === 0),
 );
 const addMenuItems = computed(() =>
   addItems.value.filter((item) => panelRegistry[item.type].policy !== 'singleton' || !openSingletonTypes.value.has(item.type)),
@@ -550,7 +567,7 @@ const addMenuItems = computed(() =>
 </script>
 
 <template>
-  <div ref="rootEl" class="panel-tab-bar" :class="{ 'is-drop-target': externalDropLeft !== null }">
+  <div ref="rootEl" class="panel-tab-bar" :class="{ 'is-drop-target': externalDropLeft !== null, 'has-fixed': fixedTabs.length > 0 }">
     <IconButton
       v-if="isMobile"
       class="ptb-back"
@@ -561,12 +578,27 @@ const addMenuItems = computed(() =>
     >
       <Icon name="chevron-left" size="lg" />
     </IconButton>
+    <div v-if="fixedTabs.length > 0" class="ptb-fixed">
+      <button
+        v-for="tab in fixedTabs"
+        :key="tab.id"
+        type="button"
+        class="ptb-fixed-tab"
+        :class="{ on: tab.id === activeTabId }"
+        :data-fixed-tab="tab.type"
+        :aria-pressed="tab.id === activeTabId"
+        @click="emit('activate', tab.id)"
+      >
+        {{ tab.title }}<slot name="fixed-tab-end" :tab="tab" />
+      </button>
+      <span v-if="movableTabs.length > 0" class="ptb-fixed-rule" aria-hidden="true" />
+    </div>
     <PanelContextMenu ref="contextMenuRef" :items="contextMenu.items.value" @select="contextMenu.select" />
     <div ref="tabsEl" class="ptb-tabs" :class="{ 'is-reordering': drag.draggingId.value !== null }" role="tablist">
       <span v-if="drag.indicatorLeft.value !== null" class="ptb-drop-indicator" :style="{ left: `${drag.indicatorLeft.value}px` }" aria-hidden="true" />
       <span v-if="externalDropLeft !== null" class="ptb-drop-indicator" :style="{ left: `${externalDropLeft}px` }" aria-hidden="true" />
       <div
-        v-for="(tab, index) in tabs"
+        v-for="(tab, index) in movableTabs"
         :key="tab.id"
         class="ptb-tab"
         :class="{ on: tab.id === activeTabId, 'awaiting-permission': awaitsPermission(tab), 'is-dragging': tab.id === drag.draggingId.value, 'is-entering': enteringTabIds.has(tab.id) }"
@@ -611,7 +643,12 @@ const addMenuItems = computed(() =>
               <Icon name="alert-triangle" size="sm" aria-hidden="true" />
             </span>
           </Tooltip>
-          <Tooltip v-if="controlStatus(tab)" :text="controlLabel(tab)">
+          <Tooltip v-if="pageControlOf(tab)" :text="pageControlOf(tab)!.label">
+            <span class="ptb-control" role="img" :aria-label="pageControlOf(tab)!.label">
+              <Icon :name="pageControlOf(tab)!.icon" size="sm" aria-hidden="true" />
+            </span>
+          </Tooltip>
+          <Tooltip v-else-if="controlStatus(tab)" :text="controlLabel(tab)">
             <span class="ptb-control" role="img" :aria-label="controlLabel(tab)">
               <Icon :name="controlStatus(tab) === 'paused' ? 'pause' : controlStatus(tab) === 'unknown' ? 'help-circle' : 'robot'" size="sm" aria-hidden="true" />
             </span>
@@ -649,7 +686,7 @@ const addMenuItems = computed(() =>
         <Icon name="plus" />
       </IconButton>
       <IconButton
-        v-if="canExpand && tabs.length > 0"
+        v-if="canExpand && tabs.length > 0 && !fixedActive"
         size="sm"
         :label="expanded ? t('panel.collapse') : t('panel.expand')"
         :tooltip="expanded ? t('panel.collapse') : t('panel.expand')"
@@ -899,6 +936,64 @@ const addMenuItems = computed(() =>
 .ptb-x:focus-visible {
   outline: none;
   box-shadow: var(--p-focus-ring);
+}
+.ptb-fixed {
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+.ptb-fixed-tab {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  height: var(--panel-tab-h);
+  padding: 0 var(--space-2);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  user-select: none;
+  cursor: pointer;
+}
+.ptb-fixed-tab:hover,
+.ptb-fixed-tab.on {
+  color: var(--color-text);
+}
+.ptb-fixed-tab:focus-visible {
+  outline: none;
+  box-shadow: var(--p-focus-ring);
+}
+.ptb-fixed-rule {
+  flex: none;
+  height: var(--space-4);
+  margin: 0 var(--space-1-5);
+  border-left: var(--p-hairline) solid var(--color-line-strong);
+}
+.has-fixed .ptb-tabs {
+  padding-inline: 0;
+}
+.has-fixed .ptb-tab {
+  padding-right: var(--panel-tab-pad-x);
+}
+.has-fixed .ptb-tab.on {
+  padding-right: var(--space-1-5);
+}
+.has-fixed .ptb-tab:not(.on) .ptb-x {
+  position: absolute;
+  right: var(--space-1-5);
+  opacity: 0;
+}
+.has-fixed .ptb-tab:not(.on):is(:hover, :focus-within) .ptb-x {
+  opacity: 1;
+}
+.has-fixed .ptb-tab:not(.on):is(:hover, :focus-within) .ptb-tab-main {
+  -webkit-mask-image: linear-gradient(to left, transparent 16px, var(--color-text-strong) 28px);
+  mask-image: linear-gradient(to left, transparent 16px, var(--color-text-strong) 28px);
 }
 .ptb-tail {
   flex: none;

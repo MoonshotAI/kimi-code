@@ -49,6 +49,7 @@ export interface ComposerSubmitDeps extends AttachmentParts, DecisionParts {
   editor: () => ComposerEditorApi | null;
   isSideChat: () => boolean;
   running: () => boolean;
+  skillsWhileRunning?: () => boolean;
   sending: () => boolean;
   runningSendMode: () => 'steer' | 'queue';
   sessionBlocked: () => boolean;
@@ -82,6 +83,10 @@ const preserveDispatchPolicy = {
   mentionMenu: 'preserve',
 } as const;
 
+function isSkillDecision(decision: SubmitDecision): boolean {
+  return decision.kind === 'skill-command' || decision.kind === 'skill-activation' || decision.kind === 'unresolved-skill-command';
+}
+
 function typedSkillPayload(
   decision: Extract<SubmitDecision, { kind: 'skill-command' }>,
   restoreEntries: AttachmentEntry[],
@@ -104,6 +109,7 @@ export function useComposerSubmit({
   editor,
   isSideChat,
   running,
+  skillsWhileRunning,
   sending,
   runningSendMode,
   sessionBlocked,
@@ -209,6 +215,10 @@ export function useComposerSubmit({
     if (runInstantPluginCommand()) return;
     if (sending()) return;
     const decision = currentSubmitDecision();
+    if (skillsWhileRunning?.() === true && isSkillDecision(decision)) {
+      submitComposer();
+      return;
+    }
     const isCompact = decision.kind === 'builtin-command' && (decision.cmd === '/compact' || decision.cmd.startsWith('/compact '));
     const isPluginDevToggle = decision.kind === 'builtin-command' && decision.cmd === '/plugin-dev';
     if (decision.kind === 'noop') return;
@@ -293,7 +303,7 @@ export function useComposerSubmit({
       case 'skill-activation':
       case 'skill-command':
       case 'unresolved-skill-command': {
-        if (decision.kind === 'skill-command' && decision.joinsTurn && !isSideChat() && running()) {
+        if (decision.kind === 'skill-command' && decision.joinsTurn && !isSideChat() && running() && skillsWhileRunning?.() !== true) {
           const payload = typedSkillPayload(decision, restoreEntries, snapshot);
           if (!deferReset()) clearAfterDispatch();
           if (runningSendMode() === 'steer') {

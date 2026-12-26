@@ -1,16 +1,21 @@
 import type { IDisposable } from '@moonshot-ai/agent-core-v2';
-import type { IHostBrowser } from '../../engine/browser/browser-host-contract';
+import type { HostBrowserRunResult, IHostBrowser } from '../../engine/browser/browser-host-contract';
 import { DESKTOP_BROWSER_MESSAGES, DESKTOP_BROWSER_TOOL } from '../../engine/browser/browser-tool-definition';
 import { Emitter } from '@moonshot-ai/agent-core-v2/_base/event';
 import type { BrowserSubagentRun } from '../../shared/browser-run';
 import {
+  holdAfterBrowserTool,
+  holdBeforeBrowserTool,
   refuseDesktopBrowserToolAfterTakeover,
   runDesktopBrowserTool,
+  runHeldBrowserTool,
   type DesktopBrowserAccess,
   type DesktopBrowserAgentControl,
+  type DesktopBrowserToolResult,
+  type HeldBrowserToolRequest,
 } from './browser-tool';
 import { BrowserSubagentRunRegistry, type DesktopBrowserSubagentRun } from './browser-subagent-control';
-import { observeBrowserMainTurn, restoreBrowserSubagentRuns, revokeBrowserSubagentRun } from './browser-control';
+import { finishBrowserAgentTurn, observeBrowserMainTurn, restoreBrowserSubagentRuns, revokeBrowserSubagentRun } from './browser-control';
 import type { BrowserControlTrigger } from '../diagnostics/telemetry-events';
 import type { BrowserDialogReminder } from './browser-automation';
 import { formatBrowserDialogReminder } from './browser-dialog-reminder';
@@ -18,7 +23,7 @@ import { formatBrowserDialogReminder } from './browser-dialog-reminder';
 const SUBAGENT_CONTROL_DISABLED: DesktopBrowserAgentControl = { enabled: () => false, onDidChange: () => () => {} };
 
 export interface DesktopBrowserDialogSource {
-  collect(sessionId: string): Promise<BrowserDialogReminder | undefined>;
+  collect(sessionId: string, agentId?: string): Promise<BrowserDialogReminder | undefined>;
 }
 
 export interface DesktopBrowserHost extends IHostBrowser, DesktopBrowserAccess, IDisposable {
@@ -27,6 +32,8 @@ export interface DesktopBrowserHost extends IHostBrowser, DesktopBrowserAccess, 
   readonly kept: Set<string>;
   readonly runs: BrowserSubagentRunRegistry;
   resolveRun(sessionId: string, run: BrowserSubagentRun): DesktopBrowserSubagentRun | null;
+  holdBeforeRun(request: HeldBrowserToolRequest): Promise<DesktopBrowserToolResult | undefined>;
+  holdAfterRun(request: HeldBrowserToolRequest, result: HostBrowserRunResult): Promise<HostBrowserRunResult>;
 }
 
 export function createDesktopBrowserHost(
@@ -71,6 +78,10 @@ export function createDesktopBrowserHost(
     allows: (sessionId) => control.enabled() || kept.has(sessionId),
     keepSession: (sessionId) => { kept.add(sessionId); },
     observeMainTurn: observeBrowserMainTurn,
+    finishAgentTurn: finishBrowserAgentTurn,
+    runHeld: runHeldBrowserTool,
+    holdBeforeRun: holdBeforeBrowserTool,
+    holdAfterRun: holdAfterBrowserTool,
     resolveRun: (sessionId, run) => runs.resolve(sessionId, run),
     run: (request) => runDesktopBrowserTool(host, request),
     refuseBeforeApproval: (request) => refuseDesktopBrowserToolAfterTakeover(host, request),
@@ -82,8 +93,8 @@ export function createDesktopBrowserHost(
       runs.closeSession(sessionId);
       kept.delete(sessionId);
     },
-    dialogReminder: async (sessionId) => {
-      const reminder = await dialogs?.collect(sessionId);
+    dialogReminder: async (sessionId, agentId) => {
+      const reminder = await dialogs?.collect(sessionId, ...(agentId === undefined ? [] : [agentId]));
       return reminder === undefined ? undefined : formatBrowserDialogReminder(reminder);
     },
     dispose: () => {

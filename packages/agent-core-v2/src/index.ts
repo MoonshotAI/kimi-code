@@ -387,6 +387,44 @@ export * from '#/features/tower/towerRateLimitService';
 export * from '#/features/tower/sandbox/exec';
 export * from '#/features/tower/sandbox/schemas';
 import '#/features/tower/flag';
+export * from '#/features/project/projectTypes';
+export * from '#/features/project/projectChatMarks';
+export * from '#/features/project/projectLimitResume';
+export * from '#/features/project/projectModels';
+export { fixedLevelOf, thinkingWithin, usableRoleModels } from '#/features/project/roleModelChoice';
+export * from '#/features/project/projectStore';
+export * from '#/features/project/projectStoreService';
+export * from '#/features/project/projectSession';
+export * from '#/features/project/projectSessionService';
+export * from '#/features/project/projectPermissions';
+export * from '#/features/project/projectContextInjection';
+export * from '#/features/project/projectProfiles';
+export * from '#/features/project/projectWorktrees';
+export * from '#/features/project/worktree/projectWorktreeService';
+export * from '#/features/project/clone/projectClone';
+export { ProjectCloneService } from '#/features/project/clone/projectCloneService';
+export * from '#/features/project/sessionThreads';
+export * from '#/features/project/sessionThreadsService';
+export { isReplyContextPart } from '#/features/project/projectMessages';
+export * from '#/features/project/sessionMessaging';
+export * from '#/features/project/sessionMessagingService';
+export * from '#/features/project/sessionInteractionBridge';
+export * from '#/features/project/tools/listModelsTool';
+export * from '#/features/project/tools/threadCreateTool';
+export * from '#/features/project/tools/threadConfigureTool';
+export * from '#/features/project/tools/threadListTool';
+export * from '#/features/project/tools/threadStopTool';
+export * from '#/features/project/tools/threadMoveTool';
+export * from '#/features/project/tools/resolveThreadInteractionTool';
+export * from '#/features/project/tools/forwardMessageTool';
+export * from '#/features/project/tools/sendMessageTool';
+export * from '#/features/project/tools/turnProgressTool';
+export * from '#/features/project/tools/wrapUpTool';
+export * from '#/features/project/tools/addToOutcomeTool';
+export * from '#/features/project/outcomeFiles';
+export * from '#/features/project/madeFiles';
+export * from '#/features/project/pinnedFiles';
+export * from '#/features/project/projectFeature';
 export * from '#/features/usage/agent/usage';
 export * from '#/features/usage/agent/cacheProbe';
 export * from '#/features/usage/agent/cacheProbeService';
@@ -686,6 +724,7 @@ export {
   buildMediaPathTag,
   daemonFileRefFromPart,
   mediaExtensionForMime,
+  ATTACHED_FILE_NOTICE,
   matchSingleMediaPathTag,
   parseDaemonFileUrl,
 } from '#/agent/media/mediaRef';

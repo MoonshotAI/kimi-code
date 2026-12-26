@@ -12,9 +12,11 @@ const fakes = vi.hoisted(() => ({
     unpinnedWorkspaceGroups: unknown[];
     pinnedWorkspaceGroups: unknown[];
     pinnedSessions: unknown[];
+    projectSessions?: unknown[];
     pinnedEntries?: unknown[];
   },
   sessions: null as unknown as { activeSessionId: string | null },
+  projects: { listLoaded: true, projects: [] as unknown[], sidebarProjects: [] as unknown[], loadProjects: async () => [] },
   shell: null as unknown as { mainView: string },
   workspaceViews: null as unknown as {
     activeWorkspaceId: string | null;
@@ -38,27 +40,32 @@ const fakes = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('../../../src/renderer/client/stores', () => ({
+vi.mock('../../../src/renderer/client/stores', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   sessionListStore: () => fakes.listStore,
   sessionViewsStore: () => fakes.views,
+  sessionsStore: () => Object.assign(fakes.sessions, { sessions: [] }),
   configStore: () => ({ config: null }),
-  sessionsStore: () => fakes.sessions,
   sessionShellStore: () => fakes.shell,
   workspacesStore: () => fakes.workspaces,
   hostsStore: () => ({ displayState: () => 'local', unavailable: () => false, blocked: () => false }),
   cliSessionImportStore: () => fakes.cliImport,
+  projectsStore: () => fakes.projects,
 }));
 
 vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
   const { computed, toRef } = await import('vue');
   return {
     ...(await importOriginal<Record<string, unknown>>()),
+    projectActions: () => fakes.projects,
     useWorkspaceViews: () => ({ activeWorkspaceId: toRef(() => fakes.workspaceViews.activeWorkspaceId) }),
     useSessionViews: () => ({
+      allWorkspaceGroups: computed(() => fakes.views.workspaceGroups),
       workspaceGroups: computed(() => fakes.views.workspaceGroups),
       unpinnedWorkspaceGroups: computed(() => fakes.views.unpinnedWorkspaceGroups),
       pinnedWorkspaceGroups: computed(() => fakes.views.pinnedWorkspaceGroups),
       pinnedSessions: computed(() => fakes.views.pinnedSessions),
+      projectSessions: computed(() => fakes.views.projectSessions ?? []),
       pinnedEntries: computed(() => fakes.views.pinnedEntries),
     }),
     usePinnedOrdering: () => fakes.pinned,
@@ -868,6 +875,28 @@ describe('SessionListPanel re-render scope', () => {
     await nextTick();
     expect(sessionsEl.classList.contains('sessions--collapsed')).toBe(false);
     expect(emittedStatusTabs).toEqual([]);
+  });
+});
+
+describe('review: chats of a project other than its current one', () => {
+  it('sit under their project, whose own row opens the current one', async () => {
+    app?.unmount();
+    fakes.projects.sidebarProjects = [{ id: 'atlas', name: 'Atlas', waiting: 0, archived: false, coordinatorSessionId: 's-0-98' }, { id: 'old', name: 'Old', waiting: 0, archived: true }];
+    onTestFinished(() => { fakes.projects.sidebarProjects = []; });
+    fakes.views.projectSessions = [{ ...session(0, 98), projectId: 'atlas' }, { ...session(0, 99), projectId: 'atlas' }, { ...session(0, 97), projectId: 'old' }];
+    app = createApp({ render: () => h(SessionListPanel as never, { statusTab: 'open' }) });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    await nextTick();
+    const ids = [...host.querySelectorAll<HTMLElement>('.project-list [data-session-id]')].map((row) => row.dataset.sessionId);
+    expect(ids).toEqual(['s-0-98', 's-0-99']);
+    expect(rowOf('s-0-97')).toBeNull();
+  });
+
+  it('can still be reached from the sidebar', async () => {
+    fakes.views.projectSessions = [{ ...session(0, 99), projectId: 'atlas' }];
+    await nextTick();
+    expect(rowOf('s-0-99')).not.toBeNull();
   });
 });
 

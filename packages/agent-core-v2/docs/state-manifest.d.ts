@@ -46,6 +46,8 @@
 //     sessionSkillCatalog.merged         src/features/skill/session/skillCatalogService.ts
 //     sessionToolPolicy.state            src/session/sessionToolPolicy/sessionToolPolicyService.ts
 //     workspaceContext.additionalDirs    src/session/workspaceContext/workspaceContextService.ts
+//     workspaceContext.extraDirs         src/session/workspaceContext/workspaceContextService.ts
+//     workspaceContext.extraEnv          src/session/workspaceContext/workspaceContextService.ts
 //     workspaceContext.workDir           src/session/workspaceContext/workspaceContextService.ts
 //   Agent
 //     agentPlugin.sessionStartRefreshPending            src/features/plugin/agent/agentPluginService.ts
@@ -1013,6 +1015,7 @@ export interface SessionStateSnapshot {
     readonly environmentCwd?: string;
     readonly additionalDirs?: readonly string[];
     readonly forkedFrom?: string;
+    readonly kimiProjectId?: string;
     readonly agents?: Readonly<Record<string, /* AgentMeta — packages/agent-core-v2/src/session/sessionMetadata/sessionMetadata.ts */ {
       readonly homedir?: string;
       readonly type?: 'main' | 'sub' | 'independent';
@@ -1035,6 +1038,8 @@ export interface SessionStateSnapshot {
   };
   // src/session/workspaceContext/workspaceContextService.ts
   'workspaceContext.additionalDirs': string[];
+  'workspaceContext.extraDirs': Readonly<Record<string, readonly string[]>>;
+  'workspaceContext.extraEnv': Readonly<Record<string, Readonly<Record<string, string>>>>;
   'workspaceContext.workDir': string;
 }
 

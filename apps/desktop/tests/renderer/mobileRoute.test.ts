@@ -50,6 +50,20 @@ describe('mobile shell route mapping', () => {
   });
 });
 
+describe('the Tower tab', () => {
+  it('lives at the address of the Tower Projects page', () => {
+    for (const [pathname, search, url] of [
+      ['/', '?rc=1', '/projects?rc=1'],
+      ['/sessions/s-1', '', '/projects'],
+      ['/devices/dev-9/', '?rc=1', '/devices/dev-9/projects?rc=1'],
+    ] as const) {
+      expect(buildMobileUrl({ pathname, search }, null, 'tower')).toBe(url);
+      expect(parseMobileLocation(new URL(url, 'http://phone.test'))).toEqual({ narrow: null, activeTab: 'tower' });
+    }
+    expect(buildMobileUrl({ pathname: '/devices/dev-9/projects', search: '?rc=1' }, null, 'sessions')).toBe('/devices/dev-9/?rc=1');
+  });
+});
+
 describe('local mobile route device prefix cleanup', () => {
   it('strips fake /devices/<id> prefix from local non-RC URLs and keeps root route state', () => {
     const loc = { pathname: '/devices/dev-9/', search: '?mTab=devices' };

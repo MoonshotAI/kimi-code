@@ -137,6 +137,7 @@ export interface AppSession {
   usage: AppSessionUsage;
   messageCount: number;
   workspaceId?: string;
+  projectId?: string;
   parentSessionId?: string;
   pullRequest?: { number: number; state: 'open' | 'closed' | 'merged'; url: string } | null;
   hostId?: string;
@@ -249,6 +250,18 @@ export interface AppWorktree {
   origin: 'product' | 'external';
   sizeBytes?: number;
   sessions: AppWorktreeSessionRef[];
+  project?: AppWorktreeProject;
+}
+
+export interface AppWorktreeProject {
+  id: string;
+  name: string;
+  archived: boolean;
+  deleted: boolean;
+  worktreeId: string;
+  state: AppProjectWorktreeState;
+  threadId?: string;
+  threadTitle?: string;
 }
 
 export interface AppWorktreeRisk {
@@ -467,6 +480,7 @@ export interface PullRequestResult {
 
 export interface GitStatusQuery {
   root?: string;
+  agentId?: string;
   paths?: string[];
   includePullRequest?: boolean;
   includeUntracked?: boolean;
@@ -686,6 +700,7 @@ export interface AppSkillActivationOptions {
   metadata?: Record<string, unknown>;
   skillPath?: string;
   promptId?: string;
+  agentId?: string;
 }
 
 export interface AppMessage {
@@ -770,6 +785,7 @@ export interface AppApprovalRequest {
   approvalId: string;
   sessionId: string;
   agentId?: string;
+  threadId?: string;
   turnId?: number;
   toolCallId: string;
   toolName: string;
@@ -782,6 +798,7 @@ export interface QuestionOption {
   id: string;
   label: string;
   description?: string;
+  recommended?: boolean;
 }
 
 export interface QuestionItem {
@@ -794,12 +811,14 @@ export interface QuestionItem {
   allowOther?: boolean;
   otherLabel?: string;
   otherDescription?: string;
+  folderTrust?: { path: string; shown: string; thread: string };
 }
 
 export interface AppQuestionRequest {
   questionId: string;
   sessionId: string;
   agentId?: string;
+  threadId?: string;
   turnId?: number;
   toolCallId?: string;
   questions: QuestionItem[];
@@ -1058,6 +1077,8 @@ export type AppEvent =
   | { type: 'capabilityChanged'; capabilityId: string; install: AppCapabilityInstallProgress }
   | { type: 'hostsChanged'; hosts: AppHost[] }
   | { type: 'uiPreferencesChanged'; revision: number; changed: Record<string, unknown> }
+  | { type: 'projectUpdated'; projectId: string; areas: AppProjectChangeArea[]; updatedAt?: string }
+  | { type: 'sessionThreadsUpdated'; sessionId: string; threadId?: string; threads?: AppProjectThread[] }
   | {
       type: 'modelCatalogChanged';
       changed: { providerId: string; providerName: string; added: number; removed: number }[];
@@ -2282,7 +2303,7 @@ export interface KimiWebApi {
   listSessions(input?: ListSessionsInput, options?: ReadRequestOptions): Promise<SessionsPage>;
   listSessionIds(input?: ListSessionIdsInput): Promise<SessionIdsPage>;
   listSessionGroups(input?: ListSessionGroupsInput, options?: ReadRequestOptions): Promise<SessionGroupsPage>;
-  createSession(input: { title?: string; cwd?: string; model?: string; workspaceId?: string; planMode?: boolean; hidden?: boolean; tools?: 'none' | 'default'; worktree?: AppWorktreeSetupRequest; agentProfileId?: string }): Promise<AppSession>;
+  createSession(input: { title?: string; cwd?: string; model?: string; workspaceId?: string; projectId?: string; planMode?: boolean; hidden?: boolean; tools?: 'none' | 'default'; worktree?: AppWorktreeSetupRequest; agentProfileId?: string }): Promise<AppSession>;
   getSession(sessionId: string, options?: ReadRequestOptions): Promise<AppSession>;
   updateSession(sessionId: string, input: UpdateSessionInput): Promise<AppSessionProfileUpdate>;
   evaluateSessionRating(sessionId: string, turnId: string): Promise<AppSessionRatingOffer | null>;
@@ -2294,13 +2315,14 @@ export interface KimiWebApi {
   getTurnFileChanges(
     sessionId: string,
     turnNumber: number,
-    options?: ReadRequestOptions,
+    options?: ReadRequestOptions & { agentId?: string },
   ): Promise<TurnFileHistoryChange[] | 'unrecorded'>;
   getTurnFileContent(
     sessionId: string,
     turnNumber: number,
     path: string,
     phase?: 'start' | 'end',
+    agentId?: string,
   ): Promise<TurnFileHistoryContent | null>;
   getSessionWarnings(sessionId: string, options?: ReadRequestOptions): Promise<AppSessionWarning[]>;
   archiveSession(sessionId: string): Promise<{ archived: true }>;
@@ -2334,7 +2356,7 @@ export interface KimiWebApi {
   moveQueuedPrompt(sessionId: string, agentId: string, promptId: string, beforePromptId?: string): Promise<void>;
   cancelSession(sessionId: string, options?: { agentId?: string; includeBackground?: boolean }): Promise<{ cancelled: boolean }>;
   continueSession(sessionId: string): Promise<{ continued: true }>;
-  compactSession(sessionId: string, instruction?: string): Promise<{ acceptedAs: 'compact' | 'queue'; promptId: string }>;
+  compactSession(sessionId: string, instruction?: string, agentId?: string): Promise<{ acceptedAs: 'compact' | 'queue'; promptId: string }>;
   undoSession(sessionId: string, turnId: string, agentId?: string): Promise<readonly string[]>;
   generateSessionTitle(
     sessionId: string,
@@ -2472,12 +2494,12 @@ export interface KimiWebApi {
   suggestFilesAtRoots(roots: readonly string[], input: { query: string; limit?: number; showHidden?: boolean }, opts?: SuggestFilesOptions): Promise<SuggestFilesResult>;
   getGitStatus(sessionId: string, input?: GitStatusQuery, options?: ReadRequestOptions): Promise<GitStatusEntry>;
   getPullRequest(sessionId: string, input?: { root?: string }, options?: ReadRequestOptions): Promise<PullRequestResult>;
-  getGitStatusBatch(sessionId: string, input: { roots: string[]; includePullRequest?: boolean; includeUntracked?: boolean }, options?: ReadRequestOptions): Promise<GitStatusBatchResult>;
+  getGitStatusBatch(sessionId: string, input: { roots: string[]; agentId?: string; includePullRequest?: boolean; includeUntracked?: boolean }, options?: ReadRequestOptions): Promise<GitStatusBatchResult>;
   getPullRequestBatch(sessionId: string, input: { roots: string[] }, options?: ReadRequestOptions): Promise<PullRequestBatchResult>;
   getFileDiff(
     sessionId: string,
     path: string,
-    input?: { root?: string; scope?: GitChangeScope; ref?: string; base?: string; contextLines?: number; originalPath?: string },
+    input?: { root?: string; agentId?: string; scope?: GitChangeScope; ref?: string; base?: string; contextLines?: number; originalPath?: string },
     options?: ReadRequestOptions,
   ): Promise<{ path: string; diff: string; truncated: boolean; binary?: boolean }>;
   getFileDownloadUrl(sessionId: string, path: string, opts?: { allowExternalSymlinks?: boolean }): string;
@@ -2594,6 +2616,69 @@ export interface KimiWebApi {
     itemId: string,
     agentId?: string,
   ): Promise<SessionContextItemDetail>;
+
+  listProjects(options?: ReadRequestOptions & { archived?: 'false' | 'true' | 'all' }): Promise<AppProjectSummary[]>;
+  createProject(input: CreateProjectInput): Promise<AppProjectDetail>;
+  getProject(projectId: string, options?: ReadRequestOptions): Promise<AppProjectDetail>;
+  updateProject(projectId: string, input: UpdateProjectInput): Promise<AppProjectSummary>;
+  deleteProject(projectId: string): Promise<{ deleted: true; projectId: string }>;
+  updateProjectInstructions(projectId: string, content: string): Promise<{ projectId: string; content: string }>;
+  getProjectMemory(projectId: string, file: string, options?: ReadRequestOptions): Promise<AppProjectMemoryDetail>;
+  putProjectMemory(projectId: string, file: string, content: string): Promise<AppProjectMemoryEntry>;
+  deleteProjectMemory(projectId: string, file: string): Promise<{ deleted: true; file: string }>;
+  putProjectRole(projectId: string, roleId: string, input: PutProjectRoleInput): Promise<PutProjectRoleResult>;
+  deleteProjectRole(projectId: string, role: string): Promise<{ deleted: true; role: string }>;
+  projectTools(projectId: string, options?: ReadRequestOptions): Promise<AppProjectToolServer[]>;
+  addProjectFile(projectId: string, input: AddProjectFileInput): Promise<AppProjectFile>;
+  checkProjectFileAccess(projectId: string, path: string): Promise<CheckProjectPathAccessResult>;
+  grantProjectFileAccess(projectId: string, path: string): Promise<AppProjectSummary>;
+  uploadProjectFile(
+    projectId: string,
+    input: { file: Blob; name?: string; note?: string; signal?: AbortSignal },
+  ): Promise<AppProjectFile>;
+  deleteProjectFile(projectId: string, fileId: string): Promise<{ deleted: true; fileId: string }>;
+  downloadProjectFile(
+    projectId: string,
+    fileId: string,
+    opts?: MediaBlobOptions & { maxBytes?: number; path?: string; head?: number },
+  ): Promise<Blob>;
+  createProjectSession(projectId: string, input?: CreateProjectSessionInput): Promise<ProjectSessionActionResult>;
+  attachProjectSession(projectId: string, input: AttachProjectSessionInput): Promise<ProjectSessionActionResult>;
+  listSessionThreads(sessionId: string, options?: ReadRequestOptions): Promise<AppProjectThread[]>;
+  listSessionThreadsSnapshot(sessionId: string, options?: ReadRequestOptions): Promise<SessionThreadsSnapshot>;
+  createSessionThread(sessionId: string, input: CreateProjectThreadInput): Promise<CreatedProjectThread>;
+  updateSessionThread(
+    sessionId: string,
+    threadId: string,
+    input: UpdateProjectThreadInput,
+  ): Promise<AppProjectThread>;
+  deleteSessionThread(sessionId: string, threadId: string): Promise<DeleteSessionThreadResult>;
+  updateProjectFile(projectId: string, fileId: string, input: UpdateProjectFileInput): Promise<AppProjectFile>;
+  listProjectFileEntries(projectId: string, fileId: string, path?: string, options?: ReadRequestOptions): Promise<AppProjectFolderEntry[]>;
+  searchProjectFiles(projectId: string, q: string, options?: ReadRequestOptions & { limit?: number }): Promise<AppProjectFileSearchHit[]>;
+  revokeProjectFileAccess(projectId: string, path: string): Promise<AppProjectSummary>;
+  getProjectUsage(projectId: string, options?: ReadRequestOptions): Promise<AppProjectUsage>;
+  getProjectDailyUsage(projectId: string, timeZone: string | undefined, options?: ReadRequestOptions): Promise<AppProjectDailyUsage>;
+  retryCoordinator(projectId: string): Promise<void>;
+  continueSessionThreads(sessionId: string, threadIds?: string[]): Promise<AppProjectThread[]>;
+  sendQueuedPromptNow(sessionId: string, agentId: string, promptId: string): Promise<void>;
+  sendPendingProjectMessageNow(sessionId: string, messageId: string): Promise<void>;
+  getProjectWorktrees(projectId: string, options?: ReadRequestOptions): Promise<AppProjectWorktreeInventory>;
+  inspectProjectWorktrees(projectId: string, worktreeIds: string[]): Promise<AppWorktreeLossCheck[]>;
+  removeProjectWorktrees(projectId: string, input: RemoveProjectWorktreesInput): Promise<AppProjectWorktreeRemoval[]>;
+  forgetProjectWorktrees(projectId: string, worktreeIds: string[]): Promise<AppProjectWorktreeForgetResult[]>;
+  leaveProjectWorktreesOnBranch(projectId: string, worktreeIds: string[]): Promise<AppProjectWorktree[]>;
+  getProjectMergePreview(projectId: string, threadIds?: string[]): Promise<AppProjectMergePreview>;
+  mergeProjectThreads(projectId: string, threadIds: string[]): Promise<AppProjectMergeResult[]>;
+  getProjectFreeSpacePlan(projectId: string): Promise<AppProjectFreeSpacePlan>;
+  initProjectRepo(projectId: string): Promise<AppProjectRepoInfo>;
+  checkProjectClone(input: CheckProjectCloneInput): Promise<AppProjectCloneCheck>;
+  startProjectClone(input: StartProjectCloneInput): Promise<AppProjectClone>;
+  getProjectClone(cloneId: string): Promise<AppProjectClone>;
+  cancelProjectClone(cloneId: string): Promise<AppProjectClone>;
+  getProjectScripts(projectId: string): Promise<AppProjectScriptState[]>;
+  putProjectScript(projectId: string, kind: AppProjectScriptKind, content: string): Promise<AppProjectScriptState>;
+  approveProjectScript(projectId: string, kind: AppProjectScriptKind, sha256: string): Promise<AppProjectScriptState>;
 }
 
 export interface UrlMetadataResult {
@@ -2863,4 +2948,839 @@ export interface AuthResult {
   modelsReady: boolean;
   providersCount: number;
   managedProvider: { status: string } | null;
+}
+
+export type AppProjectColor =
+  | 'blue'
+  | 'indigo'
+  | 'violet'
+  | 'pink'
+  | 'rose'
+  | 'green'
+  | 'teal'
+  | 'grey'
+  | 'red'
+  | 'sky'
+  | 'lime'
+  | 'yellow'
+  | 'amber'
+  | 'orange'
+  | 'brown'
+  | 'slate';
+
+export type AppProjectIconId = string;
+
+export type AppProjectWorktreeMode = 'never' | 'coordinator' | 'always';
+
+export interface AppProjectWorktreeSettings {
+  mode: AppProjectWorktreeMode;
+  dir?: string;
+  reuse: boolean;
+  maxSpares: number;
+  spareTtlDays: number;
+}
+
+export interface AppProjectNotificationSettings {
+  enabled: boolean;
+  coordinator: boolean;
+  threads: 'needs_you' | 'needs_you_or_finished' | 'never';
+}
+
+export type AppProjectFileKind = 'file' | 'folder' | 'link' | 'text';
+
+export interface AppProjectFile {
+  id: string;
+  kind: AppProjectFileKind;
+  name: string;
+  path: string;
+  content?: string;
+  size?: number;
+  mimeType?: string;
+  note?: string;
+  missing?: boolean;
+  childCount?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AppProjectFolderEntry {
+  name: string;
+  path: string;
+  isDirectory: boolean;
+  size?: number;
+  mimeType?: string;
+  childCount?: number;
+  updatedAt: string;
+}
+
+export interface AppProjectFileSearchHit {
+  fileId: string;
+  path?: string;
+  name: string;
+  isDirectory: boolean;
+  size?: number;
+  updatedAt: string;
+}
+
+export interface UpdateProjectFileInput {
+  path?: string;
+  name?: string;
+  note?: string;
+}
+
+export interface AppProjectOutput {
+  id: string;
+  name: string;
+  path: string;
+  size: number;
+  mimeType?: string;
+  threadId?: string;
+  updatedAt: string;
+}
+
+export interface AppProjectOutcomeEntry {
+  id: string;
+  name: string;
+  path: string;
+  kind: 'file' | 'folder';
+  note?: string;
+  threadId?: string;
+  addedAt: string;
+  replacedAt?: string;
+  copiedFrom?: string;
+  writtenAsText?: boolean;
+  fileCount?: number;
+  size?: number;
+  mimeType?: string;
+  childCount?: number;
+}
+
+export interface AppProjectPin {
+  id: string;
+  name: string;
+  path: string;
+  kind: 'file' | 'folder';
+  note?: string;
+  threadId: string;
+  pinnedAt: string;
+  size?: number;
+  mimeType?: string;
+  childCount?: number;
+  missing?: boolean;
+}
+
+export interface AppProjectMemoryEntry {
+  file: string;
+  isIndex: boolean;
+  size: number;
+  updatedAt: string;
+  content?: string;
+}
+
+export interface AppProjectMemoryDetail {
+  file: string;
+  content: string;
+  isIndex: boolean;
+  updatedAt: string;
+}
+
+export interface AppProjectRoleModel {
+  model: string;
+  from?: string;
+  to?: string;
+}
+
+export type AppProjectToolGroup = 'read' | 'edit' | 'commands' | 'browser' | 'web' | 'helpers';
+
+export interface AppProjectRoleAccess {
+  off: AppProjectToolGroup[];
+  servers: Record<string, 'all' | 'none' | string[]>;
+  newServers: boolean;
+}
+
+export interface AppProjectToolServer {
+  name: string;
+  status: 'connected' | 'disconnected' | 'needs_auth' | 'failed';
+  tools: { name: string; description?: string }[];
+}
+
+export interface AppProjectRole {
+  id: string;
+  name: string;
+  file: string;
+  description: string;
+  whenToUse?: string;
+  icon?: AppProjectIconId;
+  color?: AppProjectColor;
+  tools?: string[];
+  disallowedTools?: string[];
+  models: AppProjectRoleModel[];
+  model?: string;
+  thinking?: string;
+  access?: AppProjectRoleAccess;
+  accessUnreadable?: boolean;
+  prompt: string;
+  raw: string;
+  updatedAt: string;
+}
+
+export interface AppRoleFieldChange {
+  field: 'name' | 'whenToUse' | 'models' | 'tools' | 'model' | 'thinking' | 'prompt' | 'icon' | 'color';
+  before?: string;
+  after?: string;
+}
+
+export interface PutProjectRoleResult {
+  role: AppProjectRole;
+  created: boolean;
+  changes: AppRoleFieldChange[];
+}
+
+export interface AppProjectThreadCounts {
+  waitingOnYou: number;
+  working: number;
+  queued: number;
+  idle: number;
+  done: number;
+  failed: number;
+  stopped?: number;
+  interrupted?: number;
+}
+
+export interface AppProjectPaths {
+  rootDir: string;
+  filesDir: string;
+  memoryDir: string;
+  outcomeDir?: string;
+  outputsDir: string;
+  rolesDir: string;
+}
+
+export interface AppProjectSummary {
+  id: string;
+  name: string;
+  description: string;
+  icon?: AppProjectIconId;
+  color?: AppProjectColor;
+  workspaceId?: string;
+  workspacePath?: string;
+  coordinatorSessionId?: string;
+  coordinatorModels: AppProjectRoleModel[];
+  coordinatorModel?: string;
+  coordinatorThinking?: string;
+  defaultThreadModels: AppProjectRoleModel[];
+  defaultThreadModel?: string;
+  defaultThreadThinking?: string;
+  modelSwitches?: AppThreadModelSwitch[];
+  waitReason?: AppThreadWaitReason;
+  maxConcurrentThreads?: number;
+  continueAfterLimitReset?: boolean;
+  authorizedPaths?: string[];
+  notifications?: AppProjectNotificationSettings;
+  worktree?: AppProjectWorktreeSettings;
+  archivedAt?: string;
+  threadCounts?: AppProjectThreadCounts;
+  lastActivityAt: string;
+  folderMissing?: boolean;
+  recentFinishes: { threadId: string; at: string }[];
+  files: AppProjectFile[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AppProjectDetail extends AppProjectSummary {
+  instructions: string;
+  memory: AppProjectMemoryEntry[];
+  outcome?: AppProjectOutcomeEntry[];
+  outputs: AppProjectOutput[];
+  pins: AppProjectPin[];
+  roles: AppProjectRole[];
+  paths: AppProjectPaths;
+}
+
+export type AppProjectChangeArea =
+  | 'created'
+  | 'meta'
+  | 'instructions'
+  | 'memory'
+  | 'files'
+  | 'outputs'
+  | 'roles'
+  | 'deleted'
+  | 'threads'
+  | 'worktrees'
+  | 'scripts'
+  | 'usage';
+
+export interface CreateProjectInput {
+  name: string;
+  description?: string;
+  workspaceId?: string;
+  workspacePath?: string;
+  defaultThreadModels?: AppProjectRoleModel[];
+  defaultThreadModel?: string;
+  defaultThreadThinking?: string;
+  maxConcurrentThreads?: number;
+  coordinatorModels?: AppProjectRoleModel[];
+  coordinatorModel?: string;
+  coordinatorThinking?: string;
+  instructions?: string;
+  locale?: string;
+}
+
+export interface UpdateProjectInput {
+  name?: string;
+  description?: string;
+  workspaceId?: string | null;
+  workspacePath?: string;
+  coordinatorSessionId?: string | null;
+  defaultThreadModels?: AppProjectRoleModel[];
+  defaultThreadModel?: string | null;
+  defaultThreadThinking?: string | null;
+  maxConcurrentThreads?: number | null;
+  icon?: AppProjectIconId | null;
+  color?: AppProjectColor | null;
+  coordinatorModels?: AppProjectRoleModel[];
+  coordinatorModel?: string | null;
+  coordinatorThinking?: string | null;
+  continueAfterLimitReset?: boolean;
+  notifications?: AppProjectNotificationSettings;
+  worktree?: Partial<AppProjectWorktreeSettings>;
+  archived?: boolean;
+}
+
+export interface PutProjectRoleInput {
+  name?: string;
+  icon?: AppProjectIconId;
+  color?: AppProjectColor;
+  description?: string;
+  whenToUse?: string;
+  tools?: string[];
+  disallowedTools?: string[];
+  models?: AppProjectRoleModel[];
+  model?: string;
+  thinking?: string;
+  access?: AppProjectRoleAccess | null;
+  prompt?: string;
+  raw?: string;
+}
+
+export type AddProjectFileInput =
+  | {
+      kind: 'file';
+      path: string;
+      name?: string;
+      note?: string;
+    }
+  | {
+      kind: 'folder';
+      path: string;
+      name?: string;
+      note?: string;
+    }
+  | {
+      kind: 'link';
+      url: string;
+      name?: string;
+      note?: string;
+    }
+  | {
+      kind: 'text';
+      content: string;
+      name?: string;
+      note?: string;
+    };
+
+export type AppProjectPathAccessStatus =
+  | 'granted'
+  | 'outside_workspace'
+  | 'os_permission_denied'
+  | 'not_found';
+
+export interface CheckProjectPathAccessResult {
+  status: AppProjectPathAccessStatus;
+  resolvedPath: string;
+  isDirectory?: boolean;
+  reason?: string;
+}
+
+export interface CreateProjectSessionInput {
+  title?: string;
+  workspaceId?: string;
+  workspaceRoot?: string;
+  setAsPrimary?: boolean;
+  locale?: string;
+}
+
+export interface AttachProjectSessionInput {
+  sessionId: string;
+  setAsPrimary?: boolean;
+}
+
+export interface AppProjectModelFallback {
+  setting: 'coordinator_model' | 'default_thread_model' | 'role_model';
+  requested: string;
+  used?: string;
+  droppedThinking?: string;
+}
+
+export interface ProjectSessionActionResult {
+  project: AppProjectSummary;
+  session: AppSession;
+  modelFallback?: AppProjectModelFallback;
+}
+
+export type AppProjectThreadStatus =
+  | 'working'
+  | 'waiting_on_you'
+  | 'idle'
+  | 'done'
+  | 'failed'
+  | 'stopped'
+  | 'interrupted'
+  | 'queued';
+
+export type AppThreadWaitReason =
+  | { kind: 'slot' }
+  | { kind: 'disk'; neededBytes?: number }
+  | { kind: 'usage_limit'; resumeAt?: string }
+  | { kind: 'worktree'; step: 'creating' | 'setup' }
+  | { kind: 'offline'; retryAt?: string };
+
+export interface AppThreadTurnEnd {
+  outcome: 'completed' | 'failed' | 'stopped' | 'interrupted' | 'blocked';
+  reason?: string;
+  by?: 'user' | 'coordinator' | 'app';
+  stepIndex?: number;
+  stepCount?: number;
+  at: string;
+}
+
+export type AppThreadWorkspace =
+  | { kind: 'main'; path: string }
+  | { kind: 'folder'; path: string }
+  | {
+      kind: 'worktree';
+      worktreeId: string;
+      path: string;
+      branch?: string;
+      baseRef: string;
+      baseCommit: string;
+      link: 'attached' | 'released' | 'missing';
+    };
+
+export interface AppThreadUsage {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheCreation: number;
+  turns: number;
+  updatedAt: string;
+}
+
+export interface AppThreadMainFolderChanges {
+  files: string[];
+  at: string;
+}
+
+export interface AppThreadBrowserState {
+  browserId: string;
+  url?: string;
+  activity?: string;
+  control: 'thread' | 'user';
+}
+
+export interface AppThreadCompaction {
+  id: string;
+  state: 'running' | 'done' | 'failed';
+  reason?: string;
+  at: string;
+}
+
+export interface AppProjectUsage {
+  threadsDone: number;
+  filesMade: number;
+  total: AppThreadUsage;
+  coordinator: AppThreadUsage;
+  threads: {
+    sessionId: string;
+    threadId: string;
+    title: string;
+    role?: string;
+    roleName?: string;
+    status: AppProjectThreadStatus;
+    usage: AppThreadUsage;
+  }[];
+  roles: { role: string | null; roleName?: string; threads: number; usage: AppThreadUsage }[];
+}
+
+export interface AppProjectDailyUsage {
+  timeZone: string;
+  days: { date: string; input: number; output: number; cacheRead: number; cacheCreation: number }[];
+}
+
+export interface AppTurnProgressItem {
+  content: string;
+  status: 'pending' | 'in_progress' | 'completed';
+}
+
+export interface AppThreadWrapUp {
+  recap: string;
+  ask?: string;
+  updatedAt: string;
+}
+
+export interface AppThreadModelSwitch {
+  from: string;
+  to: string;
+  reason: 'quota' | 'unavailable' | 'failed' | 'restored';
+  at: string;
+  resetsAt?: string;
+}
+
+export type AppThreadPermissionMode = 'yolo' | 'auto';
+
+export interface AppProjectThread {
+  id: string;
+  title: string;
+  brief: string;
+  role?: string;
+  roleName?: string;
+  rolePrompt?: string;
+  disallowedTools?: string[];
+  status: AppProjectThreadStatus;
+  statusNote?: string;
+  lastSummary?: string;
+  waitReason?: AppThreadWaitReason;
+  lastTurn?: AppThreadTurnEnd;
+  turnIntro?: string;
+  turnProgress?: AppTurnProgressItem[];
+  wrapUp?: AppThreadWrapUp;
+  model?: string;
+  thinking?: string;
+  modelSwitches?: AppThreadModelSwitch[];
+  permissionMode?: AppThreadPermissionMode;
+  effectivePermissionMode: AppThreadPermissionMode;
+  workspace?: AppThreadWorkspace;
+  mainFolderChanges?: AppThreadMainFolderChanges;
+  usage?: AppThreadUsage;
+  browser?: AppThreadBrowserState;
+  compactions?: AppThreadCompaction[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreatedProjectThread extends AppProjectThread {
+  modelFallback?: AppProjectModelFallback;
+}
+
+export interface AppProjectMessageReport {
+  status: AppProjectThreadStatus;
+  outcome: AppThreadTurnEnd['outcome'];
+  reason?: string;
+  stepIndex?: number;
+  stepCount?: number;
+  turnNumber?: number;
+  branch?: string;
+  fullContent?: string;
+  pins?: AppProjectReportPin[];
+}
+
+export interface AppProjectReportPin {
+  name: string;
+  path: string;
+  kind: 'file' | 'folder';
+}
+
+export interface AppMainFolderUser {
+  threadId: string;
+  title: string;
+}
+
+export interface AppPendingProjectMessage {
+  id: string;
+  from: string;
+  fromLabel: string;
+  to: string;
+  targetLabel: string;
+  summary: string;
+  content: string;
+  delivery: 'turn' | 'steer';
+  forwarded?: boolean;
+  note?: string;
+  report?: AppProjectMessageReport;
+  recipients?: string[];
+  createdAt: string;
+}
+
+export interface SessionThreadsSnapshot {
+  threads: AppProjectThread[];
+  pendingMessages: AppPendingProjectMessage[];
+  mainFolderUsers?: AppMainFolderUser[];
+  mainFolderOthers?: number;
+}
+
+export interface CreateProjectThreadInput {
+  title: string;
+  brief: string;
+  model?: string;
+  thinking?: string;
+  role?: string;
+  rolePrompt?: string;
+  disallowedTools?: string[];
+  autoStart?: boolean;
+  worktree?: boolean;
+  base?: string;
+  branch?: string;
+  includeUncommitted?: boolean;
+}
+
+export interface UpdateProjectThreadInput {
+  title?: string;
+  model?: string;
+  thinking?: string;
+  role?: string;
+  rolePrompt?: string;
+  disallowedTools?: string[];
+  status?: AppProjectThreadStatus;
+  statusNote?: string | null;
+  permissionMode?: AppThreadPermissionMode | null;
+  action?: 'stop' | 'retry';
+  markDone?: boolean;
+  reason?: string;
+  browser?: AppThreadBrowserState | null;
+}
+
+export type AppProjectWorktreeState =
+  | 'preparing'
+  | 'in_use'
+  | 'kept'
+  | 'spare'
+  | 'attention'
+  | 'removing';
+
+export type AppWorktreeKeptReason =
+  | 'uncommitted'
+  | 'unmerged'
+  | 'unchecked'
+  | 'merge_in_progress'
+  | 'submodule'
+  | 'left';
+
+export type AppWorktreeAttention = 'missing' | 'moved' | 'broken' | 'offline';
+
+export type AppProjectWorktreeCapability = 'scripts' | 'reuse' | 'merge' | 'space';
+
+export interface DeleteSessionThreadResult {
+  deleted: true;
+  threadId: string;
+  worktree?: { id: string; state: AppProjectWorktreeState; keptReason?: AppWorktreeKeptReason };
+}
+
+export interface AppWorktreeLossCheck {
+  worktreeId: string;
+  checked: boolean;
+  error?: string;
+  uncommittedFiles: string[];
+  unmergedCommits: number;
+  mergeInProgress: boolean;
+  submoduleWork: boolean;
+  inUse: boolean;
+}
+
+export interface AppProjectWorktree {
+  id: string;
+  projectId: string;
+  path: string;
+  repoRoot: string;
+  name: string;
+  branch?: string;
+  branchCreatedByApp: boolean;
+  baseRef: string;
+  baseCommit: string;
+  targetBranch: string;
+  state: AppProjectWorktreeState;
+  sessionId?: string;
+  threadId?: string;
+  threadTitle?: string;
+  lastThreadId?: string;
+  lastThreadTitle?: string;
+  keptReason?: AppWorktreeKeptReason;
+  leftOnBranch?: boolean;
+  attention?: AppWorktreeAttention;
+  setup?: {
+    status: 'ok' | 'failed' | 'skipped';
+    scriptSha256?: string;
+    exitCode?: number;
+    outputTail?: string;
+    at: string;
+  };
+  cleanup?: { status: 'ok' | 'failed'; exitCode?: number; outputTail?: string; at: string };
+  includedFiles?: { path: string; sha256: string }[];
+  sizeBytes?: number;
+  loss?: AppWorktreeLossCheck;
+  createdAt: string;
+  releasedAt?: string;
+  updatedAt: string;
+}
+
+export interface AppProjectRepoInfo {
+  isRepo: boolean;
+  repoRoot?: string;
+  headBranch?: string;
+  dirtyFiles: number;
+  unavailableReason?:
+    | 'not_a_repo'
+    | 'no_commits'
+    | 'nested_in_repo'
+    | 'folder_missing'
+    | 'git_missing';
+}
+
+export type AppProjectCloneFailureReason =
+  | 'access'
+  | 'offline'
+  | 'connection_lost'
+  | 'disk_full'
+  | 'branch_missing'
+  | 'git_missing'
+  | 'failed';
+
+export interface AppProjectCloneFailure {
+  reason: AppProjectCloneFailureReason;
+  message: string;
+  command?: string;
+}
+
+export interface AppProjectCloneRepository {
+  address: string;
+  host: string;
+  path: string;
+  name: string;
+  ssh: boolean;
+}
+
+export interface AppProjectCloneTarget {
+  parent: string;
+  name: string;
+  path: string;
+  renamed: boolean;
+}
+
+export interface AppProjectCloneCheck {
+  status: 'invalid' | 'found' | 'failed';
+  repository?: AppProjectCloneRepository;
+  branches: string[];
+  defaultBranch?: string;
+  branch?: string;
+  failure?: AppProjectCloneFailure;
+  target?: AppProjectCloneTarget;
+  existingFolder?: string;
+}
+
+export interface CheckProjectCloneInput {
+  address: string;
+  parent?: string;
+  knownFolders?: string[];
+}
+
+export interface StartProjectCloneInput {
+  address: string;
+  parent: string;
+  branch?: string;
+}
+
+export interface AppProjectClone {
+  id: string;
+  status: 'cloning' | 'done' | 'failed' | 'cancelled';
+  phase: 'connecting' | 'downloading' | 'writing';
+  percent: number;
+  receivedBytes?: number;
+  path: string;
+  repository: AppProjectCloneRepository;
+  branch?: string;
+  failure?: AppProjectCloneFailure;
+}
+
+export interface AppProjectWorktreeInventory {
+  repo: AppProjectRepoInfo;
+  settings: AppProjectWorktreeSettings;
+  defaultDir?: string;
+  items: AppProjectWorktree[];
+  freeBytes?: number;
+  lowDisk: boolean;
+  waitingThreads: number;
+  readyToMerge: number;
+  capabilities: AppProjectWorktreeCapability[];
+}
+
+export interface RemoveProjectWorktreesInput {
+  worktreeIds: string[];
+  allow: 'nothing' | 'unmerged' | 'files';
+  saveCopies?: boolean;
+}
+
+export interface AppProjectWorktreeRemoval {
+  worktreeId: string;
+  removed: boolean;
+  savedTo?: string;
+  error?: string;
+}
+
+export interface AppProjectWorktreeForgetResult {
+  worktreeId: string;
+  forgotten: boolean;
+  path?: string;
+  error?: string;
+}
+
+export interface AppProjectMergePreview {
+  targetBranch: string;
+  mainFolderDirtyFiles: string[];
+  skippedHooks?: string[];
+  items: {
+    threadId: string;
+    title: string;
+    worktreeId: string;
+    branch: string;
+    commits: number;
+    filesChanged: number;
+    ready: boolean;
+    finished?: boolean;
+    finishing?: boolean;
+    pullRequest?: { number: number; url: string; state: 'open' | 'merged' | 'closed' };
+    blockedBy?: 'working' | 'uncommitted' | 'conflict' | 'main_dirty' | 'pull_request';
+    conflictFiles?: string[];
+    log?: { sha: string; subject: string }[];
+  }[];
+}
+
+export interface AppProjectMergeResult {
+  threadId: string;
+  status: 'merged' | 'conflict' | 'blocked' | 'failed';
+  conflictFiles?: string[];
+  blockedBy?: string;
+  error?: string;
+  branchDeleted?: boolean;
+}
+
+export interface AppProjectFreeSpacePlan {
+  freeBytes: number;
+  low: boolean;
+  groups: { kind: 'nothing' | 'unmerged' | 'files'; worktreeIds: string[]; bytes: number }[];
+}
+
+export type AppProjectScriptKind = 'setup' | 'cleanup';
+
+export interface AppProjectScriptState {
+  kind: AppProjectScriptKind;
+  content: string;
+  sha256?: string;
+  approvedSha256?: string;
+  approvedAt?: string;
+  approvedContent?: string;
+  status: 'none' | 'approved' | 'needs_review';
+  path: string;
+  changedAt?: string;
+  changedBy?: { threadId: string; title: string };
 }

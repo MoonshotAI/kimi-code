@@ -17,6 +17,7 @@ import { McpFeature } from '#/features/mcp/mcpFeature';
 import { NotifyFeature } from '#/features/notify/notifyFeature';
 import { PlanFeature } from '#/features/plan/planFeature';
 import { PluginFeature } from '#/features/plugin/pluginFeature';
+import { ProjectFeature } from '#/features/project/projectFeature';
 import { PromptPredictionFeature } from '#/features/promptPrediction/promptPredictionFeature';
 import { ProviderCatalogFeature } from '#/features/providerCatalog/providerCatalogFeature';
 import { ReminderFeature } from '#/features/reminder/reminderFeature';
@@ -46,6 +47,7 @@ export const defaultFeatures: readonly ServiceClassRecipe[] = [
   DateChangeFeature,
   PlanFeature,
   PluginFeature,
+  ProjectFeature,
   FileHistoryFeature,
   ExternalHooksFeature,
   DebugEventsFeature,

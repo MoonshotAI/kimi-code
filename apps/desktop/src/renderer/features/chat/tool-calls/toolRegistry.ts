@@ -23,19 +23,33 @@ import WaitForTool from './WaitForTool.vue';
 import BackgroundTaskTool from './BackgroundTaskTool.vue';
 import WebFetchTool from './WebFetchTool.vue';
 import SelectToolsTool from './SelectToolsTool.vue';
+import ProjectTool from './ProjectTool.vue';
+import { isProjectLineCall } from '../projectTools';
 
 type ToolRenderer = Component;
+
+const PROJECT_QUERY_TOOLS: ReadonlySet<string> = new Set(['threadconfigure', 'threadlist', 'listmodels']);
+const PROJECT_ONLY_TOOLS: ReadonlySet<string> = new Set(['threadcreate', 'threadstop', 'threadmove', 'resolvethreadinteraction', 'rolewrite', 'roledelete', 'addtooutcome', 'pinfiles']);
+
+function isProjectTool(name: string, tool: ToolCall): boolean {
+  if (name === 'turnprogress') return true;
+  if (PROJECT_QUERY_TOOLS.has(name)) return tool.status !== 'error';
+  if (PROJECT_ONLY_TOOLS.has(name)) return true;
+  return isProjectLineCall(tool);
+}
 
 export function resolveToolRenderer(tool: ToolCall, options?: { notifyUserEnabled?: boolean }): ToolRenderer {
   if (tool.mcpAuth) return McpAuthorizationTool as ToolRenderer;
   if (isBrowserTool(tool)) return BrowserTool;
-  switch (normalizeToolName(tool.name)) {
+  const name = normalizeToolName(tool.name);
+  const project = isProjectTool(name, tool);
+  switch (project ? '' : name) {
     case 'bash':
       return BashTool;
     case 'read':
       return ReadTool;
-    case 'edit':
     case 'write':
+    case 'edit':
     case 'multi_edit':
       return EditTool;
     case 'grep':
@@ -78,6 +92,6 @@ export function resolveToolRenderer(tool: ToolCall, options?: { notifyUserEnable
     case 'select_tools':
       return SelectToolsTool;
     default:
-      return GenericTool;
+      return project ? ProjectTool : GenericTool;
   }
 }

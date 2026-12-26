@@ -18,6 +18,7 @@ export default {
   goalStartConfirm: '"{objective}" — the agent will run autonomously toward it.',
   newInGroup: 'New session in this project',
   addTitle: 'Add project',
+  pickTitle: 'Choose a folder',
   remotePickerTitle: 'Select remote directory',
   remotePickerTitleWithHost: 'Select remote directory · {device}',
   pathLabel: 'Path or folder search',

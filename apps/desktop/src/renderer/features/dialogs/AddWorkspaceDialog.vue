@@ -23,6 +23,8 @@ const props = defineProps<{
   mkdirFs?: (path: string) => Promise<{ path: string }>;
   defaultPath?: string;
   hostId?: string;
+  /** Heading of the dialog when it adds no project, for example to choose a Tower Project's folder. */
+  title?: string;
   error?: string | null;
   multiple?: boolean;
   embedded?: boolean;
@@ -469,7 +471,7 @@ const frameAttrs = computed<Record<string, unknown>>(() => {
     },
     title: isRemote.value
       ? (hostName.value ? t('workspace.remotePickerTitleWithHost', { device: hostName.value }) : t('workspace.remotePickerTitle'))
-      : t('workspace.addTitle'),
+      : (props.title ?? t('workspace.addTitle')),
     size: 'lg',
     padded: false,
     initialFocus: () => pathField.value?.el ?? null,

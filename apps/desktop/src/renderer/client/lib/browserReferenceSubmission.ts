@@ -4,6 +4,7 @@ import type { PromptEnvelope } from '../client/types';
 import { attachmentsToContent, contentToAttachments } from '../client/attachmentsToContent';
 import { appendReferencedPluginItems, type ReferencedPluginItem } from '../plugins/pluginReferences';
 import { withSessionReferences } from './sessionReferences';
+import { withThreadReferences } from './threadReferences';
 
 function xml(value: string): string {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
@@ -111,7 +112,7 @@ export function buildPromptContent(
   const ids = browserReferenceIds(snapshot);
   if (snapshot === undefined || ids.length === 0) {
     const text = appendReferencedPluginItems(
-      withSessionReferences(stripAttachmentLinks(prompt.text)),
+      withThreadReferences(withSessionReferences(stripAttachmentLinks(prompt.text))),
       pluginReferences,
     );
     return [...(text ? [{ type: 'text' as const, text }] : []), ...attachmentsToContent(prompt.attachments)];
@@ -154,7 +155,7 @@ export function buildPromptContent(
     context.push('</untrusted_page_evidence>', '</browser_capture>');
   }
   const body = appendReferencedPluginItems(
-    withSessionReferences(stripAttachmentLinks(browserReferenceText(prompt.text, snapshot))),
+    withThreadReferences(withSessionReferences(stripAttachmentLinks(browserReferenceText(prompt.text, snapshot)))),
     pluginReferences,
   );
   const parts: AppSkillAttachment[] = [{ type: 'text', text: [body, context.join('\n')].filter(Boolean).join('\n\n') }];

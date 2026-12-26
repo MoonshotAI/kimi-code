@@ -52,6 +52,8 @@ html[data-color-scheme="dark"] {
      toast) stay at --color-surface-raised: their elevation is carried by
      shadow + hairline, not by a lighter fill. */
   --color-surface-overlay: #ffffff;
+  /* A quieter field, for large fields and fields on the page's own cards. */
+  --color-surface-field-soft: #ffffff;
   --color-surface-sunken: #f5f5f5;
   /* Inline-code chip fill — fills.f1; dark needs a translucent lift because
      sunken == --color-bg there (the chip vanishes). */
@@ -126,6 +128,28 @@ html[data-color-scheme="dark"] {
   --color-warning: #96590a;
   --color-warning-soft: #fbf1e0;
   --color-warning-bd: #f0d9b8;
+  /* Role and project icon hues sit beside a name, not as text: warm ones
+     stay bright enough to read as yellow and orange (≥2:1 as icon). */
+  --color-role-blue: #3a74c0;
+  --color-role-indigo: #5a5fc4;
+  --color-role-violet: #8a55b8;
+  --color-role-pink: #b24c8c;
+  --color-role-rose: #bd4f5f;
+  --color-role-green: #3d8050;
+  --color-role-teal: #1b8282;
+  --color-role-grey: #6f7680;
+  --color-role-red: #c23e30;
+  --color-role-sky: #0a7db8;
+  --color-role-lime: #5f9e12;
+  --color-role-yellow: #d6a000;
+  --color-role-amber: #e58a00;
+  --color-role-orange: #e8620c;
+  --color-role-brown: #8a5a3c;
+  --color-role-slate: #4c6480;
+  --color-usage-input: #366bd3;
+  --color-usage-output: #ab4a7d;
+  --color-usage-cache-write: #54b66e;
+  --color-usage-cache-read: #bc98f9;
   --color-orange: #bc4c00;
   --color-danger: #c0392b;
   --color-danger-soft: #fbeaea;
@@ -762,6 +786,7 @@ html[data-color-scheme="dark"] {
   --color-surface: #1f1f1f;            /* background.secondary */
   --color-surface-raised: #292929;     /* background.tertiary */
   --color-surface-overlay: rgba(255, 255, 255, 0.1);  /* fills.f2 — field fill on raised cards */
+  --color-surface-field-soft: rgba(255, 255, 255, 0.05);
   --color-surface-sunken: #121212;
   --color-inline-code-bg: rgba(255, 255, 255, 0.1);   /* fills.f2 */
   --color-well: #1f1f1f;
@@ -796,6 +821,26 @@ html[data-color-scheme="dark"] {
   --color-warning: #d29922;
   --color-warning-soft: rgba(210, 153, 34, 0.14);
   --color-warning-bd: rgba(210, 153, 34, 0.28);
+  --color-role-blue: #6fa3e6;
+  --color-role-indigo: #9a9ef0;
+  --color-role-violet: #bd93e4;
+  --color-role-pink: #e08abf;
+  --color-role-rose: #ea8a96;
+  --color-role-green: #6dba80;
+  --color-role-teal: #4db3ae;
+  --color-role-grey: #9aa1ab;
+  --color-role-red: #f07c6c;
+  --color-role-sky: #5cbde0;
+  --color-role-lime: #a8c659;
+  --color-role-yellow: #e2c84f;
+  --color-role-amber: #e6aa45;
+  --color-role-orange: #f09550;
+  --color-role-brown: #c99872;
+  --color-role-slate: #90a6c2;
+  --color-usage-input: #6a9af2;
+  --color-usage-output: #cd689b;
+  --color-usage-cache-write: #2b7440;
+  --color-usage-cache-read: #7444b4;
   --color-orange: #f0883e;
   --color-danger: #f85149;
   --color-danger-soft: rgba(248, 81, 73, 0.14);
@@ -878,6 +923,7 @@ html[data-color-scheme="dark"] {
     --color-surface: #1f1f1f;
     --color-surface-raised: #292929;
     --color-surface-overlay: rgba(255, 255, 255, 0.1);
+    --color-surface-field-soft: rgba(255, 255, 255, 0.05);
     --color-surface-sunken: #121212;
     --color-inline-code-bg: rgba(255, 255, 255, 0.1);
     --color-well: #1f1f1f;
@@ -910,6 +956,26 @@ html[data-color-scheme="dark"] {
     --color-warning: #d29922;
     --color-warning-soft: rgba(210, 153, 34, 0.14);
     --color-warning-bd: rgba(210, 153, 34, 0.28);
+    --color-role-blue: #6fa3e6;
+    --color-role-indigo: #9a9ef0;
+    --color-role-violet: #bd93e4;
+    --color-role-pink: #e08abf;
+    --color-role-rose: #ea8a96;
+    --color-role-green: #6dba80;
+    --color-role-teal: #4db3ae;
+    --color-role-grey: #9aa1ab;
+    --color-role-red: #f07c6c;
+    --color-role-sky: #5cbde0;
+    --color-role-lime: #a8c659;
+    --color-role-yellow: #e2c84f;
+    --color-role-amber: #e6aa45;
+    --color-role-orange: #f09550;
+    --color-role-brown: #c99872;
+    --color-role-slate: #90a6c2;
+    --color-usage-input: #6a9af2;
+    --color-usage-output: #cd689b;
+    --color-usage-cache-write: #2b7440;
+    --color-usage-cache-read: #7444b4;
     --color-orange: #f0883e;
     --color-danger: #f85149;
     --color-danger-soft: rgba(248, 81, 73, 0.14);
@@ -1156,6 +1222,7 @@ html[data-color-scheme="dark"] {
 .mention-pill.mention-file,
 .mention-pill.mention-skill,
 .mention-pill.mention-session[role="button"],
+.mention-pill.mention-thread[role="button"],
 .attachment-pill[role="button"],
 button.attachment-pill[data-attachment-url] {
   cursor: pointer;
@@ -1164,6 +1231,7 @@ button.attachment-pill[data-attachment-url] {
 .mention-pill.mention-skill:hover,
 .link-pill[role="link"]:hover,
 .mention-pill.mention-session[role="button"]:hover,
+.mention-pill.mention-thread[role="button"]:hover,
 .attachment-pill[role="button"]:hover,
 button.attachment-pill[data-attachment-url]:hover {
   text-decoration: underline;
@@ -1898,6 +1966,37 @@ a.mention-folder {
   user-select: none;
   -webkit-user-select: none;
   -webkit-app-region: no-drag;
+}
+
+/* Colours follow the surface behind the figure (--figure-behind, else the page) and the theme's
+   text and accent tokens; light-dark() only picks how much of them, as dark needs stronger lines. */
+.project-figure {
+  --figure-base: var(--figure-behind, var(--color-bg));
+  --figure-line: light-dark(
+    color-mix(in srgb, var(--color-text-strong) 50%, var(--figure-base)),
+    color-mix(in srgb, var(--color-text-strong) 70%, var(--figure-base))
+  );
+  --figure-soft: light-dark(
+    color-mix(in srgb, var(--color-text-strong) 21%, var(--figure-base)),
+    color-mix(in srgb, var(--color-text-strong) 37%, var(--figure-base))
+  );
+  --figure-accent: light-dark(var(--color-accent), color-mix(in srgb, var(--color-accent) 78%, var(--color-text-strong)));
+  --figure-fill: light-dark(
+    var(--color-surface-raised),
+    color-mix(in srgb, var(--color-text-strong) 6%, var(--color-surface-raised))
+  );
+  --figure-back: light-dark(
+    color-mix(in srgb, var(--color-text-strong) 4.5%, var(--figure-base)),
+    color-mix(in srgb, var(--color-text-strong) 8%, var(--figure-base))
+  );
+  --figure-front: light-dark(
+    color-mix(in srgb, var(--color-text-strong) 8%, var(--figure-base)),
+    color-mix(in srgb, var(--color-text-strong) 20%, var(--figure-base))
+  );
+  --figure-tint: light-dark(
+    color-mix(in srgb, var(--figure-accent) 12%, var(--figure-fill)),
+    color-mix(in srgb, var(--figure-accent) 28%, var(--figure-base))
+  );
 }
 
 .app-toast-top-enter-active,

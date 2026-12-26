@@ -15,7 +15,7 @@ const apiMock = {
 let app: App | null = null;
 let host: HTMLDivElement;
 
-function mountUpload(visible: () => boolean) {
+function mountUpload(visible: () => boolean, container: Element = host) {
   const insertFileAttachment = vi.fn(() => true);
   let upload!: ReturnType<typeof useAttachmentUpload>;
   app = createApp({
@@ -30,7 +30,7 @@ function mountUpload(visible: () => boolean) {
       return () => h('div');
     },
   });
-  app.mount(host);
+  app.mount(container);
   return { insertFileAttachment, upload: upload };
 }
 
@@ -111,5 +111,67 @@ describe('window drop while the composer is hidden', () => {
     document.dispatchEvent(drop);
     expect(drop.defaultPrevented).toBe(true);
     expect(insertFileAttachment).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('window drag beside another drop target', () => {
+  let target: HTMLDivElement;
+
+  beforeEach(() => {
+    target = document.createElement('div');
+    document.body.append(target);
+    for (const type of ['dragenter', 'dragover']) target.addEventListener(type, (event) => event.preventDefault());
+    target.addEventListener('drop', (event) => event.stopPropagation());
+  });
+
+  afterEach(() => target.remove());
+
+  it('leaves the drop state to the target under the pointer', () => {
+    const { upload } = mountUpload(() => true);
+
+    host.dispatchEvent(fileDragEvent('dragenter'));
+    expect(upload.isDragOver.value).toBe(true);
+
+    target.dispatchEvent(fileDragEvent('dragenter'));
+    host.dispatchEvent(fileDragEvent('dragleave'));
+    target.dispatchEvent(fileDragEvent('dragover'));
+    expect(upload.isDragOver.value).toBe(false);
+
+    host.dispatchEvent(fileDragEvent('dragenter'));
+    target.dispatchEvent(fileDragEvent('dragleave'));
+    expect(upload.isDragOver.value).toBe(true);
+  });
+
+  it('clears after a drop that the target keeps to itself', () => {
+    const { insertFileAttachment, upload } = mountUpload(() => true);
+
+    host.dispatchEvent(fileDragEvent('dragenter'));
+    target.dispatchEvent(fileDragEvent('drop'));
+
+    expect(upload.isDragOver.value).toBe(false);
+    expect(insertFileAttachment).not.toHaveBeenCalled();
+
+    host.dispatchEvent(fileDragEvent('dragenter'));
+    host.dispatchEvent(fileDragEvent('dragleave'));
+    expect(upload.isDragOver.value).toBe(false);
+  });
+
+  it('clears when the pointer moves again after a drag that ended without an event', () => {
+    const { upload } = mountUpload(() => true);
+
+    host.dispatchEvent(fileDragEvent('dragenter'));
+    host.dispatchEvent(new Event('pointermove', { bubbles: true }));
+
+    expect(upload.isDragOver.value).toBe(false);
+  });
+
+  it('shows the drop state in every composer that accepts the drag', () => {
+    const first = mountUpload(() => true);
+    const firstApp = app;
+    const second = mountUpload(() => true, target);
+
+    host.dispatchEvent(fileDragEvent('dragenter'));
+    expect([first.upload.isDragOver.value, second.upload.isDragOver.value]).toEqual([true, true]);
+    firstApp?.unmount();
   });
 });

@@ -1,4 +1,5 @@
-import type { HostRoutingControls, KimiEventConnection, KimiWebApi } from '../../core/api';
+import type { AppThreadUsage, HostRoutingControls, KimiEventConnection, KimiWebApi } from '../../core/api';
+import { createFakeProjects, type FakeProjects } from './fakeProjects';
 
 const FAKE_HOME = '/home/user';
 
@@ -18,6 +19,17 @@ function idleEventConnection(): KimiEventConnection {
     health: () => ({ connected: true, open: true, stale: false }),
     reconnect: () => {},
     close: () => {},
+  };
+}
+
+function emptyThreadUsage(): AppThreadUsage {
+  return {
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheCreation: 0,
+    turns: 0,
+    updatedAt: '1970-01-01T00:00:00.000Z',
   };
 }
 
@@ -242,11 +254,102 @@ function emptyDaemon(): KimiWebApi {
     getSessionContextSummary: () => notScripted('getSessionContextSummary'),
     getSessionContextItems: () => notScripted('getSessionContextItems'),
     getSessionContextItem: () => notScripted('getSessionContextItem'),
+    listProjects: async () => [],
+    createProject: () => notScripted('createProject'),
+    getProject: () => notScripted('getProject'),
+    updateProject: () => notScripted('updateProject'),
+    deleteProject: () => notScripted('deleteProject'),
+    updateProjectInstructions: () => notScripted('updateProjectInstructions'),
+    getProjectMemory: () => notScripted('getProjectMemory'),
+    putProjectMemory: () => notScripted('putProjectMemory'),
+    deleteProjectMemory: () => notScripted('deleteProjectMemory'),
+    putProjectRole: () => notScripted('putProjectRole'),
+    deleteProjectRole: () => notScripted('deleteProjectRole'),
+    projectTools: async () => [],
+    addProjectFile: () => notScripted('addProjectFile'),
+    checkProjectFileAccess: () => notScripted('checkProjectFileAccess'),
+    grantProjectFileAccess: () => notScripted('grantProjectFileAccess'),
+    uploadProjectFile: () => notScripted('uploadProjectFile'),
+    deleteProjectFile: () => notScripted('deleteProjectFile'),
+    downloadProjectFile: () => notScripted('downloadProjectFile'),
+    createProjectSession: () => notScripted('createProjectSession'),
+    attachProjectSession: () => notScripted('attachProjectSession'),
+    listSessionThreads: async () => [],
+    listSessionThreadsSnapshot: async () => ({ threads: [], pendingMessages: [] }),
+    createSessionThread: () => notScripted('createSessionThread'),
+    updateSessionThread: () => notScripted('updateSessionThread'),
+    deleteSessionThread: () => notScripted('deleteSessionThread'),
+    updateProjectFile: () => notScripted('updateProjectFile'),
+    listProjectFileEntries: async () => [],
+    searchProjectFiles: async () => [],
+    revokeProjectFileAccess: () => notScripted('revokeProjectFileAccess'),
+    retryCoordinator: async () => {},
+    getProjectUsage: async () => ({
+      threadsDone: 0,
+      filesMade: 0,
+      total: emptyThreadUsage(),
+      coordinator: emptyThreadUsage(),
+      threads: [],
+      roles: [],
+    }),
+    getProjectDailyUsage: async () => ({ timeZone: 'UTC', days: [] }),
+    continueSessionThreads: async () => [],
+    sendQueuedPromptNow: async () => {},
+    sendPendingProjectMessageNow: async () => {},
+    getProjectWorktrees: async () => ({
+      repo: { isRepo: false, dirtyFiles: 0 },
+      settings: { mode: 'coordinator', reuse: true, maxSpares: 5, spareTtlDays: 7 },
+      items: [],
+      lowDisk: false,
+      waitingThreads: 0,
+      readyToMerge: 0,
+      capabilities: [],
+    }),
+    inspectProjectWorktrees: async () => [],
+    removeProjectWorktrees: async () => [],
+    forgetProjectWorktrees: async () => [],
+    leaveProjectWorktreesOnBranch: async () => [],
+    getProjectMergePreview: async () => ({ targetBranch: '', mainFolderDirtyFiles: [], items: [] }),
+    mergeProjectThreads: async () => [],
+    getProjectFreeSpacePlan: async () => ({ freeBytes: 0, low: false, groups: [] }),
+    initProjectRepo: async () => ({ isRepo: false, dirtyFiles: 0 }),
+    checkProjectClone: () => notScripted('checkProjectClone'),
+    startProjectClone: () => notScripted('startProjectClone'),
+    getProjectClone: () => notScripted('getProjectClone'),
+    cancelProjectClone: () => notScripted('cancelProjectClone'),
+    getProjectScripts: async () => [],
+    putProjectScript: () => notScripted('putProjectScript'),
+    approveProjectScript: () => notScripted('approveProjectScript'),
   };
 }
 
-export function createFakeKimiWebApi(scripted: Partial<KimiWebApi & HostRoutingControls> = {}): KimiWebApi {
+export interface FakeKimiWebApiOptions {
+  projects?: true | FakeProjects;
+}
+
+export function createFakeKimiWebApi(
+  scripted: Partial<KimiWebApi & HostRoutingControls> = {},
+  options: FakeKimiWebApiOptions = {},
+): KimiWebApi {
   const daemon = emptyDaemon();
+  if (options.projects !== undefined) {
+    const backend = options.projects === true ? createFakeProjects() : options.projects;
+    Object.assign(daemon, backend.api);
+    daemon.connectEvents = (handlers) => {
+      const stop = backend.onEvent((event) => {
+        const sessionId = 'sessionId' in event && typeof event.sessionId === 'string' ? event.sessionId : '';
+        handlers.onEvent(event, { sessionId });
+      });
+      return { ...idleEventConnection(), close: stop };
+    };
+  }
+  if (scripted.listSessionThreads !== undefined && scripted.listSessionThreadsSnapshot === undefined) {
+    const listThreads = scripted.listSessionThreads;
+    daemon.listSessionThreadsSnapshot = async (sessionId, options) => ({
+      threads: await listThreads(sessionId, options),
+      pendingMessages: [],
+    });
+  }
   return new Proxy(scripted as KimiWebApi, {
     get: (target, key, receiver): unknown => {
       if (key in target) return Reflect.get(target, key, receiver);

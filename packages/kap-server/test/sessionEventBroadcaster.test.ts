@@ -33,6 +33,7 @@ import {
   ISessionActivityView,
   ISessionContext,
   ISessionMetadata,
+  ISessionThreadsService,
   ISessionLifecycleService,
   ISessionIndex,
   ISessionManager,
@@ -268,6 +269,7 @@ interface FakeLiveSessionMeta {
 }
 
 class FakeLifecycle {
+  readonly threadIds = new Map<string, string>();
   readonly handles: FakeAgentHandle[] = [];
   readonly workView: FakeSessionActivityView;
   visibility?: readonly ClientKind[];
@@ -520,6 +522,7 @@ function makeCore(
       get: (t: unknown) => {
         if (t === IAgentLifecycleService) return lifecycle;
         if (t === ISessionActivityView) return lifecycle.workView;
+        if (t === ISessionThreadsService) return { threadIdOf: (agentId: string) => lifecycle.threadIds.get(agentId) };
         if (t === ISessionMetadata) {
           return {
             read: async () => ({ agents: metaAgents, ...lifecycle.meta?.fields }),
@@ -1184,6 +1187,59 @@ describe('SessionEventBroadcaster', () => {
           expect(subscribed.envelopes.some((e) => e['type'] === 'session' && e['change'] === 'deleted')).toBe(true),
         );
         expect(globalOnly.envelopes).toEqual([]);
+      } finally {
+        await desktopBc.close();
+      }
+    });
+
+    it('delivers the events of a project chat and its folder, which are stored as hidden', async () => {
+      const chat = new FakeLifecycle('s-chat');
+      chat.meta = {
+        workspaceId: 'wd_aaa_000000000000',
+        cwd: '/repo/a',
+        fields: {
+          id: 's-chat',
+          createdAt: 1,
+          updatedAt: 2,
+          archived: false,
+          clientKind: 'desktop',
+          visibility: ['acp'],
+          kimiProjectId: 'atlas-00000000',
+        },
+      };
+      sessions.set('s-chat', chat);
+      const desktopBc = new SessionEventBroadcaster({
+        core: makeCore(sessions, eventBus, {}, managerEvents, 'desktop'),
+        conversations: conversationService(conversations),
+      });
+      const globalView = collectingTarget();
+      desktopBc.addGlobalTarget(globalView.target);
+      try {
+        eventBus.emit({
+          type: 'session.meta.updated',
+          payload: { agentId: 'main', sessionId: 's-chat', patch: { title: 'renamed' } },
+        });
+        eventBus.emit({
+          type: 'event.workspace.updated',
+          payload: {
+            workspace: {
+              id: 'wd_aaa_000000000000',
+              root: '/repo/a',
+              name: 'a',
+              kind: 'implicit' as const,
+              additionalDirs: [],
+              createdAt: 1,
+              lastOpenedAt: 1,
+              clientKind: 'desktop' as const,
+              visibility: ['acp'] as const,
+            },
+          },
+        });
+        await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(2));
+        expect(globalView.envelopes).toMatchObject([
+          { type: 'session', session: { project_id: 'atlas-00000000', visibility: ['desktop', 'cli'] } },
+          { type: 'workspace', workspace: { visibility: ['desktop', 'cli'] } },
+        ]);
       } finally {
         await desktopBc.close();
       }
@@ -1981,6 +2037,7 @@ describe('SessionEventBroadcaster', () => {
     const lc = new FakeLifecycle();
     lc.addAgent('main');
     lc.addAgent('agent-0');
+    lc.threadIds.set('agent-0', 'thread-1');
     sessions.set('s1', lc);
     const { target, interactionMessages } = collectingTarget();
     await bc.subscribe('s1', target, ['main']);
@@ -1994,8 +2051,8 @@ describe('SessionEventBroadcaster', () => {
     interactions.respond('a-sub', { decision: 'rejected' });
 
     expect(interactionMessages).toMatchObject([
-      { agent_id: 'agent-0', interaction_id: 'a-sub', status: 'pending' },
-      { agent_id: 'agent-0', interaction_id: 'a-sub', status: 'ended', outcome: 'rejected' },
+      { agent_id: 'agent-0', thread_id: 'thread-1', interaction_id: 'a-sub', status: 'pending' },
+      { agent_id: 'agent-0', thread_id: 'thread-1', interaction_id: 'a-sub', status: 'ended', outcome: 'rejected' },
     ]);
   });
 

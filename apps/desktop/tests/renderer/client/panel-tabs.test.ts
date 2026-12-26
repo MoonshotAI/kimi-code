@@ -1317,6 +1317,44 @@ describe('browser control lifetime', () => {
     expect(controlled(second.id)).toBeUndefined();
   });
 
+  it('gives every agent of a session its own controlled page', () => {
+    const panel = createPanel(createClient());
+    const tabs = ['main', 't1', 't2'].map((agentId) => {
+      const tab = panel.addSessionBrowserTab('session-1', { browserId: `page-${agentId}` });
+      expect(panel.controlBrowserTab('session-1', tab.id, `turn-${agentId}`, undefined, agentId)).toBe(true);
+      return { agentId, id: tab.id };
+    });
+    const payloadOf = (id: string) => panel.sessionBrowserTabs('session-1').find(tab => tab.id === id)!.payload as BrowserTabPayload;
+    const controlledAgents = () => tabs.filter(tab => payloadOf(tab.id).controlled !== undefined).map(tab => tab.agentId);
+    const [main, first, second] = tabs as [typeof tabs[number], typeof tabs[number], typeof tabs[number]];
+    expect(controlledAgents()).toEqual(['main', 't1', 't2']);
+    expect(payloadOf(first.id).agentId).toBe('t1');
+
+    expect(panel.controlBrowserTab('session-1', second.id, 'turn-t1', undefined, 't1')).toBe(false);
+    expect(controlledAgents()).toEqual(['main', 't1', 't2']);
+
+    const states: Record<string, { turnId: string | null; status: 'running' | 'paused' | 'idle' }> = {
+      main: { turnId: 'turn-main', status: 'running' }, t1: { turnId: 'turn-t1', status: 'paused' }, t2: { turnId: null, status: 'idle' },
+    };
+    panel.syncBrowserControls((_sessionId, agentId = 'main') => states[agentId]!);
+    expect(controlledAgents()).toEqual(['main', 't1']);
+    expect(payloadOf(first.id).controlled?.status).toBe('paused');
+
+    const next = panel.addSessionBrowserTab('session-1', { browserId: 'page-t1-next' });
+    panel.controlBrowserTab('session-1', next.id, 'turn-t1', undefined, 't1');
+    expect(controlledAgents()).toEqual(['main']);
+    expect(panel.releaseBrowserTab('session-1', next.id, payloadOf(next.id).controlled!.leaseId)).toBe(true);
+    expect(controlledAgents()).toEqual(['main']);
+
+    panel.controlBrowserTab('session-1', second.id, 'turn-t2', undefined, 't2');
+    panel.releaseBrowserMainControl('session-1');
+    expect(controlledAgents()).toEqual(['t2']);
+    panel.releaseBrowserMainControl('session-1', 't2');
+    expect(controlledAgents()).toEqual([]);
+    panel.controlBrowserTab('session-1', main.id, 'turn-t2', undefined, 't2');
+    expect(payloadOf(main.id).agentId).toBe('t2');
+  });
+
   it('keeps review selection and panel visibility while control moves and releases', () => {
     const panel = createPanel(createClient());
     const review = panel.openTab('diff', {});
@@ -2154,7 +2192,7 @@ it('reclaims parked pages that were kept alive only by control once that control
 });
 
 describe('usePanelTabs main view gating', () => {
-  it('hides the panel on entering extensions and blocks showing, opening, activating, and expanding until leaving', async () => {
+  it.each(['extensions', 'projects'] as const)('hides the panel on entering %s and blocks showing, opening, activating, and expanding until leaving', async (view) => {
     const mainView = ref<MainView>('chat');
     const scope = effectScope();
     const panel = scope.run(() => createPanel(createClient({ mainView })))!;
@@ -2163,7 +2201,7 @@ describe('usePanelTabs main view gating', () => {
     expect(panel.panelVisible.value).toBe(true);
     expect(panel.panelAllowed.value).toBe(true);
 
-    mainView.value = 'extensions';
+    mainView.value = view;
     await nextTick();
     expect(panel.panelAllowed.value).toBe(false);
     expect(panel.panelVisible.value).toBe(false);

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, inject, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ConversationStatus, PermissionMode, PinnedEntry, Session, WorkspaceGroup } from '../../types';
 import type { FsBrowseResult } from '../../core/api';
@@ -11,7 +11,8 @@ import {
   type MainView,
 } from '../../core/lib';
 import { toast } from '../../client/client';
-import { useIsWideMobile } from '../../client/composables';
+import { phoneStepBack, useIsWideMobile } from '../../client/composables';
+import { projectNewsStore, projectsStore } from '../../client/stores';
 import { AddWorkspaceDialog, BottomSheet } from '../../features';
 import { Avatar, Button, Icon, Input, isImeKeyEvent } from '../../ui';
 import { useRemoteControl } from '../../composables/useRemoteControl';
@@ -21,6 +22,7 @@ import MobileProjectsView from './MobileProjectsView.vue';
 import MobileDevicesView from './MobileDevicesView.vue';
 import MobileDeviceDetail from './MobileDeviceDetail.vue';
 import MobileChatHeader from './MobileChatHeader.vue';
+import { ProjectShellKey } from '../projects/useProjectShell';
 import { buildMobileUrl, parseMobileLocation, type NarrowDetail, type OverlayPage } from './mobileRoute';
 
 const props = withDefaults(
@@ -40,6 +42,8 @@ const props = withDefaults(
     workspaceName?: string;
     userAvatar?: string;
     addProjectError?: string | null;
+    allowForkAndSideChat?: boolean;
+    allowPin?: boolean;
     addWorkspaces: (paths: string[]) => Promise<boolean>;
     browseFs: (path: string | undefined, signal: AbortSignal) => Promise<FsBrowseResult>;
     searchFs: (root: string, query: string, signal: AbortSignal) => Promise<{ path: string; label: string }[]>;
@@ -54,6 +58,8 @@ const props = withDefaults(
     workspaceName: '',
     userAvatar: '',
     addProjectError: null,
+    allowForkAndSideChat: true,
+    allowPin: true,
   },
 );
 
@@ -77,7 +83,9 @@ const emit = defineEmits<{
   togglePinWorkspace: [workspaceId: string];
   fork: [];
   openSideChat: [];
+  newTowerProject: [];
 }>();
+defineSlots<{ tower?: (props: { active: boolean }) => unknown }>();
 
 const { t } = useI18n();
 
@@ -97,6 +105,24 @@ const wideOverlay = ref<WideOverlay | null>(null);
 
 const rc = useRemoteControl();
 
+const projectShell = inject(ProjectShellKey, null);
+const inTowerProject = computed(() => projectShell?.projectId.value !== undefined);
+const towerNews = computed(() => {
+  const { projectNews } = projectNewsStore();
+  let waiting = 0;
+  let finished = 0;
+  for (const project of projectsStore().sidebarProjects) {
+    if (project.archived) continue;
+    const news = projectNews(project);
+    waiting += news.waiting;
+    finished += news.finished;
+  }
+  return [
+    waiting > 0 ? t('projects.sidebar.waiting', waiting) : '',
+    finished > 0 ? t('projects.sidebar.finished', finished) : '',
+  ].filter(Boolean).join(', ');
+});
+
 let savedViewportContent: string | null | undefined;
 
 function onZoomGestureStart(event: Event): void {
@@ -110,6 +136,14 @@ function onMultiTouchMove(event: TouchEvent): void {
 let skipNextUrlSync = false;
 let restoringHistory = false;
 
+/** The chat closes on purpose for a moment, which must not open an empty new chat. */
+function holdDraft(): void {
+  restoringHistory = true;
+  setTimeout(() => {
+    restoringHistory = false;
+  }, 0);
+}
+
 function targetNarrowForUrl(): NarrowDetail | null {
   if (isWideMobile.value) {
     return props.activeId ? { kind: 'chat', sessionId: props.activeId } : null;
@@ -119,6 +153,10 @@ function targetNarrowForUrl(): NarrowDetail | null {
     return sessionId ? { kind: 'chat', sessionId } : { kind: 'chat' };
   }
   return narrowDetail.value;
+}
+
+function isTowerAddress(address: unknown): boolean {
+  return typeof address === 'string' && parseMobileLocation(new URL(address, window.location.origin)).activeTab === 'tower';
 }
 
 function writeMobileUrl(mode: 'push' | 'replace'): void {
@@ -131,21 +169,22 @@ function writeMobileUrl(mode: 'push' | 'replace'): void {
   const current = window.location.pathname + window.location.search + window.location.hash;
   if (current === target) return;
   const state = { ...window.history.state };
+  // The router puts back the address it knows when the next page opens, and it did not see this one.
+  if (isTowerAddress(target) || isTowerAddress(state.current)) state.current = target;
   if (mode === 'push') window.history.pushState(state, '', target);
   else window.history.replaceState(state, '', target);
 }
 
 function onPopState(): void {
   if (typeof window === 'undefined') return;
-  skipNextUrlSync = true;
-  restoringHistory = true;
-  setTimeout(() => {
-    restoringHistory = false;
-  }, 0);
   const parsed = parseMobileLocation({
     pathname: window.location.pathname,
     search: window.location.search,
   });
+  const shown = isWideMobile.value ? props.activeId : narrowDetail.value?.kind === 'chat' ? narrowDetail.value.sessionId : undefined;
+  if (inTowerProject.value && parsed.narrow?.kind === 'chat' && parsed.narrow.sessionId === shown) return;
+  skipNextUrlSync = true;
+  holdDraft();
   activeTab.value = parsed.activeTab;
   narrowDetail.value = parsed.narrow;
 }
@@ -260,6 +299,7 @@ const currentDeviceLabel = computed(() => {
 });
 
 const rootTitle = computed(() => {
+  if (activeTab.value === 'tower') return t('projects.page.title');
   if (activeTab.value === 'projects') return t('mobile.tabProjects');
   if (activeTab.value === 'devices') return t('mobile.tabDevices');
   return t('mobile.tabSessions');
@@ -286,6 +326,27 @@ function backToList(tab?: MobileTabKey): void {
   if (tab !== undefined) activeTab.value = tab;
   narrowDetail.value = null;
   writeMobileUrl('replace');
+}
+
+function onChatBack(): void {
+  if (phoneStepBack()) return;
+  backToList(inTowerProject.value ? 'tower' : undefined);
+}
+
+function openTowerChat(sessionId: string): void {
+  if (isWideMobile.value) {
+    wideOverlay.value = null;
+    return;
+  }
+  activeTab.value = 'tower';
+  narrowDetail.value = { kind: 'chat', sessionId };
+  writeMobileUrl('push');
+}
+
+function showTower(): void {
+  holdDraft();
+  wideOverlay.value = null;
+  backToList('tower');
 }
 
 function onPickSession(sessionId: string): void {
@@ -360,7 +421,8 @@ const wsMenuMode = ref<'menu' | 'rename'>('menu');
 const wsRenameValue = ref('');
 
 const wsMenuTarget = computed(() =>
-  props.groups.find((g) => g.workspace.id === wsMenuId.value)?.workspace,
+  [...props.groups, ...props.pinnedEntries.flatMap((e) => (e.kind === 'workspace' ? [e.group] : []))]
+    .find((g) => g.workspace.id === wsMenuId.value)?.workspace,
 );
 
 const wsMenuTargetPinned = computed(() =>
@@ -486,7 +548,7 @@ const listSharedProps = computed(() => ({
   onLoadMoreFlatSessions: () => emit('loadMoreFlatSessions'),
 }));
 
-defineExpose({ openAddProject });
+defineExpose({ openAddProject, openTowerChat, showTower });
 </script>
 
 <template>
@@ -540,6 +602,15 @@ defineExpose({ openAddProject });
               <Icon name="chat-new" size="lg" />
             </button>
             <button
+              v-else-if="activeTab === 'tower'"
+              type="button"
+              class="ms-head-circle"
+              :aria-label="t('projects.sidebar.new')"
+              @click="emit('newTowerProject')"
+            >
+              <Icon name="tower-new-project" size="md" />
+            </button>
+            <button
               v-else-if="activeTab === 'projects'"
               type="button"
               class="ms-head-circle"
@@ -573,6 +644,9 @@ defineExpose({ openAddProject });
               :compact="isWideMobile"
             />
           </div>
+          <div v-show="activeTab === 'tower'" class="ms-tab-pane">
+            <slot name="tower" :active="activeTab === 'tower' && (isWideMobile || narrowDetail === null)" />
+          </div>
           <div v-show="activeTab === 'projects'" class="ms-tab-pane">
             <MobileProjectsView :groups="groups" @open-project="onOpenProject" @menu="openProjectMenu" />
           </div>
@@ -584,11 +658,11 @@ defineExpose({ openAddProject });
     </aside>
 
     <div v-show="!isWideMobile && narrowDetail === null" class="ms-bottom-tabs">
-      <MobileTabBar :model-value="activeTab" @update:model-value="onSelectTab" />
+      <MobileTabBar :model-value="activeTab" :tower-news="towerNews" @update:model-value="onSelectTab" />
     </div>
 
     <aside v-show="isWideMobile" class="ms-rail">
-      <MobileTabBar :model-value="activeTab" vertical @update:model-value="onSelectTab" />
+      <MobileTabBar :model-value="activeTab" :tower-news="towerNews" vertical @update:model-value="onSelectTab" />
       <button
         type="button"
         class="ms-rail-avatar"
@@ -607,7 +681,9 @@ defineExpose({ openAddProject });
         :show-back="!isWideMobile"
         :can-manage-session="Boolean(activeId)"
         :pinned="pinnedIds.includes(activeId)"
-        @back="backToList()"
+        :allow-pin="allowPin"
+        :allow-fork-and-side-chat="allowForkAndSideChat"
+        @back="onChatBack"
         @set-permission="(m) => emit('setPermission', m)"
         @toggle-pin="emit('togglePin', activeId)"
         @fork="emit('fork')"

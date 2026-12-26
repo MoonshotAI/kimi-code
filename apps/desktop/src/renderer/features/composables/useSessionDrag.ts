@@ -1,4 +1,4 @@
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
 import {
   SESSION_ROW_DRAG_MIME,
   WORKSPACE_DRAG_MIME,
@@ -9,6 +9,8 @@ import {
   type PinnedInsertTarget,
 } from '../../core/lib';
 
+const PROJECT_DRAG_MIME = 'application/x-kimi-project';
+
 export interface PinnedDragSession {
   id: string;
   workspaceId: string;
@@ -17,6 +19,8 @@ export interface PinnedDragSession {
 const pinnedDragSession = ref<PinnedDragSession | null>(null);
 const pinnedEntryDragKey = ref<string | null>(null);
 const pinnedEntryDragOver = ref<{ key: string; position: DropPosition } | null>(null);
+const sessionRowDragId = ref<string | null>(null);
+const projectDragId = ref<string | null>(null);
 const workspaceDragId = ref<string | null>(null);
 const workspaceDragOver = ref<{ id: string; position: DropPosition } | null>(null);
 
@@ -35,11 +39,71 @@ export function useSessionDrag() {
   };
 }
 
+function whileDragging(dragId: { value: string | null }, id: string): void {
+  dragId.value = id;
+  document.addEventListener('dragend', () => { dragId.value = null; }, { once: true, capture: true });
+}
+
+export function startProjectDrag(id: string, event: DragEvent): void {
+  if (!event.dataTransfer) return;
+  event.dataTransfer.effectAllowed = 'move';
+  event.dataTransfer.setData(PROJECT_DRAG_MIME, id);
+  whileDragging(projectDragId, id);
+}
+
+export function useRowReorder(options: {
+  list: 'projects' | 'sessions';
+  getOrder: () => string[];
+  onMove: (id: string, targetId: string, position: DropPosition) => void;
+}) {
+  const over = ref<{ id: string; position: DropPosition } | null>(null);
+  const [dragId, attribute] = options.list === 'projects' ? [projectDragId, 'data-project-id'] : [sessionRowDragId, 'data-session-id'];
+
+  function targetOf(event: DragEvent): { id: string; position: DropPosition } | null {
+    const id = dragId.value;
+    if (id === null) return null;
+    const row = (event.target as Element | null)?.closest?.<HTMLElement>(`[${attribute}]`);
+    const targetId = row?.getAttribute(attribute);
+    if (!row || !targetId || targetId === id) return null;
+    const order = options.getOrder();
+    if (!order.includes(id) || !order.includes(targetId)) return null;
+    const rect = row.getBoundingClientRect();
+    return { id: targetId, position: event.clientY < rect.top + rect.height / 2 ? 'before' : 'after' };
+  }
+
+  function onDragOver(event: DragEvent): void {
+    const target = targetOf(event);
+    if (target?.id !== over.value?.id || target?.position !== over.value?.position) over.value = target;
+    if (target === null) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+  }
+
+  function onDrop(event: DragEvent): void {
+    const target = targetOf(event);
+    const id = dragId.value;
+    over.value = null;
+    if (target === null || id === null) return;
+    event.preventDefault();
+    dragId.value = null;
+    options.onMove(id, target.id, target.position);
+  }
+
+  function onDragLeave(event: DragEvent): void {
+    if (!leavesContainer(event)) over.value = null;
+  }
+
+  watch(dragId, (id) => { if (id === null) over.value = null; });
+
+  return { over, dragId, onDragOver, onDrop, onDragLeave };
+}
+
 export function startSessionRowDrag(id: string, event: DragEvent): void {
   if (!event.dataTransfer) return;
   event.dataTransfer.effectAllowed = 'move';
   event.dataTransfer.setData(SESSION_ROW_DRAG_MIME, id);
   event.dataTransfer.setData('text/plain', id);
+  whileDragging(sessionRowDragId, id);
 }
 
 export function startPinnedRowDrag(id: string, workspaceId: string | undefined, event: DragEvent): void {

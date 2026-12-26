@@ -17,6 +17,7 @@ import {
   changesScopeId,
   changesStore,
   changesViewKey,
+  changesViewTarget,
   fileStageState,
   isGeneratedChangePath,
   lacksChangeDetails,
@@ -209,8 +210,14 @@ function summarizeTurnFile(
   };
 }
 
+export interface ChangesTarget {
+  root?: string;
+  agentId?: string;
+}
+
 export function useChanges() {
   const store = changesStore();
+
 
   function effectiveBaseRef(key: string): string | undefined {
     const view = store.viewOf(key);
@@ -224,7 +231,7 @@ export function useChanges() {
   function summarizeView(key: string, cwd?: string): ChangeFileSummary[] {
     const view = store.viewOf(key);
     const scope = shownChangesScope(view);
-    const root = key.split('\0')[1] || undefined;
+    const { root } = changesViewTarget(key);
     if (scope === 'turn') {
       const turnChanges = view.turnChanges;
       if (!Array.isArray(turnChanges)) return [];
@@ -266,12 +273,13 @@ export function useChanges() {
     api: KimiWebApi,
     sessionId: string,
     view: Pick<ChangesViewState, 'turnNumber' | 'turnNumbers'>,
+    agentId: string | undefined,
     signal?: AbortSignal,
   ): Promise<TurnFileHistoryChange[]> {
     const segments = view.turnNumbers.length > 0 ? view.turnNumbers : view.turnNumber === null ? [] : [view.turnNumber];
     return Promise.all(
       segments.map(async (seg) => {
-        const result = await api.getTurnFileChanges(sessionId, seg, { signal });
+        const result = await api.getTurnFileChanges(sessionId, seg, { signal, agentId });
         return result === 'unrecorded' ? [] : result.map((change) => ({ ...change, daemonTurnId: seg }));
       }),
     ).then((results) => results.flat());
@@ -280,7 +288,7 @@ export function useChanges() {
   async function fetchRevision(
     api: KimiWebApi,
     sessionId: string,
-    root: string | undefined,
+    target: ChangesTarget,
     revision: { scope: 'commit'; ref: string | null } | { scope: 'branch'; base: string | undefined },
     signal?: AbortSignal,
   ): Promise<GitRevisionChanges | null> {
@@ -288,16 +296,17 @@ export function useChanges() {
       ? revision.ref ? { scope: revision.scope, ref: revision.ref } : null
       : revision.base ? { scope: revision.scope, base: revision.base } : null;
     if (wanted === null) return null;
-    const res = await api.getGitStatus(sessionId, { root, includePullRequest: false, revision: wanted }, { signal });
+    const res = await api.getGitStatus(sessionId, { root: target.root, agentId: target.agentId, includePullRequest: false, revision: wanted }, { signal });
     return res.revision ?? null;
   }
 
   async function loadChanges(
     sessionId: string,
-    opts?: { root?: string; refresh?: boolean; turnNumber?: number },
+    opts?: ChangesTarget & { refresh?: boolean; turnNumber?: number },
   ): Promise<boolean> {
     const root = opts?.root;
-    const key = changesViewKey(sessionId, root);
+    const agentId = opts?.agentId;
+    const key = changesViewKey(sessionId, root, agentId);
     if (opts?.turnNumber !== undefined && store.viewOf(key).turnNumber !== opts.turnNumber) {
       store.setScope(key, store.viewOf(key).scope, { turnNumber: opts.turnNumber });
     }
@@ -317,6 +326,7 @@ export function useChanges() {
         sessionId,
         {
           root,
+          agentId,
           includePullRequest: scope !== 'commit' && scope !== 'branch' && scope !== 'turn',
           includeUntracked: true,
           includeFileDetails: true,
@@ -334,7 +344,7 @@ export function useChanges() {
             statusError = errorMessage(error);
             return null;
           }),
-          fetchTurnChanges(api, sessionId, view, signal),
+          fetchTurnChanges(api, sessionId, view, agentId, signal),
         ]);
         if (signal.aborted || !store.isViewSeqCurrent(key, seq)) return false;
         const hadStatus = store.viewOf(key).status !== null;
@@ -356,11 +366,11 @@ export function useChanges() {
 
       let revision: GitRevisionChanges | null = null;
       let missingBase: string | null = null;
-      if (scope === 'commit') revision = await fetchRevision(api, sessionId, root, { scope, ref: commitSha }, signal);
+      if (scope === 'commit') revision = await fetchRevision(api, sessionId, { root, agentId }, { scope, ref: commitSha }, signal);
       else if (scope === 'branch') {
         const base = view.baseRef ?? status.defaultBranch;
         try {
-          revision = await fetchRevision(api, sessionId, root, { scope, base }, signal);
+          revision = await fetchRevision(api, sessionId, { root, agentId }, { scope, base }, signal);
         } catch (error) {
           if (base === undefined || !isUnknownCommit(error)) throw error;
           missingBase = base;
@@ -382,8 +392,7 @@ export function useChanges() {
   async function loadChangeDiff(
     sessionId: string,
     path: string,
-    opts?: {
-      root?: string;
+    opts?: ChangesTarget & {
       cwd?: string;
       sourcePath?: string;
       originalPath?: string;
@@ -395,7 +404,7 @@ export function useChanges() {
       partlyStaged?: boolean;
     },
   ): Promise<void> {
-    const key = changesViewKey(sessionId, opts?.root);
+    const key = changesViewKey(sessionId, opts?.root, opts?.agentId);
     const view = store.viewOf(key);
     const scope = shownChangesScope(view);
     const commitSha = view.commitSha;
@@ -442,8 +451,8 @@ export function useChanges() {
         }
         const readPath = opts?.sourcePath ?? path;
         const [start, end] = await Promise.all([
-          api.getTurnFileContent(sessionId, turnNumber, readPath, 'start'),
-          api.getTurnFileContent(sessionId, turnNumber, readPath, 'end'),
+          api.getTurnFileContent(sessionId, turnNumber, readPath, 'start', opts?.agentId),
+          api.getTurnFileContent(sessionId, turnNumber, readPath, 'end', opts?.agentId),
         ]);
         if (signal.aborted) return;
         if (!start || !end) {
@@ -480,6 +489,7 @@ export function useChanges() {
         path,
         {
           root: opts?.root,
+          agentId: opts?.agentId,
           scope: gitScope,
           ref: gitScope === 'commit' ? commitSha ?? undefined : undefined,
           base: gitScope === 'branch' ? baseRef : undefined,
@@ -504,7 +514,7 @@ export function useChanges() {
             api.getFileDiff(
               sessionId,
               path,
-              { root: opts.root, scope: side, contextLines: 0, originalPath: opts.originalPath },
+              { root: opts.root, agentId: opts.agentId, scope: side, contextLines: 0, originalPath: opts.originalPath },
               { signal },
             ).catch(() => null),
           ),
@@ -526,7 +536,7 @@ export function useChanges() {
       if (isAbort(error) || signal.aborted) return;
       if (scope === 'branch' && isUnknownCommit(error)) {
         store.failDiff(cacheKey, seq, errorMessage(error));
-        void loadChanges(sessionId, { root: opts?.root });
+        void loadChanges(sessionId, { root: opts?.root, agentId: opts?.agentId });
         return;
       }
       if (isDaemonApiError(error) && error.code === FS_PATH_NOT_FOUND_CODE) {
@@ -541,20 +551,20 @@ export function useChanges() {
   async function selectScope(
     sessionId: string,
     scope: ChangesPanelScope,
-    opts?: { root?: string; commitSha?: string | null; baseRef?: string | null; turnNumber?: number | null },
+    opts?: ChangesTarget & { commitSha?: string | null; baseRef?: string | null; turnNumber?: number | null },
   ): Promise<void> {
-    const key = changesViewKey(sessionId, opts?.root);
+    const key = changesViewKey(sessionId, opts?.root, opts?.agentId);
     store.setScope(key, scope, opts);
     if (scope === 'commit' && !(opts?.commitSha ?? store.viewOf(key).commitSha)) {
       const commits = store.viewOf(key).status?.commits;
       if (commits && commits.length > 0) store.setScope(key, scope, { commitSha: commits[0]!.sha });
     }
-    await loadChanges(sessionId, { root: opts?.root });
+    await loadChanges(sessionId, { root: opts?.root, agentId: opts?.agentId });
   }
 
-  async function checkBase(sessionId: string, ref: string, opts?: { root?: string }): Promise<BaseCheck> {
+  async function checkBase(sessionId: string, ref: string, opts?: ChangesTarget): Promise<BaseCheck> {
     try {
-      await fetchRevision(getClientApi(), sessionId, opts?.root, { scope: 'commit', ref });
+      await fetchRevision(getClientApi(), sessionId, opts ?? {}, { scope: 'commit', ref });
       return 'found';
     } catch (error) {
       if (isUnknownCommit(error)) return 'missing';
@@ -563,13 +573,14 @@ export function useChanges() {
     }
   }
 
-  function refreshChanges(sessionId: string, opts?: { root?: string }): Promise<boolean> {
-    return loadChanges(sessionId, { root: opts?.root, refresh: true });
+  function refreshChanges(sessionId: string, opts?: ChangesTarget): Promise<boolean> {
+    return loadChanges(sessionId, { root: opts?.root, agentId: opts?.agentId, refresh: true });
   }
 
-  async function probeChanges(sessionId: string, opts?: { root?: string }): Promise<boolean> {
+  async function probeChanges(sessionId: string, opts?: ChangesTarget): Promise<boolean> {
     const root = opts?.root;
-    const key = changesViewKey(sessionId, root);
+    const agentId = opts?.agentId;
+    const key = changesViewKey(sessionId, root, agentId);
     const idle = (): GitStatusEntry | null => {
       const view = store.peekView(key);
       return view?.status && !view.loading && !view.refreshing ? view.status : null;
@@ -579,6 +590,7 @@ export function useChanges() {
     try {
       status = await getClientApi().getGitStatus(sessionId, {
         root,
+        agentId,
         includePullRequest: false,
         includeUntracked: true,
         includeFileDetails: true,
@@ -597,27 +609,28 @@ export function useChanges() {
       const view = store.viewOf(key);
       if (view.error === null && view.staleError === null && view.missingBase === null) return false;
       if (view.missingBase !== null || (view.error !== null && view.errorSource === 'content')) {
-        await fetchContent(sessionId, root);
+        await fetchContent(sessionId, { root, agentId });
         if (idle() === null) return false;
       }
     }
-    await loadChanges(sessionId, { root });
+    await loadChanges(sessionId, { root, agentId });
     return true;
   }
 
-  async function fetchContent(sessionId: string, root: string | undefined): Promise<void> {
-    const key = changesViewKey(sessionId, root);
+  async function fetchContent(sessionId: string, target: ChangesTarget): Promise<void> {
+    const { root, agentId } = target;
+    const key = changesViewKey(sessionId, root, agentId);
     const view = store.viewOf(key);
     const scope = shownChangesScope(view);
     const api = getClientApi();
-    if (scope === 'turn') await fetchTurnChanges(api, sessionId, view);
-    else if (scope === 'commit') await fetchRevision(api, sessionId, root, { scope: 'commit', ref: view.commitSha });
-    else if (scope === 'branch') await fetchRevision(api, sessionId, root, { scope: 'branch', base: effectiveBaseRef(key) });
+    if (scope === 'turn') await fetchTurnChanges(api, sessionId, view, agentId);
+    else if (scope === 'commit') await fetchRevision(api, sessionId, target, { scope: 'commit', ref: view.commitSha });
+    else if (scope === 'branch') await fetchRevision(api, sessionId, target, { scope: 'branch', base: effectiveBaseRef(key) });
   }
 
-  async function probeFileChanges(sessionId: string, paths: readonly string[], opts?: { root?: string }): Promise<string[]> {
+  async function probeFileChanges(sessionId: string, paths: readonly string[], opts?: ChangesTarget): Promise<string[]> {
     const root = opts?.root;
-    const key = changesViewKey(sessionId, root);
+    const key = changesViewKey(sessionId, root, opts?.agentId);
     const api = getClientApi();
     const changed = await Promise.all(
       paths.map(async (path) => {
@@ -672,16 +685,13 @@ export function useChanges() {
 export function refreshChangesForSession(sessionId: string): void {
   const store = changesStore();
   const prefix = `${sessionId}\0`;
-  const roots: Array<string | undefined> = [];
+  const targets: ChangesTarget[] = [];
   for (const key of Object.keys(store.views)) {
-    if (key === sessionId || key.startsWith(prefix)) {
-      const root = key.slice(sessionId.length + 1);
-      roots.push(root === '' ? undefined : root);
-    }
+    if (key === sessionId || key.startsWith(prefix)) targets.push(changesViewTarget(key));
   }
-  if (roots.length === 0) return;
+  if (targets.length === 0) return;
   const { refreshChanges } = useChanges();
-  for (const root of roots) {
-    void refreshChanges(sessionId, { root });
+  for (const target of targets) {
+    void refreshChanges(sessionId, target);
   }
 }

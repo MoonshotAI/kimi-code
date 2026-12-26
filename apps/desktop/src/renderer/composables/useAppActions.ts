@@ -45,6 +45,7 @@ export interface AppActionsHost {
   toggleSidebar: () => void;
   toggleRightPanel: () => void;
   toggleSideChat: () => void;
+  closeProjectView: () => boolean;
   createSession: () => void;
   openFolder: () => void;
   openInDefaultApp: () => Promise<unknown>;
@@ -117,6 +118,7 @@ export function useAppActions(host: AppActionsHost) {
           closePluginPage();
           break;
         }
+        if (!host.overlayOpen() && mainView.value === 'chat' && host.closeProjectView()) break;
         if (!host.overlayOpen() && closeActivePanelTab()) break;
         if (
           !host.overlayOpen() &&

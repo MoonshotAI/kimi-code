@@ -242,6 +242,8 @@ export function reduceAppEvent(
     case 'capabilityChanged':
     case 'hostsChanged':
     case 'uiPreferencesChanged':
+    case 'projectUpdated':
+    case 'sessionThreadsUpdated':
       break;
 
     default: {

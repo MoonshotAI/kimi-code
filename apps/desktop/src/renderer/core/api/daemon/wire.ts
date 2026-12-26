@@ -12,6 +12,7 @@ import type {
   capabilityStatusSchema,
   catalogModelItemSchema,
   catalogProviderItemSchema,
+  checkProjectPathAccessResponseSchema,
   configResponseSchema,
   contextEventMessageSchema,
   createProviderModelSchema,
@@ -32,6 +33,7 @@ import type {
   fsPullRequestSchema,
   fsPullRequestStatusSchema,
   getProviderResponseSchema,
+  getProjectMemoryResponseSchema,
   gitBranchSchema,
   goalEventMessageSchema,
   goalStateSchema,
@@ -44,6 +46,8 @@ import type {
   importCustomRegistryResponseSchema,
   inspectWorktreesResponseSchema,
   interactionEventMessageSchema,
+  listProjectsResponseSchema,
+  listSessionThreadsResponseSchema,
   listSessionsFlatResponseSchema,
   listSessionsGroupedResponseSchema,
   listWorkspacesResponseSchema,
@@ -68,6 +72,7 @@ import type {
   oauthQuotaResetCardUseResultSchema,
   oauthRegionResultSchema,
   oauthWorkspaceSwitchResponseSchema,
+  pendingProjectMessageSchema,
   pingMessageSchema,
   listPluginsResponseSchema,
   pluginBackendCallResponseSchema,
@@ -91,6 +96,41 @@ import type {
   pluginSkillInfoSchema,
   pluginStaticAgentInfoSchema,
   pluginSummarySchema,
+  projectChangeAreaSchema,
+  roleFieldChangeSchema,
+  putProjectRoleResponseSchema,
+  projectFolderEntrySchema,
+  listProjectFileEntriesResponseSchema,
+  listProjectToolsResponseSchema,
+  searchProjectFilesResponseSchema,
+  projectUsageSchema,
+  projectDailyUsageSchema,
+  continueSessionThreadsResponseSchema,
+  deleteSessionThreadResponseSchema,
+  sendNowResponseSchema,
+  projectWorktreeSchema,
+  projectRepoInfoSchema,
+  projectCloneCheckSchema,
+  projectCloneStateSchema,
+  projectWorktreesResponseSchema,
+  worktreeLossCheckSchema,
+  forgetProjectWorktreesResponseSchema,
+  inspectProjectWorktreesResponseSchema,
+  removeProjectWorktreesResponseSchema,
+  leaveProjectWorktreesOnBranchResponseSchema,
+  projectMergePreviewSchema,
+  mergeProjectThreadsResponseSchema,
+  projectFreeSpacePlanSchema,
+  projectScriptStateSchema,
+  listProjectScriptsResponseSchema,
+  projectDetailSchema,
+  projectFileSchema,
+  projectMemoryEntrySchema,
+  projectOutputSchema,
+  projectRoleSchema,
+  projectSessionActionResponseSchema,
+  projectSummarySchema,
+  projectThreadSchema,
   pluginUiGovernanceWireSchema,
   pluginUiManifestWireSchema,
   pluginUiPermissionsWireSchema,
@@ -543,6 +583,59 @@ export interface WireMcpParseResult {
 export type WireSessionCancelResult = z.infer<typeof sessionCancelResponseSchema>;
 
 export type WireArchiveResult = z.infer<typeof archiveSessionResponseSchema>;
+
+export type WireProjectFile = z.infer<typeof projectFileSchema>;
+export type WireProjectOutput = z.infer<typeof projectOutputSchema>;
+export type WireProjectMemoryEntry = z.infer<typeof projectMemoryEntrySchema>;
+export type WireProjectMemoryDetail = z.infer<typeof getProjectMemoryResponseSchema>;
+export type WireProjectRole = z.infer<typeof projectRoleSchema>;
+export type WireProjectSummary = z.infer<typeof projectSummarySchema>;
+export type WireProjectDetail = z.infer<typeof projectDetailSchema>;
+export type WireProjectChangeArea = z.infer<typeof projectChangeAreaSchema>;
+export type WireListProjectsResponse = z.infer<typeof listProjectsResponseSchema>;
+export type WireProjectSessionActionResponse = Omit<
+  z.infer<typeof projectSessionActionResponseSchema>,
+  'session'
+> & {
+  session: WireSession;
+};
+export type WireProjectThread = z.infer<typeof projectThreadSchema>;
+export interface WireProjectModelFallback {
+  setting: 'coordinator_model' | 'default_thread_model' | 'role_model';
+  requested: string;
+  used?: string;
+  dropped_thinking?: string;
+}
+export type WireCreatedProjectThread = WireProjectThread & { model_fallback?: WireProjectModelFallback };
+export type WirePendingProjectMessage = z.infer<typeof pendingProjectMessageSchema>;
+export type WireListSessionThreadsResponse = z.infer<typeof listSessionThreadsResponseSchema>;
+export type WireCheckProjectPathAccessResponse = z.infer<typeof checkProjectPathAccessResponseSchema>;
+export type WireRoleFieldChange = z.infer<typeof roleFieldChangeSchema>;
+export type WirePutProjectRoleResponse = z.infer<typeof putProjectRoleResponseSchema>;
+export type WireProjectFolderEntry = z.infer<typeof projectFolderEntrySchema>;
+export type WireListProjectToolsResponse = z.infer<typeof listProjectToolsResponseSchema>;
+export type WireListProjectFileEntriesResponse = z.infer<typeof listProjectFileEntriesResponseSchema>;
+export type WireSearchProjectFilesResponse = z.infer<typeof searchProjectFilesResponseSchema>;
+export type WireProjectUsage = z.infer<typeof projectUsageSchema>;
+export type WireProjectDailyUsage = z.infer<typeof projectDailyUsageSchema>;
+export type WireContinueSessionThreadsResponse = z.infer<typeof continueSessionThreadsResponseSchema>;
+export type WireDeleteSessionThreadResponse = z.infer<typeof deleteSessionThreadResponseSchema>;
+export type WireSendNowResponse = z.infer<typeof sendNowResponseSchema>;
+export type WireProjectWorktree = z.infer<typeof projectWorktreeSchema>;
+export type WireProjectRepoInfo = z.infer<typeof projectRepoInfoSchema>;
+export type WireProjectCloneCheck = z.infer<typeof projectCloneCheckSchema>;
+export type WireProjectClone = z.infer<typeof projectCloneStateSchema>;
+export type WireProjectWorktreesResponse = z.infer<typeof projectWorktreesResponseSchema>;
+export type WireWorktreeLossCheck = z.infer<typeof worktreeLossCheckSchema>;
+export type WireInspectProjectWorktreesResponse = z.infer<typeof inspectProjectWorktreesResponseSchema>;
+export type WireRemoveProjectWorktreesResponse = z.infer<typeof removeProjectWorktreesResponseSchema>;
+export type WireForgetProjectWorktreesResponse = z.infer<typeof forgetProjectWorktreesResponseSchema>;
+export type WireLeaveProjectWorktreesOnBranchResponse = z.infer<typeof leaveProjectWorktreesOnBranchResponseSchema>;
+export type WireProjectMergePreview = z.infer<typeof projectMergePreviewSchema>;
+export type WireMergeProjectThreadsResponse = z.infer<typeof mergeProjectThreadsResponseSchema>;
+export type WireProjectFreeSpacePlan = z.infer<typeof projectFreeSpacePlanSchema>;
+export type WireProjectScriptState = z.infer<typeof projectScriptStateSchema>;
+export type WireListProjectScriptsResponse = z.infer<typeof listProjectScriptsResponseSchema>;
 
 export type WireTakeoverSessionResponse = z.infer<typeof takeoverSessionResponseSchema>;
 
