@@ -15,6 +15,7 @@ import {
 	ScrollView,
 	scrollMetricsSymbol,
 	takeSelection,
+	takesPointer,
 } from "./element.ts";
 import { type PointerButton, type PointerEventInit, TuiCancelEvent, TuiPointerEvent, TuiWheelEvent } from "./events.ts";
 import { Dialog } from "./dialog.ts";
@@ -65,7 +66,7 @@ export type PointerRoute = "host" | "document" | "selection";
 
 export interface Hit {
 	readonly element: Element;
-	/** The element of the top layer the hit is in, or undefined for the rest of the document. */
+	/** The element of the top layer the hit is in, or the modal dialog whose backdrop it is on; undefined for the rest. */
 	readonly layer: Element | undefined;
 }
 
@@ -83,31 +84,35 @@ const SCROLL_AXES: readonly ScrollAxis[] = ["x", "y"];
 const BUTTON_BITS: Readonly<Record<PointerButton, number>> = { left: 1, right: 2, middle: 4, none: 0 };
 
 /**
- * The deepest element at a cell, looking in the top layer first, the element shown last first, and then in the rest of
- * the document. A cell under the thumb a thin scroll bar draws over a view's content hits the view. Outside a modal
- * dialog, the cell is on its backdrop, which is the dialog's, and nothing under it is hit. Undefined when the cell is
- * outside the document.
+ * The deepest element that takes the pointer at a cell, looking in the top layer first, the element shown last first,
+ * and then in the rest of the document, whose root takes the pointer where nothing in it does. A cell under the thumb
+ * a thin scroll bar draws over a view's content hits the view. Over a modal dialog, and outside it on its backdrop,
+ * which takes the pointer as the dialog does, nothing under it is hit: where neither the dialog nor anything in it
+ * takes the pointer, the root is hit, as a browser hits the root element over inert content. Undefined when the cell
+ * is outside the document.
  */
 export function hitTest(document: TuiDocument, x: number, y: number): Hit | undefined {
 	const layers = topLayerRects(document);
 	for (let index = layers.length - 1; index >= 0; index--) {
 		const { element, rect, modal } = layers[index]!;
-		if (contains(rect, x, y)) return { element: hitWithin(element, rect, x, y), layer: element };
-		if (modal) return { element, layer: element };
+		const hit = contains(rect, x, y) ? hitWithin(element, rect, x, y) : undefined;
+		if (hit) return { element: hit, layer: element };
+		if (modal) return { element: takesPointer(element) ? element : document.root, layer: element };
 	}
 	const { root } = document;
 	const { rect } = root[layoutSymbol];
 	if (rect === EMPTY_RECT || !contains(rect, x, y)) return undefined;
-	return { element: hitWithin(root, rect, x, y), layer: undefined };
+	return { element: hitWithin(root, rect, x, y) ?? root, layer: undefined };
 }
 
-/** The deepest element at a cell inside the element placed at `rect`, or the element itself. */
-function hitWithin(element: Element, rect: Rect, x: number, y: number): Element {
+/** The deepest element that takes the pointer at a cell inside the element placed at `rect`, if one does. */
+function hitWithin(element: Element, rect: Rect, x: number, y: number): Element | undefined {
 	const placed = elementAt(element, rect, rect, rect, x, y);
+	if (!placed) return undefined;
 	const hit =
-		placed?.element instanceof TextBlock
+		placed.element instanceof TextBlock
 			? (spanAt(placed.element, x - placed.rect.x, y - placed.rect.y) ?? placed.element)
-			: (placed?.element ?? element);
+			: placed.element;
 	let over = hit;
 	// A view draws its bars after all that is inside it, so the outermost thumb on the cell is on top.
 	for (let at: Element | null = hit; at; at = at === element ? null : at.parent) {
@@ -293,7 +298,7 @@ export class DocumentPointer {
 					route = "document";
 					break;
 				}
-				const outside = layer !== undefined && onBackdrop(layer, input);
+				const outside = onBackdrop(hit, input.x, input.y);
 				if (allowed && input.button === "left" && !outside) {
 					focusOnPress(this.document, target, layer);
 					if (target instanceof TextControl) {
@@ -369,9 +374,6 @@ export class DocumentPointer {
 		if (!hit.layer && context?.onLegacyScrollbar?.(x, y)) return "default";
 		for (let at: Element | null = hit.element; at; at = at === hit.layer ? null : at.parent) {
 			if (scrollbarHitAt(at, x, y) !== undefined) return "default";
-		}
-		if (hit.layer instanceof Dialog && onBackdrop(hit.layer, { x, y })) {
-			return nonAutoCursor(inheritedCursor(hit.layer)) ?? "default";
 		}
 		const block = hit.element instanceof Span ? blockAround(hit.element) : hit.element;
 		if (block instanceof TextBlock) {
@@ -486,7 +488,8 @@ export class DocumentPointer {
 		// As in a browser, a dialog that closes on a click outside it closes when the press and the release were both on
 		// its backdrop, and not after a drag from inside it.
 		const { layer } = pressed;
-		const clickedOutside = pressed.onBackdrop && hit?.layer === layer && onBackdrop(layer!, input);
+		const clickedOutside =
+			pressed.onBackdrop && hit !== undefined && hit.layer === layer && onBackdrop(hit, input.x, input.y);
 		if (clickedOutside && layer instanceof Dialog && layer.closeOnOutsideClick && this.inTopLayer(layer)) {
 			if (dispatchEvent(layer, new TuiCancelEvent("outside"), false)) layer.close();
 		}
@@ -677,9 +680,12 @@ function clamp(scroll: number, max: number): number {
 	return Math.max(0, Math.min(max, scroll));
 }
 
-/** Whether the pointer is outside `layer`, on its backdrop, when the layer is a dialog. */
-function onBackdrop(layer: Element, input: { readonly x: number; readonly y: number }): boolean {
-	return layer instanceof Dialog && !contains(layer[layoutSymbol].rect, input.x, input.y);
+/**
+ * Whether a hit at a cell is on the backdrop of its dialog: outside the dialog, or on the root under a part of it that
+ * does not take the pointer, where a browser finds the click in no dialog.
+ */
+export function onBackdrop({ element, layer }: Hit, x: number, y: number): boolean {
+	return layer instanceof Dialog && (!layer.contains(element) || !contains(layer[layoutSymbol].rect, x, y));
 }
 
 function nonAutoCursor(cursor: Cursor | undefined): ConcreteCursor | undefined {

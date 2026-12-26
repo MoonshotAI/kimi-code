@@ -441,9 +441,10 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 		}
 	});
 
-	it("keeps the pointer in a popover or a dialog over an element in it set to pointerEvents none, and over all of one set to none itself", async () => {
+	it("sends the pointer over a popover or a dialog set to pointerEvents none to what is under it, as CSS does: the page under a popover, and the root over a modal dialog, whose backdrop takes the pointer as the dialog does", async () => {
 		const screen = new Screen(30, 10);
-		const page = column(...lines(10));
+		const under = block("line under the popover");
+		const page = column(block("line 0"), under, ...lines(8, "row"));
 		const mark = block("✦");
 		Object.assign(mark.style, { width: 1, flexShrink: 0, pointerEvents: "none" });
 		const item = row(mark, block(" item"));
@@ -453,25 +454,33 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 		const sign = block("$");
 		Object.assign(sign.style, { width: 1, flexShrink: 0, pointerEvents: "none" });
 		const command = row(sign, block(" command"));
+		const choice = block("choice");
+		choice.style.pointerEvents = "auto";
 		const dialog = new Dialog();
-		dialog.append(command);
+		dialog.append(command, choice);
 		const names = new Map<Element, string>([
-			[page, "page"],
+			[under, "under"],
 			[item, "item"],
 			[popover, "popover"],
 			[command, "command"],
+			[choice, "choice"],
 			[dialog, "dialog"],
 		]);
 		const clicks: string[] = [];
 		try {
 			await screen.show(new VStack([{ component: mounted(column(page, popover, dialog)), basis: 10, shrink: 0 }]));
+			names.set(screen.root, "root");
 			popover.show();
 			await screen.tui.draw();
 			record(clicks, "root", screen.root, names, { types: ["click"] });
 
 			await screen.click(screen.locate("✦"));
+			const popoverHover = hovers(popover);
+			const underHover = hovers(under);
 			popover.style.pointerEvents = "none";
 			await screen.tui.draw();
+			await screen.input(move(screen.locate("item")));
+			assert.deepStrictEqual([popoverHover, underHover], [["leave"], ["enter"]]);
 			await screen.click(screen.locate("✦"));
 			await screen.click(screen.locate("item"));
 			popover.close();
@@ -479,16 +488,60 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 			await screen.tui.draw();
 			const at = screen.locate("$");
 			await screen.click(at);
+			await screen.click([0, 9]);
 			dialog.style.pointerEvents = "none";
 			await screen.tui.draw();
 			await screen.click(at);
+			await screen.click([0, 9]);
+			const [x, y] = screen.locate("choice");
+			await screen.click([x, y]);
 			assert.deepStrictEqual(clicks, [
 				"root click item 12,1 1",
-				"root click popover 12,1 1",
-				"root click popover 14,1 1",
+				"root click under 12,1 1",
+				"root click under 14,1 1",
 				`root click command ${at[0]},${at[1]} 1`,
-				`root click dialog ${at[0]},${at[1]} 1`,
+				"root click dialog 0,9 1",
+				`root click root ${at[0]},${at[1]} 1`,
+				"root click root 0,9 1",
+				`root click choice ${x},${y} 1`,
 			]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("closes a popover or a dialog set to pointerEvents none that closes on a click outside it on a click that goes through it, as Chrome light dismisses one, and keeps it open on a click on a child set back to auto", async () => {
+		const screen = new Screen(30, 10);
+		const item = block("popover item");
+		const popover = new Popover();
+		Object.assign(popover.style, { top: 1, left: 12, pointerEvents: "none" });
+		popover.closeOnOutsideClick = true;
+		popover.append(item);
+		const choice = block("choice");
+		choice.style.pointerEvents = "auto";
+		const dialog = new Dialog();
+		dialog.style.pointerEvents = "none";
+		dialog.closeOnOutsideClick = true;
+		dialog.append(block("dialog text"), choice);
+		try {
+			await screen.show(new VStack([{ component: mounted(column(...lines(10), popover, dialog)), basis: 10, shrink: 0 }]));
+			popover.show();
+			await screen.tui.draw();
+			await screen.click(screen.locate("item"));
+			assert.strictEqual(popover.open, false);
+			item.style.pointerEvents = "auto";
+			popover.show();
+			await screen.tui.draw();
+			await screen.click(screen.locate("item"));
+			assert.strictEqual(popover.open, true);
+			popover.close();
+
+			dialog.showModal();
+			await screen.tui.draw();
+			await screen.click(screen.locate("choice"));
+			assert.strictEqual(dialog.open, true);
+			await screen.click(screen.locate("dialog text"));
+			assert.strictEqual(dialog.open, false);
 		} finally {
 			screen.stop();
 		}

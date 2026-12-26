@@ -20,7 +20,6 @@ import {
 	MANY_CHILDREN,
 	placeChild,
 	type TuiDocument,
-	topLayerRects,
 } from "./document.ts";
 import {
 	Box,
@@ -41,6 +40,7 @@ import {
 } from "./element.ts";
 import { childScreenRect, columnGapOf } from "./layout.ts";
 import { scrollViewComponentOf } from "./legacy-bridge.ts";
+import { hitTest as pointerHit, onBackdrop } from "./pointer.ts";
 import {
 	inDocumentFrame,
 	type RowEllipsis,
@@ -117,10 +117,6 @@ interface Bounds {
 	readonly endPath: readonly number[];
 	readonly startCutDepth: number;
 	readonly endCutDepth: number;
-}
-
-function contains(rect: Rect, x: number, y: number): boolean {
-	return x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -227,17 +223,13 @@ function treeOrder(a: Element, b: Element): number | undefined {
 }
 
 /**
- * The dialog a press at the cell selects in. Null where a press selects nothing: over another element of the top layer,
- * or on the backdrop of a modal dialog. Undefined for the page.
+ * The dialog a press at the cell selects in, where the pointer hits it. Null where a press selects nothing: over another
+ * element of the top layer, or on the backdrop of a modal dialog. Undefined for the page.
  */
 function dialogAt(document: TuiDocument, x: number, y: number): Dialog | null | undefined {
-	const layers = topLayerRects(document);
-	for (let index = layers.length - 1; index >= 0; index--) {
-		const { element, rect, modal } = layers[index]!;
-		if (contains(rect, x, y)) return element instanceof Dialog ? element : null;
-		if (modal) return null;
-	}
-	return undefined;
+	const hit = pointerHit(document, x, y);
+	if (!hit?.layer) return undefined;
+	return hit.layer instanceof Dialog && !onBackdrop(hit, x, y) ? hit.layer : null;
 }
 
 function commonAncestor(a: Element, b: Element): Box | undefined {

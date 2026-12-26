@@ -402,6 +402,45 @@ describe("TuiDomScreen OSC 22 pointer cursor", () => {
 		}
 	});
 
+	it("takes the pointer shape over a popover set to pointerEvents none from the page under it, and the arrow over a modal dialog set to none and its backdrop, as Chrome does over the root", async (t) => {
+		const harness = setup(t, 40, 10);
+		const page = boxAt(40, 1, "help");
+		page.append(new TextBlock("page text under the popover"));
+		const popover = new Popover();
+		Object.assign(popover.style, { top: 0, left: 5, cursor: "wait", pointerEvents: "none" });
+		popover.append(new TextBlock("popover"));
+		const text = new TextBlock("dialog text");
+		const handle = new TextBlock("handle");
+		Object.assign(handle.style, { cursor: "crosshair", pointerEvents: "auto" });
+		const dialog = new Dialog();
+		Object.assign(dialog.style, { cursor: "wait", pointerEvents: "none" });
+		dialog.append(text, handle);
+		await harness.start(page, boxAt(40, 1, "crosshair"), popover, dialog);
+		popover.show();
+		await harness.draw();
+
+		await harness.move(1, 1);
+		const mark = harness.mark();
+		await harness.move(7, 0);
+		assert.deepStrictEqual(harness.oscSince(mark), [osc("help")], "the popover");
+		popover.close();
+		dialog.showModal();
+		await harness.draw();
+		const over = (element: Element): [number, number] => {
+			const { x, y } = element.getBoundingClientRect();
+			return [x + 1, y];
+		};
+		for (const [name, [x, y]] of [
+			["the dialog's text", over(text)],
+			["its backdrop", [0, 9]],
+		] as const) {
+			await harness.move(...over(handle));
+			const before = harness.mark();
+			await harness.move(x, y);
+			assert.deepStrictEqual(harness.oscSince(before), [osc("default")], name);
+		}
+	});
+
 	it("resolves Input and TextArea content vs scrollbar cursors and auto/thin bars", async (t) => {
 		const harness = setup(t, 50, 24);
 		const outer = boxAt(40, 6, "default");

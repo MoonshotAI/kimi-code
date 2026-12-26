@@ -40,7 +40,9 @@ const SCREEN_GAP_ROWS = 1;
  * 2 columns at each side and a row above and below.
  *
  * While it is open, the rest of the document and what the top layer shows under it are inert. Pointer events outside
- * the dialog go to the dialog itself, as a browser sends events on a dialog's backdrop, and the host's components get
+ * the dialog go to the dialog itself, as a browser sends events on a dialog's backdrop, which takes the pointer as the
+ * dialog does: outside a dialog set to pointerEvents "none", and over what in it does not take the pointer, they go to
+ * the document's root, as a browser sends them to the root element over inert content. The host's components get
  * none. The wheel there scrolls nothing. Once the terminal reported its background, a backdrop fades what is under
  * the dialog toward it, and images under it do not show. Its own text can be selected as the page's: a press in it with
  * the main button that no pointerdown listener cancelled starts a selection, which stays in the dialog.
@@ -59,7 +61,8 @@ export class Dialog extends Box {
 	};
 	/**
 	 * Whether a click on the backdrop closes the dialog, after a cancel event nobody cancelled: a press and a release
-	 * both outside it, as a browser's closedby="any" does. A drag from inside the dialog that ends outside it does not.
+	 * both outside it, or over what in it does not take the pointer, as a browser's closedby="any" does. A drag from
+	 * inside the dialog that ends outside it does not.
 	 */
 	closeOnOutsideClick = false;
 	private shown = false;

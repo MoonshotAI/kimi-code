@@ -87,7 +87,10 @@ export class Popover extends Box {
 		placeInTopLayer: (columns, rows) => this.placeInTopLayer(columns, rows),
 		leaveTopLayer: () => this.leaveTopLayer(),
 	};
-	/** Whether a click outside the popover and its anchor closes it, after a cancel event nobody cancelled. */
+	/**
+	 * Whether a click outside the popover and its anchor closes it, after a cancel event nobody cancelled, as does one
+	 * that goes through what in it does not take the pointer.
+	 */
 	closeOnOutsideClick = false;
 	/** Whether pressing Escape dispatches cancel ("escape") and closes the popover when not prevented. */
 	closeOnEscape = false;

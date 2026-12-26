@@ -2006,6 +2006,39 @@ describe("TuiDomScreen text selection", () => {
 		}
 	});
 
+	it("selects the page text under a popover set to pointerEvents none from a press on it, and in a modal dialog set to none only from a press on a child set back to auto", async () => {
+		const screen = new Screen(40, 8);
+		try {
+			const popover = new Popover();
+			Object.assign(popover.style, { top: 0, left: 10 });
+			popover.append(block("popover"));
+			await screen.show(block("page text under the popover"), popover);
+			popover.show();
+			await screen.tui.draw();
+			assert.strictEqual(await screen.select([11, 0], [16, 0]), undefined);
+			popover.style.pointerEvents = "none";
+			await screen.tui.draw();
+			assert.strictEqual(await screen.select([11, 0], [16, 0]), "nder t");
+			popover.close();
+
+			const text = block("dialog text");
+			const choice = block("auto choice");
+			choice.style.pointerEvents = "auto";
+			const dialog = new Dialog();
+			dialog.style.pointerEvents = "none";
+			dialog.append(text, choice);
+			screen.root.append(dialog);
+			dialog.showModal();
+			await screen.tui.draw();
+			const { x, y } = text.getBoundingClientRect();
+			assert.strictEqual(await screen.select([x, y], [x + 5, y]), undefined);
+			assert.strictEqual(screen.tui.host.hasActiveSelection(), false);
+			assert.strictEqual(await screen.select([x + 5, y + 1], [x + 10, y + 1]), "choice");
+		} finally {
+			screen.stop();
+		}
+	});
+
 	it("starts a press beside a box set to contain in that box, at the nearest text", async () => {
 		const screen = new Screen(40, 3);
 		try {
