@@ -515,6 +515,74 @@ describe('bootActivePrPreview', () => {
     }
   });
 
+  it('clears and relaunches from the host exit menu when a preview bundle reports exit unavailable', async () => {
+    vi.resetModules();
+    const makeMenu = (items: { options: Record<string, unknown> }[] = []) => {
+      const menu = {
+        items,
+        append(item: { options: Record<string, unknown> }) {
+          items.push(item);
+        },
+      };
+      return { menu, submenu: menu };
+    };
+    const setApplicationMenu = vi.fn();
+    const relaunch = vi.fn();
+    const exit = vi.fn();
+    vi.doMock('electron', () => ({
+      app: { ...appMock, relaunch, exit },
+      ipcMain: ipcMainMock,
+      Menu: { ...menuMock, setApplicationMenu },
+      MenuItem: class {
+        constructor(public options: Record<string, unknown>) {}
+      },
+    }));
+    try {
+      const { Menu } = await import('electron');
+      const { bootActivePrPreview: boot } = await import('../../../src/main/release/pr-preview-boot');
+      const { getPrPreviewRuntimeContext: getRuntime } = await import('../../../src/main/release/pr-preview-runtime');
+      writeBundleOnDisk(tempRoot);
+      seedActiveState(tempRoot);
+      expect(
+        boot({
+          userDataDir: tempRoot,
+          argv: ['electron'],
+          env: {},
+          hostVersion: '1.9.0-preview.123.1.g12345678',
+          isPackaged: true,
+          hostCompat: BASE_COMPAT,
+          loadBundleMain: () => undefined,
+        }),
+      ).toBe(true);
+
+      const requestExit = vi.fn(async () => ({ status: 'unavailable' }));
+      getRuntime()!.requestExit = requestExit;
+      const top = makeMenu();
+      Menu.setApplicationMenu({ items: [top] } as never);
+      const exitItem = top.menu.items.find((item) => item.options['id'] === 'host-exit-pr-preview');
+      (exitItem!.options['click'] as () => void)();
+
+      await vi.waitFor(() => expect(readPersistedPrPreviewState(tempRoot).active).toBeNull());
+      expect(requestExit).toHaveBeenCalledOnce();
+      expect(relaunch).toHaveBeenCalledOnce();
+      expect(exit).toHaveBeenCalledOnce();
+
+      seedActiveState(tempRoot);
+      relaunch.mockClear();
+      exit.mockClear();
+      const cancelledExit = vi.fn(async () => ({ status: 'cancelled' }));
+      getRuntime()!.requestExit = cancelledExit;
+      (exitItem!.options['click'] as () => void)();
+      await vi.waitFor(() => expect(cancelledExit).toHaveBeenCalledOnce());
+      await Promise.resolve();
+      expect(readPersistedPrPreviewState(tempRoot).active?.pr).toBe(5970);
+      expect(relaunch).not.toHaveBeenCalled();
+      expect(exit).not.toHaveBeenCalled();
+    } finally {
+      vi.doUnmock('electron');
+    }
+  });
+
   it('leaves the boot counter and the active preview alone when another instance holds the single-instance lock', () => {
     writeBundleOnDisk(tempRoot);
     const active = seedActiveState(tempRoot, 1);
@@ -627,6 +695,55 @@ describe('bootActivePrPreview', () => {
       '[pr-preview] rolled back PR #5970 (90c8b74) to the host build reason=disabled-by-flag boot_failures=0',
     );
     expect(logger.warn).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('PR preview channel availability', () => {
+  it('lets packaged Preview builds start and boot a PR preview while keeping packaged stable disabled', async () => {
+    appMock.getVersion.mockReturnValue('1.9.0-preview.123.1.g12345678');
+    expect(getPrPreviewState({ userDataDir: tempRoot }).available).toBe(true);
+
+    const tgz = buildValidBundleTarball({ commitSha: SHA_A });
+    const relaunchSpy = vi.fn();
+    const deps = {
+      userDataDir: tempRoot,
+      hostCompat: BASE_COMPAT,
+      platform: 'linux' as const,
+      arch: 'x64',
+      triggerRelaunch: relaunchSpy,
+      fetchImpl: async (input: RequestInfo | URL) =>
+        requestUrl(input).includes('api.github.com')
+          ? new Response(JSON.stringify({ number: 5970, head: { sha: SHA_A, ref: 'feat/pr-preview', repo: { full_name: 'MoonshotAI/kimi-code' } } }), { status: 200 })
+          : new Response(new Uint8Array(tgz), { status: 200 }),
+    };
+    expect(await startPrPreview('5970', deps)).toMatchObject({ status: 'relaunching', info: { pr: 5970 } });
+    expect(relaunchSpy).toHaveBeenCalledOnce();
+
+    const loadBundleMain = vi.fn();
+    expect(
+      bootActivePrPreview({
+        userDataDir: tempRoot,
+        argv: ['electron'],
+        env: {},
+        hostVersion: '1.9.0-preview.123.1.g12345678',
+        isPackaged: true,
+        hostCompat: BASE_COMPAT,
+        platform: 'linux',
+        arch: 'x64',
+        installHooks: () => undefined,
+        loadBundleMain,
+      }),
+    ).toBe(true);
+    expect(loadBundleMain).toHaveBeenCalledOnce();
+    expect(getPrPreviewRuntimeContext()?.active.pr).toBe(5970);
+    setPrPreviewRuntimeContext(undefined);
+
+    appMock.getVersion.mockReturnValue('1.9.0');
+    const stableFetch = vi.fn(deps.fetchImpl);
+    expect(getPrPreviewState({ userDataDir: tempRoot }).available).toBe(false);
+    expect(await startPrPreview('5970', { ...deps, fetchImpl: stableFetch })).toEqual({ status: 'unavailable' });
+    expect(stableFetch).not.toHaveBeenCalled();
+    expect(bootActivePrPreview({ userDataDir: tempRoot, hostVersion: '1.9.0', isPackaged: true })).toBe(false);
   });
 });
 

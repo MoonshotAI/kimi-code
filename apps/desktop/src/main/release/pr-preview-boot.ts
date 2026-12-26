@@ -5,7 +5,7 @@ import { acquireSingleInstanceLock } from '../app/single-instance';
 import { scheduleDesktopRelaunch } from '../app/relaunch';
 import { log } from '../diagnostics/log';
 import { IPC } from '../ipc/ipc-channels';
-import { isCanaryChannelEnabled } from './release-channel';
+import { isPrPreviewChannelEnabled } from './release-channel';
 import {
   EXTRA_PR_PREVIEW_WINDOW_ENV,
   extraPrPreviewWindowTitle,
@@ -75,12 +75,7 @@ function injectHostNodeModulesPath(hostAppPath: string): void {
   }
 }
 
-function exitPrPreviewFromHostMenu(userDataDir: string): void {
-  const requestExit = getPrPreviewRuntimeContext()?.requestExit;
-  if (requestExit !== undefined) {
-    void requestExit();
-    return;
-  }
+function resetPrPreviewAndRelaunch(userDataDir: string): void {
   const current = readPersistedPrPreviewState(userDataDir);
   writePersistedPrPreviewState(userDataDir, {
     ...current,
@@ -89,6 +84,21 @@ function exitPrPreviewFromHostMenu(userDataDir: string): void {
     lastBootError: undefined,
   });
   scheduleDesktopRelaunch();
+}
+
+function exitPrPreviewFromHostMenu(userDataDir: string): void {
+  const requestExit = getPrPreviewRuntimeContext()?.requestExit;
+  if (requestExit === undefined) {
+    resetPrPreviewAndRelaunch(userDataDir);
+    return;
+  }
+  void requestExit()
+    .then((result) => {
+      if (typeof result === 'object' && result !== null && (result as { status?: unknown }).status === 'unavailable') {
+        resetPrPreviewAndRelaunch(userDataDir);
+      }
+    })
+    .catch(() => {});
 }
 
 function escapeMenuLabel(active: PrPreviewActiveInfo): string {
@@ -330,7 +340,7 @@ export function bootActivePrPreview(deps: BootPrPreviewDeps = {}): boolean {
 
   const hostVersion = deps.hostVersion ?? app.getVersion();
   const isPackaged = deps.isPackaged ?? app.isPackaged;
-  if (!isCanaryChannelEnabled(hostVersion, isPackaged)) {
+  if (!isPrPreviewChannelEnabled(hostVersion, isPackaged)) {
     return false;
   }
 

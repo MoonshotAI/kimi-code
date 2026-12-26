@@ -1606,6 +1606,33 @@ describe('prPreview and runtimeEnvironment IPC sender guards', () => {
     expect(mocks.shouldBlockRelaunch).toHaveBeenCalledTimes(3);
   });
 
+  it('allows main-window PR preview IPC in packaged Preview builds while keeping stable and foreign senders blocked', async () => {
+    const { app } = await import('electron');
+    Object.defineProperty(app, 'isPackaged', { value: true, configurable: true });
+    vi.mocked(app.getVersion).mockReturnValue('1.9.0-preview.123.1.g12345678');
+    try {
+      const mainWebContents = {};
+      mocks.getMainWindow.mockReturnValue({ isDestroyed: () => false, webContents: mainWebContents });
+
+      expect(await handler(IPC.prPreviewStart)({ sender: mainWebContents }, '5970')).toEqual({ status: 'cancelled' });
+      expect(prPreviewMocks.startPrPreview).toHaveBeenCalledTimes(1);
+      expect(await handler(IPC.prPreviewOpenWindow)({ sender: mainWebContents }, '5970')).toEqual({ status: 'cancelled' });
+      expect(prPreviewMocks.openPrPreviewWindow).toHaveBeenCalledTimes(1);
+
+      expect(await handler(IPC.prPreviewStart)({ sender: {} }, '5970')).toEqual({ status: 'unavailable' });
+      expect(prPreviewMocks.startPrPreview).toHaveBeenCalledTimes(1);
+
+      vi.mocked(app.getVersion).mockReturnValue('1.9.0');
+      expect(await handler(IPC.prPreviewStart)({ sender: mainWebContents }, '5970')).toEqual({ status: 'unavailable' });
+      expect(await handler(IPC.prPreviewOpenWindow)({ sender: mainWebContents }, '5970')).toEqual({ status: 'unavailable' });
+      expect(prPreviewMocks.startPrPreview).toHaveBeenCalledTimes(1);
+      expect(prPreviewMocks.openPrPreviewWindow).toHaveBeenCalledTimes(1);
+    } finally {
+      Reflect.deleteProperty(app, 'isPackaged');
+      vi.mocked(app.getVersion).mockReturnValue('0.0.0-canary');
+    }
+  });
+
   it('registers the host-menu PR preview exit handler against the active bundle relaunch guard', async () => {
     const hostCompat: HostCompatFingerprint = {
       desktopVersion: '1.7.0',
