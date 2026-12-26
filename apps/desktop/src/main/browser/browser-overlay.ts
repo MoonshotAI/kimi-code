@@ -199,6 +199,7 @@ function isBrowserViewportAnnotation(
 function flushConfig(entry: BrowserOverlayEntry): void {
   const current = entry.current;
   if (!entry.ready || current === null || entry.view.webContents.isDestroyed()) return;
+  windowViewStack(entry.host).setOverlayView(entry.view);
   entry.zoom = current.kind === 'menu' ? entry.host.webContents.getZoomFactor() : 1;
   entry.view.webContents.setZoomFactor(entry.zoom);
   if (current.kind === 'dialog') {
@@ -258,7 +259,6 @@ function ensureEntry(): BrowserOverlayEntry {
   browserOverlayView.setBackgroundColor('#00000000');
   browserOverlayView.setVisible(false);
   browserOverlayView.setBounds({ x: 0, y: 0, width: 1, height: 1 });
-  windowViewStack(host).setOverlayView(browserOverlayView);
 
   const entry: BrowserOverlayEntry = {
     host,
@@ -292,10 +292,12 @@ function ensureEntry(): BrowserOverlayEntry {
 
 
 
-export function attachBrowserOverlayWindow(win: MainWindow): void {
+export function attachBrowserOverlayWindow(win: MainWindow, warmUp: (create: () => void) => void = (create) => create()): void {
   if (hostWindow !== null && hostWindow !== win) destroyEntry();
   hostWindow = win;
-  ensureEntry();
+  warmUp(() => {
+    if (hostWindow === win && !win.isDestroyed()) ensureEntry();
+  });
   win.webContents.on('did-start-navigation', details => {
     if (!details.isMainFrame || details.isSameDocument) return;
     const entry = liveEntry();

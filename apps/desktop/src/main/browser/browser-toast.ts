@@ -26,6 +26,7 @@ interface BrowserToastEntry {
   host: MainWindow;
   view: WebContentsView;
   initialUrl: string;
+  attached: boolean;
   ready: boolean;
   disposed: boolean;
   visible: boolean;
@@ -185,7 +186,7 @@ function finishHideEntry(entry: BrowserToastEntry, resetRenderer = false): void 
 function syncRegisteredViews(host: MainWindow): void {
   if (host.isDestroyed()) return;
   const liveViews = entries
-    .filter((entry) => !entry.disposed && !entry.view.webContents.isDestroyed())
+    .filter((entry) => entry.attached && !entry.disposed && !entry.view.webContents.isDestroyed())
     .map((entry) => entry.view);
   windowViewStack(host).setToastViews(liveViews);
 }
@@ -255,6 +256,10 @@ function applyEntryBounds(entry: BrowserToastEntry): void {
 
 function flushEntryConfig(entry: BrowserToastEntry): void {
   if (entry.disposed || !entry.ready || entry.position === null || entry.view.webContents.isDestroyed()) return;
+  if (!entry.attached) {
+    entry.attached = true;
+    syncRegisteredViews(entry.host);
+  }
   const zoom = entry.host.webContents.getZoomFactor();
   entry.view.webContents.setZoomFactor(zoom);
   const [rawWidth, rawHeight] = hostContentSize(entry.host);
@@ -299,6 +304,7 @@ function createEntry(host: MainWindow): BrowserToastEntry {
     host,
     view,
     initialUrl,
+    attached: false,
     ready: false,
     disposed: false,
     visible: false,
@@ -311,7 +317,6 @@ function createEntry(host: MainWindow): BrowserToastEntry {
     leaveTimer: null,
   };
   entries.push(entry);
-  syncRegisteredViews(host);
 
   view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   view.webContents.on('will-navigate', (event, url) => {
@@ -353,13 +358,15 @@ function refreshActiveLayouts(): void {
   }
 }
 
-export function attachBrowserToastWindow(win: MainWindow): void {
+export function attachBrowserToastWindow(win: MainWindow, warmUp: (create: () => void) => void = (create) => create()): void {
   if (hostWindow === win) return;
   if (hostWindow !== null) destroyBrowserToast();
   hostWindow = win;
   hostEpoch += 1;
   latestSync = { groups: [] };
-  if (entries.length === 0) createEntry(win);
+  warmUp(() => {
+    if (hostWindow === win && !win.isDestroyed() && entries.length === 0) createEntry(win);
+  });
 
   const trackHostFocus = (): void => {
     if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
