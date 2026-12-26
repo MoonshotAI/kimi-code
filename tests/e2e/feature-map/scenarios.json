@@ -25,6 +25,7 @@
     {"file": "approval/stop-while-waiting-drops-the-command.spec.ts", "features": ["34", "A17", "K120", "L06"]},
     {"file": "approval/keys-reject-and-approve-in-the-window.spec.ts", "features": ["32"]},
     {"file": "approval/enter-approves-only-this-once.spec.ts", "features": ["32"]},
+    {"file": "approval/half-typed-message-survives-an-approval.spec.ts", "features": ["32", "26"]},
     {"file": "browser/a-copy-button-in-a-linked-local-page-fills-the-clipboard.spec.ts", "features": ["91"]},
     {"file": "browser/a-dialog-left-open-when-the-turn-ends-reaches-the-next-turns-once.spec.ts", "features": ["95"]},
     {"file": "browser/a-form-the-agent-leaves-is-not-sent-again-until-the-agent-repeats-it.spec.ts", "features": ["95"]},
