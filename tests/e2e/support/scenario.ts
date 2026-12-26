@@ -70,7 +70,7 @@ import { Diagnostics } from './diagnostics';
 import { attachMetric } from './metrics';
 import { checkPastedImage } from './pasted-image';
 import type { DesktopShutdown } from './desktop-shutdown';
-import { WindowsDesktop, WINDOWS_CLEANUP } from './windows-desktop';
+import { IDLE_SHELLS_LEFT, WindowsDesktop, WINDOWS_CLEANUP } from './windows-desktop';
 import { HeldCommand, type HeldExit } from './held-command';
 import { CLEANUP_ERROR, CLOSING_TITLE, DEFINED_AT, EXCLUSIONS, fullRequests, plainValue, RECORD_DATA, requestSummaries, scenarioLocation, SELF_TEST, type ActionCall, type CheckSource, type ClosingChecks, type DiskChange, type RecordData, type SelfTestTarget, type SourceLocation, type StepRequests } from './record-data';
 import { keepsRecordings, PRODUCT_LOG, recordMode, type Recording, type RecordingStart } from './replay';
@@ -1717,7 +1717,7 @@ class ScenarioSession {
     if (driver.processId() === undefined) {
       try {
         const windows = driver === this.driver ? this.windowsDesktop : undefined;
-        const left = await stopLeftoverProcesses(running, windows?.observeExit(this.launches, 'after-exit'));
+        const left = await stopLeftoverProcesses(running, windows?.observeExit(this.launches, 'after-exit', this.holds.size === 0));
         if (left !== undefined) processProblem(`The product exited but left processes it had started still running: ${left}`);
         const strays = this.holds.size === 0 ? await windows?.leftAfterExit(this.launches) : undefined;
         if (strays !== undefined) processProblem(`The Desktop app exited but left commands of its bundled shell still running: ${strays}`);
@@ -1973,6 +1973,11 @@ class ScenarioSession {
       const description = `Playwright close still pending after ${shutdown.observedMs} ms on Desktop launch ${shutdown.launch}.`;
       testInfo.annotations.push({ type: 'unfinished close', description });
       console.warn(`[Desktop] ${testInfo.title} — ${description}`);
+    }
+    for (const { launch, pids } of this.windowsDesktop?.idleShells ?? []) {
+      const description = `${pids.length} process(es) after Desktop launch ${launch}, stopped by the test: pid ${pids.join(', ')}.`;
+      testInfo.annotations.push({ type: IDLE_SHELLS_LEFT, description });
+      console.warn(`[Desktop] ${testInfo.title} — ${IDLE_SHELLS_LEFT}: ${description}`);
     }
     const data: RecordData = {
       timeOrigin: Date.now() - performance.now(),
