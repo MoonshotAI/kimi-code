@@ -1,4 +1,7 @@
+import { constants as zlibConstants } from 'node:zlib';
+
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
+import { encode as encodeJpeg } from 'jpeg-js';
 import type { ImageCompressEvent, ImageCropEvent } from '#/app/telemetry/events';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
 import { DEFAULT_INLINE_IMAGE_BYTE_BUDGET } from '@moonshot-ai/core/llm/protocol/kit/media';
@@ -35,6 +38,16 @@ const MIN_DOWNSCALE_EDGE_PX = 256;
 const PNG_COLOR_TYPE_RGB = 2;
 
 const PNG_COLOR_TYPE_RGBA = 6;
+
+const PNG_DEFLATE_LEVEL = 6;
+
+const PNG_Z_RLE_DEFLATE_LEVEL = 9;
+
+const PNG_SKIP_ESTIMATE_RATIO = 2;
+
+const JPEG_FAST_MAX_PROBES = 4;
+
+const JPEG_FAST_ACCEPT_RATIO = 0.92;
 
 const MAX_DECODE_PIXELS = 100_000_000;
 
@@ -168,13 +181,16 @@ export async function compressImageForModel(
 
     fitWithinEdge(image, maxEdge);
 
+    const originalPixels = decodedWidth * decodedHeight;
     const encoded = await encodeWithinBudget(image, {
       preferLossless,
       byteBudget,
+      sourcePixels: originalPixels,
+      sourceBytes: bytes.length,
+      sourcePngStored: isStoredPng(bytes),
       signal,
     });
 
-    const originalPixels = decodedWidth * decodedHeight;
     const finalPixels = encoded.width * encoded.height;
     const shrankBytes = encoded.data.length < bytes.length;
     const shrankPixels = finalPixels < originalPixels;
@@ -591,7 +607,37 @@ interface EncodedImage {
 interface EncodeOptions {
   readonly preferLossless: boolean;
   readonly byteBudget: number;
+  readonly sourcePixels: number;
+  readonly sourceBytes: number;
+  readonly sourcePngStored: boolean;
   readonly signal?: AbortSignal;
+}
+
+function isStoredPng(bytes: Uint8Array): boolean {
+  if (
+    bytes.length < 45 ||
+    bytes[0] !== 0x89 ||
+    bytes[1] !== 0x50 ||
+    bytes[2] !== 0x4e ||
+    bytes[3] !== 0x47
+  ) {
+    return false;
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let offset = 8;
+  while (offset + 12 <= bytes.length) {
+    const chunkLength = view.getUint32(offset);
+    if (
+      bytes[offset + 4] === 0x49 &&
+      bytes[offset + 5] === 0x44 &&
+      bytes[offset + 6] === 0x41 &&
+      bytes[offset + 7] === 0x54
+    ) {
+      return (bytes[offset + 10]! & 0x06) === 0;
+    }
+    offset += 12 + chunkLength;
+  }
+  return false;
 }
 
 async function decodeToJimp(bytes: Uint8Array, normalizedMime: string): Promise<JimpImage> {
@@ -608,7 +654,7 @@ async function decodeToJimp(bytes: Uint8Array, normalizedMime: string): Promise<
 }
 
 async function encodeWithinBudget(image: JimpImage, opts: EncodeOptions): Promise<EncodedImage> {
-  const { preferLossless, byteBudget, signal } = opts;
+  const { preferLossless, byteBudget, sourcePixels, sourceBytes, sourcePngStored, signal } = opts;
   let smallest: EncodedImage | null = null;
 
   const consider = (candidate: EncodedImage): EncodedImage | null => {
@@ -618,25 +664,46 @@ async function encodeWithinBudget(image: JimpImage, opts: EncodeOptions): Promis
     return candidate.data.length <= byteBudget ? candidate : null;
   };
 
-  if (preferLossless) {
+  const hasAlpha = image.hasAlpha();
+  const estimatedPngBytes = (sourceBytes * (image.width * image.height)) / sourcePixels;
+  if (
+    preferLossless &&
+    (sourcePngStored || estimatedPngBytes <= byteBudget * PNG_SKIP_ESTIMATE_RATIO)
+  ) {
+    const colorType = hasAlpha ? PNG_COLOR_TYPE_RGBA : PNG_COLOR_TYPE_RGB;
     signal?.throwIfAborted();
+    const { PNGFilterType } = await import('jimp');
     const png = consider({
       data: await image.getBuffer('image/png', {
-        deflateLevel: 9,
-        colorType: image.hasAlpha() ? PNG_COLOR_TYPE_RGBA : PNG_COLOR_TYPE_RGB,
+        deflateLevel: PNG_DEFLATE_LEVEL,
+        deflateStrategy: zlibConstants.Z_DEFAULT_STRATEGY,
+        filterType: PNGFilterType.PATH,
+        colorType,
       }),
       mimeType: 'image/png',
       width: image.width,
       height: image.height,
     });
     if (png !== null) return png;
+    signal?.throwIfAborted();
+    const rlePng = consider({
+      data: await image.getBuffer('image/png', {
+        deflateLevel: PNG_Z_RLE_DEFLATE_LEVEL,
+        deflateStrategy: zlibConstants.Z_RLE,
+        colorType,
+      }),
+      mimeType: 'image/png',
+      width: image.width,
+      height: image.height,
+    });
+    if (rlePng !== null) return rlePng;
   }
 
   signal?.throwIfAborted();
-  const opaque = image.hasAlpha() ? flattenOntoWhite(image) : image;
+  const opaque = hasAlpha ? flattenOntoWhite(image) : image;
   for (const edge of downscaleEdges(Math.max(opaque.width, opaque.height))) {
     signal?.throwIfAborted();
-    const jpeg = await searchJpegQuality(scaledToEdge(opaque, edge), consider, signal);
+    const jpeg = await searchJpegQuality(scaledToEdge(opaque, edge), byteBudget, consider, signal);
     if (jpeg !== null) return jpeg;
   }
 
@@ -645,32 +712,56 @@ async function encodeWithinBudget(image: JimpImage, opts: EncodeOptions): Promis
 
 async function searchJpegQuality(
   image: JimpImage,
-  consider: (candidate: EncodedImage) => EncodedImage | null,
+  byteBudget: number,
+  record: (candidate: EncodedImage) => void,
   signal?: AbortSignal,
 ): Promise<EncodedImage | null> {
-  const encodeAt = async (quality: number): Promise<EncodedImage | null> => {
+  const { data, width, height } = image.bitmap;
+  const encodeAt = (quality: number): EncodedImage => {
     signal?.throwIfAborted();
-    return consider({
-      data: await image.getBuffer('image/jpeg', { quality }),
+    const candidate: EncodedImage = {
+      data: encodeJpeg({ data, width, height }, quality).data,
       mimeType: 'image/jpeg',
-      width: image.width,
-      height: image.height,
+      width,
+      height,
       jpegQuality: quality,
-    });
+    };
+    record(candidate);
+    return candidate;
   };
 
-  const top = await encodeAt(JPEG_MAX_QUALITY);
-  if (top !== null) return top;
-  let best: EncodedImage | null = null;
-  let low = JPEG_MIN_QUALITY;
+  const top = encodeAt(JPEG_MAX_QUALITY);
+  if (top.data.length <= byteBudget) return top;
+
+  let low = Math.max(
+    JPEG_MIN_QUALITY + 1,
+    Math.min(JPEG_MAX_QUALITY - 2, Math.floor(JPEG_MAX_QUALITY * (byteBudget / top.data.length))),
+  );
   let high = JPEG_MAX_QUALITY - 1;
-  while (low <= high) {
+  let fastBest: EncodedImage | null = null;
+  for (let probe = 0; probe < JPEG_FAST_MAX_PROBES && low <= high; probe += 1) {
     const quality = Math.floor((low + high) / 2);
-    const fitted = await encodeAt(quality);
-    if (fitted === null) {
+    const candidate = encodeAt(quality);
+    if (candidate.data.length > byteBudget) {
       high = quality - 1;
     } else {
-      best = fitted;
+      fastBest = candidate;
+      if (candidate.data.length >= byteBudget * JPEG_FAST_ACCEPT_RATIO) return candidate;
+      low = quality + 1;
+    }
+  }
+  if (fastBest !== null) return fastBest;
+
+  let best: EncodedImage | null = null;
+  low = JPEG_MIN_QUALITY;
+  high = JPEG_MAX_QUALITY - 1;
+  while (low <= high) {
+    const quality = Math.floor((low + high) / 2);
+    const candidate = encodeAt(quality);
+    if (candidate.data.length > byteBudget) {
+      high = quality - 1;
+    } else {
+      best = candidate;
       low = quality + 1;
     }
   }
