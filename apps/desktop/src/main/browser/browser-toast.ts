@@ -285,6 +285,7 @@ function createEntry(host: MainWindow): BrowserToastEntry {
   const view = new WebContentsView({
     webPreferences: {
       preload: join(__dirname, 'browser-toast-preload.cjs'),
+      focusOnNavigation: false,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
