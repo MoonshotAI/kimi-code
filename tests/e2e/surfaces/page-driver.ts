@@ -1048,6 +1048,7 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return [
       `Requests beyond this machine: ${JSON.stringify(this.beyond)}`,
       `Uncaught errors in the page: ${JSON.stringify(this.pageErrors)}`,
+      ...(this.picture?.connectionEvidence() ?? []),
       ...(this.traceProblem === undefined ? [] : [this.traceProblem]),
     ].join('\n');
   }
@@ -1060,6 +1061,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   private watchSockets(page: Page): void {
     page.on('websocket', (socket) => {
       if (reachesBeyondThisMachine(socket.url(), this.localHosts)) this.beyond.push(`socket ${socket.url()}`);
+      if (this.picture) {
+        socket.once('socketerror', () => this.picture?.socketEvent(page, 'errors'));
+        socket.once('framereceived', () => this.picture?.socketEvent(page, 'received'));
+      }
     });
   }
 }

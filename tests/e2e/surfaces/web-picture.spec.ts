@@ -1,6 +1,7 @@
 import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import { expect, test, type Page } from '@playwright/test';
 
+import { connectionNotices } from './connection-notices';
 import { PageObserver } from './page-observer';
 import { pictureProblems, type PictureEvent } from './page-rules';
 import type { PageSample, SampledArea, SampledRow, SampledText } from './page-sampler';
@@ -744,4 +745,86 @@ test('pressing something that is gone from the page fails at once', async ({ pag
   const started = Date.now();
   await expect(press(button)).rejects.toThrow('not attached');
   expect(Date.now() - started).toBeLessThan(TIMEOUTS.wait / 2);
+});
+
+test('the same connection notice gap is visible with or without another notice and does not change the flash verdict', () => {
+  const error = (card: number): SampledText[] => [
+    { element: card * 10, slot: '', text: 'Realtime connection error', opacity: 1, notice: { card, part: 'title' } },
+    { element: card * 10 + 1, slot: '', text: 'private message', opacity: 1, notice: { card, part: 'message' } },
+  ];
+  for (const other of [[], written('Cannot connect')]) {
+    const toast = (at: number, texts: readonly SampledText[]) => frame({ at, areas: texts.length ? [area('toast', texts)] : [] });
+    const first = toast(17000, [...error(1), ...other]);
+    const gap = toast(29395, other);
+    const next = toast(32797, [...error(2), ...other]);
+    const events = [first, gap, next];
+    const counts = new WeakMap([[first, { errors: 4, received: 0 }]]);
+    const before = pictureProblems(events);
+    const lines = connectionNotices(events, counts);
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toContain('17000 ms: card #1 (message sample 1)');
+    expect(lines[1]).toContain(other.length ? 'title absent, toast text remains' : 'no toast area');
+    expect(lines[1]).toContain('sockets with errors: 4');
+    expect(lines[2]).toContain('32797 ms: card #2 (message sample 1)');
+    expect(lines.join(' ')).not.toContain('private');
+    expect(pictureProblems(events)).toEqual(before);
+    expect(before.map(problem => problem.rule)).toEqual(other.length ? ['flash'] : []);
+    if (other.length) expect(before[0]!.detail).toContain('3402 ms');
+  }
+});
+
+test('connection observations keep cards and documents separate and ignore covered and unsettled samples', () => {
+  const title = { element: 1, text: 'Realtime connection error', opacity: 1, slot: '', notice: { card: 1, part: 'title' as const } };
+  const second = { ...title, element: 2, notice: { ...title.notice, card: 2 } };
+  const body = { ...second, text: 'private', notice: { card: 2, part: 'message' as const } };
+  const first = frame({ areas: [area('toast', [title, body])] });
+  const covered = frame({ covered: true });
+  const unsettled = frame({ settled: false });
+  const both = frame({ areas: [area('toast', [title, second, body])] });
+  const again = frame({ document: 2, areas: [area('toast', [second, body])] });
+  const counts = new WeakMap([[first, { errors: 2, received: 1 }]]);
+  const lines = connectionNotices([first, covered, unsettled, both, again], counts);
+  expect(lines).toHaveLength(3);
+  expect(lines[0]).toContain('card #1 (message unclear)');
+  expect(lines[1]).toContain('2 matching titles at once');
+  expect(lines[1]).toContain('sockets with errors: 2');
+  expect(lines[2]).toContain('document 2');
+  expect(lines[2]).toContain('sockets with errors: 0');
+  const reloaded = connectionNotices([first, { ...first, frames: 1 }], counts);
+  expect(reloaded[1]).toContain('document 2');
+  expect(reloaded[1]).toContain('sockets with errors: 0');
+});
+
+test('the observer reports only top-right connection cards and never copies their text into the diagnostic', async ({ page }) => {
+  const observer = await PageObserver.attach(page.context());
+  const notice = `<div role="status" class="ui-toast">
+    <div class="ui-toast__title">Realtime connection error</div>
+    <div class="ui-toast__msg">private message</div>
+  </div>`;
+  const html = `<div class="app-toasts" data-position="bottom-right">${notice}</div>
+    <div class="app-toasts" data-position="top-right"></div>
+    <button onclick="document.querySelector('[data-position=top-right]').append(document.querySelector('.ui-toast').cloneNode(true))">Show</button>`;
+  await page.goto(`data:text/html,${encodeURIComponent(html)}`);
+  await expect.poll(() => observer.readings()).toContain('private message');
+  expect(observer.connectionEvidence()).toEqual([]);
+  const other = await page.context().newPage();
+  await other.goto('data:text/html,<header class="chat-header">Other page</header>');
+  await expect.poll(() => observer.readings()).toContain('Other page');
+  observer.socketEvent(other, 'errors');
+  observer.socketEvent(page, 'errors');
+  await page.getByRole('button', { name: 'Show' }).click();
+  await expect.poll(() => observer.connectionEvidence().join('\n')).toContain('card #1 (message sample 1)');
+  const note = observer.connectionEvidence().join('\n');
+  expect(note).toContain('sockets with errors: 1');
+  expect(note).not.toContain('private');
+  expect(observer.problems()).toEqual([]);
+});
+
+test('connection evidence stays bounded when cards keep being replaced', () => {
+  const events = Array.from({ length: 40 }, (_, index) => frame({
+    areas: [area('toast', [{ element: index, slot: '', text: 'Realtime connection error', opacity: 1, notice: { card: index, part: 'title' } }])],
+  }));
+  const lines = connectionNotices(events, new WeakMap());
+  expect(lines).toHaveLength(13);
+  expect(lines.at(-1)).toContain('omitted');
 });
