@@ -12,7 +12,7 @@ import {
   MAX_IMAGE_EDGE_PX,
 } from '@moonshot-ai/agent-core-v2';
 import { deferred, mergeKimiConfig, writeKimiConfig, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
-import { agent, call, createGoal, exitPlanMode, fakeModelConfig, finishWith, held, httpError, read, say, updateGoal, write, writePlan } from '@moonshot-ai/testkit/model';
+import { agent, call, createGoal, exitPlanMode, fakeModelConfig, finishWith, held, httpError, read, say, updateGoal, write, writePlan, type ReplyStep } from '@moonshot-ai/testkit/model';
 import {
   homeFixtures,
   modelFixtures,
@@ -316,7 +316,6 @@ test('streams a background task notification between editor prompts', { timeout:
   const started = 'Started the count in the background.';
   const finished = 'The background count is done: 42 files.';
   const next = 'Here is the next answer.';
-  const overlapping = 'Send a prompt while the report is running.';
   const notes = join(testHome.workspace, 'notes.txt');
   await writeFile(notes, 'Example notes.\n');
   model.script(
@@ -342,9 +341,6 @@ test('streams a background task notification between editor prompts', { timeout:
 
     model.hold('counting').release();
     await model.hold('report').reached();
-    expect(await promptAnswer(client, sessionId, overlapping)).toMatchObject({
-      error: { code: -32600, data: { code: 'turn.agent_busy' } },
-    });
     model.hold('report').release();
     await expect.poll(() => agentText(client, sessionId)).toBe(started + finished);
     const readCallId = updates()
@@ -361,7 +357,185 @@ test('streams a background task notification between editor prompts', { timeout:
     await expect.poll(() => updates().filter((update) => update.sessionUpdate === 'usage_update')).toHaveLength(2);
     expect(await promptAnswer(client, sessionId, 'What is next?')).toEqual({ result: { stopReason: 'end_turn' } });
     expect(agentText(client, sessionId)).toBe(started + finished + next);
-    expect(model.requests('main').map((request) => request.texts('user').join('\n')).join('\n')).not.toContain(overlapping);
+  });
+});
+
+describe('a prompt sent while the agent works on its own', () => {
+  const ended = { result: { stopReason: 'end_turn' } };
+  const startReport = async (client: TestClient, model: Fixtures['model'], sessionId: string) => {
+    expect(await promptAnswer(client, sessionId, 'Count the files in the background.')).toEqual(ended);
+    await model.hold('counting').reached();
+    model.hold('counting').release();
+    await model.hold('report').reached();
+  };
+  const scriptReport = (model: Fixtures['model'], ...rest: readonly ReplyStep[]) => {
+    model.script(
+      agent({ prompt: 'Count the files.', description: 'Count files', run_in_background: true }),
+      say('Started.'),
+      held('report', say('Counted 42 files.')),
+      ...rest,
+    );
+    model.lane('subagent').script(held('counting', say('42 files')));
+  };
+
+  test('waits for the report of a background task, then gets its own answer', { timeout: 30_000 }, async ({ model, testHome }) => {
+    scriptReport(model, held('answer', say('The largest is notes.txt.')));
+    await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+      await startReport(client, model, sessionId);
+      let settled = false;
+      const answer = promptAnswer(client, sessionId, 'Which file is the largest?').finally(() => { settled = true; });
+      await client.send('session/set_mode', { sessionId, modeId: 'default' });
+      expect(settled).toBe(false);
+
+      model.hold('report').release();
+      await model.hold('answer').reached();
+      expect(agentText(client, sessionId)).toBe('Started.Counted 42 files.');
+      expect(settled).toBe(false);
+      model.hold('answer').release();
+
+      expect(await answer).toEqual(ended);
+      expect(agentText(client, sessionId)).toBe('Started.Counted 42 files.The largest is notes.txt.');
+      expect(model.requests('main').at(-1)!.userTextsSinceReply.join(' ')).toContain('Which file is the largest?');
+    });
+  });
+
+  test('shows the work of the agent while the prompt waits', { timeout: 30_000 }, async ({ model, testHome }) => {
+    const notes = join(testHome.workspace, 'notes.txt');
+    await writeFile(notes, 'Example notes.\n');
+    model.script(
+      agent({ prompt: 'Count the files.', description: 'Count files', run_in_background: true }),
+      say('Started.'),
+      held('report', read(notes, { id: 'report_read' })),
+      held('summary', say('Counted.')),
+      say('Next answer.'),
+    );
+    model.lane('subagent').script(held('counting', say('42 files')));
+    await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+      await startReport(client, model, sessionId);
+      const answer = promptAnswer(client, sessionId, 'What is next?');
+      await client.send('session/set_mode', { sessionId, modeId: 'default' });
+      model.hold('report').release();
+      await model.hold('summary').reached();
+      await expect.poll(() => updatesOf(client, sessionId, 'tool_call_update')).toContainEqual(
+        expect.objectContaining({ toolCallId: expect.stringContaining('report_read'), status: 'completed' }),
+      );
+      model.hold('summary').release();
+      expect(await answer).toEqual(ended);
+      expect(agentText(client, sessionId)).toBe('Started.Counted.Next answer.');
+    });
+  });
+
+  test('cancel stops the turn of the agent and the waiting prompt', { timeout: 30_000 }, async ({ model, testHome }) => {
+    scriptReport(model);
+    await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+      await startReport(client, model, sessionId);
+      const answer = promptAnswer(client, sessionId, 'Which file is the largest?');
+      await client.send('session/set_mode', { sessionId, modeId: 'default' });
+      client.notify('session/cancel', { sessionId });
+      expect(await answer).toEqual({ result: { stopReason: 'cancelled' } });
+      await expect.poll(() => model.requests('main').at(-1)!.state).toBe('aborted');
+      const sent = model.requests('main').length;
+
+      model.script(say('Ready.'));
+      expect(await promptAnswer(client, sessionId, 'Are you there?')).toEqual(ended);
+      expect(model.requests('main')).toHaveLength(sent + 1);
+      expect(agentText(client, sessionId)).toBe('Started.Ready.');
+    });
+  });
+
+  test('an approval the agent needs still reaches the editor', { timeout: 30_000 }, async ({ model, testHome }) => {
+    model.script(
+      agent({ prompt: 'Count the files.', description: 'Count files', run_in_background: true }),
+      say('Started.'),
+      held('report', write({ path: 'count.txt', content: '42' })),
+      say('Saved.'),
+      say('Next answer.'),
+    );
+    model.lane('subagent').script(held('counting', say('42 files')));
+    await inAcpSession({ model, testHome }, { defaultPermissionMode: 'manual' }, async (client, sessionId) => {
+      const approve = vi.fn(() => ({ outcome: { outcome: 'selected', optionId: 'approve_once' } }));
+      client.onRequest('session/request_permission', approve);
+      await startReport(client, model, sessionId);
+      const answer = promptAnswer(client, sessionId, 'What is next?');
+      await client.send('session/set_mode', { sessionId, modeId: 'default' });
+      model.hold('report').release();
+      expect(await answer).toEqual(ended);
+      expect(approve).toHaveBeenCalledTimes(1);
+      expect(await readFile(join(testHome.workspace, 'count.txt'), 'utf8')).toBe('42');
+      expect(agentText(client, sessionId)).toBe('Started.Saved.Next answer.');
+    });
+  });
+
+  test('reopening the session ends the waiting prompt and leaves the agent working', { timeout: 30_000 }, async ({ model, testHome }) => {
+    scriptReport(model);
+    await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+      await startReport(client, model, sessionId);
+      const answer = promptAnswer(client, sessionId, 'Which file is the largest?');
+      await client.send('session/set_mode', { sessionId, modeId: 'default' });
+      await client.send('session/load', { sessionId, cwd: testHome.workspace, mcpServers: [] });
+      expect(await answer).toEqual({ result: { stopReason: 'cancelled' } });
+      const sent = model.requests('main').length;
+      model.hold('report').release();
+      await expect.poll(() => agentText(client, sessionId)).toContain('Counted 42 files.');
+
+      model.script(say('Ready.'));
+      expect(await promptAnswer(client, sessionId, 'Are you there?')).toEqual(ended);
+      expect(model.requests('main')).toHaveLength(sent + 1);
+      expect(model.requests('main').at(-1)!.userTextsSinceReply.join(' ')).not.toContain('Which file is the largest?');
+    });
+  });
+
+  test('a second prompt is still refused while the first one waits', { timeout: 30_000 }, async ({ model, testHome }) => {
+    scriptReport(model, say('First answer.'));
+    await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+      await startReport(client, model, sessionId);
+      const first = promptAnswer(client, sessionId, 'First question.');
+      await client.send('session/set_mode', { sessionId, modeId: 'default' });
+      expect(await promptAnswer(client, sessionId, 'Second question.')).toMatchObject({
+        error: { code: -32600, data: { code: 'turn.agent_busy' } },
+      });
+      model.hold('report').release();
+      expect(await first).toEqual(ended);
+    });
+  });
+
+  test('runs between the turns of a goal, which then goes on', { timeout: 30_000 }, async ({ model, testHome }) => {
+    model.script(
+      createGoal('Check every page.'),
+      say('Goal set.'),
+      held('page 1', say('Page 1 checked.')),
+      say('Page 2 is next.'),
+      updateGoal('complete'),
+      say('All pages checked.'),
+    );
+    await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+      client.onRequest('session/request_permission', () => ({
+        outcome: { outcome: 'selected', optionId: 'approve_once' },
+      }));
+      expect(await promptAnswer(client, sessionId, 'Set a goal to check every page.')).toEqual(ended);
+      await model.hold('page 1').reached();
+      const answer = promptAnswer(client, sessionId, 'Which page is next?');
+      await client.send('session/set_mode', { sessionId, modeId: 'default' });
+      model.hold('page 1').release();
+      expect(await answer).toEqual(ended);
+      await expect.poll(() => agentText(client, sessionId)).toBe(
+        'Goal set.Page 1 checked.Page 2 is next.All pages checked.',
+      );
+      expect(model.requests('main')[3]!.userTextsSinceReply.join(' ')).toContain('Which page is next?');
+    });
+  });
+
+  test('a skill command is still refused', { timeout: 30_000 }, async ({ model, testHome }) => {
+    scriptReport(model, say('Goal noted.'));
+    await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+      await startReport(client, model, sessionId);
+      expect(await promptAnswer(client, sessionId, '/write-goal ship it')).toMatchObject({
+        error: { code: -32600, data: { code: 'turn.agent_busy' } },
+      });
+      model.hold('report').release();
+      await expect.poll(() => agentText(client, sessionId)).toBe('Started.Counted 42 files.');
+      expect(await promptAnswer(client, sessionId, '/write-goal ship it')).toEqual(ended);
+    });
   });
 });
 
@@ -630,7 +804,7 @@ describe('a turn that fails after the editor asked to cancel it', () => {
     await expect(answer).rejects.toMatchObject({ code });
   });
 
-  test('does not cancel a task notification while the editor prompt has no assigned turn', async () => {
+  test('cancels a task notification and the editor prompt that has no assigned turn', async () => {
     const editor = cancellableSession();
     const answer = editor.session.prompt([{ type: 'text', text: 'Hello.' }]);
     await vi.waitFor(() => {
@@ -638,14 +812,14 @@ describe('a turn that fails after the editor asked to cancel it', () => {
     });
     editor.startTaskNotification(7);
     editor.session.cancel();
-    expect(editor.cancels).toEqual([]);
+    expect(editor.cancels).toEqual([{ turnId: 7 }, { promptId: expect.any(String) }]);
 
     editor.endTurnWithFailure(7);
     editor.startTurn(8);
     await vi.waitFor(() => {
       expect(editor.turnId()).toBe(8);
     });
-    expect(editor.cancels).toEqual([{ turnId: 8 }]);
+    expect(editor.cancels.at(-1)).toEqual({ turnId: 8 });
     editor.endTurnWithFailure(8);
     await expect(answer).resolves.toEqual({ stopReason: 'cancelled' });
   });

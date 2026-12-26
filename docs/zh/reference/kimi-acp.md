@@ -20,7 +20,7 @@ kimi --agent-file ~/agents/reviewer.md --skills-dir ~/team-skills acp
 
 agent 停止处理后 `session/prompt` 才会结束：后台任务在 agent 仍在工作时完成，剩余工作仍属于同一个 `session/prompt`。
 
-Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截后续跑、执行定时任务），`kimi acp` 会通过 `session/update` 把回复和工具调用发送给 IDE，即使上一次 `session/prompt` 已经结束。这时提交新消息会收到 `turn.agent_busy`，可以等这个回合结束后重发，也可以用 `session/cancel` 停止这个回合。回复结束后若正在自动压缩上下文，新消息会等压缩结束再处理；`session/cancel` 会停止压缩。
+Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截后续跑、执行定时任务），`kimi acp` 会通过 `session/update` 把回复和工具调用发送给 IDE，即使上一次 `session/prompt` 已经结束。这时提交的新消息会等这个回合结束后再处理；[目标](../guides/interaction.md#目标模式)进行期间，新消息在当前回合结束后处理，之后目标继续推进。此时发送 Skill 命令，或在上一条消息得到回答之前再发一条，会收到 `turn.agent_busy`，可以等回合结束后重发。`session/cancel` 会同时停止这个回合和等待中的消息。回复结束后若正在自动压缩上下文，新消息会等压缩结束再处理；`session/cancel` 会停止压缩。
 
 当 Agent 完成目标或遇到阻碍时，编辑器会通过 `session/update` 收到完成总结或受阻原因。客户端收到 `end_turn` 后应继续监听该会话的更新，无需开启额外能力。
 

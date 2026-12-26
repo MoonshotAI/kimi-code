@@ -89,6 +89,10 @@ function leadingText(blocks: readonly ContentBlock[]): string | undefined {
   return undefined;
 }
 
+function busy(): RequestError {
+  return RequestError.invalidRequest({ code: TURN_AGENT_BUSY_CODE }, 'another turn is already in progress');
+}
+
 function isBlankText(block: ContentBlock): boolean {
   return block.type === 'text' && block.text.trim().length === 0;
 }
@@ -834,7 +838,7 @@ export class AcpSession {
 
   private async compactionBetweenTurnsEnded(): Promise<boolean> {
     if (!this.compacting || this.compactionPrompts.size > 0) return true;
-    this.assertNoActiveTurn();
+    this.assertNoUnansweredPrompt();
     const pending = { aborted: false };
     this.pendingPromptAborts.add(pending);
     try {
@@ -855,7 +859,7 @@ export class AcpSession {
     args: string,
     content: readonly ContentPart[],
   ): Promise<PromptResponse> {
-    this.assertNoActiveTurn();
+    if (this.hasRunningTurn()) throw busy();
     const promptId = randomUUID();
     return this.driveLaunch(promptId, () =>
       this.agent.activateSkill({
@@ -937,20 +941,15 @@ export class AcpSession {
     return buildAcpSkillSlashCommands(this.skills).commandMap;
   }
 
-  private assertNoActiveTurn(): void {
-    if (this.hasRunningTurn()) {
-      throw RequestError.invalidRequest(
-        { code: TURN_AGENT_BUSY_CODE },
-        'another turn is already in progress',
-      );
-    }
+  private assertNoUnansweredPrompt(): void {
+    if (this.driver !== undefined && !this.driver.settled) throw busy();
   }
 
   private driveTurn(input: readonly ContentPart[]): Promise<PromptResponse> {
-    this.assertNoActiveTurn();
+    this.assertNoUnansweredPrompt();
     const promptId = randomUUID();
     return this.driveLaunch(promptId, () =>
-      this.agent.prompt({ input, promptId, rejectIfBusy: true }),
+      this.agent.prompt({ input, promptId }),
     );
   }
 
@@ -1095,9 +1094,12 @@ export class AcpSession {
   private dispatchTurnEvent(turnId: number, dispatch: () => void): void {
     const driver = this.driver;
     if (this.agentStartedTurnIds.has(turnId)) {
-      if (driver !== undefined && !driver.settled && driver.turnId === undefined && driver.early.length > 0) {
-        driver.early.push({ kind: 'agentStartedTurnEvent', dispatch });
-        return;
+      if (driver !== undefined && !driver.settled && driver.turnId === undefined) {
+        if (driver.early.some((early) => early.kind === 'turnEvent')) {
+          driver.early.push({ kind: 'agentStartedTurnEvent', dispatch });
+          return;
+        }
+        for (const early of driver.early.splice(0)) early.dispatch();
       }
       dispatch();
       return;
@@ -1118,7 +1120,8 @@ export class AcpSession {
 
   private dispatchUnscoped(dispatch: () => void): void {
     const driver = this.driver;
-    if (driver === undefined || driver.settled || driver.turnId !== undefined) {
+    const waitsBehindAgent = this.agentStartedTurnIds.size > 0 && driver?.early.length === 0;
+    if (driver === undefined || driver.settled || driver.turnId !== undefined || waitsBehindAgent) {
       dispatch();
       return;
     }
@@ -1597,9 +1600,7 @@ export class AcpSession {
   }
 
   cancel(): void {
-    if (this.driver === undefined || this.driver.settled) {
-      for (const turnId of this.agentStartedTurnIds) this.cancelTurn(turnId);
-    }
+    for (const turnId of this.agentStartedTurnIds) this.cancelTurn(turnId);
     this.cancelPrompt();
   }
 
@@ -1650,7 +1651,6 @@ export class AcpSession {
     const turnIds = new Set<number>(driver.pendingSteeredTurnIds);
     if (driver.turnId !== undefined) turnIds.add(driver.turnId);
     if (turnIds.size === 0) {
-      if (this.agentStartedTurnIds.size > 0 && !driver.awaitingSteer) return;
       void this.agent.cancel({ promptId: driver.promptId }).catch((error) => {
         log.warn('acp: cancel by promptId failed', {
           sessionId: this.sessionId,
