@@ -72,9 +72,20 @@ export const openAIProtocol = defineProtocol<
     return { body: data as unknown as RawResponse, headers: headersToRecord(response.headers) ?? {} };
   },
   sendStream: async (client: OpenAI, request, signal) => {
+    const streamOptions =
+      request.params.stream_options && typeof request.params.stream_options === 'object'
+        ? request.params.stream_options
+        : undefined;
     const { data, response } = await client.chat.completions
       .create(
-        { ...request.params, stream: true, stream_options: { include_usage: true } },
+        {
+          ...request.params,
+          stream: true,
+          stream_options: {
+            ...streamOptions,
+            include_usage: true,
+          },
+        },
         { signal },
       )
       .withResponse();
