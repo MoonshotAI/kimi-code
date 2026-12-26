@@ -1411,10 +1411,35 @@ watch([() => numberedDiffs.size, segments], async () => {
 }
 
 .md :deep(.katex-display) {
+  display: block;
   overflow-x: auto;
   overflow-y: hidden;
-  padding: 0 0 var(--markdown-math-display-padding-bottom);
-  margin: 0;
+  padding-top: 0;
+  padding-inline: 0;
+  padding-bottom: var(--markdown-math-display-padding-bottom);
+  margin-inline: 0;
+  margin-top: var(--markdown-math-display-margin-block);
+  margin-bottom: var(--markdown-math-display-margin-block);
+  text-align: center;
+}
+.md > :deep(.katex-display:first-child),
+.md :deep(.markdown-renderer > .node-slot:first-child > .node-content > .math-block > .math-block__content > .katex-display),
+.md :deep(:is(p, li, blockquote, td, th) > .katex-display:first-child) {
+  margin-top: 0;
+}
+.md > :deep(.katex-display:last-child),
+.md :deep(.markdown-renderer > .node-slot:last-child > .node-content > .math-block > .math-block__content > .katex-display),
+.md :deep(:is(p, li, blockquote, td, th) > .katex-display:last-child) {
+  margin-bottom: 0;
+}
+.md :deep(.katex-display > .katex) {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  max-width: none;
+  margin-left: auto;
+  margin-right: auto;
+  text-align: center;
 }
 
 .md :deep(.math-inline) {
@@ -1928,7 +1953,6 @@ watch([() => numberedDiffs.size, segments], async () => {
 
 .md :deep(.code-block-shell-content:has(.code-editor-container)) { padding: 0; }
 .md :deep(:is(.code-block-container, .diff-wrap)) { position: relative; }
-.md :deep(.katex-display > .katex) { text-align: left; }
 .md :deep(.node-content > pre[data-markstream-pre]) {
   margin: 0;
   max-height: var(--markdown-code-max-height);
