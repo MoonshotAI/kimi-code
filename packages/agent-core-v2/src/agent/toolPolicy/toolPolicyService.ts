@@ -40,11 +40,18 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
     @IAgentStateService private readonly states: IAgentStateService,
   ) {
     super();
+    this.config.assertValid(TOOLS_SECTION);
     this.globalPolicy = this.config.get<ToolsConfig | undefined>(TOOLS_SECTION);
     this._register(
       this.config.onDidSectionChange((event) => {
         if (event.domain !== TOOLS_SECTION) return;
-        this.globalPolicy = this.config.get<ToolsConfig | undefined>(TOOLS_SECTION);
+        this.applyToolsSection();
+      }),
+    );
+    this._register(
+      this.config.onDidChangeConfiguration((event) => {
+        if (event.domain !== TOOLS_SECTION) return;
+        this.applyToolsSection();
       }),
     );
     this._register(toolExecutor.registerHook({
@@ -88,6 +95,15 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
     return this.contributions.items.some(
       (entry) => entry.options.name === name && entry.options.deprecated === true,
     );
+  }
+
+  private applyToolsSection(): void {
+    try {
+      this.config.assertValid(TOOLS_SECTION);
+      this.globalPolicy = this.config.get<ToolsConfig | undefined>(TOOLS_SECTION);
+    } catch {
+      return;
+    }
   }
 
   isToolActive(name: string, source: ToolSource = 'builtin'): boolean {

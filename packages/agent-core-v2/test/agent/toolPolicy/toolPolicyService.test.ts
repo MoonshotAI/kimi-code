@@ -32,6 +32,28 @@ import type { NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
 import { createTestAgent, type TestAgentContext } from '../../harness';
 import { stubToolExecutorEvents } from '../toolExecutor/stubs';
 
+function makeDirectPolicy(
+  config: unknown,
+  profile: unknown,
+  sessionToolPolicy: unknown,
+  toolPolicyGate: unknown,
+  toolExecutor: unknown,
+): AgentToolPolicyService {
+  return new AgentToolPolicyService(
+    profile as never,
+    config as never,
+    sessionToolPolicy as never,
+    toolPolicyGate as never,
+    { listReferences: () => [] } as never,
+    toolExecutor as never,
+    { invokeFunction: (fn: (accessor: unknown) => unknown) => fn({}) } as never,
+    {} as never,
+    { items: [] } as never,
+    { policy: undefined } as never,
+    { get: () => ({}) } as never,
+  );
+}
+
 describe('AgentToolPolicyService', () => {
   let ctx: TestAgentContext;
 
@@ -92,6 +114,95 @@ describe('AgentToolPolicyService', () => {
     expect(policy.isToolDenied('Bash')).toBe(false);
     expect(toolsSectionReads()).toBe(0);
   });
+  it('keeps the last validated policy when an unvalidated fallback arrives', () => {
+    let broken = false;
+    let sectionHandler: ((event: unknown) => void) | undefined;
+    const config = {
+      assertValid: vi.fn(() => {
+        if (broken) throw new Error('config could not be read');
+      }),
+      get: vi.fn(() => (broken ? undefined : { disabled: ['Bash'] })),
+      onDidSectionChange: vi.fn((handler: (event: unknown) => void) => {
+        sectionHandler = handler;
+        return { dispose: () => { } };
+      }),
+      onDidChangeConfiguration: vi.fn(() => ({ dispose: () => { } })),
+    };
+    const profile = { data: () => ({ activeToolNames: ['Bash'], disallowedTools: [] }) };
+    const sessionToolPolicy = { disabledTools: () => [] };
+    const toolPolicyGate = { disabledTools: [] };
+    const toolExecutor = { registerHook: vi.fn(() => ({ dispose: () => { } })) };
+    const policy = makeDirectPolicy(config, profile, sessionToolPolicy, toolPolicyGate, toolExecutor);
+
+    broken = true;
+    sectionHandler?.({
+      domain: TOOLS_SECTION,
+      source: 'set',
+      value: { disabled: [] },
+      previousValue: { disabled: ['Bash'] },
+    });
+
+    expect(policy.isToolDenied('Bash')).toBe(true);
+  });
+
+  it('refreshes the cached policy when an invalid section is removed', () => {
+    let broken = false;
+    let currentPolicy: { disabled: string[] } | undefined = { disabled: ['Bash'] };
+    let configHandler: ((event: unknown) => void) | undefined;
+    const config = {
+      assertValid: vi.fn(() => {
+        if (broken) throw new Error('config could not be read');
+      }),
+      get: vi.fn(() => currentPolicy),
+      onDidSectionChange: vi.fn(() => ({ dispose: () => { } })),
+      onDidChangeConfiguration: vi.fn((handler: (event: unknown) => void) => {
+        configHandler = handler;
+        return { dispose: () => { } };
+      }),
+    };
+    const profile = { data: () => ({ activeToolNames: ['Bash'], disallowedTools: [] }) };
+    const sessionToolPolicy = { disabledTools: () => [] };
+    const toolPolicyGate = { disabledTools: [] };
+    const toolExecutor = { registerHook: vi.fn(() => ({ dispose: () => { } })) };
+    const policy = makeDirectPolicy(config, profile, sessionToolPolicy, toolPolicyGate, toolExecutor);
+
+    broken = true;
+    configHandler?.({
+      domain: TOOLS_SECTION,
+      source: 'reload',
+      value: undefined,
+      previousValue: { disabled: ['Bash'] },
+    });
+    broken = false;
+    currentPolicy = undefined;
+    configHandler?.({
+      domain: TOOLS_SECTION,
+      source: 'reload',
+      value: undefined,
+      previousValue: undefined,
+    });
+
+    expect(policy.isToolDenied('Bash')).toBe(false);
+  });
+
+  it('fails closed when the tools section cannot be validated', () => {
+    const config = {
+      assertValid: vi.fn(() => {
+        throw new Error('config could not be read');
+      }),
+      get: vi.fn(),
+      onDidSectionChange: vi.fn(() => ({ dispose: () => { } })),
+      onDidChangeConfiguration: vi.fn(() => ({ dispose: () => { } })),
+    };
+    const profile = { data: () => ({ activeToolNames: [], disallowedTools: [] }) };
+    const sessionToolPolicy = { disabledTools: () => [] };
+    const toolPolicyGate = { disabledTools: [] };
+    const toolExecutor = { registerHook: vi.fn(() => ({ dispose: () => { } })) };
+
+    expect(() => makeDirectPolicy(config, profile, sessionToolPolicy, toolPolicyGate, toolExecutor))
+      .toThrow('config could not be read');
+  });
+
 });
 
 describe('AgentToolPolicyService.isToolSupported', () => {
