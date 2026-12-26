@@ -19,6 +19,7 @@ import {
 	forEachVisibleChild,
 	MANY_CHILDREN,
 	placeChild,
+	pointerTargetAt,
 	type TuiDocument,
 } from "./document.ts";
 import {
@@ -40,7 +41,7 @@ import {
 } from "./element.ts";
 import { childScreenRect, columnGapOf } from "./layout.ts";
 import { scrollViewComponentOf } from "./legacy-bridge.ts";
-import { hitTest as pointerHit, onBackdrop } from "./pointer.ts";
+import { hitTest } from "./pointer.ts";
 import {
 	inDocumentFrame,
 	type RowEllipsis,
@@ -151,6 +152,11 @@ function isContain(element: Element): element is Box {
 	return element instanceof Box && element[layoutSymbol].style.userSelect === "contain";
 }
 
+function closestContain(element: Element, base: Box): Box {
+	for (let at = element; at !== base; at = at.parent!) if (isContain(at)) return at;
+	return base;
+}
+
 function elementOf(point: ElementPoint): Element {
 	return point.kind === "edge" ? point.box : point.leaf;
 }
@@ -222,14 +228,10 @@ function treeOrder(a: Element, b: Element): number | undefined {
 	return undefined;
 }
 
-/**
- * The dialog a press at the cell selects in, where the pointer hits it. Null where a press selects nothing: over another
- * element of the top layer, or on the backdrop of a modal dialog. Undefined for the page.
- */
-function dialogAt(document: TuiDocument, x: number, y: number): Dialog | null | undefined {
-	const hit = pointerHit(document, x, y);
-	if (!hit?.layer) return undefined;
-	return hit.layer instanceof Dialog && !onBackdrop(hit, x, y) ? hit.layer : null;
+function selectionBaseAt(document: TuiDocument, x: number, y: number): Box | undefined {
+	const hit = hitTest(document, x, y);
+	if (!hit?.layer) return document.root;
+	return hit.layer instanceof Dialog && !hit.backdrop ? hit.layer : undefined;
 }
 
 function commonAncestor(a: Element, b: Element): Box | undefined {
@@ -465,17 +467,13 @@ function isEmpty(rect: Rect): boolean {
 	return rect.width === 0 || rect.height === 0;
 }
 
-/**
- * The element at the cell in the scope where a selection point goes, without going into a box set to contain: as in a
- * browser, the deepest one painted there in the element that takes the pointer, whatever pointerEvents it sets.
- */
-function hitTest(scope: Box, { rect, clip, bound }: Placed, x: number, y: number, selectable: boolean): Hit {
-	const target = elementAt(scope, rect, clip, bound, x, y, isContain) ?? { element: scope, rect, clip, bound };
-	const hit =
+function selectionHitAt(scope: Box, { rect, clip, bound }: Placed, x: number, y: number, selectable: boolean): Hit {
+	const target = pointerTargetAt(scope, rect, clip, bound, x, y, isContain) ?? { element: scope, rect, clip, bound };
+	const painted =
 		target.element !== scope && isContain(target.element)
 			? target
-			: (elementAt(target.element, target.rect, target.clip, target.bound, x, y, isContain, null) ?? target);
-	return { ...hit, selectable: selectableIn(scope, hit.element, selectable) };
+			: (elementAt(target.element, target.rect, target.clip, target.bound, x, y, isContain) ?? target);
+	return { ...painted, selectable: selectableIn(scope, painted.element, selectable) };
 }
 
 /** Whether the parent of an element in the scope lets its children be selected, when the scope's parent does or not. */
@@ -854,28 +852,20 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 		this.cells = cells;
 	}
 
-	/**
-	 * Where a press at the cell starts a selection. As in a browser, the element that takes the pointer there decides
-	 * whether it starts one, and the closest box set to contain around that element bounds it. One in a dialog selects
-	 * in the dialog, as in a box set to contain; one on the backdrop of a modal dialog, over another element of the top
-	 * layer or over an overlay starts none.
-	 */
 	pressAt(x: number, y: number, overOverlay: boolean): ElementPoint | undefined {
-		const dialog = dialogAt(this.document, x, y);
-		if (dialog === null || (dialog === undefined && overOverlay)) return undefined;
-		const base = dialog ?? this.document.root;
+		const base = selectionBaseAt(this.document, x, y);
+		if (!base || (base === this.document.root && overOverlay)) return undefined;
 		const placed = placementIn(this.document.root, base);
 		if (!placed || placed.clip.width === 0 || placed.clip.height === 0) return undefined;
 		const { clip } = placed;
 		const column = clamp(x, clip.x, clip.x + clip.width - 1);
 		const row = clamp(y, clip.y, clip.y + clip.height - 1);
 		return this.inFrame(() => {
-			const pressed = elementAt(base, placed.rect, clip, placed.bound, column, row) ?? { ...placed, element: base };
+			const pressed =
+				pointerTargetAt(base, placed.rect, clip, placed.bound, column, row) ?? { ...placed, element: base };
 			const selectable = selectableWithin(pressed.element.parent);
 			if (!startsSelection({ ...pressed, selectable }, column, row)) return undefined;
-			let scope: Box = base;
-			for (let at = pressed.element; at !== base && scope === base; at = at.parent!) if (isContain(at)) scope = at;
-			let point = this.pointIn(scope, column, row, undefined);
+			let point = this.pointIn(closestContain(pressed.element, base), column, row, undefined);
 			// A press beside a box set to contain starts at the nearest text in it, as on any margin. From the box's edge, a
 			// drag could only take all of the box or none of it.
 			while (point?.kind === "edge") point = this.pointIn(point.box, column, row, undefined);
@@ -954,7 +944,7 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 
 	linkAt(x: number, y: number): string | undefined {
 		const cells = this.cells();
-		if (!cells || dialogAt(this.document, x, y) === null) return undefined;
+		if (!cells || !selectionBaseAt(this.document, x, y)) return undefined;
 		return cells.hrefs[clamp(y, 0, cells.height - 1) * cells.width + clamp(x, 0, cells.width - 1)] || undefined;
 	}
 
@@ -1049,7 +1039,7 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 		const column = clamp(x, clip.x, clip.x + clip.width - 1);
 		const row = clamp(y, clip.y, clip.y + clip.height - 1);
 		const selectable = selectableWithin(scope.parent);
-		const hit = hitTest(scope, placed, column, row, selectable);
+		const hit = selectionHitAt(scope, placed, column, row, selectable);
 		const { element } = hit;
 		if (anchor && element !== scope && isContain(element)) return edgeToward(anchor, element);
 		if (element instanceof AnsiComponentElement && selectableBy(element[layoutSymbol].style.userSelect, hit.selectable)) {

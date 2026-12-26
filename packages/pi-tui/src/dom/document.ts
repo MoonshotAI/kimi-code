@@ -463,14 +463,12 @@ export function placeChild(box: Box, rect: Rect, clip: Rect, bound: Rect, child:
 	return { element: child, rect: childRect, clip: intersect(childBound, childRect), bound: childBound };
 }
 
-/**
- * The deepest element at a cell that takes the pointer, among the element placed at `rect` and its descendants: the
- * one painted there last, and where it is placed. As in a browser, an element that does not take the pointer is passed
- * over, while a child of it can take it again, and a text block that does not take it counts where a span in it that
- * does shows. Undefined when none of them shows at the cell. The search does not go into a descendant `opaque` accepts.
- * `elementTakesPointer` tells whether the element takes the pointer, which its descendants inherit; null reads no
- * pointerEvents, to find the element painted at the cell, as a browser finds where in an element a selection goes.
- */
+type ChildTakesPointer = (child: Element, parentTakesPointer: boolean) => boolean;
+
+const byPointerEvents: ChildTakesPointer = (child, parentTakesPointer) =>
+	takesPointerBy(child[layoutSymbol].style.pointerEvents, parentTakesPointer);
+const ignoringPointerEvents: ChildTakesPointer = () => true;
+
 export function elementAt(
 	element: Element,
 	rect: Rect,
@@ -479,18 +477,43 @@ export function elementAt(
 	x: number,
 	y: number,
 	opaque?: (element: Element) => boolean,
-	elementTakesPointer: boolean | null = takesPointer(element),
+): Placement | undefined {
+	return deepestAt(element, rect, clip, bound, x, y, opaque, ignoringPointerEvents, true);
+}
+
+export function pointerTargetAt(
+	element: Element,
+	rect: Rect,
+	clip: Rect,
+	bound: Rect,
+	x: number,
+	y: number,
+	opaque?: (element: Element) => boolean,
+): Placement | undefined {
+	return deepestAt(element, rect, clip, bound, x, y, opaque, byPointerEvents, takesPointer(element));
+}
+
+function deepestAt(
+	element: Element,
+	rect: Rect,
+	clip: Rect,
+	bound: Rect,
+	x: number,
+	y: number,
+	opaque: ((element: Element) => boolean) | undefined,
+	childTakesPointer: ChildTakesPointer,
+	elementTakesPointer: boolean,
 ): Placement | undefined {
 	const shows = containsCell(clip, x, y);
 	if (element instanceof Box && (shows || overflows(element))) {
-		const hit = childAt(element, rect, clip, bound, x, y, opaque, elementTakesPointer);
+		const hit = childAt(element, rect, clip, bound, x, y, opaque, childTakesPointer, elementTakesPointer);
 		if (hit) return hit;
 	}
-	if (!shows) return undefined;
-	if (elementTakesPointer === false && !(element instanceof TextBlock && spanAt(element, x - rect.x, y - rect.y))) {
-		return undefined;
-	}
-	return { element, rect, clip, bound };
+	return shows && takesPointerAt(element, elementTakesPointer, rect, x, y) ? { element, rect, clip, bound } : undefined;
+}
+
+function takesPointerAt(element: Element, elementTakesPointer: boolean, rect: Rect, x: number, y: number): boolean {
+	return elementTakesPointer || (element instanceof TextBlock && spanAt(element, x - rect.x, y - rect.y) !== undefined);
 }
 
 function childAt(
@@ -501,7 +524,8 @@ function childAt(
 	x: number,
 	y: number,
 	opaque: ((element: Element) => boolean) | undefined,
-	boxTakesPointer: boolean | null,
+	childTakesPointer: ChildTakesPointer,
+	boxTakesPointer: boolean,
 ): Placement | undefined {
 	const { children, style } = box[layoutSymbol];
 	if (children.length === 0) return undefined;
@@ -515,7 +539,7 @@ function childAt(
 			const childBound = node.absolute ? outside : content.clip;
 			const childRect = childScreenRect(content, node);
 			const childClip = intersect(childBound, childRect);
-			const hit = hitChild(child, childRect, childClip, childBound, x, y, opaque, boxTakesPointer);
+			const hit = hitChild(child, childRect, childClip, childBound, x, y, opaque, childTakesPointer, boxTakesPointer);
 			if (hit) return hit;
 		}
 		return undefined;
@@ -531,7 +555,7 @@ function childAt(
 		if (column && childRect.y > y) break;
 		if (containsCell(childRect, x, y)) {
 			const childClip = intersect(content.clip, childRect);
-			return hitChild(child, childRect, childClip, content.clip, x, y, opaque, boxTakesPointer);
+			return hitChild(child, childRect, childClip, content.clip, x, y, opaque, childTakesPointer, boxTakesPointer);
 		}
 	}
 	return undefined;
@@ -545,12 +569,12 @@ function hitChild(
 	x: number,
 	y: number,
 	opaque: ((element: Element) => boolean) | undefined,
-	parentTakesPointer: boolean | null,
+	childTakesPointer: ChildTakesPointer,
+	parentTakesPointer: boolean,
 ): Placement | undefined {
-	const childTakesPointer =
-		parentTakesPointer === null ? null : takesPointerBy(child[layoutSymbol].style.pointerEvents, parentTakesPointer);
-	if (!opaque?.(child)) return elementAt(child, rect, clip, bound, x, y, opaque, childTakesPointer);
-	return childTakesPointer !== false && containsCell(clip, x, y) ? { element: child, rect, clip, bound } : undefined;
+	const takes = childTakesPointer(child, parentTakesPointer);
+	if (!opaque?.(child)) return deepestAt(child, rect, clip, bound, x, y, opaque, childTakesPointer, takes);
+	return takes && containsCell(clip, x, y) ? { element: child, rect, clip, bound } : undefined;
 }
 
 function containsCell(rect: Rect, x: number, y: number): boolean {

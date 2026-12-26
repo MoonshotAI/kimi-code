@@ -1,5 +1,5 @@
 import { AnsiComponentElement } from "./ansi-component-element.ts";
-import { elementAt, type TuiDocument, topLayerRects } from "./document.ts";
+import { pointerTargetAt, type TuiDocument, topLayerRects } from "./document.ts";
 import {
 	bordersOf,
 	canFocusElement,
@@ -66,8 +66,8 @@ export type PointerRoute = "host" | "document" | "selection";
 
 export interface Hit {
 	readonly element: Element;
-	/** The element of the top layer the hit is in, or the modal dialog whose backdrop it is on; undefined for the rest. */
 	readonly layer: Element | undefined;
+	readonly backdrop: boolean;
 }
 
 export interface PointerCursorContext {
@@ -83,31 +83,22 @@ const DOUBLE_CLICK_MS = 500;
 const SCROLL_AXES: readonly ScrollAxis[] = ["x", "y"];
 const BUTTON_BITS: Readonly<Record<PointerButton, number>> = { left: 1, right: 2, middle: 4, none: 0 };
 
-/**
- * The deepest element that takes the pointer at a cell, looking in the top layer first, the element shown last first,
- * and then in the rest of the document, whose root takes the pointer where nothing in it does. A cell under the thumb
- * a thin scroll bar draws over a view's content hits the view. Over a modal dialog, and outside it on its backdrop,
- * which takes the pointer as the dialog does, nothing under it is hit: where neither the dialog nor anything in it
- * takes the pointer, the root is hit, as a browser hits the root element over inert content. Undefined when the cell
- * is outside the document.
- */
 export function hitTest(document: TuiDocument, x: number, y: number): Hit | undefined {
 	const layers = topLayerRects(document);
 	for (let index = layers.length - 1; index >= 0; index--) {
 		const { element, rect, modal } = layers[index]!;
 		const hit = contains(rect, x, y) ? hitWithin(element, rect, x, y) : undefined;
-		if (hit) return { element: hit, layer: element };
-		if (modal) return { element: takesPointer(element) ? element : document.root, layer: element };
+		if (hit) return { element: hit, layer: element, backdrop: false };
+		if (modal) return { element: takesPointer(element) ? element : document.root, layer: element, backdrop: true };
 	}
 	const { root } = document;
 	const { rect } = root[layoutSymbol];
 	if (rect === EMPTY_RECT || !contains(rect, x, y)) return undefined;
-	return { element: hitWithin(root, rect, x, y) ?? root, layer: undefined };
+	return { element: hitWithin(root, rect, x, y) ?? root, layer: undefined, backdrop: false };
 }
 
-/** The deepest element that takes the pointer at a cell inside the element placed at `rect`, if one does. */
 function hitWithin(element: Element, rect: Rect, x: number, y: number): Element | undefined {
-	const placed = elementAt(element, rect, rect, rect, x, y);
+	const placed = pointerTargetAt(element, rect, rect, rect, x, y);
 	if (!placed) return undefined;
 	const hit =
 		placed.element instanceof TextBlock
@@ -298,8 +289,7 @@ export class DocumentPointer {
 					route = "document";
 					break;
 				}
-				const outside = onBackdrop(hit, input.x, input.y);
-				if (allowed && input.button === "left" && !outside) {
+				if (allowed && input.button === "left" && !hit.backdrop) {
 					focusOnPress(this.document, target, layer);
 					if (target instanceof TextControl) {
 						takeSelection(this.document.root, target);
@@ -325,7 +315,7 @@ export class DocumentPointer {
 					block: target instanceof Span ? blockAround(target) : undefined,
 					layer,
 					button: input.button,
-					onBackdrop: outside,
+					onBackdrop: hit.backdrop,
 					selects,
 					cancelled: !allowed,
 				};
@@ -451,7 +441,7 @@ export class DocumentPointer {
 		const hit = hitTest(this.document, x, y);
 		if (hit?.layer || !this.cover) return hit;
 		const covering = this.cover(x, y);
-		return covering ? { element: covering, layer: undefined } : hit;
+		return covering ? { element: covering, layer: undefined, backdrop: false } : hit;
 	}
 
 	private continueGesture(input: PointerInput, hit: Hit | undefined): PointerRoute {
@@ -488,8 +478,7 @@ export class DocumentPointer {
 		// As in a browser, a dialog that closes on a click outside it closes when the press and the release were both on
 		// its backdrop, and not after a drag from inside it.
 		const { layer } = pressed;
-		const clickedOutside =
-			pressed.onBackdrop && hit !== undefined && hit.layer === layer && onBackdrop(hit, input.x, input.y);
+		const clickedOutside = pressed.onBackdrop && hit?.backdrop === true && hit.layer === layer;
 		if (clickedOutside && layer instanceof Dialog && layer.closeOnOutsideClick && this.inTopLayer(layer)) {
 			if (dispatchEvent(layer, new TuiCancelEvent("outside"), false)) layer.close();
 		}
@@ -680,22 +669,10 @@ function clamp(scroll: number, max: number): number {
 	return Math.max(0, Math.min(max, scroll));
 }
 
-/**
- * Whether a hit at a cell is on the backdrop of its dialog: outside the dialog, or on the root under a part of it that
- * does not take the pointer, where a browser finds the click in no dialog.
- */
-export function onBackdrop({ element, layer }: Hit, x: number, y: number): boolean {
-	return layer instanceof Dialog && (!layer.contains(element) || !contains(layer[layoutSymbol].rect, x, y));
-}
-
 function nonAutoCursor(cursor: Cursor | undefined): ConcreteCursor | undefined {
 	return cursor !== undefined && cursor !== "auto" ? cursor : undefined;
 }
 
-/**
- * The cursor set on the element or the closest one around it, where a link sets the hand, as Chromium's UA stylesheet
- * does.
- */
 function inheritedCursor(start: Element | null): Cursor | undefined {
 	for (let element = start; element; element = element.parent) {
 		const cursor = element[layoutSymbol].style.cursor;
