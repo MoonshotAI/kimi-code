@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { projectHistoryToSessionUpdates, type ReplayContext } from '../src/replay';
+import { projectHistoryToSessionUpdates, readShownImages, type ReplayContext } from '../src/replay';
 
 import type { SessionNotification } from '@agentclientprotocol/sdk';
 import type { ContextMessage } from '@moonshot-ai/agent-core-v2';
@@ -407,5 +407,20 @@ describe('projectHistoryToSessionUpdates replays what the user saw', () => {
       locations: [{ path: '/work/a.txt' }],
       content: expect.arrayContaining([expect.objectContaining({ type: 'diff', path: '/work/a.txt', oldText: 'a', newText: 'b' })]),
     });
+  });
+});
+
+describe('readShownImages', () => {
+  const picture = (data: string) => ({ type: 'image_url' as const, imageUrl: { url: `data:image/png;base64,${data}` } });
+
+  it('keeps every picture the user sent, and the newest tool pictures that fit', async () => {
+    const messages: ContextMessage[] = [
+      { role: 'user', content: [picture('AAAAAAAA')] },
+      ...['BBBB', 'CCCC', 'DDDD'].map((data): ContextMessage => ({ role: 'tool', content: [picture(data)], toolCallId: data })),
+    ];
+
+    const images = await readShownImages(messages, undefined, 8);
+
+    expect([...images.values()].map(({ data }) => data).toSorted()).toEqual(['AAAAAAAA', 'CCCC', 'DDDD']);
   });
 });

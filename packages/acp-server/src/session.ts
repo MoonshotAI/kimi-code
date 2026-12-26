@@ -46,7 +46,7 @@ import {
   runBuiltinSlashCommand,
 } from './builtin-commands';
 import { buildSessionConfigOptions } from './config-options';
-import { acpBlocksToContentParts, displayBlockToDiff, materializePromptImageParts, unreadableAttachments } from './convert';
+import { acpBlocksToContentParts, displayBlockToDiff, imageUrls, materializePromptImageParts, unreadableAttachments } from './convert';
 import {
   acpToolCallId,
   answerForTurnEnd,
@@ -80,7 +80,7 @@ import { LiveToolOutput } from './live-output';
 import { log } from './log';
 import { projectModelCatalog } from './model-catalog';
 import { ACP_MODES, type AcpModeId, acpModeToToggles, DEFAULT_MODE_ID } from './modes';
-import { projectHistoryToSessionUpdates, readUserImages } from './replay';
+import { projectHistoryToSessionUpdates, readImages, readShownImages } from './replay';
 import { buildAcpSkillSlashCommands, detectSlashIntent } from './slash';
 
 function leadingText(blocks: readonly ContentBlock[]): string | undefined {
@@ -560,7 +560,7 @@ export class AcpSession {
     const updates = projectHistoryToSessionUpdates(this.sessionId, messages, {
       cwd,
       skillCommandMap: this.resolveCommands().skillCommandMap,
-      images: await readUserImages(messages, this.resolveMediaStore?.(this.sessionId)),
+      images: await readShownImages(messages, this.resolveMediaStore?.(this.sessionId)),
       callIdPrefix: REPLAYED_CALL_ID_PREFIX,
       runningTurnId: [...this.agentStartedTurnIds].at(-1),
     });
@@ -1302,11 +1302,23 @@ export class AcpSession {
       this.letGoOfTerminal(terminalId);
       return;
     }
-    this.emitToolResult(
-      event.turnId,
-      key,
-      toolResultToSessionUpdate(this.sessionId, { ...(event as unknown as ToolResultEvent), toolCallId }, locations, diff),
-    );
+    const result = { ...(event as unknown as ToolResultEvent), toolCallId };
+    this.emitToolResult(event.turnId, key, toolResultToSessionUpdate(this.sessionId, result, locations, diff));
+    void this.showResultImages(event.turnId, key, result, locations, diff);
+  }
+
+  private async showResultImages(
+    turnId: number,
+    key: string,
+    result: ToolResultEvent,
+    locations: ToolCallLocation[] | undefined,
+    diff: ToolCallContent | undefined,
+  ): Promise<void> {
+    const urls = imageUrls(result.output);
+    if (urls.length === 0) return;
+    const images = await readImages(urls, this.resolveMediaStore?.(this.sessionId));
+    if (this.disposed || images.size === 0) return;
+    this.emitToolResult(turnId, key, toolResultToSessionUpdate(this.sessionId, result, locations, diff, images));
   }
 
   private emitToolResult(turnId: number, key: string, result: SessionNotification): void {

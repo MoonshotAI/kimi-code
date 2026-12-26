@@ -19,14 +19,14 @@
  * can look up the id that issued them.
  */
 
-import type { ContentBlock, SessionNotification, ToolCallContent } from '@agentclientprotocol/sdk';
+import type { ContentBlock, SessionNotification } from '@agentclientprotocol/sdk';
 import { isRealUserInput, parseImageDataUrl, type ContextMessage, type ISessionMediaStore } from '@moonshot-ai/agent-core-v2';
 import { isUserPromptSubmitHookPart } from '@moonshot-ai/agent-core-v2/agent/contextMemory/hookParts';
 import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/tool/toolInputDisplay';
 import type { ContentPart, ToolCall } from '@moonshot-ai/core/llm/message';
 import { stripBundledSkillBlocks } from '@moonshot-ai/core/llm/origin';
 
-import { displayBlockToDiff, userTextToAcpContent } from './convert';
+import { type AcpImage, displayBlockToDiff, imageUrls, toolPartsToAcpContent, userTextToAcpContent } from './convert';
 import {
   acpToolCallId,
   assistantDeltaToSessionUpdate,
@@ -40,14 +40,9 @@ import { log } from './log';
 export interface ReplayContext {
   readonly cwd?: string;
   readonly skillCommandMap?: ReadonlyMap<string, string>;
-  readonly images?: ReadonlyMap<string, ReplayImage>;
+  readonly images?: ReadonlyMap<string, AcpImage>;
   readonly callIdPrefix?: string;
   readonly runningTurnId?: number;
-}
-
-export interface ReplayImage {
-  readonly mimeType: string;
-  readonly data: string;
 }
 
 interface ReplayedCall {
@@ -56,23 +51,40 @@ interface ReplayedCall {
   readonly title: string | undefined;
 }
 
-export async function readUserImages(
+const MAX_REPLAYED_TOOL_IMAGE_CHARS = 64 * 1024 * 1024;
+
+export async function readShownImages(
   messages: readonly ContextMessage[],
   mediaStore: ISessionMediaStore | undefined,
-): Promise<ReadonlyMap<string, ReplayImage>> {
-  const images = new Map<string, ReplayImage>();
-  for (const message of messages) {
-    if (message.role !== 'user' || !isRealUserInput(message)) continue;
-    for (const part of message.content) {
-      if (part.type !== 'image_url' || images.has(part.imageUrl.url)) continue;
-      const image = await readImage(part.imageUrl.url, mediaStore);
-      if (image !== undefined) images.set(part.imageUrl.url, image);
-    }
+  maxToolImageChars = MAX_REPLAYED_TOOL_IMAGE_CHARS,
+): Promise<ReadonlyMap<string, AcpImage>> {
+  const sent = messages.filter((message) => message.role === 'user' && isRealUserInput(message));
+  const returned = messages.filter((message) => message.role === 'tool');
+  const newestFirst = returned.flatMap((message) => imageUrls(message.content)).toReversed();
+  return new Map([
+    ...(await readImages(newestFirst, mediaStore, maxToolImageChars)),
+    ...(await readImages(sent.flatMap((message) => imageUrls(message.content)), mediaStore)),
+  ]);
+}
+
+export async function readImages(
+  urls: readonly string[],
+  mediaStore: ISessionMediaStore | undefined,
+  maxChars = Number.POSITIVE_INFINITY,
+): Promise<ReadonlyMap<string, AcpImage>> {
+  const images = new Map<string, AcpImage>();
+  let chars = 0;
+  for (const url of new Set(urls)) {
+    const image = await readImage(url, mediaStore);
+    if (image === undefined) continue;
+    chars += image.data.length;
+    if (chars > maxChars) break;
+    images.set(url, image);
   }
   return images;
 }
 
-async function readImage(url: string, mediaStore: ISessionMediaStore | undefined): Promise<ReplayImage | undefined> {
+async function readImage(url: string, mediaStore: ISessionMediaStore | undefined): Promise<AcpImage | undefined> {
   const inline = parseImageDataUrl(url);
   if (inline !== null) return { mimeType: inline.mimeType, data: inline.base64 };
   try {
@@ -145,7 +157,7 @@ export function projectHistoryToSessionUpdates(
       case 'tool': {
         const call = calls.get(message.toolCallId ?? '');
         if (call === undefined) break;
-        out.push(toolMessageToUpdate(message, sessionId, call));
+        out.push(toolMessageToUpdate(message, sessionId, call, context.images));
         break;
       }
       default:
@@ -158,7 +170,7 @@ export function projectHistoryToSessionUpdates(
 function userContent(
   message: Extract<ContextMessage, { role: 'user' }>,
   skillCommandMap: ReadonlyMap<string, string>,
-  images: ReadonlyMap<string, ReplayImage> | undefined,
+  images: ReadonlyMap<string, AcpImage> | undefined,
 ): ContentBlock[] {
   const command = commandTexts(message, skillCommandMap);
   const blocks: ContentBlock[] = (command ?? []).map((text) => ({ type: 'text', text }));
@@ -298,10 +310,11 @@ function toolMessageToUpdate(
   message: Extract<ContextMessage, { role: 'tool' }>,
   sessionId: string,
   { toolCallId, display, title }: ReplayedCall,
+  images: ReadonlyMap<string, AcpImage> | undefined,
 ): SessionNotification {
   const isError = message.isError === true;
   const diff = isError ? undefined : displayBlockToDiff(display);
-  const content = toolMessageContentToAcpToolCallContent(message.content);
+  const content = toolPartsToAcpContent(message.content, images);
   return {
     sessionId,
     update: {
@@ -321,20 +334,4 @@ function parseToolCallArguments(rawArguments: string | null): unknown {
   } catch {
     return rawArguments;
   }
-}
-
-function toolMessageContentToAcpToolCallContent(
-  parts: readonly ContentPart[],
-): ToolCallContent[] {
-  const result: ToolCallContent[] = [];
-  for (const part of parts) {
-    if (part.type === 'text') {
-      if (part.text) {
-        result.push({ type: 'content', content: { type: 'text', text: part.text } });
-      }
-      continue;
-    }
-    result.push({ type: 'content', content: { type: 'text', text: `[${part.type}]` } });
-  }
-  return result;
 }
