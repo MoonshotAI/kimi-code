@@ -93,3 +93,38 @@ scenario(
     await product.expectSessions(['Alpha question', 'Beta question']);
   },
 );
+
+for (const from of ['first', 'second'] as const) {
+  scenario(
+    `both tabs keep the current conversation when the ${from} tab archives another session`,
+    { onlyOn: ['web'], reason: 'Only Web opens the same session in two tabs with separate sidebars.' },
+    async ({ product, secondClient, model }) => {
+      model.script(say('Beta original.'), say('Alpha original.'), say('Alpha continues.'));
+      await product.send('Beta question');
+      await product.expectReply('Beta original.');
+      await product.waitIdle();
+      await product.newSession();
+      await product.send('Alpha question');
+      await product.expectReply('Alpha original.');
+      await product.waitIdle();
+      await product.expectSessions(['Alpha question', 'Beta question']);
+
+      const other = await secondClient();
+      const archiving = from === 'second' ? other : product;
+      await archiving.archiveSession('Beta question');
+      await product.expectSessions(['Alpha question']);
+      await product.send('Follow up in Alpha');
+      await product.expectReply('Alpha continues.');
+      await product.waitIdle();
+      await product.expectSessions(['Alpha question']);
+      await other.expectReply('Alpha continues.');
+
+      const requests = model.requests('main');
+      expect(requests, '两个会话各一次提问，归档后只追问一次').toHaveLength(3);
+      const followUp = requests[2]!;
+      expect(followUp.userTextsSinceReply, '归档后只提交了这次追问').toEqual(['Follow up in Alpha']);
+      expect(followUp.texts('assistant'), '追问仍带着当前会话先前的回答').toContain('Alpha original.');
+      expect(followUp.texts('user'), '被归档会话的问题没有混进追问').not.toContain('Beta question');
+    },
+  );
+}

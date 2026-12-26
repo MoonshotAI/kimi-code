@@ -4,6 +4,7 @@ import { basename, isAbsolute, join } from 'node:path';
 import { usingClipboard } from './clipboard';
 import { dropFile } from './drop-file';
 import { Notices, type NoticeWindows } from './notices';
+import type { PageObserver } from './page-observer';
 import { TIMEOUTS, until, WaitTimeoutError } from '@moonshot-ai/testkit/fixtures';
 import { FAKE_PROVIDER_DEFAULTS } from '@moonshot-ai/testkit/model';
 import type { Locator, Page } from '@playwright/test';
@@ -750,6 +751,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   private readonly page: Page;
   private readonly workspace: string;
   private readonly menus: MenuPage;
+  private readonly otherTabs = new Set<RendererSurface>();
   private recalled: string | undefined;
   private steered: string[] = [];
   private retriesFrom = 0;
@@ -774,12 +776,17 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     private readonly originalTab?: RendererSurface,
     private readonly noticeWindows: NoticeWindows = () => Promise.resolve([]),
     private readonly workingLabels: () => readonly string[] = () => [],
+    private readonly picture?: PageObserver,
   ) {
     this.page = page;
     this.workspace = workspace;
     this.menus = menus;
     this.kimi = kimi;
     this.opener = browser;
+    if (originalTab) {
+      originalTab.otherTabs.add(this);
+      page.once('close', () => originalTab.otherTabs.delete(this));
+    }
   }
 
   private get browser(): RendererBrowser {
@@ -3681,9 +3688,17 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   async archiveSession(title: string): Promise<void> {
     const target = await this.closedSession('archiveSession()', title);
     const menu = await this.sessionMenu('archiveSession()', target.id);
+    const peer = this.originalTab ?? (this.otherTabs.size === 1 ? [...this.otherTabs][0] : undefined);
+    const picture = this.originalTab?.picture ?? this.picture;
+    if (peer) await peer.checkSessionTarget('archiveSession()', target);
     await this.checkSessionTarget('archiveSession()', target);
-    await this.press('archiveSession()', 'Archive', menu.getByRole('menuitem', { name: 'Archive', exact: true }));
-    await this.waitForRemoval(target);
+    const archive = async (): Promise<void> => {
+      await this.press('archiveSession()', 'Archive', menu.getByRole('menuitem', { name: 'Archive', exact: true }));
+      await this.waitForRemoval(target);
+      if (peer) await peer.waitForRemoval(target);
+    };
+    if (picture && peer) await picture.archiveFrom(this.page, peer.page, target.id, archive);
+    else await archive();
   }
 
   async undoArchive(): Promise<void> {
