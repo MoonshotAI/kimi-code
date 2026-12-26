@@ -64,10 +64,10 @@ export function quotaUsageRows(quota: ManagedQuota): QuotaUsageRow[] {
     if (entry === undefined) return;
     rows.push({ name, usedRatio: entry.usedRatio, resetAt: entry.resetAt, breakdown });
   };
-  push(t({ en: '5h limit', zh: '5 小时额度' }), quota.usages.limit5h);
-  push(t({ en: 'Weekly limit', zh: '每周额度' }), quota.usages.limit7d);
+  push(t({ en: '5h limit', zh: '5 小时限额' }), quota.usages.limit5h);
+  push(t({ en: 'Weekly limit', zh: '每周限额' }), quota.usages.limit7d);
   push(
-    t({ en: 'Monthly limit', zh: '每月额度' }),
+    t({ en: 'Monthly limit', zh: '每月限额' }),
     quota.usages.monthTotal,
     monthlyBreakdown(quota),
   );

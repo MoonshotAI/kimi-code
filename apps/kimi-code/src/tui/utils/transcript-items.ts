@@ -549,7 +549,7 @@ function toolLabel(component: ToolCallComponent): ItemLabel {
       return title === undefined ? label(verb) : framed(verb, '· ', title);
     }
     case 'Skill':
-      return label(t({ en: 'Load skill', zh: '加载 Skill' }), argument('skill'));
+      return label(t({ en: 'Load skill', zh: '加载技能' }), argument('skill'));
     case 'WebSearch': {
       const verb = t({ en: 'Search web', zh: '联网搜索' });
       const query = argument('query');

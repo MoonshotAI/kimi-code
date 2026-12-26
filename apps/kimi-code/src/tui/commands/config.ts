@@ -121,8 +121,8 @@ const TUI_MODE_NAMES: Readonly<Record<TuiMode, LocalizedText>> = {
 };
 
 const FOLLOW_UP_BEHAVIOR_NAMES: Readonly<Record<FollowUpBehavior, LocalizedText>> = {
-  queue: { en: 'queue', zh: '排队' },
-  steer: { en: 'steer', zh: '注入' },
+  queue: { en: 'queue', zh: '加入队列' },
+  steer: { en: 'steer', zh: '立即插入' },
 };
 
 export function currentTuiConfig(host: Pick<SlashCommandHost, 'state'>): TuiConfig {
@@ -187,7 +187,7 @@ export async function handlePlanCommand(host: SlashCommandHost, args: string): P
     host.showNotice(
       t({
         en: `Plan mode is already ${enabled ? 'on' : 'off'}`,
-        zh: enabled ? 'Plan 模式已经是开启状态' : 'Plan 模式已经是关闭状态',
+        zh: enabled ? '计划模式已经是开启状态' : '计划模式已经是关闭状态',
       }),
     );
     return;
@@ -203,17 +203,17 @@ async function applyPlanMode(host: SlashCommandHost, session: Session, enabled: 
     if (enabled) {
       const plan = await session.getPlan().catch(() => null);
       host.showNotice(
-        t({ en: 'Plan mode: ON', zh: 'Plan 模式：开启' }),
+        t({ en: 'Plan mode: ON', zh: '计划模式：开启' }),
         plan?.path !== undefined
           ? t({ en: `Plan will be created here: ${plan.path}`, zh: `计划会保存在 ${plan.path}` })
           : undefined,
       );
       return;
     }
-    host.showNotice(t({ en: 'Plan mode: OFF', zh: 'Plan 模式：关闭' }));
+    host.showNotice(t({ en: 'Plan mode: OFF', zh: '计划模式：关闭' }));
   } catch (error) {
     const msg = formatErrorMessage(error);
-    host.showError(t({ en: `Failed to set plan mode: ${msg}`, zh: `切换 Plan 模式失败：${msg}` }));
+    host.showError(t({ en: `Failed to set plan mode: ${msg}`, zh: `切换计划模式失败：${msg}` }));
   }
 }
 
@@ -340,14 +340,14 @@ export async function handleSecondaryModelCommand(host: SlashCommandHost, args: 
       host.showError(
         t({
           en: `Failed to reset secondary model: ${formatErrorMessage(error)}`,
-          zh: `重置 subagent 模型失败：${formatErrorMessage(error)}`,
+          zh: `重置子智能体模型失败：${formatErrorMessage(error)}`,
         }),
       );
       return;
     }
     trackSecondaryModelSaved(host, props);
     host.showStatus(
-      t({ en: 'Subagents now follow the primary model.', zh: 'subagent 现在跟随主模型。' }),
+      t({ en: 'Subagents now follow the primary model.', zh: '子智能体现在跟随主模型。' }),
       'success',
     );
     return;
@@ -372,9 +372,9 @@ export async function handleSecondaryModelCommand(host: SlashCommandHost, args: 
   const title = isPool
     ? t({
         en: ' Select a subagent model (replaces current pool)',
-        zh: ' 选择 subagent 模型（会替换现有的候选模型）',
+        zh: ' 选择子智能体模型（会替换现有的候选模型）',
       })
-    : t({ en: ' Select a secondary model (subagents)', zh: ' 选择 subagent 模型' });
+    : t({ en: ' Select a secondary model (subagents)', zh: ' 选择子智能体模型' });
   showSecondaryModelPicker(host, models, current, alias.length > 0 ? alias : undefined, title);
 }
 
@@ -906,7 +906,7 @@ function showSecondaryModelPicker(
   models: Record<string, ModelAlias>,
   currentValue: string,
   selectedValue?: string,
-  title = t({ en: ' Select a secondary model (subagents)', zh: ' 选择 subagent 模型' }),
+  title = t({ en: ' Select a secondary model (subagents)', zh: ' 选择子智能体模型' }),
 ): void {
   if (host.state.ui instanceof TuiDomScreen) {
     new ModelPickerDialog(host.state.ui, host.state, {
@@ -987,7 +987,7 @@ async function performSecondaryModelSave(host: SlashCommandHost, alias: string):
     host.showError(
       t({
         en: `Failed to save secondary model: ${formatErrorMessage(error)}`,
-        zh: `保存 subagent 模型失败：${formatErrorMessage(error)}`,
+        zh: `保存子智能体模型失败：${formatErrorMessage(error)}`,
       }),
     );
     return;
@@ -999,7 +999,7 @@ async function performSecondaryModelSave(host: SlashCommandHost, alias: string):
   host.showStatus(
     t({
       en: `Subagents now run only on ${displayName}.${replacedNote} Run /secondary-model follow to reset.`,
-      zh: `${replacedNote}subagent 现在只使用 ${displayName}。运行 /secondary-model follow 可以恢复跟随主模型。`,
+      zh: `${replacedNote}子智能体现在只使用 ${displayName}。运行 /secondary-model follow 可以恢复跟随主模型。`,
     }),
     'success',
   );
@@ -1887,7 +1887,7 @@ export async function applyFollowUpBehaviorChoice(
   const name = t(FOLLOW_UP_BEHAVIOR_NAMES[followUpBehavior]);
   if (followUpBehavior === host.state.appState.followUpBehavior) {
     host.showStatus(
-      t({ en: `Follow-up behavior already ${name}.`, zh: `后续消息行为已经是「${name}」。` }),
+      t({ en: `Follow-up behavior already ${name}.`, zh: `运行中发送消息的方式已经是「${name}」。` }),
     );
     return;
   }
@@ -1901,7 +1901,7 @@ export async function applyFollowUpBehaviorChoice(
     host.showStatus(
       t({
         en: `Failed to save follow-up behavior: ${formatErrorMessage(error)}`,
-        zh: `保存后续消息行为失败：${formatErrorMessage(error)}`,
+        zh: `保存运行中发送消息的方式失败：${formatErrorMessage(error)}`,
       }),
       'error',
     );
@@ -1910,7 +1910,7 @@ export async function applyFollowUpBehaviorChoice(
 
   host.setAppState({ followUpBehavior });
   host.showStatus(
-    t({ en: `Follow-up behavior set to ${name}.`, zh: `后续消息行为已设为「${name}」。` }),
+    t({ en: `Follow-up behavior set to ${name}.`, zh: `运行中发送消息的方式已设为「${name}」。` }),
     'success',
   );
 }

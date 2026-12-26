@@ -84,10 +84,10 @@ const settingsOptions = () => [
   },
   {
     value: 'followUpBehavior',
-    label: t({ en: 'Follow-up behavior', zh: '后续消息行为' }),
+    label: t({ en: 'Follow-up behavior', zh: '运行中发送消息' }),
     description: t({
       en: 'Choose whether to queue follow-ups or steer the current turn.',
-      zh: '选择后续消息是排队，还是注入当前轮次。',
+      zh: '选择运行中发送的消息是加入队列，还是立即插入当前回合。',
     }),
   },
   {
@@ -156,7 +156,7 @@ const toolCallDensityOptions = () => [
     label: t({ en: 'Compact', zh: '紧凑' }),
     description: t({
       en: 'Fold tool calls into one summary. Subagents and questions stay as cards.',
-      zh: '把工具调用折叠成一条摘要。subagent 和提问仍显示为卡片。',
+      zh: '把工具调用折叠成一条摘要。子智能体和提问仍显示为卡片。',
     }),
   },
   {

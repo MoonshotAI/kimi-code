@@ -80,7 +80,7 @@ export class QueuePaneComponent extends DockSection {
         : canSteer
           ? t({
               en: `  ${count}↑ to edit · ctrl-s to steer immediately`,
-              zh: `  ${count}↑ 编辑 · ctrl-s 立即注入`,
+              zh: `  ${count}↑ 编辑 · ctrl-s 立即插入`,
             })
           : t({
               en: `  ${count}↑ to edit · will send after current task`,

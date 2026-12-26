@@ -317,8 +317,8 @@ describe('/status on the DOM host', () => {
         },
       }),
     );
-    const screen = await settle(vt, shows('正在加载空间…'));
-    expect(rowOf(screen, '正在加载空间…')).toBe(rowOf(screen, '/work/kimi') + 1);
+    const screen = await settle(vt, shows('正在加载工作空间…'));
+    expect(rowOf(screen, '正在加载工作空间…')).toBe(rowOf(screen, '/work/kimi') + 1);
     state.ui.stop();
   });
 
@@ -501,10 +501,10 @@ describe('the Status and Usage tabs on the DOM host', () => {
         harness: { auth: { getManagedUsage: usage.next, getAccountProfile: profile.next } },
       }),
     );
-    await settle(vt, shows('正在加载空间…'));
+    await settle(vt, shows('正在加载工作空间…'));
     profile.pending[0]!.resolve(failure('Failed to fetch profile: HTTP 503'));
     usage.pending[0]!.resolve(failure('Failed to fetch usage: HTTP 502'));
-    await settle(vt, shows('加载空间失败'));
+    await settle(vt, shows('加载工作空间失败'));
     vt.sendInput('\t');
     await settle(vt, shows('加载套餐用量失败'));
     vt.sendInput('r');

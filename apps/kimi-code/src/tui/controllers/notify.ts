@@ -39,7 +39,7 @@ function delegationText(name: string, args: Record<string, unknown>): string | u
   if (total === 0) return undefined;
   return t({
     en: `▸ Delegated to a swarm of ${String(total)} subagents`,
-    zh: `▸ 已委派给 ${String(total)} 个 subagent 组成的 Swarm`,
+    zh: `▸ 已委派给 ${String(total)} 个子智能体组成的 Swarm`,
   });
 }
 

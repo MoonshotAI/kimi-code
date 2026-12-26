@@ -297,7 +297,7 @@ export class SessionEventHandler {
       host.showError(
         t({
           en: `Failed to sync MCP server status: ${message}`,
-          zh: `同步 MCP server 状态失败：${message}`,
+          zh: `同步 MCP 服务器状态失败：${message}`,
         }),
       );
       return;
@@ -1222,7 +1222,7 @@ export class SessionEventHandler {
         });
         const message = t({
           en: `MCP server "${server.name}" connected · ${toolStr} (${server.transport})`,
-          zh: `MCP server「${server.name}」已连接 · ${toolStr}（${server.transport}）`,
+          zh: `MCP 服务器「${server.name}」已连接 · ${toolStr}（${server.transport}）`,
         });
         this.finalizeMcpServerStatusRow(server.name, message, 'success');
         return;
@@ -1232,11 +1232,11 @@ export class SessionEventHandler {
           server.error === undefined
             ? t({
                 en: `MCP server "${server.name}" failed`,
-                zh: `MCP server「${server.name}」连接失败`,
+                zh: `MCP 服务器「${server.name}」连接失败`,
               })
             : t({
                 en: `MCP server "${server.name}" failed: ${server.error}`,
-                zh: `MCP server「${server.name}」连接失败：${server.error}`,
+                zh: `MCP 服务器「${server.name}」连接失败：${server.error}`,
               });
         this.finalizeMcpServerStatusRow(server.name, message, 'error');
         return;
@@ -1244,7 +1244,7 @@ export class SessionEventHandler {
       case 'needs-auth': {
         const message = t({
           en: `MCP server "${server.name}" needs OAuth — run /mcp-config login ${server.name}`,
-          zh: `MCP server「${server.name}」需要 OAuth 授权，运行 /mcp-config login ${server.name}`,
+          zh: `MCP 服务器「${server.name}」需要 OAuth 授权，运行 /mcp-config login ${server.name}`,
         });
         this.finalizeMcpServerStatusRow(server.name, message, 'warning');
         return;
@@ -1254,7 +1254,7 @@ export class SessionEventHandler {
           server.name,
           t({
             en: `MCP server "${server.name}" disabled`,
-            zh: `MCP server「${server.name}」已停用`,
+            zh: `MCP 服务器「${server.name}」已停用`,
           }),
           'textMuted',
         );
@@ -1264,7 +1264,7 @@ export class SessionEventHandler {
           server.name,
           t({
             en: `MCP server "${server.name}" removed`,
-            zh: `MCP server「${server.name}」已移除`,
+            zh: `MCP 服务器「${server.name}」已移除`,
           }),
           'textMuted',
         );
@@ -1279,7 +1279,7 @@ export class SessionEventHandler {
     const { state } = this.host;
     const label = t({
       en: `MCP server "${name}" connecting…`,
-      zh: `正在连接 MCP server「${name}」…`,
+      zh: `正在连接 MCP 服务器「${name}」…`,
     });
     const existing = this.mcpServerStatusSpinners.get(name);
     if (existing !== undefined) {
@@ -1324,7 +1324,7 @@ export class SessionEventHandler {
       renderMode: 'plain',
       content: t({
         en: `Activated skill: ${event.skillName}`,
-        zh: `已激活 Skill：${event.skillName}`,
+        zh: `已激活技能：${event.skillName}`,
       }),
       skillActivationId: event.activationId,
       skillName: event.skillName,

@@ -108,7 +108,7 @@ export function statusFieldRows(options: StatusReportOptions): FieldRow[] {
   ];
   if (options.managedWorkspaceError !== undefined) {
     rows.push({
-      label: t({ en: 'Workspace', zh: '空间' }),
+      label: t({ en: 'Workspace', zh: '工作空间' }),
       value: options.managedWorkspaceError,
       severity: 'error',
     });
@@ -118,7 +118,7 @@ export function statusFieldRows(options: StatusReportOptions): FieldRow[] {
       options.managedWorkspace.statusWorkspaceLine.length > 0
     ) {
       rows.push({
-        label: t({ en: 'Workspace', zh: '空间' }),
+        label: t({ en: 'Workspace', zh: '工作空间' }),
         value: options.managedWorkspace.statusWorkspaceLine,
       });
     }
@@ -137,7 +137,7 @@ export function statusFieldRows(options: StatusReportOptions): FieldRow[] {
       label: t({ en: 'Permissions', zh: '权限' }),
       value: t(PERMISSION_MODE_DISPLAY_NAMES[permission]),
     },
-    { label: t({ en: 'Plan mode', zh: 'Plan 模式' }), value: switchLabel(planMode) },
+    { label: t({ en: 'Plan mode', zh: '计划模式' }), value: switchLabel(planMode) },
   );
   if (options.towerAvailable) {
     rows.push({ label: t({ en: 'Tower mode', zh: 'Tower 模式' }), value: switchLabel(towerMode) });

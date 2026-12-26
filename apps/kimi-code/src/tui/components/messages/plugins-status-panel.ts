@@ -74,14 +74,14 @@ export function pluginsListParts(input: PluginsListPanelInput): readonly PanelPa
       plugin.mcpServerCount > 0
         ? t({
             en: ` | ${plugin.enabledMcpServerCount}/${plugin.mcpServerCount} mcp`,
-            zh: ` | MCP server：已启用 ${plugin.enabledMcpServerCount}/${plugin.mcpServerCount}`,
+            zh: ` | MCP 服务器：已启用 ${plugin.enabledMcpServerCount}/${plugin.mcpServerCount}`,
           })
         : '';
     const backendLabel =
       plugin.hasBackend === true ? t({ en: ' | backend', zh: ' | 有后端' }) : '';
     lines.push([
       '  ',
-      muted(t({ en: 'skills: ', zh: 'Skill 数量：' })),
+      muted(t({ en: 'skills: ', zh: '技能数量：' })),
       value(String(plugin.skillCount)),
       muted(mcp),
       muted(backendLabel),
@@ -196,7 +196,7 @@ export function pluginsInfoParts(input: PluginsInfoPanelInput): readonly PanelPa
   }
   if (info.manifest?.skillInstructions !== undefined) {
     lines.push([
-      muted(t({ en: 'Skill instructions: ', zh: 'Skill 附带说明：' })),
+      muted(t({ en: 'Skill instructions: ', zh: '技能附带说明：' })),
       value(t({ en: 'present', zh: '有' })),
     ]);
   }
@@ -205,7 +205,7 @@ export function pluginsInfoParts(input: PluginsInfoPanelInput): readonly PanelPa
     value(
       t({
         en: `Skills (${info.manifest?.skills?.length ?? 0}):`,
-        zh: `Skill（${info.manifest?.skills?.length ?? 0} 个）：`,
+        zh: `技能（${info.manifest?.skills?.length ?? 0} 个）：`,
       }),
     ),
   ]);
@@ -231,7 +231,7 @@ export function pluginsInfoParts(input: PluginsInfoPanelInput): readonly PanelPa
       value(
         t({
           en: `MCP servers (${info.enabledMcpServerCount}/${info.mcpServerCount} enabled):`,
-          zh: `MCP server（已启用 ${info.enabledMcpServerCount}/${info.mcpServerCount}）：`,
+          zh: `MCP 服务器（已启用 ${info.enabledMcpServerCount}/${info.mcpServerCount}）：`,
         }),
       ),
     ]);
@@ -240,7 +240,7 @@ export function pluginsInfoParts(input: PluginsInfoPanelInput): readonly PanelPa
         info.managed === true
           ? t({
               en: '  Managed by your organization; MCP servers cannot be toggled.',
-              zh: '  由你的组织管理，不能启用或停用 MCP server。',
+              zh: '  由你的组织管理，不能启用或停用 MCP 服务器。',
             })
           : t({
               en: `  Enabled by default; disable with /plugins mcp disable ${info.id} <server>.`,

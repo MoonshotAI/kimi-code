@@ -808,7 +808,7 @@ describe('managed workspace state sync', () => {
       }).statusWorkspaceLine;
 
     expect(statusLine('personal', 'Alice · Personal workspace')).toBe('Alice · 个人空间');
-    expect(statusLine('business', 'Alice · Not set')).toBe('Alice · 未命名');
+    expect(statusLine('business', 'Alice · Not set')).toBe('Alice · 未设置');
   });
 
   it('preserves lastBusinessWorkspaceName across handleBusinessMembershipRevoked and clears it on reset or logout', async () => {

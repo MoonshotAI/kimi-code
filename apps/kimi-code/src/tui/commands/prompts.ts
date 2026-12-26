@@ -111,7 +111,7 @@ const feedbackAttachmentOptions = (): readonly ChoiceOption[] => [
     label: t({ en: 'Session logs + project code', zh: '会话日志和项目代码' }),
     description: t({
       en: 'Also upload source files from this workspace to help reproduce the issue. Secrets, dependencies, and build outputs are excluded.',
-      zh: '同时上传工作空间中的源代码，帮助复现问题。不包含密钥、依赖和构建产物。',
+      zh: '同时上传当前项目的源代码，帮助复现问题。不包含密钥、依赖和构建产物。',
     }),
     descriptionTone: 'warning',
   },
@@ -352,7 +352,7 @@ export function promptBaseUrl(host: SlashCommandHost, platformName: string): Pro
       [
         t({
           en: 'The catalog declares no endpoint for this provider — enter its base URL.',
-          zh: '模型目录没有提供这个供应商的地址，请输入它的 base URL。',
+          zh: '模型目录没有提供这个供应商的地址，请输入它的 Base URL。',
         }),
       ],
       (result: ApiKeyInputResult) => {
@@ -362,10 +362,10 @@ export function promptBaseUrl(host: SlashCommandHost, platformName: string): Pro
       {
         title: t({
           en: `Enter base URL for ${platformName}`,
-          zh: `输入 ${platformName} 的 base URL`,
+          zh: `输入 ${platformName} 的 Base URL`,
         }),
         mask: false,
-        emptyHint: t({ en: 'Base URL cannot be empty.', zh: 'base URL 不能为空。' }),
+        emptyHint: t({ en: 'Base URL cannot be empty.', zh: 'Base URL 不能为空。' }),
       },
     );
     host.mountEditorReplacement(dialog);

@@ -85,7 +85,7 @@ export const ALL_TIPS: readonly ToolbarTip[] = [
   {
     text: {
       en: '/auto when you want Kimi to handle approvals and keep going; only plans in Plan mode wait for you',
-      zh: '/auto 让 Kimi 自动处理审批、一直做下去，只有 Plan 模式下的计划会等你审阅',
+      zh: '/auto 让 Kimi 自动处理审批、一直做下去，只有计划模式下的计划会等你审阅',
     },
   },
   {
@@ -112,7 +112,7 @@ export const ALL_TIPS: readonly ToolbarTip[] = [
   {
     text: {
       en: 'shift-tab to Plan mode to review the approach before Kimi edits files.',
-      zh: 'shift-tab 进入 Plan 模式，在 Kimi 修改文件前先审阅方案。',
+      zh: 'shift-tab 进入计划模式，在 Kimi 修改文件前先审阅方案。',
     },
     priority: 2,
   },

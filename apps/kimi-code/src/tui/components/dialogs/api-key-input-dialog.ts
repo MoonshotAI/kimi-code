@@ -67,11 +67,11 @@ export class ApiKeyInputDialogComponent extends SingleFieldCardDialog {
     this.onDone = onDone;
     this.title =
       options?.title ??
-      t({ en: `Enter API key for ${platformName}`, zh: `输入 ${platformName} 的 API 密钥` });
+      t({ en: `Enter API key for ${platformName}`, zh: `输入 ${platformName} 的 API Key` });
     this.subtitleLines = subtitleLines;
     this.mask = options?.mask ?? true;
     this.emptyHint =
-      options?.emptyHint ?? t({ en: 'API key cannot be empty.', zh: 'API 密钥不能为空。' });
+      options?.emptyHint ?? t({ en: 'API key cannot be empty.', zh: 'API Key 不能为空。' });
   }
 
   protected override cardTitle(): string {

@@ -385,7 +385,7 @@ async function handleCatalogProviderAdd(host: SlashCommandHost): Promise<void> {
         host.showError(
           t({
             en: `Base URL contains an env placeholder or is empty. Enter the resolved URL instead.`,
-            zh: `base URL 为空或包含环境变量占位符，请输入实际地址。`,
+            zh: `Base URL 为空或包含环境变量占位符，请输入实际地址。`,
           }),
         );
       }

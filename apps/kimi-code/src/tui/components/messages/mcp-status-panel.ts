@@ -101,14 +101,14 @@ export function mcpStatusReportParts(options: McpStatusReportOptions): PanelPart
   const value = (text: string): PanelPart => ({ text, tone: 'text' });
   const error = (text: string): PanelPart => ({ text, tone: 'error' });
 
-  const lines: PanelPart[][] = [[accent(t({ en: 'Servers', zh: 'Server 列表' }))]];
+  const lines: PanelPart[][] = [[accent(t({ en: 'Servers', zh: 'MCP 服务器' }))]];
 
   if (servers.length === 0) {
     lines.push([
       muted(
         t({
           en: '  No MCP servers configured. Run /mcp-config to add one.',
-          zh: '  还没有配置 MCP server。运行 /mcp-config 添加。',
+          zh: '  还没有配置 MCP 服务器。运行 /mcp-config 添加。',
         }),
       ),
     ]);

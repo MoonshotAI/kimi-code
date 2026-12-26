@@ -86,7 +86,7 @@ const INSTALL_TRUST_TRUST = 'trust';
 const ELLIPSIS = '…';
 const NO_MCP_SERVERS: LocalizedText = {
   en: 'No MCP servers declared.',
-  zh: '这个插件没有 MCP server。',
+  zh: '这个插件没有 MCP 服务器。',
 };
 const PARTNERS_NOTE: LocalizedText = {
   en: 'Third-party plugins from our partners.',
@@ -250,7 +250,7 @@ export class PluginMcpSelectorComponent extends ElementDialog<McpSelectorElement
   private title(): string {
     return t({
       en: `MCP servers · ${this.opts.info.displayName}`,
-      zh: `${this.opts.info.displayName} 的 MCP server`,
+      zh: `${this.opts.info.displayName} 的 MCP 服务器`,
     });
   }
 
@@ -270,7 +270,7 @@ export class PluginMcpSelectorComponent extends ElementDialog<McpSelectorElement
     const { info } = this.opts;
     return t({
       en: `MCP servers (${info.enabledMcpServerCount}/${info.mcpServerCount} enabled)`,
-      zh: `MCP server（已启用 ${info.enabledMcpServerCount}/${info.mcpServerCount}）`,
+      zh: `MCP 服务器（已启用 ${info.enabledMcpServerCount}/${info.mcpServerCount}）`,
     });
   }
 
@@ -416,7 +416,7 @@ const THIRD_PARTY_PLUGIN_TRUST_NOTICE: LocalizedText = {
     '⚠️ This is a third-party plugin that Kimi has not reviewed. It can bundle MCP servers, ' +
     'skills, or files that run code and access your workspace. Install it only if you ' +
     'trust the source.',
-  zh: '⚠️ 这是第三方插件，未经 Kimi 审核。它可能带有 MCP server、Skill 或其他文件，能运行代码并访问你的工作空间。只在信任来源时安装。',
+  zh: '⚠️ 这是第三方插件，未经 Kimi 审核。它可能带有 MCP 服务器、技能或其他文件，能运行代码并访问你的项目。只在信任来源时安装。',
 };
 
 const MEMBERSHIP_CREDITS_INSTALL_NOTICE: LocalizedText = {
@@ -523,7 +523,7 @@ function overviewPluginDescription(plugin: PluginSummary): string {
     plugin.state === 'ok' ? '' : t({ en: ` · state ${plugin.state}`, zh: ' · 加载出错' });
   const skills = t({
     en: `${plugin.skillCount} skill${plugin.skillCount === 1 ? '' : 's'}`,
-    zh: `${plugin.skillCount} 个 Skill`,
+    zh: `${plugin.skillCount} 个技能`,
   });
   const mcp =
     plugin.mcpServerCount > 0
