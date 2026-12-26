@@ -727,6 +727,22 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     }
   }
 
+  function keepNewerPaging(
+    mapped: SessionGroupsMapping,
+    emptyListCursors: SessionGroupsMapping['cursors'] | undefined,
+  ): SessionGroupsMapping {
+    if (emptyListCursors === undefined) return mapped;
+    const kept = { ...mapped, hasMore: { ...mapped.hasMore }, cursors: { ...mapped.cursors } };
+    const { workspaces, sessionsHasMoreByWorkspace, sessionsCursorByWorkspace } = workspacesStore();
+    for (const { id } of workspaces) {
+      const cursor = sessionsCursorByWorkspace[id];
+      if (cursor === emptyListCursors[id]) continue;
+      kept.cursors[id] = cursor;
+      kept.hasMore[id] = sessionsHasMoreByWorkspace[id] ?? true;
+    }
+    return kept;
+  }
+
   async function loadInitialSessionsByWorkspace(
     fired: FiredSessionGroupPage,
     onError?: (error: unknown) => void,
@@ -751,10 +767,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     }
     const complete = firstPage.nextPageToken === null;
     const mapped = mapSessionGroups(firstPage.groups, complete);
-    workspacesStore().commitSessionGroupPagination(
-      mapped,
-      fired.emptyListCursors === undefined ? undefined : { cursors: fired.emptyListCursors },
-    );
+    workspacesStore().commitSessionGroupPagination(keepNewerPaging(mapped, fired.emptyListCursors));
     sessionsFullyLoaded.value = false;
     pendingLiveHydrateIds.push(...mapped.liveIds);
     const followupOptions = backgroundReadOptions({ signal: fired.signal });

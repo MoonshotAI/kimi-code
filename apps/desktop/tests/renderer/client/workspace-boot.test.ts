@@ -596,6 +596,17 @@ describe('workspace boot cancellation', () => {
     expect(api.getSession.mock.calls.map(([id]) => id)).toEqual(['other']);
   });
 
+  it('does not re-read a session whose last change came before the list was requested', async () => {
+    connectionStore().noteSessionEvent('recent');
+    api.listSessionGroups.mockResolvedValue(page(['recent']));
+    const { boot } = setup();
+
+    await boot.load();
+
+    expect(sessionsStore().activeSessionId).toBe('recent');
+    expect(api.getSession).not.toHaveBeenCalled();
+  });
+
   it('opens the first conversation without waiting to re-read a session that changed after the list was read', async () => {
     const models = deferred<void>();
     api.listSessionGroups.mockResolvedValue(page(['recent']));
