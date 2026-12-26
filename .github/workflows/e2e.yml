@@ -1448,6 +1448,7 @@ jobs:
           test "$COVERAGE_BATCH" = 'done'
           node scripts/e2e-code-coverage.mjs verify --lines "$RUNNER_TEMP/e2e-code-coverage-lines/lines.json"
       - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && env.COVERAGE_BATCH == 'done' }}
         with:
           name: e2e-code-coverage-lines-${{ matrix.id }}
           path: ${{ runner.temp }}/e2e-code-coverage-lines/lines.json
@@ -1456,6 +1457,9 @@ jobs:
 
   code-coverage-report:
     name: E2E code coverage report
+    permissions:
+      contents: read
+      actions: read
     needs: [gate, code-coverage, unit-coverage]
     if: ${{ !cancelled() && needs.gate.outputs.nightly == 'true' }}
     runs-on: ubuntu-latest
@@ -1467,6 +1471,18 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
+      - name: Identify the latest attempt of each coverage job on a rerun
+        if: github.run_attempt != '1'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if producers=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" \
+            --jq '.jobs[] | select(.name | startswith("E2E code coverage (")) | {name, run_attempt}' | jq -sc .); then
+            echo "COVERAGE_PRODUCERS=$producers" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Could not verify earlier coverage jobs. Only using this attempt."
+          fi
       - name: Download the lines each coverage job ran
         continue-on-error: true
         uses: actions/download-artifact@v8

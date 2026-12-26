@@ -20,7 +20,7 @@ function workspace(t) {
   return dir;
 }
 
-function put(dir, name, ran, failed = 0) {
+function put(dir, name, ran, failed = 0, extra = {}) {
   const match = /^(.*)-checkpoint-(\d+)-(\d+)-(\d+)-of-(\d+)$/.exec(name);
   const progress = match ? {
     job: match[1], run: match[2], attempt: match[3], completed: Number(match[4]), total: Number(match[5]), commit: env.GITHUB_SHA,
@@ -28,14 +28,15 @@ function put(dir, name, ran, failed = 0) {
   const folder = join(dir, 'e2e-code-coverage-lines-' + name);
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, 'lines.json'), JSON.stringify({
-    schema: 1, processes: ran, tests: { ran, failed }, unreadable: 0, runsWithoutResults: 0, files: {}, progress,
+    schema: 1, processes: ran, tests: { ran, failed }, unreadable: 0, runsWithoutResults: 0, files: {}, progress, ...extra,
   }));
+  return join(folder, 'lines.json');
 }
 
-function report(dir, jobs = 'web-1,acp') {
+function report(dir, jobs = 'web-1,acp', producers = []) {
   const result = spawnSync(process.execPath, [script, 'report', '--jobs', jobs, '--e2e', dir,
     '--metrics-out', join(dir, 'metrics.json'), '--list-out', join(dir, 'classes.tsv'), '--lines-out', join(dir, 'out.json')],
-    { encoding: 'utf8', env });
+    { encoding: 'utf8', env: { ...env, COVERAGE_PRODUCERS: JSON.stringify(producers) } });
   assert.equal(result.status, 0, result.stderr);
   const lines = JSON.parse(readFileSync(join(dir, 'out.json'), 'utf8'));
   const metrics = JSON.parse(readFileSync(join(dir, 'metrics.json'), 'utf8')).metrics;
@@ -88,6 +89,50 @@ const matrix = coverage.strategy.matrix.include;
 const plan = coverage.steps.find(step => step.name === 'Plan the coverage batches');
 const verify = coverage.steps.find(step => step.name === 'Verify the complete coverage job');
 
+await test('selective reruns keep untouched producers and exclude stale finals even before the first new batch', t => {
+  const dir = workspace(t);
+  const names = matrix.map(row => row.id).join(',');
+  const producers = matrix.map(row => ({ name: coverage.name.replace('${{ matrix.name }}', row.name), run_attempt: 1 }));
+  for (const { id } of matrix) {
+    const progress = { job: id, run: env.GITHUB_RUN_ID, commit: env.GITHUB_SHA, attempt: '1', completed: 4, total: 4 };
+    put(dir, id, 4, 1, { progress });
+  }
+  assert.deepEqual(report(dir, names, producers).lines.tests, { ran: matrix.length * 4, failed: matrix.length });
+  producers.unshift({ name: 'E2E code coverage (Web 1/4)', run_attempt: 2 });
+  put(dir, 'web-1-checkpoint-817-1-3-of-4', 3);
+  const noBatch = report(dir, names, producers);
+  assert.equal(noBatch.count('jobs_missing'), 1);
+  assert.deepEqual(noBatch.lines.tests, { ran: (matrix.length - 1) * 4, failed: matrix.length - 1 });
+  put(dir, 'web-1-checkpoint-817-2-1-of-4', 2, 2);
+  const partial = report(dir, names, producers);
+  assert.equal(partial.count('jobs_partial'), 1);
+  assert.deepEqual(partial.lines.tests, { ran: matrix.length * 4 - 2, failed: matrix.length + 1 });
+});
+
+await test('a checkpoint without V8 still preserves failed tests while reporting missing coverage', t => {
+  const dir = workspace(t);
+  put(dir, 'web-1-checkpoint-817-2-1-of-4', 2, 2, { processes: 0, unreadable: 1 });
+  put(dir, 'acp', 1);
+  const { lines, count } = report(dir);
+  assert.deepEqual(lines.tests, { ran: 3, failed: 2 });
+  assert.equal(lines.processes, 1);
+  assert.equal(lines.unreadable, 1);
+  assert.equal(count('jobs_missing'), 1);
+  assert.equal(count('jobs_partial'), 1);
+  assert.equal(lines.partial[0].completed, 1);
+});
+
+await test('a lone download at the root counts only for its stamped job', t => {
+  const dir = workspace(t);
+  const path = put(workspace(t), 'web-1-checkpoint-817-2-1-of-4', 80, 2);
+  copyFileSync(path, join(dir, 'lines.json'));
+  const { lines, count } = report(dir);
+  assert.equal(count('jobs_missing'), 2);
+  assert.equal(count('jobs_partial'), 1);
+  assert.deepEqual(lines.tests, { ran: 80, failed: 2 });
+  assert.deepEqual(lines.partial.map(p => p.job), ['web-1']);
+});
+
 await test('allocates enough batch steps for every runner, including both shards of each variant', () => {
   assert.equal(select([actionPath + '/action.yml']).drivers, true);
   const size = row => row.last - row.first + 1 + (row.variants?.split(' ').length ?? 0) * 2;
@@ -97,10 +142,16 @@ await test('allocates enough batch steps for every runner, including both shards
     assert.equal(batch.with.job, '${{ matrix.id }}');
   }
   assert.equal(coverage.steps.at(-2), verify);
+  assert.equal(coverage.steps.at(-1).if, "${{ !cancelled() && env.COVERAGE_BATCH == 'done' }}");
   assert.equal(coverage.steps.at(-1).with.name, 'e2e-code-coverage-lines-${{ matrix.id }}');
   assert.equal(action.runs.steps[1]['continue-on-error'], true);
   assert.equal(action.runs.steps[1].with.name, 'e2e-code-coverage-lines-${{ inputs.job }}-checkpoint-${{ steps.reduce.outputs.checkpoint }}');
   assert.ok(jobs['code-coverage-report'].steps.some(step => step.with?.pattern === 'e2e-code-coverage-lines-*'));
+  const reporting = jobs['code-coverage-report'];
+  assert.equal(reporting.permissions.actions, 'read');
+  const producers = reporting.steps.find(step => step.run?.includes('COVERAGE_PRODUCERS='));
+  assert.equal(producers.if, "github.run_attempt != '1'");
+  assert.match(producers.run, /gh api --paginate .*jobs\?filter=all/);
 });
 
 function shell(dir, command, extra = {}) {

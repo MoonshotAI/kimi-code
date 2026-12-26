@@ -330,7 +330,8 @@ function classOf(unitRan, e2eRan) {
 export function codeCoverageReport({ jobs, unitSummary, root, commit }) {
   const e2e = jobs.filter((job) => job.data !== undefined).reduce((merged, job) => mergeLines(merged, job.data), emptyLines());
   const missing = jobs.filter((job) => !(job.data?.processes > 0)).map((job) => job.name);
-  const partial = jobs.filter(job => job.partial && job.data?.processes > 0).map(job => job.partial);
+  const partial = jobs.filter(job => job.partial).map(job => job.partial);
+  const incomplete = jobs.filter(job => job.partial || !(job.data?.processes > 0));
   const unit = unitSummary === undefined ? undefined : new Map(coverageFiles(unitSummary, root).map((entry) => [entry.file, entry]));
   const collected = [...e2e.files].filter(([file]) => !NOT_COLLECTED.test(file));
   const lines = collected.reduce((sum, [, entry]) => sum + entry.lines.size, 0);
@@ -355,7 +356,7 @@ export function codeCoverageReport({ jobs, unitSummary, root, commit }) {
     metric('e2e.code_coverage.tests_failed', e2e.tests.failed, 'tests', 'count'),
     metric('e2e.code_coverage.processes', e2e.processes, 'processes', 'count'),
     metric('e2e.code_coverage.unreadable_processes', e2e.unreadable, 'processes', 'count'),
-    metric('e2e.code_coverage.jobs_missing', missing.length + partial.length, 'jobs', 'count'),
+    metric('e2e.code_coverage.jobs_missing', incomplete.length, 'jobs', 'count'),
     ...(partial.length ? [metric('e2e.code_coverage.jobs_partial', partial.length, 'jobs', 'count')] : []),
     metric('e2e.code_coverage.loaded_files', collected.length, 'files', 'count'),
     ...(lines === 0 ? [] : [metric('e2e.code_coverage.loaded_lines', executed / lines, 'ratio', 'ratio')]),
@@ -445,11 +446,11 @@ function readSourceFrom(root) {
   };
 }
 
-function batchStamp(job, completed, total) {
+function batchStamp(job, completed, total, attempt = process.env.GITHUB_RUN_ATTEMPT) {
   if (!job || !Number.isSafeInteger(completed) || !Number.isSafeInteger(total) || completed < 1 || completed > total) {
     throw new Error('Invalid coverage batch position');
   }
-  const { GITHUB_RUN_ID: run, GITHUB_RUN_ATTEMPT: attempt, GITHUB_SHA: commit } = process.env;
+  const { GITHUB_RUN_ID: run, GITHUB_SHA: commit } = process.env;
   if (!run || !attempt || !commit) throw new Error('Missing coverage run identity');
   return { job, run, attempt, commit, completed, total };
 }
@@ -496,46 +497,52 @@ function verifyCommand(args) {
   console.log(`${values.lines}: ${data.processes} product processes wrote coverage.`);
 }
 
-function readCoverageFile(path, name, expected) {
-  const document = JSON.parse(readFileSync(path, 'utf8'));
-  const { progress } = document;
-  if (expected && !matchesBatch(progress, expected)) throw new Error('checkpoint identity mismatch');
-  if (!expected && progress && !matchesBatch(progress, batchStamp(name, progress.total, progress.total))) {
-    throw new Error('unexpected run, attempt or final batch');
+function producerAttempts() {
+  const attempts = new Map();
+  for (const { name, run_attempt: attempt } of JSON.parse(process.env.COVERAGE_PRODUCERS || '[]')) {
+    const match = /^E2E code coverage \((\w+)(?: (\d+)\/\d+)?\)$/.exec(name);
+    if (!match || !Number.isSafeInteger(attempt) || attempt < 1 || attempt > Number(process.env.GITHUB_RUN_ATTEMPT)) continue;
+    const id = match[1].toLowerCase() + (match[2] ? '-' + match[2] : '');
+    attempts.set(id, Math.max(attempt, attempts.get(id) ?? 0));
   }
-  const data = readLinesDocument(document);
-  const counters = [data.processes, data.unreadable, data.tests.ran, data.tests.failed, data.runsWithoutResults];
-  if (counters.some(value => !Number.isSafeInteger(value) || value < 0) || data.tests.ran < data.tests.failed) {
-    throw new Error('invalid coverage counts');
-  }
-  return data;
+  return attempts;
 }
 
-function readJob(dir, name, entries) {
+function readJob(dir, name, entries, attempt) {
   const prefix = LINES_ARTIFACT_PREFIX + name;
-  const path = join(dir, prefix, 'lines.json');
-  if (existsSync(path)) {
-    try {
-      return { name, data: readCoverageFile(path, name) };
-    } catch (error) {
-      console.warn(`Ignoring unusable final coverage for ${name}: ${error.message}`);
-    }
-  }
-
-  const start = `${prefix}-checkpoint-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}-`;
-  const checkpoints = entries.flatMap(entry => {
+  const start = `${prefix}-checkpoint-${process.env.GITHUB_RUN_ID}-${attempt}-`;
+  const candidates = entries.flatMap(entry => {
+    if (entry === prefix) return [{ entry, rank: Infinity }];
+    if (entry === 'lines.json' && entries.length === 1) return [{ entry, rank: 0 }];
     if (!entry.startsWith(start)) return [];
     const parts = /^([1-9]\d*)-of-([1-9]\d*)$/.exec(entry.slice(start.length));
     if (!parts || Number(parts[1]) >= Number(parts[2])) return [];
-    return [{ entry, completed: Number(parts[1]), total: Number(parts[2]) }];
+    return [{ entry, rank: Number(parts[1]) }];
   });
-  for (const { entry, completed, total } of checkpoints.sort((a, b) => b.completed - a.completed)) {
+  for (const { entry } of candidates.sort((a, b) => b.rank - a.rank)) {
     try {
-      const partial = batchStamp(name, completed, total);
-      const data = readCoverageFile(join(dir, entry, 'lines.json'), name, partial);
-      if (data.processes > 0) return { name, data, partial };
+      const single = entry === 'lines.json';
+      const path = single ? join(dir, entry) : join(dir, entry, 'lines.json');
+      const document = JSON.parse(readFileSync(path, 'utf8'));
+      const { progress } = document;
+      if (single && progress?.job !== name) continue;
+      let partial;
+      const legacyFinal = entry === prefix && progress === undefined;
+      if (!legacyFinal) {
+        const stamp = batchStamp(name, progress?.completed, progress?.total, attempt);
+        if (!matchesBatch(progress, stamp)) throw new Error('coverage identity mismatch');
+        if (stamp.completed < stamp.total) partial = stamp;
+        const expected = partial ? `${start}${stamp.completed}-of-${stamp.total}` : prefix;
+        if (!single && entry !== expected) throw new Error('unexpected coverage batch position');
+      }
+      const data = readLinesDocument(document);
+      const counters = [data.processes, data.unreadable, data.tests.ran, data.tests.failed, data.runsWithoutResults];
+      if (counters.some(value => !Number.isSafeInteger(value) || value < 0) || data.tests.ran < data.tests.failed) {
+        throw new Error('invalid coverage counts');
+      }
+      return { name, data, partial };
     } catch (error) {
-      console.warn(`Ignoring unusable coverage checkpoint ${entry}: ${error.message}`);
+      console.warn(`Ignoring unusable coverage artifact ${entry}: ${error.message}`);
     }
   }
   return { name };
@@ -558,7 +565,9 @@ function reportCommand(args) {
     throw new Error('report needs --e2e, --jobs, --metrics-out, --list-out and --lines-out');
   }
   const entries = existsSync(values.e2e) ? readdirSync(values.e2e) : [];
-  const jobs = [...new Set(values.jobs.split(','))].map(name => readJob(values.e2e, name, entries));
+  const attempts = producerAttempts();
+  const jobs = [...new Set(values.jobs.split(','))].map(name =>
+    readJob(values.e2e, name, entries, attempts.get(name)?.toString() ?? process.env.GITHUB_RUN_ATTEMPT));
   const unitPath = values['unit-summary'];
   const unitSummary = unitPath !== undefined && existsSync(unitPath) ? JSON.parse(readFileSync(unitPath, 'utf8')) : undefined;
   const report = codeCoverageReport({ jobs, unitSummary, root: resolve(values.root), commit: process.env.GITHUB_SHA ?? '' });
