@@ -34,6 +34,19 @@ export function promptDisplayTextFromContentParts(parts: readonly ContentPart[])
   return texts.join('\n');
 }
 
+/** Tells a long path from a key that happens to contain slashes: folder names are made of short words, keys are not. */
+function isFilePath(run: string, after: string): boolean {
+  const names = run.split('/');
+  if (names.length === 1 || /[+=]/.test(run)) return false;
+  const hasExtension = /^\.[A-Za-z]{1,5}\b/.test(after);
+  return names.every((name) => (hasExtension && name.length < 20) || name.split(/[_-]/).every(isWord));
+}
+
+function isWord(text: string): boolean {
+  if (text.length >= 30) return false;
+  return /^[A-Z]?[a-z]*(?:[A-Z][a-z]+)*\d{0,2}$/.test(text) || (text.length < 20 && /^[a-z0-9]*$/.test(text));
+}
+
 export function promptMetadataTextFromText(text: string): string | undefined {
   const sanitized = text
     .replaceAll(
@@ -46,7 +59,8 @@ export function promptMetadataTextFromText(text: string): string | undefined {
       '$1=[redacted]',
     )
     .replaceAll(/\bsk-[A-Za-z0-9_-]{12,}\b/g, '[redacted]')
-    .replaceAll(/\b[A-Za-z0-9][A-Za-z0-9+/=_-]{39,}\b/g, '[redacted]')
+    .replaceAll(/\b[A-Za-z0-9][A-Za-z0-9+/=_-]{39,}\b/g, (run, offset: number, whole: string) =>
+      isFilePath(run, whole.slice(offset + run.length)) ? run : '[redacted]')
     .replaceAll(/\p{Cc}+/gu, ' ')
     .replaceAll(/\s+/g, ' ')
     .trim();

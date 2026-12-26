@@ -15,6 +15,29 @@ describe('promptMetadataTextFromContentParts', () => {
     expect(promptMetadataTextFromContentParts([{ type: 'text', text: '<browser_capture>internal evidence</browser_capture>' }], [{ display_text: 'Save button · Rename it\npassword=example-secret' }])).toBe('Save button · Rename it password=[redacted]');
   });
 
+  it.each([
+    'packages/agent-core-v2/src/agent/tools/os/read/readTool.ts',
+    'src/components/settings/AccountPreferencesPanel.tsx',
+    'packages/agent-core-v2/src/features/interaction/tools',
+    '/Users/alice/Developer/my-project/packages/web-client/src',
+    'src/features/useACPSession/ReconnectBannerContainer.test.tsx',
+  ])('keeps the long path %s', (path) => {
+    expect(promptMetadataTextFromContentParts([{ type: 'text', text: `Look at ${path} please` }])).toBe(`Look at ${path} please`);
+  });
+
+  it.each([
+    'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+    'aB3dE5fG7hI9/jK1lM3nO5pQ7+rS9tU1vW3xY5zA7bC9dE1f',
+    'https://hooks.example.com/services/T00000000/B00000000/aZ3kQ9xW2mN7pL5vR8tY1cH4',
+    'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef',
+    'build/deadbeefdeadbeefdeadbeefdeadbeefdeadbeef',
+    'uploads/wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY/photo.png',
+  ])('still hides the long token in %s', (text) => {
+    const shown = promptMetadataTextFromContentParts([{ type: 'text', text: `Use ${text} now` }]);
+    expect(shown).toContain('[redacted]');
+    expect(shown).not.toContain(text.split('/').at(-1) === 'photo.png' ? 'wJalr' : text.split('/').at(-1));
+  });
+
   it('joins complete display records in order and does not drop an input with missing metadata', () => {
     const parts = [{ type: 'text' as const, text: 'complete fallback' }];
     expect(promptMetadataTextFromContentParts(parts, [{ display_text: 'one' }, { display_text: 'two' }])).toBe('one two');
