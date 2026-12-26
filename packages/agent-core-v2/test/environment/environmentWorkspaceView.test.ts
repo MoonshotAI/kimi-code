@@ -33,7 +33,7 @@ describe('EnvironmentWorkspaceView', () => {
       ready: Promise.resolve(),
     }, undefined, undefined);
     const view = new EnvironmentWorkspaceView(local, { workDir: 'C:\\workspace', additionalDirs: [] });
-    expect(view.resolve('/c/workspace/file.txt').replaceAll('\\', '/')).toBe('C:/workspace/file.txt');
+    expect(view.resolve('/c/workspace/file.txt')).toBe('C:\\workspace\\file.txt');
   });
 
   it('keeps heterogeneous provider mappings and allowlists isolated', () => {
