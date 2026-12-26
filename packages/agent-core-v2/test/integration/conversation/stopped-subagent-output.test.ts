@@ -11,7 +11,7 @@ import { execEnvServices, MOCK_PROVIDER, permissionModeServices, testkitAgentFix
 const test = base.extend<ModelFixtures>(modelFixtures());
 const finding = 'The parser revisits line 37.';
 
-async function stopInvestigation(model: ModelFixtures['model'], background: boolean) {
+async function stopInvestigation(model: ModelFixtures['model'], background: boolean, text = finding) {
   const started = deferred();
   const stopping = deferred();
   const exit = deferred<number>();
@@ -47,7 +47,7 @@ async function stopInvestigation(model: ModelFixtures['model'], background: bool
         run_in_background: background,
       }));
       if (background) model.script(say('Investigating.'), say('Stopped.'));
-      model.lane('subagent').script(reply(say(finding), bash('run-tests')));
+      model.lane('subagent').script(reply(say(text), bash('run-tests')));
       await agent.rpc.prompt({ input: [{ type: 'text', text: 'Investigate the parser.' }] });
       await started.promise;
       if (background) await agent.untilTurnEnd();
@@ -98,4 +98,16 @@ test('a stopped background subagent keeps its finding in TaskOutput and after re
   expect(parent.split(finding)).toHaveLength(2);
   expect(persisted).toContain('[partial output]');
   expect(persisted.split(finding)).toHaveLength(2);
+});
+
+test('the parent sees that a long excerpt from a stopped background subagent is unverified', async ({ model }) => {
+  const text = '检查日志中的文件引用。\n'.repeat(1200) + finding;
+  const { parent, persisted } = await stopInvestigation(model, true, text);
+  expect(persisted).toContain(text);
+  expect(parent).toContain('bytes omitted');
+  expect(parent).toContain('output_path:');
+  expect(parent).toContain(finding);
+  expect(parent).toContain('[partial output]');
+  expect(parent).toContain('incomplete and unverified');
+  expect(parent).not.toContain('[old_output]');
 });
