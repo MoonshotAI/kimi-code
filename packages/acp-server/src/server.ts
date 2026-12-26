@@ -46,7 +46,7 @@ import type {
   SessionHandle,
   SessionSummary,
 } from '@moonshot-ai/klient';
-import { ErrorCodes, isError2, type ContextMessage, type IEventBus, type ISessionMediaStore, type TodoItem, type VisibilityClientKind } from '@moonshot-ai/agent-core-v2';
+import { ErrorCodes, isError2, type ContextMessage, type IEventBus, type ISessionMediaStore, type SentPrompt, type TodoItem, type VisibilityClientKind } from '@moonshot-ai/agent-core-v2';
 import { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { RPCError } from '@moonshot-ai/klient';
 
@@ -106,6 +106,7 @@ export interface AcpServerOptions {
   readonly slashCommands?: SlashCommandsResolver;
   readonly agentProfile?: string;
   readonly engineChoices?: EngineChoices;
+  readonly sentPrompts?: (sessionId: string) => readonly SentPrompt[];
   readonly undoTurns?: (sessionId: string, turns: number) => Promise<readonly TodoItem[] | undefined>;
 }
 
@@ -133,6 +134,7 @@ export class AcpServer {
   ) => Promise<ReadonlyArray<AvailableCommand> | SlashCommandsSnapshot>;
   private readonly agentProfile: string | undefined;
   private readonly engineChoices: EngineChoices | undefined;
+  private readonly sentPrompts: AcpServerOptions['sentPrompts'];
   private readonly undoTurns: AcpServerOptions['undoTurns'];
   private readonly sessions = new Map<string, AcpSession>();
   private readonly lastStep = new Map<string, Promise<unknown>>();
@@ -156,6 +158,7 @@ export class AcpServer {
     this.closeOutdatedSession = opts.closeOutdatedSession;
     this.agentProfile = opts.agentProfile;
     this.engineChoices = opts.engineChoices;
+    this.sentPrompts = opts.sentPrompts;
     this.undoTurns = opts.undoTurns;
     const slashCommands = opts.slashCommands;
     this.resolveSlashCommands =
@@ -548,6 +551,7 @@ export class AcpServer {
       Boolean(this.clientCapabilities?.session?.notices),
       this.resolveTranscript,
       this.engineChoices,
+      this.sentPrompts,
       this.undoTurns,
     );
     await acpSession.init(() => this.resolveSessionMode?.(sessionId));

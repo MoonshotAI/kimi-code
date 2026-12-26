@@ -55,7 +55,7 @@ import { AcpServer, type AcpServerOptions, createAcpAgentApp } from './server';
 
 const ACP_CLIENT_KIND = 'acp' satisfies ClientKind;
 
-export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode' | 'resolvePolicyWarnings' | 'resolveTodos' | 'resolveMainAgentBus' | 'resolveMediaStore' | 'resolveTranscript' | 'closeOutdatedSession' | 'engineChoices' | 'undoTurns'> {
+export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode' | 'resolvePolicyWarnings' | 'resolveTodos' | 'resolveMainAgentBus' | 'resolveMediaStore' | 'resolveTranscript' | 'closeOutdatedSession' | 'engineChoices' | 'sentPrompts' | 'undoTurns'> {
   readonly homeDir?: string;
   readonly configPath?: string;
   readonly input?: NodeJS.ReadableStream;
@@ -139,6 +139,9 @@ export async function runAcpServerWithStream(
     slashCommands: opts.slashCommands,
     agentProfile: opts.agentProfile,
     engineChoices: engineChoices(core),
+    sentPrompts: (sessionId) =>
+      getLiveSessionById(core.accessor, sessionId)
+        ?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)?.accessor.get(IAgentConversationUndoService).sentPrompts() ?? [],
     undoTurns: async (sessionId, turns) => {
       const main = getLiveSessionById(core.accessor, sessionId)?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
       if (main === undefined) throw new Error('The session is not open.');

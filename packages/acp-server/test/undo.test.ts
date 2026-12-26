@@ -173,3 +173,41 @@ test('/undo is the command even when a skill has the same name', { timeout: 30_0
   await session.prompt('/skill:undo');
   expect(session.shownTexts().at(-1)).toBe('Reverted.');
 });
+
+for (const reopen of ['session/resume', 'session/load', 'session/fork', 'a restart'] as const) {
+  test(`/undo keeps the message before a blocked one after ${reopen}`, { timeout: 30_000 }, async ({ openEditor, model, testHome }) => {
+    const block = nodeShellCommand("let s='';process.stdin.on('data',(d)=>s+=d).on('end',()=>{if(s.includes('BLOCKME')){console.error('No.');process.exit(2)}})");
+    const config = { hooks: [{ event: 'UserPromptSubmit' as const, command: block }] };
+    const first = await openEditor({ config });
+    const session = await first.openSession();
+    model.script(say('One.'), say('Two.'), say('Three.'));
+    await session.prompt('First.');
+    await session.prompt('Precious.');
+    expect(await session.prompt('BLOCKME')).toMatchObject({ stopReason: 'refusal' });
+
+    let { client } = first;
+    if (reopen === 'a restart') {
+      await client.close();
+      ({ client } = await openEditor({ config }));
+    }
+    const params = { sessionId: session.id, cwd: testHome.workspace, mcpServers: [] };
+    const opened = await client.send(reopen === 'a restart' ? 'session/load' : reopen, params) as { sessionId?: string };
+    const sessionId = opened.sessionId ?? session.id;
+    const prompt = (text: string) => client.send('session/prompt', { sessionId, prompt: [{ type: 'text', text }] });
+
+    await prompt('/undo');
+    await prompt('Go on.');
+    expect(model.requests().at(-1)!.texts('user').join('\n')).toContain('Precious.');
+  });
+}
+
+test('the advice after a rejection still leads back to the first rejected message after a reload', { timeout: 30_000 }, async ({ openEditor, model, testHome }) => {
+  const { client, openSession } = await openEditor();
+  const session = await openSession();
+  const rejection = httpError(400, { message: HIGH_RISK });
+  model.script(say('Noted.'), rejection, rejection);
+  await session.prompt('First.');
+  await expect(session.prompt('Pasted note.')).rejects.toThrow('Send /undo to go back to before it.');
+  await client.send('session/load', { sessionId: session.id, cwd: testHome.workspace, mcpServers: [] });
+  await expect(session.prompt('Hello?')).rejects.toThrow('Send /undo 2 to go back to before it.');
+});
