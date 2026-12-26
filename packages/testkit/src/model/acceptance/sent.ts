@@ -1,4 +1,4 @@
-import type { ReplyStep, ToolCallSpec } from '#/model/types';
+import type { ProtocolName, ReplyStep, ToolCallSpec } from '#/model/types';
 
 export type ThinkingBlock =
   | { readonly type: 'thinking'; readonly thinking: string; readonly signature: string }
@@ -25,7 +25,7 @@ export class SentReplies {
   private readonly turns = new ReturnedValues<ReturnedTurn>();
   private readonly conversations = new ReturnedValues<Conversation>();
 
-  record(model: string | undefined, step: ReplyStep, callId: (callIndex: number, call: ToolCallSpec) => string, conversation?: Conversation): void {
+  record(protocol: ProtocolName, model: string | undefined, step: ReplyStep, callId: (callIndex: number, call: ToolCallSpec) => string, conversation?: Conversation): void {
     let callIndex = 0;
     const run: ThinkingBlock[] = [];
     const order: string[] = [];
@@ -44,7 +44,7 @@ export class SentReplies {
       }
       if (part.type !== 'call') continue;
       const id = callId(callIndex, part.call);
-      this.calls.set(model, id, part.call);
+      this.calls.set(model, id, protocol === 'openai' ? part.call : { ...part.call, extensions: undefined });
       this.reasoning.set(model, id, reasoning);
       callIds.push(id);
       order.push(`call ${id}`);

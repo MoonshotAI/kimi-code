@@ -531,6 +531,35 @@ describe('requests checked by meaning', () => {
     const image = (mimeType: string) => ({ inlineData: { mimeType, data: 'AAAA' } });
 
     it.each([
+      { extra_content: { google: { thought_signature: 'c2ln' } } },
+      { provider_specific_fields: { thought_signature: 'c2ln' } },
+    ])('requires the signature returned through OpenAI chat in %j when the same call resumes on Gemini', async (extensions) => {
+      const model = fakeModel();
+      const name = 'gemini-3-pro-preview';
+      model.script(call('Bash', {}, { id: 'f1', extensions }), say('done'));
+      const first = await post(model, '/v1/chat/completions', { model: name, tools: [chatTool('Bash', OBJECT)], messages: [{ role: 'user', content: 'look' }] });
+      expect(await first.json()).toMatchObject({ choices: [{ message: { tool_calls: [{ id: 'f1', ...extensions }] } }] });
+
+      const resume = (thoughtSignature?: string) => post(model, `/v1beta/models/${name}:generateContent`, {
+        tools,
+        contents: [ask, { role: 'model', parts: [{ ...calling.parts[0], thoughtSignature }] }, { role: 'user', parts: [response] }],
+      });
+      expect((await resume()).status).toBe(400);
+      expect((await resume('b3RoZXI=')).status).toBe(400);
+      expect((await resume('c2ln')).status).toBe(200);
+      expect(model.problems()).toEqual([expect.stringContaining('without a thoughtSignature'), expect.stringContaining('with another thoughtSignature')]);
+    });
+
+    it('ignores OpenAI extensions that the native Gemini reply never sent', async () => {
+      const model = fakeModel();
+      const path = '/v1beta/models/gemini-3-pro-preview:generateContent';
+      model.script(call('Bash', {}, { id: 'f1', extensions: { extra_content: { google: { thought_signature: 'c2ln' } } } }), say('done'));
+      await post(model, path, { tools, contents: [ask] });
+      expect((await post(model, path, { tools, contents: [ask, calling, { role: 'user', parts: [response] }] })).status).toBe(200);
+      model.verify();
+    });
+
+    it.each([
       ['a function call without a signature on Gemini 2.5', 'gemini-2.5-pro', [ask, calling, { role: 'user', parts: [response] }], 200, 0],
       ['a function call without a signature on Gemini 3', 'gemini-3-flash-preview', [ask, calling, { role: 'user', parts: [response] }], 400, 1],
       ['the documented placeholder signature', 'gemini-3-flash-preview', [ask, placeholder, { role: 'user', parts: [response] }], 200, 0],

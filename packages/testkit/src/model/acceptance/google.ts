@@ -1,5 +1,5 @@
 import { misuse, nameProblem, preview, rejection, type AcceptanceInput, type Rejection } from '#/model/acceptance/shared';
-import { asArray, asRecord } from '#/model/protocols/json';
+import { asArray, asRecord, optionalString } from '#/model/protocols/json';
 
 const FUNCTION_NAME = /^[a-zA-Z0-9_:.-]{1,128}$/;
 const MULTIMODAL_RESPONSES = /^gemini-(?:[3-9]|[1-9]\d)/;
@@ -68,6 +68,12 @@ function thinkingProblems(input: AcceptanceInput): Rejection[] {
   return [rejection(`the request sets thinkingLevel, which ${String(input.model)} rejects: this family only takes thinkingBudget`, 'Thinking level is not supported for this model.')];
 }
 
+function chatSignature(extensions: Json | undefined): string | undefined {
+  const google = asRecord(asRecord(extensions?.['extra_content'])['google']);
+  const provider = asRecord(extensions?.['provider_specific_fields']);
+  return optionalString(google['thought_signature']) || optionalString(provider['thought_signature']) || undefined;
+}
+
 function signatureProblems(input: AcceptanceInput): Rejection[] {
   if (!SIGNATURES_REQUIRED.test(input.model ?? '')) return [];
   const contents = contentsOf(input);
@@ -79,7 +85,7 @@ function signatureProblems(input: AcceptanceInput): Rejection[] {
     if (part === undefined) return [];
     const { id, name } = asRecord(part['functionCall']);
     const returned = input.sent.call(id, input.model);
-    const signature = returned?.extras?.['thought_signature_b64'];
+    const signature = returned?.extras?.['thought_signature_b64'] ?? chatSignature(returned?.extensions);
     const replayed = part['thoughtSignature'];
     if ((returned !== undefined && signature === undefined) || PLACEHOLDER_SIGNATURES.has(replayed)) return [];
     if (typeof replayed === 'string' && replayed !== '' && (returned === undefined || replayed === signature)) return [];
