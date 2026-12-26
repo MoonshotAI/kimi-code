@@ -263,3 +263,20 @@ await test('only a single control for the same SHA and failure count can explain
   const incomplete = controlDocument({ passed: 10, failed: 4, unknown: 2 }, false, record.run.sha);
   assert.match(read(incomplete).headline, /10 条通过，4 条仍失败，2 条证据不足，对照命令未通过/);
 });
+
+await test('shows incomplete code coverage without changing the verdict or counts of regular E2E', () => {
+  const record = night(3, 8, [e2e('linux', [entry('regular', 'passed')])], green);
+  const coverage = {
+    schema: 1, source: 'e2e-code-coverage', commit: record.run.sha, platform: 'linux',
+    metrics: [['jobs_missing', 2], ['jobs_partial', 1], ['tests_failed', 16]].map(([key, value]) => ({
+      name: 'e2e.code_coverage.' + key, value, unit: 'count', kind: 'count', labels: {}, baseline: null,
+    })),
+  };
+  const withCoverage = doc => scorecard({ record, history: [], metricDocuments: [doc] });
+  const card = withCoverage(coverage);
+  assert.match(scorecardMarkdown(card), /代码覆盖率不完整，2 个作业缺少完整结果，其中 1 个已恢复部分批次/);
+  assert.equal(find(card, 'e2e.cases.ran', { platform: 'linux' }), 1);
+  assert.equal(find(card, 'e2e.cases.failed', { platform: 'linux' }), 0);
+  assert.equal(find(card, 'nightly.green'), 1);
+  assert.deepEqual(withCoverage({ ...coverage, commit: 'different' }).problems, []);
+});

@@ -141,7 +141,9 @@ name: E2E
 # the suite. Each variant visits all 20 native partitions in ten UTC days.
 # A product process writes about 30 MB of raw coverage, so each job runs its
 # scenarios a sixteenth at a time and reduces each batch to the lines and
-# functions it ran in product files before the next batch starts. The
+# functions it ran in product files before the next batch starts. Each
+# batch saves a cumulative checkpoint. If the job runs out of time, the
+# report can recover the latest one and mark the job incomplete. The
 # instrumentation slows the product down, so these jobs count their failed
 # cases instead of reporting them and upload no e2e-results file: the cases
 # of the night and their timings come from the regular jobs. A job fails only
@@ -1397,7 +1399,7 @@ jobs:
       - name: Install the browser the Web scenarios run in
         if: ${{ matrix.browser }}
         run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium
-      - name: Run the scenarios from source with V8 coverage a batch at a time, reducing each batch to the product lines it ran
+      - name: Plan the coverage batches
         run: |
           batches=()
           for part in $(seq "$FIRST" "$LAST"); do batches+=("$PROJECTS --shard=$part/$OF"); done
@@ -1406,24 +1408,45 @@ jobs:
             echo "Sampling $variant partitions $sample of 20 (UTC day $UTC_DAY)"
             for part in $sample; do batches+=("--project=$variant --shard=$part/20"); done
           done
-          lines="$RUNNER_TEMP/e2e-code-coverage-lines/lines.json"
-          for index in "${!batches[@]}"; do
-            read -ra args <<<"${batches[$index]}"
-            results="$RUNNER_TEMP/e2e-code-coverage-results-$index.json"
-            if ! E2E_RESULTS_FILE="$results" GITHUB_STEP_SUMMARY=/dev/null pnpm --filter @moonshot-ai/e2e exec playwright test "${args[@]}"; then
-              echo "Batch ${batches[$index]} did not pass; the report counts its failed cases"
-            fi
-            node scripts/e2e-code-coverage.mjs reduce --raw "$E2E_CODE_COVERAGE_DIR" --into "$lines" --results "$results"
-          done
-          node scripts/e2e-code-coverage.mjs verify --lines "$lines"
+          printf '%s\n' "${batches[@]}" > "$RUNNER_TEMP/e2e-coverage-plan"
+          echo 'COVERAGE_BATCH=1' >> "$GITHUB_ENV"
         env:
-          E2E_CODE_COVERAGE_DIR: ${{ runner.temp }}/e2e-code-coverage
           PROJECTS: ${{ matrix.projects }}
           FIRST: ${{ matrix.first }}
           LAST: ${{ matrix.last }}
           OF: ${{ matrix.of }}
           VARIANTS: ${{ matrix.variants }}
           UTC_DAY: ${{ needs.gate.outputs.day }}
+
+      # One runner per matrix row. Publish each cumulative prefix before starting
+      # the next batch. ACP has the longest plan (16 native and two variants).
+      - &coverage-batch
+        name: Run coverage batch ${{ env.COVERAGE_BATCH }}
+        if: env.COVERAGE_BATCH != 'done'
+        uses: ./.github/actions/e2e-coverage-batch
+        with:
+          job: ${{ matrix.id }}
+      - *coverage-batch
+      - *coverage-batch
+      - *coverage-batch
+      - *coverage-batch
+      - *coverage-batch
+      - *coverage-batch
+      - *coverage-batch
+      - *coverage-batch
+      - *coverage-batch
+      - *coverage-batch
+      - *coverage-batch
+      - *coverage-batch
+      - *coverage-batch
+      - *coverage-batch
+      - *coverage-batch
+      - *coverage-batch
+      - *coverage-batch
+      - name: Verify the complete coverage job
+        run: |
+          test "$COVERAGE_BATCH" = 'done'
+          node scripts/e2e-code-coverage.mjs verify --lines "$RUNNER_TEMP/e2e-code-coverage-lines/lines.json"
       - uses: actions/upload-artifact@v7
         with:
           name: e2e-code-coverage-lines-${{ matrix.id }}

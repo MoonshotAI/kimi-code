@@ -1,0 +1,44 @@
+name: Run and save one E2E coverage batch
+description: Keep the cumulative lines off the runner before the next batch can time out.
+inputs:
+  job:
+    description: Coverage matrix job ID
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Run and reduce the next batch
+      id: reduce
+      shell: bash
+      env:
+        COVERAGE_JOB: ${{ inputs.job }}
+        E2E_CODE_COVERAGE_DIR: ${{ runner.temp }}/e2e-code-coverage
+      run: |
+        batches=()
+        while IFS= read -r batch; do batches+=("$batch"); done < "$RUNNER_TEMP/e2e-coverage-plan"
+        index=$((COVERAGE_BATCH - 1))
+        (( index >= 0 && index < ${#batches[@]} ))
+        read -ra args <<<"${batches[$index]}"
+        (( ${#args[@]} >= 2 ))
+        results="$RUNNER_TEMP/e2e-code-coverage-results-$index.json"
+        if ! E2E_RESULTS_FILE="$results" GITHUB_STEP_SUMMARY=/dev/null pnpm --filter @moonshot-ai/e2e exec playwright test "${args[@]}"; then
+          echo "Batch ${batches[$index]} did not pass; the report counts its failed cases"
+        fi
+        node scripts/e2e-code-coverage.mjs reduce --raw "$E2E_CODE_COVERAGE_DIR" \
+          --into "$RUNNER_TEMP/e2e-code-coverage-lines/lines.json" --results "$results" \
+          --job "$COVERAGE_JOB" --batch "$COVERAGE_BATCH" --total "${#batches[@]}"
+        if (( COVERAGE_BATCH < ${#batches[@]} )); then
+          echo "checkpoint=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$COVERAGE_BATCH-of-${#batches[@]}" >> "$GITHUB_OUTPUT"
+          echo "COVERAGE_BATCH=$((COVERAGE_BATCH + 1))" >> "$GITHUB_ENV"
+        else
+          echo 'COVERAGE_BATCH=done' >> "$GITHUB_ENV"
+        fi
+    - name: Save the completed prefix
+      if: steps.reduce.outputs.checkpoint != ''
+      continue-on-error: true
+      uses: actions/upload-artifact@v7
+      with:
+        name: e2e-code-coverage-lines-${{ inputs.job }}-checkpoint-${{ steps.reduce.outputs.checkpoint }}
+        path: ${{ runner.temp }}/e2e-code-coverage-lines/lines.json
+        if-no-files-found: error
+        retention-days: 7
