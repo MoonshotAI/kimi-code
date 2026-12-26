@@ -2,7 +2,7 @@ import { watch, type Ref } from 'vue';
 
 import { markRendererRunning } from '../debug/rendererErrors';
 
-export type StartupMilestone = 'ui-mounted' | 'ui-ready' | 'ui-visible' | 'ui-usable' | 'boot-stage';
+export type StartupMilestone = 'ui-mounted' | 'ui-ready' | 'ui-visible' | 'ui-usable' | 'session-visible' | 'boot-stage';
 
 interface StartupMilestoneBridge {
   reportStartupMilestone?: (milestone: StartupMilestone, stage?: string) => void;

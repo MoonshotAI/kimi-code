@@ -10,7 +10,8 @@ type UiMilestone = (typeof UI_MILESTONES)[number];
 
 export type RendererMilestone =
   | { milestone: UiMilestone }
-  | { milestone: 'boot-stage'; stage: string };
+  | { milestone: 'boot-stage'; stage: string }
+  | { milestone: 'session-visible'; stage: string };
 
 export function asRendererMilestone(value: unknown): RendererMilestone | null {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
@@ -18,6 +19,9 @@ export function asRendererMilestone(value: unknown): RendererMilestone | null {
   const ui = UI_MILESTONES.find((candidate) => candidate === milestone);
   if (ui !== undefined) return { milestone: ui };
   if (milestone === 'boot-stage' && typeof stage === 'string' && BOOT_STAGES.has(stage)) {
+    return { milestone, stage };
+  }
+  if (milestone === 'session-visible' && typeof stage === 'string' && /^[a-z0-9= ]{1,80}$/.test(stage)) {
     return { milestone, stage };
   }
   return null;
@@ -30,6 +34,10 @@ export function recordRendererMilestone(value: unknown): RendererMilestone | nul
   if (parsed === null) return null;
   if (parsed.milestone === 'boot-stage') {
     logStartup(`boot-${parsed.stage}`);
+    return parsed;
+  }
+  if (parsed.milestone === 'session-visible') {
+    logStartup('session-visible', parsed.stage);
     return parsed;
   }
   logStartup(parsed.milestone);

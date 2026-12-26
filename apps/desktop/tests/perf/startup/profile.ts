@@ -1,11 +1,12 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 import { createGitRepository, TIMEOUTS, until, writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
 import { KapClient } from '@moonshot-ai/testkit/kap';
 import { bash, createFakeModel, fakeModelConfig, glob, grep, read, say, type FakeModel } from '@moonshot-ai/testkit/model';
 
-import { launchDesktop, type Profile } from './desktop';
+import { launchDesktop, unindexedChanges, type Profile } from './desktop';
 
 type Step = ReturnType<typeof say>;
 
@@ -27,6 +28,8 @@ const PROMPTS = ['先看一下项目结构，告诉我这块逻辑在哪里实�
 const TOPICS = ['auth middleware', 'pagination cursor', 'retry backoff', 'cache invalidation', 'websocket reconnect', 'db migration', 'rate limiter', 'feature flag rollout', 'log redaction', 'build pipeline'];
 const OPENING_SESSION = { project: 'web-dashboard', title: '优化首屏加载速度', turns: 28 };
 const WORKERS = 6;
+const SETTLE_MS = 3_000;
+const INDEX_TIMEOUT_MS = 240_000;
 const TURN_TIMEOUT_MS = 120_000;
 
 function createRandom(): () => number {
@@ -148,6 +151,8 @@ export async function seedProfile(app: string, profile: Profile, sessions: numbe
     await Promise.all(Array.from({ length: WORKERS }, worker));
     await runSession(client, model, profile.projects, jobs[opening]!, opening);
     await client.closeSockets();
+    await sleep(SETTLE_MS);
+    await until('the session index to take in every seeded session', () => unindexedChanges(profile) === 0, { timeoutMs: INDEX_TIMEOUT_MS, intervalMs: 1_000 });
     model.verify();
     return jobs.length;
   } finally {

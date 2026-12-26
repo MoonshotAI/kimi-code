@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
 
 import { usingClipboard } from './clipboard';
@@ -3032,7 +3032,80 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     this.steered = [];
   }
 
+  private async realCursorProbe(dir: string): Promise<void> {
+    const overlays: number[] = [];
+    const early = this.page.context().pages().filter((page) => page.url().includes('browser-overlay')).length;
+    const navigations: string[] = [];
+    const watch = (other: Page) => {
+      if (other !== this.page) other.on('framenavigated', (frame) => navigations.push(`${String(Date.now())} ${frame.url()}`));
+    };
+    this.page.context().pages().forEach(watch);
+    this.page.context().on('page', (other) => {
+      overlays.push(Date.now());
+      watch(other);
+    });
+    const input = this.page.getByRole('combobox', { name: 'Message input' });
+    const add = this.composerArea().getByRole('button', { name: 'Add', exact: true });
+    const inBox = await input.boundingBox();
+    const addBox = await add.boundingBox();
+    const at = await this.page.evaluate((mac) => ({ x: screenX + (outerWidth - innerWidth) / 2, y: screenY + (outerHeight - innerHeight), scale: mac ? 1 : devicePixelRatio, inner: `${String(innerWidth)}x${String(innerHeight)}`, outer: `${String(outerWidth)}x${String(outerHeight)}` }), process.platform === 'darwin');
+    if (!inBox || !addBox) throw new Error('TMPPROBE found no input');
+    await add.evaluate((button) => {
+      const w = window as unknown as { __tmpProbe?: string[] };
+      const log: string[] = [];
+      w.__tmpProbe = log;
+      const editor = document.querySelector('.ProseMirror');
+      let before = '';
+      const sample = () => {
+        const now = JSON.stringify({ hover: button.matches(':hover'), inEditor: editor?.contains(document.activeElement) ?? false, tips: [...document.querySelectorAll('[role=tooltip]')].map((tip) => tip.textContent).join('|') });
+        if (now !== before) log.push(`${String(Date.now())} state ${now}`);
+        before = now;
+      };
+      setInterval(sample, 5);
+      for (const type of ['pointermove', 'pointerout', 'pointerdown', 'blur', 'focus', 'keydown']) {
+        window.addEventListener(type, (event) => {
+          const e = event as PointerEvent;
+          log.push(`${String(Date.now())} ${type} ${type.startsWith('pointer') ? `${String(e.clientX)},${String(e.clientY)}` : type === 'keydown' ? (event as KeyboardEvent).key : event.target === window ? 'window' : 'element'}`);
+        }, { capture: true, passive: true });
+      }
+    });
+    const screen = (box: { x: number; y: number; width: number; height: number }) => [Math.round((at.x + box.x + box.width / 2) * at.scale), Math.round((at.y + box.y + box.height / 2) * at.scale)];
+    const inject = async (keys: number) => {
+      rmSync(join(dir, 'done.txt'), { force: true });
+      const from = Date.now();
+      writeFileSync(join(dir, 'cmd.txt'), [...screen(inBox), ...screen(addBox), keys].join(' '));
+      while (!existsSync(join(dir, 'done.txt')) && Date.now() - from < 20_000) await new Promise((resolve) => setTimeout(resolve, 50));
+      const to = Date.now();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      return { from, to, text: await input.innerText() };
+    };
+    const typed = await inject(100);
+    const afterClick = await inject(26);
+    const log = await this.page.evaluate(() => (window as unknown as { __tmpProbe?: string[] }).__tmpProbe ?? []);
+    console.log(`TMPPROBE ${JSON.stringify({ early, overlays, navigations, at, target: screen(addBox), typed, afterClick, log: log.filter((line) => !line.includes('pointermove')).slice(-60) })}`);
+  }
+
   async addAttachment(path: string): Promise<void> {
+    const probeDir = process.env['TMP_CURSOR_DIR'];
+    if (probeDir) {
+      await this.realCursorProbe(probeDir);
+      throw new Error('TMPPROBE finished');
+    }
+    await this.page.evaluate(() => {
+      const w = window as unknown as { __tmpLog?: string[] };
+      if (w.__tmpLog) return;
+      const log: string[] = [];
+      w.__tmpLog = log;
+      const name = (t: EventTarget | null) => (t instanceof Element ? `${t.tagName}.${String(t.getAttribute('class') ?? '')}`.slice(0, 60) : t === null ? 'null' : t === document ? 'document' : 'window');
+      for (const type of ['pointermove', 'pointerover', 'pointerout', 'pointerleave', 'mouseleave', 'pointercancel', 'pointerdown', 'pointerup', 'dragstart', 'dragend', 'blur', 'focus']) {
+        window.addEventListener(type, (event) => {
+          const e = event as PointerEvent;
+          if (type.endsWith('leave') && e.target !== document && e.target !== document.documentElement) return;
+          log.push(`${Math.round(performance.now())} ${type} ${e.clientX ?? ''},${e.clientY ?? ''} ${name(e.target)} rel=${name(e.relatedTarget)}`);
+          if (log.length > 400) log.shift();
+        }, { capture: true, passive: true });
+      }
+    });
     if (!(await this.idle())) {
       throw new Error(`addAttachment() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
     }
@@ -3057,7 +3130,43 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     } catch (cause) {
       throw new Error(`removeAttachment() could not point at ${JSON.stringify(name)} in the ${MEDIA_RAIL}: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
     }
-    await this.press('removeAttachment()', `the remove button of ${JSON.stringify(name)}`, item.getByRole('button', { name: ATTACHMENT_REMOVE }));
+    try {
+      await this.press('removeAttachment()', `the remove button of ${JSON.stringify(name)}`, item.getByRole('button', { name: ATTACHMENT_REMOVE }));
+    } catch (cause) {
+      const probe = async (label: string) => {
+        const state = await item.evaluate((li) => {
+          const button = li.querySelector('.media-thumb-rm');
+          const thumb = li.querySelector('.media-thumb');
+          const box = button?.getBoundingClientRect();
+          const at = box ? document.elementsFromPoint(box.x + box.width / 2, box.y + box.height / 2).slice(0, 5).map((el) => `${el.tagName}.${String(el.getAttribute('class') ?? '')}`) : [];
+          return {
+            thumbClass: thumb?.getAttribute('class'),
+            thumbHover: thumb?.matches(':hover'),
+            deepestHover: [...document.querySelectorAll(':hover')].slice(-1).map((el) => `${el.tagName}.${String(el.getAttribute('class') ?? '')}`),
+            buttonPointerEvents: button ? getComputedStyle(button).pointerEvents : undefined,
+            thumbBox: thumb ? JSON.stringify(thumb.getBoundingClientRect()) : undefined,
+            at,
+            focus: document.hasFocus(),
+            visibility: document.visibilityState,
+            inner: `${String(innerWidth)}x${String(innerHeight)}`,
+          };
+        });
+        console.log(`TMPDIAG ${label} ${JSON.stringify(state)}`);
+      };
+      try {
+        const log = await this.page.evaluate(() => (window as unknown as { __tmpLog?: string[] }).__tmpLog?.slice(-45));
+        for (const line of log ?? []) console.log(`TMPLOG ${line}`);
+        await probe('stuck');
+        const box = await item.boundingBox();
+        if (box) {
+          await this.page.mouse.move(box.x + box.width / 2 + 3, box.y + box.height / 2 + 3);
+          await probe('after-3px-move');
+        }
+      } catch (error) {
+        console.log(`TMPDIAG probe failed ${String(error)}`);
+      }
+      throw cause;
+    }
     await this.wait(`${JSON.stringify(name)} to leave the ${MEDIA_RAIL}`, async () => ((await item.count()) === 0 ? true : undefined));
   }
 
