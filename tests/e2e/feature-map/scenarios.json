@@ -382,6 +382,7 @@
     {"file": "startup/failure-page-retries-the-local-server-once-the-cause-is-gone.spec.ts", "features": ["119"]},
     {"file": "sessions/approval-answered-in-another-tab-leaves-both-tabs-in-step.spec.ts", "features": ["32", "L06"]},
     {"file": "config/mcp-server-started-by-a-command-on-the-path-answers.spec.ts", "features": ["G16"]},
+    {"file": "config/quitting-ends-an-mcp-server-that-does-not-stop-by-itself.spec.ts", "features": ["G16"]},
     {"file": "sessions/session-in-use-by-a-terminal-sends-once-the-terminal-exits.spec.ts", "features": ["120"]},
     {"file": "sessions/busy-terminal-refuses-to-hand-over-its-session.spec.ts", "features": ["120"]},
     {"file": "sessions/session-taken-over-from-a-terminal-sends-the-message-once.spec.ts", "features": ["120"]},
