@@ -5,7 +5,7 @@ import { acquireSingleInstanceLock } from '../app/single-instance';
 import { scheduleDesktopRelaunch } from '../app/relaunch';
 import { log } from '../diagnostics/log';
 import { IPC } from '../ipc/ipc-channels';
-import { isCanaryChannelEnabled } from './release-channel';
+import { isPrPreviewChannelEnabled } from './release-channel';
 import {
   EXTRA_PR_PREVIEW_WINDOW_ENV,
   extraPrPreviewWindowTitle,
@@ -330,7 +330,7 @@ export function bootActivePrPreview(deps: BootPrPreviewDeps = {}): boolean {
 
   const hostVersion = deps.hostVersion ?? app.getVersion();
   const isPackaged = deps.isPackaged ?? app.isPackaged;
-  if (!isCanaryChannelEnabled(hostVersion, isPackaged)) {
+  if (!isPrPreviewChannelEnabled(hostVersion, isPackaged)) {
     return false;
   }
 

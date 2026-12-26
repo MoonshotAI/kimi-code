@@ -22,7 +22,7 @@ import {
 import { log } from '../diagnostics/log';
 import { scheduleDesktopRelaunch } from '../app/relaunch';
 import { markQuitting } from '../window/window-registry';
-import { isCanaryChannelEnabled } from './release-channel';
+import { isPrPreviewChannelEnabled } from './release-channel';
 import { liveExtraPreviewShas, openExtraPrPreviewProcess } from './pr-preview-extra-window';
 import { extractNpmTarballToDirectory } from './pr-preview-tgz';
 import { getEffectiveHostCompat, getPrPreviewRuntimeContext } from './pr-preview-runtime';
@@ -105,7 +105,7 @@ function githubHeaders(ifNoneMatch?: string): Record<string, string> {
 function isPreviewFeatureAvailable(deps: PrPreviewServiceDeps): boolean {
   const version = deps.hostVersion ?? getPrPreviewRuntimeContext()?.hostVersion ?? app.getVersion();
   const isPackaged = deps.isPackaged ?? app.isPackaged;
-  return isCanaryChannelEnabled(version, isPackaged);
+  return isPrPreviewChannelEnabled(version, isPackaged);
 }
 
 export function getPrPreviewState(deps: PrPreviewServiceDeps = {}): PrPreviewState {

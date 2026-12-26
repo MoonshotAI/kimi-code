@@ -630,6 +630,55 @@ describe('bootActivePrPreview', () => {
   });
 });
 
+describe('PR preview channel availability', () => {
+  it('lets packaged Preview builds start and boot a PR preview while keeping packaged stable disabled', async () => {
+    appMock.getVersion.mockReturnValue('1.9.0-preview.123.1.g12345678');
+    expect(getPrPreviewState({ userDataDir: tempRoot }).available).toBe(true);
+
+    const tgz = buildValidBundleTarball({ commitSha: SHA_A });
+    const relaunchSpy = vi.fn();
+    const deps = {
+      userDataDir: tempRoot,
+      hostCompat: BASE_COMPAT,
+      platform: 'linux' as const,
+      arch: 'x64',
+      triggerRelaunch: relaunchSpy,
+      fetchImpl: async (input: RequestInfo | URL) =>
+        requestUrl(input).includes('api.github.com')
+          ? new Response(JSON.stringify({ number: 5970, head: { sha: SHA_A, ref: 'feat/pr-preview', repo: { full_name: 'MoonshotAI/kimi-code' } } }), { status: 200 })
+          : new Response(new Uint8Array(tgz), { status: 200 }),
+    };
+    expect(await startPrPreview('5970', deps)).toMatchObject({ status: 'relaunching', info: { pr: 5970 } });
+    expect(relaunchSpy).toHaveBeenCalledOnce();
+
+    const loadBundleMain = vi.fn();
+    expect(
+      bootActivePrPreview({
+        userDataDir: tempRoot,
+        argv: ['electron'],
+        env: {},
+        hostVersion: '1.9.0-preview.123.1.g12345678',
+        isPackaged: true,
+        hostCompat: BASE_COMPAT,
+        platform: 'linux',
+        arch: 'x64',
+        installHooks: () => undefined,
+        loadBundleMain,
+      }),
+    ).toBe(true);
+    expect(loadBundleMain).toHaveBeenCalledOnce();
+    expect(getPrPreviewRuntimeContext()?.active.pr).toBe(5970);
+    setPrPreviewRuntimeContext(undefined);
+
+    appMock.getVersion.mockReturnValue('1.9.0');
+    const stableFetch = vi.fn(deps.fetchImpl);
+    expect(getPrPreviewState({ userDataDir: tempRoot }).available).toBe(false);
+    expect(await startPrPreview('5970', { ...deps, fetchImpl: stableFetch })).toEqual({ status: 'unavailable' });
+    expect(stableFetch).not.toHaveBeenCalled();
+    expect(bootActivePrPreview({ userDataDir: tempRoot, hostVersion: '1.9.0', isPackaged: true })).toBe(false);
+  });
+});
+
 describe('startPrPreview, exitPrPreview, and cache GC', () => {
   const baseDeps = () => ({
     userDataDir: tempRoot,
