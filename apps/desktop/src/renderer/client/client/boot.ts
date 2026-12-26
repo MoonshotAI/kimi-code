@@ -12,6 +12,7 @@ import { traceKeyEvent } from '../lib/trace';
 import { isMobileDeviceFamily } from '../composables/useIsMobile';
 import { authStore, type AuthCheckResult } from '../stores/auth';
 import { configStore } from '../stores/config';
+import { connectionStore } from '../stores/connection';
 import { modelSwitchConfirmStore } from '../stores/modelSwitchConfirm';
 import { effortSwitchStore } from '../stores/effortSwitch';
 import { sessionListStore, type FiredSessionGroupPage } from '../stores/sessionList';
@@ -19,7 +20,6 @@ import { sessionViewsStore } from '../stores/sessionViews';
 import { sessionsStore } from '../stores/sessions';
 import { workspacesStore } from '../stores/workspaces';
 import { useFlatSessions } from '../composables/useFlatSessions';
-import { useSessionMutations } from '../composables/useSessionMutations';
 import { useWarningActions } from '../composables/useWarningActions';
 import { useWorkspaceLoader } from '../composables/useWorkspaceLoader';
 import { useWorkspaceViews } from '../composables/useWorkspaceViews';
@@ -148,7 +148,6 @@ export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
   const { loadWorkspaces } = useWorkspaceLoader();
   const { fetchFlatSessionsFirstPage } = useFlatSessions();
   const { mergedWorkspaces } = useWorkspaceViews();
-  const { scheduleSessionRowRefresh } = useSessionMutations();
   const initialized = ref(false);
   const bootStage = ref<BootStage>('auth');
   const bootRetries = ref(0);
@@ -269,11 +268,16 @@ export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
           await Promise.race([deps.settleWorkspaceTrust(), wait(TRUST_BEFORE_LIST_MS)]);
           options.signal.throwIfAborted();
         }
-        missedEventIds = sessionListStore().setSessionsPreservingLiveUsage(initialLoad.sessions);
+        const alreadyListed = new Set(sessionsStore().sessions.map((s) => s.id));
+        missedEventIds = initialLoad.sessions
+          .map((s) => s.id)
+          .filter((id) => !alreadyListed.has(id) &&
+            connectionStore().sessionEventCount(id) !== (firedGroups.eventCountsAtRequest.get(id) ?? 0));
+        sessionListStore().setSessionsPreservingLiveUsage(initialLoad.sessions);
         const landing = firstLoad ? landingSessionId() : undefined;
         if (landing !== undefined) deps.prefetchConversation?.(landing);
       }
-      const liveHydrateIds = [...new Set([...sessionListStore().takePendingLiveHydrateIds(), ...missedEventIds])];
+      const liveHydrateIds = sessionListStore().takePendingLiveHydrateIds();
       const hydratedLiveIds = new Set<string>();
       const hydrateTarget = async (id: string) => {
         if (!liveHydrateIds.includes(id)) return;
@@ -369,14 +373,14 @@ export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
       if (initialLoad?.finishInBackground !== undefined) {
         void initialLoad.finishInBackground(backgroundOptions);
       }
-      for (const id of liveHydrateIds) {
-        if (hydratedLiveIds.has(id)) continue;
-        void sessionListStore().hydrateLiveSession(id, backgroundOptions).then(() => {
+      for (const id of new Set([...liveHydrateIds, ...missedEventIds])) {
+        const missedEvents = missedEventIds.includes(id);
+        if (hydratedLiveIds.has(id) && !missedEvents) continue;
+        void sessionListStore().hydrateLiveSession(id, backgroundOptions, undefined, missedEvents).then(() => {
           if (backgroundOptions.signal.aborted || sessionListStore().hasDeletedTombstone(id) ||
             sessionListStore().hasArchiveTombstone(id)) return;
         });
       }
-      for (const id of missedEventIds) scheduleSessionRowRefresh(id);
       backfillPinnedSessions(backgroundOptions);
       if (refreshFlat) {
         sessionListStore().flatSessionsSeeded = false;

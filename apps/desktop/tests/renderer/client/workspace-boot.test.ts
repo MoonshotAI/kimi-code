@@ -593,7 +593,49 @@ describe('workspace boot cancellation', () => {
     await pending;
 
     await vi.waitFor(() => expect(sessionsStore().sessions.find((s) => s.id === 'other')).toMatchObject({ busy, mainTurnActive: busy, title: 'renamed' }));
-    expect(api.getSession.mock.calls.every(([id]) => id === 'other')).toBe(true);
+    expect(api.getSession.mock.calls.map(([id]) => id)).toEqual(['other']);
+  });
+
+  it('opens the first conversation without waiting to re-read a session that changed after the list was read', async () => {
+    const models = deferred<void>();
+    api.listSessionGroups.mockResolvedValue(page(['recent']));
+    api.getSession.mockReturnValue(new Promise<AppSession>(() => {}));
+    const { boot, deps } = setup();
+    deps.modelProvider.loadModels.mockReturnValueOnce(models.promise);
+    const pending = boot.load();
+    await vi.waitFor(() => expect(api.listSessionGroups).toHaveBeenCalledOnce());
+    useKimiEvents().createOnEventHandler()({ type: 'sessionWorkChanged', sessionId: 'recent', busy: true, mainTurnActive: true }, { sessionId: 'recent' });
+
+    models.resolve();
+    await pending;
+
+    expect(sessionsStore().activeSessionId).toBe('recent');
+    expect(api.getSession).toHaveBeenCalledOnce();
+  });
+
+  it('leaves no gap in a workspace when more sessions arrive while the list reloads', async () => {
+    const rows = page(['s1', 's2', 's3', 's4']).groups[0]!.sessions;
+    const firstTwo = { ...page([]), groups: [{ workspaceId: 'ws1', sessions: rows.slice(0, 2), total: 4 }] };
+    api.listSessionGroups.mockResolvedValue(firstTwo);
+    api.listSessions.mockImplementation(async ({ beforeId }: { beforeId?: string }) => {
+      const start = rows.findIndex((s) => s.id === beforeId) + 1;
+      return { items: rows.slice(start, start + 1), hasMore: start + 1 < rows.length, nextPageToken: null };
+    });
+    const { boot } = setup();
+    await boot.load();
+    await sessionListStore().loadMoreSessions('ws1');
+    expect(sessionsStore().sessions.map((s) => s.id)).toEqual(['s1', 's2', 's3']);
+
+    const reloaded = deferred<SessionGroupsPage>();
+    api.listSessionGroups.mockReturnValue(reloaded.promise);
+    const pending = boot.load();
+    await vi.waitFor(() => expect(api.listSessionGroups).toHaveBeenCalledTimes(2));
+    await sessionListStore().loadMoreSessions('ws1');
+    reloaded.resolve(firstTwo);
+    await pending;
+    while (workspacesStore().sessionsHasMoreByWorkspace['ws1']) await sessionListStore().loadMoreSessions('ws1');
+
+    expect(sessionsStore().sessions.map((s) => s.id).toSorted()).toEqual(['s1', 's2', 's3', 's4']);
   });
 
   it('keeps the paging a workspace got from a newer read than the first list', async () => {
