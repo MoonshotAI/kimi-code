@@ -111,7 +111,7 @@ const feedbackAttachmentOptions = (): readonly ChoiceOption[] => [
     label: t({ en: 'Session logs + project code', zh: '会话日志和项目代码' }),
     description: t({
       en: 'Also upload source files from this workspace to help reproduce the issue. Secrets, dependencies, and build outputs are excluded.',
-      zh: '同时上传工作区中的源代码，帮助复现问题。不包含密钥、依赖和构建产物。',
+      zh: '同时上传工作空间中的源代码，帮助复现问题。不包含密钥、依赖和构建产物。',
     }),
     descriptionTone: 'warning',
   },

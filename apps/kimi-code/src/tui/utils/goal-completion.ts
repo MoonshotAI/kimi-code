@@ -27,7 +27,7 @@ export function buildGoalCompletionMessageFromStats(goal: GoalCompletionStats): 
   });
   const stats = t({
     en: `Worked ${turns} over ${formatElapsed(goal.wallClockMs)}, using ${formatTokenCount(goal.tokensUsed)} tokens.`,
-    zh: `用时 ${formatElapsed(goal.wallClockMs)}，运行 ${turns}，消耗 ${formatTokenCount(goal.tokensUsed)} tokens。`,
+    zh: `用时 ${formatElapsed(goal.wallClockMs)}，运行 ${turns}，消耗 ${formatTokenCount(goal.tokensUsed)} token。`,
   });
   return `${head}\n${stats}`;
 }

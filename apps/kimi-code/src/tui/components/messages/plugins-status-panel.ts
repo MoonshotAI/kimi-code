@@ -105,7 +105,7 @@ export function pluginsInfoParts(input: PluginsInfoPanelInput): readonly PanelPa
   const { info } = input;
   const trustLine = ((): PanelPart[] => {
     const label = pluginTrustLabel(info);
-    const trust = muted(t({ en: 'Trust:  ', zh: '信任：' }));
+    const trust = muted(t({ en: 'Trust:  ', zh: '信任级别：' }));
     const name = t(PLUGIN_TRUST_NAMES[label]);
     if (label === 'managed') {
       return [
@@ -139,15 +139,15 @@ export function pluginsInfoParts(input: PluginsInfoPanelInput): readonly PanelPa
       ...(info.version === undefined || info.version === '' ? [] : [' ', muted(info.version)]),
     ],
     [
-      muted(t({ en: 'Status: ', zh: '状态：' })),
+      muted(t({ en: 'Status: ', zh: '状态：    ' })),
       enabledText(info.enabled),
       ' | ',
       muted(t({ en: 'state: ', zh: '加载：' })),
       stateText(info.state),
     ],
     trustLine,
-    [muted(t({ en: 'Source: ', zh: '来源：' })), value(pluginSourceKindName(info.source))],
-    [muted(t({ en: 'Root:   ', zh: '目录：' })), value(info.root)],
+    [muted(t({ en: 'Source: ', zh: '来源：    ' })), value(pluginSourceKindName(info.source))],
+    [muted(t({ en: 'Root:   ', zh: '根目录：  ' })), value(info.root)],
   ];
   if (info.source === 'github' && info.github !== undefined) {
     const refLabel = `${info.github.ref.kind}:${info.github.ref.value}`;

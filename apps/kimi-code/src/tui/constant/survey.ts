@@ -17,7 +17,7 @@ export const SURVEY_MIN_OPTIONS_WIDTH = 12;
 
 export const SURVEY_QUESTION: LocalizedText = {
   en: 'How is Kimi doing this session? (optional)',
-  zh: 'Kimi 在这次会话中表现如何？（选填）',
+  zh: 'Kimi 在本次会话中表现如何？（选填）',
 };
 
 export const SURVEY_OPTION_LABELS: readonly LocalizedText[] = [

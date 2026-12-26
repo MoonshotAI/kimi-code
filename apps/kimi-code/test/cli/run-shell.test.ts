@@ -1386,7 +1386,7 @@ describe('runShell', () => {
       await expectSuccessfulExit(tui.onExit, exitSpy);
 
       expect(stdout.text()).toBe(' 再见！\n');
-      expect(stderr.text()).toContain(' 恢复这次会话：kimi -r ses-1');
+      expect(stderr.text()).toContain(' 恢复本次会话：kimi -r ses-1');
     } finally {
       exitSpy.mockRestore();
       stdout.restore();

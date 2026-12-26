@@ -11,7 +11,7 @@ export const PERMISSION_MODE_DISPLAY_NAMES: Readonly<Record<PermissionMode, Loca
 export const PERMISSION_MODE_DESCRIPTIONS: Readonly<Record<PermissionMode, LocalizedText>> = {
   manual: {
     en: 'Auto-read only; everything else needs your approval first.',
-    zh: '只自动读取，其他操作都要先经你批准。',
+    zh: '只有读取会自动执行，其他操作都要先经你批准。',
   },
   yolo: {
     en: 'Routine edits and commands run automatically; risky actions, questions, and plans still ask.',

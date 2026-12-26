@@ -255,13 +255,13 @@ export function renderClusteredDiff(
 
   const hidden = truncated ? changedCount - shownChanges : 0;
   if (hidden <= 0) return { lines: output, hiddenHint: undefined };
-  const hint = opts.expandKeyHint ?? 'ctrl+o';
+  const hint = opts.expandKeyHint ?? t({ en: 'ctrl+o', zh: 'ctrl+o 展开' });
   return {
     lines: output,
     hiddenHint: s.meta(
       t({
         en: `     … ${String(hidden)} more change${hidden > 1 ? 's' : ''} hidden (${hint} to expand)`,
-        zh: `     … 还有 ${String(hidden)} 行改动（${hint} 展开）`,
+        zh: `     … 还有 ${String(hidden)} 行改动（${hint}）`,
       }),
     ),
   };

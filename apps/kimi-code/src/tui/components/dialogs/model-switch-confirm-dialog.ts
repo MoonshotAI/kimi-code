@@ -24,7 +24,7 @@ const oldSessionOptions = (): readonly AlignedChoiceItem<ModelSwitchAction>[] =>
     label: t({ en: 'Continue as-is', zh: '直接继续' }),
     description: t({
       en: 'Output quality may suffer · cache loss may increase token usage',
-      zh: '输出质量可能下降 · 缓存失效可能增加 tokens 用量',
+      zh: '输出质量可能下降 · 缓存失效可能增加 token 用量',
     }),
   },
   {

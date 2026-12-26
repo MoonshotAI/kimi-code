@@ -123,7 +123,7 @@ async function handleKimiCodeOAuthLogin(
       host.showStatus(
         t({
           en: 'Already logged in. Model configuration refreshed.',
-          zh: '已经登录过，模型配置已刷新。',
+          zh: '当前已登录，模型配置已刷新。',
         }),
         'success',
       );

@@ -89,8 +89,8 @@ const OTHER_TOOLS: ToolKind = {
   present: { en: 'using', zh: '调用' },
   past: { en: 'used', zh: '调用' },
   noun: [
-    { en: 'tool', zh: '个工具' },
-    { en: 'tools', zh: '个工具' },
+    { en: 'tool', zh: '次工具' },
+    { en: 'tools', zh: '次工具' },
   ],
   category: { en: 'using tools', zh: '调用工具' },
   names: 'row',

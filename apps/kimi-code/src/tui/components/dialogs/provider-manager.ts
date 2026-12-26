@@ -70,7 +70,7 @@ interface AddRow {
 
 type Row = SourceRow | AddRow;
 
-const ADD_ROW_LABEL: LocalizedText = { en: '[ Add New Platform ]', zh: '[ 添加平台 ]' };
+const ADD_ROW_LABEL: LocalizedText = { en: '[ Add New Platform ]', zh: '[ 添加供应商 ]' };
 const PAGE_SIZE = 8;
 const HEADER_HINT: LocalizedText = {
   en: '↑↓ navigate · D delete · Esc cancel',
@@ -280,10 +280,10 @@ export class ProviderManagerComponent extends ElementDialog<ManagerElements> {
     const ids = selected.providerIds;
     const prompt =
       ids.length === 1
-        ? t({ en: `Delete platform "${selected.label}"?`, zh: `删除平台「${selected.label}」？` })
+        ? t({ en: `Delete platform "${selected.label}"?`, zh: `删除供应商「${selected.label}」？` })
         : t({
             en: `Delete platform "${selected.label}" and all ${String(ids.length)} providers?`,
-            zh: `删除平台「${selected.label}」和它的 ${String(ids.length)} 个供应商？`,
+            zh: `删除「${selected.label}」和它的 ${String(ids.length)} 个供应商？`,
           });
     this.confirm = {
       label: prompt,

@@ -185,7 +185,7 @@ function buildProviderManagerOptions(host: SlashCommandHost): ProviderManagerOpt
         host.showError(
           t({
             en: `Remove provider failed: ${formatErrorMessage(error)}`,
-            zh: `移除供应商失败：${formatErrorMessage(error)}`,
+            zh: `删除供应商失败：${formatErrorMessage(error)}`,
           }),
         );
       });
@@ -434,7 +434,7 @@ async function handleCatalogProviderAdd(host: SlashCommandHost): Promise<void> {
     host.showStatus(
       t({
         en: `Protocol guessed as "openai" for ${providerId} — edit "type" in config.toml if requests fail.`,
-        zh: `已按「openai」协议添加 ${providerId}。如果请求失败，修改 config.toml 中的「type」。`,
+        zh: `模型目录中没有写明 ${providerId} 的协议，暂按「openai」处理。如果请求失败，修改 config.toml 中的「type」。`,
       }),
     );
   }

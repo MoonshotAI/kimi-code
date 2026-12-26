@@ -41,7 +41,7 @@ const manualOptions = (): readonly StartPermissionOption[] => [
     label: t({ en: 'Start in Always Ask', zh: '保持「始终询问」并开始' }),
     description: t({
       en: 'Keep approvals on. Kimi Code will ask before risky actions, so the goal may stop and wait for you.',
-      zh: '审批保持开启。Kimi Code 会在高危操作前问你，目标可能停下来等你。',
+      zh: '审批保持开启。Kimi Code 会在执行有风险的操作前问你，目标可能停下来等你。',
     }),
   },
   cancelOption(),
@@ -67,7 +67,7 @@ export function goalStartOptions(mode: 'manual' | 'yolo'): readonly StartPermiss
 const manualNoticeLines = (): readonly string[] => [
   t({
     en: 'Always Ask mode asks you before Kimi Code runs commands, edits files, or takes other risky actions, and is not suitable for unattended goal work.',
-    zh: '「始终询问」模式会在运行命令、修改文件或执行其他高危操作前先问你，不适合无人值守的目标。',
+    zh: '「始终询问」模式会在运行命令、修改文件或执行其他有风险的操作前先问你，不适合无人值守的目标。',
   }),
   t({ en: 'You can go back without losing your command.', zh: '可以返回，命令不会丢失。' }),
 ];
@@ -92,7 +92,7 @@ export class GoalStartPermissionPromptComponent extends StartPermissionPromptCom
               en: 'Start a goal in Ask When Needed mode?',
               zh: '要在「必要时询问」模式下开始目标吗？',
             })
-          : t({ en: 'Start a goal with approvals on?', zh: '要在审批开启时开始目标吗？' }),
+          : t({ en: 'Start a goal with approvals on?', zh: '要在审批开启的情况下开始目标吗？' }),
       noticeLines: opts.mode === 'yolo' ? yoloNoticeLines() : manualNoticeLines(),
       options: goalStartOptions(opts.mode),
       onSelect: opts.onSelect,

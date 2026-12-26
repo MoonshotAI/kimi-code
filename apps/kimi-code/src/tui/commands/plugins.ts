@@ -198,8 +198,8 @@ export async function handlePluginsCommand(host: SlashCommandHost, rawArgs: stri
           en: `${action === 'enable' ? 'Enabled' : 'Disabled'} MCP server ${server} for ${id}. Run /reload or /new to apply.`,
           zh:
             action === 'enable'
-              ? `已启用 ${id} 的 MCP server ${server}。运行 /reload 或 /new 生效。`
-              : `已停用 ${id} 的 MCP server ${server}。运行 /reload 或 /new 生效。`,
+              ? `已启用 ${id} 的 MCP server ${server}。运行 /reload 或 /new 后生效。`
+              : `已停用 ${id} 的 MCP server ${server}。运行 /reload 或 /new 后生效。`,
         }),
       );
       return;
@@ -763,7 +763,7 @@ async function installMarketplaceEntryFromPanel(
     throw new Error(
       t({
         en: 'Marketplace plugin "kimi-webbridge" is legacy; install "kimi-browser-extension" instead',
-        zh: '插件市场中的「kimi-webbridge」是旧版插件，改为安装「kimi-browser-extension」',
+        zh: '插件市场中的「kimi-webbridge」是旧版插件，请改用「kimi-browser-extension」',
       }),
     );
   }
@@ -837,7 +837,7 @@ async function applyPluginEnabled(
     host.showStatus(
       t({
         en: `${enabled ? 'Enabled' : 'Disabled'} ${id}. Run /reload or /new to apply.${mcpHint}`,
-        zh: `${enabled ? '已启用' : '已停用'} ${id}。运行 /reload 或 /new 生效。${mcpHint}`,
+        zh: `${enabled ? '已启用' : '已停用'} ${id}。运行 /reload 或 /new 后生效。${mcpHint}`,
       }),
     );
   }
@@ -1012,7 +1012,7 @@ async function installPluginFromMarketplace(
 
 const PLUGIN_RELOAD_HINT: LocalizedText = {
   en: 'Run /new or /reload to apply plugin changes.',
-  zh: '运行 /new 或 /reload 使插件更改生效。',
+  zh: '运行 /new 或 /reload 后，插件更改生效。',
 };
 
 const webbridgePostInstallMarkdown = (): string => [
@@ -1026,7 +1026,7 @@ const webbridgePostInstallMarkdown = (): string => [
   '   - [Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/kimi-webbridge/bnlffdbcfnanfbknnlaflhlhkocccckg)',
   `   - [${t({ en: 'Manual installation guide', zh: '手动安装指南' })}](https://www.kimi.com/code/docs/kimi-code-cli/customization/plugins.html#install-the-browser-extension)`,
   '',
-  t({ en: '2. Run `/reload` or `/new` to apply it.', zh: '2. 运行 `/reload` 或 `/new` 生效。' }),
+  t({ en: '2. Run `/reload` or `/new` to apply it.', zh: '2. 运行 `/reload` 或 `/new`，使它生效。' }),
 ].join('\n');
 
 const PLUGIN_QUOTA_NOTE: LocalizedText = {
@@ -1126,5 +1126,5 @@ function resolvePluginInstallSource(source: string, workDir: string): string {
 }
 
 function pluginInlineChangeHint(): string {
-  return t({ en: 'run /reload or /new to apply', zh: '运行 /reload 或 /new 生效' });
+  return t({ en: 'run /reload or /new to apply', zh: '运行 /reload 或 /new 后生效' });
 }

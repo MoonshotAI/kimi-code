@@ -55,7 +55,7 @@ const ADD_DIR_ARG_COMPLETIONS: readonly ArgCompletionSpec[] = [
     value: 'list',
     description: {
       en: 'Show configured additional workspace directories',
-      zh: '查看已添加的额外工作区目录',
+      zh: '查看已添加的额外工作目录',
     },
   },
 ];
@@ -352,7 +352,7 @@ export const BUILTIN_SLASH_COMMANDS = [
     aliases: [],
     description: {
       en: 'Add or list an additional workspace directory',
-      zh: '添加或列出额外的工作区目录',
+      zh: '添加或列出额外的工作目录',
     },
     priority: 60,
     availability: 'idle-only',
@@ -445,7 +445,7 @@ export const BUILTIN_SLASH_COMMANDS = [
     aliases: [],
     description: {
       en: 'Show session tokens + context window + plan quotas',
-      zh: '查看会话 tokens、上下文窗口和套餐额度',
+      zh: '查看会话 token 用量、上下文窗口和套餐额度',
     },
     priority: 60,
     availability: 'always',

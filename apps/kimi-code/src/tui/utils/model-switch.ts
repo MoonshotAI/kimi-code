@@ -15,7 +15,7 @@ import { thinkingEffortFromConfig, thinkingEffortToConfig } from './thinking-con
 
 export const MODEL_SWITCH_CACHE_WARNING: LocalizedText = {
   en: 'Note: Switching models invalidates the existing prompt cache. Use /new to avoid extra token costs.',
-  zh: '注意：切换模型会让已有的提示词缓存失效。用 /new 新建会话，可以避免额外的 tokens 消耗。',
+  zh: '注意：切换模型会让已有的提示词缓存失效。用 /new 新建会话，可以避免额外的 token 消耗。',
 };
 
 export function thinkingEffortText(effort: ThinkingEffort): string {

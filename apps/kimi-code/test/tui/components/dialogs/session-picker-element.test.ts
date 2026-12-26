@@ -269,7 +269,7 @@ describe('SessionPickerComponent head and foot on the new host', () => {
     setLocale('zh');
     const picked = await expectPickerSameAsLines({}, [
       (screen) => {
-        expect(screen.vt.getViewport().join('\n')).toContain(' 当前目录   当前项目   全部 ');
+        expect(screen.vt.getViewport().join('\n')).toContain(' 当前工作目录   当前项目   全部 ');
       },
       pastClickGuard,
       (screen) => {
