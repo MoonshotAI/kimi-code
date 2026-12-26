@@ -1,7 +1,7 @@
 import type { WorkerPoolManager } from '@pierre/diffs/worker';
 import { createSSRApp, defineComponent, h, reactive } from 'vue';
 import { renderToString } from 'vue/server-renderer';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../i18n';
 import { MAIN_THREAD_CODE_CHARS, WORKER_IDLE_MS } from './lib/codeHighlightWorker';
 
@@ -58,6 +58,8 @@ async function poolsFor(...messages: { text: string; streaming?: boolean }[]) {
   await renderToString(app);
   return seen.options as (WorkerPoolManager | undefined)[];
 }
+
+beforeAll(async () => { await import('./Markdown.vue'); }, 60_000);
 
 beforeEach(() => {
   vi.resetModules();
