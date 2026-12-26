@@ -37,6 +37,14 @@ export function isOutside(root, path) {
   return fromRoot === '..' || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot);
 }
 
+export function prepareWorkDirectory(path) {
+  const requested = resolve(path);
+  mkdirSync(requested, { recursive: true });
+  const work = realpathSync(requested);
+  if (!isOutside(REPO, work)) throw new Error(`${work} is inside the repository; Node would find the workspace node_modules from there`);
+  return work;
+}
+
 export function withPathFirst(env, dir) {
   const key = Object.keys(env).find((name) => name.toUpperCase() === 'PATH') ?? 'PATH';
   return { ...env, [key]: `${dir}${delimiter}${env[key] ?? ''}` };
@@ -201,9 +209,7 @@ async function main() {
     },
   });
   if (values.work === undefined) throw new Error(USAGE);
-  const work = resolve(values.work);
-  mkdirSync(work, { recursive: true });
-  if (!isOutside(REPO, work)) throw new Error(`${work} is inside the repository; Node would find the workspace node_modules from there`);
+  const work = prepareWorkDirectory(values.work);
   const errors = [];
   let outcome = { checks: [] };
   try {
