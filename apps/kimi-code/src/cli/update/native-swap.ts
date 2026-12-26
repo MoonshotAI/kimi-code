@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { copyFile, readdir, readFile, rename, rmdir, stat, unlink, utimes } from 'node:fs/promises';
 import { constants as osConstants } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { log } from '@moonshot-ai/kimi-code-sdk/lite';
@@ -262,34 +262,8 @@ async function acquireSwapMutex(stagingDir: string): Promise<SwapMutexHandle | n
   return null;
 }
 
-async function cleanupBackups(exePath: string, keepPath?: string): Promise<void> {
-  const stem = swapBackupStem(exePath);
-  const dir = dirname(stem);
-  const base = basename(stem);
-  let entries: string[];
-  try {
-    entries = await readdir(dir);
-  } catch {
-    return;
-  }
-  for (const entry of entries) {
-    if (!entry.startsWith(`${base}.`) || !entry.endsWith('.bak')) continue;
-    const middle = entry.slice(base.length + 1, -'.bak'.length);
-    if (middle !== '' && !/^\d+$/.test(middle)) continue;
-    const full = join(dir, entry);
-    if (full === keepPath) continue;
-    await unlink(full).catch(() => {});
-  }
-}
-
-async function cleanupStaleSwapClaims(exePath: string): Promise<boolean> {
+async function cleanupStaleSwapClaims(exePath: string, entries: readonly string[]): Promise<boolean> {
   const stagingDir = getNativeStagingDir(exePath);
-  let entries: string[];
-  try {
-    entries = await readdir(stagingDir);
-  } catch {
-    return false;
-  }
   let swapInProgress = false;
   for (const entry of entries) {
     if (!entry.startsWith(`${KIMI_CODE_NATIVE_STAGED_STATE_FILE_NAME}.swap-`)) continue;
@@ -306,18 +280,26 @@ async function cleanupStaleSwapClaims(exePath: string): Promise<boolean> {
 }
 
 async function sweepStaleNativeUpdateArtifacts(exePath: string): Promise<boolean> {
+  const stagingDir = getNativeStagingDir(exePath);
+  const entries = await readdir(stagingDir).catch(() => []);
+  if (await cleanupStaleSwapClaims(exePath, entries)) return true;
+  const mutexInfo = await stat(join(stagingDir, 'swap.lock')).catch(() => null);
+  if (mutexInfo !== null && Date.now() - mutexInfo.mtimeMs <= SWAP_MUTEX_STALE_MS) return true;
+
+  const base = basename(swapBackupStem(exePath));
+  const backups = entries.filter(name => name.startsWith(base) && /^(?:\.\d+)?\.bak$/.test(name.slice(base.length)));
+  if (backups.length === 0) return false;
+  const mutex = await acquireSwapMutex(stagingDir);
+  if (mutex === null) return true;
   try {
-    if (await cleanupStaleSwapClaims(exePath)) {
-      return true;
+    const current = await stat(exePath).catch(() => null);
+    if (!current?.isFile()) return true;
+    for (const name of backups) {
+      await unlink(join(stagingDir, name)).catch(() => {});
     }
-    const mutexInfo = await stat(join(getNativeStagingDir(exePath), 'swap.lock')).catch(
-      () => null,
-    );
-    if (mutexInfo !== null && Date.now() - mutexInfo.mtimeMs <= SWAP_MUTEX_STALE_MS) {
-      return true;
-    }
-    await cleanupBackups(exePath);
-  } catch {}
+  } finally {
+    await mutex.release();
+  }
   return false;
 }
 
@@ -483,7 +465,6 @@ export async function maybeRelaunchWithStagedNativeUpdate(
 
     await unlink(claimedPath).catch(() => {});
     await unlink(bakPath).catch(() => {});
-    await cleanupBackups(deps.exePath, bakPath);
     logSwap('swap succeeded, re-launching', { version: staged.version });
   } finally {
     await swapMutex.release();

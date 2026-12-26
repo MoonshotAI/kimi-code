@@ -156,7 +156,7 @@ After installation, verify that the executable is ready:
 kimi --version
 ```
 
-If the native installer reports that it saved a backup, starting the CLI or running `kimi upgrade` leaves that backup in place. Running the installer again can overwrite it. If you need the old version, copy the backup to another directory before reinstalling.
+If the native installer saved a backup you want to keep, copy it to another directory before reinstalling or switching back to an older version. Running the installer again can overwrite the backup, and older versions of the CLI may delete it on startup.
 
 **Upgrade**: run `kimi upgrade` — the CLI checks for the latest version and presents update options. Choose `Install update now` to upgrade based on your current install source. You can also upgrade directly with npm.
 

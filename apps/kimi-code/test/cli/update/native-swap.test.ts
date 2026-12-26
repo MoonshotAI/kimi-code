@@ -25,12 +25,21 @@ const fsMocks = vi.hoisted(() => ({
   renameErrorCode: undefined as string | undefined,
   linkError: null as string | null,
   copyBlocked: false,
+  missingStat: null as null | ((file: string) => void),
 }));
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   return {
     ...actual,
+    stat: async (file: Parameters<typeof actual.stat>[0]) => {
+      try {
+        return await actual.stat(file);
+      } catch (error) {
+        fsMocks.missingStat?.(String(file));
+        throw error;
+      }
+    },
     rename: async (
       src: Parameters<typeof actual.rename>[0],
       dst: Parameters<typeof actual.rename>[1],
@@ -201,6 +210,7 @@ describe('maybeRelaunchWithStagedNativeUpdate', () => {
     fsMocks.renameErrorCode = undefined;
     fsMocks.linkError = null;
     fsMocks.copyBlocked = false;
+    fsMocks.missingStat = null;
   });
 
   afterEach(async () => {
@@ -776,6 +786,8 @@ describe('maybeRelaunchWithStagedNativeUpdate', () => {
     await mkdir(getNativeStagingDir(exePath));
     const other = join(getNativeStagingDir(exePath), 'swap-kimi.notes.bak');
     await writeFile(other, 'keep');
+    const empty = join(getNativeStagingDir(exePath), 'swap-kimi..bak');
+    await writeFile(empty, 'keep');
     await writeFile(swapBackup, 'stale-backup');
     await writeFile(`${exePath}.config.bak`, 'user-backup');
     await writeFile(`${exePath}.notes.bak`, 'user-backup');
@@ -786,8 +798,37 @@ describe('maybeRelaunchWithStagedNativeUpdate', () => {
     expect(calls).toHaveLength(0);
     await expect(stat(swapBackup)).rejects.toThrow();
     expect(await readFile(other, 'utf-8')).toBe('keep');
+    expect(await readFile(empty, 'utf-8')).toBe('keep');
     expect(await readFile(`${exePath}.config.bak`, 'utf-8')).toBe('user-backup');
     expect(await readFile(`${exePath}.notes.bak`, 'utf-8')).toBe('user-backup');
+  });
+
+  it('leaves a rollback copy alone when a swap starts after the initial lock check', async () => {
+    const stagingDir = getNativeStagingDir(exePath);
+    await mkdir(stagingDir);
+    await writeFile(swapBackup, 'stale-backup');
+    const mutex = join(stagingDir, 'swap.lock');
+    fsMocks.missingStat = (file) => {
+      if (file !== mutex) return;
+      writeFileSync(mutex, 'other-instance');
+      renameSync(exePath, swapBackup);
+    };
+    const { spawnImpl } = createSpawnMock({});
+
+    await expect(maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }))).resolves.toBe(false);
+
+    expect(await readFile(mutex, 'utf-8')).toBe('other-instance');
+    expect(await readFile(swapBackup, 'utf-8')).toBe('old-binary');
+  });
+
+  it('keeps the only recovery copy when a swap left no executable', async () => {
+    await mkdir(getNativeStagingDir(exePath));
+    await rename(exePath, swapBackup);
+    const { spawnImpl } = createSpawnMock({});
+
+    await expect(maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }))).resolves.toBe(false);
+
+    expect(await readFile(swapBackup, 'utf-8')).toBe('old-binary');
   });
 
   it('leaves every artifact alone while another instance holds a fresh swap claim', async () => {
