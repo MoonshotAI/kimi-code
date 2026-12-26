@@ -218,6 +218,35 @@ describe('moving and copying a session', () => {
     expect(userTexts.some((text) => text.includes(join(main, 'AGENTS.md')) && text.includes('Answer in French'))).toBe(true);
   });
 
+  it('tells the model which AGENTS.md to read and which to disregard on returning to the main checkout', async () => {
+    const mainFile = join(main, 'AGENTS.md');
+    const worktreeFile = join(worktree, 'AGENTS.md');
+    await writeFile(mainFile, 'Answer in French.\n');
+    await writeFile(worktreeFile, 'Answer in French.\n');
+    await ask(await createSession(), 'Hello.', say('Bonjour.'));
+    const moved = await sessions().move({ sessionId: SESSION_ID, workDir: worktree });
+    await ask(moved, 'Continue here.', say('Bien.'));
+
+    await sessions().close(SESSION_ID);
+    await writeFile(worktreeFile, 'Answer in German.\n');
+    await ask((await sessions().resume(SESSION_ID))!, 'Continue after the edit.', say('Gut.'));
+    const instructionUpdates = () => model.requests('main').at(-1)!.remindersSinceReply
+      .flatMap((text) => text.split('\n\n'))
+      .map((section) => section.split('\n'))
+      .filter(([heading]) => heading?.includes('AGENTS.md'));
+    expect(instructionUpdates()).toEqual([[expect.stringMatching(/changed.*Read/), `- ${worktreeFile}`]]);
+
+    const back = await sessions().move({ sessionId: SESSION_ID, workDir: main });
+    await ask(back, 'Back home?', say('Oui.'));
+    const returned = instructionUpdates();
+    expect(returned).toHaveLength(2);
+    expect(returned).toContainEqual([expect.stringMatching(/now apply.*Read/), `- ${mainFile}`]);
+    expect(returned).toContainEqual([expect.stringContaining('no longer applicable'), `- ${worktreeFile}`]);
+
+    await ask(back, 'Anything else?', say('Non.'));
+    expect(instructionUpdates()).toEqual([]);
+  });
+
   it('keeps the session where it is while a scheduled task or a compaction still belongs to the old checkout', async () => {
     const session = await createSession();
     const agent = agentOf(session).accessor;
