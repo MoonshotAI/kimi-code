@@ -389,6 +389,7 @@
     {"file": "sessions/taken-over-session-stays-with-the-terminal.spec.ts", "features": ["120"]},
     {"file": "sessions/cancelled-takeover-leaves-the-other-terminals-command-running.spec.ts", "features": ["120"]},
     {"file": "sessions/confirmed-takeover-stops-the-other-terminals-command.spec.ts", "features": ["120"]},
+    {"file": "sessions/takeover-succeeds-while-a-stopped-command-is-slow-to-exit.spec.ts", "features": ["120"]},
     {"file": "sessions/window-hands-its-session-to-a-terminal-and-takes-it-back.spec.ts", "features": ["120", "K127"]},
     {"file": "sessions/desktop-hands-an-imported-session-to-a-terminal-and-takes-it-back.spec.ts", "features": ["120", "K127"]},
     {"file": "sessions/window-waiting-for-approval-keeps-its-session.spec.ts", "features": ["120", "K127"]},
