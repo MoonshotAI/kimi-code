@@ -1,7 +1,7 @@
 const groups = {
-  daily: ['stream', 'terminal', 'continuation', 'worktree'],
+  daily: ['stream', 'terminal', 'continuation', 'worktree', 'coding'],
   web: ['history', 'reading', 'background', 'recovery', 'instrument'],
-  desktop: ['history', 'stream', 'reading', 'background', 'recovery', 'continuation', 'worktree'],
+  desktop: ['history', 'stream', 'reading', 'background', 'recovery', 'continuation', 'worktree', 'coding'],
   sessions: ['long', 'editor'],
   windows: ['cost', 'stream', 'continuation'],
   macos: ['terminal', 'history', 'worktree'],
@@ -10,6 +10,7 @@ const groups = {
 const worktreeLimits = { echo: 500, dispatch: 1000 };
 
 export const indicators = {
+  coding: ['compose', 'mention', 'sent', 'dispatch', 'review', 'approve', 'changes', 'diff', 'resume', 'total'],
   continuation: ['echo', 'dispatch'],
   worktree: Object.keys(worktreeLimits),
   stream: ['ready', 'sent', 'dispatch', 'first', 'feedback', 'output', 'stop', 'abort', 'resume', 'draft_dispatch'],
@@ -24,7 +25,7 @@ export const indicators = {
   output: ['panel', 'feedback'],
 };
 
-const casesPerFile = { background: 3, instrument: 3 };
+const casesPerFile = { background: 3, instrument: 4 };
 
 const weekly = ['web', 'desktop', 'sessions', 'windows', 'web', 'macos', 'sessions'];
 

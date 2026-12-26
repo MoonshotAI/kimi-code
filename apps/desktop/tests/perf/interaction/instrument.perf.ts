@@ -1,7 +1,7 @@
 import { chromium } from '@playwright/test';
 import { expect, it } from 'vitest';
 
-import { switchTo } from './browser';
+import { diffReadable, switchTo } from './browser';
 import { compare, orders } from './compare';
 import { typeFollowUp } from './continue';
 import { observe, typeDraft } from './sampling';
@@ -76,6 +76,29 @@ it('counts the blocking card and waits for a usable send button even with an edi
     expect(echoed).toBeGreaterThanOrEqual(key);
     expect(performance.now() - key).toBeGreaterThanOrEqual(290);
     expect(await page.getByRole('combobox').innerText()).toBe('check the file');
+  } finally {
+    await browser.close();
+  }
+});
+
+it('requires both changed lines to be readable together in the open panel', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    const lines = { previous: 'Price before', changed: 'Price after' };
+    const removed = '<div class="hl-row"><span class="hl-sign">-</span><span class="hl-text">Price before</span></div>';
+    const added = '<div class="hl-row"><span class="hl-sign">+</span><span class="hl-text">Price after</span></div>';
+    await page.setContent(`<div data-panel-content>${removed}</div><div data-panel-content>${added}</div>`);
+    expect(await page.evaluate(diffReadable, lines)).toBe(false);
+    await page.setContent(`<div data-panel-content>${removed}${added}</div><div id="cover" style="position:fixed;inset:0"></div>`);
+    expect(await page.evaluate(diffReadable, lines)).toBe(false);
+    await page.locator('#cover').evaluate(el => el.remove());
+    const panel = page.locator('[data-panel-content]');
+    await panel.evaluate(el => { el.style.opacity = '0.1'; });
+    expect(await page.evaluate(diffReadable, lines)).toBe(false);
+    await panel.evaluate(el => { el.style.opacity = '1'; });
+    expect(await page.evaluate(diffReadable, { previous: lines.changed, changed: lines.previous })).toBe(false);
+    expect(await page.evaluate(diffReadable, lines)).toBe(true);
   } finally {
     await browser.close();
   }

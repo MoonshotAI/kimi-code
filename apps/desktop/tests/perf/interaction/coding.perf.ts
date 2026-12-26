@@ -1,0 +1,129 @@
+import { readFile, readdir } from 'node:fs/promises';
+import { join } from 'node:path';
+
+import { createGitRepository } from '@moonshot-ai/testkit/fixtures';
+import { bash, edit, read, say } from '@moonshot-ai/testkit/model';
+import type { Page } from '@playwright/test';
+import { expect, it } from 'vitest';
+
+import { diffReadable, input, withRenderer } from './browser';
+import { continueInSession } from './continue';
+import { seed, withSession } from './fixture';
+import { paired } from './paired';
+
+const path = 'src/receipt.ts';
+const previous = 'export const showTax = false;';
+const changed = 'export const showTax = true;';
+const prompt = 'Show tax on receipts and run the check.';
+const command = 'sh check.sh';
+const result = 'Receipt check passed.';
+const marker = 'Review ready.';
+
+async function newTask(page: Page) {
+  await page.getByText(marker, { exact: true }).first().waitFor();
+  const begin = performance.now();
+  await page.getByRole('button', { name: /^New Session/ }).first().click();
+  await page.locator('.chat-scroll .empty-composer, .chat-scroll .chat-empty').first().waitFor();
+  const editor = input(page);
+  await editor.click();
+  const ready = performance.now();
+  await page.keyboard.type('@receipt');
+  const option = page.getByRole('option').filter({ hasText: 'receipt.ts' });
+  await option.click();
+  await editor.getByText('receipt.ts', { exact: false }).first().waitFor();
+  const selected = performance.now();
+  await page.keyboard.insertText(prompt);
+  const sent = performance.now();
+  await page.keyboard.press('Enter');
+  await page.locator('.chat-scroll').getByRole('listitem').filter({ hasText: prompt }).first().waitFor();
+  return { begin, ready, selected, sent, shown: performance.now() };
+}
+
+async function showChange(page: Page) {
+  const file = page.locator('.turn-files').getByRole('button', { name: path, exact: true });
+  await file.click({ trial: true });
+  const click = performance.now();
+  await file.click();
+  await page.waitForFunction(diffReadable, { previous, changed });
+  return { click, shown: performance.now() };
+}
+
+it('starts a task, edits the selected file, runs an approved check and follows up after reading the diff', async () => {
+  await paired('coding', {
+    compose: { extraMs: 250, ratio: 1.5 },
+    mention: { extraMs: 200, ratio: 1.5 },
+    sent: { extraMs: 200, ratio: 1.5 },
+    dispatch: { extraMs: 250, ratio: 1.5 },
+    review: { extraMs: 500, ratio: 1.5 },
+    approve: { extraMs: 300, ratio: 1.5 },
+    changes: { extraMs: 250, ratio: 1.5 },
+    diff: { extraMs: 250, ratio: 1.5 },
+    resume: { extraMs: 250, ratio: 1.5 },
+    total: { extraMs: 500, ratio: 1.5 },
+  }, entry => withSession(entry, async session => {
+    const { server, home, model } = session;
+    await createGitRepository(home.workspace, { files: {
+      [path]: previous + '\n',
+      'check.sh': "grep -Fx 'export const showTax = true;' src/receipt.ts && echo verified >> checked.txt\n",
+      '.gitignore': 'checked.txt\n',
+    } });
+    const original = await seed(session, 'Review', marker);
+    await server.restart();
+    return withRenderer(session, async page => {
+      const before = model.requests('main').length;
+      model.script(read(path), edit({ path, old_string: previous, new_string: changed }), bash(command), say(result), say('The tax flag is on.'));
+      const start = await newTask(page);
+      const card = page.locator('.appr').filter({ has: page.locator('.shell-cmd').filter({ hasText: command }) });
+      const approve = card.getByRole('button', { name: 'Approve', exact: true, disabled: false });
+      await card.locator('.shell-cmd').filter({ hasText: command }).waitFor();
+      await approve.click({ trial: true });
+      const review = performance.now();
+      const id = /\/sessions\/([^/?#]+)/.exec(page.url())?.[1];
+      if (!id) throw new Error('Missing task session while approving the check');
+      expect(id).not.toBe(original);
+      expect(await readdir(home.workspace)).not.toContain('checked.txt');
+      expect(await readFile(join(home.workspace, path), 'utf8')).toBe(changed + '\n');
+      expect(model.requests('main').length - before).toBe(3);
+      const click = performance.now();
+      await approve.click();
+      await page.getByText(result, { exact: true }).last().waitFor();
+      const diff = await showChange(page);
+      const follow = await continueInSession(page, session, id, diff.shown, 'What changed?', 'The tax flag is on.');
+      expect(follow.requests).toHaveLength(1);
+      const requests = model.requests('main').slice(before);
+      expect(requests).toHaveLength(5);
+      expect(requests.every(r => r.state === 'finished')).toBe(true);
+      expect(requests[0]!.firstUserText).toContain(prompt);
+      expect(requests[0]!.firstUserText).toContain(path);
+      expect(requests[0]!.texts('assistant')).not.toContain(marker);
+      expect(requests[1]!.texts('tool').at(-1)).toContain(previous);
+      expect(requests[2]!.texts('tool').at(-1)).toContain('Replaced 1 occurrence');
+      expect(requests[3]!.texts('tool').at(-1)).toContain(changed);
+      expect(requests[4]!.firstUserText).toBe(requests[0]!.firstUserText);
+      expect(requests[4]!.texts('assistant')).toContain(result);
+      expect(await readFile(join(home.workspace, 'checked.txt'), 'utf8')).toBe('verified\n');
+      expect(await readFile(join(home.workspace, path), 'utf8')).toBe(changed + '\n');
+      return {
+        durations: {
+          compose: start.ready - start.begin,
+          mention: start.selected - start.ready,
+          sent: start.shown - start.sent,
+          dispatch: requests[0]!.receivedAt - start.sent,
+          review: review - start.sent,
+          approve: requests[3]!.receivedAt - click,
+          changes: diff.click - requests[3]!.settledAt!,
+          diff: diff.shown - diff.click,
+          resume: follow.durations.dispatch,
+          total: (start.selected - start.begin) + (review - start.sent) + (diff.shown - click) + follow.durations.dispatch,
+        },
+        details: {
+          read: requests[1]!.receivedAt - requests[0]!.settledAt!,
+          edit: requests[2]!.receivedAt - requests[1]!.settledAt!,
+          approval: review - requests[2]!.settledAt!,
+          response: requests[3]!.settledAt! - requests[3]!.receivedAt,
+          echo: follow.durations.echo,
+        },
+      };
+    });
+  }));
+});

@@ -101,3 +101,27 @@ export async function switchTo(page: Page, id: string, message: string, expected
   }
   return performance.now() - start;
 }
+
+export function diffReadable({ previous, changed }: { previous: string; changed: string }) {
+  if (document.hidden) return false;
+  for (const panel of document.querySelectorAll('[data-panel-content]:not(.dim)')) {
+    if (panel.closest('[inert]')) continue;
+    const rows = Array.from(panel.querySelectorAll<HTMLElement>('.hl-row'));
+    const readable = (sign: string, line: string) => rows.some(row => {
+      const text = row.querySelector<HTMLElement>('.hl-text');
+      if (row.querySelector('.hl-sign')?.textContent !== sign || text?.textContent !== line) return false;
+      if (row.closest('[inert]') || !text.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+      let opacity = 1;
+      for (let el: HTMLElement | null = text; el; el = el.parentElement) opacity *= Number(getComputedStyle(el).opacity);
+      if (opacity < 0.9) return false;
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      const rect = range.getBoundingClientRect();
+      if (!rect.width || !rect.height || rect.left < 0 || rect.right > innerWidth || rect.top < 0 || rect.bottom > innerHeight) return false;
+      const y = rect.top + rect.height / 2;
+      return [rect.left + 1, rect.right - 1].every(x => row.contains(document.elementFromPoint(x, y)));
+    });
+    if (readable('-', previous) && readable('+', changed)) return true;
+  }
+  return false;
+}
