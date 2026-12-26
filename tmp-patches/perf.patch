@@ -1,0 +1,929 @@
+diff --git a/apps/desktop/src/main/app/index.ts b/apps/desktop/src/main/app/index.ts
+index 9d4552daa8..ebfbacb148 100644
+--- a/apps/desktop/src/main/app/index.ts
++++ b/apps/desktop/src/main/app/index.ts
+@@ -1,3 +1,4 @@
++import { delayMainForPerf, quitOnPerfRequest } from '../diagnostics/perf-lab';
+ import { app } from 'electron';
+ 
+ import { startCrashReporter } from '../diagnostics/crash-reporter';
+@@ -50,6 +51,8 @@ if (process.platform === 'win32' && process.argv.includes('--restore-lid-sleep-o
+   if (!bootExtraPrPreviewWindow() && !bootActivePrPreview()) {
+     applyRuntimeEnvironmentOverrides();
+     initMainLogging();
++    delayMainForPerf();
++    quitOnPerfRequest(onStartupStep);
+     enableMainCompileCache({
+       userDataDir: app.getPath('userData'),
+       version: app.getVersion(),
+diff --git a/apps/desktop/src/main/app/protocol.ts b/apps/desktop/src/main/app/protocol.ts
+index 1eba53455f..24dace7bc8 100644
+--- a/apps/desktop/src/main/app/protocol.ts
++++ b/apps/desktop/src/main/app/protocol.ts
+@@ -80,6 +80,8 @@ export function rendererUrl(
+   params.set('kimi_vibrancy', vibrancy ? '1' : '0');
+   if (nativeTitleBar) params.set('kimi_native_titlebar', '1');
+   if (debug) params.set('kimi_debug', '1');
++  const perfDelay = process.env['KIMI_PERF_DELAY_CONFIG_MS'];
++  if (perfDelay !== undefined) params.set('perf_delay', perfDelay);
+   const hash = token === undefined ? '' : `#token=${encodeURIComponent(token)}`;
+   return `${base}?${params.toString()}${hash}`;
+ }
+diff --git a/apps/desktop/src/main/diagnostics/perf-lab.ts b/apps/desktop/src/main/diagnostics/perf-lab.ts
+new file mode 100644
+index 0000000000..0597e897e3
+--- /dev/null
++++ b/apps/desktop/src/main/diagnostics/perf-lab.ts
+@@ -0,0 +1,126 @@
++import childProcess from 'node:child_process';
++import { subscribe } from 'node:diagnostics_channel';
++import { appendFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
++import { Session } from 'node:inspector';
++import { join } from 'node:path';
++
++import { app } from 'electron';
++
++const SAMPLING_INTERVAL_US = 200;
++const PROFILE_MS = 8_000;
++const TRACE_MS = 5_000;
++const QUIT_POLL_MS = 50;
++const QUIT_POLL_FALLBACK_MS = 5_000;
++const TRACE_CATEGORIES = [
++  'toplevel', 'blink', 'blink.user_timing', 'devtools.timeline', 'loading', 'navigation', 'v8', 'cc',
++  'disabled-by-default-v8.cpu_profiler', 'disabled-by-default-v8.compile',
++];
++
++const profileDir = process.env['KIMI_PERF_CPU_PROFILE_DIR'];
++if (profileDir !== undefined) {
++  const session = new Session();
++  session.connect();
++  session.post('Profiler.enable');
++  session.post('Profiler.setSamplingInterval', { interval: SAMPLING_INTERVAL_US });
++  session.post('Profiler.start');
++  setTimeout(() => {
++    session.post('Profiler.stop', (error, result) => {
++      if (error !== null) return;
++      mkdirSync(profileDir, { recursive: true });
++      writeFileSync(join(profileDir, `main-${process.pid}.cpuprofile`), JSON.stringify(result.profile));
++    });
++  }, PROFILE_MS);
++}
++
++export function delayMainForPerf(): void {
++  const delayMs = Number(process.env['KIMI_PERF_DELAY_MAIN_MS'] ?? 0);
++  const until = performance.now() + delayMs;
++  while (performance.now() < until);
++}
++
++export function quitOnPerfRequest(onStartupStep: (listener: (entry: { step: string }) => void) => () => void): void {
++  const request = process.env['KIMI_PERF_QUIT_FILE'];
++  if (request === undefined) return;
++  let polling = false;
++  const poll = (): void => {
++    if (polling) return;
++    polling = true;
++    setInterval(() => {
++      if (!existsSync(request)) return;
++      rmSync(request, { force: true });
++      app.quit();
++    }, QUIT_POLL_MS);
++  };
++  onStartupStep((entry) => {
++    if (entry.step === 'session-visible') poll();
++  });
++  setTimeout(poll, QUIT_POLL_FALLBACK_MS);
++}
++
++const traceFile = process.env['KIMI_PERF_TRACE_FILE'];
++if (traceFile !== undefined) {
++  app.once('browser-window-created', (_event, win) => {
++    const { debugger: devtools } = win.webContents;
++    devtools.attach('1.3');
++    const readStream = async (handle: string): Promise<string> => {
++      const { data, eof } = (await devtools.sendCommand('IO.read', { handle, size: 1_048_576 })) as { data: string; eof: boolean };
++      return eof ? data : data + (await readStream(handle));
++    };
++    devtools.on('message', (_message, method, params: { stream?: string }) => {
++      if (method !== 'Tracing.tracingComplete' || params.stream === undefined) return;
++      void readStream(params.stream).then((text) => writeFileSync(traceFile, text));
++    });
++    void devtools.sendCommand('Tracing.start', {
++      transferMode: 'ReturnAsStream',
++      streamFormat: 'json',
++      traceConfig: { includedCategories: TRACE_CATEGORIES },
++    });
++    setTimeout(() => void devtools.sendCommand('Tracing.end'), TRACE_MS);
++  });
++}
++
++const activityFile = process.env['KIMI_PERF_ACTIVITY_FILE'];
++if (activityFile !== undefined) {
++  const lines: string[] = [];
++  const note = (kind: string, detail: string, tookMs?: number): void => {
++    lines.push(`${Date.now()} +${Math.round(process.uptime() * 1000)} ${kind} ${tookMs === undefined ? '' : `took=${tookMs.toFixed(1)} `}${detail}`);
++  };
++  const spawn = childProcess.spawn;
++  childProcess.spawn = ((command: string, args: readonly string[], options: childProcess.SpawnOptions) => {
++    const startedAt = performance.now();
++    const child = spawn(command, args, options);
++    note('spawn', `${command} ${Array.isArray(args) ? args.join(' ').slice(0, 160) : ''}`, performance.now() - startedAt);
++    return child;
++  }) as typeof childProcess.spawn;
++  subscribe('http.server.request.start', (message) => {
++    const { request, response } = message as { request: { method: string; url: string }; response: { once: (event: 'finish', done: () => void) => void } };
++    const startedAt = performance.now();
++    note('http-start', `${request.method} ${request.url}`);
++    response.once('finish', () => note('http-end', `${request.method} ${request.url}`, performance.now() - startedAt));
++  });
++  setTimeout(() => appendFileSync(activityFile, `${lines.join('\n')}\n`), PROFILE_MS);
++}
++
++const rendererProfile = process.env['KIMI_PERF_RENDERER_PROFILE'];
++if (rendererProfile !== undefined) {
++  app.once('browser-window-created', (_event, win) => {
++    const { webContents } = win;
++    let started = false;
++    webContents.on('did-navigate', (_navigation, url) => {
++      if (started || !url.startsWith('app://renderer')) return;
++      started = true;
++      const { debugger: devtools } = webContents;
++      devtools.attach('1.3');
++      void devtools.sendCommand('Profiler.enable');
++      void devtools.sendCommand('Performance.enable');
++      void devtools.sendCommand('Profiler.setSamplingInterval', { interval: SAMPLING_INTERVAL_US });
++      void devtools.sendCommand('Profiler.start');
++      setTimeout(() => {
++        void Promise.all([devtools.sendCommand('Profiler.stop'), devtools.sendCommand('Performance.getMetrics')]).then(([stopped, metrics]) => {
++          writeFileSync(rendererProfile, JSON.stringify((stopped as { profile: unknown }).profile));
++          writeFileSync(`${rendererProfile}.metrics.json`, JSON.stringify(metrics));
++        });
++      }, TRACE_MS);
++    });
++  });
++}
+diff --git a/apps/desktop/src/main/diagnostics/startup-milestones.ts b/apps/desktop/src/main/diagnostics/startup-milestones.ts
+index a6876ff18e..a870c48466 100644
+--- a/apps/desktop/src/main/diagnostics/startup-milestones.ts
++++ b/apps/desktop/src/main/diagnostics/startup-milestones.ts
+@@ -10,7 +10,8 @@ type UiMilestone = (typeof UI_MILESTONES)[number];
+ 
+ export type RendererMilestone =
+   | { milestone: UiMilestone }
+-  | { milestone: 'boot-stage'; stage: string };
++  | { milestone: 'boot-stage'; stage: string }
++  | { milestone: 'session-visible'; stage: string };
+ 
+ export function asRendererMilestone(value: unknown): RendererMilestone | null {
+   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+@@ -20,6 +21,9 @@ export function asRendererMilestone(value: unknown): RendererMilestone | null {
+   if (milestone === 'boot-stage' && typeof stage === 'string' && BOOT_STAGES.has(stage)) {
+     return { milestone, stage };
+   }
++  if (milestone === 'session-visible' && typeof stage === 'string' && /^[a-z0-9= ]{1,80}$/.test(stage)) {
++    return { milestone, stage };
++  }
+   return null;
+ }
+ 
+@@ -32,6 +36,10 @@ export function recordRendererMilestone(value: unknown): RendererMilestone | nul
+     logStartup(`boot-${parsed.stage}`);
+     return parsed;
+   }
++  if (parsed.milestone === 'session-visible') {
++    logStartup('session-visible', parsed.stage);
++    return parsed;
++  }
+   logStartup(parsed.milestone);
+   if (parsed.milestone !== 'ui-mounted' && parsed.milestone !== 'ui-ready') return parsed;
+   const phase = parsed.milestone === 'ui-mounted' ? 'ui_mounted' : 'ui_ready';
+diff --git a/apps/desktop/src/main/ipc/bridge/systemBridge.ts b/apps/desktop/src/main/ipc/bridge/systemBridge.ts
+index 90f0284180..254a30d2b9 100644
+--- a/apps/desktop/src/main/ipc/bridge/systemBridge.ts
++++ b/apps/desktop/src/main/ipc/bridge/systemBridge.ts
+@@ -153,7 +153,7 @@ export type SystemBridge = Omit<NativeTerminalBridge, 'inspectNativeTerminals'>
+   setPreventLidSleep: (enabled: boolean) => Promise<PreventSleepState>;
+   log: (level: 'info' | 'warn' | 'error', message: string, detail?: unknown) => void;
+   reportStartupMilestone: (
+-    milestone: 'ui-mounted' | 'ui-ready' | 'ui-visible' | 'ui-usable' | 'boot-stage',
++    milestone: 'ui-mounted' | 'ui-ready' | 'ui-visible' | 'ui-usable' | 'session-visible' | 'boot-stage',
+     stage?: string,
+   ) => void;
+   track: (event: string, properties?: Record<string, unknown>) => void;
+@@ -240,7 +240,7 @@ export const systemBridge: SystemBridge = {
+     ipcRenderer.send('kimi:renderer-log', { level, message, detail });
+   },
+   reportStartupMilestone: (milestone, stage) => {
+-    if (milestone === 'boot-stage') {
++    if (milestone === 'boot-stage' || milestone === 'session-visible') {
+       if (typeof stage === 'string' && stage !== '') ipcRenderer.send('kimi:startup-milestone', { milestone, stage });
+       return;
+     }
+diff --git a/apps/desktop/src/renderer/client/client/boot.ts b/apps/desktop/src/renderer/client/client/boot.ts
+index 30e1b1613d..9ab7cc0972 100644
+--- a/apps/desktop/src/renderer/client/client/boot.ts
++++ b/apps/desktop/src/renderer/client/client/boot.ts
+@@ -32,6 +32,7 @@ import { sessionShellStore } from '../stores/sessionShell';
+ const FIRST_LOAD_AUTH_RETRY_MS = 2000;
+ const CLOUD_PREFETCH_IDLE_TIMEOUT_MS = 2000;
+ const BOOT_STEP_PENDING_LOG_MS = 10_000;
++const PERF_DELAY_MS = typeof window === 'undefined' ? 0 : Number(new URLSearchParams(window.location.search).get('perf_delay') ?? 0);
+ 
+ function bootErrorDetails(error: unknown): Record<string, unknown> {
+   const value = typeof error === 'object' && error !== null ? error as Record<string, unknown> : undefined;
+@@ -250,6 +251,7 @@ export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
+       if (!firstLoad) await trace('auth', 'check', (reportError) => authStore().checkAuth(reportError));
+       options.signal.throwIfAborted();
+       bootStage.value = 'config';
++      if (PERF_DELAY_MS > 0) await new Promise((resolve) => setTimeout(resolve, PERF_DELAY_MS));
+       await (early?.config ?? loadConfig());
+       options.signal.throwIfAborted();
+ 
+diff --git a/apps/desktop/src/renderer/lib/sessionVisible.ts b/apps/desktop/src/renderer/lib/sessionVisible.ts
+new file mode 100644
+index 0000000000..f7e52c459a
+--- /dev/null
++++ b/apps/desktop/src/renderer/lib/sessionVisible.ts
+@@ -0,0 +1,44 @@
++import { reportStartupMilestone } from './startupMilestones';
++
++const GIVE_UP_MS = 60_000;
++const SAMPLE_POINTS = [0.1, 0.3, 0.5, 0.7, 0.9];
++
++interface ShownSession {
++  readonly turns: number;
++  readonly chars: number;
++}
++
++function shownSession(): ShownSession | undefined {
++  const pane = document.querySelector<HTMLElement>('.chat-scroll');
++  if (pane === null) return undefined;
++  const turns = pane.querySelectorAll<HTMLElement>('.turn-anchor[data-turn-id]');
++  const last = turns[turns.length - 1];
++  const chars = last?.textContent?.trim().length ?? 0;
++  if (last === undefined || chars === 0) return undefined;
++  const view = pane.getBoundingClientRect();
++  const box = last.getBoundingClientRect();
++  const top = Math.max(view.top, box.top);
++  const height = Math.min(view.bottom, box.bottom) - top;
++  if (height < 8) return undefined;
++  const x = box.left + Math.min(box.width / 2, 40);
++  const uncovered = SAMPLE_POINTS.some((point) => {
++    const hit = document.elementFromPoint(x, top + height * point);
++    return hit !== null && last.contains(hit);
++  });
++  return uncovered ? { turns: turns.length, chars } : undefined;
++}
++
++export function watchSessionVisible(): void {
++  const startedAt = performance.now();
++  const check = (): void => {
++    const shown = shownSession();
++    if (shown === undefined) {
++      if (performance.now() - startedAt < GIVE_UP_MS) requestAnimationFrame(check);
++      return;
++    }
++    requestAnimationFrame(() => setTimeout(() => {
++      reportStartupMilestone('session-visible', `painted=${Date.now()} turns=${shown.turns} chars=${shown.chars}`);
++    }, 0));
++  };
++  requestAnimationFrame(check);
++}
+diff --git a/apps/desktop/src/renderer/lib/startupMilestones.ts b/apps/desktop/src/renderer/lib/startupMilestones.ts
+index 5f3fc240d1..884e852010 100644
+--- a/apps/desktop/src/renderer/lib/startupMilestones.ts
++++ b/apps/desktop/src/renderer/lib/startupMilestones.ts
+@@ -2,7 +2,7 @@ import { watch, type Ref } from 'vue';
+ 
+ import { markRendererRunning } from '../debug/rendererErrors';
+ 
+-export type StartupMilestone = 'ui-mounted' | 'ui-ready' | 'ui-visible' | 'ui-usable' | 'boot-stage';
++export type StartupMilestone = 'ui-mounted' | 'ui-ready' | 'ui-visible' | 'ui-usable' | 'session-visible' | 'boot-stage';
+ 
+ interface StartupMilestoneBridge {
+   reportStartupMilestone?: (milestone: StartupMilestone, stage?: string) => void;
+diff --git a/apps/desktop/src/renderer/main.ts b/apps/desktop/src/renderer/main.ts
+index 52bc3b5aad..e235a0a401 100644
+--- a/apps/desktop/src/renderer/main.ts
++++ b/apps/desktop/src/renderer/main.ts
+@@ -38,6 +38,7 @@ import { nativeTerminalDraftKey, useNativeTerminal } from './composables/useNati
+ import { handlePluginsShelfEvent } from './client/composables';
+ import { consumeSessionIntent } from './lib/session-intent';
+ import { reportStartupMilestone } from './lib/startupMilestones';
++import { watchSessionVisible } from './lib/sessionVisible';
+ import './style.css';
+ 
+ const desktopVariant = typeof __KIMI_CODE_DESKTOP__ !== 'undefined' && __KIMI_CODE_DESKTOP__;
+@@ -119,7 +120,10 @@ if (isWindowsDesktop) document.documentElement.classList.add('windows-desktop');
+ if (hasCustomTitleBar) document.documentElement.classList.add('custom-titlebar');
+ 
+ app.mount('#app');
+-if (desktopVariant) reportStartupMilestone('ui-mounted');
++if (desktopVariant) {
++  reportStartupMilestone('ui-mounted');
++  watchSessionVisible();
++}
+ 
+ if (isDesktop) {
+   const bridge = (window as unknown as { kimiDesktop?: { setTheme: (s: 'light' | 'dark' | 'system') => void } }).kimiDesktop;
+diff --git a/apps/desktop/tests/perf/startup/bench.perf.ts b/apps/desktop/tests/perf/startup/bench.perf.ts
+new file mode 100644
+index 0000000000..6b85582807
+--- /dev/null
++++ b/apps/desktop/tests/perf/startup/bench.perf.ts
+@@ -0,0 +1,202 @@
++import { spawn, spawnSync } from 'node:child_process';
++import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
++import { cpus, loadavg, totalmem } from 'node:os';
++import { join } from 'node:path';
++import { setTimeout as sleep } from 'node:timers/promises';
++
++import { startHttpFixture } from '@moonshot-ai/testkit/fixtures';
++import { expect, it } from 'vitest';
++
++import { profileAt, recordLaunch, leakedEnvironment, unindexedChanges, type LaunchOptions, type MeasuredLaunch, type Profile, type StartupSteps } from './desktop';
++import { checkFirstPage, INSPECTED_ARGS, profilePage, watchPageActivity, type PageActivity } from './page-inspector';
++import { seedProfile } from './profile';
++
++const WARMUP_LINGER_MS = 6_000;
++const PROFILE_LINGER_MS = 9_000;
++const CHECK_LINGER_MS = 14_000;
++const CLOUD_DELAY_MS = 100;
++const LONG_TASK_ROUNDS = 8;
++const FRAME_TIMES_MS = [1_000, 1_200, 1_400, 1_600, 1_800];
++const LONG_TASK_SETTLE_MS = 300;
++
++interface Variant extends LaunchOptions {
++  readonly app: string;
++  readonly profile?: Profile;
++}
++
++function required(name: string): string {
++  const value = process.env[name];
++  if (value === undefined || value === '') throw new Error(`${name} is not set`);
++  return value;
++}
++
++const candidate = required('PERF_STARTUP_APP');
++const reference = process.env['PERF_REFERENCE_APP'];
++const mode = required('PERF_BENCH_MODE');
++const rounds = Number(required('PERF_STARTUP_RUNS'));
++const out = required('PERF_SAMPLES_DIR');
++const profileRoot = required('PERF_STARTUP_PROFILE');
++const profile = profileAt(profileRoot);
++const referenceProfile: Profile = { ...profileAt(`${profileRoot}-reference`), projects: profile.projects };
++
++function delayed(where: 'MAIN' | 'CONFIG', ms: number): Variant {
++  return { app: candidate, env: { [`KIMI_PERF_DELAY_${where}_MS`]: String(ms) } };
++}
++
++function variantsOf(name: string): Record<string, Variant> {
++  if (name === 'baseline') return { candidate: { app: candidate } };
++  if (name === 'validate-main') return { base: { app: candidate }, 'main+50': delayed('MAIN', 50), 'main+200': delayed('MAIN', 200) };
++  if (name === 'validate-config') return { base: { app: candidate }, 'config+50': delayed('CONFIG', 50), 'config+200': delayed('CONFIG', 200) };
++  if (name === 'compare' || name === 'frames') return { reference: { app: required('PERF_REFERENCE_APP'), profile: referenceProfile }, candidate: { app: candidate } };
++  throw new Error(`Unknown PERF_BENCH_MODE: ${name}`);
++}
++
++function median(values: readonly number[]): number {
++  const sorted = values.toSorted((a, b) => a - b);
++  const middle = sorted.length / 2;
++  return sorted.length % 2 === 1 ? sorted[Math.floor(middle)]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
++}
++
++function summarize(samples: readonly StartupSteps[]): Record<string, { median: number; min: number; max: number; n: number }> {
++  const steps = [...new Set(samples.flatMap((sample) => Object.keys(sample)))];
++  return Object.fromEntries(steps.map((step) => {
++    const values = samples.map((sample) => sample[step]).filter((value) => value !== undefined);
++    return [step, { median: median(values), min: Math.min(...values), max: Math.max(...values), n: values.length }];
++  }));
++}
++
++function screenshot(path: string): void {
++  if (process.platform === 'linux') spawnSync('import', ['-window', 'root', path], { stdio: 'ignore' });
++  if (process.platform === 'darwin') spawnSync('/usr/sbin/screencapture', ['-x', path], { stdio: 'ignore' });
++}
++
++it('records launches until the session is on screen', async () => {
++  mkdirSync(out, { recursive: true });
++  const cloud = await startHttpFixture((request, response) => {
++    request.resume();
++    setTimeout(() => {
++      response.writeHead(404, { 'content-type': 'application/json' });
++      response.end('{}');
++    }, CLOUD_DELAY_MS);
++  });
++  const launch = (variant: Variant, extra: LaunchOptions = {}): Promise<MeasuredLaunch> => recordLaunch(variant.app, variant.profile ?? profile, {
++    ...variant,
++    ...extra,
++    env: { KIMI_CODE_BASE_URL: cloud.origin, ...variant.env, ...extra.env },
++  });
++  const samples: Record<string, StartupSteps[]> = {};
++  const writeReport = (): void => {
++    const report = Object.fromEntries(Object.entries(samples).map(([name, values]) => [name, { summary: summarize(values), samples: values }]));
++    writeFileSync(join(out, 'startup.json'), `${JSON.stringify({ platform: process.platform, cpu: cpus()[0]?.model, cores: cpus().length, memMb: Math.round(totalmem() / 1048576), mode, report }, null, 2)}\n`);
++  };
++  try {
++    if (!existsSync(join(profile.home, 'config.toml'))) await seedProfile(reference ?? candidate, profile, Number(process.env['PERF_STARTUP_SESSIONS'] ?? 320));
++    if (mode === 'seed') return;
++
++    const variants = Object.entries(variantsOf(mode));
++    if (mode === 'compare' || mode === 'frames') {
++      cpSync(profile.home, referenceProfile.home, { recursive: true, preserveTimestamps: true });
++      cpSync(profile.userData, referenceProfile.userData, { recursive: true, preserveTimestamps: true });
++    }
++    for (const { app, profile: own } of new Map(variants.map(([, variant]) => [variant.app, variant])).values()) {
++      for (let warmup = 0; warmup < 2; warmup += 1) {
++        await launch({ app, profile: own }, { lingerMs: WARMUP_LINGER_MS, onVisible: () => {
++          screenshot(join(out, `visible-${warmup}.png`));
++          if (process.platform !== 'win32') expect(leakedEnvironment(own ?? profile)).toEqual([]);
++        } });
++      }
++    }
++    const unindexed = Object.fromEntries(variants.map(([name, variant]) => [name, unindexedChanges(variant.profile ?? profile)]));
++    writeFileSync(join(out, 'unindexed.json'), JSON.stringify(unindexed));
++    if (mode === 'frames') {
++      for (const at of FRAME_TIMES_MS) {
++        for (const [name, variant] of variants) {
++          const capture = setTimeout(() => {
++            spawn('import', ['-window', 'root', join(out, `${name}-${at}.png`)], { stdio: 'ignore' });
++          }, at);
++          const { steps } = await launch(variant, { lingerMs: 3_000 });
++          clearTimeout(capture);
++          writeFileSync(join(out, `${name}-${at}.json`), JSON.stringify(steps));
++        }
++      }
++      return;
++    }
++    for (let round = 0; round < rounds; round += 1) {
++      const shift = round % variants.length;
++      const rotated = [...variants.slice(shift), ...variants.slice(0, shift)];
++      for (const [name, variant] of rotated) {
++        const load = loadavg()[0]!;
++        const { steps, log } = await launch(variant);
++        (samples[name] ??= []).push(steps);
++        writeFileSync(join(out, `${String(round).padStart(2, '0')}-${name}.log`), `load=${load}\n${log}`);
++      }
++    }
++    writeReport();
++    if (mode === 'compare') {
++      const observed: { name: string; startedAt: number; steps: StartupSteps; activity: PageActivity }[] = [];
++      for (let round = 0; round < LONG_TASK_ROUNDS; round += 1) {
++        for (const [name, variant] of round % 2 === 0 ? variants : variants.toReversed()) {
++          let activity: Promise<PageActivity> = Promise.resolve({ longTasks: [], requests: [] });
++          const watching = watchPageActivity();
++          const { steps, startedAt } = await launch(variant, {
++            args: INSPECTED_ARGS,
++            lingerMs: 1_000,
++            onVisible: () => { activity = sleep(LONG_TASK_SETTLE_MS).then(async () => (await watching)()); },
++          });
++          observed.push({ name, startedAt, steps, activity: await activity });
++        }
++      }
++      writeFileSync(join(out, 'page-activity.json'), JSON.stringify(observed));
++      for (const [name, variant] of variants) {
++        const traced = profilePage();
++        const { steps, startedAt } = await launch(variant, { args: INSPECTED_ARGS, lingerMs: PROFILE_LINGER_MS });
++        const page = await traced;
++        writeFileSync(join(out, `renderer-${name}.cpuprofile`), JSON.stringify(page.profile));
++        writeFileSync(join(out, `renderer-${name}.json`), JSON.stringify({ url: page.url, pages: page.pages, profileStart: page.startedAt - startedAt, steps }));
++      }
++      if (process.env['PERF_CHECK_FIRST_PAGE'] === '1') {
++        const checking = checkFirstPage();
++        const checked = await launch({ app: candidate }, { args: INSPECTED_ARGS, lingerMs: CHECK_LINGER_MS });
++        const firstPage = await checking;
++        writeFileSync(join(out, 'first-page.json'), JSON.stringify(firstPage));
++        writeFileSync(join(out, 'first-page.log'), checked.log);
++        expect(firstPage.reloaded).toEqual({ url: expect.stringMatching(/^app:\/\/renderer\/sessions\//), mounted: true, navigations: ['reload'] });
++        expect(checked.log).toContain('[asset] 404 /assets/gone.js');
++      }
++      expect(observed.filter(({ activity }) => activity.longTasks.length === 0), 'launches without recorded long tasks').toHaveLength(0);
++    }
++    if (process.env['PERF_CPU_PROFILE'] === '1') {
++      const dir = join(out, 'profiles');
++      mkdirSync(dir, { recursive: true });
++      const traced = await launch({ app: candidate }, {
++        lingerMs: PROFILE_LINGER_MS,
++        args: [
++          '--trace-startup=toplevel,toplevel.flow,base,ipc,mojom,navigation,loading,gpu,ui,views,electron,node,node.fs.async,node.threadpoolwork.async,startup,browser,disabled-by-default-v8.cpu_profiler',
++          '--trace-startup-duration=6',
++          '--trace-startup-format=json',
++          `--trace-startup-file=${join(dir, 'startup-trace.json')}`,
++        ],
++      });
++      writeFileSync(join(dir, 'trace.log'), traced.log);
++      const active = await launch({ app: candidate }, { lingerMs: PROFILE_LINGER_MS, env: { KIMI_PERF_ACTIVITY_FILE: join(dir, 'activity.log') } });
++      writeFileSync(join(dir, 'activity-startup.log'), active.log);
++      const rendered = await launch({ app: candidate }, { lingerMs: PROFILE_LINGER_MS, env: { KIMI_PERF_RENDERER_PROFILE: join(dir, 'renderer.cpuprofile') } });
++      writeFileSync(join(dir, 'renderer.log'), rendered.log);
++      const sampled = await launch({ app: candidate }, { lingerMs: PROFILE_LINGER_MS, env: { KIMI_PERF_CPU_PROFILE_DIR: dir } });
++      writeFileSync(join(dir, 'main.log'), sampled.log);
++    }
++    for (const [name, values] of Object.entries(samples)) {
++      expect(values, `${name} launches`).toHaveLength(rounds);
++    }
++  } finally {
++    writeReport();
++    for (const [name, values] of Object.entries(samples)) {
++      process.stdout.write(`\n${name} (ms since launch)\n`);
++      for (const [step, stats] of Object.entries(summarize(values))) {
++        process.stdout.write(`${step.padEnd(18)}${String(stats.median).padStart(8)}  ${stats.min}..${stats.max}  n=${stats.n}\n`);
++      }
++    }
++    if (existsSync(join(profile.home, 'logs'))) cpSync(join(profile.home, 'logs'), join(out, 'logs'), { recursive: true });
++    await cloud.close();
++  }
++});
+diff --git a/apps/desktop/tests/perf/startup/desktop.ts b/apps/desktop/tests/perf/startup/desktop.ts
+index 978f409ca4..acffc870ce 100644
+--- a/apps/desktop/tests/perf/startup/desktop.ts
++++ b/apps/desktop/tests/perf/startup/desktop.ts
+@@ -1,9 +1,10 @@
+-import { execFileSync, spawn } from 'node:child_process';
+-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
++import { execFileSync, spawn, spawnSync } from 'node:child_process';
++import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+ import { createRequire } from 'node:module';
+ import { join, resolve } from 'node:path';
++import { setTimeout as sleep } from 'node:timers/promises';
+ 
+-import { TIMEOUTS, until } from '@moonshot-ai/testkit/fixtures';
++import { until } from '@moonshot-ai/testkit/fixtures';
+ 
+ export interface Profile {
+   readonly home: string;
+@@ -19,8 +20,19 @@ export interface DesktopRun {
+ 
+ export type StartupSteps = Readonly<Record<string, number>>;
+ 
+-const STARTUP_LINE = /^(\S+) .*\[startup\] ([a-z-]+) at=\+(\d+)ms/;
++const STARTUP_LINE = /^(\S+) .*\[startup\] ([a-z-]+) at=\+(\d+)ms(?: painted=(\d+))?/;
++const NOT_FOR_USERS = {
++  CI: undefined,
++  GITHUB_ACTIONS: undefined,
++  ELECTRON_RUN_AS_NODE: undefined,
++  KIMI_CODE_WATCH: undefined,
++  KIMI_CODE_PERSISTENCE_MINIDB_READMODEL: undefined,
++  KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START: undefined,
++  KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS: undefined,
++};
+ const USABLE_TIMEOUT_MS = 60_000;
++const QUIT_MS = 20_000;
++const ABNORMAL_EXIT = 'ended abnormally';
+ const KEEP_RENDERING_ARGS = [
+   '--disable-features=CalculateNativeWinOcclusion',
+   '--disable-backgrounding-occluded-windows',
+@@ -38,6 +50,23 @@ export function profileAt(root: string): Profile {
+   return { home: join(root, 'kimi-code-home'), userData: join(root, 'user-data'), projects: join(root, 'projects') };
+ }
+ 
++export function leakedEnvironment(profile: Profile): string[] {
++  const { main } = profileProcessIds(profile);
++  if (main === undefined) throw new Error('The desktop app is not running');
++  const command = execFileSync('/bin/ps', ['eww', '-p', String(main), '-o', 'command='], { encoding: 'utf8' });
++  if (!command.includes(`KIMI_CODE_HOME=${profile.home}`)) throw new Error('The desktop app environment is not readable');
++  return Object.keys(NOT_FOR_USERS).filter((name) => command.includes(` ${name}=`));
++}
++
++export function unindexedChanges(profile: Profile): number {
++  const marks = join(profile.home, 'sessions', '.index-dirty');
++  return existsSync(marks) ? readdirSync(marks).length : 0;
++}
++
++function quitRequest(profile: Profile): string {
++  return join(profile.userData, 'perf-quit');
++}
++
+ function resolveTarget(app: string): Target {
+   const target = resolve(app);
+   if (!existsSync(target)) throw new Error(`Desktop app not found: ${target}`);
+@@ -80,39 +109,53 @@ function signalIfRunning(pid: number, name: NodeJS.Signals): void {
+   if (isRunning(pid)) process.kill(pid, name);
+ }
+ 
+-async function stopDesktop(profile: Profile): Promise<void> {
+-  const { main } = profileProcessIds(profile);
+-  if (main !== undefined) {
+-    signalIfRunning(main, 'SIGTERM');
+-    try {
+-      await until('the desktop app to exit', () => !isRunning(main), { timeoutMs: TIMEOUTS.wait, intervalMs: 50 });
+-    } catch {
+-      signalIfRunning(main, 'SIGKILL');
++function mainProcessId(profile: Profile, spawned: number | undefined): number | undefined {
++  return process.platform === 'win32' ? spawned : profileProcessIds(profile).main;
++}
++
++async function stopDesktop(profile: Profile, spawned: number | undefined): Promise<void> {
++  const main = mainProcessId(profile, spawned);
++  if (main === undefined || !isRunning(main)) throw new Error('The desktop app exited before the harness asked it to quit');
++  writeFileSync(quitRequest(profile), '');
++  try {
++    await until('the desktop app to quit by itself', () => !isRunning(main), { timeoutMs: QUIT_MS, intervalMs: 50 });
++  } finally {
++    rmSync(quitRequest(profile), { force: true });
++    if (process.platform === 'win32') {
++      if (isRunning(main)) spawnSync('taskkill', ['/PID', String(main), '/T', '/F'], { stdio: 'ignore' });
++    } else {
++      for (const pid of profileProcessIds(profile).all) signalIfRunning(pid, 'SIGKILL');
+     }
+   }
+-  for (const pid of profileProcessIds(profile).all) signalIfRunning(pid, 'SIGKILL');
+ }
+ 
+-export function launchDesktop(app: string, profile: Profile, env: Readonly<Record<string, string>> = {}): DesktopRun {
++export function launchDesktop(
++  app: string,
++  profile: Profile,
++  env: Readonly<Record<string, string>> = {},
++  extraArgs: readonly string[] = [],
++): DesktopRun {
+   const target = resolveTarget(app);
+   const log = join(profile.home, 'logs', 'kimi-code-desktop.log');
+   const offset = existsSync(log) ? statSync(log).size : 0;
+-  const appEnv = { ...target.env, KIMI_CODE_HOME: profile.home, KIMI_DISABLE_TELEMETRY: '1', ...env };
+-  const args = [...target.args, `--user-data-dir=${profile.userData}`];
++  const appEnv = { ...target.env, KIMI_CODE_HOME: profile.home, KIMI_DISABLE_TELEMETRY: '1', KIMI_PERF_QUIT_FILE: quitRequest(profile), ...env };
++  const childEnv = { ...process.env, ...NOT_FOR_USERS, ...appEnv };
++  const args = [...target.args, `--user-data-dir=${profile.userData}`, ...extraArgs];
++  let pid: number | undefined;
+   const startedAt = Date.now();
+   if (process.platform === 'darwin' && target.bundle !== undefined) {
+     const envArgs = Object.entries(appEnv).flatMap(([name, value]) => ['--env', `${name}=${value}`]);
+-    spawn('/usr/bin/open', ['-n', '-a', target.bundle, ...envArgs, '--args', ...args], { stdio: 'ignore' });
++    spawn('/usr/bin/open', ['-n', '-a', target.bundle, ...envArgs, '--args', ...args], { env: childEnv, stdio: 'ignore' });
+   } else {
+-    spawn(target.command, [...args, ...KEEP_RENDERING_ARGS], {
+-      env: { ...process.env, ...appEnv, ELECTRON_RUN_AS_NODE: undefined },
++    ({ pid } = spawn(target.command, [...args, ...KEEP_RENDERING_ARGS], {
++      env: childEnv,
+       stdio: 'ignore',
+-    });
++    }));
+   }
+   return {
+     startedAt,
+     log: () => (existsSync(log) ? readFileSync(log).subarray(offset).toString('utf8') : ''),
+-    stop: () => stopDesktop(profile),
++    stop: () => stopDesktop(profile, pid),
+   };
+ }
+ 
+@@ -124,23 +167,45 @@ export function startupSteps(log: string, startedAt: number): StartupSteps {
+     const at = Date.parse(match[1]!);
+     if (Number.isNaN(at)) continue;
+     steps['process-start'] ??= at - Number(match[3]) - startedAt;
+-    steps[match[2]!] ??= at - startedAt;
++    steps[match[2]!] ??= (match[4] === undefined ? at : Number(match[4])) - startedAt;
+   }
+   return steps;
+ }
+ 
+-export async function measureLaunch(app: string, profile: Profile, env: Readonly<Record<string, string>> = {}): Promise<StartupSteps> {
+-  const run = launchDesktop(app, profile, env);
++export interface LaunchOptions {
++  readonly env?: Readonly<Record<string, string>>;
++  readonly args?: readonly string[];
++  readonly lingerMs?: number;
++  readonly onVisible?: () => void;
++}
++
++export interface MeasuredLaunch {
++  readonly startedAt: number;
++  readonly steps: StartupSteps;
++  readonly log: string;
++}
++
++export async function recordLaunch(app: string, profile: Profile, options: LaunchOptions = {}): Promise<MeasuredLaunch> {
++  const run = launchDesktop(app, profile, options.env, options.args);
+   try {
+-    return await until(
+-      'ui-usable in the startup log (needs a build that logs it, an unlocked screen and a display that is on)',
++    const steps = await until(
++      'session-visible and ui-usable in the startup log (needs a build that logs them, an unlocked screen and a display that is on)',
+       () => {
+-        const steps = startupSteps(run.log(), run.startedAt);
+-        return steps['ui-usable'] === undefined ? undefined : steps;
++        const seen = startupSteps(run.log(), run.startedAt);
++        return seen['ui-usable'] === undefined || seen['session-visible'] === undefined ? undefined : seen;
+       },
+       { timeoutMs: USABLE_TIMEOUT_MS, intervalMs: 25 },
+     );
++    options.onVisible?.();
++    if (options.lingerMs !== undefined) await sleep(options.lingerMs);
++    const log = run.log();
++    if (log.includes(ABNORMAL_EXIT)) throw new Error('The launch before this one did not exit cleanly, so this sample is not a normal start');
++    return { startedAt: run.startedAt, steps, log };
+   } finally {
+     await run.stop();
+   }
+ }
++
++export async function measureLaunch(app: string, profile: Profile, env: Readonly<Record<string, string>> = {}): Promise<StartupSteps> {
++  return (await recordLaunch(app, profile, { env })).steps;
++}
+diff --git a/apps/desktop/tests/perf/startup/page-inspector.ts b/apps/desktop/tests/perf/startup/page-inspector.ts
+new file mode 100644
+index 0000000000..d485362dbd
+--- /dev/null
++++ b/apps/desktop/tests/perf/startup/page-inspector.ts
+@@ -0,0 +1,152 @@
++import { setTimeout as sleep } from 'node:timers/promises';
++
++import { until } from '@moonshot-ai/testkit/fixtures';
++
++export interface LongTask {
++  readonly at: number;
++  readonly ms: number;
++}
++
++export interface PageActivity {
++  readonly longTasks: readonly LongTask[];
++  readonly requests: readonly { path: string; at: number; sent: number; done: number }[];
++}
++
++export interface PageInspector {
++  send<T>(method: string, params?: object): Promise<T>;
++  close(): void;
++}
++
++const PORT = 9_333;
++const ATTACH_MS = 30_000;
++const RELOAD_AFTER_MS = 5_000;
++const RELOAD_SETTLE_MS = 5_000;
++const PROFILE_MS = 5_000;
++const SAMPLING_INTERVAL_US = 200;
++const COLLECT_LONG_TASKS = `globalThis.perfLongTasks ??= (() => {
++  const seen = [];
++  new PerformanceObserver((list) => {
++    seen.push(...list.getEntries().map((entry) => ({ at: performance.timeOrigin + entry.startTime, ms: entry.duration })));
++  }).observe({ type: 'longtask' });
++  return seen;
++})()`;
++const READ_ACTIVITY = `({
++  longTasks: globalThis.perfLongTasks ?? [],
++  requests: performance.getEntriesByType('resource').filter((entry) => entry.name.includes('/api/')).map((entry) => ({
++    path: new URL(entry.name).pathname,
++    at: performance.timeOrigin + entry.startTime,
++    sent: performance.timeOrigin + entry.requestStart,
++    done: performance.timeOrigin + entry.responseEnd,
++  })),
++})`;
++
++export const INSPECTED_ARGS = [`--remote-debugging-port=${PORT}`, '--remote-allow-origins=*'];
++
++function isMainPage(url: string): boolean {
++  if (!url.startsWith('app://renderer/')) return false;
++  const { pathname } = new URL(url);
++  return pathname === '/index.html' || !pathname.endsWith('.html');
++}
++
++interface Target {
++  readonly type: string;
++  readonly url: string;
++  readonly webSocketDebuggerUrl: string;
++}
++
++async function listTargets(): Promise<Target[]> {
++  const response = await fetch(`http://127.0.0.1:${PORT}/json/list`);
++  return (await response.json()) as Target[];
++}
++
++async function pageSocketUrl(): Promise<string | undefined> {
++  try {
++    return (await listTargets()).find((target) => target.type === 'page' && isMainPage(target.url))?.webSocketDebuggerUrl;
++  } catch {
++    return undefined;
++  }
++}
++
++export async function inspectPage(): Promise<PageInspector> {
++  const url = await until('the app page to accept a debugger', pageSocketUrl, { timeoutMs: ATTACH_MS, intervalMs: 5 });
++  const socket = new WebSocket(url);
++  await new Promise<void>((resolve, reject) => {
++    socket.addEventListener('open', () => resolve(), { once: true });
++    socket.addEventListener('error', () => reject(new Error('The app page refused the debugger')), { once: true });
++  });
++  const waiting = new Map<number, { resolve: (value: never) => void; reject: (error: Error) => void }>();
++  let lastId = 0;
++  socket.addEventListener('message', (event) => {
++    const { id, result, error } = JSON.parse(String(event.data)) as { id?: number; result: never; error?: { message: string } };
++    if (id === undefined) return;
++    const call = waiting.get(id);
++    waiting.delete(id);
++    if (error === undefined) call?.resolve(result);
++    else call?.reject(new Error(error.message));
++  });
++  socket.addEventListener('close', () => {
++    for (const { reject } of waiting.values()) reject(new Error('The app page closed before it answered'));
++    waiting.clear();
++  });
++  return {
++    send: (method, params = {}) => new Promise((resolve, reject) => {
++      lastId += 1;
++      waiting.set(lastId, { resolve, reject });
++      socket.send(JSON.stringify({ id: lastId, method, params }));
++    }),
++    close: () => socket.close(),
++  };
++}
++
++export async function watchPageActivity(): Promise<() => Promise<PageActivity>> {
++  const page = await inspectPage();
++  await page.send('Page.enable');
++  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: COLLECT_LONG_TASKS });
++  await page.send('Runtime.evaluate', { expression: COLLECT_LONG_TASKS });
++  return async () => {
++    const { result } = await page.send<{ result: { value: PageActivity } }>('Runtime.evaluate', {
++      expression: READ_ACTIVITY, returnByValue: true,
++    });
++    page.close();
++    return result.value;
++  };
++}
++
++export interface FirstPageCheck {
++  readonly missing: string;
++  readonly reloaded: { readonly url: string; readonly mounted: boolean; readonly navigations: string[] };
++}
++
++const READ_PAGE = "({ url: location.href, mounted: (document.querySelector('#app')?.childElementCount ?? 0) > 0, navigations: performance.getEntriesByType('navigation').map((entry) => entry.type) })";
++
++export async function checkFirstPage(): Promise<FirstPageCheck> {
++  const page = await inspectPage();
++  try {
++    await sleep(RELOAD_AFTER_MS);
++    const missing = await page.send<{ result: { value: string } }>('Runtime.evaluate', {
++      expression: "import('/assets/gone.js').then(() => 'loaded', String)", awaitPromise: true, returnByValue: true,
++    });
++    await page.send('Page.reload');
++    await sleep(RELOAD_SETTLE_MS);
++    const { result } = await page.send<{ result: { value: FirstPageCheck['reloaded'] } }>('Runtime.evaluate', { expression: READ_PAGE, returnByValue: true });
++    return { missing: missing.result.value, reloaded: result.value };
++  } finally {
++    page.close();
++  }
++}
++
++export async function profilePage(): Promise<{ startedAt: number; url: string; pages: string[]; profile: object }> {
++  const page = await inspectPage();
++  try {
++    const { result } = await page.send<{ result: { value: string } }>('Runtime.evaluate', { expression: 'location.href' });
++    await page.send('Profiler.enable');
++    await page.send('Profiler.setSamplingInterval', { interval: SAMPLING_INTERVAL_US });
++    await page.send('Profiler.start');
++    const startedAt = Date.now();
++    await sleep(PROFILE_MS);
++    const { profile } = await page.send<{ profile: object }>('Profiler.stop');
++    return { startedAt, url: result.value, pages: (await listTargets()).map((target) => `${target.type} ${target.url}`), profile };
++  } finally {
++    page.close();
++  }
++}
+diff --git a/apps/desktop/tests/perf/startup/profile.ts b/apps/desktop/tests/perf/startup/profile.ts
+index 1d65d74fe2..3056470276 100644
+--- a/apps/desktop/tests/perf/startup/profile.ts
++++ b/apps/desktop/tests/perf/startup/profile.ts
+@@ -1,11 +1,12 @@
+ import { mkdir, readFile, writeFile } from 'node:fs/promises';
+ import { join } from 'node:path';
++import { setTimeout as sleep } from 'node:timers/promises';
+ 
+ import { createGitRepository, TIMEOUTS, until, writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
+ import { KapClient } from '@moonshot-ai/testkit/kap';
+ import { bash, createFakeModel, fakeModelConfig, glob, grep, read, say, type FakeModel } from '@moonshot-ai/testkit/model';
+ 
+-import { launchDesktop, type Profile } from './desktop';
++import { launchDesktop, unindexedChanges, type Profile } from './desktop';
+ 
+ type Step = ReturnType<typeof say>;
+ 
+@@ -27,6 +28,8 @@ const PROMPTS = ['先看一下项目结构，告诉我这块逻辑在哪里实
+ const TOPICS = ['auth middleware', 'pagination cursor', 'retry backoff', 'cache invalidation', 'websocket reconnect', 'db migration', 'rate limiter', 'feature flag rollout', 'log redaction', 'build pipeline'];
+ const OPENING_SESSION = { project: 'web-dashboard', title: '优化首屏加载速度', turns: 28 };
+ const WORKERS = 6;
++const SETTLE_MS = 3_000;
++const INDEX_TIMEOUT_MS = 240_000;
+ const TURN_TIMEOUT_MS = 120_000;
+ 
+ function createRandom(): () => number {
+@@ -148,6 +151,8 @@ export async function seedProfile(app: string, profile: Profile, sessions: numbe
+     await Promise.all(Array.from({ length: WORKERS }, worker));
+     await runSession(client, model, profile.projects, jobs[opening]!, opening);
+     await client.closeSockets();
++    await sleep(SETTLE_MS);
++    await until('the session index to take in every seeded session', () => unindexedChanges(profile) === 0, { timeoutMs: INDEX_TIMEOUT_MS, intervalMs: 1_000 });
+     model.verify();
+     return jobs.length;
+   } finally {
+diff --git a/apps/desktop/tests/perf/startup/setup.ts b/apps/desktop/tests/perf/startup/setup.ts
+index dda31bf4e8..591d3a6d58 100644
+--- a/apps/desktop/tests/perf/startup/setup.ts
++++ b/apps/desktop/tests/perf/startup/setup.ts
+@@ -1,3 +1,8 @@
++import { mkdirSync } from 'node:fs';
++import { homedir } from 'node:os';
++import { join } from 'node:path';
++
+ import { useIsolatedTestProcess } from '@moonshot-ai/testkit/vitest/preset';
+ 
+ useIsolatedTestProcess();
++mkdirSync(join(homedir(), 'Downloads'), { recursive: true });
