@@ -4,6 +4,7 @@ import {
   STREAMING_ARGS_FIELD_RE,
   STREAMING_ARGS_PREVIEW_MAX_CHARS,
 } from '#/tui/constant/streaming';
+import { t } from '#/tui/i18n';
 
 export function appendStreamingArgsPreview(
   current: string | undefined,
@@ -119,7 +120,10 @@ function formatProviderFilteredMessage(
 
   const normalizedFinishReason = finishReason ?? 'filtered';
   const raw = rawFinishReason === undefined ? '' : `, rawFinishReason=${rawFinishReason}`;
-  return `Provider filtered the response before visible output (finishReason=${normalizedFinishReason}${raw}).`;
+  return t({
+    en: `Provider filtered the response before visible output (finishReason=${normalizedFinishReason}${raw}).`,
+    zh: `供应商在输出可见内容前过滤了回复（finishReason=${normalizedFinishReason}${raw}）。`,
+  });
 }
 
 function stringDetail(

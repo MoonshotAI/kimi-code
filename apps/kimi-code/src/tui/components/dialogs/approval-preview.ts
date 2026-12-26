@@ -2,12 +2,14 @@ import { Key, matchesKey, type Terminal } from '@moonshot-ai/pi-tui';
 
 import { highlightLines, langFromPath } from '#/tui/components/media/code-highlight';
 import { renderDiffLinesClustered } from '#/tui/components/media/diff-preview';
+import { t } from '#/tui/i18n';
 import type { DiffDisplayBlock, FileContentDisplayBlock } from '#/tui/reverse-rpc/types';
 import { currentTheme } from '#/tui/theme';
 
 import {
   fitViewerLine,
   FramedScrollViewer,
+  scrollFooterItems,
   type ViewerFooterItem,
 } from './framed-scroll-viewer';
 
@@ -48,7 +50,7 @@ export class ApprovalPreviewViewer extends FramedScrollViewer {
   }
 
   protected renderHeaderLine(width: number): string {
-    const title = currentTheme.boldFg('primary', ' Preview ');
+    const title = currentTheme.boldFg('primary', t({ en: ' Preview ', zh: ' 预览 ' }));
     return fitViewerLine(title + this.headerTitle, width);
   }
 
@@ -58,10 +60,12 @@ export class ApprovalPreviewViewer extends FramedScrollViewer {
 
   protected getFooterItems(): readonly ViewerFooterItem[] {
     return [
-      { keys: '↑↓', label: 'line' },
-      { keys: 'PgUp/PgDn', label: 'page' },
-      { keys: 'g/G', label: 'top/bot' },
-      { keys: 'Q/Esc/Ctrl+E', label: 'cancel', onClick: () => this.props.onClose() },
+      ...scrollFooterItems(),
+      {
+        keys: 'Q/Esc/Ctrl+E',
+        label: t({ en: 'cancel', zh: '关闭' }),
+        onClick: () => this.props.onClose(),
+      },
     ];
   }
 

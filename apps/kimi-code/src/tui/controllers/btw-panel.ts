@@ -6,6 +6,8 @@ import type {
 } from '@moonshot-ai/kimi-code-sdk';
 import { Spacer } from '@moonshot-ai/pi-tui';
 
+import { t, type LocalizedText } from '#/tui/i18n';
+
 import { extractKeyArgumentDetail } from '../components/messages/tool-call';
 import { chipText } from '../components/messages/tool-renderers/chip';
 import {
@@ -35,7 +37,10 @@ import {
 import { sessionWorkDir } from '../utils/session-work-dir';
 import type { StagingLease, StagingLeaseTracker } from './staging-leases';
 
-const BTW_BUSY_NOTICE = 'Wait for /btw to finish before sending another question.';
+const BTW_BUSY_NOTICE: LocalizedText = {
+  en: 'Wait for /btw to finish before sending another question.',
+  zh: '等 /btw 回答完，再发下一个问题。',
+};
 
 interface TrackedBtwToolCall {
   readonly toolCallId: string;
@@ -267,7 +272,7 @@ export class BtwPanelController {
     input: string,
   ): void {
     this.host.state.editor.setText(input);
-    active.panel.addTransientNotice(BTW_BUSY_NOTICE);
+    active.panel.addTransientNotice(t(BTW_BUSY_NOTICE));
     this.host.state.ui.requestRender();
   }
 
@@ -280,7 +285,7 @@ export class BtwPanelController {
     this.toolCallsByAgentId.set(agentId, []);
     const session = this.host.session;
     if (session === undefined) {
-      panel.markFailed(NO_ACTIVE_SESSION_MESSAGE);
+      panel.markFailed(t(NO_ACTIVE_SESSION_MESSAGE));
       this.host.state.ui.requestRender();
       return;
     }
@@ -289,7 +294,12 @@ export class BtwPanelController {
         ? () => this.promptWithSkills(agentId, session, prompt, panel, inlineSkillActivations)
         : () => session.prompt(prompt);
     void this.withInteractiveAgent(agentId, send).catch((error: unknown) => {
-      panel.markFailed(`Failed to send /btw prompt: ${formatErrorMessage(error)}`);
+      panel.markFailed(
+        t({
+          en: `Failed to send /btw prompt: ${formatErrorMessage(error)}`,
+          zh: `发送 /btw 提问失败：${formatErrorMessage(error)}`,
+        }),
+      );
       this.host.state.ui.requestRender();
     });
   }
@@ -304,31 +314,35 @@ export class BtwPanelController {
     let extraction: ExtractionResult | undefined;
     let prepared: PreparedSkillActivations | undefined;
     let lease: StagingLease | undefined;
+    const canContinue = (): boolean => {
+      if (this.cancelledAgentIds.delete(agentId)) {
+        panel.markFailed(t({ en: 'Interrupted by user', zh: '已手动中断' }));
+        return false;
+      }
+      return (
+        this.host.session === session &&
+        this.panelsByAgentId.get(agentId) === panel &&
+        panel.isRunning()
+      );
+    };
     try {
       const ingestionWait = pendingMediaIngestions(
         prompt, this.imageStore, MEDIA_INGESTION_SUBMIT_WAIT_MS,
       );
       if (ingestionWait !== undefined) await ingestionWait;
-      if (this.cancelledAgentIds.delete(agentId)) {
-        panel.markFailed('Interrupted by user');
-        return;
-      }
-      if (
-        this.host.session !== session ||
-        this.panelsByAgentId.get(agentId) !== panel ||
-        !panel.isRunning()
-      ) return;
+      if (!canContinue()) return;
       extraction = extractMediaAttachments(prompt, this.imageStore);
       if (!this.host.validateMediaCapabilities(extraction)) {
-        throw new Error('Current model does not support this media input.');
+        throw new Error(
+          t({
+            en: 'Current model does not support this media input.',
+            zh: '当前模型不支持这类媒体输入。',
+          }),
+        );
       }
       prepared = this.host.prepareSkillActivations(activations);
       const input = extraction.hasMedia ? extraction.parts : prompt;
-      if (this.cancelledAgentIds.delete(agentId)) {
-        panel.markFailed('Interrupted by user');
-        return;
-      }
-      if (this.host.session !== session || this.panelsByAgentId.get(agentId) !== panel || !panel.isRunning()) return;
+      if (!canContinue()) return;
       lease = this.staging.create(
         [
           ...new Set([...extraction.imageAttachmentIds, ...extraction.videoAttachmentIds]),
@@ -356,7 +370,12 @@ export class BtwPanelController {
     const session = this.host.session;
     if (session === undefined) return;
     await this.withInteractiveAgent(agentId, () => session.cancel()).catch((error: unknown) => {
-      this.host.showError(`Failed to cancel /btw: ${formatErrorMessage(error)}`);
+      this.host.showError(
+        t({
+          en: `Failed to cancel /btw: ${formatErrorMessage(error)}`,
+          zh: `取消 /btw 失败：${formatErrorMessage(error)}`,
+        }),
+      );
     });
   }
 
@@ -513,7 +532,7 @@ function formatBtwToolSummary(
     if (typeof rawPath === 'string' && rawPath.length > 0) {
       const relPath =
         extractKeyArgumentDetail('Read', { path: rawPath }, workspaceDir)?.text ?? rawPath;
-      summary += ` in ${relPath}`;
+      summary += t({ en: ` in ${relPath}`, zh: ` 在 ${relPath} 中` });
     }
     return { summary, summaryKeep: 'head' };
   }
@@ -524,31 +543,37 @@ function formatBtwToolSummary(
 
 function summarizeBtwToolError(output: string): string {
   if (/only the read-only tools/i.test(output)) {
-    return 'tool disabled';
+    return t({ en: 'tool disabled', zh: '工具已停用' });
   }
   const firstMeaningful = output
     .replaceAll(/<\/?system>/gi, '')
     .split('\n')
     .map((line) => line.trim())
     .find((line) => line.length > 0 && !/^error:\s*tool execution failed\.?$/i.test(line));
-  if (firstMeaningful === undefined) return 'failed';
+  if (firstMeaningful === undefined) return t({ en: 'failed', zh: '失败' });
   const concise = firstMeaningful.replace(/^error:\s*/i, '').trim();
-  if (concise.length === 0) return 'failed';
+  if (concise.length === 0) return t({ en: 'failed', zh: '失败' });
   return concise.length <= 36 ? concise : `${concise.slice(0, 35)}…`;
 }
 
 function formatBtwTurnEnd(event: TurnEndedEvent): string {
   if (event.reason === 'cancelled') {
-    return 'Interrupted by user';
+    return t({ en: 'Interrupted by user', zh: '已手动中断' });
   }
   if (event.error?.code === 'provider.filtered') {
-    return 'Provider safety policy blocked the response.';
+    return t({
+      en: 'Provider safety policy blocked the response.',
+      zh: '供应商的安全策略拦截了回复。',
+    });
   }
   if (event.error !== undefined) {
     return `[${event.error.code}] ${event.error.message}`;
   }
   if (event.reason === 'blocked') {
-    return 'Prompt hook blocked the request.';
+    return t({ en: 'Prompt hook blocked the request.', zh: '提示词 Hook 拦截了请求。' });
   }
-  return `BTW turn ended with reason: ${event.reason}`;
+  return t({
+    en: `BTW turn ended with reason: ${event.reason}`,
+    zh: `/btw 已结束，原因：${event.reason}`,
+  });
 }

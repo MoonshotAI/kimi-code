@@ -21,6 +21,7 @@ import {
   type BoosterWalletInfo,
   type ManagedUsageReport,
 } from '#/tui/components/messages/usage-panel';
+import { t, type LocalizedText } from '#/tui/i18n';
 import type { ColorToken } from '#/tui/theme';
 import type { ManagedWorkspaceSummary } from '#/tui/types';
 import {
@@ -69,10 +70,10 @@ export type StatusReportView = Omit<
 
 type McpRowState = McpServerInfo['status'] | 'reconnecting';
 
-const MCP_ROW_LABEL: Record<McpRowState, string> = {
+const MCP_ROW_LABEL: Record<McpRowState, LocalizedText> = {
   ...MCP_STATUS_LABEL,
-  pending: 'connecting',
-  reconnecting: 'reconnecting',
+  pending: { en: 'connecting', zh: '连接中' },
+  reconnecting: { en: 'reconnecting', zh: '重新连接中' },
 };
 
 const MCP_ROW_TONE: Record<McpRowState, ColorToken> = {
@@ -107,7 +108,9 @@ export function usageReportContent(view: UsageReportView): Element[] {
   return present([
     sessionUsage(view.sessionUsage),
     view.maxContextTokens > 0
-      ? section('Context window', [meter(view.contextUsage, contextText(view.contextTokens, view.maxContextTokens))])
+      ? section(t({ en: 'Context window', zh: '上下文窗口' }), [
+          meter(view.contextUsage, contextText(view.contextTokens, view.maxContextTokens)),
+        ])
       : undefined,
     planUsage(view.managedUsage),
     extraUsage(readyValue(view.managedUsage)?.extraUsage),
@@ -119,14 +122,26 @@ export function statusReportContent(view: StatusReportView): Element[] {
   const options: StatusReportOptions = {
     ...local,
     ...(workspace?.state === 'ready' ? { managedWorkspace: workspace.value } : {}),
-    ...(workspace?.state === 'failed' ? { managedWorkspaceError: `Could not load workspace: ${workspace.error}` } : {}),
+    ...(workspace?.state === 'failed'
+      ? {
+          managedWorkspaceError: t({
+            en: `Could not load workspace: ${workspace.error}`,
+            zh: `加载工作空间失败：${workspace.error}`,
+          }),
+        }
+      : {}),
   };
-  const fields: Field[] = statusFieldRows(options).map(({ label, value, severity }) =>
+  const rows = statusFieldRows(options);
+  const fields: Field[] = rows.map(({ label, value, severity }) =>
     severity === 'error' ? { label, value, state: 'failed' } : { label, value },
   );
   if (workspace?.state === 'loading') {
-    const directory = fields.findIndex((field) => field.label === 'Directory');
-    fields.splice(directory + 1, 0, { label: 'Workspace', value: 'Loading workspace…', state: 'loading' });
+    const directory = rows.findIndex((row) => row.key === 'directory');
+    fields.splice(directory + 1, 0, {
+      label: t({ en: 'Workspace', zh: '工作空间' }),
+      value: t({ en: 'Loading workspace…', zh: '正在加载工作空间…' }),
+      state: 'loading',
+    });
   }
   const header = new Box();
   Object.assign(header.style, { flexDirection: 'row', gap: 1 });
@@ -138,31 +153,70 @@ export function statusReportContent(view: StatusReportView): Element[] {
 }
 
 export function mcpReportContent(fetched: Fetched<readonly McpServerRow[]>, reconnectingAll = false): Element[] {
-  if (fetched.state === 'loading') return [section('Servers', [loadingLine('Loading MCP servers…')])];
+  const title = t({ en: 'Servers', zh: 'MCP 服务器' });
+  if (fetched.state === 'loading') {
+    return [
+      section(title, [loadingLine(t({ en: 'Loading MCP servers…', zh: '正在加载 MCP 服务器…' }))]),
+    ];
+  }
   if (fetched.state === 'failed') {
     return [
-      section('Servers', [failureLine(`Could not load MCP servers: ${formatErrorLine(fetched.error)}`)]),
+      section(title, [
+        failureLine(
+          t({
+            en: `Could not load MCP servers: ${formatErrorLine(fetched.error)}`,
+            zh: `加载 MCP 服务器失败：${formatErrorLine(fetched.error)}`,
+          }),
+        ),
+      ]),
     ];
   }
   const servers = fetched.value;
   if (servers.length === 0) {
-    return [section('Servers', [line(span('No MCP servers configured. Run /mcp-config to add one.', 'textDim'))])];
+    return [
+      section(title, [
+        line(
+          span(
+            t({
+              en: 'No MCP servers configured. Run /mcp-config to add one.',
+              zh: '还没有配置 MCP 服务器。运行 /mcp-config 添加。',
+            }),
+            'textDim',
+          ),
+        ),
+      ]),
+    ];
   }
   const states = servers.map((server) => mcpRowState(server, reconnectingAll));
-  const nameWidth = widest('Name', servers.map((server) => server.name));
-  const statusWidth = widest('Status', Object.values(MCP_ROW_LABEL).map((label) => `  ${label}`));
-  const transportWidth = widest('Transport', servers.map((server) => server.transport));
+  const nameHeading = t({ en: 'Name', zh: '名称' });
+  const statusHeading = t({ en: 'Status', zh: '状态' });
+  const transportHeading = t({ en: 'Transport', zh: '传输方式' });
+  const nameWidth = widest(
+    nameHeading,
+    servers.map((server) => server.name),
+  );
+  const statusWidth = widest(
+    statusHeading,
+    Object.values(MCP_ROW_LABEL).map((label) => `  ${t(label)}`),
+  );
+  const transportWidth = widest(
+    transportHeading,
+    servers.map((server) => server.transport),
+  );
   const rows: Element[] = [
     row(
-      cell('Name', 'textDim', nameWidth),
-      cell('Status', 'textDim', statusWidth),
-      cell('Transport', 'textDim', transportWidth),
-      cell('Tools', 'textDim'),
+      cell(nameHeading, 'textDim', nameWidth),
+      cell(statusHeading, 'textDim', statusWidth),
+      cell(transportHeading, 'textDim', transportWidth),
+      cell(t({ en: 'Tools', zh: '工具' }), 'textDim'),
     ),
   ];
   servers.forEach((server, index) => {
     const state = states[index]!;
-    const status = line(...mcpStatusIcon(state), span(MCP_ROW_LABEL[state], MCP_ROW_TONE[state]));
+    const status = line(
+      ...mcpStatusIcon(state),
+      span(t(MCP_ROW_LABEL[state]), MCP_ROW_TONE[state]),
+    );
     Object.assign(status.style, { width: statusWidth, flexShrink: 0 });
     rows.push(
       row(
@@ -174,21 +228,47 @@ export function mcpReportContent(fetched: Fetched<readonly McpServerRow[]>, reco
     );
     const lastError = state === 'reconnecting' ? mcpLastError(server) : undefined;
     if (lastError !== undefined && lastError.trim().length > 0) {
-      rows.push(note(span('last error:', 'textMuted'), ' ', span(formatErrorLine(lastError), 'textMuted')));
+      rows.push(
+        note(
+          span(t({ en: 'last error: ', zh: '上次错误：' }), 'textMuted'),
+          span(formatErrorLine(lastError), 'textMuted'),
+        ),
+      );
     }
     if (state === 'failed' && server.error !== undefined && server.error.trim().length > 0) {
-      rows.push(note(span('error:', 'textDim'), ' ', span(formatErrorLine(server.error), 'error')));
+      rows.push(
+        note(
+          span(t({ en: 'error: ', zh: '错误：' }), 'textDim'),
+          span(formatErrorLine(server.error), 'error'),
+        ),
+      );
     }
     if (server.status === 'needs-auth') {
       const tone = state === 'reconnecting' ? 'textMuted' : 'text';
-      rows.push(note(span('action:', 'textDim'), ' ', span(`run /mcp-config login ${server.name}`, tone)));
+      rows.push(
+        note(
+          span(t({ en: 'action: ', zh: '操作：' }), 'textDim'),
+          span(
+            t({
+              en: `run /mcp-config login ${server.name}`,
+              zh: `运行 /mcp-config login ${server.name}`,
+            }),
+            tone,
+          ),
+        ),
+      );
     }
   });
   return [
-    section('Servers', rows),
+    section(title, rows),
     section(undefined, [
       line(span(mcpSummary(servers, states), 'text')),
-      line(span('Configure with', 'textDim'), ' ', span('/mcp-config', 'text')),
+      line(
+        span(t({ en: 'Configure with', zh: '运行' }), 'textDim'),
+        ' ',
+        span('/mcp-config', 'text'),
+        span(t({ en: '', zh: ' 修改配置' }), 'textDim'),
+      ),
     ]),
   ];
 }
@@ -218,7 +298,7 @@ function mcpSummary(servers: readonly McpServerInfo[], states: readonly McpRowSt
     0,
   );
   const parts = MCP_SUMMARY_ORDER.filter((state) => (counts.get(state) ?? 0) > 0).map(
-    (state) => `${String(counts.get(state))} ${MCP_ROW_LABEL[state]}`,
+    (state) => `${String(counts.get(state))}${t({ en: ' ', zh: ' 个' })}${t(MCP_ROW_LABEL[state])}`,
   );
   const waiting = (counts.get('pending') ?? 0) + (counts.get('reconnecting') ?? 0) > 0;
   const tally = waiting && (counts.get('connected') ?? 0) === 0 ? [] : [formatToolsAvailable(tools)];
@@ -226,22 +306,31 @@ function mcpSummary(servers: readonly McpServerInfo[], states: readonly McpRowSt
 }
 
 function sessionUsage(fetched: Fetched<SessionUsage> | undefined): Box {
-  if (fetched?.state === 'loading') return section('Session usage', [loadingLine('Loading session usage…')]);
-  if (fetched?.state === 'failed') return section('Session usage', [line(span(fetched.error, 'textDim'))]);
+  const title = t({ en: 'Session usage', zh: '会话用量' });
+  if (fetched?.state === 'loading') {
+    return section(title, [
+      loadingLine(t({ en: 'Loading session usage…', zh: '正在加载会话用量…' })),
+    ]);
+  }
+  if (fetched?.state === 'failed') return section(title, [line(span(fetched.error, 'textDim'))]);
   const rows = sessionUsageRows(fetched?.value);
   if (rows.length === 0) {
-    return section('Session usage', [line(span('No token usage recorded yet.', 'textDim'))]);
+    return section(title, [
+      line(
+        span(t({ en: 'No token usage recorded yet.', zh: '还没有 token 用量记录。' }), 'textDim'),
+      ),
+    ]);
   }
   return section(
-    'Session usage',
+    title,
     rows.flatMap(({ label, input, output }) => [
       line(span(label, 'textDim')),
       line(
-        'input ',
+        t({ en: 'input ', zh: '输入 ' }),
         span(formatTokenCount(input), 'text'),
-        '  output ',
+        t({ en: '  output ', zh: '  输出 ' }),
         span(formatTokenCount(output), 'text'),
-        '  total ',
+        t({ en: '  total ', zh: '  合计 ' }),
         span(formatTokenCount(input + output), 'text'),
       ),
     ]),
@@ -250,18 +339,30 @@ function sessionUsage(fetched: Fetched<SessionUsage> | undefined): Box {
 
 function planUsage(fetched: Fetched<ManagedUsageReport> | undefined): Box | undefined {
   if (fetched === undefined) return undefined;
-  if (fetched.state === 'loading') return section('Plan usage', [loadingLine('Loading plan usage…')]);
+  const title = t({ en: 'Plan usage', zh: '套餐用量' });
+  if (fetched.state === 'loading') {
+    return section(title, [loadingLine(t({ en: 'Loading plan usage…', zh: '正在加载套餐用量…' }))]);
+  }
   if (fetched.state === 'failed') {
-    return section('Plan usage', [failureLine(`Could not load plan usage: ${fetched.error}`)]);
+    return section(title, [
+      failureLine(
+        t({
+          en: `Could not load plan usage: ${fetched.error}`,
+          zh: `加载套餐用量失败：${fetched.error}`,
+        }),
+      ),
+    ]);
   }
   const { rows } = fetched.value;
   if (rows.length === 0) {
-    return section('Plan usage', [line(span('No usage data available.', 'textDim'))]);
+    return section(title, [
+      line(span(t({ en: 'No usage data available.', zh: '没有用量数据。' }), 'textDim')),
+    ]);
   }
   const limits = new Box();
   limits.style.gap = 1;
   limits.append(...rows.map(planLimit));
-  return section('Plan usage', [limits]);
+  return section(title, [limits]);
 }
 
 function readyValue<T>(fetched: Fetched<T> | undefined): T | undefined {
@@ -271,7 +372,18 @@ function readyValue<T>(fetched: Fetched<T> | undefined): T | undefined {
 function planLimit(row: QuotaUsageRow): Box {
   const ratio = safeUsageRatio(row.usedRatio);
   const limit = new Box();
-  limit.append(line(span(row.name, 'text')), meter(ratio, [span(`${String(Math.round(ratio * 100))}% used`, 'text')]));
+  limit.append(
+    line(span(row.name, 'text')),
+    meter(ratio, [
+      span(
+        t({
+          en: `${String(Math.round(ratio * 100))}% used`,
+          zh: `已用 ${String(Math.round(ratio * 100))}%`,
+        }),
+        'text',
+      ),
+    ]),
+  );
   const { breakdown } = row;
   if (breakdown !== undefined) {
     const kimi = Math.round(safeUsageRatio(breakdown.kimiRatio) * 100);
@@ -290,7 +402,10 @@ function extraUsage(info: BoosterWalletInfo | null | undefined): Box | undefined
     rows.map(({ label, cell: value }) => ({ label, value })),
     0,
   );
-  return section('Extra Usage', limitRatio === undefined ? fields : [bar(limitRatio), ...fields]);
+  return section(
+    t({ en: 'Extra Usage', zh: '加油包' }),
+    limitRatio === undefined ? fields : [bar(limitRatio), ...fields],
+  );
 }
 
 function contextText(tokens: number, maxTokens: number): Inline[] {

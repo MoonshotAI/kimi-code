@@ -1,5 +1,6 @@
 import { sameDir, type KimiHarness, type SessionSummary, type WorkLocation } from '@moonshot-ai/kimi-code-sdk/lite';
 
+import { t } from '#/tui/i18n';
 import { abbreviateHome } from '#/utils/paths';
 import { isDirectoryAsync } from '#/utils/session-directory';
 
@@ -22,11 +23,17 @@ interface CurrentPlace {
 }
 
 export function switchedNotice(cwd: string): string {
-  return `Switched to ${abbreviateHome(cwd)} to resume this session.`;
+  return t({
+    en: `Switched to ${abbreviateHome(cwd)} to resume this session.`,
+    zh: `已切换到 ${abbreviateHome(cwd)} 来恢复这个会话。`,
+  });
 }
 
 export function missingWorkdirNotice(cwd: string): string {
-  return `Working directory ${abbreviateHome(cwd)} no longer exists. You can still send messages, though local file and shell tools won't find it.`;
+  return t({
+    en: `Working directory ${abbreviateHome(cwd)} no longer exists. You can still send messages, though local file and shell tools won't find it.`,
+    zh: `工作目录 ${abbreviateHome(cwd)} 已不存在。你仍可以发送消息，但本地的文件工具和 Shell 工具找不到这个目录。`,
+  });
 }
 
 export async function planResume(

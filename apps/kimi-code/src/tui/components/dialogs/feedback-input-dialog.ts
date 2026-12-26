@@ -25,6 +25,7 @@ import {
   type DomComponent,
 } from '@moonshot-ai/pi-tui/dom';
 
+import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import { createEditorTheme } from '#/tui/theme/pi-tui-theme';
 import { isCaretInLastRow } from '#/tui/utils/caret-row';
@@ -80,15 +81,30 @@ interface HandledFieldPress {
   readonly y: number;
 }
 
-const TITLE = 'Send feedback to Kimi Code';
-const SUBTITLE_DEFAULT = "Tell us what's working or what's not.";
-const SUBTITLE_EMPTY = 'Feedback cannot be empty.';
-const CONTACT_LABEL = 'Contact (optional)';
+const TITLE: LocalizedText = { en: 'Send feedback to Kimi Code', zh: '向 Kimi Code 发送反馈' };
+const SUBTITLE_DEFAULT: LocalizedText = {
+  en: "Tell us what's working or what's not.",
+  zh: '说说哪里好用，哪里不好用。',
+};
+const SUBTITLE_EMPTY: LocalizedText = { en: 'Feedback cannot be empty.', zh: '反馈内容不能为空。' };
+const CONTACT_LABEL: LocalizedText = { en: 'Contact (optional)', zh: '联系方式（选填）' };
 const CONTACT_PLACEHOLDER = 'you@example.com';
-const CONTACT_INVALID = 'Please enter a valid email address.';
-const FOOTER_CONTENT_PRIMARY = 'Enter next · Tab/↑↓ switch field';
-const FOOTER_CONTACT_PRIMARY = 'Enter submit · Tab/↑↓ switch field';
-const FOOTER_SECONDARY = 'Shift-Enter/Ctrl-J newline · Esc cancel';
+const CONTACT_INVALID: LocalizedText = {
+  en: 'Please enter a valid email address.',
+  zh: '请输入有效的邮箱地址。',
+};
+const FOOTER_CONTENT_PRIMARY: LocalizedText = {
+  en: 'Enter next · Tab/↑↓ switch field',
+  zh: 'Enter 下一项 · Tab/↑↓ 切换',
+};
+const FOOTER_CONTACT_PRIMARY: LocalizedText = {
+  en: 'Enter submit · Tab/↑↓ switch field',
+  zh: 'Enter 提交 · Tab/↑↓ 切换',
+};
+const FOOTER_SECONDARY: LocalizedText = {
+  en: 'Shift-Enter/Ctrl-J newline · Esc cancel',
+  zh: 'Shift-Enter/Ctrl-J 换行 · Esc 取消',
+};
 const MIN_FIELD_LINES = 3;
 const MAX_FIELD_LINES = 8;
 const BLOCK_CURSOR = /\u001B\[7m(.*?)\u001B\[0m/u;
@@ -370,12 +386,12 @@ export class FeedbackInputDialogComponent implements Component, DomComponent, Fo
     const contentBox = fieldBox(this.content.element());
     const contentRow = sideGutters(contentBox);
     Object.assign(contentRow.style, { flexShrink: 1, minHeight: MIN_FIELD_LINES + 2 });
-    const contactHeader = singleLine(CONTACT_LABEL, { userSelect: 'none' });
+    const contactHeader = singleLine(t(CONTACT_LABEL), { userSelect: 'none' });
     const contactBox = fieldBox(this.contact.element());
     const contactError = multiLine('', { color: themeColor('error') });
     const contactErrorRow = this.buildFieldRow('contact', contactError);
     root.append(
-      indented(1, singleLine(TITLE, { color: themeColor('primary'), bold: true })),
+      indented(1, singleLine(t(TITLE), { color: themeColor('primary'), bold: true })),
       hint.element,
       blankRow(),
       this.buildFieldRow('content', subtitle),
@@ -428,9 +444,9 @@ export class FeedbackInputDialogComponent implements Component, DomComponent, Fo
 
     const primary =
       this.activeField === 'contact' ? FOOTER_CONTACT_PRIMARY : FOOTER_CONTENT_PRIMARY;
-    dom.hint.text = `${primary} · ${FOOTER_SECONDARY}`;
+    dom.hint.text = `${t(primary)} · ${t(FOOTER_SECONDARY)}`;
 
-    showText(dom.subtitle, this.emptyHinted ? SUBTITLE_EMPTY : SUBTITLE_DEFAULT);
+    showText(dom.subtitle, t(this.emptyHinted ? SUBTITLE_EMPTY : SUBTITLE_DEFAULT));
     dom.subtitle.style.color = themeColor(this.emptyHinted ? 'error' : 'textDim');
     dom.syncSubtitleHover();
 
@@ -475,18 +491,20 @@ export class FeedbackInputDialogComponent implements Component, DomComponent, Fo
     }
 
     const rule = currentTheme.fg('primary', '─'.repeat(safeWidth));
-    const title = truncateToWidth(currentTheme.boldFg('primary', ` ${TITLE}`), safeWidth);
-    const footerPrimary =
-      this.activeField === 'contact' ? FOOTER_CONTACT_PRIMARY : FOOTER_CONTENT_PRIMARY;
-    const footer = `${footerPrimary} · ${FOOTER_SECONDARY}`;
+    const title = truncateToWidth(currentTheme.boldFg('primary', ` ${t(TITLE)}`), safeWidth);
+    const footerPrimary = t(
+      this.activeField === 'contact' ? FOOTER_CONTACT_PRIMARY : FOOTER_CONTENT_PRIMARY,
+    );
+    const footerSecondary = t(FOOTER_SECONDARY);
+    const footer = `${footerPrimary} · ${footerSecondary}`;
     const hintLines =
       visibleWidth(` ${footer}`) <= safeWidth
         ? [truncateToWidth(currentTheme.fg('textMuted', ` ${footer}`), safeWidth)]
         : [
             truncateToWidth(currentTheme.fg('textMuted', ` ${footerPrimary}`), safeWidth),
-            truncateToWidth(currentTheme.fg('textMuted', ` ${FOOTER_SECONDARY}`), safeWidth),
+            truncateToWidth(currentTheme.fg('textMuted', ` ${footerSecondary}`), safeWidth),
           ];
-    const subtitleText = this.emptyHinted ? SUBTITLE_EMPTY : SUBTITLE_DEFAULT;
+    const subtitleText = t(this.emptyHinted ? SUBTITLE_EMPTY : SUBTITLE_DEFAULT);
     const subtitleColor = this.emptyHinted ? 'error' : 'textDim';
     const subtitle = truncateToWidth(currentTheme.fg(subtitleColor, ` ${subtitleText}`), safeWidth);
     const fieldWidth = Math.max(1, safeWidth - 2);
@@ -495,8 +513,8 @@ export class FeedbackInputDialogComponent implements Component, DomComponent, Fo
     );
     const contactHeader = truncateToWidth(
       this.activeField === 'contact'
-        ? currentTheme.boldFg('primary', ` ${CONTACT_LABEL}`)
-        : currentTheme.fg('textDim', ` ${CONTACT_LABEL}`),
+        ? currentTheme.boldFg('primary', ` ${t(CONTACT_LABEL)}`)
+        : currentTheme.fg('textDim', ` ${t(CONTACT_LABEL)}`),
       safeWidth,
     );
     const contactField = this.renderContactField(fieldWidth, contactFocused).map((line) =>
@@ -721,7 +739,9 @@ export class FeedbackInputDialogComponent implements Component, DomComponent, Fo
       this.activeField = 'content';
       return;
     }
-    this.contactError = parseFeedbackContact(this.contact.value).ok ? undefined : CONTACT_INVALID;
+    this.contactError = parseFeedbackContact(this.contact.value).ok
+      ? undefined
+      : t(CONTACT_INVALID);
     this.activeField = 'contact';
   }
 
@@ -734,7 +754,7 @@ export class FeedbackInputDialogComponent implements Component, DomComponent, Fo
     }
     const parsedContact = parseFeedbackContact(this.contact.value);
     if (!parsedContact.ok) {
-      this.contactError = CONTACT_INVALID;
+      this.contactError = t(CONTACT_INVALID);
       this.activeField = 'contact';
       return;
     }

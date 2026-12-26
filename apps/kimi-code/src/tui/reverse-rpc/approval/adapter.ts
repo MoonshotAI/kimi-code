@@ -5,20 +5,36 @@ import type {
   ToolInputDisplay,
 } from '@moonshot-ai/kimi-code-sdk';
 
-import type { ApprovalPanelResponse } from '#/tui/components/dialogs/approval-panel';
+import {
+  FILE_OPERATION_LABEL,
+  type ApprovalPanelResponse,
+} from '#/tui/components/dialogs/approval-panel';
 import { goalStartOptions } from '#/tui/components/dialogs/goal-start-permission-prompt';
+import { t, type LocalizedText } from '#/tui/i18n';
 import type { ApprovalPanelChoice, ApprovalPanelData, DisplayBlock } from '#/tui/reverse-rpc/types';
 
-const DEFAULT_APPROVAL_CHOICES: ApprovalPanelChoice[] = [
-  { label: 'Approve once', response: 'approved' },
-  { label: 'Approve for this session', response: 'approved_for_session' },
-  { label: 'Reject', response: 'rejected' },
-  { label: 'Reject with feedback', response: 'rejected', requires_feedback: true },
+const defaultApprovalChoices = (): ApprovalPanelChoice[] => [
+  { label: t({ en: 'Approve once', zh: '批准一次' }), response: 'approved' },
+  {
+    label: t({ en: 'Approve for this session', zh: '本次会话内批准' }),
+    response: 'approved_for_session',
+  },
+  { label: t({ en: 'Reject', zh: '拒绝' }), response: 'rejected' },
+  {
+    label: t({ en: 'Reject with feedback', zh: '拒绝并说明原因' }),
+    response: 'rejected',
+    requires_feedback: true,
+  },
 ];
 
-const PLAN_REJECT_CHOICES: ApprovalPanelChoice[] = [
-  { label: 'Reject', response: 'rejected', selected_label: 'Reject' },
-  { label: 'Revise', response: 'rejected', selected_label: 'Revise', requires_feedback: true },
+const planRejectChoices = (): ApprovalPanelChoice[] => [
+  { label: t({ en: 'Reject', zh: '拒绝' }), response: 'rejected', selected_label: 'Reject' },
+  {
+    label: t({ en: 'Revise', zh: '要求修改' }),
+    response: 'rejected',
+    selected_label: 'Revise',
+    requires_feedback: true,
+  },
 ];
 
 export function adaptApprovalRequest(event: ApprovalRequest): ApprovalPanelData {
@@ -34,13 +50,18 @@ export function adaptApprovalRequest(event: ApprovalRequest): ApprovalPanelData 
       : [
           {
             type: 'review',
-            title: formatApprovalReviewTitle(event.approvalDetail),
+            title: reviewTitle(event.approvalDetail),
             detail: event.approvalDetail.reason,
           },
           ...resolved.blocks,
         ],
     choices: adaptChoices(event.toolName, event.display),
   };
+}
+
+function reviewTitle(detail: NonNullable<ApprovalRequest['approvalDetail']>): string | undefined {
+  const title = formatApprovalReviewTitle(detail);
+  return title === undefined ? undefined : t({ en: title, zh: '工具审批复核未完成' });
 }
 
 interface ResolvedDisplay {
@@ -188,7 +209,7 @@ function describeApproval(display: ToolInputDisplay, action: string): string {
     case 'plan_review':
       return '';
     case 'goal_start':
-      return 'Start a goal?';
+      return t({ en: 'Start a goal?', zh: '开始一个目标？' });
     case 'generic':
       if (typeof display.detail === 'string' && display.detail.length > 0) {
         return display.detail;
@@ -197,44 +218,78 @@ function describeApproval(display: ToolInputDisplay, action: string): string {
     case 'command':
       return display.description ?? display.command ?? action;
     case 'diff':
-      return `edit ${display.path ?? ''}`.trim();
+      return t({ en: `edit ${display.path ?? ''}`, zh: `编辑 ${display.path ?? ''}` }).trim();
     case 'file_io':
-      return `${display.operation ?? 'file'} ${display.path ?? ''}`.trim();
+      return t({
+        en: `${display.operation ?? 'file'} ${display.path ?? ''}`,
+        zh: `${display.operation === undefined ? '文件' : t(FILE_OPERATION_LABEL[display.operation])} ${
+          display.path ?? ''
+        }`,
+      }).trim();
     case 'task_stop':
-      return `stop task: ${display.task_description ?? display.task_id ?? ''}`.trim();
+      return t({
+        en: `stop task: ${display.task_description ?? display.task_id ?? ''}`,
+        zh: `停止任务：${display.task_description ?? display.task_id ?? ''}`,
+      }).trim();
     case 'agent_call':
-      return `spawn ${display.agent_name ?? 'agent'}`;
+      return t({
+        en: `spawn ${display.agent_name ?? 'agent'}`,
+        zh: display.agent_name === undefined ? '启动智能体' : `启动 ${display.agent_name}`,
+      });
     case 'skill_call':
-      return `invoke skill ${display.skill_name ?? ''}`.trim();
+      return t({
+        en: `invoke skill ${display.skill_name ?? ''}`,
+        zh: `调用技能 ${display.skill_name ?? ''}`,
+      }).trim();
     case 'url_fetch':
-      return `fetch ${display.url ?? ''}`.trim();
+      return t({ en: `fetch ${display.url ?? ''}`, zh: `抓取 ${display.url ?? ''}` }).trim();
     case 'search':
-      return `search: ${display.query ?? ''}`.trim();
+      return t({ en: `search: ${display.query ?? ''}`, zh: `搜索：${display.query ?? ''}` }).trim();
     case 'todo_list':
-      return `update todo list (${String(display.items?.length ?? 0)} items)`;
+      return t({
+        en: `update todo list (${String(display.items?.length ?? 0)} items)`,
+        zh: `更新待办列表（${String(display.items?.length ?? 0)} 项）`,
+      });
     case 'task':
-      return `${display.status ?? 'background'} task ${display.task_id ?? ''}: ${
-        display.description ?? ''
-      }`.trim();
+      return t({
+        en: `${display.status ?? 'background'} task ${display.task_id ?? ''}: ${
+          display.description ?? ''
+        }`,
+        zh: `${display.status === undefined ? '后台' : `${display.status} `}任务 ${
+          display.task_id ?? ''
+        }：${display.description ?? ''}`,
+      }).trim();
     default:
       return action;
   }
 }
 
-const DANGER_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
-  { pattern: /\brm\s+(-[a-zA-Z]*[rRfF][a-zA-Z]*|--recursive|--force)/i, label: 'recursive delete' },
-  { pattern: /\bsudo\b/i, label: 'sudo' },
-  { pattern: /\b(curl|wget)\b[^|]*\|\s*(sh|bash|zsh)\b/i, label: 'pipe to shell' },
-  { pattern: /\bdd\b[^|]*\bof=/i, label: 'dd write' },
-  { pattern: /\bmkfs\b/i, label: 'mkfs' },
-  { pattern: />\s*\/dev\/(sd|nvme|disk|hd)/i, label: 'write to raw device' },
-  { pattern: /\bchmod\s+-R?\s*777\b/i, label: 'chmod 777' },
-  { pattern: /:\(\)\s*\{\s*:\|:&\s*\}/i, label: 'fork bomb' },
+const DANGER_PATTERNS: Array<{ pattern: RegExp; label: LocalizedText }> = [
+  {
+    pattern: /\brm\s+(-[a-zA-Z]*[rRfF][a-zA-Z]*|--recursive|--force)/i,
+    label: { en: 'recursive delete', zh: '递归或强制删除' },
+  },
+  { pattern: /\bsudo\b/i, label: { en: 'sudo', zh: '以管理员权限运行（sudo）' } },
+  {
+    pattern: /\b(curl|wget)\b[^|]*\|\s*(sh|bash|zsh)\b/i,
+    label: { en: 'pipe to shell', zh: '下载后直接交给 shell 执行' },
+  },
+  { pattern: /\bdd\b[^|]*\bof=/i, label: { en: 'dd write', zh: '用 dd 写入' } },
+  { pattern: /\bmkfs\b/i, label: { en: 'mkfs', zh: '格式化磁盘（mkfs）' } },
+  {
+    pattern: />\s*\/dev\/(sd|nvme|disk|hd)/i,
+    label: { en: 'write to raw device', zh: '直接写入磁盘设备' },
+  },
+  {
+    pattern: /\bchmod\s+-R?\s*777\b/i,
+    label: { en: 'chmod 777', zh: '开放全部权限（chmod 777）' },
+  },
+  { pattern: /:\(\)\s*\{\s*:\|:&\s*\}/i, label: { en: 'fork bomb', zh: 'fork 炸弹' } },
 ];
 
 function detectDanger(command: string): string | undefined {
   for (const { pattern, label } of DANGER_PATTERNS) {
-    if (pattern.test(command)) return label;
+    if (pattern.test(command)) return t(label);
   }
   return undefined;
 }
@@ -323,15 +378,25 @@ function adaptDisplay(display: ToolInputDisplay): DisplayBlock[] {
       return [
         {
           type: 'brief',
-          text: `Stop task ${display.task_id ?? ''}: ${display.task_description ?? ''}`,
+          text: t({
+            en: `Stop task ${display.task_id ?? ''}: ${display.task_description ?? ''}`,
+            zh: `停止任务 ${display.task_id ?? ''}：${display.task_description ?? ''}`,
+          }),
         },
       ];
     case 'plan_review':
       return [];
     case 'goal_start': {
-      const lines = [`Start goal: ${display.objective}`];
+      const lines = [
+        t({ en: `Start goal: ${display.objective}`, zh: `开始目标：${display.objective}` }),
+      ];
       if (typeof display.completionCriterion === 'string' && display.completionCriterion.length > 0) {
-        lines.push(`Done when: ${display.completionCriterion}`);
+        lines.push(
+          t({
+            en: `Done when: ${display.completionCriterion}`,
+            zh: `完成条件：${display.completionCriterion}`,
+          }),
+        );
       }
       return [{ type: 'brief', text: lines.join('\n') }];
     }
@@ -354,7 +419,7 @@ function adaptChoices(toolName: string, display: ToolInputDisplay): ApprovalPane
     return adaptGoalStartChoices(display);
   }
 
-  return DEFAULT_APPROVAL_CHOICES.map((choice) => cloneChoice(choice));
+  return defaultApprovalChoices().map((choice) => cloneChoice(choice));
 }
 
 function adaptGoalStartChoices(
@@ -386,8 +451,14 @@ function adaptPlanReviewChoices(display: ToolInputDisplay): ApprovalPanelChoice[
           selected_label: option.label,
           description: option.description,
         }))
-      : [{ label: 'Approve', response: 'approved' as const, selected_label: 'Approve' }];
-  return [...optionChoices, ...PLAN_REJECT_CHOICES].map((choice) => cloneChoice(choice));
+      : [
+          {
+            label: t({ en: 'Approve', zh: '批准' }),
+            response: 'approved' as const,
+            selected_label: 'Approve',
+          },
+        ];
+  return [...optionChoices, ...planRejectChoices()].map((choice) => cloneChoice(choice));
 }
 
 function cloneChoice(choice: ApprovalPanelChoice): ApprovalPanelChoice {

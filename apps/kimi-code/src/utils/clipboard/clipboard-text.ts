@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 
+import { t, type LocalizedText } from '#/tui/i18n';
 import { resolveCommandPath } from '#/utils/process/resolve-command';
 
 import { isWaylandSession, isWSL } from './clipboard-common';
@@ -25,19 +26,27 @@ export interface ClipboardWritePlan {
 interface UnixClipboardBackend {
   readonly present: (env: NodeJS.ProcessEnv) => boolean;
   readonly commands: readonly ClipboardCommand[];
-  readonly unavailableMessage: string;
+  readonly unavailableMessage: LocalizedText;
 }
+
+const CLIPBOARD_UNAVAILABLE: LocalizedText = { en: 'Clipboard unavailable', zh: '剪贴板不可用' };
 
 const UNIX_CLIPBOARD_BACKENDS: readonly UnixClipboardBackend[] = [
   {
     present: (env) => Boolean(env['TERMUX_VERSION']),
     commands: [{ command: 'termux-clipboard-set', args: [] }],
-    unavailableMessage: 'Clipboard unavailable: install the Termux:API app and `termux-api` package',
+    unavailableMessage: {
+      en: 'Clipboard unavailable: install the Termux:API app and `termux-api` package',
+      zh: '剪贴板不可用：安装 Termux:API 应用和 `termux-api` 包',
+    },
   },
   {
     present: isWaylandSession,
     commands: [{ command: 'wl-copy', args: [] }],
-    unavailableMessage: 'Clipboard unavailable: install `wl-clipboard` (`wl-copy`) or check Wayland access',
+    unavailableMessage: {
+      en: 'Clipboard unavailable: install `wl-clipboard` (`wl-copy`) or check Wayland access',
+      zh: '剪贴板不可用：安装 `wl-clipboard`（`wl-copy`），或检查 Wayland 访问权限',
+    },
   },
   {
     present: (env) => Boolean(env['DISPLAY']),
@@ -45,7 +54,10 @@ const UNIX_CLIPBOARD_BACKENDS: readonly UnixClipboardBackend[] = [
       { command: 'xclip', args: ['-selection', 'clipboard'] },
       { command: 'xsel', args: ['--clipboard', '--input'] },
     ],
-    unavailableMessage: 'Clipboard unavailable: install `xclip` or `xsel`, or check X11 access',
+    unavailableMessage: {
+      en: 'Clipboard unavailable: install `xclip` or `xsel`, or check X11 access',
+      zh: '剪贴板不可用：安装 `xclip` 或 `xsel`，或检查 X11 访问权限',
+    },
   },
 ];
 
@@ -62,7 +74,7 @@ export function planClipboardWrite(platform: NodeJS.Platform, env: NodeJS.Proces
       nativeModule: true,
       commands: [{ command: platform === 'darwin' ? 'pbcopy' : 'clip.exe', args: [] }],
       osc52: forceOSC52 ? 'always' : 'never',
-      unavailableMessage: 'Clipboard unavailable',
+      unavailableMessage: t(CLIPBOARD_UNAVAILABLE),
     };
   }
   const backends = UNIX_CLIPBOARD_BACKENDS.filter((backend) => backend.present(env));
@@ -72,7 +84,7 @@ export function planClipboardWrite(platform: NodeJS.Platform, env: NodeJS.Proces
     nativeModule: platform !== 'linux',
     commands: backends.flatMap((backend) => backend.commands),
     osc52: forceOSC52 ? 'always' : osc52Fallback ? 'fallback' : 'never',
-    unavailableMessage: backends[0]?.unavailableMessage ?? 'Clipboard unavailable',
+    unavailableMessage: t(backends[0]?.unavailableMessage ?? CLIPBOARD_UNAVAILABLE),
   };
 }
 

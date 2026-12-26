@@ -16,6 +16,7 @@ import {
 import { TuiDomScreen } from '@moonshot-ai/pi-tui';
 
 import { createKimiCodeUserAgent } from '#/cli/host-identity';
+import { t } from '#/tui/i18n';
 import { fetchCatalogOrBuiltIn } from '#/utils/catalog-fetch';
 import { refreshKimiRegion } from '#/utils/region';
 import { ChoicePickerComponent } from '../components/dialogs/choice-picker';
@@ -25,6 +26,7 @@ import {
   type CustomRegistryImportValue,
 } from '../components/dialogs/custom-registry-import';
 import { ModelPickerDialog } from '../components/dialogs/model-picker-dialog';
+import type { ModelSelection } from '../components/dialogs/model-selector';
 import {
   ProviderManagerComponent,
   type ProviderManagerOptions,
@@ -35,7 +37,7 @@ import { DEFAULT_OAUTH_PROVIDER_NAME } from '../constant/kimi-tui';
 import { revokeCliBusinessMembership } from '../utils/business-membership';
 import { formatErrorMessage } from '../utils/event-payload';
 import { thinkingEffortToConfig } from '../utils/thinking-config';
-import { effectiveModelForHost } from '../utils/model-switch';
+import { effectiveModelForHost, thinkingEffortText } from '../utils/model-switch';
 import {
   promptApiKey,
   promptBaseUrl,
@@ -47,14 +49,24 @@ export async function handleProviderCommand(host: SlashCommandHost, rawArgs = ''
   const args = rawArgs.trim().split(/\s+/).filter((part) => part.length > 0);
   if (args[0] === 'refresh') {
     if (args.length > 2) {
-      host.showError('Usage: /provider [refresh [providerId]]');
+      host.showError(
+        t({
+          en: 'Usage: /provider [refresh [providerId]]',
+          zh: '用法：/provider [refresh [providerId]]',
+        }),
+      );
       return;
     }
     await handleProviderRefresh(host, args[1]);
     return;
   }
   if (args.length > 0) {
-    host.showError('Usage: /provider [refresh [providerId]]');
+    host.showError(
+      t({
+        en: 'Usage: /provider [refresh [providerId]]',
+        zh: '用法：/provider [refresh [providerId]]',
+      }),
+    );
     return;
   }
   const options = buildProviderManagerOptions(host);
@@ -68,8 +80,8 @@ async function handleProviderRefresh(
 ): Promise<void> {
   const spinner = host.showProgressSpinner(
     providerId === undefined
-      ? 'Refreshing models for all providers…'
-      : `Refreshing models for ${providerId}…`,
+      ? t({ en: 'Refreshing models for all providers…', zh: '正在刷新所有供应商的模型…' })
+      : t({ en: `Refreshing models for ${providerId}…`, zh: `正在刷新 ${providerId} 的模型…` }),
   );
   let result: RefreshProviderModelsResponse;
   try {
@@ -77,11 +89,16 @@ async function handleProviderRefresh(
       providerId === undefined ? undefined : { providerId },
     );
   } catch (error) {
-    spinner.stop({ ok: false, label: 'Refresh failed.' });
-    host.showError(`Failed to refresh models: ${formatErrorMessage(error)}`);
+    spinner.stop({ ok: false, label: t({ en: 'Refresh failed.', zh: '刷新失败。' }) });
+    host.showError(
+      t({
+        en: `Failed to refresh models: ${formatErrorMessage(error)}`,
+        zh: `刷新模型失败：${formatErrorMessage(error)}`,
+      }),
+    );
     return;
   }
-  spinner.stop({ ok: true, label: 'Refresh finished.' });
+  spinner.stop({ ok: true, label: t({ en: 'Refresh finished.', zh: '刷新完成。' }) });
   await reportProviderRefresh(host, result);
   if (result.retired_default !== undefined) {
     await host.modelMigration.retire(result.retired_default);
@@ -94,7 +111,12 @@ async function reportProviderRefresh(
 ): Promise<void> {
   for (const change of result.changed) {
     if (change.added === 0 && change.removed === 0) {
-      host.showStatus(`${change.provider_name}: model metadata updated.`);
+      host.showStatus(
+        t({
+          en: `${change.provider_name}: model metadata updated.`,
+          zh: `${change.provider_name}：模型信息已更新。`,
+        }),
+      );
       continue;
     }
     const parts: string[] = [];
@@ -102,7 +124,10 @@ async function reportProviderRefresh(
     if (change.removed > 0) parts.push(`-${change.removed}`);
     const total = change.added + change.removed;
     host.showStatus(
-      `${change.provider_name}: ${parts.join(' / ')} model${total === 1 ? '' : 's'}.`,
+      t({
+        en: `${change.provider_name}: ${parts.join(' / ')} model${total === 1 ? '' : 's'}.`,
+        zh: `${change.provider_name}：模型 ${parts.join(' / ')}。`,
+      }),
       change.removed > 0 ? 'warning' : undefined,
     );
   }
@@ -117,7 +142,13 @@ async function reportProviderRefresh(
       membershipRevoked = true;
       continue;
     }
-    host.showStatus(`Skipped refreshing ${failure.provider}: ${failure.reason}`, 'warning');
+    host.showStatus(
+      t({
+        en: `Skipped refreshing ${failure.provider}: ${failure.reason}`,
+        zh: `已跳过刷新 ${failure.provider}：${failure.reason}`,
+      }),
+      'warning',
+    );
   }
   if (membershipRevoked) {
     await host.authFlow.waitForRevocationLogout?.();
@@ -125,7 +156,10 @@ async function reportProviderRefresh(
   if (result.changed.length === 0 && result.failed.length === 0) {
     const count = result.unchanged.length;
     host.showStatus(
-      `No model changes (${count} provider${count === 1 ? '' : 's'} up to date).`,
+      t({
+        en: `No model changes (${count} provider${count === 1 ? '' : 's'} up to date).`,
+        zh: `模型没有变化（${count} 个供应商已是最新）。`,
+      }),
     );
   }
 }
@@ -138,12 +172,22 @@ function buildProviderManagerOptions(host: SlashCommandHost): ProviderManagerOpt
     activeProviderId,
     onAdd: () => {
       void handleProviderAdd(host).catch((error: unknown) => {
-        host.showError(`Add provider failed: ${formatErrorMessage(error)}`);
+        host.showError(
+          t({
+            en: `Add provider failed: ${formatErrorMessage(error)}`,
+            zh: `添加供应商失败：${formatErrorMessage(error)}`,
+          }),
+        );
       });
     },
     onDeleteSource: (providerIds) => {
       void handleProviderManagerDeleteSource(host, providerIds).catch((error: unknown) => {
-        host.showError(`Remove provider failed: ${formatErrorMessage(error)}`);
+        host.showError(
+          t({
+            en: `Remove provider failed: ${formatErrorMessage(error)}`,
+            zh: `删除供应商失败：${formatErrorMessage(error)}`,
+          }),
+        );
       });
     },
     onClose: () => {
@@ -161,7 +205,12 @@ async function handleProviderManagerDeleteSource(
       await handleProviderDelete(host, providerId);
     } catch (error) {
       const msg = formatErrorMessage(error);
-      host.showError(`Failed to delete provider ${providerId}: ${msg}`);
+      host.showError(
+        t({
+          en: `Failed to delete provider ${providerId}: ${msg}`,
+          zh: `删除供应商 ${providerId} 失败：${msg}`,
+        }),
+      );
     }
   }
   reopenProviderManager(host);
@@ -216,10 +265,16 @@ function promptProviderAddSource(
 ): Promise<'known' | 'custom' | undefined> {
   return new Promise((resolve) => {
     const picker = new ChoicePickerComponent({
-      title: 'Add provider',
+      title: t({ en: 'Add provider', zh: '添加供应商' }),
       options: [
-        { value: 'known', label: 'Known third-party provider' },
-        { value: 'custom', label: 'Custom registry (api.json)' },
+        {
+          value: 'known',
+          label: t({ en: 'Known third-party provider', zh: '已知的第三方供应商' }),
+        },
+        {
+          value: 'custom',
+          label: t({ en: 'Custom registry (api.json)', zh: '自定义 registry（api.json）' }),
+        },
       ],
       onSelect: (value) => {
         host.restoreEditor();
@@ -241,7 +296,12 @@ async function handleCatalogProviderAdd(host: SlashCommandHost): Promise<void> {
   };
   host.cancelInFlight = cancel;
 
-  const spinner = host.showLoginProgressSpinner(`Fetching catalog from ${DEFAULT_CATALOG_URL}`);
+  const spinner = host.showLoginProgressSpinner(
+    t({
+      en: `Fetching catalog from ${DEFAULT_CATALOG_URL}`,
+      zh: `正在从 ${DEFAULT_CATALOG_URL} 获取模型目录`,
+    }),
+  );
   let catalog: Catalog | undefined;
   try {
     const loaded = await fetchCatalogOrBuiltIn(DEFAULT_CATALOG_URL, {
@@ -252,16 +312,30 @@ async function handleCatalogProviderAdd(host: SlashCommandHost): Promise<void> {
     spinner.stop({
       ok: true,
       label: loaded.fromBuiltIn
-        ? 'Catalog loaded from built-in snapshot (models.dev unreachable).'
-        : 'Catalog loaded.',
+        ? t({
+            en: 'Catalog loaded from built-in snapshot (models.dev unreachable).',
+            zh: '无法访问 models.dev，已改用内置的模型目录快照。',
+          })
+        : t({ en: 'Catalog loaded.', zh: '模型目录已加载。' }),
     });
   } catch (error) {
     if (controller.signal.aborted) {
-      spinner.stop({ ok: false, label: 'Aborted.' });
+      spinner.stop({ ok: false, label: t({ en: 'Aborted.', zh: '已取消。' }) });
     } else {
-      const hint = error instanceof CatalogFetchError ? ` (HTTP ${error.status})` : '';
-      spinner.stop({ ok: false, label: 'Failed to load catalog.' });
-      host.showError(`Failed to fetch catalog${hint}: ${formatErrorMessage(error)}`);
+      const hint =
+        error instanceof CatalogFetchError
+          ? t({ en: ` (HTTP ${error.status})`, zh: `（HTTP 状态码 ${error.status}）` })
+          : '';
+      spinner.stop({
+        ok: false,
+        label: t({ en: 'Failed to load catalog.', zh: '加载模型目录失败。' }),
+      });
+      host.showError(
+        t({
+          en: `Failed to fetch catalog${hint}: ${formatErrorMessage(error)}`,
+          zh: `获取模型目录失败：${formatErrorMessage(error)}${hint}`,
+        }),
+      );
     }
   } finally {
     if (host.cancelInFlight === cancel) host.cancelInFlight = undefined;
@@ -276,7 +350,12 @@ async function handleCatalogProviderAdd(host: SlashCommandHost): Promise<void> {
 
   const models = catalogProviderModels(entry);
   if (models.length === 0) {
-    host.showError(`Provider "${providerId}" has no usable models in this catalog.`);
+    host.showError(
+      t({
+        en: `Provider "${providerId}" has no usable models in this catalog.`,
+        zh: `模型目录中没有供应商「${providerId}」的可用模型。`,
+      }),
+    );
     return;
   }
 
@@ -290,15 +369,24 @@ async function handleCatalogProviderAdd(host: SlashCommandHost): Promise<void> {
     if (resolution.kind === 'invalid') {
       if (resolution.reason === 'unknown-explicit-type') {
         host.showError(
-          `Provider "${providerId}" declares protocol "${entry.type}" in the catalog, which this client version does not support.`,
+          t({
+            en: `Provider "${providerId}" declares protocol "${entry.type}" in the catalog, which this client version does not support.`,
+            zh: `供应商「${providerId}」在模型目录中声明的协议是「${entry.type}」，当前版本还不支持。`,
+          }),
         );
       } else if (resolution.reason === 'proprietary-sdk') {
         host.showError(
-          `Provider "${providerId}" uses a proprietary SDK this client cannot speak (e.g. Amazon Bedrock or Cohere); it cannot be imported from the catalog.`,
+          t({
+            en: `Provider "${providerId}" uses a proprietary SDK this client cannot speak (e.g. Amazon Bedrock or Cohere); it cannot be imported from the catalog.`,
+            zh: `供应商「${providerId}」使用专有 SDK（如 Amazon Bedrock、Cohere），无法从模型目录导入。`,
+          }),
         );
       } else {
         host.showError(
-          `Base URL contains an env placeholder or is empty. Enter the resolved URL instead.`,
+          t({
+            en: `Base URL contains an env placeholder or is empty. Enter the resolved URL instead.`,
+            zh: `Base URL 为空或包含环境变量占位符，请输入实际地址。`,
+          }),
         );
       }
     }
@@ -336,10 +424,18 @@ async function handleCatalogProviderAdd(host: SlashCommandHost): Promise<void> {
 
   await host.authFlow.refreshConfigAfterLogin();
   host.track('connect', { provider: providerId, method: 'catalog' });
-  host.showStatus(`Provider added: ${entry.name ?? providerId}`);
+  host.showStatus(
+    t({
+      en: `Provider added: ${entry.name ?? providerId}`,
+      zh: `已添加供应商：${entry.name ?? providerId}`,
+    }),
+  );
   if (resolution.guessed) {
     host.showStatus(
-      `Protocol guessed as "openai" for ${providerId} — edit "type" in config.toml if requests fail.`,
+      t({
+        en: `Protocol guessed as "openai" for ${providerId} — edit "type" in config.toml if requests fail.`,
+        zh: `模型目录中没有写明 ${providerId} 的协议，暂按「openai」处理。如果请求失败，修改 config.toml 中的「type」。`,
+      }),
     );
   }
 
@@ -381,7 +477,13 @@ export async function setDefaultModel(
   if (!engineTrackedSwitch) {
     host.track('model_switch', { model: alias });
   }
-  host.showStatus(`Default model set to ${alias} with thinking ${effort}.`);
+  const shownEffort = thinkingEffortText(effort);
+  host.showStatus(
+    t({
+      en: `Default model set to ${alias} with thinking ${shownEffort}.`,
+      zh: `默认模型已设为 ${alias}（思考：${shownEffort}）。`,
+    }),
+  );
 }
 
 async function handleCustomRegistryAddViaDialog(host: SlashCommandHost): Promise<boolean> {
@@ -397,38 +499,60 @@ async function handleCustomRegistryAddViaDialog(host: SlashCommandHost): Promise
     });
   } catch (error) {
     if (error instanceof RegistryImportError && error.phase === 'empty') {
-      host.showStatus('Registry contained no providers.');
+      host.showStatus(t({ en: 'Registry contained no providers.', zh: 'registry 中没有供应商。' }));
       return false;
     }
     const phase =
       error instanceof RegistryImportError && error.phase === 'fetch' ? 'import' : 'apply';
-    host.showError(`Failed to ${phase} registry: ${formatErrorMessage(error)}`);
+    host.showError(
+      t({
+        en: `Failed to ${phase} registry: ${formatErrorMessage(error)}`,
+        zh: `${phase === 'import' ? '导入' : '应用'} registry 失败：${formatErrorMessage(error)}`,
+      }),
+    );
     if (
       value.apiKey === undefined &&
       error instanceof RegistryImportError &&
       (error.status === 401 || error.status === 403)
     ) {
-      host.showStatus('This registry requires authentication — paste its Bearer token.', 'warning');
+      host.showStatus(
+        t({
+          en: 'This registry requires authentication — paste its Bearer token.',
+          zh: '这个 registry 需要认证，请粘贴它的 Bearer token。',
+        }),
+        'warning',
+      );
     }
     return false;
   }
   try {
     await host.authFlow.refreshConfigAfterLogin();
   } catch (error) {
-    host.showError(`Failed to apply registry: ${formatErrorMessage(error)}`);
+    host.showError(
+      t({
+        en: `Failed to apply registry: ${formatErrorMessage(error)}`,
+        zh: `应用 registry 失败：${formatErrorMessage(error)}`,
+      }),
+    );
     return false;
   }
   const addedProviderIds = result.providers.map((provider) => provider.id);
   const count = addedProviderIds.length;
   host.showStatus(
     count === 1
-      ? 'Imported 1 provider from registry.'
-      : `Imported ${String(count)} providers from registry.`,
+      ? t({ en: 'Imported 1 provider from registry.', zh: '已从 registry 导入 1 个供应商。' })
+      : t({
+          en: `Imported ${String(count)} providers from registry.`,
+          zh: `已从 registry 导入 ${String(count)} 个供应商。`,
+        }),
     'success',
   );
   for (const [id, envName] of Object.entries(result.credentialEnv)) {
     host.showStatus(
-      `provider "${id}" declares credential env var "${envName}" — set api_key_env in config.toml to use it`,
+      t({
+        en: `provider "${id}" declares credential env var "${envName}" — set api_key_env in config.toml to use it`,
+        zh: `供应商「${id}」声明了凭据环境变量「${envName}」，在 config.toml 中设置 api_key_env 即可使用`,
+      }),
     );
   }
 
@@ -451,6 +575,16 @@ function mountProviderDefaultModelSelector(
   selectedValue: string | undefined,
   initialTabId: string | undefined,
 ): void {
+  const applyDefaultModel = ({ alias, thinking }: ModelSelection): void => {
+    void setDefaultModel(host, alias, thinking).catch((error: unknown) => {
+      host.showError(
+        t({
+          en: `Set default model failed: ${formatErrorMessage(error)}`,
+          zh: `设置默认模型失败：${formatErrorMessage(error)}`,
+        }),
+      );
+    });
+  };
   if (host.state.ui instanceof TuiDomScreen) {
     new ModelPickerDialog(host.state.ui, host.state, {
       models,
@@ -459,11 +593,7 @@ function mountProviderDefaultModelSelector(
       selectedValue,
       currentThinkingEffort: host.state.appState.thinkingEffort,
       initialTabId,
-      onSelect: ({ alias, thinking }) => {
-        void setDefaultModel(host, alias, thinking).catch((error: unknown) => {
-          host.showError(`Set default model failed: ${formatErrorMessage(error)}`);
-        });
-      },
+      onSelect: applyDefaultModel,
       onCancel: () => {},
     }).open();
     return;
@@ -479,11 +609,9 @@ function mountProviderDefaultModelSelector(
       host.state.dockContainer === undefined
         ? undefined
         : { maxBodyRows: DOCK_MODEL_SELECTOR_ROWS },
-    onSelect: ({ alias, thinking }) => {
+    onSelect: (selection) => {
       host.restoreEditor();
-      void setDefaultModel(host, alias, thinking).catch((error: unknown) => {
-        host.showError(`Set default model failed: ${formatErrorMessage(error)}`);
-      });
+      applyDefaultModel(selection);
     },
     onCancel: () => {
       host.restoreEditor();

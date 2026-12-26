@@ -4,7 +4,9 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { GoalCompletionMessageComponent } from '#/tui/components/messages/goal-panel';
 import { appendGoalQueueItem } from '#/tui/goal-queue-store';
+import { setLocale } from '#/tui/i18n';
 import { openUrl } from '#/utils/open-url';
 
 import { startLiveTui, type LiveTui } from '../helpers/live-tui';
@@ -17,6 +19,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  setLocale('en');
 });
 
 function occurrences(live: LiveTui, text: string): number {
@@ -81,6 +84,16 @@ describe('MCP server status', () => {
 
     report(live, 'docs', 'connected', { toolCount: 2 });
     expect(live.screen()).toBe(before);
+  });
+
+  it('translates the summary when the language changes', async () => {
+    const live = await startLiveTui();
+    report(live, 'docs', 'connected', { toolCount: 1 });
+    report(live, 'search', 'failed', { error: 'refused' });
+
+    live.tui.applyLanguage('zh');
+
+    expect(live.state.appState.mcpServersSummary).toBe('失败 1 个，已连接 1 个');
   });
 
   it('says so when the servers cannot be listed', async () => {
@@ -267,6 +280,19 @@ describe('goal progress', () => {
     expect(occurrences(live, 'Goal complete')).toBe(1);
     expect(live.screen()).toContain('Worked 2 turns over 1m05s');
     expect(live.state.appState.goal).toBeNull();
+  });
+
+  it('draws a completed goal as a completion card in Chinese', async () => {
+    setLocale('zh');
+    const live = await startLiveTui();
+
+    live.emit(update({ ...goal, status: 'complete' }, { kind: 'completion', status: 'complete' }));
+
+    expect(
+      live.state.transcriptContainer.children.filter(
+        (child) => child instanceof GoalCompletionMessageComponent,
+      ),
+    ).toHaveLength(1);
   });
 
   const blocked = update({ ...goal, status: 'blocked' }, { kind: 'lifecycle', status: 'blocked', actor: 'model', reason: 'Needs a license key' });

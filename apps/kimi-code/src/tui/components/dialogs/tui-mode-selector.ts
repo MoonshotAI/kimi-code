@@ -1,16 +1,23 @@
+import { t } from '#/tui/i18n';
 import type { TuiMode } from '../../config';
 import { ChoicePickerComponent, type ChoiceOption } from './choice-picker';
 
-const TUI_MODE_OPTIONS: readonly ChoiceOption[] = [
+const tuiModeOptions = (): readonly ChoiceOption[] => [
   {
     value: 'regular',
-    label: 'Regular',
-    description: 'Render into the terminal\'s native scrollback.',
+    label: t({ en: 'Regular', zh: '常规' }),
+    description: t({
+      en: "Render into the terminal's native scrollback.",
+      zh: '对话保留在终端自带的滚动缓冲区里。',
+    }),
   },
   {
     value: 'fullscreen',
-    label: 'Fullscreen',
-    description: 'Alternate screen with in-app scrolling, selection, and transcript search.',
+    label: t({ en: 'Fullscreen', zh: '全屏' }),
+    description: t({
+      en: 'Alternate screen with in-app scrolling, selection, and transcript search.',
+      zh: '独占整个屏幕，可以在应用内滚动、选择文字和搜索对话内容。',
+    }),
   },
 ];
 
@@ -23,8 +30,8 @@ export interface TuiModeSelectorOptions {
 export class TuiModeSelectorComponent extends ChoicePickerComponent {
   constructor(opts: TuiModeSelectorOptions) {
     super({
-      title: 'TUI mode',
-      options: [...TUI_MODE_OPTIONS],
+      title: t({ en: 'TUI mode', zh: 'TUI 模式' }),
+      options: tuiModeOptions(),
       currentValue: opts.currentValue,
       onSelect: (value) => {
         if (value === 'regular' || value === 'fullscreen') opts.onSelect(value);

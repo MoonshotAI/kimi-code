@@ -13,6 +13,8 @@ import {
   type ToolInputDisplay,
 } from '@moonshot-ai/kimi-code-sdk/lite';
 
+import { t, type LocalizedText } from '#/tui/i18n';
+
 import { isAgentSwarmRejection } from '../components/messages/agent-swarm-progress';
 import { ToolCallComponent } from '../components/messages/tool-call';
 import { ShellRunComponent } from '../components/messages/shell-run';
@@ -33,6 +35,7 @@ import type {
   ToolResultBlockData,
   TranscriptEntry,
 } from '../types';
+import { approvalResultText } from '../utils/approval-result-text';
 import { formatErrorMessage, formatErrorPayload } from '../utils/event-payload';
 import { formatCliBusinessMembershipRevokedMessage } from '../utils/business-membership';
 import { formatBackgroundAgentTranscript } from '../utils/background-agent-status';
@@ -134,15 +137,28 @@ export class SessionReplayRenderer {
     try {
       const main = session.getResumeState()?.agents['main'];
       if (main === undefined) {
-        this.host.showError('Session history is unavailable for this session.');
+        this.host.showError(
+          t({
+            en: 'Session history is unavailable for this session.',
+            zh: '这个会话的历史记录不可用。',
+          }),
+        );
         return false;
       }
       if (main.replayError !== undefined) {
-        this.host.showError(`Failed to replay session history: ${main.replayError}`);
+        this.host.showError(
+          t({
+            en: `Failed to replay session history: ${main.replayError}`,
+            zh: `回放会话历史失败：${main.replayError}`,
+          }),
+        );
         return false;
       }
       if (main.replayWarning !== undefined) {
-        this.host.showStatus?.(`Warning: ${main.replayWarning}`, 'warning');
+        this.host.showStatus?.(
+          t({ en: `Warning: ${main.replayWarning}`, zh: `警告：${main.replayWarning}` }),
+          'warning',
+        );
       }
 
       this.hydrateSnapshot(main);
@@ -153,7 +169,12 @@ export class SessionReplayRenderer {
       return true;
     } catch (error) {
       const message = formatErrorMessage(error);
-      this.host.showError(`Failed to replay session history: ${message}`);
+      this.host.showError(
+        t({
+          en: `Failed to replay session history: ${message}`,
+          zh: `回放会话历史失败：${message}`,
+        }),
+      );
       return false;
     } finally {
       this.host.setAppState({ isReplaying: false });
@@ -267,7 +288,15 @@ export class SessionReplayRenderer {
         }
         context.suppressNextPlanModeOffNotice = false;
         this.host.appendTranscriptEntry(
-          replayEntry(context, 'status', `Plan mode: ${record.enabled ? 'ON' : 'OFF'}`, 'notice'),
+          replayEntry(
+            context,
+            'status',
+            t({
+              en: `Plan mode: ${record.enabled ? 'ON' : 'OFF'}`,
+              zh: `计划模式：${record.enabled ? '开启' : '关闭'}`,
+            }),
+            'notice',
+          ),
         );
         return;
       case 'permission_updated':
@@ -298,29 +327,29 @@ export class SessionReplayRenderer {
       });
     };
     if (reason === 'cancelled') {
-      show(TURN_INTERRUPTED_BY_USER_NOTICE, 'error');
+      show(t(TURN_INTERRUPTED_BY_USER_NOTICE), 'error');
       return;
     }
     if (reason === 'blocked') {
-      show(PROMPT_HOOK_BLOCKED_TURN_STOPPED_NOTICE, 'error');
+      show(t(PROMPT_HOOK_BLOCKED_TURN_STOPPED_NOTICE), 'error');
       return;
     }
     if (reason !== 'failed' || error === undefined) return;
     if (error.code === ErrorCodes.PROVIDER_FILTERED) {
-      show(PROVIDER_FILTERED_TURN_STOPPED_NOTICE, 'error');
+      show(t(PROVIDER_FILTERED_TURN_STOPPED_NOTICE), 'error');
     }
     if (
       isBusinessMembershipRevokedCode(error.details?.['providerErrorCode']) ||
       error.message === BUSINESS_MEMBERSHIP_REVOKED_MESSAGE
     ) {
-      show(`${ERROR_STATUS_PREFIX}${formatCliBusinessMembershipRevokedMessage()}`, 'error');
+      show(`${t(ERROR_STATUS_PREFIX)}${formatCliBusinessMembershipRevokedMessage()}`, 'error');
       return;
     }
     if (error.code === OAUTH_LOGIN_REQUIRED_CODE) {
-      show(`${ERROR_STATUS_PREFIX}${OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE}`, 'error');
+      show(`${t(ERROR_STATUS_PREFIX)}${t(OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE)}`, 'error');
       return;
     }
-    show(`${ERROR_STATUS_PREFIX}${formatErrorPayload(error)}`, 'error');
+    show(`${t(ERROR_STATUS_PREFIX)}${formatErrorPayload(error)}`, 'error');
     show(errorReportHintLine());
   }
 
@@ -606,7 +635,12 @@ export class SessionReplayRenderer {
     context.skillActivationIds.add(skill.activationId);
     sessionEventHandler.seenSkillActivationIds.add(skill.activationId);
     this.host.appendTranscriptEntry({
-      ...replayEntry(context, 'skill_activation', `Activated skill: ${skill.skillName}`, 'plain'),
+      ...replayEntry(
+        context,
+        'skill_activation',
+        t({ en: `Activated skill: ${skill.skillName}`, zh: `已激活技能：${skill.skillName}` }),
+        'plain',
+      ),
       skillActivationId: skill.activationId,
       skillName: skill.skillName,
       skillArgs: skill.skillArgs,
@@ -646,7 +680,12 @@ export class SessionReplayRenderer {
     if (record.result === undefined) return;
     if (record.result === 'cancelled') {
       this.host.appendTranscriptEntry({
-        ...replayEntry(context, 'status', 'Compaction cancelled', 'plain'),
+        ...replayEntry(
+          context,
+          'status',
+          t({ en: 'Compaction cancelled', zh: '上下文压缩已取消' }),
+          'plain',
+        ),
         compactionData: {
           result: 'cancelled',
           instruction: record.instruction,
@@ -656,7 +695,12 @@ export class SessionReplayRenderer {
     }
 
     this.host.appendTranscriptEntry({
-      ...replayEntry(context, 'status', 'Compaction complete', 'plain'),
+      ...replayEntry(
+        context,
+        'status',
+        t({ en: 'Compaction complete', zh: '上下文压缩完成' }),
+        'plain',
+      ),
       compactionData: {
         summary: record.result.summary,
         tokensBefore: record.result.tokensBefore,
@@ -672,14 +716,20 @@ export class SessionReplayRenderer {
     switch (change.kind) {
       case 'created':
         this.host.appendTranscriptEntry({
-          ...replayEntry(context, 'goal', 'Goal set', 'plain'),
+          ...replayEntry(context, 'goal', t({ en: 'Goal set', zh: '目标已设定' }), 'plain'),
           goalData: { kind: 'created' },
         });
         return;
       case 'completion':
-        this.host.appendTranscriptEntry(
-          replayEntry(context, 'assistant', buildGoalCompletionMessage(record.snapshot), 'markdown'),
-        );
+        this.host.appendTranscriptEntry({
+          ...replayEntry(
+            context,
+            'assistant',
+            buildGoalCompletionMessage(record.snapshot),
+            'markdown',
+          ),
+          goalData: { kind: 'completion' },
+        });
         return;
       case 'lifecycle': {
         const lifecycleChange: GoalReplayLifecycleChange = { ...change, kind: 'lifecycle' };
@@ -757,9 +807,18 @@ export class SessionReplayRenderer {
   private renderPermissionUpdate(context: ReplayRenderContext, mode: PermissionMode): void {
     if (mode === 'yolo') {
       this.host.appendTranscriptEntry(
-        replayEntry(context, 'status', 'Ask When Needed mode: ON', 'notice', {
-          detail: 'Routine edits and commands run automatically; risky actions, questions, and plans still ask.',
-        }),
+        replayEntry(
+          context,
+          'status',
+          t({ en: 'Ask When Needed mode: ON', zh: '必要时询问模式：开启' }),
+          'notice',
+          {
+            detail: t({
+              en: 'Routine edits and commands run automatically; risky actions, questions, and plans still ask.',
+              zh: '常规修改和命令自动执行；高危操作、提问和计划仍会等你处理。',
+            }),
+          },
+        ),
       );
       return;
     }
@@ -768,8 +827,11 @@ export class SessionReplayRenderer {
         context,
         'status',
         mode === 'manual'
-          ? 'Ask When Needed mode: OFF'
-          : `Permission mode: ${PERMISSION_MODE_DISPLAY_NAMES[mode]}`,
+          ? t({ en: 'Ask When Needed mode: OFF', zh: '必要时询问模式：关闭' })
+          : t({
+              en: `Permission mode: ${t(PERMISSION_MODE_DISPLAY_NAMES[mode])}`,
+              zh: `权限模式：${t(PERMISSION_MODE_DISPLAY_NAMES[mode])}`,
+            }),
         'notice',
       ),
     );
@@ -784,24 +846,9 @@ export class SessionReplayRenderer {
       return;
     }
 
-    const { result } = record;
-    const parts: string[] = [];
-    switch (result.decision) {
-      case 'approved':
-        parts.push(result.scope === 'session' ? 'Approved for session' : 'Approved');
-        break;
-      case 'rejected':
-        parts.push('Rejected');
-        break;
-      case 'cancelled':
-        parts.push('Cancelled');
-        break;
-    }
-    parts.push(`: ${record.action}`);
-    if (result.feedback !== undefined && result.feedback.length > 0) {
-      parts.push(` — "${result.feedback}"`);
-    }
-    this.host.appendTranscriptEntry(replayEntry(context, 'status', parts.join(''), 'notice'));
+    this.host.appendTranscriptEntry(
+      replayEntry(context, 'status', approvalResultText(record.action, record.result), 'notice'),
+    );
   }
 
   private renderPlanReviewResult(
@@ -819,15 +866,17 @@ export class SessionReplayRenderer {
     switch (result.decision) {
       case 'rejected':
         content =
-          result.selectedLabel === 'Revise' ? 'Plan sent back for revision' : 'Plan review rejected';
+          result.selectedLabel === 'Revise'
+            ? t({ en: 'Plan sent back for revision', zh: '计划已退回修改' })
+            : t({ en: 'Plan review rejected', zh: '已拒绝计划' });
         break;
       case 'cancelled':
-        content = 'Plan review cancelled';
+        content = t({ en: 'Plan review cancelled', zh: '已取消计划审阅' });
         break;
     }
     const detail =
       result.feedback !== undefined && result.feedback.length > 0
-        ? `Feedback: ${result.feedback}`
+        ? t({ en: `Feedback: ${result.feedback}`, zh: `反馈：${result.feedback}` })
         : undefined;
     this.host.appendTranscriptEntry(replayEntry(context, 'status', content, 'notice', { detail }));
   }
@@ -885,34 +934,28 @@ export class SessionReplayRenderer {
           ? undefined
           : task.thinkingEffort,
     };
-    let status = formatBackgroundAgentTranscript(
+    const status = formatBackgroundAgentTranscript(
       origin.status === 'completed' ? 'completed' : 'failed',
       meta,
     );
-    if (origin.status === 'lost') {
-      status = {
-        ...status,
-        headline: status.headline.replace(' failed in background', ' lost in background'),
-      };
-    } else if (origin.status === 'killed') {
-      status = {
-        ...status,
-        headline: status.headline.replace(' failed in background', ' stopped'),
-      };
-    } else if (origin.status === 'timed_out') {
-      status = {
-        ...status,
-        headline: status.headline.replace(' failed in background', ' timed out'),
-      };
-    }
+    const unfinished = UNFINISHED_AGENT_HEADLINES[origin.status];
+    const headline = unfinished === undefined ? status.headline : t(unfinished);
     this.host.appendTranscriptEntry({
-      ...replayEntry(context, 'status', status.headline, 'plain'),
+      ...replayEntry(context, 'status', headline, 'plain'),
       detail: status.detail,
-      backgroundAgentStatus: status,
+      backgroundAgentStatus: { ...status, headline },
     });
     sessionEventHandler.subAgentEventHandler.backgroundAgentMetadata.delete(meta.agentId);
   }
 }
+
+const UNFINISHED_AGENT_HEADLINES: Readonly<
+  Partial<Record<BackgroundTaskNotificationOrigin['status'], LocalizedText>>
+> = {
+  lost: { en: 'agent lost in background', zh: '后台智能体已丢失' },
+  killed: { en: 'agent stopped', zh: '智能体已停止' },
+  timed_out: { en: 'agent timed out', zh: '智能体已超时' },
+};
 
 const RESUME_NORMALIZATION_GOAL_PAUSE_REASONS = new Set([
   'Paused after agent resume',
@@ -930,14 +973,14 @@ function isResumeNormalizationGoalPause(change: GoalReplayLifecycleChange): bool
 function goalLifecycleReplayContent(change: GoalReplayLifecycleChange): string {
   switch (change.status) {
     case 'paused':
-      return 'Goal paused';
+      return t({ en: 'Goal paused', zh: '目标已暂停' });
     case 'active':
-      return 'Goal resumed';
+      return t({ en: 'Goal resumed', zh: '目标已继续' });
     case 'blocked':
-      return 'Goal blocked';
+      return t({ en: 'Goal blocked', zh: '目标已阻塞' });
     case 'complete':
     case undefined:
-      return 'Goal updated';
+      return t({ en: 'Goal updated', zh: '目标已更新' });
   }
 }
 

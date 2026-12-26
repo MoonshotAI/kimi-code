@@ -18,8 +18,10 @@ import {
   lazyModelSelection,
   MODEL_SWITCH_CACHE_WARNING,
   performModelSwitch,
+  thinkingEffortText,
 } from '../utils/model-switch';
 import { sanitizeShellOutput } from '../utils/shell-output';
+import { t } from '#/tui/i18n';
 import { canShowStartupPrompt } from '#/tui/utils/startup';
 import {
   acknowledgeModelMigration,
@@ -76,11 +78,16 @@ function findModelMigration(
     displayName: sanitizeShellOutput(modelDisplayName(toAlias, targetModel)),
     effort,
     effortHint:
-      thinkingAvailability(targetModel) === 'unsupported' ? undefined : `thinking ${effort}`,
+      thinkingAvailability(targetModel) === 'unsupported'
+        ? undefined
+        : t({ en: `thinking ${effort}`, zh: `思考：${thinkingEffortText(effort)}` }),
     migrationMarkdown: sanitizeShellOutput(
       migrationMarkdown.length > 0
         ? migrationMarkdown
-        : `We recommend switching from ${from.model} to ${to.model}.`,
+        : t({
+            en: `We recommend switching from ${from.model} to ${to.model}.`,
+            zh: `建议从 ${from.model} 切换到 ${to.model}。`,
+          }),
     ),
     retirementAt: upgrade.retirementAt,
   };
@@ -144,7 +151,9 @@ export class ModelMigrationController {
         })
         .catch(() => {
           this.scheduled = false;
-          this.host.showError('Failed to check model migration.');
+          this.host.showError(
+            t({ en: 'Failed to check model migration.', zh: '检查模型迁移失败。' }),
+          );
         });
     });
   }
@@ -184,7 +193,9 @@ export async function maybeShowModelMigrationPrompt(
         await acknowledgeModelMigration(migration.fromAlias, migration.toModel);
         resolve();
       })().catch(() => {
-        host.showError('Failed to save model migration preference.');
+        host.showError(
+          t({ en: 'Failed to save model migration preference.', zh: '保存模型迁移选择失败。' }),
+        );
         resolve();
       });
     };
@@ -192,19 +203,22 @@ export async function maybeShowModelMigrationPrompt(
     const notice = migrationNotice(migration);
     host.mountEditorReplacement(
       new ChoicePickerComponent({
-        title: 'Model migration available',
+        title: t({ en: 'Model migration available', zh: '可以切换到新模型' }),
         notice: {
           markdown: hasConversationHistory(host)
-            ? `${notice}\n\n${MODEL_SWITCH_CACHE_WARNING}`
+            ? `${notice}\n\n${t(MODEL_SWITCH_CACHE_WARNING)}`
             : notice,
         },
         options: [
           {
             value: 'switch',
-            label: `Switch to ${migration.displayName}`,
+            label: t({
+              en: `Switch to ${migration.displayName}`,
+              zh: `切换到 ${migration.displayName}`,
+            }),
             description: migration.effortHint,
           },
-          { value: 'keep', label: 'Keep current model' },
+          { value: 'keep', label: t({ en: 'Keep current model', zh: '继续使用当前模型' }) },
         ],
         currentValue: 'keep',
         initialValue: 'switch',
@@ -233,7 +247,10 @@ function showRetiredDefaultNotice(host: SlashCommandHost, retired: RetiredDefaul
     modelDisplayName(retired.to, host.state.appState.availableModels[retired.to]),
   );
   host.showStatus(
-    `${fromName} is no longer offered by its provider; the default model is now ${toName}.`,
+    t({
+      en: `${fromName} is no longer offered by its provider; the default model is now ${toName}.`,
+      zh: `供应商已不再提供 ${fromName}，默认模型已改为 ${toName}。`,
+    }),
     'warning',
   );
 }
@@ -243,5 +260,8 @@ function migrationNotice(migration: ModelMigration): string {
   if (retirementAt === undefined || retirementAt === null) return migration.migrationMarkdown;
   const timestamp = Date.parse(retirementAt);
   if (!Number.isFinite(timestamp)) return migration.migrationMarkdown;
-  return `${migration.migrationMarkdown}\n\nRetirement date: ${new Date(timestamp).toLocaleDateString()}`;
+  return t({
+    en: `${migration.migrationMarkdown}\n\nRetirement date: ${new Date(timestamp).toLocaleDateString()}`,
+    zh: `${migration.migrationMarkdown}\n\n下线日期：${new Date(timestamp).toLocaleDateString('zh-CN')}`,
+  });
 }

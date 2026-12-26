@@ -1,5 +1,6 @@
 import { diagramKind, render, type DiagramKind, type MermaidArt, type Role } from 'lovely-mermaid';
 
+import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme, type ColorToken } from '#/tui/theme';
 
 export interface MermaidRoleStyle {
@@ -27,14 +28,20 @@ export function drawMermaid(source: string): MermaidDrawResult {
   }
 }
 
-export const COULD_NOT_DRAW_MESSAGE = 'could not draw this mermaid diagram';
+export const COULD_NOT_DRAW_MESSAGE: LocalizedText = {
+  en: 'could not draw this mermaid diagram',
+  zh: '无法绘制这张 Mermaid 图',
+};
 
 export function undrawnDiagramReason(source: string): string {
-  if (safeDiagramKind(source) !== null) return COULD_NOT_DRAW_MESSAGE;
+  if (safeDiagramKind(source) !== null) return t(COULD_NOT_DRAW_MESSAGE);
   const identifier = firstDiagramIdentifier(source);
   return identifier === undefined
-    ? COULD_NOT_DRAW_MESSAGE
-    : `${identifier} diagrams are not drawn in the terminal`;
+    ? t(COULD_NOT_DRAW_MESSAGE)
+    : t({
+        en: `${identifier} diagrams are not drawn in the terminal`,
+        zh: `终端不支持绘制 ${identifier} 图`,
+      });
 }
 
 function safeDiagramKind(source: string): DiagramKind | null {

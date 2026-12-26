@@ -2,7 +2,6 @@ import {
   Key,
   matchesKey,
   truncateToWidth,
-  visibleWidth,
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
@@ -15,10 +14,17 @@ import {
 } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { SELECT_POINTER } from '#/tui/constant/symbols';
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 import { printableChar } from '#/tui/utils/printable-key';
-import { renderSearchableListStatus, SearchableList } from '#/tui/utils/searchable-list';
+import {
+  moreBelowLabel,
+  renderSearchableListStatus,
+  SearchableList,
+  type SearchableListView,
+} from '#/tui/utils/searchable-list';
+import { wrapWords } from '#/tui/utils/text-width';
 
 import {
   blankRow,
@@ -103,9 +109,11 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
       {
         kind: 'beta-master',
         id: BETA_MASTER_CONFIG_KEY,
-        title: 'Enable all Beta features',
-        description:
-          'Turn on all Beta features at once without overwriting individual settings.',
+        title: t({ en: 'Enable all Beta features', zh: '开启全部 Beta 功能' }),
+        description: t({
+          en: 'Turn on all Beta features at once without overwriting individual settings.',
+          zh: '一次开启全部 Beta 功能，不改动各项单独的设置。',
+        }),
         group: 'beta',
         state: this.betaState,
       },
@@ -137,7 +145,10 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
     this.items = [...betaItems, ...experimentalItems];
     this.list = new SearchableList({
       items: this.items,
-      toSearchText: (item) => `${item.title} ${item.id} ${item.description} ${item.group}`,
+      toSearchText: (item) => {
+        const group = t({ en: item.group, zh: groupHeadings()[item.group][0] });
+        return `${item.title} ${item.id} ${item.description} ${group}`;
+      },
       searchable: true,
     });
   }
@@ -169,16 +180,14 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
   render(width: number): string[] {
     const view = this.list.view();
     const titleSuffix =
-      view.query.length === 0 ? currentTheme.fg('textMuted', '  (type to search)') : '';
-    const hintParts = ['↑↓ navigate'];
-    if (view.page.pageCount > 1) hintParts.push('PgUp/PgDn page');
-    hintParts.push('Space toggle', 'Enter apply', 'Esc cancel');
-    if (view.query.length > 0) hintParts.push('Backspace clear');
+      view.query.length === 0
+        ? currentTheme.fg('textMuted', t({ en: '  (type to search)', zh: '  （输入即可搜索）' }))
+        : '';
 
     const lines: string[] = [
       currentTheme.fg('primary', '─'.repeat(width)),
-      currentTheme.boldFg('primary', ' Lab') + titleSuffix,
-      currentTheme.fg('textMuted', ` ${hintParts.join(' · ')}`),
+      currentTheme.boldFg('primary', t({ en: ' Lab', zh: ' 实验室' })) + titleSuffix,
+      currentTheme.fg('textMuted', ` ${this.hint(view)}`),
       '',
     ];
 
@@ -190,7 +199,7 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
       if (item.group !== currentGroup) {
         if (currentGroup !== undefined) lines.push('');
         currentGroup = item.group;
-        const [heading, groupHint] = GROUP_HEADINGS[item.group];
+        const [heading, groupHint] = groupHeadings()[item.group];
         lines.push(
           truncateToWidth(
             currentTheme.boldFg('textStrong', ` ${heading}`) +
@@ -213,15 +222,24 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
       );
     } else if (view.page.end < view.items.length) {
       lines.push(
-        currentTheme.fg(
-          'textMuted',
-          ` ▼ ${String(view.items.length - view.page.end)} more`,
-        ),
+        currentTheme.fg('textMuted', ` ${moreBelowLabel(view.items.length - view.page.end)}`),
       );
     }
     lines.push(this.renderApplyButton());
     lines.push(currentTheme.fg('primary', '─'.repeat(width)));
     return lines.map((line) => truncateToWidth(line, width, ELLIPSIS));
+  }
+
+  private hint(view: SearchableListView<SelectorItem>): string {
+    const parts = [t({ en: '↑↓ navigate', zh: '↑↓ 移动' })];
+    if (view.page.pageCount > 1) parts.push(t({ en: 'PgUp/PgDn page', zh: 'PgUp/PgDn 翻页' }));
+    parts.push(
+      t({ en: 'Space toggle', zh: 'Space 切换' }),
+      t({ en: 'Enter apply', zh: 'Enter 应用' }),
+      t({ en: 'Esc cancel', zh: 'Esc 取消' }),
+    );
+    if (view.query.length > 0) parts.push(t({ en: 'Backspace clear', zh: 'Backspace 清空' }));
+    return parts.join(' · ');
   }
 
   private apply(): void {
@@ -230,13 +248,24 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
   }
 
   protected createElements(): LabElements {
-    const searchHint = inlineHint('  (type to search)', { color: themeColor('textMuted') });
+    const searchHint = inlineHint(t({ en: '  (type to search)', zh: '  （输入即可搜索）' }), {
+      color: themeColor('textMuted'),
+    });
     const title = singleLine('');
-    title.append(span('Lab', { color: themeColor('primary'), bold: true }), searchHint);
+    title.append(
+      span(t({ en: 'Lab', zh: '实验室' }), { color: themeColor('primary'), bold: true }),
+      searchHint,
+    );
     const query = span('', { color: themeColor('text') });
     const search = singleLine('');
-    search.append(span('Search: ', { color: themeColor('primary') }), query);
-    const applyButton = singleLine('[ Apply changes and reload ]', { flexShrink: 0, userSelect: 'none' });
+    search.append(
+      span(t({ en: 'Search: ', zh: '搜索：' }), { color: themeColor('primary') }),
+      query,
+    );
+    const applyButton = singleLine(
+      t({ en: '[ Apply changes and reload ]', zh: '[ 应用更改并重新加载 ]' }),
+      { flexShrink: 0, userSelect: 'none' },
+    );
     const applyRow = new Box();
     Object.assign(applyRow.style, { flexDirection: 'row', paddingLeft: 1 });
     const summary = span('', {});
@@ -249,7 +278,9 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
       hint: new KeyHints('textMuted', { paddingLeft: 1 }),
       search,
       query,
-      noMatches: singleLine('No matches', { color: themeColor('textMuted') }),
+      noMatches: singleLine(t({ en: 'No matches', zh: '没有匹配项' }), {
+        color: themeColor('textMuted'),
+      }),
       rows: listView(),
       tally: new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }, { paddingLeft: 1 }),
       applyButton,
@@ -287,11 +318,7 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
 
   protected syncElements(elements: LabElements): void {
     const view = this.list.view();
-    const hintParts = ['↑↓ navigate'];
-    if (view.page.pageCount > 1) hintParts.push('PgUp/PgDn page');
-    hintParts.push('Space toggle', 'Enter apply', 'Esc cancel');
-    if (view.query.length > 0) hintParts.push('Backspace clear');
-    elements.hint.text = hintParts.join(' · ');
+    elements.hint.text = this.hint(view);
     elements.searchHint.hidden = view.query.length > 0;
     elements.search.hidden = view.query.length === 0;
     elements.query.textContent = view.query;
@@ -312,15 +339,14 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
     elements.tally.text =
       view.query.length > 0
         ? `${String(view.items.length)} / ${String(this.items.length)}`
-        : `▼ ${String(more)} more`;
+        : moreBelowLabel(more);
     const count = this.draftChanges().length;
     Object.assign(elements.applyButton.style, {
       color: themeColor(count === 0 ? 'textDim' : 'primary'),
       bold: count > 0,
     });
     this.buttons.get('apply')!.disabled = count === 0;
-    elements.summary.textContent =
-      count === 0 ? 'no changes' : `${String(count)} ${count === 1 ? 'change' : 'changes'}`;
+    elements.summary.textContent = changeSummary(count);
     elements.summary.style.color = themeColor(count === 0 ? 'textMuted' : 'success');
   }
 
@@ -347,10 +373,12 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
   private showItem(row: LabItemRow, selected: boolean): void {
     showChoice(row.pointer, row.title, selected);
     const enabled = this.effectiveItemEnabled(row.item);
-    row.status.textContent = enabled ? 'enabled' : 'disabled';
+    row.status.textContent = enabledLabel(enabled);
     row.status.style.color = themeColor(enabled ? 'success' : 'textDim');
     const detail = this.itemDetail(row.item);
-    row.detail.textContent = this.isDraftChanged(row.item) ? `${detail} · modified` : detail;
+    row.detail.textContent = this.isDraftChanged(row.item)
+      ? t({ en: `${detail} · modified`, zh: `${detail} · 已修改` })
+      : detail;
   }
 
   private effectiveBetaMasterEnabled(): boolean {
@@ -418,9 +446,8 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
   private renderApplyButton(): string {
     const changes = this.draftChanges();
     const count = changes.length;
-    const label = '[ Apply changes and reload ]';
-    const summary =
-      count === 0 ? 'no changes' : `${String(count)} ${count === 1 ? 'change' : 'changes'}`;
+    const label = t({ en: '[ Apply changes and reload ]', zh: '[ 应用更改并重新加载 ]' });
+    const summary = changeSummary(count);
     const button =
       count === 0
         ? currentTheme.fg('textDim', label)
@@ -437,18 +464,20 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
       ? currentTheme.boldFg('primary', item.title)
       : currentTheme.fg('text', item.title);
     const enabled = this.effectiveItemEnabled(item);
-    const status = enabled ? 'enabled' : 'disabled';
+    const status = enabledLabel(enabled);
     const statusText = enabled
       ? currentTheme.fg('success', status)
       : currentTheme.fg('textDim', status);
     const baseDetail = this.itemDetail(item);
-    const detail = this.isDraftChanged(item) ? `${baseDetail} · modified` : baseDetail;
+    const detail = this.isDraftChanged(item)
+      ? t({ en: `${baseDetail} · modified`, zh: `${baseDetail} · 已修改` })
+      : baseDetail;
     const lines = [
       `${prefix}${label}  ${statusText}`,
       currentTheme.fg('textMuted', `    ${detail}`),
     ];
     const descriptionWidth = Math.max(1, width - 4);
-    for (const line of wrapText(item.description, descriptionWidth)) {
+    for (const line of wrapWords(item.description, descriptionWidth)) {
       lines.push(currentTheme.fg('textMuted', `    ${line}`));
     }
     return lines;
@@ -457,20 +486,29 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
   private itemDetail(item: SelectorItem): string {
     if (item.kind === 'beta-master') {
       if (item.state.source === 'env') {
-        return `id ${item.id} · locked by ${item.state.env}`;
+        return t({
+          en: `id ${item.id} · locked by ${item.state.env}`,
+          zh: `id ${item.id} · 由环境变量 ${item.state.env} 锁定`,
+        });
       }
-      return `id ${item.id} · ${item.state.source} · ${item.state.env}`;
+      return `id ${item.id} · ${sourceLabel(item.state.source)} · ${item.state.env}`;
     }
     const { feature } = item;
     const timingSuffix = effectTimingLabel(feature.effectTiming);
     if (feature.source === 'env') {
-      return `id ${feature.id} · locked by ${feature.env}${timingSuffix}`;
+      return t({
+        en: `id ${feature.id} · locked by ${feature.env}${timingSuffix}`,
+        zh: `id ${feature.id} · 由环境变量 ${feature.env} 锁定${timingSuffix}`,
+      });
     }
     if (feature.stage === 'beta' && this.betaState.source === 'env') {
-      return `id ${feature.id} · locked by ${this.betaState.env}${timingSuffix}`;
+      return t({
+        en: `id ${feature.id} · locked by ${this.betaState.env}${timingSuffix}`,
+        zh: `id ${feature.id} · 由环境变量 ${this.betaState.env} 锁定${timingSuffix}`,
+      });
     }
     const baseSource = feature.configValue !== undefined ? 'config' : 'default';
-    return `id ${feature.id} · ${baseSource} · ${feature.env}${timingSuffix}`;
+    return `id ${feature.id} · ${sourceLabel(baseSource)} · ${feature.env}${timingSuffix}`;
   }
 }
 
@@ -498,10 +536,16 @@ interface LabItemRow {
   index: number;
 }
 
-const GROUP_HEADINGS: Readonly<Record<SelectorGroup, readonly [string, string]>> = {
-  beta: ['Beta', '  Coming soon — try them early'],
-  experimental: ['Experimental', '  Agent explorations — still evolving, review and enable as needed'],
-};
+const groupHeadings = (): Readonly<Record<SelectorGroup, readonly [string, string]>> => ({
+  beta: ['Beta', t({ en: '  Coming soon — try them early', zh: '  即将推出，抢先体验' })],
+  experimental: [
+    t({ en: 'Experimental', zh: '实验性' }),
+    t({
+      en: '  Agent explorations — still evolving, review and enable as needed',
+      zh: '  探索中的智能体能力，还在变化，了解后按需开启',
+    }),
+  ],
+});
 
 function groupedRows(rows: readonly LabItemRow[]): Box[] {
   const out: Box[] = [];
@@ -510,7 +554,7 @@ function groupedRows(rows: readonly LabItemRow[]): Box[] {
     if (row.item.group !== group) {
       if (group !== undefined) out.push(blankRow());
       group = row.item.group;
-      const [name, hint] = GROUP_HEADINGS[group];
+      const [name, hint] = groupHeadings()[group];
       const heading = multiLine('');
       heading.append(
         span(name, { color: themeColor('textStrong'), bold: true }),
@@ -523,36 +567,31 @@ function groupedRows(rows: readonly LabItemRow[]): Box[] {
   return out;
 }
 
+function enabledLabel(enabled: boolean): string {
+  return enabled ? t({ en: 'enabled', zh: '已开启' }) : t({ en: 'disabled', zh: '未开启' });
+}
+
+function changeSummary(count: number): string {
+  if (count === 0) return t({ en: 'no changes', zh: '没有更改' });
+  return t({
+    en: `${String(count)} ${count === 1 ? 'change' : 'changes'}`,
+    zh: `${String(count)} 项更改`,
+  });
+}
+
+function sourceLabel(source: 'config' | 'default'): string {
+  return source === 'config'
+    ? t({ en: 'config', zh: '来自配置文件' })
+    : t({ en: 'default', zh: '默认值' });
+}
+
 function effectTimingLabel(timing: ExperimentalFeatureState['effectTiming']): string {
   switch (timing) {
     case 'immediate':
       return '';
     case 'next-session':
-      return ' · new sessions';
+      return t({ en: ' · new sessions', zh: ' · 新会话生效' });
     case 'restart':
-      return ' · restart required';
+      return t({ en: ' · restart required', zh: ' · 重启后生效' });
   }
-}
-
-function wrapText(text: string, width: number): string[] {
-  const maxWidth = Math.max(1, width);
-  const words = text
-    .trim()
-    .split(/\s+/)
-    .filter((word) => word.length > 0);
-  const lines: string[] = [];
-  let current = '';
-
-  for (const word of words) {
-    const candidate = current.length === 0 ? word : `${current} ${word}`;
-    if (visibleWidth(candidate) <= maxWidth) {
-      current = candidate;
-      continue;
-    }
-    if (current.length > 0) lines.push(current);
-    current = visibleWidth(word) <= maxWidth ? word : truncateToWidth(word, maxWidth, ELLIPSIS);
-  }
-
-  if (current.length > 0) lines.push(current);
-  return lines;
 }

@@ -3343,6 +3343,25 @@ describe('KimiTUI message flow', () => {
     expect(harness.track).toHaveBeenCalledWith('theme_switch', { theme: 'light' });
   });
 
+  it('keeps the language from tui.toml when another setting is saved', async () => {
+    const homeDir = await makeTempHome();
+    vi.stubEnv('KIMI_CODE_HOME', homeDir);
+    const input = makeStartupInput();
+    const { driver } = await makeDriver(undefined, undefined, {
+      ...input,
+      tuiConfig: { ...input.tuiConfig, language: 'zh' },
+    });
+
+    driver.handleUserInput('/theme light');
+
+    await vi.waitFor(() => {
+      expect(driver.state.appState.theme).toBe('light');
+    });
+    expect(await readFile(join(homeDir, 'tui.toml'), 'utf8')).toContain(
+      '\ntheme = "light" # "auto" | "dark" | "light" | custom theme name\nlanguage = "zh"',
+    );
+  });
+
   it('dispatches /reload-tui without reloading the active session', async () => {
     const homeDir = await makeTempHome();
     vi.stubEnv('KIMI_CODE_HOME', homeDir);

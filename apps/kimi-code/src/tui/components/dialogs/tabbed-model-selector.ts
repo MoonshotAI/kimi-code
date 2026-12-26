@@ -8,6 +8,7 @@ import {
 } from '@moonshot-ai/pi-tui';
 
 import { DockSection, type DockLayout, type DockPart } from '#/tui/components/chrome/dock-section';
+import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import { focusOnUnfocusedMouse, handleSegmentedMouse } from '#/tui/utils/mouse-hit-test';
 import { layoutTabStrip, type TabStripHitRange } from '#/tui/utils/tab-strip';
@@ -21,7 +22,7 @@ import {
 } from './model-selector';
 
 const ALL_TAB_ID = 'all';
-const ALL_TAB_LABEL = 'All';
+const ALL_TAB_LABEL: LocalizedText = { en: 'All', zh: '全部' };
 
 export interface TabbedModelSelectorOptions {
   readonly models: Record<string, ModelAlias>;
@@ -216,7 +217,7 @@ function buildTabs(opts: TabbedModelSelectorOptions): readonly ModelTab[] {
   const tabs: ModelTab[] = [
     {
       id: ALL_TAB_ID,
-      label: ALL_TAB_LABEL,
+      label: t(ALL_TAB_LABEL),
       selector: makeSelector(opts, opts.models, minBodyRows),
     },
   ];

@@ -30,6 +30,7 @@ import {
   WORKTREE_PANEL_MAX_BODY_ROWS,
   WORKTREE_PANEL_PAGE_SIZE,
 } from '#/tui/constant/worktree';
+import { t } from '#/tui/i18n';
 import type { ColorToken } from '#/tui/theme';
 import type { TUIState } from '#/tui/tui-state';
 import type { AppState, WorkLocation } from '#/tui/types';
@@ -80,8 +81,13 @@ export class WorktreePanelController {
   get pendingDeleteLabel(): string | undefined {
     const names = [...this.pendingDeletes.values()].map((pending) => pending.name);
     if (names.length === 0) return undefined;
-    if (names.length === 1) return `Deleting worktree ${names[0]}…`;
-    return `Deleting ${String(names.length)} worktrees…`;
+    if (names.length === 1) {
+      return t({ en: `Deleting worktree ${names[0]}…`, zh: `正在删除工作树 ${names[0]}…` });
+    }
+    return t({
+      en: `Deleting ${String(names.length)} worktrees…`,
+      zh: `正在删除 ${String(names.length)} 个工作树…`,
+    });
   }
 
   async waitForPendingDeletes(): Promise<void> {
@@ -190,7 +196,10 @@ export class WorktreePanelController {
     const name = row.worktree.name;
     const origin = row.worktree.managed ? 'product' : 'external';
     const excludeSessionId = this.host.session?.id;
-    this.notify({ text: `Checking ${name}…`, tone: 'textMuted' });
+    this.notify({
+      text: t({ en: `Checking ${name}…`, zh: `正在检查 ${name}…` }),
+      tone: 'textMuted',
+    });
     let removal: WorktreeRemoval;
     try {
       removal = await inspectWorktreeRemoval(this.host.harness, {
@@ -323,7 +332,10 @@ export class WorktreePanelController {
     const done = deletedNotice(removal, choice);
     const remaining = this.pendingDeleteText();
     this.reportBackgroundResult({
-      text: remaining === undefined ? done : `${done} ${remaining}`,
+      text:
+        remaining === undefined
+          ? done
+          : t({ en: `${done} ${remaining}`, zh: `${done}${remaining}` }),
       tone: 'success',
     });
   }
@@ -355,8 +367,11 @@ export class WorktreePanelController {
   private pendingDeleteText(): string | undefined {
     const names = [...this.pendingDeletes.values()].map((pending) => pending.name);
     if (names.length === 0) return undefined;
-    if (names.length === 1) return `Deleting ${names[0]}…`;
-    return `Deleting ${String(names.length)} worktrees…`;
+    if (names.length === 1) return t({ en: `Deleting ${names[0]}…`, zh: `正在删除 ${names[0]}…` });
+    return t({
+      en: `Deleting ${String(names.length)} worktrees…`,
+      zh: `正在删除 ${String(names.length)} 个工作树…`,
+    });
   }
 
   private pendingDeleteNotice(): WorktreePanelNotice | undefined {
@@ -497,24 +512,39 @@ async function destinationFor(
 
 function arrivalNotice(row: WorktreePanelRow, repoRoot: string): string {
   return row.kind === 'source'
-    ? `Back in ${abbreviateHome(repoRoot)}`
-    : `Now working in worktree ${row.worktree.name}`;
+    ? t({ en: `Back in ${abbreviateHome(repoRoot)}`, zh: `已回到 ${abbreviateHome(repoRoot)}` })
+    : t({
+        en: `Now working in worktree ${row.worktree.name}`,
+        zh: `已进入工作树 ${row.worktree.name}`,
+      });
 }
 
 function deletedNotice(removal: WorktreeRemoval, choice: WorktreeDeleteChoice): string {
   return choice === 'delete-branch' && removal.branch !== undefined
-    ? `Deleted ${removal.name} and branch ${removal.branch}.`
-    : `Deleted ${removal.name}.`;
+    ? t({
+        en: `Deleted ${removal.name} and branch ${removal.branch}.`,
+        zh: `已删除 ${removal.name} 和分支 ${removal.branch}。`,
+      })
+    : t({ en: `Deleted ${removal.name}.`, zh: `已删除 ${removal.name}。` });
 }
 
 function missingSubdirNotice(subdir: string, target: WorktreePanelRow['kind']): string {
   return target === 'source'
-    ? `${subdir} doesn't exist in the source checkout, so the session starts at the repository root.`
-    : `${subdir} doesn't exist at this commit, so the session starts at the worktree root.`;
+    ? t({
+        en: `${subdir} doesn't exist in the source checkout, so the session starts at the repository root.`,
+        zh: `主仓库中没有 ${subdir}，会话从仓库根目录开始。`,
+      })
+    : t({
+        en: `${subdir} doesn't exist at this commit, so the session starts at the worktree root.`,
+        zh: `这个提交中没有 ${subdir}，会话从工作树根目录开始。`,
+      });
 }
 
 function inUseNotice(name: string): string {
-  return `${name} is open in another Kimi Code window.`;
+  return t({
+    en: `${name} is open in another Kimi Code window.`,
+    zh: `另一个 Kimi Code 窗口正在使用 ${name}。`,
+  });
 }
 
 function fieldAtFault(error: unknown): WorktreeFormField | undefined {

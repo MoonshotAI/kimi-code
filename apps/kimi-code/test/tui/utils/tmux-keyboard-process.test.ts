@@ -50,12 +50,12 @@ describe('the keyboard check inside tmux', () => {
     [
       'warns when modified Enter keys are off',
       { 'extended-keys': { prints: ['of', 'f\n'], exits: 0 }, 'extended-keys-format': { prints: ['csi-u\n'], exits: 0 } },
-      TMUX_EXTENDED_KEYS_OFF_WARNING,
+      TMUX_EXTENDED_KEYS_OFF_WARNING.en,
     ],
     [
       'warns about the xterm format',
       { 'extended-keys': { prints: ['on\n'], exits: 0 }, 'extended-keys-format': { prints: ['xterm\n'], exits: 0 } },
-      TMUX_EXTENDED_KEYS_FORMAT_XTERM_WARNING,
+      TMUX_EXTENDED_KEYS_FORMAT_XTERM_WARNING.en,
     ],
     [
       'accepts a tmux that is too old to know the format',

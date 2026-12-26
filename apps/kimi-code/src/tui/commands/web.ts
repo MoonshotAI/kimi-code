@@ -14,6 +14,7 @@ import {
 } from '#/cli/sub/web/remote-control';
 import { formatReadyBanner, startServerForeground } from '#/cli/sub/web/run';
 import { parseServerOptions, tryResolveServerToken } from '#/cli/sub/web/shared';
+import { t } from '#/tui/i18n';
 import { openUrl } from '#/utils/open-url';
 import { getDataDir } from '#/utils/paths';
 import { persistedKimiOAuthRef } from '#/utils/region';
@@ -27,7 +28,7 @@ import type { SlashCommandHost } from './dispatch';
 export async function handleWebCommand(host: SlashCommandHost): Promise<void> {
   const session = host.session;
   if (session === undefined) {
-    host.showError(NO_ACTIVE_SESSION_MESSAGE);
+    host.showError(t(NO_ACTIVE_SESSION_MESSAGE));
     return;
   }
 
@@ -41,7 +42,16 @@ export async function handleRemoteControlCommand(host: SlashCommandHost): Promis
 
   const holder = await inspectRemoteControlLock(getDataDir());
   if (holder !== undefined) {
-    host.showError(formatRemoteControlAlreadyRunning(holder));
+    host.showError(
+      t({
+        en: formatRemoteControlAlreadyRunning(holder),
+        zh: [
+          `Remote Control 已经在这台电脑上运行（pid ${holder.pid}，${holder.localOrigin}，启动于 ${new Date(holder.startedAt).toLocaleString()}）。`,
+          `直接使用已有的链接：${holder.url}`,
+          '要在这里重新启动，先停止另一个 `kimi web --remote-control` 进程。',
+        ].join('\n'),
+      }),
+    );
     return;
   }
 
@@ -53,7 +63,13 @@ export async function handleRemoteControlCommand(host: SlashCommandHost): Promis
         onReady: async (origin, controls) => {
           const dataDir = getDataDir();
           const token = tryResolveServerToken(dataDir);
-          if (token === undefined) throw new Error('Unable to read the local server token.');
+          if (token === undefined)
+            throw new Error(
+              t({
+                en: 'Unable to read the local server token.',
+                zh: '无法读取本地服务器的 token。',
+              }),
+            );
           const persisted = persistedKimiOAuthRef();
           let outputReady = false;
           const pendingStatuses: string[] = [];
@@ -80,7 +96,10 @@ export async function handleRemoteControlCommand(host: SlashCommandHost): Promis
             },
             (error) => {
               process.stderr.write(
-                `Remote Control lock release failed: ${formatErrorMessage(error)}\n`,
+                t({
+                  en: `Remote Control lock release failed: ${formatErrorMessage(error)}\n`,
+                  zh: `释放 Remote Control 锁失败：${formatErrorMessage(error)}\n`,
+                }),
               );
               controls?.requestShutdown('remote_control_closed');
             },
@@ -111,7 +130,12 @@ export async function handleRemoteControlCommand(host: SlashCommandHost): Promis
         },
       });
     } catch (error) {
-      process.stderr.write(`Failed to start Remote Control: ${formatErrorMessage(error)}\n`);
+      process.stderr.write(
+        t({
+          en: `Failed to start Remote Control: ${formatErrorMessage(error)}\n`,
+          zh: `启动 Remote Control 失败：${formatErrorMessage(error)}\n`,
+        }),
+      );
       process.exit(1);
     }
   });
@@ -132,7 +156,12 @@ function startNewServerAfterExit(host: SlashCommandHost, sessionId: string): voi
         },
       });
     } catch (error) {
-      process.stderr.write(`Failed to start server: ${formatErrorMessage(error)}\n`);
+      process.stderr.write(
+        t({
+          en: `Failed to start server: ${formatErrorMessage(error)}\n`,
+          zh: `启动服务器失败：${formatErrorMessage(error)}\n`,
+        }),
+      );
       process.exit(1);
     }
   });

@@ -15,6 +15,7 @@ import {
 } from '@moonshot-ai/pi-tui';
 
 import type { SubmitKey } from '#/tui/config';
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import { createEditorTheme } from '#/tui/theme/pi-tui-theme';
 import { printableChar } from '#/tui/utils/printable-key';
@@ -431,7 +432,9 @@ export class CustomEditor extends Editor implements CompletionMenuEditor, Prompt
       (s: string) => this.borderColor(s),
       {
         connectedAbove: this.connectedAbove && !this.borderHighlighted,
-        label: isBash ? ` ${currentTheme.boldFg('shellMode', '! shell mode')} ` : undefined,
+        label: isBash
+          ? ` ${currentTheme.boldFg('shellMode', t({ en: '! shell mode', zh: '! Shell 模式' }))} `
+          : undefined,
       },
     );
     return inactive ? framed.map((line) => currentTheme.fade(line)) : framed;

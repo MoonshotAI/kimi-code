@@ -3,6 +3,7 @@ import { Box, Span, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 
 import { DECORATION } from '#/tui/components/dialogs/dialog-elements';
 import { OUTCOME_ROW_INDENT, TRUNCATION_ELLIPSIS } from '#/tui/constant/rendering';
+import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 
 import { buildExpandHintRow } from './truncated';
@@ -104,15 +105,15 @@ export function selectVisibleTodos(todos: readonly TodoItem[]): VisibleTodos {
   };
 }
 
-const STATUS_LABELS: readonly { status: TodoStatus; label: string }[] = [
-  { status: 'done', label: 'done' },
-  { status: 'in_progress', label: 'in progress' },
-  { status: 'pending', label: 'pending' },
+const STATUS_LABELS: readonly { status: TodoStatus; label: LocalizedText }[] = [
+  { status: 'done', label: { en: 'done', zh: '项已完成' } },
+  { status: 'in_progress', label: { en: 'in progress', zh: '项进行中' } },
+  { status: 'pending', label: { en: 'pending', zh: '项待处理' } },
 ];
 
 export function formatHiddenCounts(counts: Record<TodoStatus, number>): string {
   return STATUS_LABELS.filter(({ status }) => counts[status] > 0)
-    .map(({ status, label }) => `${String(counts[status])} ${label}`)
+    .map(({ status, label }) => `${String(counts[status])} ${t(label)}`)
     .join(' · ');
 }
 
@@ -137,7 +138,10 @@ export class TodoCardBody extends CloneableDomBox {
         children.push(
           buildExpandHintRow(
             OUTCOME_ROW_INDENT.length,
-            `${TRUNCATION_ELLIPSIS} +${String(hidden)} more${suffix} · ctrl+o to expand`,
+            t({
+              en: `${TRUNCATION_ELLIPSIS} +${String(hidden)} more${suffix} · ctrl+o to expand`,
+              zh: `${TRUNCATION_ELLIPSIS} 还有 ${String(hidden)} 项（${distribution}） · ctrl+o 展开`,
+            }),
             true,
           ),
         );
@@ -158,7 +162,10 @@ export class TodoCardBody extends CloneableDomBox {
         const suffix = distribution.length > 0 ? ` (${distribution})` : '';
         lines.push(
           currentTheme.dim(
-            `${OUTCOME_ROW_INDENT}${TRUNCATION_ELLIPSIS} +${String(hidden)} more${suffix} · ctrl+o to expand`,
+            t({
+              en: `${OUTCOME_ROW_INDENT}${TRUNCATION_ELLIPSIS} +${String(hidden)} more${suffix} · ctrl+o to expand`,
+              zh: `${OUTCOME_ROW_INDENT}${TRUNCATION_ELLIPSIS} 还有 ${String(hidden)} 项（${distribution}） · ctrl+o 展开`,
+            }),
           ),
         );
       }

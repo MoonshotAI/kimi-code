@@ -28,6 +28,7 @@ import { ModelPickerDialog } from '../components/dialogs/model-picker-dialog';
 import { ModelSelectorComponent } from '../components/dialogs/model-selector';
 import { PlatformSelectorComponent } from '../components/dialogs/platform-selector';
 import { DOCK_MODEL_SELECTOR_ROWS, DOCK_PREVIEW_ROWS } from '../constant/rendering';
+import { t } from '#/tui/i18n';
 import { toTerminalHyperlink } from '#/utils/terminal-hyperlink';
 import type { SlashCommandHost } from './dispatch';
 
@@ -56,7 +57,7 @@ export function promptLogoutProviderSelection(
 ): Promise<string | undefined> {
   return new Promise((resolve) => {
     const picker = new ChoicePickerComponent({
-      title: 'Select a provider to log out',
+      title: t({ en: 'Select a provider to log out', zh: '选择要退出登录的供应商' }),
       options,
       currentValue,
       onSelect: (value) => {
@@ -96,17 +97,22 @@ export function promptFeedbackInput(host: SlashCommandHost): Promise<FeedbackPro
 
 export type FeedbackAttachmentLevel = 'logs' | 'logs+codebase';
 
-const FEEDBACK_ATTACHMENT_OPTIONS: readonly ChoiceOption[] = [
+const feedbackAttachmentOptions = (): readonly ChoiceOption[] => [
   {
     value: 'logs',
-    label: 'Current session logs',
-    description: 'Upload the files listed below with your feedback',
+    label: t({ en: 'Current session logs', zh: '当前会话日志' }),
+    description: t({
+      en: 'Upload the files listed below with your feedback',
+      zh: '随反馈上传下方列出的文件',
+    }),
   },
   {
     value: 'logs+codebase',
-    label: 'Session logs + project code',
-    description:
-      'Also upload source files from this workspace to help reproduce the issue. Secrets, dependencies, and build outputs are excluded.',
+    label: t({ en: 'Session logs + project code', zh: '会话日志和项目代码' }),
+    description: t({
+      en: 'Also upload source files from this workspace to help reproduce the issue. Secrets, dependencies, and build outputs are excluded.',
+      zh: '同时上传当前工作区的源代码，帮助复现问题。不包含密钥、依赖和构建产物。',
+    }),
     descriptionTone: 'warning',
   },
 ];
@@ -123,19 +129,27 @@ export function promptFeedbackAttachment(
   session?: FeedbackSessionPreview,
 ): Promise<FeedbackAttachmentLevel | undefined> {
   const options = excludeCodebase
-    ? FEEDBACK_ATTACHMENT_OPTIONS.filter((option) => option.value !== 'logs+codebase')
-    : FEEDBACK_ATTACHMENT_OPTIONS;
+    ? feedbackAttachmentOptions().filter((option) => option.value !== 'logs+codebase')
+    : feedbackAttachmentOptions();
   let scroll = 0;
   const maxScroll = session === undefined ? 0 : Math.max(0, session.files.length - 5);
   return new Promise((resolve) => {
     const picker = new PreviewChoicePickerComponent({
-      title: 'Choose what to include with your feedback',
-      notice:
-        'Your note, session ID, request ID, model, CLI version, OS, and shell are always included. Choose whether to add diagnostics below.',
+      title: t({ en: 'Choose what to include with your feedback', zh: '选择随反馈提交的内容' }),
+      notice: t({
+        en: 'Your note, session ID, request ID, model, CLI version, OS, and shell are always included. Choose whether to add diagnostics below.',
+        zh: '你填写的内容、会话 ID、请求 ID、模型、CLI 版本、操作系统和 Shell 信息都会附上。在下面选择是否附加诊断信息。',
+      }),
       options,
       layout:
         host.state.dockContainer === undefined ? undefined : { maxBodyRows: DOCK_PREVIEW_ROWS },
-      previewLabel: session === undefined ? ' Session files' : ` Current session · ${session.sessionId}`,
+      previewLabel:
+        session === undefined
+          ? t({ en: ' Session files', zh: ' 会话文件' })
+          : t({
+              en: ` Current session · ${session.sessionId}`,
+              zh: ` 当前会话 · ${session.sessionId}`,
+            }),
       onPreviewScroll:
         session === undefined
           ? undefined
@@ -145,29 +159,48 @@ export function promptFeedbackAttachment(
       preview: {
         render: () => {
           if (session === undefined) {
-            return ['  Session file list unavailable. session.zip is still uploaded on submit.'];
+            return [
+              t({
+                en: '  Session file list unavailable. session.zip is still uploaded on submit.',
+                zh: '  无法列出会话文件，提交时仍会上传 session.zip。',
+              }),
+            ];
           }
           if (session.files.length === 0) {
             return [
-              '  No session files yet.',
+              t({ en: '  No session files yet.', zh: '  还没有会话文件。' }),
               '',
-              '  session.zip also includes the application log, which may mention other sessions.',
+              t({
+                en: '  session.zip also includes the application log, which may mention other sessions.',
+                zh: '  session.zip 还包含应用日志，其中可能提到其他会话。',
+              }),
             ];
           }
           const shown = session.files.slice(scroll, scroll + 5);
           const last = scroll + shown.length;
           return [
-            `  ${String(session.files.length)} session files · showing ${String(scroll + 1)}–${String(last)}`,
+            t({
+              en: `  ${String(session.files.length)} session files · showing ${String(scroll + 1)}–${String(last)}`,
+              zh: `  共 ${String(session.files.length)} 个会话文件 · 显示第 ${String(scroll + 1)}–${String(last)} 个`,
+            }),
             ...shown.map((entry) => {
               const absolute = join(session.sessionDir, entry);
               return `  ${toTerminalHyperlink(absolute, pathToFileURL(absolute).href)}`;
             }),
             ...(last < session.files.length
-              ? [`  ${String(session.files.length - last)} more files · → next page`]
+              ? [
+                  t({
+                    en: `  ${String(session.files.length - last)} more files · → next page`,
+                    zh: `  还有 ${String(session.files.length - last)} 个文件 · → 下一页`,
+                  }),
+                ]
               : []),
-            ...(scroll > 0 ? ['  ← previous page'] : []),
+            ...(scroll > 0 ? [t({ en: '  ← previous page', zh: '  ← 上一页' })] : []),
             '',
-            '  session.zip also includes the application log, which may mention other sessions.',
+            t({
+              en: '  session.zip also includes the application log, which may mention other sessions.',
+              zh: '  session.zip 还包含应用日志，其中可能提到其他会话。',
+            }),
           ];
         },
         elements: () => {
@@ -175,18 +208,26 @@ export function promptFeedbackAttachment(
             return [
               indented(
                 2,
-                singleLine('Session file list unavailable. session.zip is still uploaded on submit.'),
+                singleLine(
+                  t({
+                    en: 'Session file list unavailable. session.zip is still uploaded on submit.',
+                    zh: '无法列出会话文件，提交时仍会上传 session.zip。',
+                  }),
+                ),
               ),
             ];
           }
           if (session.files.length === 0) {
             return [
-              indented(2, singleLine('No session files yet.')),
+              indented(2, singleLine(t({ en: 'No session files yet.', zh: '还没有会话文件。' }))),
               blankRow(),
               indented(
                 2,
                 singleLine(
-                  'session.zip also includes the application log, which may mention other sessions.',
+                  t({
+                    en: 'session.zip also includes the application log, which may mention other sessions.',
+                    zh: 'session.zip 还包含应用日志，其中可能提到其他会话。',
+                  }),
                 ),
               ),
             ];
@@ -195,7 +236,12 @@ export function promptFeedbackAttachment(
           const last = scroll + shown.length;
           const hint = (text: string) => new HintRow(ONE_ROW, { paddingLeft: 2 }, text).element;
           return [
-            hint(`${String(session.files.length)} session files · showing ${String(scroll + 1)}–${String(last)}`),
+            hint(
+              t({
+                en: `${String(session.files.length)} session files · showing ${String(scroll + 1)}–${String(last)}`,
+                zh: `共 ${String(session.files.length)} 个会话文件 · 显示第 ${String(scroll + 1)}–${String(last)} 个`,
+              }),
+            ),
             ...shown.map((entry) => {
               const absolute = join(session.sessionDir, entry);
               const link = new Span(absolute);
@@ -205,14 +251,24 @@ export function promptFeedbackAttachment(
               return indented(2, row);
             }),
             ...(last < session.files.length
-              ? [hint(`${String(session.files.length - last)} more files · → next page`)]
+              ? [
+                  hint(
+                    t({
+                      en: `${String(session.files.length - last)} more files · → next page`,
+                      zh: `还有 ${String(session.files.length - last)} 个文件 · → 下一页`,
+                    }),
+                  ),
+                ]
               : []),
-            ...(scroll > 0 ? [hint('← previous page')] : []),
+            ...(scroll > 0 ? [hint(t({ en: '← previous page', zh: '← 上一页' }))] : []),
             blankRow(),
             indented(
               2,
               singleLine(
-                'session.zip also includes the application log, which may mention other sessions.',
+                t({
+                  en: 'session.zip also includes the application log, which may mention other sessions.',
+                  zh: 'session.zip 还包含应用日志，其中可能提到其他会话。',
+                }),
               ),
             ),
           ];
@@ -236,7 +292,12 @@ export function promptFeedbackAttachment(
 export function promptApiKey(
   host: SlashCommandHost,
   platformName: string,
-  subtitleLines: readonly string[] = ['Your key will be saved to ~/.kimi-code/config.toml'],
+  subtitleLines: readonly string[] = [
+    t({
+      en: 'Your key will be saved to ~/.kimi-code/config.toml',
+      zh: '密钥会保存到 ~/.kimi-code/config.toml',
+    }),
+  ],
 ): Promise<string | undefined> {
   const releaseAuthBlock = host.beginAuthBlock();
   return new Promise<string | undefined>((resolve) => {
@@ -259,14 +320,22 @@ export function promptSshPassword(host: SlashCommandHost, environmentId: string)
   return new Promise<string | undefined>((resolve) => {
     const dialog = new ApiKeyInputDialogComponent(
       environmentId,
-      ['The password is used only in this process and is never saved.'],
+      [
+        t({
+          en: 'The password is used only in this process and is never saved.',
+          zh: '密码只在本次运行中使用，不会保存。',
+        }),
+      ],
       (result: ApiKeyInputResult) => {
         host.restoreEditor();
         resolve(result.kind === 'ok' ? result.value : undefined);
       },
       {
-        title: `Enter SSH password for ${environmentId}`,
-        emptyHint: 'SSH password cannot be empty.',
+        title: t({
+          en: `Enter SSH password for ${environmentId}`,
+          zh: `输入 ${environmentId} 的 SSH 密码`,
+        }),
+        emptyHint: t({ en: 'SSH password cannot be empty.', zh: 'SSH 密码不能为空。' }),
         trimValue: false,
       },
     );
@@ -280,15 +349,23 @@ export function promptBaseUrl(host: SlashCommandHost, platformName: string): Pro
   return new Promise((resolve) => {
     const dialog = new ApiKeyInputDialogComponent(
       platformName,
-      ['The catalog declares no endpoint for this provider — enter its base URL.'],
+      [
+        t({
+          en: 'The catalog declares no endpoint for this provider — enter its base URL.',
+          zh: '模型目录没有提供这个供应商的地址，请输入它的 Base URL。',
+        }),
+      ],
       (result: ApiKeyInputResult) => {
         host.restoreEditor();
         resolve(result.kind === 'ok' ? result.value : undefined);
       },
       {
-        title: `Enter base URL for ${platformName}`,
+        title: t({
+          en: `Enter base URL for ${platformName}`,
+          zh: `输入 ${platformName} 的 Base URL`,
+        }),
         mask: false,
-        emptyHint: 'Base URL cannot be empty.',
+        emptyHint: t({ en: 'Base URL cannot be empty.', zh: 'Base URL 不能为空。' }),
       },
     );
     host.mountEditorReplacement(dialog);
@@ -308,13 +385,18 @@ export function promptCatalogProviderSelection(host: SlashCommandHost, catalog: 
       .toSorted((a, b) => a.label.localeCompare(b.label));
 
     if (options.length === 0) {
-      host.showError('Catalog has no providers with supported wire types.');
+      host.showError(
+        t({
+          en: 'Catalog has no providers with supported wire types.',
+          zh: '模型目录中没有当前版本支持的供应商。',
+        }),
+      );
       resolve(undefined);
       return;
     }
 
     const picker = new ChoicePickerComponent({
-      title: 'Select a provider',
+      title: t({ en: 'Select a provider', zh: '选择供应商' }),
       options,
       searchable: true,
       onSelect: (value) => {

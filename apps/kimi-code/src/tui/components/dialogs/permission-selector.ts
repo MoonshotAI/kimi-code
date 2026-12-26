@@ -1,24 +1,25 @@
 import type { PermissionMode } from '@moonshot-ai/kimi-code-sdk';
 
+import { t } from '#/tui/i18n';
 import { PERMISSION_MODE_DESCRIPTIONS, PERMISSION_MODE_DISPLAY_NAMES } from '#/tui/utils/permission-mode';
 
 import { ChoicePickerComponent, type ChoiceOption } from './choice-picker';
 
-const PERMISSION_OPTIONS: readonly ChoiceOption[] = [
+const permissionOptions = (): readonly ChoiceOption[] => [
   {
     value: 'manual',
-    label: PERMISSION_MODE_DISPLAY_NAMES.manual,
-    description: PERMISSION_MODE_DESCRIPTIONS.manual,
+    label: t(PERMISSION_MODE_DISPLAY_NAMES.manual),
+    description: t(PERMISSION_MODE_DESCRIPTIONS.manual),
   },
   {
     value: 'yolo',
-    label: PERMISSION_MODE_DISPLAY_NAMES.yolo,
-    description: PERMISSION_MODE_DESCRIPTIONS.yolo,
+    label: t(PERMISSION_MODE_DISPLAY_NAMES.yolo),
+    description: t(PERMISSION_MODE_DESCRIPTIONS.yolo),
   },
   {
     value: 'auto',
-    label: PERMISSION_MODE_DISPLAY_NAMES.auto,
-    description: PERMISSION_MODE_DESCRIPTIONS.auto,
+    label: t(PERMISSION_MODE_DISPLAY_NAMES.auto),
+    description: t(PERMISSION_MODE_DESCRIPTIONS.auto),
   },
 ];
 
@@ -36,8 +37,8 @@ export interface PermissionSelectorOptions {
 export class PermissionSelectorComponent extends ChoicePickerComponent {
   constructor(opts: PermissionSelectorOptions) {
     super({
-      title: 'Select permission mode',
-      options: [...PERMISSION_OPTIONS],
+      title: t({ en: 'Select permission mode', zh: '选择权限模式' }),
+      options: permissionOptions(),
       currentValue: opts.currentValue,
       initialValue: opts.initialValue,
       onSelect: (value) => {

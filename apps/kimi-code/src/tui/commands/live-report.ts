@@ -1,5 +1,7 @@
 import type { Element } from '@moonshot-ai/pi-tui/dom';
 
+import { t } from '#/tui/i18n';
+
 import type { Fetched } from '../components/dialogs/report-content';
 import type { ReportAction, ReportDialog } from '../components/dialogs/report-dialog';
 import { formatErrorMessage } from '../utils/event-payload';
@@ -124,7 +126,7 @@ export class LiveReport {
     const failed = resources.filter((resource): resource is Loadable => resource?.current.state === 'failed');
     if (failed.length === 0) return undefined;
     return {
-      label: 'retry',
+      label: t({ en: 'retry', zh: '重试' }),
       run: () => {
         for (const resource of failed) resource.reload();
       },

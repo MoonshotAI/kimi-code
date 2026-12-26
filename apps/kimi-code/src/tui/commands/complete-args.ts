@@ -1,8 +1,10 @@
 import type { AutocompleteItem } from '@moonshot-ai/pi-tui';
 
+import { t, type LocalizedText } from '#/tui/i18n';
+
 export interface ArgCompletionSpec {
   readonly value: string;
-  readonly description: string;
+  readonly description: LocalizedText;
 }
 
 export function completeLeadingArg(
@@ -13,7 +15,7 @@ export function completeLeadingArg(
   const lower = argumentPrefix.toLowerCase();
   const items = specs
     .filter((spec) => spec.value.toLowerCase().startsWith(lower))
-    .map((spec) => ({ value: spec.value, label: spec.value, description: spec.description }));
+    .map((spec) => ({ value: spec.value, label: spec.value, description: t(spec.description) }));
   const [only] = items;
   if (items.length === 1 && only !== undefined && only.value.toLowerCase() === lower) {
     return null;

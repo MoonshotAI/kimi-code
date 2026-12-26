@@ -132,6 +132,8 @@ export {
 } from "./program-resume.ts";
 // Program status reporting (OSC 7501)
 export { formatProgramStatus, type ProgramStatus } from "./program-status.ts";
+// Labels of the fullscreen screens
+export type { ScreenLabels } from "./screen-labels.ts";
 // Input buffering for batch splitting
 export { StdinBuffer, type StdinBufferEventMap, type StdinBufferOptions } from "./stdin-buffer.ts";
 // Terminal interface and implementations

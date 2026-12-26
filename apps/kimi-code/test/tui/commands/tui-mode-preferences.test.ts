@@ -103,7 +103,7 @@ describe('tui mode preference commands', () => {
     expect(host.setAppState).toHaveBeenCalledWith({ tuiMode: 'fullscreen' });
     expect(host.switchTuiMode).toHaveBeenCalledWith('fullscreen');
     expect(host.showStatus).toHaveBeenCalledWith('TUI mode set to fullscreen.', 'success');
-    expect(host.showNotice).toHaveBeenCalledWith(TUI_MODE_SWITCH_BLOCKED_NOTICE);
+    expect(host.showNotice).toHaveBeenCalledWith(TUI_MODE_SWITCH_BLOCKED_NOTICE.en);
   });
 
   it('retries live switching without rewriting tui.toml when reselecting an already-saved mode that differs from runtime', async () => {
@@ -132,7 +132,7 @@ describe('tui mode preference commands', () => {
     expect(mocks.saveTuiConfig).not.toHaveBeenCalled();
     expect(host.switchTuiMode).toHaveBeenCalledWith('fullscreen');
     expect(host.showStatus).toHaveBeenCalledWith('TUI mode already fullscreen.');
-    expect(host.showNotice).toHaveBeenCalledWith(TUI_MODE_SWITCH_BLOCKED_NOTICE);
+    expect(host.showNotice).toHaveBeenCalledWith(TUI_MODE_SWITCH_BLOCKED_NOTICE.en);
   });
 
   it('skips notices when switching config back to the running mode', async () => {

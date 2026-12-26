@@ -11,6 +11,7 @@ import type {
 } from '@moonshot-ai/kimi-code-sdk';
 import { limitAgentReplayByTurns } from '@moonshot-ai/kimi-code-sdk/lite';
 
+import { t } from '#/tui/i18n';
 import type {
   AppState,
   BackgroundAgentMetadata,
@@ -433,7 +434,11 @@ const HOOK_RESULT_RE =
   /<hook_result\s+hook_event="([^"]+)">\n?([\s\S]*?)\n?<\/hook_result>/g;
 
 function formatHookResultBlock(event: string, body: string, blocked: boolean): string {
-  return `*${event} hook${blocked ? ' blocked' : ''}*\n\n${body.trim() || '(empty)'}`;
+  const title = t({
+    en: `${event} hook${blocked ? ' blocked' : ''}`,
+    zh: `${event} Hook${blocked ? ' 已拦截' : ''}`,
+  });
+  return `*${title}*\n\n${body.trim() || t({ en: '(empty)', zh: '（空）' })}`;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

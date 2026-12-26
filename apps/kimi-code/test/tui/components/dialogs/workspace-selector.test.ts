@@ -3,12 +3,14 @@ import type { TuiMouseEvent } from '@moonshot-ai/pi-tui';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { WorkspaceSelectorComponent } from '#/tui/components/dialogs/workspace-selector';
+import { setLocale } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 
 const ANSI = /\u001B\[[0-9;]*m/g;
 const strip = (line: string): string => line.replaceAll(ANSI, '');
 const ESC = String.fromCodePoint(27);
 const DOWN = `${ESC}[B`;
+const UP = `${ESC}[A`;
 
 const sampleWorkspaces: readonly ManagedWorkspace[] = [
   {
@@ -77,6 +79,7 @@ function mouse(
 
 afterEach(() => {
   vi.useRealTimers();
+  setLocale('en');
 });
 
 describe('WorkspaceSelectorComponent', () => {
@@ -138,6 +141,25 @@ describe('WorkspaceSelectorComponent', () => {
     expect(renderPlain(selector)).toContain(
       'This business workspace is disabled and cannot be selected.',
     );
+  });
+
+  it('shows the Chinese warning on a disabled workspace until the selection moves', () => {
+    setLocale('zh');
+    const onSelect = vi.fn();
+    const selector = new WorkspaceSelectorComponent({
+      workspaces: sampleWorkspaces,
+      onSelect,
+      onCancel: vi.fn(),
+    });
+    const warning = '这个企业空间已停用，无法选择。';
+
+    selector.handleInput(DOWN);
+    expect(renderPlain(selector)).not.toContain(warning);
+    selector.handleInput('\r');
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(renderPlain(selector)).toContain(warning);
+    selector.handleInput(UP);
+    expect(renderPlain(selector)).not.toContain(warning);
   });
 
   it('clears the search query on the first Esc and cancels on the second Esc', () => {

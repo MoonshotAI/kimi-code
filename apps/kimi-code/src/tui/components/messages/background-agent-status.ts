@@ -4,6 +4,7 @@ import { Box, DOM_ELEMENT, type DomComponent, themeColor } from '@moonshot-ai/pi
 import { DECORATION, multiLine, span } from '#/tui/components/dialogs/dialog-elements';
 import { MESSAGE_INDENT } from '#/tui/constant/rendering';
 import { FAILURE_MARK, STATUS_BULLET } from '#/tui/constant/symbols';
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
 import type { BackgroundAgentStatusData, BackgroundAgentStatusPhase } from '#/tui/types';
@@ -17,7 +18,10 @@ export class BackgroundAgentStatusComponent extends Box implements DomComponent 
     super();
     this.tone = data.phase === 'started' ? 'primary' : data.phase === 'completed' ? 'success' : 'error';
     this.marker = data.phase === 'failed' || data.phase === 'killed' ? FAILURE_MARK : STATUS_BULLET;
-    this.suffix = data.detail !== undefined && data.detail.length > 0 ? ` (${data.detail})` : undefined;
+    this.suffix =
+      data.detail !== undefined && data.detail.length > 0
+        ? t({ en: ` (${data.detail})`, zh: `（${data.detail}）` })
+        : undefined;
     const markerBlock = multiLine(this.marker, {
       width: MESSAGE_INDENT.length,
       flexShrink: 0,

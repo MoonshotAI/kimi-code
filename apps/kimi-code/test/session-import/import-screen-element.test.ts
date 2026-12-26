@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ImportCandidate, ImportProgress, ImportReport, ImportScan } from '#/session-import/run-import';
 import { ImportSessionsScreenComponent, type ImportSessionsScreenOptions } from '#/session-import/screen';
+import { setLocale } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import { darkColors, lightColors } from '#/tui/theme/colors';
 import { invalidateThemedContent, setEditorSlot, type TUIState } from '#/tui/tui-state';
@@ -166,6 +167,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setLocale('en');
   copies.length = 0;
   shownOn.clear();
   vi.useRealTimers();
@@ -184,6 +186,15 @@ describe('ImportSessionsScreenComponent on the new host', () => {
       key(ENTER),
     ]);
     expect(picked).toEqual(['run 3', 'close a,b']);
+  });
+
+  it('lines the counts up behind the Chinese windows, as the lines did', async () => {
+    setLocale('zh');
+    await expectSameAsLines([
+      key(DOWN),
+      key(ENTER),
+      onRun((running) => running.finish(FULL_REPORT)),
+    ]);
   });
 
   it('offers only Close when nothing can be imported, as the lines did', async () => {

@@ -11,6 +11,7 @@ import { buildWeightedTips, FooterComponent } from '#/tui/components/chrome/foot
 import { ALL_TIPS, TRANSCRIPT_GROUPING_TIP } from '#/tui/constant/tips';
 import { BRAILLE_SPINNER_FRAMES, BRAILLE_SPINNER_INTERVAL_MS } from '#/tui/constant/rendering';
 import { setRainbowDance, type RainbowDanceController } from '#/tui/easter-eggs/dance';
+import { setLocale } from '#/tui/i18n';
 import { currentTheme, darkColors, lightColors } from '#/tui/theme';
 import type { ModelAlias } from '@moonshot-ai/kimi-code-sdk';
 import type { AppState } from '#/tui/types';
@@ -417,42 +418,42 @@ describe('transcript grouping tip', () => {
     const fullscreenFooter = (state: AppState) => new FooterComponent(state, undefined, true);
     const fullscreenState = { ...appState, tuiMode: 'fullscreen' as const };
     const grouping = fullscreenFooter(fullscreenState);
-    expect(grouping.render(240)[0]).toContain(TRANSCRIPT_GROUPING_TIP.text);
+    expect(grouping.render(240)[0]).toContain(TRANSCRIPT_GROUPING_TIP.text.en);
     grouping.dispose();
 
     const toolGroups = fullscreenFooter({
       ...fullscreenState,
       transcript: { toolCallDensity: 'detailed', thinking: 'ungrouped' },
     });
-    expect(toolGroups.render(240)[0]).toContain(TRANSCRIPT_GROUPING_TIP.text);
+    expect(toolGroups.render(240)[0]).toContain(TRANSCRIPT_GROUPING_TIP.text.en);
     toolGroups.dispose();
 
     const noGroups = fullscreenFooter({
       ...fullscreenState,
       transcript: { toolCallDensity: 'ungrouped', thinking: 'ungrouped' },
     });
-    expect(noGroups.render(240)[0]).not.toContain(TRANSCRIPT_GROUPING_TIP.text);
+    expect(noGroups.render(240)[0]).not.toContain(TRANSCRIPT_GROUPING_TIP.text.en);
     noGroups.dispose();
 
     const thoughtGroups = fullscreenFooter({
       ...fullscreenState,
       transcript: { toolCallDensity: 'ungrouped', thinking: 'grouped' },
     });
-    expect(thoughtGroups.render(240)[0]).toContain(TRANSCRIPT_GROUPING_TIP.text);
+    expect(thoughtGroups.render(240)[0]).toContain(TRANSCRIPT_GROUPING_TIP.text.en);
     thoughtGroups.dispose();
 
     const regularMode = new FooterComponent({ ...appState, tuiMode: 'regular' });
-    expect(regularMode.render(240)[0]).not.toContain(TRANSCRIPT_GROUPING_TIP.text);
+    expect(regularMode.render(240)[0]).not.toContain(TRANSCRIPT_GROUPING_TIP.text.en);
     regularMode.dispose();
 
     const switchedToFullscreen = new FooterComponent({ ...appState, tuiMode: 'regular' });
     switchedToFullscreen.setState({ ...appState, tuiMode: 'fullscreen' });
-    expect(switchedToFullscreen.render(240)[0]).not.toContain(TRANSCRIPT_GROUPING_TIP.text);
+    expect(switchedToFullscreen.render(240)[0]).not.toContain(TRANSCRIPT_GROUPING_TIP.text.en);
     switchedToFullscreen.dispose();
 
     const switchedToRegular = fullscreenFooter(fullscreenState);
     switchedToRegular.setState({ ...fullscreenState, tuiMode: 'regular' });
-    expect(switchedToRegular.render(240)[0]).toContain(TRANSCRIPT_GROUPING_TIP.text);
+    expect(switchedToRegular.render(240)[0]).toContain(TRANSCRIPT_GROUPING_TIP.text.en);
     switchedToRegular.dispose();
   });
 });
@@ -598,6 +599,17 @@ describe('FooterComponent worktree location', () => {
     expect(stripVTControlCharacters(rendered)).toContain('worktree fix-login  detached [+3 -1]');
     expect(rendered).toContain(chalk.hex(darkColors.accent)('fix-login'));
     expect(stripVTControlCharacters(rendered)).not.toContain('/tmp/wt');
+  });
+
+  it('names the worktree in the language in use', () => {
+    onTestFinished(() => {
+      setLocale('en');
+    });
+    setLocale('zh');
+    const footer = footerAt({ workDir: worktree.root, worktree }, 'feat/login');
+    expect(stripVTControlCharacters(footer.render(160)[0] ?? '')).toContain(
+      '工作树 fix-login  feat/login [+3 -1]',
+    );
   });
 
   it('appends the path below the worktree root including dot-prefixed subdirectories', () => {

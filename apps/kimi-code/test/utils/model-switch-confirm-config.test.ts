@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { setLocale } from '#/tui/i18n';
 import {
   matchModelSwitchRule,
   needsModelSwitchConfirmConfigRefresh,
@@ -31,6 +32,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 afterEach(() => {
   resetModelSwitchConfirmConfigCache();
+  setLocale('en');
 });
 
 describe('refreshModelSwitchConfirmConfig', () => {
@@ -403,6 +405,13 @@ describe('resolveModelSwitchHint', () => {
 
   it('always reads the en arm, even when zh is provided', () => {
     expect(resolveModelSwitchHint(rule)).toBe('Cache lost.');
+  });
+
+  it('reads the zh arm in Chinese and falls back to the en arm', () => {
+    setLocale('zh');
+    expect(resolveModelSwitchHint(rule)).toBe('缓存失效。');
+    expect(resolveModelSwitchHint({ ...rule, hint: { en: 'Cache lost.' } })).toBe('Cache lost.');
+    expect(resolveModelSwitchHint({ ...rule, hint: undefined })).toBeUndefined();
   });
 
   it('returns undefined when the rule does not override the hint', () => {

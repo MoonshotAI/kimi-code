@@ -1,7 +1,7 @@
-import { TuiAltScreen, type Terminal } from '@moonshot-ai/pi-tui';
+import { TuiAltScreen, visibleWidth, type Terminal } from '@moonshot-ai/pi-tui';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import type { BackgroundTaskInfo, BackgroundTaskStatus, Event } from '@moonshot-ai/kimi-code-sdk';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   computeDetailHeight,
@@ -13,6 +13,7 @@ import { AgentActivityViewer } from '@/tui/components/dialogs/agent-activity-vie
 import { TaskOutputViewer } from '@/tui/components/dialogs/task-output-viewer';
 import { SubagentActivityStore } from '@/tui/controllers/subagent-activity-store';
 import { TasksBrowserController, type TasksBrowserState } from '@/tui/controllers/tasks-browser';
+import { setLocale } from '@/tui/i18n';
 
 const ANSI_SGR = /\[[0-9;]*m/g;
 function strip(text: string): string {
@@ -96,6 +97,10 @@ function makeApp(
 ): TasksBrowserApp {
   return new TasksBrowserApp(makeProps(props), fakeTerminal(rows, columns));
 }
+
+afterEach(() => {
+  setLocale('en');
+});
 
 describe('TasksBrowserApp — full-screen rendering', () => {
   it('fills exactly terminal.rows lines (height takeover)', () => {
@@ -183,6 +188,31 @@ describe('TasksBrowserApp — full-screen rendering', () => {
     expect(out).toContain('Task ID:');
     expect(out).toContain('bash-aaaaaaaa');
     expect(out).toContain('long running task');
+  });
+
+  it('starts the values beside the Chinese labels in the Detail pane in one column', () => {
+    setLocale('zh');
+    const failed = task({
+      taskId: 'bash-oom12345',
+      status: 'failed',
+      exitCode: 137,
+      endedAt: Date.now(),
+      stopReason: 'Out of memory',
+    });
+    const lines = makeApp({ tasks: [failed], selectedTaskId: 'bash-oom12345' })
+      .render(120)
+      .map(strip);
+    const columns = Object.entries({
+      '任务 ID：': 'bash-oom12345',
+      '进程 ID：': '1234',
+      '退出码：': '137',
+      '原因：': 'Out of memory',
+    }).map(([label, value]) => {
+      const line = lines.find((row) => row.includes(label))!;
+      return visibleWidth(line.slice(0, line.indexOf(value, line.indexOf(label))));
+    });
+
+    expect(new Set(columns).size).toBe(1);
   });
 
   it('shows question task details in the Detail pane', () => {
@@ -711,7 +741,7 @@ function makeControllerHost(tasks: BackgroundTaskInfo[], store: SubagentActivity
 }
 
 describe('TasksBrowserController — a background command', () => {
-  async function browse(session: { stopBackgroundTask?(taskId: string): Promise<void>; getBackgroundTaskOutput?(): Promise<string> }, tasks = [task({ taskId: 'bash-dev', status: 'running' })]) {
+  async function browse(session: { stopBackgroundTask?(taskId: string, options: { reason: string }): Promise<void>; getBackgroundTaskOutput?(): Promise<string> }, tasks = [task({ taskId: 'bash-dev', status: 'running' })]) {
     const { host, state } = makeControllerHost(tasks, new SubagentActivityStore());
     Object.assign(host.session, {
       listBackgroundTasks: async ({ activeOnly }: { activeOnly: boolean }) =>
@@ -742,6 +772,20 @@ describe('TasksBrowserController — a background command', () => {
 
     await vi.waitFor(() => { expect(screen()).not.toContain('1 running'); });
     expect(screen()).toContain('killed');
+    controller.close();
+  });
+
+  it('says in Chinese that the user stopped it', async () => {
+    setLocale('zh');
+    const { controller, press, screen, tasks } = await browse({
+      stopBackgroundTask: async (taskId, { reason }) => {
+        tasks[0] = task({ taskId, status: 'killed', stopReason: reason });
+      },
+    });
+
+    press('s', 'y');
+
+    await vi.waitFor(() => { expect(screen()).toMatch(/原因： +手动停止/); });
     controller.close();
   });
 

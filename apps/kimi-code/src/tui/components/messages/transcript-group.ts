@@ -23,6 +23,7 @@ import {
 import chalk from 'chalk';
 
 import { ThinkingComponent } from '#/tui/components/messages/thinking';
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
 import { mixColors } from '#/tui/theme/color-mix';
@@ -484,7 +485,7 @@ export class TranscriptGroupComponent extends Box implements DomComponent {
   private syncShowLessElement(block: TextBlock): void {
     block.replaceChildren(
       styledSpan('└ ', { color: this.guideStyleColor() }),
-      styledSpan('Show less', { color: themeColor('textDim') }),
+      styledSpan(t({ en: 'Show less', zh: '收起' }), { color: themeColor('textDim') }),
     );
   }
 
@@ -694,7 +695,7 @@ export class TranscriptGroupComponent extends Box implements DomComponent {
       }
       if (showLess) {
         const start = lines.length;
-        lines.push(`${chalk.hex(this.guideColor())('└ ')}${currentTheme.fg('textDim', 'Show less')}`);
+        lines.push(`${chalk.hex(this.guideColor())('└ ')}${currentTheme.fg('textDim', t({ en: 'Show less', zh: '收起' }))}`);
         regions.push({ start, end: lines.length, action: { kind: 'showLess', removedLines: lines.length - 2 } });
       }
     }
@@ -1358,12 +1359,20 @@ function memberBranch(
   return body.withRow ? 'indent' : 'bare';
 }
 
+function failedCount(n: number): string {
+  return t({ en: ` · ${String(n)} failed`, zh: ` · ${String(n)} 个失败` });
+}
+
+function interruptedCount(n: number): string {
+  return t({ en: ` · ${String(n)} interrupted`, zh: ` · ${String(n)} 个已中断` });
+}
+
 function titleSuffix(view: GroupView, now: Instant): string {
   const { title } = view;
   if (title.kind === 'item') return statusSuffix(title.status, now);
-  const failed = title.failed > 0 ? currentTheme.fg('error', ` · ${String(title.failed)} failed`) : '';
+  const failed = title.failed > 0 ? currentTheme.fg('error', failedCount(title.failed)) : '';
   const interrupted = title.interrupted > 0
-    ? currentTheme.fg('textDim', ` · ${String(title.interrupted)} interrupted`)
+    ? currentTheme.fg('textDim', interruptedCount(title.interrupted))
     : '';
   return `${diffText(title.added, title.removed)}${failed}${interrupted}`;
 }
@@ -1373,10 +1382,10 @@ function titleSuffixNodes(view: GroupView, now: Instant): (Span | string)[] {
   if (title.kind === 'item') return statusSuffixNodes(title.status, now);
   const nodes: (Span | string)[] = [...diffNodes(title.added, title.removed)];
   if (title.failed > 0) {
-    nodes.push(styledSpan(` · ${String(title.failed)} failed`, { color: themeColor('error') }));
+    nodes.push(styledSpan(failedCount(title.failed), { color: themeColor('error') }));
   }
   if (title.interrupted > 0) {
-    nodes.push(styledSpan(` · ${String(title.interrupted)} interrupted`, { color: themeColor('textDim') }));
+    nodes.push(styledSpan(interruptedCount(title.interrupted), { color: themeColor('textDim') }));
   }
   return nodes;
 }
@@ -1419,8 +1428,10 @@ function statusSuffix(status: RowStatus, now: Instant): string {
       const elapsed = status.since === undefined ? '' : elapsedText(status.since, now);
       return elapsed.length === 0 ? '' : currentTheme.dim(elapsed);
     }
-    case 'failed': return currentTheme.dim(' · failed');
-    case 'interrupted': return currentTheme.dim(' · interrupted');
+    case 'failed':
+      return currentTheme.dim(t({ en: ' · failed', zh: ' · 失败' }));
+    case 'interrupted':
+      return currentTheme.dim(t({ en: ' · interrupted', zh: ' · 已中断' }));
     case 'done': {
       const stat = status.stat;
       if (stat === undefined) return '';
@@ -1437,9 +1448,9 @@ function statusSuffixNodes(status: RowStatus, now: Instant): (Span | string)[] {
       return elapsed.length === 0 ? [] : [styledSpan(elapsed, { dim: true })];
     }
     case 'failed':
-      return [styledSpan(' · failed', { dim: true })];
+      return [styledSpan(t({ en: ' · failed', zh: ' · 失败' }), { dim: true })];
     case 'interrupted':
-      return [styledSpan(' · interrupted', { dim: true })];
+      return [styledSpan(t({ en: ' · interrupted', zh: ' · 已中断' }), { dim: true })];
     case 'done': {
       const stat = status.stat;
       if (stat === undefined) return [];

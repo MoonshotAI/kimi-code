@@ -16,6 +16,7 @@ import {
 } from '@moonshot-ai/pi-tui/dom';
 
 import type { DockLayout, DockPart } from '#/tui/components/chrome/dock-section';
+import { t, type LocalizedText } from '#/tui/i18n';
 import type {
   PendingQuestion,
   QuestionPanelResponse,
@@ -30,6 +31,7 @@ import {
   type MouseRowRegion,
 } from '#/tui/utils/mouse-hit-test';
 import { layoutStyledTabStrip } from '#/tui/utils/tab-strip';
+import { padEndToWidth } from '#/tui/utils/text-width';
 
 import {
   blankRow,
@@ -59,13 +61,26 @@ import { legacyInput, TextField } from './text-field';
 
 const NUMBER_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
 const MAX_BODY_LINES = 12;
-const DEFAULT_OTHER_LABEL = 'Other';
-const NOT_ANSWERED_LABEL = 'Not answered';
-const ANSWER_GUIDE = 'Type your answer, then press Enter to save.';
-const REVIEW_TITLE = 'Review your answer before submit';
-const SUBMIT_PROMPT = 'Ready to submit your answers?';
-const UNANSWERED_WARNING = 'Some questions are still unanswered.';
-const SUBMIT_ACTIONS = ['Submit', 'Cancel'] as const;
+const DEFAULT_OTHER_LABEL: LocalizedText = { en: 'Other', zh: '其他' };
+const NOT_ANSWERED_LABEL: LocalizedText = { en: 'Not answered', zh: '未回答' };
+const ANSWER_GUIDE: LocalizedText = {
+  en: 'Type your answer, then press Enter to save.',
+  zh: '输入你的回答，按 Enter 保存。',
+};
+const REVIEW_TITLE: LocalizedText = {
+  en: 'Review your answer before submit',
+  zh: '提交前确认你的回答',
+};
+const SUBMIT_PROMPT: LocalizedText = { en: 'Ready to submit your answers?', zh: '提交这些回答？' };
+const UNANSWERED_WARNING: LocalizedText = {
+  en: 'Some questions are still unanswered.',
+  zh: '还有问题没有回答。',
+};
+const SUBMIT_ACTIONS: readonly LocalizedText[] = [
+  { en: 'Submit', zh: '提交' },
+  { en: 'Cancel', zh: '取消' },
+];
+const QUESTION_PREFIX_WIDTH = 5;
 
 export interface QuestionDialogOptions {
   readonly layout?: DockLayout;
@@ -143,7 +158,17 @@ function buildAnswerRow(): SubmitAnswerDom {
 }
 
 function submitActionText(index: number, isCursor: boolean): string {
-  return `  ${isCursor ? '→' : ' '} [${String(index + 1)}] ${SUBMIT_ACTIONS[index] ?? ''}`;
+  const action = SUBMIT_ACTIONS[index];
+  return `  ${isCursor ? '→' : ' '} [${String(index + 1)}] ${action === undefined ? '' : t(action)}`;
+}
+
+function answerPrefix(label: string): string {
+  return t({ en: `${label}: `, zh: `${label}：` });
+}
+
+function answerGap(): number {
+  const prefix = answerPrefix('');
+  return prefix.length - prefix.trimEnd().length;
 }
 
 interface OptionLook {
@@ -217,7 +242,7 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
         flexGrow: 1,
         flexBasis: 0,
         minWidth: 3,
-        paddingLeft: 1,
+        paddingLeft: answerGap(),
         color: themeColor('text'),
       });
       return input;
@@ -322,7 +347,10 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
       },
     });
     head.append(
-      indented(1, singleLine('question', { color: themeColor('primary'), bold: true })),
+      indented(
+        1,
+        singleLine(t({ en: 'question', zh: '提问' }), { color: themeColor('primary'), bold: true }),
+      ),
       blankRow(),
       tabs.box,
       blankRow(),
@@ -363,7 +391,7 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
     if (question === undefined) return undefined;
     return question.header !== undefined && question.header.length > 0
       ? question.header
-      : `Q${String(index + 1)}`;
+      : t({ en: `Q${String(index + 1)}`, zh: `问题 ${String(index + 1)}` });
   }
 
   private visibleQuestionBodySlice(questionIdx: number): {
@@ -401,7 +429,7 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
         items.push({ text: `(○) ${label}` });
       }
     }
-    items.push({ text: ' Submit ' });
+    items.push({ text: t({ en: ' Submit ', zh: ' 提交 ' }) });
     return items;
   }
 
@@ -440,13 +468,13 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
     dom.body.style.minHeight =
       this.layout === undefined
         ? undefined
-        : this.measureStableBodyRows(bodyWidth, textRows(ANSWER_GUIDE, bodyWidth - 3));
+        : this.measureStableBodyRows(bodyWidth, textRows(t(ANSWER_GUIDE), bodyWidth - 3));
   }
 
   private syncHint(dom: QuestionDomElements, questionIdx: number | undefined): void {
     const plain = (text: string): string => text;
     const hint = !this.isFocused
-      ? 'esc back to question'
+      ? t({ en: 'esc back to question', zh: 'esc 返回提问' })
       : questionIdx === undefined
         ? this.buildSubmitHint(plain)
         : this.buildQuestionHint(plain, questionIdx);
@@ -476,7 +504,7 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
   private buildQuestionView(questionIdx: number): QuestionViewDom {
     const guideRow = indented(
       3,
-      multiLine(ANSWER_GUIDE, { color: themeColor('textDim') }),
+      multiLine(t(ANSWER_GUIDE), { color: themeColor('textDim') }),
     );
     const options = this.displayOptions(questionIdx).map((option, index) =>
       this.buildOptionDom(option, index),
@@ -505,7 +533,10 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
     if (visible.length === 0) return [];
     const rows = [blankRow(), ...visible.map((line) => (line === '' ? blankRow() : dimText(3, line)))];
     if (hiddenCount > 0) {
-      const more = `… ${String(hiddenCount)} more lines`;
+      const more = t({
+        en: `… ${String(hiddenCount)} more lines`,
+        zh: `… 还有 ${String(hiddenCount)} 行`,
+      });
       rows.push(new HintRow({ ...ONE_ROW, color: themeColor('textDim') }, { paddingLeft: 3 }, more).element);
     }
     return rows;
@@ -567,7 +598,10 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
     const { start, end } = this.visibleOptionRange(options.length, this.currentCursor());
     view.guideRow.hidden = !this.isEditingOther();
     view.range.element.hidden = end - start === options.length;
-    view.range.text = `showing ${String(start + 1)}-${String(end)} of ${String(options.length)}`;
+    view.range.text = t({
+      en: `showing ${String(start + 1)}-${String(end)} of ${String(options.length)}`,
+      zh: `第 ${String(start + 1)}-${String(end)} 项，共 ${String(options.length)} 项`,
+    });
     options.forEach((option, index) => {
       const optionDom = view.options[index];
       if (optionDom === undefined) return;
@@ -589,7 +623,7 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
     dom.normalBox.hidden = editing;
     if (dom.edit !== undefined) {
       dom.edit.row.hidden = !editing;
-      showText(dom.edit.prefix, `${prefix}${option.label}:`);
+      showText(dom.edit.prefix, `${prefix}${answerPrefix(option.label).trimEnd()}`);
       Object.assign(dom.edit.prefix.style, style);
     }
     showText(dom.prefix, prefix);
@@ -625,11 +659,15 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
   private buildSubmitView(): SubmitViewDom {
     const warningRow = indented(
       2,
-      multiLine(UNANSWERED_WARNING, { color: themeColor('warning') }),
+      multiLine(t(UNANSWERED_WARNING), { color: themeColor('warning') }),
     );
-    const title = indented(1, singleLine(REVIEW_TITLE, { color: themeColor('text'), bold: true }));
+    const title = indented(
+      1,
+      singleLine(t(REVIEW_TITLE), { color: themeColor('text'), bold: true }),
+    );
     title.style.userSelect = 'none';
     const { questions } = this.request.data;
+    const questionPrefix = padEndToWidth(t({ en: '  Q', zh: '  问' }), QUESTION_PREFIX_WIDTH);
     const answers = questions.map(() => buildAnswerRow());
     const actions = SUBMIT_ACTIONS.map((_label, index) => this.buildSubmitActionDom(index));
     return {
@@ -639,13 +677,13 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
         warningRow,
         blankRow(),
         ...answers.flatMap(({ row }, index) => [
-          prefixedWrappedRow('  Q  ', { color: 'textDim' }, questions[index]?.question ?? '', {
+          prefixedWrappedRow(questionPrefix, { color: 'textDim' }, questions[index]?.question ?? '', {
             color: 'text',
           }),
           row,
         ]),
         blankRow(),
-        indented(1, multiLine(SUBMIT_PROMPT, { color: themeColor('text') })),
+        indented(1, multiLine(t(SUBMIT_PROMPT), { color: themeColor('text') })),
         blankRow(),
         ...actions.map((action) => action.row),
       ],
@@ -682,7 +720,7 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
       const answered = this.isAnswered(index);
       row.style.userSelect = answered ? undefined : 'none';
       prefix.style.color = themeColor(answered ? 'primary' : 'textDim');
-      showText(text, answered ? (this.answers[index] ?? '') : NOT_ANSWERED_LABEL);
+      showText(text, answered ? (this.answers[index] ?? '') : t(NOT_ANSWERED_LABEL));
       text.style.color = themeColor(answered ? 'text' : 'textDim');
     });
     view.actions.forEach(({ line, paintHover }, index) => {
@@ -1176,7 +1214,11 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
 
   private renderHead(width: number): string[] {
     const renderWidth = Math.max(1, width);
-    const lines: string[] = [this.rule(renderWidth), currentTheme.boldFg('primary', ' question'), ''];
+    const lines: string[] = [
+      this.rule(renderWidth),
+      currentTheme.boldFg('primary', t({ en: ' question', zh: ' 提问' })),
+      '',
+    ];
     this.pushTabs(lines, renderWidth);
     lines.push('');
     return lines.map((line) => truncateToWidth(line, width));
@@ -1204,7 +1246,7 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
 
     appendWrapped(lines, ' ? ', '   ', question.question, renderWidth, accent);
     if (this.isEditingOther()) {
-      lines.push(dim(`   ${ANSWER_GUIDE}`));
+      lines.push(dim(`   ${t(ANSWER_GUIDE)}`));
     }
 
     const bodySlice = this.visibleQuestionBodySlice(questionIdx);
@@ -1214,7 +1256,14 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
         appendWrapped(lines, '   ', '   ', bodyLine, renderWidth, dim);
       }
       if (bodySlice.hiddenCount > 0) {
-        lines.push(dim(`   … ${String(bodySlice.hiddenCount)} more lines`));
+        lines.push(
+          dim(
+            t({
+              en: `   … ${String(bodySlice.hiddenCount)} more lines`,
+              zh: `   … 还有 ${String(bodySlice.hiddenCount)} 行`,
+            }),
+          ),
+        );
       }
     }
 
@@ -1260,7 +1309,10 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
     if (this.layout === undefined && (visibleEnd < options.length || visibleStart > 0)) {
       lines.push(
         dim(
-          `   showing ${String(visibleStart + 1)}-${String(visibleEnd)} of ${String(options.length)}`,
+          t({
+            en: `   showing ${String(visibleStart + 1)}-${String(visibleEnd)} of ${String(options.length)}`,
+            zh: `   第 ${String(visibleStart + 1)}-${String(visibleEnd)} 项，共 ${String(options.length)} 项`,
+          }),
         ),
       );
     }
@@ -1278,24 +1330,28 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
     const warning = (value: string) => currentTheme.fg('warning', value);
 
     const renderWidth = Math.max(1, width);
-    const lines: string[] = [currentTheme.boldFg('text', ` ${REVIEW_TITLE}`)];
-    if (this.hasUnansweredQuestions()) lines.push(warning(`  ${UNANSWERED_WARNING}`));
+    const lines: string[] = [currentTheme.boldFg('text', ` ${t(REVIEW_TITLE)}`)];
+    if (this.hasUnansweredQuestions()) lines.push(warning(`  ${t(UNANSWERED_WARNING)}`));
     lines.push('');
 
+    const questionPrefix = padEndToWidth(
+      `  ${dim(t({ en: 'Q', zh: '问' }))}`,
+      QUESTION_PREFIX_WIDTH,
+    );
     for (let i = 0; i < this.request.data.questions.length; i++) {
       const question = this.request.data.questions[i];
       if (question === undefined) continue;
       const answer = this.answers[i];
-      appendWrapped(lines, `  ${dim('Q')}  `, '       ', question.question, renderWidth);
+      appendWrapped(lines, questionPrefix, '       ', question.question, renderWidth);
       if (answer !== undefined && answer.length > 0) {
         appendWrapped(lines, `  ${accent('→')}  `, '       ', text(answer), renderWidth);
       } else {
-        lines.push(`  ${dim('→')}  ${dim(NOT_ANSWERED_LABEL)}`);
+        lines.push(`  ${dim('→')}  ${dim(t(NOT_ANSWERED_LABEL))}`);
       }
     }
 
     lines.push('');
-    lines.push(text(` ${SUBMIT_PROMPT}`));
+    lines.push(text(` ${t(SUBMIT_PROMPT)}`));
     lines.push('');
 
     const actionRegions: MouseRowRegion[] = [];
@@ -1322,7 +1378,7 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
       ? questionIdx === undefined
         ? this.buildSubmitHint(dim)
         : this.buildQuestionHint(dim, questionIdx)
-      : dim('  esc back to question');
+      : dim(t({ en: '  esc back to question', zh: '  esc 返回提问' }));
     return ['', hint, this.rule(renderWidth)].map((line) => truncateToWidth(line, width));
   }
 
@@ -1340,7 +1396,7 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
       else tabs.push(dim(`(○) ${label}`));
     }
 
-    const submitLabel = 'Submit';
+    const submitLabel = t({ en: 'Submit', zh: '提交' });
     tabs.push(this.isSubmitTab() ? active(` ${submitLabel} `) : dim(` ${submitLabel} `));
 
     const strip = layoutStyledTabStrip({
@@ -1358,10 +1414,10 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
   private buildQuestionHint(dim: (text: string) => string, questionIdx: number): string {
     if (this.isEditingOther()) {
       const parts: string[] = [
-        'type answer',
-        '↵ save',
-        ...(this.totalTabs() > 1 ? ['tab switch'] : []),
-        'esc cancel',
+        t({ en: 'type answer', zh: '输入回答' }),
+        t({ en: '↵ save', zh: '↵ 保存' }),
+        ...(this.totalTabs() > 1 ? [t({ en: 'tab switch', zh: 'tab 切换' })] : []),
+        t({ en: 'esc cancel', zh: 'esc 取消' }),
       ];
       return dim(`  ${parts.join('  ')}`);
     }
@@ -1369,21 +1425,26 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
     const optionCount = Math.min(this.displayOptions(questionIdx).length, NUMBER_KEYS.length);
     const numberHint = optionCount <= 1 ? '1' : `1-${String(optionCount)}`;
     const question = this.request.data.questions[questionIdx];
-    if (question === undefined) return dim('  esc cancel');
+    if (question === undefined) return dim(t({ en: '  esc cancel', zh: '  esc 取消' }));
 
-    const parts: string[] = [
-      '↑↓ select',
-      `${numberHint} / ↵ ${question.multi_select ? 'toggle' : 'choose'}`,
-    ];
-    if (this.totalTabs() > 1) parts.push('←/→/tab switch');
-    parts.push('esc cancel');
-    return dim(`  ${parts.join('  ')}`);
+    return this.buildChoiceHint(dim, [
+      question.multi_select
+        ? t({ en: `${numberHint} / ↵ toggle`, zh: `${numberHint} / ↵ 勾选` })
+        : t({ en: `${numberHint} / ↵ choose`, zh: `${numberHint} / ↵ 选择` }),
+    ]);
   }
 
   private buildSubmitHint(dim: (text: string) => string): string {
-    const parts: string[] = ['↑↓ select', '1/2 choose', '↵ confirm'];
-    if (this.totalTabs() > 1) parts.push('←/→/tab switch');
-    parts.push('esc cancel');
+    return this.buildChoiceHint(dim, [
+      t({ en: '1/2 choose', zh: '1/2 选择' }),
+      t({ en: '↵ confirm', zh: '↵ 确认' }),
+    ]);
+  }
+
+  private buildChoiceHint(dim: (text: string) => string, actions: readonly string[]): string {
+    const parts = [t({ en: '↑↓ select', zh: '↑↓ 移动' }), ...actions];
+    if (this.totalTabs() > 1) parts.push(t({ en: '←/→/tab switch', zh: '←/→/tab 切换' }));
+    parts.push(t({ en: 'esc cancel', zh: 'esc 取消' }));
     return dim(`  ${parts.join('  ')}`);
   }
 
@@ -1431,7 +1492,7 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
         kind: 'preset' as const,
       })),
       {
-        label: question.other_label?.length ? question.other_label : DEFAULT_OTHER_LABEL,
+        label: question.other_label?.length ? question.other_label : t(DEFAULT_OTHER_LABEL),
         description: question.other_description?.length ? question.other_description : undefined,
         kind: 'other' as const,
       },
@@ -1448,7 +1509,7 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
 
   private renderOptionLabel(questionIdx: number, option: DisplayOption): string {
     const answer = option.kind === 'other' ? this.otherDraftValue(questionIdx) : '';
-    return answer.length > 0 ? `${option.label}: ${answer}` : option.label;
+    return answer.length > 0 ? `${answerPrefix(option.label)}${answer}` : option.label;
   }
 
   private renderEditingOtherLine(
@@ -1458,7 +1519,7 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
     index: number,
   ): string {
     const look = this.optionLook(questionIdx, index);
-    const prefix = paintOption(look, `${look.prefix}${option.label}: `);
+    const prefix = paintOption(look, `${look.prefix}${answerPrefix(option.label)}`);
     const prefixWidth = visibleWidth(prefix);
     this.editingOtherPrefixWidth = prefixWidth;
     const inputWidth = Math.max(2, width - prefixWidth);

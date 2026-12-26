@@ -5,6 +5,7 @@ import type { ReverseRpcModalOwner } from '../reverse-rpc/modal-coordinator';
 import type { KimiHarness, Session, ThinkingEffort } from '@moonshot-ai/kimi-code-sdk';
 
 import type { StatusPart } from '#/tui/components/messages/status-message';
+import { t, type Locale } from '#/tui/i18n';
 import type { ColorToken, ThemeName } from '#/tui/theme';
 
 import { LLM_NOT_SET_MESSAGE } from '../constant/kimi-tui';
@@ -167,6 +168,7 @@ export interface SlashCommandHost {
   showProgressSpinner(label: string): LoginProgressSpinnerHandle;
 
   applyTheme(theme: ThemeName, resolved?: ResolvedTheme): Promise<void>;
+  applyLanguage(language: Locale | undefined): void;
   refreshTerminalThemeTracking(): void;
   switchTuiMode(mode: TuiMode): TuiModeSwitchResult;
 
@@ -250,11 +252,16 @@ async function executeSlashCommand(
         reason: intent.reason,
         command: intent.commandName,
       });
-      host.showError(`Invalid slash command: /${intent.commandName}`);
+      host.showError(
+        t({
+          en: `Invalid slash command: /${intent.commandName}`,
+          zh: `无效的斜杠命令：/${intent.commandName}`,
+        }),
+      );
       return;
     case 'plugin-command': {
       if (host.state.appState.model.trim().length === 0) {
-        host.showError(LLM_NOT_SET_MESSAGE);
+        host.showError(t(LLM_NOT_SET_MESSAGE));
         return;
       }
       if (hasUnavailableSessionModel(host)) return;
@@ -507,7 +514,12 @@ async function handleBuiltInSlashCommand(
       await handleRemoteControlCommand(host);
       return;
     default:
-      host.showError(`Unknown slash command: /${String(name)}`);
+      host.showError(
+        t({
+          en: `Unknown slash command: /${String(name)}`,
+          zh: `未知的斜杠命令：/${String(name)}`,
+        }),
+      );
       return;
   }
 }

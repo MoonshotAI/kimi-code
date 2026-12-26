@@ -5,12 +5,16 @@ import { DECORATION } from '#/tui/components/dialogs/dialog-elements';
 import { HintRow } from '#/tui/components/dialogs/key-hints';
 import { DETACH_HINT_TEXT } from '#/tui/constant/rendering';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
+import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import { formatTokenCount } from '#/utils/usage/usage-format';
 
 import { CardBranchRow, showCardTexts, type CardText } from './card-header';
 import type { ToolCallComponent, ToolCallSubagentSnapshot } from './tool-call';
 import { ToolCallGroupComponent, type GroupedCall } from './tool-call-group';
+import { formatElapsed } from './tool-renderers/types';
+
+const UNNAMED_AGENT: LocalizedText = { en: 'agent', zh: '智能体' };
 
 interface PhaseCounts {
   readonly done: number;
@@ -34,7 +38,7 @@ interface AgentGroupElements {
   readonly title: TextBlock;
   readonly body: Box;
   readonly rows: Map<string, AgentRows>;
-  readonly detachHint: Box;
+  readonly detachHint: HintRow;
 }
 
 export class AgentGroupComponent extends ToolCallGroupComponent<
@@ -59,7 +63,7 @@ export class AgentGroupComponent extends ToolCallGroupComponent<
       this.appendLines(snap, isLast);
     });
     if (shouldShowDetachHint(snapshots)) {
-      this.bodyLines.addChild(new Text(currentTheme.dim(DETACH_HINT_TEXT), 2, 0));
+      this.bodyLines.addChild(new Text(currentTheme.dim(t(DETACH_HINT_TEXT)), 2, 0));
     }
   }
 
@@ -75,9 +79,9 @@ export class AgentGroupComponent extends ToolCallGroupComponent<
     const header = new Box();
     header.style.flexDirection = 'row';
     header.append(bullet, title);
-    const detachHint = new HintRow({ dim: true }, { paddingLeft: 2, paddingRight: 2 }, DETACH_HINT_TEXT).element;
+    const detachHint = new HintRow({ dim: true }, { paddingLeft: 2, paddingRight: 2 });
     const body = new Box();
-    body.append(detachHint);
+    body.append(detachHint.element);
     this.append(header, body);
     return { bullet, title, body, rows: new Map(), detachHint };
   }
@@ -102,7 +106,8 @@ export class AgentGroupComponent extends ToolCallGroupComponent<
       detail.setBranch(isLast ? '' : '│');
       detail.setContent([detailText]);
     });
-    dom.detachHint.hidden = !shouldShowDetachHint(snapshots);
+    dom.detachHint.text = t(DETACH_HINT_TEXT);
+    dom.detachHint.element.hidden = !shouldShowDetachHint(snapshots);
   }
 
   private rowsOf(dom: AgentGroupElements, toolCallId: string): AgentRows {
@@ -110,8 +115,8 @@ export class AgentGroupComponent extends ToolCallGroupComponent<
     if (rows === undefined) {
       rows = { main: new CardBranchRow(3), detail: new CardBranchRow(7) };
       dom.rows.set(toolCallId, rows);
-      dom.body.insertBefore(rows.main, dom.detachHint);
-      dom.body.insertBefore(rows.detail, dom.detachHint);
+      dom.body.insertBefore(rows.main, dom.detachHint.element);
+      dom.body.insertBefore(rows.detail, dom.detachHint.element);
     }
     return rows;
   }
@@ -141,8 +146,8 @@ export class AgentGroupComponent extends ToolCallGroupComponent<
     const dim = (text: string) => currentTheme.dim(text);
 
     const branch1 = isLast ? '└─' : '├─';
-    const agentType = snap.agentName ?? 'agent';
-    const desc = snap.toolCallDescription || '(no description)';
+    const agentType = snap.agentName ?? t(UNNAMED_AGENT);
+    const desc = snap.toolCallDescription || t({ en: '(no description)', zh: '（无描述）' });
     const tail = formatLineTail(snap);
     const namePart = currentTheme.fg('primary', agentType);
     const descPart = dim(`· ${desc}`);
@@ -152,8 +157,7 @@ export class AgentGroupComponent extends ToolCallGroupComponent<
 
     const branch2 = isLast ? '   ' : '│  ';
     if (snap.phase === 'failed') {
-      const errLine = (snap.errorText ?? 'Failed').split('\n').at(0) ?? 'Failed';
-      const errStr = currentTheme.fg('error', `Error: ${errLine}`);
+      const errStr = currentTheme.fg('error', errorLine(snap));
       this.bodyLines.addChild(new Text(`  ${branch2}    ${errStr}`, 0, 0));
       return;
     }
@@ -195,30 +199,41 @@ function computeHeaderLabel(
   if (allDone) {
     const types = new Set(snapshots.map((s) => s.agentName).filter((n) => n !== undefined));
     return types.size === 1
-      ? `${String(total)} ${[...types][0]} agents finished`
-      : `${String(total)} agents finished`;
+      ? t({
+          en: `${String(total)} ${[...types][0]} agents finished`,
+          zh: `${String(total)} 个 ${[...types][0]} 智能体已结束`,
+        })
+      : t({ en: `${String(total)} agents finished`, zh: `${String(total)} 个智能体已结束` });
   }
   const parts = formatBreakdownParts(counts);
   return parts.length > 0
-    ? `Running ${String(total)} agents (${parts.join(', ')})`
-    : `Running ${String(total)} agents`;
+    ? t({
+        en: `Running ${String(total)} agents (${parts.join(', ')})`,
+        zh: `正在运行 ${String(total)} 个智能体（${parts.join('，')}）`,
+      })
+    : t({ en: `Running ${String(total)} agents`, zh: `正在运行 ${String(total)} 个智能体` });
 }
 
 function mainRowTexts(snap: ToolCallSubagentSnapshot): CardText[] {
-  const desc = snap.toolCallDescription || '(no description)';
+  const desc = snap.toolCallDescription || t({ en: '(no description)', zh: '（无描述）' });
   return [
-    { text: snap.agentName ?? 'agent', style: { color: themeColor('primary') } },
+    { text: snap.agentName ?? t(UNNAMED_AGENT), style: { color: themeColor('primary') } },
     { text: ' ' },
     { text: `· ${desc}${formatStatsPlain(snap)} · `, style: { dim: true } },
     ...lineTailTexts(snap),
   ];
 }
 
+function errorLine(snap: ToolCallSubagentSnapshot): string {
+  const failed = t({ en: 'Failed', zh: '运行失败' });
+  const error = (snap.errorText ?? failed).split('\n').at(0) ?? failed;
+  return t({ en: `Error: ${error}`, zh: `错误：${error}` });
+}
+
 function detailRowText(snap: ToolCallSubagentSnapshot): CardText | undefined {
   if (snap.phase === 'done' || snap.phase === 'backgrounded') return undefined;
   if (snap.phase === 'failed') {
-    const error = (snap.errorText ?? 'Failed').split('\n').at(0) ?? 'Failed';
-    return { text: `Error: ${error}`, style: { color: themeColor('error') } };
+    return { text: errorLine(snap), style: { color: themeColor('error') } };
   }
   return { text: snap.latestActivity ?? fallbackActivityForPhase(snap.phase), style: { dim: true } };
 }
@@ -228,25 +243,34 @@ function lineTailTexts(snap: ToolCallSubagentSnapshot): CardText[] {
     case 'done':
       return [
         { text: '✓ ', style: { color: themeColor('success'), ...DECORATION } },
-        { text: 'Completed', style: { color: themeColor('success') } },
+        { text: t({ en: 'Completed', zh: '已完成' }), style: { color: themeColor('success') } },
       ];
     case 'failed':
       return [
         { text: '✗ ', style: { color: themeColor('error'), ...DECORATION } },
-        { text: 'Failed', style: { color: themeColor('error') } },
+        { text: t({ en: 'Failed', zh: '失败' }), style: { color: themeColor('error') } },
       ];
     case 'backgrounded':
       return [
         { text: '◐ ', style: { dim: true, ...DECORATION } },
-        { text: 'backgrounded', style: { dim: true } },
+        { text: t({ en: 'backgrounded', zh: '后台运行中' }), style: { dim: true } },
       ];
     case 'queued':
-      return [{ text: '' }, { text: 'Waiting', style: { color: themeColor('primary') } }];
+      return [
+        { text: '' },
+        { text: t({ en: 'Waiting', zh: '等待中' }), style: { color: themeColor('primary') } },
+      ];
     case 'running':
-      return [{ text: '' }, { text: 'Running', style: { color: themeColor('primary') } }];
+      return [
+        { text: '' },
+        { text: t({ en: 'Running', zh: '运行中' }), style: { color: themeColor('primary') } },
+      ];
     case 'spawning':
     case undefined:
-      return [{ text: '' }, { text: 'Starting', style: { color: themeColor('primary') } }];
+      return [
+        { text: '' },
+        { text: t({ en: 'Starting', zh: '启动中' }), style: { color: themeColor('primary') } },
+      ];
   }
 }
 
@@ -295,20 +319,50 @@ function countPhases(snapshots: readonly ToolCallSubagentSnapshot[]): PhaseCount
 
 function formatBreakdownParts(counts: PhaseCounts): string[] {
   const parts: string[] = [];
-  if (counts.done > 0) parts.push(`${String(counts.done)} done`);
-  if (counts.failed > 0) parts.push(`${String(counts.failed)} failed`);
-  if (counts.backgrounded > 0) parts.push(`${String(counts.backgrounded)} backgrounded`);
-  if (counts.running > 0) parts.push(`${String(counts.running)} running`);
-  if (counts.waiting > 0) parts.push(`${String(counts.waiting)} waiting`);
-  if (counts.starting > 0) parts.push(`${String(counts.starting)} starting`);
+  if (counts.done > 0) {
+    parts.push(t({ en: `${String(counts.done)} done`, zh: `${String(counts.done)} 个已完成` }));
+  }
+  if (counts.failed > 0) {
+    parts.push(t({ en: `${String(counts.failed)} failed`, zh: `${String(counts.failed)} 个失败` }));
+  }
+  if (counts.backgrounded > 0) {
+    parts.push(
+      t({
+        en: `${String(counts.backgrounded)} backgrounded`,
+        zh: `${String(counts.backgrounded)} 个在后台`,
+      }),
+    );
+  }
+  if (counts.running > 0) {
+    parts.push(
+      t({ en: `${String(counts.running)} running`, zh: `${String(counts.running)} 个运行中` }),
+    );
+  }
+  if (counts.waiting > 0) {
+    parts.push(
+      t({ en: `${String(counts.waiting)} waiting`, zh: `${String(counts.waiting)} 个等待中` }),
+    );
+  }
+  if (counts.starting > 0) {
+    parts.push(
+      t({ en: `${String(counts.starting)} starting`, zh: `${String(counts.starting)} 个启动中` }),
+    );
+  }
   return parts;
+}
+
+function toolCountText(count: number): string {
+  return t({
+    en: `${String(count)} tool${count === 1 ? '' : 's'}`,
+    zh: `${String(count)} 次工具调用`,
+  });
 }
 
 function formatStatsPlain(snap: ToolCallSubagentSnapshot): string {
   const parts: string[] = [];
   if (snap.model !== undefined) parts.push(snap.model);
   if (snap.effort !== undefined) parts.push(snap.effort);
-  parts.push(`${String(snap.toolCount)} tool${snap.toolCount === 1 ? '' : 's'}`);
+  parts.push(toolCountText(snap.toolCount));
   if (snap.elapsedSeconds !== undefined) parts.push(formatElapsed(snap.elapsedSeconds));
   if (snap.tokens > 0) parts.push(formatTokens(snap.tokens));
   return ` · ${parts.join(' · ')}`;
@@ -322,30 +376,30 @@ function formatLineTail(snap: ToolCallSubagentSnapshot): string {
   const separator = currentTheme.dim(' · ');
   switch (snap.phase) {
     case 'done':
-      return separator + currentTheme.fg('success', '✓ Completed');
+      return separator + currentTheme.fg('success', t({ en: '✓ Completed', zh: '✓ 已完成' }));
     case 'failed':
-      return separator + currentTheme.fg('error', '✗ Failed');
+      return separator + currentTheme.fg('error', t({ en: '✗ Failed', zh: '✗ 失败' }));
     case 'backgrounded':
-      return separator + currentTheme.dim('◐ backgrounded');
+      return separator + currentTheme.dim(t({ en: '◐ backgrounded', zh: '◐ 后台运行中' }));
     case 'queued':
-      return separator + currentTheme.fg('primary', 'Waiting');
+      return separator + currentTheme.fg('primary', t({ en: 'Waiting', zh: '等待中' }));
     case 'running':
-      return separator + currentTheme.fg('primary', 'Running');
+      return separator + currentTheme.fg('primary', t({ en: 'Running', zh: '运行中' }));
     case 'spawning':
     case undefined:
-      return separator + currentTheme.fg('primary', 'Starting');
+      return separator + currentTheme.fg('primary', t({ en: 'Starting', zh: '启动中' }));
   }
 }
 
 function fallbackActivityForPhase(phase: ToolCallSubagentSnapshot['phase']): string {
   switch (phase) {
     case 'queued':
-      return 'Waiting to start…';
+      return t({ en: 'Waiting to start…', zh: '等待启动…' });
     case 'running':
-      return 'Still working…';
+      return t({ en: 'Still working…', zh: '仍在运行…' });
     case 'spawning':
     case undefined:
-      return 'Starting…';
+      return t({ en: 'Starting…', zh: '正在启动…' });
     case 'done':
     case 'failed':
     case 'backgrounded':
@@ -359,7 +413,7 @@ function formatHeaderTailPlain(args: {
   readonly elapsedSeconds: number | undefined;
 }): string {
   const parts: string[] = [];
-  if (args.toolCount > 0) parts.push(`${String(args.toolCount)} tool${args.toolCount === 1 ? '' : 's'}`);
+  if (args.toolCount > 0) parts.push(toolCountText(args.toolCount));
   if (args.tokens > 0) parts.push(formatTokens(args.tokens));
   if (args.elapsedSeconds !== undefined) parts.push(formatElapsed(args.elapsedSeconds));
   return parts.length > 0 ? ` · ${parts.join(' · ')}` : '';
@@ -382,13 +436,6 @@ function maxElapsedSeconds(snapshots: readonly ToolCallSubagentSnapshot[]): numb
     max = max === undefined ? elapsed : Math.max(max, elapsed);
   }
   return max;
-}
-
-function formatElapsed(seconds: number): string {
-  if (seconds < 60) return `${String(seconds)}s`;
-  const minutes = Math.floor(seconds / 60);
-  const remainder = seconds % 60;
-  return `${String(minutes)}m ${String(remainder)}s`;
 }
 
 function formatTokens(n: number): string {

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { setExperimentalFeatures } from '#/tui/commands/experimental-flags';
 import { extractPartialStringField, ToolCallComponent } from '#/tui/components/messages/tool-call';
+import { setLocale } from '#/tui/i18n';
 import type { ToolCallBlockData } from '#/tui/types';
 
 import { openMessage as open, SURFACES } from './message-surfaces';
@@ -37,6 +38,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   setExperimentalFeatures([]);
+  setLocale('en');
 });
 
 describe('arguments that are still being written', () => {
@@ -246,6 +248,12 @@ describe.each(SURFACES)('sub agent card on the %s screen', (surface) => {
     vi.setSystemTime(Date.now() + 60_000);
     expect(lines()[0]).toBe('● Explore Agent Completed (check the parser) · 0 tools · 2m 5s · 12.5k tok');
     expect(lines()).toContain('  │ All good.');
+  });
+
+  it('names the sub agent in the language in use', () => {
+    setLocale('zh');
+    const lines = open(subagent(), surface);
+    expect(lines()[0]).toContain('Explore 智能体 运行中（check the parser）');
   });
 
   it('goes on showing the thinking when the answer has only blank lines so far', () => {

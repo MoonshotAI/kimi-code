@@ -4,6 +4,8 @@ import type {
 } from '@moonshot-ai/kimi-code-sdk';
 import type { Component } from '@moonshot-ai/pi-tui';
 
+import { t } from '#/tui/i18n';
+
 import {
   AgentSwarmProgressComponent,
   agentSwarmDescriptionFromArgs,
@@ -22,6 +24,7 @@ import type {
 import { formatBackgroundAgentTranscript } from '../utils/background-agent-status';
 import { argsRecord, serializeToolResultOutput } from '../utils/event-payload';
 import { formatHookResultPlain } from '../utils/hook-result-format';
+import { toolStatusText } from '../utils/tool-status-text';
 import { markTranscriptComponentTurnId } from '../utils/transcript-component-metadata';
 import { nextTranscriptId } from '../utils/transcript-id';
 import type { SessionEventHost } from './session-event-handler';
@@ -139,8 +142,8 @@ export class SubAgentEventHandler {
           toolCall.appendSubToolLiveOutput(`${childAgentId}:${event.toolCallId}`, event.output.text);
         }
       } else {
-        const status = event.fields['status'];
-        if (typeof status === 'string' && status.length > 0 && this.toolStatuses.get(key) !== status) {
+        const status = toolStatusText(event.fields);
+        if (status !== undefined && this.toolStatuses.get(key) !== status) {
           this.toolStatuses.set(key, status);
           toolCall.appendSubToolLiveOutput(
             `${childAgentId}:${event.toolCallId}`,
@@ -651,7 +654,7 @@ export class SubAgentEventHandler {
 
     const tc = this.host.streamingUI.getToolComponent(parentToolCallId);
     if (tc === undefined) return;
-    tc.onSubagentFailed({ error: 'Aborted by the user' });
+    tc.onSubagentFailed({ error: t({ en: 'Aborted by the user', zh: '已手动中断' }) });
     this.host.streamingUI.removeToolComponentIfInactive(parentToolCallId);
   }
 
@@ -808,7 +811,10 @@ export class SubAgentEventHandler {
   private createStandaloneSubagentToolCall(
     event: SubagentLifecycleEventOf<'subagent.spawned'>,
   ) {
-    const description = event.description ?? `Run ${event.subagentName} agent`;
+    const description = event.description ?? t({
+      en: `Run ${event.subagentName} agent`,
+      zh: `运行 ${event.subagentName} 智能体`,
+    });
     const { turnId, step } = this.host.streamingUI.getTurnContext();
     const toolCall: ToolCallBlockData = {
       id: event.parentToolCallId,

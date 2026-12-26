@@ -25,6 +25,7 @@ import {
   type TuiPointerEvent,
 } from '@moonshot-ai/pi-tui/dom';
 
+import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme, type ColorPalette } from '#/tui/theme';
 import { documentTheme } from '#/tui/theme/dom-color';
 import { POINTER_TEXT_ALPHA } from '#/tui/theme/theme';
@@ -44,7 +45,7 @@ import {
 } from './model-selector';
 import type { TabbedModelSelectorOptions } from './tabbed-model-selector';
 
-const DEFAULT_TITLE = 'Select a model';
+const DEFAULT_TITLE: LocalizedText = { en: 'Select a model', zh: '选择模型' };
 const DOUBLE_CLICK_WINDOW_MS = 480;
 const WIDE_DIALOG_THRESHOLD = 80;
 const COMPACT_HEIGHT_THRESHOLD = 22;
@@ -61,7 +62,7 @@ const DENSITY = {
 const DEFAULT_FALLBACK_COLS = 120;
 const DEFAULT_FALLBACK_ROWS = 36;
 const DEFAULT_PAGE_STEP = 8;
-const CURRENT_LABEL = '  ● current ';
+const CURRENT_LABEL: LocalizedText = { en: '  ● current ', zh: '  ● 当前 ' };
 const MIN_NAME_COLUMNS = 18;
 const MIN_CURRENT_NAME_COLUMNS = 7;
 
@@ -87,14 +88,14 @@ const CTA_IDLE_BG = themeColor('primary');
 const CTA_HOVER_BG = withAlpha(themeColor('primary'), 0.82);
 const CTA_PRESS_BG = withAlpha(themeColor('primary'), 0.68);
 
-const DEFAULT_EFFORT_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({
-  off: 'Direct responses, lowest latency',
-  low: 'Fast responses for simple tasks',
-  medium: 'Balanced depth for everyday code',
-  high: 'Deep reasoning for complex tasks',
-  xhigh: 'Extended reasoning for hard tasks',
-  max: 'Max compute for hard problems',
-  on: 'Always-on extended reasoning',
+const DEFAULT_EFFORT_DESCRIPTIONS: Readonly<Record<string, LocalizedText>> = Object.freeze({
+  off: { en: 'Direct responses, lowest latency', zh: '直接回答，延迟最低' },
+  low: { en: 'Fast responses for simple tasks', zh: '简单任务，快速回答' },
+  medium: { en: 'Balanced depth for everyday code', zh: '日常编码，深度均衡' },
+  high: { en: 'Deep reasoning for complex tasks', zh: '复杂任务，深入思考' },
+  xhigh: { en: 'Extended reasoning for hard tasks', zh: '高难任务，思考更久' },
+  max: { en: 'Max compute for hard problems', zh: '最难的问题，全力思考' },
+  on: { en: 'Always-on extended reasoning', zh: '每次回答都深入思考' },
 });
 
 export type ModelPickerDialogOptions = Omit<TabbedModelSelectorOptions, 'layout'>;
@@ -109,7 +110,7 @@ interface ModelItem {
 }
 
 type ProviderTab =
-  | { readonly key: 'all'; readonly label: 'All'; readonly providerId: undefined }
+  | { readonly key: 'all'; readonly label: string; readonly providerId: undefined }
   | { readonly key: `provider:${string}`; readonly label: string; readonly providerId: string };
 
 type ButtonLook = 'idle' | 'hovered' | 'pressed';
@@ -218,7 +219,9 @@ function buildModelItems(
 
 function buildProviderTabs(items: readonly ModelItem[]): readonly ProviderTab[] {
   const seen = new Set<string>();
-  const tabs: ProviderTab[] = [{ key: 'all', label: 'All', providerId: undefined }];
+  const tabs: ProviderTab[] = [
+    { key: 'all', label: t({ en: 'All', zh: '全部' }), providerId: undefined },
+  ];
   for (const item of items) {
     if (!seen.has(item.providerId)) {
       seen.add(item.providerId);
@@ -484,7 +487,7 @@ class ModelListView extends ScrollView {
     if (items.length === 0) {
       this.rowNodes = [];
       this.replaceChildren(
-        singleLine('   No matching models', {
+        singleLine(t({ en: '   No matching models', zh: '   没有匹配的模型' }), {
           color: TEXT_MUTED_UI,
           userSelect: 'none',
         }),
@@ -661,11 +664,12 @@ class ModelListView extends ScrollView {
     node.nameSpan.style.color = themeColor(isSelected ? 'textStrong' : 'text');
     node.nameSpan.style.bold = isSelected;
 
-    const currentLabel = isCurrent ? CURRENT_LABEL : '';
+    const currentLabel = isCurrent ? t(CURRENT_LABEL) : '';
     node.currentBlock.textContent = currentLabel;
     const minNameColumns = isCurrent ? MIN_CURRENT_NAME_COLUMNS : MIN_NAME_COLUMNS;
     node.leftBlock.style.minWidth =
-      Math.min(minNameColumns, visibleWidth(node.nameBlock.textContent)) + currentLabel.length;
+      Math.min(minNameColumns, visibleWidth(node.nameBlock.textContent)) +
+      visibleWidth(currentLabel);
     node.nameBlock.style.backgroundColor = rowBg;
     node.currentBlock.style.backgroundColor = rowBg;
 
@@ -730,7 +734,7 @@ class ThinkingWorkbench extends Box {
       userSelect: 'none',
     });
 
-    this.labelBlock = singleLine('Thinking  ', {
+    this.labelBlock = singleLine(t({ en: 'Thinking  ', zh: '思考  ' }), {
       color: TEXT_SECONDARY,
       flexShrink: 0,
       userSelect: 'none',
@@ -794,7 +798,10 @@ class ThinkingWorkbench extends Box {
       this.segmentKey = '__empty__';
       this.pillCtrls = [];
       this.pillsBox.replaceChildren(
-        singleLine('No model selected', { color: TEXT_MUTED_UI, userSelect: 'none' }),
+        singleLine(t({ en: 'No model selected', zh: '还没有选择模型' }), {
+          color: TEXT_MUTED_UI,
+          userSelect: 'none',
+        }),
       );
       this.description = '';
       return;
@@ -812,7 +819,7 @@ class ThinkingWorkbench extends Box {
       if (segments.length <= 1) {
         if (availability === 'always-on') {
           this.pillsBox.append(
-            singleLine(' Always On ', {
+            singleLine(t({ en: ' Always On ', zh: ' 始终开启 ' }), {
               backgroundColor: PILL_ACTIVE_BG,
               color: themeColor('primary'),
               bold: true,
@@ -821,7 +828,7 @@ class ThinkingWorkbench extends Box {
           );
         } else {
           this.pillsBox.append(
-            singleLine('Unsupported', {
+            singleLine(t({ en: 'Unsupported', zh: '不支持' }), {
               color: TEXT_MUTED_UI,
               userSelect: 'none',
             }),
@@ -867,12 +874,15 @@ class ThinkingWorkbench extends Box {
     for (const ctrl of this.pillCtrls) ctrl.refresh();
 
     const customDesc = effortDescriptions?.[activeEffort]?.trim();
+    const defaultDesc = DEFAULT_EFFORT_DESCRIPTIONS[activeEffort];
     this.description =
       availability === 'unsupported'
-        ? 'Standard non-reasoning model'
+        ? t({ en: 'Standard non-reasoning model', zh: '普通模型，不带思考能力' })
         : customDesc && customDesc.length > 0
           ? customDesc
-          : (DEFAULT_EFFORT_DESCRIPTIONS[activeEffort] ?? '');
+          : defaultDesc === undefined
+            ? ''
+            : t(defaultDesc);
     this.rightDescText.textContent = this.description;
     this.descLine.textContent = this.description;
   }
@@ -917,7 +927,7 @@ class DialogFooterBar extends Box {
     const buttons = new Box();
     Object.assign(buttons.style, { flexDirection: 'row', columnGap: 1, flexShrink: 0 });
 
-    this.sessionBtn = singleLine(' Session only ', {
+    this.sessionBtn = singleLine(t({ en: ' Session only ', zh: ' 仅本次会话 ' }), {
       flexShrink: 0,
       userSelect: 'none',
     });
@@ -942,7 +952,7 @@ class DialogFooterBar extends Box {
       },
     });
 
-    this.applyBtn = singleLine(' Apply ↵ ', {
+    this.applyBtn = singleLine(t({ en: ' Apply ↵ ', zh: ' 应用 ↵ ' }), {
       flexShrink: 0,
       userSelect: 'none',
     });
@@ -979,9 +989,9 @@ class DialogFooterBar extends Box {
     this.refreshStyles();
 
     const parts: (readonly [string, string])[] = [
-      ['↑↓', 'select'],
-      ...(params.showThinkingHint ? ([['←→', 'effort']] as const) : []),
-      ...(params.showProviderHint ? ([['tab', 'provider']] as const) : []),
+      ['↑↓', t({ en: 'select', zh: '选择' })],
+      ...(params.showThinkingHint ? ([['←→', t({ en: 'effort', zh: '思考强度' })]] as const) : []),
+      ...(params.showProviderHint ? ([['tab', t({ en: 'provider', zh: '供应商' })]] as const) : []),
     ];
     this.hints.replaceChildren(
       ...parts.map(([keyText, labelText], idx) => {
@@ -1101,7 +1111,7 @@ export class ModelPickerDialog {
       flexShrink: 0,
       userSelect: 'none',
     });
-    this.titleText = singleLine(opts.title?.trim() || DEFAULT_TITLE, {
+    this.titleText = singleLine(opts.title?.trim() || t(DEFAULT_TITLE), {
       color: themeColor('textStrong'),
       bold: true,
       flexGrow: 1,
@@ -1160,7 +1170,7 @@ export class ModelPickerDialog {
       userSelect: 'none',
     });
     this.searchInput.autoFocus = true;
-    this.searchInput.placeholder = 'Search models';
+    this.searchInput.placeholder = t({ en: 'Search models', zh: '搜索模型' });
     Object.assign(this.searchInput.style, {
       flexGrow: 1,
       flexShrink: 1,
@@ -1191,7 +1201,7 @@ export class ModelPickerDialog {
       flexShrink: 0,
       userSelect: 'none',
     });
-    this.clearBtn = singleLine(' clear ', {
+    this.clearBtn = singleLine(t({ en: ' clear ', zh: ' 清空 ' }), {
       color: TEXT_SECONDARY,
       flexShrink: 0,
       userSelect: 'none',
@@ -1591,7 +1601,10 @@ export class ModelPickerDialog {
       this.clearBtn.hidden = false;
     } else {
       this.searchRow.style.paddingRight = 3;
-      this.searchCountText.textContent = `${String(choices.length)} ${choices.length === 1 ? 'model' : 'models'}`;
+      this.searchCountText.textContent = t({
+        en: `${String(choices.length)} ${choices.length === 1 ? 'model' : 'models'}`,
+        zh: `${String(choices.length)} 个模型`,
+      });
       this.clearBtn.hidden = true;
     }
 

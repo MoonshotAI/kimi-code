@@ -7,7 +7,9 @@ import { isQueuedCompactionBarrier, type QueuedMessage, type ScheduledCompaction
 import { DECORATION, singleLine as singleLineBlock, span } from '../dialogs/dialog-elements';
 import { KeyHints } from '../dialogs/key-hints';
 import { modelDisplayName } from '../dialogs/model-selector';
+import { thinkingEffortText } from '../messages/status-panel';
 import { DockSection, type DockLayout, type DockPart } from '#/tui/components/chrome/dock-section';
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 
 export interface QueuePaneOptions {
@@ -56,19 +58,34 @@ export class QueuePaneComponent extends DockSection {
     const canSteer = options.canSteerImmediately && hasSteerable;
     const count =
       this.layout !== undefined && options.messages.length > this.layout.maxBodyRows
-        ? `${String(options.messages.length)} queued · `
+        ? t({
+            en: `${String(options.messages.length)} queued · `,
+            zh: `${String(options.messages.length)} 条排队中 · `,
+          })
         : '';
     if (options.messages.length === 0 && options.scheduledCompaction !== undefined) {
-      this.hint = '  ↑ to withdraw · esc to cancel scheduled /compact';
+      this.hint = t({
+        en: '  ↑ to withdraw · esc to cancel scheduled /compact',
+        zh: '  ↑ 撤回 · esc 取消已安排的 /compact',
+      });
       this.syncDom();
       return;
     }
     this.hint =
       options.isCompacting && !options.isStreaming
-        ? `  ${count}↑ to edit · will send after compaction`
+        ? t({
+            en: `  ${count}↑ to edit · will send after compaction`,
+            zh: `  ${count}↑ 编辑 · 压缩完成后发送`,
+          })
         : canSteer
-          ? `  ${count}↑ to edit · ctrl-s to steer immediately`
-          : `  ${count}↑ to edit · will send after current task`;
+          ? t({
+              en: `  ${count}↑ to edit · ctrl-s to steer immediately`,
+              zh: `  ${count}↑ 编辑 · ctrl-s 立即插入`,
+            })
+          : t({
+              en: `  ${count}↑ to edit · will send after current task`,
+              zh: `  ${count}↑ 编辑 · 当前任务完成后发送`,
+            });
     this.syncDom();
   }
 
@@ -138,11 +155,14 @@ export class QueuePaneComponent extends DockSection {
 }
 
 function scheduledCompactionText(scheduled: ScheduledCompaction): string {
-  const suffix =
-    scheduled.instruction === undefined
-      ? ''
-      : `: ${scheduled.instruction.replaceAll(/\s+/g, ' ').trim()}`;
-  return `Scheduled /compact after current turn${suffix}`;
+  const instruction = scheduled.instruction?.replaceAll(/\s+/g, ' ').trim();
+  if (instruction === undefined) {
+    return t({ en: 'Scheduled /compact after current turn', zh: '本轮结束后会执行 /compact' });
+  }
+  return t({
+    en: `Scheduled /compact after current turn: ${instruction}`,
+    zh: `本轮结束后会执行 /compact：${instruction}`,
+  });
 }
 
 function renderScheduledCompaction(scheduled: ScheduledCompaction, width: number): string {
@@ -165,7 +185,11 @@ function modelSwitchText(
   item: Extract<QueuedMessage, { readonly mode: 'model-switch' }>,
   availableModels: Record<string, ModelAlias>,
 ): string {
-  return `Compact, then switch to ${modelDisplayName(item.alias, availableModels[item.alias])} with thinking ${item.thinking}`;
+  const model = modelDisplayName(item.alias, availableModels[item.alias]);
+  return t({
+    en: `Compact, then switch to ${model} with thinking ${item.thinking}`,
+    zh: `先压缩上下文，再切换到 ${model}（思考：${thinkingEffortText(item.thinking)}）`,
+  });
 }
 
 function createQueueItemElement(

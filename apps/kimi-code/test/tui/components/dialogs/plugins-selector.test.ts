@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import chalk from 'chalk';
 import type { CapabilityStatus, PluginSummary } from '@moonshot-ai/kimi-code-sdk';
 
@@ -13,6 +13,7 @@ import {
   type PluginRemoveConfirmResult,
   type PluginsPanelSelection,
 } from '#/tui/components/dialogs/plugins-selector';
+import { setLocale } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import { darkColors, lightColors } from '#/tui/theme/colors';
 import { isOfficialPluginInstall, isOfficialPluginSource, pluginTrustLabel } from '#/tui/utils/plugin-source-label';
@@ -151,6 +152,10 @@ function makeMarketplaceEntry(
     source: `https://example.test/${id}.zip`,
   };
 }
+
+afterEach(() => {
+  setLocale('en');
+});
 
 describe('plugins selector dialogs', () => {
   it('keeps raw catalog versions for installation after display enrichment', () => {
@@ -948,6 +953,83 @@ describe('plugins selector dialogs', () => {
     panel.setMarketplace(entries, '/tmp/marketplace.json');
     const out = strip(renderRaw(panel));
     expect(out).toContain('Superpowers  enabled  update 4.0.0 → 5.0.0');
+  });
+
+  it('colors a status by what it means, whatever the language', () => {
+    const painted = (tone: 'success' | 'primary' | 'warning' | 'textDim', text: string) =>
+      withAnsiColors(() => chalk.hex(currentTheme.palette[tone])(text));
+    const installed = [
+      { ...superpowers, version: '4.0.0', origin: 'unknown' as const },
+      { ...superpowers, id: 'off', displayName: 'Off', enabled: false },
+      { ...superpowers, id: 'org', displayName: 'Org', managed: true },
+      { ...superpowers, id: 'broken', displayName: 'Broken', state: 'error' as const },
+      {
+        ...superpowers,
+        id: 'current',
+        displayName: 'Current',
+        version: '1.0.0',
+        origin: 'marketplace' as const,
+        catalogId: 'current',
+      },
+    ];
+    const entry = (id: string, version: string) => ({
+      ...thirdPartyEntries[0]!,
+      id,
+      displayName: id,
+      version,
+    });
+    const entries = [
+      entry('superpowers', '5.0.0'),
+      entry('current', '1.0.0'),
+      entry('fresh', '2.0.0'),
+      { ...entry('hosted', '3.0.0'), platforms: ['cloud'] as const },
+    ];
+    const shown = (initialTab: 'installed' | 'third-party') => {
+      const { panel } = makePanel({ installed, initialTab, terminalRows: 60 });
+      panel.setMarketplace(entries, '/tmp/marketplace.json');
+      return renderRaw(panel);
+    };
+
+    for (const { locale, installedTab, curatedTab } of [
+      {
+        locale: 'en' as const,
+        installedTab: [
+          painted('success', 'enabled'),
+          painted('textDim', 'disabled'),
+          painted('primary', 'managed'),
+          painted('warning', 'error'),
+          painted('warning', 'update 4.0.0 → 5.0.0'),
+        ],
+        curatedTab: [
+          painted('warning', 'update 4.0.0 → 5.0.0'),
+          painted('textDim', 'installed · v1.0.0'),
+          painted('primary', 'install v2.0.0'),
+          painted('textDim', 'cloud only'),
+        ],
+      },
+      {
+        locale: 'zh' as const,
+        installedTab: [
+          painted('success', '已启用'),
+          painted('textDim', '已停用'),
+          painted('primary', '由组织管理'),
+          painted('warning', '加载出错'),
+          painted('warning', '可更新 4.0.0 → 5.0.0'),
+        ],
+        curatedTab: [
+          painted('warning', '可更新 4.0.0 → 5.0.0'),
+          painted('textDim', '已安装 · v1.0.0'),
+          painted('primary', '可安装 v2.0.0'),
+          painted('textDim', '仅限云端'),
+        ],
+      },
+    ]) {
+      setLocale(locale);
+      const installedShown = shown('installed');
+      for (const status of installedTab) expect(installedShown).toContain(status);
+      const curatedShown = shown('third-party');
+      for (const status of curatedTab) expect(curatedShown).toContain(status);
+    }
   });
 
   it('does not offer marketplace updates for same-id custom installs', () => {

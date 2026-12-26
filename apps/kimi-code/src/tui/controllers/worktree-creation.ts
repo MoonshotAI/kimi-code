@@ -22,6 +22,7 @@ import {
   type WorktreeProgress,
   type WorktreeProgressRow,
 } from '#/tui/components/messages/worktree-progress';
+import { t } from '#/tui/i18n';
 import type { TUIState } from '#/tui/tui-state';
 import type { WorkLocation } from '#/tui/types';
 import { formatErrorMessage } from '#/tui/utils/event-payload';
@@ -344,10 +345,13 @@ function errorOutput(error: unknown): string[] {
 }
 
 function checkFailure(error: unknown): string {
-  const lines = [`error: ${messageOf(error)}`];
+  const lines = [t({ en: `error: ${messageOf(error)}`, zh: `错误：${messageOf(error)}` })];
   if (isKimiError(error) && error.code === ErrorCodes.WORKTREE_ALREADY_EXISTS) {
     lines.push(
-      'To resume its last session, use kimi -r. To start a new session in it, use /worktree.',
+      t({
+        en: 'To resume its last session, use kimi -r. To start a new session in it, use /worktree.',
+        zh: '用 kimi -r 恢复它的上一个会话，或用 /worktree 在其中开始新会话。',
+      }),
     );
   }
   return lines.join('\n');

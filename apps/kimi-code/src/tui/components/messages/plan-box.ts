@@ -5,12 +5,13 @@ import { truncateToWidth, visibleWidth, type Component, type MarkdownTheme } fro
 import chalk from 'chalk';
 
 import { Markdown } from '#/tui/components/markdown/markdown';
+import { t, type LocalizedText } from '#/tui/i18n';
 import { createMarkdownOptions } from '#/tui/utils/markdown-options';
 import { toTerminalHyperlink } from '#/utils/terminal-hyperlink';
 
 const LEFT_MARGIN = 2;
 const SIDE_PADDING = 1;
-const TITLE_PREFIX = ' plan: ';
+const TITLE_PREFIX: LocalizedText = { en: ' plan: ', zh: ' 计划：' };
 const TITLE_SUFFIX = ' ';
 
 export interface PlanBoxOptions {
@@ -82,9 +83,10 @@ export class PlanBoxComponent implements Component {
   }
 
   private buildTitle(horzLen: number): string {
-    const fallback = ' plan ';
+    const label = t({ en: ' plan', zh: ' 计划' });
+    const fallback = `${label} `;
     const statusSuffix = this.buildStatusSuffix();
-    const fallbackWithStatus = ` plan${statusSuffix} `;
+    const fallbackWithStatus = `${label}${statusSuffix} `;
     const budget = Math.max(0, horzLen - 1);
     const fallbackTitle = truncateToWidth(
       visibleWidth(fallbackWithStatus) <= budget ? fallbackWithStatus : fallback,
@@ -98,7 +100,7 @@ export class PlanBoxComponent implements Component {
     const linked = path.isAbsolute(planPath)
       ? toTerminalHyperlink(basename, pathToFileURL(planPath).href)
       : basename;
-    const title = TITLE_PREFIX + linked + statusSuffix + TITLE_SUFFIX;
+    const title = t(TITLE_PREFIX) + linked + statusSuffix + TITLE_SUFFIX;
     if (visibleWidth(title) > budget) return fallbackTitle;
     return title;
   }

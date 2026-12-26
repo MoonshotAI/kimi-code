@@ -262,7 +262,7 @@ describe('scroll speed preference', () => {
 
     showSettingsSelector(host);
     const settings = mounted!;
-    for (let i = 0; i < 7; i++) settings.handleInput('\u001B[B');
+    for (let i = 0; i < 8; i++) settings.handleInput('\u001B[B');
     settings.handleInput('\r');
 
     const picker = mounted!;

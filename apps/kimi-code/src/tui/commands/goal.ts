@@ -1,4 +1,6 @@
-import { ErrorCodes, isKimiError, type PermissionMode } from '@moonshot-ai/kimi-code-sdk/lite';
+import { ErrorCodes, isKimiError } from '@moonshot-ai/kimi-code-sdk/lite';
+
+import { t, type LocalizedText } from '#/tui/i18n';
 
 import {
   GoalStartPermissionPromptComponent,
@@ -29,10 +31,14 @@ import { formatErrorMessage } from '../utils/event-payload';
 import { PERMISSION_MODE_DESCRIPTIONS, PERMISSION_MODE_DISPLAY_NAMES } from '../utils/permission-mode';
 import { isBlockingPromptPending } from '../tui-state';
 import { canRestoreSubmittedInput } from './resolve';
+import { setSessionPermission } from './session-permission';
 import type { SlashCommandHost } from './dispatch';
 
 const MAX_GOAL_OBJECTIVE_LENGTH = 4000;
-const START_NEXT_GOAL_NOW_MESSAGE = 'No active goal. Starting this goal now.';
+const START_NEXT_GOAL_NOW_MESSAGE: LocalizedText = {
+  en: 'No active goal. Starting this goal now.',
+  zh: '没有进行中的目标，直接开始这个目标。',
+};
 
 type GoalCommandHost = Pick<
   SlashCommandHost,
@@ -104,14 +110,20 @@ export function parseGoalCommand(rawArgs: string): ParsedGoalCommand {
     return {
       kind: 'error',
       severity: 'hint',
-      message: 'Provide a goal objective, e.g. `/goal Ship feature X`.',
+      message: t({
+        en: 'Provide a goal objective, e.g. `/goal Ship feature X`.',
+        zh: '请写明目标，例如 `/goal 完成功能 X`。',
+      }),
     };
   }
   if (objective.length > MAX_GOAL_OBJECTIVE_LENGTH) {
     return {
       kind: 'error',
       restoreInput: true,
-      message: `Goal objective is too long (max ${MAX_GOAL_OBJECTIVE_LENGTH} characters). Put long content in a file and reference the file path.`,
+      message: t({
+        en: `Goal objective is too long (max ${MAX_GOAL_OBJECTIVE_LENGTH} characters). Put long content in a file and reference the file path.`,
+        zh: `目标内容太长（最多 ${MAX_GOAL_OBJECTIVE_LENGTH} 个字符）。把长内容放进文件，再引用文件路径。`,
+      }),
     };
   }
   return { kind: 'create', objective, replace };
@@ -159,15 +171,20 @@ function parseNextGoalCommand(tokens: readonly string[]): ParsedGoalCommand {
     return {
       kind: 'error',
       severity: 'hint',
-      message:
-        'Provide an upcoming goal objective, e.g. `/goal next Ship feature X`, or use `/goal next manage`.',
+      message: t({
+        en: 'Provide an upcoming goal objective, e.g. `/goal next Ship feature X`, or use `/goal next manage`.',
+        zh: '请写明后续目标，例如 `/goal next 完成功能 X`，或用 `/goal next manage` 管理。',
+      }),
     };
   }
   if (objective.length > MAX_GOAL_OBJECTIVE_LENGTH) {
     return {
       kind: 'error',
       restoreInput: true,
-      message: `Goal objective is too long (max ${MAX_GOAL_OBJECTIVE_LENGTH} characters). Put long content in a file and reference the file path.`,
+      message: t({
+        en: `Goal objective is too long (max ${MAX_GOAL_OBJECTIVE_LENGTH} characters). Put long content in a file and reference the file path.`,
+        zh: `目标内容太长（最多 ${MAX_GOAL_OBJECTIVE_LENGTH} 个字符）。把长内容放进文件，再引用文件路径。`,
+      }),
     };
   }
   return { kind: 'next-add', objective };
@@ -180,7 +197,10 @@ export function goalObjectiveLengthWarning(text: string): string | undefined {
   if (args.length > 0 && args.charAt(0) !== ' ') return undefined;
   const objective = extractGoalObjective(args);
   if (objective === undefined || objective.length <= MAX_GOAL_OBJECTIVE_LENGTH) return undefined;
-  return `Goal objective is too long (${objective.length}/${MAX_GOAL_OBJECTIVE_LENGTH} characters); put long content in a file and reference the file path.`;
+  return t({
+    en: `Goal objective is too long (${objective.length}/${MAX_GOAL_OBJECTIVE_LENGTH} characters); put long content in a file and reference the file path.`,
+    zh: `目标内容太长（${objective.length}/${MAX_GOAL_OBJECTIVE_LENGTH} 个字符）。把长内容放进文件，再引用文件路径。`,
+  });
 }
 
 function extractGoalObjective(rawArgs: string): string | undefined {
@@ -212,12 +232,17 @@ async function queueNextGoal(
     const { goal } = await session.getGoal();
     hasCurrentGoal = goal !== null;
   } catch (error) {
-    host.showError(`Failed to inspect current goal: ${formatErrorMessage(error)}`);
+    host.showError(
+      t({
+        en: `Failed to inspect current goal: ${formatErrorMessage(error)}`,
+        zh: `读取当前目标失败：${formatErrorMessage(error)}`,
+      }),
+    );
     return;
   }
 
   if (!hasCurrentGoal && !isBusy(host)) {
-    host.showStatus(START_NEXT_GOAL_NOW_MESSAGE);
+    host.showStatus(t(START_NEXT_GOAL_NOW_MESSAGE));
     await createGoal(
       host,
       { kind: 'create', objective: parsed.objective, replace: false },
@@ -240,17 +265,26 @@ async function queueNextGoal(
   host.state.ui.requestRender();
 }
 
+async function loadGoalQueue(host: SlashCommandHost): Promise<GoalQueueSnapshot | undefined> {
+  try {
+    return await readGoalQueue(host.requireSession());
+  } catch (error) {
+    host.showError(
+      t({
+        en: `Failed to load upcoming goals: ${formatErrorMessage(error)}`,
+        zh: `加载后续目标失败：${formatErrorMessage(error)}`,
+      }),
+    );
+    return undefined;
+  }
+}
+
 async function showGoalQueueManager(
   host: SlashCommandHost,
   selectedGoalId?: string,
 ): Promise<void> {
-  let snapshot: GoalQueueSnapshot;
-  try {
-    snapshot = await readGoalQueue(host.requireSession());
-  } catch (error) {
-    host.showError(`Failed to load upcoming goals: ${formatErrorMessage(error)}`);
-    return;
-  }
+  const snapshot = await loadGoalQueue(host);
+  if (snapshot === undefined) return;
 
   host.track('goal_queue_manage');
   host.mountEditorReplacement(
@@ -261,7 +295,12 @@ async function showGoalQueueManager(
         try {
           return await handleGoalQueueManagerAction(host, action);
         } catch (error) {
-          host.showError(`Failed to update upcoming goals: ${formatErrorMessage(error)}`);
+          host.showError(
+            t({
+              en: `Failed to update upcoming goals: ${formatErrorMessage(error)}`,
+              zh: `更新后续目标失败：${formatErrorMessage(error)}`,
+            }),
+          );
           return undefined;
         }
       },
@@ -301,17 +340,12 @@ async function showGoalQueueEditDialog(
   host: SlashCommandHost,
   goalId: string,
 ): Promise<void> {
-  let snapshot: GoalQueueSnapshot;
-  try {
-    snapshot = await readGoalQueue(host.requireSession());
-  } catch (error) {
-    host.showError(`Failed to load upcoming goals: ${formatErrorMessage(error)}`);
-    return;
-  }
+  const snapshot = await loadGoalQueue(host);
+  if (snapshot === undefined) return;
 
   const goal = snapshot.goals.find((item) => item.id === goalId);
   if (goal === undefined) {
-    host.showStatus('Queued goal no longer exists.');
+    host.showStatus(t({ en: 'Queued goal no longer exists.', zh: '这个后续目标已不存在。' }));
     await showGoalQueueManager(host);
     return;
   }
@@ -321,7 +355,12 @@ async function showGoalQueueEditDialog(
       goal,
       onDone: (result) => {
         void handleGoalQueueEditResult(host, result).catch((error: unknown) => {
-          host.showError(`Failed to update upcoming goal: ${formatErrorMessage(error)}`);
+          host.showError(
+            t({
+              en: `Failed to update upcoming goal: ${formatErrorMessage(error)}`,
+              zh: `更新后续目标失败：${formatErrorMessage(error)}`,
+            }),
+          );
         });
       },
     }),
@@ -352,7 +391,7 @@ export async function createGoal(
   options: GoalStartOptions = {},
 ): Promise<boolean> {
   if (host.state.appState.model.trim().length === 0 || host.session === undefined) {
-    host.showError(LLM_NOT_SET_MESSAGE);
+    host.showError(t(LLM_NOT_SET_MESSAGE));
     return false;
   }
 
@@ -376,7 +415,7 @@ function showGoalStartPermissionPrompt(
   const commandText = `/goal ${rawArgs.trim()}`;
   const cancelStart = (): void => {
     host.restoreInputText(commandText);
-    host.showStatus('Goal not started.');
+    host.showStatus(t({ en: 'Goal not started.', zh: '目标未开始。' }));
   };
   syncGoalStartPrompt(host, true);
   host.mountEditorReplacement(
@@ -415,28 +454,22 @@ async function startGoalWithPermission(
   const switched =
     choice !== previousMode && (choice === 'auto' || choice === 'yolo');
   if (switched) {
-    if (!(await setPermissionForGoal(host, choice))) return;
+    if (!(await setSessionPermission(host, choice))) return;
   }
   const started = await startGoal(host, parsed, options);
   if (!started && switched) {
-    await setPermissionForGoal(host, previousMode);
+    await setSessionPermission(host, previousMode);
     return;
   }
   if (switched) {
-    host.showNotice(`Permission mode: ${PERMISSION_MODE_DISPLAY_NAMES[choice]}`);
-    host.showStatus(PERMISSION_MODE_DESCRIPTIONS[choice], 'warning');
+    host.showNotice(
+      t({
+        en: `Permission mode: ${t(PERMISSION_MODE_DISPLAY_NAMES[choice])}`,
+        zh: `权限模式：${t(PERMISSION_MODE_DISPLAY_NAMES[choice])}`,
+      }),
+    );
+    host.showStatus(t(PERMISSION_MODE_DESCRIPTIONS[choice]), 'warning');
   }
-}
-
-async function setPermissionForGoal(host: GoalCommandHost, mode: PermissionMode): Promise<boolean> {
-  try {
-    await host.requireSession().setPermission(mode);
-  } catch (error) {
-    host.showError(`Failed to set permission mode: ${formatErrorMessage(error)}`);
-    return false;
-  }
-  host.setAppState({ permissionMode: mode });
-  return true;
 }
 
 async function startGoal(
@@ -452,7 +485,10 @@ async function startGoal(
   } catch (error) {
     if (isKimiError(error) && error.code === ErrorCodes.GOAL_ALREADY_EXISTS) {
       host.showError(
-        'A goal is already active. Use `/goal replace <objective>` to replace it, or `/goal status` to inspect it.',
+        t({
+          en: 'A goal is already active. Use `/goal replace <objective>` to replace it, or `/goal status` to inspect it.',
+          zh: '已有进行中的目标。用 `/goal replace <目标>` 替换它，或用 `/goal status` 查看。',
+        }),
       );
       return false;
     }
@@ -479,19 +515,24 @@ async function pauseGoal(host: SlashCommandHost): Promise<void> {
     if (isStreaming(host)) await session.cancel();
   } catch (error) {
     if (isKimiError(error) && error.code === ErrorCodes.GOAL_NOT_FOUND) {
-      host.showStatus('No goal to pause.');
+      host.showStatus(t({ en: 'No goal to pause.', zh: '没有可暂停的目标。' }));
       return;
     }
     host.showError(formatErrorMessage(error));
     return;
   }
   host.track('goal_pause');
-  host.showStatus('Goal paused. Use `/goal resume` to continue.');
+  host.showStatus(
+    t({
+      en: 'Goal paused. Use `/goal resume` to continue.',
+      zh: '目标已暂停。运行 `/goal resume` 继续。',
+    }),
+  );
 }
 
 async function resumeGoal(host: SlashCommandHost): Promise<void> {
   if (host.state.appState.model.trim().length === 0 || host.session === undefined) {
-    host.showError(LLM_NOT_SET_MESSAGE);
+    host.showError(t(LLM_NOT_SET_MESSAGE));
     return;
   }
 
@@ -499,7 +540,7 @@ async function resumeGoal(host: SlashCommandHost): Promise<void> {
     await host.requireSession().resumeGoal({ continueIfPaused: true, continueIfBlocked: true });
   } catch (error) {
     if (isKimiError(error) && error.code === ErrorCodes.GOAL_NOT_FOUND) {
-      host.showStatus('No goal to resume.');
+      host.showStatus(t({ en: 'No goal to resume.', zh: '没有可继续的目标。' }));
       return;
     }
     host.showError(formatErrorMessage(error));
@@ -515,21 +556,26 @@ async function cancelGoal(host: SlashCommandHost): Promise<void> {
     if (isStreaming(host)) await session.cancel();
   } catch (error) {
     if (isKimiError(error) && error.code === ErrorCodes.GOAL_NOT_FOUND) {
-      host.showStatus('No goal to cancel.');
+      host.showStatus(t({ en: 'No goal to cancel.', zh: '没有可取消的目标。' }));
       return;
     }
     host.showError(formatErrorMessage(error));
     return;
   }
   host.track('goal_cancel');
-  host.showNotice('Goal cancelled.');
+  host.showNotice(t({ en: 'Goal cancelled.', zh: '目标已取消。' }));
 }
 
 async function showGoalStatus(host: SlashCommandHost): Promise<void> {
   const { goal } = await host.requireSession().getGoal();
   host.track('goal_status', { status: goal?.status ?? 'none' });
   if (goal === null) {
-    host.showStatus('No goal set. Start one with `/goal <objective>`.');
+    host.showStatus(
+      t({
+        en: 'No goal set. Start one with `/goal <objective>`.',
+        zh: '还没有目标。运行 `/goal <目标>` 开始。',
+      }),
+    );
     return;
   }
   host.state.transcriptContainer.addChild(

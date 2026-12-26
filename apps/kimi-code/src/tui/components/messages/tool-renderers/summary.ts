@@ -1,6 +1,7 @@
 import type { Component } from '@moonshot-ai/pi-tui';
 
 import { OUTCOME_GLANCE_SAMPLES, OUTCOME_ROW_INDENT } from '#/tui/constant/rendering';
+import { t } from '#/tui/i18n';
 
 import { parseGlobOutput, parseGrepOutput, searchNoticeOnly } from './grep-output';
 import { parseReadMediaOutput, readMediaSummary } from './media';
@@ -29,7 +30,13 @@ function withGlance(glance: GlanceFn | null): ResultRenderer {
       const parts = glance(toolCall, result);
       if (parts === 'fallback') return renderTruncated(toolCall, result, ctx);
       if (parts !== null) {
-        const tail = parts.moreCount > 0 ? `, +${String(parts.moreCount)} more` : '';
+        const tail =
+          parts.moreCount > 0
+            ? t({
+                en: `, +${String(parts.moreCount)} more`,
+                zh: ` · 还有 ${String(parts.moreCount)} 个`,
+              })
+            : '';
         out.push(
           ctx.expanded
             ? new CardOnly(dimPaddedText(`${parts.samples}${tail}`, 2))

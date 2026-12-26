@@ -1,5 +1,7 @@
 import { type ManagedQuota, type ManagedQuotaEntry } from '@moonshot-ai/kimi-code-account';
 
+import { t } from '#/tui/i18n';
+
 export function formatTokenCount(n: number): string {
   if (!Number.isFinite(n) || n < 0) return '0';
   if (n >= 1024 * 1024) return `${trimDecimal(n / (1024 * 1024))}M`;
@@ -62,9 +64,13 @@ export function quotaUsageRows(quota: ManagedQuota): QuotaUsageRow[] {
     if (entry === undefined) return;
     rows.push({ name, usedRatio: entry.usedRatio, resetAt: entry.resetAt, breakdown });
   };
-  push('5h limit', quota.usages.limit5h);
-  push('Weekly limit', quota.usages.limit7d);
-  push('Monthly limit', quota.usages.monthTotal, monthlyBreakdown(quota));
+  push(t({ en: '5h limit', zh: '5 小时限额' }), quota.usages.limit5h);
+  push(t({ en: 'Weekly limit', zh: '每周限额' }), quota.usages.limit7d);
+  push(
+    t({ en: 'Monthly limit', zh: '每月限额' }),
+    quota.usages.monthTotal,
+    monthlyBreakdown(quota),
+  );
   return rows;
 }
 

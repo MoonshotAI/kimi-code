@@ -25,6 +25,7 @@ import type { TuiConfig } from '#/tui/config';
 import { loadTuiConfig, resolveAnimationFrameRate, resolveTuiMode, TuiConfigParseError } from '#/tui/config';
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
 import { formatWorktreeExit } from '#/tui/controllers/worktree-exit';
+import { DEFAULT_LOCALE, setLocale, t } from '#/tui/i18n';
 import { KimiTUI } from '#/tui/index';
 import { experimentalFeatureMap } from '#/utils/experimental-features';
 import { startupTrace } from '#/utils/startup-trace';
@@ -65,6 +66,7 @@ export async function runShell(
 
   const palette = await getColorPalette(tuiConfig.theme);
   currentTheme.setPalette(palette);
+  setLocale(tuiConfig.language ?? DEFAULT_LOCALE);
 
   const workDir = process.cwd();
   const launchPaths = resolveLaunchPaths(opts, workDir);
@@ -261,14 +263,22 @@ export async function runShell(
     if (worktreeExit !== undefined) {
       process.stderr.write(formatWorktreeExit(worktreeExit).map((line) => `${gutter}${line}\n`).join(''));
     }
-    if (tui.exitError === undefined) process.stdout.write(`${gutter}Bye!\n`);
-    else process.stderr.write(`${tui.exitError}\n`);
+    if (tui.exitError === undefined) {
+      process.stdout.write(`${gutter}${t({ en: 'Bye!', zh: '再见！' })}\n`);
+    } else {
+      process.stderr.write(`${tui.exitError}\n`);
+    }
     const hints: string[] = [];
     if (sessionId !== '' && hasContent) {
-      hints.push(`${gutter}To resume this session: kimi -r ${sessionId}`);
+      const resume = t({
+        en: `To resume this session: kimi -r ${sessionId}`,
+        zh: `恢复本次会话：kimi -r ${sessionId}`,
+      });
+      hints.push(`${gutter}${resume}`);
     }
     if (tui.exitOpenUrl !== undefined) {
-      hints.push(`${gutter}open ${toTerminalHyperlink(tui.exitOpenUrl, tui.exitOpenUrl)}`);
+      const link = toTerminalHyperlink(tui.exitOpenUrl, tui.exitOpenUrl);
+      hints.push(`${gutter}${t({ en: `open ${link}`, zh: `打开 ${link}` })}`);
     }
     if (hints.length > 0) {
       process.stderr.write(`\n${hints.join('\n')}\n`);

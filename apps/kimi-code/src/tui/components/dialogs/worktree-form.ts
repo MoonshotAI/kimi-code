@@ -18,10 +18,12 @@ import {
   type DomComponent,
 } from '@moonshot-ai/pi-tui/dom';
 
+import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 import { printableChar } from '#/tui/utils/printable-key';
 import { isSettlingClick } from '#/tui/utils/terminal-focus';
+import { padEndToWidth } from '#/tui/utils/text-width';
 
 import { DECORATION, indented, multiLine, showText, singleLine } from './dialog-elements';
 import { KeyHints } from './key-hints';
@@ -54,24 +56,34 @@ export interface WorktreeFormOptions {
   readonly onCancel: () => void;
 }
 
-const TITLE = 'New worktree';
-const TEXT_HINT = 'Tab next field · Enter create · Esc cancel';
-const SESSION_HINT = '←→ choose · Tab next field · Enter create · Esc cancel';
-const HELP = 'Leave Name empty for a generated name. Base takes a branch, tag, or commit.';
-const BASE_FIELDS: readonly { readonly id: WorktreeFormField; readonly label: string }[] = [
-  { id: 'name', label: 'Name' },
-  { id: 'base', label: 'Base' },
+const TITLE: LocalizedText = { en: 'New worktree', zh: '新建工作树' };
+const TEXT_HINT: LocalizedText = {
+  en: 'Tab next field · Enter create · Esc cancel',
+  zh: 'Tab 下一项 · Enter 创建 · Esc 取消',
+};
+const SESSION_HINT: LocalizedText = {
+  en: '←→ choose · Tab next field · Enter create · Esc cancel',
+  zh: '←→ 选择 · Tab 下一项 · Enter 创建 · Esc 取消',
+};
+const HELP: LocalizedText = {
+  en: 'Leave Name empty for a generated name. Base takes a branch, tag, or commit.',
+  zh: '名称留空会自动生成。基准可以填分支、标签或提交。',
+};
+const BASE_FIELDS: readonly { readonly id: WorktreeFormField; readonly label: LocalizedText }[] = [
+  { id: 'name', label: { en: 'Name', zh: '名称' } },
+  { id: 'base', label: { en: 'Base', zh: '基准' } },
 ];
-const MOVE_FIELDS: readonly { readonly id: WorktreeFormField; readonly label: string }[] = [
+const MOVE_FIELDS: readonly { readonly id: WorktreeFormField; readonly label: LocalizedText }[] = [
   ...BASE_FIELDS,
-  { id: 'session', label: 'Session' },
+  { id: 'session', label: { en: 'Session', zh: '会话' } },
 ];
-const PLACEHOLDERS: Record<TextFieldId, string> = { name: 'generated', base: 'HEAD' };
+const placeholders = (): Record<TextFieldId, string> => ({
+  name: t({ en: 'generated', zh: '自动生成' }),
+  base: 'HEAD',
+});
 const LABEL_GAP = 2;
-const BASE_LABEL_WIDTH = 4 + LABEL_GAP;
-const MOVE_LABEL_WIDTH = 7 + LABEL_GAP;
-const MOVE_LABEL = 'Move current';
-const NEW_LABEL = 'Start new';
+const MOVE_LABEL: LocalizedText = { en: 'Move current', zh: '移动当前会话' };
+const NEW_LABEL: LocalizedText = { en: 'Start new', zh: '新建会话' };
 const OPTION_GAP = '  ';
 
 function activePillText(label: string): string {
@@ -117,7 +129,7 @@ export class WorktreeFormComponent implements Component, DomComponent, Focusable
   }
 
   private createTextField(id: TextFieldId, text?: string): TextField<DomInput> {
-    const placeholder = PLACEHOLDERS[id];
+    const placeholder = placeholders()[id];
     return new TextField(
       {
         element: () => this.createControl(id, placeholder),
@@ -168,12 +180,15 @@ export class WorktreeFormComponent implements Component, DomComponent, Focusable
     return this.opts.canMoveSession === true;
   }
 
-  private get fields(): readonly { readonly id: WorktreeFormField; readonly label: string }[] {
+  private get fields(): readonly {
+    readonly id: WorktreeFormField;
+    readonly label: LocalizedText;
+  }[] {
     return this.canMove ? MOVE_FIELDS : BASE_FIELDS;
   }
 
   private get labelWidth(): number {
-    return this.canMove ? MOVE_LABEL_WIDTH : BASE_LABEL_WIDTH;
+    return Math.max(...this.fields.map(({ label }) => visibleWidth(t(label)))) + LABEL_GAP;
   }
 
   showError(message: string, field?: WorktreeFormField): void {
@@ -277,15 +292,15 @@ export class WorktreeFormComponent implements Component, DomComponent, Focusable
       paddingLeft: 1,
       paddingRight: 1,
     });
-    const nameRow = this.buildTextRowDom('name', 'Name');
-    const baseRow = this.buildTextRowDom('base', 'Base');
+    const nameRow = this.buildTextRowDom('name', t({ en: 'Name', zh: '名称' }));
+    const baseRow = this.buildTextRowDom('base', t({ en: 'Base', zh: '基准' }));
     const sessionRow = this.canMove ? this.buildSessionRowDom() : undefined;
     card.append(nameRow.row, baseRow.row, ...(sessionRow === undefined ? [] : [sessionRow.row]));
 
     const cardWrap = new Box();
     cardWrap.append(
       card,
-      singleLine(` ${TITLE} `, {
+      singleLine(` ${t(TITLE)} `, {
         position: 'absolute',
         top: 0,
         left: 2,
@@ -335,7 +350,7 @@ export class WorktreeFormComponent implements Component, DomComponent, Focusable
     readonly label: TextBlock;
     readonly syncHover: () => void;
   } {
-    const label = singleLine(labelText.padEnd(this.labelWidth - LABEL_GAP), {
+    const label = singleLine(padEndToWidth(labelText, this.labelWidth - LABEL_GAP), {
       flexShrink: 0,
       userSelect: 'none',
     });
@@ -362,7 +377,7 @@ export class WorktreeFormComponent implements Component, DomComponent, Focusable
     const row = new Box();
     row.style.flexDirection = 'row';
     row.focusable = true;
-    const label = singleLine('Session'.padEnd(this.labelWidth), {
+    const label = singleLine(padEndToWidth(t({ en: 'Session', zh: '会话' }), this.labelWidth), {
       flexShrink: 0,
       userSelect: 'none',
     });
@@ -455,12 +470,12 @@ export class WorktreeFormComponent implements Component, DomComponent, Focusable
       const rowActive = this.field === 'session';
       styleLabel(dom.sessionLabel, rowActive);
       dom.syncSessionHover?.();
-      this.stylePillDom(dom.movePill, 'move', MOVE_LABEL, rowActive);
-      this.stylePillDom(dom.newPill, 'new', NEW_LABEL, rowActive);
+      this.stylePillDom(dom.movePill, 'move', t(MOVE_LABEL), rowActive);
+      this.stylePillDom(dom.newPill, 'new', t(NEW_LABEL), rowActive);
     }
 
-    dom.hint.text = this.field === 'session' ? SESSION_HINT : TEXT_HINT;
-    showText(dom.status, this.error ?? HELP);
+    dom.hint.text = t(this.field === 'session' ? SESSION_HINT : TEXT_HINT);
+    showText(dom.status, this.error ?? t(HELP));
     dom.status.style.color = themeColor(this.error === undefined ? 'textMuted' : 'error');
 
     const focusTargets: { readonly element: Box | DomInput; readonly active: boolean }[] = [
@@ -491,12 +506,13 @@ export class WorktreeFormComponent implements Component, DomComponent, Focusable
   render(width: number): string[] {
     const border = (text: string): string => currentTheme.fg('primary', text);
     const innerWidth = Math.max(1, width - 4);
-    const titleText = `─ ${TITLE} `;
-    const hint = this.field === 'session' ? SESSION_HINT : TEXT_HINT;
+    const title = t(TITLE);
+    const titleText = `─ ${title} `;
+    const hint = t(this.field === 'session' ? SESSION_HINT : TEXT_HINT);
     const lines = [
       border('╭') +
         border('─ ') +
-        currentTheme.boldFg('primary', TITLE) +
+        currentTheme.boldFg('primary', title) +
         ' ' +
         border('─'.repeat(Math.max(0, width - 2 - visibleWidth(titleText))) + '╮'),
       ...this.fields.map((field) => {
@@ -505,7 +521,9 @@ export class WorktreeFormComponent implements Component, DomComponent, Focusable
       }),
       border(`╰${'─'.repeat(Math.max(0, width - 2))}╯`),
       currentTheme.fg('textMuted', ` ${hint}`),
-      this.error === undefined ? currentTheme.fg('textMuted', ` ${HELP}`) : currentTheme.fg('error', ` ${this.error}`),
+      this.error === undefined
+        ? currentTheme.fg('textMuted', ` ${t(HELP)}`)
+        : currentTheme.fg('error', ` ${this.error}`),
     ];
     return lines.map((line) => truncateToWidth(line, width));
   }
@@ -524,19 +542,22 @@ export class WorktreeFormComponent implements Component, DomComponent, Focusable
 
   private sessionOptionAt(x: number): WorktreeSessionAction | undefined {
     const start = 2 + this.labelWidth;
-    const moveText = this.sessionAction === 'move' ? activePillText(MOVE_LABEL) : MOVE_LABEL;
-    const newText = this.sessionAction === 'new' ? activePillText(NEW_LABEL) : NEW_LABEL;
-    const moveEnd = start + moveText.length;
+    const moveText = this.sessionAction === 'move' ? activePillText(t(MOVE_LABEL)) : t(MOVE_LABEL);
+    const newText = this.sessionAction === 'new' ? activePillText(t(NEW_LABEL)) : t(NEW_LABEL);
+    const moveEnd = start + visibleWidth(moveText);
     const newStart = moveEnd + OPTION_GAP.length;
-    const newEnd = newStart + newText.length;
+    const newEnd = newStart + visibleWidth(newText);
     if (x >= start && x < moveEnd) return 'move';
     if (x >= newStart && x < newEnd) return 'new';
     return undefined;
   }
 
-  private renderField(field: { readonly id: WorktreeFormField; readonly label: string }, width: number): string {
+  private renderField(
+    field: { readonly id: WorktreeFormField; readonly label: LocalizedText },
+    width: number,
+  ): string {
     const active = this.field === field.id;
-    const padded = field.label.padEnd(this.labelWidth);
+    const padded = padEndToWidth(t(field.label), this.labelWidth);
     const label = active ? currentTheme.boldFg('accent', padded) : currentTheme.fg('textDim', padded);
     if (field.id === 'session') return label + this.renderSessionOptions(active);
     const input = this.texts[field.id].legacy();
@@ -547,7 +568,7 @@ export class WorktreeFormComponent implements Component, DomComponent, Focusable
     return (
       label +
       (value === ''
-        ? currentTheme.fg('textMuted', PLACEHOLDERS[field.id])
+        ? currentTheme.fg('textMuted', placeholders()[field.id])
         : currentTheme.fg('text', truncateToWidth(value, valueWidth, '…')))
     );
   }
@@ -558,7 +579,7 @@ export class WorktreeFormComponent implements Component, DomComponent, Focusable
       const pill = activePillText(text);
       return rowActive ? currentTheme.boldFg('accent', pill) : currentTheme.fg('text', pill);
     };
-    return `${renderChoice('move', MOVE_LABEL)}${OPTION_GAP}${renderChoice('new', NEW_LABEL)}`;
+    return `${renderChoice('move', t(MOVE_LABEL))}${OPTION_GAP}${renderChoice('new', t(NEW_LABEL))}`;
   }
 
   private selectTarget(field: WorktreeFormField, choice: WorktreeSessionAction | undefined): boolean {
