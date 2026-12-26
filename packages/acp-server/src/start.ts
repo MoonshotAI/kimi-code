@@ -47,13 +47,14 @@ import { createKlient } from '@moonshot-ai/klient/memory';
 import { acpClientFromContext } from './acp-client';
 import { AcpConnection, AcpHostFileSystem, IAcpConnection } from './acp-fs';
 import { AcpEnvironmentOverlay } from './acp-terminal';
+import { engineChoices } from './engine-choices';
 import { log } from './log';
 import { DEFAULT_MODE_ID } from './modes';
 import { AcpServer, type AcpServerOptions, createAcpAgentApp } from './server';
 
 const ACP_CLIENT_KIND = 'acp' satisfies ClientKind;
 
-export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode' | 'resolvePolicyWarnings' | 'resolveTodos' | 'resolveMainAgentBus' | 'resolveMediaStore' | 'resolveTranscript' | 'closeOutdatedSession'> {
+export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode' | 'resolvePolicyWarnings' | 'resolveTodos' | 'resolveMainAgentBus' | 'resolveMediaStore' | 'resolveTranscript' | 'closeOutdatedSession' | 'engineChoices'> {
   readonly homeDir?: string;
   readonly configPath?: string;
   readonly input?: NodeJS.ReadableStream;
@@ -136,6 +137,7 @@ export async function runAcpServerWithStream(
     terminalAuthLegacyCommand: opts.terminalAuthLegacyCommand,
     slashCommands: opts.slashCommands,
     agentProfile: opts.agentProfile,
+    engineChoices: engineChoices(core),
     resolveSessionMode: (sessionId) => {
       const session = getLiveSessionById(core.accessor, sessionId);
       const main = session?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);

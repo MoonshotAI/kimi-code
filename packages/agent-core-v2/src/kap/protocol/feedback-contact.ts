@@ -1,13 +1,10 @@
 import { z } from 'zod';
 
+import { limitUtf16Length } from './primitives';
+
 export const FEEDBACK_CONTACT_MAX_LENGTH = 254;
 
-export const feedbackContactSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(FEEDBACK_CONTACT_MAX_LENGTH)
-  .pipe(z.email());
+export const feedbackContactSchema = limitUtf16Length(z.string().trim().min(1), FEEDBACK_CONTACT_MAX_LENGTH).pipe(z.email());
 
 export type FeedbackContactParseResult =
   | { readonly ok: true; readonly value?: string }

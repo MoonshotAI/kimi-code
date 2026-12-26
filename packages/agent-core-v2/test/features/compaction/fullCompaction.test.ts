@@ -2456,6 +2456,32 @@ describe('FullCompaction', () => {
     await ctx.expectResumeMatches();
   });
 
+  it('compacts and answers after a switch to a Kimi model whose window is too small for the conversation', async () => {
+    model().lane('compaction').script(
+      httpError(401, { message: 'k3-256k supports only 256K context.' }),
+      say('Summary after the switch.'),
+    );
+    model().script(say('Answer after the switch.'));
+    const ctx = await openTestAgent({ model: model() });
+    ctx.configure({
+      provider: { type: 'kimi', apiKey: 'test-key', baseUrl: 'https://api.example/v1', model: 'k3-256k' },
+      modelCapabilities: { ...CATALOGUED_MODEL_CAPABILITIES, maxContextSize: 262_144 },
+    });
+    ctx.appendExchange(1, 'one', `first ${'a'.repeat(400_000)}`, 100_000);
+    ctx.appendExchange(2, 'two', `second ${'b'.repeat(400_000)}`, 200_000);
+    ctx.appendExchange(3, 'three', `third ${'c'.repeat(400_000)}`, 321_792);
+
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Continue.' }] });
+    const events = await ctx.untilTurnEnd();
+
+    expect(events).toContainEqual(
+      expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }),
+    );
+    expect(countEvents(events, 'compaction.completed')).toBe(1);
+    const [rejected, retried] = model().requests('compaction').map((request) => request.view.messages.length);
+    expect(retried).toBeLessThan(rejected!);
+  });
+
   it('cancels when the compacted prefix changes before completion', async () => {
     const ctx = await openTestAgent({ model: model() });
     ctx.configure({

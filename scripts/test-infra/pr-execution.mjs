@@ -5,10 +5,11 @@ import { readCaseCatalog } from '../e2e-catalog.mjs';
 import { readResults } from '../e2e-nightly-notify.mjs';
 import { checkExecution, executionMarkdown } from './integrity.mjs';
 
+const WEBKIT_REPORT = 'e2e-results-webkit';
 const unavailable = '### PR E2E · 证据不足\n\n无法核实本次运行的目录或分片计划。应跑和实跑数量未知。\n';
 
 export function prSummary({ run, catalog: listed, results, downloaded, upstreamFailed, windowsSkipped }) {
-  const catalog = windowsSkipped && listed ? { ...listed, reports: listed.reports?.filter(report => report.platform !== 'win32') } : listed;
+  const catalog = listed && { ...listed, reports: listed.reports?.filter(({ source, platform }) => source !== WEBKIT_REPORT && !(windowsSkipped && platform === 'win32')) };
   if (!catalog || catalog.runId !== String(run.id) || catalog.commit !== run.sha || !catalog.cases.length) return unavailable;
   const reports = results.filter(result => !result.unreadable);
   const audit = checkExecution({ run, results: reports }, catalog);

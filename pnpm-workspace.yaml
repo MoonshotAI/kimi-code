@@ -9,15 +9,15 @@ packages:
   - docs
 
 catalog:
-  zod: 4.3.6
+  zod: 4.6.7
 
 overrides:
   "kimi-code>@tailwindcss/vite": "4.1.18"
   "kimi-code>tailwindcss": "4.1.18"
   "ssh2@1.17.0>cpu-features": "-"
   "ssh2@1.17.0>nan": "-"
-  # Unify zod to a single copy: engine packages split zod across 4.3.6 (via
-  # catalog) and 4.4.3 (via ^4.3.6), and the mixed $ZodType surfaces as type
+  # Unify zod to a single copy: a dependency's own zod range can resolve to
+  # another version than the catalog, and the mixed $ZodType surfaces as type
   # errors in kimi-code-app's typecheck, which resolves engine sources via
   # workspace:^ exports.
   "zod": "catalog:"

@@ -2,6 +2,7 @@ import { chromium } from '@playwright/test';
 import { expect, it } from 'vitest';
 
 import { switchTo } from './browser';
+import { codingVisible } from './coding-view';
 import { compare, orders } from './compare';
 import { typeFollowUp } from './continue';
 import { observe, typeDraft } from './sampling';
@@ -76,6 +77,66 @@ it('counts the blocking card and waits for a usable send button even with an edi
     expect(echoed).toBeGreaterThanOrEqual(key);
     expect(performance.now() - key).toBeGreaterThanOrEqual(290);
     expect(await page.getByRole('combobox').innerText()).toBe('check the file');
+  } finally {
+    await browser.close();
+  }
+});
+
+it('requires both changed lines to be readable together in the open panel', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    const lines = { previous: 'Price before', changed: 'Price after' };
+    const removed = '<div class="hl-row"><span class="hl-sign">-</span><span class="hl-text">Price before</span></div>';
+    const added = '<div class="hl-row"><span class="hl-sign">+</span><span class="hl-text">Price after</span></div>';
+    await page.setContent(`<div data-panel-content>${removed}</div><div data-panel-content>${added}</div>`);
+    expect(await page.evaluate(codingVisible, lines)).toBe(false);
+    await page.setContent(`<div data-panel-content>${removed}${added}</div><div id="cover" style="position:fixed;inset:0"></div>`);
+    expect(await page.evaluate(codingVisible, lines)).toBe(false);
+    await page.locator('#cover').evaluate(el => el.remove());
+    const panel = page.locator('[data-panel-content]');
+    await panel.evaluate(el => { el.style.opacity = '0.1'; });
+    expect(await page.evaluate(codingVisible, lines)).toBe(false);
+    await panel.evaluate(el => { el.style.opacity = '1'; });
+    expect(await page.evaluate(codingVisible, { previous: lines.changed, changed: lines.previous })).toBe(false);
+    expect(await page.evaluate(codingVisible, lines)).toBe(true);
+    await page.locator('.hl-text').last().evaluate(el => { el.innerHTML = 'Price <span hidden>after</span>'; });
+    expect(await page.evaluate(codingVisible, lines)).toBe(false);
+    await page.locator('.hl-text').last().evaluate(el => {
+      el.textContent = 'Price after';
+      el.style.cssText = 'display:inline-block;width:10px;overflow:hidden;white-space:nowrap';
+    });
+    expect(await page.evaluate(codingVisible, lines)).toBe(false);
+  } finally {
+    await browser.close();
+  }
+});
+
+it('does not time a hidden first message or a different command as ready for review', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    const prompt = 'Check the change.';
+    const command = 'sh check.sh';
+    await page.setContent(`
+      <div class="chat-scroll"><div class="u-text" style="opacity:0">${prompt}</div></div>
+      <div class="appr"><div class="shell-cmd">$ bash check.sh --force</div><button class="amain">Approve</button></div>`);
+    expect(await page.evaluate(codingVisible, { prompt })).toBe(false);
+    expect(await page.evaluate(codingVisible, { command })).toBe(false);
+    await page.evaluate(command => {
+      document.querySelector<HTMLElement>('.u-text')!.style.opacity = '1';
+      document.querySelector<HTMLElement>('.appr')!.style.opacity = '0';
+      document.querySelector('.shell-cmd')!.textContent = '$ ' + command;
+    }, command);
+    expect(await page.evaluate(codingVisible, { prompt })).toBe(true);
+    expect(await page.evaluate(codingVisible, { command })).toBe(false);
+    await page.evaluate(() => {
+      document.querySelector<HTMLElement>('.appr')!.style.opacity = '1';
+      document.querySelector('button')!.disabled = true;
+    });
+    expect(await page.evaluate(codingVisible, { command })).toBe(false);
+    await page.locator('button').evaluate(el => { (el as HTMLButtonElement).disabled = false; });
+    expect(await page.evaluate(codingVisible, { command })).toBe(true);
   } finally {
     await browser.close();
   }

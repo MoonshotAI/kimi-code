@@ -2,6 +2,7 @@
 import { original } from 'immer';
 import { z } from 'zod';
 
+import { allowMissing } from '#/_base/utils/allowMissing';
 import { AgentEvent2 } from '#/app/event/event2';
 import { defineState } from '#/state/state';
 
@@ -13,7 +14,7 @@ const toolsRegisterUserToolSchema = z.object({
   agentId: z.string(),
   name: z.string(),
   description: z.string(),
-  parameters: z.custom<UserToolRegistration['parameters']>(),
+  parameters: allowMissing(z.custom<UserToolRegistration['parameters']>()),
   disclosure: z.custom<UserToolRegistration['disclosure']>().optional(),
 });
 

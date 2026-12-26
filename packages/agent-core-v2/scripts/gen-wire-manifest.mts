@@ -715,6 +715,8 @@ function friendlyZodExpr(expr: string, ownerFile: string, depth = 0): Sketch {
       }
     }
   }
+  const wrapped = /^allowMissing\((.+)\)$/.exec(text);
+  if (wrapped?.[1] !== undefined) return friendlyZodExpr(wrapped[1], ownerFile, depth);
   const stringLiteral = /^'([^']*)'$/.exec(text);
   if (stringLiteral?.[1] !== undefined) return tsQuote(stringLiteral[1]);
   const custom = /^z\.custom<(.+)>\(\)$/.exec(text);

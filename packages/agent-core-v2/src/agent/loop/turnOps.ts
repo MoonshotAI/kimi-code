@@ -1,6 +1,7 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { z } from 'zod';
 
+import { allowMissing } from '#/_base/utils/allowMissing';
 import { isUserCancellation } from '#/_base/utils/abort';
 import type { KimiErrorPayload } from '#/_base/errors/serialize';
 import {
@@ -23,7 +24,7 @@ import type { TurnEndReason, TurnInterruptReason } from './turnEvents';
 const settledToolSchema = z.object({
   name: z.string(),
   description: z.string(),
-  parameters: z.custom<Record<string, unknown>>(),
+  parameters: allowMissing(z.custom<Record<string, unknown>>()),
   deferred: z.literal(true).optional(),
 });
 
@@ -56,8 +57,8 @@ export interface TurnModelState {
 
 const turnPromptSchema = z.object({
   agentId: z.string(),
-  input: z.custom<readonly ContentPart[]>(),
-  origin: z.custom<PromptOrigin>(),
+  input: allowMissing(z.custom<readonly ContentPart[]>()),
+  origin: allowMissing(z.custom<PromptOrigin>()),
   promptId: z.string().optional(),
   turnId: z.number().optional(),
   trigger: z.enum(['normal', 'notify', 'continue']).optional(),
@@ -79,8 +80,8 @@ export interface TurnPrompt {
 
 const turnSteerSchema = z.object({
   agentId: z.string(),
-  input: z.custom<readonly ContentPart[]>(),
-  origin: z.custom<PromptOrigin>(),
+  input: allowMissing(z.custom<readonly ContentPart[]>()),
+  origin: allowMissing(z.custom<PromptOrigin>()),
   messageId: z.string().optional(),
   promptIds: z.array(z.string()).optional(),
   turnId: z.number().optional(),
