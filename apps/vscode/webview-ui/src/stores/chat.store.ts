@@ -106,6 +106,7 @@ export interface ChatState {
   sendMessage: (text: string) => void;
   retryLastMessage: () => void;
   processEvent: (event: UIStreamEvent) => void;
+  processEvents: (events: UIStreamEvent[]) => void;
   loadSession: (sessionId: string, events: UIStreamEvent[]) => Promise<void>;
   startNewConversation: () => Promise<void>;
   abort: () => void;
@@ -278,26 +279,35 @@ export const useChatStore = create<ChatState>((set, get) => ({
     doSend(get(), pendingInput.content, pendingInput.model);
   },
 
-  processEvent: (event) => {
-    if (event.type === "error" && "terminal" in event && event.terminal === false) {
-      clearHandshakeTimer();
-      toast.warning(event.message);
-      return;
-    }
-    if (event.type === "TurnBegin" || event.type === "StepBegin" || event.type === "ContentPart") {
-      clearHandshakeTimer();
-      set({ handshakeReceived: true });
-    } else if (event.type === "stream_complete" || event.type === "error") {
+  processEvent: (event) => get().processEvents([event]),
+
+  processEvents: (received) => {
+    const events = received.filter((event) => {
+      if (event.type === "error" && "terminal" in event && event.terminal === false) {
+        clearHandshakeTimer();
+        toast.warning(event.message);
+        return false;
+      }
+      return true;
+    });
+    const receivedReply = events.some((event) => event.type === "TurnBegin" || event.type === "StepBegin" || event.type === "ContentPart");
+    const receivedEnd = events.some((event) => event.type === "stream_complete" || event.type === "error");
+    if (receivedReply || receivedEnd) {
       clearHandshakeTimer();
     }
 
     set(
       produce((draft: ChatState) => {
-        processEvent(draft, event);
+        if (receivedReply) {
+          draft.handshakeReceived = true;
+        }
+        for (const event of events) {
+          processEvent(draft, event);
+        }
       }),
     );
 
-    if (event.type === "stream_complete" || event.type === "error") {
+    if (receivedEnd) {
       const { queue, isStreaming: stillStreaming } = get();
       if (!stillStreaming && queue.length > 0) {
         setTimeout(() => get().sendNextQueued(), 50);
