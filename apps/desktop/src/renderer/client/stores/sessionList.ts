@@ -58,6 +58,8 @@ export interface FiredSessionGroupPage {
   input: { groupPageSize: number; hasPrompt: true };
   serial: number;
   signal: AbortSignal;
+  eventCountsAtRequest: ReadonlyMap<string, number>;
+  emptyListCursors: SessionGroupsMapping['cursors'] | undefined;
 }
 
 export function withFallbackSessionTitle(s: AppSession): AppSession {
@@ -607,7 +609,16 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
           };
         },
       );
-    return { firstPage, input, serial, signal };
+    return {
+      firstPage,
+      input,
+      serial,
+      signal,
+      eventCountsAtRequest: new Map(connectionStore().eventCountBySession),
+      emptyListCursors: sessionsStore().sessions.length === 0
+        ? { ...workspacesStore().sessionsCursorByWorkspace }
+        : undefined,
+    };
   }
 
   async function drainRemainingSessionGroups(
@@ -667,7 +678,12 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     }
   }
 
-  async function hydrateLiveSession(sessionId: string, options?: ReadRequestOptions, onError?: (error: unknown) => void): Promise<void> {
+  async function hydrateLiveSession(
+    sessionId: string,
+    options?: ReadRequestOptions,
+    onError?: (error: unknown) => void,
+    missedEvents = false,
+  ): Promise<void> {
     if (archivedTombstoneIds.has(sessionId) || deletedTombstoneIds.has(sessionId)) return;
     hydrationControllers.get(sessionId)?.abort();
     const controller = new AbortController();
@@ -679,13 +695,14 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     ]);
     const startEventCount = connectionStore().sessionEventCount(sessionId);
     const startedRestoredAt = restoredAt(sessionId);
+    const before = sessionsStore().sessions.find((s) => s.id === sessionId);
     try {
       signal.throwIfAborted();
-      const fresh = await getClientApi().getSession(sessionId, {
+      const fresh = withFallbackSessionTitle(await getClientApi().getSession(sessionId, {
         background: sessionId !== sessionsStore().activeSessionId,
         ...options,
         signal,
-      });
+      }));
       if (signal.aborted || hydrationControllers.get(sessionId) !== controller) return;
       if (archivedTombstoneIds.has(sessionId) || deletedTombstoneIds.has(sessionId)) return;
       if (restoredAt(sessionId) !== startedRestoredAt) return;
@@ -696,6 +713,11 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
         mainTurnActive: fresh.mainTurnActive ?? s.mainTurnActive,
         pendingInteraction: fresh.pendingInteraction ?? s.pendingInteraction,
         lastTurnReason: fresh.lastTurnReason ?? s.lastTurnReason,
+        ...(missedEvents ? {
+          title: s.title === before?.title ? fresh.title : s.title,
+          lastPrompt: s.lastPrompt === before?.lastPrompt ? fresh.lastPrompt ?? s.lastPrompt : s.lastPrompt,
+          updatedAt: fresh.updatedAt > s.updatedAt ? fresh.updatedAt : s.updatedAt,
+        } : {}),
       }));
     } catch (error) {
       onError?.(error);
@@ -703,6 +725,22 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     } finally {
       if (hydrationControllers.get(sessionId) === controller) hydrationControllers.delete(sessionId);
     }
+  }
+
+  function keepNewerPaging(
+    mapped: SessionGroupsMapping,
+    emptyListCursors: SessionGroupsMapping['cursors'] | undefined,
+  ): SessionGroupsMapping {
+    if (emptyListCursors === undefined) return mapped;
+    const kept = { ...mapped, hasMore: { ...mapped.hasMore }, cursors: { ...mapped.cursors } };
+    const { workspaces, sessionsHasMoreByWorkspace, sessionsCursorByWorkspace } = workspacesStore();
+    for (const { id } of workspaces) {
+      const cursor = sessionsCursorByWorkspace[id];
+      if (cursor === emptyListCursors[id]) continue;
+      kept.cursors[id] = cursor;
+      kept.hasMore[id] = sessionsHasMoreByWorkspace[id] ?? true;
+    }
+    return kept;
   }
 
   async function loadInitialSessionsByWorkspace(
@@ -729,7 +767,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     }
     const complete = firstPage.nextPageToken === null;
     const mapped = mapSessionGroups(firstPage.groups, complete);
-    workspacesStore().commitSessionGroupPagination(mapped);
+    workspacesStore().commitSessionGroupPagination(keepNewerPaging(mapped, fired.emptyListCursors));
     sessionsFullyLoaded.value = false;
     pendingLiveHydrateIds.push(...mapped.liveIds);
     const followupOptions = backgroundReadOptions({ signal: fired.signal });
