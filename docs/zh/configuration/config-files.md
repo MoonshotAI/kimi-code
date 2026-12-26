@@ -25,7 +25,7 @@ TOML 字段名一律用下划线（snake_case），如 `default_model`、`max_co
 以下示例覆盖最常用的配置项，可直接复制后按需修改：
 
 ```toml
-default_model = "kimi-code/k3"
+default_model = "kimi-code/k3.1-pro"
 default_permission_mode = "manual"
 default_plan_mode = false
 merge_all_available_skills = true
@@ -36,14 +36,14 @@ type = "kimi"
 base_url = "https://api.kimi.com/coding/v1"
 api_key = ""
 
-[models."kimi-code/k3"]
+[models."kimi-code/k3.1-pro"]
 provider = "managed:kimi-code"
-model = "k3"
-max_context_size = 1048576
+model = "k3.1-pro"
+max_context_size = 1048576 # 1M 上下文需要 Pro 及以上档位（老套餐为 Allegretto 及以上）。
 capabilities = [ "thinking", "always_thinking", "image_in", "video_in", "tool_use" ]
-display_name = "K3"
+display_name = "K3.1 Pro"
 support_efforts = [ "low", "high", "max" ]
-default_effort = "max"
+default_effort = "high"
 
 [models."kimi-code/kimi-for-coding"]
 provider = "managed:kimi-code"
@@ -302,10 +302,10 @@ rule = "检索、阅读、总结与简单修改优先使用轻量模型；复杂
 ```toml
 [secondary_model.models]
 "kimi-code/kimi-for-coding-highspeed" = "日常检索与小改动。"
-"kimi-code/k3" = { description = "最难的子任务，固定使用 max 档位。", effort = "max" }
+"kimi-code/k3.1-pro" = { description = "最难的子任务，固定使用 max 档位。", effort = "max" }
 ```
 
-条目的 `effort` 必须是该模型 `support_efforts` 列表中的值（对于可关闭 Thinking 的模型也可以是 `off`）；`managed:kimi-code` 下目前只有 k3 系列声明了 `support_efforts`。派生绑定到 `effort` 不受支持的条目时会报错并指明对应别名，池中其他条目不受影响。
+条目的 `effort` 应从模型的 `support_efforts` 列表中选择。允许关闭 Thinking 的模型还可以使用 `off`。K3.1 Pro 必须开启 Thinking，支持 `low`、`high`（默认）和 `max`。派生绑定到 `effort` 不受支持的条目时会报错并指明对应别名，池中其他条目不受影响。
 
 如果希望把某个档位封装成独立别名、供 main agent 和 subagent 共用，也可以为同一底层模型注册一个「变体」条目，让 main agent 选别名时同时选定档位：
 
@@ -313,20 +313,21 @@ rule = "检索、阅读、总结与简单修改优先使用轻量模型；复杂
 2. 把原别名和变体别名都放进模型池。
 
 ```toml
-# "kimi-code/k3" 由 /login 提供（默认 high 档）；这里为同一模型注册一个 max 档位变体
-[models.k3-max]
+# /login 提供的 "kimi-code/k3.1-pro" 默认使用 high 档位。
+# 这里为同一模型注册一个 max 档位变体。
+[models."k3.1-pro-max"]
 provider = "managed:kimi-code"
-model = "k3"
-max_context_size = 1048576
+model = "k3.1-pro"
+max_context_size = 1048576 # 按你的套餐复制 "kimi-code/k3.1-pro" 条目中的值。
 capabilities = [ "thinking", "always_thinking", "image_in", "video_in", "tool_use" ]
 support_efforts = [ "low", "high", "max" ]
 
-[models.k3-max.overrides]
+[models."k3.1-pro-max".overrides]
 default_effort = "max"
 
 [secondary_model.models]
-"kimi-code/k3" = "默认 high 档位。适合大多数实现、分析和多轮交互任务。"
-k3-max = "同一模型的 max Thinking 档位。适合最难的子任务。"
+"kimi-code/k3.1-pro" = "默认 high 档位。适合大多数实现、分析和多轮交互任务。"
+"k3.1-pro-max" = "同一模型的 max Thinking 档位。适合最难的子任务。"
 ```
 
 变体有两个前提：

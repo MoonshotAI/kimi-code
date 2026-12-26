@@ -25,7 +25,7 @@ If a section fails validation, for example `rules` under `[permission]` is a str
 The following example covers the most commonly used configuration fields. You can copy it and adjust as needed:
 
 ```toml
-default_model = "kimi-code/k3"
+default_model = "kimi-code/k3.1-pro"
 default_permission_mode = "manual"
 default_plan_mode = false
 merge_all_available_skills = true
@@ -36,14 +36,14 @@ type = "kimi"
 base_url = "https://api.kimi.com/coding/v1"
 api_key = ""
 
-[models."kimi-code/k3"]
+[models."kimi-code/k3.1-pro"]
 provider = "managed:kimi-code"
-model = "k3"
-max_context_size = 1048576
+model = "k3.1-pro"
+max_context_size = 1048576 # 1M requires Pro or higher (Allegretto or higher on legacy plans).
 capabilities = [ "thinking", "always_thinking", "image_in", "video_in", "tool_use" ]
-display_name = "K3"
+display_name = "K3.1 Pro"
 support_efforts = [ "low", "high", "max" ]
-default_effort = "max"
+default_effort = "high"
 
 [models."kimi-code/kimi-for-coding"]
 provider = "managed:kimi-code"
@@ -302,10 +302,10 @@ Write a pool entry as a `{ description, effort }` inline table to pin a thinking
 ```toml
 [secondary_model.models]
 "kimi-code/kimi-for-coding-highspeed" = "Everyday search and small edits."
-"kimi-code/k3" = { description = "Hardest subtasks, pinned to max effort.", effort = "max" }
+"kimi-code/k3.1-pro" = { description = "Hardest subtasks, pinned to max effort.", effort = "max" }
 ```
 
-An entry's `effort` must be one of the model's `support_efforts` (or `off` for models whose Thinking can be disabled); under `managed:kimi-code`, only the k3 family currently declares `support_efforts`. A spawn that binds an entry with an unsupported `effort` fails with an error naming the alias; the other pool entries are unaffected.
+Choose an `effort` from the model's `support_efforts` list. You can also use `off` if the model allows disabling Thinking. K3.1 Pro requires Thinking and supports `low`, `high` (default), and `max`. A spawn that binds an entry with an unsupported `effort` fails with an error naming the alias; the other pool entries are unaffected.
 
 If you want to package an effort level as a standalone alias shared by both the main agent and subagents, you can still register a "variant" entry for the same underlying model, so the main agent picks the thinking level together with the alias:
 
@@ -313,21 +313,21 @@ If you want to package an effort level as a standalone alias shared by both the 
 2. List both the original alias and the variant alias in the pool.
 
 ```toml
-# "kimi-code/k3" is provisioned by /login (default: high); this registers
-# a max-effort variant of the same model
-[models.k3-max]
+# /login provides "kimi-code/k3.1-pro" with high effort by default.
+# Register a max-effort variant of the same model.
+[models."k3.1-pro-max"]
 provider = "managed:kimi-code"
-model = "k3"
-max_context_size = 1048576
+model = "k3.1-pro"
+max_context_size = 1048576 # Copy the value from "kimi-code/k3.1-pro" for your plan.
 capabilities = [ "thinking", "always_thinking", "image_in", "video_in", "tool_use" ]
 support_efforts = [ "low", "high", "max" ]
 
-[models.k3-max.overrides]
+[models."k3.1-pro-max".overrides]
 default_effort = "max"
 
 [secondary_model.models]
-"kimi-code/k3" = "Default high effort. Good for most implementation, analysis, and multi-turn interaction tasks."
-k3-max = "The same model at max thinking effort. Good for the hardest subtasks."
+"kimi-code/k3.1-pro" = "Default high effort. Good for most implementation, analysis, and multi-turn interaction tasks."
+"k3.1-pro-max" = "The same model at max thinking effort. Good for the hardest subtasks."
 ```
 
 Two prerequisites for variants:
