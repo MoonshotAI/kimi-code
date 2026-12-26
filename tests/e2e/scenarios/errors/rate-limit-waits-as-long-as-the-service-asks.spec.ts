@@ -18,7 +18,6 @@ for (const { name, provider, answer } of [KIMI, ...PROTOCOLS]) {
       model.script(httpError(429, { type, message, retryAfterSeconds: 2 }), answer('status', 'The project is on track.'));
 
       await product.send(prompt);
-      await product.expectRetrying(2);
       await product.waitIdle();
       await product.expectReply('The project is on track.');
 

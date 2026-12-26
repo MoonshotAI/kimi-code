@@ -135,7 +135,7 @@ function commandDrawnAgain(actedAgo: number): readonly PictureEvent[] {
 
 const steady: Record<string, readonly PictureEvent[]> = {
   'a failed turn that the user continues after a while': [frame({ rows: [asked[0]!], working: 'Working…' }), frame({ rows: [asked[0]!], failed: true }), frame({ rows: [asked[0]!], failed: true, at: clock + 1000 }), frame({ rows: [asked[0]!], acted: 1, at: clock + 1016 }), frame({ rows: asked, acted: 1, at: clock + 1200 })],
-  'an answer that comes soon after the user pressed something on an idle page': [frame({ rows: [asked[0]!], working: 'Working…' }), frame({ rows: [asked[0]!] }), frame({ rows: [asked[0]!], acted: 1, at: clock + 1000 }), frame({ rows: asked, acted: 1, at: clock + 1300 })],
+  'an answer that comes soon after the user pressed something on a page that had just gone idle': [frame({ rows: [asked[0]!], working: 'Working…' }), frame({ rows: [asked[0]!] }), frame({ rows: [asked[0]!], acted: 1, at: clock + 300 }), frame({ rows: asked, acted: 1, at: clock + 600 })],
   'a changed file that is committed': ['No changes', '1 file changed', 'No changes'].map((text) => frame({ areas: [area('info', changes(text))] })),
   'a sidebar the user closed and opened': [frame({ areas: page }), frame({ areas: without('sidebar'), acted: 1 }), frame({ areas: page, acted: 2 })],
   'a sidebar that leaves a narrow window': [frame({ areas: page }), frame({ areas: without('sidebar'), window: '375 800' }), frame({ areas: page })],
@@ -251,6 +251,7 @@ const broken: Record<string, readonly [rule: string, events: readonly PictureEve
   'a finished reply that is gone for one frame': ['reply-gone', [frame({ rows: asked }), frame({ rows: [asked[0]!] }), frame({ rows: asked })]],
   'a reply that leaves in the frame its turn ends': ['reply-gone', [frame({ rows: asked, working: 'Working…' }), frame({ rows: [asked[0]!] })]],
   'an answer that comes long after the user pressed Continue on a failed turn': ['reply-gone', [frame({ rows: [asked[0]!], failed: true }), frame({ rows: [asked[0]!], acted: 1 }), frame({ rows: asked, acted: 1, at: clock + 1000 })]],
+  'an answer that comes only once the user presses something on a page idle for a second': ['reply-gone', [frame({ rows: [asked[0]!], working: 'Working…' }), frame({ rows: [asked[0]!] }), frame({ rows: [asked[0]!], at: clock + 1000 }), frame({ rows: asked, acted: 1, at: clock + 1016 })]],
   'an answer that comes after the page went idle': ['reply-gone', [frame({ rows: [asked[0]!], working: 'Working…' }), frame({ rows: [asked[0]!] }), frame({ rows: asked, at: clock + 1000 })]],
   'a finished reply that loses its text but keeps its height': ['reply-gone', [frame({ rows: [asked[0]!, row(2, 'assistant', 80, 200, { texts: written('Done.') })] }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 200, { texts: [] })] })]],
   'an answered turn that leaves after the user stopped it': ['message-gone', [frame({ rows: [...followed, row(4, 'assistant', 360, 100)], working: 'Working…' }), { withdrawn: 'stop' }, frame({ rows: asked })]],
