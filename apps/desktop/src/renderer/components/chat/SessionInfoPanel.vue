@@ -3,7 +3,7 @@ import { computed, onMounted, onScopeDispose, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useContextInspector } from '../../core/composables';
 import { useSessionInfoItemLayout } from '../../core/composables/useSessionInfoItemLayout';
-import { sessionInfoCardKeyFromItem } from '../../core/lib/sessionInfoLayout';
+import { sessionInfoCardItemKey, sessionInfoCardKeyFromItem } from '../../core/lib/sessionInfoLayout';
 import { setSessionInfoPanelOpen, useUiPlugins } from '../../client/plugins';
 import { sessionsStore, workspacesStore } from '../../client/stores';
 import { SessionInfoPluginCards } from '../../features';
@@ -14,7 +14,7 @@ import SessionInfoContext from './SessionInfoContext.vue';
 import SessionInfoFolder from './SessionInfoFolder.vue';
 import SessionInfoTabs from './SessionInfoTabs.vue';
 import type { SessionInfoMode } from '../../composables/useSessionInfoLayout';
-import type { PanelLauncherItem } from '../../lib/panelLauncher';
+import { sessionInfoAvailableItems, type PanelLauncherItem } from '../../lib/panelLauncher';
 
 const props = withDefaults(defineProps<{
   sessionId: string;
@@ -48,18 +48,53 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const { contextInspectorEnabled } = useContextInspector();
-const { sessionCards } = useUiPlugins();
+const { sessionCards, panels: pluginPanels } = useUiPlugins();
 const sessionInfoItemLayout = useSessionInfoItemLayout();
 const cardKeys = computed(() => sessionCards.value.map(card => card.key));
 const orderedKeys = sessionInfoItemLayout.orderedKeys(cardKeys);
-const panelItems = computed(() =>
-  orderedKeys.value
-    .filter(key => !sessionInfoItemLayout.isItemHidden(key))
-    .map((key) => {
-      const cardKey = sessionInfoCardKeyFromItem(key);
-      return cardKey === undefined ? { key } : { key, cardKey, onlyKeys: [cardKey] };
-    }),
+const visualOrderMap = computed(() => new Map(orderedKeys.value.map((key, index) => [key, index])));
+const physicalCardKeys = ref<string[]>(sessionCards.value.map(card => sessionInfoCardItemKey(card.key)));
+watch(cardKeys, (next) => {
+  const nextItemKeys = next.map(sessionInfoCardItemKey);
+  const prev = physicalCardKeys.value;
+  const nextSet = new Set(nextItemKeys);
+  physicalCardKeys.value = [
+    ...prev.filter(key => nextSet.has(key)),
+    ...nextItemKeys.filter(key => !prev.includes(key)),
+  ];
+});
+const physicalItems = computed(() =>
+  ['folders', 'context', ...physicalCardKeys.value, 'opened-tabs', 'available-tabs'].map((key) => {
+    const cardKey = sessionInfoCardKeyFromItem(key);
+    return cardKey === undefined ? { key, cardKey: undefined, onlyKeys: undefined } : { key, cardKey, onlyKeys: [cardKey] };
+  }),
 );
+const hasAvailableTabs = computed(() =>
+  sessionInfoAvailableItems(props.available, primaryMissing.value).length > 0 ||
+  (!primaryMissing.value && pluginPanels.value.length > 0),
+);
+
+function isItemRendered(key: string): boolean {
+  if (sessionInfoItemLayout.isItemHidden(key)) return false;
+  if (key === 'folders') return showFolders.value;
+  if (key === 'context') return Boolean(props.sessionId) && contextInspectorEnabled.value;
+  if (key === 'opened-tabs') return props.tabs.length > 0;
+  if (key === 'available-tabs') return hasAvailableTabs.value;
+  const cardKey = sessionInfoCardKeyFromItem(key);
+  return cardKey !== undefined && cardKeys.value.includes(cardKey);
+}
+
+const lastRenderedKey = computed(() => {
+  for (let i = orderedKeys.value.length - 1; i >= 0; i -= 1) {
+    const key = orderedKeys.value[i];
+    if (key !== undefined && isItemRendered(key)) return key;
+  }
+  return null;
+});
+
+function itemVisualOrder(key: string): number {
+  return visualOrderMap.value.get(key) ?? 0;
+}
 const {
   rows: sessionInfoRows,
   contextState: sessionInfoContextState,
@@ -161,60 +196,76 @@ watch(
 <template>
   <aside class="session-info" :class="`is-${mode}`" role="complementary" :aria-label="t('header.sessionInfo')">
     <div class="si-body">
-      <template v-for="item in panelItems" :key="item.key">
-        <div v-if="item.key === 'folders' && showFolders" class="si-folders" data-session-info-item="folders">
-          <SessionInfoFolder
-            v-for="row in rows"
-            :key="row.path"
-            :row="row"
-            :show-primary-badge="rows.length > 1"
-            :worktree="worktree"
-            :label="row.primary ? projectName : null"
-            :refreshing="refreshing"
-            @open-pr="(url) => emit('openPr', url)"
-            @open-diff="(root) => emit('openDiff', root)"
-            @retry="refresh"
+      <template v-for="item in physicalItems" :key="item.key">
+        <template v-if="isItemRendered(item.key)">
+          <div
+            v-if="item.key === 'folders'"
+            class="si-folders"
+            :class="{ 'si-item-sep': item.key !== lastRenderedKey }"
+            :style="{ order: itemVisualOrder(item.key) }"
+            data-session-info-item="folders"
+          >
+            <SessionInfoFolder
+              v-for="row in rows"
+              :key="row.path"
+              :row="row"
+              :show-primary-badge="rows.length > 1"
+              :worktree="worktree"
+              :label="row.primary ? projectName : null"
+              :refreshing="refreshing"
+              @open-pr="(url) => emit('openPr', url)"
+              @open-diff="(root) => emit('openDiff', root)"
+              @retry="refresh"
+            />
+          </div>
+          <SessionInfoContext
+            v-else-if="item.key === 'context'"
+            :state="contextState"
+            :ctx-used="ctxUsed"
+            :ctx-max="ctxMax"
+            :loop-control="loopControl"
+            :can-compact="Boolean(sessionId) && hasMessages"
+            :compact-phase="compactPhase"
+            :class="{ 'si-item-sep': item.key !== lastRenderedKey }"
+            :style="{ order: itemVisualOrder(item.key) }"
+            :data-session-info-item="item.key"
+            @compact="emit('compact')"
+            @cancel-compact="emit('cancelCompact')"
           />
-        </div>
-        <SessionInfoContext
-          v-else-if="item.key === 'context' && sessionId && contextInspectorEnabled"
-          :state="contextState"
-          :ctx-used="ctxUsed"
-          :ctx-max="ctxMax"
-          :loop-control="loopControl"
-          :can-compact="Boolean(sessionId) && hasMessages"
-          :compact-phase="compactPhase"
-          :data-session-info-item="item.key"
-          @compact="emit('compact')"
-          @cancel-compact="emit('cancelCompact')"
-        />
-        <SessionInfoPluginCards
-          v-else-if="item.cardKey !== undefined"
-          :only-keys="item.onlyKeys"
-          :data-session-info-item="item.key"
-        />
-        <SessionInfoTabs
-          v-else-if="item.key === 'opened-tabs'"
-          section="opened"
-          :tabs="tabs"
-          :available="available"
-          :browser-only="primaryMissing"
-          :data-session-info-item="item.key"
-          @activate="(id) => emit('activate', id)"
-          @open="(type) => emit('open', type)"
-          @show-tabs="emit('showTabs')"
-        />
-        <SessionInfoTabs
-          v-else-if="item.key === 'available-tabs'"
-          section="available"
-          :tabs="tabs"
-          :available="available"
-          :browser-only="primaryMissing"
-          :data-session-info-item="item.key"
-          @activate="(id) => emit('activate', id)"
-          @open="(type) => emit('open', type)"
-          @show-tabs="emit('showTabs')"
-        />
+          <SessionInfoPluginCards
+            v-else-if="item.cardKey !== undefined"
+            :only-keys="item.onlyKeys"
+            :class="{ 'si-item-sep': item.key !== lastRenderedKey }"
+            :style="{ order: itemVisualOrder(item.key) }"
+            :data-session-info-item="item.key"
+          />
+          <SessionInfoTabs
+            v-else-if="item.key === 'opened-tabs'"
+            section="opened"
+            :tabs="tabs"
+            :available="available"
+            :browser-only="primaryMissing"
+            :class="{ 'si-item-sep': item.key !== lastRenderedKey }"
+            :style="{ order: itemVisualOrder(item.key) }"
+            :data-session-info-item="item.key"
+            @activate="(id) => emit('activate', id)"
+            @open="(type) => emit('open', type)"
+            @show-tabs="emit('showTabs')"
+          />
+          <SessionInfoTabs
+            v-else-if="item.key === 'available-tabs'"
+            section="available"
+            :tabs="tabs"
+            :available="available"
+            :browser-only="primaryMissing"
+            :class="{ 'si-item-sep': item.key !== lastRenderedKey }"
+            :style="{ order: itemVisualOrder(item.key) }"
+            :data-session-info-item="item.key"
+            @activate="(id) => emit('activate', id)"
+            @open="(type) => emit('open', type)"
+            @show-tabs="emit('showTabs')"
+          />
+        </template>
       </template>
     </div>
   </aside>
@@ -244,14 +295,16 @@ watch(
   background: var(--color-surface-raised);
   box-shadow: var(--shadow-menu, var(--shadow-sm));
 }
-.si-folders { position: relative; min-height: 0; padding: var(--space-3) 0 var(--space-4); }
-.si-body > * { position: relative; }
-.si-body > *:has(+ *)::after {
+.si-body { display: flex; flex-direction: column; }
+.si-body > * { flex: none; position: relative; min-width: 0; }
+.si-folders { min-height: 0; padding: var(--space-3) 0 var(--space-4); }
+.si-body > .si-item-sep::after {
   content: "";
   position: absolute;
   right: var(--space-4);
   bottom: 0;
   left: var(--space-4);
+  z-index: 1;
   height: var(--p-hairline);
   background: var(--color-line);
   pointer-events: none;

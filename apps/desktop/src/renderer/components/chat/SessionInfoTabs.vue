@@ -6,7 +6,7 @@ import { ICONS, type IconName } from '../../ui/icons/icons';
 import { panelApiKey, panelRegistry, type PanelLauncherType } from '../../client/panel';
 import type { PanelTab } from '../../client/composables';
 import { useUiPlugins, type UiPluginPanelEntry } from '../../client/plugins';
-import type { PanelLauncherItem } from '../../lib/panelLauncher';
+import { sessionInfoAvailableItems, type PanelLauncherItem } from '../../lib/panelLauncher';
 import { resolvePluginIcon, useFailedIconUrls } from '../../composables/usePluginIcons';
 
 const props = withDefaults(defineProps<{
@@ -29,9 +29,7 @@ const { t } = useI18n();
 const panelApi = inject(panelApiKey, undefined);
 const { panels: pluginPanels } = useUiPlugins();
 const visibleTabs = computed(() => props.tabs.slice(0, 5));
-const availableItems = computed(() => props.available.filter(item =>
-  props.browserOnly ? item.type === 'browser' : item.type !== 'diff' && item.type !== 'inspector',
-));
+const availableItems = computed(() => sessionInfoAvailableItems(props.available, props.browserOnly));
 const availablePluginPanels = computed(() => (props.browserOnly ? [] : pluginPanels.value));
 const showOpened = computed(() => props.section !== 'available' && props.tabs.length > 0);
 const showAvailable = computed(() =>

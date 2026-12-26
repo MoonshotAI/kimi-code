@@ -9,7 +9,8 @@ import {
   sessionInfoCardKeyFromItem,
   type SessionInfoListSlot,
 } from '../../core/lib/sessionInfoLayout';
-import { safeSetJson, STORAGE_KEYS } from '../../core/lib/storage';
+import { hasDesktopBridge } from '../../core/lib';
+import { configStore } from '../../client/stores';
 import { useUiPlugins } from '../../client/plugins';
 import { usePointerDragSession, type PointerDragStart } from '../../client/composables/usePointerDragSession';
 import { useAnchoredMenu } from '../../features';
@@ -18,6 +19,7 @@ interface LayoutMenuRow {
   key: string;
   label: string;
   shown: boolean;
+  switchDisabled: boolean;
   canMoveUp: boolean;
   canMoveDown: boolean;
 }
@@ -31,9 +33,22 @@ const AUTO_SCROLL_EDGE = 28;
 const AUTO_SCROLL_MAX_STEP = 10;
 
 const { t } = useI18n();
-const { contextInspectorEnabled, setContextInspectorEnabled } = useContextInspector();
+const { contextInspectorEnabled } = useContextInspector();
 const { sessionCards } = useUiPlugins();
 const itemLayout = useSessionInfoItemLayout();
+
+const desktopBridge = hasDesktopBridge();
+const contextInspectorFeature = computed(() =>
+  configStore().experimentalFeatures.find(feature => feature.id === 'context_inspector'),
+);
+const contextInspectorLocked = computed(() => {
+  const beta = configStore().experimentalBeta;
+  return (
+    contextInspectorFeature.value?.source === 'env' ||
+    beta?.source === 'env' ||
+    (!desktopBridge && beta === null)
+  );
+});
 
 const menuRef = ref<InstanceType<typeof Menu> | null>(null);
 const listRef = ref<HTMLElement | null>(null);
@@ -75,7 +90,9 @@ function rowLabel(key: string): string {
 }
 
 function rowShown(key: string): boolean {
-  return key === 'context' ? contextInspectorEnabled.value : !itemLayout.isItemHidden(key);
+  return key === 'context'
+    ? (contextInspectorFeature.value?.enabled ?? contextInspectorEnabled.value)
+    : !itemLayout.isItemHidden(key);
 }
 
 const rows = computed<LayoutMenuRow[]>(() =>
@@ -83,22 +100,28 @@ const rows = computed<LayoutMenuRow[]>(() =>
     key,
     label: rowLabel(key),
     shown: rowShown(key),
+    switchDisabled: key === 'context' && contextInspectorLocked.value,
     canMoveUp: index > 0,
     canMoveDown: index < orderedKeys.value.length - 1,
   })),
 );
 
-function setRowShown(key: string, shown: boolean): void {
+async function setContextShown(shown: boolean): Promise<void> {
+  if (contextInspectorLocked.value) return;
+  await configStore().setExperimentalFlag('context_inspector', shown);
+}
+
+async function setRowShown(key: string, shown: boolean): Promise<void> {
   if (key === 'context') {
-    setContextInspectorEnabled(shown);
-    safeSetJson(STORAGE_KEYS.contextInspector, shown);
+    await setContextShown(shown);
     return;
   }
   itemLayout.setItemHidden(key, !shown);
 }
 
 function toggleRow(key: string): void {
-  setRowShown(key, !rowShown(key));
+  if (key === 'context' && contextInspectorLocked.value) return;
+  void setRowShown(key, !rowShown(key));
 }
 
 function rowElementForKey(key: string, selector = ''): HTMLElement | null {
@@ -133,17 +156,19 @@ function measureSlots(): SessionInfoListSlot[] {
     .toSorted((a, b) => a.top - b.top);
 }
 
-function resolveDropForKey(key: string | null, clientY: number): number | null {
+function resolveDropForKey(key: string | null, point: { x: number; y: number }): number | null {
   const list = listRef.value;
   if (!list || key === null) return null;
   const rect = list.getBoundingClientRect();
-  return resolveDropIndex(measureSlots(), key, clientY, {
+  return resolveDropIndex(measureSlots(), key, point, {
     top: rect.top,
     bottom: rect.bottom,
+    left: rect.left,
+    right: rect.right,
   });
 }
 
-function updateDropIndicator(clientY: number): void {
+function updateDropIndicator(point: { x: number; y: number }): void {
   const list = listRef.value;
   const key = draggingKey.value;
   if (!list || key === null) {
@@ -151,7 +176,7 @@ function updateDropIndicator(clientY: number): void {
     return;
   }
   const slots = measureSlots();
-  const index = resolveDropForKey(key, clientY);
+  const index = resolveDropForKey(key, point);
   if (index === null) {
     dropIndicatorTop.value = null;
     return;
@@ -202,7 +227,7 @@ function autoScrollStep(): void {
     if (delta !== 0) {
       const before = list.scrollTop;
       list.scrollTop = before + delta;
-      if (list.scrollTop !== before) updateDropIndicator(lastPointer.y);
+      if (list.scrollTop !== before) updateDropIndicator(lastPointer);
     }
   }
   if (typeof requestAnimationFrame === 'function') {
@@ -222,7 +247,7 @@ function beginDrag(start: PointerDragStart<string>): boolean {
   draggingKey.value = start.data;
   lastPointer = start.point;
   ghostPoint.value = start.point;
-  updateDropIndicator(start.point.y);
+  updateDropIndicator(start.point);
   startAutoScroll();
   return true;
 }
@@ -234,7 +259,7 @@ function finishDrag(dropped: boolean, point: { x: number; y: number }): void {
   dropIndicatorTop.value = null;
   ghostPoint.value = null;
   if (!dropped || key === null) return;
-  const finalIndex = resolveDropForKey(key, point.y);
+  const finalIndex = resolveDropForKey(key, point);
   if (finalIndex === null) return;
   itemLayout.moveItemToIndex(key, finalIndex, cardKeys.value);
   void nextTick(() => rowElementForKey(key, '.sil-grip')?.focus());
@@ -247,7 +272,7 @@ const dragSession = usePointerDragSession<string>({
     if (draggingKey.value === null) return;
     lastPointer = point;
     ghostPoint.value = point;
-    updateDropIndicator(point.y);
+    updateDropIndicator(point);
   },
   end: finishDrag,
 });
@@ -427,6 +452,7 @@ defineExpose({ openMenu, closeMenu, isOpen: open });
                 class="sil-row-switch"
                 :model-value="row.shown"
                 :label="row.label"
+                :disabled="row.switchDisabled"
                 @update:model-value="setRowShown(row.key, $event)"
                 @click.stop
               />

@@ -108,15 +108,22 @@ export function setSessionInfoItemHidden(
 export function resolveDropIndex(
   slots: readonly SessionInfoListSlot[],
   draggedKey: string,
-  clientY: number,
-  bounds: { top: number; bottom: number },
+  point: { x: number; y: number },
+  bounds: { top: number; bottom: number; left: number; right: number },
 ): number | null {
-  if (slots.length === 0 || !Number.isFinite(clientY)) return null;
-  if (clientY < bounds.top || clientY > bounds.bottom) return null;
+  if (slots.length === 0 || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
+  if (
+    point.y < bounds.top ||
+    point.y > bounds.bottom ||
+    point.x < bounds.left ||
+    point.x > bounds.right
+  ) {
+    return null;
+  }
   let index = 0;
   for (const slot of slots) {
     if (slot.key === draggedKey) continue;
-    if (clientY < slot.top + slot.height / 2) return index;
+    if (point.y < slot.top + slot.height / 2) return index;
     index += 1;
   }
   return index;
