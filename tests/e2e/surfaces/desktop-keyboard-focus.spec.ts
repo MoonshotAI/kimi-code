@@ -87,6 +87,21 @@ test('a notice that opens in a second corner leaves the keyboard with the messag
   });
 });
 
+test('closing a notice with the mouse gives the keyboard back to the message input', EXCEPT_QUIET_MACOS, async () => {
+  await withDesktop(RENAMED_SETTING, async (desktop) => {
+    const { app, page, driver } = desktop;
+    await hiddenPagesLoaded(desktop, MENU_PAGE, NOTICE_PAGE);
+    await driver.expectNotice('Configuration warning (loopControl)');
+    await giveKeyboardToInput(desktop);
+    const focused = () => app.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.getURL());
+    await app.evaluate(({ webContents }, url) => webContents.getAllWebContents().find((contents) => contents.getURL() === url)!.focus(), NOTICE_PAGE);
+    await expect.poll(focused, { message: 'a mouse press on the notice gives it the keyboard' }).toBe(NOTICE_PAGE);
+    await app.windows().find((window) => window.url() === NOTICE_PAGE)!.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect.poll(focused, { message: 'the keyboard goes back to the main page', timeout: TIMEOUTS.wait }).toBe(page.url());
+    await expectKeysReachInput(desktop);
+  });
+});
+
 test('the agent opening the built-in browser leaves the keyboard with the message input', EXCEPT_QUIET_MACOS, async () => {
   const site = await startBrowserSite();
   try {
