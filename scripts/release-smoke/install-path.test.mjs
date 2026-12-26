@@ -75,6 +75,16 @@ await test('the known npm 12 observation cannot hide a broken clean install or a
   assert.equal(observationExitCode({ rows: [] }), 1);
 });
 
+await test('npm setup instructions match the CLI package Node.js requirement', () => {
+  const read = path => readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
+  const { engines } = JSON.parse(read('apps/kimi-code/package.json'));
+  for (const file of ['apps/kimi-code/README.md', 'docs/en/guides/getting-started.md', 'docs/zh/guides/getting-started.md']) {
+    const intro = read(file).split('npm install -g @moonshot-ai/kimi-code')[0].split(/^### /m).at(-1);
+    const minimum = intro.match(/Node\.js\s+(\d+\.\d+\.\d+)/)?.[1];
+    assert.equal(`>=${minimum}`, engines.node, file);
+  }
+});
+
 await test('npm stays a single command and only the recovery guide runs the verified repair', () => {
   const snippets = path => {
     const text = readFileSync(new URL('../../' + path, import.meta.url), 'utf8');

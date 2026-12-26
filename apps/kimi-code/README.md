@@ -34,7 +34,7 @@ kimi --version
 
 ### Alternative: npm
 
-If you prefer npm, use Node.js 22.19.0 or later:
+The npm package requires Node.js 24.15.0 or later. On Windows, use 24.16.0 or later to avoid a crash in 24.15.0.
 
 ```sh
 npm install -g @moonshot-ai/kimi-code
