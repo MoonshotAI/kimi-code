@@ -109,6 +109,9 @@ await test('leaves the slow process tests to main unless the pull request change
   assert.deepEqual(leftForMain(['packages/agent-core-v2/src/agent/undo/undo.ts']), { tests: slow, tuiOnce: true });
   const kept = (...changed) => slow.filter(file => !leftForMain(changed).tests.includes(file)).map(file => file.split('/').at(-1).replace('.test.ts', ''));
   assert.deepEqual(kept('tests/scenarios/two-clients.test.ts'), ['two-clients']);
+  for (const path of ['persistence/backends/node-fs/sessionLockService.ts', 'persistence/interface/sessionLock.ts', 'app/sessionTakeover/sessionTakeoverService.ts']) {
+    assert.deepEqual(kept(`packages/agent-core-v2/src/${path}`), ['two-clients', 'print-sessions'], path);
+  }
   assert.deepEqual(kept('packages/agent-core-v2/src/features/swarm/swarm.ts'), ['swarm-mode']);
   assert.deepEqual(kept('packages/core/src/llm/index.ts'), ['providers']);
   assert.deepEqual(kept('tests/scenarios/AGENTS.md', 'apps/kimi-code/README.md', 'apps/kimi-code/src/tui/kimi-tui.ts'), []);

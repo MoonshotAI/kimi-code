@@ -305,16 +305,22 @@ export function unselectableAnsiNodes(ansi: string): Span[] {
   return nodes;
 }
 
+function decorationAnsiNodes(ansi: string): Span[] {
+  const nodes = unselectableAnsiNodes(ansi);
+  for (const node of nodes) node.style.pointerEvents = 'none';
+  return nodes;
+}
+
 function buildHeaderDomNodes(content: HeaderContent, width: number): (Span | string)[] {
   const parts = layoutHeaderParts(content, width);
   const nodes: (Span | string)[] = [];
   if (parts.marker.length > 0) {
-    nodes.push(...unselectableAnsiNodes(parts.marker));
+    nodes.push(...decorationAnsiNodes(parts.marker));
   }
   if (parts.head.length > 0) {
     nodes.push(
       ...(parts.unselectableHead
-        ? unselectableAnsiNodes(parts.head)
+        ? decorationAnsiNodes(parts.head)
         : spansFromAnsi(parts.head)),
     );
   }
@@ -324,7 +330,7 @@ function buildHeaderDomNodes(content: HeaderContent, width: number): (Span | str
   if (parts.tail.length > 0) {
     nodes.push(
       ...(parts.unselectableTail
-        ? unselectableAnsiNodes(parts.tail)
+        ? decorationAnsiNodes(parts.tail)
         : spansFromAnsi(parts.tail)),
     );
   }
@@ -485,9 +491,11 @@ export class TruncatedHeaderLine implements Component, DomComponent {
     if (nodes.length === 0) {
       block.replaceChildren(' ');
       block.style.userSelect = 'none';
+      block.style.pointerEvents = 'none';
       return;
     }
     block.style.userSelect = undefined;
+    block.style.pointerEvents = undefined;
     block.replaceChildren(...nodes);
   }
 

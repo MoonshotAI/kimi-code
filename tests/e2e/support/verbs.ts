@@ -219,13 +219,6 @@ const AT_THE_TERMINAL_CURSOR = {
   },
 } as const;
 
-const AT_A_CURSOR_BESIDE_A_SELECTION = {
-  ...AT_THE_TERMINAL_CURSOR,
-  unavailableOn: {
-    win32: 'The Windows console does not tell the driver where the hidden terminal cursor stands, and beside a selection the cursor the input box draws looks like one more selected cell.',
-  },
-} as const;
-
 const WINDOWS_CONSOLE = {
   absentBecause: ONLY_IN_A_SHELL,
   unavailableOn: { linux: 'This action needs the Windows console.', darwin: 'This action needs the Windows console.' },
@@ -315,6 +308,8 @@ export const VERBS = {
   stop: { on: SURFACES, checksInterface: false },
   expectStopped: { on: ['tui', 'desktop', 'web'], absentBecause: NO_STOP_MARK_OVER_ACP, checksInterface: true },
   waitIdle: { on: SURFACES, checksInterface: false },
+  expectContextUsage: { on: SURFACES, checksInterface: true },
+  expectRetrying: { on: ['tui', 'web', 'acp'], absentBecause: 'Desktop shows the attempt for only about two seconds and has no page sampler that records it, so a test process that stalls that long after sending would miss it and go red; Web reads it from its page samples, the terminal from its output and the editor from its notifications.', checksInterface: true },
   waitForUsageUpdates: { on: ['acp'], absentBecause: 'This action waits for usage updates delivered to an ACP editor.', checksInterface: false },
   listEditorTasks: { on: ['acp'], absentBecause: 'Only the editor receives the /tasks list as an ACP prompt reply.', checksInterface: true },
   expectTool: { on: SURFACES, checksInterface: true },
@@ -334,7 +329,7 @@ export const VERBS = {
   typeInComposer: { on: ['tui'], ...AT_THE_TERMINAL_CURSOR, checksInterface: false },
   pressInComposer: { on: ['tui'], ...AT_THE_TERMINAL_CURSOR, checksInterface: false },
   pasteBlock: { on: ['tui'], ...AT_THE_TERMINAL_CURSOR, checksInterface: false },
-  selectInComposer: { on: ['tui'], ...AT_A_CURSOR_BESIDE_A_SELECTION, checksInterface: false },
+  selectInComposer: { on: ['tui'], ...AT_THE_TERMINAL_CURSOR, checksInterface: false },
   expectCaret: { on: ['tui'], ...AT_THE_TERMINAL_CURSOR, checksInterface: true },
   reopenOnAnotherPort: { on: ['web'], absentBecause: ONLY_THE_WEB_UI_HAS_AN_ADDRESS, checksInterface: false, bySession: true },
   reconnect: { on: ['acp'], absentBecause: ONLY_AN_EDITOR_RESUMES, checksInterface: false, bySession: true },
@@ -617,7 +612,7 @@ export function firstPromptOf(title: string): string {
 
 export type SessionListView = 'flat' | 'grouped';
 
-export type SessionBadge = 'unread' | 'approval' | 'question' | 'none';
+export type SessionBadge = 'working' | 'unread' | 'approval' | 'question' | 'none';
 
 export type TaskStatus = 'running' | 'done' | 'failed' | 'stopped';
 
@@ -905,6 +900,8 @@ interface VerbSignatures {
   expectStopped(): Promise<void>;
   waitIdle(): Promise<void>;
   waitForUsageUpdates(count: number): Promise<void>;
+  expectContextUsage(tokens: number): Promise<void>;
+  expectRetrying(attempt: number): Promise<void>;
   listEditorTasks(expected: readonly EditorTask[]): Promise<void>;
   expectTool(expectation: ToolExpectation): Promise<void>;
   expectReply(text: string): Promise<void>;

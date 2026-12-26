@@ -77,6 +77,7 @@ import {
 import { mismatch, observe, ObservedMismatch, sameRows } from './observation';
 import { CastRecorder, recordMode, REPLAY_TYPES, SECOND_TERMINAL_CAST, type Recording } from '../support/replay';
 import { productEnv } from './environment';
+import { describeUsage, usageMismatch, type ShownUsage } from '../support/context-usage';
 import { hasTaskAbove, lastEntryStopsTheTurn, mayRead, pinnedProvesSent, promptBlockedSince, rowsSince, squash, taskDetails, TURN_STOPPED, WORKTREE_FORM_HINT, WORKTREE_FORM_TITLE, worktreeForm, worktreeLayer, worktreePanel, type WorktreeRow } from './tui-evidence';
 import { offlineStubs } from './offline';
 import { typedCommand, windowsLauncher } from './windows-console';
@@ -131,6 +132,7 @@ const KITTY_KEYS: Readonly<Record<string, { readonly code: number; readonly modi
   '\x02': { code: 98, modifiers: 5 },
   '\x18': { code: 120, modifiers: 5 },
   '\x0e': { code: 110, modifiers: 5 },
+  '\x1bv': { code: 118, modifiers: 3 },
 };
 const MOUSE_PRESS = 0;
 const MOUSE_DRAG = 32;
@@ -881,6 +883,18 @@ function rowsShowing(screen: Screen, text: string, whole: boolean): number {
 function goalState(screen: Screen): GoalState {
   const badge = screen.viewport.map((row) => GOAL_BADGE.exec(row)?.[1]).find((state) => state !== undefined);
   return badge === 'active' || badge === 'paused' || badge === 'blocked' ? badge : 'none';
+}
+
+const DEFAULT_WINDOW = FAKE_PROVIDER_DEFAULTS.maxContextSize;
+const TUI_RETRYING = /Retrying \((\d+)\/\d+\)/;
+const TUI_RETRYING_ALL = /Retrying \((\d+)\/\d+\)/g;
+const RETRY_TAIL = 32;
+const VT_CONTROL = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
+const CONTEXT_USAGE = /context: (\d+)% \((\S+)\/(\S+)\)/;
+
+function contextUsage(screen: Screen): ShownUsage | undefined {
+  const match = screen.viewport.map((row) => CONTEXT_USAGE.exec(row)).findLast((found) => found !== null);
+  return match ? { used: match[2]!, max: match[3]!, percent: Number(match[1]) } : undefined;
 }
 
 function footerModes(screen: Screen, models: readonly string[]): readonly SessionMode[] | undefined {
@@ -1868,6 +1882,8 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
   private frames = 0;
   private barrierLeft = false;
   private frameTail = '';
+  private retryTail = '';
+  private retryNotices: string[] = [];
   private received = 0;
   private readonly kitty: boolean;
   private readonly fullscreen: boolean;
@@ -1948,6 +1964,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
         this.countFullRedraws(text);
         this.countFrames(text);
         this.followNotifications(text);
+        this.followRetries(text);
         if (this.kitty) this.followKeyboard(text);
         this.show(text);
       });
@@ -2773,6 +2790,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       throw this.failure('send() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
     }
     this.assertEmptyInput('send()', screen);
+    this.retryNotices = [];
     await this.type(text);
     await this.enter(text, screen);
     this.steered = [];
@@ -3173,7 +3191,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
   private async highlighted(y: number, from: number, to: number): Promise<string | undefined> {
     const composer = await this.composerNow();
     if (composer === undefined) return undefined;
-    const { x: cursor } = this.terminal.getCursorPosition();
+    const cursor = READS_THE_DRAWN_CURSOR ? undefined : this.terminal.getCursorPosition().x;
     const background = (x: number): string => {
       const { inverse, bgMode, bg } = this.terminal.getCell(x, y);
       return `${inverse} ${bgMode} ${bg}`;
@@ -3675,6 +3693,35 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     );
     if ('over' in settled) throw this.failure(`steerQueued() did not see ${JSON.stringify(text)} reach the turn before it ended.`, settled.over);
     this.queued = this.queued.filter((message) => message.text !== text);
+  }
+
+  async expectRetrying(attempt: number): Promise<void> {
+    const shown = (): boolean => this.retryNotices.some((notice) => TUI_RETRYING.exec(notice)?.[1] === String(attempt));
+    const outcome = await this.wait(`the CLI to say it is making attempt ${attempt}`, (screen) => {
+      for (const row of screen.viewport) {
+        const match = TUI_RETRYING.exec(row);
+        if (match && !this.retryNotices.includes(match[0])) this.retryNotices.push(match[0]);
+      }
+      if (shown()) return 'shown' as const;
+      return this.turnOver(screen) ? ('over' as const) : undefined;
+    });
+    if (outcome === 'over' && !shown()) throw this.failure(`expectRetrying() wanted the CLI to say it is making attempt ${attempt}, but the turn ended after it showed ${this.retryNotices.length === 0 ? 'no retry' : JSON.stringify(this.retryNotices)}.`, await this.read());
+  }
+
+  async expectContextUsage(tokens: number, window: number = DEFAULT_WINDOW): Promise<void> {
+    let shown: ShownUsage | undefined;
+    let problem = 'it shows no context usage';
+    let screen: Screen | undefined;
+    try {
+      await until(`the status line to show ${tokens} tokens of context`, async () => {
+        screen = await this.read();
+        shown = contextUsage(screen);
+        problem = shown === undefined ? 'it shows no context usage' : usageMismatch(shown, tokens, window) ?? '';
+        return problem === '' ? true : undefined;
+      }, { timeoutMs: TIMEOUTS.wait });
+    } catch {
+      throw this.failure(`expectContextUsage() wanted the status line to show the ${tokens} tokens the model reported, but ${problem} (${describeUsage(shown)}).`, screen ?? (await this.read()));
+    }
   }
 
   async expectQueued(text: string): Promise<void> {
@@ -5137,6 +5184,12 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     if (key === undefined || (this.keyboardFlags & KITTY_DISAMBIGUATE) === 0) return input;
     const press = key.modifiers === 1 ? `\x1b[${key.code}u` : `\x1b[${key.code};${key.modifiers}u`;
     return (this.keyboardFlags & KITTY_EVENT_TYPES) === 0 ? press : `${press}\x1b[${key.code};${key.modifiers}:3u`;
+  }
+
+  private followRetries(text: string): void {
+    const scanned = this.retryTail + text.replace(VT_CONTROL, '');
+    for (const match of scanned.matchAll(TUI_RETRYING_ALL)) if (this.retryNotices.at(-1) !== match[0]) this.retryNotices.push(match[0]);
+    this.retryTail = scanned.slice(-RETRY_TAIL);
   }
 
   private countFrames(text: string): void {

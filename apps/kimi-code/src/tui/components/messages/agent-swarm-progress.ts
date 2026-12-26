@@ -21,6 +21,7 @@ import {
 } from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
 
+import { DECORATION } from '#/tui/components/dialogs/dialog-elements';
 import {
   AgentSwarmProgressEstimator,
   type AgentSwarmProgressEstimate,
@@ -1009,10 +1010,10 @@ export class AgentSwarmProgressComponent extends Box implements DomComponent {
     const description = new Span();
     const modelGap = new Span();
     const model = new Span();
-    descriptionGap.style.color = themeColor('primary');
-    Object.assign(description.style, { color: themeColor('text'), userSelect: 'text' });
-    modelGap.style.color = themeColor('primary');
-    model.style.color = themeColor('textDim');
+    Object.assign(descriptionGap.style, { color: themeColor('primary'), ...DECORATION });
+    description.style.color = themeColor('text');
+    Object.assign(modelGap.style, { color: themeColor('primary'), ...DECORATION });
+    Object.assign(model.style, { color: themeColor('textDim'), userSelect: 'none' });
     const title = new TextBlock();
     Object.assign(title.style, { textWrap: 'nowrap', textOverflow: 'ellipsis' });
     title.append(...titleGlyphs(), descriptionGap, description, modelGap, model);
@@ -1111,7 +1112,9 @@ export class AgentSwarmProgressComponent extends Box implements DomComponent {
     dom.title.hidden = narrow;
     dom.rule.hidden = narrow;
     dom.descriptionGap.textContent = this.description.length > 0 ? HEADER_SEPARATOR : '';
-    dom.description.textContent = stripTerminalSequences(this.description);
+    const description = stripTerminalSequences(this.description);
+    dom.description.textContent = description;
+    dom.title.style.userSelect = description.length > 0 ? 'text' : undefined;
     const model = this.modelText();
     dom.modelGap.textContent = model.length > 0 ? HEADER_SEPARATOR : '';
     dom.model.textContent = stripTerminalSequences(model);
@@ -2293,7 +2296,11 @@ function titleGlyphs(): Span[] {
   return chars.map((char, index) => {
     const span = new Span(char);
     const ratio = Math.min(1, (index / (chars.length - 1)) * AGENT_SWARM_TITLE_ACCENT_BIAS);
-    Object.assign(span.style, { bold: true, color: colorMix(themeColor('primary'), themeColor('accent'), ratio) });
+    Object.assign(span.style, {
+      bold: true,
+      color: colorMix(themeColor('primary'), themeColor('accent'), ratio),
+      userSelect: 'none',
+    });
     return span;
   });
 }
@@ -2319,8 +2326,8 @@ class AgentSwarmCell extends Box {
   constructor() {
     super();
     Object.assign(this.style, { flexDirection: 'row', flexShrink: 0, columnGap: 1 });
-    Object.assign(this.id.style, { flexShrink: 0, textWrap: 'nowrap', color: themeColor('primary') });
-    Object.assign(this.bar.style, { flexShrink: 0, textWrap: 'nowrap' });
+    Object.assign(this.id.style, { flexShrink: 0, textWrap: 'nowrap', color: themeColor('primary'), ...DECORATION });
+    Object.assign(this.bar.style, { flexShrink: 0, textWrap: 'nowrap', userSelect: 'none' });
     this.open.style.color = themeColor('textMuted');
     this.close.style.color = themeColor('textMuted');
     this.bar.append(this.open, this.close, this.mark);
@@ -2330,6 +2337,7 @@ class AgentSwarmCell extends Box {
       textWrap: 'nowrap',
       textOverflow: 'ellipsis',
     });
+    Object.assign(this.labelMark.style, DECORATION);
     this.label.append(this.labelMark, this.labelText);
     this.append(this.id, this.bar, this.label);
   }
@@ -2340,7 +2348,8 @@ class AgentSwarmCell extends Box {
     this.bar.hidden = view.kind === 'label';
     this.label.hidden = view.kind === 'compact';
     if (view.kind !== 'label') this.showBar(view.bar, view.kind === 'compact' ? view.mark : undefined);
-    if (view.kind !== 'compact') this.showLabel(view.label);
+    if (view.kind === 'compact') this.style.userSelect = undefined;
+    else this.showLabel(view.label);
   }
 
   private showBar(cells: readonly Glyph[], mark: Glyph | undefined): void {
@@ -2363,6 +2372,6 @@ class AgentSwarmCell extends Box {
     this.labelMark.style.color = styleColorOf(label.markPaint ?? label.paint);
     this.labelText.textContent = text;
     this.labelText.style.color = styleColorOf(label.paint);
-    this.labelText.style.userSelect = text.length > 0 && !STATUS_TEXTS.has(text) ? 'text' : undefined;
+    this.style.userSelect = text.length > 0 && !STATUS_TEXTS.has(text) ? 'text' : undefined;
   }
 }

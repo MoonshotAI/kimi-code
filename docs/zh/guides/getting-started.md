@@ -38,7 +38,7 @@ irm https://code.kimi.com/kimi-code/install.ps1 | iex
 
 ### npm 安装
 
-需要 Node.js 22.19.0 或更高版本：
+npm 包要求 Node.js 24.15.0 或更高版本。在 Windows 上，建议使用 Node.js 24.x 最新的长期支持版（至少 24.16.0），以避开 24.15.0 的崩溃问题。安装前可以先查看当前版本。
 
 ```sh
 node --version
@@ -155,6 +155,8 @@ Kimi Code CLI 的本地数据默认保存在 `~/.kimi-code/` 下，包含配置�
 ```sh
 kimi --version
 ```
+
+如果原生安装脚本提示已备份旧版，请在重新安装或切回旧版本前，把需要保留的备份复制到其他目录。再次运行安装脚本可能覆盖它，旧版本的 CLI 也可能在启动时删除它。
 
 **升级**：运行 `kimi upgrade`，CLI 会检查最新版本并展示更新选项。选择 `Install update now` 后根据当前安装来源执行升级。你也可以直接用 npm 升级。
 

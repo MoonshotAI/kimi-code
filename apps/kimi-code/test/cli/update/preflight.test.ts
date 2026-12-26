@@ -106,6 +106,7 @@ vi.mock('../../../src/cli/update/forced-prompt', () => ({
 }));
 
 vi.mock('../../../src/utils/client-configs', () => ({
+  clientConfigsBaseUrl: () => 'http://kimi-services.example.test',
   clientConfigs: {
     lookup: async (...args: unknown[]) => ({ status: 'found', config: await mocks.fetchClientConfig(...args) }),
   },

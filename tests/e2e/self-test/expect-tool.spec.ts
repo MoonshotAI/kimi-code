@@ -200,6 +200,19 @@ selfTest('expectTool', {
         expect(model.requests('main')).toHaveLength(1);
       },
     },
+    'counts a stopped command in a group as stopped, not failed': {
+      run: async ({ product, model }) => {
+        model.script(bash(PRINT_READY), bash(PRINT_TWO_LINES_THEN_WAIT));
+        await product.send('Run a quick command, then a slow one.');
+        await product.approve();
+        await product.approve();
+        await product.expectTool({ name: 'Bash', target: PRINT_TWO_LINES_THEN_WAIT, status: 'running', output: 'ready' });
+        await product.stop();
+        await product.waitIdle();
+        await product.expectTool({ name: 'Bash', target: PRINT_TWO_LINES_THEN_WAIT, status: 'failed' });
+        await product.expectTool({ name: 'Bash', target: PRINT_READY, status: 'done' });
+      },
+    },
     'finds what a finished command printed, and finds the command again without asking for its output': {
       run: async ({ product, model }) => {
         model.script(bash(PRINT_READY), say('It printed one word.'));

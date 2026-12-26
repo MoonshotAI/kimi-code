@@ -595,6 +595,38 @@ describe('footer and activity pane elements across updates on the DOM host', () 
       stop(screen);
     }
   });
+
+  it('removes the activity pane and its retry error once the turn ends, and shows the next retry in new elements', async () => {
+    const screen = await show(true);
+    try {
+      const { driver, vt } = screen;
+      const moves = targetsOf(driver, 'pointermove');
+      const under = async (cell: Cell): Promise<Element[]> => {
+        await pointAt(vt, cell);
+        return ancestry(moves.at(-1)!);
+      };
+      await retry(screen);
+      const label = await under(cellOf(vt, 'Retrying (2/6)', 2));
+      const error = await under(cellOf(vt, '429 · Rate limit reached', 8));
+      const pane = error.find((element) => label.includes(element))!;
+      emitTurnEvents(
+        screen,
+        { type: 'assistant.delta', delta: 'Fine.' },
+        { type: 'turn.step.completed', step: 1, finishReason: 'stop' },
+        { type: 'turn.ended', reason: 'completed', continuation: 'none' },
+      );
+      await until(vt, (rows) => !rows.some((row) => row.includes('429 · ')));
+      await pointAt(vt, cellOf(vt, 'transcript line one', 4, 'top'));
+      expect([error[0]!.isConnected, pane.isConnected]).toEqual([false, false]);
+
+      await retry(screen, NEXT_ERROR_MESSAGE);
+      const nextError = await under(cellOf(vt, '429 · Rate limit reached again', 8));
+      expect(nextError[0] instanceof Span).toBe(true);
+      expect([nextError.includes(error[0]!), nextError.includes(pane)]).toEqual([false, false]);
+    } finally {
+      stop(screen);
+    }
+  });
 });
 
 describe('pointer looks of what a click copies on the DOM host', () => {

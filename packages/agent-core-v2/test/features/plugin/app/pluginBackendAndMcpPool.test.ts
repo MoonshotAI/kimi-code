@@ -47,6 +47,7 @@ import {
 } from '../../../harness';
 
 const engineTest = base.extend<TestkitAgentFixtures>(testkitAgentFixtures());
+const canCloseOwnStdout = process.platform !== 'win32';
 
 async function makeTempDir(prefix: string): Promise<string> {
   const created = await mkdtemp(path.join(tmpdir(), prefix));
@@ -850,7 +851,7 @@ describe('first-class plugin backend and pooled MCP runtime', () => {
     }
   });
 
-  it.skipIf(process.platform === 'win32')('ends a backend process that closed its output without exiting, and starts a new one for the next call', async () => {
+  it.runIf(canCloseOwnStdout)('ends a backend process that closed its output without exiting, and starts a new one for the next call', async () => {
     vi.stubEnv('KIMI_CODE_WATCH', 'false');
     vi.stubEnv(UI_PLUGINS_FLAG_ENV, '1');
     const pluginDir = await writePluginPackage(

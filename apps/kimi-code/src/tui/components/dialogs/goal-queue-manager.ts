@@ -29,6 +29,7 @@ import { SearchableList } from '#/tui/utils/searchable-list';
 
 import {
   blankRow,
+  DECORATION,
   ElementDialog,
   indented,
   listView,
@@ -339,7 +340,7 @@ export class GoalQueueManagerComponent extends ElementDialog<ManagerElements> {
 function goalRow(goal: UpcomingGoal, index: number): GoalRow {
   const pointer = pointerSpan();
   const text = new Span();
-  text.append(span(`${String(index + 1)}. `, { userSelect: 'none' }), formatListObjective(goal.objective));
+  text.append(span(`${String(index + 1)}. `, DECORATION), formatListObjective(goal.objective));
   const label = singleLine('');
   label.append(pointer, text);
   const state = singleLine(MOVING_STATE, { color: themeColor('success'), flexShrink: 0, userSelect: 'none' });

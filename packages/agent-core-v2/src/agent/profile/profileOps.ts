@@ -1,6 +1,7 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { z } from 'zod';
 
+import { allowMissing } from '#/_base/utils/allowMissing';
 import type { EnvironmentDisclosureSnapshot } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { AgentEvent2, registerEvent2Class } from '#/app/event/event2';
 import { defineState } from '#/state/state';
@@ -12,7 +13,7 @@ const profileBindSchema = z.object({
   agentId: z.string(),
   modelAlias: z.string().optional(),
   profileName: z.string().optional(),
-  thinkingEffort: z.custom<ThinkingEffort>(),
+  thinkingEffort: allowMissing(z.custom<ThinkingEffort>()),
   systemPrompt: z.string(),
   environmentDisclosure: z.custom<EnvironmentDisclosureSnapshot>().optional(),
   renderGeneration: z.number().optional(),
