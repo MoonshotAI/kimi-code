@@ -187,8 +187,16 @@ async function boot() {
 
   const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
   startKimiClient();
-  const hooks = await import('../../../src/renderer/client/composables');
-  const stores = await import('../../../src/renderer/client/stores');
+  const hooks = {
+    ...(await import('../../../src/renderer/client/composables/useWorkspaceBoot')),
+    ...(await import('../../../src/renderer/client/composables/useSessionSelection')),
+    ...(await import('../../../src/renderer/client/composables/useActiveSession')),
+    ...(await import('../../../src/renderer/client/composables/usePromptPipeline')),
+    ...(await import('../../../src/renderer/client/composables/useMainConversation')),
+  };
+  const stores = {
+    ...(await import('../../../src/renderer/client/stores/sessionViews')),
+  };
   await hooks.useWorkspaceBoot().load();
 
   return { target, other, connection, handlers: () => handlers!, hooks, stores, runTurn };
