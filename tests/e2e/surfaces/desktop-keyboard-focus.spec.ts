@@ -1,43 +1,110 @@
-import { createTestHome, TIMEOUTS, writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
-import { fakeModelConfig, startFakeModel } from '@moonshot-ai/testkit/model';
-import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { createTestHome, mergeKimiConfig, startBrowserSite, TIMEOUTS, writeKimiConfig, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
+import { fakeModelConfig, held, say, startFakeModel, type FakeModel } from '@moonshot-ai/testkit/model';
+import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 
+import { BROWSER_PERMISSION, browse, openBrowserPage } from '../support/browser';
 import { startDesktop } from './desktop';
+import type { SurfaceDriver } from '../support/verbs';
 
-const HIDDEN_PAGES = ['app://renderer/browser-overlay.html', 'app://renderer/browser-overlay.html?surface=toast'];
-const TYPED = 'typed while hidden pages load';
+const MENU_PAGE = 'app://renderer/browser-overlay.html';
+const NOTICE_PAGE = 'app://renderer/browser-overlay.html?surface=toast';
+const CONTROL_PAGE = 'app://renderer/browser-control.html';
+const TYPED = 'typed while a hidden page loads';
+const RENAMED_SETTING: KimiConfig = { extra: { loop_control: { max_retries_per_step: 3 } } };
 
-function focusedUrl(app: ElectronApplication): Promise<string | undefined> {
-  return app.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.getURL());
+interface Desktop {
+  readonly app: ElectronApplication;
+  readonly page: Page;
+  readonly input: Locator;
+  readonly model: FakeModel;
+  readonly driver: SurfaceDriver<'desktop'>;
 }
 
-test('the pages Desktop loads in the background leave the keyboard with the message input', async () => {
+test.beforeEach(() => {
   test.skip(process.platform === 'darwin' && process.env['E2E_HEADED'] !== '1', 'quiet macOS windows never become active, so no page holds the keyboard');
+});
+
+async function withDesktop(extra: KimiConfig, run: (desktop: Desktop) => Promise<void>): Promise<void> {
   const home = await createTestHome('desktop-focus');
   const model = await startFakeModel();
-  await writeKimiConfig(home.dataDir, fakeModelConfig(model));
+  await writeKimiConfig(home.dataDir, mergeKimiConfig(fakeModelConfig(model), extra));
   const driver = await startDesktop({ home, model });
   try {
     const { app, page } = driver as unknown as { app: ElectronApplication; page: Page };
-    const input = page.getByRole('combobox', { name: 'Message input' });
-    await input.click();
-    await app.evaluate(({ BaseWindow, webContents }, url) => {
-      const main = webContents.getAllWebContents().find((contents) => contents.getURL() === url)!;
-      BaseWindow.getAllWindows().find((window) => window.isVisible())!.focus();
-      main.focus();
-    }, page.url());
-    await expect.poll(() => focusedUrl(app), { message: 'the main page has the keyboard first' }).toBe(page.url());
-    await expect.poll(() => app.windows().map((window) => window.url()), { message: 'both hidden pages have loaded', timeout: TIMEOUTS.server }).toEqual(expect.arrayContaining(HIDDEN_PAGES));
-    for (const hidden of app.windows().filter((window) => HIDDEN_PAGES.includes(window.url()))) await hidden.waitForLoadState('load');
-
-    await app.evaluate(({ webContents }, text) => {
-      for (const keyCode of text) webContents.getFocusedWebContents()?.sendInputEvent({ type: 'char', keyCode });
-    }, TYPED);
-
-    await expect(input, 'the keys reach the message input').toHaveText(TYPED, { timeout: TIMEOUTS.wait });
+    await run({ app, page, model, driver, input: page.getByRole('combobox', { name: 'Message input' }) });
   } finally {
     await driver.kill();
     await model.close();
     await home.remove();
+  }
+}
+
+async function giveKeyboardToInput({ app, page, input }: Desktop): Promise<void> {
+  await input.click();
+  await app.evaluate(({ BaseWindow, webContents }, url) => {
+    const main = webContents.getAllWebContents().find((contents) => contents.getURL() === url)!;
+    BaseWindow.getAllWindows().find((window) => window.isVisible())!.focus();
+    main.focus();
+  }, page.url());
+  await expect.poll(() => app.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.getURL()), { message: 'the main page has the keyboard first' }).toBe(page.url());
+}
+
+async function hiddenPagesLoaded({ app }: Desktop, ...urls: readonly string[]): Promise<void> {
+  const loaded = () => app.windows().filter((window) => urls.includes(window.url()));
+  await expect.poll(() => loaded().map((window) => window.url()).toSorted(), { message: 'the hidden pages have loaded', timeout: TIMEOUTS.server }).toEqual(urls.toSorted());
+  for (const hidden of loaded()) await hidden.waitForLoadState('load');
+}
+
+async function expectKeysReachInput({ app, input }: Desktop): Promise<void> {
+  await app.evaluate(({ webContents }, text) => {
+    for (const keyCode of text) webContents.getFocusedWebContents()?.sendInputEvent({ type: 'char', keyCode });
+  }, TYPED);
+  await expect(input, 'the keys reach the message input').toHaveText(TYPED, { timeout: TIMEOUTS.wait });
+}
+
+test('the pages Desktop loads in the background leave the keyboard with the message input', async () => {
+  await withDesktop({}, async (desktop) => {
+    await giveKeyboardToInput(desktop);
+    await hiddenPagesLoaded(desktop, MENU_PAGE, NOTICE_PAGE);
+    await expectKeysReachInput(desktop);
+  });
+});
+
+test('a notice that opens in a second corner leaves the keyboard with the message input', async () => {
+  await withDesktop(RENAMED_SETTING, async (desktop) => {
+    await hiddenPagesLoaded(desktop, MENU_PAGE, NOTICE_PAGE);
+    await desktop.driver.expectNotice('Configuration warning (loopControl)');
+    await giveKeyboardToInput(desktop);
+    await desktop.page.keyboard.type('/swarm on');
+    await desktop.page.keyboard.press('Enter');
+    await desktop.driver.expectNotice('Swarm mode is on');
+    await hiddenPagesLoaded(desktop, MENU_PAGE, NOTICE_PAGE, NOTICE_PAGE);
+    await expectKeysReachInput(desktop);
+  });
+});
+
+test('the agent opening the built-in browser leaves the keyboard with the message input', async () => {
+  const site = await startBrowserSite();
+  try {
+    await withDesktop(BROWSER_PERMISSION, async (desktop) => {
+      const { app, driver, model } = desktop;
+      const url = `${site.origin}/form`;
+      model.script(held('open', browse('browser.create_tab', { url })), ...openBrowserPage(url).slice(1), say('Opened.'));
+      await driver.send('Open the form.');
+      await model.hold('open').reached();
+      await giveKeyboardToInput(desktop);
+      await app.evaluate(({ app: electron }) => {
+        const taken: Electron.WebContents[] = [];
+        electron.on('web-contents-created', (_event, contents) => contents.on('focus', () => taken.push(contents)));
+        Object.assign(globalThis, { keyboardTakenBy: taken });
+      });
+      model.hold('open').release();
+      await driver.waitIdle();
+      await hiddenPagesLoaded(desktop, CONTROL_PAGE);
+      expect(await app.evaluate(() => (globalThis as unknown as { keyboardTakenBy: Electron.WebContents[] }).keyboardTakenBy.map((contents) => contents.getURL())), 'no page that opened took the keyboard').toEqual([]);
+      await expectKeysReachInput(desktop);
+    });
+  } finally {
+    await site.close();
   }
 });
