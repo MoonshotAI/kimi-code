@@ -2,6 +2,11 @@ import { z } from 'zod';
 
 import { allowMissing } from './primitives';
 
+const todoListDisplaySchema = z.object({
+  kind: z.literal('todo_list'),
+  items: z.array(z.object({ title: z.string(), status: z.string() })),
+});
+
 export const ToolInputDisplaySchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('command'),
@@ -47,10 +52,7 @@ export const ToolInputDisplaySchema = z.discriminatedUnion('kind', [
     skill_name: z.string(),
     args: z.string().optional(),
   }),
-  z.object({
-    kind: z.literal('todo_list'),
-    items: z.array(z.object({ title: z.string(), status: z.string() })),
-  }),
+  todoListDisplaySchema,
   z.object({
     kind: z.literal('task'),
     task_id: z.string(),
@@ -135,10 +137,7 @@ export const ToolResultDisplaySchema = z.discriminatedUnion('kind', [
     status: z.string(),
     description: z.string(),
   }),
-  z.object({
-    kind: z.literal('todo_list'),
-    items: z.array(z.object({ title: z.string(), status: z.string() })),
-  }),
+  todoListDisplaySchema,
   z.object({ kind: z.literal('structured'), data: allowMissing(z.unknown()) }),
   z.object({
     kind: z.literal('text'),
