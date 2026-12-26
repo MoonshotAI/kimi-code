@@ -393,6 +393,52 @@ describe('createTUIState', () => {
     }
   });
 
+  it('routes typing to the viewer while a fullscreen screen takeover lasts, and to the editor again once it ends', async () => {
+    const state = createTUIState({
+      initialAppState: { ...fakeInitialAppState(), tuiMode: 'fullscreen' },
+      startup: { continueLast: false, yolo: false, auto: false, plan: false },
+    });
+    const vt = new VirtualTerminal(100, 12);
+    (state.ui as { terminal: Terminal }).terminal = vt;
+    state.transcriptContainer.addChild(new Text('needle line', 0, 0));
+    mountFooter(state);
+    state.editorContainer.addChild(state.editor);
+    state.ui.setFocus(state.editor);
+    state.ui.start();
+
+    try {
+      await vt.waitForRender();
+      vt.sendInput('ab');
+      await vt.waitForRender();
+
+      const viewerInputs: string[] = [];
+      const viewer = {
+        handleInput: (data: string) => {
+          viewerInputs.push(data);
+        },
+        render: () => ['takeover viewer'],
+        invalidate: () => {},
+      };
+      const takeover = beginScreenTakeover(state.ui, viewer);
+      state.ui.setFocus(viewer);
+      await vt.waitForRender();
+      vt.sendInput('v');
+      await vt.waitForRender();
+
+      endScreenTakeover(state.ui, takeover);
+      state.ui.setFocus(state.editor);
+      await vt.waitForRender();
+      vt.sendInput('cd');
+      await vt.waitForRender();
+
+      expect(viewerInputs).toEqual(['v']);
+      expect(state.editor.getText()).toBe('abcd');
+      expect(vt.getViewport().some((line) => line.includes('> abcd'))).toBe(true);
+    } finally {
+      state.ui.stop();
+    }
+  });
+
   it('closes fullscreen search and routes typing to the editor when clicking the editor', async () => {
     const state = createTUIState({
       initialAppState: { ...fakeInitialAppState(), tuiMode: 'fullscreen' },

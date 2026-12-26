@@ -11,7 +11,7 @@ export const TOOL_STATUS_WORDS: Readonly<Record<ToolStatus, string>> = {
 
 const WAIT_OUTCOME_WORDS: { readonly [O in WaitOutcome]: string } = { finished: '等到了一个任务结束', interrupted: '被新输入打断', 'timed out': '超时' };
 
-const SESSION_BADGE_WORDS: { readonly [B in SessionBadge]: string } = { unread: '标着未读', approval: '标着待审批', question: '标着待回答', none: '没有任何标记' };
+const SESSION_BADGE_WORDS: { readonly [B in SessionBadge]: string } = { working: '显示正在工作', unread: '标着未读', approval: '标着待审批', question: '标着待回答', none: '没有任何标记' };
 
 const COMPOSER_KEY_WORDS: { readonly [K in ComposerKey]: string } = { left: '左键', right: '右键', up: '上键', down: '下键', backspace: '退格键' };
 
@@ -70,6 +70,12 @@ function toolCheck(expectation: ToolExpectation): string {
 }
 
 export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Actions[Name]>) => string } = {
+  typeCommand: (line) => `用户在命令行敲${quote(line)}`,
+  pressCtrlC: () => '用户在命令行按 Ctrl+C',
+  expectOnTerminal: (text) => `检查终端上有${quote(text)}`,
+  expectNotOnTerminal: (text) => `检查终端上没有${quote(text)}`,
+  expectStartedProcess: (text) => `检查命令启动的进程里有${quote(text)}，记下这些进程，命令结束后不能留下`,
+  expectExitCode: (code) => `等命令结束，检查退出码是 ${code}`,
   commentOnReply: (word, comment) => `用户在回答里选中${quote(word)}，写下评论${quote(comment)}并发送`,
   quoteReply: (word, text) => `用户在回答里选中${quote(word)}，引用并追问${quote(text)}`,
   cancelBusySend: () => `用户取消发送，检查被占用会话的输入框恢复原草稿`,
@@ -98,6 +104,10 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   lookBack: () => '用户切回终端窗口',
   expectNotifications: (count) => (count === 0 ? '检查用户换窗口之后终端没有响铃' : `检查用户换窗口之后终端响铃 ${count} 次`),
   queue: (text) => `用户趁回合还在进行，把${quote(text)}排进队列`,
+  queueSkill: (name, args, entry, file) =>
+    `用户趁回合还在进行，${entry === 'typed' ? '手打命令' : ''}把技能${quote(name)}${args === undefined ? '' : `和参数${quote(args)}`}${file === undefined ? '' : `、再从加号菜单加上文件${quote(file)}`}排进队列`,
+  queueRefused: (command, notice) => `用户趁回合还在进行，打${quote(command)}按排队键；检查它没有进队列、还留在输入框里，并提示${quote(notice)}`,
+  sendSkillWithGoalArmed: (name, args) => `用户趁回合还在进行，在加号菜单里选了目标模式，再手打命令用技能${quote(name)}${args === undefined ? '' : `和参数${quote(args)}`}并按回车`,
   steer: (text) => `用户趁回合还在进行，插话${quote(text)}`,
   steerQueued: () => '用户把排队的那条消息改成插进当前回合（Ctrl+S）',
   expectQueued: (text) => `检查${quote(text)}在排队区里，并且只有这一条，对话里没有它`,
@@ -125,6 +135,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
       : `用户看 Changes 视图（没开着就按 Ctrl+Shift+G 打开），检查列出${Object.entries(files).map(([path, change]) => `${GIT_STATUS_WORDS[change.status]}${fileChangeWords(path, change)}`).join('、')}，逐个点开核对改动的行`,
   selectChangesScope: (scope) => `用户在 Changes 视图的范围菜单里选${CHANGES_SCOPE_WORDS[scope]}`,
   expandUnchangedLines: (path, lines) => `用户在 Changes 视图里点开${quote(path)}收起的 ${lines.length} 行未改动内容，检查这些行一次全部出现，其他收起的部分不动`,
+  expectUnchangedLines: (path, lines) => `检查 Changes 视图里${quote(path)}展开的未改动内容正好是这 ${lines.length} 行，不多也不少`,
   startChangesComment: (path, lines, text) =>
     typeof lines === 'string'
       ? `用户在 Changes 视图里给${quote(path)}的${quote(lines)}这一行写评论${quote(text)}，先不发送`
@@ -165,6 +176,8 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   stop: () => '用户停止回合',
   expectStopped: () => '检查最近一回合带着「已停止」的标记',
   waitIdle: () => '等回合结束',
+  expectRetrying: (attempt) => `检查界面说正在第 ${attempt} 次请求模型`,
+  expectContextUsage: (tokens) => `检查界面上的上下文用量就是模型报的 ${tokens} 个 token，占比也对得上`,
   waitForUsageUpdates: (count) => `等 ACP 编辑器收到 ${count} 次用量更新`,
   listEditorTasks: (tasks) => `在编辑器输入 /tasks，检查当前后台任务${tasks.length === 0 ? '为空' : tasks.map((task) => quote(task.description)).join('、')}`,
   expectTool: toolCheck,
@@ -209,6 +222,9 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   forkAfter: (reply) => `用户从回复${quote(reply)}处分叉，进入分叉出来的会话`,
   deleteSession: (title) => `用户删除会话${quote(title)}`,
   archiveSession: (title) => `用户归档会话${quote(title)}`,
+  undoArchive: () => '用户在归档提示上点撤销',
+  holdServerMessages: () => '网络变慢：服务端发给页面的消息先扣住',
+  releaseServerMessages: () => '网络恢复：扣住的消息按原顺序送到页面',
   restoreSession: (title) => `用户从归档里恢复会话${quote(title)}`,
   expectSessionTarget: (reply, sessionId, replyId) => `核对回答${quote(reply)}所属会话 ${sessionId}${replyId === undefined ? '' : ` 和回复标识 ${replyId}`}`,
   expectSessionBadge: (title, badge) => `检查侧栏里会话${quote(title)}${SESSION_BADGE_WORDS[badge]}`,
@@ -265,7 +281,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   searchSession: (query, title, open) => `用户搜索${quote(query)}，${open === 'keyboard' ? '用键盘' : ''}打开标题为${quote(title)}的会话`,
   reload: () => '用户重新加载会话（/reload）',
   init: () => '用户用 /init 生成 AGENTS.md',
-  useSkill: (name) => `用户使用技能${quote(name)}`,
+  useSkill: (name, args) => (args === undefined ? `用户使用技能${quote(name)}` : `用户使用技能${quote(name)}，参数${quote(args)}`),
   switchModelForSession: (name) => `用户只在本会话里把模型换成${quote(name)}`,
   switchModel: (name) => `用户把模型换成${quote(name)}`,
   editGlobalInstructions: (_, draft, action) => `用户在全局 AGENTS.md 中${action === 'save' ? '保存' : '放弃'}修改${quote(draft)}`,
@@ -344,6 +360,7 @@ export const DISK_TITLES = {
   write: (path: string, content: string): string => `用户在磁盘上把${quote(path)}写成${quote(content.replaceAll('\n', String.raw`\n`))}`,
   file: (path: string, content: string): string => `检查磁盘：${quote(path)}的内容是${quote(content.replaceAll('\n', String.raw`\n`))}`,
   missing: (path: string): string => `检查磁盘：${quote(path)}不存在`,
+  exited: (path: string): string => `检查进程：命令记在${quote(path)}里的进程已经退出`,
 };
 
 export const CLOCK_TITLE = (time: string): string => `本机的时间变成${quote(time)}`;

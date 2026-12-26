@@ -3,6 +3,7 @@ import type { LlmRemoteErrorMessage } from '#/llm/response';
 
 const KIMI_QUOTA_EXHAUSTED_ERROR_CODES = new Set(['exceeded_current_quota_error']);
 const KIMI_USAGE_LIMIT_MESSAGE = /^you(?:['’]ve| have) reached (?:your|the|kimi) (?:\(?[\w-]+\)? )*usage limit\b/i;
+const KIMI_CONTEXT_LIMIT_MESSAGE = /^(?:401 )?\S+ supports only \d+[km] context\.?\s*$/i;
 
 function readStringProp(value: object, key: string): string | undefined {
   const raw = (value as Record<string, unknown>)[key];
@@ -54,4 +55,10 @@ export function classifyKimiQuotaError(error: unknown): LlmRemoteErrorMessage | 
     headers: headersToRecord(headers),
     retryable: false,
   };
+}
+
+export function withKimiContextLimit(error: LlmRemoteErrorMessage): LlmRemoteErrorMessage {
+  return error.kind === 'auth' && error.statusCode === 401 && KIMI_CONTEXT_LIMIT_MESSAGE.test(error.message)
+    ? { ...error, kind: 'context_overflow' }
+    : error;
 }

@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import {
   assetPattern,
   canaryVersion,
+  explorerLaunch,
   installerKind,
   launchArgs,
   launchProblems,
@@ -79,6 +80,24 @@ await test('startupSteps and serverPort read only the lines of the launched main
   assert.equal(serverPort(log, 9999), undefined);
   assert.equal(serverPort('[m4242] [kimi-desktop] embedded server listening on http://127.0.0.1:65536', 4242), undefined);
   assert.equal(serverPort('[m4242] [kimi-desktop] embedded server listening on http://0.0.0.0:53211', 4242), undefined);
+});
+
+await test('explorerLaunch finds the process in the log and fails a launch that ends before the interface is ready', () => {
+  const started = [
+    '2026-12-26T03:27:20.001Z INFO [m4242] [startup] app-ready at=+100ms',
+    '2026-12-26T03:27:20.301Z INFO [m4242] [startup] server-start at=+302ms',
+  ].join('\r\n');
+  const ready = `${started}\r\n2026-12-26T03:27:22.001Z INFO [m4242] [startup] ui-ready at=+2002ms`;
+  const running = (pid) => pid === 4242;
+  const gone = () => false;
+  const none = { pid: undefined, ok: false, exit: null, note: 'no startup step was logged' };
+  assert.deepEqual(explorerLaunch('', running), none);
+  assert.deepEqual(explorerLaunch('2026-12-26T03:27:20.000Z INFO [m4242] [kimi-desktop] starting', running), none);
+  const waiting = { pid: 4242, ok: false, exit: null, note: 'the last startup step was server-start' };
+  assert.deepEqual(explorerLaunch(started, running), waiting);
+  assert.deepEqual(explorerLaunch(started, gone), { ...waiting, exit: 'exited; the last startup step was server-start' });
+  assert.equal(explorerLaunch(ready, running).ok, true);
+  assert.equal(explorerLaunch(ready, gone).ok, false);
 });
 
 await test('launchProblems and quitProblems name every unhealthy field of the launch record', () => {

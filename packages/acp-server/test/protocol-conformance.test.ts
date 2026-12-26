@@ -2,6 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 
 import { RequestError, type RequestPermissionRequest, type SessionConfigOption } from '@agentclientprotocol/sdk';
+import { fakeMcpServer } from '@moonshot-ai/testkit/fixtures';
 import { agent, askUserQuestion, bash, call, edit, exitPlanMode, finishWith, glob, grep, held, read, reply, say, skill, think, todoList, write, writePlan } from '@moonshot-ai/testkit/model';
 import {
   homeFixtures,
@@ -334,6 +335,34 @@ test('shows the plan, the diff and the image again after the editor restarts kim
     expect.objectContaining({ type: 'diff', oldText: 'one', newText: 'two' }),
   );
   expect(plans(updates)).toEqual([['Review']]);
+});
+
+test('shows the picture a tool returned, live and after a load', T, async ({ openEditor, model, testHome }) => {
+  const editor = await openEditor({ ...YOLO, modelOptions: { capabilities: ['image_in'] } });
+  const picture = { type: 'image', mimeType: 'image/png', data: solidPngBase64(8, 8) } as const;
+  const { command, args, env } = fakeMcpServer('camera', {
+    tools: [{ name: 'shoot', reply: { content: [{ type: 'text', text: 'Taken.' }, picture] } }],
+  });
+  const session = await editor.openSession({
+    mcpServers: [{ name: 'camera', command, args: [...args], env: Object.entries(env ?? {}).map(([name, value]) => ({ name, value })) }],
+  });
+  await writeFile(join(testHome.workspace, 'photo.png'), Buffer.from(picture.data, 'base64'));
+  model.script(call('Read', { path: 'photo.png' }), call('mcp__camera__shoot', {}), say('Seen.'));
+  const completed = (updates: readonly SessionUpdate[]): unknown[] => toolUpdates(updates).filter((update) => update.status === 'completed').map((update) => update.content);
+  const results = (updates: readonly SessionUpdate[]): unknown[] => {
+    const finished = new Map(toolUpdates(updates).filter((update) => update.status === 'completed').map((update) => [update.toolCallId, update.content]));
+    return [...finished.values()];
+  };
+  const expected = [
+    [{ type: 'content', content: picture }],
+    [{ type: 'text', text: 'Taken.' }, picture, { type: 'text', text: expect.any(String) }].map((content) => ({ type: 'content', content })),
+  ];
+
+  await session.prompt('Look at the photo and take another.');
+
+  await vi.waitFor(() => { expect(results(session.updates())).toEqual(expected); });
+  expect(completed(session.updates())[0]).toEqual([{ type: 'content', content: { type: 'text', text: '[image_url]' } }]);
+  expect(results(await reopened(editor, session, testHome.workspace))).toEqual(expected);
 });
 
 test('replays the images of a user message in the order they were sent', T, async ({ openEditor, model, testHome }) => {

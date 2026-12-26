@@ -61,6 +61,13 @@ describe('LiveToolOutput', () => {
     expect(shown.at(-1)?.[1]).toBe(`[…truncated]\n${'x'.repeat(LIVE_OUTPUT_MAX_CHARS - 4)}tail`);
   });
 
+  it('drops a character cut in half by the limit instead of showing a broken one', () => {
+    const rest = 'x'.repeat(LIVE_OUTPUT_MAX_CHARS - 1);
+    output.append('1:a', 0, `😀${rest}`);
+
+    expect(shown).toEqual([['1:a', `[…truncated]\n${rest}`]]);
+  });
+
   it('sends nothing more for a call once it ends, not even output still waiting to be sent', () => {
     output.append('1:a', 0, 'one\n');
     output.append('1:a', 4, 'two\n');

@@ -21,8 +21,7 @@ import { splitFrontmatter } from './lib/frontmatter';
 import Frontmatter from './Frontmatter.vue';
 import { configureMarkdownIt } from './lib/inlineMath';
 import { markdownRenderPlan } from './lib/markdownPerformance';
-import { splitDiffFences, type MarkdownSegment } from './lib/codeFences';
-import { splitSettledSections } from './lib/settledSections';
+import { splitDiffFences } from './lib/codeFences';
 import { imagePlacements, type ImagePlacement } from './lib/imagePlacement';
 import { imageSources, rewriteImageSources } from './lib/imageSources';
 import { codeHighlightPool } from './lib/codeHighlightWorker';
@@ -890,12 +889,7 @@ const codeBlockProps = {
   showTooltips: false,
 };
 
-const startedStreaming = props.streaming;
-const segments = computed(() => {
-  const parts = splitDiffFences(displayBody.value);
-  if (!startedStreaming || frontmatter.value !== null) return parts;
-  return parts.flatMap((part): MarkdownSegment[] => part.kind === 'md' ? splitSettledSections(part.text).map(text => ({ kind: 'md', text })) : [part]);
-});
+const segments = computed(() => splitDiffFences(displayBody.value));
 
 type DiffRowType = 'add' | 'del' | 'hunk' | 'ctx';
 interface DiffRow {
@@ -970,7 +964,7 @@ watch([() => numberedDiffs.size, segments], async () => {
 </script>
 
 <template>
-  <div ref="mdRef" class="md" :class="{ 'md-sections': startedStreaming && segments.length > 1 }">
+  <div ref="mdRef" class="md">
     <Frontmatter v-if="frontmatter !== null" :source="frontmatter" />
     <template v-for="(seg, i) in segments" :key="i">
       <MarkdownRender
@@ -986,9 +980,9 @@ watch([() => numberedDiffs.size, segments], async () => {
         :themes="CODE_THEMES"
         :code-block-options="codeBlockOptions"
         :code-block-props="codeBlockProps"
-        :final="final || i < segments.length - 1"
+        :final="final"
         :show-tooltips="false"
-        :smooth-streaming="streaming && i === segments.length - 1"
+        :smooth-streaming="streaming"
         :batch-rendering="allowBatchRender"
         :defer-nodes-until-visible="false"
         :viewport-priority="!historyState"
@@ -1163,7 +1157,6 @@ watch([() => numberedDiffs.size, segments], async () => {
   padding: 0;
   border: 0;
 }
-.md.md-sections > :deep(.markdown-renderer) { content-visibility: visible; }
 .md :deep(h1) { font-size: var(--markdown-h1-font-size); line-height: var(--markdown-h1-line-height); }
 .md :deep(h2) { font-size: var(--markdown-h2-font-size); line-height: var(--markdown-h2-line-height); }
 .md :deep(:is(h3, h4, h5, h6)) { font-size: var(--markdown-h3-font-size); line-height: var(--markdown-h3-line-height); }

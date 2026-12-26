@@ -24,6 +24,7 @@ const sides = reference ? [{ side: 'old', entry: reference }, { side: 'new', ent
 const [on, ms] = (process.env['FEEL_INJECT'] ?? '').split(':');
 const injection = on === 'key' || on === 'frame' ? { on, ms: Number(ms) } satisfies Injection : undefined;
 const passes = Number(process.env['FEEL_PASSES'] ?? 1);
+const scrollSpeed = Number(process.env['FEEL_SPEED'] ?? 3600);
 const oneGesture = process.env['FEEL_GESTURE'] === 'one';
 const keyMs = Number(process.env['FEEL_KEY_MS'] ?? 60);
 const draft = 'please check the layout of this pane again and then compare the two'.slice(0, Math.floor(3960 / keyMs)).trim();
@@ -71,8 +72,8 @@ interface Scene {
 
 const sources = (turn: number, word: string) => Array.from({ length: 40 }, (_, i) => `export const setting${turn}_${i} = resolve('${word}', { retries: ${i}, timeout: ${i * 100} });`).join('\n');
 
-function longCode(turn: number) {
-  return `${section(turn)}\n\n${section(turn + 1).replace(code(turn + 1, 8 + ((turn + 1) % 8)), code(turn + 1, 120))}`;
+function longCode(turn: number, lines = 120) {
+  return `${section(turn)}\n\n${section(turn + 1).replace(code(turn + 1, 8 + ((turn + 1) % 8)), code(turn + 1, lines))}`;
 }
 
 function workingTurn(turn: number) {
@@ -100,6 +101,7 @@ const scenes: Record<string, Scene> = {
   base: {},
   tools: { turn: workingTurn },
   code: { turn: turn => { const past = pastTurn(turn); return { ...past, steps: [...past.steps.slice(0, -1), say(longCode(turn))] }; } },
+  code60: { turn: turn => { const past = pastTurn(turn); return { ...past, steps: [...past.steps.slice(0, -1), say(longCode(turn, 60))] }; } },
   calls: { turn: turn => { const work = workingTurn(turn); return { ...work, steps: [...work.steps.slice(0, -1), say(`${section(turn)}\n\n${section(turn + 1)}`)] }; } },
   images: {
     turn: picturedTurn,
@@ -217,7 +219,7 @@ async function swipe(page: Page, devtools: CDPSession, yDistance: number, speed:
 }
 
 function scrollUp(page: Page, devtools: CDPSession) {
-  return oneGesture ? swipe(page, devtools, 9000, 3600) : wheel(page, devtools, 150, -60);
+  return oneGesture ? swipe(page, devtools, 9000, scrollSpeed) : wheel(page, devtools, 150, -60);
 }
 
 async function toBottom(page: Page, devtools: CDPSession) {

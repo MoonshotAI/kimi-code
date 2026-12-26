@@ -26,6 +26,12 @@ export class PageObserver {
     this.eventsOf(page).push({ withdrawn });
   }
 
+  workingLabels(page: Page): readonly string[] {
+    const labels: string[] = [];
+    for (const event of this.eventsOf(page)) if (!('withdrawn' in event) && event.working !== '' && labels.at(-1) !== event.working) labels.push(event.working);
+    return labels;
+  }
+
   problems(): readonly string[] {
     return [...this.pages.values()]
       .flatMap((events) => pictureProblems(events))
@@ -37,6 +43,12 @@ export class PageObserver {
       .map((events, index) => [`page ${index + 1}`, ...events.slice(-FRAMES_KEPT).map((event) => ('withdrawn' in event ? 'the user takes a message back' : describeFrame(event)))].join('\n'))
       .join('\n\n');
     return [...this.problems(), frames].join('\n\n');
+  }
+
+  readings(): string {
+    const lines = [...this.pages.values()].flat().map((event) =>
+      'withdrawn' in event ? 'the user takes a message back' : `${event.at} ms, frame ${event.frames}${event.settled ? '' : ', changed again before it was read'}: ${event.areas.map(({ name, texts }) => `${name} ${JSON.stringify(texts.map(({ text, opacity }) => (opacity === 1 ? text : `${text} at ${opacity}`)))}`).join(', ')}`);
+    return lines.join('\n');
   }
 
   private eventsOf(page: Page): PictureEvent[] {

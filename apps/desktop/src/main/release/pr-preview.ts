@@ -1,3 +1,4 @@
+import type { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdir, rename, rm } from 'node:fs/promises';
 import { app } from 'electron';
@@ -9,6 +10,9 @@ import {
   type HostCompatFingerprint,
   type PrPreviewActiveInfo,
   type PrPreviewExitResult,
+  type PrPreviewFailureResult,
+  type PrPreviewManifest,
+  type PrPreviewOpenWindowResult,
   type PrPreviewProgress,
   type PrPreviewStartResult,
   type PrPreviewState,
@@ -17,12 +21,15 @@ import {
 } from '../../shared/pr-preview';
 import { log } from '../diagnostics/log';
 import { scheduleDesktopRelaunch } from '../app/relaunch';
+import { markQuitting } from '../window/window-registry';
 import { isCanaryChannelEnabled } from './release-channel';
+import { liveExtraPreviewShas, openExtraPrPreviewProcess } from './pr-preview-extra-window';
 import { extractNpmTarballToDirectory } from './pr-preview-tgz';
 import { getEffectiveHostCompat, getPrPreviewRuntimeContext } from './pr-preview-runtime';
 import {
   checkBundleCompatibility,
   findLatestCompatibleCachedBundleForPrSync,
+  type ManifestCompatibilityResult,
   prPreviewBundleDir,
   prPreviewBundlesDir,
   prPreviewStagingDir,
@@ -61,6 +68,8 @@ export interface PrPreviewServiceDeps {
   onStateChanged?: (state: PrPreviewState) => void;
   shouldBlockRelaunch?: () => Promise<boolean>;
   triggerRelaunch?: () => void;
+  quitApp?: () => void;
+  spawnImpl?: typeof spawn;
 }
 
 export interface PrPreviewUpdateMonitorOptions extends PrPreviewServiceDeps {
@@ -71,7 +80,7 @@ export interface PrPreviewUpdateMonitorOptions extends PrPreviewServiceDeps {
 
 type PullMetadataOutcome =
   | { ok: true; pull: ResolvedGitHubPull }
-  | { ok: false; result: PrPreviewStartResult };
+  | { ok: false; result: PrPreviewFailureResult };
 
 let activeAbortController: AbortController | null = null;
 let stopActiveUpdateMonitor: (() => void) | null = null;
@@ -110,6 +119,7 @@ export function getPrPreviewState(deps: PrPreviewServiceDeps = {}): PrPreviewSta
       active: null,
       lastRollback: null,
       update: null,
+      ...(runtime?.extraWindow === true ? { extraWindow: true } : {}),
     };
   }
   const userDataDir = deps.userDataDir ?? app.getPath('userData');
@@ -121,6 +131,7 @@ export function getPrPreviewState(deps: PrPreviewServiceDeps = {}): PrPreviewSta
     active,
     lastRollback: persisted.lastRollback,
     update: normalizeActivePrPreviewUpdate(active, persisted.update),
+    ...(runtime?.extraWindow === true ? { extraWindow: true } : {}),
   };
 }
 
@@ -338,20 +349,35 @@ async function downloadTarballBuffer(
   return { ok: true, buffer: Buffer.concat(chunks, downloadedBytes) };
 }
 
-export async function startPrPreview(
+interface PreparedPrPreviewBundle {
+  bundleDir: string;
+  manifest: PrPreviewManifest;
+  compat: Extract<ManifestCompatibilityResult, { ok: true }>;
+  pull: ResolvedGitHubPull;
+  userDataDir: string;
+}
+
+type PreparePrPreviewOutcome =
+  | { ok: true; prepared: PreparedPrPreviewBundle }
+  | { ok: false; result: PrPreviewFailureResult };
+
+async function preparePrPreview(
   rawInput: string,
-  deps: PrPreviewServiceDeps = {},
-): Promise<PrPreviewStartResult> {
+  deps: PrPreviewServiceDeps,
+): Promise<PreparePrPreviewOutcome> {
   if (!isPreviewFeatureAvailable(deps)) {
-    return { status: 'unavailable' };
+    return { ok: false, result: { status: 'unavailable' } };
   }
 
   const pr = parsePrNumberInput(rawInput);
   if (pr === null) {
     return {
-      status: 'error',
-      code: 'invalid-pr',
-      message: 'Enter a valid PR number or MoonshotAI/kimi-code pull request URL',
+      ok: false,
+      result: {
+        status: 'error',
+        code: 'invalid-pr',
+        message: 'Enter a valid PR number or MoonshotAI/kimi-code pull request URL',
+      },
     };
   }
 
@@ -371,7 +397,7 @@ export async function startPrPreview(
     emitProgress?.({ pr, phase: 'resolving' });
     const resolved = await resolvePullRequestMetadata(pr, fetchImpl, controller.signal);
     if (!resolved.ok) {
-      return resolved.result;
+      return { ok: false, result: resolved.result };
     }
 
     const { pull } = resolved;
@@ -398,7 +424,7 @@ export async function startPrPreview(
       const download = await downloadTarballBuffer(tarballUrl, pr, fetchImpl, controller.signal, emitProgress);
 
       if (controller.signal.aborted) {
-        return { status: 'cancelled' };
+        return { ok: false, result: { status: 'cancelled' } };
       }
 
       if (!download.ok) {
@@ -406,7 +432,7 @@ export async function startPrPreview(
           const cachedForPr = findLatestCompatibleCachedBundleForPrSync(userDataDir, pr, hostCompat, platform, arch);
           if (cachedForPr !== null) {
             const probe = await probePkgPrNewHead(String(pr), fetchImpl, controller.signal);
-            if (controller.signal.aborted) return { status: 'cancelled' };
+            if (controller.signal.aborted) return { ok: false, result: { status: 'cancelled' } };
             if (probe.status === 'not-found') {
               finalBundleDir = cachedForPr;
               break;
@@ -424,19 +450,25 @@ export async function startPrPreview(
         }
         if (download.status === 404) {
           return {
-            status: 'error',
-            code: 'artifact-not-ready',
-            message: `Preview bundle for PR #${pr} is not ready yet`,
-            ...(pull.headSha !== undefined ? { detail: pull.headSha.slice(0, 7) } : {}),
+            ok: false,
+            result: {
+              status: 'error',
+              code: 'artifact-not-ready',
+              message: `Preview bundle for PR #${pr} is not ready yet`,
+              ...(pull.headSha !== undefined ? { detail: pull.headSha.slice(0, 7) } : {}),
+            },
           };
         }
         return {
-          status: 'error',
-          code: 'network-error',
-          message: download.status !== undefined
-            ? `Failed to download preview bundle (HTTP ${download.status})`
-            : 'Failed to download preview bundle',
-          ...(download.error !== undefined ? { detail: download.error } : {}),
+          ok: false,
+          result: {
+            status: 'error',
+            code: 'network-error',
+            message: download.status !== undefined
+              ? `Failed to download preview bundle (HTTP ${download.status})`
+              : 'Failed to download preview bundle',
+            ...(download.error !== undefined ? { detail: download.error } : {}),
+          },
         };
       }
 
@@ -448,32 +480,44 @@ export async function startPrPreview(
         const manifest = readBundleManifestSync(stageDir);
         if (manifest === null) {
           return {
-            status: 'error',
-            code: 'corrupt-bundle',
-            message: 'Downloaded preview package does not contain a valid manifest.json',
+            ok: false,
+            result: {
+              status: 'error',
+              code: 'corrupt-bundle',
+              message: 'Downloaded preview package does not contain a valid manifest.json',
+            },
           };
         }
         if (manifest.pr !== pr) {
           return {
-            status: 'error',
-            code: 'corrupt-bundle',
-            message: `Bundle PR mismatch (expected #${pr}, got #${manifest.pr})`,
+            ok: false,
+            result: {
+              status: 'error',
+              code: 'corrupt-bundle',
+              message: `Bundle PR mismatch (expected #${pr}, got #${manifest.pr})`,
+            },
           };
         }
         if (isExactHead && pull.headSha !== undefined && manifest.commitSha !== pull.headSha) {
           return {
-            status: 'error',
-            code: 'corrupt-bundle',
-            message: `Bundle commit SHA mismatch (expected ${pull.headSha.slice(0, 7)}, got ${manifest.commitSha.slice(0, 7)})`,
+            ok: false,
+            result: {
+              status: 'error',
+              code: 'corrupt-bundle',
+              message: `Bundle commit SHA mismatch (expected ${pull.headSha.slice(0, 7)}, got ${manifest.commitSha.slice(0, 7)})`,
+            },
           };
         }
         const compat = checkBundleCompatibility(stageDir, manifest, hostCompat, platform, arch);
         if (!compat.ok) {
           return {
-            status: 'error',
-            code: compat.code,
-            message: compat.message,
-            ...(compat.detail !== undefined ? { detail: compat.detail } : {}),
+            ok: false,
+            result: {
+              status: 'error',
+              code: compat.code,
+              message: compat.message,
+              ...(compat.detail !== undefined ? { detail: compat.detail } : {}),
+            },
           };
         }
 
@@ -484,10 +528,13 @@ export async function startPrPreview(
         finalBundleDir = destDir;
       } catch (error) {
         return {
-          status: 'error',
-          code: 'corrupt-bundle',
-          message: 'Failed to unpack PR preview bundle',
-          detail: error instanceof Error ? error.message : String(error),
+          ok: false,
+          result: {
+            status: 'error',
+            code: 'corrupt-bundle',
+            message: 'Failed to unpack PR preview bundle',
+            detail: error instanceof Error ? error.message : String(error),
+          },
         };
       } finally {
         await rm(stageDir, { recursive: true, force: true }).catch(() => {});
@@ -497,78 +544,49 @@ export async function startPrPreview(
     const finalManifest = finalBundleDir === null ? null : readBundleManifestSync(finalBundleDir);
     if (finalBundleDir === null || finalManifest === null) {
       return {
-        status: 'error',
-        code: 'corrupt-bundle',
-        message: 'Verified preview bundle manifest disappeared unexpectedly',
+        ok: false,
+        result: {
+          status: 'error',
+          code: 'corrupt-bundle',
+          message: 'Verified preview bundle manifest disappeared unexpectedly',
+        },
       };
     }
     const finalCompat = checkBundleCompatibility(finalBundleDir, finalManifest, hostCompat, platform, arch);
     if (!finalCompat.ok) {
       return {
-        status: 'error',
-        code: finalCompat.code,
-        message: finalCompat.message,
-        ...(finalCompat.detail !== undefined ? { detail: finalCompat.detail } : {}),
+        ok: false,
+        result: {
+          status: 'error',
+          code: finalCompat.code,
+          message: finalCompat.message,
+          ...(finalCompat.detail !== undefined ? { detail: finalCompat.detail } : {}),
+        },
       };
     }
 
-    const isOutdated = pull.headSha !== undefined && finalManifest.commitSha !== pull.headSha;
-    const initialUpdate: PrPreviewUpdateInfo | null = isOutdated
-      ? { latestCommitSha: pull.headSha!, latestShortSha: pull.headSha!.slice(0, 7), phase: 'pending' }
-      : null;
-
-    const runtimeActive = getPrPreviewRuntimeContext()?.active;
-    if (isOutdated && runtimeActive?.pr === finalManifest.pr && runtimeActive.commitSha === finalManifest.commitSha) {
-      const persisted = readPersistedPrPreviewState(userDataDir);
-      writePersistedPrPreviewState(userDataDir, { ...persisted, update: initialUpdate });
-      deps.onStateChanged?.(getPrPreviewState(deps));
-      return {
-        status: 'error',
-        code: 'artifact-not-ready',
-        message: `Preview bundle for PR #${pr} is not ready yet`,
-        detail: pull.headSha!.slice(0, 7),
-      };
-    }
-
-    if (deps.shouldBlockRelaunch !== undefined && (await deps.shouldBlockRelaunch())) {
-      return { status: 'cancelled' };
-    }
-
-    const activeInfo: PrPreviewActiveInfo = {
-      pr: finalManifest.pr,
-      commitSha: finalManifest.commitSha,
-      shortSha: finalManifest.commitSha.slice(0, 7),
-      branch: pull.branch ?? finalManifest.branch,
-      ...((pull.title ?? finalManifest.title) !== undefined ? { title: pull.title ?? finalManifest.title } : {}),
-      ...(pull.author !== undefined ? { author: pull.author } : {}),
-      builtAt: finalManifest.builtAt,
-      activatedAt: new Date().toISOString(),
-      nativeIncluded: finalCompat.nativeIncluded,
-      nativeFallback: finalCompat.nativeFallback,
+    return {
+      ok: true,
+      prepared: {
+        bundleDir: finalBundleDir,
+        manifest: finalManifest,
+        compat: finalCompat,
+        pull,
+        userDataDir,
+      },
     };
-
-    writePersistedPrPreviewState(userDataDir, {
-      schemaVersion: 1,
-      active: activeInfo,
-      bootFailures: 0,
-      lastRollback: null,
-      ...(initialUpdate !== null ? { update: initialUpdate } : {}),
-    });
-
-    pruneCachedBundlesSync(userDataDir, new Set([activeInfo.commitSha]));
-    deps.onStateChanged?.(getPrPreviewState(deps));
-    emitProgress?.({ pr, phase: 'ready' });
-    (deps.triggerRelaunch ?? scheduleDesktopRelaunch)();
-    return { status: 'relaunching', info: activeInfo };
   } catch (error) {
     if (controller.signal.aborted) {
-      return { status: 'cancelled' };
+      return { ok: false, result: { status: 'cancelled' } };
     }
-    log.error('[kimi-desktop] failed to start PR preview', error);
+    log.error('[kimi-desktop] failed to prepare PR preview bundle', error);
     return {
-      status: 'error',
-      code: 'network-error',
-      message: error instanceof Error ? error.message : String(error),
+      ok: false,
+      result: {
+        status: 'error',
+        code: 'network-error',
+        message: error instanceof Error ? error.message : String(error),
+      },
     };
   } finally {
     clearTimeout(timeout);
@@ -578,7 +596,99 @@ export async function startPrPreview(
   }
 }
 
+function buildActivePrPreviewInfo(
+  manifest: PrPreviewManifest,
+  pull: ResolvedGitHubPull,
+  compat: Extract<ManifestCompatibilityResult, { ok: true }>,
+): PrPreviewActiveInfo {
+  return {
+    pr: manifest.pr,
+    commitSha: manifest.commitSha,
+    shortSha: manifest.commitSha.slice(0, 7),
+    branch: pull.branch ?? manifest.branch,
+    ...((pull.title ?? manifest.title) !== undefined ? { title: pull.title ?? manifest.title } : {}),
+    ...(pull.author !== undefined ? { author: pull.author } : {}),
+    builtAt: manifest.builtAt,
+    activatedAt: new Date().toISOString(),
+    nativeIncluded: compat.nativeIncluded,
+    nativeFallback: compat.nativeFallback,
+  };
+}
+
+export async function startPrPreview(
+  rawInput: string,
+  deps: PrPreviewServiceDeps = {},
+): Promise<PrPreviewStartResult> {
+  if (getPrPreviewRuntimeContext()?.extraWindow === true) return { status: 'unavailable' };
+  const outcome = await preparePrPreview(rawInput, deps);
+  if (!outcome.ok) return outcome.result;
+  const { manifest, pull, compat, userDataDir } = outcome.prepared;
+  try {
+    const isOutdated = pull.headSha !== undefined && manifest.commitSha !== pull.headSha;
+    const initialUpdate: PrPreviewUpdateInfo | null = isOutdated
+      ? { latestCommitSha: pull.headSha!, latestShortSha: pull.headSha!.slice(0, 7), phase: 'pending' }
+      : null;
+
+    const runtimeActive = getPrPreviewRuntimeContext()?.active;
+    if (isOutdated && runtimeActive?.pr === manifest.pr && runtimeActive.commitSha === manifest.commitSha) {
+      const persisted = readPersistedPrPreviewState(userDataDir);
+      writePersistedPrPreviewState(userDataDir, { ...persisted, update: initialUpdate });
+      deps.onStateChanged?.(getPrPreviewState(deps));
+      return {
+        status: 'error',
+        code: 'artifact-not-ready',
+        message: `Preview bundle for PR #${manifest.pr} is not ready yet`,
+        detail: pull.headSha!.slice(0, 7),
+      };
+    }
+
+    if (deps.shouldBlockRelaunch !== undefined && (await deps.shouldBlockRelaunch())) {
+      return { status: 'cancelled' };
+    }
+
+    const activeInfo = buildActivePrPreviewInfo(manifest, pull, compat);
+    writePersistedPrPreviewState(userDataDir, {
+      schemaVersion: 1,
+      active: activeInfo,
+      bootFailures: 0,
+      lastRollback: null,
+      ...(initialUpdate !== null ? { update: initialUpdate } : {}),
+    });
+
+    pruneCachedBundlesSync(userDataDir, new Set([activeInfo.commitSha, ...liveExtraPreviewShas()]));
+    deps.onStateChanged?.(getPrPreviewState(deps));
+    deps.onProgress?.({ pr: activeInfo.pr, phase: 'ready' });
+    (deps.triggerRelaunch ?? scheduleDesktopRelaunch)();
+    return { status: 'relaunching', info: activeInfo };
+  } catch (error) {
+    log.error('[kimi-desktop] failed to start PR preview', error);
+    return {
+      status: 'error',
+      code: 'network-error',
+      message: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+export async function openPrPreviewWindow(
+  rawInput: string,
+  deps: PrPreviewServiceDeps = {},
+): Promise<PrPreviewOpenWindowResult> {
+  const outcome = await preparePrPreview(rawInput, deps);
+  if (!outcome.ok) return outcome.result;
+  const { bundleDir, manifest, compat, pull, userDataDir } = outcome.prepared;
+  const activeInfo = buildActivePrPreviewInfo(manifest, pull, compat);
+  const result = openExtraPrPreviewProcess(
+    { bundleDir, active: activeInfo },
+    { userDataDir, isPackaged: deps.isPackaged, spawnImpl: deps.spawnImpl },
+  );
+  if (result.status === 'opened') {
+    pruneCachedBundlesSync(userDataDir, new Set([activeInfo.commitSha, ...liveExtraPreviewShas()]));
+  }
+  return result;
+}
 export async function checkPrPreviewUpdate(deps: PrPreviewServiceDeps = {}): Promise<PrPreviewState> {
+  if (getPrPreviewRuntimeContext()?.extraWindow === true) return getPrPreviewState(deps);
   const initial = getPrPreviewState(deps);
   const active = initial.active;
   if (!initial.available || active === null) return initial;
@@ -671,6 +781,7 @@ export function stopPrPreviewUpdateMonitor(): void {
 }
 
 export function startPrPreviewUpdateMonitor(options: PrPreviewUpdateMonitorOptions = {}): () => void {
+  if (getPrPreviewRuntimeContext()?.extraWindow === true) return () => {};
   stopPrPreviewUpdateMonitor();
   const initial = getPrPreviewState(options);
   if (!initial.available || initial.active === null) return () => {};
@@ -706,6 +817,14 @@ export function startPrPreviewUpdateMonitor(options: PrPreviewUpdateMonitorOptio
 export async function exitPrPreview(deps: PrPreviewServiceDeps = {}): Promise<PrPreviewExitResult> {
   if (!isPreviewFeatureAvailable(deps)) {
     return { status: 'unavailable' };
+  }
+  if (getPrPreviewRuntimeContext()?.extraWindow === true) {
+    stopPrPreviewUpdateMonitor();
+    (deps.quitApp ?? (() => {
+      markQuitting();
+      app.quit();
+    }))();
+    return { status: 'relaunching' };
   }
   const userDataDir = deps.userDataDir ?? app.getPath('userData');
   const runtime = getPrPreviewRuntimeContext();

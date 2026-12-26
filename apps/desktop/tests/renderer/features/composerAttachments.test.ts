@@ -1,192 +1,133 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { h } from 'vue';
 
-const client = vi.hoisted(() => ({
-  session: 0,
-  notify: vi.fn(),
-  uploadImage: vi.fn<(file: Blob, name?: string) => Promise<{ fileId: string; mediaType: string } | null>>(),
-}));
-
-vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
-  const vue = await import('vue');
-  return {
-    ...(await importOriginal<typeof import('../../../src/renderer/client/composables')>()),
-    useSessionModes: () => ({
-      planMode: vue.ref(false),
-      planArmed: vue.ref(false),
-      swarmMode: vue.ref(false),
-      towerMode: vue.ref(false),
-      goalMode: vue.ref(false),
-      toggleGoalMode: vi.fn(),
-      togglePlanMode: vi.fn(),
-      toggleSwarmMode: vi.fn(),
-      toggleTowerMode: vi.fn(),
-    }),
-    useSessionPermission: () => ({ setPermission: vi.fn() }),
-    useConversationStatus: () => ({ status: vue.ref({}) }),
-    useModelProvider: () => ({ models: vue.ref([]), recentModelIds: vue.ref([]) }),
-    useActiveSkills: () => ({ skills: vue.ref([]), skillsLoaded: vue.ref(true) }),
-    useModelSwitching: () => ({ setThinking: vi.fn(), selectModel: vi.fn() }),
-    useQueuedPrompts: () => ({ queued: vue.ref([]) }),
-    usePromptPipeline: () => ({ uploadImage: client.uploadImage }),
-    useChatGate: () => ({ chatGateVerdict: vue.ref(null) }),
-    usePromptPrediction: () => ({
-      promptPrediction: vue.ref(null),
-      acceptPromptPrediction: vi.fn(() => null),
-      handlePromptPredictionInput: vi.fn(),
-      handlePromptPredictionSubmit: vi.fn(),
-    }),
-    useSessionActivity: () => ({
-      activity: vue.ref('idle'),
-      working: vue.ref(false),
-      isStartingFirstPrompt: vue.ref(false),
-      inFlight: vue.ref(false),
-    }),
-    useActiveSession: () => ({ activeSessionEnvironment: vue.ref('local'), activeSessionId: vue.ref(`session-${client.session}`) }),
-    useConversationViews: () => ({ goal: vue.ref(null), activationBadges: vue.ref([]) }),
-  };
-});
-vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
-  const vue = await import('vue');
-  return {
-    ...(await importOriginal<typeof import('../../../src/renderer/client/stores')>()),
-    configStore: () => vue.reactive({ experimentalFlags: vue.ref({}) }),
-    warningsStore: () => vue.reactive({ pushWarning: client.notify }),
-    modeStore: () => vue.reactive({ thinking: vue.ref('high') }),
-  };
-});
-
-import { initClientApi, resetClientApi } from '../../../src/renderer/client/client';
-import { createFakeKimiWebApi, showOnlyWorkspace } from '../../../src/renderer/client/testing';
+import { appWorkspace } from '../../../src/renderer/client/testing';
+import type { AppWorkspace } from '../../../src/renderer/core/api';
 import type { TurnAttachment } from '../../../src/renderer/core/client/types';
+import AppToasts from '../../../src/renderer/features/AppToasts.vue';
 import Composer, { type ComposerSubmitPayload } from '../../../src/renderer/features/composer/Composer.vue';
-import { cleanup, msg, press, render, settle } from './helpers/dom';
+import { settle, useLiveUi, type Screen } from '../support/liveUi';
+import { msg, press } from './helpers/dom';
 
-const onSubmit = vi.fn<(payload: ComposerSubmitPayload) => void>();
-let composer: InstanceType<typeof Composer>;
+const localProject = appWorkspace('ws-local', { root: '/work/app' });
+const remoteProject: AppWorkspace = { ...appWorkspace('ws-remote', { root: '/srv/app' }), hostId: 'build-server' };
 
-const input = (): HTMLElement => {
-  const found = document.querySelector<HTMLElement>('.composer [contenteditable="true"]');
-  if (found === null) throw new Error('The message field is missing');
-  return found;
-};
-const send = async (): Promise<void> => {
-  press(input(), 'Enter');
-  await settle();
-};
-const recall = async (text: string, attachments: TurnAttachment[]): Promise<void> => {
-  composer.loadForEdit(text);
-  composer.loadAttachmentsForEdit(attachments);
-  await settle();
-};
-const sentFiles = (): (string | undefined)[] | undefined =>
-  onSubmit.mock.lastCall?.[0].attachments?.map((attachment) => attachment.fileId);
+let answerUpload: 'at once' | 'when released' = 'at once';
+let releaseUpload = (): void => {};
 
-function mount(workspace: Parameters<typeof showOnlyWorkspace>[1] = {}): void {
-  showOnlyWorkspace('ws-1', workspace);
-  render(Composer, {
-    onSubmit,
-    ref: (value: unknown) => {
-      if (value !== null) composer = value as InstanceType<typeof Composer>;
+const ui = useLiveUi({
+  workspaces: [localProject, remoteProject],
+  sessions: [
+    { id: 'with-file', workspaceId: localProject.id },
+    { id: 'with-image', workspaceId: localProject.id },
+    { id: 'with-lost-image', workspaceId: localProject.id },
+    { id: 'with-folder', workspaceId: localProject.id },
+  ],
+  server: {
+    uploadFile: (input: { name?: string }) => {
+      const uploaded = { id: 'uploaded-again', name: input.name ?? 'image', mediaType: 'image/png', size: 3 };
+      if (answerUpload === 'at once') return Promise.resolve(uploaded);
+      return new Promise((resolve) => {
+        releaseUpload = () => resolve(uploaded);
+      });
     },
-  });
+  } as never,
+});
+
+const image: TurnAttachment = { kind: 'image', url: 'data:image/png;base64,AAAA', name: 'layout.png', mediaType: 'image/png' };
+const file: TurnAttachment = { kind: 'file', url: '', fileId: 'notes-file', name: 'notes.txt', size: 12 };
+
+interface Shown {
+  screen: Screen;
+  input: HTMLElement;
+  sent: ComposerSubmitPayload[];
+  recall(text: string, attachments: TurnAttachment[]): Promise<void>;
+  send(): Promise<void>;
+}
+
+async function showComposer(): Promise<Shown> {
+  const sent: ComposerSubmitPayload[] = [];
+  let composer!: InstanceType<typeof Composer>;
+  const { screen } = await ui.mount(() => [
+    h(Composer, {
+      onSubmit: (payload: ComposerSubmitPayload) => sent.push(payload),
+      ref: (value: unknown) => { if (value !== null) composer = value as InstanceType<typeof Composer>; },
+    }),
+    h(AppToasts),
+  ]);
+  const input = screen.getByRole('combobox', { name: 'Message input' });
+  return {
+    screen,
+    input,
+    sent,
+    recall: async (text, attachments) => {
+      composer.loadForEdit(text);
+      composer.loadAttachmentsForEdit(attachments);
+      await settle();
+    },
+    send: async () => {
+      press(input, 'Enter');
+      await settle();
+    },
+  };
 }
 
 beforeEach(() => {
-  client.session += 1;
-  client.notify.mockReset();
-  onSubmit.mockReset();
-  client.uploadImage.mockReset().mockResolvedValue({ fileId: 'uploaded-again', mediaType: 'image/png' });
-  const storage = new Map<string, string>();
-  vi.stubGlobal('localStorage', {
-    getItem: (key: string) => storage.get(key) ?? null,
-    setItem: (key: string, value: string) => { storage.set(key, value); },
-    removeItem: (key: string) => { storage.delete(key); },
-    clear: () => storage.clear(),
-    key: (index: number) => [...storage.keys()][index] ?? null,
-    get length() { return storage.size; },
-  });
-  vi.stubGlobal('ResizeObserver', class {
-    observe(): void {}
-    unobserve(): void {}
-    disconnect(): void {}
-  });
-  vi.stubGlobal('matchMedia', (query: string) => ({
-    matches: false,
-    media: query,
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-  }));
-  Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
-    configurable: true,
-    value: () => ({ font: '', measureText: (text: string) => ({ width: text.length * 8 }) }),
-  });
+  answerUpload = 'at once';
   URL.createObjectURL = vi.fn(() => 'blob:preview');
   URL.revokeObjectURL = vi.fn();
   Range.prototype.getBoundingClientRect = () => new DOMRect();
   Range.prototype.getClientRects = () => [new DOMRect()] as unknown as DOMRectList;
-  initClientApi(createFakeKimiWebApi());
-});
-
-afterEach(() => {
-  cleanup();
-  resetClientApi();
-  vi.unstubAllGlobals();
 });
 
 describe('editing a message that had attachments', () => {
-  const image: TurnAttachment = { kind: 'image', url: 'data:image/png;base64,AAAA', name: 'layout.png', mediaType: 'image/png' };
-  const file: TurnAttachment = { kind: 'file', url: '', fileId: 'notes-file', name: 'notes.txt', size: 12 };
-
   it('shows a file of the original message and sends it again', async () => {
-    mount();
-    await recall('Read the notes', [file]);
-    expect(input().textContent).toContain('notes.txt');
+    await ui.openSession('with-file');
+    const composer = await showComposer();
+    await composer.recall('Read the notes', [file]);
+    expect(composer.input.textContent).toContain('notes.txt');
 
-    await send();
-    expect(onSubmit).toHaveBeenCalledTimes(1);
-    expect(sentFiles()).toEqual(['notes-file']);
+    await composer.send();
+    expect(composer.sent.map(payload => payload.attachments?.map(attachment => attachment.fileId))).toEqual([['notes-file']]);
   });
 
   it('uploads an image that has no stored file again and waits for it before sending', async () => {
-    let finishUpload!: () => void;
-    client.uploadImage.mockReturnValue(
-      new Promise((resolve) => {
-        finishUpload = () => resolve({ fileId: 'uploaded-again', mediaType: 'image/png' });
-      }),
-    );
+    answerUpload = 'when released';
     vi.stubGlobal('fetch', vi.fn(async () => new Response(new Blob(['png'], { type: 'image/png' }))));
-    mount();
-    await recall('Fix this layout', [image]);
-    await vi.waitFor(() => expect(client.uploadImage).toHaveBeenCalledTimes(1));
-    expect(client.uploadImage.mock.calls[0]![1]).toBe('layout.png');
+    await ui.openSession('with-image');
+    const composer = await showComposer();
+    await composer.recall('Fix this layout', [image]);
+    await vi.waitFor(() => expect(ui.sent('uploadFile')).toHaveLength(1));
+    expect((ui.sent('uploadFile')[0]![0] as { name?: string }).name).toBe('layout.png');
 
-    await send();
-    expect(onSubmit).not.toHaveBeenCalled();
+    await composer.send();
+    expect(composer.sent).toEqual([]);
 
-    finishUpload();
+    releaseUpload();
     await settle();
-    await send();
-    expect(onSubmit).toHaveBeenCalledTimes(1);
-    expect(sentFiles()).toEqual(['uploaded-again']);
+    await composer.send();
+    expect(composer.sent.map(payload => payload.attachments?.map(attachment => attachment.fileId))).toEqual([['uploaded-again']]);
   });
 
   it('does not send the message without its image when the image cannot be read any more', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })));
-    mount();
-    await recall('Fix this layout', [image]);
-    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    const readImage = vi.fn(async () => new Response(null, { status: 404 }));
+    vi.stubGlobal('fetch', readImage);
+    await ui.openSession('with-lost-image');
+    const composer = await showComposer();
+    await composer.recall('Fix this layout', [image]);
+    await vi.waitFor(() => expect(readImage).toHaveBeenCalledTimes(1));
     await settle();
 
-    await send();
-    expect(client.uploadImage).not.toHaveBeenCalled();
-    expect(onSubmit).not.toHaveBeenCalled();
-    expect(input().textContent).toContain('Fix this layout');
+    await composer.send();
+    expect(ui.sent('uploadFile')).toEqual([]);
+    expect(composer.sent).toEqual([]);
+    expect(composer.input.textContent).toContain('Fix this layout');
   });
 });
 
 describe('dropping a folder on the message field', () => {
-  const drop = async (path: string): Promise<void> => {
+  async function drop(target: HTMLElement, path: string): Promise<void> {
     const folder = new File([], path.split('/').pop()!);
     vi.stubGlobal('kimiDesktop', { getPathForFile: () => path });
     const event = new MouseEvent('drop', { bubbles: true, cancelable: true });
@@ -194,29 +135,33 @@ describe('dropping a folder on the message field', () => {
       value: {
         items: [{ kind: 'file', type: '', getAsFile: () => folder, webkitGetAsEntry: () => ({ isDirectory: true, isFile: false }) }],
         files: [folder],
+        types: ['Files'],
+        getData: () => '',
       },
     });
-    input().closest('.composer')!.dispatchEvent(event);
+    target.dispatchEvent(event);
     await settle();
-  };
+  }
 
   it('puts the folder into the message and sends its path', async () => {
-    mount();
-    await settle();
-    await drop('/work/shared-assets');
-    expect(input().textContent).toContain('shared-assets');
+    await ui.openSession('with-folder');
+    const composer = await showComposer();
+    await drop(composer.input, '/work/shared-assets');
+    expect(composer.input.textContent).toContain('shared-assets');
 
-    await send();
-    expect(onSubmit).toHaveBeenCalledTimes(1);
-    expect(onSubmit.mock.lastCall![0].text).toContain('/work/shared-assets');
+    await composer.send();
+    expect(composer.sent).toHaveLength(1);
+    expect(composer.sent[0]!.text).toContain('/work/shared-assets');
   });
 
   it('warns instead of adding a local folder to a project on another host', async () => {
-    mount({ hostId: 'build-server' });
+    ui.server.onEvent({ type: 'hostsChanged', hosts: [{ id: 'build-server', host: 'build.example.test', status: 'ready' }] }, { sessionId: '' });
     await settle();
-    await drop('/work/shared-assets');
+    await ui.openNewChat(remoteProject.id);
+    const composer = await showComposer();
+    await drop(composer.input, '/work/shared-assets');
 
-    expect(client.notify).toHaveBeenCalledExactlyOnceWith({ severity: 'warning', title: msg('composer.localFolderOnRemote') });
-    expect(input().textContent).not.toContain('shared-assets');
+    expect(composer.screen.queryByText(msg('composer.localFolderOnRemote'))).not.toBeNull();
+    expect(composer.input.textContent).not.toContain('shared-assets');
   });
 });

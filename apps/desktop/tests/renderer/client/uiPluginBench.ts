@@ -24,7 +24,10 @@ import { approvalsStore } from '../../../src/renderer/client/stores/approvals';
 import { connectionStore, setEventConn } from '../../../src/renderer/client/stores/connection';
 import { filesStore } from '../../../src/renderer/client/stores/files';
 import { goalStore } from '../../../src/renderer/client/stores/goal';
+import { modeStore } from '../../../src/renderer/client/stores/mode';
 import { modelsStore } from '../../../src/renderer/client/stores/models';
+import { permissionsStore } from '../../../src/renderer/client/stores/permissions';
+import { promptStore } from '../../../src/renderer/client/stores/prompt';
 import { sessionInfoStore } from '../../../src/renderer/client/stores/sessionInfo';
 import { sessionShellStore } from '../../../src/renderer/client/stores/sessionShell';
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
@@ -40,6 +43,10 @@ export interface ViewRoot {
 
 interface BridgeModule {
   createKimiBridge: (port: MessagePort, env: Record<string, unknown>, root?: ViewRoot) => PluginContext;
+  createPluginFetch: (
+    ctx: PluginContext,
+    origFetch?: ((input: unknown, init?: Record<string, unknown>) => Promise<Response>) | null,
+  ) => (input: unknown, init?: Record<string, unknown>) => Promise<Response>;
 }
 
 let bridgeModule: Promise<BridgeModule> | undefined;
@@ -187,6 +194,9 @@ export function resetPluginBench(scripted: Partial<KimiWebApi> = {}): PluginConn
   connectionStore().markConnected();
   agentStatesStore().resetAgentStates();
   goalStore().resetGoals();
+  modeStore().resetMode();
+  permissionsStore().$reset();
+  promptStore().optimisticMessagesBySession = {};
   modelsStore().models = [];
   workspacesStore().workspaces = [
     { id: 'ws-alpha', name: 'Alpha', root: '/work/alpha', kind: 'managed', additionalDirs: [], sessionCount: 2 },

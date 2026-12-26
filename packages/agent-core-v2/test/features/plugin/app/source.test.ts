@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   deriveSshFallbackRepoUrl,
@@ -14,12 +14,24 @@ import { normalizePluginSubpath } from '#/features/plugin/app/subpath';
 import { ErrorCodes } from '#/errors';
 
 describe('resolveInstallSource', () => {
-  it('resolves absolute local paths and zip urls', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('resolves absolute local paths, server ~ home paths, and zip urls', () => {
     expect(resolveInstallSource('/tmp/plugin')).toEqual({ kind: 'local-path', path: '/tmp/plugin' });
     expect(resolveInstallSource('https://example.com/plugin.zip')).toEqual({
       kind: 'zip-url',
       path: 'https://example.com/plugin.zip',
     });
+    const home = process.platform === 'win32' ? 'C:\\Users\\devbox' : '/Users/devbox';
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+    expect(resolveInstallSource('~/my-plugin')).toEqual({
+      kind: 'local-path',
+      path: process.platform === 'win32' ? 'C:\\Users\\devbox\\my-plugin' : '/Users/devbox/my-plugin',
+    });
+    expect(resolveInstallSource('~')).toEqual({ kind: 'local-path', path: home });
   });
 
   it('resolves whole-repository github urls to the codeload path', () => {

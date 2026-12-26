@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 env:
-  REFERENCE: 415a0a45debd2bb057676880c24abb1ec56b5ff4
+  REFERENCE: 34251f2e4a2a5092ca2af8eda49a8b1f72453f8f
   FINAL: ${{ contains(github.event.head_commit.message, '[final]') }}
   PROFILE: ${{ contains(github.event.head_commit.message, '[profile]') }}
   TRACE: ${{ contains(github.event.head_commit.message, '[trace]') }}
@@ -84,10 +84,11 @@ jobs:
             export PERF_REFERENCE_ENTRY="$PWD/reference/apps/kimi-code/dist/main.mjs" FEEL_GESTURE=one FEEL_TURNS=10
             status=0
             pay() { ${prefix[@]+"${prefix[@]}"} pnpm exec vitest run --config apps/desktop/tests/perf/interaction/vitest.config.ts pay; }
-            FEEL_SCENES=code FEEL_PASSES=3 FEEL_ROUNDS=10 PERF_SAMPLES_DIR="$PERF_SAMPLES_DIR/code" feel || status=1
-            FEEL_SCENES=long FEEL_PASSES=3 FEEL_ROUNDS=10 PERF_SAMPLES_DIR="$PERF_SAMPLES_DIR/long" feel || status=1
+            for n in code60 code; do
+              FEEL_SCENES=$n FEEL_PASSES=3 FEEL_ROUNDS=10 PERF_SAMPLES_DIR="$PERF_SAMPLES_DIR/$n" feel || status=1
+              FEEL_SCENES=$n FEEL_SPEED=16000 FEEL_ROUNDS=6 PERF_SAMPLES_DIR="$PERF_SAMPLES_DIR/$n-fast" feel || status=1
+            done
             FEEL_SCENES=base FEEL_PASSES=3 FEEL_ROUNDS=6 PERF_SAMPLES_DIR="$PERF_SAMPLES_DIR/base" feel || status=1
-            FEEL_TURNS=30 PERF_SAMPLES_DIR="$PERF_SAMPLES_DIR/pay" pay || status=1
             PAY_SCENE=code PERF_SAMPLES_DIR="$PERF_SAMPLES_DIR/pay-code" pay || status=1
             exit $status
           elif [[ "$SCENES" == true && "$COMPARE" == true ]]; then
@@ -148,30 +149,6 @@ jobs:
       - run: pnpm --filter kimi-code-app run typecheck:renderer
       - if: ${{ !cancelled() }}
         run: pnpm --filter kimi-code-app run test
-      - if: ${{ !cancelled() }}
-        name: Repeat the code color tests on a busy machine
-        run: |
-          T=apps/desktop/src/renderer/markdown/MarkdownCodeHighlight.test.ts
-          git fetch --depth 1 origin 535b317ba2c1f99a2f239582ce1dd2685927de48
-          for i in $(seq 1 24); do (while :; do :; done) & done
-          for i in $(seq 1 10); do for v in old new; do
-            if [ $v = old ]; then git checkout -q FETCH_HEAD -- $T; else git checkout -q HEAD -- $T; fi
-            if pnpm --filter kimi-code-app exec vitest run src/renderer/markdown/MarkdownCodeHighlight.test.ts > "$RUNNER_TEMP/busy.log" 2>&1; then r=pass; else r=fail; fi
-            echo "BUSY $v $r $(grep -oE 'tests [0-9.]+m?s' "$RUNNER_TEMP/busy.log" | tail -1) $(grep -oE 'Test timed out in [0-9]+ms|Hook timed out in [0-9]+ms' "$RUNNER_TEMP/busy.log" | sort | uniq -c | tr '\n' ' ')"
-          done; done
-          kill $(jobs -p)
-          git checkout HEAD -- $T
-      - if: ${{ !cancelled() }}
-        name: Compare split and whole rendering
-        run: pnpm --filter kimi-code-app exec vitest run src/renderer/markdown/lib/settledFuzz.test.ts --disable-console-intercept
-      - if: ${{ !cancelled() }}
-        name: The new tests fail on the previous source
-        run: |
-          git fetch --depth 1 origin 8430db9e74dab1a7185d932d98a2b27ba1a4c146
-          git checkout FETCH_HEAD -- apps/desktop/src/renderer/markdown/Markdown.vue apps/desktop/src/renderer/markdown/lib/codeHighlightWorker.ts
-          if pnpm --filter kimi-code-app exec vitest run src/renderer/markdown/MarkdownSettledSections.test.ts -t 'last line of a settled section'; then exit 1; fi
-          if pnpm --filter kimi-code-app exec vitest run src/renderer/markdown/MarkdownCodeHighlight.test.ts -t 'just before the idle time ends'; then exit 1; fi
-          git checkout HEAD -- apps/desktop/src
   history:
     name: Mounted history budget
     if: ${{ contains(github.event.head_commit.message, '[checks]') }}

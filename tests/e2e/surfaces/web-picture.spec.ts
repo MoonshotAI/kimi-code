@@ -17,7 +17,7 @@ function frame(more: Partial<PageSample> = {}): PageSample {
   return {
     document: 1, at: clock, settled: true, placed: true, restless: false, path: '/sessions/a', composer: '', composerTop: 700, room: 200, covered: false, cover: '', conversation: true,
     width: 900, outer: 900, height: 800, window: '1280 900', frames: Math.round(clock / 16), acted: 0, commands: 0, inputs: 0, following: (more.scrollRange ?? 0) - (more.scrollTop ?? 0) <= 2, scrollTop: 0, scrollRange: 0, size: more.rows?.at(-1)?.position ?? 0,
-    working: '', waiting: '', queued: [], wheeled: 0, searches: 0, sends: 0, answering: false, rows: [], areas: [], ...more,
+    working: '', waiting: '', queued: [], wheeled: 0, searches: 0, sends: 0, answering: false, failed: false, rows: [], areas: [], ...more,
   };
 }
 
@@ -120,6 +120,44 @@ function stepsDrawnAgain(idleFor: number): readonly PictureEvent[] {
   return frames;
 }
 
+function shownWhileChanging(rows: readonly SampledRow[]): readonly PictureEvent[] {
+  const start = clock + 5000;
+  const sent = { sends: 1, working: 'Requesting…' };
+  const frames = [
+    frame({ path: '/sessions/a', composer: 'text 1', at: start }),
+    frame({ ...sent, at: start + 100 }),
+    frame({ ...sent, rows: [asked[0]!], settled: false, at: start + 200 }),
+    frame({ ...sent, rows: [asked[0]!], settled: false, at: start + 1100 }),
+    frame({ ...sent, rows, at: start + 1250 }),
+  ];
+  clock = start + 1250;
+  return frames;
+}
+
+function flashedThenLeft(): readonly PictureEvent[] {
+  const sent = { sends: 1, working: 'Working…' };
+  return [
+    frame({ rows: asked, working: 'Working…', composer: 'text 3' }),
+    frame({ ...sent, rows: followed, settled: false }),
+    frame({ ...sent, rows: asked }),
+    frame({ path: '/sessions/b', rows: asked, sends: 1 }),
+    frame({ path: '/sessions/b', rows: asked, sends: 1, at: clock + 6000 }),
+  ];
+}
+
+function flashedOnTheFirstPage(): readonly PictureEvent[] {
+  return [
+    frame({ path: '/', composer: 'text 1' }),
+    frame({ path: '/', rows: [asked[0]!], sends: 1, settled: false }),
+    frame({ sends: 1 }),
+    frame({ sends: 1, at: clock + 1100 }),
+  ];
+}
+
+function sentUnderACard(rows: readonly SampledRow[]): readonly PictureEvent[] {
+  return [frame({ rows: asked, composer: 'text 3' }), frame({ rows, sends: 1, covered: true, working: 'Working…' })];
+}
+
 const opened = (...texts: readonly string[]): readonly SampledRow[] => [asked[0]!, row(2, 'assistant', 80, 200, { texts: written(...texts) })];
 function commandDrawnAgain(actedAgo: number): readonly PictureEvent[] {
   const start = clock + 5000;
@@ -134,6 +172,8 @@ function commandDrawnAgain(actedAgo: number): readonly PictureEvent[] {
 }
 
 const steady: Record<string, readonly PictureEvent[]> = {
+  'a failed turn that the user continues after a while': [frame({ rows: [asked[0]!], working: 'Working…' }), frame({ rows: [asked[0]!], failed: true }), frame({ rows: [asked[0]!], failed: true, at: clock + 1000 }), frame({ rows: [asked[0]!], acted: 1, at: clock + 1016 }), frame({ rows: asked, acted: 1, at: clock + 1200 })],
+  'an answer that comes soon after the user pressed something on a page that had just gone idle': [frame({ rows: [asked[0]!], working: 'Working…' }), frame({ rows: [asked[0]!] }), frame({ rows: [asked[0]!], acted: 1, at: clock + 300 }), frame({ rows: asked, acted: 1, at: clock + 600 })],
   'a changed file that is committed': ['No changes', '1 file changed', 'No changes'].map((text) => frame({ areas: [area('info', changes(text))] })),
   'a sidebar the user closed and opened': [frame({ areas: page }), frame({ areas: without('sidebar'), acted: 1 }), frame({ areas: page, acted: 2 })],
   'a sidebar that leaves a narrow window': [frame({ areas: page }), frame({ areas: without('sidebar'), window: '375 800' }), frame({ areas: page })],
@@ -219,13 +259,22 @@ const steady: Record<string, readonly PictureEvent[]> = {
   'a wheel turn at the end that moves the conversation a slow frame later': [scrolledUp(0), scrolledUp(0, { wheeled: -400, inputs: 1 }), { ...scrolledUp(400, { wheeled: -400, inputs: 1 }), at: clock + 2200 }],
   'a wheel turn at the end that moves the conversation in a frame that changed again': [scrolledUp(0), scrolledUp(0, { wheeled: -400, inputs: 1 }), scrolledUp(400, { wheeled: -400, inputs: 1, settled: false }), scrolledUp(400, { wheeled: -400, inputs: 1 })],
   'a smooth scroll to the end with a slow frame in it': [...later([scrolledUp(1400)], 0), scrolledUp(1000, { inputs: 1, commands: 1 }), { ...scrolledUp(80, { inputs: 1, commands: 1 }), at: clock + 200 }, { ...scrolledUp(0, { inputs: 1, commands: 1 }), at: clock + 220 }],
+  'a first message that is only shown in frames that keep changing for more than a second': shownWhileChanging([asked[0]!]),
+  'another conversation opened while an approval card covers the message just sent': [...sentUnderACard(followed), frame({ path: '/sessions/b', rows: asked, sends: 1 })],
 };
 
-for (const [name, events] of Object.entries(steady)) {
-  test(`the picture rules accept ${name}`, () => {
-    expect(pictureProblems(events)).toEqual([]);
-  });
+function problemsOf(events: readonly PictureEvent[]): readonly { readonly rule: string }[] {
+  try {
+    return pictureProblems(events);
+  } catch (error) {
+    return [{ rule: `threw ${String(error)}` }];
+  }
 }
+
+test('the picture rules accept every steady picture', () => {
+  const flagged = Object.entries(steady).map(([name, events]) => ({ name, problems: problemsOf(events) })).filter(({ problems }) => problems.length > 0);
+  expect(flagged).toEqual([]);
+});
 
 const broken: Record<string, readonly [rule: string, events: readonly PictureEvent[]]> = {
   'a conversation that is empty for one frame': ['blank', [frame({ rows: asked }), frame({ size: 2 }), frame({ rows: asked })]],
@@ -248,6 +297,8 @@ const broken: Record<string, readonly [rule: string, events: readonly PictureEve
   'another conversation that stays empty without a word': ['blank', [frame({ path: '/sessions/b' }), frame({ path: '/sessions/b', rows: asked, at: clock + 3000 })]],
   'a finished reply that is gone for one frame': ['reply-gone', [frame({ rows: asked }), frame({ rows: [asked[0]!] }), frame({ rows: asked })]],
   'a reply that leaves in the frame its turn ends': ['reply-gone', [frame({ rows: asked, working: 'Working…' }), frame({ rows: [asked[0]!] })]],
+  'an answer that comes long after the user pressed Continue on a failed turn': ['reply-gone', [frame({ rows: [asked[0]!], failed: true }), frame({ rows: [asked[0]!], acted: 1 }), frame({ rows: asked, acted: 1, at: clock + 1000 })]],
+  'an answer that comes only once the user presses something on a page idle for a second': ['reply-gone', [frame({ rows: [asked[0]!], working: 'Working…' }), frame({ rows: [asked[0]!] }), frame({ rows: [asked[0]!], at: clock + 1000 }), frame({ rows: asked, acted: 1, at: clock + 1016 })]],
   'an answer that comes after the page went idle': ['reply-gone', [frame({ rows: [asked[0]!], working: 'Working…' }), frame({ rows: [asked[0]!] }), frame({ rows: asked, at: clock + 1000 })]],
   'a finished reply that loses its text but keeps its height': ['reply-gone', [frame({ rows: [asked[0]!, row(2, 'assistant', 80, 200, { texts: written('Done.') })] }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 200, { texts: [] })] })]],
   'an answered turn that leaves after the user stopped it': ['message-gone', [frame({ rows: [...followed, row(4, 'assistant', 360, 100)], working: 'Working…' }), { withdrawn: 'stop' }, frame({ rows: asked })]],
@@ -295,6 +346,11 @@ const broken: Record<string, readonly [rule: string, events: readonly PictureEve
   'a scroll that goes twice as far as the wheel': ['jump', [frame({ rows: asked, scrollTop: 500, scrollRange: 500 }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 80, bottom: item.bottom + 80 })), scrollTop: 420, scrollRange: 500, wheeled: -40, inputs: 1, areas: [area('conversation', [], 1)] })]],
   'live steps that close and open again while the user acts elsewhere': ['flash', [frame({ rows: [asked[0]!, row(2, 'assistant', 80, 100, { texts: written('Read', 'a.txt') })], working: 'Working…' }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 20, { texts: written('Read 1 file') })], working: 'Working…' }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 130, { texts: written('Read', 'a.txt') })], working: 'Working…', areas: [area('dock', [], 1)] })]],
   'steps of a running turn that stay hidden while it waits': ['lost', [frame({ rows: [asked[0]!, row(2, 'assistant', 80, 100, { texts: written('Read', 'a.txt', 'Run') })], working: 'Working…', composer: undefined, areas: [area('dock', written('Run command?'))] }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 20, { texts: written('Work details') })], working: 'Working…', composer: undefined, areas: [area('dock', written('Run command?'))], at: clock + 1000 }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 60, { texts: written('Work details') })], working: 'Working…', composer: undefined, areas: [area('dock', written('Run command?'))], at: clock + 1700 })]],
+  'a first message that is gone again once the page stops changing': ['message-nowhere', [...shownWhileChanging([]), frame({ sends: 1, at: clock + 2300 })]],
+  'a message that is gone once the approval card over it closes': ['message-nowhere', [...sentUnderACard(followed), frame({ rows: asked, sends: 1 })]],
+  'another conversation opened when the message just sent was never shown': ['message-nowhere', [...sentUnderACard(asked), frame({ path: '/sessions/b', rows: asked, sends: 1 })]],
+  'a message that flashes and is gone before the user opens another conversation': ['message-nowhere', flashedThenLeft()],
+  'the first message of a new conversation that flashes before the conversation opens without it': ['message-nowhere', flashedOnTheFirstPage()],
   'a message that never reaches the queue of a running turn': ['message-nowhere', [frame({ rows: asked, working: 'Working…', composer: 'next' }), frame({ rows: asked, working: 'Working…', sends: 1 }), frame({ rows: asked, working: 'Working…', sends: 1, at: clock + 5100 })]],
   'an approval card that leaves and comes back unchanged': ['flash', [frame({ areas: [area('dock', written('Run command?', 'rm a'))], at: clock + 5000 }), frame({ areas: [area('dock', [])], at: clock + 5016 }), frame({ areas: [area('dock', written('Run command?', 'rm a'))], at: clock + 5032 })]],
   'a title that changes back to one that only showed while the page was still changing': ['flash', [frame({ areas: [area('sidebar', sessions('New session'))] }), frame({ settled: false, areas: [area('sidebar', sessions('Fix the bug'))] }), frame({ areas: [area('sidebar', sessions('Bug fix'))] }), frame({ areas: [area('sidebar', sessions('Fix the bug'))] })]],
@@ -305,11 +361,12 @@ const broken: Record<string, readonly [rule: string, events: readonly PictureEve
   'a message lost after the user stopped an earlier one that stayed': ['message-gone', [frame({ rows: asked }), { withdrawn: 'undo' }, frame({ rows: followed }), frame({ rows: asked })]],
 };
 
-for (const [name, [rule, events]] of Object.entries(broken)) {
-  test(`the picture rules report ${name}`, () => {
-    expect(pictureProblems(events).map((problem) => problem.rule)).toEqual([rule]);
-  });
-}
+test('the picture rules report every broken picture with its own rule', () => {
+  const missed = Object.entries(broken)
+    .map(([name, [rule, events]]) => ({ name, expected: rule, reported: problemsOf(events).map((problem) => problem.rule).join(', ') }))
+    .filter(({ expected, reported }) => reported !== expected);
+  expect(missed).toEqual([]);
+});
 
 const CONVERSATION = `
   <body style="margin:0">
@@ -330,8 +387,8 @@ const CONVERSATION = `
     </script>
   </body>`;
 
-async function watch(page: Page, steps: string): Promise<readonly string[]> {
-  const observer = await PageObserver.attach(page.context());
+async function watch(page: Page, steps: string, watching?: PageObserver): Promise<readonly string[]> {
+  const observer = watching ?? (await PageObserver.attach(page.context()));
   await page.goto(`data:text/html,${encodeURIComponent(CONVERSATION.replace('STEPS', steps))}`);
   await expect.poll(() => observer.describe()).toContain('Plan the trip.');
   await page.getByRole('button', { name: 'Go' }).click();
@@ -363,33 +420,25 @@ test('the page observer sees a conversation that fades out without any change to
 });
 
 test('the page observer sees text outside the conversation that leaves and comes back', async ({ page }) => {
-  const problems = await watch(page, "const title = document.createElement('header'); title.className = 'chat-header'; title.textContent = 'Trip plan'; document.body.prepend(title); inFrames(() => {}, () => { title.textContent = 'New session'; }, () => { title.textContent = 'Trip plan'; });");
+  const observer = await PageObserver.attach(page.context());
+  const problems = await watch(page, "const title = document.createElement('header'); title.className = 'chat-header'; title.textContent = 'Trip plan'; document.body.prepend(title); const steps = []; const step = (text) => { title.textContent = text; steps.push(`${Math.round(performance.now())} ms: ${text}`); document.body.dataset.steps = steps.join(', '); }; inFrames(() => {}, () => step('New session'), () => step('Trip plan'));", observer);
+  if (problems.length !== 1) await test.info().attach('what the page showed and what was read', { body: `shown: ${await page.locator('body').getAttribute('data-steps')}\nread:\n${observer.readings()}`, contentType: 'text/plain' });
   expect(problems).toHaveLength(1);
   expect(problems[0]).toContain('(flash)');
   expect(problems[0]).toContain('Trip plan');
 });
 
 const changesPanel = (steps: string): string => `
-  document.body.insertAdjacentHTML('beforeend', '<aside class="global-preview" role="complementary" aria-label="Detail panel" style="position:fixed;left:800px;top:40px;width:360px;height:480px;background:white"><div class="cp"><div class="chdr"><button class="chdr-scope" type="button"><b>Uncommitted</b><span class="chdr-fc">0 files</span></button></div><div class="cp-body" data-panel-content><p>Working tree clean</p><p>There is nothing to commit.</p></div></div></aside>');
+  document.body.insertAdjacentHTML('beforeend', '<aside class="global-preview" role="complementary" aria-label="Detail panel" style="position:fixed;left:800px;top:40px;width:360px;height:480px;background:white"><div class="cp"><div class="chdr"><button class="chdr-scope" type="button"><b>Uncommitted</b><span class="chdr-fc">0 files</span></button></div><div class="cp-body" data-panel-content><div class="cp-empty"><p>Working tree clean</p><p>There is nothing to commit.</p></div></div></div></aside>');
   const fileCount = document.querySelector('.chdr-fc');
   const panelBody = document.querySelector('.cp-body');
-  const clean = () => { fileCount.textContent = '0 files'; panelBody.innerHTML = '<p>Working tree clean</p><p>There is nothing to commit.</p>'; };
+  const clean = () => { fileCount.textContent = '0 files'; panelBody.innerHTML = '<div class="cp-empty"><p>Working tree clean</p><p>There is nothing to commit.</p></div>'; };
   const frames = async (total) => { for (let shown = 0; shown < total; shown += 1) await new Promise((done) => requestAnimationFrame(done)); };
   document.querySelector('button').onclick = async () => {
     await frames(20);
     ${steps}
     document.querySelector('output').textContent = 'done';
   };`;
-
-test('the page observer accepts a Changes panel that updates for external edits and a commit', async ({ page }) => {
-  expect(await watch(page, changesPanel(`
-    fileCount.textContent = '2 files';
-    panelBody.innerHTML = '<div class="cfc">draft.md</div><div class="cfc">notes.md</div>';
-    await frames(20);
-    clean();
-    await frames(20);
-  `))).toEqual([]);
-});
 
 test('the page observer still flags a Changes panel that disappears and comes back without user action', async ({ page }) => {
   const problems = await watch(page, changesPanel(`
@@ -400,6 +449,29 @@ test('the page observer still flags a Changes panel that disappears and comes ba
   `));
   expect(problems.join('\n')).toContain('(flash)');
 });
+
+const DIRTY = "fileCount.textContent = '2 files'; panelBody.innerHTML = '<div class=\"cp-list\"><section class=\"cfc\" data-path=\"draft.md\"><span>draft.md</span></section><section class=\"cfc\" data-path=\"notes.md\"><span>notes.md</span></section></div>';";
+
+test('the page observer accepts a Changes panel that updates for external edits and a commit', async ({ page }) => {
+  expect(await watch(page, changesPanel(`${DIRTY} await frames(20); clean(); await frames(20);`))).toEqual([]);
+});
+
+const COMPARED = "document.querySelector('.chdr').insertAdjacentHTML('beforeend', '<button class=\"chdr-base\" type=\"button\">vs <span>main</span></button><span class=\"chdr-bn\">main</span>'); const base = document.querySelector('.chdr-base span'); const card = document.querySelector('[data-path=\"draft.md\"]'); card.insertAdjacentHTML('beforeend', '<p>Old intro line.</p>'); const line = card.querySelector('p'); await frames(20);";
+
+for (const [name, steps] of [
+  ['a file that is away from the Changes panel for a whole second', `const card = document.querySelector('[data-path="draft.md"]'); card.remove(); await frames(60); document.querySelector('.cp-list').prepend(card);`],
+  ['a file that leaves the Changes panel and comes back', `const card = document.querySelector('[data-path="draft.md"]'); card.remove(); await frames(3); document.querySelector('.cp-list').prepend(card);`],
+  ['a file count and files that turn into a clean panel and come back', `clean(); await frames(3); ${DIRTY}`],
+  ['a file that loads again for a base with another name than the branch', `${COMPARED} base.textContent = 'older'; line.remove(); await frames(5); card.append(line);`],
+  ['a file that loads again for the same base', `${COMPARED} line.remove(); await frames(5); card.append(line);`],
+  ['a file and its base that leave together and come back', `${COMPARED} base.remove(); line.remove(); await frames(5); document.querySelector('.chdr-base').append(base); card.append(line);`],
+  ['a file that loads again long after another base was chosen', `${COMPARED} base.textContent = 'older'; await frames(20); line.remove(); await frames(5); card.append(line);`],
+  ['a clean panel that goes empty and comes back', `clean(); await frames(20); panelBody.innerHTML = ''; await frames(3); clean();`],
+] as const) {
+  test(`the page observer sees ${name}`, async ({ page }) => {
+    expect((await watch(page, changesPanel(`${DIRTY} await frames(20); ${steps} await frames(20);`))).join('\n')).toContain('(flash)');
+  });
+}
 
 const cardThatFadesIn = (steps: string): string => `
   const card = document.createElement('p');
@@ -422,7 +494,28 @@ test('the page observer accepts a card that stays hidden until its fade-in start
   expect(await watch(page, cardThatFadesIn("show(); await startLater('backwards');"))).toEqual([]);
 });
 
+const readAsNotStarted = `
+  await frame();
+  show();
+  const fade = fadeIn();
+  await fade.ready;
+  await frame();
+  const styleOf = window.getComputedStyle;
+  Object.defineProperty(fade, 'currentTime', { configurable: true, value: -0.05 });
+  window.getComputedStyle = (element) => (element === card ? new Proxy(styleOf(card), { get: (style, name) => (name === 'opacity' ? '1' : style[name]) }) : styleOf(element));
+  await frame();
+  delete fade.currentTime;
+  window.getComputedStyle = styleOf;`;
+
+test('the page observer accepts a card whose fade-in is read as not started, because the clock of the page is rounded down', async ({ page }) => {
+  expect(await watch(page, cardThatFadesIn(readAsNotStarted))).toEqual([]);
+});
+
 for (const [name, steps] of [
+  ['is drawn once before its fade-in starts', 'await frame(); show(); fadeIn().startTime = document.timeline.currentTime + 0.05;'],
+  ['is drawn once because its fade-in has a tiny delay', 'await frame(); show(); card.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 600, delay: 0.05 });'],
+  ['is drawn once because its fade-in is put off a little after it started', 'await frame(); show(); const fade = fadeIn(); await fade.ready; await frame(); fade.startTime = document.timeline.currentTime + 0.05;'],
+  ['is drawn once because its fade-in is put off by more than the rounding', 'await frame(); show(); const fade = fadeIn(); await fade.ready; await frame(); fade.startTime = document.timeline.currentTime + 5;'],
   ['is shown before it fades in', 'show(); await frames(10); fadeIn();'],
   ['is fully shown until its fade-in starts', 'show(); await startLater();'],
   ['fades in twice', 'show(); await fadeIn().finished; await frames(10); fadeIn();'],

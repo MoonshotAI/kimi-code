@@ -19,6 +19,7 @@ import {
 import type { SessionAgentConfigPartial } from '@moonshot-ai/agent-core-v2/app/sessionLegacy/sessionProtocol';
 
 import { ErrorCode } from '../protocol/error-codes';
+import { resolveFallbackDynamicDefaultModel } from '../services/plugins/pluginProviderOps';
 import { ensureMainAgent } from '../transport/mainAgent';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
@@ -64,7 +65,7 @@ async function bindableDefaultModel(core: Scope): Promise<string | undefined> {
     models.get(model);
     return model;
   } catch {
-    return undefined;
+    return resolveFallbackDynamicDefaultModel(core, models, model);
   }
 }
 

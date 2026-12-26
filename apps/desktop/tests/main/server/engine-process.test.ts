@@ -129,7 +129,7 @@ describe('startUtilityEngine', () => {
     const [entry, args, forkOptions] = forkMock.mock.calls[0]!;
     expect(entry).toMatch(/engine\.cjs$/);
     expect(args).toEqual([]);
-    expect(forkOptions).toMatchObject({ serviceName: ENGINE_SERVICE_NAME, stdio: ['ignore', 'inherit', 'pipe'] });
+    expect(forkOptions).toMatchObject({ serviceName: ENGINE_SERVICE_NAME, stdio: ['ignore', 'ignore', 'pipe'] });
     expect(start).toHaveBeenCalledWith(
       { info: HOST_INFO, authSecret: 'launch-secret', webAssetsDir: '/app/desktop-dist', corsOrigins: ['app://renderer'], browserControlEnabled: true, keptBrowserSessions: ['session-kept'], port: 0, parentPid: process.pid, preloads: [] },
       expect.anything(),

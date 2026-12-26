@@ -36,6 +36,7 @@ import {
   type WriteTextFileRequest,
 } from '@agentclientprotocol/sdk';
 import { killProcessTree, kimiCliCommand, kimiCliEnv, TestProcess, TIMEOUTS, until, type TestHome } from '@moonshot-ai/testkit/fixtures';
+import { FAKE_PROVIDER_DEFAULTS } from '@moonshot-ai/testkit/model';
 
 import type { DriverEvidence } from '../support/record-data';
 import { recordMode, REPLAY_TYPES, WireRecorder, type Recording } from '../support/replay';
@@ -87,6 +88,8 @@ import { offlineStubs } from './offline';
 import { sessionMismatch } from './session-list';
 import { loadSignInPage, standInBrowser, type StandInBrowser } from './system-browser';
 
+const DEFAULT_WINDOW = FAKE_PROVIDER_DEFAULTS.maxContextSize;
+
 const IMAGE_TYPES: Readonly<Record<string, string>> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 const EDITOR_NAME = 'e2e-editor';
 const HISTORY_UPDATES: ReadonlySet<SessionUpdate['sessionUpdate']> = new Set(['user_message_chunk', 'agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update']);
@@ -122,6 +125,7 @@ const QUESTION_SKIP = { optionId: 'q0_skip', name: 'Skip', kind: 'reject_once' }
 const REJECTION_NOTICE = 'was not run because the user rejected the approval request';
 const INVALID_REQUEST = -32600;
 const INVALID_PARAMS = -32602;
+const RESOURCE_NOT_FOUND = -32002;
 const AUTH_REQUIRED = -32000;
 const TERMINAL_SIGN_IN = 'kimi acp --login';
 
@@ -164,7 +168,7 @@ interface PendingPermission {
 
 interface QuestionForm {
   readonly message: string;
-  readonly fields: readonly { readonly key: string; readonly several: boolean; readonly choices: readonly { readonly value: string; readonly title: string }[] }[];
+  readonly fields: readonly { readonly key: string; readonly several: boolean; readonly textKey: string; readonly choices: readonly { readonly value: string; readonly title: string }[] }[];
   submit(response: CreateElicitationResponse): void;
 }
 
@@ -251,18 +255,27 @@ function questionForm(params: CreateElicitationRequest): Pick<QuestionForm, 'mes
     throw new Error(`The editor can show only a form for a tool call in a session, but got ${JSON.stringify(params)}.`);
   }
   const { requestedSchema, message } = params as { requestedSchema: { properties?: Record<string, unknown> }; message: string };
-  const fields = Object.entries(requestedSchema.properties ?? {}).map(([key, schema]) => {
+  const properties = requestedSchema.properties ?? {};
+  const isText = (key: string): boolean => key.endsWith('_other') && property(properties[key], 'type') === 'string' && property(properties[key], 'oneOf') === undefined;
+  const fields = Object.entries(properties).filter(([key]) => !isText(key)).map(([key, schema]) => {
     const several = property(schema, 'type') === 'array';
     const offered: unknown = several ? property(property(schema, 'items'), 'anyOf') : property(schema, 'oneOf');
     const choices = (Array.isArray(offered) ? offered : []).map((choice: unknown) => ({ value: String(property(choice, 'const')), title: String(property(choice, 'title')) }));
-    return { key, several, choices };
+    const textKey = `${key}_other`;
+    if (!isText(textKey)) throw new Error(`The form has no field to type an own answer to ${key}: ${JSON.stringify(requestedSchema)}.`);
+    return { key, several, textKey, choices };
   });
   if (fields.length === 0 || fields.some(({ choices }) => choices.length === 0)) throw new Error(`The editor got a form with nothing to pick: ${JSON.stringify(requestedSchema)}.`);
   return { sessionId, toolCallId, message, fields };
 }
 
-function filledForm({ fields }: QuestionForm, answers: readonly (readonly string[])[] | undefined): CreateElicitationResponse {
+function isPickedOptions(answers: readonly (readonly string[])[] | Readonly<Record<string, string>>): answers is readonly (readonly string[])[] {
+  return Array.isArray(answers);
+}
+
+function filledForm({ fields }: QuestionForm, answers: readonly (readonly string[])[] | Readonly<Record<string, string>> | undefined): CreateElicitationResponse {
   if (answers === undefined || fields.length === 0) return { action: 'cancel' };
+  if (!isPickedOptions(answers)) return { action: 'accept', content: { ...answers } };
   const content = answers.flatMap((picked, index) => {
     const field = fields[index];
     if (field === undefined) return [];
@@ -830,6 +843,14 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     await this.answerQuestion(pending, '', options.map((option) => [option]));
   }
 
+  async answerOther(text: string): Promise<void> {
+    const pending = await this.pendingQuestion('answerOther()');
+    const field = pending.form?.fields[0];
+    if (field === undefined) throw new Error(`answerOther() needs an editor that shows forms; a permission request takes only the listed options.\n${this.describe()}`);
+    if (this.askedQuestions(pending).length > 1) throw new Error(`answerOther() answers one question at a time, but the model asked several at once.\n${this.describe()}`);
+    await this.answerQuestion(pending, '', { [field.textKey]: text });
+  }
+
   async dismissQuestion(): Promise<void> {
     await this.answerQuestion(await this.pendingQuestion('dismissQuestion()'), QUESTION_SKIP.optionId, undefined);
   }
@@ -991,7 +1012,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     this.openedConfig = loaded.configOptions ?? [];
   }
 
-  async useSkill(name: string): Promise<void> {
+  async useSkill(name: string, args?: string): Promise<void> {
     if (!this.turnOver() || this.permissions.length > 0) {
       throw new Error(`useSkill() needs an idle product, but a turn is running or an approval is pending.\n${this.describe()}`);
     }
@@ -1000,7 +1021,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     if (!offered.includes(command)) {
       throw new Error(`useSkill() found no /${command} among the commands the agent offers the editor: ${offered.map((offer) => `/${offer}`).join(', ')}.\n${this.describe()}`);
     }
-    await this.send(`/${command}`);
+    await this.send(args === undefined ? `/${command}` : `/${command} ${args}`);
   }
 
   async newSession(): Promise<void> {
@@ -1215,6 +1236,29 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     const wanted = expected.map(({ id, description }) => `- ${id}: ${description} (running)`).toSorted();
     if (replies.length !== 1 || header !== title || JSON.stringify(rows.toSorted()) !== JSON.stringify(wanted)) {
       throw new Error(`listEditorTasks() expected ${JSON.stringify([title, ...wanted])} but /tasks returned ${JSON.stringify(replies)}.`);
+    }
+  }
+
+  async expectRetrying(attempt: number): Promise<void> {
+    const wanted = `retrying (attempt ${attempt})`;
+    const seen = (): string[] => this.updates.slice(this.turn?.updates ?? 0).flatMap((update) => [...JSON.stringify(update).matchAll(/retrying \(attempt \d+\)/g)].map((match) => match[0]));
+    const outcome = await this.wait(`the editor to hear that the model is retried as attempt ${attempt}`, () => {
+      if (seen().includes(wanted)) return 'shown' as const;
+      return this.turn?.done === true ? ('over' as const) : undefined;
+    });
+    if (outcome === 'over') throw new Error(`expectRetrying() wanted the editor to hear about attempt ${attempt}, but the turn ended after ${seen().length === 0 ? 'no retry notice' : JSON.stringify(seen())}.\n${this.describe()}`);
+  }
+
+  async expectContextUsage(tokens: number, window: number = DEFAULT_WINDOW): Promise<void> {
+    let latest: { readonly used?: unknown; readonly size?: unknown } | undefined;
+    try {
+      await this.wait(`the editor to receive a usage update of ${tokens} tokens`, () => {
+        latest = this.updates.findLast((update) => update.sessionUpdate === 'usage_update') as typeof latest;
+        return latest?.used === tokens && latest.size === window ? true : undefined;
+      });
+    } catch (cause) {
+      const shown = latest === undefined ? 'received no usage update' : `last received used ${String(latest.used)} of ${String(latest.size)}`;
+      throw new Error(`expectContextUsage() wanted the editor to receive the ${tokens} tokens the model reported of a ${window}-token window, but it ${shown}.\n${this.describe()}`, { cause });
     }
   }
 
@@ -1667,7 +1711,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     return asked;
   }
 
-  private async answerQuestion(pending: PendingPermission, optionId: string, answers: readonly (readonly string[])[] | undefined): Promise<void> {
+  private async answerQuestion(pending: PendingPermission, optionId: string, answers: readonly (readonly string[])[] | Readonly<Record<string, string>> | undefined): Promise<void> {
     this.permissions.shift();
     this.questionReplies.set(pending.params.toolCall.toolCallId, pending.requestId);
     if (pending.form === undefined) pending.answer({ outcome: { outcome: 'selected', optionId } });
@@ -1793,7 +1837,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     const rejection = this.turn?.rejection;
     if (rejection === undefined) return;
     const code = property(rejection, 'code');
-    if (typeof code === 'number' && code !== INVALID_REQUEST && code !== INVALID_PARAMS) return;
+    if (typeof code === 'number' && code !== INVALID_REQUEST && code !== INVALID_PARAMS && code !== RESOURCE_NOT_FOUND) return;
     throw new Error(`The agent refused session/prompt as invalid: ${reasonOf(rejection)}\n${this.describe()}`);
   }
 

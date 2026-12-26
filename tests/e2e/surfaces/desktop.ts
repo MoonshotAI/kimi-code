@@ -9,6 +9,7 @@ import { _electron, errors, type ElectronApplication, type Frame, type Page } fr
 import { ShutdownObserver } from '../support/desktop-shutdown';
 import { recordMode } from '../support/replay';
 import { StartupFailure, type BrowserControl, type Diagnostic, type KimiAccount, type PageDialogAnswerer, type ReopenState, type SitePermissionSetting, type SurfaceDriver, type SurfaceLaunch, type TerminalCloseAnswer } from '../support/verbs';
+import { selectedWindowsBash, sinceLastLaunch } from '../support/windows-desktop';
 import type { DesktopServer } from './web';
 import { DesktopNotices } from './desktop-notices';
 import { productEnv } from './environment';
@@ -170,7 +171,7 @@ class DesktopDriver extends PageDriver {
   private async serverStarted(): Promise<boolean> {
     if (this.external) return true;
     const log = await readFile(this.desktopLog, 'utf8').catch(() => '');
-    return log.slice(log.lastIndexOf('[launch] version=')).includes('[startup] server-ready');
+    return sinceLastLaunch(log).includes('[startup] server-ready');
   }
 
   private showsServerFailure(page: Page): Promise<boolean> {
@@ -180,8 +181,7 @@ class DesktopDriver extends PageDriver {
   private async enter(page: Page): Promise<void> {
     const expectedBash = process.env['E2E_EXPECT_WINDOWS_BASH'];
     if (expectedBash && !this.external) {
-      const selection = await until('Desktop to log the selected Windows Bash', async () =>
-        (await readFile(this.desktopLog, 'utf8')).split(/\r?\n/).findLast(line => line.includes('Windows Bash selected ')), { timeoutMs: TIMEOUTS.server });
+      const selection = await until('Desktop to log the Windows Bash this launch selected', async () => selectedWindowsBash(await readFile(this.desktopLog, 'utf8')), { timeoutMs: TIMEOUTS.server });
       const expected = `bundled=${expectedBash === 'fallback'} source=${expectedBash} `;
       if (!selection.includes(expected)) throw new Error(`Expected Windows Bash ${expected.trim()}, got ${selection}`);
     }
@@ -459,14 +459,12 @@ export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, 
   await mkdir(join(home.home, 'Downloads'), { recursive: true });
   const networkLog = join(home.root, `desktop-network-${launch}.log`);
   const workspace = reopen === undefined ? [`--workspace=${home.workspace}`] : [];
-  const windowsHome = process.platform === 'win32' ? { HOME: undefined, HOMEDRIVE: '', HOMEPATH: '' } : {};
   const softwareRendering = process.platform === 'linux' && process.env['E2E_DESKTOP_SOFTWARE_RENDERING'] === '1' ? ['--disable-gpu'] : [];
   const app = await _electron.launch({
     args: ['-r', fileURLToPath(NETWORK_GUARD_PRELOAD), '-r', fileURLToPath(ELECTRON_BROWSER_PRELOAD), '-r', fileURLToPath(STALL_PRELOAD), ...softwareRendering, desktop, `--user-data-dir=${join(home.root, 'user-data')}`, '--lang=en-US', ...workspace, OFFLINE_NAMES],
     cwd: home.workspace,
     env: {
       ...productEnv(home, kimiAccount, {
-        ...windowsHome,
         ...(external ? { KIMI_SERVER_URL: external.origin, KIMI_CODE_HOME: join(home.root, 'desktop-home') } : {}),
         ELECTRON_RUN_AS_NODE: undefined,
         LANG: 'en_US.UTF-8',

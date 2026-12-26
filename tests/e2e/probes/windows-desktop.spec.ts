@@ -2,7 +2,7 @@ import { FileOwnerError, type ProcessEntry } from '@moonshot-ai/testkit/fixtures
 import { expect, test } from '@playwright/test';
 
 import type { DesktopShutdown } from '../support/desktop-shutdown';
-import { WindowsDesktop, type DesktopCleanup } from '../support/windows-desktop';
+import { selectedWindowsBash, WindowsDesktop, type DesktopCleanup } from '../support/windows-desktop';
 
 const home = 'D:\\automation 测\\private-case';
 const image = home + '\\user-data\\windows-bash\\' + 'a'.repeat(64) + '\\usr\\bin\\bash.exe';
@@ -47,6 +47,32 @@ test('a missing parent, a recycled PID and an unknown start time do not prove an
   tracker.listing(2, 'running')([{ ...shell, started: '0' }], [{ ...shell, started: '0' }]);
   tracker.listing(2, 'after-exit')([{ ...shell, pid: 123 }], []);
   expect(tracker.report([]).samples.map(sample => sample.shells[0]?.source)).toEqual(['tree', 'path', 'path', 'path']);
+});
+
+test('a program of the bundled shell that outlives the app is reported and stopped', async () => {
+  const sleep: ProcessEntry = { ...shell, pid: 6100, parent: 4242, executable: image.replace('bash.exe', 'sleep.exe') };
+  const stopped: number[] = [];
+  const tracker = new WindowsDesktop(home, undefined, async () => [sleep], async (entries) => { stopped.push(...entries.map(entry => entry.pid)); });
+  tracker.observeExit(1, 'after-exit').onListing([sleep], []);
+  const left = await tracker.leftAfterExit(1, 0);
+  expect(left).toContain('pid 6100 (parent 4242): sleep.exe');
+  expect(left).not.toMatch(/very-secret|private-case/);
+  expect(stopped).toEqual([6100]);
+  expect(tracker.report([]).samples.map(sample => sample.phase)).toEqual(['after-exit', 'after-exit']);
+});
+
+test('a program of the bundled shell that exits by itself, or was never seen after the app exited, is not reported', async () => {
+  let table: ProcessEntry[] = [shell];
+  const stopped: number[] = [];
+  const tracker = new WindowsDesktop(home, undefined, async () => table, async (entries) => { stopped.push(...entries.map(entry => entry.pid)); });
+  tracker.listing(1, 'before-close')([shell], [shell]);
+  expect(await tracker.leftAfterExit(1, 0)).toBeUndefined();
+  tracker.observeExit(1, 'after-exit').onListing([shell], []);
+  tracker.observeExit(2, 'after-exit').onListing([], []);
+  expect(await tracker.leftAfterExit(2, 0)).toBeUndefined();
+  table = [];
+  expect(await tracker.leftAfterExit(1, 0)).toBeUndefined();
+  expect(stopped).toEqual([]);
 });
 
 test('only a bundled runtime in this isolated home counts, never a matching command line', () => {
@@ -125,4 +151,13 @@ test('cleanup evidence cannot replace an earlier failure even if attaching fails
     throw new Error('attachment unavailable');
   })).rejects.toBe(primary);
   expect(captured?.home).toBe('retained');
+});
+
+test('the Bash a Desktop launch selected is read from what that launch logged', () => {
+  const launched = '[launch] version=2.11.0 packaged=false\n';
+  const fallback = '[kimi-desktop] Windows Bash selected bundled=true source=fallback path="D:\\bash.exe"\n';
+  const system = '[kimi-desktop] Windows Bash selected bundled=false source=system path="C:\\Git\\bin\\bash.exe"\n';
+  expect(selectedWindowsBash(launched + fallback)).toBe(fallback.trimEnd());
+  expect(selectedWindowsBash(launched + fallback + launched + '[startup] server-ready took=900ms\n')).toBeUndefined();
+  expect(selectedWindowsBash(launched + fallback + launched + system)).toBe(system.trimEnd());
 });

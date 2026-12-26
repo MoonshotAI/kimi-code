@@ -1094,7 +1094,7 @@ export async function applyExperimentalFeatureChanges(
         .join(','),
       beta_enabled: betaState?.enabled ?? betaChange?.enabled ?? false,
       flags: features
-        .filter((feature) => feature.stage !== 'ga' && feature.enabled)
+        .filter((feature) => feature.stage !== 'ga' && feature.stage !== 'canary' && feature.enabled)
         .map((feature) => feature.id)
         .toSorted()
         .join(','),

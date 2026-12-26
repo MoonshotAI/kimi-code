@@ -25,6 +25,7 @@ import { UI_PLUGINS_FLAG_ID } from '../app/flag';
 import { KIMI_PLUGIN_DIR_PATH, KIMI_PLUGIN_ROOT_PATH, parseManifest } from '../app/manifest';
 import { IPluginService } from '../app/plugin';
 import { normalizePluginId, PLUGIN_NAME_REGEX } from '../app/types';
+import { isKnownPluginActivationEvent, isKnownPluginIconName, suggestSimilarPluginIconNames } from '../app/uiContract';
 import { IPluginUiGovernanceService } from '../app/uiGovernance';
 
 export const PLUGIN_DEV_TOOL_NAMES = [
@@ -95,6 +96,8 @@ const SCOPE_USAGE_RULES: ReadonlyArray<{
     scope: 'workspace:read',
     pattern: /\bctx\.workspace\.(?:getCurrent|listSessions)\s*\(/,
   },
+  { scope: 'workspace:files', pattern: /\bctx\.workspace\.(?:listFiles|readText)\s*\(/ },
+  { scope: 'workspace:git', pattern: /\bctx\.workspace\.getGitStatus\s*\(/ },
   {
     scope: 'workspace:sessions',
     pattern:
@@ -119,6 +122,10 @@ const SCOPE_USAGE_RULES: ReadonlyArray<{
   {
     scope: 'mentions:register',
     pattern: /\bctx\.composer\.registerMention(?:Source)?\s*\(/,
+  },
+  {
+    scope: 'providers:register',
+    pattern: /\bctx\.providers\.(?:register|unregister)\s*\(/,
   },
   {
     scope: 'plugins:manage',
@@ -178,7 +185,7 @@ const PLUGIN_DEV_FULL_REMINDER = [
 ].join('\n');
 
 const PLUGIN_DEV_SPARSE_REMINDER =
-  'Plugin Dev mode remains active. Use `plugin_read_diagnostics` first (`[permission-unapproved]`, `[permission-undeclared]`, `[network-blocked]`, `[runtime-error]` — never search Kimi Code host source code), `plugin_validate` before reloading, and `plugin_install_or_reload({ pluginId })` for in-place hot reload of installed plugins (or `{ pluginDir }` for external dev directories). Architecture anchor: `"main"` runs in a Web `<iframe sandbox="allow-scripts">` (auto-booted in background when `tools:register` / `hooks:register` / `commands:register` / `mentions:register` is approved); for local Node.js or host file access, declare top-level `stdio` `mcpServers` + `ctx.mcp.callTool` or top-level `hooks` (`trustLevel: "local-process"`) — never self-host a `127.0.0.1` HTTP server.';
+  'Plugin Dev mode remains active. Use `plugin_read_diagnostics` first (`[permission-unapproved]`, `[permission-undeclared]`, `[network-blocked]`, `[runtime-error]` — never search Kimi Code host source code), `plugin_validate` before reloading, and `plugin_install_or_reload({ pluginId })` for in-place hot reload of installed plugins (or `{ pluginDir }` for external dev directories). Architecture anchor: `"main"` runs in a Web `<iframe sandbox="allow-scripts">` (auto-booted in background when `activationEvents` or `tools:register` / `hooks:register` / `commands:register` / `mentions:register` / `providers:register` is approved); to expose tools to the AI Agent use `mcpServers` or `ctx.tools.register`, to register dynamic in-memory model providers (`http`, `acp`, or streaming `backend` with `effortWireModels`) use `ctx.providers.register`, and when the plugin UI needs private local Node.js / CLI / host file execution declare top-level `"backend": "./backend/index.mjs"` + `ctx.backend.call(method, args)` (where `method(args, ctx)` reads trusted `ctx.caller / ctx.pluginRoot / ctx.sessionId / ctx.cwd`) or top-level `hooks` (`trustLevel: "local-process"`) — never self-host a `127.0.0.1` HTTP server.';
 
 const PLUGIN_DEV_EXIT_REMINDER =
   'Plugin Dev mode is now off, and the `plugin_scaffold`, `plugin_validate`, `plugin_install_or_reload`, and `plugin_read_diagnostics` tools have been unmounted.';
@@ -443,6 +450,7 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
             type: 'boolean',
             description: 'Include an @ mention source and ctx.composer.insertReference button.',
           },
+          includeBackend: { type: 'boolean', description: 'Include a zero-dependency private local Node.js backend (./backend/index.mjs with top-level "backend": "./backend/index.mjs") wired to ctx.backend.call.' },
           overwrite: {
             type: 'boolean',
             description: 'Overwrite existing files when true (defaults to false).',
@@ -529,21 +537,25 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
           const slots: ReadonlyArray<'page' | 'panel' | 'sessionCard'> =
             rawSlots.length > 0 ? [...new Set(rawSlots)] : ['page'];
           const includeMention = args['includeMention'] === true;
+          const includeBackend = args['includeBackend'] === true;
           const overwrite = args['overwrite'] === true;
 
           const manifestPath = path.join(targetDir, KIMI_PLUGIN_ROOT_PATH);
           const entryPath = path.join(targetDir, 'dist', 'index.js');
+          const backendModulePath = path.join(targetDir, 'backend', 'index.mjs');
           if (!overwrite) {
             const existingManifest = await stat(manifestPath).catch(() => undefined);
             const existingEntry = await stat(entryPath).catch(() => undefined);
-            if (existingManifest !== undefined || existingEntry !== undefined) {
+            const existingBackend = includeBackend ? await stat(backendModulePath).catch(() => undefined) : undefined;
+            if (existingManifest !== undefined || existingEntry !== undefined || existingBackend !== undefined) {
               return failedToolReturn(
                 `Target directory "${targetDir}" already contains extension files. Pass overwrite: true to replace them.`,
               );
             }
           }
 
-          const scopes = ['session:write', 'workspace:read'];
+          const scopes: string[] = [];
+          if (slots.includes('page')) scopes.push('session:write');
           if (includeMention) scopes.push('mentions:register');
 
           const manifestObj: Record<string, unknown> = {
@@ -554,6 +566,7 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
             description,
             icon: 'plugin',
             main: './dist/index.js',
+            ...(includeBackend ? { backend: './backend/index.mjs' } : {}),
             ...(slots.includes('page')
               ? { pages: [{ id: 'home', title: displayName, icon: 'plugin' }] }
               : {}),
@@ -578,11 +591,18 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
             displayName,
             slots,
             includeMention,
+            includeBackend,
           });
 
           await mkdir(path.join(targetDir, 'dist'), { recursive: true });
           await writeFile(manifestPath, `${JSON.stringify(manifestObj, null, 2)}\n`, 'utf8');
           await writeFile(entryPath, entryCode, 'utf8');
+          const files = [manifestPath, entryPath];
+          if (includeBackend) {
+            await mkdir(path.dirname(backendModulePath), { recursive: true });
+            await writeFile(backendModulePath, SCAFFOLD_BACKEND_MJS, 'utf8');
+            files.push(backendModulePath);
+          }
 
           return textToolReturn(
             JSON.stringify(
@@ -590,7 +610,7 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
                 ok: true,
                 pluginId,
                 targetDir,
-                files: [manifestPath, entryPath],
+                files,
               },
               null,
               2,
@@ -888,12 +908,73 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
   }
 }
 
-interface StaticPluginValidationReport {
+export interface StaticPluginValidationReport {
   readonly valid: boolean;
   readonly pluginId?: string;
   readonly trustLevel?: string;
   readonly errors: readonly string[];
   readonly warnings: readonly string[];
+}
+
+const KNOWN_TOP_KEYS = ['$schema', 'id', 'name', 'displayName', 'icon', 'version', 'apiVersion', 'description', 'keywords', 'author', 'maintainers', 'repository', 'homepage', 'license', 'main', 'backend', 'trustLevel', 'activationEvents', 'pages', 'panels', 'sessionCards', 'marketplaces', 'settings', 'permissions', 'skills', 'rootSkillFallback', 'agents', 'sessionStart', 'mcpServers', 'hooks', 'commands', 'locales', 'interface', 'skillInstructions', 'systemPrompt', 'systemPromptPath'] as const;
+const KNOWN_SUB_KEYS = {
+  pages: ['id', 'title', 'icon', 'url'], panels: ['id', 'title', 'icon', 'url', 'expandable', 'keepAlive'],
+  sessionCards: ['id', 'title', 'url', 'order', 'collapsed'], marketplaces: ['id', 'title', 'url', 'page'],
+  settings: ['key', 'title', 'description', 'type', 'default', 'options'], options: ['label', 'value'],
+  permissions: ['network', 'sandbox', 'scopes', 'kap'], author: ['name', 'email', 'url'], backend: ['entry', 'env'],
+  sessionStart: ['skill'], hooks: ['event', 'matcher', 'command', 'timeout'], override: ['displayName', 'description', 'iconUrl'],
+  interface: ['displayName', 'shortDescription', 'longDescription', 'developerName', 'websiteURL', 'iconUrl', 'defaultLocale', 'locales', 'mcpOverrides', 'skillOverrides'],
+  mcp: ['transport', 'command', 'args', 'env', 'cwd', 'executor', 'environment_id', 'url', 'headers', 'auth', 'bearerTokenEnvVar', 'enabled', 'deferred', 'startupTimeoutMs', 'toolTimeoutMs', 'enabledTools', 'disabledTools'],
+} as const;
+const ICON_EXTS = new Set(['.svg', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.ico', '.avif']);
+
+function closestField(unknownKey: string, knownKeys: readonly string[]): string | undefined {
+  const a = unknownKey.toLowerCase(), maxDist = Math.max(1, Math.min(3, Math.floor(unknownKey.length / 2)));
+  let best: string | undefined, bestDist = Number.POSITIVE_INFINITY;
+  for (const cand of knownKeys) {
+    const b = cand.toLowerCase(), dp = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i += 1) {
+      let prev = dp[0]!; dp[0] = i;
+      for (let j = 1; j <= b.length; j += 1) { const t = dp[j]!; dp[j] = Math.min(dp[j]! + 1, dp[j - 1]! + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = t; }
+    }
+    if (dp[b.length]! <= maxDist && dp[b.length]! < bestDist) { bestDist = dp[b.length]!; best = cand; }
+  }
+  return best;
+}
+
+function collectManifestWarnings(rawObj: Record<string, unknown>): string[] {
+  const warnings: string[] = [];
+  const scanObj = (obj: unknown, known: readonly string[], prefix: string, skip: readonly string[] = []) => {
+    if (!isPlainRecord(obj)) return;
+    for (const key of Object.keys(obj)) {
+      if (known.includes(key) || skip.includes(key)) continue;
+      const hint = closestField(key, known);
+      warnings.push(`Unknown manifest field "${prefix ? `${prefix}.${key}` : key}"${hint ? ` (did you mean "${hint}"?)` : ''}.`);
+    }
+  };
+  const scanArr = (list: unknown, known: readonly string[], prefix: string) => { if (Array.isArray(list)) list.forEach((it, idx) => scanObj(it, known, `${prefix}[${idx}]`)); };
+  scanObj(rawObj, KNOWN_TOP_KEYS, '', REMOVED_MANIFEST_TOP_KEYS);
+  for (const k of ['pages', 'panels', 'sessionCards', 'marketplaces', 'hooks'] as const) scanArr(rawObj[k], KNOWN_SUB_KEYS[k], k);
+  if (Array.isArray(rawObj['settings'])) rawObj['settings'].forEach((s, i) => { scanObj(s, KNOWN_SUB_KEYS.settings, `settings[${i}]`); if (isPlainRecord(s)) scanArr(s['options'], KNOWN_SUB_KEYS.options, `settings[${i}].options`); });
+  scanObj(rawObj['permissions'], KNOWN_SUB_KEYS.permissions, 'permissions', REMOVED_PERMISSION_KEYS);
+  for (const k of ['author', 'backend', 'sessionStart', 'interface'] as const) scanObj(rawObj[k], KNOWN_SUB_KEYS[k], k);
+  if (isPlainRecord(rawObj['interface'])) for (const b of ['mcpOverrides', 'skillOverrides'] as const) if (isPlainRecord(rawObj['interface'][b])) for (const [ek, ev] of Object.entries(rawObj['interface'][b])) scanObj(ev, KNOWN_SUB_KEYS.override, `interface.${b}.${ek}`);
+  if (isPlainRecord(rawObj['mcpServers'])) for (const [sn, sv] of Object.entries(rawObj['mcpServers'])) scanObj(sv, KNOWN_SUB_KEYS.mcp, `mcpServers.${sn}`);
+  const checkIcon = (val: unknown, fieldPath: string, allowHttp: boolean) => {
+    const s = typeof val === 'string' ? val.trim() : '';
+    if (!s || s.startsWith('./') || s.startsWith('../') || s.startsWith('..\\') || s.startsWith('data:') || path.isAbsolute(s)) return;
+    if ((allowHttp && /^https?:\/\//i.test(s)) || (!/^[A-Za-z][A-Za-z0-9+.-]*:/.test(s) && ICON_EXTS.has(path.extname(s).toLowerCase()))) return;
+    if (/^[A-Za-z0-9_-]{1,64}$/.test(s) && !isKnownPluginIconName(s)) warnings.push(`Unknown built-in icon "${s}" in "${fieldPath}" (falls back to default "plugin" glyph at runtime). Similar available icons: ${suggestSimilarPluginIconNames(s, 5).join(', ')}.`);
+  };
+  checkIcon(rawObj['icon'], 'icon', true);
+  if (isPlainRecord(rawObj['interface'])) checkIcon(rawObj['interface']['iconUrl'], 'interface.iconUrl', true);
+  if (Array.isArray(rawObj['pages'])) rawObj['pages'].forEach((p, i) => { if (isPlainRecord(p)) checkIcon(p['icon'], `pages[${i}].icon`, false); });
+  if (Array.isArray(rawObj['panels'])) rawObj['panels'].forEach((p, i) => { if (isPlainRecord(p)) checkIcon(p['icon'], `panels[${i}].icon`, false); });
+  if (Array.isArray(rawObj['activationEvents'])) {
+    rawObj['activationEvents'].forEach((it, i) => { const t = typeof it === 'string' ? it.trim() : ''; if (t && !isKnownPluginActivationEvent(t)) warnings.push(`Unknown activation event "${t}" at "activationEvents[${i}]" (supported events: "onStartup", "onSessionOpen", "onToolCall", "onToolCall:<toolName>").`); });
+    if (rawObj['activationEvents'].length > 0 && (typeof rawObj['main'] !== 'string' || !rawObj['main'].trim())) warnings.push('Manifest declares "activationEvents" without a "main" entry module.');
+  }
+  return warnings;
 }
 
 async function collectPluginJsFiles(rootDir: string): Promise<string[]> {
@@ -906,7 +987,7 @@ async function collectPluginJsFiles(rootDir: string): Promise<string[]> {
       const fullPath = path.join(currentDir, entry.name);
       if (entry.isDirectory()) {
         await walk(fullPath, depth + 1);
-      } else if (entry.isFile() && /\.(?:m?js|ts)$/i.test(entry.name)) {
+      } else if (entry.isFile() && /\.(?:[mc]?js|ts)$/i.test(entry.name)) {
         results.push(fullPath);
       }
     }
@@ -915,7 +996,9 @@ async function collectPluginJsFiles(rootDir: string): Promise<string[]> {
   return results;
 }
 
-async function runStaticPluginValidation(pluginDir: string): Promise<StaticPluginValidationReport> {
+export async function runStaticPluginValidation(
+  pluginDir: string,
+): Promise<StaticPluginValidationReport> {
   const errors: string[] = [];
   const warnings: string[] = [];
 
@@ -938,11 +1021,13 @@ async function runStaticPluginValidation(pluginDir: string): Promise<StaticPlugi
 
   if (rawJsonText) {
     try {
-      const rawObj = JSON.parse(rawJsonText) as Record<string, unknown>;
+      const parsedRaw: unknown = JSON.parse(rawJsonText);
+      if (!isPlainRecord(parsedRaw)) throw new Error('Manifest root must be an object');
+      const rawObj = parsedRaw;
       for (const removedKey of REMOVED_MANIFEST_TOP_KEYS) {
         if (rawObj[removedKey] !== undefined) {
           errors.push(
-            `Manifest uses removed top-level field "${removedKey}". Use the flat top-level contract (id, name, apiVersion, main, pages, panels, sessionCards, marketplaces, settings, permissions).`,
+            `Manifest uses removed top-level field "${removedKey}". Use the flat top-level contract (id, name, apiVersion, main, activationEvents, pages, panels, sessionCards, marketplaces, settings, permissions).`,
           );
         }
       }
@@ -955,6 +1040,7 @@ async function runStaticPluginValidation(pluginDir: string): Promise<StaticPlugi
           }
         }
       }
+      warnings.push(...collectManifestWarnings(rawObj));
       if (Array.isArray(rawObj['marketplaces']) && rawObj['marketplaces'].length > 0) {
         const rawScopes = isPlainRecord(rawObj['permissions'])
           ? rawObj['permissions']['scopes']
@@ -1051,11 +1137,14 @@ async function runStaticPluginValidation(pluginDir: string): Promise<StaticPlugi
   };
 }
 
+const SCAFFOLD_BACKEND_MJS = `export default {\n  async readState(args, ctx) {\n    return { caller: ctx.caller ?? 'ui', pluginId: ctx.pluginId ?? null, pluginRoot: ctx.pluginRoot ?? null, sessionId: ctx.sessionId ?? null, cwd: ctx.cwd ?? null, workspaceRoot: ctx.workspaceRoot ?? null, limit: typeof args?.limit === 'number' ? args.limit : 10, items: [] };\n  }\n};\n`;
+
 function buildScaffoldEntryJs(input: {
   readonly pluginId: string;
   readonly displayName: string;
   readonly slots: ReadonlyArray<'page' | 'panel' | 'sessionCard'>;
   readonly includeMention: boolean;
+  readonly includeBackend?: boolean;
 }): string {
   const lines: string[] = [
     `const SAMPLE_ITEMS = [`,
@@ -1156,6 +1245,7 @@ function buildScaffoldEntryJs(input: {
       `        inputEl.addEventListener('input', (ev) => { query = ev.target.value; render(); });`,
       `        searchWrap.appendChild(inputEl);`,
       `        toolbar.appendChild(searchWrap);`,
+      ...(input.includeBackend ? [`        const syncBtn = document.createElement('button'); syncBtn.type = 'button'; syncBtn.className = 'kc-btn'; syncBtn.textContent = tr('同步本地状态', 'Sync Local State'); syncBtn.addEventListener('click', () => { void ctx.backend.call('readState', { limit: 10 }); }); toolbar.appendChild(syncBtn);`] : []),
       ``,
       `        const list = document.createElement('div');`,
       `        list.className = 'kc-row-list';`,

@@ -1,10 +1,19 @@
 import { win32 } from 'node:path';
 
-import { FileOwnerError, listProcesses, processTree, windowsFileOwners, type ProcessEntry, type TestHome } from '@moonshot-ai/testkit/fixtures';
+import { FileOwnerError, listProcesses, processTree, stopProcesses, TIMEOUTS, until, WaitTimeoutError, windowsFileOwners, type ProcessEntry, type TestHome } from '@moonshot-ai/testkit/fixtures';
 
 import type { DesktopShutdown } from './desktop-shutdown';
 
 export const WINDOWS_CLEANUP = 'windows-desktop-cleanup';
+export const DESKTOP_LAUNCHED = '[launch] version=';
+
+export function sinceLastLaunch(log: string): string {
+  return log.slice(log.lastIndexOf(DESKTOP_LAUNCHED));
+}
+
+export function selectedWindowsBash(log: string): string | undefined {
+  return sinceLastLaunch(log).split(/\r?\n/).findLast((line) => line.includes('Windows Bash selected '));
+}
 
 type Phase = 'running' | 'before-stop' | 'after-stop' | 'before-close' | 'after-exit' | 'before-kill' | 'after-kill' | 'remove';
 type Identity = Pick<ProcessEntry, 'pid' | 'started'>;
@@ -67,6 +76,7 @@ export class WindowsDesktop {
     private readonly root: string,
     private readonly lookup = windowsFileOwners,
     private readonly list = () => listProcesses(4_000),
+    private readonly stop: (entries: readonly ProcessEntry[]) => Promise<void> = stopProcesses,
   ) {}
 
   listing(launch: number, phase: Phase, step?: number) {
@@ -94,6 +104,34 @@ export class WindowsDesktop {
       onListing: this.listing(launch, phase),
       describe: (entry: ProcessEntry) => `pid ${entry.pid} (parent ${entry.parent}, started ${entry.started})`,
     };
+  }
+
+  async leftAfterExit(launch: number, timeoutMs: number = TIMEOUTS.wait): Promise<string | undefined> {
+    const last = this.samples.findLast(sample => sample.launch === launch && sample.phase === 'after-exit');
+    if (!last?.shells.length) return undefined;
+    let left: readonly ProcessEntry[] = [];
+    try {
+      await until(
+        'the commands of the bundled shell to exit',
+        async () => {
+          const table = await this.list();
+          this.listing(launch, 'after-exit')(table, []);
+          left = table.filter(entry => entry.executable !== undefined && RUNTIME.test(relative(this.root, entry.executable) ?? ''));
+          return left.length === 0;
+        },
+        { timeoutMs, intervalMs: 1_000 },
+      );
+      return undefined;
+    } catch (error) {
+      if (!(error instanceof WaitTimeoutError) || error.cause !== undefined) throw error;
+    }
+    const listed = left.map(entry => `- pid ${entry.pid} (parent ${entry.parent}): ${win32.basename(entry.executable ?? '')}`).join('\n');
+    try {
+      await this.stop(left);
+      return `${left.length} process(es); the test stopped them:\n${listed}`;
+    } catch (error) {
+      return `${left.length} process(es):\n${listed}\n${error instanceof Error ? error.message : String(error)}`;
+    }
   }
 
   async sample(launch: number, phase: Phase, pid?: number, step?: number): Promise<void> {

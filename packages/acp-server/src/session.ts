@@ -5,8 +5,10 @@ import type {
   ContentBlock,
   PromptResponse,
   SessionConfigOption,
+  SessionMode,
   SessionModeState,
   SessionNotification,
+  ToolCall,
   ToolCallContent,
   ToolCallLocation,
 } from '@agentclientprotocol/sdk';
@@ -45,7 +47,7 @@ import {
   runBuiltinSlashCommand,
 } from './builtin-commands';
 import { buildSessionConfigOptions } from './config-options';
-import { acpBlocksToContentParts, displayBlockToDiff, materializePromptImageParts, unreadableAttachments } from './convert';
+import { acpBlocksToContentParts, displayBlockToDiff, imageUrls, materializePromptImageParts, unreadableAttachments } from './convert';
 import {
   acpToolCallId,
   answerForTurnEnd,
@@ -73,13 +75,14 @@ import {
   isAuthError,
   stringifyArgs,
 } from './events-map';
+import type { EngineChoices } from './engine-choices';
 import { AcpInteractionBridge } from './interaction-bridge';
 import { LiveToolArgs } from './live-args';
 import { LiveToolOutput } from './live-output';
 import { log } from './log';
 import { projectModelCatalog } from './model-catalog';
 import { ACP_MODES, type AcpModeId, acpModeToToggles, DEFAULT_MODE_ID } from './modes';
-import { projectHistoryToSessionUpdates, readUserImages } from './replay';
+import { projectHistoryToSessionUpdates, readImages, readShownImages } from './replay';
 import { buildAcpSkillSlashCommands, detectSlashIntent } from './slash';
 
 function leadingText(blocks: readonly ContentBlock[]): string | undefined {
@@ -231,6 +234,7 @@ export class AcpSession {
   private skills: readonly SkillSummary[] = [];
   private driver: TurnDriver | undefined;
   private readonly agentStartedTurnIds = new Set<number>();
+  private readonly finishedCalls = new Map<string, SessionNotification>();
   private readonly compactionPrompts = new Set<CompactionPrompt>();
   private compacting = false;
   private stoppedCompaction: 'just stopped' | 'during a turn' | undefined;
@@ -240,6 +244,9 @@ export class AcpSession {
   private readonly streamAttempts = new Map<string, number>();
   private readonly toolCallStreamArgs = new Map<string, { args: string }>();
   private readonly announcedCalls = new Map<string, number>();
+  private readonly droppedCalls = new Set<string>();
+  private readonly inheritedCalls = new Set<string>();
+  private readonly openCards = new Map<string, { card: ToolCall; shown: boolean }>();
   private readonly toolStatuses = new Map<string, string>();
   private readonly toolLocations = new Map<string, ToolCallLocation[]>();
   private readonly toolDiffs = new Map<string, ToolCallContent>();
@@ -270,6 +277,7 @@ export class AcpSession {
       | HostSlashCommandsSnapshot = [],
     private readonly notices = false,
     private readonly resolveTranscript?: (sessionId: string) => Promise<readonly ContextMessage[] | undefined>,
+    private readonly choices?: EngineChoices,
   ) {
     this.klient = klient;
     this.session = klient.session(sessionId);
@@ -377,6 +385,7 @@ export class AcpSession {
       }),
       onCoreLoopEvent(bus, 'llm.retry', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
+          this.dropUnfinishedCalls(event.turnId);
           const key = `${event.turnId}:${event.step}`;
           this.streamAttempts.set(key, (this.streamAttempts.get(key) ?? 0) + 1);
         });
@@ -385,6 +394,13 @@ export class AcpSession {
         const truncated = outcome.type === 'done' && outcome.finish?.finishReason === 'truncated';
         if (truncated) this.truncatedTurnId = turnId;
         else if (this.truncatedTurnId === turnId) this.truncatedTurnId = undefined;
+        this.dispatchTurnEvent(turnId, () => {
+          if (outcome.type !== 'done') this.dropUnfinishedCalls(turnId);
+          this.closeDroppedCalls(turnId);
+        });
+      }),
+      onCoreLoopEvent(bus, 'step.started', () => {
+        this.finishedCalls.clear();
       }),
       onCoreLoopEvent(bus, 'step.ended', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
@@ -486,6 +502,15 @@ export class AcpSession {
   adoptAgentStartedTurns(previous: AcpSession): void {
     this.replacedModel = previous.replacedModel;
     for (const turnId of previous.agentStartedTurnIds) this.agentStartedTurnIds.add(turnId);
+    for (const [key, result] of previous.finishedCalls) this.finishedCalls.set(key, result);
+    for (const key of previous.detachedCalls) this.detachedCalls.add(key);
+    for (const [key, { card }] of previous.openCards) this.openCards.set(key, { card: withoutTerminals(card), shown: false });
+  }
+
+  adoptCards(previous: AcpSession): void {
+    for (const key of [...previous.toolCallStreamArgs.keys(), ...previous.inheritedCalls]) this.inheritedCalls.add(key);
+    for (const [key, count] of previous.announcedCalls) this.announcedCalls.set(key, count);
+    for (const key of previous.droppedCalls) this.droppedCalls.add(key);
   }
 
   dispose(): void {
@@ -508,6 +533,7 @@ export class AcpSession {
   }
 
   async replayHistory(cwd?: string): Promise<void> {
+    this.detachedCalls.clear();
     let messages: readonly ContextMessage[];
     let history: readonly ContextMessage[];
     try {
@@ -537,19 +563,28 @@ export class AcpSession {
     const updates = projectHistoryToSessionUpdates(this.sessionId, messages, {
       cwd,
       skillCommandMap: this.resolveCommands().skillCommandMap,
-      images: await readUserImages(messages, this.resolveMediaStore?.(this.sessionId)),
+      images: await readShownImages(messages, this.resolveMediaStore?.(this.sessionId)),
       callIdPrefix: REPLAYED_CALL_ID_PREFIX,
       runningTurnId: [...this.agentStartedTurnIds].at(-1),
     });
     for (const update of updates) {
       try {
-        await this.conn.sessionUpdate(update);
+        await this.conn.sessionUpdate(this.withWholeCard(update));
       } catch (error) {
         log.warn('acp: replayHistory failed to push a session/update; continuing', {
           sessionId: this.sessionId,
           error: error instanceof Error ? error.message : String(error),
         });
       }
+    }
+    this.emitFinishedCalls(updates);
+  }
+
+  private emitFinishedCalls(replayed: readonly SessionNotification[]): void {
+    for (const { update } of replayed) {
+      if (update.sessionUpdate !== 'tool_call') continue;
+      const result = this.finishedCalls.get(update.toolCallId);
+      if (result !== undefined) this.emit(result);
     }
   }
 
@@ -1173,7 +1208,12 @@ export class AcpSession {
   }
 
   private announceCall(turnId: number, toolCallId: string): string {
-    if (!this.toolCallStreamArgs.has(acpToolCallId(turnId, this.cardCallId(turnId, toolCallId)))) {
+    const card = acpToolCallId(turnId, this.cardCallId(turnId, toolCallId));
+    const dropped = this.droppedCalls.delete(card);
+    if (this.inheritedCalls.delete(card)) return this.cardCallId(turnId, toolCallId);
+    if (dropped) {
+      this.toolCallStreamArgs.set(card, { args: '' });
+    } else if (!this.toolCallStreamArgs.has(card)) {
       const key = acpToolCallId(turnId, toolCallId);
       this.announcedCalls.set(key, (this.announcedCalls.get(key) ?? 0) + 1);
     }
@@ -1219,8 +1259,10 @@ export class AcpSession {
     const key = acpToolCallId(mapped.turnId, mapped.toolCallId);
     const acc = this.toolCallStreamArgs.get(key);
     if (acc === undefined) {
-      this.toolCallStreamArgs.set(key, { args: event.argumentsPart ?? '' });
-      this.emit(toolCallLazyCreateToSessionUpdate(this.sessionId, mapped));
+      const started = { args: '' };
+      this.toolCallStreamArgs.set(key, started);
+      const update = toolCallDeltaToSessionUpdate(this.sessionId, mapped, started);
+      this.emit(mapped.name === undefined && this.openCards.has(key) ? update : toolCallLazyCreateToSessionUpdate(this.sessionId, mapped));
       return;
     }
     const update = toolCallDeltaToSessionUpdate(this.sessionId, mapped, acc);
@@ -1230,7 +1272,7 @@ export class AcpSession {
   private onToolUpdated(event: AgentEventPayloads['tool.updated']): void {
     const toolCallId = this.cardCallId(event.turnId, event.toolCallId);
     const key = acpToolCallId(event.turnId, toolCallId);
-    if (event.detached && this.toolCallStreamArgs.has(key)) this.detachedCalls.add(key);
+    if (event.detached && (this.toolCallStreamArgs.has(key) || this.inheritedCalls.has(key))) this.detachedCalls.add(key);
     if (event.output !== undefined && this.toolCallStreamArgs.has(key) && !this.terminalBackedCalls.has(key)) {
       this.liveOutput.append(key, event.output.offset, event.output.text);
     }
@@ -1250,7 +1292,7 @@ export class AcpSession {
     const terminalId = this.terminalBackedCalls.get(key);
     this.terminalBackedCalls.delete(key);
     if (terminalId !== undefined) {
-      this.emit({
+      this.emitToolResult(event.turnId, key, {
         sessionId: this.sessionId,
         update: {
           sessionUpdate: 'tool_call_update',
@@ -1263,9 +1305,28 @@ export class AcpSession {
       this.letGoOfTerminal(terminalId);
       return;
     }
-    this.emit(
-      toolResultToSessionUpdate(this.sessionId, { ...(event as unknown as ToolResultEvent), toolCallId }, locations, diff),
-    );
+    const result = { ...(event as unknown as ToolResultEvent), toolCallId };
+    this.emitToolResult(event.turnId, key, toolResultToSessionUpdate(this.sessionId, result, locations, diff));
+    void this.showResultImages(event.turnId, key, result, locations, diff);
+  }
+
+  private async showResultImages(
+    turnId: number,
+    key: string,
+    result: ToolResultEvent,
+    locations: ToolCallLocation[] | undefined,
+    diff: ToolCallContent | undefined,
+  ): Promise<void> {
+    const urls = imageUrls(result.output);
+    if (urls.length === 0) return;
+    const images = await readImages(urls, this.resolveMediaStore?.(this.sessionId));
+    if (this.disposed || images.size === 0) return;
+    this.emitToolResult(turnId, key, toolResultToSessionUpdate(this.sessionId, result, locations, diff, images));
+  }
+
+  private emitToolResult(turnId: number, key: string, result: SessionNotification): void {
+    if (this.agentStartedTurnIds.has(turnId)) this.finishedCalls.set(key, result);
+    this.emit(result);
   }
 
   private forgetCall(key: string): void {
@@ -1275,6 +1336,8 @@ export class AcpSession {
     this.toolLocations.delete(key);
     this.toolDiffs.delete(key);
     this.detachedCalls.delete(key);
+    this.droppedCalls.delete(key);
+    this.inheritedCalls.delete(key);
     this.bashCallsAwaitingTerminal.delete(key);
     this.toolCallStreamArgs.delete(key);
   }
@@ -1298,9 +1361,27 @@ export class AcpSession {
     this.subscriptions.push(...following);
   }
 
+  private dropUnfinishedCalls(turnId: number): void {
+    for (const key of this.unfinishedCalls(turnId)) {
+      this.liveArgs.drop(key);
+      this.droppedCalls.add(key);
+    }
+  }
+
+  private closeDroppedCalls(turnId: number): void {
+    this.closeCalls([...this.droppedCalls].filter((key) => key.startsWith(`${turnId}:`)));
+  }
+
   private closeUnfinishedCalls(turnId: number): void {
-    for (const key of this.toolCallStreamArgs.keys()) {
-      if (!key.startsWith(`${turnId}:`) || this.detachedCalls.has(key)) continue;
+    this.closeCalls(this.unfinishedCalls(turnId));
+  }
+
+  private unfinishedCalls(turnId: number): string[] {
+    return [...this.toolCallStreamArgs.keys(), ...this.inheritedCalls].filter((key) => key.startsWith(`${turnId}:`) && !this.detachedCalls.has(key));
+  }
+
+  private closeCalls(keys: readonly string[]): void {
+    for (const key of keys) {
       this.forgetCall(key);
       const terminalId = this.terminalBackedCalls.get(key);
       this.terminalBackedCalls.delete(key);
@@ -1507,9 +1588,22 @@ export class AcpSession {
     }
   }
 
+  private withWholeCard(notification: SessionNotification): SessionNotification {
+    const { update } = notification;
+    if (update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') return notification;
+    const open = this.openCards.get(update.toolCallId);
+    if (open === undefined && update.sessionUpdate === 'tool_call_update') return notification;
+    const { sessionUpdate, ...changes } = update;
+    const card = { ...open?.card, ...withoutEmptyFields(changes) } as ToolCall;
+    if (card.status === 'completed' || card.status === 'failed') this.openCards.delete(card.toolCallId);
+    else this.openCards.set(card.toolCallId, { card, shown: true });
+    if (sessionUpdate === 'tool_call' || open?.shown === true) return notification;
+    return { ...notification, update: { ...card, sessionUpdate: 'tool_call' } };
+  }
+
   private emit(notification: SessionNotification | null): void {
     if (notification === null) return;
-    void this.conn.sessionUpdate(notification).catch((error) => {
+    void this.conn.sessionUpdate(this.withWholeCard(notification)).catch((error) => {
       log.warn('acp: failed to push session/update', {
         sessionId: this.sessionId,
         error: error instanceof Error ? error.message : String(error),
@@ -1611,27 +1705,37 @@ export class AcpSession {
   async configOptions(): Promise<SessionConfigOption[]> {
     const models = projectModelCatalog(await this.klient.global.kosong.listModels());
     return buildSessionConfigOptions(
-      models,
+      models.filter(({ id }) => id === this.currentModelId || this.choices?.allowsModel(id) !== false),
       this.currentModelId,
       this.currentThinkingLevel,
       this.currentModeId,
+      this.offeredModes(),
     );
   }
 
   modeState(): SessionModeState {
-    return { currentModeId: this.currentModeId, availableModes: [...ACP_MODES] };
+    return { currentModeId: this.currentModeId, availableModes: this.offeredModes() };
+  }
+
+  private offeredModes(): SessionMode[] {
+    return ACP_MODES.filter(
+      ({ id }) => id === this.currentModeId || this.choices?.allowsPermission(acpModeToToggles(id).permission) !== false,
+    );
   }
 
   async setModel(id: string): Promise<void> {
     const suffix = ',thinking';
     const hasSuffix = id.endsWith(suffix);
     const baseId = hasSuffix ? id.slice(0, -suffix.length) : id;
+    const changed = baseId !== (await this.agent.getModel());
     await this.agent.setModel(baseId);
     this.chosenModelId = baseId;
     this.replacedModel = undefined;
     this.unavailableModel = undefined;
     this.reportedUnavailableModelId = undefined;
     this.currentModelId = baseId;
+    const starting = changed && !hasSuffix ? this.choices?.startingThinking(baseId) : undefined;
+    if (starting !== undefined) await this.agent.setThinking(starting);
     this.currentThinkingLevel = await this.agent.getThinking();
     if (hasSuffix) {
       const models = projectModelCatalog(await this.klient.global.kosong.listModels());
@@ -1749,4 +1853,14 @@ function formatCompactionCompleted(result: {
     `- Tokens before: ${result.tokensBefore.toLocaleString('en-US')}`,
     `- Tokens after: ${result.tokensAfter.toLocaleString('en-US')}`,
   ].join('\n');
+}
+
+function withoutTerminals(card: ToolCall): ToolCall {
+  const { content, ...rest } = card;
+  const kept = content?.filter((part) => part.type !== 'terminal') ?? [];
+  return kept.length === 0 ? rest : { ...rest, content: kept };
+}
+
+function withoutEmptyFields<T extends object>(fields: T): Partial<T> {
+  return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined && value !== null)) as Partial<T>;
 }
