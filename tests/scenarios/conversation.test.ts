@@ -1253,8 +1253,8 @@ describe('conversation over KAP', () => {
 
     await kap.restart();
     await kap.rest.post(`/api/v1/sessions/${id}/profile`, { agent_config: { model: 'vision' } });
-    model.script(say('Compared.'), say('The second one.'));
-    for (const prompt of ['Compare the saved screenshots.', 'Which one is blue?']) {
+    for (const [prompt, answer] of [['Compare the saved screenshots.', 'Compared.'], ['Which one is blue?', 'The second one.']] as const) {
+      model.script(say(answer));
       await kap.prompt(id, prompt);
       expect((await kap.waitIdle(id)).last_turn_outcome).toBe('completed');
       const request = model.requests('main').at(-1)!;
