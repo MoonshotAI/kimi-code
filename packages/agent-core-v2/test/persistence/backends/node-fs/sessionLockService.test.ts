@@ -1,6 +1,8 @@
-import fs, { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import fs, { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import os, { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, normalize } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -301,6 +303,63 @@ describe('SessionLockService', () => {
       serviceA.release(SID);
       expect(existsSync(lockPath(homeDir, SID))).toBe(false);
     });
+  });
+
+  describe('when its lock file could not be deleted on release', () => {
+    function releaseWhileUndeletable(): void {
+      const unlink = fs.unlinkSync;
+      const spy = vi.spyOn(fs, 'unlinkSync').mockImplementation((path) => {
+        if (normalize(String(path)) === lockPath(homeDir, SID)) throw Object.assign(new Error('resource busy or locked'), { code: 'EBUSY' });
+        unlink(path);
+      });
+      serviceA.release(SID);
+      spy.mockRestore();
+    }
+
+    it('can hold the session again', () => {
+      serviceA.hold(SID);
+      releaseWhileUndeletable();
+      expect(existsSync(lockPath(homeDir, SID))).toBe(true);
+
+      expect(serviceA.tryHold(SID)).toBe(true);
+    });
+
+    it('lets another client hold the session soon after', async () => {
+      serviceA.hold(SID);
+      releaseWhileUndeletable();
+      expect(existsSync(lockPath(homeDir, SID))).toBe(true);
+
+      await expect.poll(() => serviceB.tryHold(SID), { timeout: 3_000 }).toBe(true);
+    });
+
+    it('can hold the session again after the lock folder was gone for a moment', () => {
+      serviceA.hold(SID);
+      renameSync(join(homeDir, 'locks'), join(homeDir, 'unplugged'));
+      expect(serviceA.held(SID)).toBe(false);
+      renameSync(join(homeDir, 'unplugged'), join(homeDir, 'locks'));
+
+      expect(serviceA.tryHold(SID)).toBe(true);
+    });
+
+    it.runIf(process.platform === 'win32')('can hold the session again after another program had the file open', async () => {
+      serviceA.hold(SID);
+      const reader = spawn('powershell.exe', [
+        '-NoProfile',
+        '-Command',
+        "$file = [IO.File]::Open($env:LOCK_FILE, 'Open', 'Read', 'Read'); 'open'; [Console]::In.ReadLine() | Out-Null; $file.Close()",
+      ], { env: { ...process.env, LOCK_FILE: lockPath(homeDir, SID) }, stdio: ['pipe', 'pipe', 'inherit'] });
+      const closed = once(reader, 'close');
+      try {
+        await once(reader.stdout, 'data');
+        serviceA.release(SID);
+        expect(existsSync(lockPath(homeDir, SID))).toBe(true);
+      } finally {
+        reader.stdin.end('\n');
+        await closed;
+      }
+
+      expect(serviceA.tryHold(SID)).toBe(true);
+    }, 30_000);
   });
 
   it('releases held locks when the process exit hook fires', () => {
