@@ -80,7 +80,7 @@ export function keyboardShortcuts(
       keys: 'Ctrl-S',
       description: t({
         en: 'Steer — inject a follow-up during streaming',
-        zh: 'Kimi 工作时，把消息立即插入当前回合',
+        zh: '把消息立即插入当前回合',
       }),
     },
     { keys: 'Shift-Enter / Ctrl-J', description: t({ en: 'Insert newline', zh: '换行' }) },
