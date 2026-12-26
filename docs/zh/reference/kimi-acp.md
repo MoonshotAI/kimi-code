@@ -97,7 +97,7 @@ Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截
 | `fs/read_text_file` | 是 | 客户端声明 `fsCapabilities` 时，引擎的文件读取路由到客户端。客户端报告找不到的文件改从磁盘读取。Kimi 自己的会话文件（例如计划）始终直接读写磁盘 |
 | `fs/write_text_file` | 是 | 引擎的文件写入路由到客户端 |
 | `terminal/create` · `output` · `release` · `kill` · `wait_for_exit` | 是 | 客户端声明 `clientCapabilities.terminal` 时，shell 执行通过 reverse-RPC 交给客户端；否则命令在本机运行，运行中已打印的内容以 `tool_call_update` 的文字内容发给客户端。发完最后一条展示该终端的 `tool_call_update` 之后才释放终端 |
-| `elicitation/create` | 是 | 客户端声明 `elicitation.form` 时，ask-user 问题走原生表单。每道题 `q<n>` 后面有一个可选的文本字段 `q<n>_other`，供用户填写自己的答案；单选题填了文字时以文字为准，多选题的文字会附在所选选项后面；整张表单都留空等于不回答。RPC 失败时回退 `session/request_permission`，只能选列出的选项 |
+| `elicitation/create` | 是 | 客户端声明 `elicitation.form` 时，ask-user 问题走原生表单。每道题 `q<n>` 后面有一个可选的文本字段 `q<n>_other`，供用户填写自己的答案；单选题默认选中第一项（`default`），填了文字时以文字为准；多选题的文字会附在所选选项后面。提交的内容里没有任何答案时等于不回答。RPC 失败时回退 `session/request_permission`，只能选列出的选项 |
 | `elicitation/complete` | 否 | |
 
 如果编辑器处理工具审批请求时返回错误或无法识别的选项，Kimi Code 会报告审批失败，不执行工具，也不记住会话许可。[PermissionResult](../customization/hooks.md) 钩子会收到 `decision: "error"`。如果出错的是计划审批，当前回合结束，计划模式保持开启。

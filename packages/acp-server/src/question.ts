@@ -87,6 +87,7 @@ export function questionRequestToElicitationParams(
             title,
             description: q.body,
             oneOf: titledEnumOptions(q),
+            default: q.options[0]?.label,
           };
     properties[otherPropertyKey(i)] = {
       type: 'string',
