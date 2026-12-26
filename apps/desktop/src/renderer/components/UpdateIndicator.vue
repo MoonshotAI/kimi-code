@@ -87,6 +87,8 @@ watch(visible, (isVisible) => {
 .upd {
   display: inline-flex;
   flex: none;
+  max-width: 100%;
+  min-width: 0;
   -webkit-app-region: no-drag;
   animation: upd-in var(--duration-base) var(--ease-out);
 }
@@ -102,8 +104,11 @@ watch(visible, (isVisible) => {
   align-items: center;
   gap: var(--space-1);
   padding: 0 var(--space-2);
+  max-width: 100%;
+  min-width: 0;
   border: none;
   border-radius: var(--radius-full);
+  overflow: hidden;
   background: var(--color-warning);
   color: var(--color-text-on-accent);
   font-family: var(--font-ui);
@@ -154,6 +159,12 @@ watch(visible, (isVisible) => {
   }
   .upd--canary[data-state='downloading'] .upd-pill-text-short {
     display: inline;
+  }
+}
+
+@container sidebar-header (max-width: 80px) {
+  .upd--canary[data-state='downloading'] .upd-pill-text-short {
+    display: none;
   }
 }
 
