@@ -149,6 +149,19 @@ jobs:
       - if: ${{ !cancelled() }}
         run: pnpm --filter kimi-code-app run test
       - if: ${{ !cancelled() }}
+        name: Repeat the code color tests on a busy machine
+        run: |
+          T=apps/desktop/src/renderer/markdown/MarkdownCodeHighlight.test.ts
+          git fetch --depth 1 origin 535b317ba2c1f99a2f239582ce1dd2685927de48
+          for i in $(seq 1 24); do (while :; do :; done) & done
+          for i in $(seq 1 10); do for v in old new; do
+            if [ $v = old ]; then git checkout -q FETCH_HEAD -- $T; else git checkout -q HEAD -- $T; fi
+            if pnpm --filter kimi-code-app exec vitest run src/renderer/markdown/MarkdownCodeHighlight.test.ts > "$RUNNER_TEMP/busy.log" 2>&1; then r=pass; else r=fail; fi
+            echo "BUSY $v $r $(grep -oE 'tests [0-9.]+m?s' "$RUNNER_TEMP/busy.log" | tail -1) $(grep -oE 'Test timed out in [0-9]+ms|Hook timed out in [0-9]+ms' "$RUNNER_TEMP/busy.log" | sort | uniq -c | tr '\n' ' ')"
+          done; done
+          kill $(jobs -p)
+          git checkout HEAD -- $T
+      - if: ${{ !cancelled() }}
         name: Compare split and whole rendering
         run: pnpm --filter kimi-code-app exec vitest run src/renderer/markdown/lib/settledFuzz.test.ts --disable-console-intercept
       - if: ${{ !cancelled() }}
