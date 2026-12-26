@@ -13,8 +13,10 @@ const props = withDefaults(defineProps<{
   tabs: PanelTab[];
   available: PanelLauncherItem[];
   browserOnly?: boolean;
+  section?: 'all' | 'opened' | 'available';
 }>(), {
   browserOnly: false,
+  section: 'all',
 });
 
 const emit = defineEmits<{
@@ -31,6 +33,11 @@ const availableItems = computed(() => props.available.filter(item =>
   props.browserOnly ? item.type === 'browser' : item.type !== 'diff' && item.type !== 'inspector',
 ));
 const availablePluginPanels = computed(() => (props.browserOnly ? [] : pluginPanels.value));
+const showOpened = computed(() => props.section !== 'available' && props.tabs.length > 0);
+const showAvailable = computed(() =>
+  props.section !== 'opened' && (availableItems.value.length > 0 || availablePluginPanels.value.length > 0),
+);
+const showAny = computed(() => showOpened.value || showAvailable.value);
 const { hasValidIconUrl, markIconUrlFailed } = useFailedIconUrls();
 
 function resolveOpenedTabIcon(tab: PanelTab): IconName {
@@ -54,8 +61,8 @@ function openPlugin(entry: UiPluginPanelEntry): void {
 </script>
 
 <template>
-  <div class="sit">
-    <section v-if="tabs.length > 0" class="sit-section">
+  <div v-if="showAny" class="sit">
+    <section v-if="showOpened" class="sit-section">
       <div class="sit-label">{{ t('header.sessionInfoOpenedTabs') }}</div>
       <button
         v-for="tab in visibleTabs"
@@ -84,7 +91,7 @@ function openPlugin(entry: UiPluginPanelEntry): void {
       </button>
     </section>
 
-    <section v-if="availableItems.length > 0 || availablePluginPanels.length > 0" class="sit-section">
+    <section v-if="showAvailable" class="sit-section">
       <div class="sit-label">{{ t('header.sessionInfoAvailableTabs') }}</div>
       <button
         v-for="item in availableItems"
@@ -122,7 +129,6 @@ function openPlugin(entry: UiPluginPanelEntry): void {
 <style scoped>
 .sit { min-width: 0; }
 .sit-section { position: relative; display: grid; gap: 0; padding: var(--space-3) var(--space-4) var(--space-4); }
-.sit-section + .sit-section::before { content: ""; position: absolute; top: 0; right: var(--space-4); left: var(--space-4); height: var(--p-hairline); background: var(--color-line); }
 .sit-label { min-height: 32px; display: flex; align-items: center; gap: var(--space-2); color: var(--color-text); font-size: var(--text-xs); font-weight: var(--weight-regular); }
 .sit-link {
   width: calc(100% + var(--space-4));

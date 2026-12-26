@@ -4,6 +4,7 @@ import { UI_PREFERENCE_KEYS, type UiPreferenceKey } from '@moonshot-ai/kimi-code
 import type { WorkspaceSortMode } from './workspaceOrder';
 import { workspaceRootKey } from './rootKey';
 import { UI_PREFERENCES_IMPORT_VERSION, uiPreferences } from './uiPreferences';
+import { normalizeSessionInfoLayout, type SessionInfoLayoutValue } from './sessionInfoLayout';
 import { safeGetString, safeRemove, safeSetJson, safeSetString } from './safeStorage';
 
 export { safeGetString, safeRemove, safeSetJson, safeSetString } from './safeStorage';
@@ -77,6 +78,7 @@ export const STORAGE_KEYS = {
   soundOnComplete: 'kimi-web.sound-on-complete',
   sessionInfoPanel: 'kimi-web.session-info-panel',
   sessionInfoBesidePanel: 'kimi-web.session-info-beside-panel',
+  sessionInfoLayout: 'kimi-web.session-info-layout',
   contextInspector: 'kimi-web.context-inspector',
   browserTabTitle: 'kimi-web.browser-tab-title',
   worktreeSourceByWorkspace: 'kimi-web.worktree-source-by-workspace',
@@ -403,6 +405,16 @@ export function loadSessionInfoBesidePanel(): boolean {
 
 export function saveSessionInfoBesidePanel(beside: boolean): void {
   safeSetJson(STORAGE_KEYS.sessionInfoBesidePanel, beside);
+}
+
+export function loadSessionInfoLayout(): SessionInfoLayoutValue {
+  return normalizeSessionInfoLayout(safeGetJson<unknown>(STORAGE_KEYS.sessionInfoLayout));
+}
+
+export function saveSessionInfoLayout(value: SessionInfoLayoutValue): SessionInfoLayoutValue {
+  const normalized = normalizeSessionInfoLayout(value);
+  safeSetJson(STORAGE_KEYS.sessionInfoLayout, normalized);
+  return normalized;
 }
 
 export type BrowserTabTitleToken = 'workspace' | 'session';

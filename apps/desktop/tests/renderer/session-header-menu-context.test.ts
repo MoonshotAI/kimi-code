@@ -129,6 +129,8 @@ it('groups session actions and keeps copy items open', () => {
       ['header.reloadSession', undefined],
       'separator',
       ['header.archiveSession', undefined],
+      'separator',
+      ['header.customizeSessionInfo', undefined],
     ]);
     const ids = items.flatMap(item => item.kind === 'item' ? [item.id] : []);
     expect(new Set(ids).size).toBe(ids.length);
