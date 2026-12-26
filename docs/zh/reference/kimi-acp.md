@@ -59,7 +59,7 @@ Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截
 | 方法 | 状态 | 说明 |
 | --- | --- | --- |
 | `initialize` | 是 | 版本协商；返回 `agentInfo: { name: 'Kimi Code CLI', version }`、能力矩阵、顶层 `_meta.steering.supported: true`、`authMethods`（一等 `type:'terminal'` 加旧式 `_meta['terminal-auth']` 回退） |
-| `authenticate` | 是 | 校验 `method_id='login'`；token 缺失返回 `authRequired (-32000)`，未知 id 返回 `invalidParams (-32602)` |
+| `authenticate` | 是 | 校验 `method_id='login'`；token 缺失返回 `authRequired (-32000)`；配置文件无法读取、API key 的环境变量没有设置或没有可用模型时，错误信息会写明原因；未知 id 返回 `invalidParams (-32602)` |
 | `logout` | 是 | 丢弃托管供应商的 token；后续受限调用会再次返回 `auth_required` |
 
 ### session agent 侧 — IDE → agent（11 / 11）

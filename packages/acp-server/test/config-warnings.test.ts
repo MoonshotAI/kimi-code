@@ -71,3 +71,16 @@ test('says why it asks to sign in when the config file cannot be read', T, async
 
   await expect(client.send('session/new', { cwd: testHome.workspace, mcpServers: [] })).rejects.toThrow(/-32000.*Authentication required: Failed to parse .*config\.toml/);
 });
+
+test.for([
+  ['the environment variable for the API key is not set', (toml: string) => toml.replace(/^api_key = .*$/m, 'api_key_env = "KIMI_TEST_UNSET_KEY"'), /-32000.*Authentication required: Provider .+ declares api_key_env = .*KIMI_TEST_UNSET_KEY.* the environment variable is not set/],
+  ['no model is configured', (toml: string) => toml.replace(/^default_model = .*$/m, '').replace(/^\[models[^]*?(?=^\[(?!models)|(?![^]))/gm, ''), /-32000.*Authentication required: no default model configured/],
+] as const)('says why it asks to sign in when %s', T, async ([, edit, reason], { testHome, model }) => {
+  await model.listen();
+  await writeFile(join(testHome.dataDir, 'config.toml'), edit(kimiConfigToml(fakeModelConfig(model))));
+  const client = await createTestClient({ homeDir: testHome.dataDir, disableAuth: false });
+  onTestFinished(() => client.close());
+  await client.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
+
+  await expect(client.send('session/new', { cwd: testHome.workspace, mcpServers: [] })).rejects.toThrow(reason);
+});

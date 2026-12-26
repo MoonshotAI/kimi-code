@@ -591,10 +591,12 @@ export class AcpServer {
 
   private async ensureAuthed(): Promise<void> {
     if (this.disableAuth) return;
+    let misconfigured: string | undefined;
     try {
       await this.klient.global.auth.ensureReady();
       return;
     } catch (error) {
+      misconfigured = misconfiguredModel(error);
       log.info('acp: auth readiness probe failed, trying the OAuth summary', {
         error: error instanceof Error ? error.message : String(error),
       });
@@ -602,7 +604,7 @@ export class AcpServer {
     if (await couldPickModel(this.klient)) return;
     const summaries = await this.klient.global.auth.summarize();
     if (!summaries.some((s) => s.loggedIn)) {
-      throw RequestError.authRequired(undefined, await this.unreadableConfig());
+      throw RequestError.authRequired(undefined, (await this.unreadableConfig()) ?? misconfigured);
     }
   }
 
@@ -610,6 +612,11 @@ export class AcpServer {
     const diagnostics = await this.klient.global.config.diagnostics();
     return diagnostics.find(({ severity }) => severity === 'error')?.message;
   }
+}
+
+function misconfiguredModel(error: unknown): string | undefined {
+  if (!(error instanceof Error)) return undefined;
+  return error.name === 'AuthCredentialEnvMissingError' || error.name === 'AuthModelNotResolvedError' ? error.message : undefined;
 }
 
 const SET_SESSION_MODEL_METHOD = 'session/set_model';
