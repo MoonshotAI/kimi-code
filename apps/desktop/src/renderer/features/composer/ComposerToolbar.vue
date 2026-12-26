@@ -499,6 +499,7 @@ trackMenuSurface(dropdownOpen, modelDropdownRef);
 const menuDraftModelId = ref<string | undefined>(status.value?.modelId);
 const menuDraftEffortSegment = ref<string>();
 let menuSelectionPicked = false;
+let menuDraftPending = false;
 let menuOpenedSessionId: string | null | undefined;
 let menuTargetSessionId: string | null | undefined;
 let menuAnchorModelId: string | undefined;
@@ -590,6 +591,7 @@ function syncModelMenuSnapshots(catalog: readonly AppModel[], anchorModelId: str
 }
 
 function prepareModelMenu(targetSid?: string): void {
+  commitModelMenuDraft();
   const catalog = models.value ?? [];
   menuOpenedSessionId = sessionId.value;
   menuTargetSessionId = typeof targetSid === 'string' ? targetSid : sessionId.value;
@@ -605,6 +607,7 @@ function prepareModelMenu(targetSid?: string): void {
   menuDraftModelId.value = initialModelId;
   menuDraftEffortSegment.value = undefined;
   menuSelectionPicked = false;
+  menuDraftPending = true;
   menuProvider.value = initialModel?.provider || currentProvider.value || orderedModelProviders(catalog)[0] || '';
   syncModelMenuSnapshots(catalog, initialModelId);
 }
@@ -692,6 +695,8 @@ function onModelSelectAction(action: ModelSelectMenuAction): void {
 }
 
 function commitModelMenuDraft(): void {
+  if (!menuDraftPending) return;
+  menuDraftPending = false;
   if (discardMenuDraftOnClose) {
     discardMenuDraftOnClose = false;
     return;
@@ -824,7 +829,7 @@ const nativeModelMenu = nativeMenuHost?.register({
   modelMenu: () => modelSelectMenuPayload.value,
   onSelect: () => {},
   onModelAction: onModelSelectAction,
-  onClose: (payload) => { if (payload.reason !== 'escape') commitModelMenuDraft(); },
+  onClose: (payload) => { if (payload.reason !== 'escape') commitModelMenuDraft(); else menuDraftPending = false; },
 });
 if (nativePermissionMenu !== undefined) watch(nativePermissionMenu.open, open => { permDropdownOpen.value = open; });
 if (nativeModelMenu !== undefined) watch(nativeModelMenu.open, open => { dropdownOpen.value = open; });

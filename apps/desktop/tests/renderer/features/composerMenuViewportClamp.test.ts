@@ -827,6 +827,32 @@ describe('Composer recent model menu', () => {
     expect(modelPill.getAttribute('aria-expanded')).toBe('true');
   });
 
+  it('commits a staged native model selection when reopened before the close acknowledgement arrives', async () => {
+    const nativeMenu = await mountComposerWithNativeMenu();
+    mockUncrushedToolbar();
+
+    const modelPill = host.querySelector<HTMLButtonElement>('.model-pill')!;
+    modelPill.click();
+    await nextTick();
+    await nextTick();
+
+    nativeMenu.dispatchModelAction({ type: 'select-model', modelId: 'gpt-6-astra', effort: 'low' });
+    await nextTick();
+
+    modelPill.click();
+    await nextTick();
+    expect(modelPill.getAttribute('aria-expanded')).toBe('false');
+
+    modelPill.click();
+    await nextTick();
+    await nextTick();
+    expect(modelPill.getAttribute('aria-expanded')).toBe('true');
+
+    await vi.waitFor(() => expect(clientState.selectModel).toHaveBeenCalledWith('gpt-6-astra'));
+    expect(clientState.selectModel).toHaveBeenCalledTimes(1);
+    expect(clientState.setThinking).toHaveBeenCalledWith('low');
+  });
+
   it('previews staged model and effort on the outer pill until the native menu closes', async () => {
     const nativeMenu = await mountComposerWithNativeMenu();
     mockUncrushedToolbar();
@@ -889,6 +915,12 @@ describe('Composer recent model menu', () => {
     expect(modelPill.querySelector('.think-suffix')?.textContent).toBe(' · Max');
     expect(clientState.selectModel).not.toHaveBeenCalled();
     expect(clientState.setThinking).not.toHaveBeenCalled();
+
+    modelPill.click();
+    await nextTick();
+    await nextTick();
+    expect(modelPill.getAttribute('aria-expanded')).toBe('true');
+    expect(clientState.selectModel).not.toHaveBeenCalled();
   });
 
   it('updates the collapsed pill label during preview and restores it when dismissed', async () => {
