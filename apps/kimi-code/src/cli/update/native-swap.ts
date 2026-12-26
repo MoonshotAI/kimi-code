@@ -206,6 +206,10 @@ async function untilUnlocked(
   }
 }
 
+function swapBackupStem(exePath: string): string {
+  return join(getNativeStagingDir(exePath), `swap-${basename(exePath)}`);
+}
+
 async function rollback(bakPath: string, exePath: string): Promise<'moved' | 'copied' | 'failed'> {
   try {
     await untilUnlocked(() => rename(bakPath, exePath), ROLLBACK_RETRY_DELAYS_MS);
@@ -213,7 +217,7 @@ async function rollback(bakPath: string, exePath: string): Promise<'moved' | 'co
   } catch (error) {
     logSwap('failed to move the previous exe back, copying it', { exePath, bakPath, error: String(error) });
   }
-  const copyPath = `${exePath}.${Date.now()}.bak`;
+  const copyPath = `${swapBackupStem(exePath)}.${Date.now()}.bak`;
   try {
     await copyFile(bakPath, copyPath);
     await untilUnlocked(() => rename(copyPath, exePath), ROLLBACK_RETRY_DELAYS_MS);
@@ -259,8 +263,9 @@ async function acquireSwapMutex(stagingDir: string): Promise<SwapMutexHandle | n
 }
 
 async function cleanupBackups(exePath: string, keepPath?: string): Promise<void> {
-  const dir = dirname(exePath);
-  const base = basename(exePath);
+  const stem = swapBackupStem(exePath);
+  const dir = dirname(stem);
+  const base = basename(stem);
   let entries: string[];
   try {
     entries = await readdir(dir);
@@ -422,12 +427,13 @@ export async function maybeRelaunchWithStagedNativeUpdate(
     return false;
   }
   try {
-    let bakPath = `${deps.exePath}.bak`;
+    const stem = swapBackupStem(deps.exePath);
+    let bakPath = `${stem}.bak`;
     try {
       await unlink(bakPath);
     } catch (error) {
       if (!isNotFound(error)) {
-        bakPath = `${deps.exePath}.${process.pid}.bak`;
+        bakPath = `${stem}.${process.pid}.bak`;
       }
     }
     const failSwap = async (): Promise<boolean> => {
