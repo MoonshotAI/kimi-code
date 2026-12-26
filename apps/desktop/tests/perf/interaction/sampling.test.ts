@@ -18,16 +18,14 @@ it('keeps scheduling the draft when the first key reached the page but its ackno
     },
     getByRole: () => ({ innerText: async () => value }),
   } as unknown as Page;
+  const sending = typeDraft(page);
   try {
-    const sending = typeDraft(page);
-    await new Promise<void>(resolve => setImmediate(resolve));
-    const beforeAck = value;
-    ack.resolve();
-    const keys = await sending;
-    expect(beforeAck).toBe(draft);
-    expect(keys).toHaveLength(draft.length);
-    expect(keys[0]!.done).toBeGreaterThanOrEqual(keys.at(-1)!.sent);
+    await vi.waitFor(() => expect(value).toBe(draft));
   } finally {
+    ack.resolve();
     wait.mockRestore();
   }
+  const keys = await sending;
+  expect(keys).toHaveLength(draft.length);
+  expect(keys[0]!.done).toBeGreaterThanOrEqual(keys.at(-1)!.sent);
 });

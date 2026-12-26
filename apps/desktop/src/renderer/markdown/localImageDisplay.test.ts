@@ -12,7 +12,7 @@ vi.mock('./lib/markdownWorkers', () => ({ ensureMarkdownWorkers() {} }));
 const payload = 'QUJD'.repeat(524_288);
 const png = 'data:image/png;base64,' + payload;
 
-function fixture(source = png) {
+function fixture(source = png, body = '![One](one.png)\n\n<img src="one.png" alt="Two">') {
   CSSStyleSheet.prototype.replaceSync = vi.fn();
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
@@ -26,7 +26,7 @@ function fixture(source = png) {
   const host = document.createElement('div');
   const cache = createHistoryImageCache();
   const visible = shallowRef(true);
-  const text = shallowRef('![One](one.png)\n\n<img src="one.png" alt="Two">');
+  const text = shallowRef(body);
   const resolve = vi.fn(async () => source);
   const app = createApp({ render: () => visible.value ? h(Markdown, { text: text.value, stateKey: 'answer', resolveImage: resolve }) : null });
   app.use(createKimiI18n({ locale: 'en' }));
@@ -36,7 +36,7 @@ function fixture(source = png) {
   app.mount(host);
   unmount = () => app.unmount();
   const image = (name: string) => host.querySelector<HTMLImageElement>(`img[alt="${name}"]`);
-  return { text, visible, open, resolve, create, revoke, image, decode };
+  return { host, text, visible, open, resolve, create, revoke, image, decode };
 }
 
 const original = Object.getOwnPropertyDescriptor(Uint8Array, 'fromBase64');
@@ -94,9 +94,30 @@ it('keeps a bitmap within the inline limit as a data URL', async () => {
 });
 
 it('still shows the original image if the browser cannot convert it', async () => {
-  const { image, decode, create } = fixture();
+  const { image, decode, create } = fixture(png, '![One](one.png)');
   decode.mockImplementation(() => { throw new SyntaxError('Cannot decode'); });
   await vi.waitFor(() => expect(image('One')?.src === png).toBe(true));
   expect(decode).toHaveBeenCalledOnce();
   expect(create).not.toHaveBeenCalled();
+});
+
+it.each(['![One](one.png)', '<img src="one.png" alt="One">'])('retains %s only while its code preview is open', async (source) => {
+  const { host, decode, image, revoke } = fixture(png, '~~~md\n' + source + '\n~~~');
+  const toggle = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('.markdown-preview-toggle button')]
+    .find(button => button.textContent?.trim() === name);
+  await vi.waitFor(() => expect(toggle('Preview')).toBeDefined());
+  expect(decode).not.toHaveBeenCalled();
+  toggle('Preview')!.click();
+  await vi.waitFor(() => expect(image('One')?.src.startsWith('blob:')).toBe(true));
+  const src = image('One')!.src;
+  toggle('Code')!.click();
+  await vi.waitFor(() => expect(revoke).toHaveBeenCalledExactlyOnceWith(src));
+});
+
+it('keeps the original source when object URL creation is unavailable', async () => {
+  const { image, create, revoke } = fixture(png, '![One](one.png)');
+  create.mockImplementation(() => { throw new Error('Object URLs disabled'); });
+  await vi.waitFor(() => expect(image('One')?.src === png).toBe(true));
+  expect(create).toHaveBeenCalledOnce();
+  expect(revoke).not.toHaveBeenCalled();
 });

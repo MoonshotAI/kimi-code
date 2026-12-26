@@ -1,43 +1,35 @@
-import { onScopeDispose, shallowReactive, watch } from 'vue';
-import { createImageObjectUrl, releaseImageObjectUrl } from '../../core/lib';
+import { createImageObjectUrl, releaseImageObjectUrl, retainImageObjectUrl } from '../../core/lib';
 
 const bitmap = /^data:(image\/(?:png|gif|jpe?g|webp|avif|bmp));base64,/i;
 const inlineLimit = 2 * 1024 * 1024;
+const displayed = new Map<string, string>();
 
 export function isDirectImage(url: string): boolean {
   return url.startsWith('blob:') || bitmap.test(url);
 }
 
-function bitmapUrl(data: string): string | undefined {
-  const header = bitmap.exec(data);
+export function displayImageUrl(source: string): string {
+  return displayed.get(source) ?? source;
+}
+
+function bitmapUrl(source: string): string | undefined {
+  if (source.length <= inlineLimit || typeof URL.createObjectURL !== 'function') return;
+  const header = bitmap.exec(source);
   const decode = (Uint8Array as Uint8ArrayConstructor & { fromBase64?: (s: string) => Uint8Array<ArrayBuffer> }).fromBase64;
-  if (!header || !decode || typeof URL.createObjectURL !== 'function') return;
+  if (!header || !decode) return;
   try {
-    const bytes = decode(data.slice(header[0].length));
-    return createImageObjectUrl(new Blob([bytes], { type: header[1] }));
+    const bytes = decode(source.slice(header[0].length));
+    return createImageObjectUrl(new Blob([bytes], { type: header[1] }), () => displayed.delete(source));
   } catch {
     return;
   }
 }
 
-export function useLocalImageUrls(sources: () => (string | undefined)[]) {
-  const objects = shallowReactive(new Map<string, string>());
-  watch(sources, (urls) => {
-    const active = new Set(urls.filter((url): url is string => !!url && url.length > inlineLimit));
-    for (const [data, url] of objects) {
-      if (!active.has(data)) {
-        objects.delete(data);
-        releaseImageObjectUrl(url);
-      }
-    }
-    for (const data of active) {
-      if (objects.has(data)) continue;
-      const url = bitmapUrl(data);
-      if (url) objects.set(data, url);
-    }
-  }, { immediate: true });
-  onScopeDispose(() => {
-    for (const url of objects.values()) releaseImageObjectUrl(url);
-  });
-  return (url: string) => objects.get(url) ?? url;
+export function acquireLocalImage(source: string) {
+  const cached = displayed.get(source);
+  if (cached) return { url: cached, release: retainImageObjectUrl(cached) };
+  const url = bitmapUrl(source);
+  if (!url) return { url: source, release: retainImageObjectUrl(source) };
+  displayed.set(source, url);
+  return { url, release: () => releaseImageObjectUrl(url) };
 }

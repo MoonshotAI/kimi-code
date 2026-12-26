@@ -46,7 +46,7 @@ function observeSessionCreation(page: Page) {
       beforeCreate: started - sent,
       createSession: responded - started,
       createToEcho: shown - responded,
-      ...(requestStart >= 0 && responseStart >= requestStart ? { createTTFB: responseStart - requestStart, createRequestStart: requestStart } : {}),
+      ...(requestStart >= 0 && responseStart >= requestStart ? { createResponseHeaders: responseStart - requestStart, createRequestStart: requestStart } : {}),
     };
   };
 }
