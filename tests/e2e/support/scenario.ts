@@ -64,7 +64,7 @@ import { clockFileOf, cronClockFileOf, userBinOf } from '../surfaces/environment
 import { hostedClipboard } from '../surfaces/clipboard';
 import { startPrint } from '../surfaces/print';
 import { startTui } from '../surfaces/tui';
-import { startWeb, type DesktopServer } from '../surfaces/web';
+import { startWeb, WebPageCheckFailure, type DesktopServer } from '../surfaces/web';
 import { checkBrowserToolResults } from './browser';
 import { Diagnostics } from './diagnostics';
 import { attachMetric } from './metrics';
@@ -1674,7 +1674,7 @@ class ScenarioSession {
     problems.push(...(await this.killProduct(driver)));
     this.recordings.push(...(await driver.recordings()));
     this.driver = undefined;
-    if (problems.length > 0) throw new Error(`The product did not shut down cleanly before ${verb}():\n\n${problems.join('\n\n')}`);
+    if (problems.length > 0) throw new Error(`Checks failed before ${verb}():\n\n${problems.join('\n\n')}`);
     this.launches += 1;
     this.driver = await this.launch({
       home,
@@ -1715,7 +1715,12 @@ class ScenarioSession {
     try {
       await quit();
     } catch (error) {
-      problems.push(`The product did not shut down cleanly:\n${problemOf(error)}`);
+      if (error instanceof WebPageCheckFailure) {
+        this.checks.add('web-page');
+        problems.push(`Web page checks failed after kimi web exited with code 0:\n${error.message}`);
+      } else {
+        problems.push(`The product did not shut down cleanly:\n${problemOf(error)}`);
+      }
     }
     const held = driver === this.driver && driver.processId() === undefined
       ? this.releaseHolds(background)
