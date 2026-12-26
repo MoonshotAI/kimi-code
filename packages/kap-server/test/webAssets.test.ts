@@ -80,12 +80,19 @@ describe('web asset cache policy', () => {
   });
 
   it('answers page addresses with the app and a missing file with not found', async () => {
-    for (const url of ['/', '/sessions/active', '/sessions/active/']) {
+    for (const url of [
+      '/',
+      '/sessions/active',
+      '/sessions/active/',
+      '/plugin-callback/team.sample',
+      '/devices/dev_abc/plugin-callback/team.sample/oauth.cb?code=1&state=s',
+    ]) {
       const page = await app.inject({ method: 'GET', url });
+      expect(page.statusCode, url).toBe(200);
       expect(page.body, url).toBe('<main>Kimi</main>');
       expect(page.headers['content-type'], url).toBe('text/html; charset=utf-8');
     }
-    for (const url of ['/assets/index-gone.js', '/favicon.png']) {
+    for (const url of ['/assets/index-gone.js', '/favicon.png', '/plugin-callback/../../favicon.png']) {
       const missing = await app.inject({ method: 'GET', url });
       expect(missing.statusCode, url).toBe(404);
       expect(missing.headers['content-type'], url).toBe('text/plain; charset=utf-8');

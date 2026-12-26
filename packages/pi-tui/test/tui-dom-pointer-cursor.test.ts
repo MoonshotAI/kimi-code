@@ -1232,6 +1232,37 @@ describe("TuiDomScreen OSC 22 pointer cursor", () => {
 		}
 	});
 
+	it("shows over an ellipsis the shape of the text it belongs to, and default over the rows a lineClamp hides", async (t) => {
+		const harness = setup(t, 20, 4);
+		const command = new Span("npm test\nnpm run lint");
+		command.style.cursor = "pointer";
+		const clamped = new TextBlock();
+		clamped.append(command);
+		Object.assign(clamped.style, { lineClamp: 1, flexGrow: 1 });
+		const row = new Box();
+		row.style.flexDirection = "row";
+		row.append(clamped, boxAt(1, 3));
+		const shown = new Span("aaaaaaaaa");
+		shown.style.cursor = "pointer";
+		const hidden = new Span("bbbbb");
+		hidden.style.cursor = "grab";
+		const cut = new TextBlock();
+		cut.append(shown, hidden);
+		Object.assign(cut.style, { width: 10, flexShrink: 0, textWrap: "nowrap", textOverflow: "ellipsis" });
+		const root = new Box();
+		root.append(row, cut);
+		await harness.start(root);
+		assert.deepStrictEqual(harness.tui.screen(), ["npm test…", "", "", "aaaaaaaaa…"]);
+
+		const shapes: string[][] = [];
+		for (const [x, y] of [[8, 0], [2, 1], [8, 0], [9, 0], [9, 3]] as const) {
+			const mark = harness.mark();
+			await harness.move(x, y);
+			shapes.push(harness.oscSince(mark));
+		}
+		assert.deepStrictEqual(shapes, [[osc("pointer")], [osc("default")], [osc("pointer")], [osc("default")], [osc("pointer")]]);
+	});
+
 	it("shows default over an auto DOM scrollbar painted above an absolute cursor:pointer child", async (t) => {
 		const harness = setup(t, 40, 12);
 		const view = new ScrollView();

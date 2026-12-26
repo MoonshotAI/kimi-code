@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { unlink } from 'node:fs/promises';
 import { join } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 
 import type { DeviceAuthorization } from '@moonshot-ai/kimi-code-account';
 import {
@@ -38,6 +39,7 @@ import {
   type Component,
   type Focusable,
   getCapabilities,
+  isKeyRelease,
   isKittyProtocolActive,
   isViewportTUI,
   Key,
@@ -217,6 +219,7 @@ import {
 } from './types';
 import { workingLabel } from './utils/activity-label';
 import { hasDispose } from './utils/component-capabilities';
+import { copyWithToast } from './utils/copy-selection';
 import { isDeadTerminalError } from './utils/dead-terminal';
 import { formatErrorMessage } from './utils/event-payload';
 import { isGitBashMissingError } from './utils/git-bash-error';
@@ -259,7 +262,7 @@ import {
   type ResumePlan,
 } from './utils/session-location';
 import { isSessionOccupiedError } from './utils/session-lock-errors';
-import { formatStepRetryDetail, formatStepRetryLabel } from './utils/step-retry';
+import { formatStepRetryDetail, formatStepRetryError, formatStepRetryLabel } from './utils/step-retry';
 import { formatBashOutputForDisplay } from './utils/shell-output';
 import { hasUnavailableSessionModel, lazyModelSelection } from './utils/model-switch';
 import { combineStartupNotice, isOAuthLoginRequiredError } from './utils/startup';
@@ -482,6 +485,8 @@ export class KimiTUI {
   private resolvedStartupAdditionalDirs?: readonly string[];
   private lastSessionAdditionalDirs: readonly string[] = [];
   private lastActivityMode: string | undefined;
+  private readonly activityPane = new ActivityPaneComponent({ mode: 'hidden' });
+  private lastTurnRows: readonly Component[] | undefined;
   private currentLoadingTip: { kind: LoadingTipKind; tip: string | undefined } | undefined =
     undefined;
   private activityHintTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1423,7 +1428,7 @@ export class KimiTUI {
     this.programResume.clearForExit();
     this.aborted = true;
     const removeForceExitListener = this.state.ui.addInputListener((data) => {
-      if (!matchesKey(data, Key.ctrl('c'))) return undefined;
+      if (isKeyRelease(data) || !matchesKey(data, Key.ctrl('c'))) return undefined;
       this.forceExitDuringShutdown();
       return { consume: true };
     });
@@ -1707,6 +1712,7 @@ export class KimiTUI {
       turnId: undefined,
       renderMode: 'plain',
       content: currentTheme.fg('shellMode', `$ ${command}`),
+      color: 'shellMode',
       bullet: '',
     });
     const commandId = nextTranscriptId();
@@ -1748,7 +1754,7 @@ export class KimiTUI {
     if (stream === undefined) return;
     const text = event.update.text ?? '';
     if (text.length === 0) return;
-    stream.component.append(text);
+    stream.component.appendOutput(text);
   }
 
   handleShellStarted(event: { commandId: string; taskId: string }): void {
@@ -3030,6 +3036,7 @@ export class KimiTUI {
       if (entry === undefined || !targets.has(entry)) continue;
       if (child instanceof UserMessageComponent) child.setSteerPending(pending);
     }
+    this.state.transcriptView?.syncSteerPending();
     this.state.ui.requestRender();
   }
 
@@ -4296,6 +4303,7 @@ export class KimiTUI {
           entry.bullet,
           [...skillNames],
           entry.steerPending === true,
+          entry.color,
         );
       }
       case 'skill_activation':
@@ -4831,7 +4839,7 @@ export class KimiTUI {
     const placeSpinnerInAgentSwarm = this.shouldPlaceActivitySpinnerInAgentSwarm(effectiveMode);
     const retry = effectiveMode === 'waiting' ? this.state.appState.stepRetry : null;
     const retryKey =
-      retry === null ? '' : `${formatStepRetryLabel(retry)}|${formatStepRetryDetail(retry)}`;
+      retry === null ? '' : `${formatStepRetryLabel(retry)}|${formatStepRetryError(retry)}`;
     const hintAt = this.state.transcriptContainer.foldedBashHintAt();
     const showBackgroundHint = hintAt !== undefined && Date.now() >= hintAt;
     const activityModeKey = `${effectiveMode}:${placeSpinnerInAgentSwarm ? 'swarm' : 'pane'}:${retryKey}:${String(showBackgroundHint)}`;
@@ -4852,11 +4860,13 @@ export class KimiTUI {
 
     this.lastActivityMode = activityModeKey;
     this.state.activityContainer.clear();
+    this.state.activityContainer.addChild(this.activityPane);
     const { timeline } = this.streamingUI;
     const working: SpinnerLabel = (now) => workingLabel(timeline.turn(), instant(now));
 
     switch (effectiveMode) {
       case 'hidden':
+        this.activityPane.update({ mode: 'hidden' });
         this.stopActivitySpinner();
         this.syncAgentSwarmActivitySpinner(undefined);
         this.state.ui.requestRender();
@@ -4866,28 +4876,35 @@ export class KimiTUI {
           currentTheme.fg('primary', s),
         );
         this.syncAgentSwarmActivitySpinner(undefined);
-        this.state.activityContainer.addChild(
-          new ActivityPaneComponent({
-            mode: 'compacting',
-            spinner,
-            tip: this.currentLoadingTip?.tip,
-          }),
-        );
+        this.activityPane.update({
+          mode: 'compacting',
+          spinner,
+          tip: this.currentLoadingTip?.tip,
+        });
         break;
       }
       case 'waiting': {
         const stepRetry = this.state.appState.stepRetry;
         const spinner = this.ensureActivitySpinner('moon', waitingSpinnerLabel(stepRetry));
         this.syncAgentSwarmActivitySpinner(placeSpinnerInAgentSwarm ? spinner : undefined);
-        if (placeSpinnerInAgentSwarm) break;
-        this.state.activityContainer.addChild(
-          new ActivityPaneComponent({
-            mode: 'waiting',
-            spinner,
-            tip: stepRetry === null ? this.currentLoadingTip?.tip : undefined,
-            detail: stepRetry === null ? undefined : formatStepRetryDetail(stepRetry),
-          }),
-        );
+        if (placeSpinnerInAgentSwarm) {
+          this.activityPane.update({ mode: 'hidden' });
+          break;
+        }
+        this.activityPane.update({
+          mode: 'waiting',
+          spinner,
+          tip: stepRetry === null ? this.currentLoadingTip?.tip : undefined,
+          detail: stepRetry === null ? undefined : formatStepRetryDetail(stepRetry),
+          copyDetail:
+            stepRetry === null
+              ? undefined
+              : () =>
+                  copyWithToast(
+                    this.state.ui,
+                    stripVTControlCharacters(formatStepRetryError(stepRetry)),
+                  ),
+        });
         break;
       }
       case 'thinking': {
@@ -4895,13 +4912,11 @@ export class KimiTUI {
           currentTheme.fg('primary', s),
         );
         this.syncAgentSwarmActivitySpinner(undefined);
-        this.state.activityContainer.addChild(
-          new ActivityPaneComponent({
-            mode: 'thinking',
-            spinner,
-            tip: this.currentLoadingTip?.tip,
-          }),
-        );
+        this.activityPane.update({
+          mode: 'thinking',
+          spinner,
+          tip: this.currentLoadingTip?.tip,
+        });
         break;
       }
       case 'composing': {
@@ -4909,34 +4924,34 @@ export class KimiTUI {
           currentTheme.fg('primary', s),
         );
         this.syncAgentSwarmActivitySpinner(undefined);
-        this.state.activityContainer.addChild(
-          new ActivityPaneComponent({
-            mode: 'composing',
-            spinner,
-            tip: this.currentLoadingTip?.tip,
-          }),
-        );
+        this.activityPane.update({
+          mode: 'composing',
+          spinner,
+          tip: this.currentLoadingTip?.tip,
+        });
         break;
       }
       case 'tool': {
         const spinner = this.ensureActivitySpinner('moon');
         this.syncAgentSwarmActivitySpinner(placeSpinnerInAgentSwarm ? spinner : undefined);
-        if (placeSpinnerInAgentSwarm) break;
-        this.state.activityContainer.addChild(
-          new ActivityPaneComponent({
-            mode: 'tool',
-            spinner,
-            tip: this.currentLoadingTip?.tip,
-          }),
-        );
+        if (placeSpinnerInAgentSwarm) {
+          this.activityPane.update({ mode: 'hidden' });
+          break;
+        }
+        this.activityPane.update({
+          mode: 'tool',
+          spinner,
+          tip: this.currentLoadingTip?.tip,
+        });
         break;
       }
       case 'idle':
       case 'session': {
+        this.activityPane.update({ mode: 'hidden' });
         this.stopActivitySpinner();
         this.syncAgentSwarmActivitySpinner(undefined);
-        this.state.activityContainer.addChild(new Spacer(1));
-        this.state.activityContainer.addChild(new LastTurnSummary(timeline));
+        this.lastTurnRows ??= [new Spacer(1), new LastTurnSummary(timeline)];
+        for (const row of this.lastTurnRows) this.state.activityContainer.addChild(row);
         break;
       }
     }

@@ -1513,6 +1513,25 @@ describe('config deprecations', () => {
     return { config, disposables, storage };
   }
 
+  it('keeps reporting a broken file while the file is read again', async () => {
+    const { config, disposables } = await createConfig({}, 'broken = = 1');
+    const broken = [{ severity: 'error', message: expect.stringContaining('Failed to parse') }];
+    expect(config.diagnostics()).toEqual(broken);
+
+    const seen: unknown[] = [];
+    let reading = true;
+    const reload = config.reload().finally(() => { reading = false; });
+    while (reading) {
+      seen.push([...config.diagnostics()]);
+      await Promise.resolve();
+    }
+    await reload;
+
+    expect(seen.length).toBeGreaterThan(1);
+    for (const diagnostics of seen) expect(diagnostics).toEqual(broken);
+    disposables.dispose();
+  });
+
   it('warns and ignores retired TOML keys and environment variables', async () => {
     const deprecated = await createConfig({}, '[loop_control]\nmax_retries_per_step = 3\n');
 

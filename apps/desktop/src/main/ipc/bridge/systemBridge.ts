@@ -16,6 +16,33 @@ import type { FeedbackDiagnosticsArchive } from '../../../shared/feedback-diagno
 
 export type DialogOptions = Record<string, unknown>;
 
+export type SaveFileRequest = {
+  defaultName: string;
+  bytes: Uint8Array;
+  mimeType?: string;
+};
+
+export type SaveFileResult = {
+  saved: boolean;
+  fileName?: string;
+};
+
+function asSaveFileResult(value: unknown): SaveFileResult {
+  if (typeof value !== 'object' || value === null) {
+    return { saved: false };
+  }
+  const candidate = value as { saved?: unknown; fileName?: unknown };
+  if (candidate.saved === true) {
+    return {
+      saved: true,
+      ...(typeof candidate.fileName === 'string' && candidate.fileName.length > 0
+        ? { fileName: candidate.fileName }
+        : {}),
+    };
+  }
+  return { saved: false };
+}
+
 export type OpenInApp = { id: string; label: string; preferred?: boolean };
 export type OpenInResult = { ok: boolean; error?: string };
 
@@ -115,6 +142,7 @@ export type SystemBridge = Omit<NativeTerminalBridge, 'inspectNativeTerminals'> 
   whenServerReachable: () => Promise<void>;
   showOpenDialog: (opts: DialogOptions) => Promise<{ canceled: boolean; filePaths: string[] }>;
   showSaveDialog: (opts: DialogOptions) => Promise<{ canceled: boolean; filePath?: string }>;
+  saveFile: (request: SaveFileRequest) => Promise<SaveFileResult>;
   getPathForFile: (file: File) => string | null;
   listOpenInApps: (filePath?: string) => Promise<OpenInApp[]>;
   openInApp: (appId: string, path: string) => Promise<OpenInResult>;
@@ -168,6 +196,23 @@ export const systemBridge: SystemBridge = {
   },
   showOpenDialog: (opts) => ipcRenderer.invoke('kimi:dialog-open', opts),
   showSaveDialog: (opts) => ipcRenderer.invoke('kimi:dialog-save', opts),
+  saveFile: async (request) => {
+    if (
+      typeof request !== 'object' ||
+      request === null ||
+      typeof request.defaultName !== 'string' ||
+      request.defaultName.trim() === '' ||
+      !(request.bytes instanceof Uint8Array)
+    ) {
+      throw new Error('saveFile: invalid request');
+    }
+    const payload: SaveFileRequest = {
+      defaultName: request.defaultName,
+      bytes: request.bytes,
+      ...(typeof request.mimeType === 'string' ? { mimeType: request.mimeType } : {}),
+    };
+    return asSaveFileResult(await ipcRenderer.invoke('kimi:save-file', payload));
+  },
   getPathForFile: (file) => {
     try {
       const path = webUtils.getPathForFile(file);

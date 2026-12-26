@@ -292,6 +292,38 @@ describe('AppendLogStore', () => {
     finalOwner.dispose();
   });
 
+  it('saves its records once the storage is reachable again', async () => {
+    const failure = Object.assign(new Error('permission denied'), { code: 'EACCES' });
+    record.append<Rec>(SCOPE, KEY, { n: 1 });
+    await record.flush();
+    let reachable = false;
+    const { append, size, sizeSync, revisionSync } = storage;
+    storage.append = async (...args) => {
+      if (!reachable) throw failure;
+      return append.apply(storage, args);
+    };
+    storage.size = async (...args) => {
+      if (!reachable) throw failure;
+      return size.apply(storage, args);
+    };
+    storage.sizeSync = (...args) => {
+      if (!reachable) throw failure;
+      return sizeSync.apply(storage, args);
+    };
+    storage.revisionSync = (...args) => {
+      if (!reachable) throw failure;
+      return revisionSync.apply(storage, args);
+    };
+
+    record.append<Rec>(SCOPE, KEY, { n: 2 });
+    await expect(record.flush()).rejects.toBe(failure);
+    reachable = true;
+    record.append<Rec>(SCOPE, KEY, { n: 3 });
+    await record.flush();
+
+    expect(await collect<Rec>(SCOPE, KEY)).toEqual([{ n: 1 }, { n: 2 }, { n: 3 }]);
+  });
+
   it('rewrite atomically replaces the whole log', async () => {
     record.append<Rec>(SCOPE, KEY, { n: 1 });
     record.append<Rec>(SCOPE, KEY, { n: 2 });

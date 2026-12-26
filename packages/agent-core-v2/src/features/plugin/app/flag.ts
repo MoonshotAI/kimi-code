@@ -10,8 +10,8 @@ export const uiPluginsFlag: FlagDefinitionInput = {
     'Enable sandboxed UI plugin extensions with pages, panels, session cards, dynamic tools, and runtime hooks.',
   env: UI_PLUGINS_FLAG_ENV,
   stages: {
-    desktop: 'experimental',
-    web: 'experimental',
+    desktop: 'canary',
+    web: 'canary',
   },
   effectTiming: 'immediate',
 };

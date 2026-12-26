@@ -132,7 +132,6 @@ function createSide(host: "alt" | "dom", injectCopy: boolean): Side {
 		onRightClickPaste: () => {
 			records.pastes += 1;
 		},
-		scrollToEndIndicator: () => "\x1b[7m ↓ Jump to end \x1b[27m",
 		wheelScrollLines: 3,
 	};
 	if (injectCopy) {
@@ -288,17 +287,15 @@ describe("TuiDomScreen interaction", () => {
 		}
 	});
 
-	it("hovers and drags scrollbars and jumps to the end as TuiAltScreen does", async () => {
+	it("hovers and drags scrollbars as TuiAltScreen does", async () => {
 		const pair = new Pair();
 		try {
 			await pair.step("first frame", () => {});
 			await pair.input("wheel up", wheel("up", 5, 5), wheel("up", 5, 5));
-			assert.ok(screenOf(pair.alt).some((line) => line.includes("Jump to end")));
 
 			await pair.input("hover the transcript scrollbar", move(40, 4));
 			await pair.input("leave the transcript scrollbar", move(10, 4));
-			const jump = locate(pair.alt, "Jump");
-			await pair.input("click Jump to end", press(jump.x, jump.y), release(jump.x, jump.y));
+			await pair.input("bottom", KEYS.bottom);
 			assert.strictEqual(pair.alt.tui.isFollowingOutput, true);
 
 			await pair.input("wheel up again", wheel("up", 5, 5));

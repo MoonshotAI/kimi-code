@@ -170,6 +170,18 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().queue(text, evidence);
   }
 
+  sendSkillWithGoalArmed(name: string, args?: string): Promise<void> {
+    return this.window().sendSkillWithGoalArmed(name, args);
+  }
+
+  queueRefused(command: string, notice: string): Promise<void> {
+    return this.window().queueRefused(command, notice);
+  }
+
+  queueSkill(name: string, args?: string, entry?: 'picked' | 'typed', file?: string): Promise<void> {
+    return this.window().queueSkill(name, args, entry, file);
+  }
+
   steer(text: string): Promise<void> {
     return this.window().steer(text);
   }
@@ -616,6 +628,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().expandUnchangedLines(path, lines);
   }
 
+  expectUnchangedLines(path: string, lines: readonly string[]): Promise<void> {
+    return this.window().expectUnchangedLines(path, lines);
+  }
+
   startChangesComment(path: string, lines: ChangesCommentLines, text: string): Promise<void> {
     return this.window().startChangesComment(path, lines, text);
   }
@@ -676,8 +692,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().reload();
   }
 
-  useSkill(name: string): Promise<void> {
-    return this.window().useSkill(name);
+  useSkill(name: string, args?: string): Promise<void> {
+    return this.window().useSkill(name, args);
   }
 
   mention(path: string, text: string): Promise<void> {

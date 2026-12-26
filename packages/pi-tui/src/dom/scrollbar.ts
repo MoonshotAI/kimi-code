@@ -1,5 +1,5 @@
 import type { ParsedLine } from "./ansi-line.ts";
-import { CellAttr, type CellBuffer, ColorMode, cellColor, packColor } from "./cell-buffer.ts";
+import { CellAttr, type CellBuffer, ColorMode, cellColor, packColor, TRANSPARENT } from "./cell-buffer.ts";
 import { bordersOf, type Element, layoutSymbol, type Rect, type ScrollMetrics, scrollMetricsSymbol } from "./element.ts";
 
 /** Which scroll bar of a view: "x" goes across it and scrolls it sideways, "y" goes down its side. */
@@ -130,21 +130,24 @@ function paintScrollbar(
 		const thumb = at >= geometry.thumbStart && at < geometry.thumbStart + geometry.thumbLength;
 		if (thin && !thumb) continue;
 		const line = thin
-			? cellLine(glyphs.thumb, dragged ? 0 : cellColor(thinColor))
-			: cellLine(thumb ? (dragged ? "█" : glyphs.thumb) : glyphs.track, thumb ? THUMB_COLOR : TRACK_COLOR);
+			? cellLine(glyphs.thumb, dragged ? 0 : cellColor(thinColor), TRANSPARENT)
+			: cellLine(
+					thumb ? (dragged ? "█" : glyphs.thumb) : glyphs.track,
+					thumb ? THUMB_COLOR : TRACK_COLOR,
+					TRANSPARENT,
+				);
 		if (thin) line.attrs[0] = CellAttr.Bold;
-		buffer.writeLine(line, across ? at : geometry.line, across ? geometry.line : at, clip.x, clip.x + clip.width);
+		buffer.writeLine(line, across ? at : geometry.line, across ? geometry.line : at, clip.x, clip.x + clip.width, view);
 	}
 }
 
-/** A line of one-cell glyphs in one foreground color on the terminal's background. */
-export function cellLine(glyphs: string, fg: number): ParsedLine {
+export function cellLine(glyphs: string, fg: number, bg = 0): ParsedLine {
 	const chars = [...glyphs];
 	return {
 		width: chars.length,
 		chars,
 		fg: new Uint32Array(chars.length).fill(fg),
-		bg: new Uint32Array(chars.length),
+		bg: new Uint32Array(chars.length).fill(bg),
 		attrs: new Uint8Array(chars.length),
 		links: new Array<string>(chars.length).fill(""),
 		hrefs: new Array<string>(chars.length).fill(""),

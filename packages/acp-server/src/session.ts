@@ -220,6 +220,8 @@ export class AcpSession {
   private currentModelName = '';
   private replacedModel: ReplacedModel | undefined;
   private disposed = false;
+  private configWarnings: readonly string[] = [];
+  private shownConfigWarnings: ReadonlySet<string> = new Set();
   private reportedUnavailableModelId: string | undefined;
   private currentThinkingLevel: string = 'off';
   private currentModeId: AcpModeId = DEFAULT_MODE_ID;
@@ -229,8 +231,10 @@ export class AcpSession {
   private skills: readonly SkillSummary[] = [];
   private driver: TurnDriver | undefined;
   private readonly agentStartedTurnIds = new Set<number>();
+  private readonly finishedCalls = new Map<string, SessionNotification>();
   private readonly compactionPrompts = new Set<CompactionPrompt>();
   private compacting = false;
+  private stoppedCompaction: 'just stopped' | 'during a turn' | undefined;
   private readonly pendingPromptAborts = new Set<{ aborted: boolean; preparing?: Promise<unknown> }>();
   private ending = false;
   private readonly subscriptions: IDisposable[] = [];
@@ -331,6 +335,8 @@ export class AcpSession {
         });
       }),
       events.on('turn.ended', (event) => {
+        if (event.reason === 'failed') this.stoppedCompaction = undefined;
+        this.reportCancelledCompaction();
         this.dispatchTurnEvent(event.turnId, () => {
           if (event.reason !== 'completed') this.closeUnfinishedCalls(event.turnId);
           this.onTurnEnded(event);
@@ -343,11 +349,11 @@ export class AcpSession {
         this.onCompactionCompleted(event);
       }),
       events.on('compaction.cancelled', () => {
-        this.compacting = false;
-        this.emitLocalChunk('Compaction cancelled.');
+        this.onCompactionStopped();
       }),
       events.on('error', (event) => {
-        if (event['code'] !== 'compaction.failed') return;
+        if (event['code'] !== 'compaction.failed' && this.stoppedCompaction !== 'just stopped') return;
+        this.stoppedCompaction = undefined;
         this.emitLocalChunk(`Compaction failed: ${this.explainFailure(event.message)}`);
       }),
       events.on('warning', (event) => {
@@ -380,6 +386,9 @@ export class AcpSession {
         const truncated = outcome.type === 'done' && outcome.finish?.finishReason === 'truncated';
         if (truncated) this.truncatedTurnId = turnId;
         else if (this.truncatedTurnId === turnId) this.truncatedTurnId = undefined;
+      }),
+      onCoreLoopEvent(bus, 'step.started', () => {
+        this.finishedCalls.clear();
       }),
       onCoreLoopEvent(bus, 'step.ended', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
@@ -442,6 +451,10 @@ export class AcpSession {
         this.replacedModel = { from: this.replacedModel?.from ?? fromDisplayName, to };
         void this.modelCatalogChanged();
       }),
+      this.klient.events.on('config.diagnosticsChanged', (diagnostics) => {
+        this.configWarnings = diagnostics.map(({ message }) => message);
+        this.reportWarnings();
+      }),
       this.klient.events.on('kosong.changed', () => {
         void this.modelCatalogChanged();
       }),
@@ -477,6 +490,8 @@ export class AcpSession {
   adoptAgentStartedTurns(previous: AcpSession): void {
     this.replacedModel = previous.replacedModel;
     for (const turnId of previous.agentStartedTurnIds) this.agentStartedTurnIds.add(turnId);
+    for (const [key, result] of previous.finishedCalls) this.finishedCalls.set(key, result);
+    for (const key of previous.detachedCalls) this.detachedCalls.add(key);
   }
 
   dispose(): void {
@@ -499,6 +514,7 @@ export class AcpSession {
   }
 
   async replayHistory(cwd?: string): Promise<void> {
+    this.detachedCalls.clear();
     let messages: readonly ContextMessage[];
     let history: readonly ContextMessage[];
     try {
@@ -522,6 +538,7 @@ export class AcpSession {
         sessionId: this.sessionId,
         error: error instanceof Error ? error.message : String(error),
       });
+      this.emitWarning('Earlier messages not shown', 'The earlier messages of this session could not be shown here. You can still continue the session.');
       return;
     }
     const updates = projectHistoryToSessionUpdates(this.sessionId, messages, {
@@ -541,19 +558,30 @@ export class AcpSession {
         });
       }
     }
+    this.emitFinishedCalls(updates);
+  }
+
+  private emitFinishedCalls(replayed: readonly SessionNotification[]): void {
+    for (const { update } of replayed) {
+      if (update.sessionUpdate !== 'tool_call') continue;
+      const result = this.finishedCalls.get(update.toolCallId);
+      if (result !== undefined) this.emit(result);
+    }
   }
 
   private async withCompactedMessages(history: readonly ContextMessage[]): Promise<readonly ContextMessage[]> {
-    if (!history.some((message) => message.origin?.kind === 'compaction_summary')) return history;
+    if (this.resolveTranscript === undefined || !history.some((message) => message.origin?.kind === 'compaction_summary')) return history;
     try {
-      return (await this.resolveTranscript?.(this.sessionId)) ?? history;
+      const transcript = await this.resolveTranscript(this.sessionId);
+      if (transcript !== undefined) return transcript;
     } catch (error) {
       log.warn('acp: could not read the messages before the compaction', {
         sessionId: this.sessionId,
         error: error instanceof Error ? error.message : String(error),
       });
-      return history;
     }
+    this.emitWarning('Some earlier messages not shown', 'Some earlier messages of this session could not be shown here. You can still continue the session.');
+    return history;
   }
 
   async replayPlan(todos: readonly TodoItem[]): Promise<void> {
@@ -600,8 +628,9 @@ export class AcpSession {
     this.knownToClient = true;
     await this.emitAvailableCommandsUpdate();
     for (const warning of policyWarnings) this.emitWarning('Managed policy', warning);
+    await this.readConfigWarnings();
     if (this.modelCatalogStale) await this.modelCatalogChanged();
-    this.reportModel();
+    this.reportWarnings();
   }
 
   private async modelCatalogChanged(): Promise<void> {
@@ -609,7 +638,7 @@ export class AcpSession {
     if (this.modelCatalogStale) return;
     await this.readModelSelection();
     await this.emitConfigOptionUpdate();
-    this.reportModel();
+    this.reportWarnings();
   }
 
   private async modelsConfigured(): Promise<void> {
@@ -621,14 +650,34 @@ export class AcpSession {
     await this.readModelSelection();
     if (wasAvailable && this.unavailableModel === undefined) return;
     await this.emitConfigOptionUpdate();
-    this.reportModel();
+    this.reportWarnings();
   }
 
-  private reportModel(): void {
+  private reportWarnings(): void {
     if (this.disposed || !this.knownToClient) return;
     if (!this.notices && this.driver !== undefined && !this.driver.settled) return;
     this.reportReplacedModel();
     this.reportUnavailableModel();
+    this.reportConfigWarnings();
+  }
+
+  private async readConfigWarnings(): Promise<void> {
+    try {
+      this.configWarnings = (await this.klient.global.config.diagnostics()).map(({ message }) => message);
+    } catch (error) {
+      log.warn('acp: could not read the configuration warnings', {
+        sessionId: this.sessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  private reportConfigWarnings(): void {
+    const shown = this.shownConfigWarnings;
+    this.shownConfigWarnings = new Set(this.configWarnings);
+    for (const warning of this.shownConfigWarnings) {
+      if (!shown.has(warning)) this.emitWarning('Configuration', warning);
+    }
   }
 
   private reportReplacedModel(): void {
@@ -873,7 +922,7 @@ export class AcpSession {
   }
 
   private assertNoActiveTurn(): void {
-    if (this.agentStartedTurnIds.size > 0 || (this.driver !== undefined && !this.driver.settled)) {
+    if (this.hasRunningTurn()) {
       throw RequestError.invalidRequest(
         { code: TURN_AGENT_BUSY_CODE },
         'another turn is already in progress',
@@ -1067,7 +1116,7 @@ export class AcpSession {
     for (const early of driver.early.splice(0)) {
       if (early.kind !== 'turnEvent') early.dispatch();
     }
-    this.reportModel();
+    this.reportWarnings();
     action();
   }
 
@@ -1217,7 +1266,7 @@ export class AcpSession {
     const terminalId = this.terminalBackedCalls.get(key);
     this.terminalBackedCalls.delete(key);
     if (terminalId !== undefined) {
-      this.emit({
+      this.emitToolResult(event.turnId, key, {
         sessionId: this.sessionId,
         update: {
           sessionUpdate: 'tool_call_update',
@@ -1230,9 +1279,16 @@ export class AcpSession {
       this.letGoOfTerminal(terminalId);
       return;
     }
-    this.emit(
+    this.emitToolResult(
+      event.turnId,
+      key,
       toolResultToSessionUpdate(this.sessionId, { ...(event as unknown as ToolResultEvent), toolCallId }, locations, diff),
     );
+  }
+
+  private emitToolResult(turnId: number, key: string, result: SessionNotification): void {
+    if (this.agentStartedTurnIds.has(turnId)) this.finishedCalls.set(key, result);
+    this.emit(result);
   }
 
   private forgetCall(key: string): void {
@@ -1319,6 +1375,7 @@ export class AcpSession {
   }
 
   private onCompactionStarted(event: AgentEventPayloads['compaction.started']): void {
+    this.reportCancelledCompaction();
     this.compacting = true;
     this.emitLocalChunk(
       event.instruction === undefined
@@ -1331,6 +1388,30 @@ export class AcpSession {
     this.compacting = false;
     this.emitLocalChunk(formatCompactionCompleted(event.result));
     void this.emitUsageUpdate();
+  }
+
+  private onCompactionStopped(): void {
+    this.compacting = false;
+    this.stoppedCompaction = 'just stopped';
+    if (this.driver?.cancelRequested === true) {
+      this.reportCancelledCompaction();
+      return;
+    }
+    queueMicrotask(() => {
+      if (this.stoppedCompaction !== 'just stopped') return;
+      if (this.hasRunningTurn()) this.stoppedCompaction = 'during a turn';
+      else this.reportCancelledCompaction();
+    });
+  }
+
+  private reportCancelledCompaction(): void {
+    if (this.stoppedCompaction === undefined) return;
+    this.stoppedCompaction = undefined;
+    this.emitLocalChunk('Compaction cancelled.');
+  }
+
+  private hasRunningTurn(): boolean {
+    return this.agentStartedTurnIds.size > 0 || (this.driver !== undefined && !this.driver.settled);
   }
 
   private emitLocalChunk(text: string): void {

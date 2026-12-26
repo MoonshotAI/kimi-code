@@ -12,8 +12,12 @@ import {
   IconSquareCheck,
   IconSquare,
   IconSquareChevronRight,
+  IconClipboardList,
 } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
+import { PLAN_REVIEW_STATE_LABELS, planTitle, resolvePlanReview } from "@/lib/plan-review";
+import type { PlanReviewState, PlanReviewView } from "@/lib/plan-review";
+import { useApprovalStore } from "@/stores/approval.store";
 import { FileLink, Markdown } from "./Markdown";
 import { DisplayBlocks } from "./DisplayBlocks";
 import { formatContentOutput } from "shared/legacy-sdk";
@@ -113,6 +117,8 @@ function ToolIcon({ name }: { name: string }) {
       return <IconSubtask className={iconClass} />;
     case "SetTodoList":
       return <IconListCheck className={iconClass} />;
+    case "ExitPlanMode":
+      return <IconClipboardList className={iconClass} />;
     default:
       return <IconTerminal2 className={iconClass} />;
   }
@@ -307,6 +313,54 @@ function GenericTool({ call, result }: ToolRendererProps) {
   );
 }
 
+const PLAN_STATE_BADGE_CLASSES: Record<PlanReviewState, string> = {
+  pending: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
+  approved: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+  rejected: "bg-red-500/10 text-red-600 dark:text-red-400",
+  cancelled: "bg-zinc-500/10 text-muted-foreground",
+};
+
+function PlanStateBadge({ state }: { state: PlanReviewState }) {
+  return <span className={cn("shrink-0 text-[10px] px-1.5 py-0.5 rounded font-medium", PLAN_STATE_BADGE_CLASSES[state])}>{PLAN_REVIEW_STATE_LABELS[state]}</span>;
+}
+
+function PlanTool({ review }: { review: PlanReviewView }) {
+  return (
+    <div className="py-2 space-y-2" data-testid="plan-tool">
+      {review.path && (
+        <div className="text-[11px] text-muted-foreground truncate">
+          <FileLink path={review.path} display={review.path} />
+        </div>
+      )}
+      {review.plan ? (
+        <div className="max-h-96 overflow-y-auto rounded-md border border-border bg-muted/20 px-2.5 py-2">
+          <Markdown content={review.plan} className="text-xs leading-relaxed text-foreground" />
+        </div>
+      ) : review.output ? (
+        <CodeBlock content={cleanSystemTags(review.output)} />
+      ) : (
+        <div className="text-xs text-muted-foreground">Waiting for the plan…</div>
+      )}
+      {(review.selectedOption || review.feedback) && (
+        <div className="space-y-1 text-xs text-muted-foreground">
+          {review.selectedOption && (
+            <div className="flex items-baseline gap-2">
+              <span className="shrink-0 text-muted-foreground/70">Selected</span>
+              <span className="text-foreground">{review.selectedOption}</span>
+            </div>
+          )}
+          {review.feedback && (
+            <div className="flex items-baseline gap-2">
+              <span className="shrink-0 text-muted-foreground/70">Feedback</span>
+              <span className="text-foreground whitespace-pre-wrap">{review.feedback}</span>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function SubagentStepItemRenderer({ item }: { item: UIStepItem }) {
   if (item.type === "thinking") {
     return <ThinkingBlock content={item.content} finished={item.finished} compact />;
@@ -406,10 +460,15 @@ function getToolLabel(call: UIToolCall): string {
 
 export function ToolCallCard({ call, result, subagentSteps }: ToolRendererProps) {
   const [expanded, setExpanded] = useState(false);
+  const pendingApprovalDisplay = useApprovalStore((state) => state.pending.find((request) => request.tool_call_id === call.id)?.display);
+  const planReview = call.name === "ExitPlanMode" ? resolvePlanReview(result, pendingApprovalDisplay) : undefined;
   const status = !result ? "pending" : !result.is_error ? "success" : "error";
 
   const renderContent = () => {
     const props = { call, result, subagentSteps };
+    if (planReview) {
+      return <PlanTool review={planReview} />;
+    }
     switch (call.name) {
       case "Shell":
         return <ShellTool {...props} />;
@@ -437,7 +496,8 @@ export function ToolCallCard({ call, result, subagentSteps }: ToolRendererProps)
         <StatusIndicator status={status} />
         <ToolIcon name={call.name} />
         <span className="text-xs font-medium">{call.name}</span>
-        <span className="text-xs text-muted-foreground truncate flex-1 text-left">{getToolLabel(call)}</span>
+        <span className="text-xs text-muted-foreground truncate flex-1 text-left">{planReview ? planTitle(planReview) : getToolLabel(call)}</span>
+        {planReview && <PlanStateBadge state={planReview.state} />}
         {subagentSteps && subagentSteps.length > 0 && <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-500">{subagentSteps.length} steps</span>}
         <IconChevronDown className={cn("size-3.5 text-muted-foreground transition-transform", expanded && "rotate-180")} />
       </button>

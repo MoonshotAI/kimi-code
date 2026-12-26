@@ -749,10 +749,11 @@ function normalizeContextSeparators(lines: readonly ParsedGrepLine[]): ParsedGre
   return normalized;
 }
 
-const PATH_COLLATOR = new Intl.Collator('en', { numeric: true });
+let pathCollator: Intl.Collator | undefined;
 
 function comparePaths(a: string, b: string): number {
-  return PATH_COLLATOR.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0);
+  pathCollator ??= new Intl.Collator('en', { numeric: true });
+  return pathCollator.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0);
 }
 
 // ripgrep searches files in parallel, so their order changes from run to run and

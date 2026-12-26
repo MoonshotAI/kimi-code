@@ -991,7 +991,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     this.openedConfig = loaded.configOptions ?? [];
   }
 
-  async useSkill(name: string): Promise<void> {
+  async useSkill(name: string, args?: string): Promise<void> {
     if (!this.turnOver() || this.permissions.length > 0) {
       throw new Error(`useSkill() needs an idle product, but a turn is running or an approval is pending.\n${this.describe()}`);
     }
@@ -1000,7 +1000,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     if (!offered.includes(command)) {
       throw new Error(`useSkill() found no /${command} among the commands the agent offers the editor: ${offered.map((offer) => `/${offer}`).join(', ')}.\n${this.describe()}`);
     }
-    await this.send(`/${command}`);
+    await this.send(args === undefined ? `/${command}` : `/${command} ${args}`);
   }
 
   async newSession(): Promise<void> {

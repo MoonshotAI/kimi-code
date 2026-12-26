@@ -2,12 +2,17 @@ import type { TurnFileHistoryChange } from '../core/api';
 import type { ChatTurn, ContextCue, TaskNotification, ToolCall, TurnBlock, TurnFileChange } from '../core/client/types';
 import type { ConversationRequestDebug } from '../core/conversation';
 import { isNotifyUserTool, normalizeToolName } from '../core/lib';
-import { stripAttachmentLinks } from '../editor/model';
-import { skillActivationsBubbleText } from '../editor/features/mention';
+import { serializeMention, stripAttachmentLinks } from '../editor/model';
+import { skillActivationHasPill, skillActivationsBubbleText } from '../editor/features/mention';
 
 export function userTurnDisplayText(turn: ChatTurn): string {
   if (turn.skillActivations && turn.skillActivations.length > 0) {
     return skillActivationsBubbleText(turn.skillActivations, turn.text);
+  }
+  const skill = turn.skillActivation;
+  if (skill !== undefined && !skillActivationHasPill(skill)) {
+    const pill = serializeMention({ kind: 'skill', name: skill.name, path: skill.path ?? '' });
+    return skill.args ? `${pill} ${skill.args}` : pill;
   }
   return turn.text;
 }

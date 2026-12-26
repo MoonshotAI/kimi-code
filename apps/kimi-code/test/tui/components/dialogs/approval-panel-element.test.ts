@@ -16,6 +16,8 @@ import {
   blurToEditor,
   click,
   copyRows,
+  drag,
+  dragRows,
   pastClickGuard,
   pointer,
   settle,
@@ -207,6 +209,82 @@ describe('ApprovalPanelComponent on TuiDomScreen', () => {
     diffScreen.vt.sendInput(`\u001B[<0;${String(diffScreen.vt.columns)};${String(diffBottom + 1)}m`);
     await settle(diffScreen);
     expect(copies.at(-1)).toBe(['  const a = 1;', '- const b = 2;', '+ const b = 20;'].join('\n'));
+  });
+
+  it('copies the command, where it runs and what it does, without the choices, their numbers, the pointer or the keys', async () => {
+    const screen = await openCommand(
+      {
+        description: '',
+        display: [
+          {
+            type: 'shell',
+            language: 'bash',
+            command: 'rm -rf ./dist',
+            cwd: '/srv/app',
+            description: 'Clean the build output.',
+          },
+        ],
+      },
+      { width: 92, height: 32 },
+    );
+    expect(await dragRows(screen, copies, 'Run this command?', '↵ confirm')).toEqual({
+      copied: ['Run this command?', '', 'cwd: /srv/app', 'rm -rf ./dist', 'Clean the build output.'].join('\n'),
+      highlighted: ['Run this command?', 'cwd: /srv/app', 'rm -rf ./dist', 'Clean the build output.'],
+    });
+  });
+
+  it.each(['▶ 1. Approve once', '1. Approve once', 'Approve once', 'Approve session', 'Reject with feedback', '↑/↓ select'])(
+    'selects nothing from a drag that starts on %s',
+    async (start) => {
+      const screen = await openCommand(COMMAND, { width: 92, height: 32 });
+      expect(await dragRows(screen, copies, start, '↵ confirm')).toEqual({ copied: undefined, highlighted: [] });
+    },
+  );
+
+  it.each([
+    {
+      hint: 'the count of hidden lines of a file',
+      start: '4 more lines hidden',
+      display: [
+        {
+          type: 'file_content' as const,
+          path: 'src/hello.ts',
+          content: Array.from({ length: 14 }, (_, i) => `const v${String(i + 1)} = ${String(i + 1)};`).join('\n'),
+        },
+      ],
+    },
+    {
+      hint: 'the count of hidden changes of a diff',
+      start: 'more changes hidden',
+      display: [
+        {
+          type: 'diff' as const,
+          path: 'src/many.ts',
+          old_text: Array.from({ length: 30 }, (_, i) => `old ${String(i)}`).join('\n'),
+          new_text: Array.from({ length: 30 }, (_, i) => `new ${String(i)}`).join('\n'),
+        },
+      ],
+    },
+  ])('selects nothing from a drag that starts on $hint and goes up into the preview', async ({ start, display }) => {
+    const request: PendingApproval = {
+      data: {
+        id: 'app-hidden',
+        tool_call_id: 'tc-hidden',
+        tool_name: 'Write',
+        action: 'write',
+        description: '',
+        display,
+        choices: [{ label: 'Approve once', response: 'approved' }],
+      },
+    };
+    const panel = new ApprovalPanelComponent(request, vi.fn(), undefined, undefined, { layout: { maxBodyRows: 20 } });
+    const screen = await mountApproval(panel, { width: 92, height: 40 });
+    const rows = screen.vt.getViewport();
+    const y = rows.findIndex((row) => row.includes(start));
+    expect(await drag(screen, copies, { x: rows[y]!.indexOf(start), y }, { x: 0, y: y - 3 })).toEqual({
+      copied: undefined,
+      highlighted: [],
+    });
   });
 
   it.each([

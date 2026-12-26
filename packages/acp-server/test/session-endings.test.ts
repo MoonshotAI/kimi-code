@@ -1,9 +1,18 @@
-import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { access, readdir, rm, writeFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 
 import type { LoadSessionResponse, SessionNotification } from '@agentclientprotocol/sdk';
-import { agent, askUserQuestion, bash, say, thinkSigned } from '@moonshot-ai/testkit/model';
+import {
+  ensureMainAgent,
+  getLiveSessionById,
+  IAgentLifecycleService,
+  IAgentLoopService,
+  ISessionManager,
+  ISessionMediaStore,
+} from '@moonshot-ai/agent-core-v2';
+import { nodeShellCommand } from '@moonshot-ai/testkit/fixtures';
+import { agent, askUserQuestion, bash, batch, held, say, thinkSigned } from '@moonshot-ai/testkit/model';
 import { homeFixtures, modelFixtures, useNetworkGuard, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, onTestFinished, test as base, vi } from 'vitest';
 
@@ -79,6 +88,57 @@ test.for(['session/close', 'session/delete'])('cancels a message whose image is 
   await client.send(method, { sessionId });
 
   expect(await prompt).toEqual({ stopReason: 'cancelled' });
+  expect(model.requests('main')).toEqual([]);
+});
+
+test.for(['its image is stored', 'it is handed to the agent'])('cancels a message when the session is gone before %s', T, async (step, { openEditor, model }) => {
+  const { client, openSession } = await openEditor();
+  const { id: sessionId } = await openSession();
+  const { accessor } = client.server.core;
+  const session = getLiveSessionById(accessor, sessionId)!;
+  const main = await ensureMainAgent(session);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const reached = vi.fn();
+  if (step === 'its image is stored') {
+    const store = session.accessor.get(ISessionMediaStore);
+    const put = store.put.bind(store);
+    vi.spyOn(store, 'put').mockImplementation(async (image) => {
+      const url = await put(image);
+      reached();
+      await held;
+      return url;
+    });
+  } else {
+    const loop = session.accessor.get(IAgentLifecycleService).handleOf(main.agentId)!.accessor.get(IAgentLoopService);
+    const ready = loop.ready.bind(loop);
+    vi.spyOn(loop, 'ready').mockImplementation(async () => {
+      reached();
+      await held;
+      await ready();
+    });
+  }
+  const image = { type: 'image', data: largePng(1), mimeType: 'image/png' };
+  const prompt = client.send('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'Look.' }, image] });
+  const answered = prompt.then(() => {}, () => {});
+  await vi.waitFor(() => { expect(reached).toHaveBeenCalled(); });
+
+  const manager = accessor.get(ISessionManager);
+  const close = manager.close.bind(manager);
+  const closed: Promise<void>[] = [];
+  vi.spyOn(manager, 'close').mockImplementation(async (id) => {
+    const done = close(id);
+    closed.push(done);
+    await done;
+    await answered;
+  });
+  const closing = client.send('session/close', { sessionId });
+  await client.send('session/list', {});
+  await Promise.all(closed);
+  release();
+
+  expect(await prompt).toEqual({ stopReason: 'cancelled' });
+  await closing;
   expect(model.requests('main')).toEqual([]);
 });
 
@@ -171,6 +231,99 @@ test('finishes the card of a call that a turn of the agent still runs when the s
   await writeFile(release, '');
 
   await vi.waitFor(() => { expect(reloaded()).toEqual(['completed', 'completed']); }, T);
+  await vi.waitFor(() => { expect(model.requests()).toHaveLength(4); }, T);
+});
+
+test('keeps the cards of finished calls finished when the session is loaded while another call of the same step still runs', T, async ({ openEditor, model, testHome }) => {
+  const { client, openSession } = await openEditor(YOLO);
+  const session = await openSession();
+  const [prepared, release] = [join(testHome.workspace, 'prepared'), join(testHome.workspace, 'release')];
+  const waitFor = (path: string) => `until [ -e '${path}' ]; do sleep 0.05; done`;
+  model.script(
+    bash({ command: waitFor(prepared), run_in_background: true, description: 'Prepare' }),
+    say('Started.'),
+    batch(bash('echo quick'), bash('exit 3'), bash(waitFor(release))),
+    say('All done.'),
+  );
+  await session.prompt('Prepare.');
+  await writeFile(prepared, '');
+  const whileRunning = ['completed', 'completed', 'failed', 'in_progress'];
+  await vi.waitFor(() => { expect([...lastStatuses(session.updates()).values()]).toEqual(whileRunning); }, T);
+
+  for (let load = 0; load < 2; load++) {
+    const before = session.updates().length;
+    await client.send('session/load', { sessionId: session.id, cwd: testHome.workspace, mcpServers: [] });
+    expect([...lastStatuses(session.updates().slice(before)).values()]).toEqual(whileRunning);
+  }
+  const loaded = session.updates().length;
+  await writeFile(release, '');
+
+  await vi.waitFor(() => { expect([...lastStatuses(session.updates().slice(loaded)).values()]).toEqual(['completed']); }, T);
+  await vi.waitFor(() => { expect(model.requests()).toHaveLength(4); }, T);
+});
+
+test.for(['session/resume', 'session/load'])('leaves no card of a background command open when the command ends after %s', T, async (reopen, { openEditor, model, testHome }) => {
+  const { client, openSession } = await openEditor(YOLO);
+  const session = await openSession();
+  const release = join(testHome.workspace, 'release');
+  model.script(
+    bash({ command: `until [ -e '${release}' ]; do sleep 0.05; done`, run_in_background: true, description: 'Wait' }),
+    say('Started.'),
+    say('It ended.'),
+  );
+  await session.prompt('Wait in the background.');
+  const before = reopen === 'session/load' ? session.updates().length : 0;
+
+  await client.send(reopen, { sessionId: session.id, cwd: testHome.workspace, mcpServers: [] });
+  await writeFile(release, '');
+
+  await vi.waitFor(() => { expect(session.shownTexts().at(-1)).toBe('It ended.'); }, T);
+  expect([...lastStatuses(session.updates().slice(before)).values()]).toEqual(['completed']);
+});
+
+test('forks the finished conversation while a hook still checks the message just sent', T, async ({ openEditor, model, testHome }) => {
+  const [hold, checking] = [join(testHome.workspace, 'hold'), join(testHome.workspace, 'checking')];
+  const command = nodeShellCommand(`
+    const { existsSync, writeFileSync } = require('node:fs');
+    if (existsSync(${JSON.stringify(hold)})) {
+      writeFileSync(${JSON.stringify(checking)}, '');
+      setInterval(() => { if (!existsSync(${JSON.stringify(hold)})) process.exit(0); }, 20);
+    }
+  `);
+  const { client, openSession } = await openEditor({ config: { hooks: [{ event: 'UserPromptSubmit', command }] } });
+  const session = await openSession();
+  model.script(say('Blue it is.'), say('Red it is.'));
+  await session.prompt('My colour is blue.');
+  await writeFile(hold, '');
+  const prompt = session.prompt('Make it red.');
+  await vi.waitFor(() => access(checking), T);
+
+  const { sessionId } = (await client.send('session/fork', { sessionId: session.id, cwd: testHome.workspace })) as { sessionId: string };
+  await rm(hold);
+  expect(await prompt).toEqual({ stopReason: 'end_turn' });
+
+  await client.send('session/load', { sessionId, cwd: testHome.workspace, mcpServers: [] });
+  const forked = client.sessionUpdates()
+    .map((message) => message.params as SessionNotification)
+    .filter((update) => update.sessionId === sessionId)
+    .flatMap(({ update }) => ((update.sessionUpdate === 'user_message_chunk' || update.sessionUpdate === 'agent_message_chunk') && update.content.type === 'text' ? [update.content.text] : []));
+  expect(forked).toEqual(['My colour is blue.', 'Blue it is.']);
+});
+
+test('does not fork a working session into an empty one when its history file is gone', T, async ({ openEditor, model, testHome }) => {
+  const { client, openSession } = await openEditor();
+  const session = await openSession();
+  model.script(say('Blue it is.'));
+  await session.prompt('My colour is blue.');
+  model.script(held('answer', say('Red it is.')));
+  const prompt = session.prompt('Make it red.');
+  await model.hold('answer').reached();
+  const files = await readdir(testHome.dataDir, { recursive: true });
+  await rm(join(testHome.dataDir, files.find((file) => file.includes(session.id) && basename(file) === 'wire.jsonl')!));
+
+  await expect(client.send('session/fork', { sessionId: session.id, cwd: testHome.workspace })).rejects.toThrow('history file is missing or empty');
+  model.hold('answer').release();
+  expect(await prompt).toEqual({ stopReason: 'end_turn' });
 });
 
 test('does not find a session that is being deleted', T, async ({ openEditor, model }) => {

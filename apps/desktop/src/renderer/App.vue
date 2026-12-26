@@ -49,6 +49,7 @@ import {
   ensurePluginSandboxBooted,
   openPluginPage,
   parsePluginDebugQuery,
+  removeKeepAlivePluginPanel,
   startUiPluginHost,
   stopUiPluginHost,
   useUiPlugins,
@@ -608,6 +609,9 @@ const panel = usePanelTabs({
       if (ptyId !== undefined) terminalStore.closePanelTab(ptyId);
     } else if (tab.type === 'browser') {
       browserResidency.close(tab);
+    } else if (tab.type === 'plugin') {
+      const payload = tab.payload as PluginTabPayload;
+      removeKeepAlivePluginPanel(`${payload.pluginId}:${payload.panelId}`);
     }
   },
 });
@@ -907,7 +911,9 @@ provide(panelApiKey, {
     openTermTab();
   },
   openPluginPanel: (payload) => {
-    closePluginPage();
+    if (sessionShellStore().mainView !== 'chat') {
+      sessionShellStore().mainView = 'chat';
+    }
     closeDockWorkPanel();
     panel.openPluginPanel(payload);
   },
@@ -947,34 +953,34 @@ const activePluginHostView = computed<{
   viewKind: UiPluginHostViewKind;
   viewId: string;
 } | null>(() => {
-  if (activePluginPageKey.value !== null) {
-    const page = registeredPluginPages.value.find(
-      (entry) => entry.key === activePluginPageKey.value,
-    );
-    if (page?.usesHostFrame) {
-      return { pluginId: page.pluginId, viewKind: 'page', viewId: page.id };
-    }
-    return null;
-  }
-  if (mainView.value === 'extensions') {
+  if (mainView.value === 'extensions' && activePluginPageKey.value === null) {
     return (
       extensionsMarketplaceHostView.value ??
       extensionsViewRef.value?.activeMarketplaceHostView ??
       null
     );
   }
-  if (!panel.panelVisible.value || mainView.value !== 'chat') {
-    return null;
+  if (
+    panel.panelVisible.value &&
+    (mainView.value === 'chat' || activePluginPageKey.value !== null)
+  ) {
+    const tab = panel.activeTab.value;
+    if (tab && tab.type === 'plugin' && tab.payload !== undefined) {
+      const payload = tab.payload as PluginTabPayload;
+      const key = `${payload.pluginId}:${payload.panelId}`;
+      const panelEntry = registeredPluginPanels.value.find((entry) => entry.key === key);
+      if (panelEntry?.usesHostFrame) {
+        return { pluginId: panelEntry.pluginId, viewKind: 'panel', viewId: panelEntry.id };
+      }
+    }
   }
-  const tab = panel.activeTab.value;
-  if (!tab || tab.type !== 'plugin' || tab.payload === undefined) {
-    return null;
-  }
-  const payload = tab.payload as PluginTabPayload;
-  const key = `${payload.pluginId}:${payload.panelId}`;
-  const panelEntry = registeredPluginPanels.value.find((entry) => entry.key === key);
-  if (panelEntry?.usesHostFrame) {
-    return { pluginId: panelEntry.pluginId, viewKind: 'panel', viewId: panelEntry.id };
+  if (activePluginPageKey.value !== null) {
+    const page = registeredPluginPages.value.find(
+      (entry) => entry.key === activePluginPageKey.value,
+    );
+    if (page?.usesHostFrame && page.frameSrc === undefined) {
+      return { pluginId: page.pluginId, viewKind: 'page', viewId: page.id };
+    }
   }
   return null;
 });
@@ -988,6 +994,17 @@ onMounted(() => {
     systemPrefersDark.value = ev.matches;
   };
   media?.addEventListener('change', onThemeChange);
+  const focusChatForPluginSession = async (targetSessionId?: string): Promise<void> => {
+    if (targetSessionId && targetSessionId !== activeSessionId.value) {
+      closePluginPage({ syncUrl: false });
+      sessionShellStore().mainView = 'chat';
+      await selectSession(targetSessionId);
+    } else {
+      closePluginPage();
+      sessionShellStore().mainView = 'chat';
+    }
+    await nextTick();
+  };
   const stopHost = startUiPluginHost({
     enabled: () => experimentalFlags.value['ui_plugins'] === true,
     theme: () => resolvedPluginTheme.value,
@@ -1004,16 +1021,17 @@ onMounted(() => {
         await nextTick();
         conversationPaneRef.value?.focusComposer();
       },
-      sendPrompt: async ({ text, sessionId }) => {
-        if (sessionId && sessionId !== activeSessionId.value) {
-          closePluginPage({ syncUrl: false });
-          sessionShellStore().mainView = 'chat';
-          await selectSession(sessionId);
-        } else {
-          closePluginPage();
-          sessionShellStore().mainView = 'chat';
+      addComposerAttachments: async ({ files, sessionId }) => {
+        await focusChatForPluginSession(sessionId);
+        if (conversationPaneRef.value?.addComposerFiles(files) !== true) {
+          await nextTick();
+          conversationPaneRef.value?.addComposerFiles(files);
         }
         await nextTick();
+        conversationPaneRef.value?.focusComposer();
+      },
+      sendPrompt: async ({ text, sessionId }) => {
+        await focusChatForPluginSession(sessionId);
         const prompt = createPromptEnvelope({ text, attachments: [] });
         if (!activeSessionId.value && activeWorkspaceId.value) {
           const started = await startSessionAndSendPrompt(activeWorkspaceId.value, prompt);
@@ -1033,8 +1051,9 @@ onMounted(() => {
         await nextTick();
       },
       openPluginPanel: (entry) => {
-        closePluginPage();
-        sessionShellStore().mainView = 'chat';
+        if (sessionShellStore().mainView !== 'chat') {
+          sessionShellStore().mainView = 'chat';
+        }
         closeDockWorkPanel();
         panel.openPluginPanel({
           pluginId: entry.pluginId,
@@ -1769,7 +1788,6 @@ function openPr(url: string): void {
 
     <PanelTabs
       v-if="!isMobile || panel.panelVisible.value || panelHasTermTabs"
-      v-show="activePluginPageKey === null"
       ref="panelTabsRef"
       :panel="panel"
       :layout-moving="layoutMotion.layoutMoving.value"
@@ -1789,7 +1807,7 @@ function openPr(url: string): void {
     />
 
     <IconButton
-      v-if="!isMobile && activePluginPageKey === null && panel.panelAllowed.value"
+      v-if="!isMobile && panel.panelAllowed.value"
       class="right-panel-toggle"
       size="sm"
       :label="rightPanelToggleLabel"
@@ -2113,7 +2131,7 @@ function openPr(url: string): void {
       :active-host-view="activePluginHostView"
       :occluded="anyOverlayOpen || pendingRuntimePermissionRequest !== null || extensionsViewRef?.hasOpenDialog === true"
       :layout-moving="layoutMotion.layoutMoving.value || panel.panelDragging.value"
-      :layout-sync-key="`${pluginDebugId ?? ''}:${panel.panelVisible.value}:${panel.panelExpanded.value}:${panel.previewPanelWidth.value}:${sidebarCollapsed}:${sessionColWidth}`"
+      :layout-sync-key="`${pluginDebugId ?? ''}:${activePluginPageKey ?? ''}:${panel.panelVisible.value}:${panel.panelExpanded.value}:${panel.previewPanelWidth.value}:${sidebarCollapsed}:${sessionColWidth}`"
     />
   </div>
 </template>
@@ -2154,6 +2172,7 @@ function openPr(url: string): void {
   grid-template-columns: auto 0 0 minmax(0, 1fr);
 }
 .app.panel-expanded > .con,
+.app.panel-expanded > .plugin-page-view,
 .app.panel-expanded > .terminal-drop-zone,
 .app.panel-expanded > .terminal-panel {
   display: none;
@@ -2195,8 +2214,12 @@ function openPr(url: string): void {
 .app.layout-moving:not(.mobile) :deep(.session-admin .sa-head) {
   transition: padding-left var(--motion-layout), padding-right var(--motion-layout);
 }
+.app.layout-moving:not(.mobile) :deep(.plugin-page-view .ppv-head) {
+  transition: padding-left var(--motion-layout), padding-right var(--motion-layout);
+}
 .app:not(.mobile):not(.right-panel-open) :deep(.chat-header),
-.app:not(.mobile):not(.right-panel-open) :deep(.session-admin .sa-head) {
+.app:not(.mobile):not(.right-panel-open) :deep(.session-admin .sa-head),
+.app:not(.mobile):not(.right-panel-open) :deep(.plugin-page-view .ppv-head) {
   padding-right: calc(var(--panel-head-inset) + var(--icon-button-sm) + var(--space-2));
 }
 .app:not(.mobile) :deep(.panel-tab-bar) {

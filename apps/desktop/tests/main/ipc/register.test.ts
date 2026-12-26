@@ -412,6 +412,7 @@ const prPreviewMocks = vi.hoisted(() => ({
     update: null,
   })),
   startPrPreview: vi.fn(async () => ({ status: 'cancelled' as const })),
+  openPrPreviewWindow: vi.fn(async () => ({ status: 'cancelled' as const })),
   cancelPrPreviewDownload: vi.fn(),
   exitPrPreview: vi.fn(async () => ({ status: 'relaunching' as const })),
   dismissPrPreviewRollbackNotice: vi.fn(),
@@ -1574,6 +1575,13 @@ describe('prPreview and runtimeEnvironment IPC sender guards', () => {
     expect(prPreviewMocks.checkPrPreviewUpdate).toHaveBeenCalledOnce();
     expect(await handler(IPC.prPreviewStart)({ sender: {} }, '5970')).toEqual({ status: 'unavailable' });
     expect(prPreviewMocks.startPrPreview).not.toHaveBeenCalled();
+
+    expect(await handler(IPC.prPreviewOpenWindow)({ sender: {} }, '5970')).toEqual({ status: 'unavailable' });
+    expect(prPreviewMocks.openPrPreviewWindow).not.toHaveBeenCalled();
+    expect(await handler(IPC.prPreviewOpenWindow)({ sender: mainWebContents }, 999)).toMatchObject({ status: 'error', code: 'invalid-pr' });
+    await handler(IPC.prPreviewOpenWindow)({ sender: mainWebContents }, '5970');
+    expect(prPreviewMocks.openPrPreviewWindow).toHaveBeenCalledOnce();
+    expect(mocks.shouldBlockRelaunch).not.toHaveBeenCalled();
 
     expect(await handler(IPC.prPreviewStart)({ sender: mainWebContents }, 999)).toMatchObject({ status: 'error', code: 'invalid-pr' });
     await handler(IPC.prPreviewStart)({ sender: mainWebContents }, '5970');

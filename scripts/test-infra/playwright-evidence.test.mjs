@@ -105,8 +105,10 @@ for (const [kind, { stuck, reportsAfterStop }] of Object.entries(stuckCases)) aw
   assert.equal(child.status, 1, child.stderr);
   let saved;
   let card;
+  let summary = '';
   await notify({
     runId: String(run.id), resultsDir, catalog, write: value => { saved = value; }, post: async value => { card = JSON.stringify(value); },
+    appendSummary: text => { summary += text; },
     github: {
       run: async () => run,
       jobs: async () => [{ name: 'ACP (optional)', id: 2, status: 'completed', conclusion: 'failure' }],
@@ -114,7 +116,9 @@ for (const [kind, { stuck, reportsAfterStop }] of Object.entries(stuckCases)) aw
     },
   });
   assert.equal(saved.scorecard.execution.complete, false);
-  assert.match(card, /共 4 条，跑完 2 条，1 条没开始，停下时正在跑：started/);
-  assert.match(card, /broken.*a real failure/);
-  assert.doesNotMatch(card, /Timed out waiting/);
+  assert.match(summary, /共 4 条，跑完 2 条，1 条没开始，停下时正在跑：started/);
+  assert.match(summary, /broken.*a real failure/);
+  assert.doesNotMatch(summary, /Timed out waiting/);
+  assert.ok(card.length < 2000);
+  assert.doesNotMatch(card, /a real failure|Timed out waiting/);
 });

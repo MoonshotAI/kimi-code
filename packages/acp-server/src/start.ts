@@ -1,4 +1,5 @@
 import { Readable, Writable } from 'node:stream';
+import { setImmediate } from 'node:timers/promises';
 
 import { ndJsonStream, type AgentConnection, type Stream } from '@agentclientprotocol/sdk';
 import {
@@ -125,7 +126,7 @@ export async function runAcpServerWithStream(
   });
   void serverReady.catch(() => {});
   const app = createAcpAgentApp(() => serverReady);
-  const conn = app.connect(stream);
+  const conn = app.connect(inArrivalOrder(stream));
   const client = acpClientFromContext(conn.client);
   acpConnection.bind(client);
   const server = new AcpServer(client, klient, acpConnection, {
@@ -211,6 +212,17 @@ async function refreshModelCatalog(core: Scope, klient: Klient): Promise<void> {
       error: error instanceof Error ? error.message : String(error),
     });
   }
+}
+
+function inArrivalOrder({ readable, writable }: Stream): Stream {
+  type Message = typeof readable extends ReadableStream<infer T> ? T : never;
+  const oneAtATime = new TransformStream<Message, Message>({
+    transform: async (message, controller) => {
+      controller.enqueue(message);
+      await setImmediate();
+    },
+  });
+  return { readable: readable.pipeThrough(oneAtATime), writable };
 }
 
 export async function runAcpServer(opts: RunAcpServerOptions = {}): Promise<void> {

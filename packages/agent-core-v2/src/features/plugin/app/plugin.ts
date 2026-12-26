@@ -10,6 +10,7 @@ import type {
   EnabledPluginSystemPrompt,
   ExportedPluginPackage,
   PluginAgentRoot,
+  PluginBackendRuntimeEntry,
   PluginCapabilities,
   PluginCommandDef,
   PluginInfo,
@@ -68,6 +69,7 @@ export interface ListPluginsInput {
 export interface GetPluginInfoInput {
   readonly id: string;
   readonly locale?: string;
+  readonly refreshLocalModifications?: boolean;
 }
 
 export interface ExportPluginPackageInput {
@@ -113,6 +115,7 @@ export interface IPluginService {
   enabledMcpServers(): Promise<Record<string, McpServerConfig>>;
   enabledManagedMcpServers(): Promise<Record<string, McpServerConfig>>;
   mcpServerEntries(): Promise<readonly PluginMcpServerEntry[]>;
+  backendEntry?(pluginId: string): Promise<PluginBackendRuntimeEntry | undefined>;
   enabledHooks(): Promise<readonly HookDef[]>;
   enabledManagedHooks(): Promise<readonly HookDef[]>;
   hasLoadedSnapshot(): boolean;
