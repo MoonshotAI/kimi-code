@@ -287,6 +287,14 @@ export class TaskOutputTool implements ITaskOutputTool {
         fullOutputHint: fullOutputHint(output),
       }),
     ];
+    // The warning is at the start of the log, which can also drop out of the old context on a repeat read.
+    if (info.kind === 'agent' && (output.oldOutput || output.newOutput)
+      && output.newStartBytes > Buffer.byteLength(output.oldOutput)) {
+      const latest = info.status === 'running' ? this.getTask(info.taskId) ?? info : info;
+      if (latest.status !== 'completed' && (latest.status !== 'running' || latest.stopReason !== undefined)) {
+        lines.push('', '[partial output] This excerpt from the subagent is incomplete and unverified.');
+      }
+    }
     if (output.oldOutput.length > 0) {
       lines.push(
         '',
