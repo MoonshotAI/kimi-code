@@ -96,7 +96,7 @@ Plan 模式下，Agent 先输出行动计划，等待你确认后才执行计划
 - 切换：`Shift-Tab` 或 `/plan`
 - 清除当前计划：`/plan clear`（仅空闲时）
 
-规划期间，`Write` 和 `Edit` 只能修改计划文件。Shell 命令和 MCP 工具仍可能修改文件：Plan 模式不会拦截它们，也不会额外要求审批，是否执行由权限模式决定。
+规划期间，主 Agent 的 `Write` 和 `Edit` 只能修改计划文件。子 Agent 不受这项限制，它们的 `Write` 和 `Edit` 可以修改其他文件。Agent 执行的 Shell 命令和 MCP 工具也可能修改文件：Plan 模式不会拦截它们，也不会额外要求审批，是否执行由权限模式决定。
 
 | 权限模式 | 规划期间的 Shell 命令和 MCP 工具 |
 | --- | --- |
@@ -104,7 +104,7 @@ Plan 模式下，Agent 先输出行动计划，等待你确认后才执行计划
 | Ask When Needed | 直接执行；`rm -rf` 这类危险命令仍会询问 |
 | Never Ask | 直接执行 |
 
-如需在规划期间逐一确认这些调用，请使用 Always Ask 模式。[配置文件](../configuration/config-files.md#permission)中的权限规则在 Plan 模式下同样生效。
+如需在规划期间确认这些调用，请使用 Always Ask 模式。命中 `allow` 规则或已在本次会话中批准的调用仍会直接执行。配置文件中的[权限规则](../configuration/config-files.md#permission)与 Plan 模式之外的用法相同。
 
 Agent 输出方案后会等待你审批——可批准执行、拒绝、或要求修改。在任何权限模式下，包括 "Never Ask"，退出 Plan 模式都需要你确认。
 
