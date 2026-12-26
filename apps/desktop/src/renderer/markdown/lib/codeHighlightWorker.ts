@@ -15,10 +15,16 @@ function startPool(): WorkerPoolManager {
     { theme: { dark: MARKDOWN_CODE_THEME_DARK, light: MARKDOWN_CODE_THEME } },
   ));
   let idle: ReturnType<typeof setTimeout> | undefined;
-  started.subscribeToStatChanges(({ managerState, queuedTasks, activeTasks }) => {
+  const isIdle = () => {
+    const { managerState, queuedTasks, activeTasks } = started.getStats();
+    return managerState === 'initialized' && queuedTasks === 0 && activeTasks === 0;
+  };
+  started.subscribeToStatChanges(() => {
     clearTimeout(idle);
-    if (managerState !== 'initialized' || queuedTasks > 0 || activeTasks > 0) return;
-    idle = setTimeout(() => started.terminate(), WORKER_IDLE_MS);
+    if (!isIdle()) return;
+    idle = setTimeout(() => {
+      if (isIdle()) started.terminate();
+    }, WORKER_IDLE_MS);
   });
   return started;
 }

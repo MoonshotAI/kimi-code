@@ -66,6 +66,13 @@ it('shows the rest of a section at once when the next one starts', async () => {
   expect(sections()[0]!.querySelectorAll('li')).toHaveLength(SECTION_MIN_LINES);
 });
 
+it('shows the last line of a settled section while the reply is still streaming', async () => {
+  const { sections, shows } = await mount({ text: `${section('One')}42\n\n## Two\n\nStart`, streaming: true });
+  await shows('Two');
+  expect(sections()).toHaveLength(2);
+  expect(sections()[0]!.textContent).toContain('42');
+});
+
 it('renders the same blocks as an unsplit reply', async () => {
   const text = `${section('One')}${section('Two')}## Three\n\nEnd`;
   const split = await mount({ text, streaming: true });
