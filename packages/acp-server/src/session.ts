@@ -519,6 +519,14 @@ export class AcpSession {
     for (const [key, { card }] of previous.openCards) this.openCards.set(key, { card: withoutTerminals(card), shown: false });
   }
 
+  get reportedMcpServers(): ReadonlySet<string> {
+    return new Set(this.shownMcpFailures);
+  }
+
+  adoptReportedMcpServers(names: Iterable<string>): void {
+    for (const name of names) this.shownMcpFailures.add(name);
+  }
+
   adoptCards(previous: AcpSession): void {
     for (const key of [...previous.toolCallStreamArgs.keys(), ...previous.inheritedCalls]) this.inheritedCalls.add(key);
     for (const [key, count] of previous.announcedCalls) this.announcedCalls.set(key, count);
@@ -687,7 +695,7 @@ export class AcpSession {
 
   private reportWarnings(): void {
     if (this.disposed || !this.knownToClient) return;
-    if (!this.notices && this.driver !== undefined && !this.driver.settled) return;
+    if (!this.notices && this.hasRunningTurn()) return;
     this.reportReplacedModel();
     this.reportUnavailableModel();
     this.reportConfigWarnings();
@@ -722,9 +730,9 @@ export class AcpSession {
   }
 
   private reportMcpFailures(): void {
-    for (const message of this.mcpFailures.values()) {
-      if (this.shownMcpFailures.has(message)) continue;
-      this.shownMcpFailures.add(message);
+    for (const [name, message] of this.mcpFailures) {
+      if (this.shownMcpFailures.has(name)) continue;
+      this.shownMcpFailures.add(name);
       this.emitWarning('MCP server failed', message);
     }
   }
@@ -1534,6 +1542,7 @@ export class AcpSession {
     this.driver?.pendingSteeredTurnIds.delete(event.turnId);
     if (this.agentStartedTurnIds.delete(event.turnId)) {
       void this.emitUsageUpdate();
+      this.reportWarnings();
       return;
     }
     const driver = this.driverFor(event.turnId);
