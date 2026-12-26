@@ -72,7 +72,14 @@ export function isAllowedHost(host: string | undefined, opts: HostCheckOptions):
   if (h.endsWith('.localhost')) {
     return true;
   }
-  if (net.isIP(h) !== 0) {
+  if (h.startsWith('[') && h.endsWith(']')) {
+    const closeIdx = host.indexOf(']');
+    const suffix = closeIdx === -1 ? '' : host.slice(closeIdx + 1);
+    const validSuffix = suffix === '' || /^:\d+$/.test(suffix);
+    if (validSuffix && net.isIPv6(h.slice(1, -1))) {
+      return true;
+    }
+  } else if (net.isIP(h) !== 0) {
     return true;
   }
   if (opts.boundHost !== undefined && h === stripPort(opts.boundHost)) {

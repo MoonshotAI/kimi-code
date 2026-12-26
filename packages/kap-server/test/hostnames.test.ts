@@ -43,7 +43,20 @@ describe('formatHostErrorMessage', () => {
 });
 
 describe('isAllowedHost (default allow set)', () => {
-  const allow = ['localhost', 'localhost:80', 'foo.localhost', '127.0.0.1', '127.0.0.1:58627', '[::1]', '::1', '8.8.8.8'];
+  const allow = [
+    'localhost',
+    'localhost:80',
+    'foo.localhost',
+    '127.0.0.1',
+    '127.0.0.1:58627',
+    '[::1]',
+    '[::1]:58628',
+    '::1',
+    '[2001:db8::1]',
+    '[2001:db8::1]:58628',
+    '2001:db8::1',
+    '8.8.8.8',
+  ];
 
   for (const host of allow) {
     it(`allows ${host}`, () => {
@@ -51,7 +64,17 @@ describe('isAllowedHost (default allow set)', () => {
     });
   }
 
-  const deny = ['evil.example.test', 'evil.example.test:80', '127.0.0.1.evil.example.test'];
+  const deny = [
+    'evil.example.test',
+    'evil.example.test:80',
+    '127.0.0.1.evil.example.test',
+    '[127.0.0.1]',
+    '[127.0.0.1]:58628',
+    '[not-an-ip]',
+    '[not-an-ip]:58628',
+    '[2001:db8::1].evil.example',
+    '[2001:db8::1]:bad',
+  ];
 
   for (const host of deny) {
     it(`denies ${host}`, () => {
