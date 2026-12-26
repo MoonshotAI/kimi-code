@@ -401,6 +401,8 @@ export * from '#/features/project/projectContextInjection';
 export * from '#/features/project/projectProfiles';
 export * from '#/features/project/projectWorktrees';
 export * from '#/features/project/worktree/projectWorktreeService';
+export * from '#/features/project/clone/projectClone';
+export { ProjectCloneService } from '#/features/project/clone/projectCloneService';
 export * from '#/features/project/sessionThreads';
 export * from '#/features/project/sessionThreadsService';
 export { isReplyContextPart } from '#/features/project/projectMessages';

@@ -210,6 +210,7 @@
     {"id": "K210", "feature": "列出 Project 角色可以选择的 MCP 服务器和工具", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:GET /api/v1/projects/{project_id}/tools"], "tests": ["packages/kap-server/test/projectRoutes.test.ts"]},
     {"id": "K211", "feature": "网络恢复后立即让等待中的 Project 协调者重试", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/projects/{project_id}/retry"], "tests": ["packages/kap-server/test/projectRoutes.test.ts"]},
     {"id": "K212", "feature": "取消子会话固定为成果的 Project 文件，文件保留且子会话不再自行固定", "surfaces": ["kap"], "risk": "P2", "sources": ["kap:DELETE /api/v1/projects/{project_id}/pins/{pin_id}"], "tests": []},
-    {"id": "K213", "feature": "按本地日期查看 Project 每天的用量", "surfaces": ["kap"], "risk": "P2", "sources": ["kap:GET /api/v1/projects/{project_id}/usage/daily"], "tests": []}
+    {"id": "K213", "feature": "按本地日期查看 Project 每天的用量", "surfaces": ["kap"], "risk": "P2", "sources": ["kap:GET /api/v1/projects/{project_id}/usage/daily"], "tests": []},
+    {"id": "K214", "feature": "把仓库克隆到这台电脑上的新文件夹，再为它新建 Tower 项目：先检查地址和分支，跟踪进度，取消或失败时删除没下载完的副本", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/project_clones:check", "kap:POST /api/v1/project_clones", "kap:GET /api/v1/project_clones/{clone_id}", "kap:POST /api/v1/project_clones:cancel"], "tests": ["packages/agent-core-v2/test/features/project/clone/projectClones.test.ts"]}
   ]
 }

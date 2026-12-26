@@ -110,6 +110,8 @@ import type {
   sendNowResponseSchema,
   projectWorktreeSchema,
   projectRepoInfoSchema,
+  projectCloneCheckSchema,
+  projectCloneStateSchema,
   projectWorktreesResponseSchema,
   worktreeLossCheckSchema,
   forgetProjectWorktreesResponseSchema,
@@ -621,6 +623,8 @@ export type WireDeleteSessionThreadResponse = z.infer<typeof deleteSessionThread
 export type WireSendNowResponse = z.infer<typeof sendNowResponseSchema>;
 export type WireProjectWorktree = z.infer<typeof projectWorktreeSchema>;
 export type WireProjectRepoInfo = z.infer<typeof projectRepoInfoSchema>;
+export type WireProjectCloneCheck = z.infer<typeof projectCloneCheckSchema>;
+export type WireProjectClone = z.infer<typeof projectCloneStateSchema>;
 export type WireProjectWorktreesResponse = z.infer<typeof projectWorktreesResponseSchema>;
 export type WireWorktreeLossCheck = z.infer<typeof worktreeLossCheckSchema>;
 export type WireInspectProjectWorktreesResponse = z.infer<typeof inspectProjectWorktreesResponseSchema>;

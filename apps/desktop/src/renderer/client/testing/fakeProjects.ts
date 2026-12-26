@@ -1,6 +1,7 @@
 import {
   DaemonApiError,
   type AppEvent,
+  type AppProjectClone,
   type AppProjectChangeArea,
   type AppProjectFile,
   type AppProjectFileSearchHit,
@@ -150,6 +151,15 @@ export function createFakeProjects(
   const now = options.now ?? (() => PROJECT_FIXTURE_NOW);
   let nextId = 1;
   const newId = (prefix: string): string => `${prefix}-${nextId++}`;
+  const clones = new Map<string, AppProjectClone>();
+
+  function fakeRepository(address: string) {
+    const match = /([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(address.trim());
+    if (match === null) return undefined;
+    const [, owner, name] = match;
+    const host = /^(?:https?:\/\/|git@)?([\w-]+\.[\w.-]+)[/:]/.exec(address.trim())?.[1] ?? 'github.com';
+    return { address: `https://${host}/${owner}/${name}.git`, host, path: `${owner}/${name}`, name: name!, ssh: false };
+  }
 
   function emit(event: AppEvent): void {
     for (const listener of listeners) listener(event);
@@ -795,6 +805,60 @@ export function createFakeProjects(
       };
       worktreesChanged(fixture);
       return clone(fixture.worktrees.repo);
+    },
+    checkProjectClone: async (input) => {
+      const repository = fakeRepository(input.address);
+      if (repository === undefined) return { status: 'invalid', branches: [] };
+      const target =
+        input.parent === undefined
+          ? {}
+          : { target: { parent: input.parent, name: repository.name, path: `${input.parent}/${repository.name}`, renamed: false } };
+      if (repository.name.includes('missing')) {
+        return {
+          status: 'failed',
+          repository,
+          branches: [],
+          failure: {
+            reason: 'access',
+            message: `Git can't open this repository. If it's private, sign in to ${repository.host} once in a terminal. If not, check the address.`,
+            command: 'gh auth login',
+          },
+          ...target,
+        };
+      }
+      return { status: 'found', repository, branches: ['main', 'next'], defaultBranch: 'main', branch: 'main', ...target };
+    },
+    startProjectClone: async (input) => {
+      const repository = fakeRepository(input.address);
+      if (repository === undefined) throw apiError(40001, "This isn't the address of a repository.");
+      const state: AppProjectClone = {
+        id: newId('clone'),
+        status: 'cloning',
+        phase: 'connecting',
+        percent: 0,
+        path: `${input.parent}/${repository.name}`,
+        repository,
+        ...(input.branch === undefined ? {} : { branch: input.branch }),
+      };
+      clones.set(state.id, state);
+      return clone(state);
+    },
+    getProjectClone: async (cloneId) => {
+      const state = clones.get(cloneId);
+      if (state === undefined) throw apiError(40001, `Clone "${cloneId}" is not known.`);
+      if (state.status === 'cloning') {
+        state.percent = Math.min(100, state.percent + 25);
+        state.phase = state.percent < 80 ? 'downloading' : 'writing';
+        state.receivedBytes = state.percent * 400_000;
+        if (state.percent === 100) state.status = 'done';
+      }
+      return clone(state);
+    },
+    cancelProjectClone: async (cloneId) => {
+      const state = clones.get(cloneId);
+      if (state === undefined) throw apiError(40001, `Clone "${cloneId}" is not known.`);
+      if (state.status === 'cloning') state.status = 'cancelled';
+      return clone(state);
     },
     getProjectScripts: async (projectId) => clone(find(projectId).scripts),
     putProjectScript: async (projectId, kind, content) => {

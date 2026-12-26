@@ -1059,6 +1059,11 @@ GET /api/v1/plugins/{tail} response 200<code=0>: object closed
 GET /api/v1/plugins/{tail} response 200<code=40419>: shape 9284928a
 GET /api/v1/plugins/{tail}: operation
 GET /api/v1/plugins: operation
+GET /api/v1/project_clones/{clone_id} param path:clone_id: string minLength=1
+GET /api/v1/project_clones/{clone_id} response 200: oneOf
+GET /api/v1/project_clones/{clone_id} response 200<code=0>: shape 03bc8b66
+GET /api/v1/project_clones/{clone_id} response 200<code=40001>: shape a642160a
+GET /api/v1/project_clones/{clone_id}: operation
 GET /api/v1/projects param query:archived: enum "all"|"false"|"true" optional
 GET /api/v1/projects response 200: oneOf
 GET /api/v1/projects response 200<code=0>.code: enum 0
@@ -4108,6 +4113,47 @@ POST /api/v1/plugins{reload} response 200: oneOf
 POST /api/v1/plugins{reload} response 200<code=0>: shape 9526339b
 POST /api/v1/plugins{reload} response 200<code=40001>: shape a642160a
 POST /api/v1/plugins{reload}: operation
+POST /api/v1/project_clones request.address: string minLength=1 maxLength=4096
+POST /api/v1/project_clones request.branch: string minLength=1 optional
+POST /api/v1/project_clones request.parent: string minLength=1
+POST /api/v1/project_clones request: object
+POST /api/v1/project_clones response 200: oneOf
+POST /api/v1/project_clones response 200<code=0>: shape 03bc8b66
+POST /api/v1/project_clones response 200<code=40001>: shape a642160a
+POST /api/v1/project_clones: operation
+POST /api/v1/project_clones:cancel request.clone_id: string minLength=1
+POST /api/v1/project_clones:cancel request: object
+POST /api/v1/project_clones:cancel response 200: oneOf
+POST /api/v1/project_clones:cancel response 200<code=0>: shape 03bc8b66
+POST /api/v1/project_clones:cancel response 200<code=40001>: shape a642160a
+POST /api/v1/project_clones:cancel: operation
+POST /api/v1/project_clones:check request.address: string minLength=1 maxLength=4096
+POST /api/v1/project_clones:check request.known_folders: array maxItems=200 optional
+POST /api/v1/project_clones:check request.known_folders[]: string minLength=1
+POST /api/v1/project_clones:check request.parent: string minLength=1 optional
+POST /api/v1/project_clones:check request: object
+POST /api/v1/project_clones:check response 200: oneOf
+POST /api/v1/project_clones:check response 200<code=0>.code: enum 0
+POST /api/v1/project_clones:check response 200<code=0>.data.branch: string optional
+POST /api/v1/project_clones:check response 200<code=0>.data.branches: array
+POST /api/v1/project_clones:check response 200<code=0>.data.branches[]: string
+POST /api/v1/project_clones:check response 200<code=0>.data.default_branch: string optional
+POST /api/v1/project_clones:check response 200<code=0>.data.existing_folder: string optional
+POST /api/v1/project_clones:check response 200<code=0>.data.failure: shape a8c90137 optional
+POST /api/v1/project_clones:check response 200<code=0>.data.repository: shape 8dff595b optional
+POST /api/v1/project_clones:check response 200<code=0>.data.status: enum "failed"|"found"|"invalid"
+POST /api/v1/project_clones:check response 200<code=0>.data.target.name: string minLength=1
+POST /api/v1/project_clones:check response 200<code=0>.data.target.parent: string minLength=1
+POST /api/v1/project_clones:check response 200<code=0>.data.target.path: string minLength=1
+POST /api/v1/project_clones:check response 200<code=0>.data.target.renamed: boolean
+POST /api/v1/project_clones:check response 200<code=0>.data.target: object closed optional
+POST /api/v1/project_clones:check response 200<code=0>.data: object closed
+POST /api/v1/project_clones:check response 200<code=0>.details: any optional
+POST /api/v1/project_clones:check response 200<code=0>.msg: string
+POST /api/v1/project_clones:check response 200<code=0>.request_id: string
+POST /api/v1/project_clones:check response 200<code=0>: object closed
+POST /api/v1/project_clones:check response 200<code=40001>: shape a642160a
+POST /api/v1/project_clones:check: operation
 POST /api/v1/projects request.coordinator_model: string minLength=1 optional
 POST /api/v1/projects request.coordinator_models: array maxItems=20 optional
 POST /api/v1/projects request.coordinator_models[]: shape 02a68374
@@ -7919,6 +7965,11 @@ shape 00776ba9.request_id: string
 shape 02a68374.from: string minLength=1 optional
 shape 02a68374.model: string minLength=1
 shape 02a68374.to: string minLength=1 optional
+shape 03bc8b66.code: enum 0
+shape 03bc8b66.data: shape 8b987952
+shape 03bc8b66.details: any optional
+shape 03bc8b66.msg: string
+shape 03bc8b66.request_id: string
 shape 044701ab.data: string minLength=1
 shape 044701ab.kind: const "base64"
 shape 044701ab.media_type: string minLength=1
@@ -8470,6 +8521,20 @@ shape 8b962d1c.request_build_ms: number optional
 shape 8b962d1c.server_decode_ms: number optional
 shape 8b962d1c.server_first_token_ms: number optional
 shape 8b962d1c.stream_ms: number optional
+shape 8b987952.branch: string optional
+shape 8b987952.failure: shape a8c90137 optional
+shape 8b987952.id: string minLength=1
+shape 8b987952.path: string minLength=1
+shape 8b987952.percent: number minimum=0 maximum=100
+shape 8b987952.phase: enum "connecting"|"downloading"|"writing"
+shape 8b987952.received_bytes: integer minimum=0 maximum=9007199254740991 optional
+shape 8b987952.repository: shape 8dff595b
+shape 8b987952.status: enum "cancelled"|"cloning"|"done"|"failed"
+shape 8dff595b.address: string minLength=1
+shape 8dff595b.host: string minLength=1
+shape 8dff595b.name: string minLength=1
+shape 8dff595b.path: string minLength=1
+shape 8dff595b.ssh: boolean
 shape 8f1f4450.at: any
 shape 8f1f4450.id: string minLength=1
 shape 8f1f4450.reason: string optional
@@ -8557,6 +8622,9 @@ shape a642160a.data: enum null nullable
 shape a642160a.details: any optional
 shape a642160a.msg: string
 shape a642160a.request_id: string
+shape a8c90137.command: string optional
+shape a8c90137.message: string
+shape a8c90137.reason: enum "access"|"branch_missing"|"connection_lost"|"disk_full"|"failed"|"git_missing"|"offline"
 shape aaa33e5e.client_blocked_ms: number optional
 shape aaa33e5e.client_consume_ms: number optional
 shape aaa33e5e.first_token_ms: number optional

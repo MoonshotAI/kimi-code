@@ -76,6 +76,10 @@ import type {
   AppProjectMergePreview,
   AppProjectMergeResult,
   AppProjectRepoInfo,
+  AppProjectClone,
+  AppProjectCloneCheck,
+  CheckProjectCloneInput,
+  StartProjectCloneInput,
   AppProjectScriptKind,
   AppProjectScriptState,
   AppProjectUsage,
@@ -413,6 +417,8 @@ import type {
   WireProjectFreeSpacePlan,
   WireProjectMergePreview,
   WireProjectRepoInfo,
+  WireProjectClone,
+  WireProjectCloneCheck,
   WireProjectScriptState,
   WireProjectUsage,
   WireProjectDailyUsage,
@@ -3772,6 +3778,27 @@ export class DaemonKimiWebApi implements KimiWebApi {
       {},
     );
     return camelKeys(data);
+  }
+
+  async checkProjectClone(input: CheckProjectCloneInput): Promise<AppProjectCloneCheck> {
+    return camelKeys(await this.http.post<WireProjectCloneCheck>('/project_clones:check', snakeKeys(input)));
+  }
+
+  async startProjectClone(input: StartProjectCloneInput): Promise<AppProjectClone> {
+    return camelKeys(await this.http.post<WireProjectClone>('/project_clones', snakeKeys(input)));
+  }
+
+  async getProjectClone(cloneId: string): Promise<AppProjectClone> {
+    const data = await this.http.get<WireProjectClone>(
+      `/project_clones/${encodeURIComponent(cloneId)}`,
+      undefined,
+      { background: true },
+    );
+    return camelKeys(data);
+  }
+
+  async cancelProjectClone(cloneId: string): Promise<AppProjectClone> {
+    return camelKeys(await this.http.post<WireProjectClone>('/project_clones:cancel', { clone_id: cloneId }));
   }
 
   async getProjectScripts(projectId: string): Promise<AppProjectScriptState[]> {
