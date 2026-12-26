@@ -13,7 +13,7 @@ import type {
   ToolCallLocation,
 } from '@agentclientprotocol/sdk';
 import { RequestError } from '@agentclientprotocol/sdk';
-import { HookResult, onCoreLoopEvent, toKimiErrorPayload, turnOutcomeReason, type ContextMessage, type IEventBus, type ISessionMediaStore, type TodoItem } from '@moonshot-ai/agent-core-v2';
+import { HookResult, onCoreLoopEvent, toKimiErrorPayload, turnOutcomeReason, type ContextMessage, type IEventBus, type ISessionMediaStore, type PermissionMode, type TodoItem } from '@moonshot-ai/agent-core-v2';
 import type { TurnEndedPayload } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { toCoreMessage } from '@moonshot-ai/agent-core-v2/human/message';
@@ -1719,8 +1719,12 @@ export class AcpSession {
 
   private offeredModes(): SessionMode[] {
     return ACP_MODES.filter(
-      ({ id }) => id === this.currentModeId || this.choices?.allowsPermission(acpModeToToggles(id).permission) !== false,
+      ({ id }) => id === 'plan' || id === this.currentModeId || this.allowsPermission(acpModeToToggles(id).permission),
     );
+  }
+
+  private allowsPermission(permission: PermissionMode): boolean {
+    return this.choices?.allowsPermission(permission) !== false;
   }
 
   async setModel(id: string): Promise<void> {
@@ -1795,7 +1799,10 @@ export class AcpSession {
       } else {
         await this.agent.cancelPlan();
       }
-      await this.agent.setPermission(permission);
+      // Planning works under any permission mode. When policy rules out manual approvals, the current mode is set
+      // again, because setting it is also what rejects a session that another client uses or has changed.
+      const kept = plan && !this.allowsPermission(permission) ? this.choices?.currentPermission(this.sessionId) : undefined;
+      await this.agent.setPermission(kept ?? permission);
       requestedMode = id;
     } finally {
       this.modeChangesInFlight -= 1;
