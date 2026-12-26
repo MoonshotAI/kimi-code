@@ -3,9 +3,9 @@ export const SECTION_MIN_LINES = 60;
 const FENCE = /^( {0,3})(`{3,}|~{3,})(.*)$/;
 const HEADING = /^#{1,6}[ \t]/;
 const HTML_OR_CONTAINER_LINE = /^ {0,3}(?:<[a-z/!?]|:::)/i;
-const CODE_SPAN = /(`+)(?!`).*?[^`]\1(?!`)/g;
+const ESCAPE_OR_CODE_SPAN = /\\.|(`+)(?!`).*?[^`]\1(?!`)/g;
 const TASK_BOX = /^\s*(?:[-*+]|\d+[.)])\s+\[[ x]\]\s/i;
-const REFERENCE = /\[[^\]]*\](?!\()/;
+const REFERENCE_OR_OPEN_CODE = /`|\[[^\]]*(?:\](?!\([^\s()<>]*(?: "[^"]*")?\))|$)/;
 
 function indentOf(line: string): number {
   return line.length - line.trimStart().length;
@@ -36,11 +36,11 @@ export function splitSettledSections(text: string): string[] {
         sectionStart = start;
         sectionLines = 0;
       }
-      const prose = line.replace(CODE_SPAN, '').replace(TASK_BOX, '');
+      const prose = line.replace(ESCAPE_OR_CODE_SPAN, match => (match.startsWith('\\') ? match : '')).replace(TASK_BOX, '');
       for (const delimiter of prose.match(/\$\$|\\\[|\\\]/g) ?? []) {
         mathOpen = delimiter === '$$' ? !mathOpen : delimiter === '\\[';
       }
-      if (REFERENCE.test(prose.replace(/\\[[\]]/g, ''))) break;
+      if (REFERENCE_OR_OPEN_CODE.test(prose.replace(/\\./g, ''))) break;
     }
     previousBlank = blank;
     sectionLines += 1;

@@ -68,3 +68,24 @@ it('reports every block that renders differently in sections', () => {
   process.stdout.write(`FUZZ ${JSON.stringify(summary, null, 1)}\n`);
   expect(Object.keys(summary)).toHaveLength(4);
 }, 600_000);
+
+it('reports random inline text that renders differently when a definition comes later', () => {
+  const pieces = ['`', '``', '\\', '[', '[', 'docs', 'docs', ']', ']', '(', 'https://example.com', ')', ' ', '\n', '^', '$$', '$', '*', '_', '<', '>', '!', '"t"', 'a', '\n- ', '\n> ', ':', '[docs]', '[a][docs]', '[docs][]', '[^docs]', '[docs](', '\n\n', '|', '~~', '{', '}', '#', '&'];
+  const definitions = '[docs]: https://example.com\n\n[a]: https://example.com/a\n\n[^docs]: the note';
+  const summary: Record<string, unknown> = {};
+  for (const final of [true, false]) {
+    let cut = 0;
+    const different: string[] = [];
+    for (let i = 0; i < 40_000; i++) {
+      const inline = Array.from({ length: 1 + random(9) }, () => pieces[random(pieces.length)]!).join('');
+      const text = `# A\n\n${filler}\n\n${inline}\n\n## Next\n\n${definitions}`;
+      const same = compare(text, final, true);
+      if (same === undefined) continue;
+      cut += 1;
+      if (!same) different.push(inline);
+    }
+    summary[`final=${final}`] = { cut, different: different.length, shortest: different.toSorted((a, b) => a.length - b.length).slice(0, 40) };
+  }
+  process.stdout.write(`INLINE ${JSON.stringify(summary)}\n`);
+  expect(Object.keys(summary)).toHaveLength(2);
+}, 900_000);
