@@ -481,6 +481,7 @@ export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, 
     timeout: TIMEOUTS.server,
     ...(recordMode() === 'on' ? { recordVideo: { dir: join(home.root, `desktop-${launch}-video`) } } : {}),
   });
+  (globalThis as unknown as { __tmpApp?: ElectronApplication }).__tmpApp = app;
   app.context().on('dialog', () => undefined);
   const driver = new DesktopDriver(app, home, networkLog, { launch, lastPrompt: reopen?.lastPrompt, workspaceTrust, account: kimiAccount, serverFolderTaken: serverFolderTaken === true, external });
   try {
