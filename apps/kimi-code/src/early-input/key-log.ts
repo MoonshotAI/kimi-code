@@ -28,11 +28,11 @@ export class KeyLog {
 
   get mayNeedCommandsOrHistory(): boolean {
     if (this.keys.some((key) => matchesKey(key, Key.up))) return true;
-    const text = this.keys.map((key) =>
-      key.startsWith(PASTE_START)
-        ? key.slice(PASTE_START.length, -PASTE_END.length)
-        : (decodePrintableKey(key) ?? (/^[\u0000-\u001F\u007F]/u.test(key) ? ' ' : key)),
-    );
+    const text = this.keys.map((key) => {
+      if (key.startsWith(PASTE_START)) return key.slice(PASTE_START.length, -PASTE_END.length);
+      const typed = decodePrintableKey(key) ?? key;
+      return /^[\u0000-\u001F\u007F]/u.test(typed) ? ' ' : typed;
+    });
     return /(?:^|\s)\//u.test(text.join(''));
   }
 

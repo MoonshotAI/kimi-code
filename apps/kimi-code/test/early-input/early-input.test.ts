@@ -396,6 +396,7 @@ describe('Ctrl-C and Ctrl-D before the interface has loaded', () => {
     ['use /skill:x', true],
     [`${PASTE_START}/skill:x${PASTE_END}`, true],
     ['x\u007F/skill:x', true],
+    ['x\u001B[127;2u/skill:x', true],
     ['skill:x\u001B[H/', true],
     ['fix this\u001B[13;2u/skill:x', true],
     ['\u001B[A', true],
@@ -642,7 +643,12 @@ describe('prompts shown during startup', () => {
     expect(seen).toEqual(['\r']);
   });
 
-  it('do not take an Escape that the terminal had only half delivered', async () => {
+  it.each([
+    [['\u001B'], ''],
+    [['\u001B[13;'], '1u'],
+    [['\u001B', '[13;', '1'], ':1u'],
+    [['\u001BO'], 'M'],
+  ])('do not take a key that the terminal had only partly delivered: %j', async (parts, rest) => {
     const stdio = useFakeStdio();
     const early = showEarly();
     early.handOver(setKittyProtocolActive);
@@ -655,8 +661,9 @@ describe('prompts shown during startup', () => {
     onTestFinished(() => {
       vi.useRealTimers();
     });
-    stdio.type('\u001B');
+    for (const part of parts) stdio.type(part);
     early.letPromptAnswer();
+    if (rest !== '') stdio.type(rest);
     vi.advanceTimersByTime(QUIET_MS - 1);
     expect(seen).toEqual([]);
   });

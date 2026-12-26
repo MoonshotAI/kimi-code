@@ -5,6 +5,8 @@ import { TERMINAL_FOCUS_IN, TERMINAL_FOCUS_OUT } from '#/tui/constant/terminal';
 const MOUSE_REPORT = /^\u001B\[[<M]/u;
 const PASTE_START = '\u001B[200~';
 const PASTE_END = '\u001B[201~';
+const UNFINISHED_KEY = /\u001B(?:O|\[[0-9:;<]*)?$/u;
+const LONGEST_KEY = 32;
 const TERMINAL_REPORT = /^\u001B(?:[\]P_^].|\[\?|\[[IO]$|\[[0-9;]*[Rtcn]$)/u;
 
 export class EarlyTerminal extends ProcessTerminal {
@@ -23,7 +25,7 @@ export class EarlyTerminal extends ProcessTerminal {
   private writing = false;
 
   get hasUnfinishedKey(): boolean {
-    return this.pasteArriving || this.lastInput.endsWith('\u001B');
+    return this.pasteArriving || UNFINISHED_KEY.test(this.lastInput);
   }
 
   get isWriting(): boolean {
@@ -86,7 +88,7 @@ export class EarlyTerminal extends ProcessTerminal {
 
   private readonly noteInput = (data: string | Buffer): void => {
     const text = data.toString();
-    const joined = this.lastInput.slice(1 - PASTE_START.length) + text;
+    const joined = this.lastInput.slice(-LONGEST_KEY) + text;
     const started = joined.lastIndexOf(PASTE_START);
     const ended = joined.lastIndexOf(PASTE_END);
     if (started !== ended) this.pasteArriving = started > ended;
