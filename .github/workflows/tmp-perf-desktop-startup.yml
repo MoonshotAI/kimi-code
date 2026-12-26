@@ -110,11 +110,13 @@ jobs:
               swap "$side"
               log="$RUNNER_TEMP/log-$side-$round.txt"
               pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop --repeat-each=10 scenarios/files/removed-attachment-is-not-sent.spec.ts > "$log" 2>&1
-              node scripts/tmp-cursor/report.mjs "$side" "$log"
+              node scripts/tmp-cursor/report.mjs "$side" "$log" | tee -a "$RUNNER_TEMP/keys.txt"
               grep -qa 'TMPPROBE {' "$log" || tail -60 "$log"
             done
           done
-          exit 0
+          grep KEYSUM "$RUNNER_TEMP/keys.txt"
+          good=$(grep -cE 'KEYSUM detached runs=10 complete=10 .* completeWithToast=10 ' "$RUNNER_TEMP/keys.txt")
+          [ "$good" = 2 ]
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
