@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { bashPathOf, deferred, slashPathOf, solidPng, startFakeMcpHttpServer, writeMcpConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
+import { bashPathOf, deferred, slashPathOf, solidPng, startFakeMcpHttpServer, TIMEOUTS, writeMcpConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import type { KapFrame, KapItem, KapSession, KapSocket, KapTurn, KapTurnsPage } from '@moonshot-ai/testkit/kap';
 import { agent, bash, batch, call, fakeModelConfig, held, httpError, reply, say, streamError, think, todoList, withoutReminders, withUsage } from '@moonshot-ai/testkit/model';
 import { test as base, describe, expect } from 'vitest';
@@ -900,33 +900,34 @@ describe('conversation over KAP', () => {
     const socket = await kap.connect();
     const session = await kap.createSession();
     await socket.subscribe(session.id);
-    const shown = (sessionId: string) => socket.frames.findLast((frame) => isMainContextFrame(frame, sessionId))?.['context_tokens'];
+    const expectShown = (sessionId: string) =>
+      expect.poll(() => socket.frames.findLast((frame) => isMainContextFrame(frame, sessionId))?.['context_tokens'], { timeout: TIMEOUTS.server });
 
     await kap.prompt(session.id, 'short question');
     await kap.waitIdle(session.id);
-    await expect.poll(() => shown(session.id)).toBe(1_050);
+    await expectShown(session.id).toBe(1_050);
     await kap.prompt(session.id, 'long question');
     await kap.waitIdle(session.id);
-    await expect.poll(() => shown(session.id)).toBe(90_500);
+    await expectShown(session.id).toBe(90_500);
 
     const forked = await kap.fork(session.id, { turn_index: 0, title: 'fork before the long answer' });
     await socket.subscribe(forked.id);
-    await expect.poll(() => shown(forked.id)).toBe(1_050);
+    await expectShown(forked.id).toBe(1_050);
 
     const [, longTurn] = await kap.turns(session.id);
     await kap.undo(session.id, longTurn!.turn_id);
-    await expect.poll(() => shown(session.id)).toBe(1_050);
+    await expectShown(session.id).toBe(1_050);
 
     model.expectCacheBreak('undo rewrites the history', { at: 'history' });
     await kap.prompt(session.id, 'long question again');
     await kap.waitIdle(session.id);
-    await expect.poll(() => shown(session.id)).toBe(90_500);
+    await expectShown(session.id).toBe(90_500);
     await kap.compact(session.id);
     await kap.waitIdle(session.id);
-    await expect.poll(() => shown(session.id)).toBeLessThan(90_500);
+    await expectShown(session.id).toBeLessThan(90_500);
     await kap.prompt(session.id, 'go on from the summary');
     await kap.waitIdle(session.id);
-    await expect.poll(() => shown(session.id)).toBe(1_250);
+    await expectShown(session.id).toBe(1_250);
 
     await kap.restart();
     const reopened = await kap.connect();
