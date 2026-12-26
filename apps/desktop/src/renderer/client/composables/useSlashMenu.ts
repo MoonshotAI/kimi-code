@@ -93,7 +93,7 @@ export function useSlashMenu(deps: SlashMenuDeps) {
   );
 
   function currentCaret(): number {
-    return editorRef.value?.selectionStart ?? text.value.length;
+    return editorRef.value?.selectionEnd ?? editorRef.value?.selectionStart ?? text.value.length;
   }
 
   function getToken(): SlashMenuToken | null {

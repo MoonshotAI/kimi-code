@@ -414,7 +414,7 @@ export function useMentionMenu(deps: MentionMenuDeps) {
 
   function getMentionToken(): MentionToken | null {
     const val = text.value;
-    const pos = editorRef.value?.selectionStart ?? val.length;
+    const pos = editorRef.value?.selectionEnd ?? editorRef.value?.selectionStart ?? val.length;
     const lowerBound = editorRef.value?.inlineTextRunStart?.() ?? 0;
     let start = pos - 1;
     while (start >= lowerBound && !/\s/.test(val[start]!)) {
