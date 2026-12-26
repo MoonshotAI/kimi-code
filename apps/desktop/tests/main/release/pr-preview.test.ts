@@ -515,6 +515,74 @@ describe('bootActivePrPreview', () => {
     }
   });
 
+  it('clears and relaunches from the host exit menu when a preview bundle reports exit unavailable', async () => {
+    vi.resetModules();
+    const makeMenu = (items: { options: Record<string, unknown> }[] = []) => {
+      const menu = {
+        items,
+        append(item: { options: Record<string, unknown> }) {
+          items.push(item);
+        },
+      };
+      return { menu, submenu: menu };
+    };
+    const setApplicationMenu = vi.fn();
+    const relaunch = vi.fn();
+    const exit = vi.fn();
+    vi.doMock('electron', () => ({
+      app: { ...appMock, relaunch, exit },
+      ipcMain: ipcMainMock,
+      Menu: { ...menuMock, setApplicationMenu },
+      MenuItem: class {
+        constructor(public options: Record<string, unknown>) {}
+      },
+    }));
+    try {
+      const { Menu } = await import('electron');
+      const { bootActivePrPreview: boot } = await import('../../../src/main/release/pr-preview-boot');
+      const { getPrPreviewRuntimeContext: getRuntime } = await import('../../../src/main/release/pr-preview-runtime');
+      writeBundleOnDisk(tempRoot);
+      seedActiveState(tempRoot);
+      expect(
+        boot({
+          userDataDir: tempRoot,
+          argv: ['electron'],
+          env: {},
+          hostVersion: '1.9.0-preview.123.1.g12345678',
+          isPackaged: true,
+          hostCompat: BASE_COMPAT,
+          loadBundleMain: () => undefined,
+        }),
+      ).toBe(true);
+
+      const requestExit = vi.fn(async () => ({ status: 'unavailable' }));
+      getRuntime()!.requestExit = requestExit;
+      const top = makeMenu();
+      Menu.setApplicationMenu({ items: [top] } as never);
+      const exitItem = top.menu.items.find((item) => item.options['id'] === 'host-exit-pr-preview');
+      (exitItem!.options['click'] as () => void)();
+
+      await vi.waitFor(() => expect(readPersistedPrPreviewState(tempRoot).active).toBeNull());
+      expect(requestExit).toHaveBeenCalledOnce();
+      expect(relaunch).toHaveBeenCalledOnce();
+      expect(exit).toHaveBeenCalledOnce();
+
+      seedActiveState(tempRoot);
+      relaunch.mockClear();
+      exit.mockClear();
+      const cancelledExit = vi.fn(async () => ({ status: 'cancelled' }));
+      getRuntime()!.requestExit = cancelledExit;
+      (exitItem!.options['click'] as () => void)();
+      await vi.waitFor(() => expect(cancelledExit).toHaveBeenCalledOnce());
+      await Promise.resolve();
+      expect(readPersistedPrPreviewState(tempRoot).active?.pr).toBe(5970);
+      expect(relaunch).not.toHaveBeenCalled();
+      expect(exit).not.toHaveBeenCalled();
+    } finally {
+      vi.doUnmock('electron');
+    }
+  });
+
   it('leaves the boot counter and the active preview alone when another instance holds the single-instance lock', () => {
     writeBundleOnDisk(tempRoot);
     const active = seedActiveState(tempRoot, 1);

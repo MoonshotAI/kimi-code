@@ -75,12 +75,7 @@ function injectHostNodeModulesPath(hostAppPath: string): void {
   }
 }
 
-function exitPrPreviewFromHostMenu(userDataDir: string): void {
-  const requestExit = getPrPreviewRuntimeContext()?.requestExit;
-  if (requestExit !== undefined) {
-    void requestExit();
-    return;
-  }
+function resetPrPreviewAndRelaunch(userDataDir: string): void {
   const current = readPersistedPrPreviewState(userDataDir);
   writePersistedPrPreviewState(userDataDir, {
     ...current,
@@ -89,6 +84,21 @@ function exitPrPreviewFromHostMenu(userDataDir: string): void {
     lastBootError: undefined,
   });
   scheduleDesktopRelaunch();
+}
+
+function exitPrPreviewFromHostMenu(userDataDir: string): void {
+  const requestExit = getPrPreviewRuntimeContext()?.requestExit;
+  if (requestExit === undefined) {
+    resetPrPreviewAndRelaunch(userDataDir);
+    return;
+  }
+  void requestExit()
+    .then((result) => {
+      if (typeof result === 'object' && result !== null && (result as { status?: unknown }).status === 'unavailable') {
+        resetPrPreviewAndRelaunch(userDataDir);
+      }
+    })
+    .catch(() => {});
 }
 
 function escapeMenuLabel(active: PrPreviewActiveInfo): string {
