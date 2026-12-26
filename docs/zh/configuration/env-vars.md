@@ -208,7 +208,7 @@ kimi
 | `KIMI_MODEL_THINKING_KEEP` | 保留思考透传；`kimi` 以 `thinking.keep` 发送，`anthropic` 以 `clear_thinking_20251015` 编辑发送；覆盖 `[thinking] keep` | API 接受的值，如 `all`；传入关值（`false`/`0`/`no`/`off`/`none`/`null`）可禁用 |
 | `KIMI_CODE_MODEL_STREAM` | 当前活跃模型的 LLM 请求是否使用流式；设为假值时改用非流式（每次请求一次性返回完整回复），全局生效（不依赖 `KIMI_MODEL_NAME`），按字段优先于 `config.toml` 的 `[model_overrides] stream`，不写回配置文件 | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off`；空白视为未设置，非法值报错 |
 | `KIMI_CODE_LLM_HEADERS_TIMEOUT_MS` | `openai` / `openai-responses` / `anthropic` 协议的 LLM 请求等待响应头（首字节）的最长时间（毫秒），替代 HTTP 客户端默认的 300 秒响应头超时——长时间非流式 thinking 可调大；未设置保持默认；SDK 自身的总请求超时（默认 10 分钟）仍对单次尝试生效；`google-genai` 不支持（其 SDK 没有 dispatcher 配置项）；SOCKS 代理下不生效（请求仍走代理） | 正整数，不超过 2147483647；非法值会使请求失败 |
-| `KIMI_CODE_NO_AUTO_UPDATE` | 关闭常规更新检查、提示和后台安装。启动交互式会话时，CLI 仍可能联网检查最低版本要求。如果看到 `Kimi Code Upgrade Required`，可在 10 秒倒计时结束后选择 `Skip for this run`，仅跳过本次升级。旧名 `KIMI_CLI_NO_AUTO_UPDATE` 仍然有效。 | 真值：`1`/`true`/`yes`/`on` |
+| `KIMI_CODE_NO_AUTO_UPDATE` | 关闭常规更新检查、提示和后台安装。启动交互式会话时，CLI 仍可能联网检查最低版本要求。如果看到 `Kimi Code Upgrade Required`，可在 10 秒倒计时结束后选择 `Skip for this run` 继续使用当前版本。下次启动时可能再次提示。旧名 `KIMI_CLI_NO_AUTO_UPDATE` 仍然有效。 | 真值：`1`/`true`/`yes`/`on` |
 | `KIMI_CODE_CLIPBOARD_OSC52` | 复制时同时交给终端（OSC 52），远程连接下复制不生效时可以试试。tmux 中还需设置 `set -g set-clipboard on` | `1` 表示启用 |
 | `KIMI_CODE_TUI_ANIMATION_FPS` | 终端界面中进行中标题扫光的帧率 | `1` 到 `60` 的整数；非法值被忽略，并在启动时提示 |
 | `KIMI_CODE_TUI_FULL_SCREEN` | 在当前进程中覆盖 `tui.toml` 的 `tui_mode` | 真值（`1`/`true`/`yes`/`on`）为 `fullscreen`，假值（`0`/`false`/`no`/`off`）为 `regular` |
