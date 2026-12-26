@@ -35,29 +35,24 @@ async function mount(props: { text: string; streaming: boolean }) {
   app.use(createKimiI18n({ locale: 'en' }));
   apps.push(app);
   app.mount(host);
-  await settle();
+  await nextTick();
   const sections = () => [...host.querySelectorAll('.md > .markdown-renderer')];
   const blocks = () => sections().flatMap(root => [...root.children]).filter(el => el.classList.contains('node-slot')).map(el => el.textContent);
-  return { live, sections, blocks };
-}
-
-async function settle(): Promise<void> {
-  for (let i = 0; i < 5; i++) {
-    await nextTick();
-    await new Promise(resolve => setTimeout(resolve, 20));
-  }
+  const shows = (text: string) => vi.waitFor(() => { expect(host.textContent).toContain(text); });
+  return { live, sections, blocks, shows };
 }
 
 it('keeps settled sections in place while the reply grows and after it ends', async () => {
-  const { live, sections } = await mount({ text: `${section('One')}## Two\n\nStart`, streaming: true });
+  const { live, sections, shows } = await mount({ text: `${section('One')}## Two\n\nStart`, streaming: true });
   const [first, second] = sections();
   expect(sections()).toHaveLength(2);
   live.text = `${section('One')}${section('Two')}## Three\n\nEnd`;
-  await settle();
+  await nextTick();
   expect(sections()).toHaveLength(3);
   expect(sections().slice(0, 2)).toEqual([first, second]);
   live.streaming = false;
-  await settle();
+  await nextTick();
+  await shows('End');
   expect(sections()).toHaveLength(3);
   expect(sections()[0]).toBe(first);
 });
@@ -75,14 +70,16 @@ it('renders the same blocks as an unsplit reply', async () => {
   const text = `${section('One')}${section('Two')}## Three\n\nEnd`;
   const split = await mount({ text, streaming: true });
   split.live.streaming = false;
-  await settle();
   const whole = await mount({ text, streaming: false });
+  await whole.shows('End');
   expect(split.sections()).toHaveLength(3);
   expect(whole.sections()).toHaveLength(1);
-  expect(split.blocks()).toEqual(whole.blocks());
+  expect(whole.sections()[0]!.querySelectorAll('li')).toHaveLength(SECTION_MIN_LINES * 2);
+  await vi.waitFor(() => { expect(split.blocks()).toEqual(whole.blocks()); });
 });
 
 it('does not split a reply that starts with frontmatter', async () => {
-  const { sections } = await mount({ text: `---\ntitle: A\n---\n${section('One')}## Two\n\nStart`, streaming: true });
+  const { sections, shows } = await mount({ text: `---\ntitle: A\n---\n${section('One')}## Two\n\nStart`, streaming: true });
+  await shows('Item of One');
   expect(sections()).toHaveLength(1);
 });

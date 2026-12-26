@@ -26,7 +26,7 @@ vi.mock('@pierre/diffs/worker', () => ({
   WorkerPoolManager: class {
     stats = { managerState: 'initialized', queuedTasks: 0, activeTasks: 0, workersFailed: false };
     working = true;
-    report = (_: unknown) => {};
+    report?: (stats: unknown) => void;
     constructor(...args: unknown[]) {
       seen.pools.push(args);
     }
@@ -61,7 +61,7 @@ async function poolsFor(...messages: { text: string; streaming?: boolean }[]) {
 
 beforeEach(() => {
   vi.resetModules();
-  vi.stubGlobal('Worker', class {});
+  vi.stubGlobal('Worker', vi.fn());
   seen.options.length = 0;
   seen.pools.length = 0;
 });
