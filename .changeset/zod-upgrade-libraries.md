@@ -2,6 +2,7 @@
 "@moonshot-ai/agent-core-v2": patch
 "@moonshot-ai/kap-server": patch
 "@moonshot-ai/kimi-code-account": patch
+"@moonshot-ai/kimi-code-product": patch
 "@moonshot-ai/klient": patch
 ---
 

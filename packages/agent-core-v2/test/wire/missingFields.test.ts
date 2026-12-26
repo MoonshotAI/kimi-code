@@ -14,9 +14,18 @@ function missingFieldFailures(schema: unknown, path: string, seen = new Set<unkn
     });
   }
   if (schema instanceof z.ZodArray) return missingFieldFailures(schema.element, `${path}[]`, seen);
-  if (schema instanceof z.ZodPipe) return missingFieldFailures(schema.out, path, seen);
+  if (schema instanceof z.ZodRecord) return missingFieldFailures(schema.valueType, `${path}{}`, seen);
+  if (schema instanceof z.ZodPipe) return [schema.in, schema.out].flatMap((side) => missingFieldFailures(side, path, seen));
   if (schema instanceof z.ZodUnion) return schema.options.flatMap((option) => missingFieldFailures(option, path, seen));
-  if (schema instanceof z.ZodOptional || schema instanceof z.ZodNullable) return missingFieldFailures(schema.unwrap(), path, seen);
+  if (
+    schema instanceof z.ZodOptional ||
+    schema instanceof z.ZodNullable ||
+    schema instanceof z.ZodReadonly ||
+    schema instanceof z.ZodDefault ||
+    schema instanceof z.ZodCatch
+  ) {
+    return missingFieldFailures(schema.unwrap(), path, seen);
+  }
   return [];
 }
 
