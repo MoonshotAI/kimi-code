@@ -89,6 +89,7 @@ import { buildAcpSkillSlashCommands, detectSlashIntent } from './slash';
 
 const MCP_START_WAIT_MS = 1000;
 const MCP_RECONNECT_WAIT_MS = 10_000;
+const MCP_PENDING_POLL_MS = 2000;
 
 function leadingText(blocks: readonly ContentBlock[]): string | undefined {
   const first = blocks[0];
@@ -241,6 +242,7 @@ export class AcpSession {
   private readonly connectedMcpServers = new Set<string>();
   private readonly shownMcpFailures = new Set<string>();
   private mcpWarningsHeld = false;
+  private pendingMcpPoll: NodeJS.Timeout | undefined;
   private configWarnings: readonly string[] = [];
   private shownConfigWarnings: ReadonlySet<string> = new Set();
   private reportedUnavailableModelId: string | undefined;
@@ -548,6 +550,7 @@ export class AcpSession {
   dispose(): void {
     this.disposed = true;
     for (const wait of this.mcpFailures.values()) clearTimeout(wait);
+    clearTimeout(this.pendingMcpPoll);
     this.cancelPrompt();
     const driver = this.driver;
     if (driver !== undefined) {
@@ -740,7 +743,11 @@ export class AcpSession {
   }
 
   private noteMcpServer({ name, status }: Pick<McpServerEntry, 'name' | 'status'>): void {
-    if (this.disposed || status === 'pending') return;
+    if (this.disposed) return;
+    if (status === 'pending') {
+      if (!this.shownMcpFailures.has(name)) this.pollPendingMcpServers();
+      return;
+    }
     if (status === 'connected') this.connectedMcpServers.add(name);
     if (status !== 'failed') {
       clearTimeout(this.mcpFailures.get(name));
@@ -753,6 +760,13 @@ export class AcpSession {
       this.mcpFailures.set(name, undefined);
       this.reportWarnings();
     }, wait));
+  }
+
+  private pollPendingMcpServers(): void {
+    this.pendingMcpPoll ??= setTimeout(() => {
+      this.pendingMcpPoll = undefined;
+      void this.readMcpFailures();
+    }, MCP_PENDING_POLL_MS);
   }
 
   private reportMcpFailures(): void {

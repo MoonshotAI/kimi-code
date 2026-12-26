@@ -1,7 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { getLiveSessionById, IAgentLifecycleService, IEventBus, McpServerStatusChanged } from '@moonshot-ai/agent-core-v2';
+import { getLiveSessionById, IAgentLifecycleService, IAgentMcpService, IEventBus, McpServerStatusChanged } from '@moonshot-ai/agent-core-v2';
 import { call, held, say } from '@moonshot-ai/testkit/model';
 import { homeFixtures, modelFixtures, useNetworkGuard, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, onTestFinished, test as base, vi } from 'vitest';
@@ -27,7 +27,7 @@ const notices = (session: EditorSession) =>
 
 function mcpStatus(client: TestClient, sessionId: string) {
   const bus = getLiveSessionById(client.server.core.accessor, sessionId)!.accessor.get(IAgentLifecycleService).handleOf('main')!.accessor.get(IEventBus);
-  return (name: string, status: 'connected' | 'failed') => {
+  return (name: string, status: 'pending' | 'connected' | 'failed') => {
     bus.publish(new McpServerStatusChanged({ agentId: 'main', server: { name, transport: 'stdio', status, toolCount: 0 } }));
   };
 }
@@ -156,6 +156,28 @@ test('warns about a server that drops out only when it does not come back', T, a
   await vi.waitFor(() => { expect(notices(session)).toEqual([expect.stringContaining('MCP server "files" is not connected')]); });
   vi.advanceTimersByTime(9000);
   await vi.waitFor(() => { expect(notices(session).slice(1)).toEqual([expect.stringContaining('MCP server "shots" is not connected')]); });
+});
+
+test('warns in a session opened while a server that keeps failing is being tried again', T, async ({ openEditor }) => {
+  const { client, openSession } = await openEditor({ capabilities: NOTICES });
+  const session = await openSession();
+  const status = vi.spyOn(getLiveSessionById(client.server.core.accessor, session.id)!.accessor.get(IAgentLifecycleService).handleOf('main')!.accessor.get(IAgentMcpService), 'list');
+  const entry = { name: 'shots', transport: 'http', toolCount: 0 } as const;
+  status.mockReturnValue([{ ...entry, status: 'pending' }]);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  onTestFinished(() => { vi.useRealTimers(); });
+  mcpStatus(client, session.id)('shots', 'pending');
+  await vi.waitFor(() => {
+    vi.advanceTimersByTime(2000);
+    expect(status.mock.calls.length).toBeGreaterThan(3);
+  });
+  expect(notices(session)).toEqual([]);
+
+  status.mockReturnValue([{ ...entry, status: 'failed', error: 'timed out' }]);
+  await vi.waitFor(() => {
+    vi.advanceTimersByTime(2000);
+    expect(notices(session)).toEqual([MISSING_NOTICE]);
+  });
 });
 
 test('waits for the end of a compaction', T, async ({ openEditor, model }) => {
