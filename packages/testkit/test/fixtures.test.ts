@@ -938,6 +938,7 @@ describe('useIsolatedTestProcess', () => {
   it('checks manually scripted models in the test that used them without obscuring earlier failures', async () => {
     const { code, report, stderr } = await runFixtureFile('manual-model.test.ts');
     expect(code, stderr).toBe(1);
+    expect(report.testResults[0]?.message).toContain('suite reply');
     const failed = (message: string) => ({ status: 'failed', failureMessages: [expect.stringContaining(message)] });
     expect(report.testResults[0]?.assertionResults).toMatchObject([
       failed('unread server reply'),
@@ -945,6 +946,7 @@ describe('useIsolatedTestProcess', () => {
       failed('shared reply'),
       failed('original failure'),
       { status: 'passed' },
+      failed('reply after reload'),
     ]);
   });
 

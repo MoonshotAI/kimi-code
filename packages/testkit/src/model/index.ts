@@ -1,7 +1,7 @@
 import { modelFactories } from '#/model/fake-model';
-import { modelChecks } from '#/model/verification';
+import { currentChecks } from '#/model/verification';
 
-export const { createFakeModel, startFakeModel } = modelFactories(modelChecks);
+export const { createFakeModel, startFakeModel } = modelFactories(currentChecks);
 
 export { FakeModelClosedError, FakeModelVerificationError, TestkitError, WaitTimeoutError } from '#/errors';
 export { acceptanceProblems, type AcceptanceOptions } from '#/model/acceptance/check';

@@ -2,7 +2,23 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 
 import type { FakeModel } from '#/model/fake-model';
 
-export const modelChecks = new AsyncLocalStorage<ModelChecks>();
+const key = Symbol.for('@moonshot-ai/testkit/model-checks');
+const runtime = globalThis as { [key]?: AsyncLocalStorage<ModelChecks> };
+
+export function currentChecks(): ModelChecks | undefined {
+  return runtime[key]?.getStore();
+}
+
+export async function checkModels(run: () => Promise<void>, passed: () => boolean = () => true): Promise<void> {
+  const storage = runtime[key] ??= new AsyncLocalStorage<ModelChecks>();
+  const checks = new ModelChecks();
+  try {
+    await storage.run(checks, run);
+    if (passed()) checks.verify();
+  } finally {
+    checks.pending.clear();
+  }
+}
 
 export class ModelChecks {
   readonly pending = new Set<FakeModel>();

@@ -20,7 +20,7 @@ import { held, httpError, say, type HttpErrorOptions } from '#/model/steps';
 import type { IncomingRequest } from '#/model/transport';
 import { fileObjectOf, uploadFactsOf, type FileHandlers, type FileReply, type FileUpload } from '#/model/uploads';
 import type { ErrorSpec, ErrorStep, ModelRequest, ReplyStep, RequestView, ScriptedStep, Step, WaitOptions } from '#/model/types';
-import type { modelChecks } from '#/model/verification';
+import type { ModelChecks } from '#/model/verification';
 import { waitForModelEvent } from '#/model/wait';
 
 export interface FakeModelOptions {
@@ -88,7 +88,15 @@ export interface FakeModel {
   close(): Promise<void>;
 }
 
-export function modelFactories(checks?: typeof modelChecks) {
+const verifiedModels = new WeakSet<FakeModel>();
+
+export function verifyModelOnce(model: FakeModel): void {
+  if (verifiedModels.has(model)) return;
+  verifiedModels.add(model);
+  model.verify();
+}
+
+export function modelFactories(checks: () => ModelChecks | undefined = () => undefined) {
   function createFakeModel(options: FakeModelOptions = {}): FakeModel {
     return new FakeModelImpl(options, checks);
   }
@@ -126,7 +134,7 @@ export class FakeModelImpl implements FakeModel {
   private endpoint: HttpEndpoint | undefined;
   private starting: Promise<HttpEndpoint> | undefined;
 
-  constructor(private readonly options: FakeModelOptions, private readonly checks?: typeof modelChecks) {
+  constructor(private readonly options: FakeModelOptions, private readonly checks: () => ModelChecks | undefined) {
     if (options.chunking !== undefined) validateChunking(options.chunking);
     this.cache = new PromptCacheLedger({ requireCacheKey: options.requirePromptCacheKey });
     this.requireVerification();
@@ -303,12 +311,12 @@ export class FakeModelImpl implements FakeModel {
     }
     problems.push(...this.promptCacheProblems());
     if (problems.length > 0) throw new FakeModelVerificationError(problems);
-    this.checks?.getStore()?.pending.delete(this);
+    this.checks()?.pending.delete(this);
   }
 
   async close(): Promise<void> {
     if (this.closing.signal.aborted) return;
-    this.checks?.getStore()?.beforeClose(this);
+    this.checks()?.beforeClose(this);
     this.closing.abort();
     for (const sink of this.activeSinks) sink.disconnect();
     if (this.starting === undefined) return;
@@ -611,7 +619,8 @@ export class FakeModelImpl implements FakeModel {
   }
 
   private requireVerification(): void {
-    this.checks?.getStore()?.pending.add(this);
+    verifiedModels.delete(this);
+    this.checks()?.pending.add(this);
   }
 
   private onScripted(step: Step): void {

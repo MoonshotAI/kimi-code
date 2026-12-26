@@ -1,5 +1,5 @@
 import { createFakeModel, say, startFakeModel } from '@moonshot-ai/testkit/model';
-import { afterAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 
 it('closes an unverified server alongside a valid model', async () => {
   const server = await startFakeModel();
@@ -17,6 +17,12 @@ it('adds a reply after an early check', async ({ onTestFinished }) => {
   model.verify();
   const lane = model.scriptFor('a late question', say('late reply'));
   expect(lane.pending).toBe(1);
+});
+
+beforeAll(() => {
+  const model = createFakeModel();
+  model.script(say('suite reply'));
+  return () => model.close();
 });
 
 const shared = createFakeModel();
@@ -41,4 +47,13 @@ it('starts with a clean scope', async () => {
   const model = createFakeModel();
   expect(model.problems()).toEqual([]);
   await model.close();
+});
+
+it('checks a freshly imported model after a module reset', async () => {
+  vi.resetModules();
+  const { createFakeModel: create } = await import('@moonshot-ai/testkit/model');
+  const model = create();
+  model.script(say('reply after reload'));
+  await model.close();
+  expect(model.requests()).toEqual([]);
 });
