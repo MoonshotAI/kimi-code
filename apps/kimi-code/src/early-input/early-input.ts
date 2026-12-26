@@ -32,6 +32,15 @@ const ESCAPE_SEQUENCE = /\u001B(?:\][^\u0007\u001B]*(?:\u0007|\u001B\\)|\[[0-9;:
 
 const SIGNAL_EXIT_CODES = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 } as const;
 
+const EXIT_KEYS = { 'ctrl-c': '\u0003', 'ctrl-d': '\u0004' } as const;
+
+type ExitKind = keyof typeof EXIT_KEYS;
+
+function exitKindOf(data: string): ExitKind | undefined {
+  if (matchesKey(data, Key.ctrl('c'))) return 'ctrl-c';
+  return matchesKey(data, Key.ctrl('d')) ? 'ctrl-d' : undefined;
+}
+
 export interface EarlyInputOptions {
   readonly detectTheme: boolean;
   readonly disablePasteBurst: boolean;
@@ -86,7 +95,7 @@ export class EarlyInput {
   private echoing = true;
   private gate: QuietGate | undefined;
   private flowControlClaimed = false;
-  private pendingExit: 'ctrl-c' | 'ctrl-d' | undefined;
+  private pendingExit: ExitKind | undefined;
   private stopProgram: (() => void) | undefined;
   private pendingExitTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -123,8 +132,8 @@ export class EarlyInput {
     return this.restoreFlowControl;
   }
 
-  get mayNeedCommands(): boolean {
-    return this.log.mayNeedCommands;
+  get mayNeedCommandsOrHistory(): boolean {
+    return this.log.mayNeedCommandsOrHistory;
   }
 
   stopWith(stopProgram: () => void): void {
@@ -137,8 +146,6 @@ export class EarlyInput {
     this.state = 'taken';
     this.terminal.acceptsMouse = false;
     this.unwatchProcess();
-    if (this.pendingExit !== undefined) this.log.add(this.pendingExit === 'ctrl-c' ? '\u0003' : '\u0004');
-    this.clearPendingExit();
     onKeyboardProtocol(this.terminal.kittyProtocolActive);
     this.terminal.handOver(() => {
       this.ui.stop();
@@ -175,6 +182,7 @@ export class EarlyInput {
 
   letPromptAnswer(): void {
     this.log.keepTextOnly();
+    this.clearPendingExit();
     this.gate?.dispose();
     if (!this.pressed && !this.terminal.hasUnfinishedKey) {
       this.stopHolding();
@@ -196,10 +204,13 @@ export class EarlyInput {
     this.gate?.dispose();
     this.gate = undefined;
     if (options.canSubmit() && this.typeInto(target, options, options.canSubmit)) {
+      if (this.pendingExit !== undefined) target.typeKey(EXIT_KEYS[this.pendingExit]);
+      this.clearPendingExit();
       this.stopHolding();
       return;
     }
     this.log.keepTextOnly();
+    this.clearPendingExit();
     this.gate = new QuietGate(() => {
       this.typeInto(target, options, () => true);
       this.stopHolding();
@@ -232,13 +243,16 @@ export class EarlyInput {
     if (!this.holding) return false;
     if (isKeyRelease(data)) return true;
     this.pressed = true;
-    if (this.state === 'taken' && this.gate === undefined && matchesKey(data, Key.ctrl('c'))) {
-      this.log.clear();
-      return false;
+    const exitKind = exitKindOf(data);
+    if (this.state === 'taken' && this.gate === undefined && exitKind !== undefined) {
+      if (this.pendingExit === exitKind) this.terminal.deliver(data);
+      this.clearPendingExit();
+      if (exitKind === 'ctrl-c') this.log.clear();
+      if (this.log.isEmpty) return false;
     }
     this.drawn = false;
     this.gate?.touch();
-    if (this.state === 'shown' && this.handleExitKey(data)) return true;
+    if (this.state === 'shown' && exitKind !== undefined && this.handleExitKey(exitKind)) return true;
     this.clearPendingExit();
     const key = this.log.add(data);
     if (this.state !== 'shown' || !this.echoing) return true;
@@ -251,9 +265,7 @@ export class EarlyInput {
     return true;
   }
 
-  private handleExitKey(data: string): boolean {
-    const kind = matchesKey(data, Key.ctrl('c')) ? 'ctrl-c' : matchesKey(data, Key.ctrl('d')) ? 'ctrl-d' : undefined;
-    if (kind === undefined) return false;
+  private handleExitKey(kind: ExitKind): boolean {
     if (kind === 'ctrl-d' && (!this.echoing || this.editor.getText().length > 0)) return false;
     if (this.pendingExit === kind) {
       this.exit();
@@ -266,7 +278,7 @@ export class EarlyInput {
     this.pendingExit = kind;
     this.pendingExitTimer = setTimeout(() => {
       this.clearPendingExit();
-      this.ui.requestRender();
+      if (this.state === 'shown') this.ui.requestRender();
     }, EXIT_CONFIRM_WINDOW_MS);
     this.ui.requestRender();
     return true;

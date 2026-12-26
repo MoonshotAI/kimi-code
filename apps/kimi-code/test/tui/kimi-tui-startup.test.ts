@@ -4817,24 +4817,23 @@ describe('KimiTUI startup', () => {
       expect(send).not.toHaveBeenCalled();
     });
 
-    it('are not sent behind a dialog that an earlier key opened', async () => {
-      const { stdio, driver, mountSpy } = earlyStartup({});
+    it.each(['/help', '/find'])('are not sent behind what %s opened', async (command) => {
+      const { stdio, driver } = earlyStartup({});
       const send = vi.spyOn(driver, 'sendNormalUserInput').mockResolvedValue();
-      stdio.type('/help');
+      stdio.type(command);
       stdio.type('\r');
       stdio.type('text');
       stdio.type('\r');
       useFakeWaits();
       await driver.start();
       await vi.advanceTimersByTimeAsync(QUIET_MS * 2);
-      expect(mountSpy).toHaveBeenCalledOnce();
       expect(send).not.toHaveBeenCalled();
       expect(driver.state.editor.getText()).toBe('text');
     });
 
     it('shut the interface down normally when Ctrl-C is pressed twice while it starts', async () => {
       const checked = Promise.withResolvers<{ trusted: boolean }>();
-      const { stdio, driver } = earlyStartup({ getWorkspaceTrustInfo: vi.fn(() => checked.promise) });
+      const { stdio, driver, mountSpy } = earlyStartup({ getWorkspaceTrustInfo: vi.fn(() => checked.promise) });
       const exit = vi.spyOn(process, 'exit').mockImplementation((() => {}) as unknown as typeof process.exit);
       onTestFinished(() => {
         exit.mockRestore();
@@ -4847,8 +4846,9 @@ describe('KimiTUI startup', () => {
       });
       expect(exit).not.toHaveBeenCalled();
       expect(stdio.isRaw()).toBe(false);
-      checked.resolve({ trusted: true });
+      checked.resolve({ trusted: false });
       await started;
+      expect(mountSpy).not.toHaveBeenCalled();
       expect(stdio.isRaw()).toBe(false);
     });
 

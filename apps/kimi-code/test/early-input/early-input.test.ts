@@ -340,14 +340,54 @@ describe('Ctrl-C and Ctrl-D before the interface has loaded', () => {
     onTestFinished(() => {
       exit.mockRestore();
     });
-    const early = showEarly();
+    showEarly();
     stdio.type('hello');
     stdio.type(key);
     stdio.type('\u0003');
     await stdio.rowsShowing(CTRL_C_HINT);
-    expect(early.mayNeedCommands).toBe(false);
     stdio.type('\u0003');
     expect(exit).toHaveBeenCalledWith(0);
+  });
+
+  it.each([
+    ['\u0003', 'onCtrlC'],
+    ['\u0004', 'onCtrlD'],
+  ] as const)('counts a press before and a press after the interface took over: %j', (key, handler) => {
+    const stdio = useFakeStdio();
+    const early = showEarly();
+    stdio.type(key);
+    const { editor } = realEditor(early);
+    const pressed = vi.fn();
+    editor[handler] = pressed;
+    stdio.type(key);
+    expect(pressed).toHaveBeenCalledTimes(2);
+    early.replay(editor, canSubmit);
+    expect(pressed).toHaveBeenCalledTimes(2);
+  });
+
+  it('passes a single press on to the interface', () => {
+    const stdio = useFakeStdio();
+    const early = showEarly();
+    stdio.type('\u0003');
+    const { editor } = realEditor(early);
+    const pressed = vi.fn();
+    editor.onCtrlC = pressed;
+    early.replay(editor, canSubmit);
+    expect(pressed).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['/skill:x', true],
+    ['use /skill:x', true],
+    [`${PASTE_START}/skill:x${PASTE_END}`, true],
+    ['\u001B[A', true],
+    ['fix src/main.ts', false],
+    ['text\u001B[D\r', false],
+  ])('knows whether %j needs the commands or the history', (keys, needed) => {
+    const stdio = useFakeStdio();
+    const early = showEarly();
+    stdio.type(keys);
+    expect(early.mayNeedCommandsOrHistory).toBe(needed);
   });
 
   it('reaches the interface that has taken over but does not take other keys yet', () => {

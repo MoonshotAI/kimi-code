@@ -26,10 +26,20 @@ export class KeyLog {
     this.burst = disablePasteBurst ? undefined : new PasteBurst();
   }
 
-  get mayNeedCommands(): boolean {
-    return this.keys.some(
-      (key) => (decodePrintableKey(key) ?? key).includes('/') || !(editsText(key) || matchesKey(key, Key.enter)),
+  get mayNeedCommandsOrHistory(): boolean {
+    if (this.keys.some((key) => matchesKey(key, Key.up))) return true;
+    const text = this.keys.map((key) =>
+      key.startsWith(PASTE_START)
+        ? key.slice(PASTE_START.length, -PASTE_END.length)
+        : matchesKey(key, Key.enter)
+          ? '\n'
+          : (decodePrintableKey(key) ?? key),
     );
+    return /(?:^|\s)\//u.test(text.join(''));
+  }
+
+  get isEmpty(): boolean {
+    return this.keys.length === 0;
   }
 
   add(data: string): string {

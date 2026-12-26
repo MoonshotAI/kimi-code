@@ -1087,14 +1087,15 @@ export class KimiTUI {
   private async replayEarlyKeys(): Promise<void> {
     const early = getEarlyInput();
     if (early === undefined) return;
-    if (early.mayNeedCommands) {
+    if (early.mayNeedCommandsOrHistory) {
       const loaded = Promise.all([this.startupCommands, this.startupInputHistory]).then(() => {});
       await raceWithTimeout(loaded, EARLY_COMMANDS_TIMEOUT_MS);
     }
     if (this.isShuttingDown) return;
     const { editor } = this.state;
     early.replay(editor, {
-      canSubmit: () => editorSlotComponent(this.state) === editor,
+      canSubmit: () =>
+        editorSlotComponent(this.state) === editor && this.state.ui.getFocusedComponent() === editor,
       disablePasteBurst: this.state.appState.disablePasteBurst ?? DEFAULT_TUI_CONFIG.disablePasteBurst,
     });
     this.state.ui.requestRender();
@@ -5449,7 +5450,7 @@ export class KimiTUI {
         { cause: error },
       );
     }
-    if (info.trusted) {
+    if (info.trusted || this.isShuttingDown) {
       return false;
     }
     this.startEventLoop();
