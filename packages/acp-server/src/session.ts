@@ -87,6 +87,8 @@ import { ACP_MODES, type AcpModeId, acpModeToToggles, DEFAULT_MODE_ID } from './
 import { projectHistoryToSessionUpdates, readImages, readShownImages } from './replay';
 import { buildAcpSkillSlashCommands, detectSlashIntent } from './slash';
 
+const MCP_FAILURE_WAIT_MS = 1000;
+
 function leadingText(blocks: readonly ContentBlock[]): string | undefined {
   const first = blocks[0];
   if (first !== undefined && first.type === 'text') return first.text;
@@ -236,8 +238,8 @@ export class AcpSession {
   private disposed = false;
   private readonly mcpFailures = new Map<string, string>();
   private readonly shownMcpFailures = new Set<string>();
-  private readonly startingMcpServers = new Set<string>();
-  private readonly startedMcpServers = new Set<string>();
+  private mcpFailureWait: NodeJS.Timeout | undefined;
+  private mcpWarningsHeld = false;
   private configWarnings: readonly string[] = [];
   private shownConfigWarnings: ReadonlySet<string> = new Set();
   private reportedUnavailableModelId: string | undefined;
@@ -526,12 +528,13 @@ export class AcpSession {
     for (const [key, { card }] of previous.openCards) this.openCards.set(key, { card: withoutTerminals(card), shown: false });
   }
 
-  get reportedMcpServers(): ReadonlySet<string> {
-    return new Set(this.shownMcpFailures);
+  holdMcpWarnings(hold: boolean): void {
+    this.mcpWarningsHeld = hold;
+    if (!hold) this.reportWarnings();
   }
 
-  adoptReportedMcpServers(names: Iterable<string>): void {
-    for (const name of names) this.shownMcpFailures.add(name);
+  adoptReportedMcpServers(previous: AcpSession): void {
+    for (const name of previous.shownMcpFailures) this.shownMcpFailures.add(name);
   }
 
   adoptCards(previous: AcpSession): void {
@@ -542,6 +545,7 @@ export class AcpSession {
 
   dispose(): void {
     this.disposed = true;
+    clearTimeout(this.mcpFailureWait);
     this.cancelPrompt();
     const driver = this.driver;
     if (driver !== undefined) {
@@ -732,18 +736,21 @@ export class AcpSession {
   }
 
   private noteMcpServer({ name, status, error }: Pick<McpServerEntry, 'name' | 'status' | 'error'>): void {
-    if (status === 'pending') {
-      if (!this.startedMcpServers.has(name)) this.startingMcpServers.add(name);
+    if (status === 'pending') return;
+    if (status !== 'failed') {
+      this.mcpFailures.delete(name);
       return;
     }
-    this.startingMcpServers.delete(name);
-    this.startedMcpServers.add(name);
-    if (status === 'failed') this.mcpFailures.set(name, error ?? '');
-    else this.mcpFailures.delete(name);
+    this.mcpFailures.set(name, error ?? '');
+    if (this.shownMcpFailures.has(name) || this.mcpFailureWait !== undefined) return;
+    this.mcpFailureWait = setTimeout(() => {
+      this.mcpFailureWait = undefined;
+      this.reportWarnings();
+    }, MCP_FAILURE_WAIT_MS);
   }
 
   private reportMcpFailures(): void {
-    if (this.startingMcpServers.size > 0) return;
+    if (this.mcpFailureWait !== undefined || this.mcpWarningsHeld) return;
     const failures = [...this.mcpFailures].filter(([name]) => !this.shownMcpFailures.has(name));
     if (failures.length === 0) return;
     for (const [name] of failures) this.shownMcpFailures.add(name);

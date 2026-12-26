@@ -122,7 +122,7 @@ When an ACP client provides `mcpServers` in `session/new`, `session/load`, or `s
 
 Loading or resuming a session that is still open replaces the servers the client gave earlier with the new list: added servers connect, servers missing from the list disconnect, and unchanged ones stay connected. The servers from `mcp.json` and plugins are not affected. How the model learns about the added tools is described in [Runtime changes](../customization/mcp.md); a model without dynamic tool loading needs a new session to call them.
 
-When an MCP server fails to start or disconnects, the editor shows a warning with the server name and the reason, in one warning for servers that fail to start together, and once per server while the session stays open; loading it again with `session/load` repeats the warning. Run `/mcp` to see the status of every server.
+When an MCP server fails to start or disconnects, the editor shows a warning with the server name and the reason, in one warning for servers that fail within a second of each other, and once per server while the session stays open; loading it again with `session/load` repeats the warning. Run `/mcp` to see the status of every server.
 
 ## Next steps
 

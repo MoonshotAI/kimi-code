@@ -56,7 +56,9 @@ test('tells an editor without notices in a message, after the answer', T, async 
   model.hold('answer').release();
   await answer;
 
-  expect(session.shownTexts()).toEqual(['Hello.', expect.stringMatching(/MCP server "slow" failed.*missing TOKEN/)]);
+  await vi.waitFor(() => {
+    expect(session.shownTexts()).toEqual(['Hello.', expect.stringMatching(/MCP server "slow" failed.*missing TOKEN/)]);
+  }, 10_000);
 });
 
 test('waits for the end of an answer the agent started by itself', T, async ({ openEditor, model, testHome }) => {
@@ -98,26 +100,32 @@ test('warns about a server that keeps crashing only once, and not again when the
   await client.send('session/resume', { ...reopen, mcpServers: [crashing, MISSING] });
   await client.send('session/prompt', { sessionId: session.id, prompt: [{ type: 'text', text: '/mcp' }] });
 
-  expect(notices(session)).toEqual([expect.stringContaining('"crashing"'), expect.stringContaining('"shots"')]);
+  await vi.waitFor(() => {
+    expect(notices(session)).toEqual([expect.stringContaining('"crashing"'), expect.stringContaining('"shots"')]);
+  }, 10_000);
 });
 
-test('names every server that did not start in one warning', T, async ({ openEditor, testHome }) => {
-  await writeFile(join(testHome.workspace, 'slow.mjs'), "import { existsSync } from 'node:fs';\nsetInterval(() => { if (existsSync('fail')) process.exit(3); }, 20);\n");
-  const slow = { name: 'slow', command: process.execPath, args: ['slow.mjs'], env: [] };
-  const { client, openSession } = await openEditor({ capabilities: NOTICES });
-  const session = await openSession({ mcpServers: [MISSING, slow] });
-  await vi.waitFor(async () => {
-    const seen = await client.server.klient.session(session.id).agent('main').getMcpServers();
-    expect(seen.find(({ name }) => name === 'shots')?.error).toContain('no-such-program');
-  }, 10_000);
-  expect(notices(session)).toEqual([]);
+test('names the servers that fail together in one warning, without waiting for one that hangs', T, async ({ openEditor, testHome }) => {
+  await writeFile(join(testHome.workspace, 'hangs.mjs'), 'setInterval(() => {}, 1000);\n');
+  const hangs = { name: 'hangs', command: process.execPath, args: ['hangs.mjs'], env: [] };
+  const { openSession } = await openEditor({ capabilities: NOTICES });
+  const session = await openSession({ mcpServers: [MISSING, hangs, { ...MISSING, name: 'files' }] });
 
-  await writeFile(join(testHome.workspace, 'fail'), '');
   await vi.waitFor(() => {
     expect(notices(session)).toEqual([
-      expect.stringMatching(/^These MCP servers failed, so their tools are not available:\nshots: .*no-such-program-for-this-test.*\nslow: .*\nSend \/mcp/),
+      expect.stringMatching(/^These MCP servers failed, so their tools are not available:\n(?=[^]*^shots: .*no-such-program)(?=[^]*^files: .*no-such-program)(?![^]*hangs)[^]*\nSend \/mcp/m),
     ]);
   }, 10_000);
+});
+
+test('warns below the replayed messages when an open session is loaded with a server that does not start', T, async ({ openEditor, model, testHome }) => {
+  model.script(say('Hello.'));
+  const { client, openSession } = await openEditor();
+  const session = await openSession();
+  await session.prompt('Hi.');
+
+  await client.send('session/load', { sessionId: session.id, cwd: testHome.workspace, mcpServers: [MISSING] });
+  await vi.waitFor(() => { expect(session.shownTexts().slice(1)).toEqual(['Hello.', expect.stringContaining('MCP server "shots" failed')]); }, 10_000);
 });
 
 test.for([

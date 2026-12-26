@@ -122,7 +122,7 @@ ACP 客户端在 `session/new`、`session/load` 或 `session/resume` 中提供 `
 
 会话仍处于打开状态时再次加载或恢复，客户端之前提供的 server 会替换为新列表：新增的会连接，列表里没有的会断开，没有变化的保持连接。`mcp.json` 和插件提供的 server 不受影响。模型如何得知新增的工具，见[运行时增删改](../customization/mcp.md)；不支持动态加载工具的模型需要新建会话才能调用它们。
 
-MCP server 启动失败或中途断开时，编辑器里会显示一条提醒，写明 server 名称和原因；同时启动失败的合并成一条。会话打开期间，每个 server 只提醒一次；用 `session/load` 重新加载后会再提醒。运行 `/mcp` 查看所有 server 的状态。
+MCP server 启动失败或中途断开时，编辑器里会显示一条提醒，写明 server 名称和原因；先后不到一秒失败的合并成一条。会话打开期间，每个 server 只提醒一次；用 `session/load` 重新加载后会再提醒。运行 `/mcp` 查看所有 server 的状态。
 
 ## 下一步
 

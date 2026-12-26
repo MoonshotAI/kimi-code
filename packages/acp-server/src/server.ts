@@ -502,23 +502,27 @@ export class AcpServer {
     await assertAdditionalDirectories(params.additionalDirectories, saved);
     await this.closeOutdatedSession?.(sessionId).catch(rethrowSessionBusy);
     const previous = this.sessions.get(sessionId);
-    const reportedBefore = previous?.reportedMcpServers;
+    previous?.holdMcpWarnings(true);
     const restored = await this.klient.session(sessionId).restore({
       mcpServers: params.mcpServers === undefined ? undefined : (acpMcpServersToConfigRecord(params.mcpServers) ?? {}),
       additionalDirs: params.additionalDirectories ?? [],
       additionalDirsMode: 'replace',
-    }).catch(rethrowSessionBusy);
+    }).catch((error: unknown) => {
+      previous?.holdMcpWarnings(false);
+      rethrowSessionBusy(error);
+    });
     if (!restored) {
+      previous?.holdMcpWarnings(false);
       throw unknownSession(sessionId);
     }
     await previous?.stopPrompt();
     const acpSession = await this.wireSession(sessionId);
     if (previous !== undefined) {
       acpSession.adoptAgentStartedTurns(previous);
-      if (cards === 'kept') acpSession.adoptCards(previous);
-      acpSession.adoptReportedMcpServers(
-        [...previous.reportedMcpServers].filter((name) => cards === 'kept' || reportedBefore?.has(name) !== true),
-      );
+      if (cards === 'kept') {
+        acpSession.adoptCards(previous);
+        acpSession.adoptReportedMcpServers(previous);
+      }
       previous.dispose();
     }
     this.sessions.set(sessionId, acpSession);
