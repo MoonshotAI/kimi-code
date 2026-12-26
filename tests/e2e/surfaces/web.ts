@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
 import { FAKE_MCP_OAUTH_APPROVE, installedKimiCliEntry, kimiCliCommand, repoPath, TIMEOUTS, until, type TestHome } from '@moonshot-ai/testkit/fixtures';
-import { chromium, test, type BrowserContext, type Page } from '@playwright/test';
+import { chromium, test, webkit, type BrowserContext, type Page } from '@playwright/test';
 
 import type { Diagnostics } from '../support/diagnostics';
 import { recordMode } from '../support/replay';
@@ -43,6 +43,8 @@ interface ServerAddress {
   readonly address: string;
   readonly port: string;
 }
+
+const NOTHING_BUT_LOOPBACK = { server: 'http://127.0.0.1:9', bypass: '127.0.0.1,localhost' };
 
 function startServerProcess(home: TestHome, account: KimiAccount | undefined, port: string, workspaceTrust: SurfaceLaunch['workspaceTrust'], overLan: boolean, desktop = false): Promise<TerminalProcess> {
   return TerminalProcess.start({
@@ -429,6 +431,7 @@ export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, vari
   const ownPorts = workerWebPorts(test.info().parallelIndex);
   const wanted = reopen === undefined ? undefined : launchPort(reopen, ownPorts);
   const overLan = variant === 'insecure-origin';
+  const inWebKit = variant === 'webkit';
   const server = await startServerProcess(home, kimiAccount, wanted ?? String(ownPorts.low), workspaceTrust, overLan, desktop);
   let context: BrowserContext | undefined;
   let driver: WebDriver | undefined;
@@ -447,8 +450,8 @@ export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, vari
       );
     }
     const size = reopen?.state.size ?? 'normal';
-    context = await chromium.launchPersistentContext(join(home.root, 'web-profile'), {
-      args: overLan ? OFFLINE_NAMES_WITH_LAN_HOST : [OFFLINE_NAMES],
+    context = await (inWebKit ? webkit : chromium).launchPersistentContext(join(home.root, 'web-profile'), {
+      ...(inWebKit ? { proxy: NOTHING_BUT_LOOPBACK, env: { ...process.env, CHARSET: 'UTF-8' } } : { args: overLan ? OFFLINE_NAMES_WITH_LAN_HOST : [OFFLINE_NAMES] }),
       headless: process.env['E2E_HEADED'] !== '1',
       timeout: TIMEOUTS.server,
       locale: 'en-US',
