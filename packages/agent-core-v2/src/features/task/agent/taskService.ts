@@ -18,7 +18,7 @@ import { ToolTimeoutError } from '@moonshot-ai/core/tool/types';
 import type { WireRecord } from '#/wire/record';
 import { IWireService } from '#/wire/wire';
 import { agentTaskInfo } from './handler';
-import { type AgentTaskIncrementalOutput, type AgentTaskOutputSnapshot, type AgentTaskOutputTail, IAgentTaskService, type SessionClosedError } from './task';
+import { type AgentTaskIncrementalOutput, type AgentTaskOutputSnapshot, type AgentTaskOutputTail, IAgentTaskService, PARTIAL_OUTPUT_NOTICE, type SessionClosedError } from './task';
 import { taskKey, TaskStarted, TaskTerminated } from './taskOps';
 import { emptyOutputSnapshot, IAgentTaskOutputService } from './taskOutput';
 import { type AgentTaskInfo, type AgentTaskStatus, TERMINAL_STATUSES } from './types';
@@ -163,6 +163,7 @@ const DEFAULT_INCREMENTAL_NEW_BYTES = 32 * 1024;
 const DEFAULT_INCREMENTAL_OLD_LINES = 20;
 const MAX_CONTEXT_BYTES = 4 * 1024;
 const LF = 0x0a;
+const PARTIAL_NOTICE_BYTES = Buffer.from(PARTIAL_OUTPUT_NOTICE);
 
 export class AgentTaskRequestService extends Service implements IAgentTaskService {
   declare readonly _serviceBrand: undefined;
@@ -310,7 +311,8 @@ export class AgentTaskRequestService extends Service implements IAgentTaskServic
     maxNewBytes = DEFAULT_INCREMENTAL_NEW_BYTES,
     oldLines = DEFAULT_INCREMENTAL_OLD_LINES,
   ): Promise<AgentTaskIncrementalOutput | undefined> {
-    if (this.getTask(taskId) === undefined) return undefined;
+    const task = this.getTask(taskId);
+    if (task === undefined) return undefined;
     const newCap = Math.max(1, Math.trunc(maxNewBytes));
     const contextLineCap = Math.max(0, Math.trunc(oldLines));
     const livePath = this.toolExecutor.handler(taskId)?.output(0).path;
@@ -325,8 +327,15 @@ export class AgentTaskRequestService extends Service implements IAgentTaskServic
     const previousCursor = this.outputReadCursors.get(taskId);
     const hasCursor = previousCursor !== undefined && previousCursor >= 0 && previousCursor <= safeTotal;
     const anchor = hasCursor ? previousCursor : 0;
+    const firstRead = anchor === 0;
     const oldEnd = Math.max(baseOffset, anchor);
-    const previewStart = Math.max(oldEnd, safeTotal - newCap);
+    let previewStart = Math.max(oldEnd, safeTotal - newCap);
+    // Keep the entire notice in the preceding context when the byte limit splits its first line.
+    if (firstRead && task.kind === 'agent' && baseOffset === 0 && contextLineCap > 0
+      && previewStart > 0 && previewStart < PARTIAL_NOTICE_BYTES.length
+      && PARTIAL_NOTICE_BYTES.equals(data.subarray(0, PARTIAL_NOTICE_BYTES.length))) {
+      previewStart = PARTIAL_NOTICE_BYTES.length;
+    }
 
     this.outputReadCursors.set(taskId, safeTotal);
 
@@ -337,8 +346,6 @@ export class AgentTaskRequestService extends Service implements IAgentTaskServic
     );
     const newStart = safeTotal - newSlice.byteLength;
     const omittedBytes = newStart - anchor;
-    // A poll before the first write leaves the cursor at zero, just like a first read.
-    const firstRead = anchor === 0;
     const contextEnd = firstRead ? newStart : oldEnd;
     const contextStart = Math.max(baseOffset, contextEnd - MAX_CONTEXT_BYTES);
     const context = alignUtf8Slice(

@@ -4,4 +4,4 @@
 "kimi-code": patch
 ---
 
-Keep earlier lines in the first task preview without marking them as read, and flag incomplete results from interrupted subagents.
+Label earlier lines in the first task preview as `[earlier_context]`, reserve `[old_output]` for previously read lines, and keep warnings on incomplete subagent results.

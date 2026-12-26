@@ -117,9 +117,10 @@ test.for([
   expect(persisted).toContain(text);
   for (const output of [parent, reopened]) {
     expect(output.split('[partial output]')).toHaveLength(2);
-    expect(output).toContain('incomplete and unverified');
+    expect(output.match(/incomplete and unverified/g)).toHaveLength(1);
     expect(output).toContain(last);
     expect(output.includes(finding)).toBe(keepsFinding);
+    expect(output.includes('bytes omitted')).toBe(!keepsFinding);
     expect(output).not.toContain('already seen');
     expect(output).not.toContain('\uFFFD');
   }

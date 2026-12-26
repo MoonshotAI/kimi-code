@@ -59,7 +59,7 @@ function fullOutputHint(output: AgentTaskIncrementalOutput): string | undefined 
   if (!output.fullOutputAvailable || output.outputPath === undefined) return undefined;
   return (
     'Full log is at output_path; use Read with path, line_offset, and n_lines to page through it. ' +
-    `The next TaskOutput call on this task returns only output after byte ${String(output.cursorBytes)}.`
+    `The next TaskOutput call treats only bytes from ${String(output.cursorBytes)} onward as new.`
   );
 }
 
@@ -287,15 +287,11 @@ export class TaskOutputTool implements ITaskOutputTool {
         fullOutputHint: fullOutputHint(output),
       }),
     ];
-    let context = output.firstContext;
+    const context = output.firstContext;
     if (info.kind === 'agent' && output.newStartBytes > 0 && (output.oldOutput || output.newOutput)) {
       const latest = info.status === 'running' ? this.getTask(info.taskId) ?? info : info;
       const unfinished = latest.status !== 'completed' && (latest.status !== 'running' || latest.stopReason !== undefined);
       if (unfinished && !(context?.text ?? output.oldOutput).startsWith(PARTIAL_OUTPUT_NOTICE)) {
-        // Replace a split notice only when the two pieces actually form the saved notice.
-        if (context?.startBytes === 0 && (context.text + output.newOutput).startsWith(PARTIAL_OUTPUT_NOTICE)) {
-          context = undefined;
-        }
         lines.push('', PARTIAL_OUTPUT_NOTICE);
       }
     }
