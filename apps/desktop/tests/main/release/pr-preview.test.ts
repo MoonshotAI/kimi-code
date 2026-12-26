@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { appMock, baseWindowMock, ipcMainMock, menuMock } = vi.hoisted(() => ({
+const { appMock, baseWindowMock, dialogMock, ipcMainMock, menuMock } = vi.hoisted(() => ({
   appMock: {
     isPackaged: true,
     getVersion: vi.fn(() => '1.6.0-canary.42'),
@@ -23,6 +23,7 @@ const { appMock, baseWindowMock, ipcMainMock, menuMock } = vi.hoisted(() => ({
     dock: { setMenu: vi.fn() },
   },
   baseWindowMock: { getAllWindows: vi.fn((): unknown[] => []) },
+  dialogMock: { showMessageBox: vi.fn() },
   ipcMainMock: { on: vi.fn() },
   menuMock: {
     setApplicationMenu: vi.fn(),
@@ -41,6 +42,7 @@ const { appMock, baseWindowMock, ipcMainMock, menuMock } = vi.hoisted(() => ({
 vi.mock('electron', () => ({
   app: appMock,
   BaseWindow: baseWindowMock,
+  dialog: dialogMock,
   ipcMain: ipcMainMock,
   Menu: menuMock,
   MenuItem: class {
@@ -251,6 +253,8 @@ beforeEach(() => {
   appMock.on.mockReset();
   baseWindowMock.getAllWindows.mockReset();
   baseWindowMock.getAllWindows.mockReturnValue([]);
+  dialogMock.showMessageBox.mockReset();
+  dialogMock.showMessageBox.mockResolvedValue({ response: 1, checkboxChecked: false });
   setPrPreviewRuntimeContext(undefined);
 });
 
@@ -474,6 +478,8 @@ describe('bootActivePrPreview', () => {
     const exit = vi.fn();
     vi.doMock('electron', () => ({
       app: { ...appMock, relaunch, exit },
+      BaseWindow: baseWindowMock,
+      dialog: dialogMock,
       ipcMain: ipcMainMock,
       Menu: { ...menuMock, setApplicationMenu },
       MenuItem: class {
@@ -510,12 +516,22 @@ describe('bootActivePrPreview', () => {
       expect(readPersistedPrPreviewState(tempRoot).active?.pr).toBe(5970);
       expect(relaunch).not.toHaveBeenCalled();
       expect(exit).not.toHaveBeenCalled();
+
+      const handledExit = vi.fn(async () => ({ status: 'relaunching' }));
+      getRuntime()!.requestExit = handledExit;
+      (exitItem!.options['click'] as () => void)();
+      await vi.waitFor(() => expect(handledExit).toHaveBeenCalledOnce());
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+      expect(dialogMock.showMessageBox).not.toHaveBeenCalled();
+      expect(readPersistedPrPreviewState(tempRoot).active?.pr).toBe(5970);
+      expect(relaunch).not.toHaveBeenCalled();
+      expect(exit).not.toHaveBeenCalled();
     } finally {
       vi.doUnmock('electron');
     }
   });
 
-  it('clears and relaunches from the host exit menu when a preview bundle reports exit unavailable', async () => {
+  it('confirms with a native dialog before fallback exit when a preview bundle reports exit unavailable', async () => {
     vi.resetModules();
     const makeMenu = (items: { options: Record<string, unknown> }[] = []) => {
       const menu = {
@@ -531,6 +547,8 @@ describe('bootActivePrPreview', () => {
     const exit = vi.fn();
     vi.doMock('electron', () => ({
       app: { ...appMock, relaunch, exit },
+      BaseWindow: baseWindowMock,
+      dialog: dialogMock,
       ipcMain: ipcMainMock,
       Menu: { ...menuMock, setApplicationMenu },
       MenuItem: class {
@@ -561,20 +579,48 @@ describe('bootActivePrPreview', () => {
       Menu.setApplicationMenu({ items: [top] } as never);
       const exitItem = top.menu.items.find((item) => item.options['id'] === 'host-exit-pr-preview');
       (exitItem!.options['click'] as () => void)();
+      expect(requestExit).toHaveBeenCalledOnce();
 
       await vi.waitFor(() => expect(readPersistedPrPreviewState(tempRoot).active).toBeNull());
-      expect(requestExit).toHaveBeenCalledOnce();
+      expect(dialogMock.showMessageBox).toHaveBeenCalledOnce();
+      expect(dialogMock.showMessageBox).toHaveBeenCalledWith(
+        expect.objectContaining({ cancelId: 0, buttons: ['取消', '退出并重启'] }),
+      );
       expect(relaunch).toHaveBeenCalledOnce();
       expect(exit).toHaveBeenCalledOnce();
 
       seedActiveState(tempRoot);
       relaunch.mockClear();
       exit.mockClear();
+      dialogMock.showMessageBox.mockClear();
+      dialogMock.showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: false });
+      requestExit.mockClear();
+      (exitItem!.options['click'] as () => void)();
+      expect(requestExit).toHaveBeenCalledOnce();
+      await vi.waitFor(() => expect(dialogMock.showMessageBox).toHaveBeenCalledOnce());
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+      expect(readPersistedPrPreviewState(tempRoot).active?.pr).toBe(5970);
+      expect(relaunch).not.toHaveBeenCalled();
+      expect(exit).not.toHaveBeenCalled();
+
+      getRuntime()!.requestExit = undefined;
+      dialogMock.showMessageBox.mockClear();
+      dialogMock.showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: false });
+      (exitItem!.options['click'] as () => void)();
+      await vi.waitFor(() => expect(dialogMock.showMessageBox).toHaveBeenCalledOnce());
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+      expect(readPersistedPrPreviewState(tempRoot).active?.pr).toBe(5970);
+      expect(relaunch).not.toHaveBeenCalled();
+      expect(exit).not.toHaveBeenCalled();
+
+      dialogMock.showMessageBox.mockClear();
+      dialogMock.showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: false });
       const cancelledExit = vi.fn(async () => ({ status: 'cancelled' }));
       getRuntime()!.requestExit = cancelledExit;
       (exitItem!.options['click'] as () => void)();
       await vi.waitFor(() => expect(cancelledExit).toHaveBeenCalledOnce());
-      await Promise.resolve();
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+      expect(dialogMock.showMessageBox).not.toHaveBeenCalled();
       expect(readPersistedPrPreviewState(tempRoot).active?.pr).toBe(5970);
       expect(relaunch).not.toHaveBeenCalled();
       expect(exit).not.toHaveBeenCalled();

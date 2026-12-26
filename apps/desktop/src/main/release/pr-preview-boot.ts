@@ -1,6 +1,6 @@
 import { createRequire, Module } from 'node:module';
 import { delimiter, join } from 'node:path';
-import { app, BaseWindow, ipcMain, Menu, MenuItem, type WebContents } from 'electron';
+import { app, BaseWindow, dialog, ipcMain, Menu, MenuItem, type MessageBoxOptions, type WebContents } from 'electron';
 import { acquireSingleInstanceLock } from '../app/single-instance';
 import { scheduleDesktopRelaunch } from '../app/relaunch';
 import { log } from '../diagnostics/log';
@@ -86,16 +86,36 @@ function resetPrPreviewAndRelaunch(userDataDir: string): void {
   scheduleDesktopRelaunch();
 }
 
+async function confirmFallbackPrPreviewExit(userDataDir: string): Promise<void> {
+  const isZh = app.getLocale().toLowerCase().startsWith('zh');
+  const options: MessageBoxOptions = {
+    type: 'warning',
+    message: isZh ? '退出 PR 预览并重启？' : 'Exit PR preview and restart?',
+    detail: isZh
+      ? '将退出当前 PR 预览并重启，未完成的任务可能会被中断。'
+      : 'This will exit the current PR preview and restart the app. Unfinished tasks may be interrupted.',
+    buttons: isZh ? ['取消', '退出并重启'] : ['Cancel', 'Exit & Restart'],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+  };
+  const win = BaseWindow.getAllWindows().find((candidate) => !candidate.isDestroyed());
+  const { response } = win === undefined
+    ? await dialog.showMessageBox(options)
+    : await dialog.showMessageBox(win, options);
+  if (response === 1) resetPrPreviewAndRelaunch(userDataDir);
+}
+
 function exitPrPreviewFromHostMenu(userDataDir: string): void {
   const requestExit = getPrPreviewRuntimeContext()?.requestExit;
   if (requestExit === undefined) {
-    resetPrPreviewAndRelaunch(userDataDir);
+    void confirmFallbackPrPreviewExit(userDataDir).catch(() => {});
     return;
   }
   void requestExit()
     .then((result) => {
       if (typeof result === 'object' && result !== null && (result as { status?: unknown }).status === 'unavailable') {
-        resetPrPreviewAndRelaunch(userDataDir);
+        return confirmFallbackPrPreviewExit(userDataDir);
       }
     })
     .catch(() => {});
