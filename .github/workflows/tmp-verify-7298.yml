@@ -1,8 +1,8 @@
-name: tmp verify 7298
+name: tmp verify 7298 menu
 
 on:
   push:
-    branches: [kc-t/verify-7298]
+    branches: [kc-t/verify-7298-menu]
 
 permissions:
   contents: read
@@ -17,8 +17,6 @@ jobs:
         include:
           - { side: main }
           - { side: pr }
-          - { side: attached }
-          - { side: late-restore }
     steps:
       - uses: actions/checkout@v6
         with: { persist-credentials: false, fetch-depth: 0 }
@@ -66,8 +64,6 @@ jobs:
         run: pnpm --filter kimi-code-app run prepare:windows-bash
       - if: runner.os == 'Linux'
         run: bash scripts/test-infra/install-desktop-deps.sh && sudo apt-get install -y --no-install-recommends xdotool openbox
-      - if: runner.os == 'macOS'
-        run: swiftc -O scripts/tmp-keys/cursor.swift -o "$RUNNER_TEMP/cursor-bin"
       - name: Compare
         shell: bash
         env:
@@ -88,168 +84,9 @@ jobs:
           CONF
           pw() { pnpm --filter @moonshot-ai/e2e exec playwright test --config=zz.config.ts "$@" 2>&1; }
           display=(); [ "$RUNNER_OS" = Linux ] && display=(xvfb-run --auto-servernum "--server-args=-screen 0 1920x1080x24")
-          export KEYS_DIR="$RUNNER_TEMP/keys"; mkdir -p "$KEYS_DIR"
-          case "$RUNNER_OS" in
-            Linux) Xvfb :77 -screen 0 1920x1080x24 >/dev/null 2>&1 & sleep 2; export DISPLAY=:77; openbox >/dev/null 2>&1 & bash scripts/tmp-keys/cursor.sh "$KEYS_DIR" & ;;
-            Windows) KEYS_DIR="$(cygpath -w "$KEYS_DIR")"; powershell -NoProfile -ExecutionPolicy Bypass -File scripts/tmp-keys/cursor.ps1 -Dir "$KEYS_DIR" & ;;
-            macOS) "$RUNNER_TEMP/cursor-bin" "$KEYS_DIR" & ;;
-          esac
-          sleep 5
-          for side in main pr; do
+          for side in main pr pr main; do
             swap $side
-            echo "=== KEYS side=$side"
-            E2E_HEADED=1 pw surfaces/desktop-zz-close.spec.ts --repeat-each=6 | grep -aE "RESULT|✘|^ +[0-9]+ (passed|failed)|Error:" | cut -c1-2500
+            echo "=== MENU side=$side"
+            "${display[@]}" pnpm --filter @moonshot-ai/e2e exec playwright test --config=zz.config.ts surfaces/desktop-zz-menu.spec.ts --repeat-each=5 2>&1 | grep -aE "RESULT|✘|^ +[0-9]+ (passed|failed)|Error:" | cut -c1-300
           done
-          for side in pr attached late-restore; do
-            swap $side
-            echo "=== FOCUS side=$side"
-            E2E_HEADED=1 "${display[@]}" pnpm --filter @moonshot-ai/e2e exec playwright test --config=zz.config.ts surfaces/desktop-keyboard-focus.spec.ts --repeat-each=5 2>&1 | grep -aE "^ +(✓|✘|ok|x) |^ +[0-9]+ (passed|failed|skipped)|Error:" | sed -E 's/\([0-9.]+m?s\)//' | cut -c1-240
-          done
-          kill %1 %2 %3 2>/dev/null
           exit 0
-
-  package:
-    name: Package ${{ matrix.side }} (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      max-parallel: 6
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-15]
-        side: [candidate, baseline]
-    defaults:
-      run:
-        shell: bash
-    env:
-      NODE_OPTIONS: ${{ startsWith(matrix.os, 'macos') && '--max-old-space-size=4096' || '' }}
-      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-      KIMI_DESKTOP_NOTARIZE: 'false'
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-          fetch-depth: 50
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - if: matrix.side == 'baseline'
-        run: git checkout 6e96b413cd -- apps/desktop/src
-      - run: git apply tmp-patches/perf.patch
-      - run: git diff HEAD --stat
-      - name: Package the app the way users install it, without the installer
-        run: pnpm --filter kimi-code-app run dist --dir
-      - name: Pack the app
-        run: |
-          cd apps/desktop/dist-app
-          ls -la
-          if [[ "$RUNNER_OS" == macOS ]]; then codesign --force --deep --sign - "mac-arm64/Kimi Code.app"; fi
-          for dir in linux-unpacked win-unpacked mac-arm64; do
-            if [[ -d "$dir" ]]; then tar -czf app.tgz "$dir"; fi
-          done
-          test -s app.tgz
-      - uses: actions/upload-artifact@v7
-        with:
-          name: app-${{ matrix.side }}-${{ matrix.os }}
-          path: apps/desktop/dist-app/app.tgz
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 3
-
-  measure:
-    name: Measure ${{ matrix.suites }} (${{ matrix.os }})
-    needs: package
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: ubuntu-latest, suites: compare }
-          - { os: windows-latest, suites: compare }
-          - { os: macos-15, suites: compare }
-    defaults:
-      run:
-        shell: bash
-    env:
-      KIMI_SKIP_DESKTOP_PTY_REBUILD: '1'
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: git apply tmp-patches/perf.patch
-      - uses: actions/download-artifact@v8
-        with:
-          name: app-candidate-${{ matrix.os }}
-          path: .tmp/candidate
-      - uses: actions/download-artifact@v8
-        with:
-          name: app-baseline-${{ matrix.os }}
-          path: .tmp/reference
-      - name: Unpack the reference
-        run: |
-          cd .tmp/reference
-          tar -xzf app.tgz
-          case "$RUNNER_OS" in
-            Linux) app="$PWD/linux-unpacked/kimi-code" ;;
-            macOS) app="$PWD/mac-arm64/Kimi Code.app" ;;
-            Windows) app="$(cygpath -w "$PWD/win-unpacked/Kimi Code.exe")" ;;
-          esac
-          test -e "$app"
-          echo "PERF_REFERENCE_APP=$app" >> "$GITHUB_ENV"
-      - name: Unpack the app
-        run: |
-          cd .tmp/candidate
-          tar -xzf app.tgz
-          case "$RUNNER_OS" in
-            Linux) app="$PWD/linux-unpacked/kimi-code" ;;
-            macOS) app="$PWD/mac-arm64/Kimi Code.app" ;;
-            Windows) app="$(cygpath -w "$PWD/win-unpacked/Kimi Code.exe")" ;;
-          esac
-          test -e "$app"
-          echo "PERF_STARTUP_APP=$app" >> "$GITHUB_ENV"
-      - name: Prepare the Linux display
-        if: runner.os == 'Linux'
-        run: |
-          bash scripts/test-infra/install-desktop-deps.sh
-          sudo apt-get install -y --no-install-recommends imagemagick
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: Seed the profile and measure
-        env:
-          SUITES: ${{ matrix.suites }}
-          PERF_CHECK_FIRST_PAGE: ${{ matrix.first_page }}
-          PERF_STARTUP_PROFILE: ${{ runner.temp }}/startup-profile
-        run: |
-          prefix=()
-          if [[ "$RUNNER_OS" == Linux ]]; then prefix=(xvfb-run --auto-servernum --server-args="-screen 0 1600x1000x24"); fi
-          bench() {
-            PERF_BENCH_MODE=$1 PERF_STARTUP_RUNS=$2 PERF_CPU_PROFILE=$3 PERF_SAMPLES_DIR="$RUNNER_TEMP/samples/$1" \
-              ${prefix[@]+"${prefix[@]}"} pnpm exec vitest run --config apps/desktop/tests/perf/startup/vitest.config.ts bench
-          }
-          NODE_OPTIONS=--max-old-space-size=4096 bench seed 1 0
-          for suite in $SUITES; do
-            case "$suite" in
-              validate-*) bench "$suite" 20 0 ;;
-              compare) bench compare 20 0 ;;
-              responsive) bench compare 5 0 ;;
-              baseline) bench baseline 15 1 ;;
-              inspect) bench baseline 1 1 ;;
-            esac
-          done
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: startup-${{ matrix.os }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/samples
-          if-no-files-found: warn
-          retention-days: 14
-
