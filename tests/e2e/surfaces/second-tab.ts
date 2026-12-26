@@ -3,14 +3,13 @@ import type { Page } from '@playwright/test';
 
 import type { DriverEvidence } from '../support/record-data';
 import type { ApprovalExpectation, ApproveOptions, Frame, SecondClientDriver, ToolExpectation } from '../support/verbs';
-import type { PageObserver } from './page-observer';
 import { RendererSurface } from './renderer';
 
 export class SecondTab implements SecondClientDriver {
   private readonly page: Page;
   private readonly surface: RendererSurface;
 
-  private constructor(page: Page, surface: RendererSurface, private readonly picture?: PageObserver) {
+  private constructor(page: Page, surface: RendererSurface) {
     this.page = page;
     this.surface = surface;
   }
@@ -21,7 +20,6 @@ export class SecondTab implements SecondClientDriver {
     workspace: string,
     conversationSize: number,
     original?: RendererSurface,
-    picture?: PageObserver,
   ): Promise<SecondTab> {
     const surface = new RendererSurface(page, workspace, () => Promise.resolve(page), undefined, undefined, original);
     await page.goto(address, { timeout: TIMEOUTS.server });
@@ -31,7 +29,7 @@ export class SecondTab implements SecondClientDriver {
     } catch (cause) {
       throw new Error(`The second tab opened ${address}, but it does not show the conversation the first tab shows.\n${await surface.describe()}`, { cause });
     }
-    return new SecondTab(page, surface, picture);
+    return new SecondTab(page, surface);
   }
 
   send(text: string): Promise<void> {
@@ -63,7 +61,7 @@ export class SecondTab implements SecondClientDriver {
   }
 
   archiveSession(title: string): Promise<void> {
-    return this.surface.archiveSession(title, this.picture);
+    return this.surface.archiveSession(title);
   }
 
   restoreSession(title: string): Promise<void> {

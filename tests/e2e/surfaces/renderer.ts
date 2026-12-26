@@ -775,6 +775,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     private readonly originalTab?: RendererSurface,
     private readonly noticeWindows: NoticeWindows = () => Promise.resolve([]),
     private readonly workingLabels: () => readonly string[] = () => [],
+    private readonly picture?: PageObserver,
   ) {
     this.page = page;
     this.workspace = workspace;
@@ -3679,7 +3680,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.waitForRemoval(target);
   }
 
-  async archiveSession(title: string, picture?: PageObserver): Promise<void> {
+  async archiveSession(title: string): Promise<void> {
     const target = await this.closedSession('archiveSession()', title);
     const menu = await this.sessionMenu('archiveSession()', target.id);
     const original = this.originalTab;
@@ -3690,7 +3691,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       await this.waitForRemoval(target);
       if (original) await original.waitForRemoval(target);
     };
-    if (original && picture) await picture.archiveFrom(this.page, original.page, target.id, archive);
+    if (original?.picture) await original.picture.archiveFrom(this.page, original.page, target.id, archive);
     else await archive();
   }
 

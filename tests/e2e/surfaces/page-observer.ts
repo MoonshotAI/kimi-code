@@ -1,5 +1,5 @@
 import { TIMEOUTS, until } from '@moonshot-ai/testkit/fixtures';
-import type { BrowserContext, Frame, Page, Request } from '@playwright/test';
+import type { BrowserContext, Frame, Page } from '@playwright/test';
 
 import { describeFrame, pictureProblems, type PictureEvent, type Withdrawal } from './page-rules';
 import { completeSample, samplePage, type PageReport, type PageSample, type SampledText } from './page-sampler';
@@ -32,38 +32,32 @@ export class PageObserver {
     if (source === original || source.context() !== original.context() || new URL(source.url()).origin !== new URL(original.url()).origin) {
       throw new Error('Archiving from another tab requires two tabs of the same Web app.');
     }
-    const events = this.eventsOf(original);
-    const address = new URL(`/api/v1/sessions/${encodeURIComponent(id)}:archive`, source.url());
+    const acting = this.eventsOf(source);
+    const following = this.eventsOf(original);
+    const start = acting.length;
+    const peerStart = following.length;
+    const receipts = (event: PictureEvent) => 'withdrawn' in event ? [] : event.areas
+      .filter(area => area.name === 'toast' && area.texts.some(text => text.text === 'or view archived chats in'))
+      .flatMap(area => area.texts.filter(text => text.text === 'Undo').map(text => text.element));
+    const prior = new Set(acting.flatMap(receipts));
     let navigated = false;
     const moved = (frame: Frame) => {
       if (frame === original.mainFrame() || frame === source.mainFrame()) navigated = true;
     };
-    const requests: { request: Request; start: number }[] = [];
-    const capture = (request: Request) => {
-      if (request.method() === 'POST' && request.url() === address.href && request.frame() === source.mainFrame()) {
-        requests.push({ request, start: events.length });
-      }
-    };
-    source.on('request', capture);
     for (const tab of [source, original]) tab.on('framenavigated', moved);
     try {
       await archive();
-      const sent = requests[0];
-      if (!sent || !(await sent.request.response())?.ok()) {
-        throw new Error('Expected a successful archive request for the session selected in the second tab.');
-      }
-
-      const frame = await until('the archived session to leave the original sidebar', () =>
-        events.slice(sent.start).find((event): event is PageSample => {
+      const frame = await until('a new Undo notice in the archiving tab and the row to leave the original sidebar', () => {
+        if (!acting.slice(start).some(event => receipts(event).some(element => !prior.has(element)))) return undefined;
+        return following.slice(peerStart).find((event): event is PageSample => {
           if ('withdrawn' in event || !event.settled || event.covered) return false;
           const sidebar = event.areas.find(area => area.name === 'sidebar');
           return !!sidebar && sidebar.texts.length > 0 && !sidebar.texts.some(text => text.slot === id);
-        }), { timeoutMs: TIMEOUTS.wait });
+        });
+      }, { timeoutMs: TIMEOUTS.wait });
       if (navigated) throw new Error('A tab navigated during archiveSession().');
-      if (requests.length !== 1) throw new Error('The archive request was repeated during archiveSession().');
       this.peerArchives.set(frame, id);
     } finally {
-      source.off('request', capture);
       for (const tab of [source, original]) tab.off('framenavigated', moved);
     }
   }

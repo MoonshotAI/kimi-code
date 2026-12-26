@@ -118,10 +118,10 @@ scenario(
     await other.expectReply('Alpha continues.');
 
     const requests = model.requests('main');
-    expect(requests).toHaveLength(3);
+    expect(requests, '两个会话各一次提问，归档后只追问一次').toHaveLength(3);
     const followUp = requests[2]!;
-    expect(followUp.userTextsSinceReply).toEqual(['Follow up in Alpha']);
-    expect(followUp.texts('assistant')).toContain('Alpha original.');
-    expect(followUp.texts('user')).not.toContain('Beta question');
+    expect(followUp.userTextsSinceReply, '归档后只提交了这次追问').toEqual(['Follow up in Alpha']);
+    expect(followUp.texts('assistant'), '追问仍带着当前会话先前的回答').toContain('Alpha original.');
+    expect(followUp.texts('user'), '被归档会话的问题没有混进追问').not.toContain('Beta question');
   },
 );

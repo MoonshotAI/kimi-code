@@ -271,28 +271,28 @@ function problemsOf(events: readonly PictureEvent[]): readonly { readonly rule: 
   }
 }
 
-test('only a successful archive in the other tab explains a removal in a quiet sidebar', async ({ page }) => {
+test('an archive in another tab explains only the row that was archived', async ({ page }) => {
   const observer = await PageObserver.attach(page.context());
   const other = await page.context().newPage();
-  const address = 'http://localhost/sessions/current';
-  const body = '<aside class="side"><b data-session-id="current">Current</b><b data-session-id="b">Beta</b><b data-session-id="c">Gamma</b></aside>';
-  await page.context().route('**/*', route => {
-    if (route.request().method() === 'POST') return route.fulfill({ status: route.request().url().endsWith('/b:archive') ? 200 : 409 });
-    return route.fulfill({ contentType: 'text/html', body });
-  });
+  const body = `<aside class="side"><b data-session-id="current">Current</b><b data-session-id="b">Beta</b><b data-session-id="c">Gamma</b></aside>
+    <div class="app-toasts"></div>
+    <button onclick="document.querySelector('[data-session-id=b]').remove(); document.querySelector('.app-toasts').innerHTML='<button>Undo</button> or view archived chats in <button>Settings</button>'">Archive</button>
+    <div class="chat-header">
+      <button onclick="document.querySelector('[data-session-id=b]').remove()">Deliver archive</button>
+      <button onclick="document.querySelector('[data-session-id=c]').remove()">Lose another row</button>
+    </div>`;
+  const address = `data:text/html,${encodeURIComponent(body)}`;
   await page.clock.install();
   await page.goto(address);
-  await expect.poll(() => observer.readings()).toMatch(/frame \d+: sidebar .*Beta/);
+  await expect.poll(() => observer.readings()).toMatch(/frame \d+: .*sidebar .*Beta/);
   await page.clock.fastForward(6000);
   await other.goto(address);
-  const remove = (id: string) => observer.archiveFrom(other, page, id, async () => {
-    await other.evaluate(session => fetch(`/api/v1/sessions/${session}:archive`, { method: 'POST' }).then(response => response.status), id);
-    await page.locator(`[data-session-id="${id}"]`).evaluate(row => row.remove());
+  await observer.archiveFrom(other, page, 'b', async () => {
+    await other.getByRole('button', { name: 'Archive', exact: true }).click();
+    await page.getByRole('button', { name: 'Deliver archive' }).press('Enter');
   });
-
-  await remove('b');
   expect(observer.problems()).toEqual([]);
-  await expect(remove('c')).rejects.toThrow('successful archive request');
+  await page.getByRole('button', { name: 'Lose another row' }).press('Enter');
   await expect.poll(() => observer.problems().join('\n')).toContain('the sidebar no longer lists "Gamma"');
 });
 
