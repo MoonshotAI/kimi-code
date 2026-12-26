@@ -1,5 +1,11 @@
 import { escapeXmlAttr, escapeXmlTags } from '#/_base/utils/xml-escape';
 
+import {
+  normalizeSkillConfigPath,
+  skillLookupNames,
+  type SkillDisablePolicy,
+} from './skillDisablePolicy';
+import type { SkillContribution } from './skillSource';
 import type {
   SkillCatalog,
   SkillDefinition,
@@ -28,12 +34,23 @@ export class InMemorySkillCatalog implements SkillCatalog {
   private readonly byPluginAndName = new Map<string, SkillDefinition>();
   private readonly roots: string[] = [];
   private readonly skipped: SkippedSkill[] = [];
+  private readonly disabledNames = new Set<string>();
+  private readonly disabledPaths = new Set<string>();
+
+  constructor(
+    private readonly disablePolicy?: SkillDisablePolicy,
+    private readonly parent?: SkillCatalog,
+  ) {}
 
   registerBuiltinSkill(skill: SkillDefinition): void {
     this.register(skill.source === 'builtin' ? skill : { ...skill, source: 'builtin' });
   }
 
   register(skill: SkillDefinition, options: { readonly replace?: boolean } = {}): void {
+    if (this.disablePolicy?.isDisabled(skill) === true) {
+      this.recordDisabled(skill);
+      return;
+    }
     const plugin = skill.plugin;
     if (plugin !== undefined) {
       this.registerPluginSkill(skill, plugin, options);
@@ -52,6 +69,10 @@ export class InMemorySkillCatalog implements SkillCatalog {
   ): void {
     const grouped = new Map<string, SkillDefinition[]>();
     for (const input of skills) {
+      if (this.disablePolicy?.isDisabled(input) === true) {
+        this.recordDisabled(input);
+        continue;
+      }
       const { key, skill } = catalogVariant(input);
       const variants = grouped.get(key) ?? [];
       if (!variants.some((variant) => variant.path === skill.path)) variants.push(skill);
@@ -64,8 +85,53 @@ export class InMemorySkillCatalog implements SkillCatalog {
     }
   }
 
+  isDisabled(name: string, path?: string): boolean {
+    if (path !== undefined) {
+      return (
+        this.disablePolicy?.isDisabled({ name: '', path }) === true ||
+        this.disabledPaths.has(normalizeSkillConfigPath(path)) ||
+        this.disabledPaths.has(this.disablePolicy?.canonicalPath(path) ?? normalizeSkillConfigPath(path)) ||
+        (this.parent?.isDisabled(name, path) ?? false)
+      );
+    }
+    return this.disabledNames.has(normalizeSkillName(name)) || (this.parent?.isDisabled(name) ?? false);
+  }
+
+  private recordDisabled(skill: SkillDefinition): void {
+    for (const name of skillLookupNames(skill)) this.disabledNames.add(name);
+    this.disabledPaths.add(normalizeSkillConfigPath(skill.path));
+    this.disabledPaths.add(this.disablePolicy?.canonicalPath(skill.path) ?? normalizeSkillConfigPath(skill.path));
+    this.recordSkipped([
+      {
+        path: skill.path,
+        type: skill.metadata.type ?? 'skill',
+        reason: 'disabled',
+      },
+    ]);
+  }
+
   recordSkipped(skills: readonly SkippedSkill[]): void {
     this.skipped.push(...skills);
+  }
+
+  applyContribution(contribution: SkillContribution): void {
+    const variants = contribution.variants ?? contribution.skills;
+    for (const skill of contribution.skills) {
+      if (this.disablePolicy?.isDisabled(skill) === true) {
+        this.recordDisabled(skill);
+        const fallback = variants.find(
+          (candidate) =>
+            this.disablePolicy?.isDisabled(candidate) !== true &&
+            catalogVariant(candidate).key === catalogVariant(skill).key,
+        );
+        if (fallback !== undefined) this.register(fallback, { replace: true });
+        continue;
+      }
+      this.register(skill, { replace: true });
+    }
+    this.registerVariants(variants, { replace: true });
+    this.addRoots(contribution.scannedRoots ?? []);
+    this.recordSkipped(contribution.skipped ?? []);
   }
 
   addRoots(roots: readonly string[]): void {
@@ -170,15 +236,22 @@ export class InMemorySkillCatalog implements SkillCatalog {
   }
 }
 
-function catalogVariant(skill: SkillDefinition): { key: string; skill: SkillDefinition } {
+export function skillCatalogKey(skill: Pick<SkillDefinition, 'name' | 'plugin'>): string {
   const plugin = skill.plugin;
-  if (plugin === undefined) return { key: normalizeSkillName(skill.name), skill };
+  if (plugin === undefined) return normalizeSkillName(skill.name);
   const prefix = `${plugin.id}:`;
   const bareName = skill.name.startsWith(prefix) ? skill.name.slice(prefix.length) : skill.name;
-  const qualifiedName = `${prefix}${bareName}`;
+  return normalizeSkillName(`${prefix}${bareName}`);
+}
+
+function catalogVariant(skill: SkillDefinition): { key: string; skill: SkillDefinition } {
+  const key = skillCatalogKey(skill);
+  if (skill.plugin === undefined) return { key, skill };
+  const prefix = `${skill.plugin.id}:`;
+  const bareName = skill.name.startsWith(prefix) ? skill.name.slice(prefix.length) : skill.name;
   return {
-    key: normalizeSkillName(qualifiedName),
-    skill: { ...skill, name: qualifiedName },
+    key,
+    skill: { ...skill, name: `${prefix}${bareName}` },
   };
 }
 
@@ -194,33 +267,37 @@ function expandSkillParameters(
   context: SkillExpandContext,
 ): string {
   const tokens = tokenizeArgs(rawArgs);
-  let content = body;
-
-  for (let index = 0; index < (context.argumentNames?.length ?? 0); index++) {
-    const name = context.argumentNames?.[index];
-    if (name === undefined) continue;
-    const escaped = escapeRegExp(name);
-    content = content.replaceAll(
-      new RegExp(`\\$${escaped}(?![\\[\\w])`, 'g'),
-      escapeXmlTags(tokens[index] ?? ''),
-    );
-  }
-
-  content = content
-    .replaceAll(/\$ARGUMENTS\[(\d+)\]/g, (_match, indexText: string) => {
-      const index = Number.parseInt(indexText, 10);
-      return escapeXmlTags(tokens[index] ?? '');
-    })
-    .replaceAll(/\$(\d+)(?!\w)/g, (_match, indexText: string) => {
-      const index = Number.parseInt(indexText, 10);
-      return escapeXmlTags(tokens[index] ?? '');
-    })
-    .replaceAll('$ARGUMENTS', escapeXmlTags(rawArgs));
-
-  const hasArgumentPlaceholder = content !== body;
-  content = content
-    .replaceAll('${KIMI_SKILL_DIR}', context.skillDir)
-    .replaceAll('${KIMI_SESSION_ID}', context.sessionId ?? '');
+  const names = context.argumentNames ?? [];
+  // Every placeholder is matched against the skill body in a single pass and
+  // filled in through a function. Text that came from the arguments is never
+  // scanned again, so `$5`, `$&` or `$ARGUMENTS` inside a value stays as typed.
+  // The alternatives keep the earlier precedence: declared names in order,
+  // then `$ARGUMENTS[n]`, `$n`, `$ARGUMENTS` and the context placeholders.
+  const placeholder = new RegExp(
+    [
+      ...names.map((name, index) => `(?<name${index}>\\$${escapeRegExp(name)}(?![\\[\\w]))`),
+      String.raw`\$ARGUMENTS\[(?<indexed>\d+)\]`,
+      String.raw`\$(?<positional>\d+)(?!\w)`,
+      String.raw`(?<raw>\$ARGUMENTS)`,
+      String.raw`(?<skillDir>\$\{KIMI_SKILL_DIR\})`,
+      String.raw`(?<sessionId>\$\{KIMI_SESSION_ID\})`,
+    ].join('|'),
+    'g',
+  );
+  let hasArgumentPlaceholder = false;
+  const content = body.replaceAll(placeholder, (...match) => {
+    const groups = match.at(-1) as Record<string, string | undefined>;
+    if (groups['skillDir'] !== undefined) return context.skillDir;
+    if (groups['sessionId'] !== undefined) return context.sessionId ?? '';
+    hasArgumentPlaceholder = true;
+    if (groups['raw'] !== undefined) return escapeXmlTags(rawArgs);
+    const indexText = groups['indexed'] ?? groups['positional'];
+    const index =
+      indexText === undefined
+        ? names.findIndex((_name, at) => groups[`name${at}`] !== undefined)
+        : Number.parseInt(indexText, 10);
+    return escapeXmlTags(tokens[index] ?? '');
+  });
 
   if (!hasArgumentPlaceholder && rawArgs.length > 0) {
     return `${content}\n\nARGUMENTS: ${escapeXmlTags(rawArgs)}`;
@@ -268,7 +345,7 @@ function formatFullSkill(skill: SkillDefinition): readonly string[] {
   return [`- ${skill.name}`, `  - Path: ${skill.path}`, `  - Description: ${skill.description}`];
 }
 
-function formatModelSkill(skill: SkillDefinition): readonly string[] {
+export function formatModelSkill(skill: SkillDefinition): readonly string[] {
   const lines = [`- ${skill.name}: ${truncate(skill.description, LISTING_DESC_MAX)}`];
   if (typeof skill.metadata.whenToUse === 'string' && skill.metadata.whenToUse.length > 0) {
     lines.push(`  When to use: ${skill.metadata.whenToUse}`);

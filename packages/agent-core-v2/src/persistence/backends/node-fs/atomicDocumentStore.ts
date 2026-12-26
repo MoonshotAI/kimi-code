@@ -1,9 +1,6 @@
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 
 import { toDisposable, type IDisposable } from '#/_base/di/lifecycle';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-
 import { IFileSystemStorageService, StorageError, StorageErrors } from '#/persistence/interface/storage';
 import {
   IAtomicDocumentStore,
@@ -101,19 +98,3 @@ export class TomlAtomicDocumentStore
     await this.storage.write(scope, key, textEncoder.encode(text), { atomic: true });
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IAtomicDocumentStore,
-  JsonAtomicDocumentStore,
-  ScopeActivation.OnScopeCreated,
-  'storage',
-);
-
-registerScopedService(
-  LifecycleScope.App,
-  IAtomicTomlDocumentStore,
-  TomlAtomicDocumentStore,
-  ScopeActivation.OnScopeCreated,
-  'storage',
-);

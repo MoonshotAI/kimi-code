@@ -1,4 +1,5 @@
 import { execFileSync, execSync, spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { request as httpRequest } from 'node:http';
 import { existsSync, realpathSync } from 'node:fs';
@@ -8,9 +9,10 @@ import { homedir, tmpdir, userInfo } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { PassThrough, type Readable } from 'node:stream';
 import { text } from 'node:stream/consumers';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { crc32, inflateSync } from 'node:zlib';
 
+import { auth, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -45,21 +47,24 @@ import {
 } from '#/fixtures/home';
 import { fakeMcpServer, readMcpCalls, readMcpStarts, writeMcpConfig, type McpServerEntry } from '#/fixtures/mcp';
 import { startFakeMcpHttpServer } from '#/fixtures/mcp-http';
+import { FAKE_MCP_OAUTH_APPROVE } from '#/fixtures/mcp-oauth';
 import { BROKEN_DATA_URLS, dataUrl, mp4Header, ONE_PIXEL_PNG_BASE64, solidPng } from '#/fixtures/media';
 import { installNetworkGuard, isLoopback, tcpTargetOf } from '#/fixtures/network';
 import { createNormalizer, FIXED_TIME, normalize, slashPathOf } from '#/fixtures/normalize';
 import { killProcessTree, nodeShellCommand, readNetworkViolations, TestProcess, type StartTestProcessOptions } from '#/fixtures/process';
 import { childProcessTree, listProcesses, processesLeftBehind, processTree, stopProcesses, trackProcesses, type ProcessEntry } from '#/fixtures/process-tree';
 import { powerShellBrowserStandIn } from '#/fixtures/powershell-browser-stand-in';
+import { programStandIn } from '#/fixtures/program-stand-in';
 import { repoPath } from '#/fixtures/repo';
 import { contentDigest, directoryChanges, snapshotDirectory } from '#/fixtures/snapshot';
 import { systemBrowserEnv } from '#/fixtures/system-browser';
-import { TIMEOUTS } from '#/fixtures/timeouts';
+import { TIMEOUTS, timeoutsFor } from '#/fixtures/timeouts';
 import { deferred, gate, until, waitForEvent } from '#/fixtures/wait';
 import { zipArchive, zipDirectory } from '#/fixtures/zip';
 import { fakeModelConfig } from '#/model/provider-config';
 import { warmModuleGraph } from '#/vitest/global-setup';
 import { useKimiServices } from '#/vitest/index';
+import { useFileWatching } from '#/vitest/preset';
 import { holdTimeout, nextTimeout } from '#/vitest/timers';
 
 const BLOCKED_CONNECTION = `await new Promise((resolve) => {
@@ -105,6 +110,25 @@ async function holdPathDeepIn(home: TestHome): Promise<HeldPath> {
     },
   };
 }
+
+describe('timeoutsFor', () => {
+  it('doubles every limit on Windows and leaves the other platforms alone', () => {
+    expect(timeoutsFor('linux')).toEqual({ wait: 10_000, request: 10_000, frame: 10_000, server: 30_000 });
+    expect(timeoutsFor('darwin')).toEqual(timeoutsFor('linux'));
+    expect(timeoutsFor('win32')).toEqual({ wait: 20_000, request: 20_000, frame: 20_000, server: 60_000 });
+  });
+
+  it('gives Windows the limits of the other platforms when TESTKIT_TIMEOUT_FACTOR is 1', () => {
+    expect(timeoutsFor('win32', '1')).toEqual(timeoutsFor('linux'));
+    expect(timeoutsFor('linux', '1')).toEqual(timeoutsFor('linux'));
+    expect(timeoutsFor('win32', '')).toEqual(timeoutsFor('win32'));
+  });
+
+  it('rejects any other factor, so the switch cannot lengthen a limit', () => {
+    expect(() => timeoutsFor('win32', '3')).toThrow('TESTKIT_TIMEOUT_FACTOR is "3"; set it to 1');
+    expect(() => timeoutsFor('linux', '2')).toThrow('TESTKIT_TIMEOUT_FACTOR is "2"; set it to 1');
+  });
+});
 
 describe('bashPathOf', () => {
   it('spells a Windows path the way Git Bash prints the working directory', () => {
@@ -414,6 +438,7 @@ describe('child process environment', () => {
   });
 
   it('runs the CLI from source unless the built bundle is asked for', () => {
+    onTestFinished(isolateProcessEnv({ set: { [CLI_BUILD_ENV]: undefined } }));
     expect(kimiCliBuild(undefined)).toBe('source');
     expect(kimiCliBuild('')).toBe('source');
     expect(kimiCliBuild('source')).toBe('source');
@@ -430,6 +455,7 @@ describe('child process environment', () => {
   });
 
   it('runs an installed CLI package from outside the repository when its entry is given', async () => {
+    onTestFinished(isolateProcessEnv({ set: { [CLI_BUILD_ENV]: undefined } }));
     const installed = await mkdtemp(join(tmpdir(), 'testkit-installed-cli-'));
     onTestFinished(() => rm(installed, { recursive: true, force: true }));
     const entry = join(installed, 'main.mjs');
@@ -587,8 +613,58 @@ describe('nodeShellCommand', () => {
   });
 });
 
+describe('programStandIn', () => {
+  it('runs the script under the given program name with the arguments, input, output and exit code of the caller', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'program stand-in-'));
+    const program = await programStandIn(directory, 'ssh', `
+      import { readFileSync } from 'node:fs';
+      process.stdout.write(JSON.stringify([process.argv.slice(2), readFileSync(0, 'utf8')]));
+      process.stderr.write('refused');
+      process.exitCode = 7;
+    `);
+    const args = ['-T', "me@example.test's password: ", 'say "hi"', String.raw`C:\\a b\\`, '测'];
+    const result = spawnSync(program, args, { encoding: 'utf8', input: 'typed', windowsHide: true });
+    expect(JSON.parse(result.stdout)).toEqual([args, 'typed']);
+    expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 7, stderr: 'refused' });
+  }, 60_000);
+});
+
 describe('powerShellBrowserStandIn', () => {
-  it.runIf(process.platform === 'win32')('records what an encoded Start-Process would open instead of opening it, and hands every other command to Windows PowerShell', async () => {
+  it.runIf(process.platform === 'win32')('records the address the product opens in the browser', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'browser-stand-in-'));
+    const log = join(directory, 'opened.txt');
+    const source = kimiCliCommand('source');
+    const env = {
+      ...process.env,
+      ...source.env,
+      ...systemBrowserEnv(log),
+      PATH: [await powerShellBrowserStandIn(), process.env['PATH']].join(delimiter),
+    };
+    const url = "http://127.0.0.1:9/device?user_code=TESTKIT-1&note=it's 登录 页";
+    const openUrl = pathToFileURL(repoPath('apps', 'kimi-code', 'src', 'utils', 'open-url.ts')).href;
+    const script = `import { openUrl } from ${JSON.stringify(openUrl)}; openUrl(${JSON.stringify(url)}, (error) => { throw error; });`;
+
+    execFileSync(process.execPath, [...(source.imports ?? []).flatMap((module) => ['--import', module]), '--input-type=module', '--eval', script], { cwd: directory, env, windowsHide: true });
+
+    expect(await readFile(log, 'utf8')).toBe(`${url}\n`);
+  }, 60_000);
+
+  it.runIf(process.platform === 'win32').each([
+    'Start-Process -FilePath $target',
+    'Start-Process -FilePath $env:TESTKIT_UNSET_ADDRESS',
+  ])('refuses a command whose address it cannot tell, and records the command: %s', async (script) => {
+    const powershell = join(await powerShellBrowserStandIn(), 'powershell.exe');
+    const log = join(await mkdtemp(join(tmpdir(), 'browser-stand-in-')), 'opened.txt');
+    const refused = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
+      env: { ...process.env, ...systemBrowserEnv(log) },
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    const problem = `The testkit PowerShell stand-in cannot tell what this command opens: ${script}`;
+    expect({ status: refused.status, stderr: refused.stderr.trim(), log: await readFile(log, 'utf8') }).toEqual({ status: 1, stderr: problem, log: `${problem}\n` });
+  }, 60_000);
+
+  it.runIf(process.platform === 'win32')('records the quoted address of an encoded Start-Process instead of opening it, and hands every other command to Windows PowerShell', async () => {
     const powershell = join(await powerShellBrowserStandIn(), 'powershell.exe');
     const log = join(await mkdtemp(join(tmpdir(), 'browser-stand-in-')), 'opened.txt');
     const env = { ...process.env, ...systemBrowserEnv(log) };
@@ -817,6 +893,40 @@ describe('useIsolatedTestProcess', () => {
     }
   });
 
+  it.each([
+    { failures: 'none', code: 0 },
+    { failures: 'temp', code: 1 },
+    { failures: 'home', code: 1 },
+    { failures: 'both', code: 1 },
+  ])('settles both independent directories and reports $failures cleanup failures', async ({ failures, code }) => {
+    const systemTemp = await mkdtemp(join(tmpdir(), 'cleanup-probe-'));
+    try {
+      const result = await runFixtureFile('cleanup.test.ts', [], {
+        ...process.env, TMPDIR: systemTemp, TMP: systemTemp, TEMP: systemTemp, TEST_CLEANUP_FAILURES: failures,
+      });
+      expect(result.code, result.stderr).toBe(code);
+      const [suite] = result.report.testResults;
+      expect(suite?.assertionResults).toMatchObject([{ status: 'passed' }]);
+      expect(suite?.message?.includes('temp removal failed') ?? false).toBe(failures === 'temp' || failures === 'both');
+      expect(suite?.message?.includes('home removal failed') ?? false).toBe(failures === 'home' || failures === 'both');
+      expect(await readdir(systemTemp)).toEqual([]);
+    } finally {
+      await rm(systemTemp, { recursive: true, force: true });
+    }
+  });
+
+  it('reports undeclared failures, including those emitted during teardown', async () => {
+    const { code, report, stderr } = await runFixtureFile('reported-failures.test.ts');
+    expect(code, stderr).toBe(1);
+    const mismatch = { status: 'failed', failureMessages: [expect.stringContaining('Unexpected or missing operation failures')] };
+    expect(report.testResults[0]?.assertionResults).toMatchObject([
+      mismatch, mismatch, mismatch, mismatch,
+      { status: 'failed', failureMessages: [expect.stringContaining('different error')] },
+      { status: 'passed' },
+      { status: 'passed' },
+    ]);
+  });
+
   it('fails a test that passes only on a retry and keeps a first-attempt pass green', async () => {
     const { code, report, stderr } = await runFixtureFile('retry-guard.test.ts');
     expect(code, stderr).toBe(1);
@@ -846,10 +956,24 @@ describe('useIsolatedTestProcess', () => {
   });
 
   it('keeps product and git settings of the machine out of the test', () => {
-    expect(Object.keys(process.env).filter((key) => key.startsWith('KIMI_') && !(key in TEST_ENV_DEFAULTS))).toEqual([]);
+    expect(Object.keys(process.env).filter((key) => key.startsWith('KIMI_') && !(key in TEST_ENV_DEFAULTS))).toEqual(process.platform === 'darwin' ? ['KIMI_CODE_WATCH'] : []);
     expect(process.env['KIMI_CODE_HOME']).toBeUndefined();
     expect(process.env['GIT_CONFIG_NOSYSTEM']).toBe('1');
     for (const [key, value] of Object.entries(TEST_ENV_DEFAULTS)) expect(process.env[key]).toBe(value);
+  });
+});
+
+describe('file watching', () => {
+  it('is off by default on macOS only', () => {
+    expect(process.env['KIMI_CODE_WATCH']).toBe(process.platform === 'darwin' ? '0' : undefined);
+  });
+
+  describe('with useFileWatching', () => {
+    useFileWatching();
+
+    it.each(['first', 'second'])('is on for the %s test', () => {
+      expect(process.env['KIMI_CODE_WATCH']).toBeUndefined();
+    });
   });
 });
 
@@ -1751,6 +1875,20 @@ describe('fake MCP server', () => {
     }
   });
 
+  it('hands out tools/list in pages and refuses a cursor it never issued', async () => {
+    const client = await connectStdio(fakeMcpServer('paged', { tools: [{ name: 'search' }, { name: 'read' }, { name: 'write' }], toolsPerPage: 2 }));
+    try {
+      const first = await client.listTools();
+      expect(first.tools.map((tool) => tool.name)).toEqual(['search', 'read']);
+      const second = await client.listTools({ cursor: first.nextCursor });
+      expect(second.tools.map((tool) => tool.name)).toEqual(['write']);
+      expect(second.nextCursor).toBeUndefined();
+      await expect(client.listTools({ cursor: 'made-up' })).rejects.toThrow('Unknown cursor made-up');
+    } finally {
+      await client.close();
+    }
+  });
+
   it('serves every streamable HTTP client its own session and announces tool changes to each', async () => {
     const server = await startFakeMcpHttpServer({ tools: [{ name: 'echo', reply: { text: { argument: 'text' } } }] });
     const clients = [await connectHttp(server.url), await connectHttp(server.url)];
@@ -1819,7 +1957,144 @@ describe('fake MCP server', () => {
       await server.close();
     }
   });
+
+  it('asks for OAuth the way a real MCP server does and serves its tools only with the token issued after the user approves', async () => {
+    const server = await startFakeMcpHttpServer({ name: 'tracker', tools: [{ name: 'ping', reply: 'pong' }], oauth: true });
+    try {
+      const refused = await fetch(server.url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' });
+      expect(refused.status).toBe(401);
+      expect(refused.headers.get('www-authenticate')).toBe(`Bearer error="invalid_token", resource_metadata="${server.origin}/.well-known/oauth-protected-resource/mcp"`);
+
+      const client = memoryOAuthClient('http://127.0.0.1:9/callback');
+      expect(await auth(client.provider, { serverUrl: server.url })).toBe('REDIRECT');
+      const page = await fetch(client.authorizationUrl());
+      const html = await page.text();
+      expect(html).toContain('<title>Authorize tracker</title>');
+      expect(html).toContain(`<button type="submit">${FAKE_MCP_OAUTH_APPROVE}</button>`);
+      const approval = await fetch(new URL(/action="([^"]+)"/.exec(html)![1]!, server.origin), { method: 'POST', body: new URLSearchParams({ request: /name="request" value="([^"]+)"/.exec(html)![1]! }), redirect: 'manual' });
+      expect(approval.status).toBe(302);
+      const callback = new URL(approval.headers.get('location')!);
+      expect(`${callback.origin}${callback.pathname}`).toBe('http://127.0.0.1:9/callback');
+      expect(callback.searchParams.get('state')).toBe(client.provider.state?.());
+      const code = callback.searchParams.get('code')!;
+
+      const wrongVerifier = await fetch(`${server.origin}/oauth/token`, { method: 'POST', body: new URLSearchParams({ grant_type: 'authorization_code', code, code_verifier: 'not-the-verifier', client_id: client.clientId(), redirect_uri: 'http://127.0.0.1:9/callback' }) });
+      expect(wrongVerifier.status).toBe(400);
+      expect(await auth(client.provider, { serverUrl: server.url, authorizationCode: code })).toBe('AUTHORIZED');
+      await expect(auth(client.provider, { serverUrl: server.url, authorizationCode: code })).rejects.toThrow(/already used/);
+      expect(server.oauth).toMatchObject({ registrations: 1, approvals: 1 });
+      expect(server.oauth?.issuedTokens).toEqual([client.accessToken()]);
+
+      await expect(connectHttp(server.url, 'made-up-token')).rejects.toMatchObject({ code: 401 });
+      const connected = await connectHttp(server.url, client.accessToken());
+      try {
+        expect(await connected.callTool({ name: 'ping', arguments: {} })).toEqual({ content: [{ type: 'text', text: 'pong' }] });
+      } finally {
+        await connected.close();
+      }
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('refuses an authorization request from an unregistered client or for an unregistered redirect URI', async () => {
+    const server = await startFakeMcpHttpServer({ tools: [], oauth: true });
+    try {
+      const unknown = await fetch(`${server.origin}/oauth/authorize?response_type=code&client_id=nobody&redirect_uri=http%3A%2F%2F127.0.0.1%3A9%2Fcallback&code_challenge=x&code_challenge_method=S256`);
+      expect(unknown.status).toBe(400);
+      expect(await unknown.text()).toContain('unknown client_id');
+      const registered = (await (await fetch(`${server.origin}/oauth/register`, { method: 'POST', body: JSON.stringify({ redirect_uris: ['http://127.0.0.1:9/callback'] }) })).json()) as { client_id: string };
+      const elsewhere = await fetch(`${server.origin}/oauth/authorize?response_type=code&client_id=${registered.client_id}&redirect_uri=http%3A%2F%2F127.0.0.1%3A8%2Fcallback&code_challenge=x&code_challenge_method=S256`);
+      expect(elsewhere.status).toBe(400);
+      expect(await elsewhere.text()).toContain('was not registered');
+      await expect(startFakeMcpHttpServer({ tools: [], oauth: true, bearerToken: 'fixed' })).rejects.toThrow(/either a fixed bearerToken or oauth/);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('refuses requests that leave out the resource indicator or carry a malformed PKCE verifier, as the MCP authorization spec requires', async () => {
+    const server = await startFakeMcpHttpServer({ tools: [], oauth: true });
+    const redirectUri = 'http://127.0.0.1:9/callback';
+    try {
+      const { client_id: clientId } = (await (await fetch(`${server.origin}/oauth/register`, { method: 'POST', body: JSON.stringify({ redirect_uris: [redirectUri] }) })).json()) as { client_id: string };
+      const challengeOf = (verifier: string) => createHash('sha256').update(verifier).digest('base64url');
+      const authorize = (query: Record<string, string>) =>
+        fetch(`${server.origin}/oauth/authorize?${new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: redirectUri, code_challenge_method: 'S256', ...query }).toString()}`);
+      const codeFor = async (challenge: string) => {
+        const html = await (await authorize({ code_challenge: challenge, resource: server.url })).text();
+        const approval = await fetch(`${server.origin}/oauth/approve`, { method: 'POST', body: new URLSearchParams({ request: /name="request" value="([^"]+)"/.exec(html)![1]! }), redirect: 'manual' });
+        return new URL(approval.headers.get('location')!).searchParams.get('code')!;
+      };
+      const exchange = (form: Record<string, string>) => fetch(`${server.origin}/oauth/token`, { method: 'POST', body: new URLSearchParams({ grant_type: 'authorization_code', client_id: clientId, redirect_uri: redirectUri, ...form }) });
+      const verifier = 'a'.repeat(43);
+
+      const withoutResource = await authorize({ code_challenge: challengeOf(verifier) });
+      expect(withoutResource.status).toBe(400);
+      expect(await withoutResource.text()).toContain('resource');
+      const otherResource = await authorize({ code_challenge: challengeOf(verifier), resource: `${server.origin}/other` });
+      expect(otherResource.status).toBe(400);
+      const malformedChallenge = await authorize({ code_challenge: 'x', resource: server.url });
+      expect(malformedChallenge.status).toBe(400);
+      expect(await malformedChallenge.text()).toContain('code_challenge');
+
+      const missingVerifier = await exchange({ code: await codeFor(challengeOf('')), resource: server.url });
+      expect(missingVerifier.status).toBe(400);
+      const shortVerifier = await exchange({ code: await codeFor(challengeOf('abc')), code_verifier: 'abc', resource: server.url });
+      expect(shortVerifier.status).toBe(400);
+      expect(await shortVerifier.json()).toMatchObject({ error: 'invalid_grant' });
+      const tokenWithoutResource = await exchange({ code: await codeFor(challengeOf(verifier)), code_verifier: verifier });
+      expect(tokenWithoutResource.status).toBe(400);
+      expect(await exchange({ code: await codeFor(challengeOf(verifier)), code_verifier: verifier, resource: server.url })).toMatchObject({ status: 200 });
+      expect(server.oauth?.issuedTokens).toHaveLength(1);
+    } finally {
+      await server.close();
+    }
+  });
 });
+
+interface MemoryOAuthClient {
+  readonly provider: OAuthClientProvider;
+  authorizationUrl(): URL;
+  clientId(): string;
+  accessToken(): string;
+}
+
+function memoryOAuthClient(redirectUrl: string): MemoryOAuthClient {
+  let client: Awaited<ReturnType<OAuthClientProvider['clientInformation']>>;
+  let tokens: Awaited<ReturnType<OAuthClientProvider['tokens']>>;
+  let verifier = '';
+  let authorizationUrl: URL | undefined;
+  const state = 'state-from-the-client';
+  return {
+    provider: {
+      redirectUrl,
+      clientMetadata: { redirect_uris: [redirectUrl], token_endpoint_auth_method: 'none', grant_types: ['authorization_code'], response_types: ['code'], client_name: 'Testkit' },
+      state: () => state,
+      clientInformation: () => client,
+      saveClientInformation: (information) => {
+        client = information;
+      },
+      tokens: () => tokens,
+      saveTokens: (saved) => {
+        tokens = saved;
+      },
+      redirectToAuthorization: (url) => {
+        authorizationUrl = url;
+      },
+      saveCodeVerifier: (saved) => {
+        verifier = saved;
+      },
+      codeVerifier: () => verifier,
+    },
+    authorizationUrl: () => {
+      if (authorizationUrl === undefined) throw new Error('The client was never sent to the authorization page.');
+      return authorizationUrl;
+    },
+    clientId: () => client?.client_id ?? '',
+    accessToken: () => tokens?.access_token ?? '',
+  };
+}
 
 function stdioParams(entry: McpServerEntry): { command: string; args: string[] } {
   return { command: entry.command, args: [...entry.args] };
@@ -1846,7 +2121,7 @@ function closed(client: Client): Promise<void> {
 
 interface FixtureRun {
   readonly code: number | null;
-  readonly report: { testResults: { assertionResults: { status: string; failureMessages: string[] }[] }[] };
+  readonly report: { testResults: { message?: string; assertionResults: { status: string; failureMessages: string[] }[] }[] };
   readonly stderr: string;
 }
 

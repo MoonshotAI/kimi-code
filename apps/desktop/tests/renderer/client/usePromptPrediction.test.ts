@@ -1,0 +1,67 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { ConversationTurnHeader } from '../../../src/renderer/core/conversation';
+import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
+import { usePromptPrediction } from '../../../src/renderer/client/composables/usePromptPrediction';
+import { configStore } from '../../../src/renderer/client/stores/config';
+import { useSessionModes } from '../../../src/renderer/client/composables/useSessionModes';
+import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
+import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
+
+const SID = 's1';
+const predictNextPrompt = vi.fn(async () => 'next step');
+
+function completedTurn(ordinal: number): ConversationTurnHeader {
+  return {
+    turn_id: `t${ordinal}`,
+    ordinal,
+    kind: 'agent',
+    status: 'ended',
+    outcome: 'completed',
+    started_at: new Date(Date.now() - 1000).toISOString(),
+    ended_at: new Date().toISOString(),
+    steps: [],
+  };
+}
+
+let stopObserving: (() => void) | undefined;
+
+beforeEach(() => {
+  vi.stubGlobal('document', { visibilityState: 'visible', hasFocus: () => true });
+  initClientApi(createFakeKimiWebApi({ predictNextPrompt }));
+  configStore().experimentalFlags = { prompt_prediction: true };
+  sessionsStore().setActiveSessionId(SID);
+});
+
+afterEach(() => {
+  stopObserving?.();
+  stopObserving = undefined;
+  const { handlePredictionTurnsRemoved } = usePromptPrediction();
+  handlePredictionTurnsRemoved(SID, ['t0']);
+  useSessionModes().setPlanMode(false);
+  configStore().experimentalFlags = {};
+  sessionsStore().setActiveSessionId(undefined);
+  resetClientApi();
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
+
+describe('usePromptPrediction', () => {
+  it('returns one shared instance', () => {
+    expect(usePromptPrediction()).toBe(usePromptPrediction());
+  });
+
+  it('predicts the next prompt after a completed turn in the open chat and hides it in plan mode', async () => {
+    const { promptPrediction, promptPredictionHasTurn, reducePredictionTurnEnded, observePromptPrediction } = usePromptPrediction();
+    stopObserving = observePromptPrediction();
+
+    reducePredictionTurnEnded(SID, completedTurn(0));
+
+    await vi.waitFor(() => expect(promptPrediction.value?.text).toBe('next step'));
+    expect(predictNextPrompt).toHaveBeenCalledWith(SID, { predictionId: expect.any(String), expectedTurnId: 0 });
+    expect(promptPredictionHasTurn.value).toBe(true);
+
+    useSessionModes().setPlanMode(true);
+    expect(promptPrediction.value).toBeNull();
+  });
+});

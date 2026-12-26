@@ -1,15 +1,20 @@
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import type { BrowserContext, Page } from '@playwright/test';
 
-import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges } from '../support/verbs';
+import type { DriverEvidence } from '../support/record-data';
+import type { ApprovalExpectation, ApproveOptions, ChangesBaseAnswer, ChangesCommentLines, ChangesCommentPlace, ChangesFreshness, ChangesScope, ChangesWidth, ClickBeforeTyping, Control, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalControl, GoalState, InstallPluginOptions, KimiAccount, PermissionMode, PictureColor, PlanModeState, ProviderEdit, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SessionListView, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, TakeOverAnswer, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges, WorktreeRecovery } from '../support/verbs';
+import { REPLAY_TYPES, TRACE, type Recording } from '../support/replay';
+import type { NoticeWindow } from './notices';
+import type { PageObserver } from './page-observer';
 import { RendererSurface, WELCOME_DIALOG, type MenuPage } from './renderer';
 
 const TRUST_DIALOG = 'Trust this project';
 
 const OFFLINE_RULES = 'MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1';
+export const SERVER_TOKEN_DIALOG = 'Server token required';
 export const OFFLINE_NAMES = `--host-resolver-rules=${OFFLINE_RULES}`;
 export const LAN_HOSTNAME = 'kimi-host.test';
 export const OFFLINE_NAMES_WITH_LAN_HOST = [`--host-resolver-rules=MAP ${LAN_HOSTNAME} 127.0.0.1, ${OFFLINE_RULES}`, '--proxy-server=direct://'];
@@ -32,26 +37,41 @@ function reachesBeyondThisMachine(url: string, localHosts: ReadonlySet<string>):
   return !LOCAL_SCHEMES.has(target.protocol) && !localHosts.has(target.hostname);
 }
 
+function pageName(url: string): string {
+  const path = URL.canParse(url) ? new URL(url).pathname : '';
+  const last = path.split('/').findLast((part) => part !== '');
+  return last === undefined ? 'page' : last.replace(/\.html$/, '').replaceAll(/[^\w.-]+/g, '_');
+}
+
 export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   protected readonly beyond: string[] = [];
   protected readonly trace: string;
   protected readonly context: BrowserContext;
   private readonly pageErrors: string[] = [];
   private readonly name: string;
+  private readonly root: string;
+  private readonly launch: number;
   private tracing = false;
+  private traceStartedAt: number | undefined;
+  private grouped = false;
   private traceProblem: string | undefined;
+  private readonly opened: { readonly page: Page; readonly startedAt: number }[] = [];
   private renderer: RendererSurface | undefined;
   private page: Page | undefined;
   private lastPage = 'The page never became ready.';
   private readonly signInAccount: KimiAccount | undefined;
   private readonly localHosts: ReadonlySet<string>;
+  private readonly picture: PageObserver | undefined;
   private unfinishedSetup: (() => Promise<void>) | undefined;
 
-  protected constructor(context: BrowserContext, root: string, name: string, launch: number, account: KimiAccount | undefined, localHosts = LOOPBACK_HOSTS) {
+  protected constructor(context: BrowserContext, root: string, name: string, launch: number, account: KimiAccount | undefined, localHosts = LOOPBACK_HOSTS, picture?: PageObserver) {
     this.context = context;
     this.name = name;
+    this.root = root;
+    this.launch = launch;
     this.signInAccount = account;
     this.localHosts = localHosts;
+    this.picture = picture;
     this.trace = join(root, `${name}-${launch}-trace.zip`);
     context.on('request', (request) => {
       if (reachesBeyondThisMachine(request.url(), this.localHosts)) this.beyond.push(`${request.method()} ${request.url()}`);
@@ -61,9 +81,13 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
       this.pageErrors.push(error.stack ?? error.message);
     });
     context.on('page', (page) => {
+      this.opened.push({ page, startedAt: performance.now() });
       this.watchSockets(page);
     });
-    for (const page of context.pages()) this.watchSockets(page);
+    for (const page of context.pages()) {
+      this.opened.push({ page, startedAt: performance.now() });
+      this.watchSockets(page);
+    }
   }
 
   abstract close(): Promise<void>;
@@ -86,6 +110,14 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   protected abstract leaveSignInPage(url: string): Promise<void>;
 
+  protected abstract titleInBrowser(url: string): Promise<string>;
+
+  protected abstract approveInBrowser(url: string): Promise<void>;
+
+  protected abstract closeInBrowser(url: string): Promise<void>;
+
+  private readonly answeredInBrowser = new Set<string>();
+
   async signIn(ending: SignInEnding = 'signed-in'): Promise<void> {
     await this.window().signIn(ending);
     if (ending !== 'signed-in') return;
@@ -106,16 +138,56 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().rateReply(reply, rating, feedback);
   }
 
+  quoteReply(word: string, text: string): Promise<void> {
+    return this.window().quoteReply(word, text);
+  }
+
+  commentOnReply(word: string, comment: string): Promise<void> {
+    return this.window().commentOnReply(word, comment);
+  }
+
+  cancelBusySend(): Promise<void> {
+    return this.window().cancelBusySend();
+  }
+
+  editPastedText(original: string, edited: string, preview: string): Promise<void> {
+    return this.window().editPastedText(original, edited, preview);
+  }
+
+  pasteSessionLink(title: string, text: string): Promise<void> {
+    return this.window().pasteSessionLink(title, text);
+  }
+
+  followSessionLink(title: string): Promise<void> {
+    return this.window().followSessionLink(title);
+  }
+
   send(text: string): Promise<void> {
     return this.window().send(text);
   }
 
-  queue(text: string): Promise<void> {
-    return this.window().queue(text);
+  queue(text: string, evidence?: DriverEvidence): Promise<void> {
+    return this.window().queue(text, evidence);
+  }
+
+  sendSkillWithGoalArmed(name: string, args?: string): Promise<void> {
+    return this.window().sendSkillWithGoalArmed(name, args);
+  }
+
+  queueRefused(command: string, notice: string): Promise<void> {
+    return this.window().queueRefused(command, notice);
+  }
+
+  queueSkill(name: string, args?: string, entry?: 'picked' | 'typed', file?: string): Promise<void> {
+    return this.window().queueSkill(name, args, entry, file);
   }
 
   steer(text: string): Promise<void> {
     return this.window().steer(text);
+  }
+
+  steerOffline(text: string, attachment?: string): Promise<void> {
+    return this.window().steerOffline(text, attachment);
   }
 
   approve(options?: ApproveOptions): Promise<void> {
@@ -146,12 +218,20 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().rejectPlanAndExit();
   }
 
-  expectPlanReview(text: string): Promise<void> {
-    return this.window().expectPlanReview(text);
+  expectPlanReview(text: string, control?: Control<readonly string[]>): Promise<void> {
+    return this.window().expectPlanReview(text, control);
   }
 
   answer(option: string): Promise<void> {
     return this.window().answer(option);
+  }
+
+  answerSeveral(options: readonly string[]): Promise<void> {
+    return this.window().answerSeveral(options);
+  }
+
+  answerEach(options: readonly string[]): Promise<void> {
+    return this.window().answerEach(options);
   }
 
   answerOther(text: string): Promise<void> {
@@ -170,6 +250,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().switchModel(name);
   }
 
+  editGlobalInstructions(previous: string, draft: string, action: 'save' | 'discard'): Promise<void> {
+    return this.window().editGlobalInstructions(previous, draft, action);
+  }
+
   setSubagentModel(name: string): Promise<void> {
     return this.window().setSubagentModel(name);
   }
@@ -178,8 +262,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().setThinkingEffort(effort);
   }
 
-  installPlugin(name: string): Promise<void> {
-    return this.window().installPlugin(name);
+  installPlugin(name: string, options?: InstallPluginOptions): Promise<void> {
+    return this.window().installPlugin(name, options);
   }
 
   setPluginEnabled(name: string, enabled: boolean): Promise<void> {
@@ -190,8 +274,21 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().uninstallPlugin(name);
   }
 
-  stop(): Promise<void> {
-    return this.window().stop();
+  authorizeMcp(server: string): Promise<void> {
+    return this.window().authorizeMcp(server);
+  }
+
+  closeAuthorizationPage(app: string): Promise<void> {
+    return this.window().closeAuthorizationPage(app);
+  }
+
+  connectPluginApp(plugin: string, app: string): Promise<void> {
+    return this.window().connectPluginApp(plugin, app);
+  }
+
+  stop(evidence?: DriverEvidence): Promise<void> {
+    if (this.page !== undefined) this.picture?.withdrawing(this.page, 'stop');
+    return this.window().stop(evidence);
   }
 
   waitIdle(): Promise<void> {
@@ -202,8 +299,12 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().expectTool(expectation);
   }
 
-  expectReply(text: string): Promise<void> {
-    return this.window().expectReply(text);
+  expectReply(text: string, evidence?: DriverEvidence): Promise<void> {
+    return this.window().expectReply(text, evidence);
+  }
+
+  expectReplyPicture(alt: string, color: PictureColor): Promise<void> {
+    return this.window().expectReplyPicture(alt, color);
   }
 
   expectError(text: string): Promise<void> {
@@ -218,48 +319,53 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().continue();
   }
 
-  expectTranscript(text: string): Promise<void> {
-    return this.window().expectTranscript(text);
+  expectTranscript(...args: Parameters<RendererSurface['expectTranscript']>): Promise<void> {
+    return this.window().expectTranscript(...args);
   }
 
   expectNotice(text: string): Promise<void> {
     return this.window().expectNotice(text);
   }
 
-  undo(): Promise<void> {
-    return this.window().undo();
+  undo(prompt?: string): Promise<void> {
+    if (this.page !== undefined) this.picture?.withdrawing(this.page, 'undo');
+    return this.window().undo(prompt);
   }
 
   steerQueued(): Promise<void> {
     return this.window().steerQueued();
   }
 
+  expectQueued(text: string): Promise<void> {
+    return this.window().expectQueued(text);
+  }
+
   background(): Promise<void> {
     return this.window().background();
   }
 
-  expectTask(expectation: TaskExpectation): Promise<void> {
-    return this.window().expectTask(expectation);
+  expectTask(expectation: TaskExpectation, control?: Control<readonly string[]>): Promise<void> {
+    return this.window().expectTask(expectation, control);
   }
 
   openTask(description: string): Promise<void> {
     return this.window().openTask(description);
   }
 
-  expectTaskPanel(expectation: TaskPanelExpectation): Promise<void> {
-    return this.window().expectTaskPanel(expectation);
+  expectTaskPanel(expectation: TaskPanelExpectation, control?: Control<readonly string[]>): Promise<void> {
+    return this.window().expectTaskPanel(expectation, control);
   }
 
-  expectSubagents(agents: readonly SubagentExpectation[]): Promise<void> {
-    return this.window().expectSubagents(agents);
+  expectSubagents(agents: readonly SubagentExpectation[], control?: Control<readonly SubagentExpectation[]>): Promise<void> {
+    return this.window().expectSubagents(agents, control);
   }
 
-  expectSubagentConversation(description: string, conversation: SubagentConversation): Promise<void> {
-    return this.window().expectSubagentConversation(description, conversation);
+  expectSubagentConversation(description: string, conversation: SubagentConversation, control?: Control<readonly string[]>): Promise<void> {
+    return this.window().expectSubagentConversation(description, conversation, control);
   }
 
-  expectTodos(todos: readonly TodoItem[]): Promise<void> {
-    return this.window().expectTodos(todos);
+  expectTodos(todos: readonly TodoItem[], control?: Control<readonly TodoItem[]>): Promise<void> {
+    return this.window().expectTodos(todos, control);
   }
 
   stopTask(description: string): Promise<void> {
@@ -286,6 +392,22 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().newSession();
   }
 
+  sendToBlockedWorktree(text: string): Promise<void> {
+    return this.window().sendToBlockedWorktree(text);
+  }
+
+  expectWorktreeWrite(checkout: string, file: string): Promise<void> {
+    return this.window().expectWorktreeWrite(checkout, file);
+  }
+
+  resolveWorktreeFailure(choice: WorktreeRecovery): Promise<void> {
+    return this.window().resolveWorktreeFailure(choice);
+  }
+
+  refreshWorktrees(sizesMB: Readonly<Record<string, number>>, totalMB: number, open?: string): Promise<void> {
+    return this.window().refreshWorktrees(sizesMB, totalMB, open);
+  }
+
   newWorktreeSession(): Promise<void> {
     return this.window().newWorktreeSession();
   }
@@ -296,6 +418,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   fork(): Promise<void> {
     return this.window().fork();
+  }
+
+  forkAfter(reply: string): Promise<void> {
+    return this.window().forkAfter(reply);
   }
 
   deleteSession(title: string): Promise<void> {
@@ -310,8 +436,12 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().restoreSession(title);
   }
 
-  expectSessions(titles: readonly string[]): Promise<void> {
-    return this.window().expectSessions(titles);
+  expectSessions(titles: readonly string[], control?: Control<readonly string[]>): Promise<void> {
+    return this.window().expectSessions(titles, control);
+  }
+
+  expectSessionTarget(reply: string, sessionId: string, replyId?: string): Promise<void> {
+    return this.window().expectSessionTarget(reply, sessionId, replyId);
   }
 
   expectSessionBadge(title: string, badge: SessionBadge): Promise<void> {
@@ -320,6 +450,150 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   removeWorkspace(): Promise<void> {
     return this.window().removeWorkspace();
+  }
+
+  renameProject(from: string, to: string): Promise<void> {
+    return this.window().renameProject(from, to);
+  }
+
+  setProjectPinned(name: string, pinned: boolean): Promise<void> {
+    return this.window().setProjectPinned(name, pinned);
+  }
+
+  importProjectDirectory(directory: string): Promise<void> {
+    return this.window().importProjectDirectory(directory);
+  }
+
+  newSessionByKey(): Promise<void> {
+    return this.window().newSessionByKey();
+  }
+
+  switchSessionByKey(direction: 'previous' | 'next', title: string): Promise<void> {
+    return this.window().switchSessionByKey(direction, title);
+  }
+
+  renameListedSession(from: string, to: string): Promise<void> {
+    return this.window().renameListedSession(from, to);
+  }
+
+  setSessionListView(view: SessionListView): Promise<void> {
+    return this.window().setSessionListView(view);
+  }
+
+  expectSessionListView(view: SessionListView): Promise<void> {
+    return this.window().expectSessionListView(view);
+  }
+
+  foldProject(name: string): Promise<void> {
+    return this.window().foldProject(name);
+  }
+
+  expectProjectFolded(name: string, folded: boolean): Promise<void> {
+    return this.window().expectProjectFolded(name, folded);
+  }
+
+  dragPinnedSession(title: string, place: 'above' | 'below', other: string): Promise<void> {
+    return this.window().dragPinnedSession(title, place, other);
+  }
+
+  expectPinnedOrder(titles: readonly string[]): Promise<void> {
+    return this.window().expectPinnedOrder(titles);
+  }
+
+  switchPanelTab(title: string, line: string): Promise<void> {
+    return this.window().switchPanelTab(title, line);
+  }
+
+  closePanelTab(title: string): Promise<void> {
+    return this.window().closePanelTab(title);
+  }
+
+  expectPanelTabs(titles: readonly string[], active?: string): Promise<void> {
+    return this.window().expectPanelTabs(titles, active);
+  }
+
+  expectOpenFile(line: string): Promise<void> {
+    return this.window().expectOpenFile(line);
+  }
+
+  expandPanel(): Promise<void> {
+    return this.window().expandPanel();
+  }
+
+  restorePanelByKey(): Promise<void> {
+    return this.window().restorePanelByKey();
+  }
+
+  searchTreeFile(query: string, path: string, line: string): Promise<void> {
+    return this.window().searchTreeFile(query, path, line);
+  }
+
+  findInConversation(query: string, matches: readonly string[]): Promise<void> {
+    return this.window().findInConversation(query, matches);
+  }
+
+  newProject(folder: string, ...more: readonly string[]): Promise<void> {
+    return this.window().newProject(folder, ...more);
+  }
+
+  chooseDraftProject(project: string): Promise<void> {
+    return this.window().chooseDraftProject(project);
+  }
+
+  newSessionIn(project: string): Promise<void> {
+    return this.window().newSessionIn(project);
+  }
+
+  showMoreSessions(project: string): Promise<void> {
+    return this.window().showMoreSessions(project);
+  }
+
+  approveByKey(options?: ApproveOptions): Promise<void> {
+    return this.window().approveByKey(options);
+  }
+
+  rejectByKey(): Promise<void> {
+    return this.window().rejectByKey();
+  }
+
+  stopByKey(): Promise<void> {
+    return this.window().stopByKey();
+  }
+
+  answerByKey(options: readonly string[]): Promise<void> {
+    return this.window().answerByKey(options);
+  }
+
+  dropFile(path: string, text: string): Promise<void> {
+    return this.window().dropFile(path, text);
+  }
+
+  submitPastes(text: string, times: number): Promise<void> {
+    return this.window().submitPastes(text, times);
+  }
+
+  resendFewerPastes(kept: number): Promise<void> {
+    return this.window().resendFewerPastes(kept);
+  }
+
+  openLinkedFile(link: string, line: string): Promise<void> {
+    return this.window().openLinkedFile(link, line);
+  }
+
+  openSentAttachment(name: string, line: string): Promise<void> {
+    return this.window().openSentAttachment(name, line);
+  }
+
+  previewTreeFile(path: string, line: string, switchTo?: string): Promise<void> {
+    return this.window().previewTreeFile(path, line, switchTo);
+  }
+
+  reopenFilesPanel(line: string): Promise<void> {
+    return this.window().reopenFilesPanel(line);
+  }
+
+  sendTreeFile(path: string, text: string): Promise<void> {
+    return this.window().sendTreeFile(path, text);
   }
 
   addWorkspace(): Promise<void> {
@@ -338,32 +612,88 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().expectComposerLayout();
   }
 
-  expectTurnChanges(files: TurnChanges): Promise<void> {
-    return this.window().expectTurnChanges(files);
+  expectTurnChanges(files: TurnChanges, control?: Control<TurnChanges>): Promise<void> {
+    return this.window().expectTurnChanges(files, control);
   }
 
-  expectGitChanges(files: GitChanges): Promise<void> {
-    return this.window().expectGitChanges(files);
+  expectGitChanges(files: GitChanges, control?: Control<GitChanges>): Promise<void> {
+    return this.window().expectGitChanges(files, control);
   }
 
-  compact(): Promise<void> {
-    return this.window().compact();
+  selectChangesScope(scope: ChangesScope): Promise<void> {
+    return this.window().selectChangesScope(scope);
+  }
+
+  expandUnchangedLines(path: string, lines: readonly string[]): Promise<void> {
+    return this.window().expandUnchangedLines(path, lines);
+  }
+
+  expectUnchangedLines(path: string, lines: readonly string[]): Promise<void> {
+    return this.window().expectUnchangedLines(path, lines);
+  }
+
+  startChangesComment(path: string, lines: ChangesCommentLines, text: string): Promise<void> {
+    return this.window().startChangesComment(path, lines, text);
+  }
+
+  sendChangesComment(message: string, before?: ClickBeforeTyping): Promise<void> {
+    return this.window().sendChangesComment(message, before);
+  }
+
+  compareChangesWith(ref: string, answer: ChangesBaseAnswer): Promise<void> {
+    return this.window().compareChangesWith(ref, answer);
+  }
+
+  expectChangesKeptAcrossTabs(path: string): Promise<void> {
+    return this.window().expectChangesKeptAcrossTabs(path);
+  }
+
+  expectChangesComment(text: string, place: ChangesCommentPlace): Promise<void> {
+    return this.window().expectChangesComment(text, place);
+  }
+
+  refreshChanges(outcome: ChangesFreshness): Promise<void> {
+    return this.window().refreshChanges(outcome);
+  }
+
+  expectChangesFreshness(state: ChangesFreshness): Promise<void> {
+    return this.window().expectChangesFreshness(state);
+  }
+
+  expectCommitButtonsBesideTree(subject: string): Promise<void> {
+    return this.window().expectCommitButtonsBesideTree(subject);
+  }
+
+  expectChangesLayout(width: ChangesWidth): Promise<void> {
+    return this.window().expectChangesLayout(width);
+  }
+
+  startCompaction(): Promise<void> {
+    return this.window().startCompaction();
+  }
+
+  compact(instruction?: string): Promise<void> {
+    return this.window().compact(instruction);
   }
 
   openSession(title: string): Promise<void> {
     return this.window().openSession(title);
   }
 
-  searchSession(query: string, title: string): Promise<void> {
-    return this.window().searchSession(query, title);
+  openBrokenSession(title: string, problem: string): Promise<void> {
+    return this.window().openBrokenSession(title, problem);
+  }
+
+  searchSession(query: string, title: string, open?: 'click' | 'keyboard', firstPrompt?: string): Promise<void> {
+    return this.window().searchSession(query, title, open, firstPrompt);
   }
 
   reload(): Promise<void> {
     return this.window().reload();
   }
 
-  useSkill(name: string): Promise<void> {
-    return this.window().useSkill(name);
+  useSkill(name: string, args?: string): Promise<void> {
+    return this.window().useSkill(name, args);
   }
 
   mention(path: string, text: string): Promise<void> {
@@ -386,16 +716,24 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().setPlanMode(state);
   }
 
+  setSwarmMode(state: SwarmModeState): Promise<void> {
+    return this.window().setSwarmMode(state);
+  }
+
+  expectSwarm(description: string, members: readonly SwarmMemberStatus[]): Promise<void> {
+    return this.window().expectSwarm(description, members);
+  }
+
   btw(question: string, reply: string): Promise<void> {
     return this.window().btw(question, reply);
   }
 
-  startGoal(objective: string): Promise<void> {
-    return this.window().startGoal(objective);
+  startGoal(objective: string, by?: GoalControl): Promise<void> {
+    return this.window().startGoal(objective, by);
   }
 
-  controlGoal(action: GoalAction): Promise<void> {
-    return this.window().controlGoal(action);
+  controlGoal(action: GoalAction, by?: GoalControl): Promise<void> {
+    return this.window().controlGoal(action, by);
   }
 
   expectGoal(state: GoalState): Promise<void> {
@@ -406,6 +744,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().addProvider(provider);
   }
 
+  editProvider(name: string, change: ProviderEdit): Promise<void> {
+    return this.window().editProvider(name, change);
+  }
+
   deleteProvider(name: string): Promise<void> {
     return this.window().deleteProvider(name);
   }
@@ -414,9 +756,45 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().sendWithoutModel(text);
   }
 
+  sendWithoutSignIn(text: string): Promise<void> {
+    return this.window().sendWithoutSignIn(text);
+  }
+
+  sendWithoutProject(text: string): Promise<void> {
+    return this.window().sendWithoutProject(text);
+  }
+
+  sendWhileInUse(text: string, holder: string): Promise<void> {
+    return this.window().sendWhileInUse(text, holder);
+  }
+
+  retrySend(): Promise<void> {
+    return this.window().retrySend();
+  }
+
+  retryStillInUse(): Promise<void> {
+    return this.window().retryStillInUse();
+  }
+
+  takeOver(answer?: TakeOverAnswer): Promise<void> {
+    return this.window().takeOver(answer);
+  }
+
+  expectTakenOver(owner: string, draft: string): Promise<void> {
+    return this.window().expectTakenOver(owner, draft);
+  }
+
+  takeOverHere(): Promise<void> {
+    return this.window().takeOverHere();
+  }
+
   idle(): Promise<boolean> {
     return this.window().idle();
   }
+
+  abstract stopServer(): Promise<void>;
+  abstract startServer(): Promise<void>;
+  abstract sendWithoutServer(text: string): Promise<void>;
 
   protected sendUnanswered(text: string): Promise<void> {
     return this.window().sendWithoutServer(text);
@@ -442,6 +820,26 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   protected switchBrowserControl(enabled: boolean): Promise<void> {
     return this.window().setBrowserControl(enabled);
+  }
+
+  protected async enterServerToken(page: Page, token: string, corrected: boolean): Promise<void> {
+    const dialog = page.getByRole('dialog', { name: SERVER_TOKEN_DIALOG });
+    await dialog.waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+    if (corrected) {
+      await dialog.getByPlaceholder('Token').fill('incorrect-token');
+      await Promise.all([
+        page.waitForEvent('domcontentloaded', { timeout: TIMEOUTS.server }),
+        dialog.getByRole('button', { name: 'Connect' }).click(),
+      ]);
+      await dialog.waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+    }
+    await dialog.getByPlaceholder('Token').fill(token);
+    await dialog.getByRole('button', { name: 'Connect' }).click();
+    try {
+      await dialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
+    } catch (error) {
+      throw new Error(`The window still asks for the server token after the user typed the token kimi web printed and pressed Connect.\n${await this.window().describe()}`, { cause: error });
+    }
   }
 
   protected async skipWelcome(page: Page): Promise<void> {
@@ -488,13 +886,60 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   }
 
   protected async startTrace(): Promise<void> {
+    this.traceStartedAt = performance.now();
     await this.context.tracing.start({ screenshots: true, snapshots: true });
     this.tracing = true;
+  }
+
+  async mark(label: string): Promise<void> {
+    if (!this.tracing) return;
+    try {
+      if (this.grouped) await this.context.tracing.groupEnd();
+      await this.context.tracing.group(label);
+      this.grouped = true;
+    } catch (error) {
+      this.traceProblem ??= `The trace could not group the step ${JSON.stringify(label)}: ${reasonOf(error)}`;
+    }
+  }
+
+  async recordings(): Promise<readonly Recording[]> {
+    const found: Recording[] = [];
+    if (this.traceStartedAt !== undefined && existsSync(this.trace)) found.push({ name: TRACE, path: this.trace, contentType: REPLAY_TYPES.trace, startedAt: this.traceStartedAt });
+    const names = new Set<string>();
+    for (const { page, startedAt } of this.opened) {
+      const video = page.video();
+      if (video === null || page.url() === 'about:blank') continue;
+      const base = page === this.page ? `${this.name}-${this.launch}` : `${this.name}-${this.launch}-${pageName(page.url())}`;
+      let name = `${base}.webm`;
+      for (let copy = 2; names.has(name); copy += 1) name = `${base}-${copy}.webm`;
+      const target = join(this.root, name);
+      const path = await video.saveAs(target).then(
+        () => target,
+        () => video.path().catch(() => undefined),
+      );
+      if (path === undefined || !existsSync(path) || statSync(path).size === 0) continue;
+      names.add(name);
+      found.push({ name, path, contentType: REPLAY_TYPES.video, startedAt });
+    }
+    return found;
   }
 
   async frame(): Promise<Frame> {
     if (this.page === undefined) throw new Error(`The ${this.name} page is not ready.`);
     return { kind: 'image', png: await this.page.screenshot({ scale: 'css', caret: 'initial', timeout: TIMEOUTS.wait }) };
+  }
+
+  protected shownAddress(): string {
+    if (this.page === undefined) throw new Error(`The ${this.name} page is not ready.`);
+    return this.page.url();
+  }
+
+  protected showScreen(page: Page): void {
+    this.page = page;
+  }
+
+  protected noticeWindows(): Promise<readonly NoticeWindow[]> {
+    return Promise.resolve([]);
   }
 
   protected show(page: Page, workspace: string, menus: MenuPage): void {
@@ -507,6 +952,20 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
       account === undefined
         ? undefined
         : { account, opened: () => this.openedInBrowser(), visit: (url) => this.visitSignInPage(url), leave: (url) => this.leaveSignInPage(url) },
+      {
+        opened: () => this.openedInBrowser().filter((url) => !this.answeredInBrowser.has(url)),
+        title: (url) => this.titleInBrowser(url),
+        approve: async (url) => {
+          await this.approveInBrowser(url);
+          this.answeredInBrowser.add(url);
+        },
+        close: async (url) => {
+          await this.closeInBrowser(url);
+          this.answeredInBrowser.add(url);
+        },
+      },
+      undefined,
+      () => this.noticeWindows(),
     );
   }
 
@@ -531,6 +990,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   protected async saveTrace(): Promise<void> {
     if (!this.tracing) return;
     this.tracing = false;
+    if (this.grouped) {
+      this.grouped = false;
+      await this.context.tracing.groupEnd().catch(() => undefined);
+    }
     try {
       await this.context.tracing.stop({ path: this.trace });
     } catch (error) {
@@ -539,11 +1002,12 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   }
 
   protected pageDiagnostics(): readonly Diagnostic[] {
-    return [...(existsSync(this.trace) ? [{ name: 'trace', path: this.trace }] : []), { name: `${this.name}-page`, body: this.lastPage }];
+    return [{ name: `${this.name}-page`, body: this.lastPage }, ...(this.picture === undefined ? [] : [{ name: `${this.name}-frames`, body: this.picture.describe() }])];
   }
 
   protected pageProblems(): readonly string[] {
-    return this.pageErrors.length === 0 ? [] : [`The page reported ${this.pageErrors.length} uncaught error(s):\n${this.pageErrors.join('\n')}`];
+    const errors = this.pageErrors.length === 0 ? [] : [`The page reported ${this.pageErrors.length} uncaught error(s):\n${this.pageErrors.join('\n')}`];
+    return [...errors, ...(this.picture?.problems() ?? [])];
   }
 
   protected describePage(): string {

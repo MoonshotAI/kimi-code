@@ -1,6 +1,6 @@
 
-import { createKimiWebApi } from '@moonshot-ai/app-core/api';
-import type { CredentialStore, Tracer } from '@moonshot-ai/app-core/contracts';
+import { createKimiWebApi } from '../core/api';
+import type { CredentialStore, Tracer } from '../core/contracts';
 import {
   traceRestAbort,
   traceRestFailure,
@@ -10,8 +10,8 @@ import {
   traceWsLifecycle,
   traceWsOut,
   traceKeyEvent as recordKeyEvent,
-} from '@moonshot-ai/app-client/trace';
-import { getCredential, markAuthRequired } from '@moonshot-ai/app-core/lib';
+} from '../client/lib/trace';
+import { getCredential, markAuthRequired } from '../core/lib';
 import { readKimiApiConfig } from './config';
 import type { KimiWebApi } from './types';
 
@@ -41,6 +41,13 @@ const appCredentialStore: CredentialStore = {
   markAuthRequired,
 };
 
+function desktopServerReachable(): Promise<void> | undefined {
+  if (typeof window === 'undefined') return undefined;
+  const bridge = (window as { kimiDesktop?: { whenServerReachable?: () => Promise<void> } }).kimiDesktop;
+  if (typeof bridge?.whenServerReachable !== 'function') return undefined;
+  return bridge.whenServerReachable().catch(() => {});
+}
+
 function createApi(): KimiWebApi {
   const config = readKimiApiConfig();
   return createKimiWebApi({
@@ -53,6 +60,7 @@ function createApi(): KimiWebApi {
     },
     tracer: appTracer,
     credentialStore: appCredentialStore,
+    reachable: desktopServerReachable(),
   });
 }
 

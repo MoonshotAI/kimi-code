@@ -7,7 +7,7 @@ import {
   type SessionSummary,
 } from "@moonshot-ai/kimi-code-sdk";
 
-import type { ContentPart as LegacyContentPart, ApprovalResponse } from "../../shared/legacy-sdk";
+import type { ContentPart as LegacyContentPart, ApprovalResponse, ApprovalResponseDetail } from "../../shared/legacy-sdk";
 import { Events } from "../../shared/bridge";
 import {
   describeCaughtRuntimeError,
@@ -369,8 +369,8 @@ export class SessionRuntime {
     });
   }
 
-  respondApproval(id: string, response: ApprovalResponse): boolean {
-    return this.reverseRpc.respondApproval(id, response);
+  respondApproval(id: string, response: ApprovalResponse, detail?: ApprovalResponseDetail): boolean {
+    return this.reverseRpc.respondApproval(id, response, detail);
   }
 
   respondQuestion(id: string, answers: Record<string, string>): boolean {

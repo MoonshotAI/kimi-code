@@ -10,6 +10,7 @@ import {
   type TuiMouseDispatchResult,
   type TuiMouseEvent,
 } from '@moonshot-ai/pi-tui';
+import { AnsiComponentElement, Box, DOM_ELEMENT, type DomComponent, type Element } from '@moonshot-ai/pi-tui/dom';
 
 import type { KimiMarkdownTheme } from '#/tui/theme/pi-tui-theme';
 import { getMarkdownMermaidMode, type MermaidRenderMode } from '#/tui/utils/markdown-options';
@@ -70,15 +71,20 @@ interface MarkdownStructure {
   transient: boolean;
 }
 
-export class Markdown extends Container {
+export class Markdown extends Box implements DomComponent {
   private sourceText: string;
   private readonly paddingX: number;
   private readonly paddingY: number;
-  private readonly theme: MarkdownTheme;
+  private theme: MarkdownTheme;
   private readonly defaultTextStyle?: DefaultTextStyle;
   private readonly options: KimiMarkdownOptions;
   private structure: MarkdownStructure | undefined;
+  private readonly parts = new Container();
   private childCache: { width: number; refs: Component[]; childLines: (readonly string[])[]; lines: string[] } | undefined;
+  private elementShown = false;
+  private readonly gaps = new WeakMap<Component, Box>();
+  private lineBox: Box | undefined;
+  private readonly lineParts = new WeakMap<Component, Element>();
 
   constructor(
     text: string,
@@ -99,18 +105,31 @@ export class Markdown extends Container {
 
   setText(text: string): void {
     this.sourceText = text;
-    this.invalidate();
-  }
-
-  override invalidate(): void {
     this.structure = undefined;
     this.childCache = undefined;
-    super.invalidate();
+    if (this.elementShown) this.syncElement();
+  }
+
+  setTheme(theme: MarkdownTheme): void {
+    this.theme = theme;
+    this.structure = undefined;
+    this.childCache = undefined;
+    for (const part of this.parts.children) {
+      if (part instanceof PiMarkdown || part instanceof MermaidBlock) part.setTheme(theme);
+    }
+    if (this.elementShown) this.syncElement();
+  }
+
+  invalidate(): void {
+    this.structure = undefined;
+    this.childCache = undefined;
+    this.parts.invalidate();
+    if (this.elementShown) this.syncElement();
   }
 
   private renderChildren(width: number): string[] {
     const cache = this.childCache;
-    const refs = this.children;
+    const refs = this.parts.children;
     const childLines = refs.map((child) => child.render(width));
     if (
       isRenderCacheEnabled() &&
@@ -125,7 +144,7 @@ export class Markdown extends Container {
     return lines;
   }
 
-  override render(width: number): string[] {
+  render(width: number): string[] {
     if (this.sourceText.trim() === '') return [];
     this.ensureStructure();
     const lines = this.renderChildren(width);
@@ -136,14 +155,61 @@ export class Markdown extends Container {
     return [...margins, ...lines, ...margins];
   }
 
-  override handleMouse(event: TuiMouseEvent): TuiMouseDispatchResult | undefined {
-    if (this.paddingY === 0) return super.handleMouse(event);
+  handleMouse(event: TuiMouseEvent): TuiMouseDispatchResult | undefined {
+    if (this.paddingY === 0) return this.parts.handleMouse(event);
     if (event.y < this.paddingY) return undefined;
-    return super.handleMouse({
+    return this.parts.handleMouse({
       ...event,
       y: event.y - this.paddingY,
       height: event.height - this.paddingY * 2,
     });
+  }
+
+  [DOM_ELEMENT](): Box {
+    if (!this.elementShown) {
+      this.elementShown = true;
+      this.syncElement();
+    }
+    return this;
+  }
+
+  lineElement(): Box {
+    this.lineBox ??= new Box();
+    this.syncBox(this.lineBox, (part) => this.linePartElement(part));
+    return this.lineBox;
+  }
+
+  private syncElement(): void {
+    this.syncBox(this, (part) => this.partElement(part));
+  }
+
+  private syncBox(box: Box, elementOf: (part: Component) => Element): void {
+    this.ensureStructure();
+    const hasText = this.sourceText.trim() !== '';
+    box.style.paddingTop = hasText ? this.paddingY : 0;
+    box.style.paddingBottom = box.style.paddingTop;
+    reconcileChildren(box, hasText ? this.parts.children.map(elementOf) : []);
+  }
+
+  private partElement(part: Component): Element {
+    if (part instanceof PiMarkdown || part instanceof MermaidBlock) return part[DOM_ELEMENT]();
+    let gap = this.gaps.get(part);
+    if (gap === undefined) {
+      gap = new Box();
+      gap.style.height = 1;
+      this.gaps.set(part, gap);
+    }
+    return gap;
+  }
+
+  private linePartElement(part: Component): Element {
+    if (part instanceof PiMarkdown) return part[DOM_ELEMENT]();
+    let element = this.lineParts.get(part);
+    if (element === undefined) {
+      element = new AnsiComponentElement(part);
+      this.lineParts.set(part, element);
+    }
+    return element;
   }
 
   private ensureStructure(): void {
@@ -158,34 +224,56 @@ export class Markdown extends Container {
       return;
     }
     this.structure = { text: this.sourceText, mode, transient };
-    this.clear();
-    if (mode === 'off' || transient) {
-      this.addChild(
-        new PiMarkdown(
-          this.sourceText,
-          this.paddingX,
-          0,
-          this.theme,
-          this.defaultTextStyle,
-          this.options,
-        ),
-      );
-      return;
+    const segments: MermaidSegment[] =
+      mode === 'off' || transient
+        ? [{ kind: 'prose', source: this.sourceText, spacedBefore: true }]
+        : splitMermaidSegments(this.sourceText);
+    const previous = this.parts.children;
+    const children: Component[] = [];
+    for (const [index, segment] of segments.entries()) {
+      if (index > 0 && !segment.spacedBefore) {
+        const kept = previous[children.length];
+        children.push(kept instanceof Spacer ? kept : new Spacer(1));
+      }
+      children.push(this.segmentComponent(segment, previous[children.length]));
     }
-    for (const [index, segment] of splitMermaidSegments(this.sourceText).entries()) {
-      if (index > 0 && !segment.spacedBefore) this.addChild(new Spacer(1));
-      this.addChild(
-        segment.kind === 'prose'
-          ? new PiMarkdown(
-              segment.source,
-              this.paddingX,
-              0,
-              this.theme,
-              this.defaultTextStyle,
-              this.options,
-            )
-          : new MermaidBlock(segment.body, segment.raw, this.paddingX, this.theme, this.options),
-      );
+    this.parts.children = children;
+  }
+
+  private segmentComponent(segment: MermaidSegment, previous: Component | undefined): Component {
+    if (segment.kind === 'mermaid') {
+      if (previous instanceof MermaidBlock && previous.matches(segment.body, segment.raw)) {
+        previous.setTheme(this.theme);
+        return previous;
+      }
+      return new MermaidBlock(segment.body, segment.raw, this.paddingX, this.theme, this.options);
     }
+    if (previous instanceof PiMarkdown) {
+      previous.setText(segment.source);
+      return previous;
+    }
+    return new PiMarkdown(
+      segment.source,
+      this.paddingX,
+      0,
+      this.theme,
+      this.defaultTextStyle,
+      this.options,
+    );
+  }
+}
+
+function reconcileChildren(box: Box, desired: readonly Element[]): void {
+  const current = box.children;
+  if (current.length === desired.length && desired.every((child, index) => current[index] === child)) {
+    return;
+  }
+  const kept = new Set(desired);
+  for (let index = current.length - 1; index >= 0; index--) {
+    const child = current[index]!;
+    if (!kept.has(child)) child.remove();
+  }
+  for (const [index, child] of desired.entries()) {
+    if (current[index] !== child) box.insertBefore(child, current[index] ?? null);
   }
 }

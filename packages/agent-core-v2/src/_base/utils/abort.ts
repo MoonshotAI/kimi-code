@@ -40,6 +40,12 @@ export function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<
   });
 }
 
+export function throwIfAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted === true) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
+}
+
 export function linkAbortSignal(source: AbortSignal, target: AbortController): () => void {
   const onAbort = () => {
     target.abort(source.reason);
@@ -68,6 +74,7 @@ function isDefaultAbortReason(reason: Error): boolean {
 export interface DeadlineAbortSignal {
   readonly signal: AbortSignal;
   readonly timedOut: () => boolean;
+  readonly remainingMs: () => number;
   readonly clear: () => void;
 }
 
@@ -77,6 +84,7 @@ export function createDeadlineAbortSignal(
 ): DeadlineAbortSignal {
   const controller = new AbortController();
   const unlinkAbortSignal = linkAbortSignal(source, controller);
+  const deadlineAt = Date.now() + timeoutMs;
   let didTimeout = false;
   let timeout: ReturnType<typeof setTimeout> | undefined = setTimeout(() => {
     didTimeout = true;
@@ -86,6 +94,7 @@ export function createDeadlineAbortSignal(
   return {
     signal: controller.signal,
     timedOut: () => didTimeout,
+    remainingMs: () => Math.max(0, deadlineAt - Date.now()),
     clear: () => {
       if (timeout !== undefined) clearTimeout(timeout);
       timeout = undefined;

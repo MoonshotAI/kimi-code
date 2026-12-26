@@ -3,9 +3,11 @@ import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { Error2, ErrorCodes } from '#/errors';
 import { linkAbortSignal, userCancellationReason } from '#/_base/utils/abort';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
+import { onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { Event2 } from '#/app/event/event2';
+import { IEventBus } from '#/app/event/eventBus';
 import { agentContextOf } from '#/agent/scopeContext/scopeContext';
 import { hasPinnedPermissionMode } from '#/features/tower/tower';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
@@ -23,10 +25,11 @@ import {
   mirrorAgentRun,
   SubagentCancelled,
   SubagentFailed,
-} from '#/session/subagent/mirrorAgentRun';
-import { type AgentRunHandle, ISessionSubagentService } from '#/session/subagent/subagent';
+} from '#/features/subagent/session/mirrorAgentRun';
+import { type AgentRunHandle, ISessionSubagentService } from '#/features/subagent/session/subagent';
 import { ISessionMetadata, type AgentMeta } from '#/session/sessionMetadata/sessionMetadata';
 import { IEventDispatcher } from '#/state/eventDispatcher';
+import { IAgentTaskLifecycleBridge } from '#/features/task/agent/taskLifecycle';
 
 import {
   ISessionSwarmService,
@@ -101,8 +104,7 @@ export class SessionSwarmService implements ISessionSwarmService {
     });
     const caller = this.agentLifecycle.handleOf(callerAgentId);
     const members = new SwarmMemberTasks(
-      caller?.accessor.get(IEventDispatcher),
-      callerAgentId,
+      caller?.accessor.get(IAgentTaskLifecycleBridge),
       linkedTasks,
     );
     const terminalized = new Set<string>();
@@ -255,6 +257,7 @@ export class SessionSwarmService implements ISessionSwarmService {
     terminalize: TerminalizeSubagent,
   ): Promise<AgentRunAttemptHandle> {
     const agentId = child.id;
+    let firstToken: Promise<void> | undefined;
     let run: AgentRunHandle;
     try {
       run = await this.subagents.run(agentContextOf(child), request, {
@@ -278,6 +281,10 @@ export class SessionSwarmService implements ISessionSwarmService {
       profileName,
       model: profile.data().modelAlias,
       thinkingEffort: profile.getEffectiveThinkingLevel(),
+      get firstToken() {
+        firstToken ??= createFirstTokenSignal(child.accessor.get(IEventBus), options.signal, mirrored);
+        return firstToken;
+      },
       completion: mirrored.then((r) => ({
         result: r.summary,
         usage: r.usage,
@@ -355,6 +362,30 @@ export class SessionSwarmService implements ISessionSwarmService {
 }
 
 export type _AgentRunUsage = TokenUsage;
+
+function createFirstTokenSignal(
+  bus: IEventBus,
+  signal: AbortSignal,
+  settled: Promise<unknown>,
+): Promise<void> {
+  return new Promise<void>((resolve) => {
+    let stopped = false;
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      subscription.dispose();
+      signal.removeEventListener('abort', notify);
+    };
+    const notify = () => {
+      stop();
+      resolve();
+    };
+    const subscription = onCoreLoopEvent(bus, 'llm.delta.part', notify);
+    signal.addEventListener('abort', notify, { once: true });
+    void settled.then(stop, stop);
+    if (signal.aborted) notify();
+  });
+}
 
 function runStartTerminalEvent(agentId: string, error: unknown, signal: AbortSignal): Event2 {
   if (classifyRunTermination(error, signal) === 'cancelled') {

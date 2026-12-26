@@ -2,13 +2,13 @@ import type { WebSocket } from 'ws';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Error2, ErrorCodes, type AgentTaskOutputChunk, type IAgentTaskOutputService } from '@moonshot-ai/agent-core-v2';
-import type { AgentTaskInfo } from '@moonshot-ai/agent-core-v2/agent/task/types';
-import { createTaskChannel, startControlledTask } from '../../agent-core-v2/test/agent/task/stubs';
+import type { AgentTaskInfo } from '@moonshot-ai/agent-core-v2/features/task/agent/types';
+import { createTaskChannel, startControlledTask } from '../../agent-core-v2/test/features/task/stubs';
 
 import { TASK_OUTPUT_DEFAULT_TAIL_BYTES, TASK_OUTPUT_MAX_TAIL_BYTES } from '../src/protocol/ws-task';
 import { HOST_BRIDGE_REMOTE_ADDRESS } from '../src/transport/jsonlRpcStream';
 import type { IConnectionRegistry } from '../src/transport/ws/connectionRegistry';
-import type { BroadcastFrame, SessionEventBroadcaster } from '../src/transport/ws/v1/sessionEventBroadcaster';
+import type { BroadcastFrame, SessionEventBroadcaster, SessionSubscribeOptions } from '../src/transport/ws/v1/sessionEventBroadcaster';
 import type { TaskSource } from '../src/transport/ws/v1/taskRequests';
 import { type WsConnectionV1Options, WsConnectionV1 } from '../src/transport/ws/v1/wsConnectionV1';
 
@@ -130,16 +130,25 @@ describe('WsConnectionV1 control frames', () => {
   function makeCapturingBroadcaster(): {
     broadcaster: SessionEventBroadcaster;
     calls: SubscribeCall[];
+    subscribeOptions: (SessionSubscribeOptions | undefined)[];
     unsubscribes: UnsubscribeCall[];
     removals: unknown[];
   } {
     const calls: SubscribeCall[] = [];
+    const subscribeOptions: (SessionSubscribeOptions | undefined)[] = [];
     const unsubscribes: UnsubscribeCall[] = [];
     const removals: unknown[] = [];
     const subscribed = new Map<string, Set<string>>();
     const broadcaster = makeBroadcaster({
-      subscribe: async (sessionId: string, _target: unknown, agentIds: readonly string[], accepted?: () => void) => {
+      subscribe: async (
+        sessionId: string,
+        _target: unknown,
+        agentIds: readonly string[],
+        accepted?: () => void,
+        options?: SessionSubscribeOptions,
+      ) => {
         calls.push({ sessionId, agentIds });
+        subscribeOptions.push(options);
         const agents = subscribed.get(sessionId) ?? new Set<string>();
         for (const agentId of agentIds) agents.add(agentId);
         subscribed.set(sessionId, agents);
@@ -157,7 +166,7 @@ describe('WsConnectionV1 control frames', () => {
         subscribed.clear();
       },
     });
-    return { broadcaster, calls, unsubscribes, removals };
+    return { broadcaster, calls, subscribeOptions, unsubscribes, removals };
   }
 
   it('marks only connections opened through the host bridge as bridged', () => {
@@ -176,6 +185,7 @@ describe('WsConnectionV1 control frames', () => {
 
     socket.emit('message', JSON.stringify({ type: 'client_hello', id: 'hello', payload: { client_id: 'c1' } }));
     socket.emit('message', JSON.stringify({ type: 'subscribe_v2', id: 'old', payload: { session_id: 's1' } }));
+    socket.emit('message', '{ not json');
     socket.emit('message', command('subscribe', { session_id: 's1' }, 'sub'));
     await vi.waitFor(() => expect(responses(socket)).toHaveLength(1));
 
@@ -245,6 +255,21 @@ describe('WsConnectionV1 control frames', () => {
       { type: 'response', request_id: 'r1', code: 0 },
       { type: 'response', request_id: 'r2', code: 0 },
     ]);
+    conn.close();
+  });
+
+  it('asks the broadcaster for the debug view only when debug_context is true', async () => {
+    const socket = new FakeSocket();
+    const { broadcaster, subscribeOptions } = makeCapturingBroadcaster();
+    const conn = makeConn(socket, { broadcaster });
+
+    socket.emit('message', command('subscribe', { session_id: 's1' }, 'r1'));
+    socket.emit('message', command('subscribe', { session_id: 's2', debug_context: true }, 'r2'));
+    socket.emit('message', command('subscribe', { session_id: 's3', debug_context: 'true' }, 'r3'));
+    await vi.waitFor(() => expect(responses(socket)).toHaveLength(3));
+
+    expect(subscribeOptions).toEqual([{ debugContext: false }, { debugContext: true }, { debugContext: false }]);
+    expect(responses(socket).map((response) => response.code)).toEqual([0, 0, 0]);
     conn.close();
   });
 
@@ -790,8 +815,18 @@ describe('WsConnectionV1 task output', () => {
       parentToolCallId: 'call_bash',
     };
     const readTail = channel.outputs.readTaskOutputTail.bind(channel.outputs);
+    const followOutput = channel.outputs.followTaskOutput?.bind(channel.outputs);
     const outputs: IAgentTaskOutputService = {
       ...channel.outputs,
+      followTaskOutput: followOutput === undefined ? undefined : (id, startOffset, listener) => {
+        const tracked = (chunk: AgentTaskOutputChunk): void => listener(chunk.text, chunk.offset);
+        listeners.add(tracked);
+        const unfollow = followOutput(id, startOffset, listener);
+        return () => {
+          listeners.delete(tracked);
+          unfollow();
+        };
+      },
       readTaskOutputTail: async (id, maxBytes) => {
         await gate;
         if (tailReadFails) throw new Error('EACCES: permission denied');
@@ -877,6 +912,38 @@ describe('WsConnectionV1 task output', () => {
   const startLines =
     '\n> web@0.1.0 dev\n> vite\n\n  VITE v6.3.5  ready in 412 ms\n\n  ➜  Local:   http://localhost:5173/\n';
   const hmrLine = '4:42:10 PM [vite] hmr update /src/App.vue\n';
+
+  it('keeps the other watcher live while the first disconnects during a tail read', async () => {
+    const output = await makeTaskOutput('', '始');
+    const first = new FakeSocket();
+    const second = new FakeSocket();
+    const a = makeConn(first, { taskSource: output.source });
+    const b = makeConn(second, { taskSource: output.source });
+    const release = output.holdTailRead();
+    const address = { session_id: 's1', agent_id: 'main', task_id: output.taskId };
+    try {
+      send(first, { ...address, type: 'task.watch', request_id: 'a' });
+      send(second, { ...address, type: 'task.watch', request_id: 'b' });
+      await vi.waitFor(() => expect(output.listenerCount()).toBe(2));
+      output.write('中');
+      a.close();
+      expect(output.listenerCount()).toBe(1);
+      release();
+      await vi.waitFor(() => expect(taskFrames(second)).toHaveLength(2));
+      output.write('尾');
+      await vi.waitFor(() => expect(taskFrames(second)).toHaveLength(3));
+      expect(taskFrames(second)).toEqual([
+        ok('b'),
+        { ...address, type: 'task.output', offset: 0, text: '始中' },
+        { ...address, type: 'task.output', offset: 6, text: '尾' },
+      ]);
+    } finally {
+      release();
+      a.close();
+      b.close();
+    }
+    expect(output.listenerCount()).toBe(0);
+  });
 
   it('replies, sends the current output from offset 0, then streams new output', async () => {
     const output = await makeTaskOutput('', startLines);

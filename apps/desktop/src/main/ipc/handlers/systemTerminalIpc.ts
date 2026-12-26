@@ -1,9 +1,12 @@
 import { app, clipboard, dialog, ipcMain, shell } from 'electron';
 import type { OpenDialogOptions, SaveDialogOptions, WebContents } from 'electron';
 import { existsSync, statSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { getMainWindow, sendToRenderer } from '../../window/window-registry';
-import { listAvailableOpenInApps, openInApp } from '../../system/open-in';
+import { basename, extname } from 'node:path';
+import { getMainWindow, sendToRenderer, windowForWebContents } from '../../window/window-registry';
+import { listAvailableOpenInApps, openInApp, openRemoteInApp } from '../../system/open-in';
+import type { RemoteOpenInRequest } from '../../../shared/open-in';
 import { getTerminalManager, initTerminalManager, type NativeTerminalCreateOptions } from '../../terminal/manager';
 import { normalizeTerminalSshTarget } from '../../../shared/terminal-activity';
 import { startShellEnvProbe } from '../../system/shell-env';
@@ -13,6 +16,7 @@ import { isSleepPreventionMode } from '../../../shared/prevent-sleep';
 import { isHttpUrl } from '../../shell/external-links';
 import { cancelScreenshotCapture, captureScreenshot } from '../../screenshot/controller';
 import { log, redactUrlForLog } from '../../diagnostics/log';
+import { whenServerReachable } from '../../server/connect';
 import { updateServerRegionToken } from '../../server/region';
 import { asProviderModelsFetchRequest, fetchProviderModelsViaNet } from '../../system/provider-models-fetch';
 import { createRendererLogWriter } from '../../diagnostics/renderer-log';
@@ -23,7 +27,7 @@ import {
 } from '../../../shared/track-events';
 import { trackDesktopEvent } from '../../diagnostics/track';
 import { IPC } from '../ipc-channels';
-import { isMainRendererSender } from '../sender';
+import { isAppRendererSender, isMainRendererSender } from '../sender';
 
 function asTerminalCreateOptions(value: unknown): NativeTerminalCreateOptions {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return {};
@@ -35,6 +39,28 @@ function asTerminalCreateOptions(value: unknown): NativeTerminalCreateOptions {
   const ssh = normalizeTerminalSshTarget(raw['ssh']);
   if (ssh !== undefined) options.ssh = ssh;
   return options;
+}
+
+function asRemoteOpenInRequest(value: unknown): RemoteOpenInRequest | null {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  const appId = raw['appId'];
+  const host = raw['host'];
+  const path = raw['path'];
+  const line = raw['line'];
+  const isDirectory = raw['isDirectory'];
+  if (typeof appId !== 'string' || typeof host !== 'string' || typeof path !== 'string' || path.trim() === '') {
+    return null;
+  }
+  if (line !== undefined && (typeof line !== 'number' || !Number.isInteger(line) || line < 1)) return null;
+  if (isDirectory !== undefined && typeof isDirectory !== 'boolean') return null;
+  return {
+    appId,
+    host,
+    path,
+    ...(line !== undefined ? { line } : {}),
+    ...(isDirectory !== undefined ? { isDirectory } : {}),
+  };
 }
 
 function asRendererTrackEvent(
@@ -56,7 +82,10 @@ function rendererLogSource(sender: WebContents): string | undefined {
 }
 
 export function registerSystemTerminalIpc(): void {
-  ipcMain.handle(IPC.openExternal, (_event, url: string) => {
+  ipcMain.handle(IPC.openExternal, (event, url: string) => {
+    if (event.sender !== undefined && !isAppRendererSender(event.sender)) {
+      throw new Error('openExternal: unknown sender');
+    }
     if (!isHttpUrl(url)) {
       log.error(`[kimi-desktop] openExternal rejected non-http(s) url: ${redactUrlForLog(url)}`);
       throw new Error('openExternal only allows http(s) URLs');
@@ -66,7 +95,8 @@ export function registerSystemTerminalIpc(): void {
       throw error;
     });
   });
-  ipcMain.handle(IPC.writeClipboardText, (_event, text: unknown) => {
+  ipcMain.handle(IPC.writeClipboardText, (event, text: unknown) => {
+    if (event.sender !== undefined && !isAppRendererSender(event.sender)) return false;
     if (typeof text !== 'string') return false;
     clipboard.writeText(text);
     return true;
@@ -77,26 +107,76 @@ export function registerSystemTerminalIpc(): void {
     }
     return collectFeedbackDiagnosticsArchive();
   });
-  ipcMain.handle(IPC.serverCredential, (_event, token: unknown) => {
+  ipcMain.handle(IPC.serverReachable, async (event) => {
+    if (event.sender !== undefined && !isAppRendererSender(event.sender)) return;
+    await whenServerReachable();
+  });
+  ipcMain.handle(IPC.serverCredential, (event, token: unknown) => {
+    if (event.sender !== undefined && !isAppRendererSender(event.sender)) return;
     if (typeof token === 'string' && token.length > 0) {
       updateServerRegionToken(token);
     }
   });
-  ipcMain.handle(IPC.dialogOpen, async (_event, opts: OpenDialogOptions = {}) => {
-    const win = getMainWindow();
+  ipcMain.handle(IPC.dialogOpen, async (event, opts: OpenDialogOptions = {}) => {
+    const win = (event.sender ? windowForWebContents(event.sender) : null) ?? getMainWindow();
     const result = await (win === null || win.isDestroyed()
       ? dialog.showOpenDialog(opts)
       : dialog.showOpenDialog(win, opts));
     trackDesktopEvent('native_ipc_used', { channel: 'dialog-open' });
     return result;
   });
-  ipcMain.handle(IPC.dialogSave, async (_event, opts: SaveDialogOptions = {}) => {
-    const win = getMainWindow();
+  ipcMain.handle(IPC.dialogSave, async (event, opts: SaveDialogOptions = {}) => {
+    const win = (event.sender ? windowForWebContents(event.sender) : null) ?? getMainWindow();
     const result = await (win === null || win.isDestroyed()
       ? dialog.showSaveDialog(opts)
       : dialog.showSaveDialog(win, opts));
     trackDesktopEvent('native_ipc_used', { channel: 'dialog-save' });
     return result;
+  });
+  ipcMain.handle(IPC.saveFile, async (event, payload: unknown) => {
+    if (!isAppRendererSender(event.sender)) {
+      throw new Error('save-file: unknown sender');
+    }
+    if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
+      throw new Error('save-file: invalid request');
+    }
+    const raw = payload as { defaultName?: unknown; bytes?: unknown };
+    if (typeof raw.defaultName !== 'string' || !(raw.bytes instanceof Uint8Array)) {
+      throw new Error('save-file: invalid request');
+    }
+    if (raw.bytes.byteLength > 50 * 1024 * 1024) {
+      throw new Error('save-file: file exceeds 50 MB limit');
+    }
+    const cleanedName = basename(raw.defaultName.trim().replaceAll('\\', '/')).replace(
+      /[\u0000-\u001f\u007f]/g,
+      '',
+    );
+    const defaultName =
+      cleanedName && cleanedName !== '.' && cleanedName !== '..' ? cleanedName : 'download';
+    const rawExt = extname(defaultName).slice(1).toLowerCase();
+    const filters = /^[a-z0-9]{1,16}$/.test(rawExt)
+      ? [
+          { name: rawExt.toUpperCase(), extensions: [rawExt] },
+          { name: 'All Files', extensions: ['*'] },
+        ]
+      : undefined;
+    const dialogOpts: SaveDialogOptions = {
+      defaultPath: defaultName,
+      ...(filters !== undefined ? { filters } : {}),
+    };
+    const win = (event.sender ? windowForWebContents(event.sender) : null) ?? getMainWindow();
+    const result = await (win === null || win.isDestroyed()
+      ? dialog.showSaveDialog(dialogOpts)
+      : dialog.showSaveDialog(win, dialogOpts));
+    trackDesktopEvent('native_ipc_used', { channel: 'dialog-save' });
+    if (result.canceled || !result.filePath) {
+      return { saved: false };
+    }
+    await writeFile(
+      result.filePath,
+      Buffer.from(raw.bytes.buffer, raw.bytes.byteOffset, raw.bytes.byteLength),
+    );
+    return { saved: true, fileName: basename(result.filePath) };
   });
   ipcMain.handle(IPC.openInList, (_event, filePath: unknown) =>
     listAvailableOpenInApps({
@@ -113,8 +193,18 @@ export function registerSystemTerminalIpc(): void {
     }
     return result;
   });
+  ipcMain.handle(IPC.openInRemote, async (event, payload: unknown) => {
+    if (!isAppRendererSender(event.sender)) throw new Error('open-in-remote: unknown sender');
+    const input = asRemoteOpenInRequest(payload);
+    if (input === null) return { ok: false as const, error: 'invalid remote open-in arguments' };
+    const result = await openRemoteInApp(input);
+    if (result.ok) {
+      trackDesktopEvent('native_ipc_used', { channel: 'open-in' });
+    }
+    return result;
+  });
   ipcMain.handle(IPC.providerModelsFetch, async (event, payload: unknown) => {
-    if (!isMainRendererSender(event.sender)) throw new Error('provider-models-fetch: unknown sender');
+    if (!isAppRendererSender(event.sender)) throw new Error('provider-models-fetch: unknown sender');
     const request = asProviderModelsFetchRequest(payload);
     if (request === null) throw new Error('provider-models-fetch: invalid request');
     return await fetchProviderModelsViaNet(request);
@@ -142,6 +232,7 @@ export function registerSystemTerminalIpc(): void {
     return state;
   });
   ipcMain.on(IPC.rendererLog, (event, payload: unknown) => {
+    if (event.sender !== undefined && !isAppRendererSender(event.sender)) return;
     rendererLogWriter(payload, rendererLogSource(event.sender));
   });
   ipcMain.on(IPC.track, (_event, eventName: unknown, payload: unknown) => {

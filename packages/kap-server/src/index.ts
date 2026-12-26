@@ -10,7 +10,7 @@ export {
   serverTokenPath,
 } from './services/auth/persistentToken';
 export { HOST_API_LEVEL, HOST_PROTOCOL_VERSION } from './services/hosts/hostProtocol';
-export { KIMI_AGENT_PROTOCOL_VERSION } from './routes/meta';
+export { KIMI_AGENT_PROTOCOL_VERSION } from './protocolVersion';
 export type { IAuthTokenService } from './services/auth/authTokenService';
 export { createServerLogger } from './services/pinoLoggerService';
 export type {
@@ -33,3 +33,20 @@ export type {
   InstanceRegistryOptions,
   ServerInstanceInfo,
 } from './instanceRegistry';
+export type {
+  PluginFsEntryWire,
+  PluginUiGovernanceWire,
+  PluginUiManifestWire,
+  PluginUiPermissionsWire,
+  PluginUiSettingWire,
+} from './protocol/rest-plugin';
+export type {
+  PluginHookInvokeMessage,
+  PluginHookRegisterMessage,
+  PluginHookResultMessage,
+  PluginHookUnregisterMessage,
+  PluginToolCallMessage,
+  PluginToolRegisterMessage,
+  PluginToolResultMessage,
+  PluginToolUnregisterMessage,
+} from './protocol/ws-plugin';

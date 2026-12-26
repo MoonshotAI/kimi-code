@@ -64,19 +64,23 @@ export interface FiberProvideOptions {
   readonly activation?: ScopeActivation;
 }
 
+export interface FiberProvide {
+  <T>(
+    id: ServiceIdentifier<T>,
+    recipe: ServiceClassRecipe | SyncDescriptor<T>,
+    opts?: FiberProvideOptions,
+  ): FiberHandle<T>;
+  <T>(id: ServiceIdentifier<T>, instance: T): FiberHandle<T>;
+  (recipe: ServiceRecipe, opts?: FiberProvideOptions): FiberHandle;
+  <T>(token: CollectionToken<T>, value: T): FiberHandle;
+}
+
 export interface Fiber {
   readonly name: string;
   readonly state: FiberState;
   readonly config: unknown;
 
-  provide<T>(
-    id: ServiceIdentifier<T>,
-    recipe: ServiceClassRecipe,
-    opts?: FiberProvideOptions,
-  ): FiberHandle<T>;
-  provide<T>(id: ServiceIdentifier<T>, instance: T): FiberHandle<T>;
-  provide(recipe: ServiceRecipe, opts?: FiberProvideOptions): FiberHandle;
-  provide<T>(token: CollectionToken<T>, value: T): FiberHandle;
+  readonly provide: FiberProvide;
 
   effect(body: EffectBody, label?: string): FiberHandle;
 
@@ -282,16 +286,8 @@ export class FiberRuntime implements Fiber {
     return FiberState.Active;
   }
 
-  provide<T>(
-    id: ServiceIdentifier<T>,
-    recipe: ServiceClassRecipe,
-    opts?: FiberProvideOptions,
-  ): FiberHandle<T>;
-  provide<T>(id: ServiceIdentifier<T>, instance: T): FiberHandle<T>;
-  provide(recipe: ServiceRecipe, opts?: FiberProvideOptions): FiberHandle;
-  provide<T>(token: CollectionToken<T>, value: T): FiberHandle;
   provide(
-    first: ServiceIdentifier<any> | ServiceRecipe | CollectionToken<any>,
+    first: ServiceIdentifier<unknown> | ServiceRecipe | CollectionToken<any>,
     second?: any,
     third?: FiberProvideOptions,
   ): FiberHandle {
@@ -299,8 +295,8 @@ export class FiberRuntime implements Fiber {
       return this._provideRecord(first, second);
     }
     if (isServiceIdentifier(first)) {
-      if (isClassRecipe(second)) {
-        return this._provideToken(first, second, third);
+      if (isClassRecipe(second) || second instanceof SyncDescriptor) {
+        return this._provideToken<unknown>(first, second, third);
       }
       if (
         typeof second === 'function' ||
@@ -310,7 +306,7 @@ export class FiberRuntime implements Fiber {
           `token-bound provide of '${String(first)}' requires a class recipe or an instance (function/object recipes are only valid for the anonymous form)`,
         );
       }
-      return this._provideTokenInstance(first, second);
+      return this._provideTokenInstance<unknown>(first, second);
     }
     return this._provideAnonymous(first as ServiceRecipe, second as FiberProvideOptions | undefined);
   }
@@ -380,9 +376,14 @@ export class FiberRuntime implements Fiber {
 
   private _provideToken<T>(
     id: ServiceIdentifier<T>,
-    recipe: ServiceClassRecipe,
+    recipeOrDescriptor: ServiceClassRecipe | SyncDescriptor<T>,
     opts: FiberProvideOptions | undefined,
   ): FiberHandle<T> {
+    const recipe = (
+      recipeOrDescriptor instanceof SyncDescriptor
+        ? recipeOrDescriptor.ctor
+        : recipeOrDescriptor
+    ) as ServiceClassRecipe;
     if (!isClassRecipe(recipe)) {
       throw new ServiceRecipeError(
         `token-bound provide of '${String(id)}' requires a class recipe (function/object recipes are only valid for the anonymous form)`,
@@ -390,9 +391,13 @@ export class FiberRuntime implements Fiber {
     }
     const name = recipe.name ?? String(id);
     const config = validateConfig(recipe.Config, opts?.config, name);
+    const descriptor =
+      recipeOrDescriptor instanceof SyncDescriptor
+        ? recipeOrDescriptor
+        : new SyncDescriptor<T>(recipe as new (...args: any[]) => T);
     const core = this._host.provideToken(
       id,
-      new SyncDescriptor<T>(recipe as new (...args: any[]) => T),
+      descriptor,
       {
         activation: opts?.activation === ScopeActivation.OnDemand ? 'ondemand' : 'eager',
         config,

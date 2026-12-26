@@ -1,5 +1,427 @@
 # kimi-code-app
 
+## 1.8.0
+
+### Minor Changes
+
+- [#5763](https://github.com/MoonshotAI/kimi-code/pull/5763) [`36a2bc1`](https://github.com/MoonshotAI/kimi-code/commit/36a2bc1f88dd67413aa42383527f4f4f545d1cf2) Thanks [@liruifengv](https://github.com/liruifengv)! - Turn pasted web links into titled pills with built-in site icons in the composer: GitHub PR and issue links show their number right away, other links show the URL until their page title loads. Hover or select a link pill to edit its text or URL.
+
+- [#6689](https://github.com/MoonshotAI/kimi-code/pull/6689) [`03e730f`](https://github.com/MoonshotAI/kimi-code/commit/03e730fa4d1a8f0760e8eb39e3e07d5699194cd1) Thanks [@wbxl2000](https://github.com/wbxl2000)! - Support installing custom plugins from Git repositories and GitHub or GitLab monorepo subdirectories in the custom plugin install dialog.
+
+- [#6488](https://github.com/MoonshotAI/kimi-code/pull/6488) [`5bd5559`](https://github.com/MoonshotAI/kimi-code/commit/5bd5559cbb068abd1bf02b7d72b39990901e8c1c) Thanks [@liruifengv](https://github.com/liruifengv)! - Add per-model settings to providers: click the gear next to a model to set its max output tokens, thinking levels, and image input, video input, and dynamically loaded tool support. Known models fill these in automatically when you enter a model ID or fetch the model list.
+
+- [#6474](https://github.com/MoonshotAI/kimi-code/pull/6474) [`3de2880`](https://github.com/MoonshotAI/kimi-code/commit/3de2880460f989d40fc886e4fe1328a850f96e3b) Thanks [@liruifengv](https://github.com/liruifengv)! - Show which api.json source a provider comes from in settings, keep its type, base URL and models read-only, and let you delete a single provider without it coming back on refresh, restore deleted providers with Restore all, or remove the whole source.
+
+- [#6757](https://github.com/MoonshotAI/kimi-code/pull/6757) [`83e4f83`](https://github.com/MoonshotAI/kimi-code/commit/83e4f83b48099ff8508d9b61eaf0dff7cc897f49) Thanks [@wbxl2000](https://github.com/wbxl2000)! - Add quota reset cards to Settings > Account to view available cards, inspect 90-day card history, and redeem a card to restore plan usage. Open Settings > Account to view or use your cards.
+
+- [#6645](https://github.com/MoonshotAI/kimi-code/pull/6645) [`cec3a0a`](https://github.com/MoonshotAI/kimi-code/commit/cec3a0a31167cad890164c7bcdbadd75e73149fb) Thanks [@sailist](https://github.com/sailist)! - Retire `WaitFor` for new sessions and remove the `wait_for` experimental flag and Desktop Lab toggle; `TaskOutput` now handles both waiting and reading output. Retired built-in tools (`deprecated: true` contributions) stay registered with the executor without entering the new-session tool registry: restored sessions whose initial tool set included `WaitFor` keep it visible and executable unless denied by tool policy, emitting `deprecated_tool_called` on each execution, and TUI, Desktop, and Web continue to render historical `WaitFor` results.
+
+- [#5490](https://github.com/MoonshotAI/kimi-code/pull/5490) [`b3866ec`](https://github.com/MoonshotAI/kimi-code/commit/b3866ec20cdc033807ba73f9537c823489c96a24) Thanks [@7Sageer](https://github.com/7Sageer)! - Replace the single subagent model dropdown in Settings with an Available models multi-select, per-model descriptions and thinking effort, and a Model selection rule card.
+
+- [#6644](https://github.com/MoonshotAI/kimi-code/pull/6644) [`d4626aa`](https://github.com/MoonshotAI/kimi-code/commit/d4626aa904877604e1eb35bbe155b8cee38f1144) Thanks [@sailist](https://github.com/sailist)! - Add blocking wait and incremental output to `TaskOutput`. `TaskOutput` accepts an optional `timeout` (`0`–`1500` seconds, default `0`, hard cap 25 minutes): `timeout=0` with `task_id` returns an immediate snapshot, while a positive `timeout` waits inside the current turn for a specific task or any running background task until completion, timeout, or steering (without stopping the task). Every call with `task_id` returns incremental `[new_output]` (capped at a 32 KiB tail on first read) plus up to 20 lines of `[old_output]` context, aligned to UTF-8 character boundaries, with omitted byte counts and `output_path` for full-log paging. TUI, Desktop, and Web render `TaskOutput` waiting, snapshot, timeout, and interrupted states, and queued input auto-steers during a blocking `TaskOutput` wait.
+
+- [#6341](https://github.com/MoonshotAI/kimi-code/pull/6341) [`a9c5bb0`](https://github.com/MoonshotAI/kimi-code/commit/a9c5bb00972a526919a2d6312f3092d47bf9b30a) Thanks [@tpoisonooo](https://github.com/tpoisonooo)! - Separate provider-overload and quota-exhaustion Tower wake backoff, legacy session `TowerExec` allowlist migration on restore, and continuation of failed injection-woken turns.
+
+### Patch Changes
+
+- [#6739](https://github.com/MoonshotAI/kimi-code/pull/6739) [`08d6e86`](https://github.com/MoonshotAI/kimi-code/commit/08d6e86147dbe126375bda2a4414058532b940bb) Thanks [@RealKai42](https://github.com/RealKai42)! - Show the goal, skill, or sub agent task on approval cards so you can see what you are approving.
+
+- [#6542](https://github.com/MoonshotAI/kimi-code/pull/6542) [`942eaa9`](https://github.com/MoonshotAI/kimi-code/commit/942eaa9e9930d60f13378b5b8729b08d901d87e2) Thanks [@7Sageer](https://github.com/7Sageer)! - Fix experimental Tool approval review (`auto_review`) falling back to the main model instead of using the default Kimi Code review model when signed in.
+
+- [#5522](https://github.com/MoonshotAI/kimi-code/pull/5522) [`a772738`](https://github.com/MoonshotAI/kimi-code/commit/a7727387bff42b050a7803b973893e75adb19255) Thanks [@7Sageer](https://github.com/7Sageer)! - Use the default Kimi Code review setup for Auto Review when the main model is a Kimi Code model and `[auto_review]` does not set a model.
+
+- [#6536](https://github.com/MoonshotAI/kimi-code/pull/6536) [`a21ce63`](https://github.com/MoonshotAI/kimi-code/commit/a21ce63a655f80e6a0979c0bc8625740d2b1348b) Thanks [@7Sageer](https://github.com/7Sageer)! - Use the default Kimi Code review model for Tool approval review whenever signed in to Kimi Code even if the main model is from another provider, fall back silently when a review times out, and update the Lab description.
+
+- [#6060](https://github.com/MoonshotAI/kimi-code/pull/6060) [`dba7ce9`](https://github.com/MoonshotAI/kimi-code/commit/dba7ce9f40e5fa8217d41b8d89666afc8c5b64be) Thanks [@7Sageer](https://github.com/7Sageer)! - Add experimental tool approval review (`auto_review`), where a separate model reviews Bash and MCP tool calls in Ask When Needed and Never Ask modes, directly blocks clear denials, and escalates ambiguous calls with confirmation reasons in Ask When Needed approval prompts. Enable it in `/lab` or Settings > Lab (**Tool approval review**), with `KIMI_CODE_EXPERIMENTAL_AUTO_REVIEW=1`, or with `auto_review = true` under `[experimental.cli]` / `[experimental.desktop]`.
+
+- [#6506](https://github.com/MoonshotAI/kimi-code/pull/6506) [`332b604`](https://github.com/MoonshotAI/kimi-code/commit/332b604d012a99fd18b518599122041791d93851) Thanks [@RealKai42](https://github.com/RealKai42)! - Keep newly changed files visible in the Changes panel when an older Git status request finishes late.
+
+- [#6584](https://github.com/MoonshotAI/kimi-code/pull/6584) [`31157dc`](https://github.com/MoonshotAI/kimi-code/commit/31157dcd7fa27b5418b8a8658e2c58a786f5da82) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Show running background Bash tasks at the top of the task list with the newest started and completed tasks first, and keep task names visible before truncating long commands.
+
+- [#6591](https://github.com/MoonshotAI/kimi-code/pull/6591) [`d50cf7d`](https://github.com/MoonshotAI/kimi-code/commit/d50cf7db1cfff530a292bd4848cf9f534fee2ff7) Thanks [@RealKai42](https://github.com/RealKai42)! - Fix occasional failures when the agent opens or takes control of a browser tab at the start of a turn. A delayed request can no longer take control on behalf of a different turn.
+
+- [#6150](https://github.com/MoonshotAI/kimi-code/pull/6150) [`6d61b0f`](https://github.com/MoonshotAI/kimi-code/commit/6d61b0f3e6826b2b5d8289c4092d0477bb9ebee1) Thanks [@wbxl2000](https://github.com/wbxl2000)! - The Beta context usage popover now opens on hover, shows the share of the context window used and the window size in its header, and adds free space and the auto-compaction buffer to the composition bar. Turn it on with Context usage under Settings > Lab.
+
+- [#6150](https://github.com/MoonshotAI/kimi-code/pull/6150) [`6d61b0f`](https://github.com/MoonshotAI/kimi-code/commit/6d61b0f3e6826b2b5d8289c4092d0477bb9ebee1) Thanks [@wbxl2000](https://github.com/wbxl2000)! - Remove the View details panel from the Beta context usage feature; the composer ring and session info still show context usage and composition.
+
+- [#6620](https://github.com/MoonshotAI/kimi-code/pull/6620) [`1eceb8b`](https://github.com/MoonshotAI/kimi-code/commit/1eceb8bd2efe541a3ccc4f552bbea2965e5568f7) Thanks [@RealKai42](https://github.com/RealKai42)! - Show the active label on a goal creation card only after creation succeeds.
+
+- [#6748](https://github.com/MoonshotAI/kimi-code/pull/6748) [`2173bef`](https://github.com/MoonshotAI/kimi-code/commit/2173befc93c3b05209ccf04e768c31f32c2213bf) Thanks [@RealKai42](https://github.com/RealKai42)! - Fix copy buttons in local HTML files opened in the built-in browser leaving the clipboard unchanged.
+
+- [#6665](https://github.com/MoonshotAI/kimi-code/pull/6665) [`f767203`](https://github.com/MoonshotAI/kimi-code/commit/f767203d85b8898fc6a2859fa3b1ed53541aefda) Thanks [@RealKai42](https://github.com/RealKai42)! - Prevent the plugin marketplace and My plugins from briefly appearing empty while loading.
+
+- [#6725](https://github.com/MoonshotAI/kimi-code/pull/6725) [`8c44b63`](https://github.com/MoonshotAI/kimi-code/commit/8c44b63ad4e75dc3477ae031771ff798cf5319b4) Thanks [@wbxl2000](https://github.com/wbxl2000)! - Allow Canary PR preview to fall back to the previous published or cached PR preview bundle when a newly pushed commit is still building, show a "Not latest" indicator in the top-left pill while waiting, and switch to an "Update ready" indicator with one-click update once the latest preview bundle is published.
+
+- [#6204](https://github.com/MoonshotAI/kimi-code/pull/6204) [`3ad323b`](https://github.com/MoonshotAI/kimi-code/commit/3ad323bc1c0e3aa8723fd76d5f7e1108f110a9ca) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Show the restart confirmation inside the app when applying or exiting a PR preview, importing stable settings, or changing the runtime environment, instead of opening a system quit dialog.
+
+- [#6616](https://github.com/MoonshotAI/kimi-code/pull/6616) [`60844da`](https://github.com/MoonshotAI/kimi-code/commit/60844da7f48b981abf71e969f565c2ad754b0fc3) Thanks [@RealKai42](https://github.com/RealKai42)! - Keep the provider submenu visible when opening the model picker for the first time.
+
+- [#6481](https://github.com/MoonshotAI/kimi-code/pull/6481) [`8f014fa`](https://github.com/MoonshotAI/kimi-code/commit/8f014fab8a6d419909b34a051fce45ca9a5a046f) Thanks [@7Sageer](https://github.com/7Sageer)! - Keep the Settings sidebar title pinned and tab rows at full height in short windows so only the tab list scrolls instead of compressing or scrolling away the header.
+
+- [#6588](https://github.com/MoonshotAI/kimi-code/pull/6588) [`162794a`](https://github.com/MoonshotAI/kimi-code/commit/162794ad27e66aa75b27b3483d37a16bf45c09a5) Thanks [@liruifengv](https://github.com/liruifengv)! - Show announcements configured by Kimi Code when the desktop app starts, except while working in a business workspace.
+
+- [#6204](https://github.com/MoonshotAI/kimi-code/pull/6204) [`3ad323b`](https://github.com/MoonshotAI/kimi-code/commit/3ad323bc1c0e3aa8723fd76d5f7e1108f110a9ca) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Render running sessions in the update restart confirmation dialog as a bulleted list.
+
+- [#6514](https://github.com/MoonshotAI/kimi-code/pull/6514) [`e53db4e`](https://github.com/MoonshotAI/kimi-code/commit/e53db4ee83a04e7856c573af100abb1fe87153fa) Thanks [@RealKai42](https://github.com/RealKai42)! - Fix the end of the first command sometimes overwriting the prompt in a new Desktop terminal.
+
+- [#6705](https://github.com/MoonshotAI/kimi-code/pull/6705) [`beffd1d`](https://github.com/MoonshotAI/kimi-code/commit/beffd1d6b7e3288156a300e20e0b311068f93e2e) Thanks [@Aries-441](https://github.com/Aries-441)! - Use `xhigh` thinking for Gemini models whose supported efforts include it, including models added under a custom name.
+
+- [#6547](https://github.com/MoonshotAI/kimi-code/pull/6547) [`bba3f7f`](https://github.com/MoonshotAI/kimi-code/commit/bba3f7f04098f6ee4bb4b4348885305e4ccf3a65) Thanks [@liruifengv](https://github.com/liruifengv)! - Start fewer git processes when switching sessions and refreshing the session list.
+
+- [#6686](https://github.com/MoonshotAI/kimi-code/pull/6686) [`82a3e02`](https://github.com/MoonshotAI/kimi-code/commit/82a3e02ee325a1ef90c9736601a721a234f3f85c) Thanks [@liruifengv](https://github.com/liruifengv)! - Start fewer git processes when switching sessions.
+
+- [#5739](https://github.com/MoonshotAI/kimi-code/pull/5739) [`661fa2e`](https://github.com/MoonshotAI/kimi-code/commit/661fa2ec4cddc09d287d0a84f2208a6b2de2a744) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Keep a goal paused when you stop a regular turn after resuming a paused goal mid-turn instead of starting a new goal turn, and let the agent reactivate a blocked goal itself when you ask it to continue.
+
+- [#5546](https://github.com/MoonshotAI/kimi-code/pull/5546) [`9d2c7ea`](https://github.com/MoonshotAI/kimi-code/commit/9d2c7eaff94cf2a22d519b87e862a2412cb59c0e) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Format UI durations, download time remaining, plan reset countdowns, and retry or upgrade countdowns with localized units, roll spans of 24 hours or more into days, and show session search timestamps in the standard interface font instead of monospace.
+
+- [#6621](https://github.com/MoonshotAI/kimi-code/pull/6621) [`ffca1ca`](https://github.com/MoonshotAI/kimi-code/commit/ffca1cae387b4373a893e58f4a0541c6ce6aefeb) Thanks [@RealKai42](https://github.com/RealKai42)! - Keep typing responsive while local images load in a conversation and let you open large images that are still displayed.
+
+- [#6754](https://github.com/MoonshotAI/kimi-code/pull/6754) [`01ee91b`](https://github.com/MoonshotAI/kimi-code/commit/01ee91b12ed7748544079dfb99a183e9c47e0264) Thanks [@liruifengv](https://github.com/liruifengv)! - Reduce memory use in long sessions with many tools that stream output.
+
+- [#6429](https://github.com/MoonshotAI/kimi-code/pull/6429) [`d6ed9d1`](https://github.com/MoonshotAI/kimi-code/commit/d6ed9d126f066ed2de54ffdebd1d466d90ba5f6e) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Fix code block horizontal scrollbars not scrolling code while syntax highlighting is still loading or unavailable.
+
+- [#6355](https://github.com/MoonshotAI/kimi-code/pull/6355) [`41114aa`](https://github.com/MoonshotAI/kimi-code/commit/41114aa385484d1e8b8bf30744e5ff360a6f767f) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Fit widened Markdown tables to their content width instead of stretching them across the pane.
+
+- [#6661](https://github.com/MoonshotAI/kimi-code/pull/6661) [`25bb7ed`](https://github.com/MoonshotAI/kimi-code/commit/25bb7ed9a53562fe45cf722b91e65fb97603a55d) Thanks [@RealKai42](https://github.com/RealKai42)! - Stop automatically repeating MCP tool calls when a reply is lost.
+
+- [#6651](https://github.com/MoonshotAI/kimi-code/pull/6651) [`f7bd4ca`](https://github.com/MoonshotAI/kimi-code/commit/f7bd4cabd7a893093968c4e62e181231d6d7d743) Thanks [@RealKai42](https://github.com/RealKai42)! - Prevent duplicate MCP tool calls when a server returns a malformed result.
+
+- [#6762](https://github.com/MoonshotAI/kimi-code/pull/6762) [`f98ba9c`](https://github.com/MoonshotAI/kimi-code/commit/f98ba9cf2a678ca20e135901e5604c494b7f30a8) Thanks [@RealKai42](https://github.com/RealKai42)! - Fix tools missing from MCP servers that return their tool list in several pages.
+
+- [#6563](https://github.com/MoonshotAI/kimi-code/pull/6563) [`a0a1afa`](https://github.com/MoonshotAI/kimi-code/commit/a0a1afabbbfb7b62627da1798807caeeebd38b49) Thanks [@7Sageer](https://github.com/7Sageer)! - Use cloud-tuned main agent instructions for signed-in Kimi Code models when available, falling back to the bundled ones. Set `cloud_instructions = false` in `config.toml` to always use the bundled instructions.
+
+- [#6563](https://github.com/MoonshotAI/kimi-code/pull/6563) [`a0a1afa`](https://github.com/MoonshotAI/kimi-code/commit/a0a1afabbbfb7b62627da1798807caeeebd38b49) Thanks [@7Sageer](https://github.com/7Sageer)! - Move the NotifyUser, plan mode, and TodoList guidance from the system prompt into their tool descriptions, and share one set of reply-writing rules across hosts; on desktop this drops the prose-first, bullet-style, and table hints. No setting restores the previous wording.
+
+- [#6564](https://github.com/MoonshotAI/kimi-code/pull/6564) [`51c81da`](https://github.com/MoonshotAI/kimi-code/commit/51c81da60592476e1db3caa86ac0c364bd7d6287) Thanks [@RealKai42](https://github.com/RealKai42)! - Fix flickering messages and overlapping controls in narrow conversation panes.
+
+- [#6629](https://github.com/MoonshotAI/kimi-code/pull/6629) [`e8cb11e`](https://github.com/MoonshotAI/kimi-code/commit/e8cb11e878d20a81be5a0fc7f88edf5f5260c092) Thanks [@RealKai42](https://github.com/RealKai42)! - Keep command output visible once in the conversation when you stop a running command.
+
+- [#6522](https://github.com/MoonshotAI/kimi-code/pull/6522) [`9f71aa1`](https://github.com/MoonshotAI/kimi-code/commit/9f71aa107fc2d6c1e21e7eb13f5370d3833c5101) Thanks [@RealKai42](https://github.com/RealKai42)! - Session titles and last prompts in the session list now only reflect prompts that actually ran, and a message withdrawn right after sending no longer reaches the model.
+
+- [#6595](https://github.com/MoonshotAI/kimi-code/pull/6595) [`0617ada`](https://github.com/MoonshotAI/kimi-code/commit/0617ada3376e184dda834489d5acc6bf0101b605) Thanks [@sailist](https://github.com/sailist)! - Skip prompt prediction when reopening a session whose last turn ended more than 15 minutes ago.
+
+- [#6455](https://github.com/MoonshotAI/kimi-code/pull/6455) [`716027a`](https://github.com/MoonshotAI/kimi-code/commit/716027a41e8dde6463f6b8bfa42a9769b65dc07f) Thanks [@sailist](https://github.com/sailist)! - Sending a message no longer waits for prompt hooks or the turn to start, and a message whose prompt hook fails before its turn starts now shows the hook error in the conversation instead of a send-failure notice. Stopping a message before the server has queued it puts the message and its attachments back in the input box as a draft and never sends it to the model.
+
+- [#6760](https://github.com/MoonshotAI/kimi-code/pull/6760) [`702e099`](https://github.com/MoonshotAI/kimi-code/commit/702e099b8d8fcef2f87921e4364c18c1ddba666a) Thanks [@RealKai42](https://github.com/RealKai42)! - Fix requests failing instead of being compacted or resent with fewer images when a gateway rejects them as too large with an HTML or plain-text page.
+
+- [#6760](https://github.com/MoonshotAI/kimi-code/pull/6760) [`702e099`](https://github.com/MoonshotAI/kimi-code/commit/702e099b8d8fcef2f87921e4364c18c1ddba666a) Thanks [@RealKai42](https://github.com/RealKai42)! - Fix empty error messages when a model provider or gateway returns an HTML page, plain text, or no message.
+
+- [#6472](https://github.com/MoonshotAI/kimi-code/pull/6472) [`5787b63`](https://github.com/MoonshotAI/kimi-code/commit/5787b638d9485ecf2197556c7a46902c934d95aa) Thanks [@liruifengv](https://github.com/liruifengv)! - Changing the API key of a provider imported from api.json in settings now applies to every provider from that registry and is no longer reverted when models refresh.
+
+- [#6489](https://github.com/MoonshotAI/kimi-code/pull/6489) [`b337b00`](https://github.com/MoonshotAI/kimi-code/commit/b337b00811c9e12ad9ed13f7c0b230def9fdb09e) Thanks [@liruifengv](https://github.com/liruifengv)! - Improve the design and interactions of remote control pages on mobile.
+
+- [#6516](https://github.com/MoonshotAI/kimi-code/pull/6516) [`2c81b58`](https://github.com/MoonshotAI/kimi-code/commit/2c81b58671417e2f647adf3baee04681f08dd938) Thanks [@liruifengv](https://github.com/liruifengv)! - Reconnect immediately when you return to the app after it was in the background, and show the realtime connection error only if the connection is still down 4 seconds later.
+
+- [#5600](https://github.com/MoonshotAI/kimi-code/pull/5600) [`5e0f66a`](https://github.com/MoonshotAI/kimi-code/commit/5e0f66ae8b11a0dd7fe178f965b484e408d7ab7a) Thanks [@RealKai42](https://github.com/RealKai42)! - Recall the prompt that started a new conversation with the up key.
+
+- [#6424](https://github.com/MoonshotAI/kimi-code/pull/6424) [`46f3d6b`](https://github.com/MoonshotAI/kimi-code/commit/46f3d6bba97cd043daa0954fcdd7511c48a0b968) Thanks [@RealKai42](https://github.com/RealKai42)! - Keep connection errors and other notifications from covering the message input while reconnecting.
+
+- [#6749](https://github.com/MoonshotAI/kimi-code/pull/6749) [`59a0fec`](https://github.com/MoonshotAI/kimi-code/commit/59a0fecb86e57c9620769c0a46d08f9cab898910) Thanks [@RealKai42](https://github.com/RealKai42)! - Fix the sidebar losing your SSH hosts and their projects when a connected host changes its own SSH host list.
+
+- [#6517](https://github.com/MoonshotAI/kimi-code/pull/6517) [`fc9697c`](https://github.com/MoonshotAI/kimi-code/commit/fc9697c9ca54da8a51bba1c12eab609f859a4b1e) Thanks [@liruifengv](https://github.com/liruifengv)! - Remove the /status, /login, and /clear slash commands and the status panel dialog.
+
+- [#6625](https://github.com/MoonshotAI/kimi-code/pull/6625) [`fba05fe`](https://github.com/MoonshotAI/kimi-code/commit/fba05fe11870560d3235453eb4bd5e4d0d66ae06) Thanks [@RealKai42](https://github.com/RealKai42)! - Fix requests failing after you reopen an older session that used a tool without arguments.
+
+- [#6660](https://github.com/MoonshotAI/kimi-code/pull/6660) [`a053884`](https://github.com/MoonshotAI/kimi-code/commit/a0538842bb5e87affd06fd429de4d79723aff810) Thanks [@RealKai42](https://github.com/RealKai42)! - Keep your latest instructions when reopening or forking a conversation that compacted after an interrupted tool call.
+
+- [#6759](https://github.com/MoonshotAI/kimi-code/pull/6759) [`f94e3f0`](https://github.com/MoonshotAI/kimi-code/commit/f94e3f006b9843c40c2062ae92c82bb5299981ff) Thanks [@RealKai42](https://github.com/RealKai42)! - Update bundled dependencies to fix published security advisories. On Windows, put MCP server arguments in `args` rather than in `command`.
+
+- [#6530](https://github.com/MoonshotAI/kimi-code/pull/6530) [`f2b2a5d`](https://github.com/MoonshotAI/kimi-code/commit/f2b2a5de1cc8cc81b7d0f3a499671f7e59326d58) Thanks [@RealKai42](https://github.com/RealKai42)! - Fix an error that could prevent sending the first message in a new conversation.
+
+- [#6635](https://github.com/MoonshotAI/kimi-code/pull/6635) [`cf2de54`](https://github.com/MoonshotAI/kimi-code/commit/cf2de54873a193d1714114e14b32782d9abb0053) Thanks [@RealKai42](https://github.com/RealKai42)! - Preserve conversation history and instruction updates when switching between clients, and report conflicting edits before confirming them.
+
+- [#6616](https://github.com/MoonshotAI/kimi-code/pull/6616) [`60844da`](https://github.com/MoonshotAI/kimi-code/commit/60844da7f48b981abf71e969f565c2ad754b0fc3) Thanks [@RealKai42](https://github.com/RealKai42)! - Keep sidebar titles intact after the first reply, follow-up messages, and renames in another client.
+
+- [#6762](https://github.com/MoonshotAI/kimi-code/pull/6762) [`f98ba9c`](https://github.com/MoonshotAI/kimi-code/commit/f98ba9cf2a678ca20e135901e5604c494b7f30a8) Thanks [@RealKai42](https://github.com/RealKai42)! - Fix "Show more" under a sidebar project listing no older sessions after you continue the last session shown.
+
+- [#6658](https://github.com/MoonshotAI/kimi-code/pull/6658) [`5b674b2`](https://github.com/MoonshotAI/kimi-code/commit/5b674b24545b664f542e5f7cb55bb480343c712c) Thanks [@RealKai42](https://github.com/RealKai42)! - Keep long command logs accessible after a stop and flag background output that may still change.
+
+- [#6638](https://github.com/MoonshotAI/kimi-code/pull/6638) [`25e791b`](https://github.com/MoonshotAI/kimi-code/commit/25e791b2ab518bee2de025c89c9f256eac7c47f5) Thanks [@RealKai42](https://github.com/RealKai42)! - Keep a stopped subagent's unfinished findings available even when it takes time to exit.
+
+- [#6650](https://github.com/MoonshotAI/kimi-code/pull/6650) [`4c099cb`](https://github.com/MoonshotAI/kimi-code/commit/4c099cb1c7c14390848ecc26248cb242f45ca607) Thanks [@RealKai42](https://github.com/RealKai42)! - Reduce CPU use when displaying streamed tool arguments.
+
+- [#6752](https://github.com/MoonshotAI/kimi-code/pull/6752) [`f36086c`](https://github.com/MoonshotAI/kimi-code/commit/f36086cd81b196f75c5afcbee90434342a6716a4) Thanks [@RealKai42](https://github.com/RealKai42)! - Fix failed subagents showing `[object Object]` instead of the model provider's error message.
+
+- [#6576](https://github.com/MoonshotAI/kimi-code/pull/6576) [`017d09b`](https://github.com/MoonshotAI/kimi-code/commit/017d09b5df734f1fab7e49ed5d82c8648a9c093b) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Fix the effort indicator showing a stale level after switching between sessions on different SSH hosts
+
+- [#6747](https://github.com/MoonshotAI/kimi-code/pull/6747) [`8bec78e`](https://github.com/MoonshotAI/kimi-code/commit/8bec78e912a42d266fe7c97022dc12303152f4a3) Thanks [@RealKai42](https://github.com/RealKai42)! - Fix closing an idle terminal on Windows sometimes warning that system processes are still running in it.
+
+- [#6767](https://github.com/MoonshotAI/kimi-code/pull/6767) [`93c052a`](https://github.com/MoonshotAI/kimi-code/commit/93c052a04b368af1f9fa2f6fda16cb5530432705) Thanks [@Aries-441](https://github.com/Aries-441)! - Keep the settings and account menu open when you are not signed in or your session expires.
+
+- [#6523](https://github.com/MoonshotAI/kimi-code/pull/6523) [`e7d3196`](https://github.com/MoonshotAI/kimi-code/commit/e7d3196569ba4d76f41fcb8a5556e19a9ac438ba) Thanks [@RealKai42](https://github.com/RealKai42)! - Fix intermittent Tower failures when multiple agents update tasks or send messages at the same time on Windows.
+
+- [#6454](https://github.com/MoonshotAI/kimi-code/pull/6454) [`34f7a9f`](https://github.com/MoonshotAI/kimi-code/commit/34f7a9fd26e1a245bae9da2d07047451fdd0eaf4) Thanks [@sailist](https://github.com/sailist)! - Show a "Prompt blocked by a hook" card with the hook's reason when a hook blocks a prompt, including the first prompt of a new session, and label sessions without a title as "New session" in the sidebar.
+
+- [#6505](https://github.com/MoonshotAI/kimi-code/pull/6505) [`818f700`](https://github.com/MoonshotAI/kimi-code/commit/818f7007beaf3bc10c41b534d978ad0119570d62) Thanks [@7Sageer](https://github.com/7Sageer)! - Automatically omit older videos when their combined duration exceeds Kimi's 500-second per-request limit instead of failing the request.
+
+- [#6539](https://github.com/MoonshotAI/kimi-code/pull/6539) [`e5faede`](https://github.com/MoonshotAI/kimi-code/commit/e5faedebfa5af880128a66ce0e4f7f72330689f4) Thanks [@liruifengv](https://github.com/liruifengv)! - Reduce interface stutter on Windows while git checks and local commands start.
+
+- [#6642](https://github.com/MoonshotAI/kimi-code/pull/6642) [`4180835`](https://github.com/MoonshotAI/kimi-code/commit/41808353412b0c4a6c69ba7773493a26a85e6519) Thanks [@RealKai42](https://github.com/RealKai42)! - Keep the message input available after a missing worktree is recreated.
+
+- [#6506](https://github.com/MoonshotAI/kimi-code/pull/6506) [`332b604`](https://github.com/MoonshotAI/kimi-code/commit/332b604d012a99fd18b518599122041791d93851) Thanks [@RealKai42](https://github.com/RealKai42)! - Keep the first message from appearing twice and blocking follow-up messages after switching a worktree session to local mode.
+
+- [#6506](https://github.com/MoonshotAI/kimi-code/pull/6506) [`332b604`](https://github.com/MoonshotAI/kimi-code/commit/332b604d012a99fd18b518599122041791d93851) Thanks [@RealKai42](https://github.com/RealKai42)! - Show recovery options when you reopen a conversation whose worktree was removed, even with the session info panel closed.
+
+## 1.7.2
+
+### Patch Changes
+
+- [#6716](https://github.com/MoonshotAI/kimi-code/pull/6716) [`189b313`](https://github.com/MoonshotAI/kimi-code/commit/189b31389f061d0d3dc3f277abec47117f526411) Thanks [@sailist](https://github.com/sailist)! - Fix Anthropic tool-use turns sending redacted thinking back to the API as a regular thinking block.
+
+- [#6697](https://github.com/MoonshotAI/kimi-code/pull/6697) [`70f7d1a`](https://github.com/MoonshotAI/kimi-code/commit/70f7d1a9ae0c83b2eb538b88c39ec7363c1e8931) Thanks [@sailist](https://github.com/sailist)! - Fix the first message in a new conversation briefly flickering back to the creating screen when MCP servers are slow to start.
+
+- [#6696](https://github.com/MoonshotAI/kimi-code/pull/6696) [`cbf8edf`](https://github.com/MoonshotAI/kimi-code/commit/cbf8edfd13c6783570a77ad040a495502c0bf195) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Align the session status indicator and the context compaction progress card to the same height.
+
+- [#6713](https://github.com/MoonshotAI/kimi-code/pull/6713) [`12381f0`](https://github.com/MoonshotAI/kimi-code/commit/12381f0cac98cd005520b390abd4153c9ddf76a2) Thanks [@sailist](https://github.com/sailist)! - Stop sending tool update reminders when a tool changes only its description.
+
+- [#6698](https://github.com/MoonshotAI/kimi-code/pull/6698) [`1cd6ade`](https://github.com/MoonshotAI/kimi-code/commit/1cd6ade4237d476cb5a7b1ba51affed4b07bc262) Thanks [@liruifengv](https://github.com/liruifengv)! - Fix the conversation briefly jumping or going blank right after sending a message in a long conversation.
+
+- [#6700](https://github.com/MoonshotAI/kimi-code/pull/6700) [`071aaa9`](https://github.com/MoonshotAI/kimi-code/commit/071aaa9f3cf329d0af8294368a8acd55d0b6a754) Thanks [@liruifengv](https://github.com/liruifengv)! - Fix the conversation briefly going blank after sending a message when the previous reply has folded steps.
+
+- [#6719](https://github.com/MoonshotAI/kimi-code/pull/6719) [`2f06668`](https://github.com/MoonshotAI/kimi-code/commit/2f0666800e920fe3af820ea5bfd25d7b6e9331f9) Thanks [@liruifengv](https://github.com/liruifengv)! - Show your message immediately when sending to an idle session, instead of waiting for the server to accept it.
+
+- [#6707](https://github.com/MoonshotAI/kimi-code/pull/6707) [`4470efa`](https://github.com/MoonshotAI/kimi-code/commit/4470efa34c77ec150fcfd1d834684cbe443bd0a6) Thanks [@sailist](https://github.com/sailist)! - Fix sessions getting stuck retrying empty or thinking-only responses near the model context limit instead of compacting the conversation and continuing.
+
+- [#6694](https://github.com/MoonshotAI/kimi-code/pull/6694) [`1d56c3b`](https://github.com/MoonshotAI/kimi-code/commit/1d56c3bc26045d1b5a64e14a2abc7ea9cf12eac8) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Wrap long lines in the pasted text dialog instead of showing a horizontal scrollbar.
+
+- [#6699](https://github.com/MoonshotAI/kimi-code/pull/6699) [`ceee22d`](https://github.com/MoonshotAI/kimi-code/commit/ceee22d822cc5bf4da86483f289fa62a7e6ff5ce) Thanks [@liruifengv](https://github.com/liruifengv)! - Fix sending a message with very long pasted text failing with a "Cannot connect" error; messages over the size limit now show a clear notice instead.
+
+## 1.7.1
+
+### Patch Changes
+
+- [#6178](https://github.com/MoonshotAI/kimi-code/pull/6178) [`b90ad00`](https://github.com/MoonshotAI/kimi-code/commit/b90ad00eafed6f63812dd40219dd69f86c08ff3d) Thanks [@sailist](https://github.com/sailist)! - Write Bash command output directly to the task log file and stop terminating background tasks after 16 MiB of output.
+
+- [#6371](https://github.com/MoonshotAI/kimi-code/pull/6371) [`71e842f`](https://github.com/MoonshotAI/kimi-code/commit/71e842f399358d968789e15bae72366ed39ae19c) Thanks [@chengluyu](https://github.com/chengluyu)! - Keep browser annotations open when switching apps and show a window-level confirmation before closing an annotation with an unsaved comment.
+
+- [#6370](https://github.com/MoonshotAI/kimi-code/pull/6370) [`7a85ef0`](https://github.com/MoonshotAI/kimi-code/commit/7a85ef03d69c3fa446d18dcb92d4edb0bdc96e2a) Thanks [@chengluyu](https://github.com/chengluyu)! - Select parent elements in page annotation with Command+Scroll on macOS or Alt+Scroll on Windows and Linux, one level per scroll gesture, with a compact shortcut hint that moves out of the way of the pointer and highlighted elements; unmodified scrolling now scrolls the page normally.
+
+- [#6372](https://github.com/MoonshotAI/kimi-code/pull/6372) [`4c28cf2`](https://github.com/MoonshotAI/kimi-code/commit/4c28cf2c49578b880411b80cb583e617499fd559) Thanks [@chengluyu](https://github.com/chengluyu)! - Keep the browser control status pill opaque in dark mode and reduced motion, and shake it gently with a subtle border pulse when page input is blocked.
+
+- [#5602](https://github.com/MoonshotAI/kimi-code/pull/5602) [`efd3526`](https://github.com/MoonshotAI/kimi-code/commit/efd352695ddc3adf2206ff6e113767564ce8bd5e) Thanks [@RealKai42](https://github.com/RealKai42)! - Stop asking you to approve the agent's built-in browser actions after you take over the browser.
+
+- [#6226](https://github.com/MoonshotAI/kimi-code/pull/6226) [`e5f5e28`](https://github.com/MoonshotAI/kimi-code/commit/e5f5e2873f843d4b8cbda0d6c8eb81748143a4cf) Thanks [@wbxl2000](https://github.com/wbxl2000)! - Fix Canary PR previews being rolled back as a startup failure after reopening the app while it was already running.
+
+- [#6227](https://github.com/MoonshotAI/kimi-code/pull/6227) [`4be8056`](https://github.com/MoonshotAI/kimi-code/commit/4be8056dcd60f17f978d6458c7b81293631ee705) Thanks [@wbxl2000](https://github.com/wbxl2000)! - Fix the terminal failing to open in Canary PR previews.
+
+- [#6223](https://github.com/MoonshotAI/kimi-code/pull/6223) [`9fd6a87`](https://github.com/MoonshotAI/kimi-code/commit/9fd6a8721f7237e6884604433e4ea1a6788e9878) Thanks [@7Sageer](https://github.com/7Sageer)! - Upload agent-read images without shrinking them to `[image] read_byte_budget` (uploads grow larger and `[image] read_byte_budget` now applies only to inline delivery; `[image] max_edge_px` still caps resolution) and raise the default inline read cap from 256 KB to 500 KB (older inline images leave request history sooner; set `[image] read_byte_budget = 262144` to restore the previous cap).
+
+- [#6228](https://github.com/MoonshotAI/kimi-code/pull/6228) [`f82e4ba`](https://github.com/MoonshotAI/kimi-code/commit/f82e4ba5080551cb339b132432bf42d4fb325767) Thanks [@sailist](https://github.com/sailist)! - Keep the context left after compaction within the model's compaction threshold so oversized prompts sent near the context limit recover in one compaction instead of failing repeatedly with context overflow.
+
+- [#6280](https://github.com/MoonshotAI/kimi-code/pull/6280) [`9bb6fe6`](https://github.com/MoonshotAI/kimi-code/commit/9bb6fe6a958d67cc88feb738f7b80891a9c29ca2) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Keep the context compaction timer running when switching between sessions or reopening the app.
+
+- [#6310](https://github.com/MoonshotAI/kimi-code/pull/6310) [`9a8ca04`](https://github.com/MoonshotAI/kimi-code/commit/9a8ca041f76fafc6b296c730b2cbf48dd3bdc585) Thanks [@sailist](https://github.com/sailist)! - Bound compaction summary requests to the latest usage-anchored assistant message (`[0..k]`), pairing its tool calls with short `[Tool result omitted for compaction]` placeholders instead of sending large trailing tool outputs, while still replacing the trailing tool results in session history. This prevents concurrent large tool results from pushing compaction or overflow-recovery requests past the model context window and clamping the summary completion budget to 1 token, and shrinks the oldest history instead of retrying the same request when a window-squeezed summary stops during thinking without producing text.
+
+- [#6375](https://github.com/MoonshotAI/kimi-code/pull/6375) [`5c0256c`](https://github.com/MoonshotAI/kimi-code/commit/5c0256c929571fe17081c109a55d8882c48ac49c) Thanks [@chengluyu](https://github.com/chengluyu)! - Open the browser annotation editor next to the clicked reference pill so comments and screenshot settings can be viewed and updated, preserve existing comments when re-inserting a browser reference from the @ menu, and show a pointer cursor over clickable browser reference pills.
+
+- [#6358](https://github.com/MoonshotAI/kimi-code/pull/6358) [`98a71a9`](https://github.com/MoonshotAI/kimi-code/commit/98a71a95337de6c78c045ca859d9f7ba85b31f26) Thanks [@liruifengv](https://github.com/liruifengv)! - Keep the context usage summary at full opacity during background refreshes instead of dimming it, and animate composition bar width changes.
+
+- [#6176](https://github.com/MoonshotAI/kimi-code/pull/6176) [`a3cd154`](https://github.com/MoonshotAI/kimi-code/commit/a3cd1546afbc465160ea430500f3c04ecf1dc179) Thanks [@sailist](https://github.com/sailist)! - Hide intermediate file summaries and reply actions until a continuous run of steered or queued turns finishes.
+
+- [#6297](https://github.com/MoonshotAI/kimi-code/pull/6297) [`efc4417`](https://github.com/MoonshotAI/kimi-code/commit/efc4417f80d9ebc14380e6d1a462e1fd2c46fc9c) Thanks [@wbxl2000](https://github.com/wbxl2000)! - Fix the step metrics row missing in debug mode after replies that end with an empty text part, such as Gemini replies.
+
+- [#6168](https://github.com/MoonshotAI/kimi-code/pull/6168) [`9d5cf5c`](https://github.com/MoonshotAI/kimi-code/commit/9d5cf5cd5d1c638d79982f941565ae4cb23fc039) Thanks [@liruifengv](https://github.com/liruifengv)! - Fix the built-in browser occasionally rejecting the first browser action of a new turn.
+
+- [#6161](https://github.com/MoonshotAI/kimi-code/pull/6161) [`02f06c1`](https://github.com/MoonshotAI/kimi-code/commit/02f06c1a7e9b90c8e92258f8d65fd2ba5e4d8b0d) Thanks [@sailist](https://github.com/sailist)! - Keep the full first user message intact during context compaction, and summarize later oversized messages instead of cutting them into fragments.
+
+- [#6304](https://github.com/MoonshotAI/kimi-code/pull/6304) [`7746f84`](https://github.com/MoonshotAI/kimi-code/commit/7746f84066c5d6bf53b9c0115d4ff1bb1dc916ec) Thanks [@sailist](https://github.com/sailist)! - Keep `@` file search in the composer menu responsive while typing, stream results in large projects, and rank files consistently regardless of installed search tools.
+
+- [#6325](https://github.com/MoonshotAI/kimi-code/pull/6325) [`a26f21f`](https://github.com/MoonshotAI/kimi-code/commit/a26f21f8e6c08df1bf03226a8affd9dbbd42a58b) Thanks [@liruifengv](https://github.com/liruifengv)! - Allow Windows uninstall to continue when lid-close power settings cannot be restored, add Reload Window and Force Quit to the tray menu, and include recent crash reports in feedback diagnostics.
+
+- [#6202](https://github.com/MoonshotAI/kimi-code/pull/6202) [`ea3d32b`](https://github.com/MoonshotAI/kimi-code/commit/ea3d32b960946cd654cc6f387ca257a72998855a) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Remove the duplicate restart notice shown when toggling Tower in Lab settings.
+
+- [#6179](https://github.com/MoonshotAI/kimi-code/pull/6179) [`720c78c`](https://github.com/MoonshotAI/kimi-code/commit/720c78c1ffcb763c0017bfc5ba8ec897d7ac4d5e) Thanks [@liruifengv](https://github.com/liruifengv)! - Switching sessions or project drafts no longer plays open or close animations for the sidebar, right panel, session info or bottom terminal.
+
+- [#6313](https://github.com/MoonshotAI/kimi-code/pull/6313) [`6f842f9`](https://github.com/MoonshotAI/kimi-code/commit/6f842f93b1ccf252dc127139363847f4ea22eb06) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Show unread, pending, and recent sessions in the macOS Dock menu, and add recent sessions and a New Session shortcut to the system tray menu. Right-click the Dock icon or click the menu bar icon to jump into a session.
+
+- [#6222](https://github.com/MoonshotAI/kimi-code/pull/6222) [`f2c2f18`](https://github.com/MoonshotAI/kimi-code/commit/f2c2f18f3bc9e8e0f8e5cfe68223a7cb90f6f6ac) Thanks [@liruifengv](https://github.com/liruifengv)! - Fix a Desktop started from a Desktop terminal or agent ignoring the `KIMI_CODE_HOME` passed to it.
+
+- [#6218](https://github.com/MoonshotAI/kimi-code/pull/6218) [`c533fc4`](https://github.com/MoonshotAI/kimi-code/commit/c533fc403b194561defcff66db9d9c82f8df2d2a) Thanks [@liruifengv](https://github.com/liruifengv)! - Project skills in the composer's `/` and `@` menus are now labeled with only their folder name instead of "Project".
+
+- [#6136](https://github.com/MoonshotAI/kimi-code/pull/6136) [`6def98c`](https://github.com/MoonshotAI/kimi-code/commit/6def98c150fcb50ef5f7ff6f29419fba3ae0228e) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Show specific failure details when fetching a custom provider model list fails.
+
+- [#6373](https://github.com/MoonshotAI/kimi-code/pull/6373) [`43e04ca`](https://github.com/MoonshotAI/kimi-code/commit/43e04ca0b680d2435bc59c7736eebaf0c690c206) Thanks [@chengluyu](https://github.com/chengluyu)! - Keep browser pages behind the loading screen when the desktop app reloads.
+
+- [#6220](https://github.com/MoonshotAI/kimi-code/pull/6220) [`3ed10cd`](https://github.com/MoonshotAI/kimi-code/commit/3ed10cd22b51fee5a5ae73763236b3b046e4f8fc) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Render todo approval items and running background task lists as semantic lists with non-selectable markers and hanging indents.
+
+- [#6179](https://github.com/MoonshotAI/kimi-code/pull/6179) [`720c78c`](https://github.com/MoonshotAI/kimi-code/commit/720c78c1ffcb763c0017bfc5ba8ec897d7ac4d5e) Thanks [@liruifengv](https://github.com/liruifengv)! - Session info now stays shown beside the open right panel once you turn it on there, in every session and after restarting.
+
+- [#6218](https://github.com/MoonshotAI/kimi-code/pull/6218) [`c533fc4`](https://github.com/MoonshotAI/kimi-code/commit/c533fc403b194561defcff66db9d9c82f8df2d2a) Thanks [@liruifengv](https://github.com/liruifengv)! - Improve the order of the Skills menu.
+
+- [#6241](https://github.com/MoonshotAI/kimi-code/pull/6241) [`596d6a1`](https://github.com/MoonshotAI/kimi-code/commit/596d6a19157b1841f325d06d31c7bc326c869e4a) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Define full light and dark ANSI 16-color palettes and enforce a 4.5:1 minimum contrast ratio in the built-in terminal.
+
+- [#6170](https://github.com/MoonshotAI/kimi-code/pull/6170) [`49ff446`](https://github.com/MoonshotAI/kimi-code/commit/49ff4463a68780df7e46c97afd922a51ad7bfff7) Thanks [@liruifengv](https://github.com/liruifengv)! - Expanding a chat table no longer hides the session info panel, and the conversation outline now always stays visible beside the messages.
+
+- [#6201](https://github.com/MoonshotAI/kimi-code/pull/6201) [`a7885e2`](https://github.com/MoonshotAI/kimi-code/commit/a7885e2e583bef8b6748060be85502557d0a56b8) Thanks [@RealKai42](https://github.com/RealKai42)! - Fix the Enter key that sends a message also confirming the dialog the message opened, which skipped the prompt to choose a workspace first before the user could read it.
+
+- [#6180](https://github.com/MoonshotAI/kimi-code/pull/6180) [`580d40e`](https://github.com/MoonshotAI/kimi-code/commit/580d40ed08b015a12d4bdf45eb1cae966fdddfd9) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Add an optional contact email field to the global feedback dialog and reply dislike feedback popover.
+
+- [#6345](https://github.com/MoonshotAI/kimi-code/pull/6345) [`eebb92b`](https://github.com/MoonshotAI/kimi-code/commit/eebb92b30ae44f5a2bce47bb66d78593943bfee2) Thanks [@liruifengv](https://github.com/liruifengv)! - Fix images in an assistant reply flickering while the rest of the reply is still streaming.
+
+- [#6286](https://github.com/MoonshotAI/kimi-code/pull/6286) [`011b00a`](https://github.com/MoonshotAI/kimi-code/commit/011b00ae58d2f51e298940785f6d73619727c394) Thanks [@sailist](https://github.com/sailist)! - Capture `x-request-id` response headers on Google Gemini and Vertex AI requests so error reports and feedback include the request ID when the endpoint provides one.
+
+- [#6194](https://github.com/MoonshotAI/kimi-code/pull/6194) [`40c9fda`](https://github.com/MoonshotAI/kimi-code/commit/40c9fdad305c7ed85fc41476b896009f0228459e) Thanks [@7Sageer](https://github.com/7Sageer)! - Send over-budget images at full resolution as JPEG when possible and flatten transparent PNG backgrounds onto white instead of shrinking them first.
+
+- [#6257](https://github.com/MoonshotAI/kimi-code/pull/6257) [`482a458`](https://github.com/MoonshotAI/kimi-code/commit/482a458e345d28ec10afff46a0b8e17ede4be088) Thanks [@sailist](https://github.com/sailist)! - Keep context token counts near the last measured size when a response is interrupted, avoiding unexpected automatic compaction in long sessions.
+
+- [#6273](https://github.com/MoonshotAI/kimi-code/pull/6273) [`a33f335`](https://github.com/MoonshotAI/kimi-code/commit/a33f335924664feb9c9517e3b833d1d05f23cde6) Thanks [@sailist](https://github.com/sailist)! - Fix resumed sessions failing every request with a tool schema validation error when MCP tools declare top-level oneOf or anyOf parameter unions.
+
+- [#6087](https://github.com/MoonshotAI/kimi-code/pull/6087) [`37e1da2`](https://github.com/MoonshotAI/kimi-code/commit/37e1da286b01c82b620b0ea740fb2b7280e10d81) Thanks [@sailist](https://github.com/sailist)! - Report conservative context token counts, trigger automatic compaction strictly from the latest assistant token usage instead of pending prompt size, and budget compaction requests from that measured usage.
+
+- [#6281](https://github.com/MoonshotAI/kimi-code/pull/6281) [`de5754c`](https://github.com/MoonshotAI/kimi-code/commit/de5754c19cafb82ee73b7d1925ff8637553d0d82) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Render local images in chat responses when paths contain parentheses, spaces, ~, or file:// URLs, and for images larger than 10 MB.
+
+- [#6250](https://github.com/MoonshotAI/kimi-code/pull/6250) [`9e4871f`](https://github.com/MoonshotAI/kimi-code/commit/9e4871fed05c553e9c591cff24a4cf26ec2ec13d) Thanks [@sailist](https://github.com/sailist)! - Apply MCP servers added, updated, enabled, disabled, or removed during a session automatically, announcing tool changes without requiring /reload or /new.
+
+- [#5854](https://github.com/MoonshotAI/kimi-code/pull/5854) [`7713b03`](https://github.com/MoonshotAI/kimi-code/commit/7713b0319a650553731826f73b997201d68511e9) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Disconnect stdio MCP servers that send a message or an unterminated stream larger than 32 MiB. Raise `[mcp] max_stdio_message_bytes` in `config.toml` or set `KIMI_MCP_MAX_STDIO_MESSAGE_BYTES` if a server needs larger messages.
+
+- [#6289](https://github.com/MoonshotAI/kimi-code/pull/6289) [`fc646df`](https://github.com/MoonshotAI/kimi-code/commit/fc646dff7b8b6cedcb88584ea57d421268eab165) Thanks [@7Sageer](https://github.com/7Sageer)! - Stop re-uploading earlier images on every step when the model endpoint does not support file uploads.
+
+- [#6258](https://github.com/MoonshotAI/kimi-code/pull/6258) [`ca80a04`](https://github.com/MoonshotAI/kimi-code/commit/ca80a04e68dab0a67f8d5dee2d4ed4a0497fe92f) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Make `@` file search match case-insensitively instead of only for all-lowercase queries, and rank exact-case matches first within the same match tier.
+
+- [#6354](https://github.com/MoonshotAI/kimi-code/pull/6354) [`7b2bead`](https://github.com/MoonshotAI/kimi-code/commit/7b2bead73d8c629d094ff106338ead1c4bb19c88) Thanks [@wbxl2000](https://github.com/wbxl2000)! - Reject `Origin: null`, malformed `Origin` headers, and non-HTTP(S) loopback origins on embedded local server HTTP CORS and WebSocket requests.
+
+- [#6288](https://github.com/MoonshotAI/kimi-code/pull/6288) [`e9cd847`](https://github.com/MoonshotAI/kimi-code/commit/e9cd84721c2aef23a238414c87ff507ded052c72) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Show a Member badge on paid plugins in Desktop/Web and show a membership credit notice before first-time paid plugin installs in Desktop/Web and CLI `/plugins`. Signed-out users are prompted to log in (continuing the install automatically in Desktop/Web), and Free or Go users are directed to upgrade instead of installing directly.
+
+- [#6262](https://github.com/MoonshotAI/kimi-code/pull/6262) [`7c2783d`](https://github.com/MoonshotAI/kimi-code/commit/7c2783d2d8de882d01a72720301ca00e316d230d) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Keep `.git` and `node_modules` collapsed to a single line and omit `.DS_Store` files in the workspace directory overview in the system prompt.
+
+- [#6272](https://github.com/MoonshotAI/kimi-code/pull/6272) [`271d8a1`](https://github.com/MoonshotAI/kimi-code/commit/271d8a118ba15999732cd3538b7f8e2c24bdf932) Thanks [@sailist](https://github.com/sailist)! - Download remote images returned by MCP tools locally before sending them to the model, and fall back to a text link when an image cannot be downloaded so the session stays usable.
+
+- [#6277](https://github.com/MoonshotAI/kimi-code/pull/6277) [`8917389`](https://github.com/MoonshotAI/kimi-code/commit/89173890bdbb81cf5bec0dcb7fbae40382397772) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Remove the floating restore pill from the expanded right panel. Use the tab bar restore button or press Esc to return to split view.
+
+- [#6201](https://github.com/MoonshotAI/kimi-code/pull/6201) [`a7885e2`](https://github.com/MoonshotAI/kimi-code/commit/a7885e2e583bef8b6748060be85502557d0a56b8) Thanks [@RealKai42](https://github.com/RealKai42)! - Fix reopening a session that failed to load showing an empty conversation with no error; it now loads again and says why it cannot open.
+
+- [#6042](https://github.com/MoonshotAI/kimi-code/pull/6042) [`2c38574`](https://github.com/MoonshotAI/kimi-code/commit/2c38574823fff9a42ff54fd27cf0b622f5246818) Thanks [@sailist](https://github.com/sailist)! - Sync queued prompts directly from the server with drag-to-reorder, edit, delete, and send-now actions across connected clients, and show a scheduled /compact as a removable status row above the queue and in the context usage ring and card. Submitting /compact with Enter, Mod+Enter, or Mod+S while a turn is running schedules it after the current turn and clears the draft, and Esc or the stop button during compaction cancels the compaction without removing queued prompts.
+
+- [#6181](https://github.com/MoonshotAI/kimi-code/pull/6181) [`2b0acc0`](https://github.com/MoonshotAI/kimi-code/commit/2b0acc0bcc26e00dae09bd50a4208df5eae05ae4) Thanks [@RealKai42](https://github.com/RealKai42)! - Fix the sidebar sometimes keeping a session's first prompt as its name after the generated title arrived at the end of the first turn.
+
+- [#6264](https://github.com/MoonshotAI/kimi-code/pull/6264) [`f35cc11`](https://github.com/MoonshotAI/kimi-code/commit/f35cc1165e89bf8d22bf4c78d7707c46714116bc) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Keep recently used session emojis, recently used models, the running-send mode, and the running-send tip dismissal in the data directory instead of in each window, so Desktop, `kimi web` and Remote Control share them.
+
+- [#6363](https://github.com/MoonshotAI/kimi-code/pull/6363) [`496a058`](https://github.com/MoonshotAI/kimi-code/commit/496a058f28613f62ff1c25c758a59a8222fa87c6) Thanks [@liruifengv](https://github.com/liruifengv)! - Show only the added, updated, or removed skills when the skill catalog changes during a session, instead of repeating the full skill list.
+
+- [#6362](https://github.com/MoonshotAI/kimi-code/pull/6362) [`3a2ae9d`](https://github.com/MoonshotAI/kimi-code/commit/3a2ae9da1df6203f3ba2bf97757b7f82df638786) Thanks [@liruifengv](https://github.com/liruifengv)! - Avoid repeated skill catalog reminders when plugins or skill folders refresh without a lasting change.
+
+- [#6252](https://github.com/MoonshotAI/kimi-code/pull/6252) [`d0f0ff1`](https://github.com/MoonshotAI/kimi-code/commit/d0f0ff18367d9dd1750822c1e7ff807e347a3158) Thanks [@7Sageer](https://github.com/7Sageer)! - Show remote stdout in SSH host connection error details when the remote exits without writing to stderr.
+
+- [#6296](https://github.com/MoonshotAI/kimi-code/pull/6296) [`9eda9fb`](https://github.com/MoonshotAI/kimi-code/commit/9eda9fbffa598de9fc549602cdebdb0c479a9eba) Thanks [@wbxl2000](https://github.com/wbxl2000)! - Show the provider, model, and request ID under each step's metrics in debug mode.
+
+- [#6421](https://github.com/MoonshotAI/kimi-code/pull/6421) [`ad556ae`](https://github.com/MoonshotAI/kimi-code/commit/ad556aeca9beeba97c9ef0f238923c47a47b0cef) Thanks [@liruifengv](https://github.com/liruifengv)! - Keep a conversation turn expanded while it waits for approval or an answer.
+
+- [#6336](https://github.com/MoonshotAI/kimi-code/pull/6336) [`d280977`](https://github.com/MoonshotAI/kimi-code/commit/d280977bbc8442a219a99431624fb9d2432457a0) Thanks [@7Sageer](https://github.com/7Sageer)! - Preserve original images in sessions and fit them to each model's delivery channel when sending requests.
+
+- [#6205](https://github.com/MoonshotAI/kimi-code/pull/6205) [`5baa38a`](https://github.com/MoonshotAI/kimi-code/commit/5baa38a5c11ea367f6add5a00068ca5b15bb0b33) Thanks [@liruifengv](https://github.com/liruifengv)! - Replace the MIME type and file size shown for files that can't be previewed with a short "can't preview this file format" notice, and show that notice instead of a broken image when an image can't be displayed.
+
+- [#6186](https://github.com/MoonshotAI/kimi-code/pull/6186) [`eb68fba`](https://github.com/MoonshotAI/kimi-code/commit/eb68fba8c0e387ad1aa7b1528bff85f36246c241) Thanks [@liruifengv](https://github.com/liruifengv)! - Show worktrees in Settings under the project of the sessions using them, keeping managed projects separate from implicit directories and worktrees without sessions.
+
+## 1.7.0
+
+### Minor Changes
+
+- [#5395](https://github.com/MoonshotAI/kimi-code/pull/5395) [`8a9fe4c`](https://github.com/MoonshotAI/kimi-code/commit/8a9fe4c237463b05b3d9a54a7fb76969452b90e8) Thanks [@wbxl2000](https://github.com/wbxl2000)! - Go back and forward between the sessions you have viewed with Cmd+[ and Cmd+] (Alt+Left and Alt+Right on Windows and Linux) or the mouse back and forward buttons. With Settings > Lab > Session mentions on, back and forward buttons also appear at the top left.
+
+- [#5722](https://github.com/MoonshotAI/kimi-code/pull/5722) [`dc4014a`](https://github.com/MoonshotAI/kimi-code/commit/dc4014accfbe80c61ed2f0e8a71339878d471843) Thanks [@tpoisonooo](https://github.com/tpoisonooo)! - Add the TowerExec JavaScript sandbox (`tower.*`) as tower mode's single orchestration tool, replacing the individual Tower tools. Enable it with the `tower` experiment and `/tower on`.
+
+### Patch Changes
+
+- [#6172](https://github.com/MoonshotAI/kimi-code/pull/6172) [`22052ec`](https://github.com/MoonshotAI/kimi-code/commit/22052ecdc7a4309cc17615c964196e6c69b6b504) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Fix an internal error dialog when the model catalog refreshes while a subagent or side chat still uses a removed model.
+
+- [#5913](https://github.com/MoonshotAI/kimi-code/pull/5913) [`b5169dd`](https://github.com/MoonshotAI/kimi-code/commit/b5169dda6735822e0cd445c3baa8614c4ab17739) Thanks [@pvzheroes125](https://github.com/pvzheroes125)! - Fix failed conversation compaction when context usage is overestimated.
+
+- [#5980](https://github.com/MoonshotAI/kimi-code/pull/5980) [`86a2758`](https://github.com/MoonshotAI/kimi-code/commit/86a275816f08beb0462f91f4e0c4a8cceeb1857e) Thanks [@liruifengv](https://github.com/liruifengv)! - Show a one-time startup notice explaining that new CLI sessions are hidden from Desktop by default and can be imported manually.
+
+- [#5815](https://github.com/MoonshotAI/kimi-code/pull/5815) [`4a30fde`](https://github.com/MoonshotAI/kimi-code/commit/4a30fdec7a9491bb7f75266352f148f7de4bbb71) Thanks [@RealKai42](https://github.com/RealKai42)! - Include the memory used by processes the app starts, such as MCP servers and shell commands, in diagnostics exports and performance metrics, without their command-line arguments.
+
+- [#6133](https://github.com/MoonshotAI/kimi-code/pull/6133) [`bea2c5d`](https://github.com/MoonshotAI/kimi-code/commit/bea2c5d3f5b6da7313f557428278b91a7583dfdb) Thanks [@RealKai42](https://github.com/RealKai42)! - Forking a session while its first reply is still running now keeps the session's model, thinking level and permission mode.
+
+- [#5936](https://github.com/MoonshotAI/kimi-code/pull/5936) [`b43156c`](https://github.com/MoonshotAI/kimi-code/commit/b43156c0b227ae9cf73a033380eabd96ecb6ebb2) Thanks [@RealKai42](https://github.com/RealKai42)! - Fix quitting while a background command is still running sometimes reporting the command to the model as failed.
+
+- [#5834](https://github.com/MoonshotAI/kimi-code/pull/5834) [`9f60f3c`](https://github.com/MoonshotAI/kimi-code/commit/9f60f3c566f42d8cc6f4829cfc0ce047c8029527) Thanks [@RealKai42](https://github.com/RealKai42)! - Fix MCP servers and background commands being left running after quitting Desktop.
+
+- [#5957](https://github.com/MoonshotAI/kimi-code/pull/5957) [`e40c456`](https://github.com/MoonshotAI/kimi-code/commit/e40c4563cf0d13f3dd8820b51c459862ccee23d3) Thanks [@RealKai42](https://github.com/RealKai42)! - Fix quitting sometimes pausing for about 5 seconds before the app closes.
+
+- [#6057](https://github.com/MoonshotAI/kimi-code/pull/6057) [`13fa3d7`](https://github.com/MoonshotAI/kimi-code/commit/13fa3d7a43dc073fde2cde8bb517b32cb806cc1a) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Remove the built-in server version row from the About settings page.
+
+- [#5861](https://github.com/MoonshotAI/kimi-code/pull/5861) [`a8e9579`](https://github.com/MoonshotAI/kimi-code/commit/a8e957986d723b2ad0e72d598fc54f1b43145ce0) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Show the status code, retry countdown, and raw error reason while retrying a failed model request, with full details on hover.
+
+- [#6021](https://github.com/MoonshotAI/kimi-code/pull/6021) [`b9dcf32`](https://github.com/MoonshotAI/kimi-code/commit/b9dcf32ba773db544a41921448c47991fb01e7d6) Thanks [@RealKai42](https://github.com/RealKai42)! - Fix a new session sometimes missing from the session list and the project's session count for up to a minute after you open a new project, when you already have many sessions.
+
+- [#6099](https://github.com/MoonshotAI/kimi-code/pull/6099) [`74518cb`](https://github.com/MoonshotAI/kimi-code/commit/74518cbf6602e4deb769690eb1affe370b67a025) Thanks [@RealKai42](https://github.com/RealKai42)! - Stopping a message right after sending it now stops it, instead of the message still being sent to the model.
+
+- [#6084](https://github.com/MoonshotAI/kimi-code/pull/6084) [`d9dcc15`](https://github.com/MoonshotAI/kimi-code/commit/d9dcc151ba11e1fcbdf9888b3c4ac6773a930f13) Thanks [@RealKai42](https://github.com/RealKai42)! - Fix the built-in browser uploading files from anywhere in the home folder without asking when the Downloads folder is set to the home folder, as on Linux systems without XDG user directories.
+
+- [#6106](https://github.com/MoonshotAI/kimi-code/pull/6106) [`095dafa`](https://github.com/MoonshotAI/kimi-code/commit/095dafaf0ffdbf40abc10ab0b38900964a9876d4) Thanks [@RealKai42](https://github.com/RealKai42)! - Fix deleting a worktree on Windows sometimes failing with "directory in use" and leaving an empty folder behind.
+
+- [#6045](https://github.com/MoonshotAI/kimi-code/pull/6045) [`c8be92f`](https://github.com/MoonshotAI/kimi-code/commit/c8be92f50c8a0195008a9cbb1634181112672889) Thanks [@liruifengv](https://github.com/liruifengv)! - Switching models before starting a session now selects the model's own default thinking effort, and the new session uses that effort instead of the global default.
+
+- [#6015](https://github.com/MoonshotAI/kimi-code/pull/6015) [`220db5f`](https://github.com/MoonshotAI/kimi-code/commit/220db5fc1d3c7516b6c485dc2cb7862dafeb2b77) Thanks [@RealKai42](https://github.com/RealKai42)! - Fix memory use growing with every request in long sessions that use Gemini or Vertex AI models.
+
+- [#5865](https://github.com/MoonshotAI/kimi-code/pull/5865) [`e11612c`](https://github.com/MoonshotAI/kimi-code/commit/e11612c531b6617cd800f14aa1e2e8b1d3505a4f) Thanks [@RealKai42](https://github.com/RealKai42)! - Fix git commands run in a terminal sometimes failing with "index.lock: File exists" while the app shows the project's git status or a file diff.
+
+- [#5831](https://github.com/MoonshotAI/kimi-code/pull/5831) [`59e0a41`](https://github.com/MoonshotAI/kimi-code/commit/59e0a41ab819b1e8d8e6bc697d2bd0ea4f83d9cd) Thanks [@sailist](https://github.com/sailist)! - Allow `/undo`, `/compact`, and `:continue` when a held session has only pending reminders, and close or archive sessions with unasked side chats without a 3-second stall.
+
+- [#6044](https://github.com/MoonshotAI/kimi-code/pull/6044) [`b8733af`](https://github.com/MoonshotAI/kimi-code/commit/b8733af81bf07eefbbde58f334eec7ded519f1f0) Thanks [@sailist](https://github.com/sailist)! - Fix undo and manual compaction staying blocked after a background task finishes during a turn that is then stopped.
+
+- [#5992](https://github.com/MoonshotAI/kimi-code/pull/5992) [`d0a3461`](https://github.com/MoonshotAI/kimi-code/commit/d0a3461cabb80a2b351af65e0d1801e2dc9957eb) Thanks [@sailist](https://github.com/sailist)! - Apply hooks saved to config.toml automatically in running sessions when file watching is enabled, without requiring /plugins reload or /reload.
+
+- [#5986](https://github.com/MoonshotAI/kimi-code/pull/5986) [`30fcc5e`](https://github.com/MoonshotAI/kimi-code/commit/30fcc5ea0b5f26a762b243f74db34b2887ecc714) Thanks [@sailist](https://github.com/sailist)! - Keep resumed sessions working when earlier inline images, videos, or audio were spilled to local storage.
+
+- [#6182](https://github.com/MoonshotAI/kimi-code/pull/6182) [`5113da7`](https://github.com/MoonshotAI/kimi-code/commit/5113da7a29d2b702668eac404b81f654c58224d9) Thanks [@github-actions](https://github.com/apps/github-actions)! - Add copy, save, reveal-in-folder, and open-with-default-app buttons to the image viewer, and make them work for local images in replies.
+
+- [#5929](https://github.com/MoonshotAI/kimi-code/pull/5929) [`8167ac3`](https://github.com/MoonshotAI/kimi-code/commit/8167ac38d8e9c655e5e16150525f3f576f46e249) Thanks [@RealKai42](https://github.com/RealKai42)! - Fix the model picker briefly showing the previous model after a switch and dropping a model or thinking choice made right afterwards.
+
+- [#5807](https://github.com/MoonshotAI/kimi-code/pull/5807) [`5d4d61d`](https://github.com/MoonshotAI/kimi-code/commit/5d4d61d20df64c08c697a59d41f68237ef3ed1f6) Thanks [@RealKai42](https://github.com/RealKai42)! - Fix the Interrupt button briefly disappearing right after sending a message.
+
+- [#6164](https://github.com/MoonshotAI/kimi-code/pull/6164) [`33eaa67`](https://github.com/MoonshotAI/kimi-code/commit/33eaa6760dd4764ffa6089fcc96c782e49609896) Thanks [@7Sageer](https://github.com/7Sageer)! - Shorten the description of the unified image and video reading option in Settings > Lab and remove internal tool names.
+
+- [#5812](https://github.com/MoonshotAI/kimi-code/pull/5812) [`b9e1259`](https://github.com/MoonshotAI/kimi-code/commit/b9e1259e70bfaec992027899292df42e273f8690) Thanks [@RealKai42](https://github.com/RealKai42)! - Keep backing off when reconnecting an MCP server that disconnects soon after it connects, instead of restarting it every few seconds.
+
+- [#5812](https://github.com/MoonshotAI/kimi-code/pull/5812) [`b9e1259`](https://github.com/MoonshotAI/kimi-code/commit/b9e1259e70bfaec992027899292df42e273f8690) Thanks [@RealKai42](https://github.com/RealKai42)! - Stop leaving stdio MCP server processes running after a server disconnects and is restarted.
+
+- [#6053](https://github.com/MoonshotAI/kimi-code/pull/6053) [`2e15a7d`](https://github.com/MoonshotAI/kimi-code/commit/2e15a7dc61600c83e48bf14e0fe7886317d91495) Thanks [@liruifengv](https://github.com/liruifengv)! - Picking a model or thinking effort in the model picker now saves both as the default for new sessions; for Kimi subscription models, an effort at or above the model's default effort is saved as the model's default effort.
+
+- [#6083](https://github.com/MoonshotAI/kimi-code/pull/6083) [`43ec981`](https://github.com/MoonshotAI/kimi-code/commit/43ec981b5a0cace18221dfd3e2f460d072f71515) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Accept empty business workspace names from the OAuth workspaces endpoint instead of failing with a malformed-response or schema validation error, and display unnamed business workspaces as "Not set" ("未设置" in Chinese) across the CLI, Desktop, Web, and VS Code workspace menus.
+
+- [#6046](https://github.com/MoonshotAI/kimi-code/pull/6046) [`3b7cdc8`](https://github.com/MoonshotAI/kimi-code/commit/3b7cdc89238e22a285b68405d3f38f18a91602e1) Thanks [@7Sageer](https://github.com/7Sageer)! - Fix full-resolution image reads failing for images larger than 256 KB.
+
+- [#5801](https://github.com/MoonshotAI/kimi-code/pull/5801) [`af183cc`](https://github.com/MoonshotAI/kimi-code/commit/af183cca00c5a1b811a61db0d0524424c8995515) Thanks [@7Sageer](https://github.com/7Sageer)! - Add an experimental `read_media_merged` option to read images and videos directly with `Read` instead of a separate `ReadMediaFile` tool in new sessions. Enable it in `/lab`, Settings > Lab, or via `KIMI_CODE_EXPERIMENTAL_READ_MEDIA_MERGED=1`.
+
+- [#6053](https://github.com/MoonshotAI/kimi-code/pull/6053) [`2e15a7d`](https://github.com/MoonshotAI/kimi-code/commit/2e15a7dc61600c83e48bf14e0fe7886317d91495) Thanks [@liruifengv](https://github.com/liruifengv)! - Remove the "Thinking by default" option from Settings; pick a thinking effort in the model picker to change the default instead.
+
+- [#6182](https://github.com/MoonshotAI/kimi-code/pull/6182) [`5113da7`](https://github.com/MoonshotAI/kimi-code/commit/5113da7a29d2b702668eac404b81f654c58224d9) Thanks [@github-actions](https://github.com/apps/github-actions)! - Limit images in chat replies to 360 px tall, and Markdown images elsewhere to the window height.
+
+- [#6043](https://github.com/MoonshotAI/kimi-code/pull/6043) [`ef18a57`](https://github.com/MoonshotAI/kimi-code/commit/ef18a5799fdb53f4125ac52b1363bdbc9105b9d1) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Restore the spinning indicator for in-progress todo items in both inline cards and the progress panel above the input box.
+
+- [#6158](https://github.com/MoonshotAI/kimi-code/pull/6158) [`6a0e400`](https://github.com/MoonshotAI/kimi-code/commit/6a0e400b5fa0c30d49f4206a3fe3b99a913a283f) Thanks [@sailist](https://github.com/sailist)! - Open existing session lists without waiting for background session index rebuilds or database locks held by other Kimi Code processes.
+
+- [#6082](https://github.com/MoonshotAI/kimi-code/pull/6082) [`c543fa9`](https://github.com/MoonshotAI/kimi-code/commit/c543fa9fe68c52480bbf6a5e43f472587f95cb88) Thanks [@7Sageer](https://github.com/7Sageer)! - Stop dimming SSH host names in settings when a host is turned off.
+
+- [#6185](https://github.com/MoonshotAI/kimi-code/pull/6185) [`0cc369c`](https://github.com/MoonshotAI/kimi-code/commit/0cc369c0d6f14f0b9a8ccafe270715da8775ce7b) Thanks [@Grapedge](https://github.com/Grapedge)! - The agent now reports results directly, without unrequested disclaimers or rebuttals of points you did not raise.
+
+- [#5998](https://github.com/MoonshotAI/kimi-code/pull/5998) [`132c91a`](https://github.com/MoonshotAI/kimi-code/commit/132c91a817675805b5a3fdbdd7da7cba52009331) Thanks [@sailist](https://github.com/sailist)! - Run file edits and writes from parallel tool calls before dependent shell commands, and allow read-only shell commands to run concurrently.
+
+- [#6182](https://github.com/MoonshotAI/kimi-code/pull/6182) [`5113da7`](https://github.com/MoonshotAI/kimi-code/commit/5113da7a29d2b702668eac404b81f654c58224d9) Thanks [@github-actions](https://github.com/apps/github-actions)! - Show images returned by tools, including ReadMediaFile, inside their tool row instead of as a separate card above the reply; expand the row to see the image.
+
+- [#5868](https://github.com/MoonshotAI/kimi-code/pull/5868) [`1852455`](https://github.com/MoonshotAI/kimi-code/commit/185245529fc138603ee466a2a554f63039ea48e7) Thanks [@RealKai42](https://github.com/RealKai42)! - Reopening, forking or compacting a session no longer breaks the prompt cache for a few rare kinds of tool results.
+
+- [#6058](https://github.com/MoonshotAI/kimi-code/pull/6058) [`fe3f739`](https://github.com/MoonshotAI/kimi-code/commit/fe3f7394389c4bceb2a819073eec740cb81b3fe6) Thanks [@RealKai42](https://github.com/RealKai42)! - Reopening a session no longer breaks the prompt cache when a tool call failed with an error or was stopped earlier in the session.
+
+- [#5874](https://github.com/MoonshotAI/kimi-code/pull/5874) [`f48ec4e`](https://github.com/MoonshotAI/kimi-code/commit/f48ec4ec37afd02820d1fd72196fc06e4074796a) Thanks [@RealKai42](https://github.com/RealKai42)! - Fix the conversation jumping further than intended when you start scrolling up from the latest message.
+
+- [#6048](https://github.com/MoonshotAI/kimi-code/pull/6048) [`674a829`](https://github.com/MoonshotAI/kimi-code/commit/674a829cf0cf934daeac7bfd5918d064248462e3) Thanks [@RealKai42](https://github.com/RealKai42)! - Fix the app on Windows occasionally reporting a session as not found, or reading settings as empty, while another Kimi Code process was saving the same file.
+
+- [#6048](https://github.com/MoonshotAI/kimi-code/pull/6048) [`674a829`](https://github.com/MoonshotAI/kimi-code/commit/674a829cf0cf934daeac7bfd5918d064248462e3) Thanks [@RealKai42](https://github.com/RealKai42)! - Show project MCP config paths in their real letter case on Windows instead of all lowercase.
+
+- [#6048](https://github.com/MoonshotAI/kimi-code/pull/6048) [`674a829`](https://github.com/MoonshotAI/kimi-code/commit/674a829cf0cf934daeac7bfd5918d064248462e3) Thanks [@RealKai42](https://github.com/RealKai42)! - Fix project changes occasionally failing on Windows when the app and the CLI update projects at the same time.
+
+- [#6048](https://github.com/MoonshotAI/kimi-code/pull/6048) [`674a829`](https://github.com/MoonshotAI/kimi-code/commit/674a829cf0cf934daeac7bfd5918d064248462e3) Thanks [@RealKai42](https://github.com/RealKai42)! - Fix the app's local server stopping on Windows when a folder that holds a watched project file, such as `.kimi-code/`, is deleted.
+
+- [#6048](https://github.com/MoonshotAI/kimi-code/pull/6048) [`674a829`](https://github.com/MoonshotAI/kimi-code/commit/674a829cf0cf934daeac7bfd5918d064248462e3) Thanks [@RealKai42](https://github.com/RealKai42)! - Fix the worktree list on Windows not showing which project each worktree belongs to, and failing to remove a worktree whose folder was already deleted.
+
+- [#6048](https://github.com/MoonshotAI/kimi-code/pull/6048) [`674a829`](https://github.com/MoonshotAI/kimi-code/commit/674a829cf0cf934daeac7bfd5918d064248462e3) Thanks [@RealKai42](https://github.com/RealKai42)! - Fix repository skills not being found on Windows when a session runs in its own worktree, including a skill picked while the worktree was still being set up.
+
+- [#6124](https://github.com/MoonshotAI/kimi-code/pull/6124) [`808c175`](https://github.com/MoonshotAI/kimi-code/commit/808c175fd09c5d4f7f174f777f13199bd5a0fe27) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Record when the new-session environment picker opens and why the Worktree option is unavailable.
+
+- [#6022](https://github.com/MoonshotAI/kimi-code/pull/6022) [`695365e`](https://github.com/MoonshotAI/kimi-code/commit/695365e704e1f71d6c2551eeb79aa85fa791ff49) Thanks [@RealKai42](https://github.com/RealKai42)! - Fix a failed worktree setup leaving a stale git worktree entry behind, which made the same name unavailable afterwards.
+
 ## 1.6.1
 
 ### Patch Changes

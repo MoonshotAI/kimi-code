@@ -1,7 +1,5 @@
 import { Disposable, DisposableStore } from '#/_base/di/lifecycle';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { isUserCancellation } from '#/_base/utils/abort';
-import { LifecycleScope } from '#/app/scopes';
 import { IEventBus } from '#/app/event/eventBus';
 import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { turnKey } from '#/agent/loop/turnOps';
@@ -164,11 +162,3 @@ export class SessionOutcomeMirror extends Disposable implements ISessionOutcomeM
       });
   }
 }
-
-registerScopedService(
-  LifecycleScope.Session,
-  ISessionOutcomeMirror,
-  SessionOutcomeMirror,
-  ScopeActivation.OnScopeCreated,
-  'sessionActivity',
-);

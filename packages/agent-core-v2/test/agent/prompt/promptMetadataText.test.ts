@@ -1,18 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
+import { resourceLinkTag, resourceTag } from '#/agent/prompt/mentionTag';
 import { promptMetadataTextFromContentParts } from '#/agent/prompt/promptMetadataText';
-import {
-  applyPromptMetadataUpdate,
-  isUntitled,
-  type PromptMetadataUpdateTarget,
-} from '#/session/sessionMetadata/promptMetadata';
 import { buildImageCompressionCaption } from '#/agent/media/image-compress';
-import type { IEventService } from '#/app/event/event';
-import {
-  type ISessionMetadata,
-  type SessionMeta,
-  type SessionMetaPatch,
-} from '#/session/sessionMetadata/sessionMetadata';
 
 const CAPTION = buildImageCompressionCaption({
   original: { width: 3264, height: 666, byteLength: 344 * 1024, mimeType: 'image/png' },
@@ -77,56 +67,14 @@ describe('promptMetadataTextFromContentParts', () => {
     expect(text).toBe('describe it');
     expect(text).not.toContain('/cache');
   });
-});
 
-describe('applyPromptMetadataUpdate', () => {
-  function createTarget(initial: Partial<SessionMeta> = {}) {
-    let meta: SessionMeta = {
-      id: 'sess-1',
-      createdAt: 0,
-      updatedAt: 0,
-      archived: false,
-      ...initial,
-    };
-    const target: PromptMetadataUpdateTarget = {
-      metadata: {
-        read: () => Promise.resolve(meta),
-        update: (patch: SessionMetaPatch) => {
-          meta = { ...meta, ...patch };
-          return Promise.resolve();
-        },
-        applyPromptMetadata: (lastPrompt: string, title: string) => {
-          const applyTitle = meta.titleKind !== 'custom' && isUntitled(meta.title);
-          const patch: SessionMetaPatch = applyTitle
-            ? { lastPrompt, title, titleKind: 'replaceable' }
-            : { lastPrompt };
-          meta = { ...meta, ...patch };
-          return Promise.resolve(applyTitle);
-        },
-      } as unknown as ISessionMetadata,
-      eventService: { publish: () => undefined } as unknown as IEventService,
-      sessionId: 'sess-1',
-    };
-    return { target, readMeta: () => meta };
-  }
-
-  it('updates the latest prompt and derives the easy title', async () => {
-    const { target, readMeta } = createTarget();
-
-    await applyPromptMetadataUpdate(target, '第一条');
-    await applyPromptMetadataUpdate(target, '第二条');
-
-    expect(readMeta().lastPrompt).toBe('第二条');
-    expect(readMeta().title).toBe('第一条');
-    expect(readMeta().titleKind).toBe('replaceable');
-  });
-
-  it('updates metadata for slash activations', async () => {
-    const { target, readMeta } = createTarget();
-
-    await applyPromptMetadataUpdate(target, '/compact');
-
-    expect(readMeta().lastPrompt).toBe('/compact');
-    expect(readMeta().title).toBe('/compact');
+  it('names a mentioned file or link instead of quoting its tag and contents', () => {
+    const titled = (text: string): string | undefined => promptMetadataTextFromContentParts([{ type: 'text', text: 'Explain ' }, { type: 'text', text }]);
+    expect(titled(resourceTag('file:///work/src/%E4%B8%BB.ts#L1:3', 'const secret = 1;\n'))).toBe('Explain @主.ts');
+    expect(titled(resourceTag('file:///work/src/', 'main.ts'))).toBe('Explain @src');
+    expect(titled(resourceTag('file:///work/100%.ts', ''))).toBe('Explain @100%.ts');
+    expect(titled(resourceTag('note:', 'x'))).toBe('Explain @note:');
+    expect(titled(resourceLinkTag('https://example.com/7', 'Issue "7"'))).toBe('Explain @Issue "7"');
+    expect(titled('<resource uri="a">how do I close this tag?')).toBe('Explain <resource uri="a">how do I close this tag?');
   });
 });

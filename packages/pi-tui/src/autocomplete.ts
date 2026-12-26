@@ -162,6 +162,7 @@ async function walkDirectoryWithFd(
 	signal: AbortSignal,
 	maxDepth?: number,
 	includeGitignoredFiles = false,
+	ignoreCase = false,
 ): Promise<Array<{ path: string; isDirectory: boolean }>> {
 	const args = [
 		"--base-directory",
@@ -181,6 +182,10 @@ async function walkDirectoryWithFd(
 		"--exclude",
 		".git/**",
 	];
+
+	if (ignoreCase) {
+		args.push("--ignore-case");
+	}
 
 	if (includeGitignoredFiles) {
 		args.push("--no-ignore-vcs");
@@ -305,7 +310,11 @@ export interface AutocompleteProvider {
 		lines: string[],
 		cursorLine: number,
 		cursorCol: number,
-		options: { signal: AbortSignal; force?: boolean },
+		options: {
+			signal: AbortSignal;
+			force?: boolean;
+			onUpdate?: (suggestions: AutocompleteSuggestions | null) => void;
+		},
 	): Promise<AutocompleteSuggestions | null>;
 
 	// Apply the selected item
@@ -333,19 +342,21 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 	private additionalBasePaths: string[];
 	private fdPath: string | null;
 	private includeGitignoredFiles: boolean;
+	private ignoreCase: boolean;
 
 	constructor(
 		commands: (SlashCommand | AutocompleteItem)[] = [],
 		basePath: string,
 		fdPath: string | null = null,
 		additionalBasePaths: readonly string[] = [],
-		options: { includeGitignoredFiles?: boolean } = {},
+		options: { includeGitignoredFiles?: boolean; ignoreCase?: boolean } = {},
 	) {
 		this.commands = commands;
 		this.basePath = basePath;
 		this.additionalBasePaths = additionalBasePaths.map((p) => toDisplayPath(p));
 		this.fdPath = fdPath;
 		this.includeGitignoredFiles = options.includeGitignoredFiles ?? false;
+		this.ignoreCase = options.ignoreCase ?? false;
 	}
 
 	async getSuggestions(
@@ -565,7 +576,7 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 
 	// Expand home directory (~/) to actual home path
 	private expandHomePath(path: string): string {
-		if (path.startsWith("~/")) {
+		if (path.startsWith("~/") || (path.startsWith("~\\") && sep === "\\")) {
 			const expandedPath = join(homedir(), path.slice(2));
 			// Preserve trailing slash if original path had one
 			return path.endsWith("/") && !expandedPath.endsWith("/") ? `${expandedPath}/` : expandedPath;
@@ -785,6 +796,11 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 		// Directories get a bonus to appear first
 		if (isDirectory && score > 0) score += 10;
 
+		if (this.ignoreCase && query && score >= 30) {
+			const exactCaseMatch = score >= 50 ? fileName.includes(query) : filePath.includes(query);
+			if (exactCaseMatch) score += 5;
+		}
+
 		return score;
 	}
 
@@ -797,7 +813,7 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 			return [];
 		}
 
-		return await walkDirectoryWithFd(baseDir, this.fdPath, query, 100, signal, 1);
+		return await walkDirectoryWithFd(baseDir, this.fdPath, query, 100, signal, 1, false, this.ignoreCase);
 	}
 
 	// Fuzzy file search using fd (fast, respects .gitignore). Fans out across
@@ -885,7 +901,16 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 			const perRoot = await Promise.all(
 				targets.map(async (target) => {
 					const baseDirEntries = await this.getBaseDirSuggestions(target.baseDir, target.fdQuery, options.signal);
-					const recursiveEntries = await walkDirectoryWithFd(target.baseDir, fdPath, target.fdQuery, 100, options.signal);
+					const recursiveEntries = await walkDirectoryWithFd(
+						target.baseDir,
+						fdPath,
+						target.fdQuery,
+						100,
+						options.signal,
+						undefined,
+						false,
+						this.ignoreCase,
+					);
 					const seenPaths = new Set(baseDirEntries.map((entry) => entry.path));
 					const entries = [
 						...baseDirEntries,
@@ -948,6 +973,7 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 							options.signal,
 							undefined,
 							true,
+							this.ignoreCase,
 						);
 						return entries.map((entry) => ({ entry, target }));
 					}),

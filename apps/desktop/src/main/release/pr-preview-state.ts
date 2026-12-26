@@ -5,6 +5,8 @@ import {
   asPrPreviewActiveInfo,
   asPrPreviewManifest,
   asPrPreviewRollbackNotice,
+  asPrPreviewUpdateInfo,
+  normalizeActivePrPreviewUpdate,
   PR_PREVIEW_REPO_FULL_NAME,
   type HostCompatFingerprint,
   type PrPreviewActiveInfo,
@@ -12,6 +14,7 @@ import {
   type PrPreviewRollbackNotice,
   type PrPreviewRollbackReason,
   type PrPreviewStartFailureCode,
+  type PrPreviewUpdateInfo,
 } from '../../shared/pr-preview';
 
 export const MAX_BOOT_FAILURES_BEFORE_ROLLBACK = 2;
@@ -23,6 +26,7 @@ export interface PersistedPrPreviewState {
   bootFailures: number;
   lastBootError?: string;
   lastRollback: PrPreviewRollbackNotice | null;
+  update?: PrPreviewUpdateInfo | null;
 }
 
 export type ManifestCompatibilityResult =
@@ -63,6 +67,14 @@ export function prPreviewBundleDir(userDataDir: string, commitSha: string): stri
   return join(prPreviewBundlesDir(userDataDir), safeSha);
 }
 
+export function extraPrPreviewUserDataDir(userDataDir: string, pr: number, commitSha: string): string {
+  const safeSha = commitSha.toLowerCase();
+  if (!/^[0-9a-f]{40}$/.test(safeSha)) {
+    throw new Error(`Invalid commit SHA: ${commitSha}`);
+  }
+  return join(prPreviewRootDir(userDataDir), 'extra-windows', `${pr}-${safeSha}`);
+}
+
 export function emptyPersistedPrPreviewState(): PersistedPrPreviewState {
   return {
     schemaVersion: 1,
@@ -84,6 +96,11 @@ export function readPersistedPrPreviewState(userDataDir: string): PersistedPrPre
     const active = candidate['active'] === null ? null : asPrPreviewActiveInfo(candidate['active']);
     const lastRollback =
       candidate['lastRollback'] === null ? null : asPrPreviewRollbackNotice(candidate['lastRollback']);
+    const parsedUpdate =
+      candidate['update'] === null || candidate['update'] === undefined
+        ? null
+        : asPrPreviewUpdateInfo(candidate['update']);
+    const update = normalizeActivePrPreviewUpdate(active, parsedUpdate);
     const bootFailures =
       typeof candidate['bootFailures'] === 'number' &&
       Number.isInteger(candidate['bootFailures']) &&
@@ -96,6 +113,7 @@ export function readPersistedPrPreviewState(userDataDir: string): PersistedPrPre
       bootFailures,
       ...(typeof candidate['lastBootError'] === 'string' ? { lastBootError: candidate['lastBootError'] } : {}),
       lastRollback,
+      ...(update !== null ? { update } : {}),
     };
   } catch {
     return emptyPersistedPrPreviewState();
@@ -256,6 +274,29 @@ export function inspectCachedBundlesSync(userDataDir: string): Array<{ sha: stri
     } catch {}
   }
   return list.toSorted((a, b) => b.mtimeMs - a.mtimeMs);
+}
+
+export function findLatestCompatibleCachedBundleForPrSync(
+  userDataDir: string,
+  pr: number,
+  hostCompat: HostCompatFingerprint,
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+): string | null {
+  let bestDir: string | null = null;
+  let bestScore = -1;
+  for (const item of inspectCachedBundlesSync(userDataDir)) {
+    const manifest = readBundleManifestSync(item.path);
+    if (manifest === null || manifest.pr !== pr) continue;
+    if (!checkBundleCompatibility(item.path, manifest, hostCompat, platform, arch).ok) continue;
+    const builtAtMs = Date.parse(manifest.builtAt);
+    const score = Number.isFinite(builtAtMs) ? builtAtMs : item.mtimeMs;
+    if (score > bestScore) {
+      bestScore = score;
+      bestDir = item.path;
+    }
+  }
+  return bestDir;
 }
 
 export function pruneCachedBundlesSync(

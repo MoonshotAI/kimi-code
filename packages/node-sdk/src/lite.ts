@@ -42,6 +42,7 @@ export {
 } from '#/errors';
 
 export {
+  configureDiagnosticLogs,
   flushDiagnosticLogs,
   flushDiagnosticLogsSync,
   log,
@@ -63,9 +64,14 @@ export {
   PLUGIN_MARKETPLACE_TIERS,
   readPluginMarketplace,
   withLatestVersions,
-} from '@moonshot-ai/agent-core-v2/app/plugin/marketplace';
-export { PluginAvailabilityStore } from '@moonshot-ai/agent-core-v2/app/plugin/availability';
+} from '@moonshot-ai/agent-core-v2/features/plugin/app/marketplace';
+export {
+  isRemoteOrGitPluginSource,
+} from '@moonshot-ai/agent-core-v2/features/plugin/app/source';
+export { PluginAvailabilityStore } from '@moonshot-ai/agent-core-v2/features/plugin/app/availability';
 export { resolveConfigPath, resolveKimiHome } from '@moonshot-ai/agent-core-v2/app/bootstrap/bootstrap';
+export { formatApprovalReviewTitle } from '@moonshot-ai/agent-core-v2/features/interaction/approval';
+export { DEFAULT_INIT_PROMPT } from '@moonshot-ai/agent-core-v2/features/sessionInit/profile/init';
 export { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 export type { LogContext, LogLevel, LogPayload, Logger } from '#/logging/index';
 
@@ -80,6 +86,7 @@ export {
   buildImageCompressionCaption,
   gateImageFormatParts,
   IMAGE_BYTE_BUDGET,
+  IMAGE_COMPRESSION_CAPTION_OPENING,
   MAX_IMAGE_EDGE_PX,
 } from '@moonshot-ai/agent-core-v2/agent/media/image-compress';
 export {
@@ -88,14 +95,14 @@ export {
   normalizeImageMime,
   parseImageDataUrl,
 } from '@moonshot-ai/agent-core-v2/agent/media/image-format-policy';
-export { persistOriginalImage, sessionMediaOriginalsDir } from '@moonshot-ai/agent-core-v2/agent/media/image-originals';
-export { compressBase64ForModel, compressImageForModel, ImageLimits } from '#/image';
+export { compressBase64ForModel, compressImageForModel } from '#/image';
 export type {
   CompressImageOptions,
   CompressImageResult,
   CompressBase64Result,
   ImageCompressionCaptionInput,
   ImageCompressionTelemetry,
+  ImageLimitsReader,
 } from '#/image';
 
 export { BETA_MASTER_CONFIG_KEY, EXPERIMENTAL_PROFILES, MASTER_ENV } from '#/flag';
@@ -135,6 +142,7 @@ export {
   buildMediaPathTag,
   isDaemonFileUrl,
   matchSingleMediaPathTag,
+  mediaExtensionForMime,
   parseDaemonFileUrl,
 } from '@moonshot-ai/agent-core-v2/agent/media/mediaRef';
 export type {
@@ -158,7 +166,7 @@ export {
   BUSINESS_MEMBERSHIP_REVOKED_CODES,
   BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   isBusinessMembershipRevokedCode,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 export type {
   BusinessMembershipRevokedCode,
   ManagedAccountProfile,
@@ -166,7 +174,7 @@ export type {
   ManagedWorkspace,
   ManagedWorkspacesResult,
   WorkspaceTarget,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 
 export * from '#/events';
 export type * from '#/types';

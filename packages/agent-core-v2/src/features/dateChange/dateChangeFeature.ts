@@ -1,5 +1,4 @@
 import { Feature } from '#/features/feature';
-import { registerFeature } from '#/features/featureRegistry';
 import { AgentDateChangeService, IAgentDateChangeService } from '#/features/dateChange/dateChangeService';
 
 export class DateChangeFeature extends Feature {
@@ -10,5 +9,3 @@ export class DateChangeFeature extends Feature {
     this.contributeAgentService(IAgentDateChangeService, AgentDateChangeService);
   }
 }
-
-registerFeature(DateChangeFeature);

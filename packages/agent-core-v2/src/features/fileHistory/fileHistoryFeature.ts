@@ -1,5 +1,4 @@
 import { Feature } from '#/features/feature';
-import { registerFeature } from '#/features/featureRegistry';
 
 import { IAgentFileHistoryService } from './fileHistory';
 import { AgentFileHistoryService } from './fileHistoryService';
@@ -12,5 +11,3 @@ export class FileHistoryFeature extends Feature {
     this.contributeAgentService(IAgentFileHistoryService, AgentFileHistoryService);
   }
 }
-
-registerFeature(FileHistoryFeature);

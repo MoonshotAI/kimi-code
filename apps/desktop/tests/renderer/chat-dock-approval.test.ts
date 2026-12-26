@@ -1,177 +1,210 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick, ref, type App } from 'vue';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { h, ref } from 'vue';
+import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/client')>();
-  return {
-    ...actual,
-    useKimiWebClient: () => ({
-      goal: ref(null),
-      activeSessionId: ref(undefined),
-      activeSessionWorktree: ref(undefined),
-      planMode: ref(false),
-      planArmed: ref(false),
-      status: ref({ cwd: '/workspace' }),
-      controlGoal: vi.fn(),
-      togglePlanMode: vi.fn(),
-      cancelTask: vi.fn(),
-      dismissQuestion: vi.fn(),
-    }),
-  };
-});
-
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/composables')>();
-  return {
-    ...actual,
-    useConfirmDialog: () => ({ confirm: vi.fn(), isConfirmOpen: ref(false) }),
-    useAppDialogs: () => ({ anyOverlayOpen: ref(false) }),
-  };
-});
-
-vi.mock('@moonshot-ai/app-core/composables', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-core/composables')>();
-  return { ...actual, useAppearance: () => ({ fontScale: ref('medium') }) };
-});
-
-vi.mock('@moonshot-ai/app-components', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-components')>();
-  return { ...actual, Composer: { render: () => null } };
-});
-
-vi.mock('@moonshot-ai/app-markdown', () => ({ Markdown: { render: () => null } }));
-
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
+import { buildApprovalBlock } from '../../src/renderer/core/client';
+import type { UIQuestion } from '../../src/renderer/core/client/types';
 import ChatDock from '../../src/renderer/components/chat/ChatDock.vue';
+import { within } from './features/helpers/dom';
+import { pressKey, reachableText, settle, typeInto, useLiveUi } from './support/liveUi';
 
 const FEEDBACK = 'Put it in the README instead';
-const approval = (approvalId: string) => ({
+const idleDock = {
+  dockPanel: null,
+  bashTasks: [],
+  subagentTasks: [],
+  bashRunning: 0,
+  subagentRunning: 0,
+  todoDoneCount: 0,
+  hasDockWork: false,
+  todos: [],
+};
+const shellApproval = (approvalId: string) => ({
   approvalId,
   block: { kind: 'shell' as const, command: 'echo hello', language: 'bash' },
 });
 
-let app: App | null = null;
-let host: HTMLDivElement;
-
-function button(label: string): HTMLButtonElement {
-  const found = [...host.querySelectorAll('button')].find(item => item.textContent?.includes(label));
-  if (!found) throw new Error(`Missing button: ${label}`);
-  return found;
-}
-
-function pressKey(key: string): void {
-  document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
-}
-
-beforeEach(() => {
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} unobserve() {} });
-  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
-  host = document.createElement('div');
-  document.body.append(host);
-});
-
-afterEach(() => {
-  app?.unmount();
-  app = null;
-  host.remove();
-});
+const ui = useLiveUi();
 
 describe('ChatDock pending approvals', () => {
   it('shows the requesting subagent beside its complete command and approves that request', async () => {
     const command = 'echo audited > audit.txt';
-    const decisions = vi.fn();
-    app = createApp({
-      render: () => h(ChatDock, {
-        dockPanel: null,
-        bashTasks: [],
-        subagentTasks: [],
-        bashRunning: 0,
-        subagentRunning: 0,
-        todoDoneCount: 0,
-        hasDockWork: false,
-        todos: [],
-        pendingApproval: {
-          approvalId: 'audit-approval',
-          agentName: 'Audit files',
-          block: { kind: 'shell', command },
-        },
-        onApproval: decisions,
-      }),
+    const decisions: unknown[][] = [];
+    const { screen, host } = await ui.mount(ChatDock, {
+      ...idleDock,
+      pendingApproval: { approvalId: 'audit-approval', agentName: 'Audit files', block: { kind: 'shell', command } },
+      onApproval: (...args: unknown[]) => decisions.push(args),
     });
-    app.use(createKimiI18n({ locale: 'en' }));
-    app.provide(IconResolverKey, name => ({ render: () => h('svg', { 'data-icon': name }) }));
-    app.provide(panelApiKey, undefined);
-    app.mount(host);
-    await nextTick();
 
     expect(host.textContent).toContain('Run command?');
     expect(host.textContent).toContain('sub agent · Audit files');
     expect(host.textContent).toContain(`$ ${command}`);
-    const approve = [...host.querySelectorAll('button')].find(item => item.textContent?.includes('Approve') && !item.textContent.includes('session'))!;
-    approve.click();
-    await nextTick();
-    expect(decisions).toHaveBeenCalledExactlyOnceWith('audit-approval', { decision: 'approved' });
+    screen.getByRole('button', { name: /^Approve(?!.*session)/ }).click();
+    await settle();
+    expect(decisions).toEqual([['audit-approval', { decision: 'approved' }]]);
+  });
+
+  it.each([
+    {
+      asked: 'the goal the agent wants to pursue',
+      toolName: 'CreateGoal',
+      action: 'Creating a goal',
+      display: { kind: 'goal_start', objective: 'Drop the unused tables', completionCriterion: 'CI is green', mode: 'manual' },
+      shown: ['Start goal?', 'Drop the unused tables', 'Done when: CI is green'],
+      minimized: 'Drop the unused tables',
+    },
+    {
+      asked: 'which skill will run',
+      toolName: 'Skill',
+      action: 'Invoke skill',
+      display: { kind: 'skill_call', skill_name: 'deploy-prod', args: '--force' },
+      shown: ['skill', 'deploy-prod', '--force'],
+      minimized: 'deploy-prod',
+    },
+    {
+      asked: 'which subagent will start and what it was told',
+      toolName: 'Agent',
+      action: 'Launching coder agent',
+      display: { kind: 'agent_call', agent_name: 'coder', prompt: 'Delete the old branches' },
+      shown: ['sub agent', 'coder', 'Delete the old branches'],
+      minimized: 'coder',
+    },
+  ])('shows $asked, also while the card is minimized', async ({ toolName, action, display, shown, minimized }) => {
+    const { screen, host } = await ui.mount(ChatDock, {
+      ...idleDock,
+      pendingApproval: {
+        approvalId: 'approval-1',
+        block: buildApprovalBlock({
+          approvalId: 'approval-1', sessionId: 'session-1', toolCallId: 'call-1', toolName, action, display,
+        }),
+      },
+      onApproval: () => {},
+    });
+
+    for (const text of shown) expect(host.textContent).toContain(text);
+    expect(reachableText(host)).toContain('Approve');
+
+    screen.getByRole('button', { name: 'Minimize' }).click();
+    await settle();
+    const collapsed = reachableText(host);
+    expect(collapsed).toContain(minimized);
+    expect(collapsed).not.toContain('Approve');
   });
 
   it('keeps an open feedback form across a reset and re-add, and a resolved approval stays gone', async () => {
-    const current = ref<ReturnType<typeof approval> | undefined>(approval('approval-1'));
+    const current = ref<ReturnType<typeof shellApproval> | undefined>(shellApproval('approval-1'));
     const decisions: unknown[][] = [];
-    app = createApp({
-      setup: () => () => h(ChatDock, {
-        dockPanel: null,
-        bashTasks: [],
-        subagentTasks: [],
-        bashRunning: 0,
-        subagentRunning: 0,
-        todoDoneCount: 0,
-        hasDockWork: false,
-        todos: [],
-        pendingApproval: current.value,
-        onApproval: (...args: unknown[]) => decisions.push(args),
-      }),
-    });
-    app.use(createKimiI18n({ locale: 'en' }));
-    app.provide(IconResolverKey, name => ({ render: () => h('svg', { 'data-icon': name }) }));
-    app.provide(panelApiKey, undefined);
-    app.mount(host);
-    await nextTick();
+    const { screen } = await ui.mount(() => h(ChatDock, {
+      ...idleDock,
+      pendingApproval: current.value,
+      onApproval: (...args: unknown[]) => decisions.push(args),
+    }));
 
-    button('Feedback').click();
-    await nextTick();
-    const textarea = host.querySelector('textarea')!;
-    textarea.value = FEEDBACK;
-    textarea.dispatchEvent(new Event('input', { bubbles: true }));
-    await nextTick();
+    screen.getByRole('button', { name: /Feedback/ }).click();
+    await settle();
+    typeInto(screen.getByRole('textbox') as HTMLTextAreaElement, FEEDBACK);
+    await settle();
 
     current.value = undefined;
-    await nextTick();
-    expect(host.querySelector('.appr')).toBeNull();
+    await settle();
+    expect(screen.queryByText('Run command?')).toBeNull();
     pressKey('1');
     expect(decisions).toEqual([]);
 
-    current.value = approval('approval-1');
-    await nextTick();
-    await nextTick();
-    expect(host.querySelector('textarea')?.value).toBe(FEEDBACK);
-    expect(document.activeElement).toBe(host.querySelector('textarea'));
+    current.value = shellApproval('approval-1');
+    await settle();
+    const restored = screen.getByRole('textbox') as HTMLTextAreaElement;
+    expect(restored.value).toBe(FEEDBACK);
+    expect(document.activeElement).toBe(restored);
 
-    (await vi.waitFor(() => button('Reject with feedback'))).click();
-    await nextTick();
+    (await vi.waitFor(() => screen.getByRole('button', { name: /Reject with feedback/ }))).click();
+    await settle();
     expect(decisions).toEqual([['approval-1', { decision: 'rejected', feedback: FEEDBACK }]]);
 
     current.value = undefined;
-    await nextTick();
-    expect(host.querySelector('.appr')).toBeNull();
+    await settle();
+    expect(screen.queryByText('Run command?')).toBeNull();
     pressKey('1');
     expect(decisions).toHaveLength(1);
 
-    current.value = approval('approval-2');
-    await nextTick();
-    expect(host.querySelector('textarea')).toBeNull();
+    current.value = shellApproval('approval-2');
+    await settle();
+    expect(screen.queryByRole('textbox')).toBeNull();
     pressKey('1');
     expect(decisions[1]).toEqual(['approval-2', { decision: 'approved' }]);
+  });
+
+  it('does not approve a command with a number key while a question covers the approval', async () => {
+    const decisions: unknown[][] = [];
+    const answers: unknown[][] = [];
+    const covering = ref<UIQuestion | undefined>(undefined);
+    const { screen } = await ui.mount(() => h(ChatDock, {
+      ...idleDock,
+      pendingApproval: shellApproval('covered-approval'),
+      pendingQuestion: covering.value,
+      onApproval: (...args: unknown[]) => decisions.push(args),
+      onAnswer: (...args: unknown[]) => answers.push(args),
+    }));
+    expect(screen.queryByText('Run command?')).not.toBeNull();
+
+    covering.value = {
+      questionId: 'covering-question',
+      sessionId: 's1',
+      questions: [{
+        id: 'framework',
+        question: 'Which framework?',
+        options: [{ id: 'vue', label: 'Vue' }, { id: 'react', label: 'React' }],
+        multiSelect: false,
+        allowOther: false,
+      }],
+    };
+    await settle();
+    expect(screen.queryByText('Which framework?')).not.toBeNull();
+
+    pressKey('1');
+    await settle();
+    expect(decisions).toEqual([]);
+
+    pressKey('Enter');
+    await settle();
+    expect(answers, 'the 1 key picked the first answer of the question instead').toEqual([['covering-question', expect.objectContaining({
+      answers: { framework: { kind: 'single', optionId: 'vue' } },
+    })]]);
+    expect(decisions).toEqual([]);
+  });
+
+  it('lists the todos of a todo approval as list items whose state is drawn as an icon, not as a text mark', async () => {
+    const { screen } = await ui.mount(ChatDock, {
+      ...idleDock,
+      pendingApproval: {
+        approvalId: 'todo-approval',
+        block: {
+          kind: 'todo',
+          items: [
+            { title: 'Audit existing lists', status: 'completed' },
+            { title: 'Implement semantic list markup', status: 'in_progress' },
+            { title: 'Verify screenshot rendering across themes', status: 'pending' },
+          ],
+        },
+      },
+      onApproval: () => {},
+    });
+
+    const items = screen.getAllByRole('listitem');
+    expect(items.map(item => item.textContent?.trim())).toEqual([
+      'Audit existing lists',
+      'Implement semantic list markup',
+      'Verify screenshot rendering across themes',
+    ]);
+    expect(items.map(item => item.parentElement)).toEqual([items[0]!.parentElement, items[0]!.parentElement, items[0]!.parentElement]);
+    expect(items[0]!.parentElement!.tagName).toBe('UL');
+
+    const drawing = (item: HTMLElement): string => {
+      expect(within(item).queryByRole('status'), 'a screen reader hears the title only, not the state mark').toBeNull();
+      expect(within(item).queryByRole('img')).toBeNull();
+      return item.querySelector('svg')?.getAttribute('data-icon') ?? 'spinner';
+    };
+    expect(items.map(drawing)).toEqual(['circle-check-filled', 'spinner', 'circle-empty']);
+    expect(items.map(item => item.querySelector('.todo-done')?.textContent?.trim() ?? null), 'only the finished todo is struck through').toEqual(['Audit existing lists', null, null]);
   });
 });

@@ -1,9 +1,9 @@
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { resolveKimiRegionDetailed } from '@moonshot-ai/kimi-code-oauth';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { resolveKimiRegionDetailed } from '#/features/serviceRegion/resolve';
 
 import {
   resetUnexpectedErrorHandler,
@@ -11,6 +11,7 @@ import {
 } from '#/_base/errors/unexpectedError';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import { CloudAppender, type CloudAppenderOptions } from '#/app/telemetry/cloudAppender';
+import { TelemetryService } from '#/app/telemetry/telemetryService';
 
 import { stubBootstrap, stubClientIdentity } from '../bootstrap/stubs';
 
@@ -282,6 +283,187 @@ describe('CloudAppender', () => {
     expect(requests[0]?.body.events[0]?.['context_model']).toBe('ambient-model');
   });
 
+  it('snapshots business_id into the envelope context and user_id at track time, groups sends by user_id, and clears on logout', async () => {
+    const requests: CapturedRequest[] = [];
+    let resolveInitial: ((identity: { businessId?: string; userId?: string } | null) => void) | undefined;
+    let currentIdentity: { businessId?: string; userId?: string } | null = null;
+    let initialLoaded = false;
+    const telemetry = new TelemetryService();
+    const appender = new CloudAppender(
+      baseOptions({
+        homeDir,
+        deviceId: 'dev123',
+        getIdentity: () => {
+          if (initialLoaded) return Promise.resolve(currentIdentity);
+          return new Promise((resolve) => {
+            resolveInitial = (identity) => {
+              initialLoaded = true;
+              currentIdentity = identity;
+              resolve(identity);
+            };
+          });
+        },
+        fetchImpl: makeFetch((req) => {
+          requests.push(req);
+          return okResponse();
+        }),
+      }),
+    );
+    telemetry.addAppender(appender);
+
+    telemetry.track2('session_started', {
+      resumed: false,
+      source: 'startup',
+      experimental_flags: '',
+      experimental_beta: false,
+    });
+    void appender.refreshIdentity();
+    resolveInitial?.({ businessId: 'biz_early', userId: 'u_early' });
+    await appender.flush();
+
+    currentIdentity = { businessId: 'biz_1', userId: 'u_1' };
+    telemetry.setIdentity(currentIdentity);
+    telemetry.track2('session_renamed', {});
+    telemetry.track2('oauth_workspace_switch_finished', {
+      provider: 'kimi-code',
+      target_type: 'personal',
+      business_id: '',
+      outcome: 'ok',
+      duration_ms: 1,
+    });
+    telemetry.track2('logout', { provider: 'kimi-code', trigger: 'user' });
+    telemetry.setIdentity(null);
+    telemetry.track2('session_deleted', {});
+    telemetry.track2('exit', { duration_ms: 1 });
+    await appender.flush();
+
+    expect(
+      requests.map((req) => [
+        req.body.user_id,
+        req.body.events.map((e) => [e['event'], e['context_business_id'], e['property_business_id']]),
+      ]),
+    ).toEqual([
+      ['u_early', [['kfc_session_started', 'biz_early', undefined]]],
+      [
+        'u_1',
+        [
+          ['kfc_session_renamed', 'biz_1', undefined],
+          ['kfc_oauth_workspace_switch_finished', 'biz_1', ''],
+          ['kfc_logout', 'biz_1', undefined],
+        ],
+      ],
+      [
+        'kfc_device_id_dev123',
+        [
+          ['kfc_session_deleted', undefined, undefined],
+          ['kfc_exit', undefined, undefined],
+        ],
+      ],
+    ]);
+    expect(requests.flatMap((req) => req.body.events).every((e) => !('user_id' in e))).toBe(true);
+  });
+
+  it('keeps events pending while the business id is still being looked up', async () => {
+    const requests: CapturedRequest[] = [];
+    const telemetry = new TelemetryService();
+    const appender = new CloudAppender(
+      baseOptions({
+        homeDir,
+        deviceId: 'dev123',
+        fetchImpl: makeFetch((req) => {
+          requests.push(req);
+          return okResponse();
+        }),
+      }),
+    );
+    telemetry.addAppender(appender);
+
+    telemetry.track2('session_renamed', {});
+    telemetry.setIdentity({ userId: 'u_1', businessId: undefined });
+    telemetry.track2('session_deleted', {});
+    telemetry.setIdentity({ userId: 'u_1', businessId: 'biz_1' });
+    telemetry.track2('exit', { duration_ms: 1 });
+    await appender.flush();
+
+    expect(
+      requests.map((req) => [
+        req.body.user_id,
+        req.body.events.map((e) => [e['event'], e['context_business_id']]),
+      ]),
+    ).toEqual([
+      [
+        'u_1',
+        [
+          ['kfc_session_renamed', 'biz_1'],
+          ['kfc_session_deleted', 'biz_1'],
+          ['kfc_exit', 'biz_1'],
+        ],
+      ],
+    ]);
+  });
+
+  it('keeps user_id while the business id stays unknown and never backfills another user', async () => {
+    const requests: CapturedRequest[] = [];
+    const telemetry = new TelemetryService();
+    const appender = new CloudAppender(
+      baseOptions({
+        homeDir,
+        deviceId: 'dev123',
+        fetchImpl: makeFetch((req) => {
+          requests.push(req);
+          return okResponse();
+        }),
+      }),
+    );
+    telemetry.addAppender(appender);
+
+    telemetry.setIdentity({ userId: 'u_1', businessId: undefined });
+    telemetry.track2('session_renamed', {});
+    telemetry.setIdentity({ userId: 'u_2', businessId: 'biz_2' });
+    telemetry.track2('session_deleted', {});
+    await appender.flush();
+
+    expect(
+      requests.map((req) => [
+        req.body.user_id,
+        req.body.events.map((e) => [e['event'], e['context_business_id']]),
+      ]),
+    ).toEqual([
+      ['u_1', [['kfc_session_renamed', undefined]]],
+      ['u_2', [['kfc_session_deleted', 'biz_2']]],
+    ]);
+  });
+
+  it('preserves real user_id when spooling failed sends to disk and retrying', async () => {
+    const requests: CapturedRequest[] = [];
+    let fail = true;
+    const telemetry = new TelemetryService();
+    const appender = new CloudAppender(
+      baseOptions({
+        homeDir,
+        deviceId: 'dev123',
+        retryBackoffsMs: [],
+        fetchImpl: makeFetch((req) => {
+          if (fail) return statusResponse(500);
+          requests.push(req);
+          return okResponse();
+        }),
+      }),
+    );
+    telemetry.addAppender(appender);
+    telemetry.setIdentity({ userId: 'u_disk', businessId: 'biz_disk' });
+    telemetry.track2('session_renamed', {});
+    await appender.flush();
+
+    fail = false;
+    await appender.retryDiskEvents();
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.body.user_id).toBe('u_disk');
+    expect(requests[0]?.body.events[0]?.['context_business_id']).toBe('biz_disk');
+    expect(requests[0]?.body.events[0]).not.toHaveProperty('user_id');
+  });
+
   it('sends Authorization header when a token is provided', async () => {
     const requests: CapturedRequest[] = [];
     const appender = new CloudAppender(
@@ -487,5 +669,129 @@ describe('CloudAppender', () => {
     } finally {
       resetUnexpectedErrorHandler();
     }
+  });
+
+  it('delivers events after a dropped connection without leaving a copy on disk', async () => {
+    let attempts = 0;
+    const delivered: CapturedRequest[] = [];
+    const appender = new CloudAppender(
+      baseOptions({
+        homeDir,
+        fetchImpl: makeFetch((req) => {
+          attempts += 1;
+          if (attempts === 1) throw new TypeError('fetch failed');
+          delivered.push(req);
+          return okResponse();
+        }),
+      }),
+    );
+
+    appender.track({ event: 'evt', context: {}, properties: {} });
+    await appender.flush();
+
+    expect(attempts).toBe(2);
+    expect(delivered[0]?.body.events.map((event) => event['event'])).toEqual(['kfc_evt']);
+    expect(existsSync(join(homeDir, 'telemetry'))).toBe(false);
+  });
+
+  it('gives up on events the collector refuses instead of sending them again', async () => {
+    const requests: CapturedRequest[] = [];
+    const appender = new CloudAppender(
+      baseOptions({
+        homeDir,
+        fetchImpl: makeFetch((req) => {
+          requests.push(req);
+          return statusResponse(400);
+        }),
+      }),
+    );
+
+    appender.track({ event: 'evt', context: {}, properties: {} });
+    await appender.flush();
+    await appender.flush();
+
+    expect(requests).toHaveLength(1);
+    expect(existsSync(join(homeDir, 'telemetry'))).toBe(false);
+  });
+
+  it('stops waiting for a silent collector after ten seconds and spaces out further attempts', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const startedAt = Date.now();
+    const attempts: number[] = [];
+    let contacted = (): void => {};
+    const firstAttempt = new Promise<void>((resolve) => { contacted = resolve; });
+    const appender = new CloudAppender(
+      baseOptions({
+        homeDir,
+        sleep: undefined,
+        fetchImpl: ((_input, init) => {
+          attempts.push(Date.now() - startedAt);
+          contacted();
+          if (attempts.length === 2) return Promise.resolve(statusResponse(503));
+          if (attempts.length > 2) return Promise.resolve(okResponse());
+          const signal = init!.signal!;
+          return new Promise((_resolve, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason as Error));
+          });
+        }) as typeof fetch,
+      }),
+    );
+
+    appender.track({ event: 'evt', context: {}, properties: {} });
+    const flushed = appender.flush();
+    await firstAttempt;
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(attempts).toEqual([0]);
+    await vi.advanceTimersByTimeAsync(1 + 1_000 + 4_000);
+    await flushed;
+
+    expect(attempts).toEqual([0, 11_000, 15_000]);
+    expect(existsSync(join(homeDir, 'telemetry'))).toBe(false);
+  });
+
+  it('resends saved events of the last week and removes files it can never send', async () => {
+    const now = Date.now();
+    const hour = 60 * 60 * 1000;
+    const saved = (event: string, properties: Record<string, unknown> = {}) =>
+      `${JSON.stringify({ event_id: event, device_id: 'dev', session_id: null, event, timestamp: 1, properties, context: {}, user_id: 'user_1' })}\n`;
+    const files = {
+      [`failed_${now - hour}_fresh.jsonl`]: saved('turn_started') + '\n' + saved('kfc_turn_ended'),
+      [`failed_${now - 8 * 24 * hour}_old.jsonl`]: saved('too_old'),
+      [`failed_${now - hour}_cut.jsonl`]: saved('half').slice(0, 20),
+      [`failed_${now - hour}_nested.jsonl`]: saved('nested', { value: { secret: 'x' } }),
+      'failed_unknown_date.jsonl': saved('undated'),
+      [`failed_${now - hour}_waiting.jsonl`]: saved('waiting'),
+      'other.jsonl': 'not ours',
+    };
+    mkdirSync(join(homeDir, 'telemetry'));
+    for (const [name, content] of Object.entries(files)) writeFileSync(join(homeDir, 'telemetry', name), content);
+    const sent: unknown[] = [];
+    const appender = new CloudAppender(
+      baseOptions({
+        homeDir,
+        fetchImpl: makeFetch(({ body }) => {
+          const names = body.events.map((event) => event['event']);
+          sent.push([body.user_id, ...names]);
+          return names.includes('kfc_waiting') ? statusResponse(503) : okResponse();
+        }),
+      }),
+    );
+
+    await appender.retryDiskEvents();
+
+    expect(sent).toHaveLength(2);
+    expect(sent).toEqual(
+      expect.arrayContaining([
+        ['user_1', 'kfc_turn_started', 'kfc_turn_ended'],
+        ['user_1', 'kfc_waiting'],
+      ]),
+    );
+    expect(readdirSync(join(homeDir, 'telemetry')).toSorted()).toEqual([
+      `failed_${now - hour}_waiting.jsonl`,
+      'other.jsonl',
+    ]);
   });
 });

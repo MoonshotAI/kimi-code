@@ -23,10 +23,19 @@ export interface ProviderConfig {
   apiKeyEnv?: string;
   oauth?: OAuthRef;
   env?: Record<string, string>;
-  source?: Record<string, unknown>;
+  registry?: string;
 }
 
 export type ProvidersSection = Record<string, ProviderConfig>;
+
+export interface ProviderRegistryConfig {
+  url: string;
+  apiKey?: string;
+  apiKeyEnv?: string;
+  exclude?: string[];
+}
+
+export type ProviderRegistriesSection = Record<string, ProviderRegistryConfig>;
 
 export interface ProvidersChangedEvent {
   readonly added: readonly string[];
@@ -36,5 +45,54 @@ export interface ProvidersChangedEvent {
 
 export interface DefaultProviderChangedEvent {
   readonly id: string | undefined;
+}
+
+export interface AcpProviderTransportConfig {
+  readonly kind: 'acp';
+  readonly command: string;
+  readonly args?: readonly string[];
+  readonly cwd?: string;
+  readonly env?: Readonly<Record<string, string>>;
+  readonly scrubEnv?: readonly string[];
+}
+
+export interface BackendProviderTransportConfig {
+  readonly kind: 'backend';
+  readonly pluginId: string;
+  readonly method: string;
+  readonly params?: Readonly<Record<string, unknown>>;
+}
+
+export interface HttpProviderTransportConfig {
+  readonly kind: 'http';
+  readonly protocol: 'openai' | 'openai_responses' | 'anthropic' | 'google-genai';
+  readonly baseUrl: string;
+  readonly apiKey?: string;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly allowedOrigins?: readonly string[];
+}
+
+export type RuntimeProviderTransportConfig =
+  | AcpProviderTransportConfig
+  | BackendProviderTransportConfig
+  | HttpProviderTransportConfig;
+
+export interface RuntimeProviderModelConfig {
+  readonly id: string;
+  readonly name?: string;
+  readonly wireModel?: string;
+  readonly maxContextSize?: number;
+  readonly capabilities?: readonly string[];
+  readonly supportEfforts?: readonly string[];
+  readonly defaultEffort?: string;
+  readonly effortWireModels?: Readonly<Partial<Record<string, string>>>;
+}
+
+export interface RuntimeProviderRegistration {
+  readonly id: string;
+  readonly name: string;
+  readonly ownerPluginId: string;
+  readonly transport: RuntimeProviderTransportConfig;
+  readonly models: readonly RuntimeProviderModelConfig[];
 }
 

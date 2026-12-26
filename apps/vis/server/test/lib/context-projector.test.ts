@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { estimateTokensForMessages } from '@moonshot-ai/agent-core-v2/features/tokenCounting/session/tokens';
+import { estimateMessagesTokens as estimateTokensForMessages } from '@moonshot-ai/core/llm/context-usage';
 import { buildCompactionContinuationText } from '@moonshot-ai/agent-core-v2/agent/contextMemory/compactionHandoff';
 import { buildSessionFixture } from '../fixtures/build';
 import { projectContext } from '../../src/lib/context-projector';
@@ -498,7 +498,7 @@ describe('context-projector', () => {
     ]);
   });
 
-  it('apply_compaction splits an oversized user pool into head + elision marker + tail (model)', () => {
+  it('apply_compaction splits an oversized user pool into head + elision marker + tail without partial user fragments (model)', () => {
     const first = `FIRST ${'a'.repeat(4_000)}`;
     const middle = 'b'.repeat(88_000);
     const last = `LAST ${'c'.repeat(4_000)}`;
@@ -511,32 +511,29 @@ describe('context-projector', () => {
           message: { role: 'user' as const, content: [{ type: 'text' as const, text: last }], toolCalls: [], origin: { kind: 'user' as const } } }, raw: {} },
       { lineNo: 4, data: { type: 'context.apply_compaction' as const,
           summary: 'sum', compactedCount: 3, tokensBefore: 24_000, tokensAfter: 20_000,
-          keptUserMessageCount: 4, keptHeadUserMessageCount: 2 }, raw: {} },
+          keptUserMessageCount: 2, keptHeadUserMessageCount: 1, retentionStrategy: 'head-tail-v1' }, raw: {} },
     ];
 
     const proj = projectContext(entries as any);
-    expect(proj.messages).toHaveLength(7);
+    expect(proj.messages).toHaveLength(5);
     const texts = proj.messages.map((m) =>
       m.message.content.map((p: any) => (p.type === 'text' ? p.text : '')).join(''),
     );
     expect(texts[0]).toBe(first);
-    expect(/^b+$/.test(texts[1]!)).toBe(true);
-    expect(middle.startsWith(texts[1]!)).toBe(true);
-    expect(proj.messages[2]!.message.origin).toEqual({
+    expect(proj.messages[1]!.message.origin).toEqual({
       kind: 'injection',
       variant: 'compaction_elision',
     });
-    expect(texts[2]).toContain('<system-reminder>');
-    expect(/^b+$/.test(texts[3]!)).toBe(true);
-    expect(middle.endsWith(texts[3]!)).toBe(true);
-    expect(texts[4]).toBe(last);
-    expect(proj.messages[5]!.source).toBe('compaction_summary');
-    expect(proj.messages[6]!.message.origin).toEqual({
+    expect(texts[1]).toContain('<system-reminder>');
+    expect(texts.some((text) => /^b+$/.test(text))).toBe(false);
+    expect(texts[2]).toBe(last);
+    expect(proj.messages[3]!.source).toBe('compaction_summary');
+    expect(proj.messages[4]!.message.origin).toEqual({
       kind: 'injection',
       variant: 'compaction_continuation',
     });
-    expect(texts[6]).toBe(buildCompactionContinuationText());
-    expect(new Set(proj.messages.map((m) => m.lineNo)).size).toBe(7);
+    expect(texts[4]).toBe(buildCompactionContinuationText());
+    expect(new Set(proj.messages.map((m) => m.lineNo)).size).toBe(5);
   });
 
   it('apply_compaction drops shell/local-command/background messages in model mode only', () => {

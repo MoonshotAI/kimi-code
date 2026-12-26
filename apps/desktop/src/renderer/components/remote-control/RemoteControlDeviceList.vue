@@ -2,9 +2,9 @@
 import { nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 
-import type { RcDevice } from '@moonshot-ai/app-core/lib';
-import { useAnchoredMenu } from '@moonshot-ai/app-components';
-import { Button, Icon, IconButton, Input, Menu, MenuItem, Spinner, StatusDot } from '@moonshot-ai/app-ui';
+import type { RcDevice } from '../../core/lib';
+import { useAnchoredMenu } from '../../features';
+import { Button, Icon, IconButton, Input, Link, Menu, MenuItem, RefreshIconButton, Spinner, StatusDot } from '../../ui';
 
 import { track } from '../../lib/track';
 
@@ -118,16 +118,13 @@ function deviceMeta(device: RcDevice): string {
   <section class="rc-devices">
     <div class="rc-devices__head">
       <div class="rc-devices__title">{{ t('remoteControl.devicesTitle') }}</div>
-      <IconButton
+      <RefreshIconButton
         size="sm"
         :label="t('remoteControl.refreshDevices')"
         :tooltip="t('remoteControl.refresh')"
-        :disabled="refreshing"
+        :loading="refreshing"
         @click="onRefresh"
-      >
-        <Spinner v-if="refreshing" size="xs" />
-        <Icon v-else name="refresh" />
-      </IconButton>
+      />
     </div>
 
     <div v-if="devices === null && loading" class="rc-devices__center">
@@ -137,7 +134,7 @@ function deviceMeta(device: RcDevice): string {
     <div v-else-if="devices === null && error" class="rc-devices__center">
       <span class="rc-devices__error-title">{{ t('remoteControl.devicesLoadFailed') }}</span>
       <span class="rc-devices__error-detail">{{ error }}</span>
-      <Button variant="secondary" size="sm" @click="onRefresh">
+      <Button variant="secondary" @click="onRefresh">
         {{ t('remoteControl.retry') }}
       </Button>
     </div>
@@ -151,7 +148,7 @@ function deviceMeta(device: RcDevice): string {
     <template v-else-if="devices !== null">
       <div v-if="error" class="rc-devices__inline-error">
         <span>{{ t('remoteControl.devicesLoadFailed') }}</span>
-        <Button variant="text" @click="onRefresh">{{ t('remoteControl.retry') }}</Button>
+        <Link @click="onRefresh">{{ t('remoteControl.retry') }}</Link>
       </div>
       <div class="rc-devices__list">
         <div

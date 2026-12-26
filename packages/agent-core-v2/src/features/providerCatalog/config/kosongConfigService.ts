@@ -4,15 +4,19 @@ import { retryBackoffDelays, sleepForRetry } from '#/_base/utils/retry';
 
 import { type ConfigSectionChangedEvent, IConfigService } from '#/app/config/config';
 import { describeUnknownError } from '#/app/config/configPure';
-import { deepEqual } from '#/app/config/sectionDiff';
+import { deepEqual } from '#/features/providerCatalog/catalog/record-diff';
 import { type ModelsSection } from '#/features/providerCatalog/catalog/model/model';
-import { type ProvidersSection } from '#/features/providerCatalog/catalog/provider/provider';
+import {
+  type ProviderRegistriesSection,
+  type ProvidersSection,
+} from '#/features/providerCatalog/catalog/provider/provider';
 
 import { IKosongConfigService } from './kosongConfig';
 import {
   DEFAULT_MODEL_SECTION,
   DEFAULT_PROVIDER_SECTION,
   MODELS_SECTION,
+  PROVIDER_REGISTRIES_SECTION,
   PROVIDERS_SECTION,
 } from './configSection';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
@@ -42,6 +46,9 @@ export class KosongConfigService extends Disposable implements IKosongConfigServ
 
   private async initialize(): Promise<void> {
     await this.config.ready;
+    this.providerCatalog.loadProviderRegistries(
+      this.config.get<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION) ?? {},
+    );
     this.providerCatalog.loadProviderConfigs(
       this.config.get<ProvidersSection>(PROVIDERS_SECTION) ?? {},
       this.config.get<string>(DEFAULT_PROVIDER_SECTION),
@@ -77,6 +84,7 @@ export class KosongConfigService extends Disposable implements IKosongConfigServ
     );
     this._register(
       this.providerCatalog.onDidChangeDefaultModel((e) => {
+        if (e.id !== undefined && this.providerCatalog.isRuntimeModel(e.id)) return;
         if (this.config.get<string>(DEFAULT_MODEL_SECTION) === e.id) return;
         e.waitUntil(this.enqueuePersistDefaultPointer(DEFAULT_MODEL_SECTION, e.id));
       }),
@@ -89,6 +97,11 @@ export class KosongConfigService extends Disposable implements IKosongConfigServ
         this.providerCatalog.loadProviderConfigs(
           (e.value as ProvidersSection | undefined) ?? {},
           this.providerCatalog.getDefaultProviderId(),
+        );
+        break;
+      case PROVIDER_REGISTRIES_SECTION:
+        this.providerCatalog.loadProviderRegistries(
+          (e.value as ProviderRegistriesSection | undefined) ?? {},
         );
         break;
       case MODELS_SECTION:

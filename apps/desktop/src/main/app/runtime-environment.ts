@@ -15,8 +15,6 @@ import {
   type RuntimeEnvironmentValidationCode,
 } from '../../shared/runtime-environment';
 
-const ORIGINAL_ENV_KEY = 'KIMI_DESKTOP_ORIGINAL_ENV';
-
 type OriginalEnvSnapshot = Record<RuntimeEnvironmentKey, string | null>;
 
 export interface PersistedRuntimeEnvironment {
@@ -282,33 +280,18 @@ export function writeRuntimeEnvironment(
   return normalized;
 }
 
-function readStoredOriginalEnv(): OriginalEnvSnapshot | null {
-  const raw = process.env[ORIGINAL_ENV_KEY];
-  if (raw === undefined || raw === '') return null;
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!isPlainObject(parsed)) return null;
-    const snapshot = {} as OriginalEnvSnapshot;
-    for (const key of RUNTIME_ENVIRONMENT_KEYS) {
-      const item = parsed[key];
-      if (item !== null && typeof item !== 'string') return null;
-      snapshot[key] = item;
-    }
-    return snapshot;
-  } catch {
-    return null;
-  }
-}
+let originalEnvSnapshot: OriginalEnvSnapshot | null = null;
 
-function ensureOriginalEnvSnapshot(): OriginalEnvSnapshot {
-  const existing = readStoredOriginalEnv();
-  if (existing !== null) return existing;
+export function captureOriginalRuntimeEnvironment(): void {
+  if (!runtimeEnvironmentCustomizationEnabled(app.getVersion(), app.isPackaged)) {
+    originalEnvSnapshot = null;
+    return;
+  }
   const snapshot = {} as OriginalEnvSnapshot;
   for (const key of RUNTIME_ENVIRONMENT_KEYS) {
     snapshot[key] = process.env[key] ?? null;
   }
-  process.env[ORIGINAL_ENV_KEY] = JSON.stringify(snapshot);
-  return snapshot;
+  originalEnvSnapshot = snapshot;
 }
 
 function restoreEnvFromSnapshot(snapshot: OriginalEnvSnapshot): void {
@@ -323,9 +306,8 @@ function restoreEnvFromSnapshot(snapshot: OriginalEnvSnapshot): void {
 }
 
 export function restoreRuntimeEnvironmentForRelaunch(): void {
-  const snapshot = readStoredOriginalEnv();
-  if (snapshot !== null) {
-    restoreEnvFromSnapshot(snapshot);
+  if (originalEnvSnapshot !== null) {
+    restoreEnvFromSnapshot(originalEnvSnapshot);
   }
 }
 
@@ -339,8 +321,6 @@ export function applyRuntimeEnvironmentOverrides(
     bootLoadError = undefined;
     return;
   }
-  const original = ensureOriginalEnvSnapshot();
-  restoreEnvFromSnapshot(original);
   let persisted: PersistedRuntimeEnvironment;
   try {
     persisted = readRuntimeEnvironment(userDataDir);

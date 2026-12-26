@@ -12,8 +12,13 @@ import { startKimiServices } from '@moonshot-ai/testkit/services';
 import { resetCapabilitiesCache, setCapabilities, type Component } from '@moonshot-ai/pi-tui';
 
 import { __pluginsCommandInternals } from '#/tui/commands/plugins';
-import { NoticeMessageComponent } from '#/tui/components/messages/status-message';
-import { PluginStopProcessesConfirmComponent } from '#/tui/components/dialogs/plugins-selector';
+import { NoticeMessageComponent, type StatusPart } from '#/tui/components/messages/status-message';
+import { formatPluginSourceLabel } from '#/tui/utils/plugin-source-label';
+import {
+  PluginInstallTrustConfirmComponent,
+  PluginStopProcessesConfirmComponent,
+} from '#/tui/components/dialogs/plugins-selector';
+import * as pluginMembership from '#/utils/plugin-membership';
 import {
   capabilityIdForMarketplaceEntry,
   installedPluginForMarketplaceEntry,
@@ -44,6 +49,7 @@ function fakeHost(overrides: {
   installed?: readonly PluginSummary[];
 }) {
   const statuses: string[] = [];
+  const statusParts: (readonly StatusPart[])[] = [];
   const notices: { title: string; detail?: string }[] = [];
   const renders: number[] = [];
   const transcriptEntries: Component[] = [];
@@ -94,8 +100,9 @@ function fakeHost(overrides: {
       getCapability,
       installCapability,
     }),
-    showStatus: (text: string) => {
-      statuses.push(text);
+    showStatus: (content: string | readonly StatusPart[]) => {
+      if (typeof content === 'string') statuses.push(content);
+      else statusParts.push(content);
     },
     showError: (text: string) => {
       statuses.push(text);
@@ -118,6 +125,7 @@ function fakeHost(overrides: {
   return {
     host: host as never,
     statuses,
+    statusParts,
     notices,
     renders,
     transcriptEntries,
@@ -224,6 +232,78 @@ describe('plugins command capability surface', () => {
     expect(installedPluginForMarketplaceEntry('demo', [custom], undefined, true)).toBeUndefined();
     expect(installedPluginForMarketplaceEntry('demo', [marketplace], undefined, true)).toBe(marketplace);
     expect(installedPluginForMarketplaceEntry('demo', [legacy], undefined, true)).toBe(legacy);
+  });
+
+  function paidEntry(id = 'kimi-datasource', billing: unknown = 'membership') {
+    return {
+      id,
+      displayName: id === 'vercel' ? 'Vercel' : 'Kimi Datasource',
+      version: '1.0.0',
+      sha256sum: 'a'.repeat(64),
+      source: 'https://code.kimi.com/kimi-code/plugins/official/demo.zip',
+      distribution: { category: 'official' as const },
+      billing,
+    };
+  }
+
+  it('asks Trust and install with a credits note before a Code member installs a paid plugin', async () => {
+    vi.spyOn(pluginMembership, 'probePluginInstallMembership').mockResolvedValue({
+      kind: 'signed-in',
+      codeMember: true,
+    });
+    const { host, statuses, installPlugin, mountEditorReplacement } = fakeHost({});
+    const { panel } = fakePanel();
+    const pending = installMarketplaceEntryFromPanel(host, panel, paidEntry(), true);
+    await vi.waitFor(() => {
+      expect(mountEditorReplacement).toHaveBeenCalledOnce();
+    });
+    const picker = mountEditorReplacement.mock.calls[0]?.[0] as PluginInstallTrustConfirmComponent;
+    const text = picker.render(100).join('\n').replaceAll(/\u001B\[[0-9;]*m/g, '');
+    expect(text).toContain('Install plugin Kimi Datasource?');
+    expect(text).toContain('This plugin consumes membership credits based on usage.');
+    expect(text).toContain('Trust and install');
+
+    picker.handleInput('\u001B[B');
+    picker.handleInput('\r');
+    await pending;
+
+    expect(installPlugin).toHaveBeenCalledOnce();
+    expect(statuses).toContain('Note: This plugin consumes membership credits based on usage.');
+  });
+
+  it('blocks paid plugin install with a /login hint when signed out', async () => {
+    vi.spyOn(pluginMembership, 'probePluginInstallMembership').mockResolvedValue({ kind: 'signed-out' });
+    const { host, statuses, installPlugin } = fakeHost({});
+    await installMarketplaceEntryFromPanel(host, fakePanel().panel, paidEntry(), true);
+
+    expect(installPlugin).not.toHaveBeenCalled();
+    expect(statuses).toContain('Kimi Code membership required. Run /login to log in.');
+  });
+
+  it('blocks paid plugin install with the regional pricing link for Free and Go plans', async () => {
+    vi.spyOn(pluginMembership, 'probePluginInstallMembership').mockResolvedValue({
+      kind: 'signed-in',
+      codeMember: false,
+    });
+    vi.spyOn(pluginMembership, 'pluginMembershipUpgradeUrl').mockReturnValue('https://www.kimi.com/code/#pricing');
+    const { host, statusParts, installPlugin } = fakeHost({});
+    await installMarketplaceEntryFromPanel(host, fakePanel().panel, paidEntry(), true);
+
+    expect(installPlugin).not.toHaveBeenCalled();
+    expect(statusParts).toContainEqual([
+      'Kimi Code membership required. Upgrade: ',
+      { text: 'https://www.kimi.com/code/#pricing', href: 'https://www.kimi.com/code/#pricing' },
+    ]);
+  });
+
+  it('installs free plugins directly without probing membership', async () => {
+    const probe = vi.spyOn(pluginMembership, 'probePluginInstallMembership');
+    const { host, installPlugin, mountEditorReplacement } = fakeHost({});
+    await installMarketplaceEntryFromPanel(host, fakePanel().panel, paidEntry('vercel', 'free'), true);
+
+    expect(probe).not.toHaveBeenCalled();
+    expect(mountEditorReplacement).not.toHaveBeenCalled();
+    expect(installPlugin).toHaveBeenCalledOnce();
   });
 
   it('refreshes plugin slash commands after marketplace availability reloads', async () => {
@@ -342,12 +422,47 @@ describe('plugins command capability surface', () => {
     });
   });
 
-  it('installs custom sources with a source input', async () => {
+  it('installs custom local directory sources with grantPermissions: true while keeping remote sources ungranted', async () => {
     const { host, installCapability, installPlugin } = fakeHost({});
     await installPluginFromSource(host, './demo');
 
-    expect(installPlugin).toHaveBeenCalledWith({ source: resolve('/workspace', 'demo') });
+    expect(installPlugin).toHaveBeenCalledWith({
+      source: resolve('/workspace', 'demo'),
+      grantPermissions: true,
+    });
     expect(installCapability).not.toHaveBeenCalled();
+  });
+
+  it('preserves Git, SSH, and GitLab tree sources without workspace path mangling and formats source labels', async () => {
+    const { host, installPlugin } = fakeHost({});
+    await installPluginFromSource(host, 'git@git.example.com:acme/plugins.git#main:packages/board');
+    await installPluginFromSource(host, 'ssh://git@git.example.com/acme/plugins.git#v1.2.0');
+    await installPluginFromSource(host, 'https://git.example.com/acme/plugins/-/tree/main/packages/board');
+
+    expect(installPlugin).toHaveBeenNthCalledWith(1, {
+      source: 'git@git.example.com:acme/plugins.git#main:packages/board',
+    });
+    expect(installPlugin).toHaveBeenNthCalledWith(2, {
+      source: 'ssh://git@git.example.com/acme/plugins.git#v1.2.0',
+    });
+    expect(installPlugin).toHaveBeenNthCalledWith(3, {
+      source: 'https://git.example.com/acme/plugins/-/tree/main/packages/board',
+    });
+
+    expect(
+      formatPluginSourceLabel({
+        source: 'git',
+        originalSource: 'https://git.example.com/acme/plugins/-/tree/main/packages/board',
+        github: undefined,
+      }),
+    ).toBe('git git.example.com/acme/plugins');
+    expect(
+      formatPluginSourceLabel({
+        source: 'git',
+        originalSource: 'git@git.example.com:acme/plugins.git#main:packages/board',
+        github: undefined,
+      }),
+    ).toBe('git git.example.com/acme/plugins');
   });
 
   it.each([
@@ -736,5 +851,46 @@ describe('plugins command capability surface', () => {
         ],
       }),
     );
+  });
+
+  it.each([
+    {
+      name: 'could not start',
+      status: async () => { throw new Error('not reachable'); },
+      start: async () => { throw new Error('disk full'); },
+      said: ['Failed to install Kimi Computer Use: disk full'],
+    },
+    {
+      name: 'is still running after three minutes',
+      status: async () => ({ install: { running: true, step: 'download', percent: 10 } }),
+      start: async () => {},
+      said: ['Kimi Computer Use installation is still running in the background.'],
+    },
+    {
+      name: 'ended without being ready',
+      status: async () => ({ state: 'not-installed', steps: [{ id: 'runtime', state: 'missing' }], install: { running: false } }),
+      start: async () => {},
+      said: [
+        'Kimi Computer Use installation did not complete. Check the logs and install again from /plugins.',
+        'Run /new or /reload to apply plugin changes.',
+      ],
+    },
+  ])('gives the input box back and says so when a capability install $name', async ({ status, start, said }) => {
+    const { host, statuses, installCapability, restoreEditor } = fakeHost({ capabilityStatus: status });
+    installCapability.mockImplementation(start);
+    const { panel, lines } = fakePanel();
+
+    await withInstantCapabilityPoll(() =>
+      installCapabilityFromPanel(
+        host,
+        panel,
+        { id: 'kimi-cu', displayName: 'Kimi Computer Use', source: 'capability:kimi-cu' } as never,
+        'kimi-cu',
+      ),
+    );
+
+    expect(statuses).toEqual(said);
+    expect(lines).toEqual(['Kimi Computer Use', undefined]);
+    expect(restoreEditor).toHaveBeenCalledOnce();
   });
 });

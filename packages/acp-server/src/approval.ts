@@ -4,13 +4,15 @@ import type {
   ToolCallContent,
   ToolCallUpdate,
 } from '@agentclientprotocol/sdk';
-import type {
-  SessionApprovalRequest as ApprovalRequest,
-  SessionApprovalResponse as ApprovalResponse,
+import {
+  formatApprovalReviewTitle,
+  type SessionApprovalRequest as ApprovalRequest,
+  type SessionApprovalResponse as ApprovalResponse,
+  type SessionApprovalResult as ApprovalResult,
 } from '@moonshot-ai/agent-core-v2';
 
 import { displayBlockToAcpContent } from './convert';
-import { acpToolCallId, toolCallLocations } from './events-map';
+import { acpToolCallId, inferToolKind, stringifyArgs, toolCallLocations } from './events-map';
 
 export const APPROVE_ONCE_OPTION_ID = 'approve_once';
 export const APPROVE_ALWAYS_OPTION_ID = 'approve_always';
@@ -63,7 +65,7 @@ export function approvalRequestToPermissionOptions(
 export function permissionResponseToApprovalResponse(
   req: ApprovalRequest,
   response: RequestPermissionResponse,
-): ApprovalResponse {
+): ApprovalResult {
   if (response.outcome.outcome === 'cancelled') {
     return { decision: 'cancelled' };
   }
@@ -81,14 +83,14 @@ export function permissionResponseToApprovalResponse(
     case REJECT_OPTION_ID:
       return { decision: 'rejected' };
     default:
-      return { decision: 'rejected' };
+      return { decision: 'error', error: 'invalid_option' };
   }
 }
 
 function mapPlanReviewOptionId(
   display: Extract<ApprovalRequest['display'], { kind: 'plan_review' }>,
   optionId: string,
-): ApprovalResponse {
+): ApprovalResult {
   if (optionId === PLAN_APPROVE_OPTION_ID) {
     return { decision: 'approved' };
   }
@@ -105,14 +107,14 @@ function mapPlanReviewOptionId(
     if (opts !== undefined && Number.isInteger(i) && i >= 0 && i < opts.length) {
       return { decision: 'approved', selectedLabel: opts[i]!.label };
     }
-    return { decision: 'rejected' };
   }
-  return { decision: 'rejected' };
+  return { decision: 'error', error: 'invalid_option' };
 }
 
-export function buildPermissionToolCallUpdate(req: ApprovalRequest): ToolCallUpdate {
+export function buildPermissionToolCallUpdate(req: ApprovalRequest, subagentName?: string, args?: unknown): ToolCallUpdate {
   const rawId = req.toolCallId ?? req.toolName;
-  const toolCallId = req.turnId !== undefined ? acpToolCallId(req.turnId, rawId) : rawId;
+  const turnCallId = req.turnId !== undefined ? acpToolCallId(req.turnId, rawId) : rawId;
+  const toolCallId = subagentName === undefined || req.agentId === undefined ? turnCallId : `${req.agentId}:${turnCallId}`;
   const { display } = req;
   const content: ToolCallContent[] = [];
   const headlineEntry = displayBlockToAcpContent(display);
@@ -125,15 +127,31 @@ export function buildPermissionToolCallUpdate(req: ApprovalRequest): ToolCallUpd
       content.push({ type: 'content', content: { type: 'text', text: `Working directory\n${display.cwd}` } });
     }
   }
+  if (display.kind === 'file_io' && display.operation === 'write' && headlineEntry === null && display.content !== undefined) {
+    content.push({ type: 'content', content: { type: 'text', text: display.content } });
+  }
+  if (display.kind === 'generic' && display.detail !== undefined) {
+    content.push({ type: 'content', content: { type: 'text', text: stringifyArgs(display.detail, 2) } });
+  }
+  if (subagentName !== undefined) {
+    content.push({ type: 'content', content: { type: 'text', text: `sub agent · ${subagentName}` } });
+  }
+  const review = req.approvalDetail;
+  const prompt = review === undefined
+    ? `Requesting approval to ${req.action}`
+    : `${[formatApprovalReviewTitle(review), review.reason].filter(Boolean).join(': ')}\n\nRequesting approval to ${req.action}`;
   content.push({
     type: 'content',
-    content: { type: 'text', text: `Requesting approval to ${req.action}` },
+    content: { type: 'text', text: prompt },
   });
   const locations = toolCallLocations(req.toolName, undefined, display);
+  const rawInput = args ?? (display.kind === 'generic' ? display.detail : undefined);
   return {
     toolCallId,
     title: req.toolName,
+    kind: inferToolKind(req.toolName),
     content,
+    ...(rawInput === undefined ? {} : { rawInput }),
     ...(locations === undefined ? {} : { locations }),
   };
 }

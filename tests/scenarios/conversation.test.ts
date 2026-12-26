@@ -72,6 +72,21 @@ describe('conversation over KAP', () => {
     expect(model.request(0)).toMatchObject({ lane: 'main', firstUserText: 'hi', metadata: { agentRole: 'main', stepReason: 'turn_start' } });
   });
 
+  test('reports the provider, protocol, and model behind each step in its last item', async ({ kap, model }) => {
+    model.script(bash('echo hi'), say('done'));
+    const session = await kap.createSession();
+
+    await kap.prompt(session.id, 'run it');
+    await kap.waitIdle(session.id);
+
+    const items = (await kap.turns(session.id))[0]?.items ?? [];
+    const debugged = items.filter((item) => item['debug'] !== undefined).map((item) => [item.type, item['debug']]);
+    expect(debugged).toEqual([
+      ['tool_call', expect.objectContaining({ provider: 'testkit', protocol: 'openai', model: 'testkit-model' })],
+      ['assistant_message', expect.objectContaining({ provider: 'testkit', protocol: 'openai', model: 'testkit-model' })],
+    ]);
+  });
+
   test('keeps streamed item ids in the persisted turn and reports the agent idle only after the turn ends', async ({ kap, model }) => {
     model.script(held('second-chunk', withUsage({ input: 10, output: 4 }, say(['hello ', 'world'])), 1));
     const socket = await kap.connect();
@@ -467,7 +482,8 @@ describe('conversation over KAP', () => {
   });
 
   test('moves a running command to the background on request, keeps its tool item at the hand-off and points the completion notice at a file with its whole output', async ({ kap, model }) => {
-    model.script(bash({ command: [printLine('step-one'), 'until [ -e finish.go ]; do sleep 0.05; done', printLine('step-two')].join('; '), description: 'long job' }), say('moved it'), say('it finished'));
+    const stepOne = `step-one ${'x'.repeat(3_000)}`;
+    model.script(bash({ command: [printLine(stepOne), 'until [ -e finish.go ]; do sleep 0.05; done', printLine('step-two')].join('; '), description: 'long job' }), say('moved it'), say('it finished'));
     const socket = await kap.connect();
     const session = await kap.createSession();
     await socket.subscribe(session.id);
@@ -499,7 +515,7 @@ describe('conversation over KAP', () => {
     expect(notice).toContain('type="task.completed"');
     const outputFile = /<output-file path="([^"]+)"/.exec(notice)?.[1] ?? '';
     expect(outputFile).not.toBe('');
-    expect(await readFile(outputFile, 'utf8')).toBe('step-one\nstep-two\n');
+    expect(await readFile(outputFile, 'utf8')).toBe(`${stepOne}\nstep-two\n`);
     const handedOff = commandOutput(await kap.turns(session.id));
     expect(commandItem(await kap.turns(session.id))).toMatchObject({ status: 'ended', outcome: 'completed' });
     expect(handedOff).toContain('step-one');
@@ -825,7 +841,7 @@ describe('conversation over KAP', () => {
     expect(JSON.stringify(wire)).not.toContain('call_partial_never_ran');
   });
 
-  test('persists turn.ended before deferred token counting records and prompt.completed', async ({ kap, model }) => {
+  test('persists turn.ended before prompt.completed without deferred token counting records', async ({ kap, model }) => {
     model.script(withUsage({ input: 64, output: 12 }, say('counted answer')));
     const session = await kap.createSession();
     await kap.prompt(session.id, 'count this turn');
@@ -834,12 +850,11 @@ describe('conversation over KAP', () => {
     const wire = await readMainWireRecords(kap.home, session.id);
     const types = wire.map((record) => String(record['type']));
     const turnEnded = types.indexOf('turn.ended');
-    const tokenRecorded = types.indexOf('token_counting.turn_recorded');
     const promptCompleted = types.indexOf('prompt.completed');
     expect(turnEnded).toBeGreaterThanOrEqual(0);
-    expect(tokenRecorded).toBeGreaterThan(turnEnded);
-    expect(promptCompleted).toBeGreaterThan(tokenRecorded);
-    expect(types.slice(turnEnded, promptCompleted + 1)).toEqual(['turn.ended', 'token_counting.turn_recorded', 'prompt.completed']);
+    expect(promptCompleted).toBeGreaterThan(turnEnded);
+    expect(types.slice(turnEnded, promptCompleted + 1)).toEqual(['turn.ended', 'prompt.completed']);
+    expect(types.some((type) => type.startsWith('token_counting.'))).toBe(false);
   });
 
   test('replays identical turns after compaction, undo, fork and a server restart', async ({ kap, model }) => {
@@ -877,7 +892,7 @@ describe('conversation over KAP', () => {
     expect(await kap.turns(forked.id)).toEqual(forkedBeforeRestart);
   });
 
-  test('fails the turn on a model error that cannot be retried', async ({ kap, model }) => {
+  test('fails the turn on a model error that cannot be retried, and no longer reports it once the turn is undone', async ({ kap, model }) => {
     model.script(httpError(400, { message: 'testkit rejects this request' }));
     const session = await kap.createSession();
 
@@ -889,6 +904,9 @@ describe('conversation over KAP', () => {
     const [turn] = await kap.turns(session.id);
     expect(turn).toMatchObject({ outcome: 'failed' });
     expect(JSON.stringify(turn?.['error'])).toContain('testkit rejects this request');
+
+    await kap.undo(session.id, turn!.turn_id);
+    expect((await kap.session(session.id)).last_turn_outcome).toBeUndefined();
   });
 
   test('continues an interrupted or failed turn and refuses when nothing is left to continue or a turn is running', async ({ kap, model }) => {
@@ -965,7 +983,7 @@ describe('conversation over KAP', () => {
     expect(await kap.turns(session.id)).toHaveLength(2);
   });
 
-  test('tells a resumed session about a project folder added while it was closed, with its skills and skill root', async ({ kap, model }) => {
+  test('tells a resumed session about a project folder added while it was closed, with its skills', async ({ kap, model }) => {
     const app = join(kap.home.workspace, 'app');
     const lib = join(kap.home.workspace, 'lib');
     for (const dir of [app, lib]) await mkdir(join(dir, '.git'), { recursive: true });
@@ -986,13 +1004,14 @@ describe('conversation over KAP', () => {
     const libRoot = await realpath(join(lib, '.agents', 'skills'));
     expect(model.request(0).view.system).not.toContain(slashPathOf(libRoot));
     const reminders = model.request(1).remindersSinceReply;
-    const skillListings = reminders.filter((text) => text.includes('The skill catalog changed'));
-    const dirChanges = reminders.filter((text) => text.includes('Project directory configuration changed.'));
+    const libRealPath = slashPathOf(await realpath(lib));
+    const skillListings = reminders.filter((text) => text.includes('- lib-helper:'));
     expect(skillListings).toHaveLength(1);
-    expect(dirChanges).toHaveLength(1);
     expect(skillListings[0]).toContain('- lib-helper: Helps with the lib folder');
-    expect(skillListings[0]).toContain(`- \`${slashPathOf(libRoot)}\``);
-    expect(dirChanges[0]).toContain(`Added directories: ${slashPathOf(await realpath(lib))}.`);
+    expect(skillListings[0]).toContain(`Workspace: ${libRealPath}`);
+    const dirChanges = reminders.filter((text) => text.includes('Project directory configuration changed.'));
+    expect(dirChanges).toHaveLength(1);
+    expect(dirChanges[0]).toContain(`Added directories: ${libRealPath}.`);
   });
 
   test('routes subagent requests to their own lane', async ({ kap, model }) => {
@@ -1054,11 +1073,13 @@ describe('conversation over KAP', () => {
   });
 
   test('points each background subagent completion notice at a file with that subagent\'s own report and gives each subagent only its own prompt', async ({ kap, model }) => {
+    const lintReport = `lint report: clean ${'l'.repeat(2_100)}`;
+    const auditReport = `audit report: three files ${'a'.repeat(2_100)}`;
     const lint = { prompt: 'lint the sources', description: 'lint', run_in_background: true };
     const audit = { prompt: 'audit the files', description: 'audit', run_in_background: true };
     model.script(batch(agent(lint), agent(audit)), say('both started'), say('lint noted'), say('audit noted'));
-    model.scriptFor(lint.prompt, held('lint-report', say('lint report: clean')));
-    model.scriptFor(audit.prompt, held('audit-report', say('audit report: three files')));
+    model.scriptFor(lint.prompt, held('lint-report', say(lintReport)));
+    model.scriptFor(audit.prompt, held('audit-report', say(auditReport)));
     const socket = await kap.connect();
     const session = await kap.createSession();
     await socket.subscribe(session.id);
@@ -1084,8 +1105,8 @@ describe('conversation over KAP', () => {
       expect(outputFile).not.toBe('');
       return (await readFile(outputFile, 'utf8')).trim();
     };
-    expect(await reportIn(main[2])).toBe('lint report: clean');
-    expect(await reportIn(main[3])).toBe('audit report: three files');
+    expect(await reportIn(main[2])).toBe(lintReport);
+    expect(await reportIn(main[3])).toBe(auditReport);
     for (const { prompt } of [lint, audit]) {
       const requests = model.requests().filter((request) => request.firstUserText === prompt);
       expect(requests).toHaveLength(1);

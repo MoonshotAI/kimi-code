@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, open } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
+import { withoutByteOrderMark } from '@moonshot-ai/agent-core-v2/_base/text/encoding';
 import { loopControlToToml } from '@moonshot-ai/agent-core-v2/agent/loop/loopControlConfig';
 import {
   permissionFromToml,
@@ -16,6 +17,10 @@ import {
   type DomainUpdate,
   planConfigWriteback,
 } from '@moonshot-ai/agent-core-v2/app/config/tomlWriteback';
+import {
+  secondaryModelFromToml,
+  secondaryModelToToml,
+} from '@moonshot-ai/agent-core-v2/features/subagent/session/secondaryModelSchema';
 import { hooksFromToml, hooksToToml } from '@moonshot-ai/agent-core-v2/features/externalHooks/hookConfig';
 import { parse as parseToml, stringify as stringifyToml, TomlError } from 'smol-toml';
 
@@ -27,6 +32,7 @@ import {
   KimiConfigSchema,
   formatConfigValidationError,
   getDefaultConfig,
+  type AutoReviewConfig,
   type BackgroundConfig,
   type ExperimentalConfig,
   type HookDefConfig,
@@ -37,7 +43,7 @@ import {
   type MoonshotServiceConfig,
   type OAuthRef,
   type ProviderConfig,
-  type SecondaryModelConfig,
+  type ProviderRegistryConfig,
   type ServicesConfig,
   type SubagentConfig,
   type ThinkingConfig,
@@ -140,7 +146,7 @@ export function loadRuntimeConfigSafe(
   if (text !== undefined && text.trim().length > 0) {
     let data: Record<string, unknown> | undefined;
     try {
-      data = parseToml(text) as Record<string, unknown>;
+      data = parseToml(withoutByteOrderMark(text)) as Record<string, unknown>;
     } catch (error) {
       fileError = new KimiError(
         ErrorCodes.CONFIG_INVALID,
@@ -247,7 +253,7 @@ export function parseConfigString(tomlText: string, filePath = 'config.toml'): K
 
   let data: Record<string, unknown>;
   try {
-    data = parseToml(tomlText) as Record<string, unknown>;
+    data = parseToml(withoutByteOrderMark(tomlText)) as Record<string, unknown>;
   } catch (error) {
     throw new KimiError(ErrorCodes.CONFIG_INVALID, `Invalid TOML in ${filePath}: ${error instanceof Error ? error.message : String(error)}`, {
       cause: error,
@@ -278,6 +284,8 @@ export function transformTomlData(data: Record<string, unknown>): Record<string,
 
     if (targetKey === 'providers' && isPlainObject(value)) {
       result[targetKey] = transformRecord(value, transformCredentialEntryData);
+    } else if (targetKey === 'providerRegistries' && isPlainObject(value)) {
+      result[targetKey] = transformRecord(value, transformPlainObject);
     } else if (targetKey === 'models' && isPlainObject(value)) {
       result[targetKey] = transformRecord(value, transformModelData);
     } else if (targetKey === 'thinking' && isPlainObject(value)) {
@@ -299,6 +307,8 @@ export function transformTomlData(data: Record<string, unknown>): Record<string,
     } else if (targetKey === 'subagent' && isPlainObject(value)) {
       result[targetKey] = transformPlainObject(value);
     } else if (targetKey === 'secondaryModel' && isPlainObject(value)) {
+      result[targetKey] = secondaryModelFromToml(value);
+    } else if (targetKey === 'autoReview' && isPlainObject(value)) {
       result[targetKey] = transformPlainObject(value);
     } else if (targetKey === 'mcp' && isPlainObject(value)) {
       result[targetKey] = transformPlainObject(value);
@@ -367,7 +377,7 @@ export async function writeConfigFile(filePath: string, config: KimiConfig): Pro
     await atomicWrite(filePath, `${stringifyToml(nextData)}\n`);
     return;
   }
-  const originalText = readFileSync(filePath, 'utf-8');
+  const originalText = withoutByteOrderMark(readFileSync(filePath, 'utf-8'));
   if (originalText.trim().length === 0) {
     const rendered = stringifyToml(nextData);
     await atomicWrite(filePath, rendered.length > 0 ? `${rendered}\n` : rendered);
@@ -420,6 +430,7 @@ export function configToTomlData(config: KimiConfig): Record<string, unknown> {
   }
 
   setRecordSection(out, 'providers', config.providers, providerToToml);
+  setRecordSection(out, 'provider_registries', config.providerRegistries, providerRegistryToToml);
   setRecordSection(out, 'models', config.models, modelToToml);
   setSection(out, 'thinking', config.thinking, thinkingToToml);
   setSection(out, 'services', config.services, servicesToToml);
@@ -432,7 +443,10 @@ export function configToTomlData(config: KimiConfig): Record<string, unknown> {
   );
   setSection(out, 'background', config.background, backgroundToToml);
   setSection(out, 'subagent', config.subagent, subagentToToml);
-  setSection(out, 'secondary_model', config.secondaryModel, secondaryModelToToml);
+  setSection(out, 'secondary_model', config.secondaryModel, (value, raw) =>
+    secondaryModelToToml(value, raw) as Record<string, unknown>,
+  );
+  setSection(out, 'auto_review', config.autoReview, autoReviewToToml);
   setSection(out, 'mcp', config.mcp, mcpToToml);
   setSection(out, 'image', config.image, imageToToml);
   setSection(out, 'experimental', config.experimental, experimentalToToml);
@@ -514,7 +528,24 @@ const PROVIDER_CREDENTIAL_FIELDS = [
   'apiKeyEnv',
   'searchUrl',
   'feedbackUrl',
+  'registry',
 ] as const;
+
+function providerRegistryToToml(
+  registry: ProviderRegistryConfig,
+  rawRegistry: unknown,
+): Record<string, unknown> {
+  const out = cloneRecord(rawRegistry);
+  for (const key of PROVIDER_REGISTRY_OPTIONAL_FIELDS) {
+    if (registry[key] === undefined) delete out[camelToSnake(key)];
+  }
+  for (const [key, value] of Object.entries(registry)) {
+    setDefined(out, camelToSnake(key), value);
+  }
+  return out;
+}
+
+const PROVIDER_REGISTRY_OPTIONAL_FIELDS = ['apiKey', 'apiKeyEnv', 'exclude'] as const;
 
 function modelToToml(model: ModelAlias, rawModel: unknown): Record<string, unknown> {
   const out = cloneRecord(rawModel);
@@ -606,17 +637,16 @@ function subagentToToml(subagent: SubagentConfig, rawSubagent: unknown): Record<
   return out;
 }
 
-function secondaryModelToToml(
-  secondaryModel: SecondaryModelConfig,
-  rawSecondaryModel: unknown,
+function autoReviewToToml(
+  autoReview: AutoReviewConfig,
+  rawAutoReview: unknown,
 ): Record<string, unknown> {
-  const out = cloneRecord(rawSecondaryModel);
-  for (const [key, value] of Object.entries(secondaryModel)) {
+  const out = cloneRecord(rawAutoReview);
+  for (const [key, value] of Object.entries(autoReview)) {
     setDefined(out, camelToSnake(key), value);
   }
   return out;
 }
-
 function mcpToToml(mcp: McpConfig, rawMcp: unknown): Record<string, unknown> {
   const out = cloneRecord(rawMcp);
   for (const [key, value] of Object.entries(mcp)) {

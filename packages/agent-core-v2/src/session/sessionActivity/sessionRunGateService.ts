@@ -1,7 +1,6 @@
 import { Disposable, toDisposable } from '#/_base/di/lifecycle';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Error2 } from '#/_base/errors/errors';
-import { LifecycleScope } from '#/app/scopes';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { ISessionAdmission } from '#/app/sessionAdmission/sessionAdmission';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { ISessionLockService, type SessionLockLease } from '#/persistence/interface/sessionLock';
@@ -21,6 +20,7 @@ export class SessionRunGateService extends Disposable implements ISessionRunGate
   private timer: ReturnType<typeof setTimeout> | undefined;
   private releasing = false;
   private openedReadOnly = false;
+  private inFlightLeases = 0;
 
   constructor(
     @ISessionContext private readonly ctx: ISessionContext,
@@ -55,10 +55,16 @@ export class SessionRunGateService extends Disposable implements ISessionRunGate
     this.checkWritable();
   }
 
+  private isReadOnly(): boolean {
+    return this.openedReadOnly || this.agents.list().some((agent) =>
+      this.agents.handleOf(agent.agentId)?.accessor.get(IWireService).readOnly === true,
+    );
+  }
+
   private checkWritable(): void {
     const sessionId = this.ctx.sessionId;
     const stale =
-      this.openedReadOnly ||
+      this.isReadOnly() ||
       this.agents
         .list()
         .some(
@@ -76,17 +82,37 @@ export class SessionRunGateService extends Disposable implements ISessionRunGate
   }
 
   acquire(): SessionLockLease {
+    this.admission.assertLockLeaseAdmitted(this.ctx.sessionId);
     this.hold();
-    return this.sessionLocks.lease(this.ctx.sessionId);
+    return this.trackLease(this.sessionLocks.lease(this.ctx.sessionId));
   }
 
   tryAcquire(): SessionLockLease | undefined {
-    if (this.openedReadOnly || !this.sessionLocks.tryHold(this.ctx.sessionId)) {
+    if (this.admission.isLockLeaseSuspended(this.ctx.sessionId)) return undefined;
+    if (this.isReadOnly() || !this.sessionLocks.tryHold(this.ctx.sessionId)) {
       this.openedReadOnly = true;
       return undefined;
     }
     this.checkWritable();
-    return this.sessionLocks.lease(this.ctx.sessionId);
+    return this.trackLease(this.sessionLocks.lease(this.ctx.sessionId));
+  }
+
+  inFlightCount(): number {
+    return this.inFlightLeases;
+  }
+
+  private trackLease(lease: SessionLockLease): SessionLockLease {
+    this.inFlightLeases += 1;
+    let released = false;
+    return {
+      sessionId: lease.sessionId,
+      release: () => {
+        if (released) return;
+        released = true;
+        this.inFlightLeases = Math.max(0, this.inFlightLeases - 1);
+        lease.release();
+      },
+    };
   }
 
   private schedule(): void {
@@ -103,7 +129,13 @@ export class SessionRunGateService extends Disposable implements ISessionRunGate
     this.releasing = true;
     try {
       if (this.activity.state().busy) return;
-      await this.appendLogStore.flush().catch(() => undefined);
+      try {
+        await Promise.all(this.liveWires().map((wire) => wire.flush()));
+        await this.appendLogStore.flush();
+      } catch (error) {
+        onUnexpectedError(error);
+        return;
+      }
       if (this.activity.state().busy) return;
       this.sessionLocks.release(this.ctx.sessionId);
     } finally {
@@ -114,16 +146,17 @@ export class SessionRunGateService extends Disposable implements ISessionRunGate
     }
   }
 
+  private liveWires(): IWireService[] {
+    const wires: IWireService[] = [];
+    for (const agent of this.agents.list()) {
+      const wire = this.agents.handleOf(agent.agentId)?.accessor.get(IWireService);
+      if (wire !== undefined) wires.push(wire);
+    }
+    return wires;
+  }
+
   private cancelTimer(): void {
     if (this.timer !== undefined) clearTimeout(this.timer);
     this.timer = undefined;
   }
 }
-
-registerScopedService(
-  LifecycleScope.Session,
-  ISessionRunGate,
-  SessionRunGateService,
-  ScopeActivation.OnScopeCreated,
-  'sessionActivity',
-);

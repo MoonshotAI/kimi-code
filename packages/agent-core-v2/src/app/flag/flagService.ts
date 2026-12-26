@@ -4,11 +4,10 @@ import { basename, dirname, join, resolve } from 'pathe';
 import { Disposable } from '#/_base/di/lifecycle';
 import { Emitter, type Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { parseBooleanEnv } from '#/_base/utils/env';
 import {
   IBootstrapService,
+  isPreReleaseOrDevBootstrap,
   resolveConfigPath,
   resolveExperimentalProfile,
   resolveExperimentalSurface,
@@ -318,16 +317,28 @@ export class FlagService extends Disposable implements IFlagService {
     return { profile, enabled: false, source: 'default', env: MASTER_ENV, configValue: undefined };
   }
 
+  private resolveEffectiveStage(def: FlagDefinitionInput): ExperimentalStage {
+    const surfaceStage = def.stages[this.surface];
+    if (surfaceStage !== undefined) return surfaceStage;
+    const declaredStages = Object.values(def.stages).filter(
+      (stage): stage is ExperimentalStage => stage !== undefined,
+    );
+    if (declaredStages.length > 0 && declaredStages.every((stage) => stage === 'canary')) {
+      return 'canary';
+    }
+    return 'experimental';
+  }
+
   enabled(id: FlagId): boolean {
     const def = this.registry.get(id);
     if (def === undefined) return false;
-    return this.evaluate(def, def.stages[this.surface] ?? 'experimental').enabled;
+    return this.evaluate(def, this.resolveEffectiveStage(def)).enabled;
   }
 
   explain(id: FlagId): ExperimentalFeatureState | undefined {
     const def = this.registry.get(id);
     if (def === undefined) return undefined;
-    const stage = def.stages[this.surface] ?? 'experimental';
+    const stage = this.resolveEffectiveStage(def);
     const resolved = this.evaluate(def, stage);
     return this.state(def, stage, resolved.enabled, resolved.source, resolved.env, resolved.configValue);
   }
@@ -345,12 +356,23 @@ export class FlagService extends Disposable implements IFlagService {
       .map((def) => def.id);
   }
 
+  private get isPreReleaseOrDevChannel(): boolean {
+    return isPreReleaseOrDevBootstrap(this.bootstrap);
+  }
+
+  private isVisibleInSurfaceCatalog(def: FlagDefinitionInput): boolean {
+    const stage = def.stages[this.surface];
+    if (stage === undefined) return false;
+    if (stage === 'canary' && !this.isPreReleaseOrDevChannel) return false;
+    return true;
+  }
+
   exposedIds(): readonly FlagId[] {
     return this.registry
       .list()
       .filter((def) => {
         const stage = def.stages[this.surface];
-        return stage !== undefined && stage !== 'ga';
+        return stage !== undefined && stage !== 'ga' && stage !== 'canary';
       })
       .filter((def) => this.enabled(def.id))
       .filter((def) => def.isExposed?.(this) ?? true)
@@ -360,7 +382,7 @@ export class FlagService extends Disposable implements IFlagService {
   explainAll(): readonly ExperimentalFeatureState[] {
     return this.registry
       .list()
-      .filter((def) => def.stages[this.surface] !== undefined)
+      .filter((def) => this.isVisibleInSurfaceCatalog(def))
       .map((def) => this.explain(def.id))
       .filter((state): state is ExperimentalFeatureState => state !== undefined);
   }
@@ -381,6 +403,15 @@ export class FlagService extends Disposable implements IFlagService {
     }
     if (stage === 'ga') {
       return { enabled: true, source: 'default', env: def.env, configValue };
+    }
+    if (stage === 'canary') {
+      if (!this.isPreReleaseOrDevChannel) {
+        return { enabled: false, source: 'default', env: def.env, configValue };
+      }
+      if (configValue !== undefined) {
+        return { enabled: configValue, source: 'config', env: def.env, configValue };
+      }
+      return { enabled: true, source: 'default', env: def.env, configValue: undefined };
     }
     if (stage === 'beta') {
       const beta = this.betaState();
@@ -430,11 +461,3 @@ export class FlagService extends Disposable implements IFlagService {
     };
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IFlagService,
-  FlagService,
-  ScopeActivation.OnScopeCreated,
-  'flag',
-);

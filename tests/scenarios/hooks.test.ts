@@ -21,6 +21,14 @@ const GATE_HOOK_SOURCE = [
   'done();',
 ].join('');
 
+const VERDICT_HOOK_SOURCE = [
+  "const fs=require('fs');",
+  "if(!JSON.parse(fs.readFileSync(0,'utf8')).is_steer)process.exit(0);",
+  "const done=()=>{const code=fs.existsSync('verdict')?fs.readFileSync('verdict','utf8'):'';if(code)process.exit(Number(code));};",
+  "fs.watchFile('verdict',{interval:20},done);",
+  "fs.stat('verdict',done);",
+].join('');
+
 const STOPPED_TEXT = 'hold-at-gate and stop me while I am prepared';
 const STOPPED_SKILL = 'stopped-early';
 const STOPPED_EARLY: ReadonlyArray<readonly [string, (kap: ScenarioFixtures['kap'], sessionId: string) => Promise<unknown>]> = [
@@ -50,19 +58,54 @@ const gateTest = base.extend<ScenarioFixtures>(
   }),
 );
 
+const verdictTest = base.extend<ScenarioFixtures>(
+  scenarioFixtures({
+    config: {
+      hooks: [{ event: 'UserPromptSubmit', command: `"${process.execPath}" -e ${JSON.stringify(VERDICT_HOOK_SOURCE)}`, timeout: 60 }],
+    },
+  }),
+);
+
 describe('hooks over KAP', () => {
+  for (const [code, left] of [['0', []], ['2', [{ prompt_id: 'p_steer', steer: 'refused' }]]] as const) {
+    verdictTest(`tells every client, also one that connects later, that a script checks a steered message, and what became of it (exit code ${code})`, async ({ kap, model }) => {
+      model.script(held('stream', say(['part one ', 'part two']), 1), ...(code === '0' ? [say('steered reply')] : []));
+      const session = await kap.createSession();
+      const early = await kap.connect();
+      await early.subscribe(session.id);
+      const queueWith = (inputs: readonly object[]) => (frame: { readonly type: string; readonly [key: string]: unknown }) =>
+        frame.type === 'queue' && frame['session_id'] === session.id && JSON.stringify((frame['inputs'] as Record<string, unknown>[]).map(({ prompt_id, steer }) => ({ prompt_id, steer }))) === JSON.stringify(inputs);
+      await kap.prompt(session.id, 'question', { promptId: 'p_question' });
+      await model.hold('stream').reached();
+      try {
+        await kap.steer(session.id, 'steer it', { promptId: 'p_steer' });
+        await early.waitFor(queueWith([{ prompt_id: 'p_steer', steer: 'checking' }]));
+        const late = await kap.connect();
+        await late.subscribe(session.id);
+        await late.waitFor(queueWith([{ prompt_id: 'p_steer', steer: 'checking' }]));
+        const marks = [early, late].map((socket) => ({ socket, after: socket.mark() }));
+        await writeFile(join(kap.home.workspace, 'verdict'), code);
+        for (const { socket, after } of marks) await socket.waitFor(queueWith(left), { after });
+      } finally {
+        model.hold('stream').release();
+      }
+      await kap.waitIdle(session.id);
+      expect(model.requests('main').length).toBe(code === '0' ? 2 : 1);
+    });
+  }
+
   test('ends a prompt that a UserPromptSubmit hook blocks as a failed turn with the reason, without asking the model, and runs the next prompt', async ({ kap, model }) => {
     model.script(say('allowed answer'));
     const socket = await kap.connect();
     const session = await kap.createSession();
     await socket.subscribe(session.id);
 
-    expect(await kap.prompt(session.id, 'say the forbidden word')).toMatchObject({ status: 'blocked' });
+    expect(await kap.prompt(session.id, 'say the forbidden word')).toMatchObject({ submitted: true, accepted_as: 'turn' });
     await kap.waitIdle(session.id);
     expect(model.requests()).toEqual([]);
     const [blocked] = await kap.turns(session.id);
-    expect(blocked).toMatchObject({ status: 'ended', outcome: 'failed', end_reason: 'blocked' });
-    expect(blocked?.items.map((item) => item['text'])).toContainEqual(expect.stringContaining(BLOCK_REASON));
+    expect(blocked).toMatchObject({ status: 'ended', outcome: 'failed', end_reason: 'blocked', items: [] });
+    expect(blocked?.['error']).toMatchObject({ code: 'prompt.blocked', message: expect.stringContaining(BLOCK_REASON) });
 
     await kap.prompt(session.id, 'say something allowed');
     await kap.waitIdle(session.id);
@@ -71,33 +114,39 @@ describe('hooks over KAP', () => {
     expect(turns[1]?.items.at(-1)).toMatchObject({ type: 'assistant_message', text: 'allowed answer' });
   });
 
-  test('delivers the blocked hook reminder with the next prompt without marking the held loop busy', async ({ kap, model }) => {
+  test('keeps the blocked prompt and its hook reason out of the next request without marking the held loop busy', async ({ kap, model }) => {
     model.script(say('answer after block'));
     const session = await kap.createSession();
 
-    expect(await kap.prompt(session.id, 'say the forbidden word')).toMatchObject({ status: 'blocked' });
+    expect(await kap.prompt(session.id, 'say the forbidden word')).toMatchObject({ submitted: true, accepted_as: 'turn' });
     await kap.waitIdle(session.id);
     expect(model.requests('main')).toEqual([]);
 
     await kap.prompt(session.id, 'say something allowed');
     await kap.waitIdle(session.id);
     const [request] = model.requests('main');
-    expect(request?.view.messages.some((message) => message.text.includes(BLOCK_REASON))).toBe(true);
-    expect(request?.userTextsSinceReply.at(-1)).toBe('say something allowed');
+    expect(request?.view.messages.some((message) => message.text.includes(BLOCK_REASON))).toBe(false);
+    expect(request?.view.messages.some((message) => message.text.includes('say the forbidden word'))).toBe(false);
+    expect(request?.userTextsSinceReply).toEqual(['say something allowed']);
   });
 
-  test('flushes the blocked hook reminder into manual compaction instead of failing busy', async ({ kap, model }) => {
+  test('allows manual compaction after a blocked prompt without sending the blocked prompt or its hook reason', async ({ kap, model }) => {
+    model.script(say('first answer'));
     model.script(say('answer after compaction'));
     model.lane('compaction').script(say('compacted summary'));
     const session = await kap.createSession();
 
-    expect(await kap.prompt(session.id, 'say the forbidden word')).toMatchObject({ status: 'blocked' });
+    await kap.prompt(session.id, 'say something allowed first');
+    await kap.waitIdle(session.id);
+    expect(await kap.prompt(session.id, 'say the forbidden word')).toMatchObject({ submitted: true, accepted_as: 'turn' });
     await kap.waitIdle(session.id);
 
     await kap.compact(session.id);
     await kap.waitIdle(session.id);
     const [compactionRequest] = model.requests('compaction');
-    expect(compactionRequest?.view.messages.some((message) => message.text.includes(BLOCK_REASON))).toBe(true);
+    expect(compactionRequest?.view.messages.some((message) => message.text.includes('say something allowed first'))).toBe(true);
+    expect(compactionRequest?.view.messages.some((message) => message.text.includes(BLOCK_REASON))).toBe(false);
+    expect(compactionRequest?.view.messages.some((message) => message.text.includes('say the forbidden word'))).toBe(false);
 
     await kap.prompt(session.id, 'say something allowed');
     await kap.waitIdle(session.id);

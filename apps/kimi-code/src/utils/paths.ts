@@ -3,8 +3,6 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import {
-  KIMI_CODE_BANNER_DIR_NAME,
-  KIMI_CODE_BANNER_STATE_FILE_NAME,
   KIMI_CODE_BIN_DIR_NAME,
   KIMI_CODE_CACHE_DIR_NAME,
   KIMI_CODE_DATA_DIR_NAME,
@@ -21,6 +19,7 @@ import {
   KIMI_CODE_UPDATE_DIR_NAME,
   KIMI_CODE_UPDATE_ROLLOUT_LOG_FILE_NAME,
   KIMI_CODE_UPDATE_STATE_FILE_NAME,
+  KIMI_CODE_UPGRADE_POLICY_FILE_NAME,
 } from '#/constant/app';
 
 export function getDataDir(): string {
@@ -41,6 +40,10 @@ export function getBinDir(): string {
 
 export function getUpdateStateFile(): string {
   return join(getDataDir(), KIMI_CODE_UPDATE_DIR_NAME, KIMI_CODE_UPDATE_STATE_FILE_NAME);
+}
+
+export function getUpgradePolicyFile(): string {
+  return join(getDataDir(), KIMI_CODE_UPDATE_DIR_NAME, KIMI_CODE_UPGRADE_POLICY_FILE_NAME);
 }
 
 export function getUpdateInstallStateFile(): string {
@@ -70,11 +73,6 @@ export function getNativeStagingDir(exePath: string): string {
 export function getNativeStagedStateFile(exePath: string): string {
   return join(getNativeStagingDir(exePath), KIMI_CODE_NATIVE_STAGED_STATE_FILE_NAME);
 }
-
-export function getBannerStateFile(): string {
-  return join(getCacheDir(), KIMI_CODE_BANNER_DIR_NAME, KIMI_CODE_BANNER_STATE_FILE_NAME);
-}
-
 
 export function getRecommendedEffortStateFile(): string {
   return join(getDataDir(), KIMI_CODE_RECOMMENDED_EFFORT_STATE_FILE_NAME);

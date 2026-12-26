@@ -1,5 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, Type } from '@google/genai';
 import OpenAI from 'openai';
 import type { ChatCompletionCreateParamsNonStreaming, ChatCompletionMessageParam, ChatCompletionTool } from 'openai/resources/chat/completions';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -259,6 +259,109 @@ describe('prompt cache ledger', () => {
     expect(entries[1]?.break).toBeUndefined();
     expect(entries[2]).toMatchObject({ break: { part: 'history' }, explanation: 'the history restarts after compaction' });
     expect(problemsOf(model)).toEqual([expect.stringContaining('request #3 (every request) does not extend request #2 under prompt cache key "session-1": tools[1] Bash is missing')]);
+  });
+
+  it('lets a compaction request extend the last main request with the latest reply, tool results, and one user instruction', async () => {
+    const model = fakeModel();
+    const ask = openai(model);
+    const instruction: ChatCompletionMessageParam = { role: 'user', content: 'Summarize the conversation.' };
+
+    await ask({ messages: SECOND_TURN, role: 'main' });
+    await ask({
+      messages: [
+        ...SECOND_TURN,
+        {
+          role: 'assistant',
+          content: 'Checking the notes.',
+          tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'Read', arguments: '{"path":"notes.txt"}' } }],
+        },
+        { role: 'tool', tool_call_id: 'call_1', content: 'launch on friday' },
+        instruction,
+      ],
+      role: 'compaction',
+    });
+
+    const entries = model.promptCache();
+    expect(entries[1]).toMatchObject({ role: 'compaction', baseline: 0, break: undefined });
+    expect(entries[1]!.reusedTokens).toBe(entries[0]!.totalTokens);
+    expect(problemsOf(model)).toEqual([]);
+  });
+
+  it('reports a compaction request that leaves out an unanswered tail without declaring a break', async () => {
+    const model = fakeModel();
+    const ask = openai(model);
+    const instruction: ChatCompletionMessageParam = { role: 'user', content: 'Summarize the conversation.' };
+
+    await ask({ messages: SECOND_TURN, role: 'main' });
+    await ask({
+      messages: [...SECOND_TURN.slice(0, -1), instruction],
+      role: 'compaction',
+    });
+
+    expect(model.promptCache()[1]?.break).toMatchObject({ region: 'messages', part: 'history', previous: 'messages[3] user' });
+    expect(problemsOf(model)).toEqual([expect.stringContaining('request #1 (every request) does not extend request #0')]);
+  });
+
+  it('lets a Google compaction request extend the last main request with the latest reply, tool results, and instruction', async () => {
+    const instruction = 'Summarize the conversation.';
+    const google = createFakeModel({
+      ...CHECKED,
+      roleOf: (request) => (request.view.messages.at(-1)?.text.endsWith(instruction) ? 'compaction' : 'main'),
+    });
+    google.route('every request', () => true).unscripted({ reply: say('ok') });
+    models.push(google);
+    await google.listen();
+    const client = new GoogleGenAI({ apiKey: 'test-key', httpOptions: { baseUrl: google.origin } });
+    const send = (contents: unknown) =>
+      client.models.generateContent({
+        model: 'testkit-model',
+        contents: contents as never,
+        config: { tools: [{ functionDeclarations: [{ name: 'Bash', parameters: { type: Type.OBJECT, properties: { command: { type: Type.STRING } } } }] }] },
+      });
+
+    const prefix = [
+      { role: 'user', parts: [{ text: 'First question.' }] },
+      { role: 'model', parts: [{ text: 'First answer.' }] },
+      { role: 'user', parts: [{ text: 'Next question.' }] },
+    ];
+    await send(prefix);
+    await send([
+      ...prefix,
+      { role: 'model', parts: [{ functionCall: { name: 'Bash', args: { command: 'ls' } } }] },
+      { role: 'user', parts: [{ functionResponse: { name: 'Bash', response: { output: 'notes.txt' } } }, { text: instruction }] },
+    ]);
+
+    expect(google.promptCache()[1]).toMatchObject({ role: 'compaction', baseline: 0, break: undefined });
+    expect(problemsOf(google)).toEqual([]);
+  });
+
+  it('still rejects a compaction request that edits an earlier part, changes tools, or appends extra messages', async () => {
+    const instruction: ChatCompletionMessageParam = { role: 'user', content: 'Summarize the conversation.' };
+    const instruction2: ChatCompletionMessageParam = { role: 'user', content: 'Keep it short.' };
+
+    const edited = fakeModel();
+    const askEdited = openai(edited);
+    await askEdited({ messages: SECOND_TURN, role: 'main' });
+    await askEdited({ messages: [SYSTEM, { role: 'user', content: 'Read other.txt.' }, instruction], role: 'compaction' });
+    expect(problemsOf(edited)).toEqual([expect.stringContaining('does not extend request #0')]);
+
+    const headerChanged = fakeModel();
+    const askHeader = openai(headerChanged);
+    await askHeader({ messages: SECOND_TURN, role: 'main' });
+    await askHeader({ messages: [SYSTEM, FIRST_TURN[1]!, instruction], tools: [READ], role: 'compaction' });
+    expect(problemsOf(headerChanged)).toEqual([expect.stringContaining('tools[1] Bash is missing')]);
+
+    const extraMessage = fakeModel();
+    const askExtra = openai(extraMessage);
+    await askExtra({ messages: SECOND_TURN, role: 'main' });
+    await askExtra({ messages: [SYSTEM, FIRST_TURN[1]!, instruction2, instruction], role: 'compaction' });
+    expect(problemsOf(extraMessage)).toEqual([expect.stringContaining('does not extend request #0')]);
+
+    const replacedFirstUser = fakeModel();
+    const askReplaced = openai(replacedFirstUser);
+    await askReplaced({ messages: FIRST_TURN, role: 'main' });
+    await askReplaced({ messages: [SYSTEM, instruction], role: 'compaction' });
+    expect(problemsOf(replacedFirstUser)).toEqual([expect.stringContaining('does not extend request #0')]);
   });
 
   it('takes the role a test gives a request without client metadata, so a compaction there lets the history restart', async () => {

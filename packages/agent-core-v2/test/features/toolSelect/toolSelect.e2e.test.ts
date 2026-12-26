@@ -6,7 +6,9 @@ import { call, say, type FakeModel, type ModelRequest } from '@moonshot-ai/testk
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import type { ExecutableTool, ToolExecution } from '#/tool/toolContract';
+import type { AgentCoreTool } from '#/agent/toolExecutor/toolExecutor';
+import { textToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
+import type { ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -17,9 +19,9 @@ import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import { IAgentUserToolService } from '#/agent/userTool/userTool';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { McpOAuthService } from '#/mcpCore/oauth/service';
-import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
+import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
 import { IConfigService } from '#/app/config/config';
-import { MCP_SECTION } from '#/app/mcpConfig/configSection';
+import { MCP_SECTION } from '#/features/mcp/app/mcpConfig/configSection';
 import '#/features/toolSelect/tools/select-tools/selectToolsTool';
 
 import {
@@ -37,6 +39,7 @@ import {
 } from '../../harness';
 import { createMemoryMcpOAuthStore, startEchoHttpMcpServer } from '../../mcpCore/stubs';
 import type { Message } from '@moonshot-ai/core/llm/message';
+import { waitForPrompt } from '../../agent/loop/stubs';
 
 function toolsOf(message: Message | undefined) {
   return message?.role === 'system' ? message.tools : undefined;
@@ -74,7 +77,7 @@ const DISCLOSURE_CAPABILITIES = {
   dynamically_loaded_tools: true,
 } as const;
 
-class StubMcpTool implements ExecutableTool<Record<string, unknown>> {
+class StubMcpTool implements AgentCoreTool<Record<string, unknown>> {
   description: string;
   readonly parameters: Record<string, unknown> = {
     type: 'object',
@@ -87,15 +90,13 @@ class StubMcpTool implements ExecutableTool<Record<string, unknown>> {
     this.description = `${name} desc`;
   }
 
-  resolveExecution(): ToolExecution {
-    return {
-      description: `stub ${this.name}`,
-      approvalRule: this.name,
-      execute: async () => {
-        this.calls += 1;
-        return { output: 'mcp ok' };
-      },
-    };
+  prepare(): ToolPreparation<AgentToolPrepared> {
+    return { type: 'execute', prepared: { description: `stub ${this.name}`, approvalRule: this.name } };
+  }
+
+  execute(): ToolReturn {
+    this.calls += 1;
+    return textToolReturn('mcp ok');
   }
 }
 
@@ -140,7 +141,6 @@ async function withTestkitMcpAgent(
       return mcp.ready;
     },
     connectionManager,
-    isBaselineServer: () => true,
   }));
   await fixtures.model(context, async (model) => {
     await fixtures.agent({ model }, async (agent) => body(agent, model));
@@ -167,7 +167,6 @@ describe('progressive tool disclosure end-to-end', () => {
         return mcpReady;
       },
       connectionManager: new McpConnectionManager(),
-      isBaselineServer: () => true,
     }));
     await ctx.open();
     ctx.get(IAgentToolSelectService);
@@ -319,7 +318,7 @@ describe('progressive tool disclosure end-to-end', () => {
       loop.cancel({ promptId: id });
       ready.resolve();
       await agent.restorePersisted();
-      await loop.waitPrompt(id, 'settled');
+      await waitForPrompt(loop, id, 'settled');
 
       expect(loop.promptSnapshot(id)?.state).toBe('cancelled');
       expect(model.requests('main')).toHaveLength(0);
@@ -424,7 +423,8 @@ describe('progressive tool disclosure end-to-end', () => {
           const secondWire = model.requests('main')[1]!;
           expect(secondWire.view.tools).toEqual(firstTools);
           expect(toolNames(secondWire.view.tools)).not.toContain('select_tools');
-          expect(viewText(secondWire)).toContain(`<tools_added>\n${MCP_ALPHA}\n</tools_added>`);
+          expect(viewText(secondWire)).toContain(`<tools_unavailable>\n${MCP_ALPHA}\n</tools_unavailable>`);
+          expect(viewText(secondWire)).not.toContain('<tools_added>');
           expect(viewText(secondWire)).toContain('The available tools changed during this session.');
           expect(viewText(secondWire)).not.toContain('Use the select_tools tool');
         } finally {
@@ -562,9 +562,8 @@ describe('progressive tool disclosure end-to-end', () => {
       expect(historical).toHaveLength(1);
       expect(historical[0]?.description).toBe(`${inlineName} desc`);
     }
-    expect(viewText(beforeInlineCall)).toContain('has an updated description');
-    expect(viewText(beforeInlineCall)).toContain(`${inlineName} updated desc`);
-    expect(viewText(beforeInlineCall)).not.toContain('not applied in this session');
+    expect(viewText(beforeInlineCall)).not.toContain('has an updated description');
+    expect(viewText(beforeInlineCall)).not.toContain(`${inlineName} updated desc`);
     expect(previousRegistry.resolve(inlineName)).toBe(updatedInlineTool);
     const currentInlineSchema = previousToolSelect.shapeTools(previousRegistry.list())
       .find((tool) => tool.name === inlineName);
@@ -572,7 +571,7 @@ describe('progressive tool disclosure end-to-end', () => {
     expect(currentInlineSchema).not.toHaveProperty('deferred');
     expect(previousLoop.history().filter(
       (message) => message.origin?.kind === 'injection' && message.origin.variant === 'tool_update_pending',
-    )).toHaveLength(1);
+    )).toHaveLength(0);
 
     const addedWire = priorCalls[5]!;
     const removedWire = priorCalls[6]!;
@@ -1013,7 +1012,6 @@ describe('MCP startup reconciliation on session restore', () => {
               return nextManager.waitForInitialLoad();
             },
             connectionManager: nextManager,
-            isBaselineServer: () => true,
           }),
           { model },
         );
@@ -1079,7 +1077,6 @@ describe('MCP startup reconciliation on session restore', () => {
               return nextManager.waitForInitialLoad();
             },
             connectionManager: nextManager,
-            isBaselineServer: () => true,
           }),
           { model },
         );
@@ -1117,6 +1114,138 @@ describe('MCP startup reconciliation on session restore', () => {
         if (resumed !== undefined) await resumed.dispose();
         if (manager !== undefined) await manager.shutdown();
         await server.close();
+      }
+    },
+  );
+});
+
+describe('runtime MCP server lifecycle', () => {
+  restoreMcpTest(
+    'announces, loads, calls, and removes a server added after the session baseline froze',
+    async ({ model }) => {
+      const server = await startEchoHttpMcpServer();
+      const manager = new McpConnectionManager();
+      const ctx = await openTestAgent(mcpServices({ manager }), { model });
+      try {
+        ctx.get(IAgentToolSelectService);
+        ctx.get(IAgentToolSelectAnnouncementsService);
+        ctx.get(IAgentToolExecutorService);
+        ctx.configure({ modelCapabilities: DISCLOSURE_CAPABILITIES });
+        await ctx.restorePersisted();
+        await ctx.rpc.setPermission({ mode: 'yolo' });
+
+        model.script(say('boot'));
+        await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });
+        await ctx.untilTurnEnd();
+        const frozenTools = model.requests('main')[0]!.view.tools;
+        expect(toolNames(frozenTools)).toContain('select_tools');
+        expect(toolNames(frozenTools)).not.toContain('mcp__late__echo');
+
+        await manager.connectAll({ late: { transport: 'http', url: server.url, deferred: true } });
+
+        model.script(
+          selectToolsCall('select-late', ['mcp__late__echo']),
+          call('mcp__late__echo', { text: 'runtime-hit' }, { id: 'call-late', invalid: true }),
+          say('called late'),
+        );
+        await ctx.rpc.prompt({ input: [{ type: 'text', text: 'use the late server' }] });
+        await ctx.untilTurnEnd();
+
+        const announceRequest = model.requests('main')[1]!;
+        expect(announceRequest.view.tools).toEqual(frozenTools);
+        expect(viewText(announceRequest)).toContain('<tools_added>\nmcp__late__echo\n</tools_added>');
+        const echoCalls = () => server.requests.filter((request) => request.rpcMethods.includes('tools/call'));
+        expect(echoCalls()).toHaveLength(1);
+
+        await manager.markRemoved('late');
+
+        model.script(
+          call('mcp__late__echo', { text: 'after-remove' }, { id: 'call-removed', invalid: true }),
+          say('done'),
+        );
+        await ctx.rpc.prompt({ input: [{ type: 'text', text: 'call the removed tool again' }] });
+        await ctx.untilTurnEnd();
+
+        const removalRequest = model.requests('main')[4]!;
+        expect(removalRequest.view.tools).toEqual(frozenTools);
+        expect(viewText(removalRequest)).toContain('<tools_removed>\nmcp__late__echo\n</tools_removed>');
+        const finalRequest = model.requests('main').at(-1)!;
+        const blockedResult = finalRequest.view.messages.find(
+          (message) => message.role === 'tool' && message.callId === 'call-removed',
+        );
+        expect(blockedResult?.text).toContain('has been removed');
+        expect(blockedResult?.text).not.toContain('after-remove');
+        expect(echoCalls()).toHaveLength(1);
+      } finally {
+        await ctx.dispose();
+        await manager.shutdown();
+        await server.close();
+      }
+    },
+  );
+
+  restoreMcpTest(
+    'keeps top-level tools frozen for a static model when runtime servers are added and removed',
+    async ({ model }) => {
+      const bootServer = await startEchoHttpMcpServer();
+      const lateServer = await startEchoHttpMcpServer();
+      const manager = new McpConnectionManager();
+      await manager.connectAll({ boot: { transport: 'http', url: bootServer.url, deferred: false } });
+      const ctx = await openTestAgent(mcpServices({ manager }), { model });
+      try {
+        ctx.get(IAgentToolSelectService);
+        ctx.get(IAgentToolSelectAnnouncementsService);
+        ctx.get(IAgentToolExecutorService);
+        ctx.configure({
+          modelCapabilities: { ...DISCLOSURE_CAPABILITIES, dynamically_loaded_tools: false },
+        });
+        await ctx.restorePersisted();
+        await ctx.rpc.setPermission({ mode: 'yolo' });
+
+        model.script(say('boot'));
+        await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });
+        await ctx.untilTurnEnd();
+        const frozenTools = model.requests('main')[0]!.view.tools;
+        expect(toolNames(frozenTools)).toContain('mcp__boot__echo');
+        expect(toolNames(frozenTools)).not.toContain('select_tools');
+
+        await manager.connectAll({ late: { transport: 'http', url: lateServer.url, deferred: false } });
+
+        model.script(say('noted'));
+        await ctx.rpc.prompt({ input: [{ type: 'text', text: 'what tools do you have?' }] });
+        await ctx.untilTurnEnd();
+
+        const staticRequest = model.requests('main')[1]!;
+        expect(staticRequest.view.tools).toEqual(frozenTools);
+        expect(toolNames(staticRequest.view.tools)).not.toContain('mcp__late__echo');
+        expect(viewText(staticRequest)).toContain('<tools_unavailable>\nmcp__late__echo\n</tools_unavailable>');
+        expect(viewText(staticRequest)).not.toContain('<tools_added>');
+        expect(viewText(staticRequest)).toContain('Do not call select_tools.');
+
+        await manager.markRemoved('boot');
+
+        model.script(
+          call('mcp__boot__echo', { text: 'should-not-reach-boot' }, { id: 'call-boot-removed' }),
+          say('done'),
+        );
+        await ctx.rpc.prompt({ input: [{ type: 'text', text: 'call the boot echo tool' }] });
+        await ctx.untilTurnEnd();
+
+        const finalRequest = model.requests('main').at(-1)!;
+        expect(finalRequest.view.tools).toEqual(frozenTools);
+        expect(
+          bootServer.requests.filter((request) => request.rpcMethods.includes('tools/call')),
+        ).toHaveLength(0);
+        const blockedResult = finalRequest.view.messages.find(
+          (message) => message.role === 'tool' && message.callId === 'call-boot-removed',
+        );
+        expect(blockedResult?.text).toContain('has been removed');
+        expect(blockedResult?.text).not.toContain('should-not-reach-boot');
+      } finally {
+        await ctx.dispose();
+        await manager.shutdown();
+        await bootServer.close();
+        await lateServer.close();
       }
     },
   );

@@ -1,6 +1,6 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, join, relative, sep } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 
 import type { TestHome } from '#/fixtures/home';
 
@@ -12,6 +12,17 @@ export const RICH_FIRST_PROMPT = 'Read a.log.';
 export const RICH_FINAL_ANSWER = 'The goal is complete.';
 export const RICH_CONTINUE_PROMPT = 'Continue the released session.';
 export const RICH_CONTINUE_ANSWER = 'The released session continues.';
+export const TOOL_INTERACTIVE_FIRST_PROMPT = 'Run a background smoke task and wait for it.';
+export const TOOL_INTERACTIVE_FIRST_ANSWER = 'The background task finished.';
+export const TOOL_INTERACTIVE_APPROVAL_PROMPT = 'Run a command that needs manual approval.';
+export const TOOL_INTERACTIVE_APPROVAL_ANSWER = 'The manually approved command finished.';
+export const TOOL_INTERACTIVE_MID_PROMPT = 'Update notes, track todos and load the project skill.';
+export const TOOL_INTERACTIVE_MID_ANSWER = 'Notes, todos and skill updated.';
+export const TOOL_INTERACTIVE_PLAN_PROMPT = 'Draft a short plan and exit plan mode.';
+export const TOOL_INTERACTIVE_PLAN_ANSWER = 'The plan review finished.';
+export const TOOL_INTERACTIVE_LAST_PROMPT = 'Read the media file and check the workspace.';
+export const TOOL_INTERACTIVE_LAST_ANSWER = 'The media and workspace checks are done.';
+export const NEWER_RELEASE_SESSION_PROBLEM = 'This session requires a newer version of Kimi Code. Upgrade Kimi Code to the latest version to read this session.';
 
 const CORPUS_ROOT = join(import.meta.dirname, '../../corpus');
 const DATA_DIR = '{{DATA_DIR}}';
@@ -19,9 +30,10 @@ const WORKSPACE = '{{WORKSPACE}}';
 const HOME = '{{HOME}}';
 const DESCRIPTION_FILES = new Set(['README.md', 'manifest.json']);
 const EXPECTED_DIR = 'expected/';
+const PROJECT_LISTS = new Set(['projects.json', 'workspaces.json']);
 const WORK_DIR_KEY = /^sessions\/(wd_[^/]+)\//;
 
-export type CorpusRecipe = 'greeting' | 'rich';
+export type CorpusRecipe = 'greeting' | 'rich' | 'interactive' | 'tools' | 'interactive-tools';
 
 export interface CorpusManifest {
   readonly writer: string;
@@ -84,8 +96,8 @@ export function recipeOf(corpus: ReleasedCorpus): CorpusRecipe {
   return corpus.manifest.recipe ?? 'greeting';
 }
 
-export function sha256(text: string): string {
-  return createHash('sha256').update(text).digest('hex');
+export function sha256(content: string | Uint8Array): string {
+  return createHash('sha256').update(content).digest('hex');
 }
 
 export async function corpusProblems(corpus: ReleasedCorpus): Promise<string[]> {
@@ -98,7 +110,7 @@ export async function corpusProblems(corpus: ReleasedCorpus): Promise<string[]> 
   for (const file of present) if (manifest.files[file] === undefined) problems.push(`${file} is not listed in the manifest`);
   for (const [file, digest] of Object.entries(manifest.files)) {
     if (!present.includes(file)) problems.push(`${file} is listed in the manifest but missing`);
-    else if (sha256(await readFile(join(corpus.dir, file), 'utf8')) !== digest) problems.push(`${file} no longer matches its manifest digest`);
+    else if (sha256(await readFile(join(corpus.dir, file))) !== digest) problems.push(`${file} no longer matches its manifest digest`);
   }
   if (!(await filesUnder(corpus.dir)).includes('README.md')) problems.push('README.md is missing');
   return problems;
@@ -108,8 +120,12 @@ export async function installCorpus(corpus: ReleasedCorpus, home: TestHome): Pro
   for (const file of Object.keys(corpus.manifest.files).filter((name) => !name.startsWith(EXPECTED_DIR))) {
     const target = installedCorpusPath(corpus, file, home);
     await mkdir(dirname(target), { recursive: true });
-    await writeFile(target, await installedCorpusText(corpus, file, home));
+    await writeFile(target, isBinaryCorpusFile(file) ? await readFile(join(corpus.dir, file)) : await installedCorpusText(corpus, file, home));
   }
+}
+
+export function isBinaryCorpusFile(file: string): boolean {
+  return ['blobs', 'media'].includes(file.split('/').at(-2) ?? '');
 }
 
 export function installedCorpusPath(corpus: ReleasedCorpus, file: string, home: TestHome): string {
@@ -118,10 +134,56 @@ export function installedCorpusPath(corpus: ReleasedCorpus, file: string, home: 
 
 export async function installedCorpusText(corpus: ReleasedCorpus, file: string, home: TestHome): Promise<string> {
   const template = await readFile(join(corpus.dir, file), 'utf8');
-  return relocated(corpus, template, home)
+  const named = PROJECT_LISTS.has(file) ? template.replaceAll(nameField(RELEASED_WORKSPACE), () => nameField(basename(home.workspace))) : template;
+  return relocated(corpus, named, home)
     .replaceAll(DATA_DIR, () => jsonText(home.dataDir))
     .replaceAll(WORKSPACE, () => jsonText(home.workspace))
     .replaceAll(HOME, () => jsonText(home.home));
+}
+
+export interface NewerReleaseSession {
+  readonly id: string;
+  readonly title: string;
+}
+
+export async function installNewerReleaseSession(home: TestHome, title: string): Promise<NewerReleaseSession> {
+  const id = `session_${randomUUID()}`;
+  const project = workDirKeyOf(home.workspace);
+  const dir = join(home.dataDir, 'sessions', project, id);
+  const agentDir = join(dir, 'agents', 'main');
+  const written = Date.now() - 60_000;
+  await mkdir(agentDir, { recursive: true });
+  const state = {
+    id,
+    version: 2,
+    cwd: home.workspace,
+    archived: false,
+    agents: { main: { homedir: agentDir, type: 'main' } },
+    custom: {},
+    title,
+    titleKind: 'replaceable',
+    isCustomTitle: false,
+    createdAt: written,
+    updatedAt: written,
+    lastPrompt: title,
+    lastTurnReason: 'completed',
+  };
+  const metadata = { type: 'metadata', protocol_version: '99.0', created_at: written, min_protocol_version: '99.0' };
+  const opened = new Date(written).toISOString();
+  const projects = {
+    schema_version: 2,
+    projects: { [project]: { root: home.workspace, name: basename(home.workspace), kind: 'implicit', created_at: opened, last_opened_at: opened } },
+    deleted_project_ids: [],
+    idempotency_keys: {},
+  };
+  const indexed = { sessionId: id, sessionDir: dir, workDir: home.workspace };
+  await Promise.all([
+    writeFile(join(home.dataDir, 'projects.json'), JSON.stringify(projects)),
+    writeFile(join(home.dataDir, 'session_index.jsonl'), `${JSON.stringify(indexed)}\n`),
+    writeFile(join(dir, 'state.json'), `${JSON.stringify(state)}\n`),
+    writeFile(join(agentDir, 'wire.jsonl'), `${JSON.stringify(metadata)}\n`),
+  ]);
+  return { id, title };
 }
 
 function relocated(corpus: ReleasedCorpus, text: string, home: TestHome): string {
@@ -154,6 +216,10 @@ export function templateOf(content: string, paths: CapturedPaths): string {
     ...paths.home.map((path) => [jsonText(path), HOME] as const),
   ].toSorted(([a], [b]) => b.length - a.length);
   return replacements.reduce((text, [path, placeholder]) => text.replaceAll(path, placeholder), content);
+}
+
+function nameField(name: string): string {
+  return `"name":${JSON.stringify(name)}`;
 }
 
 function jsonText(value: string): string {

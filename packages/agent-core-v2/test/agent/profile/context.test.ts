@@ -112,6 +112,27 @@ describe('loadAgentsMdDetailed unreadable paths', () => {
     expect(result.agentsMdWarning).toBeDefined();
     expect(result.agentsMdWarning).toContain('not a readable regular file');
   });
+
+  it('goes on without the files and folders that the user has no permission to read', async () => {
+    const blockedFile = join(workDir, 'AGENTS.md');
+    const blockedDir = join(workDir, 'private');
+    await mkdir(join(workDir, '.kimi-code'));
+    await writeFile(join(workDir, '.kimi-code', 'AGENTS.md'), 'readable instructions', 'utf-8');
+    await writeFile(blockedFile, 'secret', 'utf-8');
+    await mkdir(blockedDir);
+    await writeFile(join(blockedDir, 'notes.txt'), 'secret', 'utf-8');
+    const denied = () => Promise.reject(Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }));
+    const { readText, readdir } = fs;
+    fs.readText = (path, options) => normalize(path) === blockedFile ? denied() : readText.call(fs, path, options);
+    fs.readdir = (path) => normalize(path) === blockedDir ? denied() : readdir.call(fs, path);
+
+    const result = await prepareSystemPromptContext({ fs, homeDir }, workDir);
+
+    expect(result.agentsMd).toContain('readable instructions');
+    expect(result.agentsMdWarning).toContain(`Instruction file at ${blockedFile} could not be read; skipping.`);
+    expect(result.cwdListing).toContain(['├── private/', '│   └── [not readable]'].join('\n'));
+    expect(result.cwdListing).toContain('AGENTS.md');
+  });
 });
 
 describe('loadAgentsMdDetailed brand home (KIMI_CODE_HOME)', () => {
@@ -306,5 +327,125 @@ describe('loadAgentsMdDetailed discovered paths', () => {
     const result = await prepareSystemPromptContext({ fs, homeDir }, workDir);
 
     expect(result.agentsMdPaths).toEqual([normalize(join(workDir, 'AGENTS.md'))]);
+  });
+});
+
+describe('prepareSystemPromptContext directory listing', () => {
+  it('keeps VCS metadata and node_modules collapsed to one line and omits .DS_Store in the working directory listing', async () => {
+    for (const vcsDir of ['.git', '.hg', '.svn', '.jj', '.bzr', '.sl']) {
+      await mkdir(join(workDir, vcsDir, 'metadata'), { recursive: true });
+    }
+    await mkdir(join(workDir, 'node_modules', 'typescript', 'lib'), { recursive: true });
+    await mkdir(join(workDir, 'node_modules', '.bin'), { recursive: true });
+    await mkdir(join(workDir, '.github', 'workflows'), { recursive: true });
+    await mkdir(join(workDir, '.agents', 'skills'), { recursive: true });
+    await mkdir(join(workDir, 'src', 'node_modules', 'pkg'), { recursive: true });
+    await writeFile(join(workDir, 'src', 'index.ts'), 'export {};\n', 'utf-8');
+    await writeFile(join(workDir, 'src', '.DS_Store'), '', 'utf-8');
+    await writeFile(join(workDir, '.gitignore'), 'node_modules/\n', 'utf-8');
+    await writeFile(join(workDir, 'package.json'), '{}\n', 'utf-8');
+    await writeFile(join(workDir, '.DS_Store'), '', 'utf-8');
+
+    const result = await prepareSystemPromptContext({ fs, homeDir }, workDir);
+
+    expect(result.cwdListing).toBe(
+      [
+        '├── .agents/',
+        '├── .bzr/',
+        '├── .git/',
+        '├── .github/',
+        '├── .hg/',
+        '├── .jj/',
+        '├── .sl/',
+        '├── .svn/',
+        '├── node_modules/',
+        '├── src/',
+        '│   ├── node_modules/',
+        '│   └── index.ts',
+        '├── .gitignore',
+        '└── package.json',
+      ].join('\n'),
+    );
+    expect(result.cwdListing).not.toContain('metadata/');
+    expect(result.cwdListing).not.toContain('.bin/');
+    expect(result.cwdListing).not.toContain('typescript/');
+    expect(result.cwdListing).not.toContain('workflows/');
+    expect(result.cwdListing).not.toContain('.DS_Store');
+  });
+
+  it('lists gitdir files and symlinked node_modules without expanding them', async () => {
+    const storeDir = await mkdtemp(join(tmpdir(), 'kimi-agents-store-'));
+    extraDirs.push(storeDir);
+    await mkdir(join(storeDir, 'worktrees', 'example'), { recursive: true });
+    await writeFile(
+      join(workDir, '.git'),
+      `gitdir: ${join(storeDir, 'worktrees', 'example')}\n`,
+      'utf-8',
+    );
+    await symlink(storeDir, join(workDir, 'node_modules'));
+    await mkdir(join(workDir, 'src'), { recursive: true });
+    await writeFile(join(workDir, 'src', 'app.ts'), 'export {};\n', 'utf-8');
+
+    const result = await prepareSystemPromptContext({ fs, homeDir }, workDir);
+
+    expect(result.cwdListing).toBe(
+      ['├── src/', '│   └── app.ts', '├── .git', '└── node_modules'].join('\n'),
+    );
+    expect(result.cwdListing).not.toContain('worktrees');
+  });
+
+  it('counts collapsed directories without counting .DS_Store when the directory listing is truncated', async () => {
+    await mkdir(join(workDir, '.git', 'objects'), { recursive: true });
+    await mkdir(join(workDir, 'node_modules', '.bin'), { recursive: true });
+    await mkdir(join(workDir, 'src'), { recursive: true });
+    await writeFile(join(workDir, '.DS_Store'), '', 'utf-8');
+    await writeFile(join(workDir, 'src', '.DS_Store'), '', 'utf-8');
+    for (let i = 1; i <= 31; i++) {
+      await writeFile(join(workDir, `file-${String(i).padStart(2, '0')}.txt`), 'x', 'utf-8');
+    }
+    for (let i = 1; i <= 10; i++) {
+      await writeFile(join(workDir, 'src', `part-${String(i).padStart(2, '0')}.ts`), 'x', 'utf-8');
+    }
+
+    const result = await prepareSystemPromptContext({ fs, homeDir }, workDir);
+
+    expect(result.cwdListing).toContain('├── .git/\n├── node_modules/\n');
+    expect(result.cwdListing).toContain('│   └── part-10.ts\n');
+    expect(result.cwdListing).toContain('└── ... and 4 more entries');
+    expect(result.cwdListing).not.toContain('objects/');
+    expect(result.cwdListing).not.toContain('.bin/');
+    expect(result.cwdListing).not.toContain('.DS_Store');
+  });
+
+  it('collapses VCS metadata and node_modules and omits .DS_Store in additional directories while expanding other hidden directories', async () => {
+    const extraDir = await mkdtemp(join(tmpdir(), 'kimi-agents-extra-listing-'));
+    extraDirs.push(extraDir);
+    await mkdir(join(extraDir, '.git', 'objects'), { recursive: true });
+    await mkdir(join(extraDir, 'node_modules', 'pkg'), { recursive: true });
+    await mkdir(join(extraDir, '.github', 'workflows'), { recursive: true });
+    await mkdir(join(extraDir, 'lib', 'node_modules', 'pkg'), { recursive: true });
+    await writeFile(join(extraDir, 'lib', 'util.ts'), 'export {};\n', 'utf-8');
+    await writeFile(join(extraDir, 'lib', '.DS_Store'), '', 'utf-8');
+    await writeFile(join(extraDir, '.DS_Store'), '', 'utf-8');
+
+    const result = await prepareSystemPromptContext({ fs, homeDir }, workDir, undefined, {
+      additionalDirs: [extraDir],
+    });
+
+    expect(result.additionalDirsInfo).toBe(
+      [
+        `### ${extraDir}`,
+        '├── .git/',
+        '├── .github/',
+        '│   └── workflows/',
+        '├── lib/',
+        '│   ├── node_modules/',
+        '│   └── util.ts',
+        '└── node_modules/',
+      ].join('\n'),
+    );
+    expect(result.additionalDirsInfo).not.toContain('objects/');
+    expect(result.additionalDirsInfo).not.toContain('pkg/');
+    expect(result.additionalDirsInfo).not.toContain('.DS_Store');
   });
 });

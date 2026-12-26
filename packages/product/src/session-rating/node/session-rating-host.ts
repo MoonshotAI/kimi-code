@@ -20,7 +20,6 @@ import {
   ITelemetryService,
   MAIN_AGENT_ID,
   CompactionCompleted,
-  lastUserMessage,
   onCoreTurnLifecycle,
   SubagentSpawned,
   type AgentMeta,
@@ -34,6 +33,7 @@ import {
   ToolResultEvent,
 } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 
+import { kimiRegionProfile } from '@moonshot-ai/agent-core-v2/features/serviceRegion/profile';
 import { ClientConfigClient } from '#/client-configs/node/client-configs';
 import {
   mountSessionRating,
@@ -142,7 +142,7 @@ export class SessionRatingHost implements IDisposable {
       const oauth = core.accessor.get(IOAuthToolkit);
       const client = new ClientConfigClient({
         region: () => auth.getRegion(),
-        baseUrlOverride: () => bootstrap.getEnv('KIMI_CODE_BASE_URL'),
+        baseUrlFor: (region) => bootstrap.getEnv('KIMI_CODE_BASE_URL') ?? kimiRegionProfile(region).baseUrl,
         cacheDir: () => join(bootstrap.homeDir, CLIENT_CONFIG_CACHE_DIR),
       });
       this.config = new LazyConfigFeed(() =>
@@ -239,7 +239,6 @@ export class SessionRatingHost implements IDisposable {
         this.options.log?.('session rating history unavailable', { error: String(error) });
       });
       const bus = agent.accessor.get(IEventBus);
-      const loop = agent.accessor.get(IAgentLoopService);
       const subscriptions = [
         counter,
         onCoreTurnLifecycle(
@@ -253,7 +252,6 @@ export class SessionRatingHost implements IDisposable {
               mount.observe({ kind: 'turn-ended', requestId: envelope.committed?.requestId ?? event.requestId });
             },
           },
-          { fallbackMessage: () => lastUserMessage(loop.rawHistory()) },
         ),
         bus.subscribe(ToolCallStarted, (event) => {
           mount.observe({

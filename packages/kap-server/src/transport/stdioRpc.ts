@@ -9,7 +9,6 @@ import type { FastifyInstance } from 'fastify';
 import type { WebSocket, WebSocketServer } from 'ws';
 
 import { HOST_BRIDGE_REMOTE_ADDRESS, HOST_RPC_MAX_BODY_BYTES, JsonlRpcStream } from './jsonlRpcStream';
-import { WS_DEBUG_PATH } from './ws/debug/registerWsDebug';
 import { WS_PATH as WS_PATH_V1 } from './ws/v1/registerWsV1';
 
 export { HOST_RPC_MAX_BODY_BYTES } from './jsonlRpcStream';
@@ -66,7 +65,6 @@ export type RpcFrame =
 export interface RpcStreamOptions {
   readonly app: FastifyInstance;
   readonly wssV1: WebSocketServer;
-  readonly wssDebug?: WebSocketServer;
 }
 
 class RpcBodyTooLargeError extends Error {
@@ -223,9 +221,7 @@ export function attachRpcStream(stream: Duplex, opts: RpcStreamOptions): void {
       }
       if (frame.type === 'ws.open') {
         const isV1 = frame.path === WS_PATH_V1 || frame.path.startsWith(`${WS_PATH_V1}?`);
-        const isDebug = frame.path === WS_DEBUG_PATH || frame.path.startsWith(`${WS_DEBUG_PATH}?`);
-        const wss = isV1 ? opts.wssV1 : isDebug ? opts.wssDebug : undefined;
-        if (wss === undefined) {
+        if (!isV1) {
           rpc.write({ type: 'ws.close', id: frame.id, code: 1008, reason: 'unknown ws route' });
           return;
         }
@@ -245,7 +241,7 @@ export function attachRpcStream(stream: Duplex, opts: RpcStreamOptions): void {
           headers: {},
           socket: { remoteAddress: HOST_BRIDGE_REMOTE_ADDRESS },
         } as unknown as IncomingMessage;
-        wss.emit('connection', fake as unknown as WebSocket, fakeReq);
+        opts.wssV1.emit('connection', fake as unknown as WebSocket, fakeReq);
         return;
       }
       if (frame.type === 'ws.msg') {

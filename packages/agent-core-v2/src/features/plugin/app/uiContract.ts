@@ -1,0 +1,954 @@
+import { z } from 'zod';
+
+export const CURRENT_PLUGIN_API_VERSION = 1;
+
+export const PluginApiVersionSchema = z.number().int().positive();
+
+export const PLUGIN_SANDBOX_PERMISSIONS = [
+  'clipboardRead',
+  'clipboardWrite',
+  'downloads',
+  'media',
+  'openExternal',
+] as const;
+
+export type PluginSandboxPermission = (typeof PLUGIN_SANDBOX_PERMISSIONS)[number];
+
+export const PluginSandboxPermissionSchema = z.enum(PLUGIN_SANDBOX_PERMISSIONS);
+
+export const PLUGIN_PERMISSION_SCOPES = [
+  'session:read',
+  'session:write',
+  'session:interactions',
+  'workspace:read',
+  'workspace:files',
+  'workspace:git',
+  'workspace:sessions',
+  'workspace:all',
+  'tools:register',
+  'hooks:register',
+  'commands:register',
+  'mentions:register',
+  'providers:register',
+  'plugins:manage',
+] as const;
+
+export type PluginPermissionScope = (typeof PLUGIN_PERMISSION_SCOPES)[number];
+
+export const PluginPermissionScopeSchema = z.enum(PLUGIN_PERMISSION_SCOPES);
+
+export const PLUGIN_UI_KIMI_PERMISSIONS = PLUGIN_PERMISSION_SCOPES;
+export type PluginUiKimiPermission = PluginPermissionScope;
+export const PluginUiKimiPermissionSchema = PluginPermissionScopeSchema;
+
+export const PLUGIN_TRUST_LEVELS = ['sandbox', 'local-process'] as const;
+export type PluginTrustLevel = (typeof PLUGIN_TRUST_LEVELS)[number];
+export const PluginTrustLevelSchema = z.enum(PLUGIN_TRUST_LEVELS);
+
+export const PLUGIN_UI_SETTING_TYPES = ['string', 'number', 'boolean', 'select', 'secret'] as const;
+export type PluginUiSettingType = (typeof PLUGIN_UI_SETTING_TYPES)[number];
+export const PluginUiSettingTypeSchema = z.enum(PLUGIN_UI_SETTING_TYPES);
+
+export const PLUGIN_STATIC_ACTIVATION_EVENTS = ['onStartup', 'onSessionOpen', 'onToolCall'] as const;
+export type PluginActivationEvent = (typeof PLUGIN_STATIC_ACTIVATION_EVENTS)[number] | `onToolCall:${string}`;
+const TOOL_CALL_ACTIVATION_EVENT_RE = /^onToolCall:[A-Za-z0-9_.:*-]{1,128}$/;
+export const isKnownPluginActivationEvent = (v: string): v is PluginActivationEvent =>
+  v === 'onStartup' || v === 'onSessionOpen' || v === 'onToolCall' || TOOL_CALL_ACTIVATION_EVENT_RE.test(v);
+
+export const KNOWN_PLUGIN_ICON_NAMES = [
+  'activity', 'alert-circle', 'alert-triangle', 'archive', 'arrow-down', 'arrow-left', 'arrow-right', 'arrow-up', 'arrow-up-right', 'at', 'attachment',
+  'ban', 'bar-chart', 'bar-chart-2', 'bell', 'blocks', 'blur', 'bolt', 'book', 'book-open', 'bookmark', 'bot', 'box', 'browser', 'browser-pointer', 'bug',
+  'calendar', 'calendar-close', 'calendar-schedule', 'calendar-todo', 'camera', 'chart-bar', 'chat-new', 'check', 'check-check', 'check-circle', 'check-circle-2',
+  'check-list', 'check-square', 'checkbox-checked', 'chevron-down', 'chevron-left', 'chevron-right', 'chevron-up', 'circle-alert', 'circle-check',
+  'circle-check-filled', 'circle-empty', 'circle-help', 'clock', 'close', 'cloud', 'code', 'collapse', 'compass', 'copy', 'cpu', 'credit-card', 'crosshair',
+  'dark-mode', 'database', 'device-desktop', 'device-mobile', 'device-rotate', 'dots-horizontal', 'download', 'edit', 'edit-2', 'edit-3', 'emoji', 'eraser',
+  'exclamation', 'expand', 'external-link', 'eye', 'eye-off', 'file', 'file-diff', 'file-edit', 'file-off', 'file-plus', 'file-symlink', 'file-text', 'filter',
+  'flame', 'flask', 'folder', 'folder-closed', 'folder-jump', 'folder-open', 'folder-plus', 'folder-solid', 'folder-symlink', 'folder-tree', 'follow-system',
+  'ft-astro', 'ft-audio', 'ft-c', 'ft-cmake', 'ft-command', 'ft-console', 'ft-cpp', 'ft-csharp', 'ft-css', 'ft-dart', 'ft-database', 'ft-diff', 'ft-dll',
+  'ft-docker', 'ft-editorconfig', 'ft-eslint', 'ft-exe', 'ft-file', 'ft-font', 'ft-git', 'ft-go', 'ft-graphql', 'ft-h', 'ft-html', 'ft-image', 'ft-jar',
+  'ft-java', 'ft-javascript', 'ft-jsconfig', 'ft-json', 'ft-kotlin', 'ft-less', 'ft-license', 'ft-log', 'ft-lua', 'ft-makefile', 'ft-markdown', 'ft-mdx',
+  'ft-npm', 'ft-pdf', 'ft-php', 'ft-pnpm', 'ft-powershell', 'ft-prettier', 'ft-prisma', 'ft-proto', 'ft-python', 'ft-r', 'ft-readme', 'ft-ruby', 'ft-rust',
+  'ft-sass', 'ft-scala', 'ft-svelte', 'ft-svg', 'ft-swift', 'ft-toml', 'ft-tsconfig', 'ft-typescript', 'ft-video', 'ft-vite', 'ft-vitest', 'ft-vue',
+  'ft-webpack', 'ft-xml', 'ft-yaml', 'ft-yarn', 'ft-zig', 'ft-zip', 'full-access', 'gen-title', 'git-branch', 'git-branch-cloud', 'git-commit', 'git-fork',
+  'git-fork-cloud', 'git-fork-off', 'git-merge', 'git-pull-request', 'glob', 'globe', 'grid-dots', 'grip', 'hand', 'heart', 'help-circle', 'highlight',
+  'histogram', 'history', 'home', 'image', 'image-off', 'inbox', 'info', 'kanban', 'key', 'key-arrow-down', 'key-arrow-left', 'key-arrow-right', 'key-arrow-up',
+  'key-backspace', 'key-command', 'key-control', 'key-enter', 'key-option', 'key-plus', 'key-shift', 'key-tab', 'keyboard', 'kimi', 'layers', 'layout',
+  'layout-dashboard', 'layout-grid', 'light-mode', 'line', 'link', 'link-2', 'link-off', 'list', 'list-checks', 'list-numbers', 'list-todo', 'lock', 'log-in',
+  'log-out', 'mail', 'map-pin', 'mcp', 'message', 'message-circle', 'message-square', 'microphone', 'microscope', 'minus', 'model', 'music', 'package',
+  'panel-collapse', 'panel-collapse-right', 'panel-expand', 'panel-expand-right', 'pause', 'pen', 'pencil', 'pin', 'pip', 'play', 'plugin', 'plus', 'pointer',
+  'power', 'printer', 'puzzle', 'redo', 'refresh', 'refresh-cw', 'robot', 'rocket', 'rotate-cw', 'screenshot', 'search', 'send', 'server', 'session-admin',
+  'session-info', 'settings', 'settings-2', 'shape-circle', 'shape-square', 'shield', 'shield-check', 'shield-question', 'side-chat', 'skill', 'sliders',
+  'sliders-horizontal', 'sort', 'sparkles', 'sparkles-2', 'sparkling', 'star', 'star-outline', 'state-done', 'state-open', 'stop', 'tab-close',
+  'tab-close-others', 'tab-close-right', 'tab-new-right', 'tabs-close-all', 'tag', 'target', 'terminal', 'text-wrap', 'text-wrap-disabled', 'thinking', 'tool',
+  'tower', 'translate', 'trash', 'trash-2', 'tree-view', 'trending-up', 'typography', 'undo', 'unpin', 'user', 'users', 'view-switch', 'volume', 'volume-off',
+  'wand', 'wand-2', 'worktree-branch', 'wrench', 'x-circle', 'zap', 'zoom-scan',
+] as const;
+
+export type KnownPluginIconName = (typeof KNOWN_PLUGIN_ICON_NAMES)[number];
+export const KNOWN_PLUGIN_ICON_NAME_SET: ReadonlySet<string> = new Set(KNOWN_PLUGIN_ICON_NAMES);
+export const isKnownPluginIconName = (name: string): boolean => KNOWN_PLUGIN_ICON_NAME_SET.has(name);
+const FALLBACK_POPULAR_PLUGIN_ICONS = ['plugin', 'activity', 'layers', 'terminal', 'globe'] as const;
+
+function editDistance(a: string, b: string): number {
+  const dp = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i += 1) {
+    let prev = dp[0]!; dp[0] = i;
+    for (let j = 1; j <= b.length; j += 1) { const t = dp[j]!; dp[j] = Math.min(dp[j]! + 1, dp[j - 1]! + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = t; }
+  }
+  return dp[b.length]!;
+}
+
+export function suggestSimilarPluginIconNames(rawName: string, limit = 5): readonly string[] {
+  const target = rawName.trim().toLowerCase();
+  if (!target) return FALLBACK_POPULAR_PLUGIN_ICONS.slice(0, limit);
+  const tokens = target.split(/[-_]+/).filter((p) => p.length >= 2), maxDist = Math.max(2, Math.min(4, Math.floor(target.length / 2)));
+  const scored: Array<{ readonly name: string; readonly score: number }> = [];
+  for (const c of KNOWN_PLUGIN_ICON_NAMES) {
+    if (c.startsWith('ft-') && !target.startsWith('ft-')) continue;
+    const dist = editDistance(target, c), sub = c.includes(target) || target.includes(c) || tokens.some((tok) => c.split('-').includes(tok));
+    if (sub || dist <= maxDist) scored.push({ name: c, score: (sub ? 0 : 10) + dist });
+  }
+  return scored.length === 0
+    ? FALLBACK_POPULAR_PLUGIN_ICONS.slice(0, limit)
+    : scored.toSorted((a, b) => (a.score !== b.score ? a.score - b.score : a.name.localeCompare(b.name))).slice(0, limit).map((e) => e.name);
+}
+
+const FORBIDDEN_ORIGIN_CHARS_RE = /[\s\x00-\x1f\x7f;,'"`\\?#@]/;
+const WILDCARD_HTTPS_ORIGIN_RE =
+  /^https:\/\/\*\.([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)(?::([1-9]\d{0,4}))?$/i;
+const LEADING_ZERO_PORT_RE = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/]*:0\d*(?:$|\/)/;
+
+function stripRootOriginWildcardSuffix(raw: string): string {
+  const schemeIdx = raw.indexOf('://');
+  if (schemeIdx === -1) return raw;
+  const firstSlashAfterHost = raw.indexOf('/', schemeIdx + 3);
+  if (firstSlashAfterHost === -1) return raw;
+  const tail = raw.slice(firstSlashAfterHost);
+  if (tail === '/*' || tail === '/') {
+    return raw.slice(0, firstSlashAfterHost);
+  }
+  return raw;
+}
+
+export function normalizePluginNetworkOrigin(raw: string): string | undefined {
+  if (typeof raw !== 'string' || raw.length === 0) return undefined;
+  if (FORBIDDEN_ORIGIN_CHARS_RE.test(raw)) {
+    return undefined;
+  }
+
+  const candidate = stripRootOriginWildcardSuffix(raw);
+
+  if (candidate.includes('*')) {
+    const wildcard = WILDCARD_HTTPS_ORIGIN_RE.exec(candidate);
+    if (wildcard === null) return undefined;
+    const domain = wildcard[1]!.toLowerCase();
+    if (
+      domain
+        .split('.')
+        .some((label) => label.length === 0 || label.startsWith('-') || label.endsWith('-'))
+    ) {
+      return undefined;
+    }
+    const port = wildcard[2];
+    if (port !== undefined) {
+      const portNum = Number(port);
+      if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) return undefined;
+      return portNum === 443 ? `https://*.${domain}` : `https://*.${domain}:${portNum}`;
+    }
+    return `https://*.${domain}`;
+  }
+
+  if (LEADING_ZERO_PORT_RE.test(candidate)) {
+    return undefined;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    return undefined;
+  }
+
+  if (parsed.username !== '' || parsed.password !== '') return undefined;
+  if (parsed.pathname !== '/' || parsed.search !== '' || parsed.hash !== '') return undefined;
+  if (candidate.endsWith('/')) return undefined;
+  if (parsed.hostname === '' || parsed.hostname.includes('*')) return undefined;
+  if (parsed.port !== '') {
+    const portNum = Number(parsed.port);
+    if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) return undefined;
+  }
+
+  if (parsed.protocol === 'https:') {
+    return parsed.origin;
+  }
+
+  if (parsed.protocol === 'http:') {
+    if (parsed.hostname !== 'localhost' && parsed.hostname !== '127.0.0.1') {
+      return undefined;
+    }
+    return parsed.origin;
+  }
+
+  return undefined;
+}
+
+export function isValidPluginNetworkOrigin(raw: string): boolean {
+  return normalizePluginNetworkOrigin(raw) !== undefined;
+}
+
+export const PluginUiNetworkOriginSchema = z
+  .string()
+  .min(1)
+  .refine(isValidPluginNetworkOrigin, {
+    error:
+      'Network origin must be a valid https:// origin (or strict https://*.domain.tld subdomain wildcard) or http://localhost / http://127.0.0.1 origin without whitespace, control characters, subpaths, query, hash, or port 0',
+  })
+  .transform((value) => normalizePluginNetworkOrigin(value)!);
+
+const REMOVED_LEGACY_PERMISSION_KEYS = [
+  'connectableOrigins',
+  'optionalScopes',
+  'optionalNetwork',
+] as const;
+
+export const PluginPermissionsSchema = z
+  .looseObject({
+    network: z.array(PluginUiNetworkOriginSchema).optional(),
+    sandbox: z.array(PluginSandboxPermissionSchema).optional(),
+    scopes: z.array(PluginPermissionScopeSchema).optional(),
+    kap: z.array(PluginPermissionScopeSchema).optional(),
+  })
+  .superRefine((obj, ctx) => {
+    for (const removedKey of REMOVED_LEGACY_PERMISSION_KEYS) {
+      if (Object.hasOwn(obj, removedKey) && obj[removedKey] !== undefined) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [removedKey],
+          message: `Permission field "${removedKey}" has been removed`,
+        });
+      }
+    }
+  })
+  .transform(({ network, sandbox, scopes, kap }) => {
+    const mergedScopes =
+      scopes !== undefined || kap !== undefined
+        ? Array.from(new Set([...(scopes ?? []), ...(kap ?? [])]))
+        : undefined;
+    return {
+      ...(network !== undefined ? { network } : {}),
+      ...(sandbox !== undefined ? { sandbox } : {}),
+      ...(mergedScopes !== undefined ? { scopes: mergedScopes } : {}),
+    };
+  });
+
+export interface PluginUiPermissions {
+  readonly network?: readonly string[];
+  readonly sandbox?: readonly PluginSandboxPermission[];
+  readonly scopes?: readonly PluginPermissionScope[];
+}
+
+export const PluginUiPermissionsSchema = PluginPermissionsSchema;
+
+export const PluginUiSettingOptionSchema = z.object({
+  label: z.string().trim().min(1),
+  value: z.string(),
+});
+
+export type PluginUiSettingOption = z.infer<typeof PluginUiSettingOptionSchema>;
+
+export const PluginUiSettingSchema = z
+  .object({
+    key: z
+      .string()
+      .trim()
+      .min(1)
+      .regex(/^[A-Za-z0-9_.-]+$/),
+    title: z.string().trim().min(1),
+    description: z.string().optional(),
+    type: PluginUiSettingTypeSchema,
+    default: z.union([z.string(), z.number(), z.boolean()]).optional(),
+    options: z.array(PluginUiSettingOptionSchema).optional(),
+  })
+  .superRefine((setting, ctx) => {
+    if (setting.type === 'select') {
+      if (setting.options === undefined || setting.options.length === 0) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['options'],
+          message: 'Select setting requires a non-empty options array',
+        });
+      } else if (
+        setting.default !== undefined &&
+        (typeof setting.default !== 'string' ||
+          !setting.options.some((opt) => opt.value === setting.default))
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['default'],
+          message: 'Select setting default must match one of options[].value',
+        });
+      }
+    } else if (setting.options !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['options'],
+        message: 'Only select settings may specify options',
+      });
+    }
+
+    if (setting.type === 'boolean' && setting.default !== undefined && typeof setting.default !== 'boolean') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['default'],
+        message: 'Boolean setting default must be a boolean',
+      });
+    }
+
+    if (
+      setting.type === 'number' &&
+      setting.default !== undefined &&
+      (typeof setting.default !== 'number' || !Number.isFinite(setting.default))
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['default'],
+        message: 'Number setting default must be a finite number',
+      });
+    }
+
+    if (setting.type === 'string' && setting.default !== undefined && typeof setting.default !== 'string') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['default'],
+        message: 'String setting default must be a string',
+      });
+    }
+
+    if (setting.type === 'secret' && setting.default !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['default'],
+        message: 'Secret setting must not declare a default value in manifest',
+      });
+    }
+  });
+
+export type PluginUiSetting = z.infer<typeof PluginUiSettingSchema>;
+
+export const PluginUiSettingsArraySchema = z.array(PluginUiSettingSchema).superRefine((items, ctx) => {
+  const seen = new Set<string>();
+  items.forEach((item, index) => {
+    if (seen.has(item.key)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: [index, 'key'],
+        message: `Duplicate setting key "${item.key}"`,
+      });
+    }
+    seen.add(item.key);
+  });
+});
+
+const contributionIdSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(128)
+  .regex(/^[A-Za-z0-9_.:-]+$/);
+
+export const PluginContributedPageSchema = z.object({
+  id: contributionIdSchema,
+  title: z.string().trim().min(1),
+  icon: z.string().trim().min(1).optional(),
+  url: z.string().trim().min(1).optional(),
+});
+export type PluginContributedPage = z.infer<typeof PluginContributedPageSchema>;
+
+export const PluginContributedPanelSchema = PluginContributedPageSchema.extend({
+  expandable: z.boolean().optional(),
+  keepAlive: z.boolean().optional(),
+});
+export type PluginContributedPanel = z.infer<typeof PluginContributedPanelSchema>;
+
+export const PluginContributedSessionCardSchema = z.object({
+  id: contributionIdSchema,
+  title: z.string().trim().min(1),
+  url: z.string().trim().min(1).optional(),
+  order: z.number().optional(),
+  collapsed: z.boolean().optional(),
+});
+export type PluginContributedSessionCard = z.infer<typeof PluginContributedSessionCardSchema>;
+
+export function isValidPluginMarketplaceUrl(raw: string): boolean {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > 2048) return false;
+  if (/[\s\x00-\x1f\x7f\\]/.test(raw)) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return false;
+  }
+  return (
+    (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+    parsed.hostname !== '' &&
+    parsed.username === '' &&
+    parsed.password === ''
+  );
+}
+
+export const PluginContributedMarketplaceSchema = z.object({
+  id: contributionIdSchema,
+  title: z.string().trim().min(1),
+  url: z
+    .string()
+    .trim()
+    .refine(isValidPluginMarketplaceUrl, {
+      error:
+        'Marketplace url must be an http:// or https:// URL without credentials, whitespace, or control characters',
+    }),
+  page: contributionIdSchema.optional(),
+});
+export type PluginContributedMarketplace = z.infer<typeof PluginContributedMarketplaceSchema>;
+
+export const PluginMainEntrySchema = z
+  .string()
+  .trim()
+  .min(1)
+  .refine((val) => val.startsWith('./') && /\.(?:m?js)$/i.test(val), {
+    error: '"main" must start with "./" and end with ".js" or ".mjs"',
+  });
+
+export interface PluginUiManifest {
+  readonly apiVersion?: number;
+  readonly main?: string;
+  readonly entryPath?: string;
+  readonly displayName?: string;
+  readonly icon?: string;
+  readonly activationEvents?: readonly string[];
+  readonly pages?: readonly PluginContributedPage[];
+  readonly panels?: readonly PluginContributedPanel[];
+  readonly sessionCards?: readonly PluginContributedSessionCard[];
+  readonly marketplaces?: readonly PluginContributedMarketplace[];
+  readonly permissions?: PluginUiPermissions;
+  readonly settings?: readonly PluginUiSetting[];
+  readonly trustLevel?: PluginTrustLevel;
+}
+
+export interface PluginApiVersionCompatibility {
+  readonly compatible: boolean;
+  readonly required?: string;
+  readonly hostVersion?: string;
+}
+
+export function isPluginApiVersionSupported(apiVersion: number | undefined): boolean {
+  if (apiVersion === undefined) return true;
+  return Number.isInteger(apiVersion) && apiVersion >= 1 && apiVersion <= CURRENT_PLUGIN_API_VERSION;
+}
+
+export function checkPluginApiVersionCompatibility(
+  apiVersion: number | undefined,
+  hostVersion?: string,
+): PluginApiVersionCompatibility {
+  if (apiVersion === undefined) {
+    return { compatible: true, hostVersion };
+  }
+  if (!Number.isInteger(apiVersion) || apiVersion < 1) {
+    return {
+      compatible: false,
+      required: `apiVersion ${String(apiVersion)}`,
+      hostVersion,
+    };
+  }
+  if (apiVersion > CURRENT_PLUGIN_API_VERSION) {
+    return {
+      compatible: false,
+      required: `apiVersion ${apiVersion}`,
+      hostVersion,
+    };
+  }
+  return {
+    compatible: true,
+    required: `apiVersion ${apiVersion}`,
+    hostVersion,
+  };
+}
+
+function uniqueNormalizedOrigins(items?: readonly string[]): readonly string[] | undefined {
+  if (items === undefined) return undefined;
+  const normalized = [
+    ...new Set(items.map(normalizePluginNetworkOrigin).filter((v): v is string => v !== undefined)),
+  ];
+  return normalized.length > 0 ? normalized : undefined;
+}
+
+function uniqueItems<T extends string>(
+  items: readonly T[] | undefined,
+  allowed: ReadonlySet<string>,
+): readonly T[] | undefined {
+  if (items === undefined) return undefined;
+  const filtered = [...new Set(items.filter((item) => allowed.has(item)))];
+  return filtered.length > 0 ? filtered : undefined;
+}
+
+const ALLOWED_SANDBOX_SET: ReadonlySet<string> = new Set(PLUGIN_SANDBOX_PERMISSIONS);
+const ALLOWED_SCOPE_SET: ReadonlySet<string> = new Set(PLUGIN_PERMISSION_SCOPES);
+
+function coerceLegacyScopeName(raw: unknown): PluginPermissionScope | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (ALLOWED_SCOPE_SET.has(trimmed)) return trimmed as PluginPermissionScope;
+  if (trimmed.includes('.')) {
+    const colonized = trimmed.replaceAll('.', ':');
+    if (ALLOWED_SCOPE_SET.has(colonized)) return colonized as PluginPermissionScope;
+  }
+  return undefined;
+}
+
+export function normalizeLegacyUiPermissions(raw: unknown): PluginUiPermissions {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return {};
+  }
+  const obj = raw as Record<string, unknown>;
+  const rawNetwork = Array.isArray(obj['network'])
+    ? obj['network'].filter((item): item is string => typeof item === 'string')
+    : undefined;
+
+  const sandboxCandidates: PluginSandboxPermission[] = [];
+  if (Array.isArray(obj['sandbox'])) {
+    for (const item of obj['sandbox']) {
+      if (typeof item === 'string' && ALLOWED_SANDBOX_SET.has(item)) {
+        sandboxCandidates.push(item as PluginSandboxPermission);
+      }
+    }
+  }
+  if (obj['clipboard'] === true) {
+    sandboxCandidates.push('clipboardRead', 'clipboardWrite');
+  }
+  for (const perm of PLUGIN_SANDBOX_PERMISSIONS) {
+    if (obj[perm] === true) {
+      sandboxCandidates.push(perm);
+    }
+  }
+
+  const scopeCandidates: PluginPermissionScope[] = [];
+  for (const key of ['scopes', 'kap', 'kimi'] as const) {
+    const arr = obj[key];
+    if (!Array.isArray(arr)) continue;
+    for (const item of arr) {
+      const coerced = coerceLegacyScopeName(item);
+      if (coerced !== undefined) {
+        scopeCandidates.push(coerced);
+      }
+    }
+  }
+
+  return normalizeUiPermissions({
+    ...(rawNetwork !== undefined ? { network: rawNetwork } : {}),
+    ...(sandboxCandidates.length > 0 ? { sandbox: sandboxCandidates } : {}),
+    ...(scopeCandidates.length > 0 ? { scopes: scopeCandidates } : {}),
+  });
+}
+
+export function normalizeUiPermissions(input?: PluginUiPermissions): PluginUiPermissions {
+  if (input === undefined) return {};
+  const record = input as unknown as Record<string, unknown>;
+  if (
+    record['openExternal'] !== undefined ||
+    record['clipboard'] !== undefined ||
+    record['kimi'] !== undefined ||
+    record['kap'] !== undefined
+  ) {
+    return normalizeLegacyUiPermissions(input);
+  }
+  const network = uniqueNormalizedOrigins(input.network);
+  const sandbox = uniqueItems(input.sandbox, ALLOWED_SANDBOX_SET);
+  const scopes = uniqueItems(input.scopes, ALLOWED_SCOPE_SET);
+
+  return {
+    ...(network !== undefined ? { network } : {}),
+    ...(sandbox !== undefined ? { sandbox } : {}),
+    ...(scopes !== undefined ? { scopes } : {}),
+  };
+}
+
+export function computeDeclaredMandatoryPermissions(
+  declaredInput?: PluginUiPermissions,
+): PluginUiPermissions {
+  return normalizeUiPermissions(declaredInput);
+}
+
+function toPermissionLookupSets(perms: PluginUiPermissions) {
+  return {
+    network: new Set(perms.network ?? []),
+    sandbox: new Set(perms.sandbox ?? []),
+    scopes: new Set(perms.scopes ?? []),
+  };
+}
+
+export function computePendingUiPermissions(
+  declaredInput?: PluginUiPermissions,
+  grantedInput?: PluginUiPermissions,
+): PluginUiPermissions {
+  const declared = computeDeclaredMandatoryPermissions(declaredInput);
+  const grantedSets = toPermissionLookupSets(normalizeUiPermissions(grantedInput));
+
+  return normalizeUiPermissions({
+    network: (declared.network ?? []).filter((origin) => !grantedSets.network.has(origin)),
+    sandbox: (declared.sandbox ?? []).filter((item) => !grantedSets.sandbox.has(item)),
+    scopes: (declared.scopes ?? []).filter((item) => !grantedSets.scopes.has(item)),
+  });
+}
+
+export function hasPendingUiPermissions(pending: PluginUiPermissions): boolean {
+  return (
+    (pending.network !== undefined && pending.network.length > 0) ||
+    (pending.sandbox !== undefined && pending.sandbox.length > 0) ||
+    (pending.scopes !== undefined && pending.scopes.length > 0)
+  );
+}
+
+export function mergeUiPermissions(
+  leftInput?: PluginUiPermissions,
+  rightInput?: PluginUiPermissions,
+): PluginUiPermissions {
+  const left = normalizeUiPermissions(leftInput);
+  const right = normalizeUiPermissions(rightInput);
+  return normalizeUiPermissions({
+    network: [...(left.network ?? []), ...(right.network ?? [])],
+    sandbox: [...(left.sandbox ?? []), ...(right.sandbox ?? [])],
+    scopes: [...(left.scopes ?? []), ...(right.scopes ?? [])],
+  });
+}
+
+export function computeEffectiveUiPermissions(
+  declaredInput?: PluginUiPermissions,
+  grantedInput?: PluginUiPermissions,
+  disabledCapabilities: readonly string[] = [],
+): PluginUiPermissions {
+  const declared = normalizeUiPermissions(declaredInput);
+  const granted = normalizeUiPermissions(grantedInput);
+  const disabled = new Set(disabledCapabilities);
+
+  const grantedNetwork = new Set(granted.network ?? []);
+  const grantedSandbox = new Set(granted.sandbox ?? []);
+  const grantedScopes = new Set(granted.scopes ?? []);
+
+  const network = disabled.has('network')
+    ? []
+    : (declared.network ?? []).filter(
+        (origin) => grantedNetwork.has(origin) && !disabled.has(`network:${origin}`),
+      );
+
+  const sandbox = (declared.sandbox ?? []).filter(
+    (perm) =>
+      grantedSandbox.has(perm) &&
+      !disabled.has(`sandbox:${perm}`) &&
+      !disabled.has(perm) &&
+      !((perm === 'clipboardRead' || perm === 'clipboardWrite') && disabled.has('clipboard')),
+  );
+
+  const scopes = (declared.scopes ?? []).filter(
+    (scope) => grantedScopes.has(scope) && !disabled.has(scope),
+  );
+
+  return normalizeUiPermissions({
+    network,
+    sandbox,
+    scopes,
+  });
+}
+
+export interface BuildPluginAssetCspOptions {
+  readonly scriptNonce?: string;
+  readonly allowBlobScript?: boolean;
+}
+
+const VALID_CSP_SCRIPT_NONCE_RE = /^[A-Za-z0-9+/_=-]{8,256}$/;
+
+export function buildPluginAssetCsp(
+  effectivePermissions?: PluginUiPermissions,
+  options?: BuildPluginAssetCspOptions,
+): string {
+  const normalized = normalizeUiPermissions(effectivePermissions);
+  const networkOrigins = normalized.network ?? [];
+
+  const connectSources: string[] = [];
+  for (const origin of networkOrigins) {
+    if (!connectSources.includes(origin)) connectSources.push(origin);
+    const wsEquiv = toWebSocketOrigin(origin);
+    if (wsEquiv !== undefined && !connectSources.includes(wsEquiv)) {
+      connectSources.push(wsEquiv);
+    }
+  }
+
+  const scriptSources = ["'self'", "'wasm-unsafe-eval'"];
+  if (
+    typeof options?.scriptNonce === 'string' &&
+    VALID_CSP_SCRIPT_NONCE_RE.test(options.scriptNonce)
+  ) {
+    scriptSources.push(`'nonce-${options.scriptNonce}'`);
+  }
+  if (options?.allowBlobScript === true) {
+    scriptSources.push('blob:');
+  }
+
+  const imgExtra = networkOrigins.length > 0 ? ` ${networkOrigins.join(' ')}` : '';
+  const connectExtra = connectSources.length > 0 ? ` ${connectSources.join(' ')}` : '';
+
+  return [
+    "default-src 'none'",
+    `script-src ${scriptSources.join(' ')}`,
+    "worker-src 'self' blob:",
+    "style-src 'self' 'unsafe-inline'",
+    `img-src 'self' data: blob:${imgExtra}`,
+    "font-src 'self' data:",
+    `connect-src 'self'${connectExtra}`,
+    "frame-src 'none'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+  ].join('; ');
+}
+
+function toWebSocketOrigin(origin: string): string | undefined {
+  if (origin.startsWith('https://')) {
+    return `wss://${origin.slice('https://'.length)}`;
+  }
+  if (origin.startsWith('http://')) {
+    return `ws://${origin.slice('http://'.length)}`;
+  }
+  return undefined;
+}
+
+export function isUrlAllowedAgainstOriginList(
+  targetUrl: string,
+  allowedOrigins: readonly string[] | undefined,
+): boolean {
+  if (allowedOrigins === undefined || allowedOrigins.length === 0) return false;
+  let url: URL;
+  try {
+    url = new URL(targetUrl);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return false;
+  if (url.username !== '' || url.password !== '') return false;
+  const targetOrigin = url.origin.toLowerCase();
+  const targetHost = url.hostname.toLowerCase();
+  const targetPort = url.port || (url.protocol === 'https:' ? '443' : '80');
+
+  for (const rawAllowed of allowedOrigins) {
+    const allowed = normalizePluginNetworkOrigin(rawAllowed);
+    if (allowed === undefined) continue;
+    if (allowed.startsWith('https://*.')) {
+      if (url.protocol !== 'https:') continue;
+      const tail = allowed.slice('https://*.'.length);
+      const [domain, allowedPort = '443'] = tail.split(':');
+      if (
+        domain !== undefined &&
+        targetPort === allowedPort &&
+        targetHost.length > domain.length + 1 &&
+        targetHost.endsWith(`.${domain}`)
+      ) {
+        return true;
+      }
+      continue;
+    }
+    if (allowed.toLowerCase() === targetOrigin) return true;
+  }
+  return false;
+}
+
+export function hasAsciiControlCharacter(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+export function isCredentialFreeHttpUrl(value: string): boolean {
+  if (
+    value.includes('\\') ||
+    hasAsciiControlCharacter(value) ||
+    !/^https?:\/\/[^/?#\s]/i.test(value)
+  ) {
+    return false;
+  }
+  try {
+    const parsed = new URL(value);
+    return (
+      (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+      parsed.hostname !== '' &&
+      parsed.username === '' &&
+      parsed.password === ''
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isPluginNetworkFetchUrlAllowed(
+  targetUrl: string,
+  effectivePermissions?: PluginUiPermissions,
+): boolean {
+  const origins = normalizeUiPermissions(effectivePermissions).network;
+  return isUrlAllowedAgainstOriginList(targetUrl, origins);
+}
+
+export const PLUGIN_PROVIDER_ID_REGEX = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+export const PLUGIN_PROVIDER_PROTOCOLS = [
+  'openai',
+  'openai_responses',
+  'anthropic',
+  'google-genai',
+] as const;
+
+export type PluginProviderProtocol = (typeof PLUGIN_PROVIDER_PROTOCOLS)[number];
+
+export const PLUGIN_PROVIDER_CAPABILITIES = [
+  'thinking',
+  'always_thinking',
+  'image_in',
+  'video_in',
+] as const;
+
+export type PluginProviderCapability = (typeof PLUGIN_PROVIDER_CAPABILITIES)[number];
+
+export const PLUGIN_PROVIDER_EFFORTS = [
+  'off',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+] as const;
+
+export type PluginProviderEffort = (typeof PLUGIN_PROVIDER_EFFORTS)[number];
+
+export interface RegisterPluginProviderInput {
+  id: string;
+  name: string;
+  transport:
+    | {
+        kind: 'acp';
+        command: string;
+        args?: string[];
+        cwd?: string;
+        env?: Record<string, string>;
+        scrubEnv?: string[];
+      }
+    | {
+        kind: 'backend';
+        method: string;
+        params?: Record<string, unknown>;
+      }
+    | {
+        kind: 'http';
+        protocol: 'openai' | 'openai_responses' | 'anthropic' | 'google-genai';
+        baseUrl: string;
+        apiKey?: string;
+        headers?: Record<string, string>;
+      };
+  models: Array<{
+    id: string;
+    name?: string;
+    wireModel?: string;
+    maxContextSize?: number;
+    capabilities?: Array<'thinking' | 'always_thinking' | 'image_in' | 'video_in'>;
+    supportEfforts?: Array<'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'>;
+    defaultEffort?: 'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+    effortWireModels?: Partial<Record<'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max', string>>;
+  }>;
+}
+
+const PluginProviderModelIdSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(128)
+  .refine(
+    (val) => !val.startsWith('/') && !val.endsWith('/') && !/\s/.test(val) && !hasAsciiControlCharacter(val),
+    {
+      error: 'Model id must be a non-empty identifier without whitespace, control characters, or leading/trailing "/"',
+    },
+  );
+
+const PluginProviderEffortSchema = z.enum(PLUGIN_PROVIDER_EFFORTS);
+const PluginProviderCapabilitySchema = z.enum(PLUGIN_PROVIDER_CAPABILITIES);
+const PluginProviderProtocolSchema = z.enum(PLUGIN_PROVIDER_PROTOCOLS);
+
+export const PluginProviderAcpTransportSchema = z.object({
+  kind: z.literal('acp'),
+  command: z.string().trim().min(1),
+  args: z.array(z.string()).optional(),
+  cwd: z.string().trim().min(1).optional(),
+  env: z.record(z.string().min(1), z.string()).optional(),
+  scrubEnv: z.array(z.string().trim().min(1)).optional(),
+});
+
+export const PluginProviderBackendTransportSchema = z.object({
+  kind: z.literal('backend'),
+  method: z
+    .string()
+    .trim()
+    .min(1)
+    .max(128)
+    .refine((val) => val !== 'then' && !val.startsWith('_') && !/\s/.test(val), {
+      error: 'Backend method must be a valid public export name (not "then" or starting with "_")',
+    }),
+  params: z.record(z.string(), z.unknown()).optional(),
+});
+
+export const PluginProviderHttpTransportSchema = z.object({
+  kind: z.literal('http'),
+  protocol: PluginProviderProtocolSchema,
+  baseUrl: z.string().trim().min(1),
+  apiKey: z.string().optional(),
+  headers: z.record(z.string().min(1), z.string()).optional(),
+});
+
+export const PluginProviderModelInputSchema = z.object({
+  id: PluginProviderModelIdSchema,
+  name: z.string().trim().min(1).optional(),
+  wireModel: z.string().trim().min(1).optional(),
+  maxContextSize: z.number().int().positive().optional(),
+  capabilities: z.array(PluginProviderCapabilitySchema).optional(),
+  supportEfforts: z.array(PluginProviderEffortSchema).optional(),
+  defaultEffort: PluginProviderEffortSchema.optional(),
+  effortWireModels: z
+    .partialRecord(PluginProviderEffortSchema, z.string().trim().min(1))
+    .optional(),
+});
+
+export const RegisterPluginProviderInputSchema = z
+  .object({
+    id: z
+      .string()
+      .trim()
+      .regex(PLUGIN_PROVIDER_ID_REGEX, {
+        error: 'Provider id must match /^[a-z0-9][a-z0-9._-]{0,63}$/',
+      }),
+    name: z.string().trim().min(1).max(128),
+    transport: z.discriminatedUnion('kind', [
+      PluginProviderAcpTransportSchema,
+      PluginProviderBackendTransportSchema,
+      PluginProviderHttpTransportSchema,
+    ]),
+    models: z.array(PluginProviderModelInputSchema).min(1).max(256),
+  })
+  .superRefine((val, ctx) => {
+    const seen = new Set<string>();
+    val.models.forEach((model, idx) => {
+      if (seen.has(model.id)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['models', idx, 'id'],
+          message: `Duplicate model id "${model.id}" in provider "${val.id}"`,
+        });
+      }
+      seen.add(model.id);
+    });
+  });

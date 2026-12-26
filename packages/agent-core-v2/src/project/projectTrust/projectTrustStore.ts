@@ -1,11 +1,9 @@
 import { Disposable } from '#/_base/di/lifecycle';
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Emitter, type Event } from '#/_base/event';
 import { canonicalProjectRoot } from '#/_base/utils/paths';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
-import { LifecycleScope } from '#/app/scopes';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { Project } from '#/app/project/project';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
@@ -222,11 +220,3 @@ export class ProjectTrustStore extends Disposable implements IProjectTrustStore 
     await this.forRoot(toRoot).trust();
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IProjectTrustStore,
-  ProjectTrustStore,
-  ScopeActivation.OnScopeCreated,
-  'workspaceTrustStore',
-);

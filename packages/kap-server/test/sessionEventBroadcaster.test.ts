@@ -52,8 +52,8 @@ import {
   EventBusService,
 } from '@moonshot-ai/agent-core-v2/app/event/eventBusService';
 import type { AgentActivitySnapshot } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
-import { TaskStarted, TaskTerminatedNotice } from '@moonshot-ai/agent-core-v2/agent/task/taskOps';
-import type { AgentTaskInfo } from '@moonshot-ai/agent-core-v2/agent/task/types';
+import { TaskStarted, TaskTerminatedNotice } from '@moonshot-ai/agent-core-v2/features/task/agent/taskOps';
+import type { AgentTaskInfo } from '@moonshot-ai/agent-core-v2/features/task/agent/types';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ConversationTurn } from '../src/protocol/conversation';
@@ -62,7 +62,8 @@ import {
   type InteractionEventMessage,
 } from '../src/protocol/interaction';
 import { sessionEventMessageSchema } from '../src/protocol/ws-control';
-import type { ConversationEvent, ConversationFeed } from '../src/services/conversation/conversationFeed';
+import type { ConversationEvent, ConversationFeed, ConversationPageOptions, FeedEvent } from '../src/services/conversation/conversationFeed';
+import type { ModelContextSnapshot } from '../src/services/conversation/modelContext';
 import type {
   ConversationFeedCreated,
   ConversationService,
@@ -575,7 +576,7 @@ function makeCore(
         return {
           get: async (sessionId: string) => ({
             id: sessionId,
-            workspaceId: 'wd_aaa_000000000000',
+            projectId: 'wd_aaa_000000000000',
             cwd: '/repo/a',
             createdAt: 1,
             updatedAt: 2,
@@ -613,7 +614,7 @@ function turnBoundaryEvent(agentId: string, kind: 'started' | 'ended', turnId: n
     agentId,
     event: kind === 'started'
       ? { type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` }
-      : { type: 'turn.ended', turnId, outcome: { type: 'done' } },
+      : { type: 'turn.ended', promptIds: [], turnId, outcome: { type: 'done' } },
   });
 }
 
@@ -673,9 +674,12 @@ function collectingTarget(): {
 
 class FakeFeed {
   readonly listeners = new Set<(event: ConversationEvent) => void>();
+  readonly debugListeners = new Set<(event: FeedEvent) => void>();
   turns: ConversationTurn[] = [];
+  snapshot: ModelContextSnapshot = {};
   pages = 0;
   limits: number[] = [];
+  pageOptions: (ConversationPageOptions | undefined)[] = [];
   private gate: Promise<void> = Promise.resolve();
 
   holdPages(): () => void {
@@ -691,9 +695,23 @@ class FakeFeed {
     return { dispose: () => this.listeners.delete(listener) };
   }
 
-  async page(_before: number | undefined, limit: number): Promise<{ turns: ConversationTurn[]; has_more: boolean }> {
+  subscribeWithModelContext(listener: (event: FeedEvent) => void): { dispose(): void } {
+    this.debugListeners.add(listener);
+    return { dispose: () => this.debugListeners.delete(listener) };
+  }
+
+  modelContextSnapshot(): ModelContextSnapshot {
+    return this.snapshot;
+  }
+
+  async page(
+    _before: number | undefined,
+    limit: number,
+    options?: ConversationPageOptions,
+  ): Promise<{ turns: ConversationTurn[]; has_more: boolean }> {
     this.pages += 1;
     this.limits.push(limit);
+    this.pageOptions.push(options);
     const turns = this.turns.slice(-limit);
     await this.gate;
     return { turns, has_more: false };
@@ -888,6 +906,49 @@ describe('SessionEventBroadcaster', () => {
       session: { id: 'cold-1', workspace_id: 'wd_cold_000000000000' },
     });
     expect(globalView.deliveries).toEqual(['immediate']);
+  });
+
+  it('fans out event.session.access_changed as a global frame for all connections and matches push schema without token', async () => {
+    const firstGlobal = collectingTarget();
+    const secondGlobal = collectingTarget();
+    bc.addGlobalTarget(firstGlobal.target);
+    bc.addGlobalTarget(secondGlobal.target);
+
+    eventBus.emit({
+      type: 'event.session.access_changed',
+      payload: {
+        sessionId: 'cold-takeover',
+        workspaceId: 'wd_cold_000000000000',
+        writable: false,
+        reason: 'takeover',
+        holder: {
+          pid: 4242,
+          hostname: 'host-a',
+          startedAt: 1_700_000_000_000,
+          clientIdentity: 'kimi_code_cli',
+          clientDisplayName: 'Kimi Code CLI',
+          token: 'must-never-leak',
+        },
+      },
+    } as never);
+
+    await vi.waitFor(() => expect(firstGlobal.envelopes).toHaveLength(1));
+    expect(secondGlobal.envelopes).toHaveLength(1);
+    const frame = firstGlobal.envelopes[0];
+    expect(frame).toMatchObject({
+      type: 'event.session.access_changed',
+      session_id: 'cold-takeover',
+      writable: false,
+      reason: 'takeover',
+      holder: {
+        pid: 4242,
+        client_identity: 'kimi_code_cli',
+        client_display_name: 'Kimi Code CLI',
+      },
+    });
+    expect(JSON.stringify(frame)).not.toContain('must-never-leak');
+    expect(JSON.stringify(frame)).not.toContain('liveness');
+    expect(sessionEventMessageSchema.safeParse(frame).success).toBe(true);
   });
 
   it('reports the archive in its frame when the session summary predates it', async () => {
@@ -2239,6 +2300,35 @@ describe('SessionEventBroadcaster', () => {
 
       expect(pagesOf(frames)).toHaveLength(1);
       expect(feed.listeners.size).toBe(1);
+    });
+
+    it('moves a subscription between the chat view and the debug view when debug_context changes', async () => {
+      openMainAgent();
+      const feed = new FakeFeed();
+      feed.turns = [endedTurn('t0', 0)];
+      feed.snapshot = { system_prompt: 'You are helpful.' };
+      conversations.serve('s1', 'main', feed);
+      const { target, frames } = recordingTarget();
+
+      await bc.subscribe('s1', target, ['main']);
+      await vi.waitFor(() => expect(pagesOf(frames)).toHaveLength(1));
+      expect(types(frames)).not.toContain('model_context.snapshot');
+
+      await bc.subscribe('s1', target, ['main'], undefined, { debugContext: true });
+      await vi.waitFor(() => expect(pagesOf(frames)).toHaveLength(2));
+      expect(feed.pageOptions).toEqual([undefined, { debugContext: true }]);
+      expect(types(frames).slice(-2)).toEqual(['turns', 'model_context.snapshot']);
+      expect(frames.at(-1)).toMatchObject({ session_id: 's1', agent_id: 'main', system_prompt: 'You are helpful.' });
+      expect([feed.listeners.size, feed.debugListeners.size]).toEqual([0, 1]);
+
+      await bc.subscribe('s1', target, ['main'], undefined, { debugContext: true });
+      await settle();
+      expect(pagesOf(frames)).toHaveLength(2);
+
+      await bc.subscribe('s1', target, ['main']);
+      await vi.waitFor(() => expect(pagesOf(frames)).toHaveLength(3));
+      expect(types(frames).at(-1)).toBe('turns');
+      expect([feed.listeners.size, feed.debugListeners.size]).toEqual([1, 0]);
     });
 
     it('follows the replacement feed of a recreated agent and reports one that fails to load', async () => {

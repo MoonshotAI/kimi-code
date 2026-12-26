@@ -11,6 +11,10 @@ name: Release artifacts
 #   A set of scenarios then runs the installed CLI over the TUI, ACP and the
 #   Web interface, and the recorded released sessions are continued with it
 #   through kimi -p and KAP (TESTKIT_CLI_ENTRY points the testkit at it).
+#   On Windows four terminal scenarios also start the globally installed
+#   command the way a user does, by typing kimi in PowerShell, which finds
+#   npm's kimi.ps1, and by typing kimi.cmd; the other scenarios start node on
+#   the installed entry file and never pass through either shim.
 # - Upgrade: the latest release writes a session and the installed CLI opens
 #   the same home, with the SQLite read model the release left behind.
 # - vscode: packs and verifies the VSIX for this system and runs it in the
@@ -58,15 +62,15 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ inputs.node }}
-          node-version-file: .nvmrc
+          node-version-file: ${{ inputs.node == '' && '.nvmrc' || '' }}
           cache: pnpm
-      # The TUI and Web scenarios start terminals through node-pty. It ships no
-      # Linux prebuild and its macOS prebuild fails with "posix_spawnp failed",
-      # so as in the E2E jobs only Windows skips the copy compiled at install.
-      - name: Install dependencies, compiling node-pty except on Windows, where its prebuild works
+      # The TUI and Web scenarios load the node-pty prebuild tests/e2e installs,
+      # and nothing here runs apps/desktop from source, so its node-pty copy is
+      # not compiled for Electron.
+      - name: Install dependencies without compiling node-pty for Electron
         run: pnpm install --frozen-lockfile
         env:
-          KIMI_SKIP_DESKTOP_PTY_REBUILD: ${{ runner.os == 'Windows' && '1' || '' }}
+          KIMI_SKIP_DESKTOP_PTY_REBUILD: '1'
       - uses: actions/download-artifact@v8
         with:
           name: e2e-cli
@@ -89,6 +93,22 @@ jobs:
       - name: Pack the CLI, install it outside the repository and globally over the latest release, and smoke test the installed copies
         shell: bash
         run: node scripts/release-smoke/cli.mjs --work "$RUNNER_TEMP/kimi-cli" --global --previous "@moonshot-ai/kimi-code@latest" --export-entry --results "$RUNNER_TEMP/e2e-results/cli.json"
+      - name: Observe the default npm 12 command in clean and legacy installations
+        id: npm-command
+        if: inputs.id == 'linux' && runner.os == 'Linux' && env.TESTKIT_CLI_ENTRY != ''
+        continue-on-error: true
+        timeout-minutes: 4
+        shell: bash
+        run: bash scripts/release-smoke/observe-npm.sh
+      - name: Save npm command observations separately from the artifact scorecard
+        if: ${{ !cancelled() && inputs.id == 'linux' && steps.npm-command.outcome != 'skipped' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: cli-command-${{ inputs.id }}
+          path: ${{ runner.temp }}/cli-command.json
+          if-no-files-found: warn
+          retention-days: 7
       - name: Install the browser the Web scenarios run in
         if: ${{ !cancelled() && env.TESTKIT_CLI_ENTRY != '' }}
         run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium
@@ -105,6 +125,23 @@ jobs:
           --project=tui --project=acp --project=web
         env:
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results/e2e.json
+      - name: Type kimi and kimi.cmd in PowerShell and check that the console comes back after each exits
+        if: ${{ !cancelled() && runner.os == 'Windows' && env.TESTKIT_CLI_ENTRY != '' }}
+        shell: pwsh
+        run: |
+          $global = Join-Path $env:RUNNER_TEMP 'kimi-cli\global'
+          $runs = @(
+            @{ command = 'kimi'; results = 'e2e-typed-kimi.json'; cases = @('scenarios/terminal/restores-terminal-modes-on-exit.spec.ts', 'scenarios/terminal/windows-console-input-is-restored-after-exit.spec.ts') },
+            @{ command = 'kimi.cmd'; results = 'e2e-typed-kimi-cmd.json'; cases = @('scenarios/terminal/command-output-cannot-switch-the-terminal-screen.spec.ts', 'scenarios/workspace/exits-without-trusting-folder.spec.ts') }
+          )
+          $failed = $false
+          foreach ($run in $runs) {
+            $env:E2E_TYPED_COMMAND = Join-Path $global $run.command
+            $env:E2E_RESULTS_FILE = Join-Path $env:RUNNER_TEMP "e2e-results\$($run.results)"
+            pnpm --filter '@moonshot-ai/e2e' exec playwright test @($run.cases) --project=tui
+            if ($LASTEXITCODE -ne 0) { $failed = $true }
+          }
+          if ($failed) { exit 1 }
       - name: Rerun each failed scenario five times on this commit to see whether it fails every time
         if: ${{ failure() && steps.scenarios.outcome == 'failure' }}
         timeout-minutes: 15
@@ -129,9 +166,7 @@ jobs:
           pnpm exec vitest run --config tests/scenarios/vitest.nightly.config.ts --reporter=default --reporter=./scripts/vitest-nightly-results.mjs
       - name: Install a virtual display and the libraries Electron and VS Code need
         if: ${{ !cancelled() && runner.os == 'Linux' && (inputs.vscode || inputs.desktop) }}
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-upgrade xvfb libgtk-3-0 libgbm1 libasound2t64
+        run: bash scripts/test-infra/install-desktop-deps.sh
       # VS Code stable runs on Linux only. What the extension host offers does
       # not depend on the system, and elsewhere stable fails for reasons outside
       # the extension: on macOS @vscode/test-electron 2.5.2 starts

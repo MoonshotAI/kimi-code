@@ -2,27 +2,35 @@ import {
   Container,
   ProcessTerminal,
   type Component,
-  TuiAltScreen,
+  isViewportTUI,
+  TuiDomScreen,
   VStack,
   type TUI,
 } from '@moonshot-ai/pi-tui';
+import { DOM_ELEMENT, setLegacyUserSelect } from '@moonshot-ai/pi-tui/dom';
 
 import { TranscriptContainer } from '#/tui/components/messages/transcript-container';
 import { TranscriptView } from '#/tui/components/messages/transcript-view';
 
 import { DockSection } from './components/chrome/dock-section';
 import { FooterComponent } from './components/chrome/footer';
-import { GutterContainer } from './components/chrome/gutter-container';
+import { GutterContainer, UserSelectGutter } from './components/chrome/gutter-container';
 import type { MoonLoader, SpinnerStyle } from './components/chrome/moon-loader';
 import { NotifyPanelComponent } from './components/chrome/notify-panel';
 import { BtwPanelComponent } from './components/panes/btw-panel';
 import { QueuePaneComponent } from './components/panes/queue-pane';
 import type { SessionRow, SessionsScope } from './components/dialogs/session-picker';
+import { CompletionMenu } from './components/editor/completion-menu';
+import { Composer } from './components/editor/composer';
 import { CustomEditor } from './components/editor/custom-editor';
+import { ImagePreview } from './components/editor/image-preview';
+import { PromptHistory } from './components/editor/prompt-history';
+import { replacePromptInput, type PromptInput } from './components/editor/prompt-input';
 import { DEFAULT_MARKDOWN_CONFIG, DEFAULT_TUI_CONFIG, resolveWheelScrollLines } from './config';
 import { CHROME_GUTTER, DOCK_QUEUE_ROWS, DOCK_UPDATES_ROWS } from './constant/rendering';
 import type { TasksBrowserState } from './controllers/tasks-browser';
 import { currentTheme, type Theme } from './theme';
+import { documentTheme } from './theme/dom-color';
 import { TuiRendererSession } from './tui-renderer';
 import {
   INITIAL_LIVE_PANE,
@@ -30,9 +38,12 @@ import {
   type KimiTUIOptions,
   type LivePaneState,
   type QueuedMessage,
+  type ScheduledCompaction,
   type TranscriptEntry,
   type TUIStartupState,
 } from './types';
+import { copyWithToast } from './utils/copy-selection';
+import { ImageAttachmentStore } from './utils/image-attachment-store';
 import {
   setMarkdownAltScreenActive,
   setMarkdownMermaidMode,
@@ -65,9 +76,13 @@ export class TuiLayoutShell {
   private readonly dockSlots: readonly DockSlotContainer[];
   private footerMounted = false;
   private disposeLayoutEffect: (() => void) | undefined;
+  private completionMenu: CompletionMenu | undefined;
+  private imagePreview: ImagePreview | undefined;
+  private stopMessageJumps: (() => void) | undefined;
+  private stopFollowingScroll: (() => void) | undefined;
 
   constructor(footer: FooterComponent, dockSlots: readonly DockSlotContainer[] = []) {
-    this.footerWrap = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
+    this.footerWrap = new UserSelectGutter(CHROME_GUTTER, CHROME_GUTTER, 'none');
     this.footerWrap.addChild(footer);
     this.dockSlots = dockSlots;
   }
@@ -75,9 +90,17 @@ export class TuiLayoutShell {
   mount(state: TUIState): void {
     this.disposeLayoutEffect?.();
     this.disposeLayoutEffect = undefined;
+    this.completionMenu?.dispose();
+    this.completionMenu = undefined;
+    this.imagePreview?.dispose();
+    this.imagePreview = undefined;
+    this.stopMessageJumps?.();
+    this.stopMessageJumps = undefined;
+    this.stopFollowingScroll?.();
+    this.stopFollowingScroll = undefined;
 
-    const slotted = editorSlotComponent(state);
-    const fullscreen = state.ui instanceof TuiAltScreen;
+    const slotted = this.swapEditor(state, editorSlotComponent(state));
+    const fullscreen = isViewportTUI(state.ui);
     setMarkdownAltScreenActive(fullscreen);
     state.footer.setRunningFullscreen(fullscreen);
     state.queuePane.setLayout(fullscreen ? { maxBodyRows: DOCK_QUEUE_ROWS } : undefined);
@@ -94,7 +117,7 @@ export class TuiLayoutShell {
       slot.setGutter(slotGutter);
     }
 
-    if (state.ui instanceof TuiAltScreen) {
+    if (isViewportTUI(state.ui)) {
       const ui = state.ui;
       const fullscreenView = new TranscriptView(state.transcriptContainer);
       const dockContainer = new VStack();
@@ -109,6 +132,7 @@ export class TuiLayoutShell {
       });
       dockContainer.addChild(state.surveyContainer, { shrink: 0, minSize: 0 });
       const editorSlot = new VStack();
+      setLegacyUserSelect(editorSlot, 'contain');
       editorSlot.addChild(state.editorContainer, EDITOR_SLOT_ENTRY);
       dockContainer.addChild(editorSlot, EDITOR_SLOT_ENTRY);
       if (this.footerMounted) {
@@ -125,10 +149,20 @@ export class TuiLayoutShell {
       }
       ui.clear();
       ui.setLayoutRoot(root);
+      if (ui instanceof TuiDomScreen && state.editor instanceof Composer) {
+        this.completionMenu = new CompletionMenu(ui, state.editor, state.editor[DOM_ELEMENT]());
+        this.imagePreview = new ImagePreview(ui, state.editor, state.imageStore);
+      }
+      if (ui instanceof TuiDomScreen) {
+        this.stopMessageJumps = fullscreenView.listenForMessageJumps(ui);
+        this.stopFollowingScroll = fullscreenView.followScroll(ui);
+      }
       this.disposeLayoutEffect = ui.addLayoutEffect(() => {
         if (ui.getLayoutRoot() !== root) return;
-        const stickyChanged = fullscreenView.updateStickyMessage();
-        const dockOverflowChanged = consumeDockOverflowChange(state);
+        if (ui instanceof TuiDomScreen) ui.document.theme = documentTheme(currentTheme.palette);
+        state.transcriptContainer.syncAfterLayout();
+        const stickyChanged = !(ui instanceof TuiDomScreen) && fullscreenView.updateStickyMessage();
+        const dockOverflowChanged = consumeDockOverflowChange(state, this.footerWrap);
         if (stickyChanged || dockOverflowChanged) ui.requestRender();
       });
       return;
@@ -151,6 +185,15 @@ export class TuiLayoutShell {
     if (this.footerMounted) {
       state.ui.addChild(this.footerWrap);
     }
+  }
+
+  private swapEditor(state: TUIState, slotted: Component | undefined): Component | undefined {
+    const previous = state.editor;
+    const onDomScreen = state.ui instanceof TuiDomScreen;
+    if (onDomScreen === previous instanceof Composer) return slotted;
+    state.editor = createPromptInput(state);
+    replacePromptInput(previous, state.editor);
+    return slotted === previous ? state.editor : slotted;
   }
 
   mountFooter(state: TUIState): void {
@@ -191,7 +234,9 @@ export interface TUIState {
   dockContainer: VStack | undefined;
   editorSlot: VStack | undefined;
   footer: FooterComponent;
-  editor: CustomEditor;
+  editor: PromptInput;
+  readonly promptHistory: PromptHistory;
+  readonly imageStore: ImageAttachmentStore;
   theme: Theme;
   appState: AppState;
   startupState: TUIStartupState;
@@ -211,11 +256,14 @@ export interface TUIState {
     | 'cache-hint'
     | 'model-switch-confirm'
     | 'goal-start'
+    | 'report'
+    | 'model'
     | null;
   editorReplacementMounted: boolean;
   tasksBrowser: TasksBrowserState | undefined;
   externalEditorRunning: boolean;
   queuedMessages: QueuedMessage[];
+  scheduledCompaction: ScheduledCompaction | undefined;
   queuedMessageDispatchPending: boolean;
   swarmModeEntry: 'manual' | 'task' | undefined;
 }
@@ -235,6 +283,7 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
     copyOnSelect: (initialAppState.copyOnSelect ?? DEFAULT_TUI_CONFIG.copyOnSelect) !== false,
     wheelScrollLines: resolveWheelScrollLines(initialAppState.wheelScrollLines),
     animationFrameRate: options.animationFrameRate,
+    tuiDom: options.tuiDom,
   });
   const ui = rendererSession.ui;
 
@@ -243,23 +292,27 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
   });
 
   const transcriptContainer = new TranscriptContainer(CHROME_GUTTER, CHROME_GUTTER, ui);
-  const activityContainer = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
+  const activityContainer = new UserSelectGutter(CHROME_GUTTER, CHROME_GUTTER, 'none');
   const queueContainer = new DockSlotContainer();
+  setLegacyUserSelect(queueContainer, 'contain');
   const queuePane = new QueuePaneComponent();
   const notifyPanelContainer = new DockSlotContainer();
+  setLegacyUserSelect(notifyPanelContainer, 'contain');
   const notifyPanel = new NotifyPanelComponent();
   const btwPanelContainer = new DockSlotContainer();
-  const surveyContainer = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
-  const editorContainer = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
-  const editor = new CustomEditor(ui, {
-    disablePasteBurst: initialAppState.disablePasteBurst ?? DEFAULT_TUI_CONFIG.disablePasteBurst,
-  });
+  setLegacyUserSelect(btwPanelContainer, 'contain');
+  const surveyContainer = new UserSelectGutter(CHROME_GUTTER, CHROME_GUTTER, 'none');
+  const editorContainer = new UserSelectGutter(CHROME_GUTTER, CHROME_GUTTER, 'contain');
+  const imageStore = new ImageAttachmentStore();
+  const promptHistory = new PromptHistory();
+  const editor = createPromptInput({ ui, promptHistory, imageStore, appState: initialAppState });
   const footer = new FooterComponent(
     { ...initialAppState },
     () => {
       ui.requestRender();
     },
     initialMode === 'fullscreen',
+    (text) => copyWithToast(ui, text),
   );
   const layoutShell = new TuiLayoutShell(footer, [
     notifyPanelContainer,
@@ -285,6 +338,8 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
     dockContainer: undefined,
     editorSlot: undefined,
     editor,
+    promptHistory,
+    imageStore,
     footer,
     theme,
     appState: { ...initialAppState },
@@ -303,11 +358,24 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
     tasksBrowser: undefined,
     externalEditorRunning: false,
     queuedMessages: [],
+    scheduledCompaction: undefined,
     queuedMessageDispatchPending: false,
     swarmModeEntry: undefined,
   };
   layoutShell.mount(state);
   return state;
+}
+
+function createPromptInput({
+  ui,
+  promptHistory: history,
+  imageStore: attachments,
+  appState,
+}: Pick<TUIState, 'ui' | 'promptHistory' | 'imageStore' | 'appState'>): PromptInput {
+  const disablePasteBurst = appState.disablePasteBurst ?? DEFAULT_TUI_CONFIG.disablePasteBurst;
+  return ui instanceof TuiDomScreen
+    ? new Composer(ui, { disablePasteBurst, history, attachments })
+    : new CustomEditor(ui, { disablePasteBurst, history });
 }
 
 export function mountFooter(state: TUIState): void {
@@ -333,6 +401,13 @@ export function setEditorSlot(
   editorSlot.addChild(editorContainer, EDITOR_SLOT_ENTRY);
 }
 
+export function invalidateThemedContent(
+  state: Pick<TUIState, 'transcriptContainer' | 'editorContainer' | 'editorSlot'>,
+): void {
+  state.transcriptContainer.invalidate();
+  editorSlotComponent(state)?.invalidate();
+}
+
 export function editorSlotComponent(
   state: Pick<TUIState, 'editorContainer' | 'editorSlot'>,
 ): Component | undefined {
@@ -353,15 +428,48 @@ export function isBlockingPromptPending(state: Pick<TUIState, 'livePane' | 'acti
 function consumeDockOverflowChange(
   state: Pick<
     TUIState,
-    'notifyPanel' | 'queuePane' | 'btwPanelContainer' | 'editorContainer' | 'editorSlot'
+    | 'activityContainer'
+    | 'activitySpinner'
+    | 'notifyPanel'
+    | 'queuePane'
+    | 'btwPanelContainer'
+    | 'surveyContainer'
+    | 'editorContainer'
+    | 'editorSlot'
+    | 'footer'
   >,
+  footerWrap: Container,
 ): boolean {
   let changed = state.notifyPanel.consumeOverflowChange();
   if (state.queuePane.consumeOverflowChange()) changed = true;
+  if (state.footer.consumeLayoutChange()) changed = true;
+  for (const child of footerWrap.children) {
+    if (child !== state.footer && consumesLayoutChange(child) && child.consumeLayoutChange()) {
+      changed = true;
+    }
+  }
+  for (const child of state.activityContainer.children) {
+    if (consumesLayoutChange(child) && child.consumeLayoutChange()) changed = true;
+  }
+  if (state.activitySpinner !== null && state.activitySpinner.instance.consumeLayoutChange()) {
+    changed = true;
+  }
   for (const child of state.btwPanelContainer.children) {
     if (child instanceof BtwPanelComponent && child.consumeOverflowChange()) changed = true;
   }
+  for (const child of state.surveyContainer.children) {
+    if (consumesLayoutChange(child) && child.consumeLayoutChange()) changed = true;
+  }
   const active = editorSlotComponent(state);
   if (active instanceof DockSection && active.consumeOverflowChange()) changed = true;
+  if (consumesLayoutChange(active) && active.consumeLayoutChange()) changed = true;
   return changed;
+}
+
+interface LayoutChangeConsumer {
+  consumeLayoutChange(): boolean;
+}
+
+function consumesLayoutChange(component: Component | undefined): component is Component & LayoutChangeConsumer {
+  return component !== undefined && 'consumeLayoutChange' in component;
 }

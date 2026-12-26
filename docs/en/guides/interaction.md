@@ -25,11 +25,13 @@ How to paste:
 - **macOS / Linux**: `Ctrl-V`
 - **Windows**: `Alt-V`
 
-After pasting, the input box shows a placeholder that you can edit like normal text; on submit, the placeholder is replaced with the actual content. A plain-text clipboard falls back to ordinary paste. Media support depends on the current model's multimodal capabilities (`image_in` / `video_in`); it is enabled by default when you are logged in to a Kimi Code account.
+After pasting, the input box shows a placeholder that you can edit like normal text; on submit, the placeholder is replaced with the actual content. With the new fullscreen renderer (**New fullscreen renderer**, Beta) turned on in `/lab`, the placeholder is a single unit: one `Backspace` deletes all of it, and one arrow key press moves past it. A plain-text clipboard falls back to ordinary paste. Media support depends on the current model's multimodal capabilities (`image_in` / `video_in`); it is enabled by default when you are logged in to a Kimi Code account.
 
 When a pasted image or video is saved in the session, Kimi Code sends its filename to the configured model provider. In a local execution environment, it also sends the absolute path of the saved copy so the agent can use it in a tool call. In a remote execution environment, the attachment stays on the Kimi Code host.
 
-If a conversation accumulates more than 20 MB of media, the oldest images and videos are omitted from requests automatically, and a warning is shown when this happens.
+If a conversation accumulates more than 20 MB of media, the oldest images and videos are omitted from requests automatically.
+
+With Kimi models, the combined duration of all videos in a single request cannot exceed 500 seconds (8 minutes 20 seconds), including videos kept from earlier messages. When the total exceeds this limit, older videos are omitted from the request automatically with a warning, while their saved local paths remain available. Trim or split a video longer than 500 seconds into shorter clips before pasting it.
 
 ## Slash commands
 
@@ -80,9 +82,9 @@ Approvals are not triggered for regular tool calls in Ask When Needed mode, nor 
 Always Ask mode also runs shell commands such as `ls`, `cat`, `rg`, `find`, or `git status` without asking when they can be statically proven to be read-only. To keep confirming these commands, add an `ask` rule for them in [Configuration files](../configuration/config-files.md#permission).
 :::
 
-**Ask When Needed mode** (formerly YOLO), enabled with `/yolo`, auto-approves regular tool calls, making it suitable for batch tasks you know are safe. It still asks before sensitive actions — accessing sensitive files such as `.env` or SSH keys, running dangerous commands such as `shutdown` or `rm -rf`, or exiting Plan mode — and the agent can still ask you questions.
+**Ask When Needed mode** (formerly YOLO), enabled with `/yolo`, auto-approves regular tool calls, making it suitable for batch tasks you know are safe. It still asks before sensitive actions — running dangerous commands such as `shutdown` or `rm -rf`, or exiting Plan mode — and the agent can still ask you questions. Confirmation before accessing sensitive files such as `.env` or SSH keys is off by default; enable it with `sensitive_file_guard = true` under `[permission]` in [Configuration files](../configuration/config-files.md#permission).
 
-**Never Ask mode** (formerly Auto), enabled with `/auto`, is the fully unattended mode: every tool approval is handled automatically, including sensitive files, and the agent never asks you questions — it decides everything on its own. The one exception is Plan mode: a plan still waits for your review before the agent carries it out. The built-in dangerous-command guard asks for your confirmation before commands such as `shutdown`, `reboot`, or `rm -rf` in Always Ask and Ask When Needed mode; in Never Ask mode these commands run without interruption.
+**Never Ask mode** (formerly Auto), enabled with `/auto`, is the fully unattended mode: every tool approval is handled automatically, including sensitive files, and the agent never asks you questions — it decides everything on its own. The one exception is Plan mode: a plan still waits for your review before the agent carries it out. The built-in dangerous-command guard asks for your confirmation before commands such as `shutdown`, `reboot`, or `rm -rf` in Always Ask and Ask When Needed mode; in Never Ask mode these commands run without interruption. With experimental **Tool approval review** (`auto_review`) enabled, Ask When Needed and Never Ask modes send `Bash` and MCP tool calls (including these dangerous commands) to a separate model for review first: when the reviewer denies a call, Ask When Needed mode asks you to confirm and Never Ask mode returns an error without running it. If the review times out, Kimi Code silently falls back to each mode's normal permission handling; if the reviewer is temporarily unavailable due to rate limits or service errors, Kimi Code shows a warning and falls back to each mode's normal permission handling; configuration or authentication errors still block the call with an error. Other built-in tools such as `Edit` and `Write` skip review and keep each mode's existing approval rules.
 
 
 ## Mode switching
@@ -136,7 +138,7 @@ In the web UI, the goal bar below the conversation lets you pause, resume, or ca
 
 Use `/goal next <objective>` to line up follow-up work without interrupting the current goal — queued goals stay invisible to the agent until the current one completes, then the first starts automatically. `/goal next manage` opens an interactive manager to reorder, edit, or delete queued goals (arrow keys to browse, `Space` to select, `E` to edit, `D` to delete, `Esc` to cancel). Queued goals never start while the current goal is paused, cancelled, or blocked.
 
-> Tip: in `manual` permission mode a goal may stop at tool approvals; non-interactive mode only supports creating goals (`kimi -p "/goal ..."`) — exit code `0` on complete, `3` on blocked, `6` on paused.
+> Tip: in `manual` permission mode a goal may stop at tool approvals; non-interactive mode only supports creating goals (`kimi -p "/goal ..."`) — exit code `0` on complete, `3` on blocked, `6` when paused or still unfinished when the run ends.
 
 ## During streaming output
 
@@ -149,7 +151,17 @@ The input box remains usable while the agent is thinking or calling tools, and s
 
 Queued messages stay in the queue through follow-up turns triggered by background-task notifications, and are sent in order only after the engine has drained all pending turns.
 
-When the agent is waiting for background tasks through `WaitFor`, sending a message with `Enter` steers it in and ends that wait early; messages already queued when the wait starts are steered in automatically as well. If the queue holds a shell command or a skill, automatic steering is skipped and the queue and new input stay queued until the turn ends. Press `Ctrl-S` to manually steer non-shell inputs from the editor and the queue. Background tasks keep running and existing tool results are preserved. If other foreground tools remain in the same batch, the agent processes your message after they return.
+When the agent is waiting for background tasks through a positive-timeout `TaskOutput` call, sending a message with `Enter` steers it in and ends that wait early; messages already queued when the wait starts are steered in automatically as well. If the queue holds a shell command or a skill, automatic steering is skipped and the queue and new input stay queued until the turn ends. Press `Ctrl-S` to manually steer non-shell inputs from the editor and the queue. Background tasks keep running and existing tool results are preserved. If other foreground tools remain in the same batch, the agent processes your message after they return.
+
+## Click to copy (Beta)
+
+With the new fullscreen renderer (**New fullscreen renderer**, Beta) turned on in `/lab`, one click in fullscreen mode copies text you may want to paste elsewhere:
+
+- **Working directory**: click it in the status bar to copy its full path, even when the status bar shortens it
+- **Git branch**: click it in the status bar to copy the branch name
+- **Retry error**: while a request is being retried, click the error under `Retrying` to copy the whole error
+
+Each of them lights up under the pointer and darkens while you press it. After a copy, the top-right corner shows `Copied!`, or `Copied via terminal` when no system clipboard was available and your terminal copied the text instead. If the copy fails, it shows the error.
 
 ## External editor
 

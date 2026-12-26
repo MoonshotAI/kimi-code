@@ -1,5 +1,4 @@
-import { existsSync } from 'node:fs';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import path from 'node:path';
 
 export interface LaunchCommand {
@@ -31,7 +30,11 @@ export function openFileCommandFor(
     case 'darwin':
       return { command: 'open', args: [absolutePath] };
     case 'win32':
-      return { command: 'cmd', args: ['/c', 'start', '""', absolutePath] };
+      return {
+        command: 'explorer.exe',
+        args: [`"${absolutePath}"`],
+        windowsVerbatimArguments: true,
+      };
     default:
       return { command: 'xdg-open', args: [absolutePath] };
   }
@@ -62,14 +65,6 @@ export type OpenInAppId =
   | 'iterm'
   | 'terminal';
 
-export const OPEN_IN_APP_IDS: readonly OpenInAppId[] = [
-  'finder',
-  'cursor',
-  'vscode',
-  'iterm',
-  'terminal',
-];
-
 export interface OpenInAppOptions {
   readonly line?: number;
   readonly isDirectory?: boolean;
@@ -95,51 +90,6 @@ export function openInAppCommandFor(
   }
 }
 
-export function getAvailableOpenInApps(
-  platform: NodeJS.Platform = process.platform,
-): readonly OpenInAppId[] {
-  return OPEN_IN_APP_IDS.filter((appId) => isOpenInAppAvailable(appId, platform));
-}
-
-function isOpenInAppAvailable(
-  appId: OpenInAppId,
-  platform: NodeJS.Platform,
-): boolean {
-  switch (appId) {
-    case 'finder':
-    case 'terminal':
-      return platform === 'darwin';
-    case 'iterm':
-      if (platform !== 'darwin') return false;
-      return (
-        existsSync('/Applications/iTerm.app') ||
-        existsSync(`${process.env['HOME'] ?? ''}/Applications/iTerm.app`)
-      );
-    case 'vscode':
-      return commandExists('code', platform);
-    case 'cursor':
-      return commandExists('cursor', platform);
-  }
-}
-
-function commandExists(command: string, platform: NodeJS.Platform): boolean {
-  try {
-    if (platform === 'win32') {
-      const result = spawnSync('cmd', ['/c', 'where', command], {
-        stdio: 'ignore',
-      });
-      return result.status === 0;
-    }
-    const result = spawnSync('command', ['-v', command], {
-      stdio: 'ignore',
-      shell: true,
-    });
-    return result.status === 0;
-  } catch {
-    return false;
-  }
-}
-
 function openInVsCodeLike(
   binary: string,
   absolutePath: string,
@@ -147,11 +97,17 @@ function openInVsCodeLike(
   platform: NodeJS.Platform,
 ): LaunchCommand {
   const target = line !== undefined ? `${absolutePath}:${line}` : absolutePath;
-  const flag = line !== undefined ? '-g ' : '';
+  if (platform === 'win32') {
+    const flag = line !== undefined ? '-g ' : '';
+    return {
+      command: `${binary} ${flag}${quoteShellArg(target, platform)}`,
+      args: [],
+      shell: true,
+    };
+  }
   return {
-    command: `${binary} ${flag}${quoteShellArg(target, platform)}`,
-    args: [],
-    shell: true,
+    command: binary,
+    args: line !== undefined ? ['-g', target] : [target],
   };
 }
 

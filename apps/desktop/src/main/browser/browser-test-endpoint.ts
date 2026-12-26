@@ -13,7 +13,7 @@ async function readBody(request: IncomingMessage): Promise<unknown> {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
-export async function startBrowserTestEndpoint(host: DesktopBrowserHost, token: string): Promise<BrowserTestEndpoint> {
+export async function startBrowserTestEndpoint(host: DesktopBrowserHost, token: string, imageMaxEdgePx: () => Promise<number>): Promise<BrowserTestEndpoint> {
   const server = createServer((request, response) => {
     if (request.method !== 'POST' || request.url !== '/run') {
       response.writeHead(404).end('not found');
@@ -27,7 +27,7 @@ export async function startBrowserTestEndpoint(host: DesktopBrowserHost, token: 
     response.once('close', () => abort.abort());
     void readBody(request).then(async (body) => {
       const { sessionId, args } = body as { sessionId: string; args: unknown };
-      const result = await host.run({ sessionId, args, signal: abort.signal });
+      const result = await host.run({ sessionId, args, signal: abort.signal, imageMaxEdgePx: await imageMaxEdgePx() });
       response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(result));
     }).catch((error: unknown) => {
       if (response.headersSent) return;

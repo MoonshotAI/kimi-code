@@ -13,6 +13,7 @@ import {
   toLlmStreamErrorMessage,
   isUnreachableConnection,
   toLlmTransportErrorMessage,
+  toLlmUnparsedStatusErrorMessage,
 } from '#/llm/protocol/rules/status';
 import {
   type LlmRemoteErrorMessage,
@@ -32,8 +33,11 @@ import type { DecodeSink, Decoder } from '#/llm/protocol/protocol';
 export type RawUsage = {
   prompt_tokens?: number;
   completion_tokens?: number;
+  total_tokens?: number;
+  cache_creation_input_tokens?: number;
   cached_tokens?: number;
-  prompt_tokens_details?: { cached_tokens?: number } | null;
+  prompt_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number } | null;
+  completion_tokens_details?: { reasoning_tokens?: number } | null;
 };
 
 export type RawStreamToolCallDelta = {
@@ -247,13 +251,32 @@ export function parseUsage(usage: RawUsage | null | undefined): Partial<TokenUsa
   }
   const promptTokens = usage.prompt_tokens ?? 0;
   const cached = usage.cached_tokens ?? usage.prompt_tokens_details?.cached_tokens;
+  const reportedWrite = usage.prompt_tokens_details?.cache_write_tokens ?? 0;
+  const separate = separateCacheWrite(usage, cached ?? 0, reportedWrite);
+  const cacheWrite = separate ?? reportedWrite;
   return {
-    inputOther: promptTokens - (cached ?? 0),
+    inputOther: separate === undefined ? promptTokens - (cached ?? 0) - cacheWrite : promptTokens,
     output: usage.completion_tokens ?? 0,
     inputCacheRead: cached,
-    inputCacheCreation: 0,
+    inputCacheCreation: cacheWrite,
     raw: usage as Record<string, unknown>,
   };
+}
+
+function separateCacheWrite(
+  usage: RawUsage,
+  cacheRead: number,
+  reportedWrite: number,
+): number | undefined {
+  const cacheWrite = reportedWrite || (usage.cache_creation_input_tokens ?? 0);
+  const cacheTokens = cacheRead + cacheWrite;
+  const promptTokens = usage.prompt_tokens;
+  if (typeof promptTokens !== 'number' || cacheTokens === 0) return undefined;
+  if (cacheTokens > promptTokens) return cacheWrite;
+  if (typeof usage.total_tokens !== 'number') return undefined;
+  const beyondPrompt = usage.total_tokens - promptTokens - (usage.completion_tokens ?? 0);
+  const reasoning = usage.completion_tokens_details?.reasoning_tokens;
+  return beyondPrompt === cacheTokens && beyondPrompt !== reasoning ? cacheWrite : undefined;
 }
 
 export function replay(response: RawResponse): RawChunk[] {
@@ -481,15 +504,18 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     };
   }
   if (error instanceof RawOpenAISDKAPIError) {
+    const unparsed = source === 'stream' ? undefined : toLlmUnparsedStatusErrorMessage(error);
+    if (unparsed !== undefined) return unparsed;
     const body = error.error as
       | { code?: unknown; message?: unknown; type?: unknown }
       | undefined;
     const message = typeof body?.message === 'string' ? body.message : '';
-    const code =
-      error.code ?? (typeof body?.code === 'string' ? body.code : undefined);
-    const type =
-      error.type ?? (typeof body?.type === 'string' ? body.type : undefined);
-    const statusCode = source === 'stream' ? undefined : error.status;
+    const rawCode = error.code ?? body?.code;
+    const code = typeof rawCode === 'string' && rawCode.length > 0 ? rawCode : undefined;
+    const rawType = error.type ?? body?.type;
+    const type = typeof rawType === 'string' && rawType.length > 0 ? rawType : undefined;
+    const statusCode =
+      source === 'stream' || typeof error.status !== 'number' ? undefined : error.status;
     const statusInfo = {
       requestId: error.requestID ?? null,
       retryAfterMs: parseRetryAfterMs(error.headers),
@@ -504,6 +530,19 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     if (isContextOverflowErrorCode(code) || isContextOverflowErrorCode(type)) {
       return { kind: 'context_overflow', message, statusCode, retryable: false, ...statusInfo };
     }
+    if (
+      (isOpenAIRateLimitErrorCode(code) || isOpenAIRateLimitErrorCode(type)) &&
+      !isOpenAIInsufficientQuotaCode(code)
+    ) {
+      return {
+        kind: 'rate_limit',
+        message,
+        retryable: true,
+        ...statusInfo,
+        ...(statusCode === undefined ? {} : { statusCode }),
+        ...(statusCode !== undefined && code !== undefined ? { code } : {}),
+      };
+    }
     if (statusCode !== undefined) {
       return toLlmStatusErrorMessage({
         statusCode,
@@ -514,9 +553,6 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
       });
     }
     if (error.error !== undefined) {
-      if (isOpenAIRateLimitErrorCode(code) || isOpenAIRateLimitErrorCode(type)) {
-        return { kind: 'rate_limit', message, retryable: true, ...statusInfo };
-      }
       return toLlmStreamErrorMessage({
         businessCode: error.status,
         message,

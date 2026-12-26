@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve as resolveHostPath } from 'node:path';
 import { join, normalize } from 'pathe';
@@ -10,7 +10,8 @@ import { Emitter, Event } from '#/_base/event';
 import { InstantiationService } from '#/_base/di/instantiationService';
 import { ServiceCollection } from '#/_base/di/serviceCollection';
 import { ConfigTarget, IConfigService } from '#/app/config/config';
-import { TOOLS_SECTION } from '#/agent/toolPolicy/configSection';
+import { TOOLS_DISABLED_ENV, TOOLS_SECTION } from '#/agent/toolPolicy/configSection';
+import { toActiveToolDescriptions } from '#/agent/toolActivation/toolActivationService';
 import {
   DEFAULT_AGENT_PROFILE_NAME,
   normalizeAgentProfile,
@@ -34,7 +35,7 @@ import { IAgentAgentsMdReminderService } from '#/agent/agentsMdReminder/agentsMd
 import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifier';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { executeLegacyTool } from '../toolExecutor/execute';
+import { executeAgentTool } from '../toolExecutor/execute';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { SELECT_TOOLS_TOOL_NAME } from '#/features/toolSelect/toolSelect';
 import { IAtomicDocumentStore, type IAtomicDocumentStore as AtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
@@ -45,9 +46,14 @@ import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
 import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
 import { IWireService } from '#/wire/wire';
-import type { ExecutableTool, ToolExecution, ToolResult, ToolSource } from '#/tool/toolContract';
+import type { ToolSource } from '#/tool/toolContract';
+import type { AgentCoreTool } from '#/agent/toolExecutor/toolExecutor';
+import { okTextToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
+import type { ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
 
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
+import { ISessionNotify } from '#/features/notify/sessionNotify';
 
 import { deferredAgentIdentityStub } from '../../app/agentIdentity/stubs';
 import { hostPathClass } from '../../mcpCore/stubs';
@@ -141,6 +147,26 @@ describe('AgentProfileService.bind', () => {
     expect(svc.isRunnable()).toBe(true);
     expect(svc.getActiveToolNames()?.length).toBeGreaterThan(0);
     expect(svc.getSystemPrompt()).toContain('Kimi Code CLI');
+  });
+
+  it('keeps directory listing out of the bound system prompt', async () => {
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-bind-work-'));
+    try {
+      await mkdir(join(workDir, 'src'), { recursive: true });
+      await writeFile(join(workDir, 'src', 'index.ts'), 'export {};\n', 'utf-8');
+      await writeFile(join(workDir, 'package.json'), '{"name":"example-app"}\n', 'utf-8');
+
+      ctx = await openTestAgent(hostEnvironmentServices(homeDir), { cwd: workDir });
+      const svc = ctx.get(IAgentLoopService);
+      await svc.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
+
+      const prompt = svc.getSystemPrompt();
+      expect(prompt).not.toContain('The directory listing of current working directory is:');
+      expect(prompt).not.toContain('package.json');
+      expect(prompt).not.toContain(workDir);
+    } finally {
+      await rm(workDir, { recursive: true, force: true });
+    }
   });
 
   it('injects session organization instructions on bind and re-render', async () => {
@@ -347,6 +373,36 @@ describe('AgentProfileService.bind', () => {
     expect(svc.data().subagents).toEqual(['*']);
   });
 
+  it('waits for the session notify state before the first bind is journaled', async () => {
+    let releaseNotify!: () => void;
+    const notifyReady = new Promise<void>((resolve) => {
+      releaseNotify = resolve;
+    });
+    let readyAwaited = false;
+    ctx = await openTestAgent(
+      sessionService(ISessionNotify, {
+        _serviceBrand: undefined,
+        enabled: false,
+        get ready() {
+          readyAwaited = true;
+          return notifyReady;
+        },
+      }),
+      hostEnvironmentServices(homeDir),
+    );
+    const svc = ctx.get(IAgentLoopService);
+
+    const binding = svc.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
+    await vi.waitFor(() => {
+      expect(readyAwaited).toBe(true);
+    });
+    expect(svc.isRunnable()).toBe(false);
+
+    releaseNotify();
+    await binding;
+    expect(svc.isRunnable()).toBe(true);
+  });
+
   it('waits for the identity freeze instead of racing it', async () => {
     const deferred = deferredAgentIdentityStub();
     ctx = await openTestAgent(
@@ -522,7 +578,7 @@ describe('AgentProfileService.bind', () => {
       const svc = ctx.get(IAgentLoopService);
       await ctx.get(IAgentLoopService).bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
       const bound = svc.getSystemPrompt();
-      expect(bound).toContain('v1 instructions');
+      expect(bound).not.toContain('v1 instructions');
 
       await writeFile(join(workDir, 'AGENTS.md'), 'v2 instructions', 'utf-8');
 
@@ -553,7 +609,7 @@ describe('AgentProfileService.bind', () => {
     const svc = ctx.get(IAgentLoopService);
     await ctx.get(IAgentLoopService).bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
     const before = svc.getSystemPrompt();
-    expect(before).toContain('v1 instructions');
+    expect(before).not.toContain('v1 instructions');
     await ctx.get(IWireService).flush();
     const configUpdates = () =>
       persistence.records.filter(
@@ -932,6 +988,7 @@ describe('AgentToolPolicyService global [tools] config', () => {
   });
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
     await ctx?.dispose();
     await rm(homeDir, { recursive: true, force: true });
   });
@@ -988,6 +1045,38 @@ describe('AgentToolPolicyService global [tools] config', () => {
     expect(svc.isToolDenied('mcp__github__create_pr')).toBe(true);
     expect(svc.isToolDenied('mcp__other__ping')).toBe(false);
     expect(svc.isToolDenied('Read')).toBe(false);
+  });
+
+  it('disables built-in, feature-contributed, and MCP tools from KIMI_CODE_TOOLS_DISABLED', async () => {
+    vi.stubEnv(TOOLS_DISABLED_ENV, 'Agent, PolicyProbe ,mcp__github__*,');
+    const svc = await bindWithToolsConfig({ disabled: ['Read'] });
+    const builtinProbe = new PolicyProbeTool('PolicyProbe');
+    const mcpProbe = new PolicyProbeTool('mcp__github__create_pr');
+    const registry = ctx.get(IAgentToolRegistryService);
+    registry.register(builtinProbe);
+    registry.register(mcpProbe, { source: 'mcp' });
+
+    expect(svc.isToolActive('Agent')).toBe(false);
+    expect(svc.isToolActive('PolicyProbe')).toBe(false);
+    expect(svc.isToolActive('mcp__github__create_pr', 'mcp')).toBe(false);
+    expect(svc.isToolActive('mcp__other__ping', 'mcp')).toBe(true);
+    expect(svc.isToolActive('Read')).toBe(true);
+    expect(svc.isToolDenied('Agent')).toBe(true);
+    expect(svc.isToolDenied('mcp__github__create_pr')).toBe(true);
+    expect(svc.isToolDenied('Read')).toBe(false);
+
+    const disclosedNames = toActiveToolDescriptions(registry.list(), svc).map((tool) => tool.name);
+    expect(disclosedNames).toContain('Read');
+    expect(disclosedNames).not.toContain('Agent');
+    expect(disclosedNames).not.toContain('PolicyProbe');
+    expect(disclosedNames).not.toContain('mcp__github__create_pr');
+
+    const result = await executeDirectToolCall(ctx, mcpProbe.name);
+    expect(result).toMatchObject({
+      isError: true,
+      output: `Tool "${mcpProbe.name}" is disabled by the active tool policy`,
+    });
+    expect(mcpProbe.calls).toBe(0);
   });
 
   it('intersects the global config with the profile policy instead of overriding it', async () => {
@@ -1177,7 +1266,7 @@ describe('AgentToolPolicyService.setSessionDisabledTools', () => {
     const { profile, toolPolicy } = profileServices(ctx);
     await ctx.get(IAgentLoopService).bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
     const before = profile.getSystemPrompt();
-    expect(before).toContain(skillMarker);
+    expect(before).not.toContain(skillMarker);
 
     await toolPolicy.setSessionDisabledTools(['Skill']);
 
@@ -1204,7 +1293,7 @@ describe('AgentToolPolicyService.setSessionDisabledTools', () => {
     await ctx.get(IAgentLoopService).bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
 
     expect(toolPolicy.isToolActive('Skill')).toBe(false);
-    expect(profile.getSystemPrompt()).toContain(skillMarker);
+    expect(profile.getSystemPrompt()).not.toContain(skillMarker);
   });
 
   it('keeps the skill listing frozen when global tool policy changes at runtime', async () => {
@@ -1224,7 +1313,7 @@ describe('AgentToolPolicyService.setSessionDisabledTools', () => {
     const { profile, toolPolicy } = profileServices(ctx);
     await ctx.get(IAgentLoopService).bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
     const before = profile.getSystemPrompt();
-    expect(before).toContain(skillMarker);
+    expect(before).not.toContain(skillMarker);
 
     await ctx
       .get(IConfigService)
@@ -1357,11 +1446,11 @@ describe('AgentToolPolicyService executor enforcement', () => {
     expect(svc.isToolDenied('UnregisteredTool')).toBe(true);
   });
 
-  it('applies the workspace gate in the prompt projection (skillActive)', async () => {
+  it('applies the workspace gate to tool policy without projecting skillActive into prompt context', async () => {
     registerAgentProfile({
       name: 'gate-skill-active',
       tools: ['Read', 'Skill'],
-      systemPrompt: (context) => `skill-active:${String(context.skillActive)}`,
+      systemPrompt: () => 'gate-skill-active prompt',
     });
     ctx = await openTestAgent(
       hostEnvironmentServices(homeDir),
@@ -1374,7 +1463,8 @@ describe('AgentToolPolicyService executor enforcement', () => {
     const profileService = ctx.get(IAgentLoopService);
     await ctx.get(IAgentLoopService).bindProfile({ profile: 'gate-skill-active', model: MOCK_MODEL });
 
-    expect(profileService.data().systemPrompt).toBe('skill-active:false');
+    expect(ctx.get(IAgentToolPolicyService).isToolActive('Skill')).toBe(false);
+    expect(profileService.data().systemPrompt).toBe('gate-skill-active prompt');
   });
 
   it('does not reject select_tools, the policy-gated disclosure loading entry', async () => {
@@ -1550,14 +1640,14 @@ describe('AgentProfileService tool-pattern warnings', () => {
 
 });
 
-async function executeDirectToolCall(ctx: TestAgentContext, name: string): Promise<ToolResult> {
+async function executeDirectToolCall(ctx: TestAgentContext, name: string): Promise<AgentToolResultData> {
   const call: ToolCall = {
     type: 'function',
     id: `call_${name}`,
     name,
     arguments: '{}',
   };
-  const [result] = await executeLegacyTool(ctx.get(IAgentToolExecutorService), [call], {
+  const [result] = await executeAgentTool(ctx.get(IAgentToolExecutorService), [call], {
     signal: new AbortController().signal,
     turnId: 1,
   });
@@ -1565,7 +1655,7 @@ async function executeDirectToolCall(ctx: TestAgentContext, name: string): Promi
   return result.result;
 }
 
-class PolicyProbeTool implements ExecutableTool<Record<string, never>> {
+class PolicyProbeTool implements AgentCoreTool<Record<string, never>> {
   readonly description = 'Policy enforcement probe.';
   readonly parameters = { type: 'object', additionalProperties: false };
   calls = 0;
@@ -1575,14 +1665,13 @@ class PolicyProbeTool implements ExecutableTool<Record<string, never>> {
     readonly source?: ToolSource,
   ) {}
 
-  resolveExecution(): ToolExecution {
-    return {
-      approvalRule: this.name,
-      execute: async () => {
-        this.calls += 1;
-        return { isError: false, output: 'executed' };
-      },
-    };
+  prepare(): ToolPreparation<AgentToolPrepared> {
+    return { type: 'execute', prepared: { approvalRule: this.name } };
+  }
+
+  execute(ctx: { set(fields: { isError: boolean }): void }): ToolReturn {
+    this.calls += 1;
+    return okTextToolReturn(ctx, 'executed');
   }
 }
 
@@ -1618,6 +1707,7 @@ describe('agentsMdReminder seeding', () => {
       agentService(IAgentAgentsMdReminderService, {
         _serviceBrand: undefined,
         seedInjected,
+        settled: async () => {},
       }),
     );
     return ctx.get(IAgentLoopService);
@@ -1700,13 +1790,8 @@ describe('change-notifier belief seeding', () => {
       hostEnvironmentServices(homeDir),
       agentService(IAgentChangeNotifierService, {
         _serviceBrand: undefined,
-        notifyAgentsMdChanges: async () => {},
-        notifySkillChanges: async () => {},
-        notifySubagentChanges: async () => {},
-        notifyWorkspaceDirsChanges: async () => {},
         notifyAllChanges: async () => {},
         prepareForReload: () => ({
-          previousSubagentNames: [],
           restoreAfterFailure: async () => {},
         }),
         seedBeliefs,

@@ -1,5 +1,107 @@
 # @moonshot-ai/core
 
+## 0.4.2
+
+### Patch Changes
+
+- [#6560](https://github.com/MoonshotAI/kimi-code/pull/6560) [`1c8bc08`](https://github.com/MoonshotAI/kimi-code/commit/1c8bc082860df656923bbca73da253ddcb344ba6) Thanks [@RealKai42](https://github.com/RealKai42)! - Keep cache-read usage unknown when summing token usage that never reported it, instead of turning it into a reported 0. An explicit `cacheReported` flag on either side now carries through the sum and stays true only when both sides reported cache usage.
+
+- [#6706](https://github.com/MoonshotAI/kimi-code/pull/6706) [`33e51cc`](https://github.com/MoonshotAI/kimi-code/commit/33e51cc68f9a2ed4e019ea5d4fcd4088dc2abff7) Thanks [@Aries-441](https://github.com/Aries-441)! - Count `prompt_tokens_details.cache_write_tokens` reported by Chat Completions providers as cache writes and subtract it from uncached input, instead of counting cache writes as uncached input.
+
+- [#6456](https://github.com/MoonshotAI/kimi-code/pull/6456) [`306a79b`](https://github.com/MoonshotAI/kimi-code/commit/306a79b7c4888244dcbf723a1d36153c2c95fa6f) Thanks [@sailist](https://github.com/sailist)! - Let a per-call LLM policy reject a completed response with a validation check (only recoveries may retry it, never backoff) and let a recovery ask for a cancellable delay before the next attempt. Compaction now runs its overflow shrinking and retry backoff inside one policy-driven request that keeps a shared attempt budget, instead of looping over separate requests.
+
+- [#6456](https://github.com/MoonshotAI/kimi-code/pull/6456) [`306a79b`](https://github.com/MoonshotAI/kimi-code/commit/306a79b7c4888244dcbf723a1d36153c2c95fa6f) Thanks [@sailist](https://github.com/sailist)! - Share one request-prefix token estimator between core context usage and session token counting.
+
+- [#6705](https://github.com/MoonshotAI/kimi-code/pull/6705) [`beffd1d`](https://github.com/MoonshotAI/kimi-code/commit/beffd1d6b7e3288156a300e20e0b311068f93e2e) Thanks [@Aries-441](https://github.com/Aries-441)! - Encode Google GenAI thinking as a level and send `XHIGH` for efforts `xhigh` and `max` when a model declares the `xhigh` thinking effort, including models whose names the encoder does not recognize.
+
+- [#6676](https://github.com/MoonshotAI/kimi-code/pull/6676) [`1c422be`](https://github.com/MoonshotAI/kimi-code/commit/1c422bef26564c22ca0ee33b10bb4b01cfdf664b) Thanks [@Aries-441](https://github.com/Aries-441)! - Encode Google GenAI thinking levels for `gemini-helium` (including `MINIMAL` for effort `off`) and forward `XHIGH` for Gemini 4 models that support it (`gemini-helium`, `gemini-4-neon`, `gemini-4-hydrogen`).
+
+- [#6456](https://github.com/MoonshotAI/kimi-code/pull/6456) [`306a79b`](https://github.com/MoonshotAI/kimi-code/commit/306a79b7c4888244dcbf723a1d36153c2c95fa6f) Thanks [@sailist](https://github.com/sailist)! - Accept loop history replacement only at an editable boundary for every reason, and carry an optional retained-range start and an open checkpoint field slot on the recorded context replacement. Compaction applies its summary through this replacement only: a background compaction that finishes mid-request now waits for the next step start or an idle loop instead of rewriting history under the running request.
+
+- [#6456](https://github.com/MoonshotAI/kimi-code/pull/6456) [`306a79b`](https://github.com/MoonshotAI/kimi-code/commit/306a79b7c4888244dcbf723a1d36153c2c95fa6f) Thanks [@sailist](https://github.com/sailist)! - Keep every not-yet-appended turn input, including the one being appended, in a single loop-owned cursor that returns to the inbox once when the turn ends, so an input interrupted during its append is no longer lost. Freeze the turn requester and profile when the turn is constructed, route every core abort listener through one disposable listener helper, and stop the Google GenAI transport from leaving abort listeners and unhandled rejections behind.
+
+- [#6760](https://github.com/MoonshotAI/kimi-code/pull/6760) [`702e099`](https://github.com/MoonshotAI/kimi-code/commit/702e099b8d8fcef2f87921e4364c18c1ddba666a) Thanks [@RealKai42](https://github.com/RealKai42)! - Classify an HTTP 413 whose body is not JSON by its text, as already happens for a JSON body. An HTML or plain-text "request entity too large" answer now yields the `request_too_large` kind, so media recovery resends the request with fewer images, and one that reports an exceeded context length yields `context_overflow`, so the conversation is compacted and the request resent. Affects the OpenAI, OpenAI Responses, Kimi, and Anthropic protocols.
+
+- [#6760](https://github.com/MoonshotAI/kimi-code/pull/6760) [`702e099`](https://github.com/MoonshotAI/kimi-code/commit/702e099b8d8fcef2f87921e4364c18c1ddba666a) Thanks [@RealKai42](https://github.com/RealKai42)! - Report a reason when a model provider answers an HTTP error without a usable message. A body that is not JSON now yields the HTML page title or up to 300 characters of its plain text, and an error payload whose message would be empty names the HTTP status, for example `HTTP 502 Bad Gateway`. Google GenAI errors no longer carry whole HTML pages.
+
+- [#6754](https://github.com/MoonshotAI/kimi-code/pull/6754) [`01ee91b`](https://github.com/MoonshotAI/kimi-code/commit/01ee91b12ed7748544079dfb99a183e9c47e0264) Thanks [@liruifengv](https://github.com/liruifengv)! - Unsubscribe from tool output when execution finishes so retained logs can release the completed call and its context.
+
+- [#6601](https://github.com/MoonshotAI/kimi-code/pull/6601) [`c07c0d8`](https://github.com/MoonshotAI/kimi-code/commit/c07c0d822f89b96b9ae8176c7f568d7094820e2d) Thanks [@Aries-441](https://github.com/Aries-441)! - Count OpenAI Responses cache writes separately from ordinary input while preserving the reported input token total.
+
+- [#6602](https://github.com/MoonshotAI/kimi-code/pull/6602) [`9df3c3f`](https://github.com/MoonshotAI/kimi-code/commit/9df3c3ff76825fac81b7d666f83a87a47e9f3fc8) Thanks [@Aries-441](https://github.com/Aries-441)! - Send reusable system prompts as the first developer message in OpenAI Responses requests for GPT-6.2 Astra, GPT-6.2 Sol, and GPT-6.3 Astra so the prompts are eligible for caching.
+
+- [#6635](https://github.com/MoonshotAI/kimi-code/pull/6635) [`cf2de54`](https://github.com/MoonshotAI/kimi-code/commit/cf2de54873a193d1714114e14b32782d9abb0053) Thanks [@RealKai42](https://github.com/RealKai42)! - Check ownership and file revisions before each guarded journal write, including queued rewrites and final flushes.
+
+- [#6638](https://github.com/MoonshotAI/kimi-code/pull/6638) [`25e791b`](https://github.com/MoonshotAI/kimi-code/commit/25e791b2ab518bee2de025c89c9f256eac7c47f5) Thanks [@RealKai42](https://github.com/RealKai42)! - Let tools supply a final result and append remaining output when the executor stops waiting for cancellation.
+
+- [#6512](https://github.com/MoonshotAI/kimi-code/pull/6512) [`4037599`](https://github.com/MoonshotAI/kimi-code/commit/4037599eba7fde96ff2900fd344ffda581a1e72c) Thanks [@sailist](https://github.com/sailist)! - Attach the normalized tool call id to streamed tool call argument chunks during per-attempt LLM stream normalization, so each attempt naturally resets its stream index bindings on retry and consumers read the tool call id from each chunk instead of maintaining their own stream index maps.
+
+- [#6454](https://github.com/MoonshotAI/kimi-code/pull/6454) [`34f7a9f`](https://github.com/MoonshotAI/kimi-code/commit/34f7a9fd26e1a245bae9da2d07047451fdd0eaf4) Thanks [@sailist](https://github.com/sailist)! - Open a step only for each model-and-tool cycle while appending input messages at turn level inside a single turn lifecycle, record prompts blocked at turn start as payload-only appends so their text never enters the model context or the session log, carry authoritative origin, prompt ids, and converged outcomes on turn start and end events, and run post-turn scheduling outside the durable commit critical section. A prompt blocked by a hook now ends with a paired `turn.started` / `turn.ended` whose outcome is `blocked`, whose error carries the hook reason, and whose `promptIds` name the blocked prompts; KAP turns expose the same ids as an optional `prompt_ids`.
+
+## 0.4.1
+
+### Patch Changes
+
+- [#6716](https://github.com/MoonshotAI/kimi-code/pull/6716) [`189b313`](https://github.com/MoonshotAI/kimi-code/commit/189b31389f061d0d3dc3f277abec47117f526411) Thanks [@sailist](https://github.com/sailist)! - Keep Anthropic `redacted_thinking` blocks marked as redacted on think parts and send them back as `redacted_thinking` with their original `data`, instead of as `thinking` blocks carrying the redacted data in `signature`. Parts saved before this fix have no marker and keep the old shape.
+
+- [#6707](https://github.com/MoonshotAI/kimi-code/pull/6707) [`4470efa`](https://github.com/MoonshotAI/kimi-code/commit/4470efa34c77ec150fcfd1d834684cbe443bd0a6) Thanks [@sailist](https://github.com/sailist)! - Default the Kimi provider's output token limit to the model's context window across OpenAI, OpenAI Responses, and Anthropic protocols instead of clamping it to the client's estimated remaining window, and classify empty or thinking-only responses that stop on length within 1000 tokens of the context window as non-retryable context overflow.
+
+## 0.4.0
+
+### Minor Changes
+
+- [#6087](https://github.com/MoonshotAI/kimi-code/pull/6087) [`37e1da2`](https://github.com/MoonshotAI/kimi-code/commit/37e1da286b01c82b620b0ea740fb2b7280e10d81) Thanks [@sailist](https://github.com/sailist)! - Add conservative token estimation for text, envelopes, images, and videos with media metadata extraction, and guarantee non-empty usage with remote, partial, or estimated provenance on completed responses.
+
+- [#6042](https://github.com/MoonshotAI/kimi-code/pull/6042) [`2c38574`](https://github.com/MoonshotAI/kimi-code/commit/2c38574823fff9a42ff54fd27cf0b622f5246818) Thanks [@sailist](https://github.com/sailist)! - Add atomic prompt reordering and queue-change notifications to the agent loop's prompt inbox, keep queued user prompts scheduled after an earlier user prompt is blocked at turn start, and keep blocked background-notification turns held so restored notifications do not retry in a loop.
+
+### Patch Changes
+
+- [#6178](https://github.com/MoonshotAI/kimi-code/pull/6178) [`b90ad00`](https://github.com/MoonshotAI/kimi-code/commit/b90ad00eafed6f63812dd40219dd69f86c08ff3d) Thanks [@sailist](https://github.com/sailist)! - Attach local Bash child processes directly to the task output.log file descriptor instead of piping output through the parent process. Foreground commands stream live output by tailing the file with contiguous byte offsets, detached tasks read bounded slices from disk, and the 16 MiB pipe-relay kill limit is replaced by a 5 GiB output file size guard.
+
+- [#6246](https://github.com/MoonshotAI/kimi-code/pull/6246) [`36de7a7`](https://github.com/MoonshotAI/kimi-code/commit/36de7a7d2ffd3417b46d602b7e61721c90bf1f86) Thanks [@sailist](https://github.com/sailist)! - Move request message structure cleanup, tool-call pairing, interrupted tool-result synthesis, and strict structure recovery into the core LLM policy layer, reporting repairs through core notices without emitting new client-facing events.
+
+- [#6087](https://github.com/MoonshotAI/kimi-code/pull/6087) [`37e1da2`](https://github.com/MoonshotAI/kimi-code/commit/37e1da286b01c82b620b0ea740fb2b7280e10d81) Thanks [@sailist](https://github.com/sailist)! - Preserve the original order of tool results and following user text when merging consecutive user turns for Gemini, avoiding unnecessary prompt cache breaks.
+
+- [#6286](https://github.com/MoonshotAI/kimi-code/pull/6286) [`011b00a`](https://github.com/MoonshotAI/kimi-code/commit/011b00ae58d2f51e298940785f6d73619727c394) Thanks [@sailist](https://github.com/sailist)! - Collect Google GenAI HTTP response headers on streaming, non-streaming, and error paths and extract `requestId` from the `x-request-id` header.
+
+- [#6257](https://github.com/MoonshotAI/kimi-code/pull/6257) [`482a458`](https://github.com/MoonshotAI/kimi-code/commit/482a458e345d28ec10afff46a0b8e17ede4be088) Thanks [@sailist](https://github.com/sailist)! - Anchor fallback request token estimation on the latest assistant usage and estimate only the messages after it, so interrupted or partial responses no longer re-estimate the entire conversation history.
+
+- [#6273](https://github.com/MoonshotAI/kimi-code/pull/6273) [`a33f335`](https://github.com/MoonshotAI/kimi-code/commit/a33f335924664feb9c9517e3b833d1d05f23cde6) Thanks [@sailist](https://github.com/sailist)! - Keep the root object type on normalized Kimi tool parameter schemas, convert oneOf unions to anyOf, and keep parent types beside anyOf instead of wrapping union constraints in allOf.
+
+- [#6190](https://github.com/MoonshotAI/kimi-code/pull/6190) [`11369d8`](https://github.com/MoonshotAI/kimi-code/commit/11369d8cbfbd065dfc3fac5b6a395d89706405ab) Thanks [@7Sageer](https://github.com/7Sageer)! - Declare the Kimi image policy (extra accepted formats and the inline byte budget) on the Kimi provider definitions instead of matching the provider name in shared media code; accepted formats and limits are unchanged for every provider.
+
+## 0.3.2
+
+### Patch Changes
+
+- [#5977](https://github.com/MoonshotAI/kimi-code/pull/5977) [`2d5b605`](https://github.com/MoonshotAI/kimi-code/commit/2d5b605640d9f395e65ab1cca4cda59fe22239ba) Thanks [@sailist](https://github.com/sailist)! - Read append-only JSONL logs by scanning newline bytes within each chunk so single-line records of tens of megabytes are decoded once in linear time.
+
+- [#6034](https://github.com/MoonshotAI/kimi-code/pull/6034) [`d792685`](https://github.com/MoonshotAI/kimi-code/commit/d7926852e25ef411df53c02bef854582e2424552) Thanks [@sailist](https://github.com/sailist)! - Add an in-memory append-log replica that derives shared projection views on append and reset, and unify the projection definition used by the store and loop packages.
+
+- [#5831](https://github.com/MoonshotAI/kimi-code/pull/5831) [`59e0a41`](https://github.com/MoonshotAI/kimi-code/commit/59e0a41ab819b1e8d8e6bc697d2bd0ea4f83d9cd) Thanks [@sailist](https://github.com/sailist)! - Add first-class quiescence and history holds, startup scheduling gates, and event-driven quiesce-and-close in the core loop actor, route all inputs into the core mailbox, and allow held loops with only pending reminders to quiesce immediately.
+
+- [#6085](https://github.com/MoonshotAI/kimi-code/pull/6085) [`fa87436`](https://github.com/MoonshotAI/kimi-code/commit/fa87436e8a1001c39ee2bf026a81b4c157204d4e) Thanks [@sailist](https://github.com/sailist)! - Allow seeding the next turn's system prompt and tool baseline silently without emitting events, and let the loop take its initial state directly from a restored snapshot.
+
+- [#5681](https://github.com/MoonshotAI/kimi-code/pull/5681) [`d219188`](https://github.com/MoonshotAI/kimi-code/commit/d219188653561c675768f45cab4aa1d0a732d333) Thanks [@sailist](https://github.com/sailist)! - Prune unanswered tool calls from failed or aborted turns when assembling model request history in the core loop.
+
+- [#5681](https://github.com/MoonshotAI/kimi-code/pull/5681) [`d219188`](https://github.com/MoonshotAI/kimi-code/commit/d219188653561c675768f45cab4aa1d0a732d333) Thanks [@sailist](https://github.com/sailist)! - Report provider-filtered and maximum-step terminations as failed outcomes in the core loop's turn-ended event.
+
+- [#5681](https://github.com/MoonshotAI/kimi-code/pull/5681) [`d219188`](https://github.com/MoonshotAI/kimi-code/commit/d219188653561c675768f45cab4aa1d0a732d333) Thanks [@sailist](https://github.com/sailist)! - Converge step-hook terminal outcomes in the core loop and commit turn-ended records through the loop journal, publishing the core turn-ended event at the in-memory commit boundary before disk flush.
+
+- [#6015](https://github.com/MoonshotAI/kimi-code/pull/6015) [`220db5f`](https://github.com/MoonshotAI/kimi-code/commit/220db5fc1d3c7516b6c485dc2cb7862dafeb2b77) Thanks [@RealKai42](https://github.com/RealKai42)! - Run each LLM request attempt on its own abort signal that follows the caller's signal and detaches when the attempt ends, so finished requests no longer leave abort listeners on the caller's signal. Before this, every streamed Google GenAI request kept its response stream and request parameters in memory until the session ended, and every OpenAI and Anthropic request kept a small SDK listener.
+
+- [#5681](https://github.com/MoonshotAI/kimi-code/pull/5681) [`d219188`](https://github.com/MoonshotAI/kimi-code/commit/d219188653561c675768f45cab4aa1d0a732d333) Thanks [@sailist](https://github.com/sailist)! - Include turn and step identifiers on emitted loop LLM and tool events, and emit a stable identifier for each step.
+
+- [#6044](https://github.com/MoonshotAI/kimi-code/pull/6044) [`b8733af`](https://github.com/MoonshotAI/kimi-code/commit/b8733af81bf07eefbbde58f334eec7ded519f1f0) Thanks [@sailist](https://github.com/sailist)! - Allow acquiring the loop quiescence hold when only passive notifications are parked on a held idle loop, while still rejecting queued user prompts and unheld notify triggers.
+
+- [#5989](https://github.com/MoonshotAI/kimi-code/pull/5989) [`93a518d`](https://github.com/MoonshotAI/kimi-code/commit/93a518d9c492e8fdc5ba708004c8eec11fa1fefc) Thanks [@RealKai42](https://github.com/RealKai42)! - Remove the unused OpenAI error converter `convertOpenAIError`, the tool exchange verifier `verifyToolExchanges`, and the leftover thinking effort hint helper `appendThinkingEffortConfigHint`.
+
+- [#5997](https://github.com/MoonshotAI/kimi-code/pull/5997) [`fb96710`](https://github.com/MoonshotAI/kimi-code/commit/fb9671004f15e994f35cdf56de8f55afd506d261) Thanks [@RealKai42](https://github.com/RealKai42)! - Remove the unused file-backed tool output store `fileOutputStore`.
+
+- [#5831](https://github.com/MoonshotAI/kimi-code/pull/5831) [`59e0a41`](https://github.com/MoonshotAI/kimi-code/commit/59e0a41ab819b1e8d8e6bc697d2bd0ea4f83d9cd) Thanks [@sailist](https://github.com/sailist)! - Retract unannounced turns cancelled in the starting window without emitting turn.ended or consuming a turn id, and replace per-prompt promise bookkeeping with event-derived waitPrompt modes.
+
+- [#6048](https://github.com/MoonshotAI/kimi-code/pull/6048) [`674a829`](https://github.com/MoonshotAI/kimi-code/commit/674a829cf0cf934daeac7bfd5918d064248462e3) Thanks [@RealKai42](https://github.com/RealKai42)! - On Windows, atomic writes rename the new file over the old one instead of deleting the old one first, so a concurrent reader no longer finds the file missing. If a reader keeps the file open for more than about a second, the write falls back to deleting the old file first, as before. The file-system utilities also export the replace step on its own, in a variant that reports the error and leaves the old file in place when the retries run out.
+
 ## 0.3.1
 
 ### Patch Changes

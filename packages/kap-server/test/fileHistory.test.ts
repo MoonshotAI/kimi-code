@@ -114,7 +114,7 @@ describe('file history of forked and deleted sessions', () => {
           });
           const id = handle.accessor.get(ISessionContext).sessionId;
           const summary = await server!.core.accessor.get(ISessionIndex).get(id);
-          source = { id, workspace_id: summary!.workspaceId };
+          source = { id, workspace_id: summary!.projectId };
         } else {
           source = await post<{ id: string; workspace_id: string }>('/api/v1/sessions', { cwd });
         }

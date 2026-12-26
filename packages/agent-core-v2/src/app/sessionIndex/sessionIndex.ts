@@ -11,10 +11,11 @@ import type { ClientKind, VisibilityClientKind } from '#/app/clientKind/clientKi
 
 export interface SessionSummary {
   readonly id: string;
-  readonly workspaceId: string;
+  readonly projectId: string;
   readonly cwd?: string;
   readonly environmentId?: string;
   readonly environmentCwd?: string;
+  readonly additionalDirs?: readonly string[];
   readonly title?: string;
   readonly lastPrompt?: string;
   readonly createdAt: number;
@@ -28,7 +29,7 @@ export interface SessionSummary {
 }
 
 export interface SessionListQuery {
-  readonly workspaceIds?: readonly string[];
+  readonly projectIds?: readonly string[];
   readonly sessionId?: string;
   readonly includeArchived?: boolean;
   readonly limit?: number;
@@ -39,7 +40,7 @@ export interface SessionListQuery {
 }
 
 export interface SessionCountQuery {
-  readonly workspaceIds?: readonly string[];
+  readonly projectIds?: readonly string[];
   readonly includeArchived?: boolean;
   readonly visibility?: VisibilityClientKind;
 }
@@ -57,7 +58,7 @@ export interface SessionDirectoryQuery {
 export interface SessionDirectoryGroup {
   readonly key: string;
   readonly cwd?: string;
-  readonly workspaceId: string;
+  readonly projectId: string;
   readonly total: number;
   readonly items: readonly SessionSummary[];
 }

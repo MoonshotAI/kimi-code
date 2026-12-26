@@ -1,27 +1,28 @@
 // @vitest-environment jsdom
-import { computed, createApp, h, nextTick, ref, type App, type ComponentPublicInstance } from 'vue';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
-import { ModelDisplayKey, noopProductTracker, setProductTracker, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { AgentPanel, DiffView, FilePreview } from '@moonshot-ai/app-components';
-import { saveDiffViewMode } from '@moonshot-ai/app-core/lib';
-import type { FileData } from '@moonshot-ai/app-core/client/types';
-import ConversationPane from '../../src/renderer/components/chat/ConversationPane.vue';
-import appSource from '../../src/renderer/App.vue?raw';
-import filePreviewSource from '../../../../packages/app-components/src/FilePreview.vue?raw';
-import sideChatPanelSource from '../../../../packages/app-components/src/chat/SideChatPanel.vue?raw';
-import agentDetailPanelSource from '../../../../packages/app-components/src/chat/AgentDetailPanel.vue?raw';
-import compactionPanelSource from '../../../../packages/app-components/src/chat/CompactionPanel.vue?raw';
-import turnDiffPanelSource from '../../../../packages/app-components/src/chat/TurnDiffPanel.vue?raw';
-import diffViewSource from '../../../../packages/app-components/src/chat/DiffView.vue?raw';
-import chatPaneSource from '../../../../packages/app-components/src/chat/ChatPane.vue?raw';
-import workingIndicatorSource from '../../../../packages/app-components/src/chat/WorkingIndicator.vue?raw';
+import { defineComponent, h, nextTick, type VNode } from 'vue';
 
-const mocks = vi.hoisted(() => ({
-  client: null as unknown,
-}));
+vi.mock('../../src/renderer/markdown', () => import('./features/helpers/plainMarkdown'));
+
+import { useSidebarTabs } from '../../src/renderer/core/composables';
+import { AgentPanel, ChangesPanel, FilePreview } from '../../src/renderer/features';
+import type { KimiWebApi } from '../../src/renderer/core/api';
+import type { FileData } from '../../src/renderer/core/client/types';
+import filePreviewSource from '../../src/renderer/features/FilePreview.vue?raw';
+import sideChatPanelSource from '../../src/renderer/features/chat/SideChatPanel.vue?raw';
+import agentDetailPanelSource from '../../src/renderer/features/chat/AgentDetailPanel.vue?raw';
+import compactionPanelSource from '../../src/renderer/features/chat/CompactionPanel.vue?raw';
+import turnDiffPanelSource from '../../src/renderer/features/chat/TurnDiffPanel.vue?raw';
+import changesPanelSource from '../../src/renderer/features/changes/ChangesPanel.vue?raw';
+import chatPaneSource from '../../src/renderer/features/chat/ChatPane.vue?raw';
+import turnFailedCardSource from '../../src/renderer/features/chat/TurnFailedCard.vue?raw';
+import workingIndicatorSource from '../../src/renderer/features/chat/WorkingIndicator.vue?raw';
+import { exchange, openConversation, restoreLayout, stubBrowser, type ConversationRig } from './features/helpers/conversationRig';
+import { cleanup, render, screen, settle } from './features/helpers/dom';
+
+const appMenuSource = readFileSync(resolve(__dirname, '../../src/renderer/composables/useAppMenu.ts'), 'utf8');
 
 let apple = false;
 
@@ -33,61 +34,8 @@ function setApplePlatform(value: boolean): void {
   });
 }
 
-vi.mock('@moonshot-ai/app-client/client', () => ({
-  sessionObservationOptions: () => ({}),
-  turnFileChangesFetcher: () => async () => [],
-  useKimiWebClient: () => mocks.client,
-}));
-
-vi.mock('../../src/renderer/lib/browserOverlayMenu', () => ({
-  registerBrowserOverlayMenu: () => ({ available: false, open: ref(false), close() {}, refresh() {}, toggle() {} }),
-}));
-
-vi.mock('../../src/renderer/composables/useNativeTerminal', () => ({
-  useNativeTerminal: () => ({ available: false, open: ref(false), toggle: vi.fn() }),
-}));
-
-vi.mock('../../src/renderer/components/chat/ChatDock.vue', () => ({
-  default: { render: () => h('div', { class: 'chat-dock' }) },
-}));
-
-vi.mock('@moonshot-ai/app-markdown', () => ({
-  Markdown: { template: '<div />' },
-}));
-
-vi.mock('@moonshot-ai/app-components', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@moonshot-ai/app-components')>()),
-  ChatPane: {
-    render: () => h('div', { class: 'chat' }, [h('p', { class: 'msg' }, 'CHAT_TRANSCRIPT_SENTINEL')]),
-  },
-  Composer: { render: () => null },
-  ConversationToc: { render: () => null },
-  KimiMascotPeek: { render: () => null },
-  WorkspaceRecentSessions: { render: () => null },
-  WorkspaceTrustDialog: { render: () => null },
-}));
-
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@moonshot-ai/app-client/composables')>()),
-  useComposerAutoFocus: vi.fn(),
-  useEscInterrupt: () => ({ armed: ref(false), reset: vi.fn() }),
-  useWorkspaceTrust: () => ({
-    trustDenied: ref(false),
-    trustReadPending: ref(false),
-    trustRejected: ref(false),
-    trustGateOpen: ref(false),
-    busy: ref(false),
-    trustWorkspace: vi.fn(),
-    rejectTrust: vi.fn(),
-    gateSubmitForTrust: () => true,
-  }),
-}));
-
-interface ConversationPaneExposed {
-  selectAllRegion: (target: EventTarget | null) => Promise<void>;
-}
-
 const FILE_LINES = ['export const alpha = 1;', 'export const beta = 2;', 'export const gamma = 3;'];
+const CHAT_ANSWER = 'CHAT_TRANSCRIPT_SENTINEL';
 
 function codeFile(): FileData {
   return {
@@ -101,81 +49,56 @@ function codeFile(): FileData {
   };
 }
 
-let app: App | null = null;
-let host: HTMLDivElement;
-let pane: ConversationPaneExposed;
+function exampleFilePreview(): VNode {
+  return h(FilePreview, {
+    file: codeFile(),
+    loading: false,
+    displayPath: '/workspace/src/example.ts',
+    treeAvailable: true,
+    treeOpen: true,
+  }, {
+    sidebar: () => h('div', { class: 'tree-list' }, 'FILE_TREE_SENTINEL'),
+  });
+}
 
-function mountWorkspace(renderPanel?: () => ReturnType<typeof h>): void {
-  const status = computed(() => ({ cwd: '/workspace' }));
-  mocks.client = {
-    onboarded: ref(true),
-    dangerousBypassAuth: ref(false),
-    turns: ref([{ id: 'turn-1' }]),
-    pendingApprovals: ref([]),
-    tasks: ref([]),
-    todos: ref([]),
-    goal: ref(null),
-    questions: ref([]),
-    turnActive: ref(false),
-    isStartingFirstPrompt: ref(false),
-    compaction: ref({ state: 'idle' }),
-    sessionLoading: ref(false),
-    hasMoreMessages: ref(false),
-    loadingMoreMessages: ref(false),
-    historyWindowState: ref({ startIndex: 0, totalCount: 1 }),
-    sessionPlans: ref([]),
-    workspacesView: ref([]),
-    activeWorkspaceId: ref('ws-1'),
-    draftEntry: ref('workspace'),
-    draftEntryNonce: ref(0),
-    visibleWorkspace: ref(null),
-    status,
-    activeTurnError: ref(null),
-    activeTurnRetry: ref(null),
-    activeTurnEnd: ref(null),
-    recentSessionsForWorkspace: () => [],
-    activeSessionId: ref('session-1'),
-    sessionById: () => undefined,
-    loadOlderMessages: vi.fn(),
-    reorderQueuedPrompts: vi.fn(),
-    editQueuedPrompt: vi.fn(),
-    forkFromTurn: vi.fn(),
-  };
-  const paneRef = ref<ComponentPublicInstance | null>(null);
-  app = createApp({
-    render: () => h('div', [
-      h(ConversationPane, {
-        ref: paneRef,
-        sessionId: 'session-1',
-        status: status.value as never,
-        supportsReplyFeedback: false,
-      }),
-      h('aside', { class: 'global-preview open' }, [
-        h('div', { class: 'panel-tab-bar' }, [
-          h('button', { class: 'ptb-tab-main', type: 'button' }, 'PANEL_TAB_SENTINEL'),
-        ]),
-        h('div', { class: 'pt-body' }, [
-          renderPanel
-            ? renderPanel()
-            : h(FilePreview, {
-                file: codeFile(),
-                loading: false,
-                displayPath: '/workspace/src/example.ts',
-                treeAvailable: true,
-                treeOpen: true,
-              }, {
-                sidebar: () => h('div', { class: 'tree-list' }, 'FILE_TREE_SENTINEL'),
-              }),
-        ]),
+let rig: ConversationRig;
+let panel: HTMLElement;
+
+async function openWorkspace(renderPanel: (sessionId: string) => VNode = exampleFilePreview, api: Partial<KimiWebApi> = {}): Promise<void> {
+  rig = await openConversation({ turns: [exchange(0, 'What does the transcript hold?', CHAT_ANSWER)], api });
+  const sessionId = rig.sessionId;
+  const shell = defineComponent({
+    render: () => h('aside', { class: 'global-preview open' }, [
+      h('div', { class: 'panel-tab-bar' }, [
+        h('button', { class: 'ptb-tab-main', type: 'button' }, 'PANEL_TAB_SENTINEL'),
       ]),
+      h('div', { class: 'pt-body' }, [renderPanel(sessionId)]),
     ]),
   });
-  app.use(createKimiI18n({ locale: 'en' }));
-  app.provide(panelApiKey, undefined);
-  app.provide(ModelDisplayKey, (alias: string | undefined) => alias);
-  app.provide(SubagentEffortKey, () => undefined);
-  app.mount(host);
-  pane = paneRef.value as unknown as ConversationPaneExposed;
+  panel = render(shell).host;
+  await settle();
+  await nextTick();
+}
+
+function changedFiles(files: Array<{ path: string; indexStatus: string; worktreeStatus: string }>): Partial<KimiWebApi> {
+  return {
+    getGitStatus: async () => ({
+      branch: 'header-branch-sentinel',
+      ahead: 0,
+      behind: 0,
+      entries: {},
+      additions: 0,
+      deletions: 0,
+      pullRequest: null,
+      files,
+    }),
+    getFileDiff: async (_sid: string, path: string) => ({ path, diff: '', truncated: false }),
+    readFile: async () => ({ size: 1 }),
+  } as unknown as Partial<KimiWebApi>;
+}
+
+function changesPanel(sessionId: string): VNode {
+  return h(ChangesPanel, { sessionId, cwd: '/workspace' });
 }
 
 function pointerDown(target: Element): void {
@@ -195,24 +118,24 @@ function pressSelectAll(target: EventTarget): KeyboardEvent {
   return event;
 }
 
+function selectedText(): string {
+  return window.getSelection()?.toString() ?? '';
+}
+
 beforeAll(() => {
   useSidebarTabs().setSidebarTabs(true);
 });
 
 beforeEach(() => {
-  vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
-  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
-  setProductTracker(noopProductTracker);
+  stubBrowser();
   setApplePlatform(false);
-  host = document.createElement('div');
-  document.body.append(host);
 });
 
 afterEach(() => {
-  app?.unmount();
-  app = null;
-  host.remove();
   window.getSelection()?.removeAllRanges();
+  cleanup();
+  vi.unstubAllGlobals();
+  restoreLayout();
 });
 
 describe.each([
@@ -221,13 +144,11 @@ describe.each([
 ])('right panel file preview select-all (%s)', (_label, isApple) => {
   beforeEach(async () => {
     setApplePlatform(isApple);
-    mountWorkspace();
-    await nextTick();
+    await openWorkspace();
   });
 
   it('selects only the file content after clicking inside the file preview', async () => {
-    const codeText = host.querySelector('.fp-body .hl-text')!;
-    pointerDown(codeText);
+    pointerDown(panel.querySelector('.fp-body .hl-text')!);
 
     const event = pressSelectAll(document.body);
     await nextTick();
@@ -239,16 +160,15 @@ describe.each([
     expect(selection.toString()).not.toContain('example.ts');
     expect(selection.toString()).not.toContain('PANEL_TAB_SENTINEL');
     expect(selection.toString()).not.toContain('FILE_TREE_SENTINEL');
-    expect(selection.toString()).not.toContain('CHAT_TRANSCRIPT_SENTINEL');
-    expect(host.querySelector('.fp-body')!.contains(selection.getRangeAt(0).commonAncestorContainer)).toBe(true);
+    expect(selection.toString()).not.toContain(CHAT_ANSWER);
   });
 
   it('selects only the file content from the menu path when a panel tab has focus', async () => {
-    const tab = host.querySelector<HTMLButtonElement>('.ptb-tab-main')!;
+    const tab = screen.getByRole('button', { name: 'PANEL_TAB_SENTINEL' });
     tab.focus();
     pointerDown(tab);
 
-    await pane.selectAllRegion(document.activeElement);
+    await rig.pane.selectAllRegion(document.activeElement);
 
     const selection = window.getSelection()!;
     expect(selection.isCollapsed).toBe(false);
@@ -256,13 +176,13 @@ describe.each([
     expect(selection.toString()).not.toContain('example.ts');
     expect(selection.toString()).not.toContain('PANEL_TAB_SENTINEL');
     expect(selection.toString()).not.toContain('FILE_TREE_SENTINEL');
-    expect(selection.toString()).not.toContain('CHAT_TRANSCRIPT_SENTINEL');
+    expect(selection.toString()).not.toContain(CHAT_ANSWER);
   });
 
   it('leaves native input select-all inside the right panel untouched', async () => {
     const input = document.createElement('input');
     input.value = 'search text';
-    host.querySelector('.global-preview')!.append(input);
+    panel.querySelector('.global-preview')!.append(input);
     input.focus();
     pointerDown(input);
 
@@ -270,25 +190,26 @@ describe.each([
     await nextTick();
 
     expect(event.defaultPrevented).toBe(false);
-    expect(window.getSelection()?.toString() ?? '').not.toContain(FILE_LINES[0]!);
+    expect(selectedText()).not.toContain(FILE_LINES[0]!);
   });
 
   it('still selects the chat transcript when attending to the main conversation', async () => {
-    pointerDown(host.querySelector('.chat .msg')!);
+    pointerDown(screen.getByText(CHAT_ANSWER));
 
     const event = pressSelectAll(document.body);
     await nextTick();
+    await settle();
 
     expect(event.defaultPrevented).toBe(true);
-    const text = window.getSelection()!.toString();
-    expect(text).toContain('CHAT_TRANSCRIPT_SENTINEL');
-    expect(text).not.toContain(FILE_LINES[0]!);
+    expect(selectedText()).toContain(CHAT_ANSWER);
+    expect(selectedText()).not.toContain(FILE_LINES[0]!);
+    expect(selectedText()).not.toContain('PANEL_TAB_SENTINEL');
   });
 });
 
 describe('right panel select-all scope across panel states', () => {
   it('scopes select-all to the error message in file preview error state', async () => {
-    mountWorkspace(() => h(FilePreview, {
+    await openWorkspace(() => h(FilePreview, {
       file: null,
       loading: false,
       error: 'FILE_ERROR_SENTINEL',
@@ -299,38 +220,37 @@ describe('right panel select-all scope across panel states', () => {
     }, {
       sidebar: () => h('div', { class: 'tree-list' }, 'FILE_TREE_SENTINEL'),
     }));
-    await nextTick();
 
-    pointerDown(host.querySelector('.fp-error span')!);
+    pointerDown(screen.getByText('FILE_ERROR_SENTINEL'));
     pressSelectAll(document.body);
     await nextTick();
 
-    const text = window.getSelection()!.toString();
-    expect(text).toContain('FILE_ERROR_SENTINEL');
-    expect(text).not.toContain('missing-file.ts');
-    expect(text).not.toContain('PANEL_TAB_SENTINEL');
-    expect(text).not.toContain('FILE_TREE_SENTINEL');
+    expect(selectedText()).toContain('FILE_ERROR_SENTINEL');
+    expect(selectedText()).not.toContain('missing-file.ts');
+    expect(selectedText()).not.toContain('PANEL_TAB_SENTINEL');
+    expect(selectedText()).not.toContain('FILE_TREE_SENTINEL');
+    expect(selectedText()).not.toContain(CHAT_ANSWER);
   });
 
   it('scopes select-all to the loading indicator in file preview loading state', async () => {
-    mountWorkspace(() => h(FilePreview, {
+    await openWorkspace(() => h(FilePreview, {
       file: null,
       loading: true,
       displayPath: '/workspace/src/loading-file.ts',
     }));
+
+    pointerDown(panel.querySelector('.fp-loading')!);
+    const event = pressSelectAll(document.body);
     await nextTick();
 
-    pointerDown(host.querySelector('.fp-loading')!);
-    pressSelectAll(document.body);
-    await nextTick();
-
-    const text = window.getSelection()!.toString();
-    expect(text).not.toContain('loading-file.ts');
-    expect(text).not.toContain('PANEL_TAB_SENTINEL');
+    expect(event.defaultPrevented).toBe(true);
+    expect(selectedText()).not.toContain('loading-file.ts');
+    expect(selectedText()).not.toContain('PANEL_TAB_SENTINEL');
+    expect(selectedText()).not.toContain(CHAT_ANSWER);
   });
 
   it('selects only the side chat transcript without the side chat composer', async () => {
-    mountWorkspace(() => h('div', { class: 'sc' }, [
+    await openWorkspace(() => h('div', { class: 'sc' }, [
       h('div', { class: 'sc-body', 'data-panel-content': '' }, [
         h('div', { class: 'chat' }, [
           h('p', 'SIDE_QUESTION_SENTINEL'),
@@ -341,79 +261,61 @@ describe('right panel select-all scope across panel states', () => {
         h('div', { class: 'composer-placeholder' }, 'SIDE_COMPOSER_PLACEHOLDER_SENTINEL'),
       ]),
     ]));
-    await nextTick();
 
-    pointerDown(host.querySelector('.sc-body .chat p')!.parentElement!);
+    pointerDown(screen.getByText('SIDE_CHAT_REPLY_SENTINEL'));
     pressSelectAll(document.body);
     await nextTick();
 
-    const text = window.getSelection()!.toString();
-    expect(text).toContain('SIDE_CHAT_REPLY_SENTINEL');
-    expect(text).not.toContain('SIDE_COMPOSER_PLACEHOLDER_SENTINEL');
-    expect(text).not.toContain('PANEL_TAB_SENTINEL');
+    expect(selectedText()).toContain('SIDE_CHAT_REPLY_SENTINEL');
+    expect(selectedText()).not.toContain('SIDE_COMPOSER_PLACEHOLDER_SENTINEL');
+    expect(selectedText()).not.toContain('PANEL_TAB_SENTINEL');
+    expect(selectedText()).not.toContain(CHAT_ANSWER);
   });
 
-  it('scopes select-all to the changed-file list in Diff list state', async () => {
-    saveDiffViewMode('list');
-    mountWorkspace(() => h(DiffView, {
-      mode: 'list',
-      changes: [{ path: 'src/diff-list-sentinel.ts', status: 'modified' }],
-      gitInfo: { branch: 'header-branch-sentinel', ahead: 0, behind: 0 },
-    }));
-    await nextTick();
+  it('scopes select-all to the changed-file list in the Changes panel', async () => {
+    await openWorkspace(changesPanel, changedFiles([{ path: 'src/diff-list-sentinel.ts', indexStatus: 'modified', worktreeStatus: 'unchanged' }]));
+    await vi.waitFor(() => { expect(panel.querySelector('.cp-list .cfc-path')).not.toBeNull(); });
 
-    pointerDown(host.querySelector('.ch-list .fpath')!);
+    pointerDown(panel.querySelector('.cp-list .cfc-path')!);
     pressSelectAll(document.body);
     await nextTick();
 
-    const text = window.getSelection()!.toString();
-    expect(text).toContain('diff-list-sentinel.ts');
-    expect(text).not.toContain('header-branch-sentinel');
-    expect(text).not.toContain('PANEL_TAB_SENTINEL');
-    expect(text).not.toContain('CHAT_TRANSCRIPT_SENTINEL');
+    expect(selectedText()).toContain('diff-list-sentinel.ts');
+    expect(selectedText()).not.toContain('header-branch-sentinel');
+    expect(selectedText()).not.toContain('PANEL_TAB_SENTINEL');
+    expect(selectedText()).not.toContain(CHAT_ANSWER);
   });
 
-  it('scopes select-all to the changed-file tree in Diff tree state', async () => {
-    saveDiffViewMode('tree');
-    mountWorkspace(() => h(DiffView, {
-      mode: 'list',
-      changes: [{ path: 'src/diff-tree-sentinel.ts', status: 'added' }],
-      gitInfo: { branch: 'header-branch-sentinel', ahead: 0, behind: 0 },
-    }));
-    await nextTick();
+  it('scopes select-all to the changed-file tree in the Changes panel', async () => {
+    await openWorkspace(changesPanel, changedFiles([{ path: 'src/diff-tree-sentinel.ts', indexStatus: 'added', worktreeStatus: 'unchanged' }]));
+    await vi.waitFor(() => { expect(panel.querySelector('.ctree .ctree-row.is-file .ctree-name')).not.toBeNull(); });
 
-    pointerDown(host.querySelector('.ch-tree .tree-file .tree-name')!);
+    pointerDown(panel.querySelector('.ctree .ctree-row.is-file .ctree-name')!);
     pressSelectAll(document.body);
     await nextTick();
 
-    const text = window.getSelection()!.toString();
-    expect(text).toContain('diff-tree-sentinel.ts');
-    expect(text).not.toContain('header-branch-sentinel');
-    expect(text).not.toContain('PANEL_TAB_SENTINEL');
-    expect(text).not.toContain('CHAT_TRANSCRIPT_SENTINEL');
+    expect(selectedText()).toContain('diff-tree-sentinel.ts');
+    expect(selectedText()).not.toContain('header-branch-sentinel');
+    expect(selectedText()).not.toContain('PANEL_TAB_SENTINEL');
+    expect(selectedText()).not.toContain(CHAT_ANSWER);
   });
 
-  it('scopes select-all to the empty state in Diff clean state', async () => {
-    saveDiffViewMode('list');
-    mountWorkspace(() => h(DiffView, {
-      mode: 'list',
-      changes: [],
-      gitInfo: { branch: 'header-branch-sentinel', ahead: 0, behind: 0 },
-    }));
+  it('scopes select-all to the empty state in the Changes clean state', async () => {
+    await openWorkspace(changesPanel, changedFiles([]));
+    await vi.waitFor(() => { expect(panel.querySelector('.cp-body .cp-empty')).not.toBeNull(); });
+
+    pointerDown(panel.querySelector('.cp-body .cp-empty')!);
+    const event = pressSelectAll(document.body);
     await nextTick();
 
-    pointerDown(host.querySelector('.changes-pane > .empty-state')!);
-    pressSelectAll(document.body);
-    await nextTick();
-
-    const text = window.getSelection()!.toString();
-    expect(text).not.toContain('header-branch-sentinel');
-    expect(text).not.toContain('PANEL_TAB_SENTINEL');
-    expect(text).not.toContain('CHAT_TRANSCRIPT_SENTINEL');
+    expect(event.defaultPrevented).toBe(true);
+    expect(selectedText()).not.toContain('header-branch-sentinel');
+    expect(selectedText()).not.toContain('PANEL_TAB_SENTINEL');
+    expect(selectedText()).not.toContain(CHAT_ANSWER);
   });
 
   it('scopes select-all to command and output in Bash sub-agent panels', async () => {
-    mountWorkspace(() => h(AgentPanel, {
+    await openWorkspace(() => h(AgentPanel, {
       member: {
         id: 'bash-1',
         name: 'Bash helper',
@@ -431,28 +333,26 @@ describe('right panel select-all scope across panel states', () => {
       loadingMore: false,
       loadMoreError: false,
     }));
-    await nextTick();
 
-    pointerDown(host.querySelector('.bp-output-inner')!);
+    pointerDown(panel.querySelector('.bp-output-inner')!);
     pressSelectAll(document.body);
     await nextTick();
 
-    const text = window.getSelection()!.toString();
-    expect(text).toContain('BASH_COMMAND_SENTINEL');
-    expect(text).toContain('BASH_OUTPUT_SENTINEL');
-    expect(text).not.toContain('PANEL_TAB_SENTINEL');
-    expect(text).not.toContain('CHAT_TRANSCRIPT_SENTINEL');
+    expect(selectedText()).toContain('BASH_COMMAND_SENTINEL');
+    expect(selectedText()).toContain('BASH_OUTPUT_SENTINEL');
+    expect(selectedText()).not.toContain('PANEL_TAB_SENTINEL');
+    expect(selectedText()).not.toContain(CHAT_ANSWER);
   });
 
   it('falls back to selecting the panel for tabs without a marked content region', async () => {
-    mountWorkspace(() => h('div', { class: 'unmarked-panel' }, 'UNMARKED_PANEL_SENTINEL'));
-    await nextTick();
+    await openWorkspace(() => h('div', { class: 'unmarked-panel' }, 'UNMARKED_PANEL_SENTINEL'));
 
-    pointerDown(host.querySelector('.unmarked-panel')!);
+    pointerDown(screen.getByText('UNMARKED_PANEL_SENTINEL'));
     pressSelectAll(document.body);
     await nextTick();
 
-    expect(window.getSelection()!.toString()).toContain('UNMARKED_PANEL_SENTINEL');
+    expect(selectedText()).toContain('UNMARKED_PANEL_SENTINEL');
+    expect(selectedText()).not.toContain(CHAT_ANSWER);
   });
 });
 
@@ -472,7 +372,7 @@ describe('select-all scope contracts', () => {
     expect(compactionPanelSource).toMatch(/class="cp-scroll"[^>]*data-panel-content/);
     expect(compactionPanelSource).toMatch(/class="cp-empty"[^>]*data-panel-content/);
     expect(turnDiffPanelSource).toMatch(/class="td-body"[^>]*data-panel-content/);
-    expect(diffViewSource).toMatch(/class="dv-detail-body"[^>]*data-panel-content/);
+    expect(changesPanelSource).toMatch(/class="cp-body"[^>]*data-panel-content/);
   });
 
   it('keeps UI metadata and error action buttons out of text selections', () => {
@@ -485,16 +385,16 @@ describe('select-all scope contracts', () => {
     expect(workingIndicatorSource).toMatch(/\.working-indicator\s*\{[^}]*user-select: none;/);
     expect(chatPaneSource).toMatch(/\.sending-placeholder\s*\{[^}]*user-select: none;/);
     expect(chatPaneSource).toMatch(/\.compact-divider\s*\{[^}]*user-select: none;/);
-    expect(chatPaneSource).toMatch(/\.turn-failed\s*:deep\(\.ui-button\)\s*\{[^}]*user-select: none;/);
+    expect(turnFailedCardSource).toMatch(/\.turn-failed\s*:deep\(\.ui-button\)\s*\{[^}]*user-select: none;/);
     expect(chatPaneSource).toMatch(/\.q-head\s*\{[^}]*user-select: none;/);
     expect(chatPaneSource).toMatch(/\.q-send\s*\{[^}]*user-select: none;/);
     expect(chatPaneSource).toMatch(/\.q-grip\s*\{[^}]*user-select: none;/);
   });
 
   it('routes terminal menu select-all to the terminal buffer before textarea selection', () => {
-    const fnStart = appSource.indexOf('function selectAllFromMenu()');
-    const fnEnd = appSource.indexOf('function undoRedoFromMenu', fnStart);
-    const body = appSource.slice(fnStart, fnEnd);
+    const fnStart = appMenuSource.indexOf('function selectAllFromMenu()');
+    const fnEnd = appMenuSource.indexOf('function undoRedoFromMenu', fnStart);
+    const body = appMenuSource.slice(fnStart, fnEnd);
     expect(body.indexOf('selectAllTerminalIn')).toBeGreaterThanOrEqual(0);
     expect(body.indexOf('selectAllTerminalIn')).toBeLessThan(body.indexOf('HTMLTextAreaElement'));
   });

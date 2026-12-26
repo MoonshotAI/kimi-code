@@ -5,7 +5,7 @@ import type {
 } from '@moonshot-ai/agent-core-v2/features/sessionExport/sessionExport';
 import type { EnvironmentStatus as SessionEnvironmentStatus } from '@moonshot-ai/agent-core-v2/environment/environment';
 import type { RemoteEnvironmentEntry } from '@moonshot-ai/agent-core-v2/remote/declaration/remoteEnvironmentDeclaration';
-import type { KimiHostIdentity, OAuthRefreshOutcome } from '@moonshot-ai/kimi-code-oauth';
+import type { KimiHostIdentity, OAuthRefreshOutcome } from '@moonshot-ai/kimi-code-account';
 
 import type { ResumeSessionResult } from '#/replay';
 import type { PermissionMode } from '#/permission';
@@ -85,6 +85,7 @@ export type {
   McpTestResult,
 } from '#/mcp';
 export type {
+  AutoReviewConfig,
   BackgroundConfig,
   ConfigDiagnostics,
   EnvironmentsConfig,
@@ -114,6 +115,7 @@ export type {
   GoalStatus,
   GoalToolResult,
 } from '@moonshot-ai/agent-core-v2/features/goal/types';
+export type { ResumeGoalInput } from '@moonshot-ai/agent-core-v2/features/goal/goal';
 export type {
   PluginCommandDef,
   PluginGithubMetadata,
@@ -124,7 +126,7 @@ export type {
   PluginSource,
   PluginSummary,
   ReloadSummary,
-} from '@moonshot-ai/agent-core-v2/app/plugin/types';
+} from '@moonshot-ai/agent-core-v2/features/plugin/app/types';
 export type {
   MarketplaceLocation,
   MarketplaceUpdateStatus,
@@ -138,8 +140,8 @@ export type {
   PluginMarketplacePlatform,
   PluginMarketplaceTier,
   ReadPluginMarketplaceOptions,
-} from '@moonshot-ai/agent-core-v2/app/plugin/marketplace';
-export type { InstallPluginInput } from '@moonshot-ai/agent-core-v2/app/plugin/plugin';
+} from '@moonshot-ai/agent-core-v2/features/plugin/app/marketplace';
+export type { InstallPluginInput } from '@moonshot-ai/agent-core-v2/features/plugin/app/plugin';
 export type { SkillSummary } from '@moonshot-ai/agent-core-v2/features/skill/catalog/types';
 export type { ToolInfo } from '#/tool';
 export type {
@@ -246,6 +248,8 @@ export interface SuggestFilesInput {
   readonly followGitignore?: boolean;
   /** Complete against this live session's working directory, on the environment the session runs on. */
   readonly sessionId?: string;
+  /** Extra roots searched alongside the workspace's configured additional dirs when no session is given. */
+  readonly additionalDirs?: readonly string[];
 }
 
 export interface SuggestFilesItem {
@@ -259,6 +263,14 @@ export interface SuggestFilesItem {
 export interface SuggestFilesResult {
   readonly items: readonly SuggestFilesItem[];
   readonly truncated: boolean;
+}
+
+export interface SuggestFilesStreamInput extends SuggestFilesInput {
+  readonly signal?: AbortSignal;
+}
+
+export interface SuggestFilesStreamEvent extends SuggestFilesResult {
+  readonly phase: 'preview' | 'final';
 }
 
 /** Git query against a workspace root, or a live session's working directory. */
@@ -294,6 +306,13 @@ export interface UploadFileOptions {
   readonly expiresInSec?: number;
 }
 
+/** Bytes and metadata of one attachment stored in a session's media store. */
+export interface SessionAttachmentContent {
+  readonly data: Uint8Array;
+  readonly mimeType: string;
+  readonly name: string;
+}
+
 export interface EditGoalObjectiveInput {
   readonly objective: string;
 }
@@ -318,7 +337,6 @@ export interface PromptSubmissionResult {
   readonly promptId: string;
   readonly createdAt: string;
   readonly state: 'running' | 'queued' | 'blocked';
-  readonly turnId?: number;
   readonly steered: boolean;
 }
 
@@ -329,6 +347,7 @@ export interface KimiHarnessOptions {
   readonly autoLoadConfig?: boolean | undefined;
   readonly uiMode?: string;
   readonly skillDirs?: readonly string[];
+  readonly agentFiles?: readonly string[];
   /**
    * UI surfaces this host can render, declared once per process and passed
    * into the engine through `BootstrapInput.args.uiCapabilities`. Engine
@@ -368,11 +387,6 @@ export interface CreateSessionOptions {
    * an agentfile discovered from the user/project agent directories.
    */
   readonly agentProfile?: string;
-  /**
-   * Explicit agentfiles (`--agent-file`) loaded for this session with the
-   * highest precedence; an invalid file fails session creation.
-   */
-  readonly agentFiles?: readonly string[];
   readonly sessionStartedProperties?: TelemetryProperties;
   /**
    * Print-mode (`kimi -p`) only: when the main agent ends a turn while
@@ -521,6 +535,12 @@ export interface TestMcpServerOptions {
 
 export interface CompactOptions {
   readonly instruction?: string | undefined;
+  readonly promptId?: string;
+}
+
+export interface CompactResult {
+  readonly promptId: string;
+  readonly acceptedAs: 'compact' | 'queue';
 }
 
 export interface ReloadSessionOptions {
@@ -592,12 +612,15 @@ export interface SessionSummary {
   readonly archived?: boolean | undefined;
   readonly metadata?: JsonObject | undefined;
   readonly additionalDirs?: readonly string[];
+  /** The part of `additionalDirs` that belongs to this session alone; the rest is shared by the project. */
+  readonly sessionAdditionalDirs?: readonly string[];
   /** Terminal outcome of the session's latest main turn, when one ended. */
   readonly lastTurnReason?: 'completed' | 'cancelled' | 'failed';
 }
 
 export interface AddAdditionalDirResult {
   readonly additionalDirs: readonly string[];
+  readonly sessionAdditionalDirs: readonly string[];
   readonly persisted: boolean;
 }
 

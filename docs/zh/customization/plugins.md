@@ -33,7 +33,7 @@ Plugins 把可复用的 Kimi Code CLI 能力打包成可安装单元：可以添
 | --- | --- |
 | `/plugins` | 打开交互式 plugin 管理器 |
 | `/plugins list` | 列出已安装 plugins |
-| `/plugins install <path-or-url>` | 从本地目录、zip URL 或 GitHub 仓库 URL 安装 |
+| `/plugins install <path-or-url>` | 从本地目录、zip URL、GitHub 或 GitLab 仓库/子目录 URL、或 Git 仓库 URL 安装 |
 | `/plugins marketplace [source]` | 浏览官方 marketplace，或传入自定义 marketplace JSON 的路径或 URL |
 | `/plugins info <id>` | 查看 plugin 详情和 diagnostics |
 | `/plugins enable <id>` | 启用 plugin |
@@ -45,25 +45,36 @@ Plugins 把可复用的 Kimi Code CLI 能力打包成可安装单元：可以添
 
 ### 从 GitHub 安装
 
-通过 `/plugins install <url>` 可以直接从 GitHub 仓库安装，支持四种 URL 形式：
+通过 `/plugins install <url>` 可以直接从 GitHub 仓库安装，支持五种 URL 形式：
 
 - `https://github.com/<owner>/<repo>`：安装最新 release；无 release 时回落到默认分支
 - `https://github.com/<owner>/<repo>/tree/<ref>`：安装指定分支、tag 或短 commit SHA
+- `https://github.com/<owner>/<repo>/tree/<ref>/<subpath>`：从该分支、tag 或 commit 的 monorepo 子目录安装单个 plugin
 - `https://github.com/<owner>/<repo>/releases/tag/<tag>`：钉死具体 tag
 - `https://github.com/<owner>/<repo>/commit/<sha>`：钉死具体 commit
 
-网络请求只走 `github.com` 重定向和 `codeload.github.com` 下载，不调用 `api.github.com`。
+整仓 GitHub URL 只走 `github.com` 重定向和 `codeload.github.com` 下载，不调用 `api.github.com`。带子目录的 `tree` URL 通过本机 `git` 执行浅层稀疏检出（sparse checkout，仅拉取目标子目录文件）。
+
+### 从 Git 仓库与 monorepo 子目录安装
+
+同样可以从 GitLab、自建 Git 服务或 SSH 远端安装 plugin（需要本机 `PATH` 中已安装 `git`）：
+
+- **GitLab 目录树 URL**（支持多级 group 以及含斜杠的分支或 tag 名）：`https://git.example.com/acme/team/plugins/-/tree/main/packages/board`
+- **HTTPS、SSH 或 SCP Git 仓库地址**：`https://git.example.com/acme/single-plugin`、`https://git.example.com/acme/single-plugin.git`、`ssh://git@git.example.com/acme/single-plugin.git` 或 `git@git.example.com:acme/single-plugin.git`
+- **显式 `#<ref>:<subpath>` 片段**：在 Git 仓库地址后附加 `#<ref>` 或 `#<ref>:<subpath>`，例如 `https://git.example.com/acme/plugins#main:packages/board` 或 `git@git.example.com:acme/plugins.git#v1.2.0:packages/board`
+
+Git 检出全程以非交互模式运行（`GIT_TERMINAL_PROMPT=0` 且 SSH 开启 `BatchMode=yes`）。当干净的 `https://` Git 或 GitLab 地址因鉴权失败或单点登录（SSO）跳转（如 HTTP `401`、`403` 或 `302`）被拒绝时，Kimi Code CLI 会自动回退为 `git@<host>:<repo>.git` 并使用本机 SSH 密钥重试。
 
 ### 注意事项
 
 - 安装、启用/禁用、移除 plugin 后，当前会话不会更新，运行 `/reload` 或 `/new` 后生效。
-- 本地安装会被拷贝到 `$KIMI_CODE_HOME/plugins/managed/<id>/`，CLI 始终从这份托管副本运行。安装后编辑原始源目录不会生效，需重新安装。
+- 本地安装会被拷贝到 `$KIMI_CODE_HOME/plugins/managed/<id>/`，CLI 始终从这份托管副本运行。安装后编辑原始源目录不会生效，需重新安装。在 Windows 上，如果更新时有会话正在使用该 plugin，新版本会放在旁边的 `<id>~…` 目录，旧目录在之后的更新或移除时清理。
 - 移除 plugin 只会删除安装记录，托管副本和原始源文件仍保留在磁盘上。
 - Plugin 目前按用户安装，对所有项目生效，暂不支持项目级安装范围。
 
 ### 自定义 marketplace JSON
 
-浏览自定义目录时，把 JSON 路径或 URL 传给 `/plugins marketplace <source>`，或通过 [`KIMI_CODE_PLUGIN_MARKETPLACE_URL`](../configuration/env-vars.md) 覆盖默认 marketplace。`plugins` 数组中每个条目需要 `id` 和 `source` 两个字段，`source` 支持本地路径、zip URL 和 GitHub URL：
+浏览自定义目录时，把 JSON 路径或 URL 传给 `/plugins marketplace <source>`，或通过 [`KIMI_CODE_PLUGIN_MARKETPLACE_URL`](../configuration/env-vars.md) 覆盖默认 marketplace。`plugins` 数组中每个条目需要 `id` 和 `source` 两个字段，`source` 支持本地路径、zip URL、GitHub 或 GitLab 仓库/子目录 URL 以及 Git 仓库 URL：
 
 ```json
 {
@@ -317,7 +328,7 @@ Plugin 通过 `systemPrompt` 和 `systemPromptPath` 两个字段向 Agent 的系
 }
 ```
 
-内置 Agent 提示词会自动包含已启用 plugin 的指令。自定义 `SYSTEM.md` 或 Agent 文件完全拥有自己的模板，应在希望出现 plugin 指令的位置加入 `${plugin_sections}`。如果自定义模板包含 `${base_prompt}`，且该有效默认提示词已经包含 plugin 块，则不要再重复加入 `${plugin_sections}`。变量完整列表见 [自定义 Agent 与 SYSTEM.md](./agents.md#用-systemmd-覆盖-main-agent-的系统提示词)。
+已启用 plugin 的指令以 `<system-reminder>` 消息下发给 main agent，独立于系统提示词模板。自定义 `SYSTEM.md` 和 Agent 文件模板只展开 `${base_prompt}`；`${plugin_sections}` 不是模板变量，会原样保留为字面文本，请勿再加入自定义提示词。支持的变量见 [自定义 Agent 与 SYSTEM.md](./agents.md#用-systemmd-覆盖-main-agent-的系统提示词)。
 
 ### 大小限制
 

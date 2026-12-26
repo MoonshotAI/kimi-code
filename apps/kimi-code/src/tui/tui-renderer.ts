@@ -1,6 +1,8 @@
+import chalk, { type ChalkInstance } from 'chalk';
 import {
   isViewportTUI,
   TuiAltScreen,
+  TuiDomScreen,
   TuiMainScreen,
   type Component,
   type OverlayBounds,
@@ -8,23 +10,26 @@ import {
   type OverlayOptions,
   type OverlayUnfocusOptions,
   type Terminal,
+  type TerminalColorMode,
   type TerminalColorScheme,
   type TUI,
+  type TuiDomScreenOptions,
   type TuiInputListener,
   type TuiMainScreenRenderState,
   type TuiMode,
   type WheelScrollLines,
 } from '@moonshot-ai/pi-tui';
+import { TextControl } from '@moonshot-ai/pi-tui/dom';
 
 import { clipboard } from '#/utils/clipboard/clipboard-native';
-import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
 import { openUrl } from '#/utils/open-url';
 
+import { JUMP_TO_BOTTOM_LABEL } from './components/messages/jump-to-bottom';
 import { CLICK_GUARD_MS } from './constant/terminal';
 import { currentTheme } from './theme';
-import { formatErrorMessage } from './utils/event-payload';
+import { copySelection, copySelectionWithToast } from './utils/copy-selection';
 
-export type ActiveTuiRenderer = TuiMainScreen | TuiAltScreen;
+export type ActiveTuiRenderer = TuiMainScreen | TuiAltScreen | TuiDomScreen;
 
 export type TuiModeSwitchBlockReason =
   | 'shutting-down'
@@ -44,42 +49,68 @@ export interface InteractiveTuiOptions {
   readonly terminal: Terminal;
   readonly copyOnSelect: boolean;
   readonly wheelScrollLines?: WheelScrollLines;
+  readonly tuiDom?: boolean;
   readonly getUi: () => TUI;
 }
 
+const CHALK_COLOR_MODES: Readonly<Record<ChalkInstance['level'], TerminalColorMode>> = {
+  0: 'none',
+  1: '16color',
+  2: '256color',
+  3: 'truecolor',
+};
+
 export function createInteractiveTui(options: InteractiveTuiOptions): ActiveTuiRenderer {
   if (options.mode === 'fullscreen') {
-    return new TuiAltScreen(options.terminal, undefined, undefined, {
+    const fullscreenOptions: TuiDomScreenOptions = {
       openUrl,
       refocusMouseGuardMs: CLICK_GUARD_MS,
       copyOnSelect: options.copyOnSelect,
       wheelScrollLines: options.wheelScrollLines,
       onRightClickPaste: () => {
         const ui = options.getUi();
-        if (!(ui instanceof TuiAltScreen)) return;
+        if (!isViewportTUI(ui) || clipboard?.getText === undefined) return;
+        const recover = ui.recoverTerminalFocus;
+        const domTarget = ui instanceof TuiDomScreen ? ui.document.activeElement : null;
+        if (domTarget instanceof TextControl) {
+          void clipboard
+            .getText()
+            .then((text) => {
+              const currentUi = options.getUi();
+              if (!text || !(currentUi instanceof TuiDomScreen) || currentUi.document.activeElement !== domTarget) {
+                return;
+              }
+              if (currentUi.recoverTerminalFocus === recover) recover?.();
+              currentUi.handleInput(`\u001B[200~${text.replaceAll('\u001B[201~', '')}\u001B[201~`);
+            })
+            .catch(() => {});
+          return;
+        }
         const target = ui.getFocusedComponent();
-        if (!target?.handleInput || clipboard?.getText === undefined) return;
+        if (!target?.handleInput) return;
         void clipboard
           .getText()
           .then((text) => {
             const currentUi = options.getUi();
-            if (!(currentUi instanceof TuiAltScreen)) return;
+            if (!isViewportTUI(currentUi)) return;
             if (!text || currentUi.getFocusedComponent() !== target) return;
+            if (currentUi.recoverTerminalFocus === recover) recover?.();
             target.handleInput?.(`\u001B[200~${text}\u001B[201~`);
             currentUi.requestRender();
           })
           .catch(() => {});
       },
-      scrollToEndIndicator: () => currentTheme.fg('primary', ' ↓ Jump to bottom '),
-      copySelection: async (text) => {
-        try {
-          const method = await copyTextToClipboard(text);
-          return method === 'native' ? true : 'Copied via terminal';
-        } catch (error) {
-          return formatErrorMessage(error);
-        }
-      },
-    });
+      copySelection: (text) =>
+        screen instanceof TuiDomScreen ? copySelectionWithToast(screen, text) : copySelection(text),
+    };
+    const screen =
+      options.tuiDom === true
+        ? new TuiDomScreen(options.terminal, { ...fullscreenOptions, colorMode: CHALK_COLOR_MODES[chalk.level] })
+        : new TuiAltScreen(options.terminal, undefined, undefined, {
+            ...fullscreenOptions,
+            scrollToEndIndicator: () => currentTheme.fg('primary', JUMP_TO_BOTTOM_LABEL),
+          });
+    return screen;
   }
   return new TuiMainScreen(options.terminal);
 }
@@ -92,6 +123,7 @@ export interface TuiRendererSessionOptions {
   readonly copyOnSelect: boolean;
   readonly wheelScrollLines?: WheelScrollLines;
   readonly animationFrameRate?: number;
+  readonly tuiDom?: boolean;
   readonly createRenderer?: TuiRendererFactory;
 }
 
@@ -105,6 +137,7 @@ export class TuiRendererSession {
   readonly ui: TUI;
 
   private readonly createRenderer: TuiRendererFactory;
+  private readonly tuiDom: boolean;
   private activeRenderer: ActiveTuiRenderer;
   private mainScreenRenderState: TuiMainScreenRenderState | undefined;
   private preForceRenderMainState: TuiMainScreenRenderState | undefined;
@@ -116,6 +149,7 @@ export class TuiRendererSession {
 
   constructor(options: TuiRendererSessionOptions) {
     this.createRenderer = options.createRenderer ?? createInteractiveTui;
+    this.tuiDom = options.tuiDom ?? false;
     this.ui = createInteractiveTuiReference(
       () => this.activeRenderer,
       this.createInterceptedMethods(),
@@ -178,6 +212,8 @@ export class TuiRendererSession {
       next.setShowHardwareCursor(showHardwareCursor);
       next.setClearOnShrink(clearOnShrink);
       next.onDebug = onDebug;
+      next.recoverTerminalFocus = previous.recoverTerminalFocus;
+      previous.recoverTerminalFocus = undefined;
       if (capturedMain !== undefined) {
         this.mainScreenRenderState = capturedMain;
       }
@@ -202,7 +238,7 @@ export class TuiRendererSession {
 
   exitToMainScreen(mountRegularLayout: () => void): void {
     const previous = this.activeRenderer;
-    if (!(previous instanceof TuiAltScreen)) {
+    if (!isViewportTUI(previous)) {
       this.ui.stop();
       return;
     }
@@ -233,7 +269,7 @@ export class TuiRendererSession {
   }
 
   private createBoundRenderer(options: InteractiveTuiOptions): ActiveTuiRenderer {
-    const renderer = this.createRenderer(options);
+    const renderer = this.createRenderer({ ...options, tuiDom: this.tuiDom });
     this.persistentOverlays.bindRenderer(renderer);
     return renderer;
   }
@@ -515,7 +551,7 @@ class PersistentOverlayRegistry {
     const ops = this.ensureBoundOps(next);
     const stack = this.getStack(next);
     for (const record of this.entries) {
-      if (record.disposed) continue;
+      if (record.disposed || record.attachedRenderer === next) continue;
       record.liveHandle = ops.rawShowOverlay(record.component, record.options);
       const entry: TrackedOverlayEntry = { persistent: true, record };
       stack.push(entry);

@@ -1,9 +1,9 @@
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { kimiCliEnv, kimiServiceStubs, RELEASED_WORKSPACE, RICH_FINAL_ANSWER, RICH_FIRST_PROMPT, TestProcess, TIMEOUTS, until, writeKimiConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
+import { kimiCliEnv, kimiServiceStubs, startHttpFixture, RELEASED_ANSWER, RELEASED_PROMPT, RELEASED_WORKSPACE, RICH_FINAL_ANSWER, RICH_FIRST_PROMPT, solidPng, TOOL_INTERACTIVE_APPROVAL_ANSWER, TOOL_INTERACTIVE_APPROVAL_PROMPT, TOOL_INTERACTIVE_FIRST_ANSWER, TOOL_INTERACTIVE_FIRST_PROMPT, TOOL_INTERACTIVE_LAST_ANSWER, TOOL_INTERACTIVE_LAST_PROMPT, TOOL_INTERACTIVE_MID_ANSWER, TOOL_INTERACTIVE_MID_PROMPT, TOOL_INTERACTIVE_PLAN_ANSWER, TOOL_INTERACTIVE_PLAN_PROMPT, TestProcess, TIMEOUTS, until, writeKimiConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import { KapProcess, type KapTurn } from '@moonshot-ai/testkit/kap';
-import { agent, batch, bash, edit, fakeModelConfig, httpError, read, say, todoList, updateGoal, write, type FakeModel, type ModelRequest } from '@moonshot-ai/testkit/model';
+import { agent, askUserQuestion, batch, bash, call, edit, exitPlanMode, fakeModelConfig, glob, grep, httpError, read, say, skill, taskOutput, taskStop, todoList, updateGoal, write, writePlan, type FakeModel, type ModelRequest } from '@moonshot-ai/testkit/model';
 
 import { contextOf, type ContextMessage } from './released-corpus';
 
@@ -20,6 +20,8 @@ export const RICH_STEPS: readonly RichStep[] = [
 
 const SUBAGENT_PROMPT = 'Summarise notes.txt.';
 const COMPACTION_INSTRUCTION = 'You are about to run out of context.';
+
+const WEB_ADDRESS = /(http:\/\/[^/\s]+)\/#token=([\w-]+)/;
 
 export interface CapturedSession {
   readonly workspaceKey: string;
@@ -108,20 +110,233 @@ export function describeStep(step: RichStep): string {
     : `- \`kimi -S {id} -p '${step.prompt}'\` (exit code ${step.exitCode})`;
 }
 
-export async function writeRichSession(options: {
+interface ReleasedWriterOptions {
   readonly spec: string;
   readonly entry: string;
   readonly work: TestHome;
   readonly model: FakeModel;
   readonly env?: Readonly<Record<string, string | undefined>>;
-}): Promise<{ session: CapturedSession; workspace: string }> {
-  const { spec, entry, work, model, env } = options;
+}
+
+async function prepareReleasedWriter(work: TestHome, model: FakeModel, workspace: string): Promise<void> {
   await model.listen();
-  scriptRichSession(model);
   await writeKimiConfig(work.dataDir, fakeModelConfig(model, { type: 'openai' }));
-  const workspace = join(work.root, RELEASED_WORKSPACE);
-  await mkdir(workspace);
+  await mkdir(workspace, { recursive: true });
   await mkdir(writerEnv(work).TMPDIR);
+}
+
+export async function writeInteractiveSession({ spec, entry, work, model, env }: ReleasedWriterOptions): Promise<{ session: CapturedSession; workspace: string }> {
+  const workspace = work.workspace;
+  await prepareReleasedWriter(work, model, workspace);
+  model.script(say(RELEASED_ANSWER));
+  const server = await KapProcess.start({ home: work, command: { entry }, env: { ...writerEnv(work), ...env } });
+  let id: string;
+  try {
+    const session = await server.createSession({ cwd: workspace, title: RELEASED_PROMPT });
+    id = session.id;
+    await server.prompt(id, RELEASED_PROMPT);
+    const settled = await server.waitIdle(id);
+    if (settled.last_turn_outcome !== 'completed') throw new Error(`${spec} did not complete the interactive turn`);
+    await server.rest.post(`/api/v1/sessions/${id}/profile`, { title: RELEASED_PROMPT });
+  } finally {
+    await server.close();
+  }
+  model.verify();
+  const workspaceKey = await onlyEntry(join(work.dataDir, 'sessions'), name => name.startsWith('wd_'));
+  const state = JSON.parse(await readFile(join(work.dataDir, 'sessions', workspaceKey, id, 'state.json'), 'utf8')) as { title?: string; lastPrompt?: string };
+  if (state.title !== RELEASED_PROMPT || state.lastPrompt !== RELEASED_PROMPT) throw new Error(`${spec} did not persist the session title and last prompt`);
+  return { session: { workspaceKey, id }, workspace };
+}
+
+async function withWebServer(spec: string, entry: string, work: TestHome, env: Readonly<Record<string, string | undefined>> | undefined, use: (post: (path: string, body: unknown) => Promise<unknown>) => Promise<void>): Promise<void> {
+  const server = TestProcess.start({
+    label: `the web server of ${spec}`,
+    command: { entry },
+    args: ['web', '--no-open', '--port', '0'],
+    cwd: work.workspace,
+    env: kimiCliEnv(work, { ...writerEnv(work), NO_COLOR: '1', ...env }),
+    logDir: work.root,
+    fetchStubs: kimiServiceStubs(),
+  });
+  try {
+    const line = await server.waitForLine((text) => WEB_ADDRESS.test(text), { description: 'its address' });
+    const [, origin, token] = WEB_ADDRESS.exec(line)!;
+    const post = async (path: string, body: unknown): Promise<unknown> => {
+      const response = await fetch(`${origin}${path}`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      const text = await response.text();
+      const reply = JSON.parse(text) as { readonly code: number; readonly data: unknown };
+      if (!response.ok || reply.code !== 0) throw new Error(`${spec} answered ${path} with ${response.status}: ${text}`);
+      return reply.data;
+    };
+    await use(post);
+    await post('/api/v1/shutdown', {});
+    await server.closed;
+  } finally {
+    await server.forceKill();
+  }
+  const blocked = await server.networkViolations();
+  if (blocked.length > 0) throw new Error(`${spec} tried to reach non-loopback addresses: ${blocked.join(', ')}`);
+}
+
+export async function writeToolSession({ spec, entry, work, model, env }: ReleasedWriterOptions): Promise<{ session: CapturedSession; workspace: string }> {
+  const workspace = work.workspace;
+  await prepareReleasedWriter(work, model, workspace);
+  const config = fakeModelConfig(model, { type: 'openai', capabilities: ['tool_use', 'image_in'] });
+  await writeKimiConfig(work.dataDir, config);
+  await writeFile(join(workspace, 'square.png'), solidPng(1200, 900, [30, 30, 200, 255]));
+  model.script(call('TodoList', {}, { rawArguments: '' }), call('ReadMediaFile', { path: 'square.png' }), say(RELEASED_ANSWER));
+  let written: CapturedSession | undefined;
+  const stateOf = async (session: CapturedSession): Promise<{ title?: string; lastPrompt?: string; lastTurnReason?: string }> =>
+    JSON.parse(await readFile(join(work.dataDir, 'sessions', session.workspaceKey, session.id, 'state.json'), 'utf8')) as { title?: string; lastPrompt?: string; lastTurnReason?: string };
+  await withWebServer(spec, entry, work, env, async (post) => {
+    const { id } = await post('/api/v1/sessions', { metadata: { cwd: workspace } }) as { readonly id: string };
+    await post(`/api/v1/sessions/${id}/prompts`, { content: [{ type: 'text', text: RELEASED_PROMPT }], model: config.defaultModel });
+    const session = { workspaceKey: await onlyEntry(join(work.dataDir, 'sessions'), (name) => name.startsWith('wd_')), id };
+    await until(`${spec} completes the turn`, async () => (await stateOf(session)).lastTurnReason !== undefined);
+    await post(`/api/v1/sessions/${id}/profile`, { title: RELEASED_PROMPT });
+    written = session;
+  });
+  if (written === undefined) throw new Error(`${spec} wrote no session`);
+  model.verify();
+  const state = await stateOf(written);
+  if (state.lastTurnReason !== 'completed') throw new Error(`${spec} ended the turn with ${String(state.lastTurnReason)}`);
+  if (state.title !== RELEASED_PROMPT || state.lastPrompt !== RELEASED_PROMPT) throw new Error(`${spec} did not persist the session title and last prompt`);
+  return { session: written, workspace };
+}
+
+function lastBashTaskId(request: ModelRequest): string {
+  const texts = request.texts('tool').toReversed();
+  for (const text of texts) {
+    const match = /task_id:\s*(bash-[a-z0-9]+)/i.exec(text) ?? /\b(bash-[a-z0-9]{6,})\b/.exec(text);
+    if (match !== null) return match[1]!;
+  }
+  throw new Error('Could not find any Bash task id in tool results of this request');
+}
+
+function lastCronId(request: ModelRequest): string {
+  for (const text of request.texts('tool').toReversed()) {
+    const match = /^id:\s*([a-zA-Z0-9_-]+)/m.exec(text);
+    if (match !== null) return match[1]!;
+  }
+  throw new Error('Could not find a cron job id in tool results of this request');
+}
+
+async function autoAnswerPending(server: KapProcess, sessionId: string, interaction: { readonly interaction_id: string; readonly kind: string; readonly request: Readonly<Record<string, unknown>> }): Promise<void> {
+  if (interaction.kind === 'approval') {
+    await server.answer(sessionId, interaction.interaction_id, { kind: 'approval', decision: 'approved' });
+    return;
+  }
+  const questions = (interaction.request as { readonly questions: readonly { readonly id: string; readonly options: readonly { readonly id: string }[] }[] }).questions;
+  const answers = Object.fromEntries(questions.map((question) => [question.id, { kind: 'single', option_id: question.options[0]!.id }]));
+  await server.answer(sessionId, interaction.interaction_id, { kind: 'question', answers });
+}
+
+export async function writeToolInteractiveSession({ spec, entry, work, model, env }: ReleasedWriterOptions): Promise<{ session: CapturedSession; workspace: string }> {
+  const workspace = join(work.root, RELEASED_WORKSPACE);
+  await prepareReleasedWriter(work, model, workspace);
+  await writeKimiConfig(work.dataDir, {
+    ...fakeModelConfig(model, { type: 'openai', capabilities: ['tool_use', 'image_in'] }),
+    defaultPermissionMode: 'yolo',
+  });
+  await writeFile(join(workspace, 'pixel.png'), solidPng(1, 1, [30, 30, 200, 255]));
+  const skillDir = join(workspace, '.agents', 'skills', 'compat-skill');
+  await mkdir(skillDir, { recursive: true });
+  await writeFile(join(skillDir, 'SKILL.md'), '---\nname: compat-skill\ndescription: Compatibility smoke skill.\n---\n\nCompatibility skill body.\n');
+
+  const localHttp = await startHttpFixture((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end('<html><body><article><h1>Compat Fixture Page</h1><p>Local loopback document body.</p></article></body></html>');
+  });
+  const localUrl = `${localHttp.origin}/doc`;
+
+  const subagentPrompt = 'Summarise notes.txt.';
+  model.lane('main').unscripted({ reply: say('Background notification handled.') });
+  model.route('compat-subagent', (request) => request.firstUserText === subagentPrompt || request.firstUserText.includes(subagentPrompt)).script(say('Subagent summary of notes.')).unscripted({ reply: say('Subagent fallback summary.') });
+
+  const server = await KapProcess.start({ home: work, command: { entry }, env: { ...writerEnv(work), KIMI_CODE_EXPERIMENTAL_WAIT_FOR: '1', ...env } });
+  let id = '';
+  try {
+    const session = await server.createSession({ cwd: workspace, title: TOOL_INTERACTIVE_FIRST_PROMPT });
+    id = session.id;
+    const waitOk = async (label: string): Promise<void> => {
+      const settled = await server.waitIdle(id, { onInteraction: (interaction) => autoAnswerPending(server, id, interaction) });
+      if (settled.last_turn_outcome !== 'completed') throw new Error(`${spec} did not complete ${label}: ${String(settled.last_turn_outcome)}`);
+    };
+
+    model.script(
+      call('Bash', { command: 'sleep 30', run_in_background: true, disable_timeout: true, description: 'long task to stop' }),
+      (request: ModelRequest) => taskStop(lastBashTaskId(request)),
+      call('Bash', { command: 'printf "legacy-task-payload-4242\\n"', run_in_background: true, disable_timeout: true, description: 'release smoke task' }),
+      (request: ModelRequest) => call('WaitFor', { timeout: 30, task_id: lastBashTaskId(request) }),
+      (request: ModelRequest) => taskOutput(lastBashTaskId(request)),
+      call('TaskList', {}),
+      say(TOOL_INTERACTIVE_FIRST_ANSWER),
+    );
+    await server.prompt(id, TOOL_INTERACTIVE_FIRST_PROMPT);
+    await waitOk('the background task turn');
+
+    model.script(
+      bash({ command: 'echo approved-in-manual', timeout: 30 }),
+      say(TOOL_INTERACTIVE_APPROVAL_ANSWER),
+    );
+    await server.prompt(id, TOOL_INTERACTIVE_APPROVAL_PROMPT, { permissionMode: 'manual' });
+    await waitOk('the manually approved command turn');
+
+    model.script(
+      write({ path: 'notes.txt', content: 'alpha line\nbeta line\n' }),
+      read('notes.txt'),
+      edit({ path: 'notes.txt', old_string: 'alpha line', new_string: 'edited alpha' }),
+      grep('beta'),
+      glob('*.txt'),
+      todoList([{ title: 'Update notes', status: 'done' }, { title: 'Verify workspace', status: 'in_progress' }]),
+      skill('compat-skill'),
+      call('CronCreate', { cron: '0 9 * * *', prompt: 'compat cron check', recurring: true }),
+      (request: ModelRequest) => call('CronDelete', { id: lastCronId(request) }),
+      say(TOOL_INTERACTIVE_MID_ANSWER),
+    );
+    await server.prompt(id, TOOL_INTERACTIVE_MID_PROMPT);
+    await waitOk('the workspace and skill turn');
+
+    await server.rest.post(`/api/v1/sessions/${id}/profile`, { agent_config: { plan_mode: true } });
+    model.script(
+      writePlan('Inspect notes.txt and report the findings.'),
+      exitPlanMode(),
+      say(TOOL_INTERACTIVE_PLAN_ANSWER),
+    );
+    await server.prompt(id, TOOL_INTERACTIVE_PLAN_PROMPT);
+    await waitOk('the plan review turn');
+    await server.rest.post(`/api/v1/sessions/${id}/profile`, { agent_config: { plan_mode: false, permission_mode: 'yolo' } });
+
+    model.script(
+      call('ReadMediaFile', { path: 'pixel.png', full_resolution: true }),
+      call('Bash', { command: 'ls', timeout: 45, disable_timeout: false }),
+      call('FetchURL', { url: localUrl }),
+      agent({ prompt: subagentPrompt, description: 'Summarise notes' }),
+      askUserQuestion({ questions: [{ question: 'Which colour label?', header: 'label', options: [{ label: 'Blue' }, { label: 'Green' }] }] }),
+      call('GetGoal', {}),
+      say(TOOL_INTERACTIVE_LAST_ANSWER),
+    );
+    await server.prompt(id, TOOL_INTERACTIVE_LAST_PROMPT);
+    await waitOk('the final media and workspace turn');
+
+    await server.rest.post(`/api/v1/sessions/${id}/profile`, { title: TOOL_INTERACTIVE_FIRST_PROMPT });
+  } finally {
+    await server.close();
+    await localHttp.close();
+  }
+  model.verify();
+
+  const sessions = join(work.dataDir, 'sessions');
+  const workspaceKey = await onlyEntry(sessions, (name) => name.startsWith('wd_'));
+  const sessionDir = await onlyEntry(join(sessions, workspaceKey), (name) => name.startsWith('session_'));
+  if (sessionDir !== id) throw new Error(`${spec} wrote session ${sessionDir} instead of KAP session ${id}`);
+  return { session: { workspaceKey, id }, workspace };
+}
+
+export async function writeRichSession({ spec, entry, work, model, env }: ReleasedWriterOptions): Promise<{ session: CapturedSession; workspace: string }> {
+  const workspace = join(work.root, RELEASED_WORKSPACE);
+  await prepareReleasedWriter(work, model, workspace);
+  scriptRichSession(model);
   await writeFile(join(workspace, 'a.log'), `${Array.from({ length: 20 }, (_, index) => `line ${index}`).join('\n')}\n`);
 
   const sessions = join(work.dataDir, 'sessions');

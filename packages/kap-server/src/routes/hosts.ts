@@ -3,7 +3,6 @@ import {
   IBootstrapService,
   IConfigService,
   IHostFileSystem,
-  hostIdSchema,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
 import { z } from 'zod';
@@ -12,6 +11,13 @@ import { errEnvelope, okEnvelope } from '../envelope';
 import { defineRoute } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import { hostSnapshotSchema } from '../protocol/events-zod';
+import { hostIdSchema } from '../protocol/primitives';
+import {
+  hostIdBodySchema,
+  hostTestResultSchema,
+  listHostsResponseSchema,
+  sshConfigHostsResponseSchema,
+} from '../protocol/rest-hosts';
 import { hostSnapshots, toHostSnapshot, type HostBridgeManager } from '../services/hosts/hostBridgeManager';
 import { hostWireSchema } from '../services/hosts/hostsConfig';
 import { providerCopyResultSchema } from '../services/hosts/hostProviders';
@@ -24,14 +30,6 @@ interface HostsRouteHost {
   put(path: string, options: { preHandler: unknown[]; schema?: Record<string, unknown> }, handler: never): unknown;
   delete(path: string, options: { preHandler: unknown[]; schema?: Record<string, unknown> }, handler: never): unknown;
 }
-
-const hostIdBodySchema = z.object({ id: z.string() });
-const testResultSchema = z.object({
-  connected: z.boolean(),
-  remote_version: z.string().optional(),
-  connect_error: z.string().optional(),
-  connect_failure: z.string().optional(),
-});
 
 export function registerHostsRoutes(app: HostsRouteHost, core: Scope, manager: HostBridgeManager): void {
   const config = core.accessor.get(IConfigService);
@@ -48,7 +46,7 @@ export function registerHostsRoutes(app: HostsRouteHost, core: Scope, manager: H
     {
       method: 'GET',
       path: '/hosts',
-      success: { data: z.object({ hosts: z.array(hostSnapshotSchema) }) },
+      success: { data: listHostsResponseSchema },
       description: 'List configured SSH hosts and their connection status',
       tags: ['hosts'],
     },
@@ -63,18 +61,7 @@ export function registerHostsRoutes(app: HostsRouteHost, core: Scope, manager: H
       method: 'GET',
       path: '/hosts::ssh-hosts',
       success: {
-        data: z.object({
-          config_path: z.string(),
-          exists: z.boolean(),
-          hosts: z.array(
-            z.object({
-              alias: z.string(),
-              host_name: z.string().optional(),
-              user: z.string().optional(),
-              port: z.number().optional(),
-            }),
-          ),
-        }),
+        data: sshConfigHostsResponseSchema,
       },
       description: 'List concrete Host aliases declared in the local ~/.ssh/config',
       tags: ['hosts'],
@@ -105,7 +92,7 @@ export function registerHostsRoutes(app: HostsRouteHost, core: Scope, manager: H
       method: 'POST',
       path: '/hosts::test',
       body: hostWireSchema,
-      success: { data: testResultSchema },
+      success: { data: hostTestResultSchema },
       errors: { [ErrorCode.VALIDATION_FAILED]: {} },
       description: 'Check SSH connectivity and the remote kimi version without starting a server',
       tags: ['hosts'],

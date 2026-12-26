@@ -88,6 +88,7 @@ export interface AppLaunchedEvent {
 export interface StartupTimingEvent {
   phase: 'main_ready' | 'window_shown' | 'renderer_loaded' | 'renderer_ready' | 'ui_mounted' | 'ui_ready';
   duration_ms: number;
+  engine_process?: 'inline' | 'utility';
 }
 
 export interface RendererCrashedEvent {
@@ -107,6 +108,16 @@ export interface StartupConnectResultEvent {
   failure_phase?: 'spawn' | 'port' | 'handshake' | 'auth' | 'timeout';
   retry_count?: number;
   error_class?: string;
+  engine_process?: 'inline' | 'utility';
+}
+
+export interface EngineProcessExitEvent {
+  reason: string;
+  exit_code: number;
+  uptime_ms: number;
+  restart_count: number;
+  will_restart: boolean;
+  working_set_bytes?: number;
 }
 
 export type StartupFailureScreenShownEvent = Record<string, never>;
@@ -153,7 +164,7 @@ export interface MenuActionEvent {
 }
 
 export interface TrayActionEvent {
-  action: 'open-session' | 'show-window' | 'quit' | 'export-diagnostics' | 'open-logs-folder';
+  action: 'open-session' | 'new-chat' | 'show-window' | 'reload-window' | 'quit' | 'force-quit' | 'export-diagnostics' | 'open-logs-folder';
   pending_count?: number;
 }
 
@@ -205,6 +216,7 @@ export interface SystemMetricsEvent {
   renderer_process_count: number;
   renderer_working_set_bytes?: number;
   gpu_working_set_bytes?: number;
+  engine_working_set_bytes?: number;
   other_working_set_bytes?: number;
   renderer_cpu_seconds?: number;
   gpu_cpu_seconds?: number;
@@ -216,6 +228,11 @@ export interface SystemMetricsEvent {
   renderer_js_heap_limit_bytes?: number;
   window_count: number;
   session_count?: number;
+  engine_process?: 'inline' | 'utility';
+  main_event_loop_delay_p99_ms?: number;
+  main_event_loop_delay_max_ms?: number;
+  engine_event_loop_delay_p99_ms?: number;
+  engine_event_loop_delay_max_ms?: number;
 }
 
 export type BrowserOperationErrorCode =
@@ -254,6 +271,7 @@ export interface DesktopEventPayloads {
   app_launched: AppLaunchedEvent;
   startup_timing: StartupTimingEvent;
   startup_connect_result: StartupConnectResultEvent;
+  engine_process_exit: EngineProcessExitEvent;
   startup_failure_screen_shown: StartupFailureScreenShownEvent;
   startup_web_assets_wait: StartupWebAssetsWaitEvent;
   app_crashed: AppCrashedEvent;
@@ -268,6 +286,7 @@ export interface DesktopEventPayloads {
   cli_session_import_notice_action: RendererEventPayloads['cli_session_import_notice_action'];
   cli_session_import_dialog_opened: RendererEventPayloads['cli_session_import_dialog_opened'];
   cli_session_import_completed: RendererEventPayloads['cli_session_import_completed'];
+  desktop_announcement: RendererEventPayloads['desktop_announcement'];
   forced_upgrade_prompt_shown: RendererEventPayloads['forced_upgrade_prompt_shown'];
   forced_upgrade_action: RendererEventPayloads['forced_upgrade_action'];
   forced_upgrade_state_changed: RendererEventPayloads['forced_upgrade_state_changed'];
@@ -331,6 +350,19 @@ export interface DesktopEventPayloads {
   webbridge_connect_result: RendererEventPayloads['webbridge_connect_result'];
   cu_permission_click: RendererEventPayloads['cu_permission_click'];
   cu_permission_result: RendererEventPayloads['cu_permission_result'];
+  extension_manage_viewed: RendererEventPayloads['extension_manage_viewed'];
+  extension_manage_tab_switched: RendererEventPayloads['extension_manage_tab_switched'];
+  extension_manage_scope_filtered: RendererEventPayloads['extension_manage_scope_filtered'];
+  extension_manage_detail_viewed: RendererEventPayloads['extension_manage_detail_viewed'];
+  plugin_install_gate_view: RendererEventPayloads['plugin_install_gate_view'];
+  plugin_install_gate_click: RendererEventPayloads['plugin_install_gate_click'];
+  plugin_install_finished: RendererEventPayloads['plugin_install_finished'];
+  plugin_update_finished: RendererEventPayloads['plugin_update_finished'];
+  extension_manage_custom_add_view: RendererEventPayloads['extension_manage_custom_add_view'];
+  extension_manage_custom_add_submit: RendererEventPayloads['extension_manage_custom_add_submit'];
+  extension_manage_custom_add_finished: RendererEventPayloads['extension_manage_custom_add_finished'];
+  extension_manage_oauth_finished: RendererEventPayloads['extension_manage_oauth_finished'];
+  extension_manage_item_action: RendererEventPayloads['extension_manage_item_action'];
   feedback_submit_result: RendererEventPayloads['feedback_submit_result'];
   feedback_attachment_upload: RendererEventPayloads['feedback_attachment_upload'];
   global_feedback_dialog: RendererEventPayloads['global_feedback_dialog'];

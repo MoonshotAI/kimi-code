@@ -1,12 +1,13 @@
-import type { KimiRegion } from '@moonshot-ai/kimi-code-oauth';
+import type { KimiRegion } from '#/features/serviceRegion/profile';
 
-import type { IPluginService } from '#/app/plugin/plugin';
-import type { IPluginMarketplaceService } from '#/app/plugin/marketplaceService';
+import type { IPluginService } from '#/features/plugin/app/plugin';
+import type { IPluginMarketplaceService } from '#/features/plugin/app/marketplaceService';
 import type { IHostProcessService } from '#/os/interface/hostProcess';
 
 export interface CapabilityEntryContext {
   readonly platform: NodeJS.Platform;
   readonly arch: string;
+  readonly osRelease?: string;
   readonly kimiHomeDir: string;
   readonly userHomeDir: string;
   readonly plugins: IPluginService;

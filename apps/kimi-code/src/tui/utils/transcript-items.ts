@@ -24,6 +24,7 @@ import type { ToolCallBlockData, ToolResultBlockData } from '#/tui/types';
 import { MCP_AUTHENTICATE_TOOL_SUFFIX } from '#/tui/constant/mcp';
 import { FOREGROUND_BASH_HINT_DELAY_MS } from '#/tui/constant/rendering';
 import { STREAMING_ARGS_PREVIEW_MAX_CHARS, UNNAMED_TOOL_CALL_NAME } from '#/tui/constant/streaming';
+import { isDetachableForegroundToolCall } from '#/tui/utils/foreground-task';
 import { decodeMcpToolName } from '#/tui/utils/mcp-tool-name';
 import { isToolCallId, type ToolCallId } from '#/tui/utils/turn-timeline';
 import { isReadonlyBash } from '#/utils/readonly-bash';
@@ -63,11 +64,19 @@ export type FoldTraits =
   | { readonly kind: 'command'; readonly argsComplete: boolean; readonly readonly: boolean }
   | { readonly kind: 'unnamed' };
 
+export interface SubjectRange {
+  readonly start: number;
+  readonly end: number;
+}
+
 export interface ItemLabel {
   readonly verb: string;
   readonly rowVerb: string;
   readonly subject?: string;
+  readonly target?: SubjectRange;
 }
+
+const NO_TARGET: SubjectRange = { start: 0, end: 0 };
 
 export type ItemStat =
   | { readonly kind: 'diff'; readonly added: number; readonly removed: number }
@@ -193,35 +202,23 @@ export function foregroundBashHintAt(
     const toolCall = child.toolCallView;
     if (
       toolCall.name !== 'Bash' ||
-      toolCall.args['run_in_background'] === true ||
-      toolCall.truncated === true ||
+      !isDetachableForegroundToolCall(toolCall) ||
       child.toolResultView !== undefined ||
       !isFolded(child)
     ) {
       continue;
     }
-    const hintAt = child.startedAtMs + FOREGROUND_BASH_HINT_DELAY_MS;
+    const startedAtMs = child.foregroundTaskStartedAtMs;
+    if (startedAtMs === undefined) continue;
+    const hintAt = startedAtMs + FOREGROUND_BASH_HINT_DELAY_MS;
     earliest = earliest === undefined ? hintAt : Math.min(earliest, hintAt);
   }
   return earliest;
 }
 
 export function transcriptProjectionVersion(component: Component): number {
-  if (
-    component instanceof ThinkingComponent ||
-    component instanceof ToolCallComponent ||
-    component instanceof AssistantMessageComponent
-  ) {
-    return component.transcriptProjectionVersion;
-  }
-  if (
-    component instanceof ReadGroupComponent ||
-    component instanceof AgentGroupComponent ||
-    component instanceof AgentSwarmProgressComponent
-  ) {
-    return component.transcriptProjectionVersion;
-  }
-  return 0;
+  const version = (component as { readonly transcriptProjectionVersion?: unknown }).transcriptProjectionVersion;
+  return typeof version === 'number' ? version : 0;
 }
 
 function transparent(component: Component, sourceIndex: number): TransparentTranscriptItem {
@@ -513,7 +510,14 @@ function toolLabel(component: ToolCallComponent): ItemLabel {
   const { name, args } = component.toolCallView;
   const path = nonEmpty(component.getReadSnapshot().filePath);
   const argument = (key: string): string | undefined => nonEmpty(args[key]);
-  const label = (verb: string, subject?: string): ItemLabel => ({ verb, rowVerb: verb, subject });
+  const label = (verb: string, subject?: string, target?: SubjectRange): ItemLabel => ({
+    verb,
+    rowVerb: verb,
+    subject,
+    target,
+  });
+  const framed = (verb: string, before: string, value: string, after = ''): ItemLabel =>
+    label(verb, `${before}${value}${after}`, { start: before.length, end: before.length + value.length });
   const taskId = argument('task_id');
   switch (name) {
     case 'Read': return label('Read', path);
@@ -521,7 +525,7 @@ function toolLabel(component: ToolCallComponent): ItemLabel {
     case 'Grep': {
       const pattern = argument('pattern');
       if (pattern === undefined) return label('Search');
-      return label('Search', `"${pattern}"${path === undefined ? '' : ` in ${path}`}`);
+      return framed('Search', '"', pattern, `"${path === undefined ? '' : ` in ${path}`}`);
     }
     case 'Glob': return label('Find', argument('pattern'));
     case 'Bash': return { verb: '$', rowVerb: 'Bash', subject: argument('command') };
@@ -529,20 +533,20 @@ function toolLabel(component: ToolCallComponent): ItemLabel {
     case 'Write': return label('Write', path);
     case 'TodoList': {
       const title = activeTodoTitle(args['todos']);
-      return label('Update todos', title === undefined ? undefined : `· ${title}`);
+      return title === undefined ? label('Update todos') : framed('Update todos', '· ', title);
     }
     case 'Skill': return label('Load skill', argument('skill'));
     case 'WebSearch': {
       const query = argument('query');
-      return label('Search web', query === undefined ? undefined : `"${query}"`);
+      return query === undefined ? label('Search web') : framed('Search web', '"', query, '"');
     }
     case 'FetchURL': return label('Fetch', nonEmpty(argument('url')?.replace(/^[a-z][a-z\d+.-]*:\/\//i, '')));
-    case 'WaitFor': return label('Wait for', taskId ?? 'any task');
-    case 'TaskOutput': return label('Read output', taskId === undefined ? undefined : `of ${taskId}`);
+    case 'WaitFor': return taskId === undefined ? label('Wait for', 'any task', NO_TARGET) : label('Wait for', taskId);
+    case 'TaskOutput': return taskId === undefined ? label('Read output') : framed('Read output', 'of ', taskId);
     case 'TaskList': return label('List tasks');
     default: {
       const decoded = decodeMcpToolName(name);
-      if (decoded !== null) return label(`${decoded.serverName}:`, decoded.toolName);
+      if (decoded !== null) return label(`${decoded.serverName}:`, decoded.toolName, NO_TARGET);
       return label(name, nonEmpty(extractKeyArgumentDetail(name, args)?.text));
     }
   }

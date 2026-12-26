@@ -108,10 +108,10 @@ describe('permissionResponseToApprovalResponse', () => {
     ).toEqual({ decision: 'rejected' });
   });
 
-  it('maps an unknown optionId to rejected (defensive)', () => {
+  it('fails closed without attributing an unknown option to the user', () => {
     expect(
       permissionResponseToApprovalResponse(makeRequest(commandDisplay), selected('mystery')),
-    ).toEqual({ decision: 'rejected' });
+    ).toEqual({ decision: 'error', error: 'invalid_option' });
   });
 
   it('maps the legacy Python kimi-cli optionIds like their canonical counterparts', () => {
@@ -195,12 +195,50 @@ describe('buildPermissionToolCallUpdate', () => {
     expect(update.locations).toEqual([{ path }]);
   });
 
+  it('shows the arguments of a tool that has no display of its own', () => {
+    const args = { title: 'Ship it', body: 'All of it' };
+    const update = buildPermissionToolCallUpdate({
+      ...makeRequest({ kind: 'generic', summary: 'Approve mcp__docs__save', detail: args }, 1),
+      toolName: 'mcp__docs__save',
+    });
+
+    expect(update.rawInput).toEqual(args);
+    expect(update.content?.[0]).toEqual({ type: 'content', content: { type: 'text', text: JSON.stringify(args, undefined, 2) } });
+  });
+
+  it('keeps the call of a sub agent apart from a call of the main agent with the same ids', () => {
+    const ofMain = buildPermissionToolCallUpdate({ ...makeRequest(commandDisplay, 1), agentId: 'main' });
+    const ofSubagent = buildPermissionToolCallUpdate({ ...makeRequest(commandDisplay, 1), agentId: 'agent-0' }, 'Audit');
+
+    expect(ofSubagent.toolCallId).not.toBe(ofMain.toolCallId);
+  });
+
   it('always appends an action-summary content entry', () => {
     const update = buildPermissionToolCallUpdate(makeRequest(commandDisplay, 1));
     const last = update.content?.at(-1);
     expect(last).toMatchObject({
       type: 'content',
       content: { type: 'text', text: 'Requesting approval to run `echo hi`' },
+    });
+  });
+
+  it.each([
+    {
+      approvalDetail: { outcome: 'escalated', risk: 'medium', reason: 'Clean scope was not specified.' },
+      expected: 'Clean scope was not specified.\n\nRequesting approval to run `echo hi`',
+    },
+    {
+      approvalDetail: { outcome: 'failed', reason: 'HTTP 401' },
+      expected: "Tool approval review couldn't finish: HTTP 401\n\nRequesting approval to run `echo hi`",
+    },
+  ] as const)('includes Auto Review $approvalDetail.outcome details in the approval prompt', ({ approvalDetail, expected }) => {
+    const update = buildPermissionToolCallUpdate({
+      ...makeRequest(commandDisplay, 1),
+      approvalDetail,
+    });
+    expect(update.content?.at(-1)).toMatchObject({
+      type: 'content',
+      content: { type: 'text', text: expected },
     });
   });
 });

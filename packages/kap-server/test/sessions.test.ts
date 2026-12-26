@@ -6,11 +6,16 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as slowDisk } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
 import { inflateRawSync } from 'node:zlib';
 import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/agent/media/sessionMediaStore';
-import { mcpResultToExecutableOutput } from '@moonshot-ai/agent-core-v2/agent/mcp/output';
+import { mcpResultToToolResultData } from '@moonshot-ai/agent-core-v2/features/mcp/agent/output';
 import { renderToolResultForModel } from '@moonshot-ai/agent-core-v2/agent/contextMemory/toolResultRender';
 import { IReadTool, ReadInputSchema, type ReadInput } from '@moonshot-ai/agent-core-v2/agent/tools/os/read/read';
+import { runStepStarting } from '@moonshot-ai/core/hook/loop/run';
+import type { LoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
+import type { Message as LoopMessage } from '@moonshot-ai/core/llm/message';
+import { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
 
 import { bashPathOf, createGitWorktree, deferred, FAKE_MCP_SERVER, fakeMcpServer, removeDirectory, slashPathOf, until } from '@moonshot-ai/testkit/fixtures';
 import type { KapFrame, KapHarness, KapItem } from '@moonshot-ai/testkit/kap';
@@ -59,6 +64,7 @@ import {
   IFileSystemStorageService,
   ISessionActivityView,
   ISessionContext,
+  ISessionExportService,
   ISessionIndex,
   ISessionIndexMirror,
   ISessionManager,
@@ -81,6 +87,10 @@ import {
   type ScopeSeed,
 } from '@moonshot-ai/agent-core-v2';
 import { ISessionLockService } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
+import { ISessionTakeoverService } from '@moonshot-ai/agent-core-v2/app/sessionTakeover/sessionTakeover';
+import { SessionLockService } from '@moonshot-ai/agent-core-v2/persistence/backends/node-fs/sessionLockService';
+import { IAtomicDocumentStore } from '@moonshot-ai/agent-core-v2/persistence/interface/atomicDocumentStore';
+import { drainSessionMetadataWrites } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetadataService';
 import { IHostProcessService, type IHostProcess } from '@moonshot-ai/agent-core-v2/os/interface/hostProcess';
 import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
 import { TurnEnded, TurnPrompt, TurnSteer } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
@@ -90,14 +100,16 @@ import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/h
 import type { ConversationItem, ConversationTurnsPage } from '../src/protocol/conversation';
 import { REMOTE_CONTROL_ACCESS_HEADER } from '@moonshot-ai/remote-control';
 import { EnvironmentSetBinding } from '@moonshot-ai/agent-core-v2/agent/environmentBinding/environmentBindingOps';
-import { sessionWarningsResponseSchema } from '@moonshot-ai/agent-core-v2/app/sessionLegacy/sessionProtocol';
+import { sessionWarningsResponseSchema } from '../src/protocol/session-profile';
 import { encodeWorkDirKey } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { ConversationFeed } from '../src/services/conversation/conversationFeed';
 
 import { type RunningServer, startServer } from '../src/start';
 import { creationMainAgentBinding } from '../src/routes/sessionAgentConfig';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
-import { authHeaders } from './helpers/auth';
+import { authHeaders, bearerToken } from './helpers/auth';
+import { WS_BEARER_PROTOCOL_PREFIX } from '../src/transport/ws/bearerProtocol';
+import { WebSocket } from 'ws';
 import { PRODUCT_DEFAULT_READ_MODEL, settleSessionIndexReadModel } from './helpers/readModel';
 import { ensureMainAgent } from '../src/transport/mainAgent';
 import { readAgentState, readContextState, readGoalState } from '../src/transport/ws/v1/agentState';
@@ -155,6 +167,25 @@ function git(cwd: string, ...args: string[]): void {
   execFileSync('git', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
+async function executeReadTool(
+  reader: IReadTool,
+  args: ReadInput,
+  toolCallId: string,
+): Promise<{ readonly output: string; readonly note?: string }> {
+  const executor = new ToolExecutor([reader]);
+  const handler = executor.execute(
+    { type: 'function', id: toolCallId, name: reader.name, arguments: JSON.stringify(args) },
+    { origin: 'loop', turnId: 1 },
+  );
+  const result = await handler.wait();
+  if (result.outcome.type !== 'success') {
+    throw new Error(`Read failed: ${JSON.stringify(result.outcome)}`);
+  }
+  const output = result.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
+  const note = handler.fields()['note'];
+  return { output, ...(typeof note === 'string' ? { note } : {}) };
+}
+
 describe('server-v2 /api/v1/sessions', () => {
   let server: RunningServer | undefined;
   let baselineServer: RunningServer | undefined;
@@ -169,7 +200,6 @@ describe('server-v2 /api/v1/sessions', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     baselineServer = server;
     base = `http://127.0.0.1:${server.port}`;
@@ -213,7 +243,6 @@ describe('server-v2 /api/v1/sessions', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
   }
@@ -269,7 +298,6 @@ describe('server-v2 /api/v1/sessions', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
   }
@@ -362,12 +390,36 @@ describe('server-v2 /api/v1/sessions', () => {
     await expect.poll(() => listExportTempDirs(id)).toEqual([]);
   });
 
-  it('returns the JSON session-not-found envelope instead of a ZIP', async () => {
+  it('returns the JSON session-not-found envelope with HTTP 404 instead of a ZIP', async () => {
     const id = 'sess_missing_export';
+    const res = await fetch(`${base}/api/v1/sessions/${id}/export`, {
+      method: 'POST',
+      headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
+      body: '{}',
+    } as never);
+
+    expect(res.status).toBe(404);
+    expect(res.headers.get('content-type')).toMatch(/^application\/json/);
+    expect(await res.json()).toMatchObject({
+      code: 40401,
+      data: null,
+      request_id: expect.any(String),
+    });
+    await expect.poll(() => listExportTempDirs(id)).toEqual([]);
+  });
+
+  it('returns the JSON internal-error envelope with HTTP 500 when the export fails', async () => {
+    const created = await postJson<SessionWire>('/api/v1/sessions', {
+      metadata: { cwd: home as string },
+    });
+    const id = created.body.data.id;
+    const exportService = (server as RunningServer).core.accessor.get(ISessionExportService);
+    vi.spyOn(exportService, 'export').mockRejectedValueOnce(new Error('disk unavailable'));
+
     const { status, body } = await postJson<null>(`/api/v1/sessions/${id}/export`, {});
 
-    expect(status).toBe(200);
-    expect(body.code).toBe(40401);
+    expect(status).toBe(500);
+    expect(body).toMatchObject({ code: 50001, msg: 'disk unavailable', data: null });
     await expect.poll(() => listExportTempDirs(id)).toEqual([]);
   });
 
@@ -409,7 +461,7 @@ describe('server-v2 /api/v1/sessions', () => {
       { web_log: '你'.repeat(87_382) },
     );
 
-    expect(status).toBe(200);
+    expect(status).toBe(400);
     expect(body.code).toBe(40001);
     expect(body.details?.[0]?.path).toBe('web_log');
   });
@@ -548,7 +600,7 @@ describe('server-v2 /api/v1/sessions', () => {
       { cwd: '/projects/b', metadata: { cwd: '/projects/a' } },
       'cwd (/projects/b) must equal metadata.cwd (/projects/a)',
     ],
-  ])('rejects create when %s disagrees with the other workspace root field (40001)', async (path, request, message) => {
+  ])('rejects create when %s disagrees with the other workspace root field in %j (40001)', async (path, request, message) => {
     const { body } = await postJson<null>('/api/v1/sessions', request);
     expect(body.code).toBe(40001);
     expect(body.details?.[0]).toEqual({ path, message });
@@ -1513,8 +1565,12 @@ describe('server-v2 /api/v1/sessions', () => {
       getManagedUserInfo: async () => ({ kind: 'error', message: 'unused' }),
       listManagedWorkspaces: async () => ({ kind: 'error', message: 'unused' }),
       switchManagedWorkspace: async () => ({ kind: 'error', message: 'unused' }),
+      listQuotaResetCards: async () => ({ kind: 'error', message: 'unused' }),
+      getQuotaResetCardEligibility: async () => ({ kind: 'error', message: 'unused' }),
+      useQuotaResetCard: async () => ({ kind: 'error', message: 'unused' }),
       resolveTokenProvider: () => ({ getAccessToken: async () => 'test-token' }),
       getCachedAccessToken: async () => 'test-token',
+      resolveIdentity: async () => null,
       getRegion: () => 'mainland-cn',
       getRegionAsync: async () => 'mainland-cn',
     };
@@ -2071,26 +2127,102 @@ describe('server-v2 /api/v1/sessions', () => {
     }
   });
 
-  it('takes over the session lock via :takeover', async () => {
+  it('takes over the session lock via negotiated :takeover action', async () => {
     const created = await postJson<SessionWire>('/api/v1/sessions', {
       metadata: { cwd: home as string },
     });
     const id = created.body.data.id;
-    const takeover = vi.spyOn(
-      (server as RunningServer).core.accessor.get(ISessionLockService),
-      'takeover',
-    );
+    const takeover = vi
+      .spyOn((server as RunningServer).core.accessor.get(ISessionTakeoverService), 'takeover')
+      .mockResolvedValueOnce({ status: 'accepted', sessionId: id })
+      .mockResolvedValueOnce({ status: 'declined', sessionId: id, reason: 'busy' });
     try {
-      const taken = await postJson<{ taken_over: boolean }>(`/api/v1/sessions/${id}:takeover`);
+      const taken = await postJson<{ taken_over: boolean; status: string }>(`/api/v1/sessions/${id}:takeover`);
       expect(taken.body.code).toBe(0);
-      expect(taken.body.data).toEqual({ taken_over: true });
-      expect(takeover).toHaveBeenCalledWith(id);
+      expect(taken.body.data).toEqual({ taken_over: true, status: 'accepted' });
+      expect(takeover).toHaveBeenCalledTimes(1);
+      expect(takeover.mock.calls[0]?.[0]).toBe(id);
+
+      const declined = await postJson<{
+        taken_over: boolean;
+        status: string;
+        reason?: string;
+      }>(`/api/v1/sessions/${id}:takeover`, { mode: 'graceful' });
+      expect(declined.body.code).toBe(0);
+      expect(declined.body.data).toMatchObject({ taken_over: false, status: 'declined', reason: 'busy' });
 
       const missing = await postJson<null>('/api/v1/sessions/sess_missing_takeover:takeover');
       expect(missing.body.code).toBe(40401);
-      expect(takeover).toHaveBeenCalledTimes(1);
+      expect(takeover).toHaveBeenCalledTimes(2);
     } finally {
       takeover.mockRestore();
+    }
+  });
+
+  it('passes kill_background mode and request_id through HTTP :takeover route without stripping', async () => {
+    const created = await postJson<SessionWire>('/api/v1/sessions', {
+      metadata: { cwd: home as string },
+    });
+    const id = created.body.data.id;
+    const takeover = vi
+      .spyOn((server as RunningServer).core.accessor.get(ISessionTakeoverService), 'takeover')
+      .mockResolvedValueOnce({ status: 'accepted', sessionId: id });
+    try {
+      const taken = await postJson<{ taken_over: boolean; status: string }>(`/api/v1/sessions/${id}:takeover`, {
+        mode: 'kill_background',
+        request_id: 'req-kill-bg-1',
+      });
+      expect(taken.body.code).toBe(0);
+      expect(taken.body.data).toEqual({ taken_over: true, status: 'accepted' });
+      expect(takeover).toHaveBeenCalledTimes(1);
+      expect(takeover.mock.calls[0]?.[0]).toBe(id);
+      expect(takeover.mock.calls[0]?.[1]).toMatchObject({ mode: 'kill_background', requestId: 'req-kill-bg-1' });
+    } finally {
+      takeover.mockRestore();
+    }
+  });
+
+  it('returns session_access without resuming, reports external holder without token, and strips token in HTTP 40931', async () => {
+    const created = await postJson<SessionWire>('/api/v1/sessions', {
+      metadata: { cwd: home as string },
+    });
+    const id = created.body.data.id;
+    const core = (server as RunningServer).core;
+    await core.accessor.get(ISessionManager).close(id);
+    expect(getLiveSessionById(core.accessor, id)).toBeUndefined();
+
+    type SessionWithAccess = SessionWire & { session_access?: { writable: boolean; holder?: { client_identity?: string } } };
+    const freeGet = await getJson<SessionWithAccess>(`/api/v1/sessions/${id}`);
+    expect(freeGet.status).toBe(200);
+    expect(freeGet.body.data.session_access).toBeDefined();
+    expect(freeGet.body.data.session_access?.writable).toBe(true);
+    expect(getLiveSessionById(core.accessor, id)).toBeUndefined();
+
+    const externalLocks = new SessionLockService(
+      {
+        homeDir: core.accessor.get(IBootstrapService).homeDir,
+        clientIdentity: { platform: 'kimi_code_cli', productName: 'kimi-code-cli', version: '0.0.0' },
+        getEnv: () => undefined,
+      } as unknown as ConstructorParameters<typeof SessionLockService>[0],
+      { warn: () => {}, info: () => {}, error: () => {}, debug: () => {} } as unknown as ConstructorParameters<typeof SessionLockService>[1],
+    );
+    try {
+      externalLocks.hold(id);
+      const lockedGet = await getJson<SessionWithAccess>(`/api/v1/sessions/${id}`);
+      expect(lockedGet.body.data.session_access?.writable).toBe(false);
+      expect(lockedGet.body.data.session_access?.holder?.client_identity).toBe('kimi_code_cli');
+      expect(JSON.stringify(lockedGet.body.data.session_access)).not.toContain('"token"');
+      expect(JSON.stringify(lockedGet.body.data.session_access)).not.toContain('liveness');
+
+      const cont = await postJson<unknown>(`/api/v1/sessions/${id}:continue`, {});
+      expect(cont.body.code).toBe(40931);
+      const holder = (cont.body as { details?: { holder?: Record<string, unknown> } }).details?.holder;
+      expect(holder).toMatchObject({ clientIdentity: 'kimi_code_cli' });
+      expect(holder).not.toHaveProperty('token');
+      expect(holder).not.toHaveProperty('liveness');
+    } finally {
+      externalLocks.release(id);
+      externalLocks.dispose();
     }
   });
 
@@ -2391,6 +2523,7 @@ describe('server-v2 /api/v1/sessions', () => {
     try {
       const created = await postJson<SessionWire>('/api/v1/sessions', { cwd: worktree });
       const id = created.body.data.id;
+      await settleSessionIndexReadModel(server as RunningServer);
       await closeSessionById((server as RunningServer).core.accessor, id);
       git(main, 'worktree', 'remove', '--force', worktree);
 
@@ -2484,7 +2617,7 @@ describe('server-v2 /api/v1/sessions', () => {
     }
   });
 
-  it('reloads a session via :reload and injects change reminders for external updates', async () => {
+  it('reloads a session via :reload without injecting retired change reminders and discloses via state reminders on next step', async () => {
     await server?.close();
     server = undefined;
     await writeFile(
@@ -2514,7 +2647,6 @@ describe('server-v2 /api/v1/sessions', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
 
@@ -2538,7 +2670,6 @@ describe('server-v2 /api/v1/sessions', () => {
         const main = live?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
         return main?.accessor.get(IAgentLoopService).history() ?? [];
       };
-      const baselineCount = readHistory(id).length;
 
       await writeFile(join(cwd, 'AGENTS.md'), 'new workspace rules');
       const projectsPath = join(home as string, 'projects.json');
@@ -2554,40 +2685,59 @@ describe('server-v2 /api/v1/sessions', () => {
       expect(second.body.code).toBe(0);
 
       const afterItems = readHistory(id);
-      expect(afterItems.length).toBeGreaterThan(baselineCount);
-      const text = JSON.stringify(afterItems);
-      expect(text).toContain('AGENTS.md');
-      expect(text).toContain('were not included in your system prompt');
-      expect(text).toContain(`Added directories: ${slashPathOf(extra)}.`);
-      expect(
-        afterItems.filter(
-          (item) => (item.origin as { variant?: string } | undefined)?.variant === 'workspace_dirs_change',
-        ),
-      ).toHaveLength(1);
+      const retiredReminders = (items: readonly unknown[]) =>
+        items.filter((item) => {
+          const variant = (item as { origin?: { kind?: string; variant?: string } }).origin;
+          return (
+            variant?.kind === 'injection' &&
+            ['agents_md_change', 'workspace_dirs_change', 'skills_change'].includes(variant.variant ?? '')
+          );
+        });
+      expect(retiredReminders(afterItems)).toHaveLength(0);
+      expect(JSON.stringify(afterItems)).not.toContain('were not included in your system prompt');
+
+      const live = getLiveSessionById((server as RunningServer).core.accessor, id)!;
+      const mainLoop = live
+        .accessor.get(IAgentLifecycleService)
+        .handleOf(MAIN_AGENT_ID)!
+        .accessor.get(IAgentLoopService);
+      await runLoopStepHooks(mainLoop);
+      const withStepItems = readHistory(id);
+      expect(retiredReminders(withStepItems)).toHaveLength(0);
+      const textsFor = (variant: string) =>
+        withStepItems
+          .filter(
+            (item) =>
+              (item.origin as { kind?: string; variant?: string } | undefined)?.kind === 'injection' &&
+              (item.origin as { variant?: string } | undefined)?.variant === variant,
+          )
+          .map((item) =>
+            (item.content as readonly { type: string; text?: string }[]).map((part) => part.text ?? '').join(''),
+          )
+          .join('\n');
+      expect(textsFor('agents_md_context')).toContain('new workspace rules');
+      expect(textsFor('environment_snapshot')).toContain(extra);
 
       const third = await postJson<SessionWire>(`/api/v1/sessions/${id}:reload`);
       expect(third.body.code).toBe(0);
       const reloadedItems = readHistory(id);
-      expect(
-        reloadedItems.filter(
-          (item) => (item.origin as { variant?: string } | undefined)?.variant === 'workspace_dirs_change',
-        ),
-      ).toHaveLength(1);
+      expect(retiredReminders(reloadedItems)).toHaveLength(0);
     } finally {
       await rm(cwd, { recursive: true, force: true });
       await rm(extra, { recursive: true, force: true });
     }
   });
 
-  it('delivers a subagents reminder when profiles change on reload', async () => {
+  it('delivers a subagent roles reminder on the next turn when profiles change on reload', async () => {
     await server?.close();
     server = undefined;
+    const model = await startFakeModel();
     const configToml = [
       'default_model = "stub"',
       '',
       '[providers.stub]',
       'type = "openai"',
-      'base_url = "http://127.0.0.1:9999"',
+      `base_url = "${model.baseUrl}"`,
       'api_key = "stub"',
       '',
       '[models.stub]',
@@ -2606,7 +2756,6 @@ describe('server-v2 /api/v1/sessions', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
 
@@ -2632,15 +2781,31 @@ describe('server-v2 /api/v1/sessions', () => {
 
       const live = getLiveSessionById((server as RunningServer).core.accessor, id);
       const main = live?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
-      const history = main?.accessor.get(IAgentLoopService).history() ?? [];
-      const subagentReminders = history.filter(
-        (item) => (item.origin as { variant?: string } | undefined)?.variant === 'subagents_change',
+      expect(main).toBeDefined();
+      const loop = main!.accessor.get(IAgentLoopService);
+      expect(
+        loop.history().filter(
+          (item) => (item.origin as { variant?: string } | undefined)?.variant === 'subagents_change',
+        ),
+      ).toHaveLength(0);
+
+      model.script(say('ok'));
+      const prompted = await postJson(`/api/v1/sessions/${id}/prompts`, {
+        content: [{ type: 'text', text: 'hello' }],
+      });
+      expect(prompted.body.code).toBe(0);
+      await loop.settled();
+
+      const roleReminders = loop.history().filter(
+        (item) => (item.origin as { variant?: string } | undefined)?.variant === 'subagent_roles',
       );
-      expect(subagentReminders).toHaveLength(1);
-      const text = JSON.stringify(subagentReminders[0]);
-      expect(text).toContain('The available subagent profiles changed:');
-      expect(text).toContain('Profiles added: deploy');
+      expect(roleReminders).toHaveLength(1);
+      const text = JSON.stringify(roleReminders[0]);
+      expect(text).toContain('Available agent types');
+      expect(text).toContain('- deploy: Deploys things.');
+      expect(text).not.toContain('Tools:');
     } finally {
+      await model.close();
       await rm(cwd, { recursive: true, force: true });
       await rm(join(home as string, 'agents'), { recursive: true, force: true });
     }
@@ -2776,6 +2941,21 @@ describe('server-v2 /api/v1/sessions', () => {
     await new Promise<void>((resolve) => {
       setImmediate(resolve);
     });
+
+    const coldCreated = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
+    const coldId = coldCreated.body.data.id;
+    await closeSessionById((server as RunningServer).core.accessor, coldId);
+    const coldPredicted = await postJson<{ prediction: string | null }>(`/api/v1/sessions/${coldId}:predict-prompt`, {
+      prediction_id: 'cold-prediction',
+      expected_turn_id: 0,
+    });
+    expect(coldPredicted.body.data).toEqual({ prediction: null });
+    expect(getLiveSessionById((server as RunningServer).core.accessor, coldId)).toBeUndefined();
+    const coldCancelled = await postJson<{ cancelled: boolean }>(`/api/v1/sessions/${coldId}:cancel-prompt-prediction`, {
+      prediction_id: 'cold-prediction',
+    });
+    expect(coldCancelled.body.data).toEqual({ cancelled: false });
+    expect(getLiveSessionById((server as RunningServer).core.accessor, coldId)).toBeUndefined();
   });
 
   it('cold-loads a persisted session on :undo and reports an unknown turn instead of 40401', async () => {
@@ -2787,6 +2967,50 @@ describe('server-v2 /api/v1/sessions', () => {
 
     const res = await postJson<null>(`/api/v1/sessions/${id}:undo`, { turn_id: 't_missing' });
     expect(res.body.code).toBe(40421);
+  });
+
+  it('adds the model context the chat leaves out on the hidden debug-turns route only', async () => {
+    const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd: home as string } });
+    const id = created.body.data.id;
+    const session = getLiveSessionById((server as RunningServer).core.accessor, id);
+    if (session === undefined) throw new Error('expected live session');
+    await session.accessor.get(IAgentLifecycleService).create({ agentId: MAIN_AGENT_ID });
+    const dispatcher = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!.accessor.get(IEventDispatcher);
+    await dispatcher.dispatch(new TurnPrompt({
+      agentId: MAIN_AGENT_ID,
+      input: [{ type: 'text', text: 'first prompt' }],
+      origin: { kind: 'user' },
+      turnId: 0,
+    }));
+    await dispatcher.dispatch(new ContextAppendMessage({
+      agentId: MAIN_AGENT_ID,
+      message: { role: 'user', content: [{ type: 'text', text: 'first prompt' }], origin: { kind: 'user' } },
+    }));
+    await dispatcher.dispatch(new ContextAppendMessage({
+      agentId: MAIN_AGENT_ID,
+      message: {
+        role: 'user',
+        content: [{ type: 'text', text: '<system-reminder>plan mode</system-reminder>' }],
+        origin: { kind: 'injection', variant: 'plan_mode' },
+      },
+    }));
+    await dispatcher.dispatch(new TurnEnded({ agentId: MAIN_AGENT_ID, turnId: 0, reason: 'completed' }));
+
+    const turns = await getJson<ConversationTurnsPage>(`/api/v1/sessions/${id}/agents/main/turns`);
+    const debugTurns = await getJson<{ turns: { items: Record<string, unknown>[] }[] }>(
+      `/api/v1/sessions/${id}/agents/main/debug-turns`,
+    );
+
+    expect(turns.body.data.turns[0]?.items.map((item) => item.type)).toEqual(['user_message']);
+    expect(debugTurns.body.data.turns[0]?.items).toEqual([
+      expect.objectContaining({ type: 'user_message', text: 'first prompt' }),
+      expect.objectContaining({
+        type: 'model_context',
+        source: 'reminder',
+        name: 'plan_mode',
+        text: '<system-reminder>plan mode</system-reminder>',
+      }),
+    ]);
   });
 
   it('returns 40901 when :undo reports a busy session', async () => {
@@ -2894,16 +3118,18 @@ describe('server-v2 /api/v1/sessions', () => {
       .get(IAgentLifecycleService)
       .create({ agentId: MAIN_AGENT_ID });
     const agent = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
-    const begin = vi
-      .spyOn(agent.accessor.get(IAgentFullCompactionService), 'begin')
-      .mockReturnValue(false);
+    const submitManual = vi
+      .spyOn(agent.accessor.get(IAgentFullCompactionService), 'submitManual')
+      .mockImplementation(() => {
+        throw new Error2(ErrorCodes.COMPACTION_UNABLE, 'A compaction is already running. Wait for it to finish, then retry.');
+      });
 
     try {
       const response = await postJson<null>(`/api/v1/sessions/${id}:compact`, { instruction: 'keep the plan' });
       expect(response.body.code).toBe(40910);
-      expect(begin).toHaveBeenCalledWith({ source: 'manual', instruction: 'keep the plan' });
+      expect(submitManual).toHaveBeenCalledWith({ instruction: 'keep the plan' });
     } finally {
-      begin.mockRestore();
+      submitManual.mockRestore();
     }
   });
 
@@ -3335,7 +3561,7 @@ describe('server-v2 /api/v1/sessions', () => {
     const core = (server as RunningServer).core;
     const session = getLiveSessionById(core.accessor, parentId)!;
     const body = '😀'.repeat(600) + '\n' + Array.from({ length: 30 }, (_, i) => `line ${String(i)} é`).join('\n');
-    const output = await mcpResultToExecutableOutput({
+    const output = await mcpResultToToolResultData({
       isError: false,
       content: [{ type: 'resource', resource: {
         uri: 'example://report', mimeType: 'text/plain', blob: Buffer.from(body).toString('base64'),
@@ -3348,11 +3574,8 @@ describe('server-v2 /api/v1/sessions', () => {
     await sourceAgents.create({ agentId: MAIN_AGENT_ID });
     let reader = sourceAgents.handleOf(MAIN_AGENT_ID)!.accessor.get(IReadTool);
     let args: ReadInput | undefined = { path: reference, max_chars: 1000 };
-    const firstExecution = await reader.resolveExecution(args);
-    if (firstExecution.isError === true) throw new Error(JSON.stringify(firstExecution.output));
-    const first = await firstExecution.execute({ turnId: 1, toolCallId: 'read-first', signal: new AbortController().signal });
-    expect(first.isError).not.toBe(true);
-    let recovered = (first.output as string).replaceAll(/^\d+\t/gm, '');
+    const first = await executeReadTool(reader, args, 'read-first');
+    let recovered = first.output.replaceAll(/^\d+\t/gm, '');
     const firstNext = /Next Read: (\{[^\n]*\})/.exec(first.note ?? '')?.[1];
     expect(firstNext).toBeDefined();
     args = ReadInputSchema.parse(JSON.parse(firstNext!));
@@ -3368,12 +3591,9 @@ describe('server-v2 /api/v1/sessions', () => {
     let pages = 0;
     while (args !== undefined && pages < 80) {
       expect(args.path).toBe(reference);
-      const execution = await reader.resolveExecution(args);
-      if (execution.isError === true) throw new Error(JSON.stringify(execution.output));
-      const read = await execution.execute({ turnId: 1, toolCallId: `read-${String(pages++)}`, signal: new AbortController().signal });
-      expect(read.isError).not.toBe(true);
+      const read = await executeReadTool(reader, args, `read-${String(pages++)}`);
       if ((args.column_offset ?? 0) === 0) recovered += '\n';
-      recovered += (read.output as string).replaceAll(/^\d+\t/gm, '');
+      recovered += read.output.replaceAll(/^\d+\t/gm, '');
       const next = /Next Read: (\{[^\n]*\})/.exec(read.note ?? '')?.[1];
       args = next === undefined ? undefined : ReadInputSchema.parse(JSON.parse(next));
     }
@@ -3566,7 +3786,6 @@ describe('server-v2 /api/v1/sessions', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
 
@@ -3603,21 +3822,16 @@ describe('server-v2 /api/v1/sessions', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
 
     const resumed = await resumeSessionById((server as RunningServer).core.accessor, sessionId);
     const resumedMain = resumed!.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
-    const execution = await resumedMain.accessor.get(IReadTool).resolveExecution({ path: filePath });
-    expect(execution.isError, JSON.stringify(execution)).not.toBe(true);
-    if (execution.isError) return;
-    const read = await execution.execute({
-      turnId: 1,
-      toolCallId: 'read-legacy-acp',
-      signal: new AbortController().signal,
-    });
-    expect(read.isError).not.toBe(true);
+    const read = await executeReadTool(
+      resumedMain.accessor.get(IReadTool),
+      { path: filePath },
+      'read-legacy-acp',
+    );
     expect(read.output).toContain('legacy ACP read');
     expect(resumedMain.accessor.get(IAgentEnvironmentBindingService).current).toEqual({
       environmentId: 'local',
@@ -3631,7 +3845,6 @@ describe('server-v2 /api/v1/sessions', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
     const resumedAgain = await resumeSessionById((server as RunningServer).core.accessor, sessionId);
@@ -4292,7 +4505,6 @@ describe('server-v2 /api/v1/sessions status context window', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
   });
@@ -4431,7 +4643,6 @@ describe('server-v2 /api/v1/sessions (node:sqlite read model)', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
   });
@@ -4476,11 +4687,8 @@ describe('server-v2 /api/v1/sessions (node:sqlite read model)', () => {
   }
 
   it('prepares the read model at boot and serves immediate reads', async () => {
-    const status = await getJson<{ state: string; generation?: number }>(
-      '/api/v1/debug/sessionIndex/status',
-    );
-    expect(status.body.code).toBe(0);
-    expect(status.body.data.state).toBe('ready');
+    const status = (server as RunningServer).core.accessor.get(ISessionIndex).status();
+    expect(status.state).toBe('ready');
 
     const created = await postJson<SessionWire>('/api/v1/sessions', {
       metadata: { cwd: home as string },
@@ -4515,7 +4723,6 @@ describe('server-v2 /api/v1/sessions (node:sqlite read model)', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
     const relisted = await getJson<PageWire>('/api/v1/sessions?archived=all');
@@ -4525,20 +4732,19 @@ describe('server-v2 /api/v1/sessions (node:sqlite read model)', () => {
   it('keeps the first session of a new project listed after the read model rebuilds for that project', async () => {
     const project = await mkdtemp(join(tmpdir(), 'kimi-server-v2-sessions-rm-project-'));
     try {
-      const status = async () =>
-        (await getJson<{ state: string; generation?: number }>('/api/v1/debug/sessionIndex/status')).body.data;
-      const generation = async (): Promise<number> => (await status()).generation ?? 0;
-      const before = await generation();
+      const status = () => (server as RunningServer).core.accessor.get(ISessionIndex).status();
+      const generation = (): number => status().generation ?? 0;
+      const before = generation();
       const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd: project } });
       expect(created.body.code).toBe(0);
       const { id, workspace_id: workspaceId } = created.body.data;
       await vi.waitFor(
-        async () => {
-          expect(await generation()).toBeGreaterThan(before);
+        () => {
+          expect(generation()).toBeGreaterThan(before);
         },
         { timeout: 10_000 },
       );
-      expect((await status()).state).toBe('ready');
+      expect(status().state).toBe('ready');
 
       await vi.waitFor(
         async () => {
@@ -4568,15 +4774,12 @@ describe('server-v2 /api/v1/sessions (node:sqlite read model)', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
 
-    const status = await getJson<{ state: string; reason?: string; degradedCount: number }>(
-      '/api/v1/debug/sessionIndex/status',
-    );
-    expect(status.body.data.state).toBe('degraded');
-    expect(status.body.data.degradedCount).toBeGreaterThan(0);
+    const status = (server as RunningServer).core.accessor.get(ISessionIndex).status();
+    expect(status.state).toBe('degraded');
+    expect(status.degradedCount).toBeGreaterThan(0);
 
     const created = await postJson<SessionWire>('/api/v1/sessions', {
       metadata: { cwd: home as string },
@@ -4632,7 +4835,6 @@ describe('server-v2 /api/v1/sessions:btw', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
   });
@@ -4761,6 +4963,138 @@ describe('server-v2 /api/v1/sessions:btw', () => {
     } finally {
       timerSpy.mockRestore();
       process.off('warning', onWarning);
+    }
+  });
+
+  it('keeps a reclaimed side chat subscribed and continues the same conversation after idle reclaim', async () => {
+    const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd: home } });
+    const sessionId = created.data.id;
+    const btw = await postJson<{ agent_id: string }>(`/api/v1/sessions/${sessionId}:btw`, {});
+    const agentId = btw.data.agent_id;
+
+    const frames: Array<Record<string, unknown>> = [];
+    const ws = new WebSocket(
+      `${base.replace(/^http/, 'ws')}/api/v1/ws`,
+      `${WS_BEARER_PROTOCOL_PREFIX}${bearerToken(server as RunningServer)}`,
+    );
+    ws.on('message', (raw) => {
+      const buf = Buffer.isBuffer(raw) ? raw : Array.isArray(raw) ? Buffer.concat(raw) : Buffer.from(raw);
+      frames.push(JSON.parse(buf.toString('utf8')) as Record<string, unknown>);
+    });
+    const closeSocket = async (): Promise<void> => {
+      await new Promise<void>((resolve) => {
+        if (ws.readyState === WebSocket.CLOSED) {
+          resolve();
+          return;
+        }
+        ws.once('close', () => resolve());
+        ws.terminate();
+      });
+    };
+
+    try {
+      await new Promise<void>((resolve, reject) => {
+        ws.once('open', resolve);
+        ws.once('error', reject);
+      });
+      ws.send(JSON.stringify({
+        type: 'subscribe',
+        request_id: 'sub-btw',
+        session_id: sessionId,
+        agent_ids: ['main', agentId],
+      }));
+      await vi.waitFor(() => {
+        expect(frames.some((frame) => frame['type'] === 'response' && frame['request_id'] === 'sub-btw' && frame['code'] === 0)).toBe(true);
+        expect(frames.some((frame) => frame['type'] === 'turns' && frame['agent_id'] === agentId)).toBe(true);
+      }, { timeout: 10_000 });
+
+      sideLane.script(say('First side answer.'), say('Second side answer.'));
+      const firstQuestion = 'side question: first topic';
+      const secondQuestion = 'side question: follow up';
+      const pagesForSide = (list: Array<Record<string, unknown>>): AgentTurn[][] =>
+        list
+          .filter((frame) => frame['type'] === 'turns' && frame['agent_id'] === agentId)
+          .map((frame) => (frame['turns'] as AgentTurn[]).filter((turn) => turn.kind === 'agent'));
+
+      const firstSent = await postJson(`/api/v1/sessions/${sessionId}/prompts`, {
+        content: [{ type: 'text', text: firstQuestion }],
+        agent_id: agentId,
+        model: 'fake',
+      });
+      expect(firstSent.code).toBe(0);
+      let firstTurnId = '';
+      await vi.waitFor(async () => {
+        const own = (await agentTurns(sessionId, agentId)).filter((turn) => promptOf(turn) === firstQuestion);
+        expect(own.map(endOf)).toEqual(['completed']);
+        expect(own.map(answerOf)).toEqual([['First side answer.']]);
+        firstTurnId = own[0]!.turn_id;
+      }, { timeout: 10_000 });
+      await vi.waitFor(() => {
+        expect(frames.some((frame) => {
+          const turn = frame['turn'] as AgentTurn | undefined;
+          return frame['type'] === 'turn.ended' && frame['agent_id'] === agentId && turn?.turn_id === firstTurnId && turn.status === 'ended';
+        })).toBe(true);
+        expect(frames.some((frame) =>
+          frame['type'] === 'item.ended' && frame['agent_id'] === agentId && frame['turn_id'] === firstTurnId &&
+          (frame['item'] as { type?: string; text?: string } | undefined)?.type === 'assistant_message' &&
+          (frame['item'] as { text?: string }).text === 'First side answer.')).toBe(true);
+      }, { timeout: 10_000 });
+
+      const reclaimMark = frames.length;
+      expect(await server!.core.accessor.get(ISessionManager).closeIfIdle(sessionId, 0)).toBe(true);
+      expect(getLiveSessionById(server!.core.accessor, sessionId)).toBeUndefined();
+
+      await vi.waitFor(() => {
+        expect(
+          frames.slice(reclaimMark).some((frame) =>
+            frame['type'] === 'agent' && frame['agent_id'] === agentId &&
+            (frame['status'] === 'idle' || frame['status'] === 'ended')),
+        ).toBe(true);
+      }, { timeout: 10_000 });
+      expect(frames.slice(reclaimMark).filter((frame) => frame['type'] === 'agent' && frame['agent_id'] === agentId && frame['status'] === 'ended')).toEqual([]);
+      expect(frames.slice(reclaimMark).some((frame) => frame['type'] === 'agent' && frame['agent_id'] === agentId && frame['status'] === 'idle')).toBe(true);
+
+      const mark = frames.length;
+      const secondSent = await postJson(`/api/v1/sessions/${sessionId}/prompts`, {
+        content: [{ type: 'text', text: secondQuestion }],
+        agent_id: agentId,
+        model: 'fake',
+      });
+      expect(secondSent.code).toBe(0);
+
+      await vi.waitFor(() => {
+        const lastPage = pagesForSide(frames.slice(mark)).at(-1) ?? [];
+        const restored = lastPage.filter((turn) => promptOf(turn) === firstQuestion);
+        expect(restored.map((turn) => turn.turn_id)).toEqual([firstTurnId]);
+        expect(restored.map(endOf)).toEqual(['completed']);
+        expect(restored.map(answerOf)).toEqual([['First side answer.']]);
+      }, { timeout: 10_000 });
+
+      await vi.waitFor(() => {
+        const endedTurns = frames.slice(mark).flatMap((frame) => {
+          const turn = frame['turn'] as AgentTurn | undefined;
+          return frame['type'] === 'turn.ended' && frame['agent_id'] === agentId &&
+            turn?.status === 'ended' && turn.outcome === 'completed' && turn.turn_id !== firstTurnId
+            ? [turn]
+            : [];
+        });
+        expect(endedTurns).toHaveLength(1);
+        const secondTurn = endedTurns[0]!;
+        const items = frames.slice(mark)
+          .filter((frame) => frame['type'] === 'item.ended' && frame['agent_id'] === agentId && frame['turn_id'] === secondTurn.turn_id)
+          .map((frame) => frame['item'] as { type?: string; text?: string });
+        expect(items.some((item) => item.type === 'user_message' && item.text === secondQuestion)).toBe(true);
+        expect(items.filter((item) => item.type === 'assistant_message').map((item) => item.text)).toEqual(['Second side answer.']);
+      }, { timeout: 10_000 });
+
+      const restOwn = (await agentTurns(sessionId, agentId)).filter(
+        (turn) => promptOf(turn) === firstQuestion || promptOf(turn) === secondQuestion,
+      );
+      expect(restOwn.map(promptOf)).toEqual([firstQuestion, secondQuestion]);
+      expect(restOwn.map(endOf)).toEqual(['completed', 'completed']);
+      expect(restOwn.map(answerOf)).toEqual([['First side answer.'], ['Second side answer.']]);
+    } finally {
+      await closeSocket();
     }
   });
 });
@@ -4929,7 +5263,9 @@ describe('POST /api/v1/sessions/{id}:wait and live turns buffer flush', () => {
       expect(JSON.stringify(forkedLoop.history())).not.toContain('second question');
 
       model.hold('fork-second-gate').release();
-      await expect(loop.waitPrompt(queuedPromptId, 'settled')).resolves.toMatchObject({ state: 'completed' });
+      await vi.waitFor(() => {
+        expect(loop.promptSnapshot(queuedPromptId)?.state).toBe('completed');
+      });
       expect(
         loop.history()
           .filter((message) => message.role === 'assistant')
@@ -5031,18 +5367,28 @@ describe('POST /api/v1/sessions/{id}:wait and live turns buffer flush', () => {
         toolName: 'Bash',
         action: 'run',
         display: { command: 'echo ok' },
+        approvalDetail: { outcome: 'escalated', risk: 'medium', reason: 'Scope needs confirmation.' },
       },
       tags: { agentId: 'main', sessionId: sid, toolCallId: 'tc_wait_1' },
     });
 
     const approvalWait = (await (await approvalWaitPromise).json()) as Envelope<{
       session: SessionWire;
-      pending_interactions: Array<{ interaction_id: string; kind: string }>;
+      pending_interactions: Array<{
+        interaction_id: string;
+        kind: string;
+        request?: { approval_detail?: unknown };
+      }>;
       timed_out: boolean;
     }>;
     expect(approvalWait.code).toBe(0);
     expect(approvalWait.data.timed_out).toBe(false);
     expect(approvalWait.data.pending_interactions.map((i) => i.interaction_id)).toEqual([parked.id]);
+    expect(approvalWait.data.pending_interactions[0]?.request?.approval_detail).toEqual({
+      outcome: 'escalated',
+      risk: 'medium',
+      reason: 'Scope needs confirmation.',
+    });
 
     await fetch(`${base}/api/v1/sessions/${sid}/interactions/${parked.id}`, {
       method: 'POST',
@@ -5094,6 +5440,173 @@ kapTest(':wait reports a finished turn only after the session wrote it to disk, 
   const sessionDir = sessionDirOf(kap.server.core.accessor.get(IBootstrapService).homeDir, `sessions/${session.workspace_id}`, session.id);
   const wire = await readFile(join(sessionDir, 'agents', MAIN_AGENT_ID, 'wire.jsonl'), 'utf8');
   expect(wire.split('\n').filter((line) => line !== '').map((line) => (JSON.parse(line) as { type: string }).type)).toContain('turn.ended');
+});
+
+kapTest(':wait keeps waiting for received prompts that have not started, wakes on a pending approval, while the legacy POST still answers running only once it starts', { timeout: 30_000 }, async ({ kap, model }) => {
+  model.script(say('Answer after the hook.'), say('Answer for the other client.'), say('Answer for the queued prompt.'), say('Legacy answer.'));
+  const session = await kap.createSession();
+  const agent = await ensureMainAgent((await resumeSessionById(kap.server.core.accessor, session.id))!);
+  const loop = agent.accessor.get(IAgentLoopService);
+  await loop.ready();
+  const entries: Array<() => void> = [];
+  const hook = loop.addLoopHook({
+    id: 'test-hold-turn-start',
+    point: 'turn.starting',
+    hook: () => new Promise<undefined>((resolve) => {
+      entries.push(() => resolve(undefined));
+    }),
+  });
+  try {
+    const ack = await kap.prompt(session.id, 'Received but not started.', { promptId: 'wait-pending' });
+    expect(ack).toMatchObject({ prompt_id: 'wait-pending', submitted: true, accepted_as: 'turn' });
+    await vi.waitFor(() => expect(entries).toHaveLength(1));
+    const pending = await kap.wait(session.id, 200);
+    expect(pending.timed_out).toBe(true);
+    expect(pending.pending_interactions).toEqual([]);
+
+    const waiting = kap.wait(session.id, 10_000);
+    entries[0]!();
+    const settled = await waiting;
+    expect(settled.timed_out).toBe(false);
+    expect(settled.session.activity).toBe('idle');
+    expect(model.requests('main')).toHaveLength(1);
+
+    loop.submit({
+      role: 'user',
+      content: [{ type: 'text', text: 'From another client.' }],
+      attributes: { promptId: 'other-client', origin: { kind: 'user' } },
+    });
+    await vi.waitFor(() => expect(entries).toHaveLength(2));
+    loop.submit({
+      role: 'user',
+      content: [{ type: 'text', text: 'Queued behind it.' }],
+      attributes: { promptId: 'queued-behind', origin: { kind: 'user' } },
+    });
+    expect((await kap.wait(session.id, 200)).timed_out).toBe(true);
+    let pendingWaitSettled = false;
+    const pendingWait = kap.wait(session.id, 10_000).then((result) => {
+      pendingWaitSettled = true;
+      return result;
+    });
+    entries[1]!();
+    await vi.waitFor(() => expect(entries).toHaveLength(3));
+    expect(model.requests('main')).toHaveLength(2);
+    expect(pendingWaitSettled).toBe(false);
+    const parked = interactions.enqueue({
+      id: 'approval_wait_pending_input',
+      kind: 'approval',
+      payload: { toolCallId: 'tc_wait_pending_input', toolName: 'Bash', action: 'run', display: { command: 'echo ok' } },
+      tags: { agentId: MAIN_AGENT_ID, sessionId: session.id, toolCallId: 'tc_wait_pending_input' },
+    });
+    const woke = await pendingWait;
+    expect(woke.timed_out).toBe(false);
+    expect(woke.pending_interactions.map((item) => item.interaction_id)).toEqual([parked.id]);
+    await kap.rest.post(`/api/v1/sessions/${session.id}/interactions/${parked.id}`, { kind: 'approval', decision: 'approved' });
+    const queuedWait = kap.wait(session.id, 10_000);
+    entries[2]!();
+    expect((await queuedWait).timed_out).toBe(false);
+    expect(model.requests('main')).toHaveLength(3);
+
+    let releaseSettings!: () => void;
+    const settingsGate = new Promise<void>((resolve) => { releaseSettings = resolve; });
+    const setModel = vi.spyOn(loop, 'setModel').mockImplementationOnce(async () => {
+      await settingsGate;
+      throw new Error2(ErrorCodes.REQUEST_INVALID, 'model is not available');
+    });
+    const rejected = kap.rest.put(`/api/v1/sessions/${session.id}/prompts/other-client-preparing`, {
+      content: [{ type: 'text', text: 'Still being prepared by another client.' }],
+      model: 'example-model',
+    }).catch((error: unknown) => error);
+    await vi.waitFor(() => expect(setModel).toHaveBeenCalledOnce());
+    expect((await kap.wait(session.id, 200)).timed_out).toBe(true);
+    const preparingWait = kap.wait(session.id, 10_000);
+    releaseSettings();
+    await expect(rejected).resolves.toMatchObject({ code: 40001 });
+    const afterRejection = await preparingWait;
+    expect(afterRejection.timed_out).toBe(false);
+    expect(afterRejection.session.activity).toBe('idle');
+    expect(entries).toHaveLength(3);
+    setModel.mockRestore();
+
+    let legacySettled = false;
+    const legacy = kap.rest.post<{ readonly status: string }>(`/api/v1/sessions/${session.id}/prompts`, {
+      prompt_id: 'legacy-pending',
+      content: [{ type: 'text', text: 'Legacy prompt.' }],
+    }).then((item) => {
+      legacySettled = true;
+      return item;
+    });
+    await vi.waitFor(() => expect(entries).toHaveLength(4));
+    expect(legacySettled).toBe(false);
+    entries[3]!();
+    await expect(legacy).resolves.toMatchObject({ prompt_id: 'legacy-pending', status: 'running' });
+    expect((await kap.wait(session.id, 10_000)).session.activity).toBe('idle');
+    expect(model.requests('main')).toHaveLength(4);
+  } finally {
+    hook.dispose();
+    for (const release of entries) release();
+  }
+});
+
+kapTest('answers the legacy prompt request when the prompt is aborted before its turn starts, without asking the model', { timeout: 30_000 }, async ({ kap, model }) => {
+  const session = await kap.createSession();
+  const agent = await ensureMainAgent((await resumeSessionById(kap.server.core.accessor, session.id))!);
+  const loop = agent.accessor.get(IAgentLoopService);
+  await loop.ready();
+  const starting = deferred();
+  const release = deferred();
+  const hook = loop.addLoopHook({
+    id: 'test-hold-turn-start',
+    point: 'turn.starting',
+    hook: async () => {
+      starting.resolve();
+      await release.promise;
+      return undefined;
+    },
+  });
+  onTestFinished(() => {
+    hook.dispose();
+    release.resolve();
+  });
+  const answer = kap.rest.post(`/api/v1/sessions/${session.id}/prompts`, {
+    prompt_id: 'legacy-aborted',
+    content: [{ type: 'text', text: 'Never mind.' }],
+  });
+  await starting.promise;
+  await kap.rest.post(`/api/v1/sessions/${session.id}/prompts/legacy-aborted:abort`, {});
+  release.resolve();
+  await expect(answer).resolves.toMatchObject({ prompt_id: 'legacy-aborted', status: 'queued' });
+  expect((await kap.wait(session.id, 10_000)).session.activity).toBe('idle');
+  expect(model.requests('main')).toHaveLength(0);
+});
+
+kapTest('continues a failed turn woken by an injection prompt', { timeout: 30_000 }, async ({ kap, model }) => {
+  model.script(
+    httpError(400, { message: 'synthetic upstream error' }),
+    say('resumed after injection failure'),
+  );
+  const session = await kap.createSession();
+  const socket = await kap.connect();
+  await socket.subscribe(session.id);
+  const agent = await ensureMainAgent((await resumeSessionById(kap.server.core.accessor, session.id))!);
+  const loop = agent.accessor.get(IAgentLoopService);
+  await loop.ready();
+  const wakeMark = socket.mark();
+  loop.notify({
+    message: {
+      role: 'user',
+      content: [{ type: 'text', text: '1 new tower inbox message' }],
+      origin: { kind: 'injection', variant: 'tower_inbox' },
+    },
+  });
+  await socket.waitFor((frame) => frame.type === 'turn.ended' && frame['session_id'] === session.id, { after: wakeMark });
+  expect((await kap.turns(session.id)).at(-1)).toMatchObject({ status: 'ended', outcome: 'failed', items: [] });
+
+  const continueMark = socket.mark();
+  const continued = await kap.rest.post<{ readonly continued: boolean }>(`/api/v1/sessions/${session.id}:continue`, {});
+  expect(continued).toEqual({ continued: true });
+  await socket.waitFor((frame) => frame.type === 'turn.ended' && frame['session_id'] === session.id, { after: continueMark });
+  expect((await kap.turns(session.id)).at(-1)).toMatchObject({ status: 'ended', outcome: 'completed' });
 });
 
 kapTest('loads a persisted subagent only when the Agent tool resumes it after a restart', { timeout: 30_000 }, async ({ kap, model }) => {
@@ -5199,6 +5712,7 @@ kapTest('streams live conversation deltas from core loop events across backoff a
     { type: 'turn.updated', step: undefined, retry: undefined },
     'item.started:assistant_message:recovered after backoff',
     'item.ended:assistant_message:recovered after backoff',
+    'item.updated',
     { type: 'turn.updated', step: 'completed', retry: undefined },
     'turn.ended',
   ]);
@@ -5207,6 +5721,7 @@ kapTest('streams live conversation deltas from core loop events across backoff a
     'item.ended:user_message',
     'item.started:assistant_message:recovered after structure recovery',
     'item.ended:assistant_message:recovered after structure recovery',
+    'item.updated',
     { type: 'turn.updated', step: 'completed', retry: undefined },
     'turn.ended',
   ]);
@@ -5258,6 +5773,32 @@ kapTest('reports the project root and where the agent works on every view of a s
   );
   expect((await sessionFrame('created'))['session']).toMatchObject(location);
   expect((await sessionFrame('updated'))['session']).toMatchObject(location);
+});
+
+kapTest('keeps the session lock while :reload reads the session again, and frees it when that fails', { timeout: 30_000 }, async ({ kap }) => {
+  const { id } = await kap.createSession();
+  const locks = kap.server.core.accessor.get(ISessionLockService);
+  const manager = kap.server.core.accessor.get(ISessionManager);
+  const resume = manager.resume.bind(manager);
+  const held: boolean[] = [];
+  let fails = false;
+  const spy = vi.spyOn(manager, 'resume').mockImplementation(async (sessionId, options) => {
+    held.push(locks.held(sessionId));
+    if (fails) throw new Error('unreadable');
+    return resume(sessionId, options);
+  });
+  try {
+    locks.hold(id);
+    await kap.rest.post(`/api/v1/sessions/${id}:reload`, {});
+    expect(held).toEqual([true]);
+    fails = true;
+    locks.hold(id);
+    await expect(kap.rest.post(`/api/v1/sessions/${id}:reload`, {})).rejects.toThrow();
+    expect(held).toEqual([true, true]);
+    expect(locks.held(id)).toBe(false);
+  } finally {
+    spy.mockRestore();
+  }
 });
 
 kapTest('a session whose saved model was removed opens with history and a model error notice', { timeout: 30_000 }, async ({ kap, model }) => {
@@ -5409,6 +5950,96 @@ kapTest('a session with no default model opens with no displayed model and a mod
   await channel.close();
 });
 
+const webSessionTest = base.extend<KapFixtures<RunningServer>>(kapFixtures({
+  startServer,
+  env: PRODUCT_DEFAULT_READ_MODEL,
+  serverOptions: { clientKind: 'cli/web' },
+}));
+
+webSessionTest('keeps the first Web session title when two turns finish during the visibility refresh', async ({ kap, model, signal }) => {
+  const first = 'Ask the earlier question.';
+  const followUp = 'Ask for a long answer.';
+  const { id } = await kap.createSession();
+  const core = kap.server.core.accessor;
+  const session = getLiveSessionById(core, id)!;
+  const main = await ensureMainAgent(session);
+  const loop = main.accessor.get(IAgentLoopService);
+  await drainSessionMetadataWrites();
+
+  const scope = session.accessor.get(ISessionContext).metaScope;
+  const store = core.get(IAtomicDocumentStore);
+  const get = store.get.bind(store);
+  const visibility = vi.spyOn(session.accessor.get(ISessionMetadata), 'addVisibleClients');
+  const started = deferred();
+  const resume = deferred();
+  signal.addEventListener('abort', () => resume.resolve(), { once: true });
+  const reads = vi.spyOn(store, 'get').mockImplementation(async (s, key) => {
+    const refreshing = s === scope && key === 'state.json' && visibility.mock.calls.length > 0;
+    const snapshot = await get(s, key);
+    if (refreshing && !started.settled) {
+      started.resolve();
+      await resume.promise;
+    }
+    return snapshot;
+  });
+  try {
+    core.get(ISessionLockService).release(id);
+    model.script(say('Earlier answer.'), say('Follow-up answer.'));
+    for (const [index, prompt] of [first, followUp].entries()) {
+      await kap.prompt(id, prompt);
+      await until('the turn to finish during the visibility read', () => {
+        const state = loop.snapshot();
+        return started.settled && model.requests('main')[index]?.state === 'finished' &&
+          state.state === 'idle' && !state.hasPendingRequests;
+      });
+      expect(await kap.session(id)).toMatchObject({ title: first, last_prompt: prompt });
+    }
+  } finally {
+    resume.resolve();
+    reads.mockRestore();
+    visibility.mockRestore();
+    await drainSessionMetadataWrites();
+  }
+
+  expect(model.requests('main').map(request => request.state)).toEqual(['finished', 'finished']);
+  expect(await kap.session(id)).toMatchObject({ title: first, last_prompt: followUp });
+  const page = await kap.rest.get<PageWire>('/api/v1/sessions');
+  expect(page.items.find(item => item.id === id)).toMatchObject({ title: first, last_prompt: followUp });
+  expect(await store.get(scope, 'state.json')).toMatchObject({
+    title: first, titleKind: 'replaceable', lastPrompt: followUp,
+  });
+});
+
+kapTest('lists a quick turn prompt as the session title before its metadata write reaches the disk', { timeout: 30_000 }, async ({ kap, model }) => {
+  const { id } = await kap.createSession();
+  const main = await ensureMainAgent(getLiveSessionById(kap.server.core.accessor, id)!);
+  await drainSessionMetadataWrites();
+  const store = kap.server.core.accessor.get(IAtomicDocumentStore);
+  const set = store.set.bind(store);
+  let releaseWrites!: () => void;
+  const writesReleased = new Promise<void>((resolve) => {
+    releaseWrites = resolve;
+  });
+  store.set = async (...args: Parameters<typeof store.set>) => {
+    if (args[1] === 'state.json') await writesReleased;
+    return set(...args);
+  };
+  try {
+    model.script(say('Done.'));
+    await kap.prompt(id, 'Quick question.');
+    await vi.waitFor(() => {
+      expect(model.requests('main').map((request) => request.state)).toEqual(['finished']);
+      expect(main.accessor.get(IAgentLoopService).snapshot()).toMatchObject({ state: 'idle', hasPendingRequests: false });
+    });
+
+    const page = await kap.rest.get<PageWire>('/api/v1/sessions');
+    expect(page.items.find((item) => item.id === id)).toMatchObject({ title: 'Quick question.', last_prompt: 'Quick question.' });
+  } finally {
+    store.set = set;
+    releaseWrites();
+  }
+});
+
 kapTest('reports the outcome of the last turn in the session frame that archives a session', { timeout: 30_000 }, async ({ kap, model }) => {
   const { id } = await kap.createSession();
   model.script(say('Done.'));
@@ -5536,6 +6167,10 @@ function resolveTsxCli(): string {
   return join(dirname(packageJson), 'dist', 'cli.mjs');
 }
 
+function resolveTsxLoader(): string {
+  return pathToFileURL(join(dirname(resolveTsxCli()), 'loader.mjs')).href;
+}
+
 function resolveExecServerFixture(): string {
   const packageJson = require.resolve('@moonshot-ai/agent-core-v2/package.json');
   return join(dirname(packageJson), 'test', 'remote', 'fixtures', 'exec-server-child.ts');
@@ -5614,3 +6249,129 @@ slowEnvironmentTest('offers the MCP tools of the project in the first request of
 
   expect(model.requests()[0]!.tools).toContain('mcp__slow__echo');
 });
+
+const remoteAccountHome = mkdtempSync(join(tmpdir(), 'kimi-remote-account-'));
+const LOCAL_MACHINE_MARKER = 'only-on-the-local-machine';
+const hideLocalMachineFolders = `data:text/javascript,${encodeURIComponent(`
+  import { existsSync } from 'node:fs';
+  import fsp from 'node:fs/promises';
+  import { syncBuiltinESMExports } from 'node:module';
+  import { dirname, join } from 'node:path';
+  for (const name of ['readFile', 'open', 'stat', 'lstat', 'realpath']) {
+    const real = fsp[name];
+    fsp[name] = async (path, ...rest) => {
+      if (existsSync(join(dirname(String(path)), ${JSON.stringify(LOCAL_MACHINE_MARKER)}))) {
+        throw Object.assign(new Error('ENOENT: no such file or directory'), { code: 'ENOENT' });
+      }
+      return real(path, ...rest);
+    };
+  }
+  syncBuiltinESMExports();
+`)}`;
+
+afterAll(async () => {
+  await rm(remoteAccountHome, { recursive: true, force: true });
+});
+
+const remoteMachineTest = base.extend<KapFixtures<RunningServer>>(kapFixtures({
+  startServer,
+  env: PRODUCT_DEFAULT_READ_MODEL,
+  config: {
+    extra: {
+      environments: {
+        remote: {
+          command: process.execPath,
+          args: ['--import', hideLocalMachineFolders, '--import', resolveTsxLoader(), resolveExecServerFixture()],
+          env: { EXEC_SERVER_VERSION: '9.9.9-test', HOME: remoteAccountHome, USERPROFILE: remoteAccountHome },
+        },
+      },
+    },
+  },
+}));
+
+async function openRemoteSession(kap: KapFixtures<RunningServer>['kap']): Promise<string> {
+  await writeFile(join(kap.home.dataDir, 'AGENTS.md'), 'Global rules kept on this machine.\n');
+  await writeFile(join(kap.home.dataDir, LOCAL_MACHINE_MARKER), '');
+  await mkdir(join(remoteAccountHome, '.agents'), { recursive: true });
+  await writeFile(join(remoteAccountHome, '.agents', 'AGENTS.md'), 'Rules of the remote account.\n');
+  await writeFile(join(kap.home.workspace, 'AGENTS.md'), 'Project rules on the remote machine.\n');
+  const mainAgentBinding = await creationMainAgentBinding(kap.server.core, {});
+  const handle = await kap.server.core.accessor.get(ISessionManager).create({
+    workDir: kap.home.workspace,
+    environmentId: 'remote',
+    environmentCwd: kap.home.workspace,
+    mainAgentBinding,
+  });
+  return handle.accessor.get(ISessionContext).sessionId;
+}
+
+remoteMachineTest('gives a session on a remote machine the global AGENTS.md of this machine and the project AGENTS.md of the remote one', { timeout: 60_000 }, async ({ kap, model }) => {
+  const sessionId = await openRemoteSession(kap);
+  model.script(say('done'));
+  await kap.prompt(sessionId, 'hi');
+  await kap.waitIdle(sessionId);
+
+  const request = model.requests('main')[0]!;
+  const sent = [request.view.system, ...request.texts('user')].join('\n');
+  expect(sent).toContain('Project rules on the remote machine.');
+  expect(sent).toContain('Global rules kept on this machine.');
+  expect(sent).not.toContain('Rules of the remote account.');
+});
+
+remoteMachineTest('tells a reloaded session on a remote machine what the changed global AGENTS.md says, and only then', { timeout: 60_000 }, async ({ kap, model }) => {
+  const sessionId = await openRemoteSession(kap);
+  const globalFile = join(kap.home.dataDir, 'AGENTS.md').replaceAll('\\', '/');
+  const projectFile = join(kap.home.workspace, 'AGENTS.md').replaceAll('\\', '/');
+  const send = async (prompt: string): Promise<readonly string[]> => {
+    model.script(say('done'));
+    await kap.prompt(sessionId, prompt);
+    await kap.waitIdle(sessionId);
+    return model.requests('main').at(-1)!.texts('user');
+  };
+  let seen = await send('start');
+  const newsAfterReload = async (prompt: string): Promise<string> => {
+    await kap.rest.post(`/api/v1/sessions/${sessionId}:reload`, {});
+    const before = seen.length;
+    seen = await send(prompt);
+    return seen.slice(before).join('\n');
+  };
+
+  await writeFile(globalFile, 'New global rules.\n');
+  const afterGlobal = await newsAfterReload('global file changed');
+  expect(afterGlobal).toContain(`<!-- From: ${globalFile} -->\nNew global rules.`);
+  expect(afterGlobal).not.toContain(`- ${globalFile}`);
+
+  await writeFile(projectFile, 'New project rules.\n');
+  const afterProject = await newsAfterReload('project file changed');
+  expect(afterProject).toContain(`Read them for the latest instructions:\n- ${projectFile}`);
+  expect(afterProject).not.toContain('New global rules.');
+  expect(afterProject).not.toContain(globalFile);
+
+  await rm(globalFile);
+  const afterRemoval = await newsAfterReload('global file removed');
+  expect(afterRemoval).toContain(`can be disregarded:\n- ${globalFile}`);
+  expect(await newsAfterReload('nothing changed')).not.toContain('AGENTS.md');
+});
+
+async function runLoopStepHooks(loop: IAgentLoopService): Promise<void> {
+  const registry = Reflect.get(loop, 'loopHooks') as LoopHookRegistry;
+  const appended: LoopMessage[] = [];
+  await runStepStarting(
+    registry.hook,
+    {
+      turnId: 0,
+      step: 1,
+      messages: loop.rawHistory(),
+      profile: { systemPrompt: loop.getSystemPrompt() },
+      append: (message) => {
+        appended.push(message);
+      },
+    },
+    new AbortController().signal,
+  );
+  if (appended.length > 0) {
+    loop.remind(...appended);
+    loop.flushReminders();
+  }
+  loop.flushReminders();
+}

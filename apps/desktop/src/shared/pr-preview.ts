@@ -59,11 +59,21 @@ export interface PrPreviewRollbackNotice {
   rolledBackAt: string;
 }
 
+export type PrPreviewUpdatePhase = 'pending' | 'ready';
+
+export interface PrPreviewUpdateInfo {
+  latestCommitSha: string;
+  latestShortSha: string;
+  phase: PrPreviewUpdatePhase;
+}
+
 export interface PrPreviewState {
   available: boolean;
   hostVersion: string;
   active: PrPreviewActiveInfo | null;
   lastRollback: PrPreviewRollbackNotice | null;
+  update?: PrPreviewUpdateInfo | null;
+  extraWindow?: boolean;
 }
 
 export type PrPreviewProgressPhase = 'resolving' | 'downloading' | 'extracting' | 'verifying' | 'ready';
@@ -86,11 +96,18 @@ export type PrPreviewStartFailureCode =
   | 'cancelled'
   | 'unavailable';
 
-export type PrPreviewStartResult =
-  | { status: 'relaunching'; info: PrPreviewActiveInfo }
+export type PrPreviewFailureResult =
   | { status: 'cancelled' }
   | { status: 'unavailable' }
   | { status: 'error'; code: PrPreviewStartFailureCode; message: string; detail?: string };
+
+export type PrPreviewStartResult =
+  | { status: 'relaunching'; info: PrPreviewActiveInfo }
+  | PrPreviewFailureResult;
+
+export type PrPreviewOpenWindowResult =
+  | { status: 'opened'; info: PrPreviewActiveInfo }
+  | PrPreviewFailureResult;
 
 export type PrPreviewExitResult = {
   status: 'relaunching' | 'noop' | 'cancelled' | 'unavailable' | 'error';
@@ -99,15 +116,19 @@ export type PrPreviewExitResult = {
 
 export interface PrPreviewBridge {
   getPrPreviewState: () => Promise<PrPreviewState>;
+  checkPrPreviewUpdate?: () => Promise<PrPreviewState>;
   startPrPreview: (input: string) => Promise<PrPreviewStartResult>;
+  openPrPreviewWindow: (input: string) => Promise<PrPreviewOpenWindowResult>;
   cancelPrPreviewDownload: () => Promise<void>;
   exitPrPreview: () => Promise<PrPreviewExitResult>;
   dismissPrPreviewRollback: () => Promise<void>;
   onPrPreviewProgress: (cb: (progress: PrPreviewProgress) => void) => () => void;
+  onPrPreviewState?: (cb: (state: PrPreviewState) => void) => () => void;
 }
 
 const ROLLBACK_REASONS = new Set<string>(['crash-loop', 'boot-error', 'incompatible-host', 'missing-bundle', 'disabled-by-flag']);
 const PROGRESS_PHASES = new Set<string>(['resolving', 'downloading', 'extracting', 'verifying', 'ready']);
+const UPDATE_PHASES = new Set<string>(['pending', 'ready']);
 const START_FAILURE_CODES = new Set<string>(['invalid-pr', 'not-found', 'fork-not-allowed', 'artifact-not-ready', 'incompatible-abi', 'corrupt-bundle', 'network-error', 'cancelled', 'unavailable']);
 const EXIT_STATUSES = new Set<string>(['relaunching', 'noop', 'cancelled', 'unavailable', 'error']);
 
@@ -206,13 +227,42 @@ export function asPrPreviewRollbackNotice(v: unknown): PrPreviewRollbackNotice |
   };
 }
 
+export function asPrPreviewUpdateInfo(v: unknown): PrPreviewUpdateInfo | null {
+  if (!isRecord(v) || !isCommitSha(v['latestCommitSha']) || !isStr(v['latestShortSha']) || !isStr(v['phase']) || !UPDATE_PHASES.has(v['phase'])) {
+    return null;
+  }
+  return {
+    latestCommitSha: v['latestCommitSha'].toLowerCase(),
+    latestShortSha: v['latestShortSha'],
+    phase: v['phase'] as PrPreviewUpdatePhase,
+  };
+}
+
+export function normalizeActivePrPreviewUpdate(
+  active: PrPreviewActiveInfo | null,
+  update: PrPreviewUpdateInfo | null | undefined,
+): PrPreviewUpdateInfo | null {
+  if (active === null || update === null || update === undefined) return null;
+  return update.latestCommitSha === active.commitSha ? null : update;
+}
+
 export function asPrPreviewState(v: unknown): PrPreviewState | null {
   if (!isRecord(v) || typeof v['available'] !== 'boolean' || !isStr(v['hostVersion'])) return null;
   const active = v['active'] === null ? null : asPrPreviewActiveInfo(v['active']);
   if (v['active'] !== null && active === null) return null;
   const lastRollback = v['lastRollback'] === null ? null : asPrPreviewRollbackNotice(v['lastRollback']);
   if (v['lastRollback'] !== null && lastRollback === null) return null;
-  return { available: v['available'], hostVersion: v['hostVersion'], active, lastRollback };
+  const rawUpdate = v['update'];
+  const parsedUpdate = rawUpdate === undefined || rawUpdate === null ? null : asPrPreviewUpdateInfo(rawUpdate);
+  if (rawUpdate !== undefined && rawUpdate !== null && parsedUpdate === null) return null;
+  return {
+    available: v['available'],
+    hostVersion: v['hostVersion'],
+    active,
+    lastRollback,
+    update: normalizeActivePrPreviewUpdate(active, parsedUpdate),
+    ...(v['extraWindow'] === true ? { extraWindow: true } : {}),
+  };
 }
 
 export function asPrPreviewProgress(v: unknown): PrPreviewProgress | null {
@@ -225,17 +275,31 @@ export function asPrPreviewProgress(v: unknown): PrPreviewProgress | null {
   };
 }
 
-export function asPrPreviewStartResult(v: unknown): PrPreviewStartResult | null {
+function asPrPreviewFailureResult(v: unknown): PrPreviewFailureResult | null {
   if (!isRecord(v)) return null;
   if (v['status'] === 'cancelled' || v['status'] === 'unavailable') return { status: v['status'] };
-  if (v['status'] === 'relaunching') {
-    const info = asPrPreviewActiveInfo(v['info']);
-    return info === null ? null : { status: 'relaunching', info };
-  }
   if (v['status'] === 'error' && isStr(v['code']) && START_FAILURE_CODES.has(v['code']) && isStr(v['message'])) {
     return { status: 'error', code: v['code'] as PrPreviewStartFailureCode, message: v['message'], ...(isStr(v['detail']) ? { detail: v['detail'] } : {}) };
   }
   return null;
+}
+
+export function asPrPreviewStartResult(v: unknown): PrPreviewStartResult | null {
+  if (!isRecord(v)) return null;
+  if (v['status'] === 'relaunching') {
+    const info = asPrPreviewActiveInfo(v['info']);
+    return info === null ? null : { status: 'relaunching', info };
+  }
+  return asPrPreviewFailureResult(v);
+}
+
+export function asPrPreviewOpenWindowResult(v: unknown): PrPreviewOpenWindowResult | null {
+  if (!isRecord(v)) return null;
+  if (v['status'] === 'opened') {
+    const info = asPrPreviewActiveInfo(v['info']);
+    return info === null ? null : { status: 'opened', info };
+  }
+  return asPrPreviewFailureResult(v);
 }
 
 export function asPrPreviewExitResult(v: unknown): PrPreviewExitResult | null {

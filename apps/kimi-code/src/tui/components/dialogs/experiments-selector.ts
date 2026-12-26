@@ -1,11 +1,12 @@
 import {
-  Container,
   Key,
   matchesKey,
   truncateToWidth,
   visibleWidth,
-  type Focusable,
+  type TuiMouseEvent,
+  type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
+import { Box, Span, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 import {
   BETA_MASTER_CONFIG_KEY,
   MASTER_ENV,
@@ -15,8 +16,29 @@ import {
 
 import { SELECT_POINTER } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
+import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 import { printableChar } from '#/tui/utils/printable-key';
 import { renderSearchableListStatus, SearchableList } from '#/tui/utils/searchable-list';
+
+import {
+  blankRow,
+  choiceLine,
+  ElementDialog,
+  indented,
+  listView,
+  multiLine,
+  ONE_ROW,
+  PointerPressTracker,
+  revealRow,
+  RULED_FRAME_STYLE,
+  showChoice,
+  singleLine,
+  span,
+  wrapped,
+} from './dialog-elements';
+import { scrollingFrame } from './form-elements';
+import { HintRow, inlineHint, KeyHints, lineWithHints } from './key-hints';
+import { ElementButtons } from './element-button';
 
 const ELLIPSIS = '…';
 const DEFAULT_BETA_STATE: BetaMasterSwitchState = {
@@ -58,14 +80,18 @@ type SelectorItem =
       readonly feature: ExperimentalFeatureState;
     };
 
-export class ExperimentsSelectorComponent extends Container implements Focusable {
-  focused = false;
-
+export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
   private readonly opts: ExperimentsSelectorOptions;
   private readonly betaState: BetaMasterSwitchState;
   private readonly items: readonly SelectorItem[];
   private readonly list: SearchableList<SelectorItem>;
   private readonly draft = new Map<string, boolean>();
+  private readonly shownAt = Date.now();
+  private readonly buttons = new ElementButtons({
+    active: () => this.focused,
+    onAct: () => this.updateElements(),
+  });
+  private readonly press = new PointerPressTracker();
 
   constructor(opts: ExperimentsSelectorOptions) {
     super();
@@ -115,15 +141,14 @@ export class ExperimentsSelectorComponent extends Container implements Focusable
     });
   }
 
-  handleInput(data: string): void {
+  protected applyInput(data: string): void {
     if (matchesKey(data, Key.escape)) {
       if (this.list.clearQuery()) return;
       this.opts.onCancel();
       return;
     }
     if (matchesKey(data, Key.enter)) {
-      const changes = this.draftChanges();
-      if (changes.length > 0) this.opts.onApply(changes);
+      this.apply();
       return;
     }
     const decoded = printableChar(data);
@@ -135,7 +160,12 @@ export class ExperimentsSelectorComponent extends Container implements Focusable
     this.list.handleKey(data);
   }
 
-  override render(width: number): string[] {
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (this.elements?.root.isConnected !== true) return undefined;
+    return this.focused ? undefined : focusOnUnfocusedMouse(event);
+  }
+
+  render(width: number): string[] {
     const view = this.list.view();
     const titleSuffix =
       view.query.length === 0 ? currentTheme.fg('textMuted', '  (type to search)') : '';
@@ -159,14 +189,10 @@ export class ExperimentsSelectorComponent extends Container implements Focusable
       if (item.group !== currentGroup) {
         if (currentGroup !== undefined) lines.push('');
         currentGroup = item.group;
-        const heading = item.group === 'beta' ? ' Beta' : ' Experimental';
-        const groupHint =
-          item.group === 'beta'
-            ? '  Coming soon — try them early'
-            : '  Agent explorations — still evolving, review and enable as needed';
+        const [heading, groupHint] = GROUP_HEADINGS[item.group];
         lines.push(
           truncateToWidth(
-            currentTheme.boldFg('textStrong', heading) +
+            currentTheme.boldFg('textStrong', ` ${heading}`) +
               currentTheme.fg('textMuted', groupHint),
             Math.max(1, width),
           ),
@@ -195,6 +221,135 @@ export class ExperimentsSelectorComponent extends Container implements Focusable
     lines.push(this.renderApplyButton());
     lines.push(currentTheme.fg('primary', '─'.repeat(width)));
     return lines.map((line) => truncateToWidth(line, width, ELLIPSIS));
+  }
+
+  private apply(): void {
+    const changes = this.draftChanges();
+    if (changes.length > 0) this.opts.onApply(changes);
+  }
+
+  protected createElements(): LabElements {
+    const searchHint = inlineHint('  (type to search)', { color: themeColor('textMuted') });
+    const title = singleLine('');
+    title.append(span('Lab', { color: themeColor('primary'), bold: true }), searchHint);
+    const query = span('', { color: themeColor('text') });
+    const search = singleLine('');
+    search.append(span('Search: ', { color: themeColor('primary') }), query);
+    const applyButton = singleLine('[ Apply changes and reload ]', { flexShrink: 0, userSelect: 'none' });
+    const applyRow = new Box();
+    Object.assign(applyRow.style, { flexDirection: 'row', paddingLeft: 1 });
+    const summary = span('', {});
+    const summaryLine = singleLine('');
+    summaryLine.append(span('  ', { userSelect: 'none' }), summary);
+    applyRow.append(applyButton, summaryLine);
+    const elements: LabElements = {
+      root: scrollingFrame(RULED_FRAME_STYLE),
+      searchHint,
+      hint: new KeyHints('textMuted', { paddingLeft: 1 }),
+      search,
+      query,
+      noMatches: singleLine('No matches', { color: themeColor('textMuted') }),
+      rows: listView(),
+      tally: new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }, { paddingLeft: 1 }),
+      applyButton,
+      summary,
+      items: [],
+    };
+    this.press.watch(elements.root);
+    elements.root.addEventListener('wheel', (event) => {
+      if (!this.focused) return;
+      event.preventDefault();
+      const view = this.list.view();
+      if (view.page.pageCount > 1 && event.deltaY !== 0) {
+        const before = view.selectedIndex;
+        if (event.deltaY < 0) this.list.pageUp();
+        else this.list.pageDown();
+        if (this.list.view().selectedIndex !== before) this.updateElements();
+      }
+    });
+    elements.root.append(
+      lineWithHints(title, { paddingLeft: 1 }),
+      elements.hint.element,
+      blankRow(),
+      indented(1, search),
+      indented(3, elements.noMatches),
+      elements.rows,
+      blankRow(),
+      elements.tally.element,
+      applyRow,
+    );
+    this.buttons.set('apply', applyButton, () => {
+      this.apply();
+    });
+    return elements;
+  }
+
+  protected syncElements(elements: LabElements): void {
+    const view = this.list.view();
+    const hintParts = ['↑↓ navigate'];
+    if (view.page.pageCount > 1) hintParts.push('PgUp/PgDn page');
+    hintParts.push('Space toggle', 'Enter apply', 'Esc cancel');
+    if (view.query.length > 0) hintParts.push('Backspace clear');
+    elements.hint.text = hintParts.join(' · ');
+    elements.searchHint.hidden = view.query.length > 0;
+    elements.search.hidden = view.query.length === 0;
+    elements.query.textContent = view.query;
+    elements.noMatches.hidden = view.items.length > 0;
+    elements.rows.hidden = !elements.noMatches.hidden;
+    const shown = view.items.slice(view.page.start, view.page.end);
+    if (elements.items.length !== shown.length || elements.items.some((row, offset) => row.item !== shown[offset])) {
+      elements.items = shown.map((item) => this.itemRow(item));
+      elements.rows.replaceChildren(...groupedRows(elements.items));
+    }
+    elements.items.forEach((row, offset) => {
+      row.index = view.page.start + offset;
+      this.showItem(row, row.index === view.selectedIndex);
+    });
+    revealRow(elements.items[view.selectedIndex - view.page.start]?.element);
+    const more = view.items.length - view.page.end;
+    elements.tally.element.hidden = view.query.length === 0 && more <= 0;
+    elements.tally.text =
+      view.query.length > 0
+        ? `${String(view.items.length)} / ${String(this.items.length)}`
+        : `▼ ${String(more)} more`;
+    const count = this.draftChanges().length;
+    Object.assign(elements.applyButton.style, {
+      color: themeColor(count === 0 ? 'textDim' : 'primary'),
+      bold: count > 0,
+    });
+    this.buttons.get('apply')!.disabled = count === 0;
+    elements.summary.textContent =
+      count === 0 ? 'no changes' : `${String(count)} ${count === 1 ? 'change' : 'changes'}`;
+    elements.summary.style.color = themeColor(count === 0 ? 'textMuted' : 'success');
+  }
+
+  private itemRow(item: SelectorItem): LabItemRow {
+    const { line, pointer, label: title } = choiceLine(item.title);
+    const status = new Span('');
+    line.append('  ', status);
+    const detail = singleLine('', { color: themeColor('textMuted') });
+    const element = new Box();
+    element.append(line, indented(4, detail));
+    const description = wrapped(item.description, 'textMuted');
+    if (description !== undefined) element.append(indented(4, description));
+    const row: LabItemRow = { element, item, pointer, title, status, detail, index: 0 };
+    this.press.bindListItem(element, this.list, {
+      active: () => this.focused,
+      shownAt: this.shownAt,
+      index: () => row.index,
+      onChange: () => this.updateElements(),
+      activate: (chosen) => this.toggleDraft(chosen),
+    });
+    return row;
+  }
+
+  private showItem(row: LabItemRow, selected: boolean): void {
+    showChoice(row.pointer, row.title, selected);
+    const enabled = this.effectiveItemEnabled(row.item);
+    row.status.textContent = enabled ? 'enabled' : 'disabled';
+    row.status.style.color = themeColor(enabled ? 'success' : 'textDim');
+    const detail = this.itemDetail(row.item);
+    row.detail.textContent = this.isDraftChanged(row.item) ? `${detail} · modified` : detail;
   }
 
   private effectiveBetaMasterEnabled(): boolean {
@@ -316,6 +471,55 @@ export class ExperimentsSelectorComponent extends Container implements Focusable
     const baseSource = feature.configValue !== undefined ? 'config' : 'default';
     return `id ${feature.id} · ${baseSource} · ${feature.env}${timingSuffix}`;
   }
+}
+
+interface LabElements {
+  readonly root: Box;
+  readonly searchHint: Span;
+  readonly hint: KeyHints;
+  readonly search: TextBlock;
+  readonly query: Span;
+  readonly noMatches: TextBlock;
+  readonly rows: Box;
+  readonly tally: HintRow;
+  readonly applyButton: TextBlock;
+  readonly summary: Span;
+  items: LabItemRow[];
+}
+
+interface LabItemRow {
+  readonly element: Box;
+  readonly item: SelectorItem;
+  readonly pointer: Span;
+  readonly title: Span;
+  readonly status: Span;
+  readonly detail: TextBlock;
+  index: number;
+}
+
+const GROUP_HEADINGS: Readonly<Record<SelectorGroup, readonly [string, string]>> = {
+  beta: ['Beta', '  Coming soon — try them early'],
+  experimental: ['Experimental', '  Agent explorations — still evolving, review and enable as needed'],
+};
+
+function groupedRows(rows: readonly LabItemRow[]): Box[] {
+  const out: Box[] = [];
+  let group: SelectorGroup | undefined;
+  for (const row of rows) {
+    if (row.item.group !== group) {
+      if (group !== undefined) out.push(blankRow());
+      group = row.item.group;
+      const [name, hint] = GROUP_HEADINGS[group];
+      const heading = multiLine('');
+      heading.append(
+        span(name, { color: themeColor('textStrong'), bold: true }),
+        span(hint, { color: themeColor('textMuted') }),
+      );
+      out.push(indented(1, heading));
+    }
+    out.push(row.element);
+  }
+  return out;
 }
 
 function effectTimingLabel(timing: ExperimentalFeatureState['effectTiming']): string {

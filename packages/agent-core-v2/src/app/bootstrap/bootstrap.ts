@@ -3,17 +3,10 @@ import { homedir } from 'node:os';
 
 import { join } from 'pathe';
 
-import type { KimiHostIdentity } from '@moonshot-ai/kimi-code-oauth';
+import type { KimiHostIdentity } from '@moonshot-ai/kimi-code-account';
 
-import { SyncDescriptor } from '#/_base/di/descriptors';
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
-import { createAppScope, type Scope, type ScopeSeed } from '#/_base/di/scope';
-import {
-  IFileSystemStorageService,
-} from '#/persistence/interface/storage';
-import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
-import { FileSkillDiscovery } from '#/features/skill/catalog/fileSkillDiscovery';
-import { ISkillDiscovery } from '#/features/skill/catalog/skillDiscovery';
+import type { ScopeSeed } from '#/_base/di/scope';
 import type { ExperimentalProfile, ExperimentalSurface } from '#/app/flag/flagRegistry';
 import type { ClientKind } from '#/app/clientKind/clientKind';
 
@@ -24,7 +17,7 @@ export interface HostArgs {
   readonly skillDirs?: readonly string[];
   readonly requestHeaders: Readonly<Record<string, string>>;
   readonly displayName?: string;
-  readonly replyStyleGuide?: string;
+  readonly replyRendering?: string;
   readonly nonInteractive?: boolean;
   readonly uiCapabilities?: readonly HostUiCapability[];
   readonly surface?: ExperimentalSurface;
@@ -37,7 +30,7 @@ export interface HostArgsInput {
   readonly skillDirs?: readonly string[];
   readonly requestHeaders?: Readonly<Record<string, string>>;
   readonly displayName?: string;
-  readonly replyStyleGuide?: string;
+  readonly replyRendering?: string;
   readonly nonInteractive?: boolean;
   readonly uiCapabilities?: readonly HostUiCapability[];
   readonly surface?: ExperimentalSurface;
@@ -75,7 +68,7 @@ export function resolveHostArgs(
     skillDirs: input?.skillDirs,
     requestHeaders: input?.requestHeaders ?? {},
     displayName: input?.displayName,
-    replyStyleGuide: input?.replyStyleGuide,
+    replyRendering: input?.replyRendering,
     nonInteractive: input?.nonInteractive,
     uiCapabilities: input?.uiCapabilities,
     surface,
@@ -176,35 +169,6 @@ export function bootstrapSeed(input: BootstrapInput): ScopeSeed {
   ];
 }
 
-export interface BootstrapResult {
-  readonly app: Scope;
-}
-
-export function bootstrap(input: BootstrapInput, extraSeeds: ScopeSeed = []): BootstrapResult {
-  const options = resolveBootstrapOptions(input);
-  const app = createAppScope({
-    seeds: [...bootstrapSeed(input), ...storageSeed(options), ...skillSeed(), ...extraSeeds],
-  });
-  return { app };
-}
-
-function storageSeed(options: IBootstrapOptions): ScopeSeed {
-  const file = (): SyncDescriptor<IFileSystemStorageService> =>
-    new SyncDescriptor(FileStorageService, [options.homeDir, 0o700, 0o600]);
-  return [
-    [IFileSystemStorageService as ServiceIdentifier<unknown>, file()],
-  ];
-}
-
-function skillSeed(): ScopeSeed {
-  return [
-    [
-      ISkillDiscovery as ServiceIdentifier<unknown>,
-      new SyncDescriptor(FileSkillDiscovery, []),
-    ],
-  ];
-}
-
 export function resolveKimiHome(
   homeDir?: string,
   env: NodeJS.ProcessEnv = process.env,
@@ -222,4 +186,24 @@ export function resolveConfigPath(input: {
 
 export function ensureKimiHome(homeDir: string): void {
   mkdirSync(homeDir, { recursive: true, mode: 0o700 });
+}
+
+const STABLE_RELEASE_VERSION_RE =
+  /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:\+[0-9A-Za-z.-]+)?$/;
+
+export function isPreReleaseOrDevBootstrap(
+  bootstrap: Pick<IBootstrapService, 'clientIdentity' | 'getEnv'>,
+): boolean {
+  const version = bootstrap.clientIdentity.version.trim();
+  if (version === '0.0.0' || !STABLE_RELEASE_VERSION_RE.test(version)) {
+    return true;
+  }
+  return (
+    bootstrap.getEnv('KIMI_DESKTOP_DEV_SUPERVISOR') === '1' ||
+    bootstrap.getEnv('KIMI_DESKTOP_CANARY') === 'true' ||
+    bootstrap.getEnv('KIMI_CODE_DEV_SERVER') === '1' ||
+    bootstrap.getEnv('NODE_ENV') === 'development' ||
+    Boolean(bootstrap.getEnv('KIMI_RENDERER_DEV_URL')?.trim()) ||
+    Boolean(bootstrap.getEnv('TSX_TSCONFIG_PATH')?.trim())
+  );
 }

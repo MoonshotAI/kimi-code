@@ -1,4 +1,6 @@
-import type { ToolExecution } from '#/tool/toolContract';
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import { okTextToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import type { TodoListWrittenEvent } from '#/app/telemetry/events';
@@ -35,7 +37,7 @@ export class TodoListTool implements ITodoListTool {
     @ITelemetryService private readonly telemetry: ITelemetryService,
   ) {}
 
-  resolveExecution(args: TodoListInput): ToolExecution {
+  prepare({ args }: ToolPrepareContext<TodoListInput>): ToolPreparation<AgentToolPrepared> {
     const description =
       args.todos === undefined
         ? 'Reading todo list'
@@ -43,39 +45,46 @@ export class TodoListTool implements ITodoListTool {
           ? 'Clearing todo list'
           : 'Updating todo list';
     return {
-      description,
-      display: {
-        kind: 'todo_list',
-        items: (args.todos ?? this.todo.get()).map((todo) => ({ ...todo })),
-      },
-      approvalRule: this.name,
-      execute: async ({ turnId, toolCallId }) => {
-        if (args.todos === undefined) {
-          return { isError: false, output: renderTodoList(this.todo.get()) };
-        }
-
-        const next: readonly TodoItem[] = args.todos.map((todo) => ({
-          title: todo.title,
-          status: todo.status,
-        }));
-        await this.todo.replace(next);
-        const stored = this.todo.get();
-        const progress = todoProgress(stored);
-        const stats = todoListWriteStatsBefore(this.context.history(), toolCallId);
-        const properties: TodoListWrittenEvent = {
-          turn_id: turnId,
-          item_count: progress.total,
-          open_count: progress.open,
-          steps_since_write: stats.stepsSinceLastWrite,
-          after_reminder: stats.remindedSinceLastWrite,
-        };
-        this.telemetry.track2('todo_list_written', properties);
-        if (stored.length === 0) return { isError: false, output: 'Todo list cleared.' };
-        const updated = `Todo list updated.\n${renderTodoList(stored)}`;
-        const hint = nextStepHint(progress);
-        return { isError: false, output: hint === undefined ? updated : `${updated}\n\n${hint}` };
+      type: 'execute',
+      prepared: {
+        description,
+        display: {
+          kind: 'todo_list',
+          items: (args.todos ?? this.todo.get()).map((todo) => ({ ...todo })),
+        },
+        approvalRule: this.name,
       },
     };
+  }
+
+  async execute(
+    ctx: ToolExecuteContext<TodoListInput, AgentToolContext, AgentToolFields, AgentToolPrepared>,
+  ): Promise<ToolReturn> {
+    const { args, call, context } = ctx;
+    if (args.todos === undefined) {
+      return okTextToolReturn(ctx, renderTodoList(this.todo.get()));
+    }
+
+    const next: readonly TodoItem[] = args.todos.map((todo) => ({
+      title: todo.title,
+      status: todo.status,
+    }));
+    await this.todo.replace(next);
+    const stored = this.todo.get();
+    const progress = todoProgress(stored);
+    const stats = todoListWriteStatsBefore(this.context.history(), call.id);
+    const properties: TodoListWrittenEvent = {
+      turn_id: context.turnId,
+      item_count: progress.total,
+      open_count: progress.open,
+      steps_since_write: stats.stepsSinceLastWrite,
+      after_reminder: stats.remindedSinceLastWrite,
+    };
+    this.telemetry.track2('todo_list_written', properties);
+    if (stored.length === 0) return okTextToolReturn(ctx, 'Todo list cleared.');
+    const updated = `Todo list updated.\n${renderTodoList(stored)}`;
+    const hint = nextStepHint(progress);
+    return okTextToolReturn(ctx, hint === undefined ? updated : `${updated}\n\n${hint}`);
   }
 }
 

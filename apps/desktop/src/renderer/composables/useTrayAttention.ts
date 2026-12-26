@@ -1,7 +1,9 @@
 
 import { computed, watch, type ComputedRef, type Ref } from 'vue';
+import { useSessionViews } from '../client/composables';
+import { summarizeSessionStatuses, type SessionDisplayStatus } from '../core/lib';
 
-import { i18n } from '../i18n';
+import { i18n } from '../locale';
 import type { SessionCreatedSource } from '../../shared/track-events';
 
 export interface TrayAttentionItem {
@@ -12,52 +14,77 @@ export interface TrayAttentionItem {
   questions: number;
 }
 
+export interface TrayRecentSessionItem {
+  sessionId: string;
+  title: string;
+  workspaceName: string;
+  updatedAt: string;
+}
+
 export interface TrayAttentionCounts {
   unread: number;
   approvals: number;
   questions: number;
   items: TrayAttentionItem[];
+  recentItems: TrayRecentSessionItem[];
 }
 
 interface TrayAttentionSession {
   id: string;
   title: string;
-  pendingInteraction?: 'none' | 'approval' | 'question';
+  status: SessionDisplayStatus;
+  approvals: number;
+  questions: number;
+  updatedAt?: string;
+  archived?: boolean;
+}
+
+const MAX_RECENT_ITEMS = 5;
+
+function trayAttentionItemOf(session: TrayAttentionSession): TrayAttentionItem | null {
+  const base = { sessionId: session.id, title: session.title };
+  if (session.status === 'unread') return { ...base, unread: true, approvals: 0, questions: 0 };
+  if (session.status === 'awaiting-approval') {
+    return { ...base, unread: false, approvals: Math.max(1, session.approvals), questions: session.questions };
+  }
+  if (session.status === 'awaiting-question') {
+    return { ...base, unread: false, approvals: 0, questions: Math.max(1, session.questions) };
+  }
+  return null;
 }
 
 export function buildTrayAttention(
   sessions: ReadonlyArray<TrayAttentionSession>,
   visibleSessionIds: ReadonlySet<string>,
-  unreadBySession: Record<string, boolean>,
-  pendingBySession: Record<string, { approvals: number; questions: number }>,
+  workspaceNames: ReadonlyMap<string, string> = new Map(),
 ): TrayAttentionCounts {
+  const visible = sessions.filter((session) => visibleSessionIds.has(session.id));
+  const { counts } = summarizeSessionStatuses(visible);
+  const attentionIds = new Set<string>();
   const items: TrayAttentionItem[] = [];
-  let unread = 0;
-  let approvals = 0;
-  let questions = 0;
-  for (const session of sessions) {
-    if (!visibleSessionIds.has(session.id)) continue;
-    const flag = unreadBySession[session.id] === true;
-    const pending = pendingBySession[session.id];
-    let itemApprovals = pending?.approvals ?? 0;
-    let itemQuestions = pending?.questions ?? 0;
-    if (pending === undefined) {
-      if (session.pendingInteraction === 'approval') itemApprovals = 1;
-      else if (session.pendingInteraction === 'question') itemQuestions = 1;
-    }
-    if (!flag && itemApprovals === 0 && itemQuestions === 0) continue;
-    if (flag) unread += 1;
-    approvals += itemApprovals;
-    questions += itemQuestions;
-    items.push({
+  for (const session of visible) {
+    const item = trayAttentionItemOf(session);
+    if (item === null) continue;
+    attentionIds.add(session.id);
+    items.push(item);
+  }
+  const recentItems = visible
+    .filter((session) => session.archived !== true && !attentionIds.has(session.id))
+    .toSorted((a, b) => (Date.parse(b.updatedAt ?? '') || 0) - (Date.parse(a.updatedAt ?? '') || 0))
+    .slice(0, MAX_RECENT_ITEMS)
+    .map((session) => ({
       sessionId: session.id,
       title: session.title,
-      unread: flag,
-      approvals: itemApprovals,
-      questions: itemQuestions,
-    });
-  }
-  return { unread, approvals, questions, items };
+      workspaceName: workspaceNames.get(session.id) ?? '',
+      updatedAt: session.updatedAt ?? '',
+    }));
+  return {
+    unread: counts.unread,
+    approvals: counts.approvals,
+    questions: counts.questions,
+    items,
+    recentItems,
+  };
 }
 
 export function trayAttentionEqual(a: TrayAttentionCounts, b: TrayAttentionCounts): boolean {
@@ -65,11 +92,12 @@ export function trayAttentionEqual(a: TrayAttentionCounts, b: TrayAttentionCount
     a.unread !== b.unread ||
     a.approvals !== b.approvals ||
     a.questions !== b.questions ||
-    a.items.length !== b.items.length
+    a.items.length !== b.items.length ||
+    a.recentItems.length !== b.recentItems.length
   ) {
     return false;
   }
-  return a.items.every((item, index) => {
+  const itemsMatch = a.items.every((item, index) => {
     const other = b.items[index]!;
     return (
       item.sessionId === other.sessionId &&
@@ -79,6 +107,18 @@ export function trayAttentionEqual(a: TrayAttentionCounts, b: TrayAttentionCount
       item.questions === other.questions
     );
   });
+  return (
+    itemsMatch &&
+    a.recentItems.every((item, index) => {
+      const other = b.recentItems[index]!;
+      return (
+        item.sessionId === other.sessionId &&
+        item.title === other.title &&
+        item.workspaceName === other.workspaceName &&
+        item.updatedAt === other.updatedAt
+      );
+    })
+  );
 }
 
 export function createTrayAttentionReporter(
@@ -149,10 +189,6 @@ export function createTrayLocaleSync(
 }
 
 interface TrayAttentionSource {
-  sessions: ComputedRef<ReadonlyArray<TrayAttentionSession>>;
-  sessionsForView: ComputedRef<ReadonlyArray<{ id: string }>>;
-  unreadBySession: ComputedRef<Record<string, boolean>>;
-  pendingBySession: ComputedRef<Record<string, { approvals: number; questions: number }>>;
   initialized: Ref<boolean>;
   selectSession: (
     sessionId: string,
@@ -169,17 +205,16 @@ export function useTrayAttention(client: TrayAttentionSource): void {
   ) {
     return;
   }
+  const { sessions, sessionsForView } = useSessionViews();
   const visibleSessionIds = computed(
-    () => new Set(client.sessionsForView.value.map((session) => session.id)),
+    () => new Set(sessionsForView.value.map((session) => session.id)),
+  );
+  const workspaceNames = computed(
+    () => new Map(sessionsForView.value.map((session) => [session.id, session.workspaceName ?? ''])),
   );
   const attention = computed<TrayAttentionCounts | null>(() => {
     if (!client.initialized.value) return null;
-    return buildTrayAttention(
-      client.sessions.value,
-      visibleSessionIds.value,
-      client.unreadBySession.value,
-      client.pendingBySession.value,
-    );
+    return buildTrayAttention(sessions.value, visibleSessionIds.value, workspaceNames.value);
   });
   createTrayAttentionReporter(bridge, attention);
   createTraySessionSelector(bridge, (sessionId) => {

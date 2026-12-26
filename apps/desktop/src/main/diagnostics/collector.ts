@@ -146,6 +146,7 @@ export async function logHealth(): Promise<void> {
       `renderers=${processes.renderer_process_count}`,
       `renderers_total=${mib(processes.renderer_working_set_bytes)}`,
       `gpu=${mib(processes.gpu_working_set_bytes)}`,
+      ...(processes.engine_working_set_bytes === undefined ? [] : [`engine=${mib(processes.engine_working_set_bytes)}`]),
       `free_mem=${mib(freemem())}`,
     ].join(' '),
   );

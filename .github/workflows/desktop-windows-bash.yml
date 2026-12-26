@@ -1,8 +1,17 @@
 name: Windows Desktop Bash runtime
 
+# Desktop picks the Bash it runs commands with at startup: Git Bash when Git
+# for Windows is installed and TEMP is the standard one, its own bundled Bash
+# otherwise. The E2E jobs keep TEMP on the runner's work disk, so every Desktop
+# scenario there runs the bundled Bash. This workflow covers the other two
+# machines a user can have: one with Git, where the scenarios about commands
+# run with Git Bash, and one where Git cannot be found. The nightly E2E run
+# calls it, and it also runs on pull requests that touch the paths below.
 on:
   workflow_dispatch:
+  workflow_call:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - '.github/workflows/desktop-windows-bash.yml'
       - '.github/workflows/desktop-build.yml'
@@ -12,10 +21,11 @@ on:
       - 'apps/desktop/build/windows-bash-licenses/**'
       - 'apps/desktop/scripts/prepare-windows-bash.mjs'
       - 'apps/desktop/scripts/verify-windows-bash.sh'
-      - 'apps/desktop/src/main/server/windows-bash-runtime.ts'
-      - 'apps/desktop/tests/main/server/windows-bash-runtime.test.ts'
+      - 'apps/desktop/src/engine/windows-bash-runtime.ts'
+      - 'apps/desktop/tests/engine/windows-bash-runtime.test.ts'
       - 'apps/desktop/tests/main/release/windows-bash-prepare.test.ts'
       - 'apps/desktop/src/main/server/embedded-server.ts'
+      - 'apps/desktop/src/engine/engine-host.ts'
       - 'tests/e2e/scenarios/conversation/continues-after-restart.spec.ts'
       - 'tests/e2e/scenarios/shell/read-workspace-and-home.spec.ts'
       - 'tests/e2e/surfaces/desktop.ts'
@@ -28,11 +38,15 @@ permissions:
   contents: read
 
 concurrency:
-  group: desktop-windows-bash-${{ github.event.pull_request.number || github.ref }}
+  # A run of its own keeps one run per pull request or branch. Called from
+  # another workflow it joins a group of that run, so two nightly runs on main
+  # do not cancel each other's job.
+  group: desktop-windows-bash-${{ github.event.pull_request.number || (github.workflow == 'Windows Desktop Bash runtime' && github.ref) || github.run_id }}
   cancel-in-progress: true
 
 jobs:
   clean-build:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: windows-2025
     timeout-minutes: 25
     steps:
@@ -50,7 +64,7 @@ jobs:
       - name: Verify the runtime produced by the build
         run: node apps/desktop/scripts/prepare-windows-bash.mjs --verify apps/desktop/resources-stage/windows-bash
       - name: Check Windows Bash packaging, source archives and concurrent mounts
-        run: pnpm --filter kimi-code-app exec vitest run tests/main/release/windows-bash-prepare.test.ts tests/main/server/windows-bash-runtime.test.ts
+        run: pnpm --filter kimi-code-app exec vitest run tests/main/release/windows-bash-prepare.test.ts tests/engine/windows-bash-runtime.test.ts
       - name: Reject a runtime missing awk
         run: |
           $broken = Join-Path $env:RUNNER_TEMP 'incomplete Bash runtime'
@@ -64,13 +78,13 @@ jobs:
           exit 0
       - name: Start the built Desktop and resume a local session after restart
         run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop scenarios/conversation/continues-after-restart.spec.ts
-      - name: Read workspace and user profile files through the Desktop Bash tool
+      - name: Run, stop and background commands through Git Bash in Desktop
         env:
           E2E_EXPECT_WINDOWS_BASH: system
         run: |
           $env:TMP = $env:TEMP = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'AppData\Local\Temp'
-          pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop scenarios/shell/read-workspace-and-home.spec.ts
-      - name: Complete a Desktop Bash session without discoverable Git or Git Bash
+          pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop scenarios/shell scenarios/turn/stop-running-command.spec.ts scenarios/turn/stopping-a-command-ends-the-script-it-started.spec.ts
+      - name: Without discoverable Git, complete a Desktop Bash session and see the terminal UI say to install Git
         shell: pwsh
         env:
           E2E_EXPECT_WINDOWS_BASH: fallback
@@ -93,6 +107,9 @@ jobs:
             if (Get-Command git.exe -ErrorAction SilentlyContinue) { throw 'Expected a PATH without git.exe' }
             pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop scenarios/shell/read-workspace-and-home.spec.ts
             if ($LASTEXITCODE -ne 0) { throw 'Desktop Bash session failed without Git' }
+            $env:E2E_EXPECT_NO_GIT_BASH = '1'
+            pnpm --filter @moonshot-ai/e2e exec playwright test --config=probes/playwright.config.ts probes/tui-launch.spec.ts -g 'without Git Bash'
+            if ($LASTEXITCODE -ne 0) { throw 'The terminal UI did not tell the user to install Git' }
           } finally {
             foreach ($exe in $hidden) {
               Rename-Item -LiteralPath "$exe.e2e-hidden" -NewName (Split-Path -Leaf $exe) -ErrorAction Stop

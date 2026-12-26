@@ -1,4 +1,4 @@
-import { vi } from 'vitest';
+import { onTestFinished, vi } from 'vitest';
 
 export class ExitCalled extends Error {
   constructor(public readonly code: number) {
@@ -29,4 +29,17 @@ export function captureProcessWrite(stream: 'stdout' | 'stderr'): {
     text: () => chunks.join(''),
     restore: () =>{  spy.mockRestore(); },
   };
+}
+
+export function restoreProcessListenersAfterTest(...events: ('SIGINT' | 'uncaughtException' | 'unhandledRejection')[]): void {
+  const saved = events.map(event => ({ event, before: process.rawListeners(event) }));
+  onTestFinished(() => {
+    for (const { event, before } of saved) {
+      for (const listener of process.rawListeners(event)) {
+        const existing = before.indexOf(listener);
+        if (existing < 0) process.off(event, listener as () => void);
+        else before.splice(existing, 1);
+      }
+    }
+  });
 }

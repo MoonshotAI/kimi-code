@@ -15,7 +15,7 @@ selfTest('answerUpload', {
           ...openBrowserPage(`${site.origin}/upload`),
           ...uploadBrowserFile(
             model,
-            file,
+            { file, requiresApproval: true },
             (request) => held('upload-waiting', browse('tab.get_state', browserTab(request))),
             say('Upload answered.'),
           ),
@@ -57,7 +57,7 @@ selfTest('answerUpload', {
           ...openBrowserPage(`${site.origin}/upload`),
           ...uploadBrowserFile(
             model,
-            file,
+            { file, requiresApproval: true },
             (request) => held('upload-waiting', browse('tab.get_state', browserTab(request))),
             say('Upload denied.'),
           ),

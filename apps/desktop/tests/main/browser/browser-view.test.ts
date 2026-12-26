@@ -11,7 +11,7 @@ import * as control from '../../../src/main/browser/browser-control';
 import * as sites from '../../../src/main/browser/browser-sites';
 import { cancelBrowserDialog, configureBrowserDialogs, hasPendingBrowserEvents, pushBrowserNotice, listBrowserDialogHistory, listBrowserDialogs, resetBrowserDialogsForTest, respondBrowserDialog, takeBrowserDialogRecords, takeBrowserNotices } from '../../../src/main/browser/browser-dialogs';
 import { installBrowserPageDialogs, watchBrowserNavigationRequests } from '../../../src/main/browser/browser-page-dialogs';
-import { browserEn } from '@moonshot-ai/app-i18n/browser';
+import { browserEn } from '../../../src/renderer/i18n/browser';
 import { BROWSER_ANNOTATION_WORLD } from '../../../src/main/browser/browser-annotation-script';
 import { BROWSER_LINK_CLICK_QUERY_TIMEOUT_MS, browserLinkClickedScript, browserLinkClickTrackingScript } from '../../../src/main/browser/browser-link-click-script';
 
@@ -374,9 +374,7 @@ vi.mock('../../../src/main/browser/browser-sites', async importOriginal => {
     },
   };
 });
-const overlayViews = vi.hoisted(() => new WeakSet<object>());
 vi.mock('../../../src/main/browser/browser-overlay-state', () => ({
-  isBrowserOverlayView: (view: object) => overlayViews.has(view),
   requestBrowserAnnotationOverlayRefresh: vi.fn(),
   observeBrowserOverlayOutsidePointer: mocks.observeBrowserOverlayOutsidePointer,
 }));
@@ -415,7 +413,6 @@ import {
   setLocalPagesPolicy,
   setBrowserOccluded,
   isBrowserOccluded,
-  browserHostLayerOrder,
   isAllowedBrowserUrl,
   keepBrowserPageRendering,
   navigateBrowser,
@@ -435,6 +432,7 @@ import {
   waitForBrowserLoad,
 } from '../../../src/main/browser/browser-view';
 import { setContextMenuLocale } from '../../../src/main/shell/context-menu';
+import { windowViewStack } from '../../../src/main/window/window-view-stack';
 import { setAutomaticDownloadPath } from '../../../src/main/browser/downloads';
 import { noteBrowserDownloadsFailure } from '../../../src/main/browser/browser-data';
 import { configureBrowserSitePermissions } from '../../../src/main/browser/browser-sites';
@@ -1714,45 +1712,60 @@ describe('browser-view lifecycle', () => {
     });
 
     it.each([true, false])('routes the device identity reload through the beforeunload prompt (leave: %s)', async (accept) => {
-      await navigateBrowser(browserId, 'https://example.com');
-      const contents = mocks.FakeWebContentsView.instances.at(-1)!.webContents;
-      contents.reload.mockClear();
-      contents.loading = true;
-      contents.emit('did-start-loading');
-      await updateBrowserDeviceMode(browserId, { enabled: true, profileId: 'pixel-7', orientation: 'portrait', scaleMode: 'fit' });
-      contents.reload.mockImplementationOnce(() => { contents.emit('will-prevent-unload', { preventDefault: vi.fn() }); });
-      contents.emit('did-navigate', {}, 'https://example.com');
-      contents.loading = false;
-      contents.emit('did-stop-loading');
-      await vi.waitFor(() => expect(contents.reload).toHaveBeenCalledOnce());
-      const prompt = listBrowserDialogs(browserId).find(item => item.kind === 'beforeunload')!;
-      await respondBrowserDialog(prompt.dialogId, { accept }, 'user');
-      if (accept) await vi.waitFor(() => expect(contents.reload).toHaveBeenCalledTimes(2));
-      else expect(getBrowserState(browserId).loading).toBe(false);
+      vi.useFakeTimers();
+      try {
+        await navigateBrowser(browserId, 'https://example.com');
+        const contents = mocks.FakeWebContentsView.instances.at(-1)!.webContents;
+        contents.reload.mockClear();
+        contents.loading = true;
+        contents.emit('did-start-loading');
+        await updateBrowserDeviceMode(browserId, { enabled: true, profileId: 'pixel-7', orientation: 'portrait', scaleMode: 'fit' });
+        contents.reload.mockImplementationOnce(() => { contents.emit('will-prevent-unload', { preventDefault: vi.fn() }); });
+        contents.emit('did-navigate', {}, 'https://example.com');
+        contents.loading = false;
+        contents.emit('did-stop-loading');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(contents.reload).toHaveBeenCalledOnce();
+        const prompt = listBrowserDialogs(browserId).find(item => item.kind === 'beforeunload')!;
+        const answered = respondBrowserDialog(prompt.dialogId, { accept }, 'user');
+        if (accept) await vi.advanceTimersByTimeAsync(500);
+        await answered;
+        if (accept) expect(contents.reload).toHaveBeenCalledTimes(2);
+        else expect(getBrowserState(browserId).loading).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it.each([true, false])('holds device identity reload waiters until the beforeunload answer (leave: %s)', async (accept) => {
-      await navigateBrowser(browserId, 'https://example.com');
-      const contents = mocks.FakeWebContentsView.instances.at(-1)!.webContents;
-      contents.reload.mockClear();
-      contents.loading = true;
-      contents.emit('did-start-loading');
-      await updateBrowserDeviceMode(browserId, { enabled: true, profileId: 'pixel-7', orientation: 'portrait', scaleMode: 'fit' });
-      contents.reload.mockImplementationOnce(() => { contents.emit('will-prevent-unload', { preventDefault: vi.fn() }); });
-      contents.emit('did-navigate', {}, 'https://example.com');
-      contents.loading = false;
-      contents.emit('did-stop-loading');
-      let settled = false;
-      const complete = waitForBrowserLoad(browserId, 'complete', 5_000).then(() => {
-        settled = true;
-        return contents.reload.mock.calls.length;
-      });
-      await vi.waitFor(() => expect(contents.reload).toHaveBeenCalledOnce());
-      const prompt = listBrowserDialogs(browserId).find(item => item.kind === 'beforeunload')!;
-      await new Promise(resolve => setTimeout(resolve, 0));
-      expect(settled).toBe(false);
-      await respondBrowserDialog(prompt.dialogId, { accept }, 'user');
-      await expect(complete).resolves.toBe(accept ? 2 : 1);
+      vi.useFakeTimers();
+      try {
+        await navigateBrowser(browserId, 'https://example.com');
+        const contents = mocks.FakeWebContentsView.instances.at(-1)!.webContents;
+        contents.reload.mockClear();
+        contents.loading = true;
+        contents.emit('did-start-loading');
+        await updateBrowserDeviceMode(browserId, { enabled: true, profileId: 'pixel-7', orientation: 'portrait', scaleMode: 'fit' });
+        contents.reload.mockImplementationOnce(() => { contents.emit('will-prevent-unload', { preventDefault: vi.fn() }); });
+        contents.emit('did-navigate', {}, 'https://example.com');
+        contents.loading = false;
+        contents.emit('did-stop-loading');
+        let settled = false;
+        const complete = waitForBrowserLoad(browserId, 'complete', 5_000).then(() => {
+          settled = true;
+          return contents.reload.mock.calls.length;
+        });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(contents.reload).toHaveBeenCalledOnce();
+        const prompt = listBrowserDialogs(browserId).find(item => item.kind === 'beforeunload')!;
+        expect(settled).toBe(false);
+        const answered = respondBrowserDialog(prompt.dialogId, { accept }, 'user');
+        if (accept) await vi.advanceTimersByTimeAsync(500);
+        await answered;
+        await expect(complete).resolves.toBe(accept ? 2 : 1);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it('does not settle a newer navigation when an older deferred sync fails', async () => {
@@ -2878,6 +2891,7 @@ describe('browser-view lifecycle', () => {
     await navigateBrowser(browserId, 'https://example.com');
     const controlled = vi.spyOn(control, 'isBrowserAgentControlled').mockReturnValue(true);
     configureBrowserDialogs({ isAgentControlled: () => true });
+    vi.useFakeTimers();
     try {
       mocks.trackBrowserDownload.mockReturnValueOnce('download-3');
       const busy = Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' });
@@ -2886,10 +2900,11 @@ describe('browser-view lifecycle', () => {
       browserSession.handlers.get('will-download')?.({ preventDefault: vi.fn() }, item, mocks.FakeWebContentsView.instances.at(-1)!.webContents);
       emit('updated', 1_024 ** 3 + 1);
       emit('done');
-      await vi.waitFor(() => expect(listBrowserDialogHistory(browserId)).toEqual([expect.objectContaining({ outcome: 'too-large', files: ['/agent/big.iso'], downloadId: 'download-3' })]), { timeout: 3_000 });
+      await vi.advanceTimersByTimeAsync(600);
+      expect(listBrowserDialogHistory(browserId)).toEqual([expect.objectContaining({ outcome: 'too-large', files: ['/agent/big.iso'], downloadId: 'download-3' })]);
       expect(mocks.unlink).toHaveBeenCalledTimes(3);
       expect(takeBrowserNotices(browserId).at(-1)).toContain('could not be deleted (EBUSY) and remains at "/agent/big.iso"');
-    } finally { controlled.mockRestore(); configureBrowserDialogs({ isAgentControlled: control.isBrowserAgentControlled }); }
+    } finally { vi.useRealTimers(); controlled.mockRestore(); configureBrowserDialogs({ isAgentControlled: control.isBrowserAgentControlled }); }
   });
 
   it('cancels an agent download and tells the agent when its download folder is unavailable', async () => {
@@ -3227,6 +3242,7 @@ describe('browser-view lifecycle', () => {
 
   it('replays a popup navigation after leaving is confirmed and asks to repeat unknown or form navigations', async () => {
     const menu = vi.spyOn(contextMenus, 'installBrowserContextMenu').mockImplementation(() => {});
+    vi.useFakeTimers();
     try {
       await navigateBrowser(browserId, 'https://example.com');
       menu.mock.calls[0]![3]!('https://example.com/popup', 'window');
@@ -3235,25 +3251,30 @@ describe('browser-view lifecycle', () => {
       const detail = () => (mocks.showMessageBox.mock.lastCall as unknown as [unknown, { detail: string }])[1].detail;
       const strings = browserEn.pageDialogs;
       popup.webContents.emit('will-prevent-unload', { preventDefault: vi.fn() });
-      await vi.waitFor(() => expect(mocks.showMessageBox).toHaveBeenCalledTimes(1));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mocks.showMessageBox).toHaveBeenCalledTimes(1);
       expect(detail()).toContain(strings.leaveRepeatAction);
       requested('https://example.com/submit', 'formSubmissionPost');
       popup.webContents.emit('will-prevent-unload', { preventDefault: vi.fn() });
-      await vi.waitFor(() => expect(mocks.showMessageBox).toHaveBeenCalledTimes(2));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mocks.showMessageBox).toHaveBeenCalledTimes(2);
       expect(detail()).toContain(strings.leaveRepeatForm);
       requested('https://example.com/next', 'anchorClick');
       popup.webContents.loadURL.mockClear();
       mocks.showMessageBox.mockResolvedValueOnce({ response: 1, checkboxChecked: false });
       popup.webContents.emit('will-prevent-unload', { preventDefault: vi.fn() });
-      await vi.waitFor(() => expect(mocks.showMessageBox).toHaveBeenCalledTimes(3));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mocks.showMessageBox).toHaveBeenCalledTimes(3);
       expect(detail()).not.toContain(strings.leaveRepeatAction);
       expect(detail()).not.toContain(strings.leaveRepeatForm);
-      await vi.waitFor(() => expect(popup.webContents.loadURL).toHaveBeenCalledExactlyOnceWith('https://example.com/next'));
-    } finally { menu.mockRestore(); }
+      await vi.advanceTimersByTimeAsync(500);
+      expect(popup.webContents.loadURL).toHaveBeenCalledExactlyOnceWith('https://example.com/next');
+    } finally { vi.useRealTimers(); menu.mockRestore(); }
   });
 
   it('does not replay a popup navigation the user refused for a later unload', async () => {
     const menu = vi.spyOn(contextMenus, 'installBrowserContextMenu').mockImplementation(() => {});
+    vi.useFakeTimers();
     try {
       await navigateBrowser(browserId, 'https://example.com');
       menu.mock.calls[0]![3]!('https://example.com/popup', 'window');
@@ -3262,21 +3283,24 @@ describe('browser-view lifecycle', () => {
       const detail = () => (mocks.showMessageBox.mock.lastCall as unknown as [unknown, { detail: string }])[1].detail;
       requested('https://example.com/next', 'anchorClick');
       popup.webContents.emit('will-prevent-unload', { preventDefault: vi.fn() });
-      await vi.waitFor(() => expect(mocks.showMessageBox).toHaveBeenCalledTimes(1));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mocks.showMessageBox).toHaveBeenCalledTimes(1);
       expect(detail()).not.toContain(browserEn.pageDialogs.leaveRepeatAction);
       await mocks.showMessageBox.mock.results.at(-1)!.value;
       popup.webContents.loadURL.mockClear();
       mocks.showMessageBox.mockResolvedValueOnce({ response: 1, checkboxChecked: false });
       popup.webContents.emit('will-prevent-unload', { preventDefault: vi.fn() });
-      await vi.waitFor(() => expect(mocks.showMessageBox).toHaveBeenCalledTimes(2));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mocks.showMessageBox).toHaveBeenCalledTimes(2);
       expect(detail()).toContain(browserEn.pageDialogs.leaveRepeatAction);
-      await new Promise(resolve => setTimeout(resolve, 600));
+      await vi.advanceTimersByTimeAsync(600);
       expect(popup.webContents.loadURL).not.toHaveBeenCalled();
-    } finally { menu.mockRestore(); }
+    } finally { vi.useRealTimers(); menu.mockRestore(); }
   });
 
   it('forgets a popup navigation target once that navigation commits', async () => {
     const menu = vi.spyOn(contextMenus, 'installBrowserContextMenu').mockImplementation(() => {});
+    vi.useFakeTimers();
     try {
       await navigateBrowser(browserId, 'https://example.com');
       menu.mock.calls[0]![3]!('https://example.com/popup', 'window');
@@ -3287,15 +3311,17 @@ describe('browser-view lifecycle', () => {
       popup.webContents.loadURL.mockClear();
       mocks.showMessageBox.mockResolvedValueOnce({ response: 1, checkboxChecked: false });
       popup.webContents.emit('will-prevent-unload', { preventDefault: vi.fn() });
-      await vi.waitFor(() => expect(mocks.showMessageBox).toHaveBeenCalledOnce());
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mocks.showMessageBox).toHaveBeenCalledOnce();
       expect((mocks.showMessageBox.mock.lastCall as unknown as [unknown, { detail: string }])[1].detail).toContain(browserEn.pageDialogs.leaveRepeatAction);
-      await new Promise(resolve => setTimeout(resolve, 600));
+      await vi.advanceTimersByTimeAsync(600);
       expect(popup.webContents.loadURL).not.toHaveBeenCalled();
-    } finally { menu.mockRestore(); }
+    } finally { vi.useRealTimers(); menu.mockRestore(); }
   });
 
   it.each([[1, 1], [0, 0]])('closes a popup window only after the user confirms leaving its page (response %i)', async (response, closes) => {
     const menu = vi.spyOn(contextMenus, 'installBrowserContextMenu').mockImplementation(() => {});
+    vi.useFakeTimers();
     try {
       await navigateBrowser(browserId, 'https://example.com');
       menu.mock.calls[0]![3]!('https://example.com/popup', 'window');
@@ -3306,10 +3332,11 @@ describe('browser-view lifecycle', () => {
       const preventDefault = vi.fn();
       popup.webContents.emit('will-prevent-unload', { preventDefault });
       expect(preventDefault).not.toHaveBeenCalled();
-      await vi.waitFor(() => expect(mocks.showMessageBox).toHaveBeenCalledOnce());
-      await new Promise(resolve => setTimeout(resolve, 600));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mocks.showMessageBox).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(600);
       expect(popup.close).toHaveBeenCalledTimes(closes);
-    } finally { menu.mockRestore(); }
+    } finally { vi.useRealTimers(); menu.mockRestore(); }
   });
 
   it('keeps popup windows while parked and closes them with their source tab', async () => {
@@ -3954,89 +3981,113 @@ describe('browser-view lifecycle', () => {
   });
 
   it('repeats the navigation once and lets it through when leaving is chosen', async () => {
-    await navigateBrowser(browserId, 'https://example.com/form');
-    const contents = mocks.FakeWebContentsView.instances[0]!.webContents;
-    contents.loadURL.mockImplementationOnce(async () => {
-      contents.emit('will-prevent-unload', { preventDefault: vi.fn() });
-      throw Object.assign(new Error('ERR_ABORTED (-3)'), { code: 'ERR_ABORTED', errno: -3 });
-    });
-    await navigateBrowser(browserId, 'https://example.com/next');
-    const [prompt] = listBrowserDialogs(browserId);
-    contents.loadURL.mockClear();
-    const leave = vi.fn();
-    const stay = vi.fn();
-    contents.loadURL.mockImplementationOnce(async () => {
-      contents.emit('will-prevent-unload', { preventDefault: leave });
-      contents.emit('will-prevent-unload', { preventDefault: stay });
-    });
-    await respondBrowserDialog(prompt!.dialogId, { accept: true }, 'agent');
-    expect(contents.loadURL).toHaveBeenCalledWith('https://example.com/next');
-    expect(listBrowserDialogs(browserId).map(dialog => dialog.dialogId)).not.toContain(prompt!.dialogId);
-    expect(leave).toHaveBeenCalledOnce();
-    expect(stay).not.toHaveBeenCalled();
+    vi.useFakeTimers();
+    try {
+      await navigateBrowser(browserId, 'https://example.com/form');
+      const contents = mocks.FakeWebContentsView.instances[0]!.webContents;
+      contents.loadURL.mockImplementationOnce(async () => {
+        contents.emit('will-prevent-unload', { preventDefault: vi.fn() });
+        throw Object.assign(new Error('ERR_ABORTED (-3)'), { code: 'ERR_ABORTED', errno: -3 });
+      });
+      await navigateBrowser(browserId, 'https://example.com/next');
+      const [prompt] = listBrowserDialogs(browserId);
+      contents.loadURL.mockClear();
+      const leave = vi.fn();
+      const stay = vi.fn();
+      contents.loadURL.mockImplementationOnce(async () => {
+        contents.emit('will-prevent-unload', { preventDefault: leave });
+        contents.emit('will-prevent-unload', { preventDefault: stay });
+      });
+      const answered = respondBrowserDialog(prompt!.dialogId, { accept: true }, 'agent');
+      await vi.advanceTimersByTimeAsync(500);
+      await answered;
+      expect(contents.loadURL).toHaveBeenCalledWith('https://example.com/next');
+      expect(listBrowserDialogs(browserId).map(dialog => dialog.dialogId)).not.toContain(prompt!.dialogId);
+      expect(leave).toHaveBeenCalledOnce();
+      expect(stay).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('asks again for a different navigation started after leaving was confirmed and drops the stale retry', async () => {
-    await navigateBrowser(browserId, 'https://example.com/form');
-    const contents = mocks.FakeWebContentsView.instances[0]!.webContents;
-    contents.loadURL.mockImplementationOnce(async () => {
-      contents.emit('will-prevent-unload', { preventDefault: vi.fn() });
-      throw Object.assign(new Error('ERR_ABORTED (-3)'), { code: 'ERR_ABORTED', errno: -3 });
-    });
-    await navigateBrowser(browserId, 'https://example.com/next');
-    const [prompt] = listBrowserDialogs(browserId);
-    await respondBrowserDialog(prompt!.dialogId, { accept: true }, 'agent');
-    const other = vi.fn();
-    contents.loadURL.mockImplementationOnce(async () => {
-      contents.emit('will-prevent-unload', { preventDefault: other });
-      throw Object.assign(new Error('ERR_ABORTED (-3)'), { code: 'ERR_ABORTED', errno: -3 });
-    });
-    await navigateBrowser(browserId, 'https://example.com/other');
-    expect(other).not.toHaveBeenCalled();
-    expect(listBrowserDialogs(browserId)).toEqual([expect.objectContaining({ kind: 'beforeunload', target: 'https://example.com/other' })]);
-    contents.loadURL.mockClear();
-    await new Promise(resolve => setTimeout(resolve, 600));
-    expect(contents.loadURL).not.toHaveBeenCalled();
+    vi.useFakeTimers();
+    try {
+      await navigateBrowser(browserId, 'https://example.com/form');
+      const contents = mocks.FakeWebContentsView.instances[0]!.webContents;
+      contents.loadURL.mockImplementationOnce(async () => {
+        contents.emit('will-prevent-unload', { preventDefault: vi.fn() });
+        throw Object.assign(new Error('ERR_ABORTED (-3)'), { code: 'ERR_ABORTED', errno: -3 });
+      });
+      await navigateBrowser(browserId, 'https://example.com/next');
+      const [prompt] = listBrowserDialogs(browserId);
+      const answered = respondBrowserDialog(prompt!.dialogId, { accept: true }, 'agent');
+      await vi.advanceTimersByTimeAsync(500);
+      await answered;
+      const other = vi.fn();
+      contents.loadURL.mockImplementationOnce(async () => {
+        contents.emit('will-prevent-unload', { preventDefault: other });
+        throw Object.assign(new Error('ERR_ABORTED (-3)'), { code: 'ERR_ABORTED', errno: -3 });
+      });
+      await navigateBrowser(browserId, 'https://example.com/other');
+      expect(other).not.toHaveBeenCalled();
+      expect(listBrowserDialogs(browserId)).toEqual([expect.objectContaining({ kind: 'beforeunload', target: 'https://example.com/other' })]);
+      contents.loadURL.mockClear();
+      await vi.advanceTimersByTimeAsync(600);
+      expect(contents.loadURL).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('stays on the page without retrying when the prompt is dismissed', async () => {
-    await navigateBrowser(browserId, 'https://example.com/form');
-    const contents = mocks.FakeWebContentsView.instances[0]!.webContents;
-    contents.loadURL.mockImplementationOnce(async () => {
-      contents.emit('will-prevent-unload', { preventDefault: vi.fn() });
-      throw Object.assign(new Error('ERR_ABORTED (-3)'), { code: 'ERR_ABORTED', errno: -3 });
-    });
-    await navigateBrowser(browserId, 'https://example.com/next');
-    const [prompt] = listBrowserDialogs(browserId);
-    contents.loadURL.mockClear();
-    await respondBrowserDialog(prompt!.dialogId, { accept: false }, 'user');
-    await new Promise(resolve => setTimeout(resolve, 600));
-    expect(contents.loadURL).not.toHaveBeenCalled();
-    const preventDefault = vi.fn();
-    contents.emit('will-prevent-unload', { preventDefault });
-    expect(preventDefault).not.toHaveBeenCalled();
+    vi.useFakeTimers();
+    try {
+      await navigateBrowser(browserId, 'https://example.com/form');
+      const contents = mocks.FakeWebContentsView.instances[0]!.webContents;
+      contents.loadURL.mockImplementationOnce(async () => {
+        contents.emit('will-prevent-unload', { preventDefault: vi.fn() });
+        throw Object.assign(new Error('ERR_ABORTED (-3)'), { code: 'ERR_ABORTED', errno: -3 });
+      });
+      await navigateBrowser(browserId, 'https://example.com/next');
+      const [prompt] = listBrowserDialogs(browserId);
+      contents.loadURL.mockClear();
+      await respondBrowserDialog(prompt!.dialogId, { accept: false }, 'user');
+      await vi.advanceTimersByTimeAsync(600);
+      expect(contents.loadURL).not.toHaveBeenCalled();
+      const preventDefault = vi.fn();
+      contents.emit('will-prevent-unload', { preventDefault });
+      expect(preventDefault).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each(['stay', 'cancel'] as const)('does not reuse a navigation target for a later unload after a %s', async (choice) => {
-    await navigateBrowser(browserId, 'https://example.com/form');
-    const contents = mocks.FakeWebContentsView.instances[0]!.webContents;
-    contents.loadURL.mockImplementationOnce(async () => {
+    vi.useFakeTimers();
+    try {
+      await navigateBrowser(browserId, 'https://example.com/form');
+      const contents = mocks.FakeWebContentsView.instances[0]!.webContents;
+      contents.loadURL.mockImplementationOnce(async () => {
+        contents.emit('will-prevent-unload', { preventDefault: vi.fn() });
+        throw Object.assign(new Error('ERR_ABORTED (-3)'), { code: 'ERR_ABORTED', errno: -3 });
+      });
+      await navigateBrowser(browserId, 'https://example.com/next');
+      const [prompt] = listBrowserDialogs(browserId);
+      expect(prompt).toEqual(expect.objectContaining({ kind: 'beforeunload', target: 'https://example.com/next' }));
+      if (choice === 'stay') await respondBrowserDialog(prompt!.dialogId, { accept: false }, 'user');
+      else cancelBrowserDialog(prompt!.dialogId);
       contents.emit('will-prevent-unload', { preventDefault: vi.fn() });
-      throw Object.assign(new Error('ERR_ABORTED (-3)'), { code: 'ERR_ABORTED', errno: -3 });
-    });
-    await navigateBrowser(browserId, 'https://example.com/next');
-    const [prompt] = listBrowserDialogs(browserId);
-    expect(prompt).toEqual(expect.objectContaining({ kind: 'beforeunload', target: 'https://example.com/next' }));
-    if (choice === 'stay') await respondBrowserDialog(prompt!.dialogId, { accept: false }, 'user');
-    else cancelBrowserDialog(prompt!.dialogId);
-    contents.emit('will-prevent-unload', { preventDefault: vi.fn() });
-    const [again] = listBrowserDialogs(browserId);
-    expect(again).toEqual(expect.objectContaining({ kind: 'beforeunload', repeat: 'action' }));
-    expect(again).not.toHaveProperty('target');
-    contents.loadURL.mockClear();
-    await respondBrowserDialog(again!.dialogId, { accept: true }, 'user');
-    await new Promise(resolve => setTimeout(resolve, 600));
-    expect(contents.loadURL).not.toHaveBeenCalled();
+      const [again] = listBrowserDialogs(browserId);
+      expect(again).toEqual(expect.objectContaining({ kind: 'beforeunload', repeat: 'action' }));
+      expect(again).not.toHaveProperty('target');
+      contents.loadURL.mockClear();
+      await respondBrowserDialog(again!.dialogId, { accept: true }, 'user');
+      await vi.advanceTimersByTimeAsync(600);
+      expect(contents.loadURL).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each(['back', 'forward', 'reload'] as const)('restores the page state when the user stays instead of going %s', async (action) => {
@@ -4146,19 +4197,26 @@ describe('browser-view lifecycle', () => {
   });
 
   it('repeats a history navigation when the user chooses to leave', async () => {
-    await navigateBrowser(browserId, 'https://example.com/form');
-    setBrowserBounds(browserId, { x: 0, y: 0, width: 800, height: 600 });
-    setBrowserVisible(browserId, true);
-    const contents = mocks.FakeWebContentsView.instances[0]!.webContents;
-    contents.reload.mockImplementationOnce(() => {});
-    browserReload(browserId);
-    contents.emit('will-prevent-unload', { preventDefault: vi.fn() });
-    const [prompt] = listBrowserDialogs(browserId);
-    contents.reload.mockClear();
-    contents.reload.mockImplementationOnce(() => {});
-    await respondBrowserDialog(prompt!.dialogId, { accept: true }, 'user');
-    expect(contents.reload).toHaveBeenCalledOnce();
-    expect(getBrowserState(browserId).loading).toBe(true);
+    vi.useFakeTimers();
+    try {
+      await navigateBrowser(browserId, 'https://example.com/form');
+      setBrowserBounds(browserId, { x: 0, y: 0, width: 800, height: 600 });
+      setBrowserVisible(browserId, true);
+      const contents = mocks.FakeWebContentsView.instances[0]!.webContents;
+      contents.reload.mockImplementationOnce(() => {});
+      browserReload(browserId);
+      contents.emit('will-prevent-unload', { preventDefault: vi.fn() });
+      const [prompt] = listBrowserDialogs(browserId);
+      contents.reload.mockClear();
+      contents.reload.mockImplementationOnce(() => {});
+      const answered = respondBrowserDialog(prompt!.dialogId, { accept: true }, 'user');
+      await vi.advanceTimersByTimeAsync(500);
+      await answered;
+      expect(contents.reload).toHaveBeenCalledOnce();
+      expect(getBrowserState(browserId).loading).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each(['hidden', 'unfocused'] as const)('keeps protected background pages without a native prompt when %s', async (state) => {
@@ -4290,8 +4348,9 @@ describe('raising the app renderer above browser pages while a dialog occludes t
     const host = createHost();
     const renderer = host.hostView;
     const overlay = {};
-    overlayViews.add(overlay);
-    host.contentView.children.push(renderer, overlay);
+    const stack = windowViewStack(host as never);
+    stack.setHostView(renderer as never);
+    stack.setOverlayView(overlay as never);
     mocks.fromPartition.mockReturnValue(new mocks.FakeSession());
     attachBrowserWindow(host as never);
     await navigateBrowser('occluded-page', 'https://example.com');
@@ -4309,7 +4368,7 @@ describe('raising the app renderer above browser pages while a dialog occludes t
     setBrowserOccluded('occluded-page', true);
     expect(isBrowserOccluded()).toBe(true);
     expect(host.contentView.children).toEqual([page, renderer, overlay]);
-    expect(browserHostLayerOrder(host as never, true)).toEqual([page, renderer, overlay]);
+    expect(windowViewStack(host as never).desiredOrder()).toEqual([page, renderer, overlay]);
     expect(page.visible).toBe(true);
     setBrowserOccluded('occluded-page', false);
     expect(isBrowserOccluded()).toBe(false);
@@ -4364,6 +4423,24 @@ describe('raising the app renderer above browser pages while a dialog occludes t
     host.webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false });
     expect(isBrowserOccluded()).toBe(false);
     expect(host.contentView.children[0]).toBe(renderer);
+  });
+
+  it('raises the host view above pages without stealing or restoring page keyboard focus when preserveFocus is true', async () => {
+    const { host, renderer, overlay, page } = await layered();
+    mocks.focusedWebContents = page.webContents;
+
+    setBrowserOccluded('occluded-page', true, true);
+    expect(isBrowserOccluded()).toBe(true);
+    expect(host.contentView.children).toEqual([page, renderer, overlay]);
+    expect(host.webContents.focus).not.toHaveBeenCalled();
+
+    mocks.focusedWebContents = host.webContents;
+    page.webContents.focus.mockClear();
+    setBrowserOccluded('occluded-page', false);
+    expect(isBrowserOccluded()).toBe(false);
+    expect(host.contentView.children).toEqual([renderer, page, overlay]);
+    expect(page.webContents.focus).not.toHaveBeenCalled();
+    mocks.focusedWebContents = null;
   });
 });
 
@@ -4427,9 +4504,9 @@ describe('rendering hidden pages for captures', () => {
     expect(nursery.contentView.children).toContain(view);
     expect(view.visible).toBe(true);
     expect(view.bounds).toEqual({ x: 0, y: 0, width: 600, height: 400 });
-    expect(view.webContents.beginFrameSubscription).not.toHaveBeenCalled();
+    expect(view.webContents.beginFrameSubscription).toHaveBeenCalledTimes(1);
     release();
-    expect(view.webContents.endFrameSubscription).not.toHaveBeenCalled();
+    expect(view.webContents.endFrameSubscription).toHaveBeenCalledTimes(1);
     host.visible = true;
     setBrowserVisible('parked-capture', true);
     expect(host.contentView.children).toEqual([renderer, view, overlay]);
@@ -4442,20 +4519,28 @@ describe('rendering hidden pages for captures', () => {
     expect(view.visible).toBe(false);
   });
 
-  it('leaves pages alone when they already render', async () => {
+  it('leaves a page alone while it is on screen', async () => {
     const { host, view } = await shown('shown-capture');
     keepBrowserPageRendering(view.webContents as never)();
+    keepBrowserPageRendering({} as never)();
+    expect(view.webContents.beginFrameSubscription).not.toHaveBeenCalled();
+    expect(view.visible).toBe(true);
     expect(host.contentView.children).toContain(view);
+    expect(host.contentView.removeChildView).not.toHaveBeenCalled();
+    expect(host.contentView.addChildView).not.toHaveBeenCalled();
+    expect(windowListeners(host)).toBe(0);
+  });
+
+  it('keeps a page that was never shown producing frames while it is captured, without moving it', async () => {
+    const { host } = await shown('front-page');
     await navigateBrowser('never-shown-capture', 'https://example.com/other');
     const parked = mocks.FakeWebContentsView.instances.at(-1)!;
-    keepBrowserPageRendering(parked.webContents as never)();
-    keepBrowserPageRendering({} as never)();
-    for (const candidate of [view, parked]) {
-      expect(candidate.webContents.beginFrameSubscription).not.toHaveBeenCalled();
-      expect(candidate.visible).toBe(true);
-    }
+    const release = keepBrowserPageRendering(parked.webContents as never);
+    expect(parked.webContents.beginFrameSubscription).toHaveBeenCalledTimes(1);
+    expect(parked.visible).toBe(true);
     expect(host.contentView.children).not.toContain(parked);
-    expect(host.contentView.removeChildView).not.toHaveBeenCalled();
+    release();
+    expect(parked.webContents.endFrameSubscription).toHaveBeenCalledTimes(1);
     expect(host.contentView.addChildView).not.toHaveBeenCalled();
     expect(windowListeners(host)).toBe(0);
   });
@@ -4480,7 +4565,8 @@ describe('rendering hidden pages for captures', () => {
     expect(nursery.contentView.children).not.toContain(view);
     expect(view.visible).toBe(true);
     expect(view.bounds).toEqual({ x: 10, y: 20, width: 600, height: 400 });
-    expect(view.webContents.beginFrameSubscription).not.toHaveBeenCalled();
+    expect(view.webContents.beginFrameSubscription).toHaveBeenCalledTimes(1);
+    expect(view.webContents.endFrameSubscription).toHaveBeenCalledTimes(1);
     expect(windowListeners(host)).toBe(0);
   });
 
@@ -4504,6 +4590,8 @@ describe('rendering hidden pages for captures', () => {
     host.emit('minimize');
     release();
     expect(host.contentView.children).toEqual([renderer, view, overlay]);
+    expect(view.webContents.beginFrameSubscription).toHaveBeenCalledTimes(1);
+    expect(view.webContents.endFrameSubscription).toHaveBeenCalledTimes(1);
     expect(windowListeners(host)).toBe(0);
     host.emit('minimize');
     expect(host.contentView.children).toEqual([renderer, view, overlay]);
@@ -4537,7 +4625,9 @@ describe('rendering hidden pages for captures', () => {
     const second = keepBrowserPageRendering(view.webContents as never);
     first();
     expect(host.contentView.children).toEqual([renderer, overlay]);
+    expect(view.webContents.endFrameSubscription).not.toHaveBeenCalled();
     second();
+    expect(view.webContents.endFrameSubscription).toHaveBeenCalledTimes(1);
     expect(host.contentView.children).toEqual([renderer, view, overlay]);
     const third = keepBrowserPageRendering(view.webContents as never);
     expect(host.contentView.children).toEqual([renderer, overlay]);

@@ -8,8 +8,13 @@ import {
   matchPermissionRule,
   type PermissionRuleMatch,
 } from '#/agent/permissionRules/matchesRule';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
-import type { PermissionPolicyResult } from '#/agent/permissionPolicy/types';
+import type {
+  PermissionPolicyContext,
+  PermissionPolicyResult,
+} from '#/agent/permissionPolicy/types';
+
+export const UNRESOLVED_PATH_REASON =
+  'It is unclear which file this path leads to, for example because the target of a link is missing, so every deny rule with a path applies.';
 
 const USER_CONFIGURED_SCOPES = new Set<PermissionRuleScope>([
   'turn-override',
@@ -18,7 +23,7 @@ const USER_CONFIGURED_SCOPES = new Set<PermissionRuleScope>([
 ]);
 
 export function evaluateUserConfiguredRule(
-  context: ResolvedToolExecutionHookContext,
+  context: PermissionPolicyContext,
   decision: PermissionRuleDecision,
   rulesService: IAgentPermissionRulesService,
 ): PermissionPolicyResult | undefined {
@@ -27,10 +32,13 @@ export function evaluateUserConfiguredRule(
   if (decision === 'deny') {
     return {
       kind: 'deny',
-      message: defaultPermissionRuleDenyMessage(context.toolCall.name, match.rule.reason),
+      message: defaultPermissionRuleDenyMessage(
+        context.toolCall.name,
+        context.execution.pathUnresolved === true ? UNRESOLVED_PATH_REASON : match.rule.reason,
+      ),
     };
   }
-  if (decision === 'ask') return { kind: 'ask' };
+  if (decision === 'ask') return { kind: 'ask', reviewable: 'auto' };
   return { kind: 'approve' };
 }
 
@@ -40,7 +48,7 @@ function defaultPermissionRuleDenyMessage(tool: string, reason: string | undefin
 }
 
 function firstMatchingRule(
-  context: ResolvedToolExecutionHookContext,
+  context: PermissionPolicyContext,
   decision: PermissionRuleDecision,
   rulesService: IAgentPermissionRulesService,
   scopes: ReadonlySet<PermissionRuleScope>,

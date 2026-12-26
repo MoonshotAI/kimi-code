@@ -9,6 +9,7 @@ import {
 } from '@moonshot-ai/testkit/fixtures';
 
 import type { ToolDescription as KosongTool } from '#human/message';
+import type { McpServerEntry } from '#/mcpCore/connection-manager';
 import type { McpOAuthStore } from '#/mcpCore/oauth/store';
 import type {
   McpOAuthScheduledTask,
@@ -16,12 +17,8 @@ import type {
 } from '#/mcpCore/oauth/service';
 import type { MCPClient, MCPToolDefinition } from '#/mcpCore/types';
 import type { PathClass } from '#/os/interface/hostEnvironment';
-import type {
-  ExecutableTool,
-  ExecutableToolContext,
-  ExecutableToolResult,
-  ToolExecution,
-} from '#/tool/toolContract';
+
+import { runNativeTool, type NativeToolRunResult, type TestNativeToolContext } from '../tools/fixtures/execute-tool';
 
 export const hostPathClass: PathClass = process.platform === 'win32' ? 'win32' : 'posix';
 export const UNREACHABLE_SERVER_ORIGIN = 'https://127.0.0.1:9';
@@ -191,6 +188,26 @@ export class ManualMcpOAuthScheduler implements McpOAuthScheduler {
   }
 }
 
+export const TEST_STARTUP_TIMEOUT_MS = 15_000;
+
+export function nextConnectOutcome(
+  view: { onStatusChange(listener: (entry: McpServerEntry) => void): () => void },
+  name: string,
+): Promise<string> {
+  return new Promise((resolve) => {
+    let connecting = false;
+    const unsubscribe = view.onStatusChange((entry) => {
+      if (entry.name !== name) return;
+      if (entry.status === 'pending') {
+        connecting = true;
+      } else if (connecting) {
+        unsubscribe();
+        resolve(entry.error === undefined ? entry.status : `${entry.status}: ${entry.error}`);
+      }
+    });
+  });
+}
+
 export function fakeMcpClient(
   tools: readonly MCPToolDefinition[] = [
     {
@@ -232,19 +249,11 @@ export async function discoverTools(client: MCPClient): Promise<KosongTool[]> {
   }));
 }
 
-export type TestExecutableToolContext<Input> = ExecutableToolContext & {
-  readonly args: Input;
-};
-
-export async function executeTool<Input>(
-  tool: ExecutableTool<Input>,
-  context: TestExecutableToolContext<Input>,
-): Promise<ExecutableToolResult> {
-  const { args, ...executionContext } = context;
-  const resolved = tool.resolveExecution(args);
-  const execution: ToolExecution = isPromiseLike(resolved) ? await resolved : resolved;
-  if (execution.isError === true) return execution;
-  return execution.execute(executionContext);
+export function executeTool<Input>(
+  tool: Parameters<typeof runNativeTool<Input>>[0],
+  context: TestNativeToolContext<Input>,
+): Promise<NativeToolRunResult> {
+  return runNativeTool(tool, context);
 }
 
 const HTTP_ECHO = { ...ECHO, description: 'Echoes text' };
@@ -270,10 +279,4 @@ export function startAnonymousDiscoveryHttpMcpServer(opts?: {
       };
     },
   });
-}
-
-function isPromiseLike(
-  value: ToolExecution | Promise<ToolExecution>,
-): value is Promise<ToolExecution> {
-  return typeof (value as Promise<ToolExecution>).then === 'function';
 }

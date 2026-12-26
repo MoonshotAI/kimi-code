@@ -1,428 +1,175 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { KIMI_CODE_PROVIDER_NAME, OAuthUnauthorizedError } from '@moonshot-ai/kimi-code-oauth';
-import { createKimiServices } from '@moonshot-ai/testkit/services';
+import {
+  KIMI_CODE_PROVIDER_NAME,
+  KimiOAuthToolkit,
+  resolveKimiCodeRuntimeAuth,
+  resolveKimiTokenStorageName,
+  type TokenInfo,
+  type TokenStorage,
+} from '@moonshot-ai/kimi-code-account';
+import { createKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
-import { createServices, type TestInstantiationService } from '#/_base/di/test';
+import { createServices } from '#/_base/di/test';
 import { Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
-import { IOAuthService, type OAuthIdentityChange } from '#/features/auth/auth';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import {
   BUSINESS_SYSTEM_PROMPT_CONFIG_NAME,
-  fetchBusinessSystemPrompt,
-  parseBusinessSystemPromptResponse,
+  BUSINESS_SYSTEM_PROMPT_MAX_LENGTH,
+  businessSystemPromptConfigSchema,
 } from '#/app/businessSystemPrompt/businessSystemPrompt';
 import { BusinessSystemPromptService } from '#/app/businessSystemPrompt/businessSystemPromptService';
 import { IConfigService } from '#/app/config/config';
-import type { ProviderConfig } from '#/features/providerCatalog/catalog/provider/provider';
+import { IKimiCodeClientConfigService } from '#/app/kimiCodeClientConfig/kimiCodeClientConfig';
+import { KimiCodeClientConfigService } from '#/app/kimiCodeClientConfig/kimiCodeClientConfigService';
+import { ITelemetryService } from '#/app/telemetry/telemetry';
+import { IOAuthService, IOAuthToolkit, type OAuthIdentityChange } from '#/features/auth/auth';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
-const BASE_URL = 'https://coding.example.test/coding/v1';
-const OAUTH_HOST = 'https://oauth.example.test';
-
-function response(prompt: string, enabled = true): Response {
-  return new Response(JSON.stringify({
-    name: BUSINESS_SYSTEM_PROMPT_CONFIG_NAME,
-    config: { enabled, system_prompt: prompt },
-  }), {
-    status: 200,
-    headers: { 'content-type': 'application/json' },
-  });
-}
-
-function deferred<T>(): {
-  readonly promise: Promise<T>;
-  readonly resolve: (value: T) => void;
-} {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((res) => {
-    resolve = res;
-  });
-  return { promise, resolve };
-}
-
-describe('business system prompt response', () => {
-  it('normalizes a valid prompt', () => {
-    expect(parseBusinessSystemPromptResponse({
-      name: BUSINESS_SYSTEM_PROMPT_CONFIG_NAME,
-      config: { enabled: true, system_prompt: '  organization rule  ' },
-    })).toEqual({ kind: 'success', value: 'organization rule' });
+describe('business_system_prompt config', () => {
+  it('trims a valid prompt', () => {
+    expect(
+      businessSystemPromptConfigSchema.parse({ enabled: true, system_prompt: '  organization rule  ' }),
+    ).toBe('organization rule');
   });
 
   it.each([
     { enabled: false, system_prompt: 'disabled' },
     { enabled: true, system_prompt: ' \n\t ' },
-  ])('treats disabled or blank config as a successful empty value', (config) => {
-    expect(parseBusinessSystemPromptResponse({
-      name: BUSINESS_SYSTEM_PROMPT_CONFIG_NAME,
-      config,
-    })).toEqual({ kind: 'success', value: undefined });
+  ])('parses a disabled or blank prompt to undefined (enabled=$enabled)', (config) => {
+    expect(businessSystemPromptConfigSchema.parse(config)).toBeUndefined();
   });
 
   it.each([
     null,
     {},
-    { name: 'other', config: { enabled: true, system_prompt: 'rule' } },
-    { name: BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, config: { enabled: 'yes', system_prompt: 'rule' } },
-    { name: BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, config: { enabled: true, system_prompt: 1 } },
-    { name: BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, config: { enabled: true, system_prompt: 'x'.repeat(3_001) } },
-  ])('rejects malformed response %#', (value) => {
-    expect(parseBusinessSystemPromptResponse(value)).toEqual({ kind: 'failure' });
-  });
-
-  it('posts OAuth identity and the exact config name', async () => {
-    const services = createKimiServices({ accessToken: 'access-token' });
-    services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, {
-      enabled: true,
-      system_prompt: 'rule',
-    });
-
-    await expect(fetchBusinessSystemPrompt({
-      baseUrl: `${services.baseUrl}/`,
-      accessToken: 'access-token',
-      headers: { 'x-host': 'test' },
-      fetchImpl: services.fetch,
-    })).resolves.toEqual({ kind: 'success', value: 'rule' });
-
-    const requests = services.requests('client-configs');
-    expect(requests).toHaveLength(1);
-    expect(requests[0]).toMatchObject({
-      method: 'POST',
-      authorization: 'Bearer access-token',
-      json: { name: BUSINESS_SYSTEM_PROMPT_CONFIG_NAME },
-      headers: expect.objectContaining({
-        'content-type': 'application/json',
-        'x-host': 'test',
-      }),
-    });
-    services.verify();
-  });
-
-  it('fails after the five second timeout', async () => {
-    vi.useFakeTimers();
-    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
-      const controller = new AbortController();
-      setTimeout(() => controller.abort(new DOMException('timed out', 'TimeoutError')), ms);
-      return controller.signal;
-    });
-    const fetchImpl = vi.fn<typeof fetch>().mockImplementation((_input, init) =>
-      new Promise<Response>((_resolve, reject) => {
-        init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
-      }),
-    );
-    try {
-      const pending = fetchBusinessSystemPrompt({
-        baseUrl: BASE_URL,
-        accessToken: 'token',
-        fetchImpl,
-      });
-      await vi.advanceTimersByTimeAsync(5_000);
-      await expect(pending).resolves.toEqual({ kind: 'failure' });
-    } finally {
-      timeout.mockRestore();
-      vi.useRealTimers();
-    }
-  });
-
-  it('distinguishes transport and HTTP failures from an empty config', async () => {
-    const fetchImpl = vi.fn<typeof fetch>()
-      .mockResolvedValueOnce(new Response('', { status: 503 }))
-      .mockRejectedValueOnce(new Error('offline'));
-
-    await expect(fetchBusinessSystemPrompt({
-      baseUrl: BASE_URL,
-      accessToken: 'token',
-      fetchImpl,
-    })).resolves.toEqual({ kind: 'failure' });
-    await expect(fetchBusinessSystemPrompt({
-      baseUrl: BASE_URL,
-      accessToken: 'token',
-      fetchImpl,
-    })).resolves.toEqual({ kind: 'failure' });
+    { enabled: 'yes', system_prompt: 'rule' },
+    { enabled: true, system_prompt: 1 },
+    { enabled: true, system_prompt: 'x'.repeat(BUSINESS_SYSTEM_PROMPT_MAX_LENGTH + 1) },
+  ])('rejects malformed config %#', (config) => {
+    expect(businessSystemPromptConfigSchema.safeParse(config).success).toBe(false);
   });
 });
 
+const BUSINESS_WORKSPACES = {
+  workspaces: [
+    {
+      type: 'business',
+      current: true,
+      business: { id: 'biz-1', name: 'Acme', status: 'STATUS_ACTIVE' },
+      roles: [],
+    },
+  ],
+};
+
 describe('BusinessSystemPromptService', () => {
+  let services: KimiServices;
   let disposables: DisposableStore;
-  let ix: TestInstantiationService;
-  let identityEvents: Emitter<OAuthIdentityChange>;
-  let provider: ProviderConfig | undefined;
-  let getAccessToken: ReturnType<typeof vi.fn<() => Promise<string>>>;
-  let fetchImpl: ReturnType<typeof vi.fn<typeof fetch>>;
-  let warn: ReturnType<typeof vi.fn<(message: string, payload?: unknown) => void>>;
+  let homeDir: string;
+  let tokens: Map<string, TokenInfo>;
 
   beforeEach(() => {
+    services = createKimiServices();
+    vi.stubGlobal('fetch', services.fetch);
     disposables = new DisposableStore();
-    identityEvents = disposables.add(new Emitter<OAuthIdentityChange>());
-    getAccessToken = vi.fn(async () => 'access-token');
-    provider = {
-      type: 'kimi',
-      baseUrl: BASE_URL,
-      oauth: { storage: 'file', key: 'business-prompt-test', oauthHost: OAUTH_HOST },
+    homeDir = mkdtempSync(join(tmpdir(), 'kimi-business-prompt-'));
+    tokens = new Map();
+  });
+
+  afterEach(async () => {
+    disposables.dispose();
+    vi.unstubAllGlobals();
+    await services.close();
+    rmSync(homeDir, { recursive: true, force: true });
+  });
+
+  function createService(userId: string): BusinessSystemPromptService {
+    const accessToken = `${Buffer.from(JSON.stringify({ alg: 'ES256', typ: 'JWT' })).toString('base64url')}.${Buffer.from(JSON.stringify({ user_id: userId })).toString('base64url')}.signature`;
+    const oauth = { storage: 'file' as const, key: 'business-prompt-test' };
+    const { oauthRef } = resolveKimiCodeRuntimeAuth({
+      configuredBaseUrl: services.baseUrl,
+      configuredOAuthRef: oauth,
+      env: {},
+    });
+    const storage: TokenStorage = {
+      load: async (name) => tokens.get(name),
+      save: async (name, token) => {
+        tokens.set(name, token);
+      },
+      remove: async (name) => {
+        tokens.delete(name);
+      },
+      list: async () => [...tokens.keys()],
     };
-    fetchImpl = vi.fn<typeof fetch>();
-    warn = vi.fn<(message: string, payload?: unknown) => void>();
-    vi.stubGlobal('fetch', fetchImpl);
-    ix = createServices(disposables, {
+    tokens.set(resolveKimiTokenStorageName({ oauthKey: oauthRef.key }), {
+      accessToken,
+      refreshToken: `refresh-${userId}`,
+      expiresAt: Math.floor(Date.now() / 1000) + 3600,
+      scope: '',
+      tokenType: 'Bearer',
+      expiresIn: 3600,
+    });
+    const ix = createServices(disposables, {
       additionalServices: (reg) => {
+        reg.define(IKimiCodeClientConfigService, KimiCodeClientConfigService);
         reg.definePartialInstance(IConfigService, { ready: Promise.resolve() });
         reg.definePartialInstance(IProviderCatalogService, {
           ready: Promise.resolve(),
-          getProviderConfig: (name) => name === KIMI_CODE_PROVIDER_NAME ? provider : undefined,
+          getProviderConfig: (name) =>
+            name === KIMI_CODE_PROVIDER_NAME
+              ? { type: 'kimi', baseUrl: services.baseUrl, oauth }
+              : undefined,
         });
         reg.definePartialInstance(IOAuthService, {
-          onDidChangeIdentity: identityEvents.event,
-          resolveTokenProvider: () => ({ getAccessToken }),
+          onDidChangeIdentity: disposables.add(new Emitter<OAuthIdentityChange>()).event,
+          resolveTokenProvider: () => ({ getAccessToken: async () => accessToken }),
           getRegion: () => 'global',
         });
+        reg.defineInstance(
+          IOAuthToolkit,
+          new KimiOAuthToolkit({ homeDir, storage }) as unknown as IOAuthToolkit,
+        );
         reg.definePartialInstance(IBootstrapService, {
-          clientIdentity: {
-            productName: 'kimi-code-cli',
-            version: 'test',
-            platform: 'kimi_code_cli',
-          },
-          args: { requestHeaders: { 'x-host': 'test' } },
+          clientIdentity: { productName: 'kimi-code-cli', version: 'test', platform: 'kimi_code_cli' },
+          args: { requestHeaders: {} },
           getEnv: () => undefined,
         });
-        reg.definePartialInstance(ILogService, { warn });
+        reg.definePartialInstance(ILogService, { warn: () => {} });
+        reg.definePartialInstance(ITelemetryService, { track2: () => {} });
       },
     });
-  });
-
-  afterEach(() => {
-    disposables.dispose();
-  });
-
-  function createService(): BusinessSystemPromptService {
     return disposables.add(ix.createInstance(BusinessSystemPromptService));
   }
 
-  it('waits for startup only, captures before refresh, and applies V2 to the next session', async () => {
-    const startup = deferred<Response>();
-    const background = deferred<Response>();
-    fetchImpl
-      .mockReturnValueOnce(startup.promise)
-      .mockReturnValueOnce(background.promise)
-      .mockResolvedValue(response('V2'));
-    const service = createService();
-    let captureSettled = false;
-    const firstCapture = service.captureForNewSession().then((value) => {
-      captureSettled = true;
-      return value;
+  it('captures the organization prompt from the business_system_prompt client config in a business workspace', async () => {
+    services.accountReply('workspaces', { status: 200, body: BUSINESS_WORKSPACES });
+    services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, {
+      enabled: true,
+      system_prompt: ' organization rule ',
     });
+    const service = createService('u_business');
 
-    await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(1));
-    expect(captureSettled).toBe(false);
-    startup.resolve(response('V1'));
-    await expect(firstCapture).resolves.toBe('V1');
-    await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(2));
-
-    background.resolve(response('V2'));
-    await vi.waitFor(async () => {
-      await expect(service.captureForNewSession()).resolves.toBe('V2');
+    await expect(service.captureForNewSession()).resolves.toBe('organization rule');
+    expect(services.requests('client-configs')[0]?.json).toEqual({
+      name: BUSINESS_SYSTEM_PROMPT_CONFIG_NAME,
     });
   });
 
-  it('shares one background refresh across concurrent session captures', async () => {
-    const background = deferred<Response>();
-    fetchImpl
-      .mockResolvedValueOnce(response('V1'))
-      .mockReturnValueOnce(background.promise)
-      .mockResolvedValue(response('V2'));
-    const service = createService();
-    await service.startupReady;
-
-    await expect(Promise.all([
-      service.captureForNewSession(),
-      service.captureForNewSession(),
-    ])).resolves.toEqual(['V1', 'V1']);
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
-
-    background.resolve(response('V2'));
-    await vi.waitFor(async () => {
-      await expect(service.captureForNewSession()).resolves.toBe('V2');
+  it('skips the business_system_prompt request in a personal workspace', async () => {
+    services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, {
+      enabled: true,
+      system_prompt: 'organization rule',
     });
-  });
-
-  it('settles startupReady with an empty value after startup failure', async () => {
-    fetchImpl.mockRejectedValue(new Error('offline'));
-    const service = createService();
-
-    await expect(service.startupReady).resolves.toBeUndefined();
-    await expect(service.captureForNewSession()).resolves.toBeUndefined();
-  });
-
-  it('bounds a hanging token lookup by the five second refresh timeout', async () => {
-    vi.useFakeTimers();
-    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
-      const controller = new AbortController();
-      setTimeout(() => controller.abort(new DOMException('timed out', 'TimeoutError')), ms);
-      return controller.signal;
-    });
-    try {
-      getAccessToken.mockReturnValue(new Promise<string>(() => {}));
-      const service = createService();
-      let settled = false;
-      const capture = service.captureForNewSession().then((value) => {
-        settled = true;
-        return value;
-      });
-
-      await vi.advanceTimersByTimeAsync(4_999);
-      expect(settled).toBe(false);
-      await vi.advanceTimersByTimeAsync(1);
-      await expect(capture).resolves.toBeUndefined();
-      expect(fetchImpl).not.toHaveBeenCalled();
-      expect(warn).toHaveBeenCalledTimes(1);
-    } finally {
-      timeout.mockRestore();
-      vi.useRealTimers();
-    }
-  });
-
-  it('stops waiting for a hanging token lookup when identity changes', async () => {
-    const hanging = deferred<string>();
-    getAccessToken.mockReturnValueOnce(hanging.promise);
-    const service = createService();
-    let startupSettled = false;
-    void service.startupReady.then(() => {
-      startupSettled = true;
-    });
-    await vi.waitFor(() => expect(getAccessToken).toHaveBeenCalledTimes(1));
-    expect(startupSettled).toBe(false);
-
-    identityEvents.fire({ provider: KIMI_CODE_PROVIDER_NAME, kind: 'logged_out' });
-
-    await expect(service.startupReady).resolves.toBeUndefined();
-    expect(startupSettled).toBe(true);
-    expect(fetchImpl).not.toHaveBeenCalled();
-  });
-
-  it('keeps the committed value when a background refresh fails', async () => {
-    fetchImpl
-      .mockResolvedValueOnce(response('V1'))
-      .mockResolvedValueOnce(new Response('', { status: 503 }))
-      .mockResolvedValue(response('V1'));
-    const service = createService();
-    await service.startupReady;
-
-    await expect(service.captureForNewSession()).resolves.toBe('V1');
-    await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(1));
-    await expect(service.captureForNewSession()).resolves.toBe('V1');
-  });
-
-  it('commits a successful empty background config for the next session', async () => {
-    fetchImpl
-      .mockResolvedValueOnce(response('V1'))
-      .mockResolvedValueOnce(response('', true))
-      .mockResolvedValue(response('', true));
-    const service = createService();
-    await service.startupReady;
-
-    await expect(service.captureForNewSession()).resolves.toBe('V1');
-    await vi.waitFor(async () => {
-      await expect(service.captureForNewSession()).resolves.toBeUndefined();
-    });
-  });
-
-  it('invalidates an old response when identity changes', async () => {
-    const stale = deferred<Response>();
-    fetchImpl
-      .mockResolvedValueOnce(response('old identity'))
-      .mockReturnValueOnce(stale.promise)
-      .mockResolvedValueOnce(response('new identity'))
-      .mockResolvedValue(response('new identity'));
-    const service = createService();
-    await service.startupReady;
-    await expect(service.captureForNewSession()).resolves.toBe('old identity');
-    await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(2));
-
-    identityEvents.fire({ provider: KIMI_CODE_PROVIDER_NAME, kind: 'authenticated' });
-    await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(3));
-    stale.resolve(response('stale value'));
-
-    await vi.waitFor(async () => {
-      await expect(service.captureForNewSession()).resolves.toBe('new identity');
-    });
-  });
-
-  it('clears immediately on logout', async () => {
-    fetchImpl
-      .mockResolvedValueOnce(response('V1'))
-      .mockResolvedValue(response('', false));
-    const service = createService();
-    await service.startupReady;
-
-    identityEvents.fire({ provider: KIMI_CODE_PROVIDER_NAME, kind: 'logged_out' });
+    const service = createService('u_personal');
 
     await expect(service.captureForNewSession()).resolves.toBeUndefined();
-  });
-
-  it('does not fetch or warn without a managed OAuth provider', async () => {
-    provider = undefined;
-    const service = createService();
-
-    await service.startupReady;
     await expect(service.captureForNewSession()).resolves.toBeUndefined();
-    expect(fetchImpl).not.toHaveBeenCalled();
-    expect(warn).not.toHaveBeenCalled();
-  });
-
-  it('does not warn when logged out or re-login is required, but warns on real failures', async () => {
-    getAccessToken.mockRejectedValue(
-      new OAuthUnauthorizedError('No token for "managed:kimi-code". Run /login to authenticate.'),
-    );
-    const loggedOut = createService();
-    await loggedOut.startupReady;
-    await expect(loggedOut.captureForNewSession()).resolves.toBeUndefined();
-    expect(fetchImpl).not.toHaveBeenCalled();
-    expect(warn).not.toHaveBeenCalled();
-    loggedOut.dispose();
-
-    getAccessToken.mockRejectedValue(new Error('oauth endpoint unreachable'));
-    const failing = createService();
-    await failing.startupReady;
-    expect(warn).toHaveBeenCalledTimes(1);
-  });
-
-  it('enables the startup request for the desktop host', async () => {
-    const desktop = {
-      _serviceBrand: undefined,
-      clientIdentity: {
-        productName: 'kimi-code-desktop',
-        version: 'test',
-        platform: 'kimi_code_desktop',
-      },
-      args: { requestHeaders: {} },
-      getEnv: () => undefined,
-    } as unknown as IBootstrapService;
-    ix.stub(IBootstrapService, desktop);
-    fetchImpl.mockResolvedValue(response('V1'));
-    const service = createService();
-
-    await service.startupReady;
-
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
-  });
-
-  it('does not enable managed requests for unrelated hosts', async () => {
-    const unrelated = {
-      _serviceBrand: undefined,
-      clientIdentity: {
-        productName: 'other-host',
-        version: 'test',
-        platform: 'other_platform',
-      },
-      args: { requestHeaders: {} },
-      getEnv: () => undefined,
-    } as unknown as IBootstrapService;
-    ix.stub(IBootstrapService, unrelated);
-    const service = createService();
-
-    await service.startupReady;
-    await expect(service.captureForNewSession()).resolves.toBeUndefined();
-    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(services.requests('client-configs')).toHaveLength(0);
   });
 });

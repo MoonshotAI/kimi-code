@@ -1,4 +1,6 @@
 import type { PromptPredictionCancelReason } from '@moonshot-ai/agent-core-v2/features/promptPrediction/promptPrediction';
+import type { SessionTakeoverMode, SessionTakeoverResult } from '@moonshot-ai/agent-core-v2/app/sessionTakeover/sessionTakeover';
+export type { SessionTakeoverMode, SessionTakeoverResult } from '@moonshot-ai/agent-core-v2/app/sessionTakeover/sessionTakeover';
 import type { SwarmModeTrigger } from '@moonshot-ai/agent-core-v2/features/swarm/agent/swarm';
 
 import type { AgentContextData } from '#/context';
@@ -20,6 +22,7 @@ import type {
   CapabilityInstallOptions,
   CapabilityStatus,
   CompactOptions,
+  CompactResult,
   CreateGoalInput,
   EditGoalObjectiveInput,
   GetCronTasksResult,
@@ -40,6 +43,7 @@ import type {
   ReloadSummary,
   ResumedSessionState,
   ResumedSessionSummary,
+  ResumeGoalInput,
   SessionPlan,
   SessionStatus,
   SessionSummary,
@@ -50,6 +54,7 @@ import type {
   SkillSummary,
   PluginCommandDef,
   ThinkingEffort,
+  SessionAttachmentContent,
   UploadFileOptions,
   Unsubscribe,
 } from '#/types';
@@ -282,7 +287,11 @@ export class Session {
       path: normalized,
       persist: options?.persist ?? true,
     });
-    this.summary = { ...this.requireSummary(), additionalDirs: result.additionalDirs };
+    this.summary = {
+      ...this.requireSummary(),
+      additionalDirs: result.additionalDirs,
+      sessionAdditionalDirs: result.sessionAdditionalDirs,
+    };
     return result;
   }
 
@@ -330,6 +339,11 @@ export class Session {
   async attachFile(data: Uint8Array, options: Pick<UploadFileOptions, 'name' | 'mimeType'>): Promise<string> {
     this.ensureOpen();
     return this.rpc.attachFile({ sessionId: this.id, data, options });
+  }
+
+  async readAttachment(fileId: string): Promise<SessionAttachmentContent | undefined> {
+    this.ensureOpen();
+    return this.rpc.readAttachment({ sessionId: this.id, fileId });
   }
 
   async getEnvironment(): Promise<AgentEnvironmentBinding> {
@@ -459,12 +473,13 @@ export class Session {
     await this.rpc.clearPlan({ sessionId: this.id });
   }
 
-  async compact(options: CompactOptions = {}): Promise<void> {
+  async compact(options: CompactOptions = {}): Promise<CompactResult> {
     this.ensureOpen();
     const instruction = normalizeOptionalString(options.instruction);
-    await this.rpc.compact({
+    return this.rpc.compact({
       sessionId: this.id,
       ...(instruction !== undefined ? { instruction } : {}),
+      ...(options.promptId !== undefined ? { promptId: options.promptId } : {}),
     });
   }
 
@@ -479,13 +494,19 @@ export class Session {
   }
 
   /**
-   * Evicts another process's lock on this session so the next call that
-   * fails with `session.occupied` can be retried. If that process is still
-   * running, both processes write to the session until it goes idle.
+   * Requests a cooperative handoff of this session's write lock from another
+   * live instance. `mode` defaults to `'graceful'`; `'kill_background'` also stops
+   * background tasks when that is the only blocker; `'cancel'` aborts this
+   * process's pending takeover request for the session.
    */
-  async takeOverLock(): Promise<void> {
+  async takeOverLock(
+    options?: { mode?: SessionTakeoverMode },
+  ): Promise<SessionTakeoverResult> {
     this.ensureOpen();
-    await this.rpc.takeOverSessionLock({ sessionId: this.id });
+    return this.rpc.takeOverSessionLock({
+      sessionId: this.id,
+      ...(options?.mode === undefined ? {} : { mode: options.mode }),
+    });
   }
 
   async getTodos(): Promise<readonly SessionTodoItem[]> {
@@ -666,9 +687,9 @@ export class Session {
     return this.rpc.pauseGoal({ sessionId: this.id });
   }
 
-  async resumeGoal(): Promise<GoalSnapshot> {
+  async resumeGoal(input: ResumeGoalInput = {}): Promise<GoalSnapshot> {
     this.ensureOpen();
-    return this.rpc.resumeGoal({ sessionId: this.id });
+    return this.rpc.resumeGoal({ sessionId: this.id, ...input });
   }
 
   async cancelGoal(): Promise<GoalSnapshot> {
@@ -788,8 +809,8 @@ export class Session {
   async activateSkill(
     name: string,
     args?: string,
-    options?: { readonly path?: string },
-  ): Promise<void> {
+    options?: { readonly path?: string; readonly promptId?: string },
+  ): Promise<PromptSubmissionResult> {
     this.ensureOpen();
     const skillName = normalizeRequiredString(
       name,
@@ -797,11 +818,12 @@ export class Session {
       ErrorCodes.SKILL_NAME_EMPTY,
     );
     const skillArgs = normalizeOptionalString(args);
-    await this.rpc.activateSkill({
+    return this.rpc.activateSkill({
       sessionId: this.id,
       name: skillName,
       path: options?.path,
       ...(skillArgs !== undefined ? { args: skillArgs } : {}),
+      ...(options?.promptId !== undefined ? { promptId: options.promptId } : {}),
     });
   }
 

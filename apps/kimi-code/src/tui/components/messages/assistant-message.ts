@@ -1,19 +1,33 @@
-import { Container, truncateToWidth, visibleWidth, type Component, type TuiMouseDispatchResult, type TuiMouseEvent } from '@moonshot-ai/pi-tui';
+import { Container, visibleWidth, type TuiMouseDispatchResult, type TuiMouseEvent } from '@moonshot-ai/pi-tui';
+import { Box, DOM_ELEMENT, type DomComponent, spansFromAnsi, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 
 import { Markdown } from '#/tui/components/markdown/markdown';
 import { MESSAGE_INDENT } from '#/tui/constant/rendering';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
-import { createMarkdownTheme } from '#/tui/theme/pi-tui-theme';
+import { createMarkdownTheme, type KimiMarkdownTheme } from '#/tui/theme/pi-tui-theme';
 import { createMarkdownOptions } from '#/tui/utils/markdown-options';
+import { renderMessageLines, setBoxChildren } from '#/tui/utils/message-lines';
 import { markOsc133Zone } from '#/tui/utils/osc133';
-import { isRenderCacheEnabled } from '#/tui/utils/render-cache';
+import { WidthRenderCache } from '#/tui/utils/render-cache';
 
 type AssistantMarkdownOptions = {
   transient?: boolean;
 };
 
-export class AssistantMessageComponent implements Component {
+interface MessageElements {
+  readonly marker: TextBlock;
+  readonly content: Box;
+  markdown: Markdown | undefined;
+}
+
+const MARKDOWN_THEMES = { settled: createMarkdownTheme(), transient: createMarkdownTheme({ transient: true }) };
+
+function markdownTheme(transient: boolean): KimiMarkdownTheme {
+  return transient ? MARKDOWN_THEMES.transient : MARKDOWN_THEMES.settled;
+}
+
+export class AssistantMessageComponent extends Box implements DomComponent {
   private contentContainer: Container;
   private markdown: Markdown | undefined;
   private markdownTransient = false;
@@ -21,22 +35,48 @@ export class AssistantMessageComponent implements Component {
   private lastTransient = false;
   private showBullet: boolean;
   private projectionVersion = 0;
+  private readonly lineView = new Box();
+  private readonly lineMarker = new TextBlock();
+  private readonly lineContent = new Box();
+  private dom: MessageElements | undefined;
 
-  private renderCache: { width: number; lines: string[] } | undefined;
+  private readonly renderCache = new WidthRenderCache();
+  private readonly elementLines = new WidthRenderCache();
 
   constructor(showBullet: boolean = true) {
+    super();
     this.showBullet = showBullet;
     this.contentContainer = new Container();
+    Object.assign(this.lineMarker.style, { flexShrink: 0, userSelect: 'none' });
+    Object.assign(this.lineContent.style, { flexGrow: 1, flexBasis: 0 });
+    Object.assign(this.lineView.style, { flexDirection: 'row', paddingTop: 1 });
+    this.lineView.append(this.lineMarker, this.lineContent);
+    this.hidden = true;
+    this.styleMarker();
   }
 
   private markRenderDirty(): void {
-    this.renderCache = undefined;
+    this.renderCache.clear();
+    this.elementLines.clear();
+  }
+
+  private prefix(): string {
+    return this.showBullet ? STATUS_BULLET : MESSAGE_INDENT;
+  }
+
+  private styleMarker(): void {
+    this.lineMarker.style.width = visibleWidth(this.prefix());
+    this.lineMarker.replaceChildren(
+      ...(this.showBullet ? spansFromAnsi(currentTheme.fg('text', STATUS_BULLET)) : []),
+    );
   }
 
   setShowBullet(show: boolean): void {
     if (this.showBullet === show) return;
     this.showBullet = show;
     this.markRenderDirty();
+    this.styleMarker();
+    if (this.dom !== undefined) this.syncMarker(this.dom.marker);
   }
 
   updateContent(text: string, opts?: AssistantMarkdownOptions): void {
@@ -51,34 +91,46 @@ export class AssistantMessageComponent implements Component {
     this.lastText = displayText;
     this.lastTransient = transient;
     this.markRenderDirty();
+    this.hidden = displayText.length === 0;
 
     if (displayText.length === 0) {
-      this.contentContainer.clear();
-      this.markdown = undefined;
-      this.markdownTransient = false;
+      this.setMarkdown(undefined, false);
+      if (this.dom !== undefined) this.setDomMarkdown(this.dom, undefined);
       return;
     }
 
-    if (this.markdown === undefined || this.markdownTransient !== transient) {
-      this.contentContainer.clear();
-      this.markdown = new Markdown(
-        displayText,
-        0,
-        0,
-        createMarkdownTheme({ transient }),
-        undefined,
-        {
-          ...createMarkdownOptions(),
-          copySource: true,
-          onVisualStateChange: () => this.markRenderDirty(),
-        },
-      );
-      this.markdownTransient = transient;
-      this.contentContainer.addChild(this.markdown);
-      return;
+    const restyle = this.markdownTransient !== transient;
+    for (const markdown of [this.markdown, this.dom?.markdown]) {
+      if (markdown === undefined) continue;
+      if (restyle) markdown.setTheme(markdownTheme(transient));
+      markdown.setText(displayText);
     }
+    this.markdownTransient = transient;
+    if (this.markdown === undefined) this.setMarkdown(this.createMarkdown(displayText, transient), transient);
+    if (this.dom !== undefined && this.dom.markdown === undefined) {
+      this.setDomMarkdown(this.dom, this.createMarkdown(displayText, transient));
+    }
+  }
 
-    this.markdown.setText(displayText);
+  private createMarkdown(text: string, transient: boolean): Markdown {
+    return new Markdown(text, 0, 0, markdownTheme(transient), undefined, {
+      ...createMarkdownOptions(),
+      copySource: true,
+      onVisualStateChange: () => this.markRenderDirty(),
+    });
+  }
+
+  private setMarkdown(markdown: Markdown | undefined, transient: boolean): void {
+    this.markdown = markdown;
+    this.markdownTransient = transient;
+    this.contentContainer.clear();
+    if (markdown !== undefined) this.contentContainer.addChild(markdown);
+    if (this.dom === undefined) this.syncLineView();
+  }
+
+  private setDomMarkdown(dom: MessageElements, markdown: Markdown | undefined): void {
+    dom.markdown = markdown;
+    dom.content.replaceChildren(...(markdown === undefined ? [] : [markdown[DOM_ELEMENT]()]));
   }
 
   get transcriptProjectionVersion(): number {
@@ -91,32 +143,19 @@ export class AssistantMessageComponent implements Component {
 
   invalidate(): void {
     this.markRenderDirty();
-    this.contentContainer.clear();
-    this.markdown = undefined;
+    this.styleMarker();
+    this.setMarkdown(this.freshMarkdown(), this.lastTransient);
+    if (this.dom !== undefined) this.setDomMarkdown(this.dom, this.freshMarkdown());
+  }
 
-    if (this.lastText.trim().length > 0) {
-      this.markdown = new Markdown(
-        this.lastText.trim(),
-        0,
-        0,
-        createMarkdownTheme({ transient: this.lastTransient }),
-        undefined,
-        {
-          ...createMarkdownOptions(),
-          copySource: true,
-          onVisualStateChange: () => this.markRenderDirty(),
-        },
-      );
-      this.markdownTransient = this.lastTransient;
-      this.contentContainer.addChild(this.markdown);
-    }
+  private freshMarkdown(): Markdown | undefined {
+    return this.lastText.length > 0 ? this.createMarkdown(this.lastText, this.lastTransient) : undefined;
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseDispatchResult | undefined {
-    if (this.lastText.trim().length === 0) return undefined;
+    if ((this.dom !== undefined && this.isConnected) || this.lastText.trim().length === 0) return undefined;
 
-    const prefix = this.showBullet ? STATUS_BULLET : MESSAGE_INDENT;
-    const prefixWidth = visibleWidth(prefix);
+    const prefixWidth = visibleWidth(this.prefix());
     const contentWidth = Math.max(1, Math.max(0, event.width) - prefixWidth);
     const y = event.y - 1;
     if (y < 0) return undefined;
@@ -133,34 +172,44 @@ export class AssistantMessageComponent implements Component {
     });
   }
 
+  [DOM_ELEMENT](): Box {
+    if (this.dom === undefined) {
+      this.dom = this.buildElement();
+      this.setDomMarkdown(this.dom, this.markdown);
+      this.setMarkdown(this.freshMarkdown(), this.lastTransient);
+    }
+    return this;
+  }
+
+  private buildElement(): MessageElements {
+    const dom: MessageElements = { marker: new TextBlock(), content: new Box(), markdown: undefined };
+    Object.assign(dom.marker.style, { flexShrink: 0, userSelect: 'none', color: themeColor('text') });
+    this.syncMarker(dom.marker);
+    Object.assign(dom.content.style, { flexGrow: 1, flexBasis: 0 });
+    Object.assign(this.style, { flexDirection: 'row', paddingTop: 1 });
+    this.append(dom.marker, dom.content);
+    return dom;
+  }
+
+  private syncMarker(marker: TextBlock): void {
+    marker.style.width = visibleWidth(this.prefix());
+    marker.textContent = this.showBullet ? STATUS_BULLET : '';
+  }
+
   render(width: number): string[] {
     if (this.lastText.trim().length === 0) return [];
-
-    const safeWidth = Math.max(0, width);
-    if (safeWidth <= 0) return [''];
-
-    if (
-      isRenderCacheEnabled() &&
-      this.renderCache !== undefined &&
-      this.renderCache.width === safeWidth
-    ) {
-      return this.renderCache.lines;
+    if (this.dom !== undefined && this.isConnected) {
+      return this.elementLines.render(width, (safeWidth) =>
+        markOsc133Zone(renderMessageLines(this, safeWidth, visibleWidth(this.prefix()))),
+      );
     }
+    return this.renderCache.render(width, (safeWidth) => {
+      this.syncLineView();
+      return markOsc133Zone(renderMessageLines(this.lineView, safeWidth, visibleWidth(this.prefix())));
+    });
+  }
 
-    const prefix = this.showBullet ? STATUS_BULLET : MESSAGE_INDENT;
-    const contentWidth = Math.max(1, safeWidth - visibleWidth(prefix));
-    const contentLines = this.contentContainer.render(contentWidth);
-
-    const lines: string[] = [''];
-    for (let i = 0; i < contentLines.length; i++) {
-      const p =
-        i === 0 && this.showBullet ? currentTheme.fg('text', STATUS_BULLET) : MESSAGE_INDENT;
-      lines.push(p + contentLines[i]);
-    }
-    const rendered = markOsc133Zone(lines.map((line) => truncateToWidth(line, safeWidth, '…')));
-    if (isRenderCacheEnabled()) {
-      this.renderCache = { width: safeWidth, lines: rendered };
-    }
-    return rendered;
+  private syncLineView(): void {
+    setBoxChildren(this.lineContent, this.markdown === undefined ? [] : [this.markdown.lineElement()]);
   }
 }

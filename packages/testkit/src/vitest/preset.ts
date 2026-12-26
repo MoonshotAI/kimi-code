@@ -1,11 +1,13 @@
 import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { clearTimeout, setTimeout } from 'node:timers';
 
 import { afterAll, afterEach, aroundEach, beforeEach, type TestContext, vi } from 'vitest';
 
+import { TestkitError } from '#/errors';
 import { isolateProcessEnv } from '#/fixtures/env';
-import { osHomeEnv, removeDirectory, UNUSUAL_PATH_PART } from '#/fixtures/home';
+import { osHomeEnv, REMOVE_RETRY_BUDGET_MS, removeDirectory, UNUSUAL_PATH_PART } from '#/fixtures/home';
 import { installNetworkGuard, type NetworkGuardOptions } from '#/fixtures/network';
 
 export interface IsolatedTestProcessOptions {
@@ -13,6 +15,8 @@ export interface IsolatedTestProcessOptions {
   readonly set?: Readonly<Record<string, string | undefined>>;
   readonly network?: NetworkGuardOptions;
 }
+
+const FILE_WATCHING_ENV: Readonly<Record<string, string>> = process.platform === 'darwin' ? { KIMI_CODE_WATCH: '0' } : {};
 
 export function useIsolatedTestProcess(options: IsolatedTestProcessOptions = {}): void {
   const systemTemp = tmpdir();
@@ -22,15 +26,43 @@ export function useIsolatedTestProcess(options: IsolatedTestProcessOptions = {})
   const homeEnv = osHomeEnv(root);
   for (const appData of [homeEnv.APPDATA, homeEnv.LOCALAPPDATA]) mkdirSync(appData, { recursive: true });
   const tempEnv = { TMPDIR: temp, TMP: temp, TEMP: temp };
-  const restoreEnv = isolateProcessEnv({ keep: options.keep, set: { ...homeEnv, ...tempEnv, ...options.set } });
+  const restoreEnv = isolateProcessEnv({ keep: options.keep, set: { ...homeEnv, ...tempEnv, ...FILE_WATCHING_ENV, ...options.set } });
   afterAll(async () => {
     restoreEnv();
-    for (const dir of [temp, root]) await removeDirectory(dir);
+    const removals = await Promise.allSettled([removeProcessDirectory(temp), removeProcessDirectory(root)]);
+    const errors: unknown[] = [];
+    for (const result of removals) {
+      if (result.status === 'rejected') errors.push(result.reason);
+    }
+    if (errors.length === 1) throw errors[0];
+    if (errors.length > 1) {
+      throw new TestkitError(errors.map(String).join('\n'), { cause: new AggregateError(errors) });
+    }
   });
   useNetworkGuard(options.network);
   beforeEach(restoreStubs);
   afterEach(restoreStubs);
   afterEach(failPassingRetry);
+}
+
+export function useFileWatching(): void {
+  beforeEach(() => {
+    vi.stubEnv('KIMI_CODE_WATCH', undefined);
+  });
+}
+
+async function removeProcessDirectory(path: string): Promise<void> {
+  let firstError: string | undefined;
+  const pending = setTimeout(() => {
+    const detail = firstError ? `first error: ${firstError}` : 'first removal still pending';
+    process.stderr.write(`testkit: still removing ${basename(path)} after ${REMOVE_RETRY_BUDGET_MS} ms (${detail})\n`);
+  }, REMOVE_RETRY_BUDGET_MS);
+  pending.unref();
+  try {
+    await removeDirectory(path, error => { firstError = error.code ?? error.name; });
+  } finally {
+    clearTimeout(pending);
+  }
 }
 
 function restoreStubs(): void {

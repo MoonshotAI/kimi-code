@@ -16,6 +16,11 @@ export interface StartKapProcessOptions {
   readonly onFrame?: (frame: KapFrame) => void;
 }
 
+export interface CloseKapProcessOptions {
+  readonly keepsRunning?: readonly number[];
+  readonly signal?: 'SIGINT' | 'SIGTERM' | 'SIGHUP';
+}
+
 export type KapStopMode = 'close' | 'crash';
 
 const LEFTOVER_AFTER_KILL_MS = 1_000;
@@ -54,8 +59,8 @@ export class KapProcess extends KapClient {
     return this.running.child.describe();
   }
 
-  close(): Promise<void> {
-    this.running.stopping ??= this.stop('close');
+  close(options: CloseKapProcessOptions = {}): Promise<void> {
+    this.running.stopping ??= this.stop('close', options);
     return this.running.stopping;
   }
 
@@ -76,13 +81,15 @@ export class KapProcess extends KapClient {
     Object.assign(this.running, { child, ready, stopping: undefined });
   }
 
-  private async stop(mode: KapStopMode): Promise<void> {
+  private async stop(mode: KapStopMode, { keepsRunning = [], signal }: CloseKapProcessOptions = {}): Promise<void> {
     const child = this.running.child;
     const exitedEarly = child.exited;
     let started: readonly ProcessEntry[] = [];
     try {
-      if (mode === 'close' && !exitedEarly) started = await childProcessTree(child.pid);
-      const exit = mode === 'crash' ? await child.forceKill() : await this.shutdown(child);
+      if (mode === 'close' && !exitedEarly) {
+        started = (await childProcessTree(child.pid)).filter((entry) => !staysOpen(entry, child.pid, keepsRunning));
+      }
+      const exit = mode === 'crash' ? await child.forceKill() : await this.shutdown(child, signal);
       await this.closeSockets();
       const blocked = await child.networkViolations();
       if (blocked.length > 0) throw new TestkitError(`The KAP server tried to reach non-loopback addresses: ${blocked.join(', ')}`);
@@ -99,9 +106,10 @@ export class KapProcess extends KapClient {
     }
   }
 
-  private async shutdown(child: TestProcess): Promise<ProcessExit> {
+  private async shutdown(child: TestProcess, signal: CloseKapProcessOptions['signal']): Promise<ProcessExit> {
     await this.closeSockets();
-    await this.rest.request('/api/v1/shutdown', { method: 'POST', body: {}, signal: AbortSignal.timeout(TIMEOUTS.wait) });
+    if (signal === undefined) await this.rest.request('/api/v1/shutdown', { method: 'POST', body: {}, signal: AbortSignal.timeout(TIMEOUTS.wait) });
+    else process.kill(child.pid, signal);
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
@@ -109,7 +117,7 @@ export class KapProcess extends KapClient {
     }, TIMEOUTS.server);
     try {
       const exit = await child.closed;
-      if (timedOut) throw new TestkitError(`The KAP server did not exit within ${TIMEOUTS.server} ms after the shutdown request`);
+      if (timedOut) throw new TestkitError(`The KAP server did not exit within ${TIMEOUTS.server} ms after ${signal ?? 'the shutdown request'}`);
       return exit;
     } finally {
       clearTimeout(timer);
@@ -134,6 +142,11 @@ async function launch(options: StartKapProcessOptions, port: string): Promise<{ 
     await child.forceKill();
     throw new TestkitError(`The KAP server failed to start\n${child.describe()}`, { cause });
   }
+}
+
+function staysOpen(entry: ProcessEntry, server: number | undefined, keepsRunning: readonly number[]): boolean {
+  const consoleSharedWithKeptCommands = keepsRunning.length > 0 && process.platform === 'win32' && entry.parent === server && /\\conhost\.exe\b/i.test(entry.command);
+  return consoleSharedWithKeptCommands || keepsRunning.includes(entry.group ?? entry.pid);
 }
 
 function killedByTest(exit: ProcessExit): boolean {

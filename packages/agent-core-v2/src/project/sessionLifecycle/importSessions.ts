@@ -33,7 +33,7 @@ async function importSession(
       return { ok: true as const, visibility: summary.visibility };
     }
 
-    await accessor.get(IProjectService).addVisibleClients(summary.workspaceId, [target]);
+    await accessor.get(IProjectService).addVisibleClients(summary.projectId, [target]);
 
     const live = getLiveSessionById(accessor, sessionId);
     if (live !== undefined) {

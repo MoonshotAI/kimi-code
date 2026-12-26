@@ -16,7 +16,6 @@ import {
   taskStop,
   todoList,
   updateGoal,
-  waitFor,
   write,
   type AgentArgs,
   type AskUserQuestionArgs,
@@ -28,8 +27,8 @@ import {
   type ReadArgs,
   type ReplyStep,
   type SkillArgs,
+  type TaskOutputArgs,
   type TaskStopArgs,
-  type WaitForArgs,
   type WriteArgs,
 } from '@moonshot-ai/testkit/model';
 import { test as base, expect } from 'vitest';
@@ -43,13 +42,7 @@ const test = base.extend<ScenarioFixtures>(
     config: {
       models: { [SECOND_MODEL]: { provider: FAKE_PROVIDER_DEFAULTS.alias, model: 'testkit-model-2', maxContextSize: FAKE_PROVIDER_DEFAULTS.maxContextSize } },
       extra: {
-        experimental: {
-          cli: {
-            wait_for: true,
-          },
-        },
         secondary_model: {
-          default_model: FAKE_PROVIDER_DEFAULTS.alias,
           models: { [FAKE_PROVIDER_DEFAULTS.alias]: 'the default model', [SECOND_MODEL]: 'a second model' },
         },
       },
@@ -58,7 +51,7 @@ const test = base.extend<ScenarioFixtures>(
 );
 
 const EVERY_ARGUMENT: readonly ReplyStep[] = [
-  bash({ command: 'ls', cwd: '.', timeout: 30, description: 'list', run_in_background: true, disable_timeout: true } satisfies Required<BashArgs>),
+  bash({ command: 'ls', cwd: '.', timeout: 30, description: 'list', run_in_background: true } satisfies Required<BashArgs>),
   read({ path: 'a.txt', line_offset: 1, column_offset: 0, n_lines: 10, max_chars: 100 } satisfies Required<ReadArgs>),
   write({ path: 'a.txt', content: 'x', mode: 'append' } satisfies Required<WriteArgs>),
   edit({ path: 'a.txt', old_string: 'x', new_string: 'y', replace_all: true } satisfies Required<EditArgs>),
@@ -87,7 +80,7 @@ const EVERY_ARGUMENT: readonly ReplyStep[] = [
     run_in_background: true,
     model: SECOND_MODEL,
   } satisfies Required<AgentArgs>),
-  waitFor({ timeout: 5, task_id: 'task-1' } satisfies Required<WaitForArgs>),
+  taskOutput({ timeout: 5, task_id: 'task-1' } satisfies Required<TaskOutputArgs>),
   taskOutput('task-1'),
   taskStop({ task_id: 'task-1', reason: 'done' } satisfies Required<TaskStopArgs>),
   todoList([{ title: 't', status: 'in_progress' }]),

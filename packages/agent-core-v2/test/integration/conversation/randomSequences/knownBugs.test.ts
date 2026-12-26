@@ -19,7 +19,6 @@ import { runSequence, type SequenceConfig } from './runner';
 const PLAIN: SequenceConfig = { provider: 'kimi', images: false, thinking: false, smallWindow: false, toolLoading: false, hooks: false };
 const LOADING: SequenceConfig = { ...PLAIN, toolLoading: true };
 const THINKING: SequenceConfig = { ...PLAIN, thinking: true };
-const GOOGLE: SequenceConfig = { ...PLAIN, provider: 'google-genai' };
 const ANSWER: ReplyPlan = { toolSteps: [], thinking: false, answers: [] };
 const ONE_CALL: ReplyPlan = { toolSteps: [['text+noNote']], thinking: false, answers: [] };
 const SELECT: ReplyPlan = { toolSteps: [[SELECT_CALL]], thinking: false, answers: [] };
@@ -88,27 +87,6 @@ const SENTINELS: Readonly<Record<string, readonly Sentinel[]>> = {
           THINKING,
           initialState(THINKING),
           [new McpToolsCommand('add'), new PromptCommand(ANSWER), new UndoCommand(), new RestartCommand()],
-          { knownBugs: 'checked' },
-        ),
-    },
-  ],
-  '094': [
-    {
-      symptom: 'a steer after the tool results of the held request goes in front of them',
-      shows: /contents\[\d+\] user parts\[0\] changed from \{"functionResponse".* to \{"text":"\[turn 1\] Also look at the error shapes\."\}/,
-      run: () =>
-        runSequence(GOOGLE, initialState(GOOGLE), [new InterruptedPromptCommand(ONE_CALL, { interruption: 'steer', step: 1, partial: false })], {
-          knownBugs: 'checked',
-        }),
-    },
-    {
-      symptom: 'the next prompt after a stop goes in front of the tool results the stopped request ended with',
-      shows: /contents\[\d+\] user parts\[0\] changed from \{"functionResponse".* to \{"text":"<system-reminder>/,
-      run: () =>
-        runSequence(
-          GOOGLE,
-          initialState(GOOGLE),
-          [new InterruptedPromptCommand(ONE_CALL, { interruption: 'stop', step: 1, partial: false }), new PromptCommand(ANSWER)],
           { knownBugs: 'checked' },
         ),
     },

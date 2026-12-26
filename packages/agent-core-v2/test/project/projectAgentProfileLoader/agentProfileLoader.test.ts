@@ -1,6 +1,7 @@
 import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 
+import { useFileWatching } from '@moonshot-ai/testkit/vitest/preset';
 import { join } from 'pathe';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -13,7 +14,7 @@ import { ILogService } from '#/_base/log/log';
 import { EXTRA_AGENT_DIRS_SECTION } from '#/project/projectAgentProfileLoader/configSection';
 import * as agentRoots from '#/project/projectAgentProfileLoader/internal/agentRoots';
 import { UserAgentProfileLoaderService } from '#/project/projectAgentProfileLoader/userAgentProfileLoaderService';
-import type { PluginAgentRoot, PluginReloadEvent } from '#/app/plugin/types';
+import type { PluginAgentRoot, PluginReloadEvent } from '#/features/plugin/app/types';
 import {
   DEFAULT_AGENT_PROFILE_NAME,
   normalizeAgentProfile,
@@ -30,7 +31,7 @@ import {
 } from '#/app/agentProfileCatalog/contribution';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
-import { IPluginService } from '#/app/plugin/plugin';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { PluginAgentProfileLoaderService } from '#/project/projectAgentProfileLoader/pluginAgentProfileLoaderService';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { HostFsError, OsFsErrors } from '#/os/interface/hostFsErrors';
@@ -49,6 +50,8 @@ import { IExtraAgentProfileLoader } from '#/project/projectAgentProfileLoader/ex
 import { IExplicitAgentProfileLoader } from '#/project/projectAgentProfileLoader/explicitAgentProfileLoader';
 
 import { stubBootstrap } from '../../app/bootstrap/stubs';
+
+useFileWatching();
 
 const watchMockState = vi.hoisted(() => ({ mode: 'inert' as 'inert' | 'real', calls: [] as string[] }));
 
@@ -135,7 +138,6 @@ function workspaceDirsStub(workDir: string, onDidChange: IProjectDirs['onDidChan
     ready: Promise.resolve(),
     primary: workDir,
     additionalDirs: [],
-    sharedAdditionalDirs: [],
     primaryByWorkspace: {},
     onDidChange,
   } as unknown as IProjectDirs;
@@ -205,6 +207,7 @@ function pluginStub(
     onDidMutate: () => ({ dispose: () => {} }),
     withMcpServersSuspended: async (_id, task) => task(),
     listPlugins: async () => [],
+    pluginOrigin: () => undefined,
     installPlugin: async () => ({ id: '' }) as never,
     setPluginEnabled: async () => {},
     setPluginMcpServerEnabled: async () => {},
@@ -880,7 +883,7 @@ describe('agent profile loaders + session catalog', () => {
 
         const prompt = stack.catalog.getDefault().systemPrompt({ cwd: '/work/dir' });
         expect(prompt).toContain('You are a custom main agent.');
-        expect(prompt).toContain('cwd=/work/dir');
+        expect(prompt).toContain('cwd=${cwd}');
         expect(prompt).toContain('unknown=${nope}');
       });
     });

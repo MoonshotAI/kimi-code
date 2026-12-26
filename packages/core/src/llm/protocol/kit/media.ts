@@ -40,19 +40,10 @@ export interface ProviderImagePolicy {
 
 export const DEFAULT_INLINE_IMAGE_BYTE_BUDGET = BASELINE_INLINE_IMAGE_BYTE_BUDGET;
 
-const BASELINE_IMAGE_POLICY: ProviderImagePolicy = {
+export const BASELINE_IMAGE_POLICY: ProviderImagePolicy = {
   acceptedMimes: BASELINE_IMAGE_MIMES,
   inlineByteBudget: DEFAULT_INLINE_IMAGE_BYTE_BUDGET,
 };
-
-const KIMI_IMAGE_POLICY: ProviderImagePolicy = {
-  acceptedMimes: new Set([...BASELINE_IMAGE_MIMES, 'image/bmp', 'image/heic', 'image/heif']),
-  inlineByteBudget: 5 * 1024 * 1024,
-};
-
-export function providerImagePolicy(provider?: string): ProviderImagePolicy {
-  return provider === 'kimi' ? KIMI_IMAGE_POLICY : BASELINE_IMAGE_POLICY;
-}
 
 export function mediaUrlOf(part: MediaPart): string {
   switch (part.type) {

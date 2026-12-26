@@ -1,32 +1,35 @@
 <script setup lang="ts">
-import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
-import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import type { ComposerDocumentSnapshot } from '../../editor/model';
+import { computed, inject, nextTick, onMounted, onUnmounted, provide, ref, watch } from 'vue';
+import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import type { ApprovalBlock, TaskItem, TodoView, TurnAttachment, UIQuestion } from '../../types';
 import type { GlobalShortcutFailureReason } from '../../../shared/global-shortcut';
 import type { QuestionResponse, SessionPlan } from '../../api/types';
-import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { useAppearance } from '@moonshot-ai/app-core/composables';
-import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
-import { Composer, type ComposerEmits } from '@moonshot-ai/app-components';
-import { GoalPanel } from '@moonshot-ai/app-components';
-import { PlanPanel } from '@moonshot-ai/app-components';
-import { QuestionCard } from '@moonshot-ai/app-components';
-import { CreateDecisionCard, useCreateCardActions } from '@moonshot-ai/app-components';
+import { reloadSessionAccessForSession, takeOverReadOnlySession } from '../../client/client';
+import { useAppearance } from '../../core/composables';
+import type { AttachmentEntry } from '../../editor/features/attachment';
+import { Composer, SessionAccessBanner } from '../../features';
+import { GoalPanel } from '../../features';
+import { PlanPanel } from '../../features';
+import { QuestionCard } from '../../features';
+import { CreateDecisionCard, useCreateCardActions } from '../../features';
 import ApprovalCard from './ApprovalCard.vue';
-import { TasksPane } from '@moonshot-ai/app-components';
-import { SubagentGrid } from '@moonshot-ai/app-components';
-import { TodoCard } from '@moonshot-ai/app-components';
-import { WorkPill } from '@moonshot-ai/app-components';
-import { WorkPanelHead } from '@moonshot-ai/app-components';
-import { Icon, IconButton, installImeCompositionLatch, isImeKeyEvent, StatusDot } from '@moonshot-ai/app-ui';
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { createDockMetricsPublisher, dockTasksPillPriority, LIVE_PILL_PRIORITY, planDockPillCollapse, publishDockHeightPx } from '@moonshot-ai/app-client/lib';
-import type { DockPillKey } from '@moonshot-ai/app-client/lib';
-import type { SlashCommand } from '@moonshot-ai/app-core/lib';
-import { formatDuration } from '@moonshot-ai/app-components';
-import { useAppDialogs } from '@moonshot-ai/app-client/composables';
+import { TasksPane } from '../../features';
+import { SubagentGrid } from '../../features';
+import { TodoCard } from '../../features';
+import { WorkPill } from '../../features';
+import { WorkPanelHead } from '../../features';
+import { Icon, IconButton, isImeKeyEvent, StatusDot } from '../../ui';
+import { useApprovalActions, useConfirmDialog, useTaskActions, useGoalActions, useConversationViews, useActiveSession, useMainComposerEvents, useSessionModes } from '../../client/composables';
+import { sessionAccessStore, tasksStore, warningsStore } from '../../client/stores';
+import { panelApiKey } from '../../client/panel';
+import { MobilePredictionHostKey } from '../../client/contracts';
+import { createDockMetricsPublisher, dockTasksPillPriority, LIVE_PILL_PRIORITY, planDockPillCollapse, publishDockHeightPx } from '../../client/lib';
+import type { DockPillKey } from '../../client/lib';
+import type { SlashCommand } from '../../core/lib';
+import { formatDuration } from '../../features';
+import { useAppDialogs } from '../../client/composables';
 
 const props = defineProps<{
   interruptArmed?: boolean;
@@ -57,30 +60,39 @@ const props = defineProps<{
   onConfigureScreenshotShortcut?: () => void;
 }>();
 
-const emit = defineEmits<ComposerEmits & {
+const emit = defineEmits<{
+  dispatch: [];
+  interrupt: [];
+  focusGoal: [];
   answer: [questionId: string, response: QuestionResponse];
   approval: [approvalId: string, response: { decision: 'approved' | 'rejected' | 'cancelled'; scope?: 'session'; feedback?: string; selectedLabel?: string }];
   'toggle-dock-panel': [panel: 'bash' | 'subagent' | 'todos' | 'goal' | 'plan'];
   'close-dock-panel': [];
 }>();
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const { confirm, isConfirmOpen } = useConfirmDialog();
 const { fontScale } = useAppearance();
-
-const client = useKimiWebClient();
+const { activeSessionId } = useActiveSession();
+const { goal } = useConversationViews();
+const { controlGoal } = useGoalActions();
+const { planMode, planArmed, togglePlanMode } = useSessionModes();
 const { anyOverlayOpen } = useAppDialogs();
-const goal = client.goal;
+const { dismissQuestion } = useApprovalActions();
+const composerEvents = useMainComposerEvents({ onDispatch: () => emit('dispatch') });
+const { cancelTask } = useTaskActions();
+const { pendingTaskCancellations } = storeToRefs(tasksStore());
 const goalEditing = ref(false);
 watch(() => props.dockPanel, (panel) => {
   if (panel !== 'goal') goalEditing.value = false;
 });
-const planMode = client.planMode;
-const planArmed = client.planArmed;
 
 const panelApi = inject(panelApiKey, undefined);
+const mobilePredictionHost = ref<HTMLElement | null>(null);
+provide(MobilePredictionHostKey, mobilePredictionHost);
 const focusComposer = computed(
   () =>
+    !props.mobile &&
     panelApi?.isExpanded() === true &&
     panelApi.activeTabType() !== 'btw' &&
     !panelApi.activeTabPurePreview(),
@@ -90,6 +102,51 @@ const pfcHost = computed(() => panelApi?.pfcHost() ?? null);
 const hasPendingCard = computed(() => props.pendingQuestion != null || props.pendingApproval != null);
 const { card: worktreeCard, busyAction: worktreeBusyAction, run: runWorktreeAction } = useCreateCardActions();
 const composerHidden = computed(() => hasPendingCard.value || worktreeCard.value !== null);
+const readOnlyInfo = computed(() => {
+  const sid = activeSessionId.value;
+  return sid ? sessionAccessStore().readOnlyBySession[sid] : undefined;
+});
+const isSessionReadOnly = computed(() => readOnlyInfo.value !== undefined);
+const readOnlyBannerText = computed(() => {
+  const info = readOnlyInfo.value;
+  if (info === undefined) return '';
+  const holder = info.holder;
+  if (!holder) return t('warnings.sessionOccupied.readOnlyBannerGeneric');
+  const owner = holder.clientDisplayName || holder.clientIdentity;
+  if (info.reason === 'takeover') {
+    return t('warnings.sessionOccupied.readOnlyBannerTakenOver', { owner, pid: holder.pid });
+  }
+  return t('warnings.sessionOccupied.readOnlyBannerInUse', { owner, pid: holder.pid });
+});
+const readOnlyBannerBusy = ref(false);
+
+async function onReloadReadOnlySession(): Promise<void> {
+  const sid = activeSessionId.value;
+  if (!sid || readOnlyBannerBusy.value) return;
+  readOnlyBannerBusy.value = true;
+  try {
+    await reloadSessionAccessForSession(sid);
+  } catch {
+    warningsStore().pushWarning({
+      severity: 'warning',
+      title: t('warnings.sessionOccupied.title'),
+      message: t('warnings.sessionOccupied.reasons.timeout'),
+    });
+  } finally {
+    readOnlyBannerBusy.value = false;
+  }
+}
+
+async function onTakeOverReadOnlySession(): Promise<void> {
+  const sid = activeSessionId.value;
+  if (!sid || readOnlyBannerBusy.value) return;
+  readOnlyBannerBusy.value = true;
+  try {
+    await takeOverReadOnlySession(sid);
+  } finally {
+    readOnlyBannerBusy.value = false;
+  }
+}
 
 const goalStatusLabel = computed(() => {
   switch (goal.value?.status) {
@@ -102,13 +159,7 @@ const goalStatusLabel = computed(() => {
 });
 
 const goalWallClockLabel = computed(() =>
-  goal.value
-    ? formatDuration(goal.value.wallClockMs, {
-        h: t('status.timeUnitHour'),
-        m: t('status.timeUnitMinute'),
-        s: t('status.timeUnitSecond'),
-      })
-    : '',
+  goal.value ? formatDuration(goal.value.wallClockMs, locale.value) : '',
 );
 
 async function onGoalCancel(): Promise<void> {
@@ -119,7 +170,7 @@ async function onGoalCancel(): Promise<void> {
     cancelLabel: t('status.goalCancelConfirmNo'),
     variant: 'danger',
   });
-  if (confirmed) client.controlGoal('cancel');
+  if (confirmed) controlGoal('cancel');
 }
 
 const todoAllDone = computed(
@@ -157,11 +208,13 @@ function openLatestPlan(): void {
 
 const composerRef = ref<{
   loadForEdit: (value: string, snapshot?: ComposerDocumentSnapshot) => boolean;
+  rememberInHistory?: (text: string, snapshot?: ComposerDocumentSnapshot) => void;
   insertQuote: (quote: string, comment?: string, source?: string) => void;
   insertPathMention: (path: string, kind: 'file' | 'folder') => void;
   insertScreenshotAnnotation: (file: File, comment: string) => void;
   addFiles: (files: File[]) => void;
   loadAttachmentsForEdit: (atts: TurnAttachment[]) => void;
+  fillDraft?: (value: string, mode?: 'replace' | 'append') => boolean | void;
   restoreDraftEntries: (entries: AttachmentEntry[]) => void;
   focus: () => void;
   clearAfterDispatch: (expectedSnapshot?: ComposerDocumentSnapshot) => void;
@@ -194,6 +247,16 @@ function loadForEdit(value: string, snapshot?: ComposerDocumentSnapshot): boolea
   if (!composerRef.value) return false;
   composerRef.value.loadForEdit(value, snapshot);
   return true;
+}
+
+function fillDraft(value: string, mode: 'replace' | 'append' = 'replace'): boolean {
+  if (!composerRef.value?.fillDraft) return false;
+  composerRef.value.fillDraft(value, mode);
+  return true;
+}
+
+function rememberInHistory(text: string, snapshot?: ComposerDocumentSnapshot): void {
+  composerRef.value?.rememberInHistory?.(text, snapshot);
 }
 
 function insertQuote(quote: string, comment?: string, source?: string): boolean {
@@ -402,7 +465,6 @@ function onDockResize(): void {
 }
 
 onMounted(() => {
-  installImeCompositionLatch();
   document.fonts?.ready.then(resetPillCollapse);
   if (typeof ResizeObserver !== 'function' || !dockRef.value) return;
   dockResizeObserver = new ResizeObserver(onDockResize);
@@ -421,7 +483,7 @@ onUnmounted(() => {
   workBodyResizeObserver = null;
 });
 
-defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, hasInsertableComposer, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => composerRef.value?.openModelMenu?.(targetSid), anyPopupOpen, isEmpty, clearAfterDispatch });
+defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, hasInsertableComposer, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => composerRef.value?.openModelMenu?.(targetSid), anyPopupOpen, isEmpty, clearAfterDispatch });
 </script>
 
 <template>
@@ -449,13 +511,13 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
             v-if="dockPanel === 'bash'"
             icon="terminal"
             :title="t(bashPanelLabelKey)"
-            :meta="`${bashRunning} ${t('tasks.running')}`"
+            :meta="bashRunning > 0 ? `${bashRunning} ${t('tasks.running')}` : undefined"
           />
           <WorkPanelHead
             v-else-if="dockPanel === 'subagent'"
             icon="sparkles"
             :title="t('tasks.dockSubagent')"
-            :meta="`${subagentRunning} ${t('tasks.running')}`"
+            :meta="subagentRunning > 0 ? `${subagentRunning} ${t('tasks.running')}` : undefined"
           />
           <WorkPanelHead
             v-else-if="dockPanel === 'todos'"
@@ -485,7 +547,7 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
                   size="sm"
                   :label="t('status.goalPause')"
                   :tooltip="t('status.goalPause')"
-                  @click.stop="client.controlGoal('pause')"
+                  @click.stop="controlGoal('pause')"
                 >
                   <Icon name="pause" size="md" />
                 </IconButton>
@@ -494,12 +556,13 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
                   size="sm"
                   :label="t('status.goalResume')"
                   :tooltip="t('status.goalResume')"
-                  @click.stop="client.controlGoal('resume')"
+                  @click.stop="controlGoal('resume')"
                 >
                   <Icon name="play" size="md" />
                 </IconButton>
                 <IconButton
                   size="sm"
+                  tone="danger"
                   :label="t('status.goalCancel')"
                   :tooltip="t('status.goalCancel')"
                   @click.stop="onGoalCancel"
@@ -538,7 +601,7 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
                 size="sm"
                 :label="t('status.workModeDismiss')"
                 :tooltip="t('status.workModeDismiss')"
-                @click.stop="client.togglePlanMode()"
+                @click.stop="togglePlanMode()"
               >
                 <Icon name="power" size="md" />
               </IconButton>
@@ -557,14 +620,14 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
           <TasksPane
             v-if="dockPanel === 'bash'"
             :tasks="bashTasks"
-            :cancelling-task-ids="client.pendingTaskCancellations"
-            @cancel="client.cancelTask($event)"
+            :cancelling-task-ids="pendingTaskCancellations"
+            @cancel="cancelTask($event)"
           />
           <SubagentGrid
             v-else-if="dockPanel === 'subagent'"
             :tasks="subagentTasks"
-            :cancelling-task-ids="client.pendingTaskCancellations"
-            @cancel="client.cancelTask($event)"
+            :cancelling-task-ids="pendingTaskCancellations"
+            @cancel="cancelTask($event)"
           />
           <TodoCard
             v-else-if="dockPanel === 'todos'"
@@ -584,6 +647,7 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
       </div>
     </Transition>
 
+    <div ref="mobilePredictionHost" class="dock-pred-host"></div>
     <div v-if="hasDockWork || planMode || latestPlan" ref="workbarRef" class="dock-workbar">
       <WorkPill
         v-if="goal"
@@ -667,7 +731,7 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
           :question="pendingQuestion"
           :busy-kind="questionBusyKind"
           @answer="(qid, resp) => emit('answer', qid, resp)"
-          @dismiss="client.dismissQuestion($event)"
+          @dismiss="dismissQuestion($event)"
         />
       </KeepAlive>
       <KeepAlive :max="1">
@@ -691,8 +755,18 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
         :busy-action="worktreeBusyAction"
         @action="runWorktreeAction"
       />
+      <SessionAccessBanner
+        v-if="isSessionReadOnly && !composerHidden"
+        :text="readOnlyBannerText"
+        :reload-label="t('warnings.sessionOccupied.reloadAction')"
+        :take-over-label="t('warnings.sessionOccupied.takeBackAction')"
+        :busy="readOnlyBannerBusy"
+        @reload="onReloadReadOnlySession"
+        @take-over="onTakeOverReadOnlySession"
+      />
       <Composer
         :style="composerHidden ? { display: 'none' } : undefined"
+        :submit-disabled="isSessionReadOnly"
         :status-note="props.statusNote"
         :session-submit-blocked-reason="props.sessionSubmitBlockedReason"
         :session-submit-blocked-tooltip="props.sessionSubmitBlockedTooltip"
@@ -706,14 +780,9 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
         :screenshot-shortcut-failure-reason="props.screenshotShortcutFailureReason"
         :on-configure-screenshot-shortcut="props.onConfigureScreenshotShortcut"
         :interrupt-armed="interruptArmed"
-        @submit="emit('submit', $event)"
-        @steer="emit('steer', $event)"
-        @steer-queued="emit('steerQueued', $event)"
-        @command="emit('command', $event)"
+        v-on="composerEvents"
         @interrupt="emit('interrupt')"
         @focus-goal="emit('focusGoal')"
-        @login="emit('login')"
-        @configure-model="emit('configureModel')"
       />
     </Teleport>
   </div>
@@ -851,9 +920,6 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
   display: flex;
   flex-direction: column;
 }
-@media (max-width: 480px) {
-  .dock-work-head { flex-wrap: wrap; }
-}
 .dock-work-panel.body-scrolled-up .dock-work-body {
   mask-image: linear-gradient(to bottom, transparent, black var(--menu-scroll-fade));
 }
@@ -863,6 +929,14 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
   padding: 0;
 }
 .dock-work-body :deep(.taskspane .tp-head) {
+  display: none;
+}
+
+.dock-pred-host {
+  flex: none;
+  padding: 0 var(--dock-inline-right);
+}
+.dock-pred-host:empty {
   display: none;
 }
 
@@ -913,7 +987,7 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
 .dock-workbar :deep(.ui-pill.is-active)::after {
   opacity: 1;
 }
-.chat-dock .dock-workbar :deep(.ui-pill.pill-collapsed) > span {
+.chat-dock .dock-workbar :deep(.ui-pill.pill-collapsed) > .wp-label {
   display: none;
 }
 
@@ -956,12 +1030,24 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
     left: 10px;
     right: calc(10px + var(--panes-scrollbar-width, 0px));
   }
+  .dock-workbar {
+    padding-left: var(--dock-inline-left);
+    padding-right: var(--dock-inline-right);
+  }
   .dock-work-head-actions :deep(.ui-seg__item) {
     height: var(--touch-target-min);
   }
   .dock-work-head-actions :deep(.ui-icon-button) {
     width: var(--touch-target-min);
     height: var(--touch-target-min);
+  }
+}
+@media (max-width: 640px), (hover: none) {
+  .dock-workbar {
+    gap: var(--space-1-5) var(--space-2);
+  }
+  .dock-workbar :deep(.ui-pill) {
+    min-height: 32px;
   }
 }
 .chat-dock:not(.align-mobile) :deep(.composer) {

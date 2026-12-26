@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Dialog, Input, ProgressBar } from '@moonshot-ai/app-ui';
+import { Button, Dialog, Input, ProgressBar } from '../ui';
 import {
   usePrPreview,
   type PrPreviewStartFailureCode,
@@ -21,14 +21,21 @@ const prPreview = usePrPreview();
 const prInputRef = ref<InstanceType<typeof Input> | null>(null);
 const prInput = ref('');
 const errorMessage = ref<string | null>(null);
+const successMessage = ref<string | null>(null);
 const exiting = ref(false);
+
+const activeUpdate = computed(() => (prPreview.extraWindow.value || prPreview.active.value === null ? null : prPreview.update.value));
+const canUpdateCurrentInPlace = computed(
+  () => prInput.value.trim() === '' && activeUpdate.value?.phase === 'ready' && prPreview.active.value !== null,
+);
 
 watch(
   () => props.open,
   (isOpen) => {
     if (!isOpen) return;
     errorMessage.value = null;
-    void prPreview.refreshState();
+    successMessage.value = null;
+    void prPreview.refreshState().then(() => prPreview.checkUpdate());
   },
   { immediate: true },
 );
@@ -48,6 +55,7 @@ watch(
 
 watch(prInput, () => {
   errorMessage.value = null;
+  successMessage.value = null;
 });
 
 function formatBytes(bytes: number): string {
@@ -118,14 +126,32 @@ const progressText = computed<string>(() => {
 });
 
 async function submitPreview(): Promise<void> {
-  const value = prInput.value.trim();
-  if (value === '' || prPreview.busy.value) return;
+  if (prPreview.extraWindow.value) return openExtraWindow();
+  if (prPreview.busy.value) return;
+  const typed = prInput.value.trim();
+  const value = typed !== '' ? typed : canUpdateCurrentInPlace.value ? String(prPreview.active.value!.pr) : '';
+  if (value === '') return;
   errorMessage.value = null;
+  successMessage.value = null;
   const result = await prPreview.start(value);
   if (result.status === 'error') {
     errorMessage.value = formatFailure(result.code, result.message, result.detail);
   } else if (result.status === 'relaunching') {
     emit('update:open', false);
+  }
+}
+
+async function openExtraWindow(): Promise<void> {
+  if (prPreview.busy.value) return;
+  const value = prInput.value.trim();
+  if (value === '') return;
+  errorMessage.value = null;
+  successMessage.value = null;
+  const result = await prPreview.openWindow(value);
+  if (result.status === 'error') {
+    errorMessage.value = formatFailure(result.code, result.message, result.detail);
+  } else if (result.status === 'opened') {
+    successMessage.value = t('settings.prPreviewOpenWindowSuccess', { pr: result.info.pr, sha: result.info.shortSha });
   }
 }
 
@@ -162,14 +188,28 @@ function openPullInBrowser(prNumber: number): void {
   >
     <form class="prp" @submit.prevent="submitPreview">
       <div v-if="prPreview.active.value !== null" class="prp-current">
-        <button
-          type="button"
-          class="prp-current-link"
-          @click="openPullInBrowser(prPreview.active.value.pr)"
+        <div class="prp-current-row">
+          <button
+            type="button"
+            class="prp-current-link"
+            @click="openPullInBrowser(prPreview.active.value.pr)"
+          >
+            PR #{{ prPreview.active.value.pr }} · {{ prPreview.active.value.shortSha }}
+          </button>
+          <span class="prp-current-branch">{{ prPreview.active.value.branch }}</span>
+        </div>
+        <span
+          v-if="activeUpdate !== null"
+          class="prp-current-status"
+          :class="activeUpdate.phase === 'ready' ? 'is-ready' : 'is-pending'"
+          role="status"
         >
-          PR #{{ prPreview.active.value.pr }} · {{ prPreview.active.value.shortSha }}
-        </button>
-        <span class="prp-current-branch">{{ prPreview.active.value.branch }}</span>
+          {{
+            activeUpdate.phase === 'ready'
+              ? t('settings.prPreviewMenuUpdateReady', { sha: activeUpdate.latestShortSha })
+              : t('settings.prPreviewMenuOutdated', { sha: activeUpdate.latestShortSha })
+          }}
+        </span>
       </div>
 
       <Input
@@ -194,6 +234,10 @@ function openPullInBrowser(prNumber: number): void {
         {{ errorMessage }}
       </p>
 
+      <p v-if="successMessage !== null" class="prp-success" role="status">
+        {{ successMessage }}
+      </p>
+
       <div class="prp-actions">
         <Button
           v-if="prPreview.active.value !== null"
@@ -203,26 +247,37 @@ function openPullInBrowser(prNumber: number): void {
           :disabled="prPreview.busy.value"
           @click="onExitPreview"
         >
-          {{ t('settings.prPreviewExitBtn') }}
+          {{ prPreview.extraWindow.value ? t('settings.prPreviewCloseWindowBtn') : t('settings.prPreviewExitBtn') }}
         </Button>
-        <Button
-          v-if="prPreview.busy.value"
-          class="prp-submit"
-          variant="secondary"
-          type="button"
-          @click="prPreview.cancel()"
-        >
-          {{ t('settings.prPreviewCancelBtn') }}
-        </Button>
-        <Button
-          v-else
-          class="prp-submit"
-          variant="primary"
-          type="submit"
-          :disabled="prInput.trim() === ''"
-        >
-          {{ t('settings.prPreviewApplyBtn') }}
-        </Button>
+        <div class="prp-submit-group">
+          <Button
+            :variant="prPreview.extraWindow.value && !prPreview.busy.value ? 'primary' : 'secondary'"
+            type="button"
+            :title="t('settings.prPreviewOpenWindowTip')"
+            :disabled="prPreview.busy.value || prInput.trim() === ''"
+            @click="openExtraWindow"
+          >
+            {{ t('settings.prPreviewOpenWindowBtn') }}
+          </Button>
+          <Button
+            v-if="prPreview.busy.value"
+            class="prp-submit"
+            variant="secondary"
+            type="button"
+            @click="prPreview.cancel()"
+          >
+            {{ t('settings.prPreviewCancelBtn') }}
+          </Button>
+          <Button
+            v-else-if="!prPreview.extraWindow.value"
+            class="prp-submit"
+            variant="primary"
+            type="submit"
+            :disabled="prInput.trim() === '' && !canUpdateCurrentInPlace"
+          >
+            {{ canUpdateCurrentInPlace ? t('settings.prPreviewModalUpdateBtn') : t('settings.prPreviewApplyBtn') }}
+          </Button>
+        </div>
       </div>
     </form>
   </Dialog>
@@ -237,14 +292,20 @@ function openPullInBrowser(prNumber: number): void {
 
 .prp-current {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
+  flex-direction: column;
+  gap: var(--space-1);
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
   background: var(--color-surface-sunken);
   border: var(--p-hairline) solid var(--color-line);
   font-size: var(--text-xs);
+}
+
+.prp-current-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
 }
 
 .prp-current-link {
@@ -270,6 +331,18 @@ function openPullInBrowser(prNumber: number): void {
   white-space: nowrap;
 }
 
+.prp-current-status {
+  line-height: var(--leading-normal);
+  font-variant-numeric: tabular-nums;
+}
+.prp-current-status.is-pending {
+  color: var(--color-warning);
+}
+.prp-current-status.is-ready {
+  color: var(--color-success);
+  font-weight: var(--weight-medium);
+}
+
 .prp-progress {
   display: flex;
   flex-direction: column;
@@ -290,6 +363,14 @@ function openPullInBrowser(prNumber: number): void {
   line-height: var(--leading-normal);
 }
 
+.prp-success {
+  margin: 0;
+  color: var(--color-success);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+}
+
 .prp-actions {
   display: flex;
   align-items: center;
@@ -297,7 +378,10 @@ function openPullInBrowser(prNumber: number): void {
   padding-top: var(--space-1);
 }
 
-.prp-submit {
+.prp-submit-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
   margin-inline-start: auto;
 }
 </style>

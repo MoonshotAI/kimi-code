@@ -3,8 +3,6 @@ import {
   fsDiffResponseSchema,
   fsGitStatusRequestSchema,
   fsGitStatusResponseSchema,
-} from '@moonshot-ai/agent-core-v2/app/git/git';
-import {
   fsGrepRequestSchema,
   fsGrepResponseSchema,
   fsListManyRequestSchema,
@@ -21,7 +19,7 @@ import {
   fsStatManyResponseSchema,
   fsStatRequestSchema,
   fsStatResponseSchema,
-} from '@moonshot-ai/agent-core-v2/project/projectFs/fs';
+} from '../protocol/project-fs';
 import { z } from 'zod';
 
 import { buildErrorEnvelopeSchema, buildSuccessEnvelopeSchema } from '../middleware/defineRoute';
@@ -51,6 +49,7 @@ import {
   sessionCancelResponseSchema,
   sessionContinueResponseSchema,
   startBtwSessionResponseSchema,
+  takeoverSessionBodySchema,
   takeoverSessionResponseSchema,
   undoSessionRequestSchema,
   undoSessionResponseSchema,
@@ -60,7 +59,7 @@ import {
   type SessionAction,
 } from '../protocol/rest-session';
 import { deleteSessionRequestSchema } from '../protocol/rest-worktree';
-import { shareSchemas } from './sharedSchemas';
+import { shareMessageSchemas, shareSchemas } from './sharedSchemas';
 
 const binarySchema = {
   type: 'string',
@@ -77,9 +76,9 @@ const fileUploadMultipartSchema = {
   required: ['file'],
 } as const;
 
-const errorEnvelopeSchema = openApiDocumentEnvelopeJsonSchema(z.null());
+const errorEnvelopeSchema = () => openApiDocumentEnvelopeJsonSchema(z.null());
 
-const fsActionRequestSchema = {
+const fsActionRequestSchema = () => ({
   oneOf: [
     openApiDocumentJsonSchema(fsListRequestSchema),
     openApiDocumentJsonSchema(fsReadRequestSchema),
@@ -95,9 +94,9 @@ const fsActionRequestSchema = {
     openApiDocumentJsonSchema(fsOpenInRequestSchema),
     openApiDocumentJsonSchema(fsRevealRequestSchema),
   ],
-} as const;
+}) as const;
 
-const fsActionResponseSchema = {
+const fsActionResponseSchema = () => ({
   oneOf: [
     openApiDocumentEnvelopeJsonSchema(fsListResponseSchema),
     openApiDocumentEnvelopeJsonSchema(fsReadResponseSchema),
@@ -113,7 +112,7 @@ const fsActionResponseSchema = {
     openApiDocumentEnvelopeJsonSchema(fsOpenInResponseSchema),
     openApiDocumentEnvelopeJsonSchema(fsRevealResponseSchema),
   ],
-} as const;
+}) as const;
 
 interface SessionActionDoc {
   readonly response: z.ZodType;
@@ -143,7 +142,7 @@ const sessionActionDocs: Readonly<
   archive: { response: archiveSessionResponseSchema },
   delete: { response: deleteSessionResponseSchema, body: deleteSessionRequestSchema },
   reload: { response: getSessionResponseSchema },
-  takeover: { response: takeoverSessionResponseSchema },
+  takeover: { response: takeoverSessionResponseSchema, body: takeoverSessionBodySchema },
 };
 
 export function transformOpenApiDocument(
@@ -160,6 +159,8 @@ export function transformOpenApiDocument(
   });
   patchFileDownload(paths);
   patchKapSpec(paths);
+  patchPluginMcpToolCallAction(paths);
+  patchPluginAssetRoutes(paths);
   patchSessionExport(paths);
   patchSessionAction(paths);
   patchAgentAction(paths);
@@ -169,6 +170,13 @@ export function transformOpenApiDocument(
   patchWorkspaceFsContent(paths);
   shareSchemas(document);
 
+  return document;
+}
+
+export function transformAsyncApiDocument(
+  document: Record<string, unknown>,
+): Record<string, unknown> {
+  shareMessageSchemas(document);
   return document;
 }
 
@@ -185,12 +193,126 @@ function patchKapSpec(paths: Record<string, unknown>): void {
   });
 }
 
+function patchPluginMcpToolCallAction(paths: Record<string, unknown>): void {
+  const internalPath = '/api/v1/plugins/{plugin_id}/mcp/{server_name}/tools/{tail}';
+  const pathItem = asRecord(paths[internalPath]);
+  const operation = asRecord(pathItem?.['post']);
+  if (pathItem === undefined || operation === undefined) return;
+
+  const cloned = cloneRecord(pathItem);
+  replacePathParamName(cloned, 'tail', 'tool_name');
+  const clonedOperation = asRecord(cloned['post']);
+  if (clonedOperation !== undefined) {
+    clonedOperation['operationId'] = 'callPluginMcpTool';
+  }
+  paths['/api/v1/plugins/{plugin_id}/mcp/{server_name}/tools/{tool_name}:call'] = cloned;
+  delete paths[internalPath];
+}
+
+function patchPluginAssetRoutes(paths: Record<string, unknown>): void {
+  const bridgeOp = getOperation(paths, '/api/v1/plugin-assets/{asset_token}/_runtime/bridge.js', 'get');
+  if (bridgeOp !== undefined) {
+    setResponse(bridgeOp, '200', {
+      description: 'Plugin runtime bridge ES module',
+      headers: {
+        'cache-control': headerString(),
+        etag: headerString(),
+        'content-security-policy': headerString(),
+      },
+      content: {
+        'text/javascript': { schema: { type: 'string' } },
+      },
+    });
+    setResponse(bridgeOp, '304', {
+      description: 'Not modified',
+      headers: { etag: headerString() },
+    });
+    setResponse(bridgeOp, '404', {
+      description: 'Disabled or invalid asset token',
+      content: { 'text/plain': { schema: { type: 'string' } } },
+    });
+  }
+
+  const cssOp = getOperation(paths, '/api/v1/plugin-assets/{asset_token}/_runtime/kimi-ui.css', 'get');
+  if (cssOp !== undefined) {
+    setResponse(cssOp, '200', {
+      description: 'Plugin runtime harmonious .kc-* stylesheet',
+      headers: {
+        'cache-control': headerString(),
+        etag: headerString(),
+        'content-security-policy': headerString(),
+      },
+      content: {
+        'text/css': { schema: { type: 'string' } },
+      },
+    });
+    setResponse(cssOp, '304', {
+      description: 'Not modified',
+      headers: { etag: headerString() },
+    });
+    setResponse(cssOp, '404', {
+      description: 'Disabled or invalid asset token',
+      content: { 'text/plain': { schema: { type: 'string' } } },
+    });
+  }
+
+  const hostOp = getOperation(paths, '/api/v1/plugin-assets/{asset_token}/_runtime/host.html', 'get');
+  if (hostOp !== undefined) {
+    setResponse(hostOp, '200', {
+      description: 'Plugin sandbox bootstrap HTML',
+      headers: {
+        'cache-control': headerString(),
+        etag: headerString(),
+        'content-security-policy': headerString(),
+      },
+      content: {
+        'text/html': { schema: { type: 'string' } },
+      },
+    });
+    setResponse(hostOp, '304', {
+      description: 'Not modified',
+      headers: { etag: headerString() },
+    });
+    setResponse(hostOp, '404', {
+      description: 'Disabled or invalid asset token',
+      content: { 'text/plain': { schema: { type: 'string' } } },
+    });
+  }
+
+  const assetOp = getOperation(paths, '/api/v1/plugin-assets/{asset_token}/{plugin_id}/{*}', 'get');
+  if (assetOp !== undefined) {
+    setResponse(assetOp, '200', {
+      description: 'Isolated static plugin asset',
+      headers: {
+        'cache-control': headerString(),
+        etag: headerString(),
+        'content-security-policy': headerString(),
+      },
+      content: {
+        'application/octet-stream': { schema: binarySchema },
+      },
+    });
+    setResponse(assetOp, '304', {
+      description: 'Not modified',
+      headers: { etag: headerString() },
+    });
+    setResponse(assetOp, '403', {
+      description: 'Path traversal rejected',
+      content: { 'text/plain': { schema: { type: 'string' } } },
+    });
+    setResponse(assetOp, '404', {
+      description: 'Asset or enabled plugin not found',
+      content: { 'text/plain': { schema: { type: 'string' } } },
+    });
+  }
+}
+
 function patchSessionExport(paths: Record<string, unknown>): void {
   const operation = getOperation(paths, '/api/v1/sessions/{session_id}/export', 'post');
   if (operation === undefined) return;
 
   setResponse(operation, '200', {
-    description: 'Session export archive or JSON error envelope',
+    description: 'Session export archive',
     headers: {
       'content-disposition': headerString(),
       'content-length': headerInteger(),
@@ -200,7 +322,6 @@ function patchSessionExport(paths: Record<string, unknown>): void {
       'application/zip': {
         schema: binarySchema,
       },
-      ...jsonContent(errorEnvelopeSchema),
     },
   });
 }
@@ -242,7 +363,7 @@ function patchFileDownload(paths: Record<string, unknown>): void {
   });
   setResponse(operation, '404', {
     description: 'File not found',
-    content: jsonContent(errorEnvelopeSchema),
+    content: jsonContent(errorEnvelopeSchema()),
   });
 }
 
@@ -359,11 +480,11 @@ function patchFsAction(paths: Record<string, unknown>): void {
   );
   operation['requestBody'] = {
     required: true,
-    content: jsonContent(fsActionRequestSchema),
+    content: jsonContent(fsActionRequestSchema()),
   };
   setResponse(operation, '200', {
     description: 'Filesystem action response',
-    content: jsonContent(fsActionResponseSchema),
+    content: jsonContent(fsActionResponseSchema()),
   });
 }
 
@@ -419,7 +540,7 @@ function setRawDownloadErrorResponses(operation: Record<string, unknown>): void 
   for (const status of ['400', '403', '404', '409', '413', '500']) {
     setResponse(operation, status, {
       description: 'File download failed',
-      content: jsonContent(errorEnvelopeSchema),
+      content: jsonContent(errorEnvelopeSchema()),
     });
   }
 }

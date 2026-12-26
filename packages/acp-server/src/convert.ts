@@ -1,11 +1,15 @@
 import type { ContentBlock, McpServer, ToolCallContent } from '@agentclientprotocol/sdk';
 import {
-  buildImageCompressionCaption,
-  compressBase64ForModel,
-  type ContentPart,
-  type McpServerConfig,
+  matchSingleMentionTag,
+  mediaExtensionForMime,
+  mentionLabel,
+  normalizeImageMime,
   parseImageDataUrl,
-  persistOriginalImage,
+  resourceLinkTag,
+  resourceTag,
+  type ContentPart,
+  type ISessionMediaStore,
+  type McpServerConfig,
 } from '@moonshot-ai/agent-core-v2';
 import type { ToolResultEvent } from '@moonshot-ai/agent-core-v2/events';
 import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/tool/toolInputDisplay';
@@ -37,17 +41,13 @@ export function acpBlocksToContentParts(blocks: readonly ContentBlock[]): readon
         out.push({ type: 'text', text: fileRef });
         continue;
       }
-      const text = `<resource_link uri="${escapeXmlAttr(block.uri)}" name="${escapeXmlAttr(
-        block.name,
-      )}" />`;
-      out.push({ type: 'text', text });
+      out.push({ type: 'text', text: resourceLinkTag(block.uri, block.name) });
       continue;
     }
     if (block.type === 'resource') {
       const resource = block.resource;
       if ('text' in resource) {
-        const text = `<resource uri="${escapeXmlAttr(resource.uri)}">${resource.text}</resource>`;
-        out.push({ type: 'text', text });
+        out.push({ type: 'text', text: resourceTag(resource.uri, resource.text) });
         continue;
       }
       log.warn('acp: dropping blob embedded resource', {
@@ -63,50 +63,43 @@ export function acpBlocksToContentParts(blocks: readonly ContentBlock[]): readon
   return out;
 }
 
-export async function compressPromptImageParts(
+export function unreadableAttachments(blocks: readonly ContentBlock[]): string[] {
+  return blocks.flatMap((block) => {
+    if (block.type === 'audio') return [`audio (${block.mimeType})`];
+    if (block.type !== 'resource' || 'text' in block.resource) return [];
+    const { uri, mimeType } = block.resource;
+    const name = mentionLabel({ uri }).slice(1);
+    return [mimeType ? `${name} (${mimeType})` : name];
+  });
+}
+
+export function userTextToAcpContent(text: string): ContentBlock {
+  const mention = matchSingleMentionTag(text);
+  if (mention === undefined) return { type: 'text', text };
+  if (mention.text !== undefined) return { type: 'resource', resource: { uri: mention.uri, text: mention.text } };
+  return { type: 'resource_link', uri: mention.uri, name: mention.name ?? mention.uri };
+}
+
+export async function materializePromptImageParts(
   parts: readonly ContentPart[],
-  options: {
-    readonly originalsDir?: string | undefined;
-    readonly maxImageEdgePx?: number | undefined;
-  } = {},
+  mediaStore: ISessionMediaStore | undefined,
 ): Promise<ContentPart[]> {
+  if (mediaStore === undefined) return [...parts];
   const out: ContentPart[] = [];
   for (const part of parts) {
     if (part.type === 'image_url') {
       const parsed = parseImageDataUrl(part.imageUrl.url);
       if (parsed !== null) {
-        const result = await compressBase64ForModel(parsed.base64, parsed.mimeType, {
-          maxEdge: options.maxImageEdgePx,
-        });
-        if (result.changed) {
-          const originalPath = await persistOriginalImage(
-            Buffer.from(parsed.base64, 'base64'),
-            parsed.mimeType,
-            { dir: options.originalsDir },
-          );
-          out.push({
-            type: 'text',
-            text: buildImageCompressionCaption({
-              original: {
-                width: result.originalWidth,
-                height: result.originalHeight,
-                byteLength: result.originalByteLength,
-                mimeType: parsed.mimeType,
-              },
-              final: {
-                width: result.width,
-                height: result.height,
-                byteLength: result.finalByteLength,
-                mimeType: result.mimeType,
-              },
-              originalPath,
-            }),
+        const mimeType = normalizeImageMime(parsed.mimeType);
+        try {
+          const url = await mediaStore.put({
+            bytes: Buffer.from(parsed.base64, 'base64'),
+            mimeType,
+            filename: `image${mediaExtensionForMime(mimeType) ?? '.png'}`,
           });
-          out.push({
-            type: 'image_url',
-            imageUrl: { ...part.imageUrl, url: `data:${result.mimeType};base64,${result.base64}` },
-          });
+          out.push({ type: 'image_url', imageUrl: { ...part.imageUrl, url } });
           continue;
+        } catch {
         }
       }
     }
@@ -154,15 +147,6 @@ function namedPairsToRecord(
   return Object.fromEntries(pairs.map((p) => [p.name, p.value]));
 }
 
-function escapeXmlAttr(s: string): string {
-  return s
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&apos;');
-}
-
 function fileLinkToTextRef(uri: string): string | null {
   let url: URL;
   try {
@@ -198,6 +182,11 @@ function parseLineRange(suffix: string): string | null {
   const match = /^(?:lines?=|L)(\d+)(?:[-:]L?(\d+))?/i.exec(body);
   if (!match) return null;
   return match[2] !== undefined ? `${match[1]}-${match[2]}` : match[1]!;
+}
+
+export function displayBlockToDiff(block: ToolInputDisplay | undefined): ToolCallContent | undefined {
+  const content = block === undefined ? null : displayBlockToAcpContent(block);
+  return content?.type === 'diff' ? content : undefined;
 }
 
 export function displayBlockToAcpContent(block: ToolInputDisplay): ToolCallContent | null {

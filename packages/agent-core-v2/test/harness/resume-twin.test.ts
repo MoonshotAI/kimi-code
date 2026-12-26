@@ -58,9 +58,18 @@ test('says when only the resumed agent ran a compaction before the request it co
       }
       agent.configure({ modelCapabilities: { maxContextSize: window }, preserveProfile: true });
       persistence.rewrite(
-        persistence.records.map((record) =>
-          record.type === 'token_counting.measured' || record.type === 'token_counting.turn_recorded' ? ({ ...record, tokens: window - 1 } as WireRecord) : record,
-        ),
+        persistence.records.map((record) => {
+          if (record.type !== 'context.append_loop_event') return record;
+          const event = record['event'] as { type?: string; usage?: unknown };
+          if (event.type !== 'step.end' || event.usage === undefined) return record;
+          return {
+            ...record,
+            event: {
+              ...event,
+              usage: { inputOther: window - 1, output: 1, inputCacheRead: 0, inputCacheCreation: 0 },
+            },
+          } as WireRecord;
+        }),
       );
     });
   });

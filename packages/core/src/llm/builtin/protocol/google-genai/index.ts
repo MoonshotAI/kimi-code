@@ -1,12 +1,15 @@
 import { GoogleGenAI as GenAIClient, type GenerateContentParameters } from '@google/genai';
 
 import type { ResolvedEndpoint } from '#/llm/endpoint';
+import { headersToRecord, requestIdFromHeader } from '#/llm/protocol/kit/http';
 import { defineProtocol } from '#/llm/protocol/protocol';
+import { onAbort } from '#/utils/abort';
 
 import { getGoogleGenAIModelCapability } from './capability';
-import { createDecoder, decodeError, replay } from './decode';
+import { attachResponseHeaders, createDecoder, decodeError, hasFinishReason, replay } from './decode';
 import type { GoogleGenAIExtraParams } from './extra-params';
 import { googleGenAIPipeline, type Request } from './lower';
+import { watchStreamErrors } from './stream-error';
 
 export type {
   GoogleGenAIParams,
@@ -40,6 +43,22 @@ function sdkHttpBase(baseUrl: string, vertexai: boolean): string {
   return url.toString();
 }
 
+function sdkHttpHeadersOf(response: unknown): Record<string, string> | undefined {
+  if (typeof response !== 'object' || response === null) return undefined;
+  const sdkHttpResponse = (response as Record<string, unknown>)['sdkHttpResponse'];
+  if (typeof sdkHttpResponse !== 'object' || sdkHttpResponse === null) return undefined;
+  const headers = (sdkHttpResponse as Record<string, unknown>)['headers'];
+  if (typeof headers !== 'object' || headers === null || Array.isArray(headers)) return undefined;
+  return headers as Record<string, string>;
+}
+
+interface ClientState {
+  headers?: Record<string, string>;
+  streamError?: Error;
+}
+
+const clientStates = new WeakMap<GenAIClient, ClientState>();
+
 function createClient(
   endpoint: ResolvedEndpoint,
   options: GoogleGenAIOptions | undefined,
@@ -59,9 +78,22 @@ function createClient(
     location: endpoint.apiKey === undefined ? options?.location : undefined,
     httpOptions: Object.keys(httpOptions).length > 0 ? httpOptions : undefined,
   });
+  const apiClient = (client as unknown as { apiClient?: { apiCall: typeof fetch } }).apiClient;
+  if (apiClient === undefined) return client;
   if (endpoint.fetch !== undefined) {
-    (client as unknown as { apiClient: { apiCall: typeof fetch } }).apiClient.apiCall = endpoint.fetch;
+    apiClient.apiCall = endpoint.fetch;
   }
+  const state: ClientState = {};
+  clientStates.set(client, state);
+  const apiCall = apiClient.apiCall.bind(apiClient);
+  apiClient.apiCall = async (input, init) => {
+    const response = await apiCall(input, init);
+    state.headers = headersToRecord(response.headers) ?? {};
+    if (typeof input !== 'string' || !input.includes('streamGenerateContent')) return response;
+    return watchStreamErrors(response, (error) => {
+      state.streamError ??= error;
+    });
+  };
   return client;
 }
 
@@ -69,19 +101,24 @@ function createAbortException(): DOMException {
   return new DOMException('The operation was aborted.', 'AbortError');
 }
 
-async function abortPromise(signal: AbortSignal): Promise<never> {
+async function raceWithAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) {
+    void work.catch(() => {});
     throw createAbortException();
   }
-  return new Promise((_, reject) => {
-    signal.addEventListener(
-      'abort',
-      () => {
-        reject(createAbortException());
-      },
-      { once: true },
-    );
+  let rejectAbort!: (reason: unknown) => void;
+  const aborted = new Promise<never>((_, reject) => {
+    rejectAbort = reject;
   });
+  const abortListener = onAbort(signal, () => rejectAbort(createAbortException()));
+  try {
+    return await Promise.race([work, aborted]);
+  } catch (error) {
+    void work.catch(() => {});
+    throw error;
+  } finally {
+    abortListener[Symbol.dispose]();
+  }
 }
 
 interface GenAIModels {
@@ -98,13 +135,28 @@ function modelsOf(client: GenAIClient): GenAIModels {
 async function* abortableStream<T>(
   stream: AsyncIterable<T>,
   signal: AbortSignal,
+  state: ClientState | undefined,
 ): AsyncGenerator<T> {
-  for await (const chunk of stream) {
-    if (signal.aborted) {
-      throw createAbortException();
+  let finished = false;
+  try {
+    for await (const chunk of stream) {
+      if (signal.aborted) {
+        throw createAbortException();
+      }
+      if (state?.streamError !== undefined && isBlankChunk(chunk)) break;
+      finished ||= hasFinishReason(chunk);
+      yield chunk;
     }
-    yield chunk;
+  } catch (error) {
+    if (signal.aborted || finished || state?.streamError === undefined) throw error;
   }
+  if (finished || state?.streamError === undefined) return;
+  if (state.headers !== undefined) attachResponseHeaders(state.streamError, state.headers);
+  throw state.streamError;
+}
+
+function isBlankChunk(chunk: unknown): boolean {
+  return Object.keys(chunk as object).every((key) => key === 'sdkHttpResponse');
 }
 
 export const googleGenAIProtocol = defineProtocol({
@@ -113,26 +165,47 @@ export const googleGenAIProtocol = defineProtocol({
   usesEndpointFetch: false,
   client: createClient,
   send: async (client: GenAIClient, request: Request, signal) => {
-    const response = await Promise.race([
-      modelsOf(client).generateContent({
-        ...request.params,
-        config: { ...request.params.config, abortSignal: signal },
-      }),
-      abortPromise(signal),
-    ]);
-    return { body: response as unknown };
+    try {
+      if (signal.aborted) throw createAbortException();
+      const response = await raceWithAbort(
+        modelsOf(client).generateContent({
+          ...request.params,
+          config: { ...request.params.config, abortSignal: signal },
+        }),
+        signal,
+      );
+      return {
+        body: response as unknown,
+        headers: clientStates.get(client)?.headers ?? sdkHttpHeadersOf(response),
+      };
+    } catch (error) {
+      const headers = clientStates.get(client)?.headers;
+      if (headers !== undefined) attachResponseHeaders(error, headers);
+      throw error;
+    }
   },
   sendStream: async (client: GenAIClient, request: Request, signal) => {
-    const stream = await Promise.race([
-      modelsOf(client).generateContentStream({
-        ...request.params,
-        config: { ...request.params.config, abortSignal: signal },
-      }),
-      abortPromise(signal),
-    ]);
-    return { body: abortableStream(stream, signal) as AsyncIterable<unknown> };
+    try {
+      if (signal.aborted) throw createAbortException();
+      const stream = await raceWithAbort(
+        modelsOf(client).generateContentStream({
+          ...request.params,
+          config: { ...request.params.config, abortSignal: signal },
+        }),
+        signal,
+      );
+      return {
+        body: abortableStream(stream, signal, clientStates.get(client)) as AsyncIterable<unknown>,
+        headers: clientStates.get(client)?.headers,
+      };
+    } catch (error) {
+      const headers = clientStates.get(client)?.headers;
+      if (headers !== undefined) attachResponseHeaders(error, headers);
+      throw error;
+    }
   },
   decoder: (_module, sink) => createDecoder(sink),
   replay: (response: unknown) => replay(response),
+  requestId: requestIdFromHeader('x-request-id'),
   decodeError,
 });

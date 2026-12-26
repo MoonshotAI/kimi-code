@@ -1,52 +1,55 @@
 import type { TUI } from '@moonshot-ai/pi-tui';
-import { Container, Spacer, Text } from '@moonshot-ai/pi-tui';
+import { Text } from '@moonshot-ai/pi-tui';
+import { Box, themeColor } from '@moonshot-ai/pi-tui/dom';
 
 import { STATUS_BULLET } from '#/tui/constant/symbols';
-import { currentTheme } from '#/tui/theme';
+import { currentTheme, type ColorToken } from '#/tui/theme';
+import type { PointerLook } from '#/tui/theme/theme';
 
+import { CardBranchRow, CardHeader, type CardHeaderParts, type CardText } from './card-header';
 import type { ToolCallComponent, ToolCallReadSnapshot } from './tool-call';
-import { TruncatedHeaderLine, type HeaderContent } from './truncated-header-line';
+import { ToolCallGroupComponent, type GroupedCall } from './tool-call-group';
+import {
+  bindPointerLook,
+  POINTER_BACKGROUNDS,
+  TruncatedHeaderLine,
+  type HeaderContent,
+} from './truncated-header-line';
 
-const THROTTLE_MS = 200;
 const dimHeaderStyle = (text: string): string => currentTheme.dim(text);
 
-interface ReadEntry {
-  readonly toolCallId: string;
-  readonly tc: ToolCallComponent;
+type Read = GroupedCall<ToolCallReadSnapshot>;
+
+interface Piece {
+  readonly text: string;
+  readonly tone?: ColorToken;
+  readonly bold?: boolean;
+  readonly dim?: boolean;
 }
 
-export class ReadGroupComponent extends Container {
-  private readonly entries: ReadEntry[] = [];
-  private readonly headerText: TruncatedHeaderLine;
-  private readonly bodyContainer: Container;
-  private throttleTimer: ReturnType<typeof setTimeout> | null = null;
-  private lastFlushPhases = new Map<string, ToolCallReadSnapshot['phase']>();
-  private _invalidating = false;
+interface HeaderPieces {
+  readonly marker: Piece;
+  readonly head: readonly Piece[];
+  readonly flex?: Piece;
+  readonly tail?: Piece;
+}
+
+interface ReadGroupElements {
+  readonly header: CardHeader;
+  readonly body: Box;
+  readonly rows: Map<string, CardBranchRow>;
+}
+
+export class ReadGroupComponent extends ToolCallGroupComponent<
+  ToolCallReadSnapshot,
+  ReadGroupElements,
+  TruncatedHeaderLine
+> {
+  private headerLook: PointerLook | undefined;
   private expanded = false;
-  private projectionVersion = 0;
 
-  constructor(private readonly ui: TUI | undefined) {
-    super();
-    this.addChild(new Spacer(1));
-    this.headerText = new TruncatedHeaderLine('');
-    this.addChild(this.headerText);
-    this.bodyContainer = new Container();
-    this.addChild(this.bodyContainer);
-  }
-
-  size(): number {
-    return this.entries.length;
-  }
-
-  getToolComponents(): readonly ToolCallComponent[] {
-    return this.entries.map((entry) => entry.tc);
-  }
-
-  get transcriptProjectionVersion(): number {
-    return this.projectionVersion + this.entries.reduce(
-      (version, entry) => version + entry.tc.transcriptProjectionVersion,
-      0,
-    );
+  constructor(ui: TUI | undefined) {
+    super(ui, new TruncatedHeaderLine(''));
   }
 
   setExpanded(expanded: boolean): void {
@@ -56,146 +59,142 @@ export class ReadGroupComponent extends Container {
   }
 
   hasHiddenContent(): boolean {
-    return this.entries.length > 0;
+    return this.size() > 0;
   }
 
   isExpanded(): boolean {
     return this.expanded;
   }
 
-  attach(toolCallId: string, tc: ToolCallComponent): void {
-    if (this.entries.some((e) => e.toolCallId === toolCallId)) return;
-    this.entries.push({ toolCallId, tc });
-    this.projectionVersion += 1;
-    tc.setSnapshotListener(() => {
-      this.scheduleRender();
-    });
-    this.flushRender();
+  protected snapshotOf(tc: ToolCallComponent): ToolCallReadSnapshot {
+    return tc.getReadSnapshot();
   }
 
-  private scheduleRender(): void {
-    if (this.detectPhaseTransition()) {
-      this.flushRender();
+  protected showLines(reads: readonly Read[]): void {
+    this.headerLine.setText(headerContent(headerPieces(reads)));
+    this.bodyLines.clear();
+    if (!this.expanded) return;
+    const shown = reads.filter(hasPath);
+    shown.forEach(({ snap }, index) => {
+      const row = rowPieces(snap).map(ansi).join('');
+      this.bodyLines.addChild(new Text(`  ${branchOf(index, shown.length)} ${row}`, 0, 0));
+    });
+  }
+
+  protected buildElement(): ReadGroupElements {
+    const header = new CardHeader();
+    const body = new Box();
+    this.append(header, body);
+    bindPointerLook(header, (look) => {
+      this.headerLook = look;
+      this.showHeaderLook(header);
+    });
+    return { header, body, rows: new Map() };
+  }
+
+  protected showElement(dom: ReadGroupElements, reads: readonly Read[]): void {
+    dom.header.setParts(headerParts(headerPieces(reads)));
+    this.showHeaderLook(dom.header);
+    dom.body.hidden = !this.expanded;
+    if (!this.expanded) {
+      for (const row of dom.body.children.slice()) row.remove();
       return;
     }
-    if (this.throttleTimer !== null) return;
-    this.throttleTimer = setTimeout(() => {
-      this.throttleTimer = null;
-      this.flushRender();
-    }, THROTTLE_MS);
-  }
-
-  private detectPhaseTransition(): boolean {
-    for (const e of this.entries) {
-      const phase = e.tc.getReadSnapshot().phase;
-      if (this.lastFlushPhases.get(e.toolCallId) !== phase) return true;
-    }
-    return false;
-  }
-
-  private flushRender(): void {
-    if (this.throttleTimer !== null) {
-      clearTimeout(this.throttleTimer);
-      this.throttleTimer = null;
-    }
-
-    const snapshots = this.entries.map((e) => e.tc.getReadSnapshot());
-    let pending = 0;
-    let failed = 0;
-    let totalLines = 0;
-    for (const snap of snapshots) {
-      if (snap.phase === 'pending') pending += 1;
-      else if (snap.phase === 'failed') failed += 1;
-      else totalLines += snap.lines;
-    }
-    this.headerText.setText(this.buildHeader(snapshots.length, pending, failed, totalLines));
-
-    this.bodyContainer.clear();
-    if (this.expanded) {
-      const visibleSnapshots = snapshots.filter(
-        (snap) => snap.filePath !== undefined && snap.filePath.length > 0,
-      );
-      visibleSnapshots.forEach((snap, idx) => {
-        const isLast = idx === visibleSnapshots.length - 1;
-        this.bodyContainer.addChild(new Text(this.buildBodyLine(snap, isLast), 0, 0));
-      });
-    }
-
-    this.lastFlushPhases.clear();
-    this.entries.forEach((entry, i) => {
-      const snap = snapshots[i];
-      if (snap !== undefined) this.lastFlushPhases.set(entry.toolCallId, snap.phase);
+    const shown = reads.filter(hasPath);
+    shown.forEach(({ toolCallId, snap }, index) => {
+      let row = dom.rows.get(toolCallId);
+      if (row === undefined) {
+        row = new CardBranchRow(3);
+        dom.rows.set(toolCallId, row);
+      }
+      row.setBranch(branchOf(index, shown.length));
+      row.setContent(rowPieces(snap).map(cardText));
+      const current = dom.body.children[index];
+      if (current !== row) dom.body.insertBefore(row, current ?? null);
     });
-
-    this.invalidate();
-    this.ui?.requestRender();
+    for (const gone of dom.body.children.slice(shown.length)) gone.remove();
   }
 
-  private buildHeader(
-    total: number,
-    pending: number,
-    failed: number,
-    totalLines: number,
-  ): HeaderContent {
-    if (pending > 0) {
-      const bullet = currentTheme.fg('text', STATUS_BULLET);
-      const label = currentTheme.boldFg('primary', `Reading ${String(total)} files…`);
-      return `${bullet}${label}`;
-    }
+  private showHeaderLook(header: CardHeader): void {
+    const look = this.hasHiddenContent() ? this.headerLook : undefined;
+    header.style.backgroundColor = look === undefined ? undefined : POINTER_BACKGROUNDS[look];
+  }
+}
 
-    if (failed === total) {
-      const bullet = currentTheme.fg('error', '✗ ');
-      const label = currentTheme.boldFg('error', `Read ${String(total)} files`);
-      return `${bullet}${label}${currentTheme.fg('error', ' · failed')}`;
-    }
+function hasPath({ snap }: Read): boolean {
+  return snap.filePath !== undefined && snap.filePath.length > 0;
+}
 
-    const bullet = currentTheme.fg('success', STATUS_BULLET);
-    const label = currentTheme.boldFg('primary', `Read ${String(total)} files`);
+function branchOf(index: number, count: number): string {
+  return index === count - 1 ? '└─' : '├─';
+}
+
+function lineCount(lines: number): string {
+  return `${String(lines)} ${lines === 1 ? 'line' : 'lines'}`;
+}
+
+function headerPieces(reads: readonly Read[]): HeaderPieces {
+  let pending = 0;
+  let failed = 0;
+  let totalLines = 0;
+  for (const { snap } of reads) {
+    if (snap.phase === 'pending') pending += 1;
+    else if (snap.phase === 'failed') failed += 1;
+    else totalLines += snap.lines;
+  }
+  const total = String(reads.length);
+  if (pending > 0) {
     return {
-      head: `${bullet}${label}`,
-      flex: {
-        text: ` · ${String(totalLines)} ${totalLines === 1 ? 'line' : 'lines'}`,
-        style: dimHeaderStyle,
-        keep: 'head',
-      },
-      tail: failed > 0 ? currentTheme.fg('error', ` · ${String(failed)} failed`) : '',
+      marker: { text: STATUS_BULLET, tone: 'text' },
+      head: [{ text: `Reading ${total} files…`, tone: 'primary', bold: true }, { text: '' }],
     };
   }
-
-  private buildBodyLine(snap: ToolCallReadSnapshot, isLast: boolean): string {
-    const dim = (text: string): string => currentTheme.dim(text);
-    const branch = isLast ? '└─' : '├─';
-    const path = snap.filePath ?? '';
-    const pathPart = currentTheme.fg('text', path);
-
-    let tail: string;
-    if (snap.phase === 'pending') {
-      tail = dim(' · reading…');
-    } else if (snap.phase === 'failed') {
-      tail = currentTheme.fg('error', ' · failed');
-    } else {
-      tail = dim(` · ${String(snap.lines)} ${snap.lines === 1 ? 'line' : 'lines'}`);
-    }
-    return `  ${branch} ${pathPart}${tail}`;
+  if (failed === reads.length) {
+    return {
+      marker: { text: '✗ ', tone: 'error' },
+      head: [
+        { text: `Read ${total} files`, tone: 'error', bold: true },
+        { text: ' · failed', tone: 'error' },
+      ],
+    };
   }
+  return {
+    marker: { text: STATUS_BULLET, tone: 'success' },
+    head: [{ text: `Read ${total} files`, tone: 'primary', bold: true }, { text: '' }],
+    flex: { text: ` · ${lineCount(totalLines)}`, dim: true },
+    tail: failed > 0 ? { text: ` · ${String(failed)} failed`, tone: 'error' } : undefined,
+  };
+}
 
-  override invalidate(): void {
-    if (this._invalidating) {
-      super.invalidate();
-      return;
-    }
-    this._invalidating = true;
-    this.flushRender();
-    this._invalidating = false;
-  }
+function rowPieces(snap: ToolCallReadSnapshot): readonly Piece[] {
+  const path: Piece = { text: snap.filePath ?? '', tone: 'text' };
+  if (snap.phase === 'pending') return [path, { text: ' · reading…', dim: true }];
+  if (snap.phase === 'failed') return [path, { text: ' · failed', tone: 'error' }];
+  return [path, { text: ` · ${lineCount(snap.lines)}`, dim: true }];
+}
 
-  dispose(): void {
-    if (this.throttleTimer !== null) {
-      clearTimeout(this.throttleTimer);
-      this.throttleTimer = null;
-    }
-    for (const e of this.entries) {
-      e.tc.setSnapshotListener(undefined);
-    }
-  }
+function ansi({ text, tone, bold, dim }: Piece): string {
+  if (tone !== undefined) return bold === true ? currentTheme.boldFg(tone, text) : currentTheme.fg(tone, text);
+  return dim === true ? currentTheme.dim(text) : text;
+}
+
+function cardText({ text, tone, bold, dim }: Piece): CardText {
+  return { text, style: { color: tone === undefined ? undefined : themeColor(tone), bold, dim } };
+}
+
+function headerContent({ marker, head, flex, tail }: HeaderPieces): HeaderContent {
+  return {
+    marker: ansi(marker),
+    head: head.map(ansi).join(''),
+    flex: flex === undefined ? { text: '', keep: 'head' } : { text: flex.text, style: dimHeaderStyle, keep: 'head' },
+    tail: tail === undefined ? '' : ansi(tail),
+  };
+}
+
+function headerParts({ marker, head, flex, tail }: HeaderPieces): CardHeaderParts {
+  return {
+    marker: cardText(marker),
+    title: [...head, flex ?? { text: '' }].map(cardText),
+    tail: tail === undefined ? undefined : cardText(tail),
+  };
 }

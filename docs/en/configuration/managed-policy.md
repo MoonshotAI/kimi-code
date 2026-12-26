@@ -63,7 +63,7 @@ Built-in defaults → user config.toml → section env bindings → environment 
 | Category | Sections / top-level fields | Purpose |
 | --- | --- | --- |
 | Models and providers | `default_model`, `[providers]`, `[models]`, `[model_catalog]`, `[thinking]`, `[secondary_model]` | Pin the default model, define enterprise gateway providers and model aliases, set Thinking levels and subagent model pools |
-| Permissions and security | `default_permission_mode`, `default_plan_mode`, `[permission]`, `[tools]`, `[workspace]` | Pin the default permission mode and initial Plan mode, define permission rules and `dangerous_command_guard`, toggle global tools, and set workspace trust requirements |
+| Permissions and security | `default_permission_mode`, `default_plan_mode`, `[permission]`, `[tools]`, `[workspace]` | Pin the default permission mode and initial Plan mode, define permission rules and guard switches (`dangerous_command_guard`, `sensitive_file_guard`), toggle global tools, and set workspace trust requirements |
 | Lifecycle and extensions | `[[hooks]]`, `extra_skill_dirs`, `extra_agent_dirs`, `merge_all_available_skills`, `builtin_product_skills`, `[hosts]`, `[experimental]` | Managed hooks, extra Skill / Agent search directories, built-in product Skills, remote host declarations, and Beta / experimental feature flags |
 | Loop and background tasks | `[loop_control]`, `[task]`, `[background]`, `[subagent]`, `[swarm]`, `[cron]` | Steps per turn, retry and compaction thresholds, background task retention and timeouts, subagent / swarm timeouts, and scheduled task switches |
 | MCP and external services | `[mcp]`, `[services]`, `[environments]` | Global MCP timeouts and lazy-loading defaults, built-in search / fetch endpoints, and remote environment declarations |
@@ -103,7 +103,7 @@ update_channel = "stable"
 - **No automatic downgrade**: after a device enters the `"stable"` channel, if its installed version is newer than or equal to the stable pointer, the client waits until the stable channel publishes a newer version instead of downgrading automatically.
 - **Unpublished pointer**: if the `"stable"` channel pointer has not been published yet (HTTP 404), clients treat it as no available update instead of reporting a check error or falling back to `"latest"`.
 - **Scope**: the CLI (startup update checks, background installs, `kimi upgrade`) and Desktop (update checks on packaged latest builds and the forced-upgrade dialog) both read the merged value through the standard configuration interfaces. Desktop Canary and Preview builds keep their build-defined behavior.
-- **Forced upgrades**: the cloud `client_upgrade_policy` can configure `channels.stable.cli_min_version` / `channels.stable.desktop_min_version` separately for the stable channel. When unset, stable devices do not fall back to the global minimum version and are not forced to upgrade.
+- **Forced upgrades**: the cloud `client_upgrade_policy` can configure `channels.stable.cli_min_version` / `channels.stable.desktop_min_version` separately for the stable channel. When unset, stable devices do not fall back to the global minimum version and are not forced to upgrade. The CLI starts from the policy it fetched last and refreshes it in the background, so a newly published minimum version takes effect on the next launch. When no policy has been fetched on the device yet, the CLI waits for this request.
 
 ### Managed hooks (`[[hooks]]`)
 
@@ -139,7 +139,7 @@ Managed permission rules are declared in `config.toml` or `config.d/*.toml` and 
 | `reason` | `string` | No | Explanation shown when blocking or auditing |
 | `scope` | `string` | No | No need to set; loaded managed rules are always assigned the internal `managed` scope |
 
-Managed rules are evaluated in **`deny` → `ask` → `allow`** order: any matching `deny` blocks the action immediately (`Blocked by managed policy: <reason>`) and cannot be overridden by a later `allow`. `[permission] dangerous_command_guard` still participates as a regular configuration value.
+Managed rules are evaluated in **`deny` → `ask` → `allow`** order: any matching `deny` blocks the action immediately (`Blocked by managed policy: <reason>`) and cannot be overridden by a later `allow`. `[permission] dangerous_command_guard` and `[permission] sensitive_file_guard` still participate as regular configuration values.
 
 ## Constraint layer: `policy.toml`
 

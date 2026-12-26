@@ -1,10 +1,12 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import type { spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { appMock, ipcMainMock, menuMock } = vi.hoisted(() => ({
+const { appMock, baseWindowMock, ipcMainMock, menuMock } = vi.hoisted(() => ({
   appMock: {
     isPackaged: true,
     getVersion: vi.fn(() => '1.6.0-canary.42'),
@@ -14,17 +16,31 @@ const { appMock, ipcMainMock, menuMock } = vi.hoisted(() => ({
     whenReady: vi.fn(() => Promise.resolve()),
     relaunch: vi.fn(),
     exit: vi.fn(),
+    quit: vi.fn(),
+    setPath: vi.fn(),
+    on: vi.fn(),
+    requestSingleInstanceLock: vi.fn(() => true),
     dock: { setMenu: vi.fn() },
   },
+  baseWindowMock: { getAllWindows: vi.fn((): unknown[] => []) },
   ipcMainMock: { on: vi.fn() },
   menuMock: {
     setApplicationMenu: vi.fn(),
-    buildFromTemplate: vi.fn(() => ({ items: [] })),
+    buildFromTemplate: vi.fn((template: readonly unknown[] = []) => {
+      const items = [...template];
+      return {
+        items,
+        append(item: unknown) {
+          items.push(item);
+        },
+      };
+    }),
   },
 }));
 
 vi.mock('electron', () => ({
   app: appMock,
+  BaseWindow: baseWindowMock,
   ipcMain: ipcMainMock,
   Menu: menuMock,
   MenuItem: class {
@@ -38,6 +54,7 @@ vi.mock('electron', () => ({
 import { computeNativeSourceHash } from '../../../scripts/pr-preview-compat.mjs';
 import { stagePrPreviewPackage } from '../../../scripts/stage-pr-preview-package.mjs';
 import {
+  asPrPreviewState,
   parsePrNumberInput,
   type HostCompatFingerprint,
   type PrPreviewActiveInfo,
@@ -51,13 +68,27 @@ import {
   setPrPreviewRuntimeContext,
 } from '../../../src/main/release/pr-preview-runtime';
 import {
+  extraPrPreviewUserDataDir,
   prPreviewBundleDir,
+  prPreviewStatePath,
   pruneCachedBundlesSync,
   readPersistedPrPreviewState,
   writePersistedPrPreviewState,
 } from '../../../src/main/release/pr-preview-state';
-import { bootActivePrPreview } from '../../../src/main/release/pr-preview-boot';
-import { exitPrPreview, getPrPreviewState, startPrPreview } from '../../../src/main/release/pr-preview';
+import { bootActivePrPreview, bootExtraPrPreviewWindow, logPrPreviewBootOutcome } from '../../../src/main/release/pr-preview-boot';
+import {
+  EXTRA_PR_PREVIEW_WINDOW_ENV,
+  stopExtraPrPreviewProcesses,
+} from '../../../src/main/release/pr-preview-extra-window';
+import {
+  checkPrPreviewUpdate,
+  exitPrPreview,
+  getPrPreviewState,
+  openPrPreviewWindow,
+  startPrPreview,
+  startPrPreviewUpdateMonitor,
+  stopPrPreviewUpdateMonitor,
+} from '../../../src/main/release/pr-preview';
 
 const SHA_A = '90c8b741228f670ec739a902b9c2f4d7c094391c';
 const SHA_B = 'abcdef0123456789abcdef0123456789abcdef01';
@@ -214,10 +245,19 @@ beforeEach(() => {
   appMock.isPackaged = true;
   appMock.getVersion.mockReturnValue('1.6.0-canary.42');
   appMock.getPath.mockReturnValue(tempRoot);
+  appMock.setPath.mockReset();
+  appMock.quit.mockReset();
+  appMock.relaunch = vi.fn();
+  appMock.on.mockReset();
+  baseWindowMock.getAllWindows.mockReset();
+  baseWindowMock.getAllWindows.mockReturnValue([]);
   setPrPreviewRuntimeContext(undefined);
 });
 
 afterEach(() => {
+  stopPrPreviewUpdateMonitor();
+  stopExtraPrPreviewProcesses();
+  vi.unstubAllEnvs();
   setPrPreviewRuntimeContext(undefined);
   if (tempRoot !== '') rmSync(tempRoot, { recursive: true, force: true });
 });
@@ -278,7 +318,10 @@ describe('stagePrPreviewPackage and computeNativeSourceHash', () => {
       join(fakeDesktop, 'package.json'),
       JSON.stringify({ name: 'kimi-code-app', version: '1.6.0', dependencies: { 'node-pty': '1.1.0' }, devDependencies: { electron: '45.1.0' } }),
     );
-    writeFileSync(join(fakeDesktop, 'out/main.cjs'), 'module.exports = {};');
+    writeFileSync(
+      join(fakeDesktop, 'out/main.cjs'),
+      'module.exports = { load: () => [require("node-pty"), import(`node:fs`), import("electron"), import("./chunk.cjs"), import(\'node:buffer\')] };',
+    );
     writeFileSync(join(fakeDesktop, 'out/preload.cjs'), 'module.exports = {};');
     writeFileSync(join(fakeDesktop, 'desktop-dist/index.html'), '<html></html>');
     writeFileSync(join(fakeDesktop, 'native/clamshell-tool/main.c'), 'int x = 1;\n');
@@ -304,6 +347,28 @@ describe('stagePrPreviewPackage and computeNativeSourceHash', () => {
     await expect(
       stagePrPreviewPackage({ desktopRoot: fakeDesktop, outDir: stagedOut, pr: 5970, commitSha: SHA_A, branch: 'feat/pr-preview', headRepo: 'attacker/kimi-code' }),
     ).rejects.toThrow(/non-first-party/i);
+  });
+
+  it.each([
+    ['a template literal', 'import(`node-pty`)', 'node-pty'],
+    ['double quotes', 'import("node-pty")', 'node-pty'],
+    ['single quotes', "import('node-pty')", 'node-pty'],
+    ['a package subpath', 'import("electron-updater/out/main")', 'electron-updater/out/main'],
+  ])('refuses to stage a bundle that loads a host-provided module with import() written with %s', async (_form, call, specifier) => {
+    const fakeDesktop = join(tempRoot, 'fake-desktop');
+    for (const sub of ['out', 'desktop-dist']) {
+      mkdirSync(join(fakeDesktop, sub), { recursive: true });
+    }
+    writeFileSync(join(fakeDesktop, 'out/main.cjs'), 'module.exports = {};');
+    writeFileSync(join(fakeDesktop, 'out/controller-chunk.cjs'), `async function loadSpawn(){ return (await ${call}).spawn; }`);
+    writeFileSync(join(fakeDesktop, 'out/preload.cjs'), 'module.exports = {};');
+    writeFileSync(join(fakeDesktop, 'desktop-dist/index.html'), '<html></html>');
+
+    const stagedOut = join(tempRoot, 'staged-pkg');
+    await expect(
+      stagePrPreviewPackage({ desktopRoot: fakeDesktop, outDir: stagedOut, pr: 5970, commitSha: SHA_A, branch: 'feat/pr-preview' }),
+    ).rejects.toThrow(`controller-chunk.cjs: ${specifier}`);
+    expect(existsSync(stagedOut)).toBe(false);
   });
 });
 
@@ -336,9 +401,172 @@ describe('bootActivePrPreview', () => {
     expect(getPrPreviewRuntimeContext()?.active.pr).toBe(5970);
     expect(resolvePrPreviewRendererDistRoot()).toBe(join(bundleDir, 'desktop-dist'));
     expect(readPersistedPrPreviewState(tempRoot).bootFailures).toBe(1);
+
+    const logger = { info: vi.fn(), warn: vi.fn() };
+    logPrPreviewBootOutcome(logger);
+    expect(logger.info).toHaveBeenCalledExactlyOnceWith('[pr-preview] running PR #5970 (90c8b74) on host 1.6.0-canary.42');
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it('keeps the host Exit PR Preview entry when a preview bundle replaces the macOS Dock menu', async () => {
+    vi.resetModules();
+    const platformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
+    const makeMenu = (items: { options: Record<string, unknown> }[] = []) => ({
+      items,
+      append(item: { options: Record<string, unknown> }) {
+        items.push(item);
+      },
+    });
+    const setDockMenu = vi.fn();
+    const dock = { setMenu: setDockMenu };
+    vi.doMock('electron', () => ({
+      app: { ...appMock, dock },
+      ipcMain: ipcMainMock,
+      Menu: { ...menuMock, buildFromTemplate: vi.fn(() => makeMenu()) },
+      MenuItem: class {
+        constructor(public options: Record<string, unknown>) {}
+      },
+    }));
+    try {
+      const { bootActivePrPreview: boot } = await import('../../../src/main/release/pr-preview-boot');
+      writeBundleOnDisk(tempRoot);
+      seedActiveState(tempRoot);
+      expect(
+        boot({
+          userDataDir: tempRoot,
+          argv: ['electron'],
+          env: {},
+          hostVersion: '1.6.0-canary.42',
+          isPackaged: true,
+          hostCompat: BASE_COMPAT,
+          loadBundleMain: () => undefined,
+        }),
+      ).toBe(true);
+      await Promise.resolve();
+
+      const previewMenu = makeMenu([{ options: { label: 'New Session' } }]);
+      dock.setMenu(previewMenu as never);
+      expect(previewMenu.items.map((i) => i.options['label'] ?? i.options['type']).slice(0, 2)).toEqual([
+        'New Session',
+        'separator',
+      ]);
+      expect(previewMenu.items.at(-1)?.options['label']).toContain('退出 PR 预览并重启');
+    } finally {
+      vi.doUnmock('electron');
+      Object.defineProperty(process, 'platform', platformDescriptor);
+    }
+  });
+
+  it('routes the host Exit PR Preview menu item through the active bundle relaunch guard', async () => {
+    vi.resetModules();
+    const makeMenu = (items: { options: Record<string, unknown> }[] = []) => {
+      const menu = {
+        items,
+        append(item: { options: Record<string, unknown> }) {
+          items.push(item);
+        },
+      };
+      return { menu, submenu: menu };
+    };
+    const setApplicationMenu = vi.fn();
+    const relaunch = vi.fn();
+    const exit = vi.fn();
+    vi.doMock('electron', () => ({
+      app: { ...appMock, relaunch, exit },
+      ipcMain: ipcMainMock,
+      Menu: { ...menuMock, setApplicationMenu },
+      MenuItem: class {
+        constructor(public options: Record<string, unknown>) {}
+      },
+    }));
+    try {
+      const { Menu } = await import('electron');
+      const { bootActivePrPreview: boot } = await import('../../../src/main/release/pr-preview-boot');
+      const { getPrPreviewRuntimeContext: getRuntime } = await import('../../../src/main/release/pr-preview-runtime');
+      writeBundleOnDisk(tempRoot);
+      seedActiveState(tempRoot);
+      expect(
+        boot({
+          userDataDir: tempRoot,
+          argv: ['electron'],
+          env: {},
+          hostVersion: '1.6.0-canary.42',
+          isPackaged: true,
+          hostCompat: BASE_COMPAT,
+          loadBundleMain: () => undefined,
+        }),
+      ).toBe(true);
+
+      const requestExit = vi.fn(async () => ({ status: 'cancelled' }));
+      getRuntime()!.requestExit = requestExit;
+      const top = makeMenu();
+      Menu.setApplicationMenu({ items: [top] } as never);
+      const exitItem = top.menu.items.find((item) => item.options['id'] === 'host-exit-pr-preview');
+      expect(exitItem).toBeDefined();
+      (exitItem!.options['click'] as () => void)();
+
+      expect(requestExit).toHaveBeenCalledOnce();
+      expect(readPersistedPrPreviewState(tempRoot).active?.pr).toBe(5970);
+      expect(relaunch).not.toHaveBeenCalled();
+      expect(exit).not.toHaveBeenCalled();
+    } finally {
+      vi.doUnmock('electron');
+    }
+  });
+
+  it('leaves the boot counter and the active preview alone when another instance holds the single-instance lock', () => {
+    writeBundleOnDisk(tempRoot);
+    const active = seedActiveState(tempRoot, 1);
+    const loadSpy = vi.fn();
+    const deps = {
+      userDataDir: tempRoot,
+      argv: ['electron'],
+      env: {},
+      hostVersion: '1.6.0-canary.42',
+      isPackaged: true,
+      hostCompat: BASE_COMPAT,
+      installHooks: () => undefined,
+      loadBundleMain: loadSpy,
+    };
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      expect(bootActivePrPreview({ ...deps, acquireSingleInstanceLock: () => false })).toBe(false);
+    }
+    expect(loadSpy).not.toHaveBeenCalled();
+    expect(readPersistedPrPreviewState(tempRoot)).toMatchObject({ active, bootFailures: 1, lastRollback: null });
+    const logger = { info: vi.fn(), warn: vi.fn() };
+    logPrPreviewBootOutcome(logger);
+    expect(logger.info).not.toHaveBeenCalled();
+    expect(logger.warn).not.toHaveBeenCalled();
+
+    expect(bootActivePrPreview({ ...deps, acquireSingleInstanceLock: () => true })).toBe(true);
+    expect(loadSpy).toHaveBeenCalledOnce();
+    expect(readPersistedPrPreviewState(tempRoot).bootFailures).toBe(2);
+  });
+
+  it('boots a screenshot-diagnostics launch without taking the single-instance lock', () => {
+    writeBundleOnDisk(tempRoot);
+    seedActiveState(tempRoot);
+    const acquireLock = vi.fn(() => false);
+    expect(
+      bootActivePrPreview({
+        userDataDir: tempRoot,
+        argv: ['electron', '--screenshot-diagnostics'],
+        env: {},
+        hostVersion: '1.6.0-canary.42',
+        isPackaged: true,
+        hostCompat: BASE_COMPAT,
+        installHooks: () => undefined,
+        loadBundleMain: () => undefined,
+        acquireSingleInstanceLock: acquireLock,
+      }),
+    ).toBe(true);
+    expect(acquireLock).not.toHaveBeenCalled();
   });
 
   it('rolls back on crash-loop threshold, synchronous boot-error, and --no-pr-preview', () => {
+    const logger = { info: vi.fn(), warn: vi.fn() };
     writeBundleOnDisk(tempRoot);
     seedActiveState(tempRoot, 2, 'ReferenceError: boom');
     const loadSpy = vi.fn();
@@ -356,6 +584,10 @@ describe('bootActivePrPreview', () => {
     ).toBe(false);
     expect(loadSpy).not.toHaveBeenCalled();
     expect(readPersistedPrPreviewState(tempRoot).lastRollback).toMatchObject({ reason: 'crash-loop', detail: 'ReferenceError: boom' });
+    logPrPreviewBootOutcome(logger);
+    expect(logger.warn).toHaveBeenLastCalledWith(
+      '[pr-preview] rolled back PR #5970 (90c8b74) to the host build reason=crash-loop boot_failures=2 detail="ReferenceError: boom"',
+    );
 
     seedActiveState(tempRoot);
     expect(
@@ -373,6 +605,10 @@ describe('bootActivePrPreview', () => {
       }),
     ).toBe(false);
     expect(readPersistedPrPreviewState(tempRoot).lastRollback).toMatchObject({ reason: 'boot-error', detail: 'SyntaxError in bundle' });
+    logPrPreviewBootOutcome(logger);
+    expect(logger.warn).toHaveBeenLastCalledWith(
+      '[pr-preview] rolled back PR #5970 (90c8b74) to the host build reason=boot-error boot_failures=1 detail="SyntaxError in bundle"',
+    );
 
     seedActiveState(tempRoot);
     expect(
@@ -386,6 +622,11 @@ describe('bootActivePrPreview', () => {
       }),
     ).toBe(false);
     expect(readPersistedPrPreviewState(tempRoot).lastRollback?.reason).toBe('disabled-by-flag');
+    logPrPreviewBootOutcome(logger);
+    expect(logger.info).toHaveBeenCalledExactlyOnceWith(
+      '[pr-preview] rolled back PR #5970 (90c8b74) to the host build reason=disabled-by-flag boot_failures=0',
+    );
+    expect(logger.warn).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -480,5 +721,527 @@ describe('startPrPreview, exitPrPreview, and cache GC', () => {
     expect(pruneCachedBundlesSync(tempRoot, new Set([SHA_A]), 1).removedCount).toBe(1);
     expect(await exitPrPreview({ ...baseDeps(), triggerRelaunch: relaunchSpy })).toEqual({ status: 'relaunching' });
     expect(readPersistedPrPreviewState(tempRoot).active).toBeNull();
+  });
+
+  it('falls back to the previous published or cached PR preview bundle when the latest commit is not built yet', async () => {
+    const olderPublishedTgz = buildValidBundleTarball({ pr: 5970, commitSha: SHA_A });
+    const relaunchSpy = vi.fn();
+
+    const fallbackToPublished = await startPrPreview('5970', {
+      ...baseDeps(),
+      triggerRelaunch: relaunchSpy,
+      fetchImpl: async (input) => {
+        const url = requestUrl(input);
+        if (url.includes('api.github.com')) {
+          return new Response(
+            JSON.stringify({
+              number: 5970,
+              head: { sha: SHA_B, ref: 'feat/pr-preview', repo: { full_name: 'MoonshotAI/kimi-code' } },
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith(`@${SHA_B}`)) {
+          return new Response('not ready', { status: 404 });
+        }
+        if (url.endsWith('@5970')) {
+          return new Response(new Uint8Array(olderPublishedTgz), { status: 200 });
+        }
+        return new Response('unexpected', { status: 500 });
+      },
+    });
+
+    expect(fallbackToPublished).toMatchObject({
+      status: 'relaunching',
+      info: { pr: 5970, commitSha: SHA_A, shortSha: SHA_A.slice(0, 7) },
+    });
+    expect(relaunchSpy).toHaveBeenCalledOnce();
+    expect(getPrPreviewState(baseDeps()).update).toEqual({
+      latestCommitSha: SHA_B,
+      latestShortSha: SHA_B.slice(0, 7),
+      phase: 'pending',
+    });
+
+    expect(
+      bootActivePrPreview({
+        ...baseDeps(),
+        argv: ['electron'],
+        env: {},
+        installHooks: () => undefined,
+        loadBundleMain: () => undefined,
+      }),
+    ).toBe(true);
+    expect(getPrPreviewState(baseDeps()).update).toEqual({
+      latestCommitSha: SHA_B,
+      latestShortSha: SHA_B.slice(0, 7),
+      phase: 'pending',
+    });
+    setPrPreviewRuntimeContext(undefined);
+
+    const reusedCachedWhenCursor = await startPrPreview('5970', {
+      ...baseDeps(),
+      triggerRelaunch: relaunchSpy,
+      fetchImpl: async (input, init) => {
+        const url = requestUrl(input);
+        if (url.includes('api.github.com')) {
+          return new Response(
+            JSON.stringify({
+              number: 5970,
+              head: { sha: SHA_C, ref: 'feat/pr-preview', repo: { full_name: 'MoonshotAI/kimi-code' } },
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith(`@${SHA_C}`)) return new Response('not ready', { status: 404 });
+        if (url.endsWith('@5970') && init?.method === 'HEAD') {
+          return new Response(null, { status: 200, headers: { 'x-commit-key': `MoonshotAI:kimi-code:${SHA_A}` } });
+        }
+        throw new Error(`unexpected tarball download: ${url}`);
+      },
+    });
+    expect(reusedCachedWhenCursor).toMatchObject({ status: 'relaunching', info: { pr: 5970, commitSha: SHA_A } });
+    expect(getPrPreviewState(baseDeps()).update).toMatchObject({ latestCommitSha: SHA_C, phase: 'pending' });
+
+    const brandNewPrRes = await startPrPreview('6001', {
+      ...baseDeps(),
+      triggerRelaunch: relaunchSpy,
+      fetchImpl: async (input) =>
+        requestUrl(input).includes('api.github.com')
+          ? new Response(JSON.stringify({ number: 6001, head: { sha: SHA_D, ref: 'feat/new-pr', repo: { full_name: 'MoonshotAI/kimi-code' } } }), { status: 200 })
+          : new Response('not ready', { status: 404 }),
+    });
+    expect(brandNewPrRes).toMatchObject({ status: 'error', code: 'artifact-not-ready', detail: SHA_D.slice(0, 7) });
+  });
+
+  it('tracks active PR updates from up-to-date -> pending (not latest) -> ready (update available)', async () => {
+    vi.useFakeTimers();
+    try {
+      writeBundleOnDisk(tempRoot, { pr: 5970, commitSha: SHA_A });
+      seedActiveState(tempRoot);
+
+      let githubHeadSha = SHA_A;
+      let githubEtag = '"etag-1"';
+      let newBundlePublished = false;
+      const emittedStates: string[] = [];
+
+      const fetchImpl: typeof fetch = async (input, init) => {
+        const url = requestUrl(input);
+        if (url.includes('api.github.com')) {
+          if (new Headers(init?.headers).get('if-none-match') === githubEtag) {
+            return new Response(null, { status: 304, headers: { etag: githubEtag } });
+          }
+          return new Response(
+            JSON.stringify({ number: 5970, head: { sha: githubHeadSha, ref: 'feat/pr-preview', repo: { full_name: 'MoonshotAI/kimi-code' } } }),
+            { status: 200, headers: { etag: githubEtag } },
+          );
+        }
+        if (url.endsWith(`@${SHA_B}`) && init?.method === 'HEAD') {
+          return new Response(null, { status: newBundlePublished ? 200 : 404 });
+        }
+        return new Response('not found', { status: 404 });
+      };
+
+      const monitorDeps = {
+        ...baseDeps(),
+        fetchImpl,
+        initialDelayMs: 100,
+        pendingIntervalMs: 200,
+        idleIntervalMs: 1000,
+        onStateChanged: (s: { update?: { phase: string } | null }) => emittedStates.push(s.update?.phase ?? 'none'),
+      };
+
+      const stop = startPrPreviewUpdateMonitor(monitorDeps);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(getPrPreviewState(baseDeps()).update).toBeNull();
+      expect(emittedStates).toEqual([]);
+
+      githubHeadSha = SHA_B;
+      githubEtag = '"etag-2"';
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(getPrPreviewState(baseDeps()).update).toMatchObject({ latestCommitSha: SHA_B, phase: 'pending' });
+      expect(emittedStates).toEqual(['pending']);
+
+      newBundlePublished = true;
+      await vi.advanceTimersByTimeAsync(200);
+      expect(getPrPreviewState(baseDeps()).update).toMatchObject({ latestCommitSha: SHA_B, phase: 'ready' });
+      expect(emittedStates).toEqual(['pending', 'ready']);
+
+      githubHeadSha = SHA_A;
+      githubEtag = '"etag-3"';
+      expect((await checkPrPreviewUpdate(monitorDeps)).update).toBeNull();
+      expect(emittedStates).toEqual(['pending', 'ready', 'none']);
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+
+interface FakeChildProcess extends EventEmitter {
+  exitCode: number | null;
+  signalCode: NodeJS.Signals | null;
+  kill: ReturnType<typeof vi.fn>;
+  unref: ReturnType<typeof vi.fn>;
+}
+
+function createFakeSpawn() {
+  const calls: Array<{ command: string; args: readonly string[]; env?: NodeJS.ProcessEnv }> = [];
+  const children: FakeChildProcess[] = [];
+  const spawnImpl = ((command: string, args: readonly string[], options?: { env?: NodeJS.ProcessEnv }) => {
+    const child: FakeChildProcess = Object.assign(new EventEmitter(), {
+      exitCode: null,
+      signalCode: null,
+      kill: vi.fn(() => {
+        child.exitCode = 0;
+        child.emit('exit', 0);
+        return true;
+      }),
+      unref: vi.fn(),
+    });
+    children.push(child);
+    calls.push({ command, args, env: options?.env });
+    return child;
+  }) as unknown as typeof spawn;
+  return { calls, children, spawnImpl };
+}
+
+function prBundleFetch(pr: number, sha: string, tgz: Buffer, tarballStatus = 200): typeof fetch {
+  return (async (input: RequestInfo | URL) => {
+    if (requestUrl(input).includes('api.github.com')) {
+      return new Response(JSON.stringify({ number: pr, head: { sha, ref: 'feat/preview', repo: { full_name: 'MoonshotAI/kimi-code' } } }), { status: 200 });
+    }
+    return new Response(new Uint8Array(tgz), { status: tarballStatus });
+  }) as typeof fetch;
+}
+
+describe('openPrPreviewWindow and extra window boot/exit', () => {
+  const deps = () => ({
+    userDataDir: tempRoot,
+    hostVersion: '1.6.0-canary.42',
+    isPackaged: true,
+    hostCompat: BASE_COMPAT,
+  });
+
+  it('opens a verified bundle in a separate process without touching host preview state or relaunch guards', async () => {
+    const hostActive = {
+      ...seedActiveState(tempRoot),
+      pr: 42,
+      commitSha: SHA_C,
+      shortSha: SHA_C.slice(0, 7),
+    };
+    writePersistedPrPreviewState(tempRoot, {
+      schemaVersion: 1,
+      active: hostActive,
+      bootFailures: 0,
+      lastRollback: null,
+    });
+    const stateBefore = readFileSync(prPreviewStatePath(tempRoot), 'utf8');
+    writeFileSync(
+      join(tempRoot, 'ui-state.json'),
+      JSON.stringify({
+        onboarded: false,
+        colorScheme: 'dark',
+        pendingSessionContinue: { sessionIds: ['session-1'], armedAt: 1, fromVersion: '1.6.0' },
+      }),
+    );
+    vi.stubEnv('KIMI_RENDERER_DEV_URL', 'http://127.0.0.1:5173');
+    appMock.relaunch.mockClear();
+    appMock.exit.mockClear();
+    const tgz = buildValidBundleTarball({ pr: 5970, commitSha: SHA_A });
+    const { calls, spawnImpl } = createFakeSpawn();
+    const shouldBlockRelaunch = vi.fn(async () => true);
+    const triggerRelaunch = vi.fn();
+    const onStateChanged = vi.fn();
+
+    const result = await openPrPreviewWindow('5970', {
+      ...deps(),
+      fetchImpl: prBundleFetch(5970, SHA_A, tgz),
+      shouldBlockRelaunch,
+      triggerRelaunch,
+      onStateChanged,
+      spawnImpl,
+    });
+
+    const bundleDir = prPreviewBundleDir(tempRoot, SHA_A);
+    const extraUserDataDir = extraPrPreviewUserDataDir(tempRoot, 5970, SHA_A);
+    expect(result).toMatchObject({ status: 'opened', info: { pr: 5970, commitSha: SHA_A } });
+    expect(shouldBlockRelaunch).not.toHaveBeenCalled();
+    expect(triggerRelaunch).not.toHaveBeenCalled();
+    expect(onStateChanged).not.toHaveBeenCalled();
+    expect(appMock.relaunch).not.toHaveBeenCalled();
+    expect(appMock.exit).not.toHaveBeenCalled();
+    expect(readFileSync(prPreviewStatePath(tempRoot), 'utf8')).toBe(stateBefore);
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.args).toEqual([`--user-data-dir=${extraUserDataDir}`]);
+    const payload = JSON.parse(calls[0]?.env?.[EXTRA_PR_PREVIEW_WINDOW_ENV] ?? '{}');
+    expect(payload).toMatchObject({ bundleDir, userDataDir: extraUserDataDir, active: { pr: 5970, commitSha: SHA_A } });
+    expect(calls[0]?.env?.['KIMI_RENDERER_DEV_URL']).toBeUndefined();
+
+    const seeded = JSON.parse(readFileSync(join(extraUserDataDir, 'ui-state.json'), 'utf8'));
+    expect(seeded).toMatchObject({ onboarded: true, colorScheme: 'dark' });
+    expect('pendingSessionContinue' in seeded).toBe(false);
+    expect(existsSync(join(extraUserDataDir, 'pr-preview'))).toBe(false);
+    expect(payload.realMainPath).toBe(join(bundleDir, 'out', 'main.cjs'));
+  });
+
+  it('deduplicates a live commit, respawns after exit, and keeps live extra-window bundles out of cache pruning', async () => {
+    const extraSha = SHA_B;
+    writeBundleOnDisk(tempRoot, { pr: 5970, commitSha: extraSha });
+    const { calls, children, spawnImpl } = createFakeSpawn();
+    const cachedFetch: typeof fetch = async (input) => {
+      if (requestUrl(input).includes('api.github.com')) {
+        return new Response(JSON.stringify({ number: 5970, head: { sha: extraSha, ref: 'feat/preview', repo: { full_name: 'MoonshotAI/kimi-code' } } }), { status: 200 });
+      }
+      throw new Error('cached bundle should not download a tarball');
+    };
+
+    const first = await openPrPreviewWindow('5970', { ...deps(), isPackaged: false, fetchImpl: cachedFetch, spawnImpl });
+    const second = await openPrPreviewWindow('5970', { ...deps(), isPackaged: false, fetchImpl: cachedFetch, spawnImpl });
+    expect(first.status).toBe('opened');
+    expect(second.status).toBe('opened');
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.args).toEqual([`--user-data-dir=${extraPrPreviewUserDataDir(tempRoot, 5970, extraSha)}`, '/app/asar']);
+
+    const runningChild = children[0]!;
+    runningChild.exitCode = 0;
+    runningChild.emit('exit', 0);
+    await openPrPreviewWindow('5970', { ...deps(), isPackaged: false, fetchImpl: cachedFetch, spawnImpl });
+    expect(calls).toHaveLength(2);
+
+    const otherShas = ['3', '4', '5', '6', '7'].map((d) => d.repeat(40));
+    for (const sha of otherShas) {
+      writeBundleOnDisk(tempRoot, { pr: 7777, commitSha: sha });
+    }
+    const relaunchSpy = vi.fn();
+    const startResult = await startPrPreview('7777', {
+      ...deps(),
+      fetchImpl: prBundleFetch(7777, otherShas[0]!, Buffer.alloc(0)),
+      triggerRelaunch: relaunchSpy,
+    });
+    expect(startResult.status).toBe('relaunching');
+    expect(relaunchSpy).toHaveBeenCalledOnce();
+    expect(existsSync(prPreviewBundleDir(tempRoot, extraSha))).toBe(true);
+    const remainingOthers = otherShas.filter((sha) => existsSync(prPreviewBundleDir(tempRoot, sha)));
+    expect(remainingOthers.length).toBeLessThan(otherShas.length);
+  });
+
+  it('quits an extra-window process on exit without clearing persisted preview state or relaunching', async () => {
+    const active = seedActiveState(tempRoot);
+    const stateBefore = readFileSync(prPreviewStatePath(tempRoot), 'utf8');
+    const bundleDir = writeBundleOnDisk(tempRoot, { pr: 5970, commitSha: SHA_A });
+    setPrPreviewRuntimeContext({
+      bootstrapped: true,
+      hostVersion: '1.6.0-canary.42',
+      hostAppPath: '/app',
+      hostResourcesPath: '/resources',
+      hostCompat: BASE_COMPAT,
+      bundleDir,
+      nativeDir: null,
+      active,
+      extraWindow: true,
+    });
+    const quitApp = vi.fn();
+    const triggerRelaunch = vi.fn();
+    const shouldBlockRelaunch = vi.fn(async () => true);
+
+    expect(await exitPrPreview({ ...deps(), quitApp, triggerRelaunch, shouldBlockRelaunch })).toEqual({ status: 'relaunching' });
+    expect(quitApp).toHaveBeenCalledOnce();
+    expect(triggerRelaunch).not.toHaveBeenCalled();
+    expect(shouldBlockRelaunch).not.toHaveBeenCalled();
+    expect(readFileSync(prPreviewStatePath(tempRoot), 'utf8')).toBe(stateBefore);
+  });
+
+  it('titles extra windows and quits the extra process once when its main window closes', () => {
+    const appListeners = new Map<string, (...args: unknown[]) => void>();
+    appMock.on.mockImplementation((event: string, cb: (...args: unknown[]) => void) => {
+      appListeners.set(event, cb);
+      return appMock;
+    });
+    appMock.quit.mockClear();
+
+    const closeHandlers: Array<(event: { preventDefault: () => void }) => void> = [];
+    let closedHandler: (() => void) | undefined;
+    const win = {
+      isDestroyed: () => false,
+      contentView: { children: [] as unknown[] },
+      setTitle: vi.fn(),
+      on: vi.fn((event: string, cb: (event: { preventDefault: () => void }) => void) => {
+        if (event === 'close') closeHandlers.push(cb);
+      }),
+      once: vi.fn((event: string, cb: () => void) => {
+        if (event === 'closed') closedHandler = cb;
+      }),
+    };
+    const contentsHandlers = new Map<string, (event?: { preventDefault: () => void }) => void>();
+    const contents = {
+      getURL: () => 'app://renderer/index.html?kimi_desktop=1',
+      on: (event: string, cb: (event?: { preventDefault: () => void }) => void) => {
+        contentsHandlers.set(event, cb);
+      },
+    };
+    win.contentView.children.push({ webContents: contents });
+    baseWindowMock.getAllWindows.mockReturnValue([win]);
+
+    const bundleDir = writeBundleOnDisk(tempRoot, { pr: 5970, commitSha: SHA_A });
+    const active = seedActiveState(tempRoot);
+    const env: NodeJS.ProcessEnv = {
+      [EXTRA_PR_PREVIEW_WINDOW_ENV]: JSON.stringify({ bundleDir, userDataDir: join(tempRoot, 'extra'), active }),
+    };
+    bootExtraPrPreviewWindow({
+      env,
+      hostCompat: BASE_COMPAT,
+      loadBundleMain: () => undefined,
+    });
+
+    appListeners.get('web-contents-created')?.({}, contents);
+    const titleEvent = { preventDefault: vi.fn() };
+    contentsHandlers.get('page-title-updated')?.(titleEvent);
+    expect(titleEvent.preventDefault).toHaveBeenCalled();
+    expect(win.setTitle).toHaveBeenCalledWith(`PR #${active.pr} (${active.shortSha}) 预览`);
+    expect(closeHandlers).toHaveLength(1);
+
+    const closeEvent = { preventDefault: vi.fn() };
+    closeHandlers[0]?.(closeEvent);
+    expect(closeEvent.preventDefault).toHaveBeenCalledOnce();
+    expect(appMock.quit).toHaveBeenCalledOnce();
+
+    const afterQuitClose = { preventDefault: vi.fn() };
+    closeHandlers[0]?.(afterQuitClose);
+    expect(afterQuitClose.preventDefault).not.toHaveBeenCalled();
+    expect(appMock.quit).toHaveBeenCalledOnce();
+    closedHandler?.();
+    expect(appMock.quit).toHaveBeenCalledOnce();
+  });
+
+  it('boots bundle main directly into an isolated userData context and rejects recursion', () => {
+    const bundleDir = writeBundleOnDisk(tempRoot, { pr: 5970, commitSha: SHA_A });
+    const active = seedActiveState(tempRoot);
+    const extraUserDataDir = join(tempRoot, 'extra-userdata');
+    const env: NodeJS.ProcessEnv = {
+      [EXTRA_PR_PREVIEW_WINDOW_ENV]: JSON.stringify({ bundleDir, userDataDir: extraUserDataDir, active }),
+      KIMI_RENDERER_DEV_URL: 'http://127.0.0.1:5173',
+    };
+    const loaded: string[] = [];
+
+    expect(bootExtraPrPreviewWindow({ env: {} })).toBe(false);
+    expect(appMock.setPath).not.toHaveBeenCalled();
+
+    const booted = bootExtraPrPreviewWindow({
+      env,
+      hostVersion: '1.6.0-canary.42',
+      hostAppPath: '/app/asar',
+      hostResourcesPath: '/resources',
+      hostCompat: BASE_COMPAT,
+      installHooks: () => undefined,
+      loadBundleMain: (entryPath) => {
+        loaded.push(entryPath);
+        expect(getPrPreviewRuntimeContext()?.extraWindow).toBe(true);
+        expect(getPrPreviewRuntimeContext()?.active.commitSha).toBe(SHA_A);
+        expect(resolvePrPreviewRendererDistRoot()).toBe(join(bundleDir, 'desktop-dist'));
+        expect(bootExtraPrPreviewWindow({ env, loadBundleMain: () => { throw new Error('recursive load'); } })).toBe(false);
+        expect(bootActivePrPreview({ userDataDir: extraUserDataDir, env: {} })).toBe(false);
+      },
+    });
+
+    expect(booted).toBe(true);
+    expect(loaded).toEqual([join(bundleDir, 'out', 'main.cjs')]);
+    expect(appMock.setPath).toHaveBeenCalledExactlyOnceWith('userData', extraUserDataDir);
+    expect(env[EXTRA_PR_PREVIEW_WINDOW_ENV]).toBeUndefined();
+    expect(env['KIMI_RENDERER_DEV_URL']).toBeUndefined();
+    expect(existsSync(join(extraUserDataDir, 'pr-preview', 'state.json'))).toBe(false);
+  });
+
+  it('keeps extra-window state isolated from in-place start, update checks, and update monitor', async () => {
+    const active: PrPreviewActiveInfo = {
+      pr: 5970,
+      commitSha: SHA_A,
+      shortSha: '90c8b74',
+      branch: 'feat/pr-preview',
+      builtAt: '2026-12-04T00:00:00Z',
+      activatedAt: '2026-12-04T00:01:00Z',
+      nativeIncluded: false,
+      nativeFallback: false,
+    };
+    const bundleDir = writeBundleOnDisk(tempRoot, { pr: 5970, commitSha: SHA_A });
+    setPrPreviewRuntimeContext({
+      bootstrapped: true,
+      hostVersion: '1.6.0-canary.42',
+      hostAppPath: '/app',
+      hostResourcesPath: '/resources',
+      hostCompat: BASE_COMPAT,
+      bundleDir,
+      nativeDir: null,
+      active,
+      extraWindow: true,
+    });
+    const fetchImpl = vi.fn(async () => {
+      throw new Error('unexpected network request from extra window');
+    }) as unknown as typeof fetch;
+    const triggerRelaunch = vi.fn();
+    const onStateChanged = vi.fn();
+
+    const state = getPrPreviewState(deps());
+    expect(state.extraWindow).toBe(true);
+    expect(asPrPreviewState(state)?.extraWindow).toBe(true);
+
+    expect(await startPrPreview('5970', { ...deps(), fetchImpl, triggerRelaunch })).toEqual({ status: 'unavailable' });
+    expect(await checkPrPreviewUpdate({ ...deps(), fetchImpl, triggerRelaunch, onStateChanged })).toMatchObject({
+      extraWindow: true,
+      active: { pr: 5970 },
+    });
+
+    try {
+      vi.useFakeTimers();
+      startPrPreviewUpdateMonitor({ ...deps(), fetchImpl, initialDelayMs: 10, idleIntervalMs: 10 });
+      await vi.advanceTimersByTimeAsync(60_000);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(triggerRelaunch).not.toHaveBeenCalled();
+    expect(onStateChanged).not.toHaveBeenCalled();
+    expect(existsSync(prPreviewStatePath(tempRoot))).toBe(false);
+
+    setPrPreviewRuntimeContext(undefined);
+    expect(getPrPreviewState(deps())).not.toHaveProperty('extraWindow');
+  });
+
+  it('disables native relaunch in extra-window boot so legacy relaunch calls only exit', () => {
+    const bundleDir = writeBundleOnDisk(tempRoot, { pr: 5970, commitSha: SHA_A });
+    const active: PrPreviewActiveInfo = {
+      pr: 5970,
+      commitSha: SHA_A,
+      shortSha: '90c8b74',
+      branch: 'feat/pr-preview',
+      builtAt: '2026-12-04T00:00:00Z',
+      activatedAt: '2026-12-04T00:01:00Z',
+      nativeIncluded: false,
+      nativeFallback: false,
+    };
+    const env: NodeJS.ProcessEnv = {
+      [EXTRA_PR_PREVIEW_WINDOW_ENV]: JSON.stringify({ bundleDir, userDataDir: join(tempRoot, 'extra'), active }),
+    };
+    const nativeRelaunch = appMock.relaunch;
+    appMock.exit.mockClear();
+
+    const booted = bootExtraPrPreviewWindow({
+      env,
+      hostVersion: '1.6.0-canary.42',
+      hostAppPath: '/app/asar',
+      hostResourcesPath: '/resources',
+      hostCompat: BASE_COMPAT,
+      installHooks: () => undefined,
+      loadBundleMain: () => {
+        appMock.relaunch({ args: ['--legacy-relaunch'] });
+        appMock.exit(0);
+      },
+    });
+
+    expect(booted).toBe(true);
+    expect(nativeRelaunch).not.toHaveBeenCalled();
+    expect(appMock.exit).toHaveBeenCalledExactlyOnceWith(0);
   });
 });

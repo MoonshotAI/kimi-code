@@ -1,5 +1,5 @@
 import { hasPassthrough, readToolLifecycleMeta, type Message, type ToolDescription, type ContentPart } from '#/llm/message';
-import { providerImagePolicy } from '#/llm/protocol/kit/media';
+import { BASELINE_IMAGE_MIMES, type ProviderImagePolicy } from '#/llm/protocol/kit/media';
 import { requestIdFromHeader } from '#/llm/protocol/kit/http';
 import type { LlmErrorDiagnosticsInput } from '#/llm/protocol/protocol';
 import type { LlmModelSpec, ThinkingRequestOptions } from '#/llm/request';
@@ -65,13 +65,10 @@ function convertKimiTool(tool: ToolDescription): Record<string, unknown> {
   };
 }
 
-function fillKimiMaxOutputTokens(
-  model: LlmModelSpec,
-  usedTokens: number | undefined,
-): number | undefined {
+function fillKimiMaxOutputTokens(model: LlmModelSpec): number | undefined {
   const window = model.maxContextSize;
-  if (window === undefined || window <= 0 || usedTokens === undefined) return undefined;
-  return Math.max(1, window - usedTokens);
+  if (window === undefined || window <= 0) return undefined;
+  return window;
 }
 
 function kimiOpenAIThinkingParams(thinking: ThinkingRequestOptions): Record<string, unknown> {
@@ -120,7 +117,10 @@ function applyKimiMessageExtras(
   return native;
 }
 
-const kimiImageMimes = providerImagePolicy('kimi').acceptedMimes;
+export const KIMI_IMAGE_POLICY: ProviderImagePolicy = {
+  acceptedMimes: new Set([...BASELINE_IMAGE_MIMES, 'image/bmp', 'image/heic', 'image/heif']),
+  inlineByteBudget: 5 * 1024 * 1024,
+};
 
 function withKimiErrors(base: {
   readonly decodeError: (error: unknown, source?: 'stream') => LlmRemoteErrorMessage;
@@ -143,6 +143,7 @@ export const kimiOpenAIProtocol = openAIProtocol.with((base) => ({
   diagnoseError: diagnoseKimiError,
   legality: {
     ...openAIModelLegality,
+    clampToRemainingWindow: false,
     fillMaxOutputTokens: fillKimiMaxOutputTokens,
   },
   patterns: (module) => openAIMediaConversionPatterns(module.options?.toolMessageConversion ?? 'keep_parts'),
@@ -178,6 +179,11 @@ export const kimiOpenAIProtocol = openAIProtocol.with((base) => ({
 export const kimiAnthropicProtocol = anthropicProtocol.with((base) => ({
   requestId: requestIdFromHeader('x-trace-id'),
   diagnoseError: diagnoseKimiError,
+  legality: {
+    ...base.legality,
+    clampToRemainingWindow: false,
+    fillMaxOutputTokens: fillKimiMaxOutputTokens,
+  },
   thinking: (thinking) =>
     thinking === undefined
       ? undefined
@@ -188,7 +194,7 @@ export const kimiAnthropicProtocol = anthropicProtocol.with((base) => ({
             output_config: thinking.effort === 'on' ? undefined : { effort: thinking.effort },
             betaFeatures: [CONTEXT_MANAGEMENT_BETA],
           },
-  message: (message) => lowerAnthropicMessage(message, kimiImageMimes),
+  message: (message) => lowerAnthropicMessage(message, KIMI_IMAGE_POLICY.acceptedMimes),
   decodeError: withKimiErrors(base),
 }));
 
@@ -197,6 +203,7 @@ export const kimiResponsesProtocol = openAIResponsesProtocol.with((base) => ({
   diagnoseError: diagnoseKimiError,
   legality: {
     ...openAIResponsesModelLegality,
+    clampToRemainingWindow: false,
     fillMaxOutputTokens: fillKimiMaxOutputTokens,
   },
   decodeError: withKimiErrors(base),

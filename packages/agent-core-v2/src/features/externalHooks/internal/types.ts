@@ -21,6 +21,8 @@ export const HOOK_EVENT_TYPES = [
   'PreCompact',
   'PostCompact',
   'Notification',
+  'PostToolBatch',
+  'CwdChanged',
 ] as const;
 
 export type HookEventType = (typeof HOOK_EVENT_TYPES)[number];
@@ -50,6 +52,8 @@ export interface HookResult {
   readonly invalidUpdatedInput?: string;
   readonly updatedToolOutput?: string | readonly unknown[];
   readonly invalidUpdatedToolOutput?: string;
+  readonly appendToolOutput?: string;
+  readonly invalidAppendToolOutput?: string;
 }
 
 export interface HookBlockDecision {

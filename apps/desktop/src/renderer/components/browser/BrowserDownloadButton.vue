@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onScopeDispose, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { anyMenuOpen, ContextRing, Icon, IconButton } from '@moonshot-ai/app-ui';
+import { anyMenuOpen, ContextRing, Icon, IconButton } from '../../ui';
 import type { BrowserDownloadAction, BrowserDownloadItem } from '../../../shared/browser-data';
 import type { BrowserOverlayMenuItem } from '../../../shared/browser-overlay';
 import { openBrowserOverlayDialogCount } from '../../lib/browserOverlayDialog';
@@ -24,7 +24,7 @@ import {
 
 const props = defineProps<{ browserId: string; active: boolean }>();
 const emit = defineEmits<{ openAll: [] }>();
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const bridge = getNativeBrowserBridge();
 const downloads = useBrowserDownloads();
 const button = ref<InstanceType<typeof IconButton> | null>(null);
@@ -59,7 +59,7 @@ function row(entry: BrowserDownloadItem): BrowserOverlayMenuItem {
     id: actionId('row', entry.id),
     label: name,
     icon: 'file',
-    description: downloadBubbleStatus(t, entry).slice(0, 1024),
+    description: downloadBubbleStatus(t, entry, locale.value).slice(0, 1024),
     ...(canOpenDownload(entry) ? {} : { keepOpen: true }),
     ...(entry.state === 'interrupted' ? { tone: 'danger' as const } : {}),
     ...(entry.state === 'progressing'

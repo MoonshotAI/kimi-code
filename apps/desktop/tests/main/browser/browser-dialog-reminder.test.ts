@@ -12,13 +12,11 @@ import {
 } from '@moonshot-ai/agent-core-v2';
 import { startServer } from '@moonshot-ai/kap-server';
 import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
-import { HOST_BROWSER_DIALOGS_REMINDER_VARIANT } from '../../../src/main/browser/browser-agent-service';
-import { HostBrowserFeature } from '../../../src/main/browser/browser-feature';
-import { IHostBrowser } from '../../../src/main/browser/browser-host-contract';
-import {
-  formatBrowserDialogReminder,
-  registerBrowserDialogCleanup,
-} from '../../../src/main/browser/browser-dialog-reminder';
+import { HOST_BROWSER_DIALOGS_REMINDER_VARIANT } from '../../../src/engine/browser/browser-agent-service';
+import { HostBrowserFeature } from '../../../src/engine/browser/browser-feature';
+import { IHostBrowser } from '../../../src/engine/browser/browser-host-contract';
+import { registerBrowserDialogCleanup } from '../../../src/engine/browser/browser-dialog-cleanup';
+import { formatBrowserDialogReminder } from '../../../src/main/browser/browser-dialog-reminder';
 import { createDesktopBrowserHost } from '../../../src/main/browser/browser-host';
 import {
   configureBrowserDialogs,
@@ -93,9 +91,22 @@ function reminders(agent: IAgentScopeHandle): string[] {
     .map(message => JSON.stringify(message.content));
 }
 
+interface StepStartingHooksView {
+  readonly hook: {
+    readonly 'step.starting'?: (
+      event: { turnId: number; step: number; messages: readonly unknown[]; profile: object },
+      signal: AbortSignal,
+    ) => unknown;
+  };
+}
+
 async function beginStep(agent: IAgentScopeHandle, firstStepOfTurn: boolean): Promise<void> {
   const loop = agent.accessor.get(IAgentLoopService);
-  await loop.hooks.onWillBeginStep.run({ turnId: 1, step: firstStepOfTurn ? 1 : 2, firstStepOfTurn, signal: new AbortController().signal });
+  const registry = Reflect.get(loop, 'loopHooks') as StepStartingHooksView;
+  await registry.hook['step.starting']?.(
+    { turnId: 1, step: firstStepOfTurn ? 1 : 2, messages: loop.rawHistory(), profile: {} },
+    new AbortController().signal,
+  );
   loop.flushReminders();
 }
 

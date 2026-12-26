@@ -19,7 +19,6 @@ import { ISessionContext, makeSessionContext } from '#/session/sessionContext/se
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { EventDispatcherService } from '#/state/eventDispatcherService';
 import { AgentTodoService, IAgentTodoService } from '#/features/todo/todoService';
-import { AgentGoalService, IAgentGoalService } from '#/features/goal/goalService';
 import {
   IWireService,
   type IWireService as AgentWire,
@@ -49,6 +48,7 @@ const noopLog: IAppendLogStore = {
   acquire: () => toDisposable(() => {}),
   drainRetirements: () => Promise.resolve(),
   externallyModified: () => false,
+  unflushedCount: () => 0,
   bindWriteGuard: () => ({ dispose: () => undefined }),
 };
 
@@ -106,15 +106,12 @@ export function registerTestAgentWire(
   ix.set(IAppendLogStore, dependencies.log ?? noopLog);
   ix.set(IAgentBlobService, dependencies.blob ?? noopBlob);
   ix.set(IEventBus, dependencies.eventBus ?? noopEventBus);
-  if (dependencies.storage !== undefined) {
-    ix.stub(IFileSystemStorageService, dependencies.storage);
-  }
-  if (dependencies.logger !== undefined) {
-    ix.stub(ILogService, dependencies.logger);
-  }
-  if (dependencies.telemetry !== undefined) {
-    ix.stub(ITelemetryService, dependencies.telemetry);
-  }
+  if (dependencies.storage !== undefined) ix.stub(IFileSystemStorageService, dependencies.storage);
+  else if (!ix.get(IFileSystemStorageService)) ix.set(IFileSystemStorageService, new InMemoryStorageService());
+  if (dependencies.logger !== undefined) ix.stub(ILogService, dependencies.logger);
+  else if (!ix.get(ILogService)) ix.set(ILogService, noopLogger);
+  if (dependencies.telemetry !== undefined) ix.stub(ITelemetryService, dependencies.telemetry);
+  else if (!ix.get(ITelemetryService)) ix.set(ITelemetryService, noopTelemetryService);
   const previousContext = ix.set(ISessionContext, stubSessionContext());
   if (previousContext !== undefined) {
     ix.set(ISessionContext, previousContext as ISessionContext);
@@ -151,6 +148,7 @@ export function registerTestAgentWireServices(
 }
 
 export function registerTestEventDispatcher(ix: TestInstantiationService): IEventDispatcher {
+  if (!ix.get(ILogService)) ix.set(ILogService, noopLogger);
   const previous = ix.set(IAgentStateService, new AgentStateService());
   if (previous !== undefined) {
     ix.set(IAgentStateService, previous as IAgentStateService);
@@ -162,11 +160,6 @@ export function registerTestEventDispatcher(ix: TestInstantiationService): IEven
 export function attachTodoService(ix: TestInstantiationService): AgentTodoService {
   ix.set(IAgentTodoService, new SyncDescriptor(AgentTodoService));
   return ix.get(IAgentTodoService) as AgentTodoService;
-}
-
-export function attachGoalService(ix: TestInstantiationService): AgentGoalService {
-  ix.set(IAgentGoalService, new SyncDescriptor(AgentGoalService));
-  return ix.get(IAgentGoalService) as AgentGoalService;
 }
 
 export async function restoreTestEventDispatcher(
@@ -270,6 +263,7 @@ export function recordingWireLog(
     acquire: () => toDisposable(() => {}),
     drainRetirements: () => Promise.resolve(),
     externallyModified: () => false,
+    unflushedCount: () => 0,
     bindWriteGuard: () => ({ dispose: () => undefined }),
   };
 }

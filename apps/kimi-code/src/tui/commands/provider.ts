@@ -13,6 +13,8 @@ import {
   type ThinkingEffort,
 } from '@moonshot-ai/kimi-code-sdk/lite';
 
+import { TuiDomScreen } from '@moonshot-ai/pi-tui';
+
 import { createKimiCodeUserAgent } from '#/cli/host-identity';
 import { fetchCatalogOrBuiltIn } from '#/utils/catalog-fetch';
 import { refreshKimiRegion } from '#/utils/region';
@@ -22,6 +24,7 @@ import {
   type CustomRegistryImportResult,
   type CustomRegistryImportValue,
 } from '../components/dialogs/custom-registry-import';
+import { ModelPickerDialog } from '../components/dialogs/model-picker-dialog';
 import {
   ProviderManagerComponent,
   type ProviderManagerOptions,
@@ -307,6 +310,7 @@ async function handleCatalogProviderAdd(host: SlashCommandHost): Promise<void> {
   if (apiKey === undefined) return;
 
   const existingConfig = await host.harness.getConfig();
+  const previousDefaultModel = existingConfig.defaultModel;
   if (existingConfig.providers[providerId] !== undefined) {
     await host.harness.removeProvider(providerId);
   }
@@ -325,6 +329,9 @@ async function handleCatalogProviderAdd(host: SlashCommandHost): Promise<void> {
   await host.harness.setConfig({
     providers: config.providers,
     models: config.models,
+    ...(previousDefaultModel !== undefined && config.models?.[previousDefaultModel] !== undefined
+      ? { defaultModel: previousDefaultModel }
+      : {}),
   });
 
   await host.authFlow.refreshConfigAfterLogin();
@@ -444,6 +451,23 @@ function mountProviderDefaultModelSelector(
   selectedValue: string | undefined,
   initialTabId: string | undefined,
 ): void {
+  if (host.state.ui instanceof TuiDomScreen) {
+    new ModelPickerDialog(host.state.ui, host.state, {
+      models,
+      providers,
+      currentValue: host.state.appState.model,
+      selectedValue,
+      currentThinkingEffort: host.state.appState.thinkingEffort,
+      initialTabId,
+      onSelect: ({ alias, thinking }) => {
+        void setDefaultModel(host, alias, thinking).catch((error: unknown) => {
+          host.showError(`Set default model failed: ${formatErrorMessage(error)}`);
+        });
+      },
+      onCancel: () => {},
+    }).open();
+    return;
+  }
   const selector = new TabbedModelSelectorComponent({
     models,
     providers,

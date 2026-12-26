@@ -1,6 +1,6 @@
 import { Point, type FabricObject, type TPointerEventInfo } from 'fabric';
-import { createComposerEditor, runComposerMenuEdit } from '@moonshot-ai/app-composer/runtime';
-import { parseAttachmentLinks } from '@moonshot-ai/app-composer/model';
+import { createComposerEditor, runComposerMenuEdit } from '../../src/renderer/editor/runtime';
+import { parseAttachmentLinks } from '../../src/renderer/editor/model';
 import { ScreenshotEditor } from '../../src/renderer/screenshot/editor';
 import { exportScreenshot } from '../../src/renderer/screenshot/export';
 import type { ScreenshotTool, ScreenshotToolStyle } from '../../src/renderer/screenshot/types';
@@ -152,7 +152,7 @@ export async function checkScreenshotEditor(): Promise<string[]> {
 
     for (const [color, background] of [
       ['#ff3b30', [220, 48, 40]],
-      ['#ff9500', [179, 95, 0]],
+      ['#d97706', [180, 83, 9]],
       ['#ffcc00', [144, 115, 0]],
       ['#34c759', [35, 132, 58]],
       ['#00c7be', [0, 131, 125]],

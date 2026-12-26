@@ -19,23 +19,72 @@
  * can look up the id that issued them.
  */
 
-import type { SessionNotification } from '@agentclientprotocol/sdk';
-import { isRealUserInput, type ContextMessage } from '@moonshot-ai/agent-core-v2';
+import type { ContentBlock, SessionNotification, ToolCallContent } from '@agentclientprotocol/sdk';
+import { isRealUserInput, parseImageDataUrl, type ContextMessage, type ISessionMediaStore } from '@moonshot-ai/agent-core-v2';
 import { isUserPromptSubmitHookPart } from '@moonshot-ai/agent-core-v2/agent/contextMemory/hookParts';
 import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/tool/toolInputDisplay';
 import type { ContentPart, ToolCall } from '@moonshot-ai/core/llm/message';
 import { stripBundledSkillBlocks } from '@moonshot-ai/core/llm/origin';
 
+import { displayBlockToDiff, userTextToAcpContent } from './convert';
 import {
+  acpToolCallId,
   assistantDeltaToSessionUpdate,
+  replayedToolTitle,
   thinkingDeltaToSessionUpdate,
   toolCallLocations,
   toolCallStartToSessionUpdate,
 } from './events-map';
+import { log } from './log';
 
 export interface ReplayContext {
   readonly cwd?: string;
   readonly skillCommandMap?: ReadonlyMap<string, string>;
+  readonly images?: ReadonlyMap<string, ReplayImage>;
+  readonly callIdPrefix?: string;
+  readonly runningTurnId?: number;
+}
+
+export interface ReplayImage {
+  readonly mimeType: string;
+  readonly data: string;
+}
+
+interface ReplayedCall {
+  readonly toolCallId: string;
+  readonly display: ToolInputDisplay | undefined;
+  readonly title: string | undefined;
+}
+
+export async function readUserImages(
+  messages: readonly ContextMessage[],
+  mediaStore: ISessionMediaStore | undefined,
+): Promise<ReadonlyMap<string, ReplayImage>> {
+  const images = new Map<string, ReplayImage>();
+  for (const message of messages) {
+    if (message.role !== 'user' || !isRealUserInput(message)) continue;
+    for (const part of message.content) {
+      if (part.type !== 'image_url' || images.has(part.imageUrl.url)) continue;
+      const image = await readImage(part.imageUrl.url, mediaStore);
+      if (image !== undefined) images.set(part.imageUrl.url, image);
+    }
+  }
+  return images;
+}
+
+async function readImage(url: string, mediaStore: ISessionMediaStore | undefined): Promise<ReplayImage | undefined> {
+  const inline = parseImageDataUrl(url);
+  if (inline !== null) return { mimeType: inline.mimeType, data: inline.base64 };
+  try {
+    const stored = await mediaStore?.get(url);
+    if (stored === undefined) return undefined;
+    return { mimeType: stored.mimeType, data: Buffer.from(stored.bytes).toString('base64') };
+  } catch (error) {
+    log.warn('acp: could not read an image of the conversation', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return undefined;
+  }
 }
 
 export function projectHistoryToSessionUpdates(
@@ -45,31 +94,58 @@ export function projectHistoryToSessionUpdates(
 ): SessionNotification[] {
   const out: SessionNotification[] = [];
   let turnId = 0;
-  const toolCallTurnIds = new Map<string, number>();
+  let userIndex = 0;
+  const calls = new Map<string, ReplayedCall>();
+  const answered = new Set(messages.flatMap((message) => message.role === 'tool' ? [message.toolCallId] : []));
   const skillCommandMap = context.skillCommandMap ?? new Map<string, string>();
 
   for (const message of messages) {
     switch (message.role) {
-      case 'user':
-        for (const text of typedTexts(message, skillCommandMap)) {
-          out.push(userMessageChunk(sessionId, text));
+      case 'user': {
+        userIndex += 1;
+        const messageId =
+          message.id !== undefined && message.id.length > 0 ? message.id : `replay_user_${userIndex}`;
+        for (const content of userContent(message, skillCommandMap, context.images)) {
+          out.push({ sessionId, update: { sessionUpdate: 'user_message_chunk', messageId, content } });
         }
         break;
+      }
       case 'assistant': {
         turnId += 1;
+        let thinkIndex = 0;
         for (const part of message.content) {
-          const update = assistantContentPartToUpdate(part, sessionId, turnId);
+          const update = assistantContentPartToUpdate(part, sessionId, turnId, message.id, thinkIndex);
+          if (part.type === 'think') thinkIndex += 1;
           if (update !== null) out.push(update);
         }
         for (const toolCall of message.toolCalls ?? []) {
-          toolCallTurnIds.set(toolCall.id, turnId);
-          out.push(syntheticToolCall(sessionId, turnId, toolCall, message.toolCallDisplays?.[toolCall.id], context.cwd));
+          const args = parseToolCallArguments(toolCall.arguments);
+          const display = message.toolCallDisplays?.[toolCall.id] ?? editDisplay(toolCall.name, args, context.cwd);
+          const title = replayedToolTitle(toolCall.name, args, context.cwd);
+          const running = context.runningTurnId !== undefined && !answered.has(toolCall.id);
+          const toolCallId = running
+            ? acpToolCallId(context.runningTurnId, toolCall.id)
+            : `${context.callIdPrefix ?? ''}${acpToolCallId(turnId, toolCall.id)}`;
+          calls.set(toolCall.id, { toolCallId, display, title });
+          out.push(syntheticToolCall(sessionId, turnId, toolCallId, toolCall, args, display, context.cwd));
+          if (running || !answered.has(toolCall.id)) {
+            out.push({
+              sessionId,
+              update: {
+                sessionUpdate: 'tool_call_update',
+                toolCallId,
+                ...(title === undefined ? {} : { title }),
+                status: running ? 'in_progress' : 'failed',
+              },
+            });
+          }
         }
         break;
       }
       case 'tool': {
-        const update = toolMessageToUpdate(message, sessionId, toolCallTurnIds);
-        if (update !== null) out.push(update);
+        const call = calls.get(message.toolCallId ?? '');
+        if (call === undefined) break;
+        out.push(toolMessageToUpdate(message, sessionId, call));
         break;
       }
       default:
@@ -79,26 +155,39 @@ export function projectHistoryToSessionUpdates(
   return out;
 }
 
-function typedTexts(
+function userContent(
   message: Extract<ContextMessage, { role: 'user' }>,
   skillCommandMap: ReadonlyMap<string, string>,
-): string[] {
+  images: ReadonlyMap<string, ReplayImage> | undefined,
+): ContentBlock[] {
+  const command = commandTexts(message, skillCommandMap);
+  const blocks: ContentBlock[] = (command ?? []).map((text) => ({ type: 'text', text }));
+  if (!isRealUserInput(message)) return blocks;
+  for (const part of stripBundledSkillBlocks(message)) {
+    if (part.type === 'image_url') {
+      const image = images?.get(part.imageUrl.url);
+      if (image !== undefined) blocks.push({ type: 'image', ...image });
+    } else if (command === undefined && part.type === 'text' && part.text && !isUserPromptSubmitHookPart(part)) {
+      blocks.push(userTextToAcpContent(part.text));
+    }
+  }
+  return blocks;
+}
+
+function commandTexts(
+  message: Extract<ContextMessage, { role: 'user' }>,
+  skillCommandMap: ReadonlyMap<string, string>,
+): string[] | undefined {
   const origin = message.origin;
-  if (origin?.kind === 'shell_command') {
-    return shellCommandTexts(message.content, origin.phase);
-  }
+  if (origin?.kind === 'shell_command') return shellCommandTexts(message.content, origin.phase);
+  if (origin?.kind !== 'skill_activation' && origin?.kind !== 'plugin_command') return undefined;
   if (!isRealUserInput(message)) return [];
-  if (origin?.kind === 'skill_activation') {
-    const sourceName = origin.skillSource === 'builtin' ? origin.skillName : `skill:${origin.skillName}`;
-    const name = skillCommandName(skillCommandMap, origin.skillName, sourceName);
-    return [slashSkillText(message.content, slashCommandText(name, origin.skillArgs))];
-  }
-  if (origin?.kind === 'plugin_command') {
+  if (origin.kind === 'plugin_command') {
     return [slashCommandText(`${origin.pluginId}:${origin.commandName}`, origin.commandArgs)];
   }
-  return stripBundledSkillBlocks(message).flatMap((part) =>
-    part.type === 'text' && part.text && !isUserPromptSubmitHookPart(part) ? [part.text] : [],
-  );
+  const sourceName = origin.skillSource === 'builtin' ? origin.skillName : `skill:${origin.skillName}`;
+  const name = skillCommandName(skillCommandMap, origin.skillName, sourceName);
+  return [slashSkillText(message.content, slashCommandText(name, origin.skillArgs), [name, sourceName, origin.skillName])];
 }
 
 function skillCommandName(
@@ -132,7 +221,7 @@ function bashTag(text: string, tag: 'bash-input' | 'bash-stdout' | 'bash-stderr'
     .replaceAll('&amp;', '&');
 }
 
-function slashSkillText(content: readonly ContentPart[], command: string): string {
+function slashSkillText(content: readonly ContentPart[], command: string, names: readonly string[]): string {
   const parts = content.filter((part) => !isUserPromptSubmitHookPart(part));
   const callerParts = parts[0]?.type === 'text' ? parts.slice(1) : parts;
   const callerText = callerParts
@@ -140,7 +229,8 @@ function slashSkillText(content: readonly ContentPart[], command: string): strin
     .join('')
     .trim();
   if (callerText.length === 0) return command;
-  return callerText.startsWith('/') ? callerText : `${command} ${callerText}`;
+  const alreadyTyped = names.some((name) => callerText.split(/\s/, 1)[0] === `/${name}`);
+  return alreadyTyped ? callerText : `${command} ${callerText}`;
 }
 
 function slashCommandText(name: string, args: string | undefined): string {
@@ -148,46 +238,48 @@ function slashCommandText(name: string, args: string | undefined): string {
   return trimmed.length > 0 ? `/${name} ${trimmed}` : `/${name}`;
 }
 
-function userMessageChunk(sessionId: string, text: string): SessionNotification {
-  return {
-    sessionId,
-    update: {
-      sessionUpdate: 'user_message_chunk',
-      content: { type: 'text', text },
-    },
-  };
-}
-
 function assistantContentPartToUpdate(
   part: ContentPart,
   sessionId: string,
   turnId: number,
+  persistedId: string | undefined,
+  thinkIndex: number,
 ): SessionNotification | null {
+  const baseId = persistedId !== undefined && persistedId.length > 0 ? persistedId : `replay_msg_${turnId}`;
   if (part.type === 'text' && part.text) {
     return assistantDeltaToSessionUpdate(sessionId, {
       type: 'assistant.delta',
       turnId,
       delta: part.text,
-    });
+    }, baseId);
   }
   if (part.type === 'think' && part.think && part.hidden !== true) {
     return thinkingDeltaToSessionUpdate(sessionId, {
       type: 'thinking.delta',
       turnId,
       delta: part.think,
-    });
+    }, `${baseId}:thought:${thinkIndex}`);
   }
   return null;
+}
+
+function editDisplay(name: string, args: unknown, cwd: string | undefined): ToolInputDisplay | undefined {
+  if (name !== 'Edit' || typeof args !== 'object' || args === null) return undefined;
+  const { old_string: before, new_string: after } = args as Record<string, unknown>;
+  const path = toolCallLocations(name, args, undefined, cwd)?.[0]?.path;
+  if (path === undefined || typeof before !== 'string' || typeof after !== 'string') return undefined;
+  return { kind: 'file_io', operation: 'edit', path, before, after };
 }
 
 function syntheticToolCall(
   sessionId: string,
   turnId: number,
+  toolCallId: string,
   toolCall: ToolCall,
+  args: unknown,
   display: ToolInputDisplay | undefined,
   cwd: string | undefined,
 ): SessionNotification {
-  const args = parseToolCallArguments(toolCall.arguments);
   const notification = toolCallStartToSessionUpdate(sessionId, {
     type: 'tool.call.started',
     origin: 'loop',
@@ -199,30 +291,25 @@ function syntheticToolCall(
   });
   if (notification.update.sessionUpdate !== 'tool_call') return notification;
   const locations = toolCallLocations(toolCall.name, args, display, cwd);
-  return { ...notification, update: { ...notification.update, locations } };
+  return { ...notification, update: { ...notification.update, toolCallId, locations } };
 }
 
 function toolMessageToUpdate(
   message: Extract<ContextMessage, { role: 'tool' }>,
   sessionId: string,
-  toolCallTurnIds: ReadonlyMap<string, number>,
-): SessionNotification | null {
-  const rawToolCallId = message.toolCallId;
-  if (!rawToolCallId) {
-    return null;
-  }
-  const turnId = toolCallTurnIds.get(rawToolCallId);
-  if (turnId === undefined) {
-    return null;
-  }
+  { toolCallId, display, title }: ReplayedCall,
+): SessionNotification {
   const isError = message.isError === true;
+  const diff = isError ? undefined : displayBlockToDiff(display);
+  const content = toolMessageContentToAcpToolCallContent(message.content);
   return {
     sessionId,
     update: {
       sessionUpdate: 'tool_call_update',
-      toolCallId: `${turnId}:${rawToolCallId}`,
+      toolCallId,
+      ...(title === undefined ? {} : { title }),
       status: isError ? 'failed' : 'completed',
-      content: toolMessageContentToAcpToolCallContent(message.content),
+      content: diff === undefined ? content : [diff, ...content],
     },
   };
 }
@@ -238,8 +325,8 @@ function parseToolCallArguments(rawArguments: string | null): unknown {
 
 function toolMessageContentToAcpToolCallContent(
   parts: readonly ContentPart[],
-): Array<{ type: 'content'; content: { type: 'text'; text: string } }> {
-  const result: Array<{ type: 'content'; content: { type: 'text'; text: string } }> = [];
+): ToolCallContent[] {
+  const result: ToolCallContent[] = [];
   for (const part of parts) {
     if (part.type === 'text') {
       if (part.text) {

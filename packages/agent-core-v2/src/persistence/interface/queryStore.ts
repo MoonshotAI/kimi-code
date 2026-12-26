@@ -71,8 +71,8 @@ export interface Checkpoint {
   readonly seq: number;
   readonly sourceSessionCount?: number;
   readonly schemaVersion?: number;
-  readonly workspaceSignals?: Record<string, number>;
-  readonly workspacePrimaries?: Record<string, string>;
+  readonly projectSignals?: Record<string, number>;
+  readonly projectPrimaries?: Record<string, string>;
 }
 
 export class QueryStoreRebuiltError extends Error {

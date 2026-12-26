@@ -1,6 +1,9 @@
 import { ApiError as RawGoogleGenAISDKApiError } from '@google/genai';
 import { v4 as randomUUID } from 'uuid';
 
+import { headerValue } from '#/llm/endpoint';
+import { isMarkup, summarizeErrorBody } from '#/llm/protocol/errors';
+import { parseRetryAfterMs, requestIdFromHeader } from '#/llm/protocol/kit/http';
 import {
   isTransientHttpStatus,
   isUnreachableConnection,
@@ -21,6 +24,11 @@ function extractChunkFinishReason(response: Record<string, unknown>): unknown {
   const candidates = response['candidates'] as unknown[] | undefined;
   const first = candidates?.[0] as Record<string, unknown> | undefined;
   return first?.['finishReason'] ?? first?.['finish_reason'];
+}
+
+export function hasFinishReason(response: unknown): boolean {
+  const reason = extractChunkFinishReason(response as Record<string, unknown>);
+  return reason !== null && reason !== undefined;
 }
 
 function normalizeFinishReason(raw: unknown): FinishInfo {
@@ -99,6 +107,14 @@ function extractChunkParts(response: Record<string, unknown>): StreamedMessagePa
   }
 
   return parts;
+}
+
+const readRequestIdHeader = requestIdFromHeader('x-request-id');
+const errorHeaders = new WeakMap<object, Record<string, string>>();
+
+export function attachResponseHeaders(error: unknown, headers: Record<string, string>): void {
+  if (typeof error !== 'object' || error === null) return;
+  errorHeaders.set(error, headers);
 }
 
 export function replay(response: unknown): unknown[] {
@@ -184,18 +200,27 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     const code = body?.error?.code;
     const status = body?.error?.status;
     const statusCode = source === 'stream' ? undefined : error.status;
-    const retryAfterMs = parseRetryInfoDelayMs(body);
-    const requestId =
-      typeof body?.error?.requestId === 'string'
+    const capturedHeaders = errorHeaders.get(error);
+    const displayMessage =
+      source !== 'stream' && isMarkup(message) && isUnparsedResponse(capturedHeaders)
+        ? summarizeErrorBody(message)
+        : message;
+    const bodyRequestId =
+      typeof body?.error?.requestId === 'string' && body.error.requestId.length > 0
         ? body.error.requestId
-        : typeof body?.error?.request_id === 'string'
+        : typeof body?.error?.request_id === 'string' && body.error.request_id.length > 0
           ? body.error.request_id
           : null;
-    const headers = requestId === null ? null : { 'x-request-id': requestId };
+    const requestId =
+      (capturedHeaders === undefined ? undefined : readRequestIdHeader(capturedHeaders)) ??
+      bodyRequestId;
+    const retryAfterMs = parseRetryInfoDelayMs(body) ?? parseRetryAfterMs(capturedHeaders);
+    const headers =
+      capturedHeaders ?? (bodyRequestId === null ? null : { 'x-request-id': bodyRequestId });
     if (code === 429 || status === 'RESOURCE_EXHAUSTED') {
       return {
         kind: 'rate_limit',
-        message,
+        message: displayMessage,
         statusCode,
         requestId,
         retryAfterMs,
@@ -206,7 +231,7 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     if (code === 529 || status === 'OVERLOADED') {
       return {
         kind: 'overloaded',
-        message,
+        message: displayMessage,
         statusCode,
         requestId,
         retryAfterMs,
@@ -225,7 +250,7 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
         headers,
       });
     }
-    return toLlmStatusErrorMessage({
+    const decoded = toLlmStatusErrorMessage({
       statusCode: error.status,
       message,
       retryable: isTransientHttpStatus(error.status),
@@ -233,6 +258,7 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
       requestId,
       headers,
     });
+    return { ...decoded, message: displayMessage };
   }
   if (error instanceof Error) {
     const msg = error.message;
@@ -260,6 +286,13 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     return { kind: 'provider', message: `GoogleGenAI error: ${msg}`, retryable: true };
   }
   return { kind: 'unknown', message: `GoogleGenAI error: ${String(error)}`, retryable: false };
+}
+
+function isUnparsedResponse(headers: Record<string, string> | undefined): boolean {
+  return (
+    headers !== undefined &&
+    headerValue(headers, 'content-type')?.includes('application/json') !== true
+  );
 }
 
 function parseGoogleGenAIErrorBody(message: string): GoogleGenAIErrorBody | undefined {

@@ -1,2 +1,1 @@
-export type { ChannelDescriptor, ChannelMethodDescriptor } from './transport/channelRegistry';
-export type { IChannel, ScopeKind } from './transport/channel';
+export * from '@moonshot-ai/agent-core-v2/protocol';

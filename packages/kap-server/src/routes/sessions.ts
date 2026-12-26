@@ -1,11 +1,11 @@
 import {
   ErrorCodes,
   IAgentChangeNotifierService,
+  ISessionAdditionalDirs,
   IAgentLoopService,
   IAgentFullCompactionService,
   IAgentLifecycleService,
   IAgentPluginService,
-  IAgentTaskService,
   IAuthSummaryService,
   IBootstrapService,
   IConfigService,
@@ -25,14 +25,13 @@ import {
   IHostFileSystem,
   IProjectService,
   IWireService,
-  closeSessionById,
   drainSessionMetadataWrites,
   followSessionLifecycles,
   getLiveSessionById,
   getOrRestoreAgent,
-  interactions,
   programForSession,
   reloadOnStale,
+  reopenSessionById,
   reloadProgramForSession,
   resumeSessionById,
   setSessionArchived,
@@ -44,10 +43,12 @@ import {
   type ISessionScopeHandle,
   type Scope,
   type SessionSummary,
+  sessionWarnings,
 } from '@moonshot-ai/agent-core-v2';
 import type { ServerResponse } from 'node:http';
 import { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
-import { ISessionLockService } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
+import { ISessionTakeoverService } from '@moonshot-ai/agent-core-v2/app/sessionTakeover/sessionTakeover';
+import { collectDetachedTaskRefs } from '@moonshot-ai/agent-core-v2/features/task/agent/detachedTasks';
 import { IAtomicDocumentStore } from '@moonshot-ai/agent-core-v2/persistence/interface/atomicDocumentStore';
 import { ISessionRunGate } from '@moonshot-ai/agent-core-v2/session/sessionActivity/sessionRunGate';
 import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
@@ -60,7 +61,8 @@ import {
 import { SessionMetaUpdated } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetaEvents';
 import { sessionWorkDir } from '@moonshot-ai/agent-core-v2/session/workspaceContext/workspaceRoots';
 import { ErrorCode } from '../protocol/error-codes';
-import { listPendingInteractions } from '../protocol/interaction-wire';
+import { listPendingInteractions } from '../services/conversation/interactionWire';
+import { watchSessionStopPoint } from '../services/sessionWait/sessionStopPoint';
 import type { PendingInteraction } from '../protocol/interaction';
 import type { ConversationService } from '../services/conversation/conversationService';
 import { deleteSessionRequestSchema } from '../protocol/rest-worktree';
@@ -84,6 +86,8 @@ import {
   sessionContinueResponseSchema,
   sessionWarningsResponseSchema,
   startBtwSessionResponseSchema,
+  takeoverSessionBodySchema,
+  takeoverSessionRequestSchema,
   takeoverSessionResponseSchema,
   undoSessionRequestSchema,
   undoSessionResponseSchema,
@@ -93,6 +97,7 @@ import {
   waitSessionResponseSchema,
   type SessionAction,
 } from '../protocol/rest-session';
+import { toWireLockHolder, toWireTakeoverResponse } from '../transport/sessionLockWire';
 import {
   sessionSchema,
   type Session,
@@ -163,6 +168,7 @@ const sessionActionRequestSchema = z.preprocess(
     metadata: z.record(z.string(), z.unknown()).optional(),
     turn_index: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
     instruction: z.string().optional(),
+    prompt_id: z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/).optional(),
     turn_id: z.string().min(1).optional(),
     agent_id: z.string().min(1).optional(),
     include_background: z.boolean().optional(),
@@ -174,6 +180,7 @@ const sessionActionRequestSchema = z.preprocess(
     reason: cancelPromptPredictionRequestSchema.shape.reason,
     remove_worktree: z.boolean().optional(),
     delete_branch: z.boolean().optional(),
+    ...takeoverSessionBodySchema.shape,
   }),
 );
 
@@ -283,12 +290,13 @@ export function registerSessionsRoutes(
 
       try {
         const touched = workspaceId === undefined ? undefined : await registry.touch(workspaceId);
-        const clientKind = requestClientKind(core, req);
+        const callerKind = requestClientKind(core, req);
+        const clientKind = body.hidden === true ? 'acp' : callerKind;
         const planned =
           body.worktree === undefined
             ? undefined
             : await worktrees.planCreate(
-                touched ?? (await registry.resolveImplicit(workDir, clientKind)),
+                touched ?? (await registry.resolveImplicit(workDir, callerKind)),
                 body.worktree,
               );
         const clientCustom = customSessionMetadata(body.metadata);
@@ -298,7 +306,13 @@ export function registerSessionsRoutes(
             : withStoredSessionWorktree(clientCustom, planned.stored);
         const agentConfig = body.agent_config ?? {};
         const mainAgentBinding = await creationMainAgentBinding(core, agentConfig);
-        const { profile: _profile, model: _model, thinking: _thinking, ...settings } = agentConfig;
+        const {
+          profile: _profile,
+          model: _model,
+          thinking: _thinking,
+          tools,
+          ...settings
+        } = agentConfig;
         const appliesSettings = Object.keys(settings).some((key) => key !== 'tower_base');
         const handle = await core.accessor.get(ISessionManager).create({
           workspaceId: planned?.workspaceId ?? workspaceId,
@@ -311,6 +325,10 @@ export function registerSessionsRoutes(
               await session.accessor.get(ISessionMetadata).update({ custom });
             }
             if (appliesSettings) await applyAgentConfigToSession(session, settings);
+            if (tools === 'none') {
+              const agent = await ensureMainAgent(session);
+              agent.accessor.get(IAgentLoopService).update({ activeToolNames: [] });
+            }
           },
         });
         if (typeof body.title === 'string') {
@@ -389,7 +407,7 @@ export function registerSessionsRoutes(
         );
         return;
       }
-      reply.send(okEnvelope(session, req.id));
+      reply.send(okEnvelope({ ...session, session_access: session.session_access ?? sessionAccessWire(core, session_id) }, req.id));
     },
   );
   app.get(
@@ -601,17 +619,11 @@ export function registerSessionsRoutes(
       try {
         const agent = await ensureMainAgent(session);
         const loop = agent.accessor.get(IAgentLoopService);
-        const agentsMdWarning = loop.getAgentsMdWarning();
-        const warnings = [
-          ...(agentsMdWarning === undefined
-            ? []
-            : [{ code: 'agents-md-oversized', message: agentsMdWarning, severity: 'warning' as const }]),
-          ...loop.getManagedFallbackWarnings().map((message) => ({
-            code: 'managed-policy-fallback',
-            message,
-            severity: 'warning' as const,
-          })),
-        ];
+        const warnings = sessionWarnings({
+          agentsMd: loop.getAgentsMdWarning(),
+          missingDirs: session.accessor.get(ISessionAdditionalDirs).missingWarning,
+          managedFallbacks: loop.getManagedFallbackWarnings(),
+        });
         reply.send(okEnvelope({ warnings }, req.id));
       } catch (error) {
         sendMappedError(reply, req, error);
@@ -669,7 +681,7 @@ const sessionActions: ActionTable<SessionAction, SessionActionExtra> = {
   archive: { handle: archiveSessionAction },
   delete: { body: deleteSessionRequestSchema, handle: deleteSessionAction },
   reload: { handle: reloadSessionAction },
-  takeover: { handle: takeoverSessionAction },
+  takeover: { body: takeoverSessionRequestSchema, handle: takeoverSessionAction },
 };
 
 async function readWaitSnapshot(
@@ -678,7 +690,6 @@ async function readWaitSnapshot(
 ): Promise<{
   session: Session;
   pendingInteractions: PendingInteraction[];
-  settled: boolean;
   live: ISessionScopeHandle | undefined;
 }> {
   const live = getLiveSessionById(core.accessor, id);
@@ -696,7 +707,7 @@ async function readWaitSnapshot(
       throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} has no recoverable cwd`);
     }
     baseSession = toWireSession(
-      { ...summary, workspaceRoot: await workspaceRootOf(core, summary.workspaceId) },
+      { ...summary, workspaceRoot: await workspaceRootOf(core, summary.projectId) },
       cwd,
       resolveSessionFacts(core, id),
     );
@@ -705,11 +716,7 @@ async function readWaitSnapshot(
     pendingInteractions.length > 0 && baseSession.pending_interaction === 'none'
       ? { ...baseSession, pending_interaction: pendingInteractions[0]!.kind }
       : baseSession;
-  const settled =
-    session.activity !== 'turn' ||
-    session.pending_interaction !== 'none' ||
-    pendingInteractions.length > 0;
-  return { session, pendingInteractions, settled, live };
+  return { session, pendingInteractions, live };
 }
 
 async function persistSessionWrites(live: ISessionScopeHandle | undefined): Promise<void> {
@@ -726,128 +733,114 @@ async function waitSessionAction(
 ): Promise<void> {
   const { core, req, reply, id, body } = ctx;
   const timeoutMs = body.timeout_ms ?? DEFAULT_SESSION_WAIT_TIMEOUT_MS;
-  const initial = await readWaitSnapshot(core, id);
-  if (initial.settled) {
-    await persistSessionWrites(initial.live);
-    reply.send(
-      okEnvelope(
-        {
-          session: initial.session,
-          pending_interactions: initial.pendingInteractions,
-          timed_out: false,
-        },
-        req.id,
-      ),
-    );
-    return;
-  }
-  if (timeoutMs === 0 || initial.live === undefined) {
-    reply.send(
-      okEnvelope(
-        {
-          session: initial.session,
-          pending_interactions: initial.pendingInteractions,
-          timed_out: initial.live !== undefined,
-        },
-        req.id,
-      ),
-    );
-    return;
-  }
-
-  const liveHandle = initial.live;
-  const raw = reply.raw;
-  const outcome = await new Promise<'settled' | 'timeout' | 'aborted'>((resolve) => {
-    let done = false;
-    const disposables: IDisposable[] = [];
-    const onClose = (): void => {
-      if (raw?.writableFinished === true) return;
-      finish('aborted');
-    };
-    const finish = (result: 'settled' | 'timeout' | 'aborted'): void => {
-      if (done) return;
-      done = true;
-      raw?.off('close', onClose);
-      for (const d of disposables.splice(0)) d.dispose();
-      resolve(result);
-    };
-
-    raw?.once('close', onClose);
-    if (raw?.destroyed === true && !raw.writableFinished) {
-      finish('aborted');
+  let onStopPoint: () => void = () => {};
+  const watchedSession = getLiveSessionById(core.accessor, id);
+  const stopPoint = watchedSession === undefined
+    ? undefined
+    : watchSessionStopPoint(watchedSession, id, () => onStopPoint());
+  const atStopPoint = (pendingInteractions: readonly PendingInteraction[]): boolean =>
+    stopPoint === undefined || stopPoint.reached() || pendingInteractions.length > 0;
+  try {
+    const initial = await readWaitSnapshot(core, id);
+    if (atStopPoint(initial.pendingInteractions)) {
+      await persistSessionWrites(initial.live);
+      reply.send(
+        okEnvelope(
+          {
+            session: initial.session,
+            pending_interactions: initial.pendingInteractions,
+            timed_out: false,
+          },
+          req.id,
+        ),
+      );
+      return;
+    }
+    if (timeoutMs === 0 || initial.live === undefined) {
+      reply.send(
+        okEnvelope(
+          {
+            session: initial.session,
+            pending_interactions: initial.pendingInteractions,
+            timed_out: initial.live !== undefined,
+          },
+          req.id,
+        ),
+      );
       return;
     }
 
-    try {
+    const raw = reply.raw;
+    const outcome = await new Promise<'settled' | 'timeout' | 'aborted'>((resolve) => {
+      let done = false;
+      const disposables: IDisposable[] = [];
+      const onClose = (): void => {
+        if (raw?.writableFinished === true) return;
+        finish('aborted');
+      };
+      const finish = (result: 'settled' | 'timeout' | 'aborted'): void => {
+        if (done) return;
+        done = true;
+        onStopPoint = () => {};
+        raw?.off('close', onClose);
+        for (const d of disposables.splice(0)) d.dispose();
+        resolve(result);
+      };
+
+      raw?.once('close', onClose);
+      if (raw?.destroyed === true && !raw.writableFinished) {
+        finish('aborted');
+        return;
+      }
+
+      onStopPoint = () => finish('settled');
       disposables.push(
-        liveHandle.accessor.get(ISessionActivityView).onDidChange(({ state }) => {
-          if (!state.mainTurnActive || state.pendingInteraction !== 'none') {
-            finish('settled');
-          }
+        followSessionLifecycles(core.accessor, (service) => {
+          const closeSub = service.onDidCloseSession((event) => {
+            if (event.sessionId === id) finish('settled');
+          });
+          const archiveSub = service.onDidArchiveSession((event) => {
+            if (event.sessionId === id) finish('settled');
+          });
+          return {
+            dispose: () => {
+              closeSub.dispose();
+              archiveSub.dispose();
+            },
+          };
         }),
       );
-    } catch {
-      finish('settled');
+      const deleteSub = core.accessor.get(ISessionManager).onWillDeleteSession?.((event) => {
+        if (event.sessionId === id) finish('settled');
+      });
+      if (deleteSub !== undefined) disposables.push(deleteSub);
+
+      const timer = setTimeout(() => finish('timeout'), timeoutMs);
+      disposables.push(toDisposable(() => clearTimeout(timer)));
+
+      if (atStopPoint(listPendingInteractions(id))) finish('settled');
+    });
+
+    if (outcome === 'aborted') {
       return;
     }
 
-    disposables.push(
-      toDisposable(
-        interactions.onDidChangePending(() => {
-          if (listPendingInteractions(id).length > 0) {
-            finish('settled');
-          }
-        }),
+    const after = await readWaitSnapshot(core, id);
+    const settled = outcome === 'settled' || atStopPoint(after.pendingInteractions);
+    if (settled) await persistSessionWrites(after.live);
+    reply.send(
+      okEnvelope(
+        {
+          session: after.session,
+          pending_interactions: after.pendingInteractions,
+          timed_out: !settled,
+        },
+        req.id,
       ),
-      followSessionLifecycles(core.accessor, (service) => {
-        const closeSub = service.onDidCloseSession((event) => {
-          if (event.sessionId === id) finish('settled');
-        });
-        const archiveSub = service.onDidArchiveSession((event) => {
-          if (event.sessionId === id) finish('settled');
-        });
-        return {
-          dispose: () => {
-            closeSub.dispose();
-            archiveSub.dispose();
-          },
-        };
-      }),
     );
-    const deleteSub = core.accessor.get(ISessionManager).onWillDeleteSession?.((event) => {
-      if (event.sessionId === id) finish('settled');
-    });
-    if (deleteSub !== undefined) disposables.push(deleteSub);
-
-    const timer = setTimeout(() => finish('timeout'), timeoutMs);
-    disposables.push(toDisposable(() => clearTimeout(timer)));
-
-    const recheck = resolveSessionFacts(core, id);
-    if (
-      !recheck.mainTurnActive ||
-      recheck.pendingInteraction !== 'none' ||
-      listPendingInteractions(id).length > 0
-    ) {
-      finish('settled');
-    }
-  });
-
-  if (outcome === 'aborted') {
-    return;
+  } finally {
+    stopPoint?.dispose();
   }
-
-  const after = await readWaitSnapshot(core, id);
-  if (after.settled) await persistSessionWrites(after.live);
-  reply.send(
-    okEnvelope(
-      {
-        session: after.session,
-        pending_interactions: after.pendingInteractions,
-        timed_out: outcome === 'timeout' && !after.settled,
-      },
-      req.id,
-    ),
-  );
 }
 
 async function forkSessionAction(
@@ -878,7 +871,7 @@ async function forkSessionAction(
           }))) ?? forked);
     const workspaceId = lease.instance.program.workspaceId;
     const session = toWireSession(
-      { ...meta, workspaceId, workspaceRoot: await workspaceRootOf(core, workspaceId) },
+      { ...meta, projectId: workspaceId, workspaceRoot: await workspaceRootOf(core, workspaceId) },
       sessionWorkDir(meta, lease.instance.root),
       resolveSessionFacts(core, meta.id),
     );
@@ -899,20 +892,17 @@ async function compactSessionAction(
   ctx: SessionActionCtx<z.infer<typeof compactSessionRequestSchema>>,
 ): Promise<void> {
   const { core, req, reply, id, body } = ctx;
-  await reloadOnStale(core.accessor, id, async () => {
+  const ack = await reloadOnStale(core.accessor, id, async () => {
     const agent = await resolveMainAgent(core, id);
-    const started = agent.accessor
+    return agent.accessor
       .get(IAgentFullCompactionService)
-      .begin({ source: 'manual', instruction: normalizeOptional(body.instruction) });
-    if (!started) {
-      throw new Error2(
-        ErrorCodes.COMPACTION_UNABLE,
-        'A compaction is already running. Wait for it to finish, then retry.',
-      );
-    }
+      .submitManual({
+        ...(body.prompt_id === undefined ? {} : { promptId: body.prompt_id }),
+        instruction: normalizeOptional(body.instruction),
+      });
   });
-  requestLog(req)?.info({ session_id: id, action: 'compact' }, 'session action completed');
-  reply.send(okEnvelope({}, req.id));
+  requestLog(req)?.info({ session_id: id, action: 'compact', accepted_as: ack.acceptedAs }, 'session action completed');
+  reply.send(okEnvelope({ accepted_as: ack.acceptedAs, prompt_id: ack.promptId }, req.id));
 }
 
 async function undoSessionAction(
@@ -952,7 +942,7 @@ async function cancelSessionAction(
       const metaScope = sessionScopeOf(
         projectPersistenceScope(
           core.accessor.get(IBootstrapService).scope('sessions'),
-          summary.workspaceId,
+          summary.projectId,
         ),
         id,
       );
@@ -999,14 +989,9 @@ async function cancelSessionAction(
         if (handle !== undefined) handles.push(handle);
       }
     }
-    for (const handle of handles) {
-      const taskService = handle.accessor.get(IAgentTaskService);
-      for (const task of taskService.list(true)) {
-        if (task.detached) {
-          await taskService.stopByUser(task.taskId);
-          cancelled = true;
-        }
-      }
+    for (const ref of collectDetachedTaskRefs(handles)) {
+      await ref.service.stopByUser(ref.task.taskId);
+      cancelled = true;
     }
   }
 
@@ -1033,7 +1018,8 @@ async function continueSessionAction(ctx: SessionActionCtx): Promise<void> {
 
     const assertIdle = (): void => {
       const snap = loop.snapshot();
-      const compacting = agent.accessor.get(IAgentFullCompactionService).compacting !== null;
+      const compaction = agent.accessor.get(IAgentFullCompactionService);
+      const compacting = compaction.compacting !== null || compaction.pendingManual !== null;
       if (snap.state === 'running' || snap.paused || snap.hasPendingRequests || compacting) {
         throw new Error2(ErrorCodes.SESSION_BUSY, `session ${id} is currently busy`);
       }
@@ -1132,19 +1118,20 @@ async function btwSessionAction(ctx: SessionActionCtx): Promise<void> {
   reply.send(okEnvelope({ agent_id: agentId }, req.id));
 }
 
-async function resumePromptPredictionService(core: Scope, id: string): Promise<ISessionPromptPredictionService> {
-  const session = await resumeSessionById(core.accessor, id);
-  if (session === undefined) {
-    throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
-  }
-  return session.accessor.get(ISessionPromptPredictionService);
+function loadedPromptPredictionService(core: Scope, id: string): ISessionPromptPredictionService | undefined {
+  const session = getLiveSessionById(core.accessor, id);
+  return session?.accessor.get(ISessionPromptPredictionService);
 }
 
 async function predictPromptAction(
   ctx: SessionActionCtx<z.infer<typeof predictPromptRequestSchema>>,
 ): Promise<void> {
   const { core, req, reply, id, body } = ctx;
-  const service = await resumePromptPredictionService(core, id);
+  const service = loadedPromptPredictionService(core, id);
+  if (service === undefined) {
+    reply.send(okEnvelope(predictPromptResponseSchema.parse({ prediction: null }), req.id));
+    return;
+  }
   const disconnected = (): boolean => req.raw?.aborted === true || reply.raw?.destroyed === true;
   const onAborted = (): void => {
     service.cancel(body.prediction_id, 'disconnect');
@@ -1170,8 +1157,8 @@ async function cancelPromptPredictionAction(
   ctx: SessionActionCtx<z.infer<typeof cancelPromptPredictionRequestSchema>>,
 ): Promise<void> {
   const { core, req, reply, id, body } = ctx;
-  const service = await resumePromptPredictionService(core, id);
-  const cancelled = service.cancel(body.prediction_id, body.reason);
+  const service = loadedPromptPredictionService(core, id);
+  const cancelled = service?.cancel(body.prediction_id, body.reason) ?? false;
   reply.send(okEnvelope(cancelPromptPredictionResponseSchema.parse({ cancelled }), req.id));
 }
 
@@ -1197,15 +1184,34 @@ async function archiveSessionAction(ctx: SessionActionCtx): Promise<void> {
   reply.send(okEnvelope({ archived: true }, req.id));
 }
 
-async function takeoverSessionAction(ctx: SessionActionCtx): Promise<void> {
-  const { core, req, reply, id } = ctx;
+async function takeoverSessionAction(
+  ctx: SessionActionCtx<z.infer<typeof takeoverSessionRequestSchema>>,
+): Promise<void> {
+  const { core, req, reply, id, body } = ctx;
   const summary = await core.accessor.get(ISessionManager).status(id);
   if (summary === undefined) {
     throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
   }
-  core.accessor.get(ISessionLockService).takeover(id);
-  requestLog(req)?.info({ session_id: id, action: 'takeover' }, 'session action completed');
-  reply.send(okEnvelope({ taken_over: true }, req.id));
+  const abort = new AbortController();
+  const onAborted = () => abort.abort();
+  req.raw?.once('aborted', onAborted);
+  try {
+    const result = await core.accessor.get(ISessionTakeoverService).takeover(id, {
+      mode: body.mode,
+      ...(body.request_id === undefined ? {} : { requestId: body.request_id }),
+      signal: abort.signal,
+    });
+    const access = core.accessor.get(ISessionTakeoverService).sessionAccess(id);
+    requestLog(req)?.info({ session_id: id, action: 'takeover', status: result.status }, 'session action completed');
+    reply.send(
+      okEnvelope(
+        takeoverSessionResponseSchema.parse(toWireTakeoverResponse(result, access.holder)),
+        req.id,
+      ),
+    );
+  } finally {
+    req.raw?.off('aborted', onAborted);
+  }
 }
 
 async function deleteSessionAction(
@@ -1239,17 +1245,19 @@ async function reloadSessionAction(ctx: SessionActionCtx): Promise<void> {
     for (const agent of agentLifecycle.list()) {
       const agentHandle = agentLifecycle.handleOf(agent.agentId);
       if (agentHandle === undefined) continue;
-      if (agentHandle.accessor.get(IAgentLoopService).snapshot().state === 'running') {
+      const snapshot = agentHandle.accessor.get(IAgentLoopService).snapshot();
+      if (snapshot.state === 'running' || snapshot.queue.length > 0 || snapshot.hasPendingRequests) {
         throw new Error2(
           ErrorCodes.SESSION_BUSY,
-          `Session "${id}" cannot be reloaded while a turn is running`,
+          `Session "${id}" cannot be reloaded while a turn or queued prompt is pending`,
           { details: { sessionId: id } },
         );
       }
-      if (agentHandle.accessor.get(IAgentFullCompactionService).compacting !== null) {
+      const compaction = agentHandle.accessor.get(IAgentFullCompactionService);
+      if (compaction.compacting !== null || compaction.pendingManual !== null) {
         throw new Error2(
           ErrorCodes.SESSION_BUSY,
-          `Session "${id}" cannot be reloaded while compaction is running`,
+          `Session "${id}" cannot be reloaded while compaction is scheduled or running`,
           { details: { sessionId: id } },
         );
       }
@@ -1270,10 +1278,7 @@ async function reloadSessionAction(ctx: SessionActionCtx): Promise<void> {
     await reloadGuard?.restoreAfterFailure();
     throw error;
   }
-  if (live !== undefined) {
-    await closeSessionById(core.accessor, id);
-  }
-  const handle = await resumeSessionById(core.accessor, id);
+  const handle = await reopenSessionById(core.accessor, id);
   if (handle === undefined) {
     throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
   }
@@ -1282,7 +1287,7 @@ async function reloadSessionAction(ctx: SessionActionCtx): Promise<void> {
   if (main !== undefined) {
     await main
       .accessor.get(IAgentChangeNotifierService)
-      .notifyAllChanges({ previousSubagentNames: reloadGuard?.previousSubagentNames });
+      .notifyAllChanges();
     main.accessor.get(IAgentLoopService).flushReminders();
   }
   const session = await toLiveWireSession(core, handle);
@@ -1316,7 +1321,7 @@ async function isDirectory(core: Scope, path: string): Promise<boolean> {
 }
 
 async function sessionCwd(core: Scope, summary: SessionSummary): Promise<string | undefined> {
-  const workspace = await core.accessor.get(IProjectService).get(summary.workspaceId);
+  const workspace = await core.accessor.get(IProjectService).get(summary.projectId);
   return sessionWorkDir(summary, workspace?.root);
 }
 
@@ -1333,7 +1338,7 @@ export function toWireSession(
   const activity = facts.mainTurnActive ? 'turn' : facts.busy ? 'background' : 'idle';
   return {
     id: fields.id,
-    workspace_id: fields.workspaceId,
+    workspace_id: fields.projectId,
     workspace_root: fields.workspaceRoot,
     cwd,
     title: fields.title ?? '',
@@ -1364,7 +1369,7 @@ export async function readWireSession(
   const cwd = await sessionCwd(core, summary);
   if (cwd === undefined) return undefined;
   await worktrees.refreshFacts([summary]);
-  const workspaceRoot = await workspaceRootOf(core, summary.workspaceId);
+  const workspaceRoot = await workspaceRootOf(core, summary.projectId);
   return toWireSession({ ...summary, workspaceRoot }, cwd, resolveSessionFacts(core, sessionId));
 }
 
@@ -1373,11 +1378,23 @@ async function toLiveWireSession(core: Scope, session: ISessionScopeHandle): Pro
   const meta = await metadata.read();
   const { workspaceId } = session.accessor.get(ISessionContext);
   const workspaceRoot = await workspaceRootOf(core, workspaceId);
-  return toWireSession(
-    { ...meta, workspaceId, workspaceRoot },
-    metadata.effectiveCwd,
-    resolveSessionFacts(core, meta.id),
-  );
+  return {
+    ...toWireSession(
+      { ...meta, projectId: workspaceId, workspaceRoot },
+      metadata.effectiveCwd,
+      resolveSessionFacts(core, meta.id),
+    ),
+    session_access: sessionAccessWire(core, meta.id),
+  };
+}
+
+function sessionAccessWire(core: Scope, sessionId: string) {
+  const access = core.accessor.get(ISessionTakeoverService).sessionAccess(sessionId);
+  const holder = toWireLockHolder(access.holder);
+  return {
+    writable: access.writable,
+    ...(holder === undefined ? {} : { holder }),
+  };
 }
 
 export interface SessionFacts {

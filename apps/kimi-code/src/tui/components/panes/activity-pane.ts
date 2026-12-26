@@ -1,8 +1,22 @@
 import { Container, Spacer, Text, TruncatedText, type Component } from '@moonshot-ai/pi-tui';
+import {
+  AnsiComponentElement,
+  Box,
+  DOM_ELEMENT,
+  Span,
+  spansFromAnsi,
+  TextBlock,
+  themeColor,
+  type DomComponent,
+  type Element,
+} from '@moonshot-ai/pi-tui/dom';
 
 import type { MoonLoader } from '#/tui/components/chrome/moon-loader';
-import { ACTIVITY_DETAIL_INDENT } from '#/tui/constant/rendering';
+import { blankRow, singleLine } from '#/tui/components/dialogs/dialog-elements';
+import { bindPointerLook, POINTER_BACKGROUNDS } from '#/tui/components/messages/truncated-header-line';
+import { ACTIVITY_DETAIL_INDENT, WIDTH_BEFORE_LAYOUT } from '#/tui/constant/rendering';
 import { currentTheme } from '#/tui/theme';
+import type { PointerLook } from '#/tui/theme/theme';
 import { workedSummary } from '#/tui/utils/activity-label';
 import type { TimelineReader } from '#/tui/utils/turn-timeline';
 
@@ -13,27 +27,67 @@ export interface ActivityPaneOptions {
   readonly spinner?: MoonLoader;
   readonly tip?: string;
   readonly detail?: string;
+  readonly copyDetail?: () => void;
+}
+
+interface LastTurnSummaryDom {
+  readonly root: Box;
+  readonly block: TextBlock;
+}
+
+interface ActivityPaneDom {
+  readonly root: Box;
+  readonly detailBox: Box;
+  readonly detailText: Span;
+  spinner: { readonly of: MoonLoader; readonly element: Element } | undefined;
+  detail: string | undefined;
+  look: PointerLook | undefined;
 }
 
 export function formatActivitySpinnerTip(tip: string | undefined): string {
   return tip === undefined || tip.length === 0 ? '' : ` · Tip: ${tip}`;
 }
 
-export class ActivityPaneComponent extends Container {
+function spinnerElement(spinner: MoonLoader): Element {
+  const component: Component & { setAvailableWidth?: (width: number) => void } = spinner;
+  return DOM_ELEMENT in component
+    ? (component as DomComponent)[DOM_ELEMENT]()
+    : new AnsiComponentElement({
+        render: (width) => {
+          component.setAvailableWidth?.(width);
+          return component.render(width);
+        },
+        invalidate: () => component.invalidate(),
+      });
+}
+
+export class ActivityPaneComponent extends Container implements DomComponent {
   private spinnerRef?: MoonLoader;
+  private active = false;
+  private detail?: string;
+  private copyDetail?: () => void;
+  private dom: ActivityPaneDom | undefined;
+  private lastDomWidth = 0;
 
   constructor(options: ActivityPaneOptions) {
     super();
-    this.spinnerRef = options.spinner;
+    this.update(options);
+  }
 
-    if (
+  update(options: ActivityPaneOptions): void {
+    this.spinnerRef = options.spinner;
+    this.detail = options.detail;
+    this.copyDetail = options.copyDetail;
+    this.active =
       (options.mode === 'waiting' ||
         options.mode === 'tool' ||
         options.mode === 'composing' ||
         options.mode === 'thinking' ||
         options.mode === 'compacting') &&
-      options.spinner !== undefined
-    ) {
+      options.spinner !== undefined;
+
+    this.clear();
+    if (this.active && options.spinner !== undefined) {
       this.addChild(new Spacer(1));
       options.spinner.setTip(formatActivitySpinnerTip(options.tip));
       this.addChild(options.spinner);
@@ -41,6 +95,7 @@ export class ActivityPaneComponent extends Container {
         this.addChild(new Text(currentTheme.fg('textDim', options.detail), ACTIVITY_DETAIL_INDENT, 0));
       }
     }
+    this.syncDom();
   }
 
   override render(width: number): readonly string[] {
@@ -49,9 +104,103 @@ export class ActivityPaneComponent extends Container {
     }
     return super.render(width);
   }
+
+  consumeLayoutChange(): boolean {
+    let changed = false;
+    if (
+      this.spinnerRef !== undefined &&
+      'consumeLayoutChange' in this.spinnerRef &&
+      typeof this.spinnerRef.consumeLayoutChange === 'function' &&
+      this.spinnerRef.consumeLayoutChange()
+    ) {
+      changed = true;
+    }
+    if (this.dom?.root.isConnected !== true) return changed;
+    const width = this.dom.root.getBoundingClientRect().width;
+    if (width > 0 && width !== this.lastDomWidth) {
+      if (this.syncDetailPadding(width)) changed = true;
+    }
+    return changed;
+  }
+
+  [DOM_ELEMENT](): Box {
+    if (this.dom !== undefined) return this.dom.root;
+    const root = new Box();
+    root.style.userSelect = 'none';
+    const detailText = new Span();
+    detailText.addEventListener('click', () => this.copyDetail?.());
+    const detailBlock = new TextBlock('');
+    detailBlock.style.color = themeColor('textDim');
+    detailBlock.append(detailText);
+    const detailBox = new Box();
+    detailBox.append(detailBlock);
+    root.append(blankRow(), detailBox);
+    const dom: ActivityPaneDom = {
+      root,
+      detailBox,
+      detailText,
+      spinner: undefined,
+      detail: undefined,
+      look: undefined,
+    };
+    bindPointerLook(detailText, (look) => {
+      dom.look = look;
+      this.paintDetail(dom);
+    });
+    this.dom = dom;
+    this.syncDetailPadding(WIDTH_BEFORE_LAYOUT);
+    this.syncDom();
+    return root;
+  }
+
+  private syncDom(): void {
+    const { dom } = this;
+    if (dom === undefined) return;
+    dom.root.hidden = !this.active;
+    if (!this.active || this.spinnerRef === undefined) return;
+    if (this.spinnerRef !== dom.spinner?.of) {
+      dom.spinner?.element.remove();
+      const element = spinnerElement(this.spinnerRef);
+      dom.root.insertBefore(element, dom.detailBox);
+      dom.spinner = { of: this.spinnerRef, element };
+    }
+    const detail = this.detail !== undefined && this.detail.trim().length > 0 ? this.detail : undefined;
+    dom.detailBox.hidden = detail === undefined;
+    if (detail !== undefined && detail !== dom.detail) {
+      dom.detail = detail;
+      if (detail.includes('\u001B')) dom.detailText.replaceChildren(...spansFromAnsi(detail));
+      else dom.detailText.textContent = detail;
+    }
+    dom.detailText.style.cursor = this.copyDetail === undefined ? undefined : 'pointer';
+    this.paintDetail(dom);
+  }
+
+  private paintDetail(dom: ActivityPaneDom): void {
+    const look = this.copyDetail === undefined ? undefined : dom.look;
+    dom.detailText.style.backgroundColor = look === undefined ? undefined : POINTER_BACKGROUNDS[look];
+  }
+
+  private syncDetailPadding(width: number): boolean {
+    this.lastDomWidth = width;
+    const box = this.dom?.detailBox;
+    if (box === undefined) return false;
+    const padX = Math.min(ACTIVITY_DETAIL_INDENT, Math.max(0, Math.floor((width - 1) / 2)));
+    let changed = false;
+    if (box.style.paddingLeft !== padX) {
+      box.style.paddingLeft = padX;
+      changed = true;
+    }
+    if (box.style.paddingRight !== padX) {
+      box.style.paddingRight = padX;
+      changed = true;
+    }
+    return changed;
+  }
 }
 
-export class LastTurnSummary implements Component {
+export class LastTurnSummary implements Component, DomComponent {
+  private dom: LastTurnSummaryDom | undefined;
+
   constructor(private readonly timeline: Pick<TimelineReader, 'turn'>) {}
 
   render(width: number): string[] {
@@ -60,5 +209,41 @@ export class LastTurnSummary implements Component {
     return new TruncatedText(currentTheme.fg('textDim', summary), 1, 0).render(width);
   }
 
-  invalidate(): void {}
+  invalidate(): void {
+    this.syncDom();
+  }
+
+  consumeLayoutChange(): boolean {
+    if (this.dom?.root.isConnected !== true) return false;
+    return this.syncDom();
+  }
+
+  [DOM_ELEMENT](): Box {
+    if (this.dom === undefined) {
+      const root = new Box();
+      Object.assign(root.style, { userSelect: 'none', paddingLeft: 1, paddingRight: 1 });
+      const block = singleLine('', { color: themeColor('textDim') });
+      root.append(block);
+      this.dom = { root, block };
+    }
+    this.syncDom();
+    return this.dom.root;
+  }
+
+  private syncDom(): boolean {
+    const { dom } = this;
+    if (dom === undefined) return false;
+    const summary = workedSummary(this.timeline.turn());
+    const empty = summary === '';
+    let changed = false;
+    if (dom.root.hidden !== empty) {
+      dom.root.hidden = empty;
+      changed = true;
+    }
+    if (dom.block.textContent !== summary) {
+      dom.block.textContent = summary;
+      changed = true;
+    }
+    return changed;
+  }
 }

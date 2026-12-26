@@ -1,11 +1,12 @@
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { ReadBuffer, serializeMessage } from '@modelcontextprotocol/sdk/shared/stdio.js';
+import { McpSdkClient as Client } from './client-sdk';
+import { serializeMessage } from '@modelcontextprotocol/sdk/shared/stdio.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 
 import { proxyEnvForChild, reconcileChildNoProxy } from '#/_base/utils/proxy';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { EnvironmentError } from '#/environment/environmentRegistry';
+import { installedProgram } from '#/environment/programPath';
 import { ErrorCodes, Error2 } from '#/errors';
 import { HostProcessError, HostProcessErrorCode, type IHostProcess } from '#/os/interface/hostProcess';
 import type { EnvironmentResolver } from '#/app/environment/environment';
@@ -14,15 +15,20 @@ import {
   buildRequestOptions,
   KIMI_MCP_CLIENT_NAME,
   KIMI_MCP_CLIENT_VERSION,
+  listMcpTools,
   MCP_LIVENESS_PROBE_TIMEOUT_MS,
   McpClassifiedStartupError,
   McpToolListChangeSource,
-  toMcpToolDefinition,
   toMcpToolResult,
   type SessionEvidence,
   type SessionEvidenceListener,
 } from './client-shared';
 import type { McpServerStdioConfig } from './config-schema';
+import {
+  DEFAULT_MAX_STDIO_MESSAGE_BYTES,
+  StdioMessageTooLargeError,
+  StdioReadBuffer,
+} from './stdio-read-buffer';
 import type { MCPClient, MCPToolDefinition, MCPToolResult } from './types';
 
 export interface StdioMcpClientOptions {
@@ -34,6 +40,7 @@ export interface StdioMcpClientOptions {
   readonly environmentResolver: EnvironmentResolver;
   readonly environmentId: string;
   readonly sessionId?: string;
+  readonly maxMessageBytes?: number;
 }
 
 const STDERR_BUFFER_CAPACITY = 4 * 1024;
@@ -56,6 +63,7 @@ export class StdioMcpClient extends McpToolListChangeSource implements MCPClient
   private pendingSessionEvidence: SessionEvidence | undefined;
 
   static readonly stderrBufferCapacity = STDERR_BUFFER_CAPACITY;
+  static readonly maxMessageBytes = DEFAULT_MAX_STDIO_MESSAGE_BYTES;
 
   constructor(config: McpServerStdioConfig, options: StdioMcpClientOptions) {
     super();
@@ -112,12 +120,8 @@ export class StdioMcpClient extends McpToolListChangeSource implements MCPClient
     return this.stderrBuffer.snapshot();
   }
 
-  async listTools(): Promise<MCPToolDefinition[]> {
-    const result = await this.client.listTools(
-      undefined,
-      buildRequestOptions(this.startupTimeoutMs, undefined),
-    );
-    return result.tools.map(toMcpToolDefinition);
+  listTools(): Promise<MCPToolDefinition[]> {
+    return listMcpTools(this.client, this.startupTimeoutMs);
   }
 
   async callTool(
@@ -171,7 +175,7 @@ class EnvironmentStdioTransport implements Transport {
   onclose?: () => void;
   onerror?: (error: Error) => void;
   onmessage?: <T extends JSONRPCMessage>(message: T) => void;
-  private readonly readBuffer = new ReadBuffer();
+  private readonly readBuffer: StdioReadBuffer;
   private process: IHostProcess | undefined;
   private lease: ReturnType<EnvironmentResolver['acquire']> | undefined;
   private tracked: { dispose(): void | Promise<void> } | undefined;
@@ -184,7 +188,11 @@ class EnvironmentStdioTransport implements Transport {
     private readonly config: McpServerStdioConfig,
     private readonly options: StdioMcpClientOptions,
     private readonly stderr: BoundedTail,
-  ) {}
+  ) {
+    this.readBuffer = new StdioReadBuffer(
+      options.maxMessageBytes ?? DEFAULT_MAX_STDIO_MESSAGE_BYTES,
+    );
+  }
 
   async start(): Promise<void> {
     if (this.started) throw new Error('Environment stdio transport is already started');
@@ -221,11 +229,10 @@ class EnvironmentStdioTransport implements Transport {
         this.config.cwd === undefined
           ? base
           : path.resolve(base, this.config.cwd);
-      const env =
-        this.options.environmentId === LOCAL_ENVIRONMENT_ID
-          ? mergeStdioEnv(this.config.env)
-          : (this.config.env ?? {});
-      const spawned = await lease.environment.process!.spawn(this.config.command, this.config.args, { cwd, env });
+      const local = this.options.environmentId === LOCAL_ENVIRONMENT_ID;
+      const env = local ? mergeStdioEnv(this.config.env) : (this.config.env ?? {});
+      const command = local && host.pathClass === 'win32' ? serverProgram(this.config.command, env) : this.config.command;
+      const spawned = await lease.environment.process!.spawn(command, this.config.args, { cwd, env });
       if (this.closed) {
         await terminate(spawned, 0);
         throw new Error('Environment stdio transport is closed');
@@ -293,13 +300,13 @@ class EnvironmentStdioTransport implements Transport {
   async close(): Promise<void> {
     if (this.closed) return this.termination;
     this.closed = true;
+    this.readBuffer.clear();
     const process = this.process;
     this.process = undefined;
     if (process !== undefined) {
       this.termination = terminate(process, 0);
       await this.termination;
     }
-    this.readBuffer.clear();
     const tracked = this.tracked;
     this.tracked = undefined;
     void tracked?.dispose();
@@ -310,14 +317,20 @@ class EnvironmentStdioTransport implements Transport {
   }
 
   private onData(chunk: Buffer | string): void {
+    if (this.closed) return;
     this.readBuffer.append(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
-    while (true) {
+    while (!this.closed) {
       try {
         const message = this.readBuffer.readMessage();
         if (message === null) return;
         this.onmessage?.(message);
       } catch (error) {
-        this.onerror?.(error instanceof Error ? error : new Error(String(error)));
+        const failure = error instanceof Error ? error : new Error(String(error));
+        this.onerror?.(failure);
+        if (failure instanceof StdioMessageTooLargeError) {
+          void this.close();
+          return;
+        }
       }
     }
   }
@@ -397,6 +410,12 @@ class BoundedTail {
   }
 }
 
+function serverProgram(command: string, env: Readonly<Record<string, string>>): string {
+  if (/[\\/]/.test(command)) return command;
+  const pathKey = Object.keys(env).toSorted().find((key) => key.toUpperCase() === 'PATH');
+  return installedProgram(command, pathKey === undefined ? undefined : env[pathKey]) ?? command;
+}
+
 export function mergeStdioEnv(
   configEnv?: Record<string, string>,
   parentEnv: Readonly<Record<string, string | undefined>> = process.env,
@@ -414,6 +433,9 @@ export function mergeStdioEnv(
 const permanentSpawnErrnos = new Set(['ENOENT', 'EACCES', 'ENOEXEC', 'ENOTDIR', 'EISDIR']);
 
 function classifyStdioStartupError(error: unknown, transportError?: Error): unknown {
+  if (transportError instanceof StdioMessageTooLargeError) {
+    return new McpClassifiedStartupError('protocol', transportError.message, { cause: transportError });
+  }
   if (!(error instanceof HostProcessError) || error.code !== HostProcessErrorCode.SpawnFailed) {
     const code = (transportError as NodeJS.ErrnoException | undefined)?.code;
     if (transportError !== undefined && typeof code === 'string' && permanentSpawnErrnos.has(code)) {

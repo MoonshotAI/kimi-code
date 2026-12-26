@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, Input, Select } from '@moonshot-ai/app-ui';
+import { Button, Icon, Input, Select } from '../../ui';
 import { BROWSER_SITE_PERMISSIONS, isBrowserSiteSetting, type BrowserSiteInfo, type BrowserSitePermission } from '../../../shared/browser-sites';
 import { isBrowserSiteAutoplay } from '../../../shared/browser-autoplay';
 import { isBrowserSiteSound } from '../../../shared/browser-sound';
@@ -85,7 +85,7 @@ onMounted(() => void refresh());
     <p v-if="error" class="browser-sites-error" role="status">{{ error }}</p>
     <template v-if="selected">
       <header class="browser-sites-navigation">
-        <Button variant="secondary" size="sm" :disabled="busy" @click="selected = null; confirmingDelete = false"><Icon name="arrow-left" size="sm" />{{ t('browser.sites.backToList') }}</Button>
+        <Button variant="secondary" :disabled="busy" @click="selected = null; confirmingDelete = false"><Icon name="arrow-left" size="sm" />{{ t('browser.sites.backToList') }}</Button>
         <h3 class="sec-title browser-sites-origin">{{ selected.origin }}</h3>
       </header>
       <div class="settings-group">
@@ -112,11 +112,11 @@ onMounted(() => void refresh());
       <template v-if="confirmingDelete">
         <p>{{ t('browser.sites.clearMessage', { origin: selected.origin }) }}</p>
         <div class="browser-sites-actions">
-          <Button size="sm" variant="secondary" :disabled="busy" @click="confirmingDelete = false">{{ t('common.cancel') }}</Button>
-          <Button size="sm" variant="danger" :loading="busy" @click="clearData">{{ t('browser.sites.deleteData') }}</Button>
+          <Button variant="secondary" :disabled="busy" @click="confirmingDelete = false">{{ t('common.cancel') }}</Button>
+          <Button variant="primary" danger :loading="busy" @click="clearData">{{ t('browser.sites.deleteData') }}</Button>
         </div>
       </template>
-      <Button v-else size="sm" variant="secondary" :disabled="busy" @click="confirmingDelete = true">{{ t('browser.sites.deleteData') }}</Button>
+      <Button v-else variant="secondary" :disabled="busy" @click="confirmingDelete = true">{{ t('browser.sites.deleteData') }}</Button>
     </template>
     <template v-else>
       <Input v-model="query" type="search" size="sm" :aria-label="t('browser.sites.search')" :placeholder="t('browser.sites.search')" />
@@ -134,7 +134,7 @@ onMounted(() => void refresh());
   </section>
 </template>
 
-<style scoped src="@moonshot-ai/app-components/settings-common.css"></style>
+<style scoped src="../../features/settings/settings-common.css"></style>
 
 <style scoped>
 .browser-sites { min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: var(--space-3); }

@@ -6,6 +6,7 @@ import {
   StorageErrors,
   type Storage,
   type StorageErrorFactory,
+  type StorageRevision,
 } from './storage';
 
 export class AppendLogCorruptedError extends StorageError {
@@ -34,6 +35,7 @@ export interface AppendLogTruncation {
 
 export interface AppendLogReadOptions {
   readonly onTruncate?: (truncation: AppendLogTruncation) => void;
+  readonly adoptRevision?: boolean;
 }
 
 export interface AppendLogWrite {
@@ -100,8 +102,20 @@ interface AppendRecovery {
   readonly externallyModifiedAtStart: boolean;
 }
 
+export interface AppendLogMemoryStats {
+  readonly pendingRecords: number;
+  readonly inFlightBytes: number;
+  readonly retryBytes: number;
+  readonly failedLogs: number;
+  readonly oldestFlushMs: number;
+  readonly flushErrors: number;
+  readonly maxFlushMs: number;
+  readonly maxInFlightBytes: number;
+}
+
 interface LogState {
   pending: unknown[];
+  flushStartedAt?: number;
   flushPromise: Promise<void> | undefined;
   flushScheduled: boolean;
   storageFailure: { readonly error: unknown } | undefined;
@@ -109,6 +123,7 @@ interface LogState {
   failureWarned: boolean;
   stuckWatch: NodeJS.Timeout | undefined;
   cutoverEpoch: number;
+  committedBeforeRewrite: number;
   readEpoch: number;
   appendedBytes: number;
   refCount: number;
@@ -116,6 +131,8 @@ interface LogState {
   ready: Promise<void>;
   retirement: Promise<void> | undefined;
   knownLength: number | undefined;
+  knownRevision?: StorageRevision['revision'];
+  writeGuard?: () => boolean;
   inFlightBytes: number;
   rewriteInFlight: number | undefined;
   guardWarned: boolean;
@@ -128,7 +145,10 @@ const STUCK_FLUSH_REPEAT_MS = 10 * 60_000;
 
 export class AppendLogStore {
   private readonly logs = new Map<string, LogState>();
-  private readonly writeGuards = new Map<string, () => boolean>();
+  private flushErrors = 0;
+  private maxFlushMs = 0;
+  private maxInFlightBytes = 0;
+  private readonly droppedOnClose = new Map<string, number>();
   private readonly listeners = new Set<ListenerEntry>();
   private readonly logger: Pick<LogImpl, 'warn'>;
   private readonly createStorageError: StorageErrorFactory;
@@ -162,6 +182,26 @@ export class AppendLogStore {
     if (this.disposed) return;
     this.disposed = true;
     this.listeners.clear();
+  }
+
+  memoryStats(): AppendLogMemoryStats {
+    const now = Date.now();
+    let pendingRecords = 0;
+    let inFlightBytes = 0;
+    let retryBytes = 0;
+    let failedLogs = 0;
+    let oldestFlushMs = 0;
+    for (const state of this.logs.values()) {
+      pendingRecords += state.pending.length - state.committedBeforeRewrite;
+      inFlightBytes += state.inFlightBytes + (state.rewriteInFlight ?? 0);
+      if (state.recovery && !state.inFlightBytes) retryBytes += state.recovery.encoded.byteLength;
+      if (state.storageFailure || state.recovery) failedLogs++;
+      if (state.flushStartedAt !== undefined) oldestFlushMs = Math.max(oldestFlushMs, now - state.flushStartedAt);
+    }
+    return {
+      pendingRecords, inFlightBytes, retryBytes, failedLogs, oldestFlushMs,
+      flushErrors: this.flushErrors, maxFlushMs: this.maxFlushMs, maxInFlightBytes: this.maxInFlightBytes,
+    };
   }
 
   private publish(write: AppendLogWrite): void {
@@ -198,10 +238,11 @@ export class AppendLogStore {
   async *read<R>(scope: string, key: string, options?: AppendLogReadOptions): AsyncIterable<R> {
     await this.flushLog(scope, key);
     const state = this.state(scope, key);
-    const lengthAtStart = this.diskLength(scope, key);
+    const adopt = state.writeGuard === undefined || options?.adoptRevision === true || state.knownLength === undefined;
+    const atStart = adopt ? this.diskState(scope, key) : undefined;
     const appendedAtStart = state.appendedBytes;
     const cutoverEpochAtStart = state.cutoverEpoch;
-    const readEpoch = ++state.readEpoch;
+    const readEpoch = adopt ? ++state.readEpoch : undefined;
     try {
       const onTruncate = options?.onTruncate;
       const textDecoder = new TextDecoder();
@@ -250,13 +291,14 @@ export class AppendLogStore {
         }
       }
     } finally {
-      const disk = this.diskLength(scope, key);
       if (
-        disk !== undefined &&
+        atStart !== undefined &&
+        !(state.guardWarned && state.pending.length > 0) &&
         state.cutoverEpoch === cutoverEpochAtStart &&
         readEpoch === state.readEpoch
       ) {
-        state.knownLength = (lengthAtStart ?? 0) + (state.appendedBytes - appendedAtStart);
+        state.knownLength = atStart.size + (state.appendedBytes - appendedAtStart);
+        if (state.appendedBytes === appendedAtStart) state.knownRevision = atStart.revision;
       }
     }
   }
@@ -287,19 +329,32 @@ export class AppendLogStore {
     const encoded = encodeBatch(records);
     const state = this.state(scope, key);
     state.cutoverEpoch++;
+    const guard = state.writeGuard;
     const prior = state.flushPromise ?? state.ready;
     const priorSettled = prior.then(
       () => undefined,
       () => undefined,
     );
     const rewrite = priorSettled.then(async () => {
+      if (guard !== undefined && (!guard() || this.modified(state, this.diskState(scope, key)))) {
+        const error = this.createStorageError(StorageErrors.codes.STORAGE_LOCKED, 'Write guard declined journal rewrite', {
+          details: { scope, key },
+        });
+        if (options?.onError === undefined) throw error;
+        options.onError(error);
+        return false;
+      }
       try {
         state.rewriteInFlight = encoded.length;
+        this.maxInFlightBytes = Math.max(this.maxInFlightBytes, encoded.length);
         await this.storage.write(scope, key, encoded, { atomic: true });
         state.rewriteInFlight = undefined;
         state.storageFailure = undefined;
         state.recovery = undefined;
+        state.committedBeforeRewrite = 0;
+        state.guardWarned = false;
         state.knownLength = encoded.length;
+        state.knownRevision = this.diskState(scope, key)?.revision;
         return true;
       } catch (error) {
         state.rewriteInFlight = undefined;
@@ -343,40 +398,62 @@ export class AppendLogStore {
 
   externallyModified(scope: string, key: string): boolean {
     const state = this.logs.get(logId(scope, key));
-    if (state?.recovery?.externallyModifiedAtStart === true) return true;
-    const known = state?.knownLength;
+    return state !== undefined && this.modified(state, this.diskState(scope, key));
+  }
+
+  unflushedCount(scopePrefix: string): number {
+    let total = 0;
+    for (const [id, state] of this.logs) {
+      if (fromLogId(id).scope.startsWith(scopePrefix)) total += state.pending.length;
+    }
+    for (const [scope, count] of this.droppedOnClose) {
+      if (scope.startsWith(scopePrefix)) total += count;
+    }
+    return total;
+  }
+
+  private modified(state: LogState, disk: StorageRevision | undefined): boolean {
+    if (state.recovery?.externallyModifiedAtStart === true) return true;
+    const known = state.knownLength;
     if (known === undefined) return false;
-    const disk = this.diskLength(scope, key);
-    if (disk === undefined) return false;
-    if (state?.rewriteInFlight !== undefined && disk === state.rewriteInFlight) return false;
-    const inFlight = state?.recovery?.encoded.length ?? state?.inFlightBytes ?? 0;
-    return disk < known || disk > known + inFlight;
+    if (disk === undefined) return state.writeGuard !== undefined;
+    if (state.rewriteInFlight === disk.size) return false;
+    const inFlight = state.recovery?.encoded.length ?? state.inFlightBytes;
+    if (disk.size < known || disk.size > known + inFlight) return true;
+    return inFlight === 0 && state.knownRevision !== undefined && disk.revision !== state.knownRevision;
   }
 
   bindWriteGuard(scope: string, key: string, guard: () => boolean): AppendLogDisposable {
-    const id = logId(scope, key);
-    this.writeGuards.set(id, guard);
+    const state = this.state(scope, key);
+    state.writeGuard = guard;
     return disposable(() => {
-      if (this.writeGuards.get(id) === guard) this.writeGuards.delete(id);
+      if (state.writeGuard === guard && !state.retired && state.pending.length === 0) {
+        delete state.writeGuard;
+      }
     });
   }
 
-  private writeAllowed(scope: string, key: string, state: LogState): boolean {
-    const guard = this.writeGuards.get(logId(scope, key));
+  private checkAppend(scope: string, key: string, state: LogState) {
+    const guard = state.writeGuard;
     if (guard === undefined || guard()) {
-      state.guardWarned = false;
-      return true;
+      const disk = this.diskState(scope, key);
+      const modified = this.modified(state, disk);
+      if (guard === undefined || !modified) {
+        state.guardWarned = false;
+        return { length: disk?.size, modified };
+      }
     }
     if (!state.guardWarned) {
       state.guardWarned = true;
       console.warn(`[append-log] ${scope}/${key}: write guard declined; keeping writes in memory`);
     }
-    return false;
+    return undefined;
   }
 
-  private diskLength(scope: string, key: string): number | undefined {
+  private diskState(scope: string, key: string): StorageRevision | undefined {
     try {
-      return this.storage.sizeSync(scope, key) ?? 0;
+      if (this.storage.revisionSync === undefined) return { size: this.storage.sizeSync(scope, key) ?? 0 };
+      return this.storage.revisionSync(scope, key) ?? { size: 0 };
     } catch {
       return undefined;
     }
@@ -396,6 +473,7 @@ export class AppendLogStore {
         failureWarned: false,
         stuckWatch: undefined,
         cutoverEpoch: 0,
+        committedBeforeRewrite: 0,
         readEpoch: 0,
         appendedBytes: 0,
         refCount: 0,
@@ -453,6 +531,9 @@ export class AppendLogStore {
       }
     } finally {
       const id = logId(scope, key);
+      if (state.pending.length > 0) {
+        this.droppedOnClose.set(scope, (this.droppedOnClose.get(scope) ?? 0) + state.pending.length);
+      }
       if (this.logs.get(id) === state) this.logs.delete(id);
     }
   }
@@ -474,6 +555,7 @@ export class AppendLogStore {
   private watchStuckFlush(scope: string, key: string, state: LogState, owned: Promise<void>): void {
     if (state.stuckWatch !== undefined) clearInterval(state.stuckWatch);
     const startedAt = Date.now();
+    state.flushStartedAt = startedAt;
     let lastWarnAt = 0;
     state.stuckWatch = setInterval(() => {
       if (state.flushPromise !== owned) {
@@ -511,16 +593,21 @@ export class AppendLogStore {
       const owned = owner();
       if (state.flushPromise === owned) {
         while (state.flushPromise === owned && state.pending.length > 0) {
-          if (!this.writeAllowed(scope, key, state)) break;
+          if (state.guardWarned) break;
           await this.drain(scope, key, state, wroteBox);
         }
       }
     } catch (error) {
+      this.flushErrors++;
       failure ??= { error };
     } finally {
       const owned = owner();
       if (state.flushPromise === owned) {
         state.flushPromise = undefined;
+        if (state.flushStartedAt !== undefined) {
+          this.maxFlushMs = Math.max(this.maxFlushMs, Date.now() - state.flushStartedAt);
+        }
+        state.flushStartedAt = undefined;
         if (state.stuckWatch !== undefined) {
           clearInterval(state.stuckWatch);
           state.stuckWatch = undefined;
@@ -540,13 +627,15 @@ export class AppendLogStore {
     const cutoverEpoch = state.cutoverEpoch;
     await state.ready;
     if (state.cutoverEpoch !== cutoverEpoch) return false;
-    if (state.pending.length > 0 && !this.writeAllowed(scope, key, state)) return false;
+    if (state.committedBeforeRewrite > 0) {
+      state.pending.splice(0, state.committedBeforeRewrite);
+      state.committedBeforeRewrite = 0;
+    }
     let wrote = false;
     while (state.pending.length > 0) {
       const recovery = state.recovery;
       const batch = recovery?.batch ?? state.pending.slice();
       const encoded = recovery?.encoded ?? encodeBatch(batch);
-      const baseLength = recovery?.baseLength ?? this.diskLength(scope, key);
       let offset = 0;
       if (recovery !== undefined) {
         try {
@@ -563,30 +652,33 @@ export class AppendLogStore {
         }
         if (state.cutoverEpoch !== cutoverEpoch) return wrote;
       }
-      const externallyModifiedAtStart =
-        recovery?.externallyModifiedAtStart ?? this.externallyModified(scope, key);
+      const start = this.checkAppend(scope, key, state);
+      if (start === undefined) return wrote;
+      const baseLength = recovery?.baseLength ?? start.length ?? (await this.storage.size(scope, key)) ?? 0;
+      if (state.cutoverEpoch !== cutoverEpoch) return wrote;
+      const externallyModifiedAtStart = recovery?.externallyModifiedAtStart ?? start.modified;
       try {
         state.inFlightBytes = encoded.length - offset;
+        this.maxInFlightBytes = Math.max(this.maxInFlightBytes, state.inFlightBytes);
         await this.storage.append(scope, key, encoded.subarray(offset), { durable: true });
         state.inFlightBytes = 0;
         state.recovery = undefined;
         wrote = true;
         if (state.knownLength !== undefined) state.knownLength += encoded.length;
+        if (!externallyModifiedAtStart && (state.readEpoch > 0 || state.knownLength !== undefined)) {
+          state.knownRevision = this.diskState(scope, key)?.revision;
+        }
         state.appendedBytes += encoded.length;
         if (wroteBox !== undefined) wroteBox.value = true;
       } catch (error) {
         state.inFlightBytes = 0;
-        if (baseLength === undefined) {
-          if (state.storageFailure === undefined) {
-            state.storageFailure = { error };
-            state.failureWarned = false;
-          }
-          throw state.storageFailure.error;
-        }
         state.recovery = { batch, encoded, baseLength, externallyModifiedAtStart };
         throw error;
       }
-      if (state.cutoverEpoch !== cutoverEpoch) return wrote;
+      if (state.cutoverEpoch !== cutoverEpoch) {
+        state.committedBeforeRewrite = batch.length;
+        return wrote;
+      }
       state.pending.splice(0, batch.length);
     }
     return wrote;

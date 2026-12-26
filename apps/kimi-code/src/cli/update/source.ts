@@ -3,7 +3,10 @@ import { realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 
+import { npmPackageDir } from '../../../scripts/postinstall/reach.mjs';
+
 import { getHostPackageRoot } from '#/cli/version';
+import { packageManagerCommand, type PackageManagerCommand } from '#/utils/process/package-manager';
 import { resolveCommandPath } from '#/utils/process/resolve-command';
 
 import { NPM_PACKAGE_NAME, type InstallSource } from './types';
@@ -68,17 +71,16 @@ function npmCommand(platform: NodeJS.Platform): string {
   return platform === 'win32' ? 'npm.cmd' : 'npm';
 }
 
-function npmGlobalPrefix(platform: NodeJS.Platform): Promise<string> {
-  const resolved = resolveCommandPath(npmCommand(platform));
+export function npmGlobalPrefix(platform: NodeJS.Platform, resolved = resolveCommandPath(npmCommand(platform))): Promise<string> {
   if (resolved === undefined) {
     return Promise.reject(new Error('npm was not found in PATH'));
   }
-  return execFileText(resolved, ['prefix', '-g']).then((text) => text.trim());
+  return execFileText(packageManagerCommand(resolved, ['prefix', '-g'], platform)).then((text) => text.trim());
 }
 
-function execFileText(command: string, args: readonly string[]): Promise<string> {
+function execFileText({ command, args, shell, cwd }: PackageManagerCommand): Promise<string> {
   return new Promise((resolveOutput, reject) => {
-    execFile(command, [...args], { encoding: 'utf-8' }, (error, stdout) => {
+    execFile(command, [...args], { encoding: 'utf-8', shell, cwd, windowsHide: true }, (error, stdout) => {
       if (error) {
         reject(error);
         return;
@@ -103,19 +105,6 @@ function normalizeResolvedPath(filePath: string, platform: NodeJS.Platform): str
   return platform === 'win32' ? resolvedPath.toLowerCase() : resolvedPath;
 }
 
-function candidateGlobalPackageDirs(
-  globalPrefix: string,
-  platform: NodeJS.Platform,
-): readonly string[] {
-  if (platform === 'win32') {
-    return [join(globalPrefix, 'node_modules', NPM_PACKAGE_NAME)];
-  }
-  return [
-    join(globalPrefix, 'lib', 'node_modules', NPM_PACKAGE_NAME),
-    join(globalPrefix, 'node_modules', NPM_PACKAGE_NAME),
-  ];
-}
-
 export function classifyInstallSource(
   packageRoot: string,
   globalPrefix: string,
@@ -124,7 +113,9 @@ export function classifyInstallSource(
   const normalizedPackageRoot = normalizePathForComparison(packageRoot, platform);
   if (normalizedPackageRoot === null) return 'unsupported';
 
-  for (const candidate of candidateGlobalPackageDirs(globalPrefix, platform)) {
+  const candidates = [npmPackageDir(globalPrefix, NPM_PACKAGE_NAME, platform)];
+  if (platform !== 'win32') candidates.push(join(globalPrefix, 'node_modules', NPM_PACKAGE_NAME));
+  for (const candidate of candidates) {
     if (normalizePathForComparison(candidate, platform) === normalizedPackageRoot) {
       return 'npm-global';
     }

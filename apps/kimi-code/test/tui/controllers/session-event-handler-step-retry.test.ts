@@ -34,6 +34,7 @@ function makeHost() {
       clearNotifyPanel: vi.fn(),
       markNotifyPanelEnded: vi.fn(),
       finalizeTurn: vi.fn(),
+      finalizeContinuation: vi.fn(),
       finalizeLiveTextBuffers: vi.fn(),
       completeToolResult: vi.fn(),
     },
@@ -120,7 +121,7 @@ describe('SessionEventHandler step retry state', () => {
       { type: 'turn.step.interrupted', turnId: 1, step: 1, reason: 'error' },
       'turn.step.interrupted',
     ],
-    [{ type: 'turn.ended', turnId: 1, reason: 'completed' }, 'turn.ended'],
+    [{ type: 'turn.ended', turnId: 1, reason: 'completed', continuation: 'none' }, 'turn.ended'],
     [
       { type: 'tool.result', turnId: 1, toolCallId: 'tc1', output: 'ok', isError: false },
       'tool.result',
@@ -183,6 +184,20 @@ describe('SessionEventHandler step retry state', () => {
     handler.clearStepRetryAttemptTimer();
     vi.advanceTimersByTime(10_000);
     expect(host.state.appState.stepRetry).toMatchObject({ phase: 'backoff' });
+  });
+
+  it.each([
+    ['idle', 0],
+    ['waiting', 1],
+  ] as const)('shows the wait after a tool result only during a turn (%s)', (streamingPhase, waits) => {
+    const { host } = makeHost();
+    host.state.appState.streamingPhase = streamingPhase;
+    const handler = new SessionEventHandler(host);
+    handler.handleEvent(
+      { type: 'tool.result', sessionId: 's1', agentId: 'main', turnId: 1, toolCallId: 'call_1', output: 'stopped', isError: true } as any,
+      vi.fn(),
+    );
+    expect(host.patchLivePane).toHaveBeenCalledTimes(waits);
   });
 
   it('records cache activity when a step completes without usage', () => {

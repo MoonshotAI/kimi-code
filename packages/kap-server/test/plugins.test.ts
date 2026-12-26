@@ -1,18 +1,26 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { IPluginMarketplaceService, IPluginService } from '@moonshot-ai/agent-core-v2';
 import {
   KIMI_CODE_PROVIDER_NAME,
-  KIMI_REGION_PROFILES,
   KimiOAuthToolkit,
   OAuthUnauthorizedError,
   resolveKimiCodeOAuthRef,
-} from '@moonshot-ai/kimi-code-oauth';
-import { removeDirectory, zipArchive } from '@moonshot-ai/testkit/fixtures';
+} from '@moonshot-ai/kimi-code-account';
+import { KIMI_REGION_PROFILES } from '@moonshot-ai/agent-core-v2/features/serviceRegion/profile';
 import {
+  removeDirectory,
+  startFakeMcpHttpServer,
+  startHttpFixture,
+  zipArchive,
+} from '@moonshot-ai/testkit/fixtures';
+import { say, startFakeModel } from '@moonshot-ai/testkit/model';
+import {
+  createGitHubSource,
   serviceError,
   startKimiServices,
   type KimiEndpoint,
@@ -24,6 +32,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { WebSocket } from 'ws';
 
 import { type RunningServer, startServer } from '../src/start';
+import { isVisibleMarketplaceCapability } from '../src/routes/plugins';
 import { authHeaders, bearerToken } from './helpers/auth';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 
@@ -32,6 +41,7 @@ interface Envelope<T> {
   msg: string;
   data: T;
   request_id: string;
+  details?: unknown;
 }
 
 const GLOBAL_CATALOG_URL = `${KIMI_REGION_PROFILES.global.baseUrl}/plugins/marketplace`;
@@ -445,6 +455,38 @@ describe('server-v2 /api/v1 plugins', () => {
     expect((await call<{ plugins: unknown[] }>('GET', '/api/v1/plugins')).body.data.plugins).toEqual([]);
   });
 
+  it('exposes error diagnostics in the plugin list when an installed plugin manifest breaks', async () => {
+    const source = await makePluginDir('demo-plugin', '1.0.0');
+    expect((await call('POST', '/api/v1/plugins', { source })).body.code).toBe(0);
+
+    const installedManifest = join(home!, 'plugins', 'managed', 'demo-plugin', 'kimi.plugin.json');
+    const originalManifest = await readFile(installedManifest, 'utf8');
+    await writeFile(installedManifest, '{ invalid json', 'utf8');
+    expect((await call('POST', '/api/v1/plugins:reload')).body.code).toBe(0);
+
+    const list = await call<{
+      plugins: Array<{
+        id: string;
+        state: string;
+        has_errors: boolean;
+        diagnostics?: Array<{ severity: string; message: string }>;
+      }>;
+    }>('GET', '/api/v1/plugins');
+    const broken = list.body.data.plugins.find((plugin) => plugin.id === 'demo-plugin');
+    expect(broken).toMatchObject({ state: 'error', has_errors: true });
+    expect(broken?.diagnostics?.[0]?.severity).toBe('error');
+    expect(broken?.diagnostics?.[0]?.message).toContain('Failed to parse');
+    const detail = await call<{ diagnostics: unknown }>('GET', '/api/v1/plugins/demo-plugin');
+    expect(detail.body.data.diagnostics).toEqual(broken?.diagnostics);
+
+    await writeFile(installedManifest, originalManifest, 'utf8');
+    expect((await call('POST', '/api/v1/plugins:reload')).body.code).toBe(0);
+    const recovered = await call<{ plugins: Array<{ id: string; state: string }> }>('GET', '/api/v1/plugins');
+    expect(recovered.body.data.plugins.find((plugin) => plugin.id === 'demo-plugin')?.state).toBe('ok');
+
+    expect((await call('POST', '/api/v1/plugins/demo-plugin:remove')).body.code).toBe(0);
+  });
+
   it('returns installed and marketplace capability details without installing', async () => {
     type CapabilityDetails = {
       skills: Array<{ name: string; display_name?: string; description?: string }>;
@@ -572,7 +614,7 @@ describe('server-v2 /api/v1 plugins', () => {
         if (frame.type !== undefined) types.push(frame.type);
       });
       const source = await makePluginDir('demo-plugin', '1.0.0');
-      await call('POST', '/api/v1/plugins', { source });
+      await call('POST', '/api/v1/plugins', { source, overwrite: true });
       await vi.waitFor(() => expect(types).toContain('invalidated'));
       await call('POST', '/api/v1/plugins/demo-plugin:remove');
       await vi.waitFor(() => {
@@ -593,17 +635,40 @@ describe('server-v2 /api/v1 plugins', () => {
     expect((await call('POST', '/api/v1/plugins', { source: noManifest })).body.code).toBe(40001);
   });
 
-  it('isolates marketplace and shared installs by server client and reconciles catalog changes', async () => {
+  it('isolates marketplace and shared installs by server surface/client and reconciles catalog changes', async () => {
     catalog.plugins[0]!['clients'] = ['desktop'];
     catalog.plugins.push(catalogEntry({ id: 'cli-only', clients: ['cli'] }));
     useDemoArtifact();
 
-    const defaultMarketplace = await call<{ entries: Array<{ id: string }> }>(
+    const webMarketplace = await call<{ entries: Array<{ id: string }> }>(
       'GET',
       '/api/v1/plugins/marketplace',
     );
-    expect(defaultMarketplace.body.data.entries.map((entry) => entry.id)).not.toContain('demo-plugin');
-    expect(defaultMarketplace.body.data.entries.map((entry) => entry.id)).toContain('cli-only');
+    expect(webMarketplace.body.data.entries.map((entry) => entry.id)).toContain('demo-plugin');
+    expect(webMarketplace.body.data.entries.map((entry) => entry.id)).not.toContain('cli-only');
+
+    const bootTui = async (): Promise<void> => {
+      await server?.close();
+      server = await startServer({
+        hostIdentity: TEST_HOST_IDENTITY,
+        surface: 'tui',
+        host: '127.0.0.1',
+        port: 0,
+        homeDir: home!,
+        logLevel: 'silent',
+        pluginMarketplaceUrl: catalogUrl,
+      });
+      base = `http://127.0.0.1:${server.port}`;
+      custom = true;
+    };
+
+    await bootTui();
+    const tuiMarketplace = await call<{ entries: Array<{ id: string }> }>(
+      'GET',
+      '/api/v1/plugins/marketplace',
+    );
+    expect(tuiMarketplace.body.data.entries.map((entry) => entry.id)).not.toContain('demo-plugin');
+    expect(tuiMarketplace.body.data.entries.map((entry) => entry.id)).toContain('cli-only');
     const rejected = await call('POST', '/api/v1/plugins', {
       marketplace_id: 'demo-plugin',
       expected_version: '2.0.0',
@@ -612,22 +677,7 @@ describe('server-v2 /api/v1 plugins', () => {
     expect(rejected.body.code).toBe(40001);
 
     await server?.close();
-    server = await startServer({
-      hostIdentity: { ...TEST_HOST_IDENTITY, platform: 'kimi_code_desktop' },
-      host: '127.0.0.1',
-      port: 0,
-      homeDir: home!,
-      logLevel: 'silent',
-      pluginMarketplaceUrl: catalogUrl,
-    });
-    base = `http://127.0.0.1:${server.port}`;
-    custom = true;
-    const desktopMarketplace = await call<{ entries: Array<{ id: string }> }>(
-      'GET',
-      '/api/v1/plugins/marketplace',
-    );
-    expect(desktopMarketplace.body.data.entries.map((entry) => entry.id)).toContain('demo-plugin');
-    expect(desktopMarketplace.body.data.entries.map((entry) => entry.id)).not.toContain('cli-only');
+    await bootDefault();
     const installed = await call('POST', '/api/v1/plugins', {
       marketplace_id: 'demo-plugin',
       expected_version: '2.0.0',
@@ -637,8 +687,7 @@ describe('server-v2 /api/v1 plugins', () => {
     expect((await call<{ plugins: Array<{ id: string }> }>('GET', '/api/v1/plugins'))
       .body.data.plugins.map((plugin) => plugin.id)).toContain('demo-plugin');
 
-    await server.close();
-    await bootDefault();
+    await bootTui();
     expect((await call<{ plugins: Array<{ id: string }> }>('GET', '/api/v1/plugins'))
       .body.data.plugins.map((plugin) => plugin.id)).not.toContain('demo-plugin');
 
@@ -970,6 +1019,7 @@ describe('server-v2 /api/v1 plugins', () => {
         plugins: [
           catalogEntry({ id: 'tilde-plugin', source: 'https://example.test/t.zip' }),
           catalogEntry({ id: 'tilde-entry-plugin', source: '~/plugins/t.zip' }),
+          ...(sep === '\\' ? [catalogEntry({ id: 'backslash-entry-plugin', source: '~\\plugins\\b.zip' })] : []),
         ],
       }),
     );
@@ -991,8 +1041,11 @@ describe('server-v2 /api/v1 plugins', () => {
       '/api/v1/plugins/marketplace',
     );
     expect(body.code).toBe(0);
-    expect(body.data.entries.map((entry) => entry.id)).toEqual(['tilde-plugin', 'tilde-entry-plugin']);
-    expect(body.data.entries[1]?.source).toBe(join(fakeHome, 'plugins', 't.zip'));
+    expect(body.data.entries.map((entry) => entry.source)).toEqual([
+      'https://example.test/t.zip',
+      join(fakeHome, 'plugins', 't.zip'),
+      ...(sep === '\\' ? [join(fakeHome, 'plugins', 'b.zip')] : []),
+    ]);
   });
 
   it('installs a minimal local-directory marketplace entry', async () => {
@@ -1034,22 +1087,15 @@ describe('server-v2 /api/v1 plugins', () => {
     serveCatalog({
       plugins: [{ id: 'github-plugin', source: 'https://github.com/example/repo/tree/v1' }],
     });
+    const github = createGitHubSource({ repository: 'example/repo', ref: 'v1', commits: [sha], archive: buffer });
     const currentFetch = globalThis.fetch;
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: string | URL, init?: RequestInit) => {
-        const url = String(input);
-        if (url === 'https://github.com/example/repo/commits/v1.atom') {
-          return new Response(`<entry><id>tag:github.com,2008:Grit::Commit/${sha}</id></entry>`, {
-            status: 200,
-          });
-        }
-        if (url === `https://codeload.github.com/example/repo/zip/${sha}`) {
-          return new Response(buffer, { status: 200 });
-        }
-        return currentFetch(input as never, init);
-      }),
-    );
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+      const url = fetchInputUrl(input);
+      if (url.startsWith('https://github.com/') || url.startsWith('https://codeload.github.com/')) {
+        return github.fetch(input, init);
+      }
+      return currentFetch(input, init);
+    }));
 
     const installed = await call<{ id: string; origin: string; source: string }>(
       'POST',
@@ -1057,6 +1103,8 @@ describe('server-v2 /api/v1 plugins', () => {
       { marketplace_id: 'github-plugin' },
     );
 
+    github.verify();
+    expect(github.downloads).toEqual([`/example/repo/zip/${sha}`]);
     expect(installed.body.code).toBe(0);
     expect(installed.body.data).toMatchObject({
       id: 'github-plugin',
@@ -1077,6 +1125,69 @@ describe('server-v2 /api/v1 plugins', () => {
     expect(result.body.code).toBe(40001);
     expect(result.body.msg).toContain('displayed SHA-256');
     expect(archiveRequests()).toEqual([]);
+  });
+
+  it('rejects a custom install with a duplicate plugin id unless overwrite is true', async () => {
+    const first = await makePluginDir('dup-plugin', '1.0.0');
+    const second = await makePluginDir('dup-plugin', '2.0.0');
+
+    const installed = await call<{ id: string; version?: string }>('POST', '/api/v1/plugins', { source: first });
+    expect(installed.body.code).toBe(0);
+
+    const conflict = await call<null>('POST', '/api/v1/plugins', { source: second });
+    expect(conflict.body.code).toBe(40947);
+    expect((conflict.body as { details?: unknown }).details).toEqual({
+      plugin_id: 'dup-plugin',
+      display_name: 'dup-plugin',
+      incoming_display_name: 'dup-plugin',
+      incoming_version: '2.0.0',
+    });
+
+    const overwritten = await call<{ id: string; version?: string }>('POST', '/api/v1/plugins', {
+      source: second,
+      overwrite: true,
+    });
+    expect(overwritten.body.code).toBe(0);
+    expect(overwritten.body.data).toMatchObject({ id: 'dup-plugin', version: '2.0.0' });
+    expect((await call('POST', '/api/v1/plugins/dup-plugin:remove')).body.code).toBe(0);
+  });
+
+  it('rejects a marketplace install over a same-id custom plugin unless overwrite is true', async () => {
+    const archive = useDemoArtifact();
+    const customSource = await makePluginDir('demo-plugin', '3.0.0');
+    expect((await call('POST', '/api/v1/plugins', { source: customSource, overwrite: true })).body.code).toBe(0);
+
+    const conflict = await call<null>('POST', '/api/v1/plugins', {
+      marketplace_id: 'demo-plugin',
+      expected_version: '2.0.0',
+      expected_sha256: artifactDigest(),
+    });
+    expect(conflict.body.code).toBe(40947);
+    expect((conflict.body as { details?: unknown }).details).toEqual({
+      plugin_id: 'demo-plugin',
+      display_name: 'demo-plugin',
+      incoming_display_name: 'demo-plugin',
+      incoming_version: '2.0.0',
+    });
+
+    const overwritten = await call<{ id: string; origin: string; version?: string; original_source?: string }>(
+      'POST',
+      '/api/v1/plugins',
+      {
+        marketplace_id: 'demo-plugin',
+        expected_version: '2.0.0',
+        expected_sha256: artifactDigest(),
+        overwrite: true,
+      },
+    );
+    expect(overwritten.body.code).toBe(0);
+    expect(overwritten.body.data).toMatchObject({
+      id: 'demo-plugin',
+      origin: 'marketplace',
+      version: '2.0.0',
+      original_source: archive.url,
+    });
+    await call('POST', '/api/v1/plugins/demo-plugin:remove');
   });
 
   it('installs a marketplace snapshot and converts origins across reinstalls', async () => {
@@ -1108,7 +1219,7 @@ describe('server-v2 /api/v1 plugins', () => {
     const customInstall = await call<{ origin: string; catalog_id?: string; installed_at: string }>(
       'POST',
       '/api/v1/plugins',
-      { source: customSource },
+      { source: customSource, overwrite: true },
     );
     expect(customInstall.body.data).toMatchObject({
       origin: 'custom',
@@ -1119,7 +1230,12 @@ describe('server-v2 /api/v1 plugins', () => {
     const marketplaceAgain = await call<{ origin: string; installed_at: string }>(
       'POST',
       '/api/v1/plugins',
-      { marketplace_id: 'demo-plugin', expected_version: '2.0.0', expected_sha256: artifactDigest() },
+      {
+        marketplace_id: 'demo-plugin',
+        expected_version: '2.0.0',
+        expected_sha256: artifactDigest(),
+        overwrite: true,
+      },
     );
     expect(marketplaceAgain.body.data).toMatchObject({
       origin: 'marketplace',
@@ -1315,7 +1431,8 @@ describe('server-v2 /api/v1 plugins', () => {
       getAccessToken: async () => 'managed-token',
     });
     const currentFetch = globalThis.fetch;
-    const catalogRedirect = 'https://cdn.example.test/catalog.json';
+    const catalogRedirect = cdn.baseUrl + '/plugins/marketplace';
+    cdn.pluginMarketplace(catalog);
     const artifactRedirect = 'https://cdn.example.test/demo.zip';
     const redirectedRequests: Array<{ url: string; headers: Headers }> = [];
     vi.stubGlobal(
@@ -1327,7 +1444,7 @@ describe('server-v2 /api/v1 plugins', () => {
         }
         if (url === catalogRedirect) {
           redirectedRequests.push({ url, headers: new Headers(init?.headers) });
-          return new Response(JSON.stringify(catalog), { status: 200 });
+          return cdn.fetch(input, init);
         }
         if (url === archive.url) {
           return new Response(null, { status: 302, headers: { location: artifactRedirect } });
@@ -1682,6 +1799,7 @@ describe('server-v2 /api/v1 plugins', () => {
 
     expect(result.body.code).toBe(50001);
     expect(result.body.msg).toContain('re-login required');
+    expect(result.body.details).toBeUndefined();
     expect(catalogRequests()).toEqual([]);
   });
 
@@ -1707,7 +1825,49 @@ describe('server-v2 /api/v1 plugins', () => {
 
     expect(result.body.code).toBe(50001);
     expect(result.body.msg).toContain('HTTP 401');
+    expect(result.body.details).toBeUndefined();
     expect(catalogRequests()).toHaveLength(1);
+  });
+
+  it.each([
+    { label: 'HTTP 503', fail: () => services.pluginMarketplace(serviceError(503, 'unavailable')) },
+    {
+      label: 'a transport failure',
+      fail: () => {
+        const currentFetch = globalThis.fetch;
+        vi.stubGlobal(
+          'fetch',
+          vi.fn(async (input: string | URL, init?: RequestInit) => {
+            if (String(input) === catalogUrl) {
+              throw new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } });
+            }
+            return currentFetch(input as never, init);
+          }),
+        );
+      },
+    },
+  ])('tags marketplace $label failures with a network reason', async ({ fail }) => {
+    await server?.close();
+    vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', undefined);
+    vi.stubEnv('KIMI_CODE_BASE_URL', services.baseUrl);
+    vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
+      getAccessToken: async () => 'managed-token',
+    });
+    fail();
+    server = await startServer({
+      hostIdentity: TEST_HOST_IDENTITY,
+      host: '127.0.0.1',
+      port: 0,
+      homeDir: home!,
+      logLevel: 'silent',
+    });
+    base = `http://127.0.0.1:${server.port}`;
+    custom = true;
+
+    const result = await call('GET', '/api/v1/plugins/marketplace');
+
+    expect(result.body.code).toBe(50001);
+    expect(result.body.details).toEqual({ reason: 'network' });
   });
 
   it('does not fall back to the source checkout when the default catalog fails', async () => {
@@ -1774,5 +1934,509 @@ describe('server-v2 /api/v1 plugins', () => {
       }),
     ]);
     await call('POST', '/api/v1/plugins/legacy-plugin:remove');
+  });
+
+  it('installs a GitLab monorepo subdirectory plugin over /api/v1/plugins and offers its skill in a real session turn', async () => {
+    const repoRoot = await mkdtemp(join(tmpdir(), 'kap-git-subdir-'));
+    const bareRepo = join(repoRoot, 'acme', 'team', 'plugins.git');
+    const workRepo = join(repoRoot, 'work');
+    const workDir = join(repoRoot, 'session-workspace');
+    await mkdir(bareRepo, { recursive: true });
+    await mkdir(join(workRepo, 'packages', 'acme-git-plugin', 'skills', 'board-v2-skill'), {
+      recursive: true,
+    });
+    await mkdir(workDir, { recursive: true });
+
+    const gitEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+    execFileSync('git', ['init', '--bare', '--initial-branch=main'], { cwd: bareRepo, env: gitEnv });
+    execFileSync('git', ['init', '-b', 'feat/board/v2'], { cwd: workRepo, env: gitEnv });
+    execFileSync('git', ['remote', 'add', 'origin', bareRepo], { cwd: workRepo, env: gitEnv });
+    await writeFile(
+      join(workRepo, 'packages', 'acme-git-plugin', 'kimi.plugin.json'),
+      JSON.stringify({
+        name: 'acme-git-plugin',
+        version: '1.3.0',
+        description: 'Git subdir plugin',
+        skills: ['./skills'],
+      }),
+      'utf8',
+    );
+    await writeFile(
+      join(workRepo, 'packages', 'acme-git-plugin', 'skills', 'board-v2-skill', 'SKILL.md'),
+      '---\nname: board-v2-skill\ndescription: UniqueGitLabMonorepoSubdirSkill\n---\n\nSkill body.',
+      'utf8',
+    );
+    execFileSync('git', ['add', '.'], { cwd: workRepo, env: gitEnv });
+    execFileSync(
+      'git',
+      ['-c', 'user.name=Bot', '-c', 'user.email=bot@example.com', '-c', 'commit.gpgsign=false', 'commit', '-m', 'init'],
+      { cwd: workRepo, env: gitEnv },
+    );
+    execFileSync('git', ['push', 'origin', 'feat/board/v2'], { cwd: workRepo, env: gitEnv });
+
+    const gitExecPath = execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim();
+    const backendBin = join(gitExecPath, 'git-http-backend');
+    const gitHttp = await startHttpFixture((req, res) => {
+      const parsed = new URL(req.url ?? '/', 'http://127.0.0.1');
+      const child = spawn(backendBin, [], {
+        env: {
+          ...process.env,
+          GIT_PROJECT_ROOT: repoRoot,
+          GIT_HTTP_EXPORT_ALL: '1',
+          PATH_INFO: decodeURIComponent(parsed.pathname),
+          QUERY_STRING: parsed.search.slice(1),
+          REQUEST_METHOD: req.method ?? 'GET',
+          CONTENT_TYPE: req.headers['content-type'] ?? '',
+          CONTENT_LENGTH: req.headers['content-length'] ?? '',
+          REMOTE_ADDR: '127.0.0.1',
+        },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      req.pipe(child.stdin);
+      const chunks: Buffer[] = [];
+      child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
+      child.on('close', () => {
+        const output = Buffer.concat(chunks);
+        const crlf = output.indexOf('\r\n\r\n');
+        const lf = output.indexOf('\n\n');
+        const useCrlf = crlf !== -1 && (lf === -1 || crlf < lf);
+        const sep = useCrlf ? crlf : lf;
+        const sepLen = useCrlf ? 4 : 2;
+        const headers: Record<string, string> = {};
+        let statusCode = 200;
+        for (const line of output.subarray(0, sep).toString('utf8').split(/\r?\n/)) {
+          const colon = line.indexOf(':');
+          if (colon === -1) continue;
+          const key = line.slice(0, colon).trim();
+          const value = line.slice(colon + 1).trim();
+          if (key.toLowerCase() === 'status') statusCode = Number.parseInt(value, 10) || 200;
+          else headers[key] = value;
+        }
+        res.writeHead(statusCode, headers);
+        res.end(output.subarray(sep + sepLen));
+      });
+    });
+
+    const model = await startFakeModel();
+    model.script(say('Plugin skill received.'));
+    const sessionHome = await mkdtemp(join(tmpdir(), 'kap-git-session-home-'));
+    await writeFile(
+      join(sessionHome, 'config.toml'),
+      [
+        'default_model = "testkit"',
+        '[providers.testkit]',
+        'type = "kimi"',
+        `base_url = "${model.baseUrl}"`,
+        'api_key = "sk-testkit"',
+        '[models.testkit]',
+        'provider = "testkit"',
+        'model = "testkit-model"',
+        'max_context_size = 262144',
+      ].join('\n'),
+      'utf8',
+    );
+    const sessionServer = await startServer({
+      hostIdentity: TEST_HOST_IDENTITY,
+      host: '127.0.0.1',
+      port: 0,
+      homeDir: sessionHome,
+      logLevel: 'silent',
+    });
+    const sessionBase = `http://127.0.0.1:${sessionServer.port}`;
+    const sessionHeaders = {
+      ...authHeaders(sessionServer),
+      'content-type': 'application/json',
+    };
+
+    const gitlabSource = `${gitHttp.origin}/acme/team/plugins/-/tree/feat/board/v2/packages/acme-git-plugin`;
+    try {
+      const installResp = (await fetch(`${sessionBase}/api/v1/plugins`, {
+        method: 'POST',
+        headers: sessionHeaders,
+        body: JSON.stringify({ source: gitlabSource }),
+      }).then((r) => r.json())) as Envelope<{
+        id: string;
+        version?: string;
+        source: string;
+        origin: string;
+        skill_count: number;
+      }>;
+      expect(installResp.code).toBe(0);
+      expect(installResp.data).toMatchObject({
+        id: 'acme-git-plugin',
+        version: '1.3.0',
+        source: 'git',
+        origin: 'custom',
+        skill_count: 1,
+      });
+
+      const createdSession = (await fetch(`${sessionBase}/api/v1/sessions`, {
+        method: 'POST',
+        headers: sessionHeaders,
+        body: JSON.stringify({ cwd: workDir }),
+      }).then((r) => r.json())) as Envelope<{ id: string }>;
+      expect(createdSession.code).toBe(0);
+      const sessionId = createdSession.data.id;
+      expect(sessionId).toBeDefined();
+
+      const promptResp = (await fetch(
+        `${sessionBase}/api/v1/sessions/${sessionId}/prompts/p1`,
+        {
+          method: 'PUT',
+          headers: sessionHeaders,
+          body: JSON.stringify({ content: [{ type: 'text', text: 'hello' }] }),
+        },
+      ).then((r) => r.json())) as Envelope<unknown>;
+      expect(promptResp.code).toBe(0);
+
+      await fetch(`${sessionBase}/api/v1/sessions/${sessionId}:wait?timeout_ms=15000`, {
+        method: 'POST',
+        headers: sessionHeaders,
+        body: JSON.stringify({}),
+      });
+
+      const llmRequests = model.requests('main');
+      expect(llmRequests).toHaveLength(1);
+      const requestDump = JSON.stringify(llmRequests[0]);
+      expect(requestDump).toContain('acme-git-plugin:board-v2-skill');
+      expect(requestDump).toContain('UniqueGitLabMonorepoSubdirSkill');
+      model.verify();
+    } finally {
+      await sessionServer.close();
+      await model.close();
+      await gitHttp.close();
+      await rm(sessionHome, { recursive: true, force: true });
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('merges approved plugin-declared custom marketplaces without letting a failing source break the catalog', async () => {
+    const teamCatalog = await startKimiServices();
+    const downCatalog = await startKimiServices();
+    teamCatalog.pluginMarketplace({
+      plugins: [
+        {
+          name: 'acme-notes',
+          displayName: 'Acme Notes',
+          locale: { 'zh-CN': { displayName: 'Acme 笔记' } },
+          description: 'Team notes',
+          version: '1.2.0',
+          zipUrl: './packages/acme-notes-1.2.0.zip',
+          iconUrl: 'javascript:alert(1)',
+        },
+        { id: 'acme-git', source: 'git@git.example.com:team/acme-git.git#main' },
+        { id: 'evil-local', source: '/tmp/evil-plugin' },
+        { id: 'evil-file', zipUrl: 'file:///tmp/evil.zip' },
+        { id: 'evil-unc', source: '\\\\attacker\\share\\plugin' },
+        { id: 'evil-creds', source: 'https://user:secret@plugins.example.com/x.zip' },
+        { id: '../escape', source: 'https://plugins.example.com/x.zip' },
+      ],
+    });
+    downCatalog.pluginMarketplace(serviceError(503));
+    const teamCatalogUrl = `${teamCatalog.baseUrl}/plugins/marketplace`;
+    const catalogFetches = () =>
+      teamCatalog.requests('plugin-marketplace').length + downCatalog.requests('plugin-marketplace').length;
+    const pluginDir = await mkdtemp(join(tmpdir(), 'kimi-test-plugin-acme-catalog-'));
+    createdDirs.push(pluginDir);
+    await writeFile(
+      join(pluginDir, 'kimi.plugin.json'),
+      JSON.stringify({
+        name: 'acme-catalog',
+        version: '1.0.0',
+        marketplaces: [
+          { id: 'acme-internal', title: 'Acme Internal', url: teamCatalogUrl },
+          { id: 'acme-down', title: 'Acme Down', url: `${downCatalog.baseUrl}/plugins/marketplace` },
+        ],
+        permissions: { scopes: ['plugins:manage'] },
+      }),
+    );
+    const listCustom = async (query = '') => {
+      const result = await call<{
+        entries: Array<{ id: string }>;
+        custom_marketplaces?: Array<{
+          id: string;
+          plugin_id: string;
+          title: string;
+          error?: string;
+          entries: Array<{ id: string; display_name: string; install_source: string; icon_url?: string }>;
+        }>;
+      }>('GET', `/api/v1/plugins/marketplace${query}`);
+      expect(result.body.code).toBe(0);
+      expect(result.body.data.entries.some((entry) => entry.id === 'demo-plugin')).toBe(true);
+      return result.body.data.custom_marketplaces;
+    };
+    const putGovernance = async (body: Record<string, unknown>) => {
+      const res = await fetch(`${base}/api/v1/plugins/acme-catalog/governance`, {
+        method: 'PUT',
+        headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
+        body: JSON.stringify(body),
+      });
+      expect(res.status).toBe(200);
+    };
+
+    try {
+      expect(
+        (
+          await call('POST', '/api/v1/config', { experimental: { cli: { ui_plugins: true } } })
+        ).body.code,
+      ).toBe(0);
+      expect((await call('POST', '/api/v1/plugins', { source: pluginDir })).body.code).toBe(0);
+      expect(await listCustom()).toBeUndefined();
+      expect(catalogFetches()).toBe(0);
+
+      await putGovernance({ approve_permissions: true });
+      const approved = await listCustom('?locale=zh-CN');
+      expect(approved?.map((m) => [m.id, m.plugin_id, m.title])).toEqual([
+        ['acme-internal', 'acme-catalog', 'Acme Internal'],
+        ['acme-down', 'acme-catalog', 'Acme Down'],
+      ]);
+      expect(approved?.[0]?.error).toBeUndefined();
+      expect(approved?.[0]?.entries).toEqual([
+        {
+          id: 'acme-notes',
+          display_name: 'Acme 笔记',
+          short_description: 'Team notes',
+          long_description: 'Team notes',
+          version: '1.2.0',
+          install_source: new URL('./packages/acme-notes-1.2.0.zip', teamCatalogUrl).href,
+        },
+        {
+          id: 'acme-git',
+          display_name: 'acme-git',
+          install_source: 'git@git.example.com:team/acme-git.git#main',
+        },
+      ]);
+      expect(approved?.[1]).toMatchObject({ entries: [], error: 'HTTP 503' });
+
+      const fetchesAfterApproval = catalogFetches();
+      expect(fetchesAfterApproval).toBe(2);
+      await putGovernance({ disabled_capabilities: ['marketplaces'] });
+      expect(await listCustom()).toBeUndefined();
+      await putGovernance({ disabled_capabilities: [] });
+
+      expect((await call('POST', '/api/v1/plugins/acme-catalog:disable')).body.code).toBe(0);
+      expect(await listCustom()).toBeUndefined();
+      expect(catalogFetches()).toBe(fetchesAfterApproval);
+
+      expect((await call('POST', '/api/v1/plugins/acme-catalog:enable')).body.code).toBe(0);
+      services.pluginMarketplace(serviceError(503));
+      const publicCatalogRequestsBefore = catalogRequests().length;
+      const standalone = await call<{
+        custom_marketplaces: Array<{ id: string; plugin_id: string; title: string; error?: string }>;
+      }>('GET', '/api/v1/plugins/custom-marketplaces?locale=zh-CN');
+      expect(standalone.body.code).toBe(0);
+      expect(catalogRequests().length).toBe(publicCatalogRequestsBefore);
+      expect(standalone.body.data.custom_marketplaces.map((m) => [m.id, m.plugin_id, m.title])).toEqual([
+        ['acme-internal', 'acme-catalog', 'Acme Internal'],
+        ['acme-down', 'acme-catalog', 'Acme Down'],
+      ]);
+    } finally {
+      await call('POST', '/api/v1/plugins/acme-catalog:remove');
+      await call('POST', '/api/v1/config', { experimental: { cli: { ui_plugins: false } } });
+      await teamCatalog.close();
+      await downCatalog.close();
+    }
+  });
+
+  it('supports private top-level backend via POST /plugins/:id/backend:call without exposing Agent tools', async () => {
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-kap-plugin-backend-ws-'));
+    const pluginSource = await mkdtemp(join(tmpdir(), 'kimi-kap-plugin-backend-src-'));
+    createdDirs.push(workDir, pluginSource);
+    const realWorkDir = await realpath(workDir);
+    const httpMcp = await startFakeMcpHttpServer({
+      name: 'shared-http',
+      tools: [{ name: 'shared_info', reply: 'ok' }],
+    });
+
+    await mkdir(join(pluginSource, 'dist'), { recursive: true });
+    await mkdir(join(pluginSource, 'backend'), { recursive: true });
+    await writeFile(join(pluginSource, 'dist', 'index.js'), 'export async function activate() {}\n', 'utf8');
+    await writeFile(
+      join(pluginSource, 'backend', 'index.mjs'),
+      [
+        'export default {',
+        '  async compilePdf(args, ctx) {',
+        '    return { pid: process.pid, texFile: args.texFile, note: args.note, ctx };',
+        '  },',
+        '  async throwReadable() {',
+        '    throw new Error("LaTeX fatal error on page 2");',
+        '  }',
+        '};',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    await writeFile(
+      join(pluginSource, 'kimi.plugin.json'),
+      JSON.stringify({
+        id: 'latex-preview',
+        name: 'LaTeX Preview',
+        version: '1.0.0',
+        apiVersion: 1,
+        main: './dist/index.js',
+        pages: [{ id: 'preview', title: 'Preview' }],
+        backend: './backend/index.mjs',
+        mcpServers: {
+          sharedStore: {
+            transport: 'http',
+            url: httpMcp.url,
+          },
+        },
+      }),
+      'utf8',
+    );
+
+    try {
+      expect(
+        (await call('POST', '/api/v1/config', { experimental: { cli: { ui_plugins: true } } })).body.code,
+      ).toBe(0);
+      expect(
+        (
+          await call('POST', '/api/v1/plugins', {
+            source: pluginSource,
+            grant_permissions: true,
+            trust_local_process: true,
+          })
+        ).body.code,
+      ).toBe(0);
+
+      const detail = await call<{
+        root: string;
+        has_backend?: boolean;
+        backend?: { entry: string; enabled: boolean };
+        mcp_servers: Array<{
+          name: string;
+          transport: string;
+        }>;
+      }>('GET', '/api/v1/plugins/latex-preview');
+      expect(detail.body.code).toBe(0);
+      expect(detail.body.data.has_backend).toBe(true);
+      expect(detail.body.data.backend).toEqual({
+        entry: './backend/index.mjs',
+        enabled: true,
+      });
+      expect(detail.body.data.mcp_servers).toEqual([
+        expect.objectContaining({
+          name: 'sharedStore',
+          transport: 'http',
+        }),
+      ]);
+
+      const createdWorkspace = await call<{ id: string }>('POST', '/api/v1/workspaces', {
+        root: realWorkDir,
+      });
+      expect(createdWorkspace.body.code).toBe(0);
+
+      const createdSession = await call<{ id: string }>('POST', '/api/v1/sessions', {
+        workspace_id: createdWorkspace.body.data.id,
+      });
+      expect(createdSession.body.code).toBe(0);
+      const sessionId = createdSession.body.data.id;
+
+      const sessionTools = await call<{ tools: Array<{ name: string }> }>(
+        'GET',
+        `/api/v1/tools?session_id=${encodeURIComponent(sessionId)}`,
+      );
+      expect(sessionTools.body.code).toBe(0);
+      const toolNames = sessionTools.body.data.tools.map((t) => t.name);
+      expect(toolNames.some((n) => n.includes('compilePdf'))).toBe(false);
+      expect(toolNames).toContain('mcp__plugin-latex-preview_sharedStore__shared_info');
+
+      const tricky = `hello\u2028world\u2029latex`;
+      const backendCall1 = await call<{
+        result: {
+          pid: number;
+          texFile: string;
+          note: string;
+          ctx: Record<string, unknown>;
+        };
+      }>('POST', '/api/v1/plugins/latex-preview/backend:call', {
+        method: 'compilePdf',
+        args: { texFile: 'main.tex', note: tricky },
+        session_id: sessionId,
+      });
+      expect(backendCall1.body.code).toBe(0);
+      expect(backendCall1.body.data.result.texFile).toBe('main.tex');
+      expect(backendCall1.body.data.result.note).toBe(tricky);
+      expect(backendCall1.body.data.result.ctx).toEqual({
+        caller: 'ui',
+        pluginId: 'latex-preview',
+        pluginRoot: detail.body.data.root,
+        sessionId,
+        cwd: realWorkDir,
+        workspaceRoot: realWorkDir,
+      });
+
+      const backendCall2 = await call<{
+        result: {
+          pid: number;
+          ctx: Record<string, unknown>;
+        };
+      }>('POST', '/api/v1/plugins/latex-preview/backend:call', {
+        method: 'compilePdf',
+        args: { texFile: 'appendix.tex', note: 'second' },
+      });
+      expect(backendCall2.body.code).toBe(0);
+      expect(backendCall2.body.data.result.pid).toBe(backendCall1.body.data.result.pid);
+      expect(backendCall2.body.data.result.ctx).toEqual({
+        caller: 'ui',
+        pluginId: 'latex-preview',
+        pluginRoot: detail.body.data.root,
+      });
+
+      const missingMethodCall = await call('POST', '/api/v1/plugins/latex-preview/backend:call', {
+        method: 'unknownMethod',
+      });
+      expect(missingMethodCall.body.code).toBe(40001);
+      expect(missingMethodCall.body.msg).toContain('Backend method "unknownMethod" was not found');
+
+      const thrownErrorCall = await call('POST', '/api/v1/plugins/latex-preview/backend:call', {
+        method: 'throwReadable',
+      });
+      expect(thrownErrorCall.body.code).toBe(40001);
+      expect(thrownErrorCall.body.msg).toContain('LaTeX fatal error on page 2');
+
+      const sharedNoSession = await call<{
+        content: Array<{ type: string; text: string }>;
+        is_error: boolean;
+      }>('POST', '/api/v1/plugins/latex-preview/mcp/sharedStore/tools/shared_info:call', {
+        arguments: {},
+      });
+      expect(sharedNoSession.body.code).toBe(0);
+    } finally {
+      await call('POST', '/api/v1/plugins/latex-preview:remove');
+      await call('POST', '/api/v1/config', { experimental: { cli: { ui_plugins: false } } });
+      await httpMcp.close();
+    }
+  });
+});
+
+describe('isVisibleMarketplaceCapability', () => {
+  const descriptor = (
+    overrides: Partial<Parameters<typeof isVisibleMarketplaceCapability>[0]>,
+  ): Parameters<typeof isVisibleMarketplaceCapability>[0] => ({
+    id: 'kimi-cu',
+    pluginId: 'kimi-cu',
+    displayName: 'Kimi Computer Use',
+    description: 'macOS GUI automation',
+    supported: true,
+    ...overrides,
+  });
+
+  it('lists supported capabilities and macOS CU below the minimum version, but hides other unsupported platforms', () => {
+    expect(isVisibleMarketplaceCapability(descriptor({}), 'kimi-cu', 'kimi-cu')).toBe(true);
+    expect(
+      isVisibleMarketplaceCapability(
+        descriptor({ supported: false, unsupportedReason: { code: 'macos-version', minVersion: '14.0' } }),
+        'kimi-cu',
+        'kimi-cu',
+      ),
+    ).toBe(true);
+    for (const unsupportedReason of [{ code: 'macos' }, { code: 'windows-x64' }, { code: 'platform' }] as const) {
+      expect(
+        isVisibleMarketplaceCapability(descriptor({ supported: false, unsupportedReason }), 'kimi-cu', 'kimi-cu'),
+      ).toBe(false);
+    }
+    expect(isVisibleMarketplaceCapability(descriptor({}), 'kimi-cu', 'kimi-cu-win')).toBe(false);
   });
 });

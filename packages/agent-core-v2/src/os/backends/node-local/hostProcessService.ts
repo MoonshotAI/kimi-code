@@ -1,10 +1,19 @@
-import { spawn as nodeSpawn, spawnSync, type ChildProcess, type SpawnOptions } from 'node:child_process';
-import { stat } from 'node:fs/promises';
-import type { Readable, Writable } from 'node:stream';
+import { randomUUID } from 'node:crypto';
+import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
+import { mkdir, open, stat } from 'node:fs/promises';
+import { dirname, isAbsolute } from 'node:path';
+import { Readable, type Writable } from 'node:stream';
 
 import spawn from 'cross-spawn';
 
 import { BufferedReadable } from '#/_base/execEnv/bufferedReadable';
+import {
+  killProcessTree,
+  killProcessTreeSync,
+  SHELL_ID_ENV,
+  signalLeftoverGroup,
+} from '#/os/backends/node-local/processTree';
+import type { ProcessTree, WindowsShell } from '#/os/interface/processTree';
 
 import {
   HostProcessError,
@@ -15,14 +24,20 @@ import {
 } from '#/os/interface/hostProcess';
 
 const isWindows: boolean = process.platform === 'win32';
-const TASKKILL_TIMEOUT_MS = 5_000;
+const WINDOWS_BINARY_EXTENSION = /\.(?:com|exe)$/i;
+const WINDOWS_POSIX_SHELL = /(?:^|[\\/])(?:ba)?sh(?:\.exe)?$/i;
 
-function buildSpawnOptions(options: HostProcessOptions): SpawnOptions {
+function usesCrossSpawn(command: string, options: HostProcessOptions): boolean {
+  if (!isWindows || options.shell !== undefined) return false;
+  return !(isAbsolute(command) && WINDOWS_BINARY_EXTENSION.test(command));
+}
+
+function buildSpawnOptions(options: HostProcessOptions, outputFd?: number): SpawnOptions {
   const detached = options.detached ?? !isWindows;
   const spawnOptions: SpawnOptions = {
     cwd: options.cwd,
     env: buildEnv(options.env),
-    stdio: options.mergeStderr ? ['pipe', 'pipe', 'pipe'] : ['pipe', 'pipe', 'pipe'],
+    stdio: outputFd !== undefined ? ['pipe', outputFd, outputFd] : ['pipe', 'pipe', 'pipe'],
     detached,
     windowsHide: options.windowsHide ?? true,
     timeout: options.timeout,
@@ -42,7 +57,12 @@ function buildEnv(overrides: Record<string, string> | undefined): Record<string,
   return { ...(process.env as Record<string, string>), ...overrides };
 }
 
-function waitForSpawn(child: ChildProcess, mergeStderr: boolean): Promise<IHostProcess> {
+function waitForSpawn(
+  child: ChildProcess,
+  mergeStderr: boolean,
+  shell: WindowsShell | undefined,
+  outputFile?: string,
+): Promise<IHostProcess> {
   return new Promise((resolve, reject) => {
     const streams = [child.stdin, child.stdout, child.stderr].filter(
       (stream): stream is Readable | Writable => stream !== null,
@@ -65,7 +85,7 @@ function waitForSpawn(child: ChildProcess, mergeStderr: boolean): Promise<IHostP
     const onSpawn = (): void => {
       try {
         if (streamError !== undefined) throw streamError;
-        const proc = new HostProcess(child, mergeStderr);
+        const proc = new HostProcess(child, mergeStderr, outputFile, shell);
         child.off('error', onError);
         for (const release of releaseStreams) release();
         resolve(proc);
@@ -108,20 +128,27 @@ class HostProcess implements IHostProcess {
   readonly stdout: Readable;
   readonly stderr: Readable;
   readonly pid: number;
+  readonly outputFile: string | undefined;
+  readonly processTree: ProcessTree | undefined;
 
   private readonly _child: ChildProcess;
   private _exitCode: number | null = null;
   private readonly _exitPromise: Promise<number>;
   private _disposed = false;
 
-  constructor(child: ChildProcess, mergeStderr: boolean) {
-    if (child.stdin === null || child.stdout === null) {
+  constructor(
+    child: ChildProcess,
+    mergeStderr: boolean,
+    outputFile?: string,
+    shell?: WindowsShell,
+  ) {
+    if (child.stdin === null || (outputFile === undefined && child.stdout === null)) {
       throw new HostProcessError(
         HostProcessErrorCode.SpawnFailed,
         'Process must be created with stdin/stdout pipes.',
       );
     }
-    if (!mergeStderr && child.stderr === null) {
+    if (outputFile === undefined && !mergeStderr && child.stderr === null) {
       throw new HostProcessError(
         HostProcessErrorCode.SpawnFailed,
         'Process must be created with stderr pipe unless mergeStderr is set.',
@@ -130,11 +157,17 @@ class HostProcess implements IHostProcess {
 
     this._child = child;
     this.stdin = child.stdin;
-    this.stdout = new BufferedReadable(child.stdout);
+    this.stdout = child.stdout === null ? Readable.from([]) : new BufferedReadable(child.stdout);
     this.stderr = mergeStderr
       ? this.stdout
-      : new BufferedReadable(child.stderr as Readable);
+      : child.stderr === null
+        ? Readable.from([])
+        : new BufferedReadable(child.stderr);
     this.pid = child.pid ?? -1;
+    this.outputFile = outputFile;
+    this.processTree = this.pid <= 0
+      ? undefined
+      : { pid: this.pid, parentPid: process.pid, startedAtMs: Date.now() - 1_000, ...(shell === undefined ? {} : { shell }) };
 
     this._exitPromise = new Promise<number>((resolve, reject) => {
       child.on('exit', (code: number | null) => {
@@ -161,33 +194,7 @@ class HostProcess implements IHostProcess {
     }
 
     if (isWindows) {
-      if (this._exitCode !== null) return;
-      const taskkillArgs = ['/T', '/F', '/PID', String(this.pid)];
-      const killer = nodeSpawn('taskkill', taskkillArgs, {
-        stdio: 'ignore',
-        windowsHide: true,
-      });
-      let timeout: ReturnType<typeof setTimeout> | undefined;
-      const exited = await Promise.race([
-        new Promise<true>((resolve) => {
-          const done = (): void => {
-            resolve(true);
-          };
-          killer.once('error', done);
-          killer.once('close', done);
-        }),
-        new Promise<false>((resolve) => {
-          timeout = setTimeout(() => {
-            resolve(false);
-          }, TASKKILL_TIMEOUT_MS);
-          timeout.unref?.();
-        }),
-      ]);
-      clearTimeout(timeout);
-      if (!exited) {
-        killer.unref();
-        killer.kill();
-      }
+      if (this._exitCode === null && this.processTree !== undefined) await killProcessTree(this.processTree);
       return;
     }
 
@@ -215,23 +222,8 @@ class HostProcess implements IHostProcess {
   }
 
   forceKillSync(): void {
-    if (this.pid <= 0 || this._exitCode !== null) return;
-    if (isWindows) {
-      spawnSync('taskkill', ['/T', '/F', '/PID', String(this.pid)], {
-        stdio: 'ignore',
-        windowsHide: true,
-        timeout: TASKKILL_TIMEOUT_MS,
-      });
-      return;
-    }
-    try {
-      process.kill(-this.pid, 'SIGKILL');
-    } catch {
-      try {
-        this._child.kill('SIGKILL');
-      } catch {
-      }
-    }
+    if (this.processTree === undefined || this._exitCode !== null) return;
+    killProcessTreeSync(this.processTree);
   }
 
   isProcessGroupAlive(): boolean {
@@ -243,6 +235,15 @@ class HostProcess implements IHostProcess {
     } catch (error) {
       return (error as NodeJS.ErrnoException).code !== 'ESRCH';
     }
+  }
+
+  signalLeftovers(signal: NodeJS.Signals | 0): boolean {
+    if (isWindows || this.pid <= 0 || this._exitCode === null) return false;
+    return signalLeftoverGroup(this.pid, signal);
+  }
+
+  unref(): void {
+    this._child.unref();
   }
 
   dispose(): void {
@@ -276,12 +277,27 @@ export class HostProcessService implements IHostProcessService {
         );
       }
     }
-    const spawnOptions = buildSpawnOptions(options);
-    const spawnImpl = isWindows && options.shell === undefined ? spawn : nodeSpawn;
+    const spawnImpl = usesCrossSpawn(command, options) ? spawn : nodeSpawn;
+    const shell = isWindows && WINDOWS_POSIX_SHELL.test(command) ? { path: command, id: randomUUID() } : undefined;
+    const spawnOptions = shell === undefined ? options : { ...options, env: { ...options.env, [SHELL_ID_ENV]: shell.id } };
     let child: ChildProcess;
     try {
-      child = spawnImpl(command, [...args], spawnOptions);
-      return await waitForSpawn(child, options.mergeStderr ?? false);
+      if (options.outputFile === undefined) {
+        child = spawnImpl(command, [...args], buildSpawnOptions(spawnOptions));
+        return await waitForSpawn(child, options.mergeStderr ?? false, shell);
+      }
+      const directory = dirname(options.outputFile);
+      await mkdir(directory, { recursive: true, mode: 0o700 });
+      const fileHandle = await open(options.outputFile, 'w', 0o600);
+      let spawned: Promise<IHostProcess>;
+      try {
+        child = spawnImpl(command, [...args], buildSpawnOptions(spawnOptions, fileHandle.fd));
+        spawned = waitForSpawn(child, options.mergeStderr ?? false, shell, options.outputFile);
+        void spawned.catch(() => {});
+      } finally {
+        await fileHandle.close();
+      }
+      return await spawned;
     } catch (error) {
       throw spawnFailedError(command, args, options.cwd, error);
     }

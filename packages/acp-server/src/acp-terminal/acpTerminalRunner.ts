@@ -3,9 +3,6 @@ import { PassThrough, Writable, type Readable } from 'node:stream';
 import {
   IAgentEnvironmentOverlay,
   LOCAL_ENVIRONMENT_ID,
-  LifecycleScope,
-  ScopeActivation,
-  overrideScopedService,
   type EnvironmentLease,
   type HostProcessOptions,
   type IHostProcess,
@@ -66,8 +63,27 @@ class AcpProcessService implements IHostProcessService {
       shellCommand: args[1] ?? '',
       terminalId: handle.id,
     });
-    return new AcpTerminalProcess(handle);
+    return new AcpTerminalProcess(handle, this.connection);
   }
+}
+
+const WINDOW_NOTICE = '[ACP terminal snapshot boundary: output may be missing or repeated.]\n';
+
+function windowOverlap(previous: string, current: string): { length: number; ambiguous: boolean } {
+  const limit = Math.min(previous.length, current.length);
+  const borders = new Uint32Array(limit);
+  function extend(length: number, code: number): number {
+    while (length > 0 && current.charCodeAt(length) !== code) length = borders[length - 1]!;
+    return current.charCodeAt(length) === code ? length + 1 : length;
+  }
+  for (let i = 1; i < limit; i++) {
+    borders[i] = extend(borders[i - 1]!, current.charCodeAt(i));
+  }
+  let length = 0;
+  for (let i = previous.length - limit; i < previous.length; i++) {
+    length = extend(length, previous.charCodeAt(i));
+  }
+  return { length, ambiguous: length > 0 && borders[length - 1]! > 0 };
 }
 
 class AcpTerminalProcess implements IHostProcess {
@@ -78,12 +94,18 @@ class AcpTerminalProcess implements IHostProcess {
   readonly pid = 0;
 
   private _exitCode: number | null = null;
-  private emitted = 0;
+  private previous = '';
+  private truncated = false;
+  private ambiguous = false;
+  private polling: Promise<void> | undefined;
   private readonly pollTimer: ReturnType<typeof setInterval>;
   private readonly waitPromise: Promise<number>;
   private released = false;
 
-  constructor(private readonly handle: IAcpTerminalHandle) {
+  constructor(
+    private readonly handle: IAcpTerminalHandle,
+    private readonly connection: IAcpConnection,
+  ) {
     this.stdin = new Writable({
       write(_chunk, _encoding, callback) {
         callback();
@@ -97,7 +119,7 @@ class AcpTerminalProcess implements IHostProcess {
     waitPromise.catch(() => {});
     this.waitPromise = waitPromise;
     this.pollTimer = setInterval(() => {
-      void this.pump();
+      this.polling ??= this.pump().finally(() => { this.polling = undefined; });
     }, OUTPUT_POLL_MS);
     this.pollTimer.unref?.();
   }
@@ -119,30 +141,55 @@ class AcpTerminalProcess implements IHostProcess {
     this.released = true;
     this.stopPolling();
     try {
-      await this.handle.release();
+      await this.connection.releaseTerminal(this.handle);
     } catch {
     }
   }
 
   private async run(): Promise<number> {
-    const status = await this.handle.waitForExit();
-    this._exitCode = status.exitCode ?? -1;
-    await this.pump();
-    this.stopPolling();
-    this.stdout.end();
-    return this._exitCode;
+    try {
+      const status = await this.handle.waitForExit();
+      this._exitCode = status.exitCode ?? -1;
+      this.stopPolling();
+      await this.polling;
+      if (!this.released) await this.pump(true);
+      if (this.ambiguous) {
+        const separator = this.previous && !this.previous.endsWith('\n') ? '\n' : '';
+        this.stdout.write(separator + WINDOW_NOTICE.trimEnd());
+      }
+      return this._exitCode;
+    } finally {
+      this.stopPolling();
+      this.previous = '';
+      this.stdout.end();
+    }
   }
 
-  private async pump(): Promise<void> {
+  private async pump(final = false): Promise<void> {
     try {
-      const { output } = await this.handle.currentOutput();
-      if (output.length > this.emitted) {
-        this.stdout.write(output.slice(this.emitted));
-        this.emitted = output.length;
-      } else if (output.length < this.emitted) {
-        this.emitted = output.length;
+      const { output, truncated } = await this.handle.currentOutput();
+      if (this.released || this.stdout.writableEnded) return;
+      const previous = this.previous;
+      const firstTruncation = truncated && !this.truncated;
+      this.previous = output;
+      this.truncated = truncated;
+      if (output.startsWith(previous) && !firstTruncation) {
+        if (output.length > previous.length) this.stdout.write(output.slice(previous.length));
+        return;
       }
+
+      const overlap = truncated ? windowOverlap(previous, output) : { length: 0, ambiguous: false };
+      if (overlap.length <= 1 || (firstTruncation && overlap.length === previous.length)) {
+        this.stdout.write((previous && !previous.endsWith('\n') ? '\n' : '') + WINDOW_NOTICE);
+        this.stdout.write(output);
+        return;
+      }
+      if (overlap.ambiguous) {
+        this.ambiguous = true;
+      }
+      if (output.length > overlap.length) this.stdout.write(output.slice(overlap.length));
     } catch {
+      if (final) this.ambiguous = true;
     }
   }
 
@@ -175,11 +222,3 @@ export class AcpEnvironmentOverlay implements IAgentEnvironmentOverlay {
     return { ...lease, environment };
   }
 }
-
-overrideScopedService(
-  LifecycleScope.Session,
-  IAgentEnvironmentOverlay,
-  AcpEnvironmentOverlay,
-  ScopeActivation.OnDemand,
-  'acp',
-);

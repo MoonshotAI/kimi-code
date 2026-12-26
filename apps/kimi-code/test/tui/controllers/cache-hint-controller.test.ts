@@ -1,4 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   CacheHintController,
@@ -6,6 +11,8 @@ import {
 } from '#/tui/controllers/cache-hint-controller';
 import type { CacheHintConfig } from '#/utils/cache-hint-config';
 import type { ExtractionResult } from '#/tui/utils/image-placeholder';
+
+import { startLiveTui } from '../../helpers/live-tui';
 
 const peekMock = vi.fn<() => CacheHintConfig | undefined>(() => undefined);
 const getMock = vi.fn(async (): Promise<CacheHintConfig | undefined> => undefined);
@@ -444,6 +451,42 @@ describe('CacheHintController scenario 2 (idle submit)', () => {
     expect(host.sendNormalUserInput).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['remembers it', true, []],
+    ['still sends the message when that cannot be saved', false, [['Failed to save the tui.toml preference.']]],
+  ])('sends the message on "Don\'t ask me again" and %s', async (_case, writable, errors) => {
+    const dir = mkdtempSync(join(tmpdir(), 'kimi-cache-hint-'));
+    onTestFinished(() => removeDirectory(dir));
+    const home = join(dir, 'home');
+    if (writable) mkdirSync(home);
+    else writeFileSync(home, 'not a folder');
+    vi.stubEnv('KIMI_CODE_HOME', home);
+    peekMock.mockReturnValue(CONFIG);
+    const { state: live } = await startLiveTui();
+    const { host, state } = makeHost({
+      appState: { theme: 'light', notifications: live.appState.notifications, upgrade: live.appState.upgrade, transcript: live.appState.transcript, editorCommand: null },
+    });
+    const controller = new CacheHintController(host);
+    controller.recordActivity();
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 1200_000);
+    controller.maybeInterceptOnSubmit('hello');
+    vi.mocked(Date.now).mockRestore();
+
+    const dialog = (host.mountEditorReplacement as ReturnType<typeof vi.fn>).mock.calls[0]![0] as {
+      handleInput: (data: string) => void;
+    };
+    for (const key of ['\u001B[B', '\u001B[B', '\u001B[B', '\r']) dialog.handleInput(key);
+    await vi.waitFor(() => {
+      expect(host.sendNormalUserInput).toHaveBeenCalledWith('hello', undefined);
+    });
+
+    expect(state.appState.cacheExpiryHint).toBe(false);
+    expect(vi.mocked(host.showError).mock.calls).toEqual(errors);
+    const saved = writable ? readFileSync(join(home, 'tui.toml'), 'utf-8') : '';
+    expect(/^cache_expiry_hint = false\b/m.test(saved)).toBe(writable);
+    expect(/^theme = "light"/m.test(saved)).toBe(writable);
+  });
+
   it('compacts then resends once compaction engages', async () => {
     peekMock.mockReturnValue(CONFIG);
     const compact = vi.fn(async () => undefined);
@@ -512,11 +555,9 @@ describe('CacheHintController scenario 2 (idle submit)', () => {
     });
   });
 
-  it.each([false, true])('registers stashed originals in the new session and handles failures (%s)', async (fails) => {
+  it('resends a stashed oversized image inline in the new session without authoring a caption', async () => {
     peekMock.mockReturnValue(CONFIG);
-    const attachFile = fails
-      ? vi.fn().mockRejectedValue(new Error('disk full'))
-      : vi.fn().mockResolvedValue('kimi-file://f_original');
+    const attachFile = vi.fn().mockResolvedValue('kimi-file://f_original');
     const { host, state } = makeHost();
     vi.mocked(host.createNewSession).mockImplementation(async () => {
       state.appState.sessionId = 's2';
@@ -526,10 +567,6 @@ describe('CacheHintController scenario 2 (idle submit)', () => {
     controller.recordActivity();
     vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 1200_000);
     const extraction = uploadedExtraction('file-1', 1);
-    extraction.imageSnapshots = [{
-      ...extraction.imageSnapshots[0]!,
-      original: { bytes: new Uint8Array([9]), width: 1280, height: 960, mime: 'image/png' },
-    }];
     controller.maybeInterceptOnSubmit('describe image', extraction);
     vi.restoreAllMocks();
     const dialog = vi.mocked(host.mountEditorReplacement).mock.calls[0]![0] as unknown as {
@@ -538,16 +575,10 @@ describe('CacheHintController scenario 2 (idle submit)', () => {
     dialog.handleInput('\u001B[B');
     dialog.handleInput('\r');
     await flush();
-    expect(attachFile).toHaveBeenCalledWith(new Uint8Array([9]), { name: 'original.png', mimeType: 'image/png' });
-    if (fails) {
-      expect(host.sendNormalUserInput).not.toHaveBeenCalled();
-      expect(host.showError).toHaveBeenCalledWith(expect.stringContaining('disk full'));
-      expect(host.restoreInputText).toHaveBeenCalledWith('describe image', undefined);
-    } else {
-      expect(vi.mocked(host.sendNormalUserInput).mock.calls[0]?.[1]?.parts).toContainEqual({
-        type: 'text', text: expect.stringContaining('kimi-file://f_original'),
-      });
-    }
+    expect(attachFile).not.toHaveBeenCalled();
+    const parts = vi.mocked(host.sendNormalUserInput).mock.calls[0]?.[1]?.parts ?? [];
+    expect(parts).toContainEqual({ type: 'image_url', imageUrl: { url: 'data:image/png;base64,AQ==' } });
+    expect(parts.some((part) => part.type === 'text' && part.text.includes('Image compressed'))).toBe(false);
   });
 
   it('resends every chained uploaded image inline after starting a new session', async () => {

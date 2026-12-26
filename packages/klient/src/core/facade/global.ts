@@ -44,7 +44,7 @@ import type {
   McpServerLocator,
   McpServerTestResult,
   McpServerTestTarget,
-} from '@moonshot-ai/agent-core-v2/app/mcpManagement/mcpManagement';
+} from '@moonshot-ai/agent-core-v2/features/mcp/app/mcpManagement/mcpManagement';
 import type { AnonymousProviderInput, GenerateEvent, GenerateInput, GenerateParams, ProviderInput } from './kosong-types.js';
 import type {
   PluginCommandDef,
@@ -52,9 +52,9 @@ import type {
   PluginSummary,
   PluginUpdateStatus,
   ReloadSummary,
-} from '@moonshot-ai/agent-core-v2/app/plugin/types';
+} from '@moonshot-ai/agent-core-v2/features/plugin/app/types';
 import type { CapabilityInstallOptions, CapabilityStatus } from '@moonshot-ai/agent-core-v2/app/capability/types';
-import type { InstallPluginInput } from '@moonshot-ai/agent-core-v2/app/plugin/plugin';
+import type { InstallPluginInput } from '@moonshot-ai/agent-core-v2/features/plugin/app/plugin';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
 export type Caller = (
@@ -110,13 +110,14 @@ export type ImportCustomRegistryResult = Awaited<
 export interface GlobalSessionsFacade {
   list(query: SessionListQuery): Promise<Page<SessionSummary>>;
   get(id: string): Promise<SessionSummary | undefined>;
-  countActive(workspaceIds: readonly string[]): Promise<number>;
+  countActive(projectIds: readonly string[]): Promise<number>;
   create(input: {
     workDir: string;
     additionalDirs?: readonly string[];
     title?: string;
     mcpServers?: Readonly<Record<string, McpServerConfig>>;
     environmentId?: string;
+    agentProfile?: string;
   }): Promise<SessionMeta>;
 }
 
@@ -327,11 +328,17 @@ export function createGlobalFacade(scoped: ScopedCaller, scopedStream: ScopedStr
       list: (query) =>
         call('sessionIndex', 'listRecent', [query]) as Promise<Page<SessionSummary>>,
       get: (id) => call('sessionIndex', 'get', [id]) as Promise<SessionSummary | undefined>,
-      countActive: (workspaceIds) =>
-        call('sessionIndex', 'count', [{ workspaceIds }]) as Promise<number>,
-      create: async ({ workDir, additionalDirs, title, mcpServers, environmentId }) => {
+      countActive: (projectIds) =>
+        call('sessionIndex', 'count', [{ projectIds }]) as Promise<number>,
+      create: async ({ workDir, additionalDirs, title, mcpServers, environmentId, agentProfile }) => {
         const handle = (await scoped({}, 'sessionManager', 'create', [
-          { workDir, additionalDirs, mcpServers, environmentId },
+          {
+            workDir,
+            additionalDirs,
+            mcpServers,
+            environmentId,
+            mainAgentBinding: agentProfile === undefined ? undefined : { profile: agentProfile },
+          },
         ])) as { id: string };
         const scope = { sessionId: handle.id };
         const meta = (await scoped(scope, 'sessionMetadata', 'read', [])) as SessionMeta;

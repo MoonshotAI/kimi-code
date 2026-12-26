@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import type {
   AvailableCommand,
   ContentBlock,
@@ -5,10 +7,12 @@ import type {
   SessionConfigOption,
   SessionModeState,
   SessionNotification,
+  ToolCallContent,
   ToolCallLocation,
 } from '@agentclientprotocol/sdk';
 import { RequestError } from '@agentclientprotocol/sdk';
-import { onCoreLoopEvent, type ContextMessage, type IEventBus } from '@moonshot-ai/agent-core-v2';
+import { HookResult, onCoreLoopEvent, toKimiErrorPayload, turnOutcomeReason, type ContextMessage, type IEventBus, type ISessionMediaStore, type TodoItem } from '@moonshot-ai/agent-core-v2';
+import type { TurnEndedPayload } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { toCoreMessage } from '@moonshot-ai/agent-core-v2/human/message';
 import { toLlmMessage } from '@moonshot-ai/agent-core-v2/wire/message';
@@ -19,7 +23,6 @@ import {
   type ContentPart,
   type IDisposable,
   type Klient,
-  type PromptLaunchResult,
   type SessionEventPayloads,
   type SessionHandle,
   type SkillSummary,
@@ -34,6 +37,7 @@ import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/tool/toolInput
 
 import type { AcpClient } from './acp-client';
 import type { AcpTerminalCreatedEvent, IAcpConnection } from './acp-fs';
+import { replacedModelMessage, unavailableModelMessage, type ReplacedModel, type UnavailableModel } from './available-model';
 import {
   ACP_BUILTIN_SLASH_COMMAND_NAMES,
   ACP_BUILTIN_SLASH_COMMANDS,
@@ -41,7 +45,7 @@ import {
   runBuiltinSlashCommand,
 } from './builtin-commands';
 import { buildSessionConfigOptions } from './config-options';
-import { acpBlocksToContentParts, compressPromptImageParts } from './convert';
+import { acpBlocksToContentParts, displayBlockToDiff, materializePromptImageParts, unreadableAttachments } from './convert';
 import {
   acpToolCallId,
   answerForTurnEnd,
@@ -53,7 +57,9 @@ import {
   planFromDisplayBlock,
   sessionInfoUpdateNotification,
   thinkingDeltaToSessionUpdate,
+  todoListToSessionUpdate,
   retryingToSessionUpdate,
+  toolCallAbandonedToSessionUpdate,
   toolCallDeltaToSessionUpdate,
   toolCallLazyCreateToSessionUpdate,
   toolCallLocations,
@@ -61,17 +67,19 @@ import {
   toolCallStartToSessionUpdate,
   toolUpdatedToSessionUpdate,
   toolResultToSessionUpdate,
+  type TurnEndAnswer,
   type TurnEndError,
   usageUpdateNotification,
   isAuthError,
   stringifyArgs,
 } from './events-map';
 import { AcpInteractionBridge } from './interaction-bridge';
+import { LiveToolArgs } from './live-args';
 import { LiveToolOutput } from './live-output';
 import { log } from './log';
 import { projectModelCatalog } from './model-catalog';
 import { ACP_MODES, type AcpModeId, acpModeToToggles, DEFAULT_MODE_ID } from './modes';
-import { projectHistoryToSessionUpdates } from './replay';
+import { projectHistoryToSessionUpdates, readUserImages } from './replay';
 import { buildAcpSkillSlashCommands, detectSlashIntent } from './slash';
 
 function leadingText(blocks: readonly ContentBlock[]): string | undefined {
@@ -80,15 +88,46 @@ function leadingText(blocks: readonly ContentBlock[]): string | undefined {
   return undefined;
 }
 
+function isBlankText(block: ContentBlock): boolean {
+  return block.type === 'text' && block.text.trim().length === 0;
+}
+
+const MISSING_MODEL_FAILURE = /Model (not set|".*" is not configured)/;
 const TURN_AGENT_BUSY_CODE = 'turn.agent_busy';
 const SESSION_OCCUPIED_CODE = 'session.occupied';
+const SESSION_FORK_BUSY_CODE = 'session.fork_active_turn';
 const SESSION_STALE_CODE = 'session.stale';
+const SESSION_STALE_MESSAGE = 'Session was updated by another client. Close and reopen the session, then retry.';
 
 const AGENT_STARTED_ORIGIN_KINDS: ReadonlySet<string> = new Set(['task', 'cron_job', 'cron_missed', 'system_trigger']);
 
 function isAgentStartedOrigin(origin: unknown): boolean {
   if (typeof origin !== 'object' || origin === null || !('kind' in origin)) return false;
   return typeof origin.kind === 'string' && AGENT_STARTED_ORIGIN_KINDS.has(origin.kind);
+}
+
+function parseArgs(args: string | undefined): unknown {
+  if (args === undefined) return undefined;
+  try {
+    return JSON.parse(args);
+  } catch {
+    return undefined;
+  }
+}
+
+export function rethrowSessionBusy(error: unknown): never {
+  const codes = [error, error instanceof RPCError ? error.details : undefined]
+    .map((source) => (source as { readonly code?: unknown } | null | undefined)?.code);
+  const code = [SESSION_OCCUPIED_CODE, SESSION_FORK_BUSY_CODE, SESSION_STALE_CODE].find((busy) => codes.includes(busy));
+  if (code === undefined) throw error;
+  if (code === SESSION_STALE_CODE) throw RequestError.invalidRequest({ code }, SESSION_STALE_MESSAGE);
+  throw RequestError.invalidRequest({ code }, error instanceof Error ? error.message : undefined);
+}
+
+const HANDOFF_REASONS = new Set(['notify', 'prompt_only']);
+
+function continuesInNextTurn({ outcome, continuation }: Extract<LoopEmitted, { type: 'turn.ended' }>): boolean {
+  return continuation === 'turn' && outcome.type === 'done' && outcome.cause?.by === 'loop' && HANDOFF_REASONS.has(outcome.cause.reason);
 }
 
 export function mapPromptLaunchError(error: unknown, sessionId: string): RequestError {
@@ -116,7 +155,7 @@ export function mapPromptLaunchError(error: unknown, sessionId: string): Request
     log.warn('acp: prompt rejected because the session was updated elsewhere', { sessionId });
     return RequestError.invalidRequest(
       { code },
-      'Session was updated by another client. Close and reopen the session, then retry.',
+      SESSION_STALE_MESSAGE,
     );
   }
   log.error('acp: prompt launch failed', {
@@ -125,6 +164,10 @@ export function mapPromptLaunchError(error: unknown, sessionId: string): Request
   });
   return RequestError.internalError(undefined, 'session prompt failed');
 }
+
+export type SteeringResponse =
+  | { readonly outcome: 'injected' }
+  | { readonly outcome: 'promptRequired'; readonly reason: 'noRunningTurn' };
 
 interface HostSlashCommandsSnapshot {
   readonly commands: ReadonlyArray<AvailableCommand>;
@@ -138,16 +181,31 @@ interface ResolvedCommands {
 
 type EarlyDispatch =
   | { readonly kind: 'turnEvent'; readonly turnId: number; readonly dispatch: () => void }
-  | { readonly kind: 'interaction'; readonly dispatch: () => void };
+  | { readonly kind: 'agentStartedTurnEvent'; readonly dispatch: () => void }
+  | { readonly kind: 'unscoped'; readonly dispatch: () => void };
 
 interface TurnDriver {
+  readonly promptId: string;
   resolve(response: PromptResponse): void;
   reject(error: unknown): void;
   turnId?: number;
   settled: boolean;
   cancelRequested?: boolean;
+  awaitingSteer?: boolean;
+  deferredEnd?: TurnEndAnswer;
+  handedOffTurnId?: number;
+  awaitingHandoff?: boolean;
+  readonly steeredPromptIds: Set<string>;
+  readonly pendingSteeredTurnIds: Set<number>;
   early: EarlyDispatch[];
 }
+
+interface CompactionPrompt {
+  promptId: string;
+  cancelRequested: boolean;
+}
+
+const REPLAYED_CALL_ID_PREFIX = 'replayed:';
 
 export class AcpSession {
   private readonly klient: Klient;
@@ -155,22 +213,46 @@ export class AcpSession {
   private readonly agent: AgentHandle;
 
   private currentModelId: string = '';
+  private knownToClient = false;
+  private modelCatalogStale = false;
+  private unavailableModel: UnavailableModel | undefined;
+  private chosenModelId = '';
+  private currentModelName = '';
+  private replacedModel: ReplacedModel | undefined;
+  private disposed = false;
+  private configWarnings: readonly string[] = [];
+  private shownConfigWarnings: ReadonlySet<string> = new Set();
+  private reportedUnavailableModelId: string | undefined;
   private currentThinkingLevel: string = 'off';
   private currentModeId: AcpModeId = DEFAULT_MODE_ID;
   private readMode: (() => AcpModeId | undefined) | undefined;
   private modeChangesInFlight = 0;
+  private modeChange?: Promise<void>;
   private skills: readonly SkillSummary[] = [];
   private driver: TurnDriver | undefined;
-  private agentStartedTurnId: number | undefined;
-  private readonly pendingPromptAborts = new Set<{ aborted: boolean }>();
+  private readonly agentStartedTurnIds = new Set<number>();
+  private readonly finishedCalls = new Map<string, SessionNotification>();
+  private readonly compactionPrompts = new Set<CompactionPrompt>();
+  private compacting = false;
+  private stoppedCompaction: 'just stopped' | 'during a turn' | undefined;
+  private readonly pendingPromptAborts = new Set<{ aborted: boolean; preparing?: Promise<unknown> }>();
+  private ending = false;
   private readonly subscriptions: IDisposable[] = [];
-  private readonly streamToolIds = new Map<number, Map<number, Map<number | string | undefined, string>>>();
+  private readonly streamAttempts = new Map<string, number>();
   private readonly toolCallStreamArgs = new Map<string, { args: string }>();
+  private readonly announcedCalls = new Map<string, number>();
   private readonly toolStatuses = new Map<string, string>();
   private readonly toolLocations = new Map<string, ToolCallLocation[]>();
+  private readonly toolDiffs = new Map<string, ToolCallContent>();
+  private readonly detachedCalls = new Set<string>();
+  private sentCommands: string | undefined;
+  private truncatedTurnId: number | undefined;
   private readonly bashCallsAwaitingTerminal = new Map<string, string>();
   private readonly terminalBackedCalls = new Map<string, string>();
   private readonly terminalsAwaitingCall: AcpTerminalCreatedEvent[] = [];
+  private readonly heldTerminals = new Map<string, () => void>();
+  private promptAnswered: Promise<void> = Promise.resolve();
+  private readonly liveArgs = new LiveToolArgs();
   private readonly liveOutput = new LiveToolOutput((toolCallId, text) => {
     this.emit(liveToolOutputToSessionUpdate(this.sessionId, toolCallId, text));
   });
@@ -182,18 +264,24 @@ export class AcpSession {
     readonly sessionId: string,
     private readonly acpConnection: IAcpConnection,
     elicitationForm: boolean,
-    private readonly resolveOriginalsDir: ((sessionId: string) => string | undefined) | undefined,
+    private readonly resolveMediaStore: ((sessionId: string) => ISessionMediaStore | undefined) | undefined,
     private readonly resolveMainAgentBus: (sessionId: string) => IEventBus | undefined,
     private readonly hostCommands:
       | ReadonlyArray<AvailableCommand>
       | HostSlashCommandsSnapshot = [],
     private readonly notices = false,
+    private readonly resolveTranscript?: (sessionId: string) => Promise<readonly ContextMessage[] | undefined>,
   ) {
     this.klient = klient;
     this.session = klient.session(sessionId);
     this.agent = this.session.agent('main');
     this.interactionBridge = new AcpInteractionBridge(conn, this.session, sessionId, elicitationForm, (dispatch) => {
-      this.dispatchInteraction(dispatch);
+      this.dispatchUnscoped(dispatch);
+    }, (turnId, toolCallId) => {
+      const callId = this.cardCallId(turnId, toolCallId);
+      return { callId, args: parseArgs(this.toolCallStreamArgs.get(acpToolCallId(turnId, callId))?.args) };
+    }, (...call) => {
+      this.followSubagentCall(...call);
     });
   }
 
@@ -208,8 +296,19 @@ export class AcpSession {
         const mode = this.readMode?.();
         if (mode !== undefined && mode !== this.currentModeId) void this.publishMode(mode);
       }),
-      events.on('turn.started', ({ turnId, origin }) => {
-        if (isAgentStartedOrigin(origin)) this.agentStartedTurnId = turnId;
+      events.on('turn.started', ({ turnId, origin, promptId }) => {
+        if (this.continueHandedOffTurn(turnId)) return;
+        const driver = this.driver;
+        if (
+          promptId !== undefined &&
+          driver !== undefined &&
+          !driver.settled &&
+          driver.steeredPromptIds.has(promptId)
+        ) {
+          this.attachSteeredTurn(driver, turnId, promptId);
+          return;
+        }
+        if (isAgentStartedOrigin(origin)) this.agentStartedTurnIds.add(turnId);
       }),
       events.on('turn.step.retrying', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
@@ -227,12 +326,19 @@ export class AcpSession {
         });
       }),
       events.on('tool.result', (event) => {
+        if (this.detachedCalls.has(acpToolCallId(event.turnId, this.cardCallId(event.turnId, event.toolCallId)))) {
+          this.onToolResult(event);
+          return;
+        }
         this.dispatchTurnEvent(event.turnId, () => {
           this.onToolResult(event);
         });
       }),
       events.on('turn.ended', (event) => {
+        if (event.reason === 'failed') this.stoppedCompaction = undefined;
+        this.reportCancelledCompaction();
         this.dispatchTurnEvent(event.turnId, () => {
+          if (event.reason !== 'completed') this.closeUnfinishedCalls(event.turnId);
           this.onTurnEnded(event);
         });
       }),
@@ -243,12 +349,16 @@ export class AcpSession {
         this.onCompactionCompleted(event);
       }),
       events.on('compaction.cancelled', () => {
-        this.emitLocalChunk('Compaction cancelled.');
+        this.onCompactionStopped();
       }),
-      events.on('compaction.blocked', () => {
-        this.emitLocalChunk(
-          'Compaction is blocked by the current turn; retry when the turn is idle.',
-        );
+      events.on('error', (event) => {
+        if (event['code'] !== 'compaction.failed' && this.stoppedCompaction !== 'just stopped') return;
+        this.stoppedCompaction = undefined;
+        this.emitLocalChunk(`Compaction failed: ${this.explainFailure(event.message)}`);
+      }),
+      events.on('warning', (event) => {
+        if (event.code !== 'auto_review_unavailable') return;
+        this.emitWarning('Tool approval review unavailable', event.message);
       }),
     );
     const bus = this.resolveMainAgentBus(this.sessionId);
@@ -256,6 +366,11 @@ export class AcpSession {
       throw new Error(`acp: main agent event bus is unavailable for session ${this.sessionId}`);
     }
     this.subscriptions.push(
+      bus.subscribe(HookResult, ({ hookEvent, content, blocked, failed }) => {
+        if (blocked !== true && failed !== true) return;
+        const title = `${hookEvent} hook ${blocked === true ? 'blocked' : 'failed'}`;
+        this.emitWarning(title, content, blocked === true ? `${title}: ${content}` : undefined);
+      }),
       onCoreLoopEvent(bus, 'llm.delta.part', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
           this.onStreamPart(event);
@@ -263,18 +378,63 @@ export class AcpSession {
       }),
       onCoreLoopEvent(bus, 'llm.retry', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
-          this.streamToolIds.get(event.turnId)?.delete(event.step);
+          const key = `${event.turnId}:${event.step}`;
+          this.streamAttempts.set(key, (this.streamAttempts.get(key) ?? 0) + 1);
         });
+      }),
+      onCoreLoopEvent(bus, 'llm.ended', ({ turnId, outcome }) => {
+        const truncated = outcome.type === 'done' && outcome.finish?.finishReason === 'truncated';
+        if (truncated) this.truncatedTurnId = turnId;
+        else if (this.truncatedTurnId === turnId) this.truncatedTurnId = undefined;
+      }),
+      onCoreLoopEvent(bus, 'step.started', () => {
+        this.finishedCalls.clear();
       }),
       onCoreLoopEvent(bus, 'step.ended', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
-          this.streamToolIds.get(event.turnId)?.delete(event.step);
+          this.streamAttempts.delete(`${event.turnId}:${event.step}`);
         });
       }),
       onCoreLoopEvent(bus, 'turn.ended', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
-          this.streamToolIds.delete(event.turnId);
+          for (const key of this.streamAttempts.keys()) {
+            if (key.startsWith(`${event.turnId}:`)) this.streamAttempts.delete(key);
+          }
         });
+      }),
+      onCoreLoopEvent(bus, 'turn.started', (event) => {
+        if (this.continueHandedOffTurn(event.turnId)) return;
+        if (event.trigger === 'notify' && event.message?.content.length === 0) {
+          this.agentStartedTurnIds.add(event.turnId);
+        }
+        this.bindCoreTurnPromptIds(event.turnId, coreEventPromptIds(event));
+      }),
+      onCoreLoopEvent(bus, 'turn.resumed', (event) => {
+        this.bindCoreTurnPromptIds(event.turnId, coreEventPromptIds(event));
+      }),
+      onCoreLoopEvent(bus, 'message.appended', (event) => {
+        if (event.source !== 'notify' || event.message === undefined) return;
+        const { promptId } = event;
+        if (promptId === undefined) return;
+        const driver = this.driver;
+        if (driver === undefined || driver.settled || !driver.steeredPromptIds.has(promptId)) return;
+        this.attachSteeredTurn(driver, event.turnId, promptId);
+      }),
+      onCoreLoopEvent(bus, 'turn.ended', (event, envelope) => {
+        if (envelope.committed === undefined && event.outcome.type !== 'done') this.closeUnfinishedCalls(event.turnId);
+        if (continuesInNextTurn(event) && this.driver !== undefined) this.driver.handedOffTurnId = event.turnId;
+        this.handleCoreTurnEnded(event, envelope.committed);
+      }),
+      onCoreLoopEvent(bus, 'prompt.canceled', (event) => {
+        if (!event.canceled) return;
+        const driver = this.driver;
+        if (driver === undefined || driver.settled) return;
+        if (driver.steeredPromptIds.delete(event.promptId)) {
+          this.settleAbandonedSteerDriver(driver);
+          return;
+        }
+        if (event.promptId !== driver.promptId || driver.turnId !== undefined) return;
+        this.finishDriverTurn(driver, { stopReason: 'cancelled' }, undefined);
       }),
     );
     this.subscriptions.push(
@@ -284,22 +444,35 @@ export class AcpSession {
     );
     this.subscriptions.push(
       this.session.events.on('skills.changed', () => {
-        void this.refreshSkills().then(() => this.emitAvailableCommandsUpdate());
+        void this.refreshSkills().then(() => this.emitAvailableCommandsUpdate({ onlyIfChanged: true }));
+      }),
+      this.klient.events.on('kosong.model.retired', ({ from, to, fromDisplayName }) => {
+        if (from !== this.chosenModelId && from !== this.replacedModel?.to) return;
+        this.replacedModel = { from: this.replacedModel?.from ?? fromDisplayName, to };
+        void this.modelCatalogChanged();
+      }),
+      this.klient.events.on('config.diagnosticsChanged', (diagnostics) => {
+        this.configWarnings = diagnostics.map(({ message }) => message);
+        this.reportWarnings();
+      }),
+      this.klient.events.on('kosong.changed', () => {
+        void this.modelCatalogChanged();
+      }),
+      this.klient.events.on('kosong.models.changed', () => {
+        void this.modelsConfigured();
+      }),
+      this.klient.events.on('config.sectionChanged', ({ domain }) => {
+        if (domain === 'defaultModel') void this.modelsConfigured();
       }),
     );
     const unsubscribeTerminal = this.acpConnection.onTerminalCreated((event) => {
-      this.onTerminalCreated(event);
-    });
-    this.subscriptions.push({ dispose: unsubscribeTerminal });
-    try {
-      this.currentModelId = await this.agent.getModel();
-      this.currentThinkingLevel = await this.agent.getThinking();
-    } catch (error) {
-      log.warn('acp: could not seed model/thinking state', {
-        sessionId: this.sessionId,
-        error: error instanceof Error ? error.message : String(error),
+      this.dispatchUnscoped(() => {
+        this.onTerminalCreated(event);
       });
-    }
+    }, (terminalId) => this.holdTerminal(terminalId));
+    this.subscriptions.push({ dispose: unsubscribeTerminal });
+    await this.readModelSelection();
+    this.chosenModelId = this.currentModelId;
     await this.refreshSkills();
   }
 
@@ -314,8 +487,16 @@ export class AcpSession {
     }
   }
 
+  adoptAgentStartedTurns(previous: AcpSession): void {
+    this.replacedModel = previous.replacedModel;
+    for (const turnId of previous.agentStartedTurnIds) this.agentStartedTurnIds.add(turnId);
+    for (const [key, result] of previous.finishedCalls) this.finishedCalls.set(key, result);
+    for (const key of previous.detachedCalls) this.detachedCalls.add(key);
+  }
+
   dispose(): void {
-    this.cancel();
+    this.disposed = true;
+    this.cancelPrompt();
     const driver = this.driver;
     if (driver !== undefined) {
       this.settleDriver(driver, () => {
@@ -323,17 +504,21 @@ export class AcpSession {
       });
     }
     this.interactionBridge.dispose();
+    this.liveArgs.dispose();
     this.liveOutput.dispose();
-    this.streamToolIds.clear();
+    this.streamAttempts.clear();
     for (const subscription of this.subscriptions.splice(0)) {
       subscription.dispose();
     }
+    for (const terminalId of this.heldTerminals.keys()) this.letGoOfTerminal(terminalId);
   }
 
   async replayHistory(cwd?: string): Promise<void> {
+    this.detachedCalls.clear();
     let messages: readonly ContextMessage[];
+    let history: readonly ContextMessage[];
     try {
-      messages = (await this.agent.getContext()).history.map((message) => ({
+      history = (await this.agent.getContext()).history.map((message) => ({
         ...toCoreMessage(toLlmMessage(message)),
         id: message.id,
         providerMessageId: message.providerMessageId,
@@ -347,16 +532,21 @@ export class AcpSession {
         llmTiming: message.llmTiming,
         durationMs: message.durationMs,
       }));
+      messages = await this.withCompactedMessages(history);
     } catch (error) {
       log.warn('acp: replayHistory could not read context memory', {
         sessionId: this.sessionId,
         error: error instanceof Error ? error.message : String(error),
       });
+      this.emitWarning('Earlier messages not shown', 'The earlier messages of this session could not be shown here. You can still continue the session.');
       return;
     }
     const updates = projectHistoryToSessionUpdates(this.sessionId, messages, {
       cwd,
       skillCommandMap: this.resolveCommands().skillCommandMap,
+      images: await readUserImages(messages, this.resolveMediaStore?.(this.sessionId)),
+      callIdPrefix: REPLAYED_CALL_ID_PREFIX,
+      runningTurnId: [...this.agentStartedTurnIds].at(-1),
     });
     for (const update of updates) {
       try {
@@ -368,6 +558,40 @@ export class AcpSession {
         });
       }
     }
+    this.emitFinishedCalls(updates);
+  }
+
+  private emitFinishedCalls(replayed: readonly SessionNotification[]): void {
+    for (const { update } of replayed) {
+      if (update.sessionUpdate !== 'tool_call') continue;
+      const result = this.finishedCalls.get(update.toolCallId);
+      if (result !== undefined) this.emit(result);
+    }
+  }
+
+  private async withCompactedMessages(history: readonly ContextMessage[]): Promise<readonly ContextMessage[]> {
+    if (this.resolveTranscript === undefined || !history.some((message) => message.origin?.kind === 'compaction_summary')) return history;
+    try {
+      const transcript = await this.resolveTranscript(this.sessionId);
+      if (transcript !== undefined) return transcript;
+    } catch (error) {
+      log.warn('acp: could not read the messages before the compaction', {
+        sessionId: this.sessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+    this.emitWarning('Some earlier messages not shown', 'Some earlier messages of this session could not be shown here. You can still continue the session.');
+    return history;
+  }
+
+  async replayPlan(todos: readonly TodoItem[]): Promise<void> {
+    if (todos.length === 0) return;
+    await this.conn.sessionUpdate(todoListToSessionUpdate(this.sessionId, todos)).catch((error: unknown) => {
+      log.warn('acp: failed to push the plan of a loaded session', {
+        sessionId: this.sessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
   }
 
   private resolveCommands(): ResolvedCommands {
@@ -399,9 +623,101 @@ export class AcpSession {
     return this.resolveCommands().commands;
   }
 
-  async emitAvailableCommandsUpdate(): Promise<void> {
+  async announced(policyWarnings: readonly string[] = []): Promise<void> {
+    if (this.disposed) return;
+    this.knownToClient = true;
+    await this.emitAvailableCommandsUpdate();
+    for (const warning of policyWarnings) this.emitWarning('Managed policy', warning);
+    await this.readConfigWarnings();
+    if (this.modelCatalogStale) await this.modelCatalogChanged();
+    this.reportWarnings();
+  }
+
+  private async modelCatalogChanged(): Promise<void> {
+    this.modelCatalogStale = !this.knownToClient;
+    if (this.modelCatalogStale) return;
+    await this.readModelSelection();
+    await this.emitConfigOptionUpdate();
+    this.reportWarnings();
+  }
+
+  private async modelsConfigured(): Promise<void> {
+    if (!this.knownToClient) {
+      this.modelCatalogStale = true;
+      return;
+    }
+    const wasAvailable = this.unavailableModel === undefined;
+    await this.readModelSelection();
+    if (wasAvailable && this.unavailableModel === undefined) return;
+    await this.emitConfigOptionUpdate();
+    this.reportWarnings();
+  }
+
+  private reportWarnings(): void {
+    if (this.disposed || !this.knownToClient) return;
+    if (!this.notices && this.driver !== undefined && !this.driver.settled) return;
+    this.reportReplacedModel();
+    this.reportUnavailableModel();
+    this.reportConfigWarnings();
+  }
+
+  private async readConfigWarnings(): Promise<void> {
+    try {
+      this.configWarnings = (await this.klient.global.config.diagnostics()).map(({ message }) => message);
+    } catch (error) {
+      log.warn('acp: could not read the configuration warnings', {
+        sessionId: this.sessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  private reportConfigWarnings(): void {
+    const shown = this.shownConfigWarnings;
+    this.shownConfigWarnings = new Set(this.configWarnings);
+    for (const warning of this.shownConfigWarnings) {
+      if (!shown.has(warning)) this.emitWarning('Configuration', warning);
+    }
+  }
+
+  private reportReplacedModel(): void {
+    const model = this.replacedModel;
+    if (model === undefined || model.to !== this.currentModelId) return;
+    this.replacedModel = undefined;
+    this.chosenModelId = model.to;
+    this.emitWarning('Model replaced', replacedModelMessage({ ...model, to: this.currentModelName }));
+  }
+
+  private reportUnavailableModel(): void {
+    const model = this.unavailableModel;
+    if (model?.id === this.reportedUnavailableModelId) return;
+    if (model?.id === '' && !model.alternatives) return;
+    this.reportedUnavailableModelId = model?.id;
+    if (model !== undefined) this.emitWarning('Model unavailable', unavailableModelMessage(model));
+  }
+
+  private explainFailure(message: string): string {
+    const model = this.unavailableModel;
+    return model !== undefined && MISSING_MODEL_FAILURE.test(message) ? unavailableModelMessage(model) : message;
+  }
+
+  private emitWarning(title: string, description: string, text = `Warning: ${description}`): void {
+    if (this.notices) {
+      this.emit({
+        sessionId: this.sessionId,
+        update: { sessionUpdate: 'notice', severity: 'warning', title, description },
+      });
+      return;
+    }
+    this.emitLocalChunk(`\n\n${text}\n\n`);
+  }
+
+  async emitAvailableCommandsUpdate({ onlyIfChanged = false } = {}): Promise<void> {
     try {
       const { commands } = this.resolveCommands();
+      const serialized = JSON.stringify(commands);
+      if (onlyIfChanged && serialized === this.sentCommands) return;
+      this.sentCommands = serialized;
       await this.conn.sessionUpdate(availableCommandsUpdateNotification(this.sessionId, commands));
     } catch (error) {
       log.warn('acp: failed to push available_commands_update', {
@@ -417,10 +733,16 @@ export class AcpSession {
       const commands = this.resolveCommands();
       const intent = detectSlashIntent(text, commands.skillCommandMap);
       if (intent.kind === 'builtin') {
-        return this.driveBuiltinCommand(intent.name, intent.args, commands.commands);
+        return intent.name === 'compact'
+          ? this.driveCompaction(intent.args)
+          : this.driveBuiltinCommand(intent.name, commands.commands);
       }
       if (intent.kind === 'skill') {
-        return this.driveSkillActivation(intent.skillName, intent.args);
+        const attached = await this.preparePromptContent(blocks.slice(1).filter((block) => !isBlankText(block)));
+        if (attached === undefined || !(await this.compactionBetweenTurnsEnded())) {
+          return { stopReason: 'cancelled' };
+        }
+        return this.driveSkillActivation(intent.skillName, intent.args, attached);
       }
       if (intent.kind === 'unknown') {
         return this.driveUnknownCommand(intent.name);
@@ -428,52 +750,109 @@ export class AcpSession {
     }
 
     const content = await this.preparePromptContent(blocks);
-    if (content === undefined) {
+    if (content === undefined || !(await this.compactionBetweenTurnsEnded())) {
       return { stopReason: 'cancelled' };
     }
     return this.driveTurn(content);
   }
 
+  private isSteerableDriver(driver: TurnDriver): boolean {
+    return this.driver === driver && !driver.settled && driver.cancelRequested !== true;
+  }
+
+  private steerableDriver(): TurnDriver | undefined {
+    const driver = this.driver;
+    return driver !== undefined && this.isSteerableDriver(driver) ? driver : undefined;
+  }
+
+  async steer(blocks: readonly ContentBlock[]): Promise<SteeringResponse> {
+    const promptRequired: SteeringResponse = { outcome: 'promptRequired', reason: 'noRunningTurn' };
+    const targetDriver = this.steerableDriver();
+    if (targetDriver === undefined) {
+      return promptRequired;
+    }
+    const content = await this.preparePromptContent(blocks);
+    if (content === undefined || !this.isSteerableDriver(targetDriver)) {
+      return promptRequired;
+    }
+    const promptId = `acp-steer-${randomUUID()}`;
+    targetDriver.steeredPromptIds.add(promptId);
+    try {
+      const result = await this.agent.steer({ input: content, promptId });
+      if (result.steered || (result.state === 'running' && this.isSteerableDriver(targetDriver))) {
+        return { outcome: 'injected' };
+      }
+      targetDriver.steeredPromptIds.delete(promptId);
+      void this.agent.cancel({ promptId }).catch(() => {});
+      this.settleAbandonedSteerDriver(targetDriver);
+      return promptRequired;
+    } catch (error) {
+      targetDriver.steeredPromptIds.delete(promptId);
+      this.settleAbandonedSteerDriver(targetDriver);
+      throw mapPromptLaunchError(error, this.sessionId);
+    }
+  }
+
   private async preparePromptContent(
     blocks: readonly ContentBlock[],
   ): Promise<readonly ContentPart[] | undefined> {
-    const pending = { aborted: false };
+    const preparing = materializePromptImageParts(
+      acpBlocksToContentParts(blocks),
+      this.resolveMediaStore?.(this.sessionId),
+    );
+    const pending = { aborted: false, preparing };
     this.pendingPromptAborts.add(pending);
     let content: readonly ContentPart[];
     try {
-      content = await compressPromptImageParts(acpBlocksToContentParts(blocks), {
-        originalsDir: this.resolveOriginalsDir?.(this.sessionId),
-      });
+      content = await preparing;
     } finally {
       this.pendingPromptAborts.delete(pending);
     }
-    return pending.aborted ? undefined : content;
+    if (pending.aborted) return undefined;
+    const unreadable = unreadableAttachments(blocks);
+    if (unreadable.length > 0) {
+      this.emitWarning('Attachment left out', `Kimi cannot read this kind of attachment, so it was left out of the message: ${unreadable.join(', ')}`);
+    }
+    return content;
+  }
+
+  private async compactionBetweenTurnsEnded(): Promise<boolean> {
+    if (!this.compacting || this.compactionPrompts.size > 0) return true;
+    this.assertNoActiveTurn();
+    const pending = { aborted: false };
+    this.pendingPromptAborts.add(pending);
+    try {
+      await this.agent.compactionSettled();
+    } finally {
+      this.pendingPromptAborts.delete(pending);
+    }
+    return !pending.aborted;
   }
 
   private async driveUnknownCommand(name: string): Promise<PromptResponse> {
-    await this.conn.sessionUpdate({
-      sessionId: this.sessionId,
-      update: {
-        sessionUpdate: 'agent_message_chunk',
-        content: {
-          type: 'text',
-          text: `Unknown ACP command: /${name}. Use /help to see available commands.`,
-        },
-      },
-    });
+    await this.conn.sessionUpdate(this.localMessage(`Unknown ACP command: /${name}. Use /help to see available commands.`));
     return { stopReason: 'end_turn' };
   }
 
-  private driveSkillActivation(skillName: string, args: string): Promise<PromptResponse> {
+  private driveSkillActivation(
+    skillName: string,
+    args: string,
+    content: readonly ContentPart[],
+  ): Promise<PromptResponse> {
     this.assertNoActiveTurn();
-    return this.driveLaunch(
-      this.agent.activateSkill({ name: skillName, args: args.length > 0 ? args : undefined }),
+    const promptId = randomUUID();
+    return this.driveLaunch(promptId, () =>
+      this.agent.activateSkill({
+        name: skillName,
+        ...(args.length > 0 ? { args } : {}),
+        ...(content.length > 0 ? { content } : {}),
+        promptId,
+      }),
     );
   }
 
   private async driveBuiltinCommand(
-    name: AcpBuiltinSlashCommandName,
-    args: string,
+    name: Exclude<AcpBuiltinSlashCommandName, 'compact'>,
     availableCommands: readonly AvailableCommand[],
   ): Promise<PromptResponse> {
     let text: string;
@@ -490,7 +869,6 @@ export class AcpSession {
           modeId: this.currentModeId,
           availableCommands,
         },
-        args,
       );
     } catch (error) {
       log.warn('acp: builtin slash command failed', {
@@ -498,16 +876,45 @@ export class AcpSession {
         command: name,
         error: error instanceof Error ? error.message : String(error),
       });
-      text = `/${name} failed: ${error instanceof Error ? error.message : String(error)}`;
+      text = builtinCommandFailure(name, error);
     }
-    await this.conn.sessionUpdate({
-      sessionId: this.sessionId,
-      update: {
-        sessionUpdate: 'agent_message_chunk',
-        content: { type: 'text', text },
-      },
-    });
+    await this.conn.sessionUpdate(this.localMessage(text));
     return { stopReason: 'end_turn' };
+  }
+
+  private async driveCompaction(instruction: string): Promise<PromptResponse> {
+    const compaction: CompactionPrompt = { promptId: randomUUID(), cancelRequested: false };
+    this.compactionPrompts.add(compaction);
+    try {
+      const accepted = await this.agent.compact({
+        promptId: compaction.promptId,
+        ...(instruction === '' ? {} : { instruction }),
+      });
+      compaction.promptId = accepted.promptId;
+      if (accepted.acceptedAs === 'queue') {
+        this.emitLocalChunk('Context compaction scheduled — it will run right after the current turn finishes.');
+      }
+      await this.agent.compactionSettled();
+    } catch (error) {
+      log.warn('acp: builtin slash command failed', {
+        sessionId: this.sessionId,
+        command: 'compact',
+        error: error instanceof Error ? error.message : String(error),
+      });
+      if (!compaction.cancelRequested) this.emitLocalChunk(builtinCommandFailure('compact', error));
+    } finally {
+      this.compactionPrompts.delete(compaction);
+    }
+    return { stopReason: compaction.cancelRequested ? 'cancelled' : 'end_turn' };
+  }
+
+  private cancelCompaction(compaction: CompactionPrompt): void {
+    void this.agent.cancel({ promptId: compaction.promptId }).catch((error: unknown) => {
+      log.info('acp: compaction to cancel is not running', {
+        sessionId: this.sessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
   }
 
   private skillCommandMap(): ReadonlyMap<string, string> {
@@ -515,7 +922,7 @@ export class AcpSession {
   }
 
   private assertNoActiveTurn(): void {
-    if (this.agentStartedTurnId !== undefined || (this.driver !== undefined && !this.driver.settled)) {
+    if (this.hasRunningTurn()) {
       throw RequestError.invalidRequest(
         { code: TURN_AGENT_BUSY_CODE },
         'another turn is already in progress',
@@ -525,65 +932,181 @@ export class AcpSession {
 
   private driveTurn(input: readonly ContentPart[]): Promise<PromptResponse> {
     this.assertNoActiveTurn();
-    return this.driveLaunch(this.agent.prompt({ input, rejectIfBusy: true }));
+    const promptId = randomUUID();
+    return this.driveLaunch(promptId, () =>
+      this.agent.prompt({ input, promptId, rejectIfBusy: true }),
+    );
   }
 
-  private driveLaunch(launch: Promise<PromptLaunchResult>): Promise<PromptResponse> {
-    return new Promise<PromptResponse>((resolve, reject) => {
-      const driver: TurnDriver = { resolve, reject, settled: false, early: [] };
+  private driveLaunch(promptId: string, launch: () => Promise<unknown>): Promise<PromptResponse> {
+    const answer = new Promise<PromptResponse>((resolve, reject) => {
+      const driver: TurnDriver = {
+        promptId,
+        resolve,
+        reject,
+        settled: false,
+        steeredPromptIds: new Set(),
+        pendingSteeredTurnIds: new Set(),
+        early: [],
+      };
       this.driver = driver;
-      launch.then(
-        (launched) => {
-          if (driver.settled) return;
-          if (launched === undefined) {
-            this.settleDriver(driver, () => {
-              resolve({ stopReason: driver.cancelRequested === true ? 'cancelled' : 'end_turn' });
-            });
-            return;
-          }
-          driver.turnId = launched.turn_id;
-          if (driver.cancelRequested === true) {
-            void this.agent.cancel({ turnId: launched.turn_id }).catch((error) => {
-              log.warn('acp: deferred cancel failed', {
-                sessionId: this.sessionId,
-                error: error instanceof Error ? error.message : String(error),
-              });
-            });
-          }
-          for (const early of driver.early.splice(0)) {
-            if (early.kind === 'interaction' || early.turnId === driver.turnId) early.dispatch();
+      let launchPromise: Promise<unknown>;
+      try {
+        launchPromise = launch();
+      } catch (error) {
+        this.settleDriver(driver, () => { reject(mapPromptLaunchError(error, this.sessionId)); });
+        return;
+      }
+      launchPromise.then(
+        () => {
+          if (driver.cancelRequested === true && !driver.settled && driver.turnId === undefined) {
+            void this.agent.cancel({ promptId }).catch(() => {});
           }
         },
-        (error) => {
-          this.settleDriver(driver, () => {
-            reject(mapPromptLaunchError(error, this.sessionId));
-          });
+        (error: unknown) => {
+          if (this.ending || (driver.cancelRequested === true && error instanceof Error && error.name === 'AbortError')) {
+            this.finishDriverTurn(driver, { stopReason: 'cancelled' }, undefined);
+            return;
+          }
+          this.settleDriver(driver, () => { reject(mapPromptLaunchError(error, this.sessionId)); });
         },
       );
     });
+    this.promptAnswered = answer.then(() => {}, () => {});
+    return answer;
+  }
+
+  private bindCoreTurnPromptIds(turnId: number, promptIds: readonly string[]): void {
+    const driver = this.driver;
+    if (driver === undefined || driver.settled) return;
+    for (const promptId of promptIds) {
+      if (!driver.steeredPromptIds.has(promptId)) continue;
+      this.attachSteeredTurn(driver, turnId, promptId);
+      return;
+    }
+    if (driver.turnId !== undefined || driver.awaitingSteer === true || !promptIds.includes(driver.promptId)) return;
+    const nextSteered = driver.pendingSteeredTurnIds.values().next().value;
+    this.assignDriverTurn(driver, nextSteered ?? turnId);
+  }
+
+  private handleCoreTurnEnded(event: Extract<LoopEmitted, { type: 'turn.ended' }>, committed: TurnEndedPayload | undefined): void {
+    if (committed !== undefined) return;
+    this.agentStartedTurnIds.delete(event.turnId);
+    const driver = this.driver;
+    if (driver === undefined || driver.settled) return;
+    const ids = coreEventPromptIds(event);
+    const steered = ids.filter((id) => driver.steeredPromptIds.has(id));
+    if (driver.turnId !== event.turnId && !ids.includes(driver.promptId) && steered.length === 0) return;
+    for (const id of steered) driver.steeredPromptIds.delete(id);
+    if (driver.turnId !== event.turnId && !ids.includes(driver.promptId)) {
+      this.settleAbandonedSteerDriver(driver);
+      return;
+    }
+    const reason = turnOutcomeReason(event.outcome);
+    const error = event.outcome.type === 'failed' && event.outcome.error !== undefined
+      ? toKimiErrorPayload(event.outcome.error)
+      : undefined;
+    const answer: TurnEndAnswer = driver.cancelRequested === true
+      ? { stopReason: 'cancelled' }
+      : answerForTurnEnd(reason, error);
+    this.finishDriverTurn(driver, answer, error);
+  }
+
+  private attachSteeredTurn(driver: TurnDriver, turnId: number, promptId: string): void {
+    if (!driver.steeredPromptIds.delete(promptId)) return;
+    if (driver.settled || this.driver !== driver || driver.cancelRequested === true) {
+      void this.agent.cancel({ turnId }).catch(() => {});
+      this.settleAbandonedSteerDriver(driver);
+      return;
+    }
+    if (driver.turnId === turnId) return;
+    if (driver.turnId === undefined || driver.awaitingSteer) {
+      this.assignDriverTurn(driver, turnId);
+      return;
+    }
+    driver.pendingSteeredTurnIds.add(turnId);
+  }
+
+  private continueHandedOffTurn(turnId: number): boolean {
+    const driver = this.driver;
+    if (driver === undefined || driver.settled) return false;
+    if (driver.awaitingHandoff === true) this.assignDriverTurn(driver, turnId);
+    return driver.turnId === turnId;
+  }
+
+  private assignDriverTurn(driver: TurnDriver, turnId: number): void {
+    driver.awaitingHandoff = false;
+    driver.pendingSteeredTurnIds.delete(turnId);
+    this.agentStartedTurnIds.delete(turnId);
+    driver.awaitingSteer = false;
+    driver.deferredEnd = undefined;
+    driver.turnId = turnId;
+    if (driver.cancelRequested === true) {
+      void this.agent.cancel({ turnId }).catch((error) => {
+        log.warn('acp: deferred cancel failed', {
+          sessionId: this.sessionId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+    }
+    const remaining: EarlyDispatch[] = [];
+    for (const early of driver.early.splice(0)) {
+      if (early.kind !== 'turnEvent' || early.turnId === turnId) {
+        early.dispatch();
+      } else if (driver.pendingSteeredTurnIds.has(early.turnId)) {
+        remaining.push(early);
+      }
+    }
+    if (remaining.length > 0) driver.early.unshift(...remaining);
+  }
+
+  private settleAbandonedSteerDriver(driver: TurnDriver): void {
+    if (
+      this.driver !== driver ||
+      driver.settled ||
+      !driver.awaitingSteer ||
+      driver.steeredPromptIds.size > 0 ||
+      driver.pendingSteeredTurnIds.size > 0
+    ) {
+      return;
+    }
+    const answer = driver.cancelRequested === true
+      ? { stopReason: 'cancelled' as const }
+      : (driver.deferredEnd ?? { stopReason: 'end_turn' as const });
+    this.finishDriverTurn(driver, answer, undefined);
   }
 
   private dispatchTurnEvent(turnId: number, dispatch: () => void): void {
-    if (this.agentStartedTurnId === turnId) {
+    const driver = this.driver;
+    if (this.agentStartedTurnIds.has(turnId)) {
+      if (driver !== undefined && !driver.settled && driver.turnId === undefined && driver.early.length > 0) {
+        driver.early.push({ kind: 'agentStartedTurnEvent', dispatch });
+        return;
+      }
       dispatch();
       return;
     }
-    const driver = this.driver;
     if (driver === undefined || driver.settled) return;
     if (driver.turnId === undefined) {
       driver.early.push({ kind: 'turnEvent', turnId, dispatch });
       return;
     }
-    if (driver.turnId === turnId) dispatch();
+    if (driver.turnId === turnId) {
+      dispatch();
+      return;
+    }
+    if (driver.pendingSteeredTurnIds.has(turnId)) {
+      driver.early.push({ kind: 'turnEvent', turnId, dispatch });
+    }
   }
 
-  private dispatchInteraction(dispatch: () => void): void {
+  private dispatchUnscoped(dispatch: () => void): void {
     const driver = this.driver;
     if (driver === undefined || driver.settled || driver.turnId !== undefined) {
       dispatch();
       return;
     }
-    driver.early.push({ kind: 'interaction', dispatch });
+    driver.early.push({ kind: 'unscoped', dispatch });
   }
 
   private settleDriver(driver: TurnDriver, action: () => void): void {
@@ -591,8 +1114,9 @@ export class AcpSession {
     driver.settled = true;
     if (this.driver === driver) this.driver = undefined;
     for (const early of driver.early.splice(0)) {
-      if (early.kind === 'interaction') early.dispatch();
+      if (early.kind !== 'turnEvent') early.dispatch();
     }
+    this.reportWarnings();
     action();
   }
 
@@ -605,14 +1129,17 @@ export class AcpSession {
   }
 
   private onStreamPart(event: Extract<LoopEmitted, { type: 'llm.delta.part' }>): void {
-    const { turnId, block, part } = event;
+    const { turnId, step, block, part } = event;
+    if ((part.type === 'text' && part.text === '') || (part.type === 'think' && part.think === '')) return;
+    const attempt = this.streamAttempts.get(`${turnId}:${step}`) ?? 0;
+    const suffix = attempt === 0 ? '' : `_${attempt}`;
     if (part.type === 'text') {
       this.emit(assistantDeltaToSessionUpdate(this.sessionId, {
         type: 'assistant.delta',
         turnId,
         delta: part.text,
         block,
-      }));
+      }, `msg_${turnId}_${step}${suffix}`));
       return;
     }
     if (part.type === 'think') {
@@ -622,7 +1149,7 @@ export class AcpSession {
         turnId,
         delta: part.think,
         block,
-      }));
+      }, `thought_${turnId}_${step}${suffix}_${block ?? 0}`));
       return;
     }
     const toolCall = this.streamToolCallDelta(event);
@@ -632,13 +1159,8 @@ export class AcpSession {
   private streamToolCallDelta(
     event: Extract<LoopEmitted, { type: 'llm.delta.part' }>,
   ): AgentEventPayloads['tool.call.delta'] | undefined {
-    const { turnId, step, part } = event;
+    const { turnId, part } = event;
     if (part.type === 'function') {
-      const steps = this.streamToolIds.get(turnId) ?? new Map<number, Map<number | string | undefined, string>>();
-      const ids = steps.get(step) ?? new Map<number | string | undefined, string>();
-      ids.set(part._streamIndex, part.id);
-      steps.set(step, ids);
-      this.streamToolIds.set(turnId, steps);
       return {
         type: 'tool.call.delta',
         turnId,
@@ -647,13 +1169,11 @@ export class AcpSession {
         argumentsPart: part.arguments ?? undefined,
       };
     }
-    if (part.type !== 'tool_call_part') return undefined;
-    const toolCallId = this.streamToolIds.get(turnId)?.get(step)?.get(part.index);
-    if (toolCallId === undefined) return undefined;
+    if (part.type !== 'tool_call_part' || part.toolCallId === undefined) return undefined;
     return {
       type: 'tool.call.delta',
       turnId,
-      toolCallId,
+      toolCallId: part.toolCallId,
       argumentsPart: part.argumentsPart ?? undefined,
     };
   }
@@ -663,13 +1183,29 @@ export class AcpSession {
     this.emit(retryingToSessionUpdate(this.sessionId, event, this.notices));
   }
 
+  private cardCallId(turnId: number, toolCallId: string): string {
+    const announced = this.announcedCalls.get(acpToolCallId(turnId, toolCallId)) ?? 1;
+    return announced === 1 ? toolCallId : `${toolCallId}:${announced}`;
+  }
+
+  private announceCall(turnId: number, toolCallId: string): string {
+    if (!this.toolCallStreamArgs.has(acpToolCallId(turnId, this.cardCallId(turnId, toolCallId)))) {
+      const key = acpToolCallId(turnId, toolCallId);
+      this.announcedCalls.set(key, (this.announcedCalls.get(key) ?? 0) + 1);
+    }
+    return this.cardCallId(turnId, toolCallId);
+  }
+
   private onToolCallStarted(event: AgentEventPayloads['tool.call.started']): void {
-    const mapped = event as unknown as ToolCallStartedEvent;
-    const key = acpToolCallId(event.turnId, event.toolCallId);
+    const mapped = { ...(event as unknown as ToolCallStartedEvent), toolCallId: this.announceCall(event.turnId, event.toolCallId) };
+    const key = acpToolCallId(mapped.turnId, mapped.toolCallId);
     const locations = toolCallLocations(mapped.name, mapped.args, mapped.display);
     if (locations !== undefined) {
       this.toolLocations.set(key, locations);
     }
+    const diff = displayBlockToDiff(mapped.display);
+    if (diff !== undefined) this.toolDiffs.set(key, diff);
+    this.liveArgs.end(key);
     const command = mapped.name === 'Bash' ? (mapped.args as { command?: unknown } | undefined)?.command : undefined;
     if (typeof command === 'string') {
       this.bashCallsAwaitingTerminal.set(key, command);
@@ -684,7 +1220,7 @@ export class AcpSession {
     );
     if (event.display !== undefined) {
       this.emit(
-        planFromDisplayBlock(this.sessionId, event.turnId, event.display as ToolInputDisplay),
+        planFromDisplayBlock(this.sessionId, event.display as ToolInputDisplay),
       );
     }
     if (typeof command === 'string' && command.length > 0) {
@@ -695,19 +1231,22 @@ export class AcpSession {
   }
 
   private onToolCallDelta(event: AgentEventPayloads['tool.call.delta']): void {
-    const mapped = event as unknown as ToolCallDeltaEvent;
-    const key = acpToolCallId(event.turnId, event.toolCallId);
+    const mapped = { ...(event as unknown as ToolCallDeltaEvent), toolCallId: this.announceCall(event.turnId, event.toolCallId) };
+    const key = acpToolCallId(mapped.turnId, mapped.toolCallId);
     const acc = this.toolCallStreamArgs.get(key);
     if (acc === undefined) {
       this.toolCallStreamArgs.set(key, { args: event.argumentsPart ?? '' });
       this.emit(toolCallLazyCreateToSessionUpdate(this.sessionId, mapped));
       return;
     }
-    this.emit(toolCallDeltaToSessionUpdate(this.sessionId, mapped, acc));
+    const update = toolCallDeltaToSessionUpdate(this.sessionId, mapped, acc);
+    this.liveArgs.showArgs(key, acc.args.length, () => { this.emit(update); });
   }
 
   private onToolUpdated(event: AgentEventPayloads['tool.updated']): void {
-    const key = acpToolCallId(event.turnId, event.toolCallId);
+    const toolCallId = this.cardCallId(event.turnId, event.toolCallId);
+    const key = acpToolCallId(event.turnId, toolCallId);
+    if (event.detached && this.toolCallStreamArgs.has(key)) this.detachedCalls.add(key);
     if (event.output !== undefined && this.toolCallStreamArgs.has(key) && !this.terminalBackedCalls.has(key)) {
       this.liveOutput.append(key, event.output.offset, event.output.text);
     }
@@ -715,21 +1254,19 @@ export class AcpSession {
     if (typeof status !== 'string' || status.length === 0 || this.toolStatuses.get(key) === status) return;
     this.toolStatuses.set(key, status);
     // The klient payload mirrors `ToolUpdatedEvent` field-for-field; the
-    this.emit(toolUpdatedToSessionUpdate(this.sessionId, event as unknown as ToolUpdatedEvent));
+    this.emit(toolUpdatedToSessionUpdate(this.sessionId, { ...(event as unknown as ToolUpdatedEvent), toolCallId }));
   }
 
   private onToolResult(event: AgentEventPayloads['tool.result']): void {
-    const key = acpToolCallId(event.turnId, event.toolCallId);
-    this.liveOutput.end(key);
-    this.toolStatuses.delete(key);
+    const toolCallId = this.cardCallId(event.turnId, event.toolCallId);
+    const key = acpToolCallId(event.turnId, toolCallId);
     const locations = this.toolLocations.get(key);
-    this.toolLocations.delete(key);
-    this.bashCallsAwaitingTerminal.delete(key);
-    this.toolCallStreamArgs.delete(key);
+    const diff = this.toolDiffs.get(key);
+    this.forgetCall(key);
     const terminalId = this.terminalBackedCalls.get(key);
     this.terminalBackedCalls.delete(key);
     if (terminalId !== undefined) {
-      this.emit({
+      this.emitToolResult(event.turnId, key, {
         sessionId: this.sessionId,
         update: {
           sessionUpdate: 'tool_call_update',
@@ -739,11 +1276,60 @@ export class AcpSession {
           locations,
         },
       });
+      this.letGoOfTerminal(terminalId);
       return;
     }
-    this.emit(
-      toolResultToSessionUpdate(this.sessionId, event as unknown as ToolResultEvent, locations),
+    this.emitToolResult(
+      event.turnId,
+      key,
+      toolResultToSessionUpdate(this.sessionId, { ...(event as unknown as ToolResultEvent), toolCallId }, locations, diff),
     );
+  }
+
+  private emitToolResult(turnId: number, key: string, result: SessionNotification): void {
+    if (this.agentStartedTurnIds.has(turnId)) this.finishedCalls.set(key, result);
+    this.emit(result);
+  }
+
+  private forgetCall(key: string): void {
+    this.liveArgs.drop(key);
+    this.liveOutput.end(key);
+    this.toolStatuses.delete(key);
+    this.toolLocations.delete(key);
+    this.toolDiffs.delete(key);
+    this.detachedCalls.delete(key);
+    this.bashCallsAwaitingTerminal.delete(key);
+    this.toolCallStreamArgs.delete(key);
+  }
+
+  private followSubagentCall(agentId: string, turnId: number, toolCallId: string, cardId: string): void {
+    const { events } = this.session.agent(agentId);
+    const finish = (status: 'completed' | 'failed'): void => {
+      for (const subscription of following) subscription.dispose();
+      this.dispatchUnscoped(() => {
+        this.emit({ sessionId: this.sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: cardId, status } });
+      });
+    };
+    const following = [
+      events.on('tool.result', (event) => {
+        if (event.turnId === turnId && event.toolCallId === toolCallId) finish(event.isError === true ? 'failed' : 'completed');
+      }),
+      events.on('turn.ended', (event) => {
+        if (event.turnId === turnId) finish('failed');
+      }),
+    ];
+    this.subscriptions.push(...following);
+  }
+
+  private closeUnfinishedCalls(turnId: number): void {
+    for (const key of this.toolCallStreamArgs.keys()) {
+      if (!key.startsWith(`${turnId}:`) || this.detachedCalls.has(key)) continue;
+      this.forgetCall(key);
+      const terminalId = this.terminalBackedCalls.get(key);
+      this.terminalBackedCalls.delete(key);
+      this.emit(toolCallAbandonedToSessionUpdate(this.sessionId, key));
+      if (terminalId !== undefined) this.letGoOfTerminal(terminalId);
+    }
   }
 
   private onTerminalCreated(event: AcpTerminalCreatedEvent): void {
@@ -754,6 +1340,24 @@ export class AcpSession {
       return;
     }
     this.terminalsAwaitingCall.push(event);
+  }
+
+  private holdTerminal(terminalId: string): Promise<void> | undefined {
+    const held = new Promise<void>((resolve) => {
+      this.heldTerminals.set(terminalId, resolve);
+    });
+    this.dispatchUnscoped(() => {
+      if ([...this.terminalBackedCalls.values()].includes(terminalId)) return;
+      const awaiting = this.terminalsAwaitingCall.findIndex((terminal) => terminal.terminalId === terminalId);
+      if (awaiting >= 0) this.terminalsAwaitingCall.splice(awaiting, 1);
+      this.letGoOfTerminal(terminalId);
+    });
+    return this.heldTerminals.has(terminalId) ? held : undefined;
+  }
+
+  private letGoOfTerminal(terminalId: string): void {
+    this.heldTerminals.get(terminalId)?.();
+    this.heldTerminals.delete(terminalId);
   }
 
   private attachTerminal(key: string, terminalId: string): void {
@@ -771,7 +1375,8 @@ export class AcpSession {
   }
 
   private onCompactionStarted(event: AgentEventPayloads['compaction.started']): void {
-    if (event.trigger !== 'auto') return;
+    this.reportCancelledCompaction();
+    this.compacting = true;
     this.emitLocalChunk(
       event.instruction === undefined
         ? 'Compacting conversation context…'
@@ -780,33 +1385,100 @@ export class AcpSession {
   }
 
   private onCompactionCompleted(event: AgentEventPayloads['compaction.completed']): void {
+    this.compacting = false;
     this.emitLocalChunk(formatCompactionCompleted(event.result));
+    void this.emitUsageUpdate();
+  }
+
+  private onCompactionStopped(): void {
+    this.compacting = false;
+    this.stoppedCompaction = 'just stopped';
+    if (this.driver?.cancelRequested === true) {
+      this.reportCancelledCompaction();
+      return;
+    }
+    queueMicrotask(() => {
+      if (this.stoppedCompaction !== 'just stopped') return;
+      if (this.hasRunningTurn()) this.stoppedCompaction = 'during a turn';
+      else this.reportCancelledCompaction();
+    });
+  }
+
+  private reportCancelledCompaction(): void {
+    if (this.stoppedCompaction === undefined) return;
+    this.stoppedCompaction = undefined;
+    this.emitLocalChunk('Compaction cancelled.');
+  }
+
+  private hasRunningTurn(): boolean {
+    return this.agentStartedTurnIds.size > 0 || (this.driver !== undefined && !this.driver.settled);
   }
 
   private emitLocalChunk(text: string): void {
-    this.emit({
+    this.emit(this.localMessage(text));
+  }
+
+  private localMessage(text: string): SessionNotification {
+    return {
       sessionId: this.sessionId,
       update: {
         sessionUpdate: 'agent_message_chunk',
+        messageId: `local_${randomUUID()}`,
         content: { type: 'text', text },
       },
-    });
+    };
   }
 
   private onTurnEnded(event: AgentEventPayloads['turn.ended']): void {
     this.terminalsAwaitingCall.length = 0;
-    if (event.turnId === this.agentStartedTurnId) {
-      this.agentStartedTurnId = undefined;
+    this.driver?.pendingSteeredTurnIds.delete(event.turnId);
+    if (this.agentStartedTurnIds.delete(event.turnId)) {
       void this.emitUsageUpdate();
       return;
     }
     const driver = this.driverFor(event.turnId);
     if (driver === undefined) return;
     const error = event.error as TurnEndError | undefined;
-    const answer =
+    const answer: TurnEndAnswer =
       event.reason === 'failed' && driver.cancelRequested === true
-        ? { stopReason: 'cancelled' as const }
-        : answerForTurnEnd(event.reason, error);
+        ? { stopReason: 'cancelled' }
+        : answerForTurnEnd(event.reason, error, this.truncatedTurnId === event.turnId);
+    if (
+      event.reason === 'completed' &&
+      driver.cancelRequested !== true &&
+      (driver.steeredPromptIds.size > 0 || driver.pendingSteeredTurnIds.size > 0)
+    ) {
+      const nextTurnId = driver.pendingSteeredTurnIds.values().next().value;
+      if (nextTurnId !== undefined) {
+        this.assignDriverTurn(driver, nextTurnId);
+      } else {
+        driver.turnId = undefined;
+        driver.awaitingSteer = true;
+        driver.deferredEnd = answer;
+      }
+      return;
+    }
+    if (event.reason === 'completed' && driver.cancelRequested !== true && driver.handedOffTurnId === event.turnId) {
+      driver.turnId = undefined;
+      driver.awaitingHandoff = true;
+      void this.emitUsageUpdate();
+      return;
+    }
+    this.finishDriverTurn(driver, answer, error);
+  }
+
+  private finishDriverTurn(
+    driver: TurnDriver,
+    answer: TurnEndAnswer,
+    error: TurnEndError | undefined,
+  ): void {
+    for (const promptId of driver.steeredPromptIds) {
+      void this.agent.cancel({ promptId }).catch(() => {});
+    }
+    for (const turnId of driver.pendingSteeredTurnIds) {
+      void this.agent.cancel({ turnId }).catch(() => {});
+    }
+    driver.pendingSteeredTurnIds.clear();
     if ('error' in answer) {
       log.warn('acp: turn failed', {
         sessionId: this.sessionId,
@@ -816,7 +1488,8 @@ export class AcpSession {
     }
     this.settleDriver(driver, () => {
       if ('error' in answer) {
-        driver.reject(answer.error);
+        const { code, message, data } = answer.error;
+        driver.reject(new RequestError(code, this.explainFailure(message), data));
         return;
       }
       driver.resolve({ stopReason: answer.stopReason });
@@ -824,7 +1497,7 @@ export class AcpSession {
     void this.emitUsageUpdate();
   }
 
-  private async emitUsageUpdate(): Promise<void> {
+  async emitUsageUpdate(): Promise<void> {
     try {
       const size = (await this.klient.global.kosong.listModels()).find(
         (item) => item.model === this.currentModelId,
@@ -868,29 +1541,94 @@ export class AcpSession {
   }
 
   cancel(): void {
+    if (this.driver === undefined || this.driver.settled) {
+      for (const turnId of this.agentStartedTurnIds) this.cancelTurn(turnId);
+    }
+    this.cancelPrompt();
+  }
+
+  async stopPrompt(): Promise<void> {
+    this.knownToClient = false;
+    const driver = this.driver;
+    this.cancelPrompt();
+    if (driver?.turnId !== undefined) await this.promptAnswered;
+  }
+
+  async prepareToEnd(): Promise<void> {
+    this.ending = true;
+    this.abortPendingPrompts();
+    await Promise.allSettled([...this.pendingPromptAborts].flatMap((pending) => pending.preparing ?? []));
+  }
+
+  keepOpen(): void {
+    this.ending = false;
+  }
+
+  private abortPendingPrompts(): void {
     for (const pending of this.pendingPromptAborts) {
       pending.aborted = true;
+    }
+  }
+
+  private cancelPrompt(): void {
+    this.abortPendingPrompts();
+    for (const compaction of this.compactionPrompts) {
+      compaction.cancelRequested = true;
+      this.cancelCompaction(compaction);
+    }
+    const compactsBetweenTurns = this.compacting && (this.driver === undefined || this.driver.settled);
+    if ((this.compactionPrompts.size > 0 || compactsBetweenTurns) && this.agentStartedTurnIds.size === 0) {
+      void this.agent.cancelCompaction().catch((error: unknown) => {
+        log.warn('acp: cancel of the running compaction failed', {
+          sessionId: this.sessionId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
     }
     const driver = this.driver;
     if (driver === undefined || driver.settled) return;
     driver.cancelRequested = true;
-    const turnId = driver.turnId;
-    if (turnId === undefined) {
-      if (this.agentStartedTurnId !== undefined) return;
-      void this.agent.cancel().catch((error) => {
-        log.warn('acp: cancel (unaddressed) failed', {
+    for (const promptId of driver.steeredPromptIds) {
+      void this.agent.cancel({ promptId }).catch(() => {});
+    }
+    const turnIds = new Set<number>(driver.pendingSteeredTurnIds);
+    if (driver.turnId !== undefined) turnIds.add(driver.turnId);
+    if (turnIds.size === 0) {
+      if (this.agentStartedTurnIds.size > 0 && !driver.awaitingSteer) return;
+      void this.agent.cancel({ promptId: driver.promptId }).catch((error) => {
+        log.warn('acp: cancel by promptId failed', {
           sessionId: this.sessionId,
           error: error instanceof Error ? error.message : String(error),
         });
       });
       return;
     }
+    for (const turnId of turnIds) this.cancelTurn(turnId);
+  }
+
+  private cancelTurn(turnId: number): void {
     void this.agent.cancel({ turnId }).catch((error) => {
       log.warn('acp: cancel failed', {
         sessionId: this.sessionId,
         error: error instanceof Error ? error.message : String(error),
       });
     });
+  }
+
+  private async readModelSelection(): Promise<void> {
+    try {
+      this.currentModelId = await this.agent.getModel();
+      this.currentThinkingLevel = await this.agent.getThinking();
+      const models = await this.klient.global.kosong.listModels();
+      const listed = models.find((item) => item.model === this.currentModelId);
+      this.currentModelName = listed?.display_name ?? this.currentModelId;
+      this.unavailableModel = listed !== undefined ? undefined : { id: this.currentModelId, alternatives: models.length > 0 };
+    } catch (error) {
+      log.warn('acp: could not read model/thinking state', {
+        sessionId: this.sessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   async configOptions(): Promise<SessionConfigOption[]> {
@@ -912,7 +1650,12 @@ export class AcpSession {
     const hasSuffix = id.endsWith(suffix);
     const baseId = hasSuffix ? id.slice(0, -suffix.length) : id;
     await this.agent.setModel(baseId);
+    this.chosenModelId = baseId;
+    this.replacedModel = undefined;
+    this.unavailableModel = undefined;
+    this.reportedUnavailableModelId = undefined;
     this.currentModelId = baseId;
+    this.currentThinkingLevel = await this.agent.getThinking();
     if (hasSuffix) {
       const models = projectModelCatalog(await this.klient.global.kosong.listModels());
       const level = models.find((model) => model.id === baseId)?.defaultThinkingEffort ?? 'on';
@@ -920,6 +1663,12 @@ export class AcpSession {
       this.currentThinkingLevel = level;
     }
     await this.emitConfigOptionUpdate();
+    void this.emitUsageUpdate();
+  }
+
+  async offersModel(id: string): Promise<boolean> {
+    const baseId = id.endsWith(',thinking') ? id.slice(0, -',thinking'.length) : id;
+    return (await this.klient.global.kosong.listModels()).some((item) => item.model === baseId);
   }
 
   async setThinking(value: string): Promise<boolean> {
@@ -949,13 +1698,19 @@ export class AcpSession {
     return true;
   }
 
-  async setMode(id: AcpModeId): Promise<void> {
+  setMode(id: AcpModeId): Promise<void> {
+    const change = (this.modeChange ?? Promise.resolve()).then(() => this.applyMode(id));
+    this.modeChange = change.catch(() => {});
+    return change;
+  }
+
+  private async applyMode(id: AcpModeId): Promise<void> {
     const { plan, permission } = acpModeToToggles(id);
     let requestedMode: AcpModeId | undefined;
     this.modeChangesInFlight += 1;
     try {
       if (plan) {
-        await this.agent.enterPlan();
+        if (this.readMode?.() !== 'plan') await this.agent.enterPlan();
       } else {
         await this.agent.cancelPlan();
       }
@@ -988,6 +1743,22 @@ export class AcpSession {
       });
     }
   }
+}
+
+function builtinCommandFailure(name: AcpBuiltinSlashCommandName, error: unknown): string {
+  return `/${name} failed: ${error instanceof Error ? error.message : String(error)}`;
+}
+
+function coreEventPromptIds(event: {
+  readonly promptId?: string;
+  readonly promptIds?: readonly string[];
+  readonly message?: { readonly attributes?: { readonly promptId?: string } };
+}): string[] {
+  const ids = [...(event.promptIds ?? [])];
+  if (event.promptId !== undefined) ids.push(event.promptId);
+  const messagePromptId = event.message?.attributes?.promptId;
+  if (typeof messagePromptId === 'string') ids.push(messagePromptId);
+  return ids;
 }
 
 function formatCompactionCompleted(result: {
