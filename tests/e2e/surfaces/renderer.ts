@@ -308,7 +308,6 @@ const STOP_MARK_QUIET_MS = 200;
 const CONTINUE = 'Continue';
 const QUEUE_WAITING = /\d+ waiting to send$/;
 const RETRYING = /Retrying \((\d+)\/\d+\)/;
-const WORKING_LABEL = '.sending-placeholder .wi-label';
 const MESSAGE_TIME = '.msg-time';
 const DEFAULT_WINDOW = FAKE_PROVIDER_DEFAULTS.maxContextSize;
 const QUEUE_REMOVE = 'Remove';
@@ -751,6 +750,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   private readonly menus: MenuPage;
   private recalled: string | undefined;
   private steered: string[] = [];
+  private retriesFrom = 0;
   private inUse: { readonly text: string; readonly before: number } | undefined;
   private terminalReadable = false;
   private reports: BackgroundReports | undefined;
@@ -771,6 +771,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     browser: RendererBrowser | undefined,
     private readonly originalTab?: RendererSurface,
     private readonly noticeWindows: NoticeWindows = () => Promise.resolve([]),
+    private readonly workingLabels: () => readonly string[] = () => [],
   ) {
     this.page = page;
     this.workspace = workspace;
@@ -1017,15 +1018,15 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.assertEmptyInput('send()');
     const before = await this.conversationSize();
     await this.typeMessage('send()', text);
-    await this.watchRetries();
+    this.retriesFrom = this.workingLabels().length;
     const sentFrom = Date.now();
     await this.enter(text, before);
-    await this.expectSentTime(text, sentFrom);
+    await this.expectSentTime(text, before, sentFrom);
     this.steered = [];
   }
 
-  private async expectSentTime(text: string, from: number): Promise<void> {
-    const label = this.userRows().last().locator(MESSAGE_TIME);
+  private async expectSentTime(text: string, before: number, from: number): Promise<void> {
+    const label = this.userMessages(before + 1, text).last().locator(MESSAGE_TIME);
     let shown = '';
     try {
       await until(`the message ${JSON.stringify(text)} to show when it was sent`, async () => {
@@ -2171,30 +2172,19 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   }
 
   async expectRetrying(attempt: number): Promise<void> {
-    let seen: string[] = [];
+    const seen: string[] = [];
+    const note = (text: string): void => {
+      const match = RETRYING.exec(text);
+      if (match && !seen.includes(match[0])) seen.push(match[0]);
+    };
     const outcome = await this.wait(`the conversation to say it is making attempt ${attempt}`, async () => {
-      seen = await this.page.evaluate(() => (window as unknown as { e2eRetries?: string[] }).e2eRetries ?? []);
+      const labels = this.workingLabels();
+      for (const text of labels.slice(labels.length < this.retriesFrom ? 0 : this.retriesFrom)) note(text);
+      for (const text of await this.page.getByText(RETRYING).filter({ visible: true }).allTextContents()) note(squashed(text));
       if (seen.some((text) => RETRYING.exec(text)?.[1] === String(attempt))) return 'shown' as const;
       return (await this.idle()) ? ('over' as const) : undefined;
     });
     if (outcome === 'over') throw new Error(`expectRetrying() wanted the conversation to say it is making attempt ${attempt}, but the turn ended after it showed ${seen.length === 0 ? 'no retry' : JSON.stringify(seen)}.\n${await this.describe()}`);
-  }
-
-  private async watchRetries(): Promise<void> {
-    await this.page.evaluate(({ label, pattern }) => {
-      const page = window as unknown as { e2eRetries?: string[]; e2eRetryWatch?: MutationObserver };
-      page.e2eRetries = [];
-      if (page.e2eRetryWatch !== undefined) return;
-      const notice = new RegExp(pattern);
-      page.e2eRetryWatch = new MutationObserver(() => {
-        const text = document.querySelector(label)?.textContent ?? '';
-        const match = notice.exec(text);
-        const seen = page.e2eRetries ?? [];
-        if (match && seen.at(-1) !== match[0]) seen.push(match[0]);
-        page.e2eRetries = seen;
-      });
-      page.e2eRetryWatch.observe(document.body, { subtree: true, childList: true, characterData: true });
-    }, { label: WORKING_LABEL, pattern: RETRYING.source });
   }
 
   async expectContextUsage(tokens: number, window: number = DEFAULT_WINDOW): Promise<void> {

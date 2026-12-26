@@ -974,6 +974,7 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
       },
       undefined,
       () => this.noticeWindows(),
+      () => this.picture?.workingLabels(page) ?? [],
     );
   }
 
