@@ -66,7 +66,7 @@ function onLine(): void {
 <template>
   <div class="act" :class="{ 'is-open': open, 'is-marked': highlight }" :data-kind="kind">
     <div class="act-line" :class="{ 'is-still': !expandable && target === undefined }" @click="onLine">
-      <span class="act-ic" aria-hidden="true"><slot name="icon"><Icon :name="glyph" size="sm" /></slot></span>
+      <span class="act-ic" aria-hidden="true"><slot name="icon"><Icon :name="glyph" size="sm" :data-running="status === 'running' ? '' : undefined" /></slot></span>
       <span class="act-text">{{ parts.before }}<button
         v-if="name && target !== undefined"
         type="button"

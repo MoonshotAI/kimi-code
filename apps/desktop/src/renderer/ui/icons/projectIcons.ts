@@ -1,4 +1,5 @@
 import type { IconEntry } from './icons';
+import { withTowerMotion } from './towerMotion';
 import KimiCoordinator from '~icons/kimi/coordinator';
 import KimiThread from '~icons/kimi/thread';
 import KimiTowerProject from '~icons/kimi/tower-project';
@@ -182,7 +183,7 @@ function entry(component: IconEntry['component'], svg: string): IconEntry {
   return { component, svg };
 }
 
-export const PROJECT_ICONS = {
+export const PROJECT_ICONS = withTowerMotion({
   brain: entry(TablerBrain, RawTablerBrain),
   'chart-line': entry(TablerChartLine, RawTablerChartLine),
   coordinator: entry(KimiCoordinator, RawKimiCoordinator),
@@ -272,6 +273,6 @@ export const PROJECT_ICONS = {
   gift: entry(TablerRoleGift, RawTablerRoleGift),
   coffee: entry(TablerRoleCoffee, RawTablerRoleCoffee),
   'device-gamepad': entry(TablerRoleDeviceGamepad2, RawTablerRoleDeviceGamepad2),
-} satisfies Record<string, IconEntry>;
+} satisfies Record<string, IconEntry>);
 
 export type ProjectIconName = keyof typeof PROJECT_ICONS;
