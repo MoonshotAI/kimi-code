@@ -238,7 +238,6 @@
     "apps/desktop/tests/renderer/client/workspace-state.test.ts": 1,
     "apps/desktop/tests/renderer/core/diffFullTexts.test.ts": 1,
     "apps/desktop/tests/renderer/features/slashMenuPointer.test.ts": 1,
-    "apps/desktop/tests/renderer/turn-files-summary.test.ts": 1,
     "apps/desktop/tests/web/lib-logic.test.ts": 3
   },
   "import/no-empty-named-blocks": {
@@ -953,7 +952,6 @@
     "apps/desktop/src/renderer/features/chat/dock/PlanPanel.vue": 1
   },
   "vitest/no-conditional-expect": {
-    "apps/desktop/src/renderer/markdown/MarkdownImage.test.ts": 1,
     "apps/desktop/tests/main/browser/browser-annotations.test.ts": 3,
     "apps/desktop/tests/main/browser/browser-automation.test.ts": 2,
     "apps/desktop/tests/main/browser/browser-page.test.ts": 7,
