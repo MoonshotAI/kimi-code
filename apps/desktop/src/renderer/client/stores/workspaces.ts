@@ -405,7 +405,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
 
   function commitSessionGroupPagination(
     mapped: SessionGroupsMapping,
-    prior?: SessionGroupsMapping,
+    prior?: Pick<SessionGroupsMapping, 'cursors'>,
   ): void {
     if (prior === undefined) {
       sessionsHasMoreByWorkspace.value = mapped.hasMore;
@@ -413,9 +413,12 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
       sessionsInitialCountByWorkspace.value = mapped.counts;
       return;
     }
-    const hasMore = { ...sessionsHasMoreByWorkspace.value };
-    const cursors = { ...sessionsCursorByWorkspace.value };
-    const counts = { ...sessionsInitialCountByWorkspace.value };
+    const listed = new Set(workspaces.value.map((workspace) => workspace.id));
+    const keepListed = <T>(record: Record<string, T>): Record<string, T> =>
+      Object.fromEntries(Object.entries(record).filter(([id]) => listed.has(id)));
+    const hasMore = keepListed(sessionsHasMoreByWorkspace.value);
+    const cursors = keepListed(sessionsCursorByWorkspace.value);
+    const counts = keepListed(sessionsInitialCountByWorkspace.value);
     for (const workspace of workspaces.value) {
       if (sessionsCursorByWorkspace.value[workspace.id] !== prior.cursors[workspace.id]) {
         continue;

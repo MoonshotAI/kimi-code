@@ -18,6 +18,7 @@ import { sessionShellStore } from '../../../src/renderer/client/stores/sessionSh
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 import { warningsStore } from '../../../src/renderer/client/stores/warnings';
 import { workspacesStore } from '../../../src/renderer/client/stores/workspaces';
+import { useKimiEvents } from '../../../src/renderer/client/composables/useKimiEvents';
 import type { WorkspaceLoadTrace } from '../../../src/renderer/client/composables/useWorkspaceLoader';
 
 const workspaceLoader = vi.hoisted(() => ({
@@ -572,6 +573,53 @@ describe('workspace boot cancellation', () => {
     expect(api.listSessionGroups).toHaveBeenCalledTimes(2);
     const reloadAuthCheck = vi.mocked(authStore().checkAuth).mock.invocationCallOrder.at(-1)!;
     expect(api.listSessionGroups.mock.invocationCallOrder.at(-1)).toBeGreaterThan(reloadAuthCheck);
+  });
+
+  it.each([
+    { change: 'starts', listedBusy: [] as string[], busy: true },
+    { change: 'finishes', listedBusy: ['other'], busy: false },
+  ])('shows the current state and title of a session that $change a turn after the list was read', async ({ listedBusy, busy }) => {
+    const models = deferred<void>();
+    api.listSessionGroups.mockResolvedValue(page(['recent', 'other'], listedBusy));
+    api.getSession.mockImplementation(async (id: string) => ({ ...session(id), title: 'renamed', busy, mainTurnActive: busy }));
+    const { boot, deps } = setup();
+    deps.modelProvider.loadModels.mockReturnValueOnce(models.promise);
+    const pending = boot.load();
+    await vi.waitFor(() => expect(api.listSessionGroups).toHaveBeenCalledOnce());
+    await api.listSessionGroups.mock.results[0]!.value;
+    useKimiEvents().createOnEventHandler()({ type: 'sessionWorkChanged', sessionId: 'other', busy, mainTurnActive: busy }, { sessionId: 'other' });
+
+    models.resolve();
+    await pending;
+
+    await vi.waitFor(() => expect(sessionsStore().sessions.find((s) => s.id === 'other')).toMatchObject({ busy, mainTurnActive: busy, title: 'renamed' }));
+    expect(api.getSession.mock.calls.every(([id]) => id === 'other')).toBe(true);
+  });
+
+  it('keeps the paging a workspace got from a newer read than the first list', async () => {
+    const models = deferred<void>();
+    workspacesStore().resetSessionGroupPagination();
+    workspacesStore().workspaces = [
+      { id: 'ws1', root: '/workspace', name: 'workspace', sessionCount: 3 },
+      { id: 'ws-late', root: '/late', name: 'late', sessionCount: 9 },
+    ];
+    api.listSessions.mockResolvedValue({
+      items: [{ ...session('late'), workspaceId: 'ws-late', cwd: '/late', lastPrompt: 'prompt' }],
+      hasMore: true,
+      nextPageToken: null,
+    });
+    const { boot, deps } = setup();
+    deps.modelProvider.loadModels.mockReturnValueOnce(models.promise);
+    const pending = boot.load();
+    await vi.waitFor(() => expect(api.listSessionGroups).toHaveBeenCalledOnce());
+    await sessionListStore().loadFirstWorkspacePage('ws-late');
+
+    models.resolve();
+    await pending;
+
+    expect(sessionsStore().sessions.map((s) => s.id)).toContain('late');
+    expect(workspacesStore().sessionsHasMoreByWorkspace).toMatchObject({ ws1: false, 'ws-late': true });
+    expect(workspacesStore().sessionsCursorByWorkspace['ws-late']).toBe('late');
   });
 
   it('logs a pending request and its eventual API error details', async () => {

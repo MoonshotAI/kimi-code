@@ -19,6 +19,7 @@ import { sessionViewsStore } from '../stores/sessionViews';
 import { sessionsStore } from '../stores/sessions';
 import { workspacesStore } from '../stores/workspaces';
 import { useFlatSessions } from '../composables/useFlatSessions';
+import { useSessionMutations } from '../composables/useSessionMutations';
 import { useWarningActions } from '../composables/useWarningActions';
 import { useWorkspaceLoader } from '../composables/useWorkspaceLoader';
 import { useWorkspaceViews } from '../composables/useWorkspaceViews';
@@ -147,6 +148,7 @@ export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
   const { loadWorkspaces } = useWorkspaceLoader();
   const { fetchFlatSessionsFirstPage } = useFlatSessions();
   const { mergedWorkspaces } = useWorkspaceViews();
+  const { scheduleSessionRowRefresh } = useSessionMutations();
   const initialized = ref(false);
   const bootStage = ref<BootStage>('auth');
   const bootRetries = ref(0);
@@ -261,16 +263,17 @@ export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
       const initialLoad = await trace('sessions', 'initial', (reportError) =>
         sessionListStore().loadInitialSessionsByWorkspace(firedGroups, reportError));
       options.signal.throwIfAborted();
+      let missedEventIds: string[] = [];
       if (initialLoad !== undefined) {
         if (firstLoad && deps.settleWorkspaceTrust !== undefined) {
           await Promise.race([deps.settleWorkspaceTrust(), wait(TRUST_BEFORE_LIST_MS)]);
           options.signal.throwIfAborted();
         }
-        sessionListStore().setSessionsPreservingLiveUsage(initialLoad.sessions);
+        missedEventIds = sessionListStore().setSessionsPreservingLiveUsage(initialLoad.sessions);
         const landing = firstLoad ? landingSessionId() : undefined;
         if (landing !== undefined) deps.prefetchConversation?.(landing);
       }
-      const liveHydrateIds = sessionListStore().takePendingLiveHydrateIds();
+      const liveHydrateIds = [...new Set([...sessionListStore().takePendingLiveHydrateIds(), ...missedEventIds])];
       const hydratedLiveIds = new Set<string>();
       const hydrateTarget = async (id: string) => {
         if (!liveHydrateIds.includes(id)) return;
@@ -373,6 +376,7 @@ export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
             sessionListStore().hasArchiveTombstone(id)) return;
         });
       }
+      for (const id of missedEventIds) scheduleSessionRowRefresh(id);
       backfillPinnedSessions(backgroundOptions);
       if (refreshFlat) {
         sessionListStore().flatSessionsSeeded = false;

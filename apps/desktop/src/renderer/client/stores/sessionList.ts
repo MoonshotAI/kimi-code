@@ -58,6 +58,7 @@ export interface FiredSessionGroupPage {
   input: { groupPageSize: number; hasPrompt: true };
   serial: number;
   signal: AbortSignal;
+  cursorsAtRequest: SessionGroupsMapping['cursors'];
 }
 
 export function withFallbackSessionTitle(s: AppSession): AppSession {
@@ -467,7 +468,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     };
   }
 
-  function setSessionsPreservingLiveUsage(sessions: AppSession[]): void {
+  function setSessionsPreservingLiveUsage(sessions: AppSession[]): string[] {
     const filtered =
       archivedTombstoneIds.size === 0 && deletedTombstoneIds.size === 0
         ? sessions
@@ -489,6 +490,9 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
             (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
           );
     const liveById = new Map(sessionsStore().sessions.map((s) => [s.id, s] as const));
+    const missedEventIds = filtered
+      .filter((s) => !liveById.has(s.id) && connectionStore().sessionEventCount(s.id) > 0)
+      .map((s) => s.id);
     sessionsStore().setSessions(
       merged.map((s) => {
         const live = liveById.get(s.id);
@@ -502,6 +506,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
         return { ...s, usage: keepUsage ? live.usage : s.usage, pullRequest, model };
       }),
     );
+    return missedEventIds;
   }
 
   function mergePartialSessionsWithCached(sessions: AppSession[]): AppSession[] {
@@ -607,7 +612,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
           };
         },
       );
-    return { firstPage, input, serial, signal };
+    return { firstPage, input, serial, signal, cursorsAtRequest: { ...workspacesStore().sessionsCursorByWorkspace } };
   }
 
   async function drainRemainingSessionGroups(
@@ -641,6 +646,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     const loaded = mapped.loaded
       .map((s) => firstPageIds.has(s.id) ? currentById.get(s.id) ?? s : s)
       .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+    let missedEventIds: string[];
     if (sessionsFullyLoaded.value) {
       const freshIds = new Set(loaded.map((s) => s.id));
       const merged = [
@@ -648,14 +654,14 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
         ...sessionsStore().sessions.filter((s) => !freshIds.has(s.id)),
       ];
       merged.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
-      setSessionsPreservingLiveUsage(merged);
+      missedEventIds = setSessionsPreservingLiveUsage(merged);
       workspacesStore().clearSessionsHasMore();
     } else {
-      setSessionsPreservingLiveUsage(loaded);
+      missedEventIds = setSessionsPreservingLiveUsage(loaded);
       workspacesStore().commitSessionGroupPagination(mapped, firstPageMapping);
     }
     const initialIds = new Set(firstPageMapping.liveIds);
-    await Promise.allSettled(mapped.liveIds
+    await Promise.allSettled([...new Set([...mapped.liveIds, ...missedEventIds])]
       .filter((id) => !initialIds.has(id))
       .map((id) => hydrateLiveSession(id, options)));
     if (!current()) return;
@@ -729,7 +735,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     }
     const complete = firstPage.nextPageToken === null;
     const mapped = mapSessionGroups(firstPage.groups, complete);
-    workspacesStore().commitSessionGroupPagination(mapped);
+    workspacesStore().commitSessionGroupPagination(mapped, { cursors: fired.cursorsAtRequest });
     sessionsFullyLoaded.value = false;
     pendingLiveHydrateIds.push(...mapped.liveIds);
     const followupOptions = backgroundReadOptions({ signal: fired.signal });
