@@ -4,12 +4,15 @@ import { expect, test, type ElectronApplication, type Locator, type Page } from 
 
 import { BROWSER_PERMISSION, browse, openBrowserPage } from '../support/browser';
 import { startDesktop } from './desktop';
+import { EXCLUSIONS } from '../support/record-data';
 import type { SurfaceDriver } from '../support/verbs';
 
 const MENU_PAGE = 'app://renderer/browser-overlay.html';
 const NOTICE_PAGE = 'app://renderer/browser-overlay.html?surface=toast';
 const CONTROL_PAGE = 'app://renderer/browser-control.html';
 const TYPED = 'typed while a hidden page loads';
+const QUIET_MACOS = 'quiet macOS windows never become active, so no page holds the keyboard';
+const EXCEPT_QUIET_MACOS = { annotation: { type: EXCLUSIONS.platform, description: `darwin: ${QUIET_MACOS}` } };
 const RENAMED_SETTING: KimiConfig = { extra: { loop_control: { max_retries_per_step: 3 } } };
 
 interface Desktop {
@@ -21,7 +24,7 @@ interface Desktop {
 }
 
 test.beforeEach(() => {
-  test.skip(process.platform === 'darwin' && process.env['E2E_HEADED'] !== '1', 'quiet macOS windows never become active, so no page holds the keyboard');
+  test.skip(process.platform === 'darwin' && process.env['E2E_HEADED'] !== '1', QUIET_MACOS);
 });
 
 async function withDesktop(extra: KimiConfig, run: (desktop: Desktop) => Promise<void>): Promise<void> {
@@ -32,6 +35,7 @@ async function withDesktop(extra: KimiConfig, run: (desktop: Desktop) => Promise
   try {
     const { app, page } = driver as unknown as { app: ElectronApplication; page: Page };
     await run({ app, page, model, driver, input: page.getByRole('combobox', { name: 'Message input' }) });
+    model.verify();
   } finally {
     await driver.kill();
     await model.close();
@@ -62,7 +66,7 @@ async function expectKeysReachInput({ app, input }: Desktop): Promise<void> {
   await expect(input, 'the keys reach the message input').toHaveText(TYPED, { timeout: TIMEOUTS.wait });
 }
 
-test('the pages Desktop loads in the background leave the keyboard with the message input', async () => {
+test('the pages Desktop loads in the background leave the keyboard with the message input', EXCEPT_QUIET_MACOS, async () => {
   await withDesktop({}, async (desktop) => {
     await giveKeyboardToInput(desktop);
     await hiddenPagesLoaded(desktop, MENU_PAGE, NOTICE_PAGE);
@@ -70,7 +74,7 @@ test('the pages Desktop loads in the background leave the keyboard with the mess
   });
 });
 
-test('a notice that opens in a second corner leaves the keyboard with the message input', async () => {
+test('a notice that opens in a second corner leaves the keyboard with the message input', EXCEPT_QUIET_MACOS, async () => {
   await withDesktop(RENAMED_SETTING, async (desktop) => {
     await hiddenPagesLoaded(desktop, MENU_PAGE, NOTICE_PAGE);
     await desktop.driver.expectNotice('Configuration warning (loopControl)');
@@ -83,7 +87,7 @@ test('a notice that opens in a second corner leaves the keyboard with the messag
   });
 });
 
-test('the agent opening the built-in browser leaves the keyboard with the message input', async () => {
+test('the agent opening the built-in browser leaves the keyboard with the message input', EXCEPT_QUIET_MACOS, async () => {
   const site = await startBrowserSite();
   try {
     await withDesktop(BROWSER_PERMISSION, async (desktop) => {
