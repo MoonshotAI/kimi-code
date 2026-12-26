@@ -1,4 +1,5 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
+import type { ToolAnnouncementDisclosure } from '#/agent/contextMemory/toolDeclarations';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import type { ContentPart, ToolDescription as Tool } from '@moonshot-ai/core/llm/message';
 import type { ToolInfo } from '#/tool/toolContract';
@@ -17,18 +18,7 @@ export interface ShapedToolEntry extends ToolInfo {
   readonly origin?: 'initial' | 'runtime';
 }
 
-export type ToolSelectAnnouncementDisclosure =
-  | {
-      readonly kind: 'snapshot';
-      readonly revision: number;
-      readonly tools: readonly ToolSelectTool[];
-    }
-  | {
-      readonly kind: 'delta';
-      readonly revision: number;
-      readonly added: readonly ToolSelectTool[];
-      readonly removed: readonly ToolSelectTool[];
-    };
+export type ToolSelectAnnouncementDisclosure = ToolAnnouncementDisclosure<ToolSelectTool>;
 
 export interface ToolSelectAnnouncement {
   readonly content: readonly ContentPart[];

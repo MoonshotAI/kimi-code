@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 
 import {
   ProtocolSchema,
+  type Protocol,
   type ProtocolAdapterConfig,
 } from '#/features/providerCatalog/catalog/protocol/protocol';
+import { protocolKeepsUnsignedThinking } from '#/features/providerCatalog/catalog/protocol/protocol-base';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 describe('ProtocolSchema', () => {
@@ -47,5 +49,19 @@ describe('ProtocolAdapterConfig', () => {
 describe('IProviderCatalogService', () => {
   it('keeps the established DI identity', () => {
     expect(IProviderCatalogService.toString()).toBe('providerCatalogService');
+  });
+});
+
+describe('protocolKeepsUnsignedThinking', () => {
+  it.for<{ protocol: Protocol | undefined; modelName: string; expected: boolean }>([
+    { protocol: 'anthropic', modelName: 'claude-opus-4-5', expected: false },
+    { protocol: 'anthropic', modelName: 'claude-sonnet-9-9', expected: false },
+    { protocol: 'anthropic', modelName: 'deepseek-v4', expected: true },
+    { protocol: 'openai_responses', modelName: 'gpt-5.2', expected: false },
+    { protocol: 'openai', modelName: 'gpt-5.2', expected: true },
+    { protocol: 'google-genai', modelName: 'gemini-3-pro', expected: true },
+    { protocol: undefined, modelName: 'custom-model', expected: true },
+  ])('protocol $protocol with model $modelName keeps unsigned thinking: $expected', ({ protocol, modelName, expected }) => {
+    expect(protocolKeepsUnsignedThinking(protocol, modelName)).toBe(expected);
   });
 });

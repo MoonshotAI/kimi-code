@@ -2,6 +2,7 @@ import { acceptanceProblems } from '@moonshot-ai/testkit/model';
 import { describe, expect, it } from 'vitest';
 
 import { googleGenAIProtocol } from '#/llm/builtin/protocol/google-genai/index';
+import { stripPrefixBoundSignatures, type Message } from '#/llm/message';
 
 import {
   aimockEndpoint,
@@ -261,5 +262,37 @@ describe('Google GenAI response headers and request ids', () => {
       retryAfterMs: 2000,
       headers: { 'x-request-id': 'req-rate-limit-header', 'retry-after': '2' },
     });
+  });
+});
+
+describe('Google GenAI prefix-invalidated signature stripping', () => {
+  it('strips prefix-bound thought signatures across think, text, and toolCalls while preserving fresh turns', () => {
+    const retainedAssistant: Message = stripPrefixBoundSignatures({
+      role: 'assistant',
+      content: [
+        { type: 'think', think: 'Inspecting file.', encrypted: 'sig_think_old' },
+        { type: 'text', text: '', meta: { thought_signature_b64: 'sig_blank_carrier' } },
+        { type: 'text', text: 'Calling Read.', meta: { thought_signature_b64: 'sig_text_old', customTag: 'keep-me' } },
+      ],
+      toolCalls: [{ type: 'function', id: 'Read_call_1', rawId: 'call_1', name: 'Read', arguments: '{"path":"a.ts"}', extras: { thought_signature_b64: 'sig_tool_old' } }],
+    });
+    const request = googleGenAIProtocol.encode(
+      testModule({
+        messages: [
+          { role: 'user', content: [{ type: 'text', text: 'Compacted summary' }] },
+          retainedAssistant,
+          { role: 'tool', toolCallId: 'Read_call_1', content: [{ type: 'text', text: 'export const x = 1;' }] },
+          { role: 'assistant', content: [{ type: 'think', think: 'Fresh reasoning.', encrypted: 'sig_fresh' }, { type: 'text', text: 'Done.' }], toolCalls: [] },
+          { role: 'user', content: [{ type: 'text', text: 'Next' }] },
+        ],
+      }),
+    );
+    const modelTurns = (request.params.contents as readonly { role: string; parts: readonly Record<string, unknown>[] }[]).filter((turn) => turn.role === 'model');
+    expect(modelTurns[0]?.parts).toEqual([
+      { text: 'Inspecting file.', thought: true },
+      { text: 'Calling Read.', thoughtSignature: undefined },
+      { functionCall: { id: 'call_1', name: 'Read', args: { path: 'a.ts' } } },
+    ]);
+    expect(modelTurns[1]?.parts[0]).toEqual({ text: 'Fresh reasoning.', thought: true, thoughtSignature: 'sig_fresh' });
   });
 });

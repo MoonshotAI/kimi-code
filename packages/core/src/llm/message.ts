@@ -722,3 +722,48 @@ export function createMessageAccumulator(): MessageAccumulator {
     },
   };
 }
+
+const THOUGHT_SIGNATURE_KEY = 'thought_signature_b64';
+
+function omitKey<T extends Record<string, unknown>>(record: T | undefined, key: string): T | undefined {
+  if (record === undefined || !(key in record)) return record;
+  const { [key]: _omitted, ...rest } = record;
+  return Object.keys(rest).length === 0 ? undefined : (rest as T);
+}
+
+export function stripPrefixBoundSignatures<T extends Message>(message: T): T {
+  if (message.role !== 'assistant') return message;
+  let contentChanged = false;
+  const content: ContentPart[] = [];
+  for (const part of message.content) {
+    if (part.type === 'think' && (part.redacted === true || part.encrypted !== undefined)) {
+      contentChanged = true;
+      if (part.redacted !== true && (part.think.trim().length > 0 || part.hidden === true || hasPassthrough(part.passthrough))) {
+        const { encrypted: _e, redacted: _r, detailsIndex: _d, ...unsigned } = part;
+        content.push(unsigned);
+      }
+      continue;
+    }
+    if (part.type === 'text' && part.meta !== undefined && THOUGHT_SIGNATURE_KEY in part.meta) {
+      contentChanged = true;
+      const meta = omitKey(part.meta, THOUGHT_SIGNATURE_KEY);
+      if (part.text.length > 0 || meta !== undefined || hasPassthrough(part.passthrough)) {
+        const { meta: _m, ...rest } = part;
+        content.push(meta === undefined ? rest : { ...rest, meta });
+      }
+      continue;
+    }
+    content.push(part);
+  }
+  let callsChanged = false;
+  const toolCalls = message.toolCalls.map((call) => {
+    if (call.extras === undefined || !(THOUGHT_SIGNATURE_KEY in call.extras)) return call;
+    callsChanged = true;
+    const extras = omitKey(call.extras, THOUGHT_SIGNATURE_KEY);
+    const { extras: _e, ...rest } = call;
+    return extras === undefined ? rest : { ...rest, extras };
+  });
+  return !contentChanged && !callsChanged
+    ? message
+    : { ...message, content: contentChanged ? content : message.content, toolCalls: callsChanged ? toolCalls : message.toolCalls };
+}

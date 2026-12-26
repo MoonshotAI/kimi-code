@@ -163,3 +163,78 @@ describe('Anthropic output token ceilings', () => {
     expect(maxTokens('claude-unknown-5-5')).toBe(64_000);
   });
 });
+
+describe('Anthropic unsigned historic thinking legalization', () => {
+  const historyWithUnsignedHistoricThinking = [
+    { role: 'user' as const, content: [{ type: 'text' as const, text: 'Compacted summary' }] },
+    {
+      role: 'assistant' as const,
+      content: [
+        { type: 'think' as const, think: 'old plan' },
+        { type: 'text' as const, text: 'Preserved reply' },
+      ],
+      toolCalls: [],
+    },
+    { role: 'user' as const, content: [{ type: 'text' as const, text: 'Next prompt' }] },
+    {
+      role: 'assistant' as const,
+      content: [
+        { type: 'think' as const, think: 'fresh plan', encrypted: 'sig-fresh' },
+        { type: 'text' as const, text: 'Fresh reply' },
+      ],
+      toolCalls: [],
+    },
+    { role: 'user' as const, content: [{ type: 'text' as const, text: 'Follow up' }] },
+  ];
+
+  const encodeFor = (model: string, messages = historyWithUnsignedHistoricThinking) =>
+    anthropicProtocol.encode(
+      testModule({
+        model: { ...TEST_MODEL, spec: { ...TEST_MODEL.spec, provider: 'anthropic', name: model }, thinking: { effort: 'medium' } },
+        messages,
+      }),
+    );
+
+  it.each([
+    'claude-sonnet-4-5',
+    'claude-opus-5-5',
+    'claude-opus-5-6',
+    'claude-mythos-preview',
+    'claude-unknown-future',
+  ])('strips unsigned historic thinking blocks on %s while preserving fresh signed thinking', (model) => {
+    const request = encodeFor(model);
+
+    expect(acceptanceProblems('anthropic', request.params)).toEqual([]);
+    expect(request.params.messages[1]).toEqual({
+      role: 'assistant',
+      content: [{ type: 'text', text: 'Preserved reply' }],
+    });
+    expect(request.params.messages[3]).toEqual({
+      role: 'assistant',
+      content: [
+        { type: 'thinking', thinking: 'fresh plan', signature: 'sig-fresh' },
+        { type: 'text', text: 'Fresh reply' },
+      ],
+    });
+  });
+
+  it('preserves unsigned historic thinking on non-Claude Anthropic-compatible gateways', () => {
+    expect(encodeFor('custom-anthropic-gateway').params.messages[1]).toEqual({
+      role: 'assistant',
+      content: [
+        { type: 'thinking', thinking: 'old plan' },
+        { type: 'text', text: 'Preserved reply' },
+      ],
+    });
+  });
+
+  it('drops an assistant turn left empty after stripping unsigned thinking', () => {
+    const request = encodeFor('claude-opus-5-6', [
+      { role: 'user', content: [{ type: 'text', text: 'Prompt' }] },
+      { role: 'assistant', content: [{ type: 'think', think: 'only thought' }], toolCalls: [] },
+      { role: 'user', content: [{ type: 'text', text: 'Continue' }] },
+    ]);
+    expect(acceptanceProblems('anthropic', request.params)).toEqual([]);
+    expect(request.params.messages).toHaveLength(1);
+  });
+});

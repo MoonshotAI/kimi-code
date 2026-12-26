@@ -185,9 +185,13 @@ function lowerMessage(message: Message, module: OpenAIResponsesModule): NativeMe
       const part = message.content[i];
       if (part === undefined) break;
       if (part.type === 'think') {
+        const plaintext = part.reasoningKey === RESPONSES_REASONING_TEXT_KEY;
+        if (!plaintext && (part.encrypted === undefined || part.encrypted.length === 0)) {
+          i += 1;
+          continue;
+        }
         flushPendingParts();
         const encryptedValue = part.encrypted;
-        const plaintext = part.reasoningKey === RESPONSES_REASONING_TEXT_KEY;
         const texts = [part.think];
         i += 1;
         while (i < n) {

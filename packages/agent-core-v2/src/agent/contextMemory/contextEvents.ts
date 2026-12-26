@@ -73,7 +73,9 @@ const contextCompactionBaseShape = {
   legacyTail: z.boolean().optional(),
   postCompactionBudget: z.number().optional(),
   protectedTailStart: z.number().int().nonnegative().optional(),
+  preservedStepCount: z.number().int().nonnegative().optional(),
   retentionStrategy: z.string().optional(),
+  keepThinking: z.boolean().optional(),
   wireLines: z
     .object({ start: z.number().int().nonnegative(), end: z.number().int().nonnegative() })
     .optional(),

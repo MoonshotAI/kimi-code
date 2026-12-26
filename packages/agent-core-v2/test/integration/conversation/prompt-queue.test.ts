@@ -587,7 +587,8 @@ it('messages sent while the last one is taken back or the conversation is summar
   expect(told('started').map(({ promptId }) => promptId)).toEqual(['one', 'two', 'three', 'sent halfway', 'instead of three']);
   model().hold('summary').release();
   await loop().settled();
-  expect(asked().at(-2)!.join('\n')).toMatch(/They counted to two\.[^]*\na$/);
+  expect(model().requests('main').at(-2)!.view.messages.some(({ text }) => text.includes('They counted to two.'))).toBe(true);
+  expect(asked().at(-2)!.at(-1)).toBe('a');
   expect(asked().at(-1)).toEqual(['c']);
 
   submit('busy');

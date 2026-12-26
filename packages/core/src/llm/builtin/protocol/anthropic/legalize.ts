@@ -234,10 +234,11 @@ export function matchUnknownClaudeProfile(model: string): AnthropicModelProfile 
 
 const CLAUDE_FAMILY_WORD_RE = /\b(?:opus|sonnet|haiku|fable|mythos)\b/;
 
-function shouldPreserveUnsignedThinking(model: string): boolean {
+export function shouldPreserveUnsignedThinking(model: string): boolean {
   return (
     parseAnthropicModelVersion(model) === null &&
-    matchKnownAnthropicModelProfile(model) === undefined
+    matchKnownAnthropicModelProfile(model) === undefined &&
+    matchUnknownClaudeProfile(model) === undefined
   );
 }
 
@@ -290,6 +291,9 @@ function stripUnsignedThinking(options: { readonly preserve: boolean }): Pattern
         return options.preserve;
       });
       if (content.length === message.content.length) return null;
+      if (content.length === 0 && message.role === 'assistant' && message.toolCalls.length === 0) {
+        return { consumed: 1, replacement: [] };
+      }
       return { consumed: 1, replacement: [{ ...message, content }] };
     },
   };

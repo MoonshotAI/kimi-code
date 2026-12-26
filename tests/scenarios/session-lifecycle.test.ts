@@ -115,7 +115,7 @@ test('keeps the original instruction, latest summary and subsequent tool result 
   const resumed = model.requests('main').at(-1)!;
   const user = resumed.texts('user');
   expect(user.filter(text => text === longSessionTurn(25).prompt)).toHaveLength(1);
-  expect(resumed.texts('assistant').filter(Boolean)).toEqual(['Turn 25: next comes turn 26.']);
+  expect(resumed.texts('assistant').filter(Boolean)).toEqual(['Turn 24: next comes turn 25.', 'Turn 25: next comes turn 26.']);
   expect(user.filter(text => text === longSessionTurn(1).prompt)).toHaveLength(1);
   expect(user.join('\n').split(final)).toHaveLength(2);
   expect(user.join('\n')).not.toContain(draft);

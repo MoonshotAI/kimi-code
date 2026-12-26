@@ -34,6 +34,7 @@ export function readContextCompactionShapeInput(
     legacySummaryMessage: readLegacySummaryMessage(fields),
     contextSummary: readOptionalString(fields, 'contextSummary'),
     compactedCount: readContextCompactedCount(fields),
+    preservedStepCount: readOptionalNumber(fields, 'preservedStepCount'),
     tokensBefore: readOptionalNumber(fields, 'tokensBefore') ?? 0,
     tokensAfter: readOptionalNumber(fields, 'tokensAfter'),
     anchorInputTokens: readOptionalNumber(fields, 'anchorInputTokens'),
@@ -44,6 +45,7 @@ export function readContextCompactionShapeInput(
     postCompactionBudget: readOptionalNumber(fields, 'postCompactionBudget'),
     protectedTailStart: readOptionalNumber(fields, 'protectedTailStart'),
     retentionStrategy: readOptionalString(fields, 'retentionStrategy'),
+    keepThinking: readOptionalBoolean(fields, 'keepThinking'),
   };
 }
 

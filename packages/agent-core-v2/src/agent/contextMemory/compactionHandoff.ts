@@ -1,9 +1,9 @@
 import { grandTotal, usageSourceOf, type TokenUsage } from '@moonshot-ai/core/llm/usage';
-import { wrapSystemReminder } from '#/features/reminder/systemReminder';
 import {
-  defaultTokenEstimate,
-  isRealUserInput,
+  POST_COMPACT_PRESERVED_TAIL_NOTE,
   resolveCompactionRetentionStrategy,
+  retainCompactionMessages,
+  tokenEstimateFor,
   type CompactionRetentionStrategy,
   type TokenEstimate,
 } from './compactionRetention';
@@ -11,11 +11,23 @@ import summaryPrefixTemplate from './compaction-summary-prefix.md?raw';
 import type { ContextMessage } from './types';
 
 export {
+  assistantUsageOf,
+  assistantUsageTotal,
+  buildCompactionContinuationText,
+  COMPACTION_CONTINUATION_VARIANT,
+  createCompactionContinuationMessage,
   COMPACT_USER_MESSAGE_HEAD_TOKENS,
   COMPACT_USER_MESSAGE_MAX_TOKENS,
   COMPACTION_ELISION_VARIANT,
   COMPACTION_SUFFIX_ELISION_VARIANT,
+  COMPACTION_TOOL_RESULT_STUB,
+  findLatestAssistantUsageIndex,
+  findLatestCommittedAssistantIndex,
   HEAD_TAIL_RETENTION_STRATEGY_ID,
+  HEAD_TAIL_V1_RETENTION_STRATEGY_ID,
+  HEAD_TAIL_V2_RETENTION_STRATEGY_ID,
+  MAX_PRESERVED_TAIL_SUMMARY_RESERVE_TOKENS,
+  POST_COMPACT_PRESERVED_TAIL_NOTE,
   buildCompactionElisionText,
   collectCompactableUserMessages,
   compactionUserMessageDisposition,
@@ -23,26 +35,30 @@ export {
   createCompactionSuffixElisionMessage,
   defaultCompactionRetention,
   defaultTokenEstimate,
+  headTailV1Retention,
   isCompactionSummaryMessage,
   isRealUserInput,
+  planCompactionCut,
   resolveCompactionRetentionStrategy,
   selectCompactionUserMessages,
   truncatePendingUserMessage,
+  type CompactionCut,
   type CompactionRetentionInput,
   type CompactionRetentionResult,
   type CompactionRetentionStrategy,
   type CompactionUserSelection,
+  type PlanCompactionCutOptions,
   type TokenEstimate,
 } from './compactionRetention';
 
 export const COMPACTION_SUMMARY_PREFIX = summaryPrefixTemplate.trimEnd();
-export const COMPACTION_CONTINUATION_VARIANT = 'compaction_continuation';
 
 export interface ContextCompactionShapeInput {
   readonly summary: string;
   readonly legacySummaryMessage?: ContextMessage;
   readonly contextSummary?: string;
   readonly compactedCount: number;
+  readonly preservedStepCount?: number;
   readonly tokensBefore: number;
   readonly tokensAfter?: number;
   readonly anchorInputTokens?: number;
@@ -51,14 +67,17 @@ export interface ContextCompactionShapeInput {
   readonly droppedCount?: number;
   readonly legacyTail?: boolean;
   readonly postCompactionBudget?: number;
+  readonly expandPreservedStepBudget?: boolean;
   readonly protectedTailStart?: number;
   readonly retentionStrategy?: string;
+  readonly keepThinking?: boolean;
 }
 
 export interface ContextCompactionShape {
   readonly summary: string;
   readonly contextSummary: string;
   readonly compactedCount: number;
+  readonly preservedStepCount?: number;
   readonly tokensBefore: number;
   readonly tokensAfter: number;
   readonly anchorInputTokens?: number;
@@ -69,16 +88,18 @@ export interface ContextCompactionShape {
   readonly postCompactionBudget?: number;
   readonly protectedTailStart?: number;
   readonly retentionStrategy?: string;
+  readonly keepThinking?: boolean;
   readonly messages: readonly ContextMessage[];
 }
 
 export function buildContextCompactionShape(
   history: readonly ContextMessage[],
   input: ContextCompactionShapeInput,
-  estimate: TokenEstimate = defaultTokenEstimate,
+  estimate?: TokenEstimate,
   retentionStrategy?: CompactionRetentionStrategy,
 ): ContextCompactionShape {
-  if (usesLegacyTailShape(input)) {
+  const resolvedEstimate = estimate ?? tokenEstimateFor(input.keepThinking);
+  if (input.legacyTail === true) {
     const contextSummary = input.contextSummary ?? input.summary;
     const messages = [
       input.legacySummaryMessage ?? createCompactionSummaryMessage(contextSummary),
@@ -89,7 +110,7 @@ export function buildContextCompactionShape(
       contextSummary,
       compactedCount: input.compactedCount,
       tokensBefore: input.tokensBefore,
-      tokensAfter: input.tokensAfter ?? estimate.messages(messages),
+      tokensAfter: input.tokensAfter ?? resolvedEstimate.messages(messages),
       keptUserMessageCount: 0,
       appendedInjectionCount: 0,
       droppedCount: input.droppedCount,
@@ -107,48 +128,54 @@ export function buildContextCompactionShape(
   const contextSummary = input.contextSummary ?? input.summary;
   const summaryMessage = createCompactionSummaryMessage(contextSummary);
   const strategy = retentionStrategy ?? resolveCompactionRetentionStrategy(input.retentionStrategy);
-  const retained = strategy.retain({
+  const { retained, messages } = retainCompactionMessages({
     history: retentionHistory,
     compactedCount: input.compactedCount,
     droppedCount: input.droppedCount,
+    preserveLatestStep: (input.preservedStepCount ?? 0) > 0,
+    expandPreservedStepBudget: input.expandPreservedStepBudget,
     summaryMessage,
     maxTokens: input.postCompactionBudget ?? Number.POSITIVE_INFINITY,
-    estimate,
-  });
-  const suffix = [...retained.afterSummary, ...exemptTail];
+    estimate: resolvedEstimate,
+    preserveAssistantUsage: input.anchorInputTokens !== undefined,
+    exemptTail,
+  }, strategy);
+  const originalPostCut = new Set(committed.slice(input.compactedCount));
   const keptUserMessageCount = input.keptUserMessageCount ?? retained.keptUserMessageCount;
   const keptHeadUserMessageCount = input.keptHeadUserMessageCount ?? retained.keptHeadUserMessageCount;
-  const appendedInjectionCount = suffix.filter((message) => message.origin?.kind === 'injection').length;
-  const shared = {
+  const appendedInjectionCount = messages.filter(
+    (message) => originalPostCut.has(message) && message.origin?.kind === 'injection',
+  ).length;
+  let anchorInputTokens: number | undefined;
+  if (input.anchorInputTokens !== undefined) {
+    const anchorIndex = messages.findIndex((message, index) =>
+      index > retained.beforeSummary.length && message.role !== 'system',
+    );
+    const anchor = refreshRetainedAnchor(messages[anchorIndex], input.anchorInputTokens);
+    if (anchor !== undefined) {
+      messages[anchorIndex] = anchor;
+      anchorInputTokens = input.anchorInputTokens;
+    }
+  }
+
+  return {
     summary: input.summary,
     contextSummary,
     compactedCount: input.compactedCount,
+    ...(input.preservedStepCount !== undefined && input.preservedStepCount > 0
+      ? { preservedStepCount: input.preservedStepCount }
+      : {}),
     tokensBefore: input.tokensBefore,
     keptUserMessageCount,
     keptHeadUserMessageCount,
     appendedInjectionCount,
     droppedCount: input.droppedCount,
-    postCompactionBudget: input.postCompactionBudget,
+    postCompactionBudget: retained.expandedBudget ?? input.postCompactionBudget,
     protectedTailStart: input.protectedTailStart,
     retentionStrategy: input.retentionStrategy,
-  };
-
-  if (input.anchorInputTokens !== undefined) {
-    const anchor = refreshRetainedAnchor(suffix[0], input.anchorInputTokens);
-    const retainedSuffix = anchor === undefined ? suffix : [anchor, ...suffix.slice(1)];
-    const messages = [...retained.beforeSummary, summaryMessage, ...withContinuationReminder(retainedSuffix)];
-    return {
-      ...shared,
-      tokensAfter: input.tokensAfter ?? projectCompactedTokens(messages, estimate),
-      ...(anchor === undefined ? {} : { anchorInputTokens: input.anchorInputTokens }),
-      messages,
-    };
-  }
-
-  const messages = [...retained.beforeSummary, summaryMessage, ...withContinuationReminder(suffix)];
-  return {
-    ...shared,
-    tokensAfter: input.tokensAfter ?? projectCompactedTokens(messages, estimate),
+    ...(input.keepThinking === true ? { keepThinking: true } : {}),
+    tokensAfter: input.tokensAfter ?? projectCompactedTokens(messages, resolvedEstimate),
+    ...(anchorInputTokens === undefined ? {} : { anchorInputTokens }),
     messages,
   };
 }
@@ -198,26 +225,15 @@ function refreshRetainedAnchor(
   return { ...message, usage };
 }
 
-function withContinuationReminder(suffix: readonly ContextMessage[]): ContextMessage[] {
-  const lateStart = suffix.findLastIndex((message) => message.role !== 'user') + 1;
-  const exchange = suffix.slice(0, lateStart);
-  const late = suffix.slice(lateStart);
-  if (late.some(isRealUserInput)) return [...suffix];
-  if (!isToolExchangeClosed(exchange)) return [...suffix];
-  return [...exchange, createCompactionContinuationMessage(), ...late];
-}
-
-function isToolExchangeClosed(messages: readonly ContextMessage[]): boolean {
-  const index = messages.findLastIndex((message) => message.role === 'assistant');
-  const assistant = messages[index];
-  if (assistant?.role !== 'assistant') return true;
-  const answered = messages.slice(index + 1).filter((message) => message.role === 'tool').length;
-  return assistant.toolCalls.length <= answered;
-}
-
-export function buildCompactionSummaryText(summary: string): string {
+export function buildCompactionSummaryText(
+  summary: string,
+  options?: { readonly hasPreservedTail?: boolean },
+): string {
   const suffix = summary.trim();
-  return `${COMPACTION_SUMMARY_PREFIX}\n${suffix.length > 0 ? suffix : '(no summary available)'}`;
+  const base = `${COMPACTION_SUMMARY_PREFIX}\n${suffix.length > 0 ? suffix : '(no summary available)'}`;
+  return options?.hasPreservedTail === true
+    ? `${base}\n\n${POST_COMPACT_PRESERVED_TAIL_NOTE}`
+    : base;
 }
 
 export function createCompactionSummaryMessage(text: string): ContextMessage {
@@ -226,22 +242,4 @@ export function createCompactionSummaryMessage(text: string): ContextMessage {
     content: [{ type: 'text', text }],
     origin: { kind: 'compaction_summary' },
   };
-}
-
-export function createCompactionContinuationMessage(): ContextMessage {
-  return {
-    role: 'user',
-    content: [{ type: 'text', text: buildCompactionContinuationText() }],
-    origin: { kind: 'injection', variant: COMPACTION_CONTINUATION_VARIANT },
-  };
-}
-
-export function buildCompactionContinuationText(): string {
-  return wrapSystemReminder(
-    'Context compaction is complete — continue the work that was in progress when it began.',
-  );
-}
-
-function usesLegacyTailShape(input: ContextCompactionShapeInput): boolean {
-  return input.legacyTail === true;
 }

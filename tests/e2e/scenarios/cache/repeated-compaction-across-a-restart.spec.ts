@@ -57,7 +57,8 @@ for (const size of [131_072, 262_144]) {
       expectSummary(requests[4]!, summaries[2]!, summaries.slice(0, 2));
       expect(requests[4]!.texts('assistant').filter(Boolean), '重启只带回最后一次自动压缩后的答复').toEqual(['Index complete.']);
       for (const request of requests.slice(5)) {
-        expectSummary(request, manual, [...summaries, 'Index complete.', 'Review successful.']);
+        expectSummary(request, manual, [...summaries, 'Index complete.']);
+        expect(request.texts('assistant'), '再次手动压缩在摘要后原样保留最近一步回答').toContain('Review successful.');
         expect(request.texts('user').filter(text => text === task || text === review), '再次手动压缩按原顺序保留任务和审阅要求').toEqual([task, review]);
       }
     },
