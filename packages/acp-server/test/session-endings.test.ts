@@ -442,6 +442,7 @@ test('ends the card of a command that moves to the background after the editor r
   await writeFile(release, '');
 
   await vi.waitFor(() => { expect(lastStatuses(session.updates()).get('1:moved')).toBe('completed'); }, T);
+  await vi.waitFor(() => { expect(session.shownTexts().at(-1)).toBe('Later.'); }, T);
   expect(cardsAfter(seen, '1:moved')[0]).toMatchObject({ sessionUpdate: 'tool_call', title: expect.stringContaining('Running') as string });
 });
 

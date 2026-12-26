@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { projectHistoryToSessionUpdates, type ReplayContext } from '../src/replay';
+import { projectHistoryToSessionUpdates, readShownImages, type ReplayContext } from '../src/replay';
 
 import type { SessionNotification } from '@agentclientprotocol/sdk';
 import type { ContextMessage } from '@moonshot-ai/agent-core-v2';
@@ -407,5 +407,32 @@ describe('projectHistoryToSessionUpdates replays what the user saw', () => {
       locations: [{ path: '/work/a.txt' }],
       content: expect.arrayContaining([expect.objectContaining({ type: 'diff', path: '/work/a.txt', oldText: 'a', newText: 'b' })]),
     });
+  });
+});
+
+describe('readShownImages', () => {
+  const picture = (data: string) => ({ type: 'image_url' as const, imageUrl: { url: `data:image/png;base64,${data}` } });
+
+  const shownPictures = async (messages: readonly ContextMessage[], maxChars: number) => {
+    const calls = messages.flatMap((message): ContextMessage[] => message.role === 'tool'
+      ? [{ role: 'assistant', content: [], toolCalls: [{ type: 'function', id: message.toolCallId ?? '', name: 'Read', arguments: '{}' }] }, message]
+      : [message]);
+    const updates = projectHistoryToSessionUpdates('s', calls, { images: await readShownImages(calls, undefined, maxChars) });
+    return [...JSON.stringify(updates).matchAll(/"data":"(\w+)"/g)].map(([, data]) => data);
+  };
+
+  it('keeps every picture the user sent, and the newest tool pictures that fit', async () => {
+    const messages: ContextMessage[] = [
+      { role: 'user', content: [picture('AAAAAAAA')] },
+      ...['BBBB', 'CCCC', 'DDDD'].map((data): ContextMessage => ({ role: 'tool', content: [picture(data)], toolCallId: data })),
+    ];
+
+    expect(await shownPictures(messages, 8)).toEqual(['AAAAAAAA', 'CCCC', 'DDDD']);
+  });
+
+  it('counts a picture every time a tool result shows it, and keeps the newest', async () => {
+    const messages = ['BBBB', 'CCCC', 'CCCC', 'CCCC'].map((data, i): ContextMessage => ({ role: 'tool', content: [picture(data)], toolCallId: String(i) }));
+
+    expect(await shownPictures(messages, 8)).toEqual(['CCCC', 'CCCC']);
   });
 });
