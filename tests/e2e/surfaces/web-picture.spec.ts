@@ -120,6 +120,44 @@ function stepsDrawnAgain(idleFor: number): readonly PictureEvent[] {
   return frames;
 }
 
+function shownWhileChanging(rows: readonly SampledRow[]): readonly PictureEvent[] {
+  const start = clock + 5000;
+  const sent = { sends: 1, working: 'Requesting…' };
+  const frames = [
+    frame({ path: '/sessions/a', composer: 'text 1', at: start }),
+    frame({ ...sent, at: start + 100 }),
+    frame({ ...sent, rows: [asked[0]!], settled: false, at: start + 200 }),
+    frame({ ...sent, rows: [asked[0]!], settled: false, at: start + 1100 }),
+    frame({ ...sent, rows, at: start + 1250 }),
+  ];
+  clock = start + 1250;
+  return frames;
+}
+
+function flashedThenLeft(): readonly PictureEvent[] {
+  const sent = { sends: 1, working: 'Working…' };
+  return [
+    frame({ rows: asked, working: 'Working…', composer: 'text 3' }),
+    frame({ ...sent, rows: followed, settled: false }),
+    frame({ ...sent, rows: asked }),
+    frame({ path: '/sessions/b', rows: asked, sends: 1 }),
+    frame({ path: '/sessions/b', rows: asked, sends: 1, at: clock + 6000 }),
+  ];
+}
+
+function flashedOnTheFirstPage(): readonly PictureEvent[] {
+  return [
+    frame({ path: '/', composer: 'text 1' }),
+    frame({ path: '/', rows: [asked[0]!], sends: 1, settled: false }),
+    frame({ sends: 1 }),
+    frame({ sends: 1, at: clock + 1100 }),
+  ];
+}
+
+function sentUnderACard(rows: readonly SampledRow[]): readonly PictureEvent[] {
+  return [frame({ rows: asked, composer: 'text 3' }), frame({ rows, sends: 1, covered: true, working: 'Working…' })];
+}
+
 const opened = (...texts: readonly string[]): readonly SampledRow[] => [asked[0]!, row(2, 'assistant', 80, 200, { texts: written(...texts) })];
 function commandDrawnAgain(actedAgo: number): readonly PictureEvent[] {
   const start = clock + 5000;
@@ -219,13 +257,22 @@ const steady: Record<string, readonly PictureEvent[]> = {
   'a wheel turn at the end that moves the conversation a slow frame later': [scrolledUp(0), scrolledUp(0, { wheeled: -400, inputs: 1 }), { ...scrolledUp(400, { wheeled: -400, inputs: 1 }), at: clock + 2200 }],
   'a wheel turn at the end that moves the conversation in a frame that changed again': [scrolledUp(0), scrolledUp(0, { wheeled: -400, inputs: 1 }), scrolledUp(400, { wheeled: -400, inputs: 1, settled: false }), scrolledUp(400, { wheeled: -400, inputs: 1 })],
   'a smooth scroll to the end with a slow frame in it': [...later([scrolledUp(1400)], 0), scrolledUp(1000, { inputs: 1, commands: 1 }), { ...scrolledUp(80, { inputs: 1, commands: 1 }), at: clock + 200 }, { ...scrolledUp(0, { inputs: 1, commands: 1 }), at: clock + 220 }],
+  'a first message that is only shown in frames that keep changing for more than a second': shownWhileChanging([asked[0]!]),
+  'another conversation opened while an approval card covers the message just sent': [...sentUnderACard(followed), frame({ path: '/sessions/b', rows: asked, sends: 1 })],
 };
 
-for (const [name, events] of Object.entries(steady)) {
-  test(`the picture rules accept ${name}`, () => {
-    expect(pictureProblems(events)).toEqual([]);
-  });
+function problemsOf(events: readonly PictureEvent[]): readonly { readonly rule: string }[] {
+  try {
+    return pictureProblems(events);
+  } catch (error) {
+    return [{ rule: `threw ${String(error)}` }];
+  }
 }
+
+test('the picture rules accept every steady picture', () => {
+  const flagged = Object.entries(steady).map(([name, events]) => ({ name, problems: problemsOf(events) })).filter(({ problems }) => problems.length > 0);
+  expect(flagged).toEqual([]);
+});
 
 const broken: Record<string, readonly [rule: string, events: readonly PictureEvent[]]> = {
   'a conversation that is empty for one frame': ['blank', [frame({ rows: asked }), frame({ size: 2 }), frame({ rows: asked })]],
@@ -295,6 +342,11 @@ const broken: Record<string, readonly [rule: string, events: readonly PictureEve
   'a scroll that goes twice as far as the wheel': ['jump', [frame({ rows: asked, scrollTop: 500, scrollRange: 500 }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 80, bottom: item.bottom + 80 })), scrollTop: 420, scrollRange: 500, wheeled: -40, inputs: 1, areas: [area('conversation', [], 1)] })]],
   'live steps that close and open again while the user acts elsewhere': ['flash', [frame({ rows: [asked[0]!, row(2, 'assistant', 80, 100, { texts: written('Read', 'a.txt') })], working: 'Working…' }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 20, { texts: written('Read 1 file') })], working: 'Working…' }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 130, { texts: written('Read', 'a.txt') })], working: 'Working…', areas: [area('dock', [], 1)] })]],
   'steps of a running turn that stay hidden while it waits': ['lost', [frame({ rows: [asked[0]!, row(2, 'assistant', 80, 100, { texts: written('Read', 'a.txt', 'Run') })], working: 'Working…', composer: undefined, areas: [area('dock', written('Run command?'))] }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 20, { texts: written('Work details') })], working: 'Working…', composer: undefined, areas: [area('dock', written('Run command?'))], at: clock + 1000 }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 60, { texts: written('Work details') })], working: 'Working…', composer: undefined, areas: [area('dock', written('Run command?'))], at: clock + 1700 })]],
+  'a first message that is gone again once the page stops changing': ['message-nowhere', [...shownWhileChanging([]), frame({ sends: 1, at: clock + 2300 })]],
+  'a message that is gone once the approval card over it closes': ['message-nowhere', [...sentUnderACard(followed), frame({ rows: asked, sends: 1 })]],
+  'another conversation opened when the message just sent was never shown': ['message-nowhere', [...sentUnderACard(asked), frame({ path: '/sessions/b', rows: asked, sends: 1 })]],
+  'a message that flashes and is gone before the user opens another conversation': ['message-nowhere', flashedThenLeft()],
+  'the first message of a new conversation that flashes before the conversation opens without it': ['message-nowhere', flashedOnTheFirstPage()],
   'a message that never reaches the queue of a running turn': ['message-nowhere', [frame({ rows: asked, working: 'Working…', composer: 'next' }), frame({ rows: asked, working: 'Working…', sends: 1 }), frame({ rows: asked, working: 'Working…', sends: 1, at: clock + 5100 })]],
   'an approval card that leaves and comes back unchanged': ['flash', [frame({ areas: [area('dock', written('Run command?', 'rm a'))], at: clock + 5000 }), frame({ areas: [area('dock', [])], at: clock + 5016 }), frame({ areas: [area('dock', written('Run command?', 'rm a'))], at: clock + 5032 })]],
   'a title that changes back to one that only showed while the page was still changing': ['flash', [frame({ areas: [area('sidebar', sessions('New session'))] }), frame({ settled: false, areas: [area('sidebar', sessions('Fix the bug'))] }), frame({ areas: [area('sidebar', sessions('Bug fix'))] }), frame({ areas: [area('sidebar', sessions('Fix the bug'))] })]],
@@ -305,11 +357,12 @@ const broken: Record<string, readonly [rule: string, events: readonly PictureEve
   'a message lost after the user stopped an earlier one that stayed': ['message-gone', [frame({ rows: asked }), { withdrawn: 'undo' }, frame({ rows: followed }), frame({ rows: asked })]],
 };
 
-for (const [name, [rule, events]] of Object.entries(broken)) {
-  test(`the picture rules report ${name}`, () => {
-    expect(pictureProblems(events).map((problem) => problem.rule)).toEqual([rule]);
-  });
-}
+test('the picture rules report every broken picture with its own rule', () => {
+  const missed = Object.entries(broken)
+    .map(([name, [rule, events]]) => ({ name, expected: rule, reported: problemsOf(events).map((problem) => problem.rule).join(', ') }))
+    .filter(({ expected, reported }) => reported !== expected);
+  expect(missed).toEqual([]);
+});
 
 const CONVERSATION = `
   <body style="margin:0">

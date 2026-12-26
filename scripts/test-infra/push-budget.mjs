@@ -37,7 +37,7 @@ function sample(run, name) {
 
 export function budgetRows(reports, runs) {
   const rows = [];
-  const linux = reports.filter(report => report.platform === 'linux');
+  const linux = reports.filter(report => report.platform === 'linux' && report.push);
   for (const report of linux) {
     const { name, minutes } = report.push ?? {};
     if (!name || name.includes('${{') || linux.filter(item => item.push?.name === name).length !== 1) {

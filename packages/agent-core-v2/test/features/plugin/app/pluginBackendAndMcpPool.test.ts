@@ -539,6 +539,7 @@ describe('first-class plugin backend and pooled MCP runtime', () => {
       expect(infoAfterTrust.backend?.enabled).toBe(true);
 
       const session = await sessions.create({ workDir, sessionId: 'session-backend-and-mcp' });
+      const sessionDir = workDir.replaceAll('\\', '/');
       const mainAgent = (await ensureMainAgentHandle(session))!;
       const sessionCtx = session.accessor.get(ISessionContext);
       const agentMcp = mainAgent.accessor.get(IAgentMcpService);
@@ -595,8 +596,8 @@ describe('first-class plugin backend and pooled MCP runtime', () => {
         pluginId: 'latex-preview',
         pluginRoot: infoAfterTrust.root,
         sessionId: sessionCtx.sessionId,
-        cwd: workDir,
-        workspaceRoot: workDir,
+        cwd: sessionDir,
+        workspaceRoot: sessionDir,
       });
       expect(secondBackendOut.ctx).toEqual({
         caller: 'ui',
@@ -763,7 +764,7 @@ describe('first-class plugin backend and pooled MCP runtime', () => {
     },
   );
 
-  it('avoids directory hashing on steady-state backend.call, enforces managed env precedence over backend.env, and terminates lingering child processes that close stdout early', async () => {
+  it('avoids directory hashing on steady-state backend.call and enforces managed env precedence over backend.env', async () => {
     vi.stubEnv('KIMI_CODE_WATCH', 'false');
     vi.stubEnv(UI_PLUGINS_FLAG_ENV, '1');
     const homeDir = path.join(tempDir, 'home-hardening');
@@ -790,7 +791,6 @@ describe('first-class plugin backend and pooled MCP runtime', () => {
       {
         'dist/index.js': 'export async function activate() {}\n',
         'backend/index.mjs': [
-          'import { closeSync } from "node:fs";',
           'export default {',
           '  async readEnv() {',
           '    return {',
@@ -800,16 +800,6 @@ describe('first-class plugin backend and pooled MCP runtime', () => {
           '      mshPlatform: process.env.KIMI_MSH_PLATFORM ?? null,',
           '      customFlag: process.env.CUSTOM_PLUGIN_FLAG ?? null,',
           '    };',
-          '  },',
-          '  async closeStdoutAndLinger() {',
-          '    const pid = process.pid;',
-          '    setTimeout(() => {',
-          '      const keepAlive = setInterval(() => {}, 10_000);',
-          '      process.on("SIGTERM", () => { clearInterval(keepAlive); process.exit(0); });',
-          '      try { closeSync(1); } catch {}',
-          '      process.stdout.destroy();',
-          '    }, 20);',
-          '    return { pid };',
           '  }',
           '};',
           '',
@@ -822,15 +812,6 @@ describe('first-class plugin backend and pooled MCP runtime', () => {
       KIMI_CODE_OAUTH_HOST: 'https://oauth.example.com',
       KIMI_MSH_PLATFORM: 'macos-arm64',
     });
-    const isProcessAlive = (pid: number): boolean => {
-      try {
-        process.kill(pid, 0);
-        return true;
-      } catch {
-        return false;
-      }
-    };
-    let leakedPid = 0;
     try {
       const plugins = app.accessor.get(IPluginService);
       const pluginBackend = app.accessor.get(IPluginBackendService);
@@ -863,13 +844,76 @@ describe('first-class plugin backend and pooled MCP runtime', () => {
       expect(envRes1.oauthHost).toBe('https://oauth.example.com');
       expect(envRes1.mshPlatform).toBe('macos-arm64');
       expect(envRes1.customFlag).toBe('enabled');
+    } finally {
+      await app.accessor.get(IPluginUiGovernanceService).flush();
+      await disposeRealEngineApp(app);
+    }
+  });
 
+  it.skipIf(process.platform === 'win32')('ends a backend process that closed its output without exiting, and starts a new one for the next call', async () => {
+    vi.stubEnv('KIMI_CODE_WATCH', 'false');
+    vi.stubEnv(UI_PLUGINS_FLAG_ENV, '1');
+    const pluginDir = await writePluginPackage(
+      tempDir,
+      'sample-lingering-backend',
+      {
+        id: 'sample-lingering-backend',
+        name: 'Sample Lingering Backend',
+        version: '1.0.0',
+        apiVersion: 1,
+        main: './dist/index.js',
+        pages: [{ id: 'home', title: 'Home' }],
+        backend: { entry: './backend/index.mjs' },
+      },
+      {
+        'dist/index.js': 'export async function activate() {}\n',
+        'backend/index.mjs': [
+          'import { closeSync } from "node:fs";',
+          'export default {',
+          '  async whoAmI() {',
+          '    return { pid: process.pid };',
+          '  },',
+          '  async closeStdoutAndLinger() {',
+          '    const pid = process.pid;',
+          '    setTimeout(() => {',
+          '      const keepAlive = setInterval(() => {}, 10_000);',
+          '      process.on("SIGTERM", () => { clearInterval(keepAlive); process.exit(0); });',
+          '      try { closeSync(1); } catch {}',
+          '      process.stdout.destroy();',
+          '    }, 20);',
+          '    return { pid };',
+          '  }',
+          '};',
+          '',
+        ].join('\n'),
+      },
+    );
+
+    const app = await bootRealEngineApp(path.join(tempDir, 'home-lingering'));
+    const isProcessAlive = (pid: number): boolean => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    let leakedPid = 0;
+    try {
+      const pluginBackend = app.accessor.get(IPluginBackendService);
+      await app.accessor.get(IPluginService).installPlugin({
+        source: pluginDir,
+        grantPermissions: true,
+        trustLocalProcess: true,
+      });
+
+      const first = (await pluginBackend.call({ pluginId: 'sample-lingering-backend', method: 'whoAmI' })) as { pid: number };
       const closedOut = (await pluginBackend.call({
-        pluginId: 'sample-hardened-backend',
+        pluginId: 'sample-lingering-backend',
         method: 'closeStdoutAndLinger',
       })) as { pid: number };
       leakedPid = closedOut.pid;
-      expect(leakedPid).toBe(envRes1.pid);
+      expect(leakedPid).toBe(first.pid);
 
       await vi.waitFor(
         () => {
@@ -878,10 +922,7 @@ describe('first-class plugin backend and pooled MCP runtime', () => {
         { timeout: 5_000 },
       );
 
-      const respawned = (await pluginBackend.call({
-        pluginId: 'sample-hardened-backend',
-        method: 'readEnv',
-      })) as { pid: number };
+      const respawned = (await pluginBackend.call({ pluginId: 'sample-lingering-backend', method: 'whoAmI' })) as { pid: number };
       expect(respawned.pid).not.toBe(leakedPid);
     } finally {
       if (leakedPid > 0 && isProcessAlive(leakedPid)) {

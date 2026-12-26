@@ -171,7 +171,7 @@ await test('a driver failure does not become a product regression or erase the p
   assert.match(card.headline, /产品场景：1 条通过.*驱动检查：首跑失败 1 条.*执行完整性：常规齐全/);
   const workflow = readFileSync(new URL('../../.github/workflows/e2e.yml', import.meta.url), 'utf8');
   const sources = [...workflow.matchAll(/E2E_PROGRESS_SOURCE: (.+)/g)].map(m => m[1]);
-  assert.equal(sources.length, 7);
+  assert.equal(sources.length, 8);
   for (const name of sources) assert.ok(workflow.includes(`name: ${name}\n`));
 });
 
