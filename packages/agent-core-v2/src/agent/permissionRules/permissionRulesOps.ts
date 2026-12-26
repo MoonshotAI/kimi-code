@@ -1,6 +1,7 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { z } from 'zod';
 
+import { allowMissing } from '#/_base/utils/allowMissing';
 import { AgentEvent2 } from '#/app/event/event2';
 import { defineState } from '#/state/state';
 
@@ -13,7 +14,7 @@ export interface PermissionRulesModelState {
 
 const permissionRulesAddSchema = z.object({
   agentId: z.string(),
-  rules: z.custom<readonly PermissionRule[]>(),
+  rules: allowMissing(z.custom<readonly PermissionRule[]>()),
 });
 
 export class PermissionRulesAdd extends AgentEvent2<z.infer<typeof permissionRulesAddSchema>> {
@@ -31,7 +32,7 @@ const permissionRecordApprovalResultSchema = z.object({
   toolName: z.string(),
   action: z.string(),
   sessionApprovalRule: z.string().optional(),
-  result: z.custom<PermissionApprovalResultRecord['result']>(),
+  result: allowMissing(z.custom<PermissionApprovalResultRecord['result']>()),
 });
 
 export class PermissionRecordApprovalResult extends AgentEvent2<

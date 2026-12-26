@@ -1,6 +1,7 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { z } from 'zod';
 
+import { allowMissing } from '#/_base/utils/allowMissing';
 import { AgentEvent2 } from '#/app/event/event2';
 import { type TokenUsage } from '@moonshot-ai/core/llm/usage';
 
@@ -14,7 +15,7 @@ export interface UsageModelState {
 const usageRecordSchema = z.object({
   agentId: z.string(),
   model: z.string(),
-  usage: z.custom<TokenUsage>(),
+  usage: allowMissing(z.custom<TokenUsage>()),
   usageScope: z.custom<UsageRecordScope>().optional(),
 });
 

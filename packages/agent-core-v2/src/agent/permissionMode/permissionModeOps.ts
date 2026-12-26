@@ -1,13 +1,14 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { z } from 'zod';
 
+import { allowMissing } from '#/_base/utils/allowMissing';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import { AgentEvent2 } from '#/app/event/event2';
 import { defineState } from '#/state/state';
 
 const permissionSetModeSchema = z.object({
   agentId: z.string(),
-  mode: z.custom<PermissionMode>(),
+  mode: allowMissing(z.custom<PermissionMode>()),
 });
 
 export class PermissionSetMode extends AgentEvent2<z.infer<typeof permissionSetModeSchema>> {

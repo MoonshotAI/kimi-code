@@ -1,6 +1,7 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { z } from 'zod';
 
+import { allowMissing } from '#/_base/utils/allowMissing';
 import { AgentEvent2 } from '#/app/event/event2';
 import type { MCPToolDefinition } from '#/mcpCore/types';
 import { defineState } from '#/state/state';
@@ -30,7 +31,7 @@ const mcpToolsDiscoveredSchema = z.object({
   agentId: z.string(),
   serverName: z.string(),
   hash: z.string(),
-  tools: z.custom<readonly MCPToolDefinition[]>(),
+  tools: allowMissing(z.custom<readonly MCPToolDefinition[]>()),
   enabledNames: z.array(z.string()).readonly(),
   collisions: z.array(mcpToolCollisionSchema).readonly().optional(),
 });

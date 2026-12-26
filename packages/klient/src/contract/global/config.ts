@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { noResult } from '../helpers.js';
+import { allowMissing, noResult } from '../helpers.js';
 import type { ServiceContract } from '../types.js';
 
 export const configTargetSchema = z.enum(['user', 'memory']);
@@ -24,11 +24,11 @@ export const configContract = {
   inspect: { input: z.tuple([z.string()]), output: configInspectValueSchema },
   getAll: { input: z.tuple([]), output: z.record(z.string(), z.unknown()) },
   set: {
-    input: z.tuple([z.string(), z.unknown(), configTargetSchema.optional()]),
+    input: z.tuple([z.string(), allowMissing(z.unknown()), configTargetSchema.optional()]),
     output: noResult,
   },
   replace: {
-    input: z.tuple([z.string(), z.unknown(), configTargetSchema.optional()]),
+    input: z.tuple([z.string(), allowMissing(z.unknown()), configTargetSchema.optional()]),
     output: noResult,
   },
   replaceSections: {
