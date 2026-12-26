@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 import type { SessionNotification } from '@agentclientprotocol/sdk';
 import { getLiveSessionById, IAgentLifecycleService, IAgentLoopService, IWireService, type IAgentScopeHandle } from '@moonshot-ai/agent-core-v2';
-import { bash, call, httpError, read, say } from '@moonshot-ai/testkit/model';
+import { bash, call, held, httpError, read, say } from '@moonshot-ai/testkit/model';
 import { homeFixtures, modelFixtures, useNetworkGuard, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, onTestFinished, test as base, vi } from 'vitest';
 
@@ -120,6 +120,19 @@ test('gives each card the same title after a session is reopened', { timeout: 30
   expect(live).toHaveLength(calls.length);
   expect(live).not.toContain('TaskList');
   expect(titles(session.updates().slice(seen))).toEqual(live);
+});
+
+test('keeps what was already said when the process is told to exit in the middle of an answer', { timeout: 30_000 }, async ({ openEditor, model, testHome }) => {
+  const { client, openSession } = await openEditor();
+  const session = await openSession();
+  model.script(held('rest', say(['It parses ', 'and prints.']), 1));
+  const answered = session.prompt('What does it do?').catch(() => undefined);
+  await vi.waitFor(() => { expect(session.shownTexts().join('')).toBe('It parses '); });
+
+  await client.close();
+  await answered;
+
+  expect(await shownAfterReopening(testHome.dataDir, testHome.workspace, session.id)).toEqual(['user: What does it do?', 'agent: It parses ']);
 });
 
 test('replays the conversation once after a compaction that failed', { timeout: 30_000 }, async ({ openEditor, model, testHome }) => {
