@@ -87,7 +87,8 @@ import { ACP_MODES, type AcpModeId, acpModeToToggles, DEFAULT_MODE_ID } from './
 import { projectHistoryToSessionUpdates, readImages, readShownImages } from './replay';
 import { buildAcpSkillSlashCommands, detectSlashIntent } from './slash';
 
-const MCP_FAILURE_WAIT_MS = 1000;
+const MCP_START_WAIT_MS = 1000;
+const MCP_RECONNECT_WAIT_MS = 10_000;
 
 function leadingText(blocks: readonly ContentBlock[]): string | undefined {
   const first = blocks[0];
@@ -236,9 +237,9 @@ export class AcpSession {
   private currentModelName = '';
   private replacedModel: ReplacedModel | undefined;
   private disposed = false;
-  private readonly mcpFailures = new Map<string, string>();
+  private readonly mcpFailures = new Map<string, NodeJS.Timeout | undefined>();
+  private readonly connectedMcpServers = new Set<string>();
   private readonly shownMcpFailures = new Set<string>();
-  private mcpFailureWait: NodeJS.Timeout | undefined;
   private mcpWarningsHeld = false;
   private configWarnings: readonly string[] = [];
   private shownConfigWarnings: ReadonlySet<string> = new Set();
@@ -521,6 +522,7 @@ export class AcpSession {
   }
 
   adoptAgentStartedTurns(previous: AcpSession): void {
+    for (const name of previous.connectedMcpServers) this.connectedMcpServers.add(name);
     this.replacedModel = previous.replacedModel;
     for (const turnId of previous.agentStartedTurnIds) this.agentStartedTurnIds.add(turnId);
     for (const [key, result] of previous.finishedCalls) this.finishedCalls.set(key, result);
@@ -545,7 +547,7 @@ export class AcpSession {
 
   dispose(): void {
     this.disposed = true;
-    clearTimeout(this.mcpFailureWait);
+    for (const wait of this.mcpFailures.values()) clearTimeout(wait);
     this.cancelPrompt();
     const driver = this.driver;
     if (driver !== undefined) {
@@ -706,7 +708,7 @@ export class AcpSession {
 
   private reportWarnings(): void {
     if (this.disposed || !this.knownToClient) return;
-    if (!this.notices && this.hasRunningTurn()) return;
+    if (!this.notices && (this.hasRunningTurn() || this.compacting || this.compactionPrompts.size > 0)) return;
     this.reportReplacedModel();
     this.reportUnavailableModel();
     this.reportConfigWarnings();
@@ -725,9 +727,11 @@ export class AcpSession {
   }
 
   private async readMcpFailures(): Promise<void> {
+    if (!this.knownToClient) return;
     try {
       for (const server of await this.agent.getMcpServers()) this.noteMcpServer(server);
     } catch (error) {
+      if (!this.knownToClient) return;
       log.warn('acp: could not read the MCP server status', {
         sessionId: this.sessionId,
         error: error instanceof Error ? error.message : String(error),
@@ -735,26 +739,29 @@ export class AcpSession {
     }
   }
 
-  private noteMcpServer({ name, status, error }: Pick<McpServerEntry, 'name' | 'status' | 'error'>): void {
-    if (status === 'pending') return;
+  private noteMcpServer({ name, status }: Pick<McpServerEntry, 'name' | 'status'>): void {
+    if (this.disposed || status === 'pending') return;
+    if (status === 'connected') this.connectedMcpServers.add(name);
     if (status !== 'failed') {
+      clearTimeout(this.mcpFailures.get(name));
       this.mcpFailures.delete(name);
       return;
     }
-    this.mcpFailures.set(name, error ?? '');
-    if (this.shownMcpFailures.has(name) || this.mcpFailureWait !== undefined) return;
-    this.mcpFailureWait = setTimeout(() => {
-      this.mcpFailureWait = undefined;
+    if (this.mcpFailures.has(name)) return;
+    const wait = this.connectedMcpServers.has(name) ? MCP_RECONNECT_WAIT_MS : MCP_START_WAIT_MS;
+    this.mcpFailures.set(name, setTimeout(() => {
+      this.mcpFailures.set(name, undefined);
       this.reportWarnings();
-    }, MCP_FAILURE_WAIT_MS);
+    }, wait));
   }
 
   private reportMcpFailures(): void {
-    if (this.mcpFailureWait !== undefined || this.mcpWarningsHeld) return;
-    const failures = [...this.mcpFailures].filter(([name]) => !this.shownMcpFailures.has(name));
-    if (failures.length === 0) return;
-    for (const [name] of failures) this.shownMcpFailures.add(name);
-    this.emitWarning(failures.length === 1 ? 'MCP server failed' : 'MCP servers failed', mcpFailureMessage(failures));
+    if (this.mcpWarningsHeld) return;
+    const unseen = [...this.mcpFailures].filter(([name]) => !this.shownMcpFailures.has(name));
+    if (unseen.every(([, wait]) => wait !== undefined)) return;
+    const names = unseen.filter(([name, wait]) => wait === undefined || !this.connectedMcpServers.has(name)).map(([name]) => name);
+    for (const name of names) this.shownMcpFailures.add(name);
+    this.emitWarning('MCP server not connected', mcpFailureMessage(names));
   }
 
   private reportConfigWarnings(): void {
@@ -994,6 +1001,7 @@ export class AcpSession {
       if (!compaction.cancelRequested) this.emitLocalChunk(builtinCommandFailure('compact', error));
     } finally {
       this.compactionPrompts.delete(compaction);
+      this.reportWarnings();
     }
     return { stopReason: compaction.cancelRequested ? 'cancelled' : 'end_turn' };
   }
@@ -1516,6 +1524,7 @@ export class AcpSession {
     this.compacting = false;
     this.emitLocalChunk(formatCompactionCompleted(event.result));
     void this.emitUsageUpdate();
+    this.reportWarnings();
   }
 
   private onCompactionStopped(): void {
@@ -1536,6 +1545,7 @@ export class AcpSession {
     if (this.stoppedCompaction === undefined) return;
     this.stoppedCompaction = undefined;
     this.emitLocalChunk('Compaction cancelled.');
+    this.reportWarnings();
   }
 
   private hasRunningTurn(): boolean {

@@ -53,7 +53,7 @@ import { RPCError } from '@moonshot-ai/klient';
 import type { AcpClient } from './acp-client';
 import type { IAcpConnection } from './acp-fs';
 import { buildTerminalAuthMethod, TERMINAL_AUTH_METHOD } from './auth-methods';
-import { bindListedDefaultModel, couldPickModel } from './available-model';
+import { bindListedDefaultModel, findUsableModel, type ModelSearch } from './available-model';
 import { acpMcpServersToConfigRecord } from './convert';
 import type { EngineChoices } from './engine-choices';
 import { log } from './log';
@@ -503,20 +503,20 @@ export class AcpServer {
     await this.closeOutdatedSession?.(sessionId).catch(rethrowSessionBusy);
     const previous = this.sessions.get(sessionId);
     previous?.holdMcpWarnings(true);
-    const restored = await this.klient.session(sessionId).restore({
-      mcpServers: params.mcpServers === undefined ? undefined : (acpMcpServersToConfigRecord(params.mcpServers) ?? {}),
-      additionalDirs: params.additionalDirectories ?? [],
-      additionalDirsMode: 'replace',
-    }).catch((error: unknown) => {
+    let acpSession: AcpSession;
+    try {
+      const restored = await this.klient.session(sessionId).restore({
+        mcpServers: params.mcpServers === undefined ? undefined : (acpMcpServersToConfigRecord(params.mcpServers) ?? {}),
+        additionalDirs: params.additionalDirectories ?? [],
+        additionalDirsMode: 'replace',
+      }).catch(rethrowSessionBusy);
+      if (!restored) throw unknownSession(sessionId);
+      await previous?.stopPrompt();
+      acpSession = await this.wireSession(sessionId);
+    } catch (error) {
       previous?.holdMcpWarnings(false);
-      rethrowSessionBusy(error);
-    });
-    if (!restored) {
-      previous?.holdMcpWarnings(false);
-      throw unknownSession(sessionId);
+      throw error;
     }
-    await previous?.stopPrompt();
-    const acpSession = await this.wireSession(sessionId);
     if (previous !== undefined) {
       acpSession.adoptAgentStartedTurns(previous);
       if (cards === 'kept') {
@@ -600,20 +600,21 @@ export class AcpServer {
 
   private async ensureAuthed(): Promise<void> {
     if (this.disableAuth) return;
-    let misconfigured: string | undefined;
+    let failure: unknown;
     try {
       await this.klient.global.auth.ensureReady();
       return;
     } catch (error) {
-      misconfigured = misconfiguredModel(error);
+      failure = error;
       log.info('acp: auth readiness probe failed, trying the OAuth summary', {
         error: error instanceof Error ? error.message : String(error),
       });
     }
-    if (await couldPickModel(this.klient)) return;
+    const search = await findUsableModel(this.klient);
+    if (search.found) return;
     const summaries = await this.klient.global.auth.summarize();
     if (!summaries.some((s) => s.loggedIn)) {
-      throw RequestError.authRequired(undefined, (await this.unreadableConfig()) ?? misconfigured);
+      throw RequestError.authRequired(undefined, (await this.unreadableConfig()) ?? misconfiguredModel(failure, search));
     }
   }
 
@@ -623,9 +624,11 @@ export class AcpServer {
   }
 }
 
-function misconfiguredModel(error: unknown): string | undefined {
+function misconfiguredModel(error: unknown, { hasModels, missingKey }: ModelSearch): string | undefined {
   if (!(error instanceof Error)) return undefined;
-  return error.name === 'AuthCredentialEnvMissingError' || error.name === 'AuthModelNotResolvedError' ? error.message : undefined;
+  if (error.name === 'AuthCredentialEnvMissingError') return error.message;
+  if (error.name !== 'AuthModelNotResolvedError') return undefined;
+  return missingKey ?? (hasModels ? undefined : error.message);
 }
 
 const SET_SESSION_MODEL_METHOD = 'session/set_model';

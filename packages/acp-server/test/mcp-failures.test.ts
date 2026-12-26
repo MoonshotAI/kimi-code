@@ -1,11 +1,12 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { getLiveSessionById, IAgentLifecycleService, IEventBus, McpServerStatusChanged } from '@moonshot-ai/agent-core-v2';
 import { call, held, say } from '@moonshot-ai/testkit/model';
 import { homeFixtures, modelFixtures, useNetworkGuard, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
-import { expect, test as base, vi } from 'vitest';
+import { expect, onTestFinished, test as base, vi } from 'vitest';
 
-import { mcpFailureMessage } from '../src/mcp-failures';
+import type { TestClient } from './_helpers/acpClient';
 import { editorFixtures, type EditorFixtures, type EditorSession } from './_helpers/editor';
 
 useNetworkGuard();
@@ -13,7 +14,7 @@ useNetworkGuard();
 const T = { timeout: 30_000 };
 const NOTICES = { session: { notices: {} } };
 const MISSING = { name: 'shots', command: 'no-such-program-for-this-test', args: [], env: [] };
-const MISSING_NOTICE = /^MCP server "shots" failed, so its tools are not available: .*no-such-program-for-this-test.*Send \/mcp/;
+const MISSING_NOTICE = 'MCP server "shots" is not connected, so its tools are not available right now. Send /mcp to see why.';
 
 const test = base.extend<HomeFixtures & ModelFixtures & EditorFixtures>({
   ...homeFixtures(),
@@ -24,11 +25,18 @@ const test = base.extend<HomeFixtures & ModelFixtures & EditorFixtures>({
 const notices = (session: EditorSession) =>
   session.updates().flatMap((update) => (update.sessionUpdate === 'notice' ? [update.description] : []));
 
+function mcpStatus(client: TestClient, sessionId: string) {
+  const bus = getLiveSessionById(client.server.core.accessor, sessionId)!.accessor.get(IAgentLifecycleService).handleOf('main')!.accessor.get(IEventBus);
+  return (name: string, status: 'connected' | 'failed') => {
+    bus.publish(new McpServerStatusChanged({ agentId: 'main', server: { name, transport: 'stdio', status, toolCount: 0 } }));
+  };
+}
+
 test('tells the user that an MCP server did not start, once', T, async ({ openEditor, model, testHome }) => {
   model.script(say('Hello.'), say('Bye.'));
   const { client, openSession } = await openEditor({ capabilities: NOTICES });
   const session = await openSession({ mcpServers: [MISSING] });
-  await vi.waitFor(() => { expect(notices(session)).toEqual([expect.stringMatching(MISSING_NOTICE)]); }, 10_000);
+  await vi.waitFor(() => { expect(notices(session)).toEqual([MISSING_NOTICE]); }, 10_000);
 
   await session.prompt('Hi.');
   await session.prompt('Go on.');
@@ -57,7 +65,7 @@ test('tells an editor without notices in a message, after the answer', T, async 
   await answer;
 
   await vi.waitFor(() => {
-    expect(session.shownTexts()).toEqual(['Hello.', expect.stringMatching(/MCP server "slow" failed.*missing TOKEN/)]);
+    expect(session.shownTexts()).toEqual(['Hello.', expect.stringMatching(/MCP server "slow" is not connected(?!.*TOKEN)/)]);
   }, 10_000);
 });
 
@@ -82,7 +90,7 @@ test('waits for the end of an answer the agent started by itself', T, async ({ o
   model.hold('report').release();
 
   await vi.waitFor(() => {
-    expect(session.shownTexts().slice(1)).toEqual(['The task ', 'is done.', expect.stringContaining('MCP server "slow" failed')]);
+    expect(session.shownTexts().slice(1)).toEqual(['The task ', 'is done.', expect.stringContaining('MCP server "slow" is not connected')]);
   }, 10_000);
 });
 
@@ -113,7 +121,7 @@ test('names the servers that fail together in one warning, without waiting for o
 
   await vi.waitFor(() => {
     expect(notices(session)).toEqual([
-      expect.stringMatching(/^These MCP servers failed, so their tools are not available:\n(?=[^]*^shots: .*no-such-program)(?=[^]*^files: .*no-such-program)(?![^]*hangs)[^]*\nSend \/mcp/m),
+      expect.stringMatching(/^MCP servers ("shots", "files"|"files", "shots") are not connected, so their tools are not available right now\./),
     ]);
   }, 10_000);
 });
@@ -125,13 +133,53 @@ test('warns below the replayed messages when an open session is loaded with a se
   await session.prompt('Hi.');
 
   await client.send('session/load', { sessionId: session.id, cwd: testHome.workspace, mcpServers: [MISSING] });
-  await vi.waitFor(() => { expect(session.shownTexts().slice(1)).toEqual(['Hello.', expect.stringContaining('MCP server "shots" failed')]); }, 10_000);
+  await vi.waitFor(() => { expect(session.shownTexts().slice(1)).toEqual(['Hello.', expect.stringContaining('MCP server "shots" is not connected')]); }, 10_000);
 });
 
-test.for([
-  ['the last line of a Python traceback', 'MCP error -32000: Connection closed\nstderr: Traceback (most recent call last):\n' + '  File "server.py", line 1, in main\n    run()\n'.repeat(20) + "KeyError: 'API_BASE'", "Connection closed stderr: Traceback (most recent call last): KeyError: 'API_BASE'. Send"],
-  ['whole emoji in a long reason', '😀'.repeat(400), `: ${'😀'.repeat(150)}…${'😀'.repeat(150)}. Send`],
-  ['no terminal colors or control characters', '\u001B[31mred\u001B[0m\u0000 text\u0007', ': red text. Send'],
-] as const)('shows %s', ([, error, expected]) => {
-  expect(mcpFailureMessage([['shots', error]])).toContain(expected);
+test('warns about a server that drops out only when it does not come back', T, async ({ openEditor }) => {
+  const { client, openSession } = await openEditor({ capabilities: NOTICES });
+  const session = await openSession();
+  const report = mcpStatus(client, session.id);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  onTestFinished(() => { vi.useRealTimers(); });
+
+  report('shots', 'connected');
+  report('shots', 'failed');
+  vi.advanceTimersByTime(6000);
+  report('shots', 'connected');
+  vi.advanceTimersByTime(20_000);
+  expect(notices(session)).toEqual([]);
+
+  report('shots', 'failed');
+  report('files', 'failed');
+  vi.advanceTimersByTime(1000);
+  await vi.waitFor(() => { expect(notices(session)).toEqual([expect.stringContaining('MCP server "files" is not connected')]); });
+  vi.advanceTimersByTime(9000);
+  await vi.waitFor(() => { expect(notices(session).slice(1)).toEqual([expect.stringContaining('MCP server "shots" is not connected')]); });
+});
+
+test('waits for the end of a compaction', T, async ({ openEditor, model }) => {
+  model.script(say('Hello.'));
+  model.lane('compaction').script(held('summary', say('Summary.')));
+  const { client, openSession } = await openEditor();
+  const session = await openSession();
+  await session.prompt('Hi.');
+  const compacted = session.prompt('/compact');
+  await model.hold('summary').reached();
+
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  onTestFinished(() => { vi.useRealTimers(); });
+  mcpStatus(client, session.id)('shots', 'failed');
+  vi.advanceTimersByTime(1000);
+  vi.useRealTimers();
+  model.hold('summary').release();
+  await compacted;
+
+  await vi.waitFor(() => {
+    expect(session.shownTexts().slice(1)).toEqual([
+      expect.stringContaining('Compacting'),
+      expect.stringContaining('Compaction completed'),
+      expect.stringContaining('MCP server "shots"'),
+    ]);
+  }, 10_000);
 });

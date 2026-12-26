@@ -74,6 +74,7 @@ test('says why it asks to sign in when the config file cannot be read', T, async
 
 test.for([
   ['the environment variable for the API key is not set', (toml: string) => toml.replace(/^api_key = .*$/m, 'api_key_env = "KIMI_TEST_UNSET_KEY"'), /-32000.*Authentication required: Provider .+ declares api_key_env = .*KIMI_TEST_UNSET_KEY.* the environment variable is not set/],
+  ['the key is missing and no default model is set', (toml: string) => toml.replace(/^api_key = .*$/m, 'api_key_env = "KIMI_TEST_UNSET_KEY"').replace(/^default_model = .*$/m, ''), /-32000.*Authentication required: Provider .+ declares api_key_env = .*KIMI_TEST_UNSET_KEY/],
   ['no model is configured', (toml: string) => toml.replace(/^default_model = .*$/m, '').replace(/^\[models[^]*?(?=^\[(?!models)|(?![^]))/gm, ''), /-32000.*Authentication required: no default model configured/],
 ] as const)('says why it asks to sign in when %s', T, async ([, edit, reason], { testHome, model }) => {
   await model.listen();
