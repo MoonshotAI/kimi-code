@@ -57,7 +57,7 @@ const mocks = vi.hoisted(() => {
     webContents = new FakeWebContents();
     visible = false;
     bounds = { x: 0, y: 0, width: 0, height: 0 };
-    constructor(readonly options?: unknown) {
+    constructor() {
       FakeWebContentsView.instances.push(this);
     }
     setVisible(visible: boolean): void {
@@ -332,26 +332,21 @@ describe('browser-toast surface manager', () => {
     expect(toastView.getVisible()).toBe(false);
   });
 
-  it('attaches the hidden view with the window but loads its page only for the warm-up or the first toast', () => {
+  it('creates the view for the first toast when the warm-up has not run yet', () => {
     const host = createHostWindow();
     let warmUp = (): void => {};
     const before = mocks.FakeWebContentsView.instances.length;
     attachBrowserToastWindow(host as never, (create) => { warmUp = create; });
-    expect(mocks.FakeWebContentsView.instances).toHaveLength(before + 1);
-    const view = mocks.FakeWebContentsView.instances.at(-1)!;
-    expect(host.contentView.children).toContain(view);
-    expect(view.options).toMatchObject({ webPreferences: { focusOnNavigation: false } });
-    expect(view.webContents.loadURL).not.toHaveBeenCalled();
+    expect(mocks.FakeWebContentsView.instances).toHaveLength(before);
 
     syncBrowserToast({ groups: [{ position: 'top-right', items: [{ key: 'n1', variant: 'warning', title: 'Early warning', duration: 0 }] }] });
-    expect(view.webContents.loadURL).toHaveBeenCalledTimes(1);
+    const view = mocks.FakeWebContentsView.instances.at(-1)!;
     expect(view.webContents.send).not.toHaveBeenCalled();
     markBrowserToastReady(view.webContents as never);
     expect(view.webContents.send).toHaveBeenCalledWith(IPC.browserToastConfig, expect.objectContaining({ position: 'top-right' }));
 
     warmUp();
     expect(mocks.FakeWebContentsView.instances).toHaveLength(before + 1);
-    expect(view.webContents.loadURL).toHaveBeenCalledTimes(1);
   });
 
   it('allocates separate tight WebContentsViews when multiple toast positions are active simultaneously and scales bounds with host zoom', () => {

@@ -1,4 +1,4 @@
-name: tmp fix hidden page focus
+name: tmp load hidden pages outside the window
 
 on:
   push:
@@ -9,29 +9,6 @@ permissions:
   actions: read
 
 jobs:
-  check:
-    name: Lint, types and Desktop main tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-          fetch-depth: 50
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: git checkout -q 6c16ce56778540304abe7a2fb35a56185e53801e
-      - run: pnpm run build:packages
-      - run: pnpm --filter kimi-code-app run typecheck
-      - run: node scripts/checks/run-all.mjs lint:checks
-        if: ${{ !cancelled() }}
-      - run: pnpm exec vitest run apps/desktop/tests/main/browser apps/desktop/tests/main/window
-        if: ${{ !cancelled() }}
-
   build:
     name: Build ${{ matrix.side }}
     runs-on: ubuntu-latest
@@ -39,16 +16,18 @@ jobs:
     strategy:
       matrix:
         include:
-          - { side: main, ref: be117e0749 }
-          - { side: late, ref: 51cbd00323e7e76bb9c6159b482eed41fcc7dfb6 }
-          - { side: fix, ref: 6c16ce56778540304abe7a2fb35a56185e53801e }
-          - { side: eager, ref: be117e0749 }
+          - { side: deferred }
+          - { side: detached }
+          - { side: eager }
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
           fetch-depth: 50
-      - run: git checkout -q ${{ matrix.ref }} && git log -1 --format='BUILD ${{ matrix.side }} %h %s'
+      - run: |
+          git checkout -q be117e0749
+          if [ '${{ matrix.side }}' = detached ]; then git checkout ${{ github.sha }} -- apps/desktop/src/main/browser; fi
+          git diff HEAD --stat
       - if: matrix.side == 'eager'
         run: |
           sed -i 's/(win, warmUpAfterStartup)/(win)/; /import { warmUpAfterStartup }/d' apps/desktop/src/main/window/main-window.ts
@@ -125,7 +104,7 @@ jobs:
           bash scripts/tmp-cursor/cursor.sh "$TMP_CURSOR_DIR" > "$RUNNER_TEMP/log-cursor.txt" 2>&1 &
           sleep 5
           round=0
-          for order in "main late fix eager" "eager fix late main"; do
+          for order in "eager detached deferred" "deferred detached eager"; do
             round=$((round + 1))
             for side in $order; do
               swap "$side"
@@ -145,7 +124,7 @@ jobs:
 
   keys-windows:
     name: System keys (Windows ${{ matrix.machine }})
-    needs: [build, check]
+    needs: [build, keys-linux]
     runs-on: windows-latest
     timeout-minutes: 75
     env:
@@ -203,7 +182,7 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File scripts/tmp-cursor/cursor.ps1 -Dir "$TMP_CURSOR_DIR" > "$RUNNER_TEMP/log-cursor.txt" 2>&1 &
           sleep 5
           round=0
-          for order in "main late fix eager" "eager fix late main"; do
+          for order in "eager detached deferred" "deferred detached eager"; do
             round=$((round + 1))
             for side in $order; do
               swap "$side"
@@ -223,7 +202,7 @@ jobs:
 
   keys-macos:
     name: System keys (macOS)
-    needs: [build, check]
+    needs: [build, keys-linux]
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -266,7 +245,7 @@ jobs:
           "$RUNNER_TEMP/cursor-bin" "$TMP_CURSOR_DIR" > "$RUNNER_TEMP/log-cursor.txt" 2>&1 &
           sleep 5
           round=0
-          for order in "main late fix eager" "eager fix late main"; do
+          for order in "eager detached deferred" "deferred detached eager"; do
             round=$((round + 1))
             for side in $order; do
               swap "$side"
@@ -286,7 +265,7 @@ jobs:
 
   hover-windows:
     name: Remove an attachment (Windows ${{ matrix.machine }})
-    needs: [build, check]
+    needs: [build, keys-linux]
     runs-on: windows-latest
     timeout-minutes: 110
     env:
@@ -338,7 +317,7 @@ jobs:
             done
           }
           round=0
-          for order in "main fix" "fix main" "main fix" "fix main"; do
+          for order in "eager detached" "detached eager" "eager detached" "detached eager"; do
             round=$((round + 1))
             for side in $order; do
               swap "$side"
@@ -363,7 +342,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       matrix:
-        side: [main, fix, eager]
+        side: [detached, eager]
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       KIMI_DESKTOP_NOTARIZE: 'false'
@@ -378,7 +357,7 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - if: matrix.side != 'fix'
+      - if: matrix.side != 'detached'
         run: git checkout be117e0749 -- apps/desktop/src/main/browser/browser-overlay.ts apps/desktop/src/main/browser/browser-toast.ts
       - if: matrix.side == 'eager'
         run: |
@@ -403,8 +382,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { candidate: fix, reference: main }
-          - { candidate: fix, reference: eager }
+          - { candidate: detached, reference: eager }
     env:
       KIMI_SKIP_DESKTOP_PTY_REBUILD: '1'
     steps:

@@ -295,7 +295,6 @@ describe('browser overlay lifecycle', () => {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
-        focusOnNavigation: false,
       },
     });
     expect(view.background).toBe('#00000000');
@@ -323,17 +322,14 @@ describe('browser overlay lifecycle', () => {
     });
   });
 
-  it('attaches the hidden view with the window but loads its page only for the warm-up or the first menu', () => {
+  it('creates the view for the first menu when the warm-up has not run yet', () => {
     const host = createHost();
     let warmUp = (): void => {};
     attachBrowserOverlayWindow(host as never, (create) => { warmUp = create; });
-    const view = mocks.FakeWebContentsView.instances[0]!;
-    expect(host.contentView.children).toContain(view);
-    expect(view.visible).toBe(false);
-    expect(view.webContents.loadURL).not.toHaveBeenCalled();
+    expect(mocks.FakeWebContentsView.instances).toHaveLength(0);
 
     openBrowserOverlayMenu(request);
-    expect(view.webContents.loadURL).toHaveBeenCalledTimes(1);
+    const view = mocks.FakeWebContentsView.instances[0]!;
     markBrowserOverlayReady(view.webContents as never);
     expect(view.webContents.send).toHaveBeenCalledWith(
       IPC.browserOverlayConfig,
@@ -342,7 +338,6 @@ describe('browser overlay lifecycle', () => {
 
     warmUp();
     expect(mocks.FakeWebContentsView.instances).toHaveLength(1);
-    expect(view.webContents.loadURL).toHaveBeenCalledTimes(1);
   });
 
   it('ignores an activation from a replaced native menu', () => {

@@ -5,6 +5,8 @@ const letters = (t) => t.replace(/[^a-z]/gi, '').length;
 let complete = 0;
 let loadedWhileTyping = 0;
 let recovered = 0;
+let toastComplete = 0;
+let toastVisible = 0;
 for (const r of rows) {
   const first = letters(r.typed.text);
   const second = letters(r.afterClick.text) - first;
@@ -13,6 +15,9 @@ for (const r of rows) {
   if (first === 100) complete++;
   if (during.length > 0) loadedWhileTyping++;
   if (second === 26) recovered++;
-  console.log(`KEYS ${side} got=${first}/100 afterClick=${second}/26 loads=${during.map((n) => `${Number(n.split(' ')[0]) - r.typed.from}ms:${n.includes('toast') ? 'toast' : n.includes('overlay') ? 'menu' : n.split(' ')[1]}`).join(',')} early=${r.early} newPages=${r.overlays.map((t) => t - r.typed.from).join(',')} keydowns=${downs}`);
+  const third = letters(r.withToast.text) - first - second;
+  if (third === 100) toastComplete++;
+  if (r.toastShown === 'visible:true') toastVisible++;
+  console.log(`KEYS ${side} got=${first}/100 afterClick=${second}/26 loads=${during.map((n) => `${Number(n.split(' ')[0]) - r.typed.from}ms:${n.includes('toast') ? 'toast' : n.includes('overlay') ? 'menu' : n.split(' ')[1]}`).join(',')} early=${r.early} newPages=${r.overlays.map((t) => t - r.typed.from).join(',')} keydowns=${downs} withToast=${third}/100 toast=${r.toastShown}`);
 }
-console.log(`KEYSUM ${side} runs=${rows.length} complete=${complete} loadedWhileTyping=${loadedWhileTyping} recoveredByClick=${recovered}`);
+console.log(`KEYSUM ${side} runs=${rows.length} complete=${complete} loadedWhileTyping=${loadedWhileTyping} recoveredByClick=${recovered} completeWithToast=${toastComplete} toastVisible=${toastVisible}`);

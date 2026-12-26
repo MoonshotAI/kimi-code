@@ -26,7 +26,7 @@ interface BrowserToastEntry {
   host: MainWindow;
   view: WebContentsView;
   initialUrl: string;
-  loading: boolean;
+  attached: boolean;
   ready: boolean;
   disposed: boolean;
   visible: boolean;
@@ -186,7 +186,7 @@ function finishHideEntry(entry: BrowserToastEntry, resetRenderer = false): void 
 function syncRegisteredViews(host: MainWindow): void {
   if (host.isDestroyed()) return;
   const liveViews = entries
-    .filter((entry) => !entry.disposed && !entry.view.webContents.isDestroyed())
+    .filter((entry) => entry.attached && !entry.disposed && !entry.view.webContents.isDestroyed())
     .map((entry) => entry.view);
   windowViewStack(host).setToastViews(liveViews);
 }
@@ -256,6 +256,10 @@ function applyEntryBounds(entry: BrowserToastEntry): void {
 
 function flushEntryConfig(entry: BrowserToastEntry): void {
   if (entry.disposed || !entry.ready || entry.position === null || entry.view.webContents.isDestroyed()) return;
+  if (!entry.attached) {
+    entry.attached = true;
+    syncRegisteredViews(entry.host);
+  }
   const zoom = entry.host.webContents.getZoomFactor();
   entry.view.webContents.setZoomFactor(zoom);
   const [rawWidth, rawHeight] = hostContentSize(entry.host);
@@ -289,7 +293,6 @@ function createEntry(host: MainWindow): BrowserToastEntry {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      focusOnNavigation: false,
     },
   });
   view.setBackgroundColor('#00000000');
@@ -301,7 +304,7 @@ function createEntry(host: MainWindow): BrowserToastEntry {
     host,
     view,
     initialUrl,
-    loading: false,
+    attached: false,
     ready: false,
     disposed: false,
     visible: false,
@@ -314,7 +317,6 @@ function createEntry(host: MainWindow): BrowserToastEntry {
     leaveTimer: null,
   };
   entries.push(entry);
-  syncRegisteredViews(host);
 
   view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   view.webContents.on('will-navigate', (event, url) => {
@@ -323,16 +325,11 @@ function createEntry(host: MainWindow): BrowserToastEntry {
   });
   view.webContents.once('destroyed', () => destroyEntry(entry));
   view.webContents.on('render-process-gone', () => destroyEntry(entry));
-  return entry;
-}
-
-function loadEntry(entry: BrowserToastEntry): void {
-  if (entry.loading || entry.disposed || entry.view.webContents.isDestroyed()) return;
-  entry.loading = true;
-  void entry.view.webContents.loadURL(entry.initialUrl).catch((error: unknown) => {
+  void view.webContents.loadURL(initialUrl).catch((error: unknown) => {
     log.error(`[kimi-desktop] browser toast surface failed to load: ${String(error)}`);
     destroyEntry(entry);
   });
+  return entry;
 }
 
 function acquireEntryForPosition(host: MainWindow, position: BrowserToastPosition): BrowserToastEntry {
@@ -341,12 +338,10 @@ function acquireEntryForPosition(host: MainWindow, position: BrowserToastPositio
   const idle = entries.find((candidate) => !candidate.disposed && candidate.position === null);
   if (idle !== undefined) {
     idle.position = position;
-    loadEntry(idle);
     return idle;
   }
   const created = createEntry(host);
   created.position = position;
-  loadEntry(created);
   return created;
 }
 
@@ -369,11 +364,8 @@ export function attachBrowserToastWindow(win: MainWindow, warmUp: (create: () =>
   hostWindow = win;
   hostEpoch += 1;
   latestSync = { groups: [] };
-  if (entries.length === 0) createEntry(win);
   warmUp(() => {
-    if (hostWindow !== win || win.isDestroyed()) return;
-    if (entries.length === 0) createEntry(win);
-    for (const entry of entries.slice()) loadEntry(entry);
+    if (hostWindow === win && !win.isDestroyed() && entries.length === 0) createEntry(win);
   });
 
   const trackHostFocus = (): void => {

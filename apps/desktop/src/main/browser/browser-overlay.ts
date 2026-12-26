@@ -60,7 +60,6 @@ interface BrowserOverlayEntry {
   hostConfirmRequestId: number | null;
   restoreFocusOnHide: boolean;
   initialUrl: string;
-  loading: boolean;
 }
 
 let hostWindow: MainWindow | null = null;
@@ -200,6 +199,7 @@ function isBrowserViewportAnnotation(
 function flushConfig(entry: BrowserOverlayEntry): void {
   const current = entry.current;
   if (!entry.ready || current === null || entry.view.webContents.isDestroyed()) return;
+  windowViewStack(entry.host).setOverlayView(entry.view);
   entry.zoom = current.kind === 'menu' ? entry.host.webContents.getZoomFactor() : 1;
   entry.view.webContents.setZoomFactor(entry.zoom);
   if (current.kind === 'dialog') {
@@ -241,7 +241,7 @@ function flushConfig(entry: BrowserOverlayEntry): void {
   entry.view.webContents.send(IPC.browserOverlayConfig, current);
 }
 
-function attachEntry(): BrowserOverlayEntry {
+function ensureEntry(): BrowserOverlayEntry {
   const existing = liveEntry();
   if (existing !== null) return existing;
   const host = liveHost();
@@ -254,13 +254,11 @@ function attachEntry(): BrowserOverlayEntry {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      focusOnNavigation: false,
     },
   });
   browserOverlayView.setBackgroundColor('#00000000');
   browserOverlayView.setVisible(false);
   browserOverlayView.setBounds({ x: 0, y: 0, width: 1, height: 1 });
-  windowViewStack(host).setOverlayView(browserOverlayView);
 
   const entry: BrowserOverlayEntry = {
     host,
@@ -275,7 +273,6 @@ function attachEntry(): BrowserOverlayEntry {
     hostConfirmRequestId: null,
     restoreFocusOnHide: false,
     initialUrl,
-    loading: false,
   };
   overlayEntry = entry;
 
@@ -286,14 +283,7 @@ function attachEntry(): BrowserOverlayEntry {
   });
   browserOverlayView.webContents.once('destroyed', () => destroyEntry(entry, 'replaced'));
   browserOverlayView.webContents.on('render-process-gone', () => destroyEntry(entry, 'replaced'));
-  return entry;
-}
-
-function ensureEntry(): BrowserOverlayEntry {
-  const entry = attachEntry();
-  if (entry.loading) return entry;
-  entry.loading = true;
-  void entry.view.webContents.loadURL(entry.initialUrl).catch((error) => {
+  void browserOverlayView.webContents.loadURL(initialUrl).catch((error) => {
     log.error(`[kimi-desktop] browser overlay failed to load: ${String(error)}`);
     destroyEntry(entry, 'replaced');
   });
@@ -305,7 +295,6 @@ function ensureEntry(): BrowserOverlayEntry {
 export function attachBrowserOverlayWindow(win: MainWindow, warmUp: (create: () => void) => void = (create) => create()): void {
   if (hostWindow !== null && hostWindow !== win) destroyEntry();
   hostWindow = win;
-  attachEntry();
   warmUp(() => {
     if (hostWindow === win && !win.isDestroyed()) ensureEntry();
   });

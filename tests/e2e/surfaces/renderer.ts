@@ -3070,10 +3070,14 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       }
     });
     const screen = (box: { x: number; y: number; width: number; height: number }) => [Math.round((at.x + box.x + box.width / 2) * at.scale), Math.round((at.y + box.y + box.height / 2) * at.scale)];
-    const inject = async (keys: number) => {
+    const inject = async (keys: number, during?: () => Promise<void>) => {
       rmSync(join(dir, 'done.txt'), { force: true });
       const from = Date.now();
       writeFileSync(join(dir, 'cmd.txt'), [...screen(inBox), ...screen(addBox), keys].join(' '));
+      if (during) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        await during();
+      }
       while (!existsSync(join(dir, 'done.txt')) && Date.now() - from < 20_000) await new Promise((resolve) => setTimeout(resolve, 50));
       const to = Date.now();
       await new Promise((resolve) => setTimeout(resolve, 500));
@@ -3081,8 +3085,19 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     };
     const typed = await inject(100);
     const afterClick = await inject(26);
+    const toastPages = () => this.page.context().pages().filter((page) => page.url().includes('surface=toast'));
+    let toastShown = 'none';
+    const withToast = await inject(100, async () => {
+      await this.page.evaluate(() => {
+        const bridge = (window as unknown as { kimiDesktop: { browserToastSync(payload: unknown): void } }).kimiDesktop;
+        bridge.browserToastSync({ groups: [{ position: 'top-right', items: [{ key: 'tmp-1', title: 'TMPTOAST', duration: 0 }] }] });
+      });
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      const states = await Promise.all(toastPages().map((page) => page.evaluate(() => `${document.visibilityState}:${String(document.body.innerText.includes('TMPTOAST'))}`)));
+      toastShown = states.join(',');
+    });
     const log = await this.page.evaluate(() => (window as unknown as { __tmpProbe?: string[] }).__tmpProbe ?? []);
-    console.log(`TMPPROBE ${JSON.stringify({ early, overlays, navigations, at, target: screen(addBox), typed, afterClick, log: log.filter((line) => !line.includes('pointermove')).slice(-60) })}`);
+    console.log(`TMPPROBE ${JSON.stringify({ early, overlays, navigations, at, target: screen(addBox), typed, afterClick, withToast, toastShown, log: log.filter((line) => !line.includes('pointermove')).slice(-60) })}`);
   }
 
   async addAttachment(path: string): Promise<void> {
