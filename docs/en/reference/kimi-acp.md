@@ -113,12 +113,14 @@ All methods not listed above return `methodNotFound`.
 
 ## MCP forwarding
 
-When an ACP client provides `mcpServers` in `session/new` or `session/load`, the ACP server performs the following conversions:
+When an ACP client provides `mcpServers` in `session/new`, `session/load`, or `session/resume`, the ACP server performs the following conversions:
 
 - `http` → kimi's `transport: 'http'` configuration
 - `stdio` → kimi's `transport: 'stdio'` configuration
 - `sse` → kimi's `transport: 'sse'` configuration
 - `acp` → discarded with a warn log entry
+
+Loading or resuming a session that is still open replaces the servers the client gave earlier with the new list: added servers connect, servers missing from the list disconnect, and unchanged ones stay connected. The servers from `mcp.json` and plugins are not affected. How the model learns about the added tools is described in [Runtime changes](../customization/mcp.md); a model without dynamic tool loading needs a new session to call them.
 
 ## Next steps
 
