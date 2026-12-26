@@ -10,7 +10,7 @@ const settingsOptions = () => [
     label: t({ en: 'Model', zh: '模型' }),
     description: t({
       en: 'Switch the active model and thinking mode.',
-      zh: '切换使用的模型和思考模式。',
+      zh: '切换使用的模型和思考强度。',
     }),
   },
   {
@@ -44,7 +44,7 @@ const settingsOptions = () => [
   },
   {
     value: 'thinking',
-    label: t({ en: 'Thinking folding', zh: '折叠思考' }),
+    label: t({ en: 'Thinking folding', zh: '思考折叠' }),
     description: t({
       en: 'Choose whether to fold finished thinking.',
       zh: '选择是否折叠已完成的思考。',
@@ -119,7 +119,7 @@ const settingsOptions = () => [
     label: t({ en: 'Usage', zh: '用量' }),
     description: t({
       en: 'Show session tokens, context window, and plan quotas.',
-      zh: '查看会话 tokens、上下文窗口和套餐额度。',
+      zh: '查看会话 token 用量、上下文窗口和套餐额度。',
     }),
   },
 ] as const satisfies readonly (ChoiceOption & { readonly fullscreenOnly?: true })[];
@@ -183,7 +183,7 @@ const thinkingOptions = () => [
     label: t({ en: 'Fold thinking', zh: '折叠思考' }),
     description: t({
       en: 'Fold finished thinking into summary groups.',
-      zh: '把已完成的思考折叠进摘要分组。',
+      zh: '把已完成的思考折叠进分组摘要。',
     }),
   },
   {
@@ -225,7 +225,7 @@ export class ToolCallDensitySelectorComponent extends PreviewChoicePickerCompone
 export class ThinkingDisplaySelectorComponent extends PreviewChoicePickerComponent {
   constructor(opts: TranscriptSettingSelectorOptions<ThinkingDisplay>) {
     super({
-      title: t({ en: 'Thinking folding', zh: '折叠思考' }),
+      title: t({ en: 'Thinking folding', zh: '思考折叠' }),
       options: thinkingOptions(),
       currentValue: opts.current.thinking,
       onSelect: (value) => {

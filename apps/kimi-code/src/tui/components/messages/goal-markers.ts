@@ -182,7 +182,7 @@ function prominentMarker(headline: string, accentToken: ColorToken) {
 
 function pausedHeadline(reason: string | undefined, actor: GoalMarkerActor | undefined): string {
   if (reason === 'Paused after interruption')
-    return t({ en: "Goal paused due to user's interruption", zh: '你中断了输出，目标已暂停' });
+    return t({ en: "Goal paused due to user's interruption", zh: '你中断了本轮，目标已暂停' });
   if (actor === 'user') return t({ en: 'Goal paused by the user.', zh: '你暂停了目标。' });
   if (reason?.startsWith('Paused ') === true) {
     return t({

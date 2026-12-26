@@ -11,7 +11,7 @@ export function approvalResultText(
     case 'approved':
       parts.push(
         result.scope === 'session'
-          ? t({ en: 'Approved for session: ', zh: '已在本会话内批准：' })
+          ? t({ en: 'Approved for session: ', zh: '已在本次会话内批准：' })
           : t({ en: 'Approved: ', zh: '已批准：' }),
       );
       break;

@@ -316,7 +316,7 @@ function sessionUsage(fetched: Fetched<SessionUsage> | undefined): Box {
   if (rows.length === 0) {
     return section(title, [
       line(
-        span(t({ en: 'No token usage recorded yet.', zh: '还没有 tokens 用量记录。' }), 'textDim'),
+        span(t({ en: 'No token usage recorded yet.', zh: '还没有 token 用量记录。' }), 'textDim'),
       ),
     ]);
   }

@@ -112,7 +112,7 @@ function buildSessionUsageSection(usage: SessionUsage | undefined, error: string
   if (error !== undefined) return [[muted(`  ${error}`)]];
   const rows = sessionUsageRows(usage);
   if (rows.length === 0) {
-    return [[muted(t({ en: '  No token usage recorded yet.', zh: '  还没有 tokens 用量记录。' }))]];
+    return [[muted(t({ en: '  No token usage recorded yet.', zh: '  还没有 token 用量记录。' }))]];
   }
   return rows.map(({ label, input, output }) => [
     '  ',

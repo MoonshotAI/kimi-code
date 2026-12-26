@@ -57,7 +57,7 @@ export class CacheHintDialogComponent extends AlignedChoiceDialogComponent<Cache
     return {
       title: t({
         en: `This session has been idle for ${formatIdleDuration(this.opts.idleSeconds)} and is ~${formatTokenCount(this.opts.totalTokens)} tokens.`,
-        zh: `这个会话已闲置 ${formatIdleDuration(this.opts.idleSeconds)}，约有 ${formatTokenCount(this.opts.totalTokens)} tokens。`,
+        zh: `这个会话已闲置 ${formatIdleDuration(this.opts.idleSeconds)}，约有 ${formatTokenCount(this.opts.totalTokens)} token。`,
       }),
       notes: [
         {

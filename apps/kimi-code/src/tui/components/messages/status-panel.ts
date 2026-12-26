@@ -104,7 +104,7 @@ export function statusFieldRows(options: StatusReportOptions): FieldRow[] {
     options.sessionId.trim().length > 0 ? options.sessionId : t({ en: 'none', zh: '无' });
   const rows: FieldRow[] = [
     { label: t({ en: 'Model', zh: '模型' }), value: formatModelStatus(options) },
-    { key: 'directory', label: t({ en: 'Directory', zh: '目录' }), value: options.workDir },
+    { key: 'directory', label: t({ en: 'Directory', zh: '工作目录' }), value: options.workDir },
   ];
   if (options.managedWorkspaceError !== undefined) {
     rows.push({

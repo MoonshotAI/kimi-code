@@ -206,7 +206,7 @@ export class CompactionComponent extends Box implements DomComponent {
           this.tokensBefore !== undefined && this.tokensAfter !== undefined
             ? t({
                 en: ` (${String(this.tokensBefore)} → ${String(this.tokensAfter)} tokens)`,
-                zh: `（${String(this.tokensBefore)} → ${String(this.tokensAfter)} tokens）`,
+                zh: `（${String(this.tokensBefore)} → ${String(this.tokensAfter)} token）`,
               })
             : '',
         hint: summaryShown

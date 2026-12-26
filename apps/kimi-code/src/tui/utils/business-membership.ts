@@ -45,7 +45,7 @@ function trimmedNonEmpty(value: string | undefined): string | undefined {
 }
 
 export function businessWorkspaceLabel(name: string): string {
-  return t({ en: formatBusinessWorkspaceName(name), zh: trimmedNonEmpty(name) ?? '未设置' });
+  return t({ en: formatBusinessWorkspaceName(name), zh: trimmedNonEmpty(name) ?? '未命名' });
 }
 
 function statusWorkspaceLine(
@@ -55,7 +55,7 @@ function statusWorkspaceLine(
   const { nickname, statusWorkspaceLine: line, workspaces } = profile;
   if (line === undefined) return undefined;
   const inBusiness = workspaces.some((entry) => entry.current && entry.kind === 'business');
-  const label = workspaceName ?? (inBusiness ? '未设置' : '个人空间');
+  const label = workspaceName ?? (inBusiness ? '未命名' : '个人空间');
   return t({ en: line, zh: nickname ? `${nickname} · ${label}` : label });
 }
 

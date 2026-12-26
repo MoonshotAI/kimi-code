@@ -16,7 +16,7 @@ import type { ApprovalPanelChoice, ApprovalPanelData, DisplayBlock } from '#/tui
 const defaultApprovalChoices = (): ApprovalPanelChoice[] => [
   { label: t({ en: 'Approve once', zh: '批准一次' }), response: 'approved' },
   {
-    label: t({ en: 'Approve for this session', zh: '本会话内批准' }),
+    label: t({ en: 'Approve for this session', zh: '本次会话内批准' }),
     response: 'approved_for_session',
   },
   { label: t({ en: 'Reject', zh: '拒绝' }), response: 'rejected' },
@@ -30,7 +30,7 @@ const defaultApprovalChoices = (): ApprovalPanelChoice[] => [
 const planRejectChoices = (): ApprovalPanelChoice[] => [
   { label: t({ en: 'Reject', zh: '拒绝' }), response: 'rejected', selected_label: 'Reject' },
   {
-    label: t({ en: 'Revise', zh: '修改' }),
+    label: t({ en: 'Revise', zh: '要求修改' }),
     response: 'rejected',
     selected_label: 'Revise',
     requires_feedback: true,
@@ -242,7 +242,7 @@ function describeApproval(display: ToolInputDisplay, action: string): string {
         zh: `调用 Skill ${display.skill_name ?? ''}`,
       }).trim();
     case 'url_fetch':
-      return t({ en: `fetch ${display.url ?? ''}`, zh: `获取 ${display.url ?? ''}` }).trim();
+      return t({ en: `fetch ${display.url ?? ''}`, zh: `抓取 ${display.url ?? ''}` }).trim();
     case 'search':
       return t({ en: `search: ${display.query ?? ''}`, zh: `搜索：${display.query ?? ''}` }).trim();
     case 'todo_list':
@@ -267,7 +267,7 @@ function describeApproval(display: ToolInputDisplay, action: string): string {
 const DANGER_PATTERNS: Array<{ pattern: RegExp; label: LocalizedText }> = [
   {
     pattern: /\brm\s+(-[a-zA-Z]*[rRfF][a-zA-Z]*|--recursive|--force)/i,
-    label: { en: 'recursive delete', zh: '递归删除' },
+    label: { en: 'recursive delete', zh: '递归或强制删除' },
   },
   { pattern: /\bsudo\b/i, label: { en: 'sudo', zh: '以管理员权限运行（sudo）' } },
   {

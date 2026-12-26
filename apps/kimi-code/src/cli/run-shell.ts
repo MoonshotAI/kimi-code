@@ -272,7 +272,7 @@ export async function runShell(
     if (sessionId !== '' && hasContent) {
       const resume = t({
         en: `To resume this session: kimi -r ${sessionId}`,
-        zh: `恢复这次会话：kimi -r ${sessionId}`,
+        zh: `恢复本次会话：kimi -r ${sessionId}`,
       });
       hints.push(`${gutter}${resume}`);
     }

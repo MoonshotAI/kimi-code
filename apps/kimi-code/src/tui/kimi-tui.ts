@@ -1028,7 +1028,7 @@ export class KimiTUI {
           this.appendStartupNotice(
             t({
               en: `Additional workspace directories could not be loaded: ${formatErrorMessage(error)}`,
-              zh: `无法加载额外的工作区目录：${formatErrorMessage(error)}`,
+              zh: `无法加载额外的工作目录：${formatErrorMessage(error)}`,
             }),
           );
           return [];
@@ -5659,7 +5659,7 @@ export class KimiTUI {
     this.startEventLoop();
     const interaction = this.programStatus.startInteraction({
       kind: 'permission',
-      message: t({ en: 'Workspace trust required', zh: '需要确认是否信任工作区' }),
+      message: t({ en: 'Workspace trust required', zh: '需要确认是否信任工作空间' }),
     });
     let choice: TrustPromptChoice;
     try {
@@ -5795,7 +5795,7 @@ export class KimiTUI {
         this.showError(
           t(
             {
-              cwd: { en: 'Failed to load cwd sessions.', zh: '加载当前目录的会话失败。' },
+              cwd: { en: 'Failed to load cwd sessions.', zh: '加载当前工作目录的会话失败。' },
               project: { en: 'Failed to load project sessions.', zh: '加载当前项目的会话失败。' },
               all: { en: 'Failed to load all sessions.', zh: '加载全部会话失败。' },
             }[nextScope],

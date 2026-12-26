@@ -487,7 +487,7 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
       if (item.state.source === 'env') {
         return t({
           en: `id ${item.id} · locked by ${item.state.env}`,
-          zh: `id ${item.id} · 环境变量锁定：${item.state.env}`,
+          zh: `id ${item.id} · 由环境变量 ${item.state.env} 锁定`,
         });
       }
       return `id ${item.id} · ${sourceLabel(item.state.source)} · ${item.state.env}`;
@@ -497,13 +497,13 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
     if (feature.source === 'env') {
       return t({
         en: `id ${feature.id} · locked by ${feature.env}${timingSuffix}`,
-        zh: `id ${feature.id} · 环境变量锁定：${feature.env}${timingSuffix}`,
+        zh: `id ${feature.id} · 由环境变量 ${feature.env} 锁定${timingSuffix}`,
       });
     }
     if (feature.stage === 'beta' && this.betaState.source === 'env') {
       return t({
         en: `id ${feature.id} · locked by ${this.betaState.env}${timingSuffix}`,
-        zh: `id ${feature.id} · 环境变量锁定：${this.betaState.env}${timingSuffix}`,
+        zh: `id ${feature.id} · 由环境变量 ${this.betaState.env} 锁定${timingSuffix}`,
       });
     }
     const baseSource = feature.configValue !== undefined ? 'config' : 'default';
@@ -567,7 +567,7 @@ function groupedRows(rows: readonly LabItemRow[]): Box[] {
 }
 
 function enabledLabel(enabled: boolean): string {
-  return enabled ? t({ en: 'enabled', zh: '已启用' }) : t({ en: 'disabled', zh: '已停用' });
+  return enabled ? t({ en: 'enabled', zh: '已开启' }) : t({ en: 'disabled', zh: '未开启' });
 }
 
 function changeSummary(count: number): string {
@@ -579,7 +579,7 @@ function changeSummary(count: number): string {
 }
 
 function sourceLabel(source: 'config' | 'default'): string {
-  return source === 'config' ? t({ en: 'config', zh: '配置' }) : t({ en: 'default', zh: '默认' });
+  return source === 'config' ? t({ en: 'config', zh: '来自配置文件' }) : t({ en: 'default', zh: '默认值' });
 }
 
 function effectTimingLabel(timing: ExperimentalFeatureState['effectTiming']): string {

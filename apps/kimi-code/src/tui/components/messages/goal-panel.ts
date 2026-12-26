@@ -254,7 +254,7 @@ function formatStopRow(goal: GoalSnapshot): string | null {
     parts.push(
       t({
         en: `at ${formatTokenCount(budget.tokenBudget)} tokens`,
-        zh: `满 ${formatTokenCount(budget.tokenBudget)} tokens`,
+        zh: `满 ${formatTokenCount(budget.tokenBudget)} token`,
       }),
     );
   }

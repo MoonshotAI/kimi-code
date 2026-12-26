@@ -2480,7 +2480,7 @@ describe('runtime TUI mode switching', () => {
 
       tui.applyLanguage('zh');
       await vt.waitForRender();
-      expect(screenRows(vt).join('\n')).toContain('Kimi 在这次会话中表现如何？');
+      expect(screenRows(vt).join('\n')).toContain('Kimi 在本次会话中表现如何？');
       const chinese = (await screenWithMenu()).join('\n');
       expect(chinese).toMatch(/欢迎使用 Kimi Code！[^]*打开 TUI 设置[^]*上下文：0%/);
       expect(chinese).not.toMatch(/Welcome|Directory|Open TUI settings|context/);

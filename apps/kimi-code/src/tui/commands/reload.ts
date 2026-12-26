@@ -59,7 +59,7 @@ export async function handleReloadCommand(host: SlashCommandHost): Promise<void>
     host.showStatus(
       t({
         en: 'Environment and TUI config reloaded; no active session.',
-        zh: '环境和 TUI 配置已重新加载，当前没有会话。',
+        zh: 'config.toml 和 tui.toml 已重新加载，当前没有会话。',
       }),
       'success',
     );

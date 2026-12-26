@@ -20,7 +20,7 @@ import { setSessionPermission } from './session-permission';
 
 const SWARM_USAGE_NOTICE: LocalizedText = {
   en: "High usage: Swarm is built for large parallel jobs and can use many times the tokens of a normal task. Start small, and run /swarm off when you're done.",
-  zh: '用量较大：Swarm 适合大型并行任务，消耗的 tokens 可能是普通任务的许多倍。建议从小任务开始，用完后运行 /swarm off 关闭。',
+  zh: '用量较大：Swarm 适合大型并行任务，消耗的 token 可能是普通任务的许多倍。建议从小任务开始，用完后运行 /swarm off 关闭。',
 };
 
 export async function handleSwarmCommand(host: SlashCommandHost, args: string): Promise<void> {

@@ -591,7 +591,7 @@ function renderBtwToolProgressLines(toolCalls: readonly BtwToolCall[], width: nu
       'textDim',
       t({
         en: `  … +${String(hiddenCount)} earlier tool ${noun}`,
-        zh: `  … 前面还有 ${String(hiddenCount)} 个工具调用`,
+        zh: `  … 前面还有 ${String(hiddenCount)} 次工具调用`,
       }),
     ),
     safeWidth,

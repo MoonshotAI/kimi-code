@@ -318,16 +318,16 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
         ? instructionSources.agentProfiles.length > 0
           ? t({
               en: 'Load project instructions and agent profiles',
-              zh: '加载项目指令和 Agent 配置',
+              zh: '加载项目指令和自定义 Agent',
             })
           : t({ en: 'Load project instructions', zh: '加载项目指令' })
-        : t({ en: 'Load project agent profiles', zh: '加载项目的 Agent 配置' });
+        : t({ en: 'Load project agent profiles', zh: '加载项目的自定义 Agent' });
       rows.push(
         { text, indent: 1, tone: 'text' },
         {
           text: t({
             en: `Check: ${instructionSources.paths.map((path) => relativize(this.opts.info.projectRoot, path)).join(' · ')}`,
-            zh: `检查：${instructionSources.paths.map((path) => relativize(this.opts.info.projectRoot, path)).join(' · ')}`,
+            zh: `请先查看：${instructionSources.paths.map((path) => relativize(this.opts.info.projectRoot, path)).join(' · ')}`,
           }),
           indent: 3,
           tone: 'textMuted',

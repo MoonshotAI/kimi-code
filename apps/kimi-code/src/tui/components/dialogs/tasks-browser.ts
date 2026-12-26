@@ -805,7 +805,7 @@ export class TasksBrowserApp extends VStack implements Focusable {
       this.taskRegions = [];
       const empty =
         this.props.filter === 'active'
-          ? t({ en: 'No active tasks. Tab = show all.', zh: '没有任务运行。Tab 看全部。' })
+          ? t({ en: 'No active tasks. Tab = show all.', zh: '没有运行中的任务，Tab 看全部。' })
           : t({ en: 'No tasks in this session.', zh: '这个会话还没有任务。' });
       return [fitExactly(currentTheme.fg('textMuted', empty), innerWidth)];
     }
@@ -996,7 +996,7 @@ export class TasksBrowserApp extends VStack implements Focusable {
     );
     pushField(t({ en: 'Description:', zh: '描述：' }), value(singleLine(task.description) || '—'));
     if (task.detached === false) {
-      pushField(t({ en: 'Mode:', zh: '模式：' }), value(t({ en: 'Foreground', zh: '前台' })));
+      pushField(t({ en: 'Mode:', zh: '运行方式：' }), value(t({ en: 'Foreground', zh: '前台' })));
     }
     if (task.kind === 'process' && task.command && task.command !== task.description) {
       pushField(t({ en: 'Command:', zh: '命令：' }), value(singleLine(task.command)));
@@ -1020,7 +1020,7 @@ export class TasksBrowserApp extends VStack implements Focusable {
       );
       if (task.toolCallId !== undefined) {
         pushField(
-          t({ en: 'Tool call:', zh: '工具调用：' }),
+          t({ en: 'Tool call:', zh: '工具调用 ID：' }),
           currentTheme.fg('textMuted', task.toolCallId),
         );
       }
@@ -1029,7 +1029,10 @@ export class TasksBrowserApp extends VStack implements Focusable {
       task.status === 'running' ? task.startedAt : (task.endedAt ?? undefined),
     );
     if (timing.length > 0) {
-      pushField(t({ en: 'Time:', zh: '时间：' }), currentTheme.fg('textMuted', timing));
+      pushField(
+        t({ en: 'Time:', zh: task.status === 'running' ? '开始时间：' : '结束时间：' }),
+        currentTheme.fg('textMuted', timing),
+      );
     }
     if (task.kind === 'process' && task.pid > 0) {
       pushField(t({ en: 'Pid:', zh: '进程 ID：' }), currentTheme.fg('textMuted', String(task.pid)));

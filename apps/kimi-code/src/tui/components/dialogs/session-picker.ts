@@ -62,7 +62,7 @@ const PRIMARY_COLOR = themeColor('primary');
 const TEXT_COLOR = themeColor('text');
 const TEXT_DIM_COLOR = themeColor('textDim');
 const SESSION_TABS: readonly { readonly scope: SessionsScope; readonly label: LocalizedText }[] = [
-  { scope: 'cwd', label: { en: 'Cwd', zh: '当前目录' } },
+  { scope: 'cwd', label: { en: 'Cwd', zh: '当前工作目录' } },
   { scope: 'project', label: { en: 'Project', zh: '当前项目' } },
   { scope: 'all', label: { en: 'All', zh: '全部' } },
 ];
@@ -864,7 +864,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
   private scopeHint(): string | undefined {
     if (this.onSelectScope === undefined && this.onToggleScope === undefined) return undefined;
     return this.scope === 'all'
-      ? t({ en: 'Ctrl+A current cwd', zh: 'Ctrl+A 当前目录' })
+      ? t({ en: 'Ctrl+A current cwd', zh: 'Ctrl+A 当前工作目录' })
       : t({ en: 'Ctrl+A all', zh: 'Ctrl+A 全部' });
   }
 
@@ -1063,7 +1063,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
       ? t({ en: ' · loading more…', zh: ' · 正在加载更多…' })
       : this.hasMore
         ? query.length > 0
-          ? t({ en: ' · searching all…', zh: ' · 正在搜索全部会话…' })
+          ? t({ en: ' · searching all…', zh: ' · 正在搜索其余会话…' })
           : t({ en: ' · scroll for more', zh: ' · 滚动加载更多' })
         : '';
     const totalSuffix =

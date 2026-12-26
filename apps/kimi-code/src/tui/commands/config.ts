@@ -105,7 +105,7 @@ const MODEL_SWITCH_COMPACT_TIMEOUT_MS = 10 * 60 * 1000;
 
 const EFFORT_SWITCH_CACHE_WARNING: LocalizedText = {
   en: 'Note: Switching effort invalidates the existing prompt cache. Use /new to avoid extra token costs.',
-  zh: '注意：切换思考强度会让已有的提示词缓存失效。用 /new 新建会话，可以避免额外的 tokens 消耗。',
+  zh: '注意：切换思考强度会让已有的提示词缓存失效。用 /new 新建会话，可以避免额外的 token 消耗。',
 };
 
 const BUILT_IN_THEME_NAMES: Readonly<Record<BuiltInTheme, LocalizedText>> = {
@@ -772,7 +772,7 @@ export async function compactForModelSwitch(
     if (outcome === 'completed' && host.session === session) return true;
     if (outcome === 'completed') {
       host.showNotice(
-        t({ en: 'Model switch aborted — session changed.', zh: '会话已变化，模型没有切换。' }),
+        t({ en: 'Model switch aborted — session changed.', zh: '会话已切换，模型没有变化。' }),
       );
     } else if (outcome === 'timeout') {
       host.showError(
@@ -1154,7 +1154,7 @@ export async function showExperimentsPanel(host: SlashCommandHost): Promise<void
     host.showError(
       t({
         en: `Failed to load experimental features: ${formatErrorMessage(error)}`,
-        zh: `加载实验性功能失败：${formatErrorMessage(error)}`,
+        zh: `加载实验室功能失败：${formatErrorMessage(error)}`,
       }),
     );
     return;
@@ -1196,7 +1196,7 @@ export async function applyExperimentalFeatureChanges(
 ): Promise<void> {
   if (changes.length === 0) {
     host.showStatus(
-      t({ en: 'No experimental feature changes to apply.', zh: '没有需要应用的实验性功能更改。' }),
+      t({ en: 'No experimental feature changes to apply.', zh: '没有需要应用的实验室功能更改。' }),
       'textMuted',
     );
     return;
@@ -1238,12 +1238,12 @@ export async function applyExperimentalFeatureChanges(
         reloadedSession,
         t({
           en: 'Experimental features updated. Session reloaded.',
-          zh: '实验性功能已更新，会话已重新加载。',
+          zh: '实验室功能已更新，会话已重新加载。',
         }),
       );
     } else {
       host.showStatus(
-        t({ en: 'Experimental features updated.', zh: '实验性功能已更新。' }),
+        t({ en: 'Experimental features updated.', zh: '实验室功能已更新。' }),
         'success',
       );
     }
@@ -1311,7 +1311,7 @@ export async function applyExperimentalFeatureChanges(
     host.showError(
       t({
         en: `Failed to update experimental features: ${formatErrorMessage(error)}`,
-        zh: `更新实验性功能失败：${formatErrorMessage(error)}`,
+        zh: `更新实验室功能失败：${formatErrorMessage(error)}`,
       }),
     );
   }

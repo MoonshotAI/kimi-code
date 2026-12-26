@@ -37,7 +37,7 @@ const swarmStartOptions = (): readonly StartPermissionOption<SwarmStartPermissio
 const noticeLines = (): readonly string[] => [
   t({
     en: 'Always Ask mode asks you before Kimi Code runs commands, edits files, or takes other risky actions, and can block swarm work while agents are running.',
-    zh: '「始终询问」模式会在运行命令、修改文件或执行其他高危操作前先问你，正在运行的 Swarm 任务可能因此卡住。',
+    zh: '「始终询问」模式会在运行命令、修改文件或执行其他有风险的操作前先问你，正在运行的 Swarm 任务可能因此卡住。',
   }),
   t({ en: 'You can go back without losing your command.', zh: '可以返回，命令不会丢失。' }),
 ];
@@ -47,7 +47,7 @@ export class SwarmStartPermissionPromptComponent extends StartPermissionPromptCo
     super({
       title: t({
         en: 'Start a swarm task with approvals on?',
-        zh: '要在审批开启时开始 Swarm 任务吗？',
+        zh: '要在审批开启的情况下开始 Swarm 任务吗？',
       }),
       noticeLines: noticeLines(),
       options: swarmStartOptions(),

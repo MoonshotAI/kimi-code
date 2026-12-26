@@ -143,7 +143,7 @@ function renderShellDisplayBlock(
   }
   if (block.danger !== undefined) {
     lines.push(
-      s.errorBold(t({ en: `Dangerous: ${block.danger}`, zh: `危险操作：${block.danger}` })),
+      s.errorBold(t({ en: `Dangerous: ${block.danger}`, zh: `高危操作：${block.danger}` })),
     );
   }
   const cmdLines = block.command.length > 0 ? block.command.split('\n') : [''];
@@ -166,7 +166,7 @@ function renderDisplayBlock(
     case 'diff':
       return renderDiffLinesClustered(block.old_text, block.new_text, block.path, {
         contextLines: 3,
-        expandKeyHint: t({ en: 'ctrl+e to preview', zh: 'ctrl+e' }),
+        expandKeyHint: t({ en: 'ctrl+e to preview', zh: 'ctrl+e 预览' }),
         maxLines: DIFF_SUMMARY_MAX_LINES,
       });
     case 'file_content': {
@@ -291,7 +291,7 @@ function buildDisplayBlockElements(block: DisplayBlock): Box[] {
         block.path,
         {
           contextLines: 3,
-          expandKeyHint: t({ en: 'ctrl+e to preview', zh: 'ctrl+e' }),
+          expandKeyHint: t({ en: 'ctrl+e to preview', zh: 'ctrl+e 预览' }),
           maxLines: DIFF_SUMMARY_MAX_LINES,
         },
       );
@@ -384,7 +384,7 @@ function buildDisplayBlockElements(block: DisplayBlock): Box[] {
       }
       if (block.danger !== undefined) {
         wrap.append(
-          multiLine(t({ en: `Dangerous: ${block.danger}`, zh: `危险操作：${block.danger}` }), {
+          multiLine(t({ en: `Dangerous: ${block.danger}`, zh: `高危操作：${block.danger}` }), {
             color: themeColor('error'),
             bold: true,
           }),
