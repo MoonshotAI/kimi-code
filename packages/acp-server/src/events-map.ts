@@ -145,9 +145,10 @@ export function acpToolCallId(turnId: number, toolCallId: string): string {
 export function inferToolKind(name: string): ToolKind {
   switch (name) {
     case 'Read':
+      return 'read';
     case 'Glob':
     case 'Grep':
-      return 'read';
+      return 'search';
     case 'Write':
     case 'Edit':
       return 'edit';

@@ -77,7 +77,8 @@ describe('questionRequestToElicitationParams', () => {
       message: 'Pick a color',
     });
     const schema = params.requestedSchema;
-    expect(schema.required).toEqual(['q0']);
+    expect(schema.required).toBeUndefined();
+    expect(schema.properties?.['q0_other']).toEqual({ type: 'string', title: 'Other', description: 'Type your own answer instead of choosing an option.' });
     expect(schema.properties?.['q0']).toMatchObject({
       type: 'string',
       title: 'Pick a color',
@@ -89,18 +90,20 @@ describe('questionRequestToElicitationParams', () => {
     });
   });
 
-  it('maps every question (multi-select as array anyOf with minItems), titled by header', () => {
+  it('maps every question (multi-select as array anyOf), titled by header and followed by its own text field', () => {
     const params = questionRequestToElicitationParams(
       [sampleQuestion, multiQuestion],
       'session_1',
     );
     expect(params.message).toBe('Pick a color\nPick features');
     const schema = params.requestedSchema;
-    expect(schema.required).toEqual(['q0', 'q1']);
+    expect(schema.required).toBeUndefined();
+    expect(Object.keys(schema.properties ?? {})).toEqual(['q0', 'q0_other', 'q1', 'q1_other']);
+    expect(schema.properties?.['q1']).not.toHaveProperty('minItems');
+    expect(schema.properties?.['q1_other']).toMatchObject({ type: 'string', description: 'Type your own answer to add to the options you chose.' });
     expect(schema.properties?.['q1']).toMatchObject({
       type: 'array',
       title: 'Features',
-      minItems: 1,
       items: {
         anyOf: [
           { const: 'Auth', title: 'Auth', description: 'Login + signup' },
@@ -126,6 +129,33 @@ describe('elicitationResponseToQuestionAnswers', () => {
     expect(
       elicitationResponseToQuestionAnswers([multiQuestion], elicitation({ q0: ['Uploads', 'Auth'] })),
     ).toEqual({ 'Pick features': 'Auth, Uploads' });
+  });
+
+  it('titles a question without a header by its text', () => {
+    const params = questionRequestToElicitationParams([{ ...sampleQuestion, header: '' }], 'session_1');
+    expect(params.requestedSchema.properties?.['q0']).toMatchObject({ title: 'Pick a color' });
+  });
+
+  it('names the text field the way the question does', () => {
+    const params = questionRequestToElicitationParams([{ ...sampleQuestion, otherLabel: 'Another color', otherDescription: 'Any CSS color.' }], 'session_1');
+    expect(params.requestedSchema.properties?.['q0_other']).toMatchObject({ title: 'Another color', description: 'Any CSS color.' });
+  });
+
+  it.each([
+    ['a typed answer', sampleQuestion, { q0_other: '  Teal ' }, 'Teal'],
+    ['a typed answer beside an empty choice', sampleQuestion, { q0: '', q0_other: 'Teal' }, 'Teal'],
+    ['a chosen option with an empty text field', sampleQuestion, { q0: 'Green', q0_other: ' ' }, 'Green'],
+    ['the typed answer over the option chosen before it', sampleQuestion, { q0: 'Green', q0_other: 'Teal' }, 'Teal'],
+    ['chosen options and typed text', multiQuestion, { q0: ['Uploads', 'Auth'], q0_other: 'Search' }, 'Auth, Uploads, Search'],
+    ['an option once when it is also typed', multiQuestion, { q0: ['Auth'], q0_other: 'Auth' }, 'Auth'],
+    ['only typed text for several options', multiQuestion, { q0: [], q0_other: 'Search' }, 'Search'],
+  ] as const)('keeps %s', (_name, question, content, answer) => {
+    expect(elicitationResponseToQuestionAnswers([question], elicitation(content))).toEqual({ [question.question]: answer });
+  });
+
+  it('answers only the questions the user filled in, and none when the form is empty', () => {
+    expect(elicitationResponseToQuestionAnswers([sampleQuestion, multiQuestion], elicitation({ q1_other: 'Search' }))).toEqual({ 'Pick features': 'Search' });
+    expect(elicitationResponseToQuestionAnswers([sampleQuestion, multiQuestion], elicitation({ q0: '', q0_other: '', q1: [], q1_other: '' }))).toBeNull();
   });
 
   it('drops values outside the declared options', () => {
