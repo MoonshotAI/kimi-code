@@ -1,19 +1,16 @@
-import { nextTick, onMounted, onUnmounted, provide, ref, shallowRef, watch, type Ref } from 'vue';
-import { PinScrollKey, TranscriptScrollKey, type TranscriptListHandle, type TranscriptScrollHost } from '../../core/contracts';
+import { onMounted, onUnmounted, provide, ref, watch, type Ref } from 'vue';
+import { PinScrollKey, TranscriptScrollKey, type TranscriptScrollHost } from '../../core/contracts';
 import {
   createDomScrollAdapter,
   createScrollController,
   LayoutModel,
-  type AnchorPath,
-  type AuxKind,
-  type NavigateOptions,
   type ScrollAdapter,
-  type ScrollController,
   type ScrollOptions,
   type ScrollSnapshot,
   type ScrollState,
   type TranscriptLayout,
 } from '../../core/lib';
+import { createTranscriptHostRuntime } from './transcriptScrollHost';
 
 export const TRANSCRIPT_DOCK_FADE_PX = 48;
 export const TRANSCRIPT_FOLLOW_THRESHOLD_PX = 80;
@@ -46,8 +43,6 @@ export interface TranscriptScroll {
   revealRange: (range: Range) => void;
 }
 
-type AuxEntry = { kind: AuxKind; el: HTMLElement; id?: string };
-
 function prefersReducedMotion(): boolean {
   return typeof window !== 'undefined' && typeof window.matchMedia === 'function' &&
     window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -73,22 +68,18 @@ export function useTranscriptScroll(options: TranscriptScrollOptions): Transcrip
   const dockFadePx = options.dockFadePx ?? TRANSCRIPT_DOCK_FADE_PX;
   const scroller = ref<HTMLElement | null>(null);
   const dock = ref<HTMLElement | null>(null);
-  const controller = shallowRef<ScrollController | null>(null);
   const model = new LayoutModel({ scope: options.sessionId() ?? '' });
+  const runtime = createTranscriptHostRuntime({ model, scroller, touch: options.touch });
+  const { controller, host } = runtime;
   const following = ref(true);
   const showJump = ref(false);
   const activeRowKey = ref<string | null>(null);
   const scrolling = ref(false);
   const dockHeight = ref(0);
   const scrollbarWidth = ref(0);
-  const rows = new Map<string, HTMLElement>();
-  const aux = new Map<string, AuxEntry>();
   const snapshots = new Map<string, ScrollSnapshot>();
   let adapter: ScrollAdapter | null = null;
-  let list: TranscriptListHandle | null = null;
   let inLayout = false;
-  let quiet = false;
-  let syncQueued = false;
   let scrollingTimer: ReturnType<typeof setTimeout> | null = null;
   let publishFrame = 0;
   const published = { following: true, showJump: false, activeRowKey: null as string | null, dockHeight: 0, scrollbarWidth: 0 };
@@ -138,7 +129,7 @@ export function useTranscriptScroll(options: TranscriptScrollOptions): Transcrip
         schedulePublish();
       }
     }
-    list?.applyLayout();
+    runtime.applyListLayout();
   }
 
   function onChange(state: Readonly<ScrollState>): void {
@@ -146,13 +137,14 @@ export function useTranscriptScroll(options: TranscriptScrollOptions): Transcrip
     published.showJump = state.showJump;
     published.activeRowKey = state.activeRowKey;
     schedulePublish();
-    if (!quiet) list?.refresh('scroll', inLayout);
+    runtime.refreshListOnChange(inLayout);
   }
 
   function connect(el: HTMLElement | null): void {
     controller.value?.dispose();
     controller.value = null;
     adapter = null;
+    runtime.setAdapter(null);
     if (!el) return;
     const fonts = typeof document === 'undefined' ? undefined : document.fonts;
     if (fonts?.status === 'loading') {
@@ -161,63 +153,14 @@ export function useTranscriptScroll(options: TranscriptScrollOptions): Transcrip
       });
       return;
     }
-    adapter = createDomScrollAdapter({ scroller: el, model, list: () => list?.root ?? null, applyLayout });
+    adapter = createDomScrollAdapter({ scroller: el, model, list: runtime.listRoot, applyLayout });
+    runtime.setAdapter(adapter);
     const next = createScrollController(adapter, { followThreshold: TRANSCRIPT_FOLLOW_THRESHOLD_PX, ...options.controller, onChange });
     controller.value = next;
-    for (const [key, row] of rows) next.observeRow(key, row);
-    for (const entry of aux.values()) next.observeAux(entry.kind, entry.el, entry.id);
+    runtime.replayObserved(next);
     if (dock.value) next.observeAux('dock', dock.value);
     onChange(next.state);
   }
-
-  function sync(): void {
-    controller.value?.sync();
-  }
-
-  function queueSync(): void {
-    if (syncQueued) return;
-    syncQueued = true;
-    void nextTick(() => {
-      syncQueued = false;
-      sync();
-    });
-  }
-
-  const host: TranscriptScrollHost = {
-    model,
-    scroller,
-    controller,
-    touch: () => options.touch?.() === true,
-    attachList(handle) {
-      list = handle;
-      return () => {
-        if (list !== handle) return;
-        list = null;
-        host.observeAux('content', null);
-      };
-    },
-    observeRow(key, el) {
-      if (el) rows.set(key, el);
-      else rows.delete(key);
-      controller.value?.observeRow(key, el);
-    },
-    observeAux(kind, el, id) {
-      const slot = id === undefined ? kind : `${kind}:${id}`;
-      const previous = aux.get(slot);
-      if (previous?.el === el || (!previous && !el)) return;
-      if (el) aux.set(slot, { kind, el, id });
-      else aux.delete(slot);
-      controller.value?.observeAux(kind, el, id);
-      if (!el && kind !== 'content') queueSync();
-    },
-    resolveAnchor(path: AnchorPath) {
-      return adapter?.resolveAnchor(path) ?? null;
-    },
-    navigate(path: AnchorPath, navigateOptions?: NavigateOptions) {
-      return controller.value?.navigate(path, navigateOptions) ?? Promise.resolve();
-    },
-    sync: queueSync,
-  };
 
   provide(TranscriptScrollKey, host);
   provide(PinScrollKey, (el: HTMLElement, ms?: number) => controller.value?.hold(el, ms));
@@ -256,15 +199,7 @@ export function useTranscriptScroll(options: TranscriptScrollOptions): Transcrip
       scrolling.value = false;
       scrollingTimer = null;
     }, SCROLLING_CLASS_MS);
-    const current = controller.value;
-    if (!current) return;
-    quiet = true;
-    try {
-      current.onScroll();
-    } finally {
-      quiet = false;
-    }
-    list?.refresh('scroll');
+    runtime.runScroll();
   }
 
   function follow(followOptions?: { smooth?: boolean }): void {

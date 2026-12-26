@@ -1062,6 +1062,11 @@ watch([() => numberedDiffs.size, segments], async () => {
 
 <style scoped>
 .md,
+.md :deep(.markdown-renderer),
+.md :deep(._mermaid) {
+  content-visibility: visible;
+  contain-intrinsic-size: auto;
+}
 .md :deep(.markdown-renderer) {
   font: var(--markdown-font-weight-regular) var(--markdown-body-font-size)/var(--markdown-body-line-height) var(--markdown-font-family);
   color: var(--markdown-text-color);

@@ -213,13 +213,20 @@ export function stackMessages(host: HTMLElement, { scroller = '.chat-scroll', ro
   const stacked = () => {
     let top = above;
     const rows: Array<{ row: HTMLElement; top: number }> = [];
+    const blocks: Array<{ el: HTMLElement; top: number }> = [];
     for (const el of pane.querySelectorAll<HTMLElement>(`${rowSelector}, .transcript-space`)) {
+      const height = el.hasAttribute('data-row-key') ? ROW_HEIGHT : Number.parseFloat(el.style.height) || 0;
+      blocks.push({ el, top });
       if (el.hasAttribute('data-row-key')) rows.push({ row: el, top });
-      top += el.hasAttribute('data-row-key') ? ROW_HEIGHT : Number.parseFloat(el.style.height) || 0;
+      top += height;
     }
-    return { rows, height: top };
+    return { rows, blocks, height: top };
   };
-  const topOf = (el: Element): number => (stacked().rows.find(({ row }) => row.contains(el))?.top ?? above) - pane.scrollTop;
+  const topOf = (el: Element): number => {
+    const { rows, blocks } = stacked();
+    const hit = rows.find(({ row }) => row.contains(el))?.top ?? blocks.find((block) => el.contains(block.el))?.top ?? above;
+    return hit - pane.scrollTop;
+  };
   Object.defineProperties(pane, {
     clientHeight: { configurable: true, value: PANE_HEIGHT },
     scrollHeight: { configurable: true, get: () => stacked().height },
