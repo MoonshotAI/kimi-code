@@ -365,6 +365,21 @@ describe('Ctrl-C and Ctrl-D before the interface has loaded', () => {
     expect(pressed).toHaveBeenCalledTimes(2);
   });
 
+  it('passes a press during the shutdown on once', () => {
+    const stdio = useFakeStdio();
+    const early = showEarly();
+    const stop = vi.fn();
+    early.stopWith(stop);
+    stdio.type('\u0003');
+    stdio.type('\u0003');
+    expect(stop).toHaveBeenCalledOnce();
+    const { editor } = realEditor(early);
+    const pressed = vi.fn();
+    editor.onCtrlC = pressed;
+    stdio.type('\u0003');
+    expect(pressed).toHaveBeenCalledOnce();
+  });
+
   it('passes a single press on to the interface', () => {
     const stdio = useFakeStdio();
     const early = showEarly();
@@ -380,6 +395,9 @@ describe('Ctrl-C and Ctrl-D before the interface has loaded', () => {
     ['/skill:x', true],
     ['use /skill:x', true],
     [`${PASTE_START}/skill:x${PASTE_END}`, true],
+    ['x\u007F/skill:x', true],
+    ['skill:x\u001B[H/', true],
+    ['fix this\u001B[13;2u/skill:x', true],
     ['\u001B[A', true],
     ['fix src/main.ts', false],
     ['text\u001B[D\r', false],

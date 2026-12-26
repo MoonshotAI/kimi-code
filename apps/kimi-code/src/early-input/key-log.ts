@@ -31,9 +31,7 @@ export class KeyLog {
     const text = this.keys.map((key) =>
       key.startsWith(PASTE_START)
         ? key.slice(PASTE_START.length, -PASTE_END.length)
-        : matchesKey(key, Key.enter)
-          ? '\n'
-          : (decodePrintableKey(key) ?? key),
+        : (decodePrintableKey(key) ?? (/^[\u0000-\u001F\u007F]/u.test(key) ? ' ' : key)),
     );
     return /(?:^|\s)\//u.test(text.join(''));
   }

@@ -285,6 +285,7 @@ export class EarlyInput {
   }
 
   private exit(): void {
+    this.clearPendingExit();
     if (this.stopProgram !== undefined) {
       this.stopProgram();
       return;
