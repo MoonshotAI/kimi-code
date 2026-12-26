@@ -454,20 +454,21 @@ async function run(): Promise<void> {
 
   const mountedView = (role: 'overlay' | 'toast'): WebContentsView | undefined =>
     (win.contentView.children as WebContentsView[]).find((child) => classifyView(win, child) === role);
-  const untilVisible = async (role: 'overlay' | 'toast', visible: boolean): Promise<void> => {
-    while ((mountedView(role)?.getVisible() ?? false) !== visible) await new Promise((resolve) => setTimeout(resolve, 5));
-  };
   const callBridge = (code: string): Promise<unknown> => win.webContents.executeJavaScript(`void window.kimiDesktop.${code}`, true);
   assert.equal(mountedView('overlay'), undefined, 'the overlay page must stay out of the window until its first use');
   assert.equal(mountedView('toast'), undefined, 'the toast page must stay out of the window until its first use');
+  const firstMenuShown = waitForSignal<BrowserOverlayShown>('overlay-shown', () => true);
   await callBridge(`browserOverlayOpenMenu({ menuId: 'first-use', anchor: { x: 400, y: 40, width: 32, height: 32 }, items: [{ kind: 'item', id: 'first', label: 'First' }] })`);
-  await untilVisible('overlay', true);
+  await firstMenuShown;
+  const firstMenuHidden = waitForSignal('overlay-hidden', () => true);
   await callBridge(`browserOverlayCloseMenu('first-use')`);
-  await untilVisible('overlay', false);
+  await firstMenuHidden;
+  const firstToastShown = waitForSignal<BrowserToastMeasured>('toast-measured', (m) => m.width > 0);
   await callBridge(`browserToastSync({ groups: [{ position: 'top-right', items: [{ key: 'first-use', title: 'First', duration: 0 }] }] })`);
-  await untilVisible('toast', true);
+  await firstToastShown;
+  const firstToastHidden = waitForSignal<BrowserToastMeasured>('toast-measured', (m) => m.width === 0);
   await callBridge(`browserToastSync({ groups: [] })`);
-  await untilVisible('toast', false);
+  await firstToastHidden;
 
   const overlayView = mountedView('overlay');
   const toastView = mountedView('toast');
