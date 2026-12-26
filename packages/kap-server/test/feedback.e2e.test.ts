@@ -1778,4 +1778,18 @@ alternate = ""
     });
     expect(tooLongUpdate.code).toBe(ErrorCode.VALIDATION_FAILED);
   });
+
+  it('counts an emoji as two characters of the content limit before reaching the feedback service', async () => {
+    const send = (content: string) =>
+      request('POST', '/feedback', { kind: 'global', source: 'user_menu', category: 'bug', content });
+    const before = created().length;
+
+    const overlong = await send('😀'.repeat(1001));
+    expect(overlong.code).toBe(ErrorCode.VALIDATION_FAILED);
+    expect(overlong.msg).toBe('content: Too big: expected string to have <=2000 characters');
+    expect(created()).toHaveLength(before);
+
+    expect((await send('😀'.repeat(1000))).code).toBe(0);
+    expect(created().at(-1)).toMatchObject({ content: '😀'.repeat(1000) });
+  });
 });
