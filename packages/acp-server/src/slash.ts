@@ -1,3 +1,4 @@
+import type { AvailableCommand } from '@agentclientprotocol/sdk';
 import { isUserActivatableSkillType, type SkillSummary } from '@moonshot-ai/agent-core-v2';
 
 import {
@@ -51,8 +52,12 @@ export function detectSlashIntent(
 }
 
 export interface SkillSlashCommands {
-  readonly commands: ReadonlyArray<{ readonly name: string; readonly description: string }>;
+  readonly commands: readonly AvailableCommand[];
   readonly commandMap: ReadonlyMap<string, string>;
+}
+
+function argumentHint(names: readonly string[]): string {
+  return names.length === 0 ? '<arguments>' : names.map((name) => `<${name}>`).join(' ');
 }
 
 export function buildAcpSkillSlashCommands(
@@ -65,7 +70,7 @@ export function buildAcpSkillSlashCommands(
       (a.source === 'builtin' ? 0 : 1) - (b.source === 'builtin' ? 0 : 1) ||
       a.name.localeCompare(b.name),
   );
-  const commands: Array<{ readonly name: string; readonly description: string }> = [];
+  const commands: AvailableCommand[] = [];
   for (const skill of sorted) {
     if (!isUserActivatableSkillType(skill.type)) continue;
     if (skill.scopes !== undefined) continue;
@@ -75,7 +80,11 @@ export function buildAcpSkillSlashCommands(
         : `skill:${skill.name}`;
     if (reservedNames.has(commandName)) continue;
     commandMap.set(commandName, skill.name);
-    commands.push({ name: commandName, description: skill.description });
+    commands.push({
+      name: commandName,
+      description: skill.description,
+      ...(skill.argumentNames !== undefined && { input: { hint: argumentHint(skill.argumentNames) } }),
+    });
   }
   return { commands, commandMap };
 }
