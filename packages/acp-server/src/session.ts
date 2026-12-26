@@ -13,7 +13,7 @@ import type {
   ToolCallLocation,
 } from '@agentclientprotocol/sdk';
 import { RequestError } from '@agentclientprotocol/sdk';
-import { HookResult, McpServerStatusChanged, onCoreLoopEvent, toKimiErrorPayload, turnOutcomeReason, type ContextMessage, type IEventBus, type ISessionMediaStore, type PermissionMode, type TodoItem } from '@moonshot-ai/agent-core-v2';
+import { HookResult, McpServerStatusChanged, onCoreLoopEvent, promptDisplayTextFromContentParts, toKimiErrorPayload, turnOutcomeReason, type ContextMessage, type IEventBus, type ISessionMediaStore, type PermissionMode, type TodoItem } from '@moonshot-ai/agent-core-v2';
 import type { TurnEndedPayload } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { toCoreMessage } from '@moonshot-ai/agent-core-v2/human/message';
@@ -91,6 +91,11 @@ function leadingText(blocks: readonly ContentBlock[]): string | undefined {
   const first = blocks[0];
   if (first !== undefined && first.type === 'text') return first.text;
   return undefined;
+}
+
+/** The text and the names of the files that follow a command, as the user reads them. */
+function attachedText(blocks: readonly ContentBlock[]): string {
+  return promptDisplayTextFromContentParts(acpBlocksToContentParts(blocks).filter(({ type }) => type === 'text')).trim();
 }
 
 function busy(): RequestError {
@@ -799,7 +804,7 @@ export class AcpSession {
       const intent = detectSlashIntent(text, commands.skillCommandMap);
       if (intent.kind === 'builtin') {
         return intent.name === 'compact'
-          ? this.driveCompaction(intent.args)
+          ? this.driveCompaction([intent.args, attachedText(blocks.slice(1))].filter((part) => part !== '').join(' '))
           : this.driveBuiltinCommand(intent.name, commands.commands);
       }
       if (intent.kind === 'skill') {
@@ -1674,6 +1679,11 @@ export class AcpSession {
     if (driver?.turnId !== undefined) await this.promptAnswered;
   }
 
+  stopWork(): void {
+    this.ending = true;
+    this.cancel();
+  }
+
   async prepareToEnd(): Promise<void> {
     this.ending = true;
     this.abortPendingPrompts();
@@ -1707,6 +1717,8 @@ export class AcpSession {
     }
     const driver = this.driver;
     if (driver === undefined || driver.settled) return;
+    const alreadyStopping = this.ending && driver.cancelRequested;
+    if (alreadyStopping) return;
     driver.cancelRequested = true;
     for (const promptId of driver.steeredPromptIds) {
       void this.agent.cancel({ promptId }).catch(() => {});
