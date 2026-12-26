@@ -24,6 +24,7 @@ import { markdownRenderPlan } from './lib/markdownPerformance';
 import { splitDiffFences } from './lib/codeFences';
 import { imagePlacements, type ImagePlacement } from './lib/imagePlacement';
 import { imageSources, rewriteImageSources } from './lib/imageSources';
+import { codeHighlightPool } from './lib/codeHighlightWorker';
 import { MARKDOWN_CODE_THEME, MARKDOWN_CODE_THEME_DARK } from './lib/codeTheme';
 import { isMarkdownCodeHeader, markdownFenceSources } from './lib/codePreview';
 import { listMarkerWidth } from './lib/listMarkerWidth';
@@ -875,6 +876,7 @@ const codeBlockOptions = {
   fontFamily: 'var(--markdown-code-font-family)',
   unsafeCSS: CODE_BLOCK_UNSAFE_CSS,
   overflow: 'scroll' as const,
+  workerManager: props.streaming ? undefined : codeHighlightPool(renderPlan.value.codeChars),
 };
 
 const codeBlockProps = {

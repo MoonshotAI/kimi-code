@@ -198,6 +198,9 @@ importers:
       '@noble/hashes':
         specifier: ^2.0.0
         version: 2.4.0
+      '@pierre/diffs':
+        specifier: 1.6.4
+        version: 1.6.4(@shikijs/themes@4.6.0)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
       '@playwright/test':
         specifier: 1.63.0
         version: 1.63.0
