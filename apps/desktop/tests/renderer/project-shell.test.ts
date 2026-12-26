@@ -7,7 +7,6 @@ const fakes = vi.hoisted(() => ({ store: null as never as Record<string, unknown
 vi.mock('../../src/renderer/client/stores', () => ({
   projectsStore: () => fakes.store,
   sessionsStore: () => fakes.sessions,
-  projectWorktreesStore: () => ({ mergePreviewById: { p1: { targetBranch: 'main', mainFolderDirtyFiles: [], items: [] } } }),
 }));
 vi.mock('../../src/renderer/client/composables', async () => {
   const vue = await import('vue');
@@ -63,7 +62,7 @@ function setup(options: { session?: AppSession; threads?: AppProjectThread[]; wi
   const panelVisible = ref(options.visible ?? false);
   const panel = {
     activeTab: computed(() => (activeType.value === null ? null : { type: activeType.value })),
-    panelTabs: ref([]), panelVisible, panelExpanded: ref(false), toggleExpanded: vi.fn(), showPanel: vi.fn(), openDiffDetail: vi.fn(),
+    panelTabs: ref([]), panelVisible, panelExpanded: ref(false), toggleExpanded: vi.fn(), showPanel: vi.fn(),
     openTab: vi.fn((type: string) => { activeType.value = type; panelVisible.value = true; }),
     hidePanel: vi.fn(() => { panelVisible.value = false; }),
   };
@@ -213,28 +212,6 @@ describe('projects', () => {
     expect(panel.openTab).toHaveBeenCalledWith('project-threads');
   });
 
-  it('show what a sub-session has that main does not, also when it is done', async () => {
-    const at = (link: string) => ({ workspace: { kind: 'worktree', link, path: '/w/1' } }) as Partial<AppProjectThread>;
-    const { shell, panel } = setup({ threads: [thread('t1', at('attached')), thread('t2', at('released'))] });
-    shell.showChanges('t1');
-    shell.showChanges('t2');
-    await nextTick();
-    const branch = { scope: 'branch', baseRef: 'main' };
-    expect(panel.openDiffDetail.mock.calls).toEqual([[undefined, { agentId: 't1', ...branch }], ['/w/1', { agentId: 't2', ...branch }]]);
-  });
-
-  it('ask about a sub-session in the chat, not while a turn runs', async () => {
-    const { shell, chat } = setup({ threads: [thread('t1')] });
-    shell.expandThread('t1');
-    chat.sendBlocked = true;
-    shell.askAbout('Fix login');
-    expect(chat.send).not.toHaveBeenCalled();
-    chat.sendBlocked = false;
-    shell.askAbout('Fix login');
-    expect(chat.send.mock.calls).toEqual([['projectWorktrees.notInMain.question {"title":"Fix login"}']]);
-    expect(shell.expandedThreadId.value).toBeUndefined();
-  });
-
   it('ask in the chat of another project once it has loaded, and only write the question while its turn runs', async () => {
     const { shell, chat, selectSession, activeSession } = setup();
     selectSession.mockImplementation((id: string) => { activeSession.value = { id, projectId: id === 's1' ? 'p1' : 'p2' } as AppSession; });
@@ -248,7 +225,7 @@ describe('projects', () => {
     chat.sendBlocked = true;
     await shell.askInProject('p1', 'Fix login');
     expect(chat.send).toHaveBeenCalledOnce();
-    expect(chat.appendToComposer).toHaveBeenCalledWith('projectWorktrees.notInMain.question {"title":"Fix login"}');
+    expect(chat.appendToComposer).toHaveBeenCalledWith('projectWorktrees.list.askQuestion {"title":"Fix login"}');
   });
 
   it('are left when they are archived or deleted while open, and a failure is reported', async () => {

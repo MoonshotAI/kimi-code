@@ -16,7 +16,6 @@ import DeleteThreadsDialog from '../../../src/renderer/features/projects/DeleteT
 import DeleteThreadsDialogHost from '../../../src/renderer/features/projects/DeleteThreadsDialogHost.vue';
 import DiskFullCard from '../../../src/renderer/features/projects/DiskFullCard.vue';
 import FreeSpaceDialog from '../../../src/renderer/features/projects/FreeSpaceDialog.vue';
-import NotInMainSection from '../../../src/renderer/features/projects/NotInMainSection.vue';
 import ProjectSettings from '../../../src/renderer/features/projects/ProjectSettings.vue';
 import RemoveWorktreeDialog from '../../../src/renderer/features/projects/RemoveWorktreeDialog.vue';
 import ScriptEditDialog from '../../../src/renderer/features/projects/ScriptEditDialog.vue';
@@ -409,61 +408,7 @@ describe('free up space', () => {
   });
 });
 
-describe('what is not in main yet', () => {
-  const preview = (change: (threadId: string) => object) => {
-    const real = fake.api.getProjectMergePreview!;
-    spy('getProjectMergePreview', async (...args: Parameters<typeof real>) => {
-      const result = await real(...args);
-      return { ...result, items: result.items.map((item) => ({ ...item, ...change(item.threadId) })) };
-    });
-  };
-  const section = (props = {}) => mount(NotInMainSection, { threads: atlas().threads, roles: atlas().detail.roles, ...props });
-  const states = () => all('[data-thread]').map((row) => [row.dataset.thread, textOf(row.querySelector<HTMLElement>('.nim-state')!), row.querySelector('.nim-act')?.textContent?.trim()]);
-
-  it('lists each sub-session with its state and action, finished ones first', async () => {
-    const url = 'https://github.com/atlas/reader/pull/128';
-    const extra: Record<string, object> = {
-      d1: { finished: false, blockedBy: 'working', ready: false },
-      d2: { finished: true, finishing: true },
-      d3: { finished: true, blockedBy: 'pull_request', pullRequest: { number: 128, url, state: 'open' } },
-      d4: { finished: true, blockedBy: 'main_dirty', ready: false },
-    };
-    preview((id) => extra[id] ?? {});
-    const ask = vi.fn();
-    const openPr = vi.fn();
-    await section({ onAsk: ask, onOpenPr: openPr });
-    expect(textOf(one('h3'))).toContain('Not in main yet');
-    expect(states()).toEqual([
-      ['d2', 'Solving a conflict', undefined],
-      ['d3', 'Pull request 128 open', 'Open PR'],
-      ['d4', 'Your changes are in the way', 'Ask me again'],
-      ['d1', 'Still working', undefined],
-    ]);
-    await press('[data-thread="d3"] .nim-act');
-    expect(openPr).toHaveBeenCalledWith(url);
-    await press('[data-thread="d4"] .nim-act');
-    expect(ask).toHaveBeenCalledWith(atlas().threads.find((thread) => thread.id === 'd4')!.title);
-  });
-
-  it('does not call a sub-session working that only has not reported a result', async () => {
-    preview((id) => ({ finished: id !== 'd1' }));
-    await section();
-    expect(states().at(-1)).toEqual(['d1', 'On its own branch', 'Ask me again']);
-  });
-
-  it('works without the new fields, and leaves out merged pull requests', async () => {
-    preview((id) => (id === 'd1' ? { pullRequest: { number: 7, url: 'https://github.com/a/b/pull/7', state: 'merged' } } : {}));
-    await section({ askBlocked: true });
-    expect(states()).toEqual(['d2', 'd3', 'd4'].map((id) => [id, 'On its own branch', 'Ask me again']));
-    expect(all('.nim-act').every((button) => (button as HTMLButtonElement).disabled)).toBe(true);
-  });
-
-  it('is not there when nothing is left', async () => {
-    spy('getProjectMergePreview', async () => ({ targetBranch: 'main', mainFolderDirtyFiles: [], items: [] }));
-    await section();
-    expect(document.querySelector('section')).toBeNull();
-  });
-
+describe('asking about a worktree', () => {
   it('is asked about from the worktree list', async () => {
     const ask = vi.fn();
     await mount(ProjectSettings, { tab: 'worktrees', onAsk: ask });

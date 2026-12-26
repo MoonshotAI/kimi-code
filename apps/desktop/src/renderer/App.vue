@@ -827,10 +827,6 @@ const projectPanel = computed(() => activeProjectId.value === undefined ? undefi
   openBrowserTab: openBrowserPage,
   ...(isMobile.value ? { stepBack: projectShell.stepBackOnPhone, pickFolder: pickProjectFolder } : {}),
   requestRolePrompt: projectShell.requestRolePrompt,
-  showChanges: projectShell.showChanges,
-  askBlocked: projectShell.askBlocked.value,
-  askAbout: projectShell.askAbout,
-  openPr,
   openSettings: (section?: string) => projectShell.openSettings(activeProjectId.value!, section as ProjectSettingsTab | undefined),
   quoteToThread: (threadId: string, payload: SelectionActionPayload, source: string) => {
     if (activeSessionId.value) queueThreadQuote(activeSessionId.value, threadId, { quote: payload.quote, ...(payload.action === 'comment' ? { comment: payload.comment } : {}), source });

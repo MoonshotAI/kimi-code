@@ -5,8 +5,6 @@ export default {
   more: 'More',
   aboutSection: 'About {title}',
   about: {
-    notInMain:
-      'Finished work of sub-sessions that hasn’t reached {branch} on this computer. This includes worktrees kept with work in them, and work you agreed to add while its conflict is being solved. With “Ask me again”, the chat asks once more what to do with it, and you decide. “Open PR” leads to its pull request.',
     instructions:
       'Your instructions for the coordinator and all sub-sessions. They get them at the start, and changes at their next turn. What you clearly allow here also counts when Tool approval review checks an action.',
     files:

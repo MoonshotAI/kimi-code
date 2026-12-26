@@ -1,7 +1,13 @@
+<script lang="ts">
+/** Projects whose target branch a merge line has asked for, so lines rendered together ask once. */
+const askedForBranch = new Set<string>();
+</script>
+
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ToolCall } from '../../../core/client/types';
+import { projectWorktreeActions } from '../../../client/composables/projectWorktreeActions';
 import { projectWorktreesStore, sessionsStore } from '../../../client/stores';
 import ActivityLine from '../ActivityLine.vue';
 import { useHistoryState } from '../historyState';
@@ -25,13 +31,26 @@ const TITLES: Record<MergeLineKind, readonly [one: string, many: string]> = {
 
 const report = computed(() => mergeLines(props.tool));
 
+const projectId = computed(() => sessionsStore().sessions.find((session) => session.id === sessionsStore().activeSessionId)?.projectId ?? '');
+
+/** A line without its own branch falls back to the project's target branch. */
+watch(
+  () => [projectId.value, report.value.lines.some((line) => line.branch === undefined)] as const,
+  ([id, needed]) => {
+    if (id === '' || !needed || projectWorktreesStore().mergePreviewById[id] !== undefined || askedForBranch.has(id)) return;
+    askedForBranch.add(id);
+    void projectWorktreeActions().loadMergePreview(id).catch(() => undefined).finally(() => askedForBranch.delete(id));
+  },
+  { immediate: true },
+);
+
 function branchOf(id: string): string | undefined {
-  const projectId = sessionsStore().sessions.find((session) => session.id === sessionsStore().activeSessionId)?.projectId ?? '';
+  const project = projectId.value;
   const worktrees = projectWorktreesStore();
-  const listed = worktrees.inventoryById[projectId]?.items.find((item) => (item.threadId ?? item.lastThreadId) === id)?.targetBranch;
+  const listed = worktrees.inventoryById[project]?.items.find((item) => (item.threadId ?? item.lastThreadId) === id)?.targetBranch;
   const workspace = context.threadOf(id)?.workspace;
   const base = workspace?.kind === 'worktree' ? workspace.baseRef : undefined;
-  return listed || worktrees.mergePreviewById[projectId]?.targetBranch || (base !== undefined && !/^[0-9a-f]{7,40}$|^HEAD$/.test(base) ? base : undefined);
+  return listed || worktrees.mergePreviewById[project]?.targetBranch || (base !== undefined && !/^[0-9a-f]{7,40}$|^HEAD$/.test(base) ? base : undefined);
 }
 
 function reasonText({ reason, files }: MergeEntry): string | undefined {
