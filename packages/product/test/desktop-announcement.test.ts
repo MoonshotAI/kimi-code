@@ -113,6 +113,18 @@ describe('desktop_announcement', () => {
     expect(item?.id).toBe('complete');
   });
 
+  it.each(['https:example.com/popup.png', 'https:/example.com/popup.png'])('keeps the address %s, which browsers open', async (url) => {
+    const item = await select([
+      popup({
+        media: { type: 'image', url },
+        buttons: [{ role: 'primary', action: 'link', text: { en: 'Open' }, link: url }],
+      }),
+    ]);
+
+    expect(item?.content.media.url).toBe(url);
+    expect(item?.content.buttons[0]?.link).toBe(url);
+  });
+
   it('keeps a popup with one language and an unknown button action', async () => {
     const item = await select([
       popup({

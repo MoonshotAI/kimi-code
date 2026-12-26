@@ -130,7 +130,7 @@ function rememberNonToastFocus(): void {
   }
 }
 
-function restoreFocusAfterToastHide(entry: BrowserToastEntry): void {
+function restoreFocusFromToast(entry: BrowserToastEntry): void {
   const host = liveHost();
   if (host === null || host.webContents.isDestroyed() || !host.isFocused()) return;
   if (entry.view.webContents.isDestroyed() || !entry.view.webContents.isFocused()) return;
@@ -177,10 +177,10 @@ function finishHideEntry(entry: BrowserToastEntry, resetRenderer = false): void 
       };
       entry.view.webContents.send(IPC.browserToastConfig, resetPayload);
     }
+    if (shouldRestore) restoreFocusFromToast(entry);
     entry.view.setVisible(false);
     entry.view.setBounds({ x: 0, y: 0, width: 1, height: 1 });
   }
-  if (shouldRestore) restoreFocusAfterToastHide(entry);
 }
 
 function syncRegisteredViews(host: MainWindow): void {
@@ -290,6 +290,7 @@ function createEntry(host: MainWindow): BrowserToastEntry {
   const view = new WebContentsView({
     webPreferences: {
       preload: join(__dirname, 'browser-toast-preload.cjs'),
+      focusOnNavigation: false,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -299,6 +300,7 @@ function createEntry(host: MainWindow): BrowserToastEntry {
   view.setVisible(false);
   view.setBounds({ x: 0, y: 0, width: 1, height: 1 });
   observeBrowserOverlayOutsidePointer(view.webContents);
+  view.webContents.on('before-mouse-event', rememberNonToastFocus);
 
   const entry: BrowserToastEntry = {
     host,
@@ -451,7 +453,8 @@ export function showBrowserToastMeasured(contents: WebContents, measured: Browse
 }
 
 export function forwardBrowserToastEvent(contents: WebContents, payload: BrowserToastEvent): void {
-  if (!isBrowserToastSender(contents)) return;
+  const entry = entries.find((candidate) => !candidate.disposed && candidate.view.webContents === contents);
+  if (entry === undefined) return;
   const host = liveHost();
   if (host === null || host.webContents.isDestroyed()) return;
   const prefix = epochPrefix();
@@ -467,6 +470,7 @@ export function forwardBrowserToastEvent(contents: WebContents, payload: Browser
       ? { type: 'close', key: unscopedKey }
       : { type: 'action', key: unscopedKey, actionIndex: payload.actionIndex },
   );
+  if (payload.type === 'close') restoreFocusFromToast(entry);
 }
 
 export function destroyBrowserToast(): void {

@@ -219,13 +219,6 @@ const AT_THE_TERMINAL_CURSOR = {
   },
 } as const;
 
-const AT_A_CURSOR_BESIDE_A_SELECTION = {
-  ...AT_THE_TERMINAL_CURSOR,
-  unavailableOn: {
-    win32: 'The Windows console does not tell the driver where the hidden terminal cursor stands, and beside a selection the cursor the input box draws looks like one more selected cell.',
-  },
-} as const;
-
 const WINDOWS_CONSOLE = {
   absentBecause: ONLY_IN_A_SHELL,
   unavailableOn: { linux: 'This action needs the Windows console.', darwin: 'This action needs the Windows console.' },
@@ -336,7 +329,7 @@ export const VERBS = {
   typeInComposer: { on: ['tui'], ...AT_THE_TERMINAL_CURSOR, checksInterface: false },
   pressInComposer: { on: ['tui'], ...AT_THE_TERMINAL_CURSOR, checksInterface: false },
   pasteBlock: { on: ['tui'], ...AT_THE_TERMINAL_CURSOR, checksInterface: false },
-  selectInComposer: { on: ['tui'], ...AT_A_CURSOR_BESIDE_A_SELECTION, checksInterface: false },
+  selectInComposer: { on: ['tui'], ...AT_THE_TERMINAL_CURSOR, checksInterface: false },
   expectCaret: { on: ['tui'], ...AT_THE_TERMINAL_CURSOR, checksInterface: true },
   reopenOnAnotherPort: { on: ['web'], absentBecause: ONLY_THE_WEB_UI_HAS_AN_ADDRESS, checksInterface: false, bySession: true },
   reconnect: { on: ['acp'], absentBecause: ONLY_AN_EDITOR_RESUMES, checksInterface: false, bySession: true },

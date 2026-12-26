@@ -5,7 +5,7 @@ import { edit, held, paced, say, unitsOf } from '@moonshot-ai/testkit/model';
 import type { Page } from '@playwright/test';
 import { expect, it } from 'vitest';
 
-import { input, withRenderer } from './browser';
+import { input, waitForFeedback, withRenderer } from './browser';
 import { seed, withSession, type Session } from './fixture';
 import { paired } from './paired';
 import { draft, observe, typeDraft } from './sampling';
@@ -72,8 +72,8 @@ async function stop(page: Page, { model, home, server }: Session, id: string) {
   let ready: number;
   try {
     await interrupt(page).click();
-    await page.getByText('Manually stopped', { exact: true }).last().waitFor();
-    await interrupt(page).waitFor({ state: 'hidden' });
+    await waitForFeedback(page.getByText('Manually stopped', { exact: true }).last());
+    await waitForFeedback(interrupt(page), 'hidden');
     ready = performance.now();
     await expect.poll(() => request.state).toBe('aborted');
   } finally {
@@ -105,7 +105,7 @@ it('keeps up with streamed text, accepts typing and stops before a pending edit'
     const id = await seed(session, 'Get started', 'Ready for review.');
     const start = performance.now();
     return withRenderer(session, async page => {
-      await page.getByText('Ready for review.', { exact: true }).first().waitFor();
+      await waitForFeedback(page.getByText('Ready for review.', { exact: true }).first());
       const ready = performance.now() - start;
       const sample = await stream(page, session);
       const stopped = await stop(page, session, id);
