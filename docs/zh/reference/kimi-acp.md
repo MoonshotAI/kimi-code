@@ -78,7 +78,7 @@ Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截
 | `session/prompt` | 是 | 接受 `text` / `image` / `resource` / `resource_link` 内容块，流式输出 `agent_message_chunk`。回合开始之后失败时返回 JSON-RPC 错误：认证失败返回 `authRequired (-32000)`，其他失败返回 `-32603`，`message` 是错误信息，错误码放在 `data.code`。回复被供应商的内容过滤拦下时，以停止原因 `refusal` 结束；回复因模型的输出上限被截断时，以 `max_tokens` 结束；发出 `session/cancel` 之后失败的回合，仍以 `cancelled` 结束。`/compact` 在压缩完成、失败或被取消后才返回；压缩期间发送 `session/cancel` 会停止压缩 |
 | `session/cancel` | 是 | 中断当前 turn（针对 prompt 的 JSON-RPC `$/cancel_request` 走同一条取消路径） |
 | `session/set_mode` | 是 | 校验 `modeId`，与 `set_config_option({configId:'mode'})` 走同一个模式切换 |
-| `session/set_config_option` | 是 | 统一的 model / thinking / mode picker 分发。值无效时返回 `invalidParams (-32602)` |
+| `session/set_config_option` | 是 | 统一的 model / thinking / mode picker 分发。值无效时返回 `invalidParams (-32602)`。换到另一个模型后，思考档位改为用该模型新建会话时的档位 |
 
 `kimi acp` 启动时会在后台刷新供应商的模型列表，不影响会话创建。刷新后列表有变化时，已打开的会话会收到 `config_option_update`。如需关闭启动刷新，在 `config.toml` 的 `[model_catalog]` 中设置 `refresh_on_start = false`，或设置环境变量 `KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START=0`。
 

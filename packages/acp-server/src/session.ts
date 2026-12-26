@@ -74,6 +74,7 @@ import {
   isAuthError,
   stringifyArgs,
 } from './events-map';
+import type { EngineChoices } from './engine-choices';
 import { AcpInteractionBridge } from './interaction-bridge';
 import { LiveToolArgs } from './live-args';
 import { LiveToolOutput } from './live-output';
@@ -275,6 +276,7 @@ export class AcpSession {
       | HostSlashCommandsSnapshot = [],
     private readonly notices = false,
     private readonly resolveTranscript?: (sessionId: string) => Promise<readonly ContextMessage[] | undefined>,
+    private readonly choices?: EngineChoices,
   ) {
     this.klient = klient;
     this.session = klient.session(sessionId);
@@ -1717,12 +1719,15 @@ export class AcpSession {
     const suffix = ',thinking';
     const hasSuffix = id.endsWith(suffix);
     const baseId = hasSuffix ? id.slice(0, -suffix.length) : id;
+    const changed = baseId !== (await this.agent.getModel());
     await this.agent.setModel(baseId);
     this.chosenModelId = baseId;
     this.replacedModel = undefined;
     this.unavailableModel = undefined;
     this.reportedUnavailableModelId = undefined;
     this.currentModelId = baseId;
+    const starting = changed && !hasSuffix ? this.choices?.startingThinking(baseId) : undefined;
+    if (starting !== undefined) await this.agent.setThinking(starting);
     this.currentThinkingLevel = await this.agent.getThinking();
     if (hasSuffix) {
       const models = projectModelCatalog(await this.klient.global.kosong.listModels());

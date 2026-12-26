@@ -55,6 +55,7 @@ import type { IAcpConnection } from './acp-fs';
 import { buildTerminalAuthMethod, TERMINAL_AUTH_METHOD } from './auth-methods';
 import { bindListedDefaultModel, couldPickModel } from './available-model';
 import { acpMcpServersToConfigRecord } from './convert';
+import type { EngineChoices } from './engine-choices';
 import { log } from './log';
 import { isAcpModeId, type AcpModeId } from './modes';
 import { AcpSession, rethrowSessionBusy, type SteeringResponse } from './session';
@@ -104,6 +105,7 @@ export interface AcpServerOptions {
   readonly closeOutdatedSession?: (sessionId: string) => Promise<void>;
   readonly slashCommands?: SlashCommandsResolver;
   readonly agentProfile?: string;
+  readonly engineChoices?: EngineChoices;
 }
 
 interface SessionState {
@@ -129,6 +131,7 @@ export class AcpServer {
     session: SessionHandle,
   ) => Promise<ReadonlyArray<AvailableCommand> | SlashCommandsSnapshot>;
   private readonly agentProfile: string | undefined;
+  private readonly engineChoices: EngineChoices | undefined;
   private readonly sessions = new Map<string, AcpSession>();
   private readonly lastStep = new Map<string, Promise<unknown>>();
 
@@ -150,6 +153,7 @@ export class AcpServer {
     this.resolveTranscript = opts.resolveTranscript;
     this.closeOutdatedSession = opts.closeOutdatedSession;
     this.agentProfile = opts.agentProfile;
+    this.engineChoices = opts.engineChoices;
     const slashCommands = opts.slashCommands;
     this.resolveSlashCommands =
       typeof slashCommands === 'function'
@@ -540,6 +544,7 @@ export class AcpServer {
       hostCommands,
       Boolean(this.clientCapabilities?.session?.notices),
       this.resolveTranscript,
+      this.engineChoices,
     );
     await acpSession.init(() => this.resolveSessionMode?.(sessionId));
     return acpSession;
