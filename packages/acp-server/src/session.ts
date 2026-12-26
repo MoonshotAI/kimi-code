@@ -13,7 +13,7 @@ import type {
   ToolCallLocation,
 } from '@agentclientprotocol/sdk';
 import { RequestError } from '@agentclientprotocol/sdk';
-import { HookResult, onCoreLoopEvent, toKimiErrorPayload, turnOutcomeReason, type ContextMessage, type IEventBus, type ISessionMediaStore, type PermissionMode, type TodoItem } from '@moonshot-ai/agent-core-v2';
+import { HookResult, McpServerStatusChanged, onCoreLoopEvent, toKimiErrorPayload, turnOutcomeReason, type ContextMessage, type IEventBus, type ISessionMediaStore, type PermissionMode, type TodoItem } from '@moonshot-ai/agent-core-v2';
 import type { TurnEndedPayload } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { toCoreMessage } from '@moonshot-ai/agent-core-v2/human/message';
@@ -25,6 +25,7 @@ import {
   type ContentPart,
   type IDisposable,
   type Klient,
+  type McpServerEntry,
   type SessionEventPayloads,
   type SessionHandle,
   type SkillSummary,
@@ -80,6 +81,7 @@ import { AcpInteractionBridge } from './interaction-bridge';
 import { LiveToolArgs } from './live-args';
 import { LiveToolOutput } from './live-output';
 import { log } from './log';
+import { mcpFailureMessage } from './mcp-failures';
 import { projectModelCatalog } from './model-catalog';
 import { ACP_MODES, type AcpModeId, acpModeToToggles, DEFAULT_MODE_ID } from './modes';
 import { projectHistoryToSessionUpdates, readImages, readShownImages } from './replay';
@@ -227,6 +229,8 @@ export class AcpSession {
   private currentModelName = '';
   private replacedModel: ReplacedModel | undefined;
   private disposed = false;
+  private readonly mcpFailures = new Map<string, string>();
+  private readonly shownMcpFailures = new Set<string>();
   private configWarnings: readonly string[] = [];
   private shownConfigWarnings: ReadonlySet<string> = new Set();
   private reportedUnavailableModelId: string | undefined;
@@ -381,6 +385,10 @@ export class AcpSession {
         if (blocked !== true && failed !== true) return;
         const title = `${hookEvent} hook ${blocked === true ? 'blocked' : 'failed'}`;
         this.emitWarning(title, content, blocked === true ? `${title}: ${content}` : undefined);
+      }),
+      bus.subscribe(McpServerStatusChanged, ({ server }) => {
+        this.noteMcpServer(server);
+        this.reportWarnings();
       }),
       onCoreLoopEvent(bus, 'llm.delta.part', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
@@ -652,6 +660,7 @@ export class AcpSession {
     await this.emitAvailableCommandsUpdate();
     for (const warning of policyWarnings) this.emitWarning('Managed policy', warning);
     await this.readConfigWarnings();
+    await this.readMcpFailures();
     if (this.modelCatalogStale) await this.modelCatalogChanged();
     this.reportWarnings();
   }
@@ -682,6 +691,7 @@ export class AcpSession {
     this.reportReplacedModel();
     this.reportUnavailableModel();
     this.reportConfigWarnings();
+    this.reportMcpFailures();
   }
 
   private async readConfigWarnings(): Promise<void> {
@@ -692,6 +702,30 @@ export class AcpSession {
         sessionId: this.sessionId,
         error: error instanceof Error ? error.message : String(error),
       });
+    }
+  }
+
+  private async readMcpFailures(): Promise<void> {
+    try {
+      for (const server of await this.agent.getMcpServers()) this.noteMcpServer(server);
+    } catch (error) {
+      log.warn('acp: could not read the MCP server status', {
+        sessionId: this.sessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  private noteMcpServer({ name, status, error }: Pick<McpServerEntry, 'name' | 'status' | 'error'>): void {
+    if (status === 'failed') this.mcpFailures.set(name, mcpFailureMessage(name, error));
+    else this.mcpFailures.delete(name);
+  }
+
+  private reportMcpFailures(): void {
+    for (const message of this.mcpFailures.values()) {
+      if (this.shownMcpFailures.has(message)) continue;
+      this.shownMcpFailures.add(message);
+      this.emitWarning('MCP server failed', message);
     }
   }
 
