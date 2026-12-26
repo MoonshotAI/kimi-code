@@ -19,7 +19,7 @@
 | `/provider refresh [providerId]` | — | 运行时重新拉取供应商的模型列表：不带参数时刷新全部供应商，带参数时只刷新指定供应商。输出会按供应商汇报新增和下架的模型 | 是 |
 | `/model` | — | 切换当前会话使用的 LLM 模型 | 是 |
 | `/secondary-model [follow\|<alias>]` | `/subagent-model` | 让 subagent 只用一个模型：不带参数或传入别名时打开选择器，选中的模型替换现有候选，`follow` 清空配置并恢复跟随主模型；多模型混选、按供应商全选、单模型描述与选择规则在桌面端 / Web 设置页或配置文件中维护（详见 [subagent 模型池](../configuration/config-files.md#subagent-模型池)） | 是 |
-| `/settings` | `/config` | 打开 TUI 内的设置面板；在 `Language / 语言` 中可把界面切换为中文 | 是 |
+| `/settings` | `/config` | 打开 TUI 内的设置面板；在 `Language` 中可把界面切换为中文 | 是 |
 | `/lab` | `/experiments`, `/experimental` | 打开实验室功能面板 | 否 |
 | `/permission` | — | 选择权限模式 | 是 |
 | `/editor` | — | 配置 `Ctrl-G` 调起的外部编辑器 | 是 |
