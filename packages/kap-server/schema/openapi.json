@@ -7793,6 +7793,156 @@
         ],
         "type": "string"
       },
+      "PostProjectClonesCheckResponseOkFailure": {
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "access",
+              "offline",
+              "connection_lost",
+              "disk_full",
+              "branch_missing",
+              "git_missing",
+              "failed"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "message"
+        ],
+        "type": "object"
+      },
+      "PostProjectClonesCheckResponseOkRepository": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "host": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "path": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "ssh": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "address",
+          "host",
+          "path",
+          "name",
+          "ssh"
+        ],
+        "type": "object"
+      },
+      "PostProjectClonesResponse": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "code": {
+                "enum": [
+                  0
+                ],
+                "type": "number"
+              },
+              "data": {
+                "additionalProperties": false,
+                "properties": {
+                  "branch": {
+                    "type": "string"
+                  },
+                  "failure": {
+                    "$ref": "#/components/schemas/PostProjectClonesCheckResponseOkFailure"
+                  },
+                  "id": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "path": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "percent": {
+                    "maximum": 100,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "phase": {
+                    "enum": [
+                      "connecting",
+                      "downloading",
+                      "writing"
+                    ],
+                    "type": "string"
+                  },
+                  "received_bytes": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "repository": {
+                    "$ref": "#/components/schemas/PostProjectClonesCheckResponseOkRepository"
+                  },
+                  "status": {
+                    "enum": [
+                      "cloning",
+                      "done",
+                      "failed",
+                      "cancelled"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "status",
+                  "phase",
+                  "percent",
+                  "path",
+                  "repository"
+                ],
+                "type": "object"
+              },
+              "details": {},
+              "msg": {
+                "type": "string"
+              },
+              "request_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "msg",
+              "data",
+              "request_id"
+            ],
+            "type": "object"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorValidationFailed"
+          }
+        ]
+      },
       "PostProjectsAccessGrantResponse": {
         "oneOf": [
           {
@@ -21132,6 +21282,276 @@
         },
         "tags": [
           "plugins"
+        ]
+      }
+    },
+    "/api/v1/project_clones": {
+      "post": {
+        "description": "Start cloning a repository into a new folder in parent on this computer. Creates no project. The copy is made in a hidden folder and renamed into place when it is complete; on failure or cancel it is removed. A clone nobody asks about with GET for about a minute is cancelled",
+        "operationId": "startProjectClone",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "address": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "branch": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "parent": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "address",
+                  "parent"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostProjectClonesResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/v1/project_clones/{clone_id}": {
+      "get": {
+        "description": "A clone's progress and result. Asking keeps it going",
+        "operationId": "getProjectClone",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "clone_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostProjectClonesResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/v1/project_clones:cancel": {
+      "post": {
+        "description": "Stop a clone and remove the unfinished copy before answering. A finished clone is left as it is",
+        "operationId": "cancelProjectClone",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "clone_id": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "clone_id"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostProjectClonesResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/v1/project_clones:check": {
+      "post": {
+        "description": "Read a repository address (https, SSH, owner/name on GitHub or a pasted git clone command) and ask the host for its branches with git ls-remote. target is the new folder in parent: the repository name, or the next free one when that is taken. existing_folder is a folder, at that name or among known_folders, that already holds this repository. Never asks for a password",
+        "operationId": "checkProjectClone",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "address": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "known_folders": {
+                    "items": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "maxItems": 200,
+                    "type": "array"
+                  },
+                  "parent": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "address"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "branch": {
+                              "type": "string"
+                            },
+                            "branches": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "default_branch": {
+                              "type": "string"
+                            },
+                            "existing_folder": {
+                              "type": "string"
+                            },
+                            "failure": {
+                              "$ref": "#/components/schemas/PostProjectClonesCheckResponseOkFailure"
+                            },
+                            "repository": {
+                              "$ref": "#/components/schemas/PostProjectClonesCheckResponseOkRepository"
+                            },
+                            "status": {
+                              "enum": [
+                                "invalid",
+                                "found",
+                                "failed"
+                              ],
+                              "type": "string"
+                            },
+                            "target": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "name": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "parent": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "path": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "renamed": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "parent",
+                                "name",
+                                "path",
+                                "renamed"
+                              ],
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "status",
+                            "branches"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "projects"
         ]
       }
     },

@@ -9,6 +9,8 @@ import {
   AgentProjectContextInjectionService,
   IAgentProjectContextInjectionService,
 } from './projectContextInjection';
+import { IProjectCloneService } from './clone/projectClone';
+import { ProjectCloneService } from './clone/projectCloneService';
 import { IProjectChatMarksService, ProjectChatMarksService } from './projectChatMarks';
 import { IProjectDeletionService, ProjectDeletionService } from './projectDeletion';
 import { IProjectLimitResumeService, ProjectLimitResumeService } from './projectLimitResume';
@@ -87,6 +89,9 @@ export class ProjectFeature extends Feature {
       activation: ScopeActivation.OnDemand,
     });
     this.contributeService(LifecycleScope.App, IProjectDeletionService, ProjectDeletionService, {
+      activation: ScopeActivation.OnScopeCreated,
+    });
+    this.contributeService(LifecycleScope.App, IProjectCloneService, ProjectCloneService, {
       activation: ScopeActivation.OnScopeCreated,
     });
     this.contributeService(LifecycleScope.App, IProjectChatMarksService, ProjectChatMarksService, {

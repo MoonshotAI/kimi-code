@@ -2671,6 +2671,10 @@ export interface KimiWebApi {
   mergeProjectThreads(projectId: string, threadIds: string[]): Promise<AppProjectMergeResult[]>;
   getProjectFreeSpacePlan(projectId: string): Promise<AppProjectFreeSpacePlan>;
   initProjectRepo(projectId: string): Promise<AppProjectRepoInfo>;
+  checkProjectClone(input: CheckProjectCloneInput): Promise<AppProjectCloneCheck>;
+  startProjectClone(input: StartProjectCloneInput): Promise<AppProjectClone>;
+  getProjectClone(cloneId: string): Promise<AppProjectClone>;
+  cancelProjectClone(cloneId: string): Promise<AppProjectClone>;
   getProjectScripts(projectId: string): Promise<AppProjectScriptState[]>;
   putProjectScript(projectId: string, kind: AppProjectScriptKind, content: string): Promise<AppProjectScriptState>;
   approveProjectScript(projectId: string, kind: AppProjectScriptKind, sha256: string): Promise<AppProjectScriptState>;
@@ -3628,6 +3632,71 @@ export interface AppProjectRepoInfo {
     | 'nested_in_repo'
     | 'folder_missing'
     | 'git_missing';
+}
+
+export type AppProjectCloneFailureReason =
+  | 'access'
+  | 'offline'
+  | 'connection_lost'
+  | 'disk_full'
+  | 'branch_missing'
+  | 'git_missing'
+  | 'failed';
+
+export interface AppProjectCloneFailure {
+  reason: AppProjectCloneFailureReason;
+  message: string;
+  command?: string;
+}
+
+export interface AppProjectCloneRepository {
+  address: string;
+  host: string;
+  path: string;
+  name: string;
+  ssh: boolean;
+}
+
+export interface AppProjectCloneTarget {
+  parent: string;
+  name: string;
+  path: string;
+  renamed: boolean;
+}
+
+export interface AppProjectCloneCheck {
+  status: 'invalid' | 'found' | 'failed';
+  repository?: AppProjectCloneRepository;
+  branches: string[];
+  defaultBranch?: string;
+  branch?: string;
+  failure?: AppProjectCloneFailure;
+  target?: AppProjectCloneTarget;
+  existingFolder?: string;
+}
+
+export interface CheckProjectCloneInput {
+  address: string;
+  parent?: string;
+  knownFolders?: string[];
+}
+
+export interface StartProjectCloneInput {
+  address: string;
+  parent: string;
+  branch?: string;
+}
+
+export interface AppProjectClone {
+  id: string;
+  status: 'cloning' | 'done' | 'failed' | 'cancelled';
+  phase: 'connecting' | 'downloading' | 'writing';
+  percent: number;
+  receivedBytes?: number;
+  path: string;
+  repository: AppProjectCloneRepository;
+  branch?: string;
+  failure?: AppProjectCloneFailure;
 }
 
 export interface AppProjectWorktreeInventory {

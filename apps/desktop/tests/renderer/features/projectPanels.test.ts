@@ -374,6 +374,57 @@ describe('new project', () => {
     expect(create).toHaveBeenCalledWith({ name: '阅读', workspacePath: '/home/user/a', locale: 'zh' });
   });
 
+  async function cloneSide(): Promise<HTMLElement> {
+    button(dialog()!, 'Clone a repository').click();
+    await vi.waitFor(() => expect(dialog()!.querySelector('.np-address input, input.np-address')).not.toBeNull());
+    return dialog()!.querySelector<HTMLElement>('.np-address input, input.np-address')!;
+  }
+
+  it('clones first and only then creates the project on the cloned folder', async () => {
+    const created: string[] = [];
+    const create = vi.spyOn(projectActions(), 'createProject');
+    mount(NewProjectDialog, {
+      open: true,
+      defaultFolder: '/home/user/Developer/notes',
+      onCreated: (project: { name: string; workspacePath?: string }) =>
+        created.push(`${project.name} ${project.workspacePath}`),
+    });
+    type(await cloneSide(), 'atlas-labs/atlas-reader');
+    await vi.waitFor(() => expect(dialog()!.textContent).toContain('Found on github.com'), { timeout: 3000 });
+    expect(dialog()!.textContent).toContain('New folder: ~/Developer/atlas-reader');
+    expect(dialog()!.querySelector<HTMLInputElement>('.np-name input, input.np-name')!.value).toBe('atlas-reader');
+    button(dialog()!, 'Create').click();
+    await vi.waitFor(() => expect(dialog()!.querySelector('.np-progress [role="progressbar"]')).not.toBeNull());
+    expect(create).not.toHaveBeenCalled();
+    expect(dialog()!.querySelector<HTMLInputElement>('.np-address input, input.np-address')!.disabled).toBe(true);
+    await vi.waitFor(() => expect(created).toEqual(['atlas-reader /home/user/Developer/atlas-reader']), { timeout: 5000 });
+  });
+
+  it('cancel stops the clone and keeps the form filled in, without a project', async () => {
+    const create = vi.spyOn(projectActions(), 'createProject');
+    const cancel = vi.fn(async (id: string) => ({ ...(await api.getProjectClone(id)), status: 'cancelled' as const }));
+    scripted.cancelProjectClone = cancel;
+    mount(NewProjectDialog, { open: true, defaultFolder: '/home/user/Developer/notes' });
+    type(await cloneSide(), 'atlas-labs/atlas-reader');
+    await vi.waitFor(() => expect(dialog()!.textContent).toContain('Found on github.com'), { timeout: 3000 });
+    button(dialog()!, 'Create').click();
+    await vi.waitFor(() => expect(dialog()!.querySelector('.np-progress')).not.toBeNull());
+    button(dialog()!, 'Cancel').click();
+    await vi.waitFor(() => expect(dialog()!.querySelector('.np-progress')).toBeNull());
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(dialog()!.querySelector<HTMLInputElement>('.np-address input, input.np-address')!.value).toBe('atlas-labs/atlas-reader');
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('says plainly when the repository cannot be opened, with the sign-in command', async () => {
+    mount(NewProjectDialog, { open: true, defaultFolder: '/home/user/Developer/notes' });
+    type(await cloneSide(), 'atlas-labs/missing-reader');
+    await vi.waitFor(() => expect(dialog()!.querySelector('[role="alert"]')).not.toBeNull(), { timeout: 3000 });
+    expect(dialog()!.textContent).toContain("Git can't open this repository. If it's private, sign in to github.com once in a terminal.");
+    expect(dialog()!.textContent).toContain('gh auth login');
+    expect(button(dialog()!, 'Create').disabled).toBe(true);
+  });
+
   it('stays open with the reason when creating fails', async () => {
     vi.spyOn(projectActions(), 'createProject').mockRejectedValue(new Error('The folder does not exist'));
     mount(NewProjectDialog, { open: true, defaultFolder: '/home/user/a' });
