@@ -114,7 +114,6 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
           displayPath: filePreview.previewAbsolutePath.value ?? undefined,
           closable: true,
           externalActions: filePreview.previewExternalActions.value,
-          assumed: filePreview.previewTarget.value?.assumed === true,
           stale: ctx.previewStale.value,
           refreshing: filePreview.previewRefreshing.value,
           openFile: ctx.openFile,
