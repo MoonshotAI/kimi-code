@@ -21,7 +21,7 @@ test('kimi -p answers without loading the native clipboard', { timeout: TIMEOUTS
     command: { ...command, imports: [...(command.imports ?? []), recorder.href] },
     args: ['-p', 'Print a reply.'],
     cwd: testHome.workspace,
-    env: kimiCliEnv(testHome, { KIMI_CODE_SMOKE_LOADS_FILE: record, DISPLAY: ':0' }),
+    env: kimiCliEnv(testHome, { KIMI_CODE_SMOKE_LOADS_FILE: record, DISPLAY: ':0', TERMUX_VERSION: undefined }),
     logDir: testHome.root,
     fetchStubs: kimiServiceStubs(),
   });
@@ -32,8 +32,9 @@ test('kimi -p answers without loading the native clipboard', { timeout: TIMEOUTS
   expect(model.requests('main')).toHaveLength(1);
   expect(model.requests('main')[0]?.userTextsSinceReply).toEqual(['Print a reply.']);
   expect(cli.stdoutTail()).toBe('• Printed.\n\n');
-  const { loaded, natives } = JSON.parse(await readFile(record, 'utf8')) as { loaded: string[]; natives: string[] };
+  const { requested, loaded, natives } = JSON.parse(await readFile(record, 'utf8')) as { requested: string[]; loaded: string[]; natives: string[] };
   expect(loaded.some((url) => url.startsWith('file:'))).toBe(true);
+  expect(requested.filter((name) => name === '@mariozechner/clipboard')).toEqual([]);
   const dependencies = [...loaded, ...natives].map((file) => file.replaceAll('\\', '/'));
   expect(dependencies.filter((file) => file.includes('/@mariozechner/clipboard'))).toEqual([]);
 });
