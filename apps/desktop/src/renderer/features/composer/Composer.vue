@@ -49,6 +49,7 @@ import {
   commandNeedsProjectTrust,
   planFolderAttachment,
 } from '../../client/lib';
+import { toast } from '../../client/client';
 import { composerSessionScope } from '../../core/lib';
 import {
   Icon,
@@ -286,7 +287,17 @@ const {
   removeMediaAttachment,
   reorderMediaAttachment,
   mentionMediaAttachment,
-} = useAttachmentPreview({ editor: () => editor, activeEntries: activeAttachmentEntries, inventoryState, referenceName });
+} = useAttachmentPreview({
+  editor: () => editor,
+  attachmentEntries,
+  activeEntries: activeAttachmentEntries,
+  inventoryState,
+  text,
+  browserReferences,
+  browserCaptures,
+  mediaLabel: (kind) => t(kind === 'video' ? 'composer.attachmentVideo' : 'composer.attachmentImage'),
+  referenceName,
+});
 
 let insertedPromptPredictionRevision: string | undefined;
 watch(promptPredictionSuggestion, (suggestion) => {
@@ -1015,6 +1026,30 @@ function enterMode(mode: 'plan' | 'goal' | 'swarm' | 'tower'): void {
   } else if (!towerOn.value) void toggleTowerMode();
 }
 
+function notifyAttachmentSubmitBlocked(): void {
+  if (props.submitDisabled === true || props.sessionSubmitBlockedReason !== undefined) return;
+  if (text.value.trim() === '' && inventoryState.value.orderedIds.length === 0) return;
+  if (pillGate.value.uploading) {
+    toast({ mode: 'replace', variant: 'info', title: t('composer.submitWhileUploading'), duration: 3000 });
+    return;
+  }
+  if (!pillGate.value.errored && !pillGate.value.missing) return;
+  const failed = activeAttachmentEntries.value.find(
+    (entry) =>
+      entry.kind !== 'folder' &&
+      !entry.uploading &&
+      (entry.error !== undefined || !entry.fileId || (entry.sessionId !== undefined && entry.sessionId !== sessionId.value)),
+  );
+  toast({
+    mode: 'replace',
+    variant: 'warning',
+    title: failed === undefined
+      ? t('composer.submitAttachmentMissing')
+      : t('composer.submitAttachmentFailed', { name: referenceName(failed) }),
+    duration: 4000,
+  });
+}
+
 const { currentSubmitDecision, isBlockedByProjectTrust, canSend } = useSubmitDecision({
   text,
   editor: () => editor,
@@ -1035,6 +1070,7 @@ const { currentSubmitDecision, isBlockedByProjectTrust, canSend } = useSubmitDec
   pillGate,
   submitAssembly,
   rewriteForSubmit,
+  hasStagedAttachments: () => inventoryState.value.orderedIds.length > 0,
 });
 const { submitComposer, sendWhileRunning, clearAfterDispatch } = useComposerSubmit({
   text,
@@ -1070,6 +1106,7 @@ const { submitComposer, sendWhileRunning, clearAfterDispatch } = useComposerSubm
   preserveAttachmentPills,
   currentSubmitDecision,
   isBlockedByProjectTrust,
+  notifyAttachmentBlocked: notifyAttachmentSubmitBlocked,
 });
 
 let isComposingText = false;

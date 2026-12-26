@@ -157,7 +157,7 @@ export function buildSubmitPayload(
     const entry = byAttId.get(attId);
     if (!entry) continue;
     if (entry.kind === 'folder') continue;
-    if (entry.uploading || entry.error !== undefined || entry.fileId === undefined) continue;
+    if (entry.uploading || entry.error !== undefined || !entry.fileId) continue;
     if (opts !== undefined && entry.sessionId !== undefined && entry.sessionId !== opts.sessionId) continue;
     promptAttachments.push({
       clientId: entry.attId,
@@ -185,6 +185,7 @@ export function pillSubmitBlockers(
   for (const entry of entries) {
     if (entry.uploading) uploading = true;
     if (entry.error !== undefined) errored = true;
+    if (entry.kind !== 'folder' && !entry.uploading && !entry.fileId) errored = true;
     if (opts !== undefined && entry.sessionId !== undefined && entry.sessionId !== opts.sessionId) errored = true;
   }
   let missing = false;

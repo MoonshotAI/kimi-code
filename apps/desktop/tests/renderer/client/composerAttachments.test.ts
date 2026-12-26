@@ -419,6 +419,14 @@ describe('buildSubmitPayload', () => {
     expect(promptAttachments[0]!.fileId).toBe('f_a');
   });
 
+  it('never emits an attachment whose fileId is empty', () => {
+    const emptyId = entry({ attId: 'em', key: 'blob:em', kind: 'image', path: undefined, fileId: '' });
+    const { promptAttachments, fileAttIds, mediaAttIds } = buildSubmitPayload(['em', 'aa'], [ready, emptyId]);
+    expect(promptAttachments.map((att) => att.fileId)).toEqual(['f_a']);
+    expect(fileAttIds).toEqual(['aa']);
+    expect(mediaAttIds).toEqual([]);
+  });
+
   it('returns an empty payload when the inventory is empty', () => {
     expect(buildSubmitPayload([], [ready])).toEqual({ promptAttachments: [], fileAttIds: [], mediaAttIds: [] });
   });
@@ -581,6 +589,18 @@ describe('pillSubmitBlockers (the send gate’s pill verdict)', () => {
 
   it('never flags missing without the doc attIds (back-compat: the registry mirror alone can’t see dead pills)', () => {
     expect(pillSubmitBlockers([entry()]).missing).toBe(false);
+  });
+
+  it('flags a settled non-folder entry without a usable fileId so submit never silently drops it', () => {
+    const noFileId = entry({ attId: 'img00001', key: 'blob:img00001', kind: 'image', path: undefined, fileId: undefined, uploading: false });
+    const emptyFileId = entry({ attId: 'img00002', key: 'blob:img00002', kind: 'image', path: undefined, fileId: '', uploading: false });
+    expect(pillSubmitBlockers([noFileId], ['img00001'])).toEqual({ uploading: false, errored: true, missing: false });
+    expect(pillSubmitBlockers([emptyFileId], ['img00002'])).toEqual({ uploading: false, errored: true, missing: false });
+  });
+
+  it('keeps folder entries clear without a fileId', () => {
+    const folder = entry({ attId: 'fold0001', key: 'file:///docs/', kind: 'folder', name: 'docs/', path: '/docs', fileId: undefined, uploading: false });
+    expect(pillSubmitBlockers([folder], ['fold0001'])).toEqual({ uploading: false, errored: false, missing: false });
   });
 
   it('flags a session-media entry from another session as errored when the composer binds a session id', () => {

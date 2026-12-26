@@ -64,6 +64,7 @@ export interface ComposerSubmitDeps extends AttachmentParts, DecisionParts {
   runPluginSlashCommand: (command: string) => Promise<unknown>;
   pushWarning: (warning: { severity: 'warning'; title: string }) => void;
   invalidCommandMessage: (command: string) => string;
+  notifyAttachmentBlocked: () => void;
   unknownSkillMessage: (command: string) => string;
   needsIdleMessage: (command: string) => string;
   dispatch: {
@@ -119,6 +120,7 @@ export function useComposerSubmit({
   runPluginSlashCommand,
   pushWarning,
   invalidCommandMessage,
+  notifyAttachmentBlocked,
   unknownSkillMessage,
   needsIdleMessage,
   dispatch,
@@ -211,7 +213,10 @@ export function useComposerSubmit({
     const decision = currentSubmitDecision();
     const isCompact = decision.kind === 'builtin-command' && (decision.cmd === '/compact' || decision.cmd.startsWith('/compact '));
     const isPluginDevToggle = decision.kind === 'builtin-command' && decision.cmd === '/plugin-dev';
-    if (decision.kind === 'noop') return;
+    if (decision.kind === 'noop') {
+      notifyAttachmentBlocked();
+      return;
+    }
     if (decision.kind === 'skill-command' && !decision.joinsTurn) {
       submitComposer();
       return;
@@ -269,7 +274,11 @@ export function useComposerSubmit({
   function submitComposer(): void {
     if (runInstantPluginCommand()) return;
     const decision = currentSubmitDecision();
-    if (decision.kind === 'noop' || isBlockedByProjectTrust(decision)) return;
+    if (decision.kind === 'noop') {
+      notifyAttachmentBlocked();
+      return;
+    }
+    if (isBlockedByProjectTrust(decision)) return;
     if (decision.kind === 'invalid-command') {
       pushWarning({ severity: 'warning', title: invalidCommandMessage(decision.cmd) });
       return;
