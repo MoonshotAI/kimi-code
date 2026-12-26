@@ -13,6 +13,11 @@ import { dehydrateLoopJournalRecord } from '#/wire/dehydrate';
 import type { IEventDispatcher } from '#/state/eventDispatcher';
 import type { IEventBus } from '#/app/event/eventBus';
 import type { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
+import {
+  isTurnStartingBlocked,
+  turnOutcomeReason,
+  turnStartingBlockedError,
+} from '#/wire/turnOutcome';
 import { ContextAppendLoopEvent, ContextAppendMessage, ContextClear } from '#/agent/contextMemory/contextEvents';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import type { ProfileBindingSnapshot } from '#/agent/profile/profile';
@@ -33,10 +38,10 @@ import {
 import type { AssistantMessage, Message, ToolDescription, UserMessage } from '@moonshot-ai/core/llm/message';
 import { toPublicUsage } from '@moonshot-ai/core/llm/usage';
 
-import { CoreLoopEvent, isTurnStartingBlocked, turnOutcomeReason, turnStartingBlockedError } from './coreLoopEvent';
+import { CoreLoopEvent } from './coreLoopEvent';
 import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from './history';
 import type { TurnResult } from './loop';
-import { ToolsSettled, TurnCancel, TurnEnded, TurnPrompt, turnInterruptReason, type TurnReplyModel } from './turnOps';
+import { ToolsSettled, TurnCancel, TurnEnded, turnInterruptReason, TurnPrompt, type TurnReplyModel } from './turnOps';
 import type {
   LoopEmitted,
   LoopInput,

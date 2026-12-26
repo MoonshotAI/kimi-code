@@ -20,7 +20,18 @@ import { ErrorCodes, isError2 } from '#/errors';
 import { defineState } from '#/state/state';
 
 import { isMaxStepsExceededError, type TurnResult } from './loop';
-import type { TurnEndReason, TurnInterruptReason } from './turnEvents';
+
+export type TurnInterruptReason = 'user_cancelled' | 'aborted' | 'max_steps' | 'error' | 'filtered' | 'blocked';
+
+export function turnInterruptReason(
+  result: Extract<TurnResult, { readonly type: 'cancelled' | 'failed' | 'blocked' }>,
+): TurnInterruptReason {
+  if (result.type === 'cancelled') return isUserCancellation(result.reason) ? 'user_cancelled' : 'aborted';
+  if (result.type === 'blocked') return 'blocked';
+  if (isMaxStepsExceededError(result.error)) return 'max_steps';
+  if (isError2(result.error) && result.error.code === ErrorCodes.PROVIDER_FILTERED) return 'filtered';
+  return 'error';
+}
 
 const settledToolSchema = z.object({
   name: z.string(),
@@ -191,16 +202,6 @@ export class TurnEnded extends AgentEvent2<TurnEndedPayload> {
 }
 export interface TurnEnded extends TurnEndedPayload {}
 
-export function turnInterruptReason(
-  result: Extract<TurnResult, { readonly type: 'cancelled' | 'failed' | 'blocked' }>,
-): TurnInterruptReason {
-  if (result.type === 'cancelled') return isUserCancellation(result.reason) ? 'user_cancelled' : 'aborted';
-  if (result.type === 'blocked') return 'blocked';
-  if (isMaxStepsExceededError(result.error)) return 'max_steps';
-  if (isError2(result.error) && result.error.code === ErrorCodes.PROVIDER_FILTERED) return 'filtered';
-  return 'error';
-}
-
 export const turnKey = defineState(
   'turn',
   (): TurnModelState => ({ nextTurnId: 0, cancelledTurnIds: [], anchorTurnIds: [] }),
@@ -249,7 +250,7 @@ export interface TurnEndedEvent {
   readonly type: 'turn.ended';
   readonly time?: number;
   readonly turnId: number;
-  readonly reason: TurnEndReason;
+  readonly reason: TurnEndedPayload['reason'];
   readonly error?: KimiErrorPayload;
   readonly durationMs?: number;
   readonly interruptReason?: TurnInterruptReason;

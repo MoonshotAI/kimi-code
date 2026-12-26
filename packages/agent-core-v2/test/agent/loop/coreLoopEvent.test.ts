@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { createUserMessage, type UserMessage } from '@moonshot-ai/core/llm/message';
-import type { LoopEmitted, TurnOutcome } from '@moonshot-ai/core/loop/index';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { userPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import {
@@ -9,7 +9,6 @@ import {
   coreTurnStart,
   onCoreLoopEvent,
   onCoreTurnLifecycle,
-  turnOutcomeReason,
   type CoreTurnStart,
 } from '#/agent/loop/coreLoopEvent';
 import {
@@ -63,21 +62,6 @@ describe('CoreLoopEvent', () => {
     } finally {
       bus.dispose();
     }
-  });
-});
-
-describe('turnOutcomeReason', () => {
-  it.each<[TurnOutcome, ReturnType<typeof turnOutcomeReason>]>([
-    [{ type: 'done' }, 'completed'],
-    [{ type: 'done', cause: { by: 'afterStep', reason: 'stop_turn' } }, 'completed'],
-    [{ type: 'aborted' }, 'cancelled'],
-    [{ type: 'aborted', reason: new Error('stop') }, 'cancelled'],
-    [{ type: 'failed' }, 'failed'],
-    [{ type: 'failed', error: new Error('boom') }, 'failed'],
-    [{ type: 'blocked', at: 'turn.starting', cause: { by: 'gate', reason: 'blocked' } }, 'blocked'],
-    [{ type: 'blocked', at: 'step.starting', cause: { by: 'step', reason: 'step_hook_failed' } }, 'blocked'],
-  ])('maps %j to %s', (outcome, expected) => {
-    expect(turnOutcomeReason(outcome)).toBe(expected);
   });
 });
 

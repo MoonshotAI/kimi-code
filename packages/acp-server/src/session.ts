@@ -13,7 +13,7 @@ import type {
   ToolCallLocation,
 } from '@agentclientprotocol/sdk';
 import { RequestError } from '@agentclientprotocol/sdk';
-import { HookResult, McpServerStatusChanged, onCoreLoopEvent, promptDisplayTextFromContentParts, toKimiErrorPayload, turnOutcomeReason, type ContextMessage, type IEventBus, type ISessionMediaStore, type PermissionMode, type SentPrompt, type TodoItem } from '@moonshot-ai/agent-core-v2';
+import { HookResult, McpServerStatusChanged, onCoreLoopEvent, promptDisplayTextFromContentParts, toKimiErrorPayload, type ContextMessage, type IEventBus, type ISessionMediaStore, type PermissionMode, type SentPrompt, type TodoItem } from '@moonshot-ai/agent-core-v2';
 import type { TurnEndedPayload } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { toCoreMessage } from '@moonshot-ai/agent-core-v2/human/message';
@@ -52,6 +52,7 @@ import { buildSessionConfigOptions } from './config-options';
 import { acpBlocksToContentParts, displayBlockToDiff, imageUrls, materializePromptImageParts, unreadableAttachments } from './convert';
 import {
   acpToolCallId,
+  answerForCoreTurnOutcome,
   answerForTurnEnd,
   assistantDeltaToSessionUpdate,
   availableCommandsUpdateNotification,
@@ -1150,13 +1151,12 @@ export class AcpSession {
       this.settleAbandonedSteerDriver(driver);
       return;
     }
-    const reason = turnOutcomeReason(event.outcome);
     const error = event.outcome.type === 'failed' && event.outcome.error !== undefined
       ? toKimiErrorPayload(event.outcome.error)
       : undefined;
     const answer: TurnEndAnswer = driver.cancelRequested === true
       ? { stopReason: 'cancelled' }
-      : answerForTurnEnd(reason, error);
+      : answerForCoreTurnOutcome(event.outcome, error);
     this.finishDriverTurn(driver, answer, error);
   }
 

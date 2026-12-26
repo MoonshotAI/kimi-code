@@ -145,7 +145,6 @@
     "packages/kap-server/test/prompts.test.ts": 2,
     "packages/kap-server/test/sessionEventBroadcaster.test.ts": 2,
     "packages/kap-server/test/sessions.test.ts": 3,
-    "packages/klient/test/contract-parity.ts": 1,
     "packages/migration-legacy/test/marker.test.ts": 1,
     "packages/product/test/session-rating.test.ts": 1,
     "packages/product/test/survey-turns.test.ts": 1,

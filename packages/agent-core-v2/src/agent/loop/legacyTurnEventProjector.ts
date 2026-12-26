@@ -15,15 +15,19 @@ import { retryErrorFields } from '#/_base/utils/retry';
 import { USER_PROMPT_ORIGIN, type PromptOrigin } from '#/agent/contextMemory/types';
 import type { IEventBus } from '#/app/event/eventBus';
 import { ErrorCodes, Error2, fromErrorPayload, isCodedError, isError2, toKimiErrorPayload } from '#/errors';
+import {
+  isTurnStartingBlocked,
+  turnOutcomeReason,
+  turnStartingBlockedError,
+} from '#/wire/turnOutcome';
 
-import { CoreLoopEvent, coreTurnStart, isTurnStartingBlocked, turnOutcomeReason, turnStartingBlockedError } from './coreLoopEvent';
+import { CoreLoopEvent, coreTurnStart } from './coreLoopEvent';
 import { isMaxStepsExceededError, type LoopSnapshot } from './loop';
 import {
   turnPromptAttachments,
   type AssistantDeltaPayload,
   type ThinkingDeltaPayload,
   type ToolCallDeltaPayload,
-  type TurnInterruptReason,
   type TurnStartedPayload,
   type TurnStepCompletedPayload,
   type TurnStepInterruptedPayload,
@@ -31,7 +35,7 @@ import {
   type TurnStepStartedPayload,
   type TurnStepStreamResetPayload,
 } from './turnEvents';
-import { turnInterruptReason, type TurnEndedPayload, type TurnPrompt } from './turnOps';
+import { turnInterruptReason, type TurnEndedPayload, type TurnInterruptReason, type TurnPrompt } from './turnOps';
 
 type Stamped<P, T extends string> = P & { readonly type: T; readonly time: number };
 
