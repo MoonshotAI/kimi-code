@@ -39,7 +39,7 @@ async function terminalWithNotes(): Promise<CommandTerminal> {
   await writeFiles(terminal.home.workspace, NOTES_PLUGIN);
   terminal.enter('/plugins install ./notes');
   await terminal.answer('notes', KEY.down, KEY.enter);
-  await terminal.shows('Run /new or /reload to apply plugin changes.');
+  await terminal.shows('Install finished');
   return terminal;
 }
 
@@ -73,12 +73,13 @@ describe('/plugins', () => {
     expect(terminal.screen()).not.toContain('secret-value');
 
     terminal.enter('/plugins mcp disable notes sync');
-    await terminal.shows('Disabled MCP server sync for notes. Run /reload or /new to apply.');
+    await terminal.shows('Disabled MCP server sync for notes.');
     terminal.enter('/plugins disable notes');
-    await terminal.shows('Disabled notes. Run /reload or /new to apply.');
+    await terminal.shows('Disabled notes.');
     expect(await terminal.harness.listPlugins()).toMatchObject([{ id: 'notes', enabled: false, enabledMcpServerCount: 1 }]);
     terminal.enter('/plugins enable notes');
-    await terminal.shows('Enabled notes. Run /reload or /new to apply. Some MCP servers are disabled; re-enable with /plugins mcp enable notes <server>.');
+    await terminal.shows('Enabled notes. Some MCP servers are disabled; re-enable with /plugins mcp enable notes <server>.');
+    expect(terminal.screen()).not.toContain('Run /reload or /new to apply');
     expect(await terminal.harness.listPlugins()).toMatchObject([{ id: 'notes', enabled: true, enabledMcpServerCount: 1 }]);
 
     terminal.enter('/reload');
@@ -124,7 +125,8 @@ describe('/plugins', () => {
     terminal.enter('/plugins');
     await terminal.answer('MCP 2/2', 'm');
     await terminal.answer('MCP servers · Team Notes', KEY.down, ' ');
-    await terminal.opens('run /reload or /new to apply');
+    await terminal.opens('MCP servers · Team Notes');
+    expect(terminal.dialog()).not.toContain('run /reload or /new to apply');
     await terminal.answer('MCP servers (1/2 enabled)', KEY.escape);
     await terminal.answer('MCP 1/2', 'r');
     await terminal.shows('Reload: +0 -0');
@@ -181,7 +183,7 @@ describe('/plugins', () => {
     });
     terminal.enter('/plugins install ./finance');
     await terminal.answer('finance', KEY.down, KEY.enter);
-    await terminal.shows('Run /new or /reload to apply plugin changes.');
+    await terminal.shows('Installed finance from local-path (finance).');
     terminal.enter('/reload');
     await terminal.shows('Environment and TUI config reloaded');
 

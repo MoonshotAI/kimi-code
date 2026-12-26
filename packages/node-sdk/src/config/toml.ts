@@ -48,6 +48,7 @@ import {
   type SubagentConfig,
   type ThinkingConfig,
   validateConfig,
+  type WatchConfig,
 } from './schema';
 
 function snakeToCamel(str: string): string {
@@ -290,6 +291,8 @@ export function transformTomlData(data: Record<string, unknown>): Record<string,
       result[targetKey] = transformRecord(value, transformModelData);
     } else if (targetKey === 'thinking' && isPlainObject(value)) {
       result[targetKey] = transformPlainObject(value);
+    } else if (targetKey === 'watch' && isPlainObject(value)) {
+      result[targetKey] = transformPlainObject(value);
     } else if (targetKey === 'permission' && isPlainObject(value)) {
       result[targetKey] = permissionFromToml(value);
     } else if (targetKey === 'services' && isPlainObject(value)) {
@@ -449,6 +452,7 @@ export function configToTomlData(config: KimiConfig): Record<string, unknown> {
   setSection(out, 'auto_review', config.autoReview, autoReviewToToml);
   setSection(out, 'mcp', config.mcp, mcpToToml);
   setSection(out, 'image', config.image, imageToToml);
+  setSection(out, 'watch', config.watch, watchToToml);
   setSection(out, 'experimental', config.experimental, experimentalToToml);
   setSection(
     out,
@@ -658,6 +662,14 @@ function mcpToToml(mcp: McpConfig, rawMcp: unknown): Record<string, unknown> {
 function imageToToml(image: ImageConfig, rawImage: unknown): Record<string, unknown> {
   const out = cloneRecord(rawImage);
   for (const [key, value] of Object.entries(image)) {
+    setDefined(out, camelToSnake(key), value);
+  }
+  return out;
+}
+
+function watchToToml(watch: WatchConfig, rawWatch: unknown): Record<string, unknown> {
+  const out = cloneRecord(rawWatch);
+  for (const [key, value] of Object.entries(watch)) {
     setDefined(out, camelToSnake(key), value);
   }
   return out;

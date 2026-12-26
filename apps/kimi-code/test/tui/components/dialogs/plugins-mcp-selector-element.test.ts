@@ -81,11 +81,9 @@ const SERVERS = info([
 function selector(
   plugin: PluginInfo,
   record: (selection: string) => void,
-  serverHint?: { readonly server: string; readonly text: string },
 ): PluginMcpSelectorComponent {
   return new PluginMcpSelectorComponent({
     info: plugin,
-    serverHint,
     onSelect: (selection: PluginMcpSelection) =>
       record(selection.kind === 'back' ? 'back' : `${selection.server} ${String(selection.enabled)}`),
     onCancel: vi.fn(),
@@ -93,7 +91,7 @@ function selector(
 }
 
 function expectSameAsLines(plugin: PluginInfo, steps: readonly Step[] = [], width = 72): Promise<readonly string[]> {
-  return expectElementsSameAsLines<string>((record) => selector(plugin, record, { server: 'search', text: 'restart needed' }), steps, {
+  return expectElementsSameAsLines<string>((record) => selector(plugin, record), steps, {
     width,
   });
 }

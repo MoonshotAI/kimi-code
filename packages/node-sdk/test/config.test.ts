@@ -8,10 +8,13 @@ import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
 import { createKimiConfigRpc, createKimiHarness, loadRuntimeConfigSafe } from '#/index';
 import {
   configToTomlData,
+  KimiConfigSchema,
   parseConfigString,
   readConfigFileForUpdate,
+  validateConfig,
   writeConfigFile,
 } from '#/config/index';
+import { resolvedConfigToKimiConfig } from '#/v2/config-mapper';
 
 import { TEST_IDENTITY } from './test-identity';
 
@@ -146,6 +149,36 @@ max_context_size = "large"
     expect(fileWarnings).toEqual([
       `Ignored invalid config in ${file}: loop_control. Run \`kimi doctor\` for details.`,
     ]);
+  });
+
+  it('projects [watch] enabled through resolvedConfigToKimiConfig and keeps it in KimiConfigSchema', () => {
+    const projected = resolvedConfigToKimiConfig({ watch: { enabled: false }, cron: { enabled: true } });
+    expect(projected.watch).toEqual({ enabled: false });
+    expect('cron' in projected).toBe(false);
+    expect(KimiConfigSchema.parse(projected).watch).toEqual({ enabled: false });
+    expect(validateConfig(projected).watch?.enabled).toBe(false);
+
+    expect(resolvedConfigToKimiConfig({ watch: { enabled: true } }).watch).toEqual({ enabled: true });
+    expect(resolvedConfigToKimiConfig({}).watch).toBeUndefined();
+    expect(KimiConfigSchema.parse({}).watch).toBeUndefined();
+  });
+
+  it('reads and writes [watch] in config.toml consistently with the schema', async () => {
+    const file = join(await makeTempDir(), 'config.toml');
+    const text = '[watch]\nenabled = false\n';
+    await writeFile(file, text);
+
+    expect(parseConfigString(text).watch).toEqual({ enabled: false });
+    const loaded = loadRuntimeConfigSafe(file, {});
+    expect(loaded.fileWarnings).toEqual([]);
+    expect(loaded.config.watch).toEqual({ enabled: false });
+
+    await writeConfigFile(file, { ...loaded.config, watch: { enabled: true } });
+    expect(loadRuntimeConfigSafe(file, {}).config.watch).toEqual({ enabled: true });
+
+    const cleared = { ...loadRuntimeConfigSafe(file, {}).config, watch: undefined };
+    await writeConfigFile(file, cleared);
+    expect(loadRuntimeConfigSafe(file, {}).config.watch).toBeUndefined();
   });
 
   it('parses a provider api_key_env into camelCase apiKeyEnv', async () => {

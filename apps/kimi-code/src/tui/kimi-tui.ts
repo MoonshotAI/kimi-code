@@ -179,6 +179,7 @@ import { StagingLeaseTracker, type StagingLease } from './controllers/staging-le
 import { StreamingUIController } from './controllers/streaming-ui';
 import { SurveyController } from './controllers/survey-controller';
 import { TasksBrowserController } from './controllers/tasks-browser';
+import { TuiConfigWatchController } from './controllers/tui-config-watch';
 import { WorktreeCreationController } from './controllers/worktree-creation';
 import { WorktreeExitController } from './controllers/worktree-exit';
 import { WorktreePanelController } from './controllers/worktree-panel';
@@ -515,6 +516,7 @@ export class KimiTUI {
   readonly worktreePanel: WorktreePanelController;
   readonly worktreeExit: WorktreeExitController;
   private inputLatencyProbe: InputLatencyProbe | undefined;
+  private readonly tuiConfigWatch: TuiConfigWatchController;
   private editorReplacementOnDisplaced: (() => void) | undefined;
   private editorReplacementOnReplaced: (() => void) | undefined;
   private editorReplacementOwner: ReverseRpcModalOwner | undefined;
@@ -652,6 +654,7 @@ export class KimiTUI {
         },
       }),
     );
+    this.tuiConfigWatch = new TuiConfigWatchController({ host: this });
     this.surveySettingSubscription = this.harness.onConfigSectionChanged((change) => {
       if (change.domain === 'disableFeedbackSurvey') {
         this.setAppState({ disableFeedbackSurvey: change.value === true ? true : undefined });
@@ -659,6 +662,9 @@ export class KimiTUI {
       }
       if (change.domain === 'experimental') {
         void this.refreshExperimentalFeaturesFromConfig();
+      }
+      if (change.domain === 'watch') {
+        void this.tuiConfigWatch.sync();
       }
     });
     this.configDiagnosticsSubscription = this.harness.onConfigDiagnosticsChanged(({ warnings }) => {
@@ -1045,6 +1051,7 @@ export class KimiTUI {
     this.state.ui.setFocus(this.state.editor);
     this.applyRecommendedEffortInBackground();
     this.refreshModelSwitchConfirmConfigInBackground();
+    void this.tuiConfigWatch.sync();
     return shouldReplayHistory;
   }
 
@@ -1446,6 +1453,7 @@ export class KimiTUI {
     this.worktreeCreation.dispose();
     this.editorKeyboard.dispose();
     this.surveyController.dispose();
+    this.tuiConfigWatch.dispose();
     this.surveySettingSubscription?.();
     this.surveySettingSubscription = undefined;
     this.configDiagnosticsSubscription?.();

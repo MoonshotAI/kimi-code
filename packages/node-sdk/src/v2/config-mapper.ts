@@ -50,6 +50,7 @@ const KIMI_CONFIG_DOMAINS = [
   'telemetry',
   'disableFeedbackSurvey',
   'updateChannel',
+  'watch',
 ] as const;
 
 /**

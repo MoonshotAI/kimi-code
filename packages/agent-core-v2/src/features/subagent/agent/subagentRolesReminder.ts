@@ -1,8 +1,10 @@
+import { createHash } from 'node:crypto';
+
 import { createDecorator } from '#/_base/di/instantiation';
 import type { Fiber, ServiceFunctionRecipe } from '#/_base/di/fiber';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
-import type { AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
+import type { AgentProfile, AgentProfileContext } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { delegatableSubagentAllowlist } from '#/app/agentProfileCatalog/profile-shared';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import type { Message } from '@moonshot-ai/core/llm/message';
@@ -15,6 +17,7 @@ export const SUBAGENT_ROLES_REMINDER_VARIANT = 'subagent_roles';
 export interface SubagentRoleListingEntry {
   readonly description?: string;
   readonly whenToUse?: string;
+  readonly hash?: string;
 }
 
 export interface SubagentRolesDisclosure {
@@ -22,7 +25,7 @@ export interface SubagentRolesDisclosure {
   readonly full?: boolean;
 }
 
-interface SubagentRolesFoldState {
+export interface SubagentRolesFoldState {
   readonly entries: Readonly<Record<string, SubagentRoleListingEntry>>;
   readonly needsFull: boolean;
 }
@@ -33,7 +36,7 @@ export interface ISubagentRolesReminder {
 
 export const ISubagentRolesReminder = createDecorator<ISubagentRolesReminder>('agentSubagentRolesReminder');
 
-const subagentRolesFold: ReminderFold<SubagentRolesFoldState> = {
+export const subagentRolesFold: ReminderFold<SubagentRolesFoldState> = {
   initial: () => ({ entries: {}, needsFull: true }),
   reduce: (state, message) => {
     const origin = originOf(message);
@@ -125,13 +128,46 @@ function listingEntries(profiles: readonly AgentProfile[]): Record<string, Subag
       ...(profile.whenToUse !== undefined && profile.whenToUse.length > 0
         ? { whenToUse: profile.whenToUse }
         : {}),
+      hash: profileContentHash(profile),
     };
   }
   return entries;
 }
 
 function sameEntry(left: SubagentRoleListingEntry, right: SubagentRoleListingEntry): boolean {
-  return left.description === right.description && left.whenToUse === right.whenToUse;
+  return (
+    left.description === right.description &&
+    left.whenToUse === right.whenToUse &&
+    (left.hash === undefined || right.hash === undefined || left.hash === right.hash)
+  );
+}
+
+const PROFILE_FINGERPRINT_CONTEXT: AgentProfileContext = new Proxy(
+  {},
+  {
+    get: (_target, key) => `$<${String(key)}>$`,
+  },
+);
+
+function profilePromptFingerprint(profile: AgentProfile): string {
+  if (typeof profile.systemPrompt !== 'function') return '';
+  try {
+    return profile.systemPrompt(PROFILE_FINGERPRINT_CONTEXT);
+  } catch (error) {
+    return `error:${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
+function profileContentHash(profile: AgentProfile): string {
+  const canonical = JSON.stringify({
+    description: profile.description ?? null,
+    whenToUse: profile.whenToUse ?? null,
+    tools: profile.tools ?? null,
+    disallowedTools: profile.disallowedTools ?? null,
+    subagents: profile.subagents ?? null,
+    prompt: profilePromptFingerprint(profile),
+  });
+  return createHash('sha256').update(canonical).digest('hex');
 }
 
 function formatEntryLine(name: string, entry: SubagentRoleListingEntry): string {
@@ -179,6 +215,11 @@ function renderDiffContent(
   }
   if (diff.removed.length > 0) {
     sections.push('Removed:', ...diff.removed.map((name) => `- ${name}`));
+  }
+  if (diff.updated.length > 0) {
+    sections.push(
+      'Newly spawned subagents use the latest tools, permissions, and instructions from these updated definitions; already-running subagents keep the definition they started with.',
+    );
   }
   if (isEmptyNow) {
     sections.push('No agent types are currently available for this agent.');
