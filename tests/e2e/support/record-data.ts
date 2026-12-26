@@ -1,5 +1,5 @@
 import type { DirectoryChange } from '@moonshot-ai/testkit/fixtures';
-import type { FakeModel, ModelRequest, ScriptedStep } from '@moonshot-ai/testkit/model';
+import type { FakeModel, HoldTimeout, ModelRequest, ScriptedStep } from '@moonshot-ai/testkit/model';
 import { fileURLToPath } from 'node:url';
 
 import type { DesktopShutdown } from './desktop-shutdown';
@@ -96,6 +96,7 @@ export interface ClosingChecks {
 }
 
 export interface RecordData {
+  readonly holdTimeout?: HoldTimeout & { readonly teardownStartedAt: number; readonly observedAt: number };
   readonly calls?: readonly ActionCall[];
   readonly checks?: readonly CheckSource[];
   readonly desktopCommands?: number;

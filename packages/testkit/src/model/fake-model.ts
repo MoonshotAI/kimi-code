@@ -8,7 +8,7 @@ import { callProblems, messageFindings } from '#/model/checks';
 import { byteSplitter, validateChunking, type ChunkingOptions } from '#/model/chunking';
 import { resolveUsage } from '#/model/emission';
 import { createFetchTransport } from '#/model/fetch-transport';
-import { HoldRegistry, type Hold } from '#/model/holds';
+import { HoldRegistry, type Hold, type HoldTimeout } from '#/model/holds';
 import { serveHttp, type HttpEndpoint } from '#/model/http-transport';
 import { builtInLaneOf, LaneState, promptCacheRoleOf, subagentStepOf, type BuiltInLaneName, type Lane, type LaneMatcher, type RoleOf } from '#/model/lanes';
 import { play, type Playback, type PlaybackSink } from '#/model/playback';
@@ -68,6 +68,7 @@ export interface FakeModel {
   route(name: string, match: LaneMatcher): Lane;
   refuseWhile(reason: string, matches: LaneMatcher, error: RefusalOptions): void;
   hold(name: string): Hold;
+  holdTimeout(error: unknown): HoldTimeout | undefined;
   requests(lane?: string): readonly ModelRequest[];
   request(index: number): ModelRequest;
   waitForRequest(target: RequestTarget, options?: WaitOptions): Promise<ModelRequest>;
@@ -188,6 +189,10 @@ export class FakeModelImpl implements FakeModel {
 
   hold(name: string): Hold {
     return this.holds.handle(name);
+  }
+
+  holdTimeout(error: unknown): HoldTimeout | undefined {
+    return this.holds.timeout(error, this.records);
   }
 
   requests(lane?: string): readonly ModelRequest[] {

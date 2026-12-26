@@ -359,3 +359,48 @@ test('refuses a passing record without a clean Desktop exit or with an unexplain
   const item = { ...clean, exitCode: 19, context: 'fulfilled' as const, contextMs: 75 };
   expect(recordProblems({ ...record, desktopShutdown: [item] })).toContain('Desktop launch 1 has no clean exit');
 });
+
+const timeoutMessage = 'WaitTimeoutError: Timed out after 20000 ms waiting for a request to reach hold "list"';
+const wait = { name: 'list', beforeUnit: 1, waitStartedAt: 16_568, timeoutMs: 20_000, timedOutAt: 36_568, teardownStartedAt: 36_600, observedAt: 43_000 };
+
+function timedOutHold(holdTimeout?: RecordData['holdTimeout'], requests = DATA.requests) {
+  return buildRecord(input({
+    attempt: { ...input().attempt, status: 'failed', durationMs: 42_211 },
+    data: { ...DATA, requests, holdTimeout, closing: { ran: false, problems: [] } },
+    errors: [{ message: timeoutMessage }],
+    steps: input().steps.slice(0, 2),
+  }));
+}
+
+test('reports the matching request arriving after the timeout and distinguishes teardown from a lost request', () => {
+  const late = {
+    ...DATA.requests[0]!, index: 1, state: 'aborted' as const,
+    receivedAt: 38_536, replyStartedAt: 38_540, settledAt: 40_399,
+  };
+  const record = timedOutHold({ ...wait, requestIndex: 1, reachedAt: 38_541 }, [...DATA.requests, late]);
+  expect(record.failure).toMatchObject({
+    message: timeoutMessage, step: null,
+    hold: { name: 'list', beforeUnit: 1, waitStartedMs: 15_568, timedOutMs: 35_568, reachedMs: 37_541,
+      teardownStartedMs: 35_600, observedMs: 42_000, requestIndex: 1 },
+  });
+  const markdown = renderMarkdown(record);
+  expect(markdown).toContain('等待模型挂起点超时');
+  expect(markdown).toContain('请求 #1 在超时后 1968 毫秒收到');
+  expect(markdown).toContain('收尾期间中止');
+  expect(record.attempt.status).toBe('failed');
+});
+
+test('keeps a request that did not reach the pause separate from a wait with no matching request', () => {
+  const early = { ...DATA.requests[0]!, receivedAt: 16_580, replyStartedAt: 16_600, settledAt: null, state: 'streaming' as const };
+  const waiting = timedOutHold({ ...wait, requestIndex: 0 }, [early]);
+  expect(renderMarkdown(waiting)).toContain('请求 #0 在超时前已收到');
+  expect(renderMarkdown(waiting)).toContain('截至记录时未到达挂起点');
+  expect(renderMarkdown(timedOutHold(wait, [early]))).toContain('截至记录时未见匹配的请求');
+  expect(renderMarkdown(timedOutHold({ ...wait, requestIndex: 0, reachedAt: 37_000 }, [early]))).toContain('超时后 432 毫秒到达挂起点');
+});
+
+test('does not infer a model timeout from the error text, an unrelated call or inconsistent evidence', () => {
+  for (const record of [timedOutHold(), timedOutHold({ ...wait, requestIndex: 9 }), timedOutHold({ ...wait, reachedAt: 1 })]) {
+    expect(renderMarkdown(record)).not.toContain('等待模型挂起点超时');
+  }
+});
