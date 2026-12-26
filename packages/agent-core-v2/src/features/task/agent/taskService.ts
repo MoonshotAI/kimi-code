@@ -161,7 +161,8 @@ export class AgentTaskHistoryService extends Service implements IAgentTaskHistor
 const BACKGROUND_TASKS_AFTER_COMPACTION_VARIANT = 'background_tasks_after_compaction';
 const DEFAULT_INCREMENTAL_NEW_BYTES = 32 * 1024;
 const DEFAULT_INCREMENTAL_OLD_LINES = 20;
-const MAX_OLD_CONTEXT_BYTES = 4 * 1024;
+const MAX_CONTEXT_BYTES = 4 * 1024;
+const LF = 0x0a;
 
 export class AgentTaskRequestService extends Service implements IAgentTaskService {
   declare readonly _serviceBrand: undefined;
@@ -314,7 +315,7 @@ export class AgentTaskRequestService extends Service implements IAgentTaskServic
     const contextLineCap = Math.max(0, Math.trunc(oldLines));
     const livePath = this.toolExecutor.handler(taskId)?.output(0).path;
     const outputPath = livePath ?? (await this.outputs.readTaskOutputSnapshot(taskId, 0))?.outputPath;
-    const tail = await this.readOutputTail(taskId, newCap + MAX_OLD_CONTEXT_BYTES + 8);
+    const tail = await this.readOutputTail(taskId, newCap + MAX_CONTEXT_BYTES + 8);
     const data = tail.data;
     const baseOffset = tail.offset;
     const totalBytes = baseOffset + data.byteLength;
@@ -323,27 +324,33 @@ export class AgentTaskRequestService extends Service implements IAgentTaskServic
     const safeTotal = baseOffset + safeEndOffset;
     const previousCursor = this.outputReadCursors.get(taskId);
     const hasCursor = previousCursor !== undefined && previousCursor >= 0 && previousCursor <= safeTotal;
-    const anchor = hasCursor ? previousCursor : safeTotal;
-    const newStart = hasCursor
-      ? Math.max(baseOffset, anchor, safeTotal - newCap)
-      : Math.max(baseOffset, safeTotal - newCap);
-    const omittedBytes = hasCursor ? newStart - anchor : newStart;
-    const oldEnd = hasCursor ? Math.max(baseOffset, anchor) : newStart;
-    const oldStart = Math.max(baseOffset, oldEnd - MAX_OLD_CONTEXT_BYTES);
+    const anchor = hasCursor ? previousCursor : 0;
+    const oldEnd = Math.max(baseOffset, anchor);
+    const previewStart = Math.max(oldEnd, safeTotal - newCap);
 
     this.outputReadCursors.set(taskId, safeTotal);
 
-    const oldSlice = alignUtf8Slice(
-      data.subarray(oldStart - baseOffset, oldEnd - baseOffset),
-      oldStart > baseOffset,
-      oldEnd < safeTotal,
-    );
     const newSlice = alignUtf8Slice(
-      data.subarray(newStart - baseOffset, safeEndOffset),
-      newStart > baseOffset,
+      data.subarray(previewStart - baseOffset, safeEndOffset),
+      previewStart > baseOffset,
       false,
     );
+    const newStart = safeTotal - newSlice.byteLength;
+    const omittedBytes = newStart - anchor;
+    // A poll before the first write leaves the cursor at zero, just like a first read.
+    const firstRead = anchor === 0;
+    const contextEnd = firstRead ? newStart : oldEnd;
+    const contextStart = Math.max(baseOffset, contextEnd - MAX_CONTEXT_BYTES);
+    const context = alignUtf8Slice(
+      data.subarray(contextStart - baseOffset, contextEnd - baseOffset),
+      contextStart > 0,
+      contextEnd < safeTotal,
+    );
+    const startsMidLine = contextStart > baseOffset && data[contextStart - baseOffset - 1] !== LF;
+    const lines = tailLines(context, contextLineCap, startsMidLine);
+    const startBytes = contextEnd - lines.byteLength;
     const decoder = new TextDecoder();
+    const text = decoder.decode(lines).replace(/\n$/, '');
 
     return {
       outputPath,
@@ -352,7 +359,8 @@ export class AgentTaskRequestService extends Service implements IAgentTaskServic
       oldEndBytes: oldEnd,
       newStartBytes: newStart,
       cursorBytes: safeTotal,
-      oldOutput: tailLines(decoder.decode(oldSlice), contextLineCap, oldStart > baseOffset),
+      firstContext: firstRead && text ? { startBytes, text } : undefined,
+      oldOutput: firstRead ? '' : text,
       newOutput: decoder.decode(newSlice),
       newOutputBytes: newSlice.byteLength,
       omittedBytes,
@@ -417,10 +425,14 @@ function utf8SequenceLength(byte: number): number {
   return 1;
 }
 
-function tailLines(text: string, maxLines: number, dropPartialFirstLine: boolean): string {
-  if (text.length === 0 || maxLines <= 0) return '';
-  let lines = text.split('\n');
-  if (dropPartialFirstLine && lines.length > 1) lines = lines.slice(1);
-  if (text.endsWith('\n')) lines.pop();
-  return lines.slice(-maxLines).join('\n');
+function tailLines(bytes: Uint8Array, maxLines: number, dropPartialFirstLine: boolean): Uint8Array {
+  if (maxLines <= 0) return bytes.subarray(0, 0);
+  const start = dropPartialFirstLine ? bytes.indexOf(LF) + 1 : 0;
+  let lines = 0;
+  for (let i = bytes.length - 2; i >= start; i--) {
+    if (bytes[i] !== LF) continue;
+    lines++;
+    if (lines === maxLines) return bytes.subarray(i + 1);
+  }
+  return bytes.subarray(start);
 }

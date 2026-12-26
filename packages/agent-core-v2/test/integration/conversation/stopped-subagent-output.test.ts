@@ -11,7 +11,7 @@ import { execEnvServices, MOCK_PROVIDER, permissionModeServices, testkitAgentFix
 const test = base.extend<ModelFixtures>(modelFixtures());
 const finding = 'The parser revisits line 37.';
 
-async function stopInvestigation(model: ModelFixtures['model'], background: boolean) {
+async function stopInvestigation(model: ModelFixtures['model'], background: boolean, text = finding) {
   const started = deferred();
   const stopping = deferred();
   const exit = deferred<number>();
@@ -38,6 +38,7 @@ async function stopInvestigation(model: ModelFixtures['model'], background: bool
   );
   let parent = '';
   let persisted = '';
+  let reopened = '';
   await fixtures.agent({ model }, async (agent) => {
     try {
       await agent.rpc.setModel({ model: MOCK_PROVIDER.model });
@@ -47,7 +48,7 @@ async function stopInvestigation(model: ModelFixtures['model'], background: bool
         run_in_background: background,
       }));
       if (background) model.script(say('Investigating.'), say('Stopped.'));
-      model.lane('subagent').script(reply(say(finding), bash('run-tests')));
+      model.lane('subagent').script(reply(say(text), bash('run-tests')));
       await agent.rpc.prompt({ input: [{ type: 'text', text: 'Investigate the parser.' }] });
       await started.promise;
       if (background) await agent.untilTurnEnd();
@@ -72,6 +73,10 @@ async function stopInvestigation(model: ModelFixtures['model'], background: bool
         const resumed = await agent.resumeFromWire();
         try {
           persisted = await resumed.rpc.getTaskOutput({ taskId: task.taskId });
+          model.script(taskOutput(task.taskId), say('Checked again.'));
+          await resumed.rpc.prompt({ input: [{ type: 'text', text: 'Read the saved investigation.' }] });
+          await resumed.untilTurnEnd();
+          reopened = model.requests('main').at(-1)!.texts('tool').at(-1)!;
         } finally {
           await resumed.dispose();
         }
@@ -81,7 +86,7 @@ async function stopInvestigation(model: ModelFixtures['model'], background: bool
       exit.resolve(143);
     }
   });
-  return { parent, persisted };
+  return { parent, persisted, reopened };
 }
 
 test('a stopped subagent hands its unfinished finding and ID to the parent even while its command is exiting', async ({ model }) => {
@@ -98,4 +103,24 @@ test('a stopped background subagent keeps its finding in TaskOutput and after re
   expect(parent.split(finding)).toHaveLength(2);
   expect(persisted).toContain('[partial output]');
   expect(persisted.split(finding)).toHaveLength(2);
+});
+
+test.for([
+  { cut: 'inside the notice', chars: 10_890, keepsFinding: true },
+  { cut: 'after the finding', chars: 11_400, keepsFinding: true },
+  { cut: 'beyond the context window', chars: 16_000, keepsFinding: false },
+])('a stopped investigation is marked incomplete once when the preview starts $cut', async ({ chars, keepsFinding }, { model }) => {
+  const last = 'Checking the fallback.';
+  const text = finding + '\n' + '查'.repeat(chars) + '\n' + last;
+  const { parent, persisted, reopened } = await stopInvestigation(model, true, text);
+
+  expect(persisted).toContain(text);
+  for (const output of [parent, reopened]) {
+    expect(output.split('[partial output]')).toHaveLength(2);
+    expect(output).toContain('incomplete and unverified');
+    expect(output).toContain(last);
+    expect(output.includes(finding)).toBe(keepsFinding);
+    expect(output).not.toContain('already seen');
+    expect(output).not.toContain('\uFFFD');
+  }
 });
