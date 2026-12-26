@@ -822,6 +822,7 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
     setActivePluginHostTarget({ pluginId: 'acme-board', viewKind: 'page', viewId: 'board' });
     await vi.waitFor(() => expect(mountedCount).toBe(1));
     expect(rootContainer.innerHTML).toBe('<section>Board Ready</section>');
+    await ctx.permissions.contains({});
 
     setActivePluginHostTarget(null);
     await vi.waitFor(() => expect(unmountedCount).toBe(1));
@@ -3114,6 +3115,7 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
         expect(mountedCount).toBe(1);
         expect(container.innerHTML).toContain('Custom Team Hub Catalog');
       });
+      await hubCtx.permissions.contains({});
 
       uiPlugins.setActivePluginHostTarget(null);
       await vi.waitFor(() => {

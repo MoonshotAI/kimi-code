@@ -892,6 +892,11 @@ jobs:
     timeout-minutes: 90
     env: &windows-env
       E2E_EXPECT_WINDOWS_BASH: ${{ matrix.surface == 'desktop' && 'fallback' || '' }}
+      # The drivers wait twice as long on Windows as elsewhere. The terminal
+      # and ACP cases never came near either limit there, so they run with
+      # the limits of the other platforms; Web and Desktop keep the doubled
+      # ones. tests/e2e/README.md has the numbers.
+      TESTKIT_TIMEOUT_FACTOR: ${{ (matrix.surface == 'tui' || matrix.surface == 'acp') && '1' || '' }}
     strategy: &windows-strategy
       fail-fast: false
       matrix:
