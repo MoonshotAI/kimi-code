@@ -20,7 +20,7 @@ The command exits when the client closes stdin. On `SIGINT`, `SIGTERM` or `SIGHU
 
 A prompt ends when the agent stops working on it: if a background task finishes while the agent still works, the rest of the work belongs to the same `session/prompt`.
 
-When Kimi starts a turn on its own — to report a completed background task, to continue after a `Stop` hook blocks, or to run a scheduled task — `kimi acp` sends the reply and tool calls to the IDE through `session/update`, even after the previous `session/prompt` has ended. A new prompt sent while that turn is running receives `turn.agent_busy` and can be retried when the turn is complete, and `session/cancel` stops that turn. If the context is being compacted automatically after an answer, a new message waits for the compaction to finish, and `session/cancel` stops the compaction.
+When Kimi starts a turn on its own — to report a completed background task, to continue after a `Stop` hook blocks, or to run a scheduled task — `kimi acp` sends the reply and tool calls to the IDE through `session/update`, even after the previous `session/prompt` has ended. A new prompt sent while that turn is running waits for it to end and is then answered; while a [goal](../guides/interaction.md#goal-mode) is active, the prompt runs after the current turn and the goal continues afterwards. A skill command sent at that time receives `turn.agent_busy` instead and can be retried when the turn is complete, and so does a second prompt sent before the first one is answered. `session/cancel` stops that turn and the waiting prompt. If the context is being compacted automatically after an answer, a new message waits for the compaction to finish, and `session/cancel` stops the compaction.
 
 When the agent completes a goal or gets blocked, the editor receives a summary or an explanation of the blocker through `session/update`. Keep listening for updates on that session after `end_turn`. No extra client capability is required.
 
@@ -97,7 +97,7 @@ Sessions created or restored with Plan mode active report Plan in both mode pick
 | `fs/read_text_file` | Yes | Engine file reads are routed to the client when it advertises `fsCapabilities`. A file the client reports as not found is read from disk. Kimi's own session files, such as the plan, are always read from and written to disk |
 | `fs/write_text_file` | Yes | Engine file writes are routed to the client |
 | `terminal/create` · `output` · `release` · `kill` · `wait_for_exit` | Yes | Shell executions reverse-RPC to the client when it advertises `clientCapabilities.terminal`. Otherwise the command runs locally, and what it has printed so far is sent as `tool_call_update` text content while it runs. A terminal is released after the last `tool_call_update` that shows it |
-| `elicitation/create` | Yes | Ask-user questions go through the native form when the client advertises `elicitation.form`. Each question `q<n>` is followed by an optional text field `q<n>_other` for an answer of the user's own; typed text replaces the chosen option of a single-choice question and is added to the chosen options of a multiple-choice one, and an empty form dismisses the questions. RPC failures fall back to `session/request_permission`, which offers only the listed options |
+| `elicitation/create` | Yes | Ask-user questions go through the native form when the client advertises `elicitation.form`. Each question `q<n>` is followed by an optional text field `q<n>_other` for an answer of the user's own; typed text replaces the chosen option of a single-choice question and is added to the chosen options of a multiple-choice one, and an empty form dismisses the questions. Without form support, or when the form request fails, the questions are asked one after the other through `session/request_permission`, which offers only the listed options and takes one choice per question; skipping a question moves on to the next, and cancelling one dismisses them all |
 | `elicitation/complete` | No | |
 
 If the editor returns an error or an unrecognized option during tool approval, Kimi Code reports an approval failure. It skips the tool and saves no session permission. The [PermissionResult hook](../customization/hooks.md) receives `decision: "error"`. If plan approval fails, the turn ends and Plan mode stays active.
@@ -107,18 +107,20 @@ If the editor returns an error or an unrecognized option during tool approval, K
 | Method | Implemented | Description |
 | --- | --- | --- |
 | `session/set_model` | Yes | Carried over from the ACP 0.23 unstable surface as an extension method; equivalent to `set_config_option({configId:'model'})` |
-| `_session/steering` | Yes | Injects a follow-up message into a running turn (equivalent to `Ctrl-S` steering in the TUI). Accepts `{ sessionId, prompt }` and returns `{ outcome: 'injected' }` when a turn is running, keeping the original `session/prompt` pending until the turn including the steered input finishes. When no turn is running, returns `{ outcome: 'promptRequired', reason: 'noRunningTurn' }` without consuming the input, so the client can submit it via `session/prompt` |
+| `_session/steering` | Yes | Injects a follow-up message into a running turn (equivalent to `Ctrl-S` steering in the TUI). Accepts `{ sessionId, prompt }` and returns `{ outcome: 'injected' }` when a turn is running, keeping the original `session/prompt` pending until the turn including the steered input finishes. When no turn is running, or only a turn the agent started on its own, returns `{ outcome: 'promptRequired', reason: 'noRunningTurn' }` without consuming the input, so the client can submit it via `session/prompt` |
 
 All methods not listed above return `methodNotFound`.
 
 ## MCP forwarding
 
-When an ACP client provides `mcpServers` in `session/new` or `session/load`, the ACP server performs the following conversions:
+When an ACP client provides `mcpServers` in `session/new`, `session/load`, or `session/resume`, the ACP server performs the following conversions:
 
 - `http` → kimi's `transport: 'http'` configuration
 - `stdio` → kimi's `transport: 'stdio'` configuration
 - `sse` → kimi's `transport: 'sse'` configuration
 - `acp` → discarded with a warn log entry
+
+Loading or resuming a session that is still open replaces the servers the client gave earlier with the new list: added servers connect, servers missing from the list disconnect, and unchanged ones stay connected. The servers from `mcp.json` and plugins are not affected. How the model learns about the added tools is described in [Runtime changes](../customization/mcp.md); a model without dynamic tool loading needs a new session to call them.
 
 ## Next steps
 

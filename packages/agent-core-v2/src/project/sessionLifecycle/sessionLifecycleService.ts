@@ -92,7 +92,6 @@ import {
 import { ensureMainAgent } from '#/session/agentLifecycle/mainAgent';
 import { labelsFromAgentMeta } from '#/session/agentLifecycle/subagentMetadata';
 import {
-    ISessionEphemeralMcpServers,
     sessionEphemeralMcpServersSeed,
 } from '#/features/mcp/session/ephemeralMcpServers';
 import {
@@ -157,6 +156,7 @@ import {
     type CreateSessionOptions,
     type ForkSessionOptions,
     type MoveSessionOptions,
+    changesOpenSession,
     requestsDirs,
   type ResumeSessionOptions,
     type SessionArchivedEvent,
@@ -394,7 +394,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         ...oldHandle.accessor.get(ISessionProjectInfo).additionalDirs,
         ...oldHandle.accessor.get(ISessionAdditionalDirs).missing,
       ];
-      const mcpServers = { ...oldHandle.accessor.get(ISessionEphemeralMcpServers) };
+      const mcpServers = { ...oldHandle.accessor.get(ISessionMcpService).callerServers };
       const disabledMcpSources = [...oldHandle.accessor.get(ISessionDisabledMcpSources)];
       const hadMainAgent =
         oldMeta.agents?.[MAIN_AGENT_ID] !== undefined ||
@@ -1111,10 +1111,10 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
   ): Promise<ISessionScopeHandle | undefined> {
     const inflight = this.resuming.get(sessionId);
     if (inflight !== undefined) {
-      return requestsDirs(opts) ? inflight.then((handle) => this.requestDirs(handle, opts)) : inflight;
+      return changesOpenSession(opts) ? inflight.then((handle) => this.applyToOpenSession(handle, opts)) : inflight;
     }
     const live = this.sessions.get(sessionId);
-    if (live !== undefined) return this.requestDirs(live, opts);
+    if (live !== undefined) return this.applyToOpenSession(live, opts);
     this.resumeFailures.delete(sessionId);
     const promise = this.doResume(sessionId, source, opts)
       .catch((error: unknown) => {
@@ -1131,7 +1131,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     return promise;
   }
 
-  private async requestDirs(
+  private async applyToOpenSession(
     handle: ISessionScopeHandle | undefined,
     opts: ResumeSessionOptions | undefined,
   ): Promise<ISessionScopeHandle | undefined> {
@@ -1139,6 +1139,9 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       await handle.accessor
         .get(ISessionAdditionalDirs)
         .request(opts?.additionalDirs ?? [], opts?.additionalDirsMode ?? 'add');
+    }
+    if (opts?.mcpServers !== undefined) {
+      handle?.accessor.get(ISessionMcpService).replaceCallerServers(opts.mcpServers);
     }
     return handle;
   }

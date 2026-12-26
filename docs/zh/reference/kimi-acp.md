@@ -20,7 +20,7 @@ kimi --agent-file ~/agents/reviewer.md --skills-dir ~/team-skills acp
 
 agent 停止处理后 `session/prompt` 才会结束：后台任务在 agent 仍在工作时完成，剩余工作仍属于同一个 `session/prompt`。
 
-Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截后续跑、执行定时任务），`kimi acp` 会通过 `session/update` 把回复和工具调用发送给 IDE，即使上一次 `session/prompt` 已经结束。这时提交新消息会收到 `turn.agent_busy`，可以等这个回合结束后重发，也可以用 `session/cancel` 停止这个回合。回复结束后若正在自动压缩上下文，新消息会等压缩结束再处理；`session/cancel` 会停止压缩。
+Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截后续跑、执行定时任务），`kimi acp` 会通过 `session/update` 把回复和工具调用发送给 IDE，即使上一次 `session/prompt` 已经结束。这时提交的新消息会等这个回合结束后再处理；[目标](../guides/interaction.md#目标模式)进行期间，新消息在当前回合结束后处理，之后目标继续推进。此时发送 Skill 命令，或在上一条消息得到回答之前再发一条，会收到 `turn.agent_busy`，可以等回合结束后重发。`session/cancel` 会同时停止这个回合和等待中的消息。回复结束后若正在自动压缩上下文，新消息会等压缩结束再处理；`session/cancel` 会停止压缩。
 
 当 Agent 完成目标或遇到阻碍时，编辑器会通过 `session/update` 收到完成总结或受阻原因。客户端收到 `end_turn` 后应继续监听该会话的更新，无需开启额外能力。
 
@@ -97,7 +97,7 @@ Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截
 | `fs/read_text_file` | 是 | 客户端声明 `fsCapabilities` 时，引擎的文件读取路由到客户端。客户端报告找不到的文件改从磁盘读取。Kimi 自己的会话文件（例如计划）始终直接读写磁盘 |
 | `fs/write_text_file` | 是 | 引擎的文件写入路由到客户端 |
 | `terminal/create` · `output` · `release` · `kill` · `wait_for_exit` | 是 | 客户端声明 `clientCapabilities.terminal` 时，shell 执行通过 reverse-RPC 交给客户端；否则命令在本机运行，运行中已打印的内容以 `tool_call_update` 的文字内容发给客户端。发完最后一条展示该终端的 `tool_call_update` 之后才释放终端 |
-| `elicitation/create` | 是 | 客户端声明 `elicitation.form` 时，ask-user 问题走原生表单。每道题 `q<n>` 后面有一个可选的文本字段 `q<n>_other`，供用户填写自己的答案；单选题填了文字时以文字为准，多选题的文字会附在所选选项后面；整张表单都留空等于不回答。RPC 失败时回退 `session/request_permission`，只能选列出的选项 |
+| `elicitation/create` | 是 | 客户端声明 `elicitation.form` 时，ask-user 问题走原生表单。每道题 `q<n>` 后面有一个可选的文本字段 `q<n>_other`，供用户填写自己的答案；单选题填了文字时以文字为准，多选题的文字会附在所选选项后面；整张表单都留空等于不回答。客户端不支持表单或表单请求失败时，改用 `session/request_permission` 逐题询问，只能选列出的选项，每题只能选一项；跳过一题会继续问下一题，取消任意一题等于全部不回答 |
 | `elicitation/complete` | 否 | |
 
 如果编辑器处理工具审批请求时返回错误或无法识别的选项，Kimi Code 会报告审批失败，不执行工具，也不记住会话许可。[PermissionResult](../customization/hooks.md) 钩子会收到 `decision: "error"`。如果出错的是计划审批，当前回合结束，计划模式保持开启。
@@ -107,18 +107,20 @@ Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截
 | 方法 | 状态 | 说明 |
 | --- | --- | --- |
 | `session/set_model` | 是 | 从 ACP 0.23 不稳定面保留下来的扩展方法，等价于 `set_config_option({configId:'model'})` |
-| `_session/steering` | 是 | 向正在运行的轮次注入补充消息（对应 TUI 的 `Ctrl-S` steering）。接受 `{ sessionId, prompt }`，运行中返回 `{ outcome: 'injected' }`，原 `session/prompt` 继续保持挂起直到包含该补充的整个轮次结束；无运行中轮次时返回 `{ outcome: 'promptRequired', reason: 'noRunningTurn' }`，不消费输入，由客户端改用 `session/prompt` 发起新轮次 |
+| `_session/steering` | 是 | 向正在运行的轮次注入补充消息（对应 TUI 的 `Ctrl-S` steering）。接受 `{ sessionId, prompt }`，运行中返回 `{ outcome: 'injected' }`，原 `session/prompt` 继续保持挂起直到包含该补充的整个轮次结束；没有运行中的轮次，或只有 Agent 自己发起的轮次在运行时，返回 `{ outcome: 'promptRequired', reason: 'noRunningTurn' }`，不消费输入，由客户端改用 `session/prompt` 发起新轮次 |
 
 上述未列出的方法一律返回 `methodNotFound`。
 
 ## MCP 转发
 
-ACP 客户端在 `session/new` 或 `session/load` 中提供 `mcpServers` 时，ACP server 做如下转换：
+ACP 客户端在 `session/new`、`session/load` 或 `session/resume` 中提供 `mcpServers` 时，ACP server 做如下转换：
 
 - `http` → kimi 的 `transport: 'http'` 配置
 - `stdio` → kimi 的 `transport: 'stdio'` 配置
 - `sse` → kimi 的 `transport: 'sse'` 配置
 - `acp` → 丢弃并写一条 warn 日志
+
+会话仍处于打开状态时再次加载或恢复，客户端之前提供的 server 会替换为新列表：新增的会连接，列表里没有的会断开，没有变化的保持连接。`mcp.json` 和插件提供的 server 不受影响。模型如何得知新增的工具，见[运行时增删改](../customization/mcp.md)；不支持动态加载工具的模型需要新建会话才能调用它们。
 
 ## 下一步
 

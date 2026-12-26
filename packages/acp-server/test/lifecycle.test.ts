@@ -529,6 +529,24 @@ describe('acp-server session lifecycle', () => {
     30_000,
   );
 
+  it.each(['session/load', 'session/resume'])(
+    '%s on an open session connects the MCP servers it names and drops the others',
+    async (method) => {
+      const c = await boot();
+      const server = (name: string) => ({ name, command: STDIO_MCP_SERVER.command, args: [...STDIO_MCP_SERVER.args], env: [] });
+      const { sessionId } = (await c.send('session/new', { cwd: homeDir, mcpServers: [server('old'), server('kept')] })) as { sessionId: string };
+      const connected = async () => (await sessionMcpEntries(c, sessionId)).filter((e) => e.status === 'connected').map((e) => e.name).toSorted();
+      await vi.waitFor(async () => { expect(await connected()).toEqual(['kept', 'old']); }, 10_000);
+
+      await c.send(method, { sessionId, cwd: homeDir, mcpServers: [server('kept'), server('new')] });
+      await vi.waitFor(async () => { expect(await connected()).toEqual(['kept', 'new']); }, 10_000);
+
+      await c.send(method, { sessionId, cwd: homeDir, mcpServers: [] });
+      await vi.waitFor(async () => { expect(await connected()).toEqual([]); }, 10_000);
+    },
+    30_000,
+  );
+
   it(
     'session/load succeeds after the host process restarts',
     async () => {

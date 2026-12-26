@@ -378,7 +378,7 @@ export class AcpServer {
     }
     const onAbort = (): void => {
       try {
-        acpSession.cancel();
+        acpSession.cancelPrompt();
       } catch (error) {
         log.warn('acp: error while cancelling session', {
           sessionId: params.sessionId,
@@ -497,7 +497,7 @@ export class AcpServer {
     await assertAdditionalDirectories(params.additionalDirectories, saved);
     await this.closeOutdatedSession?.(sessionId).catch(rethrowSessionBusy);
     const restored = await this.klient.session(sessionId).restore({
-      mcpServers: acpMcpServersToConfigRecord(params.mcpServers),
+      mcpServers: params.mcpServers === undefined ? undefined : (acpMcpServersToConfigRecord(params.mcpServers) ?? {}),
       additionalDirs: params.additionalDirectories ?? [],
       additionalDirsMode: 'replace',
     }).catch(rethrowSessionBusy);

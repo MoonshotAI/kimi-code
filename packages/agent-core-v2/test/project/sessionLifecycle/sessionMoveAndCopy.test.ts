@@ -17,6 +17,7 @@ import { drainSessionIndexMirror } from '#/app/sessionIndex/sessionIndexMirrorSe
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { IAgentCronService } from '#/features/cron/cronService';
+import { ISessionMcpService } from '#/features/mcp/session/sessionMcpService';
 import { drainAppendLogRetirements } from '#/persistence/backends/node-fs/appendLogStore';
 import { drainQueryStoreDisposals } from '#/persistence/backends/sqlite/sqliteQueryStore';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
@@ -121,6 +122,20 @@ describe('moving and copying a session', () => {
     expect(JSON.parse(lines.at(-1)!)).toMatchObject({ sessionId: SESSION_ID, workDir: directory });
     return session;
   }
+
+  it('moves a session with the caller MCP servers it was last opened with', async () => {
+    const server = (name: string) => ({ [name]: { transport: 'http' as const, url: `http://127.0.0.1:1/${name}` } });
+    const session = await createSession();
+    await sessions().resume(SESSION_ID, { mcpServers: server('first') });
+    await sessions().resume(SESSION_ID, { mcpServers: server('second') });
+    await sessions().resume(SESSION_ID);
+    expect(session.accessor.get(ISessionMcpService).callerServers).toEqual(server('second'));
+
+    const moved = await sessions().move({ sessionId: SESSION_ID, workDir: worktree });
+
+    expect(moved).not.toBe(session);
+    expect(moved.accessor.get(ISessionMcpService).callerServers).toEqual(server('second'));
+  });
 
   it.each(['still open', 'closed'])('returns a session that was %s to its checkout when the new one has a broken local config, and moves it once that is fixed', async (state) => {
     const session = await createSession();
