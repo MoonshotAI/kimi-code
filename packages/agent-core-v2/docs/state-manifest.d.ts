@@ -27,7 +27,7 @@
 // references become '(circular)', and class instances collapse to a '(ClassName)'
 // marker — the wire shape of an entry is the JSON projection of the type here.
 //
-// Index (App: 0 keys · Workspace: 7 keys · Session: 9 keys · Agent: 64 keys)
+// Index (App: 0 keys · Workspace: 7 keys · Session: 9 keys · Agent: 63 keys)
 //   App
 //   Workspace
 //     workspaceDirs.fileDirs               src/project/projectDirs/projectDirsService.ts
@@ -71,7 +71,6 @@
 //     llmRequester.lastConfigLogSignature               src/agent/loop/requestObservation.ts
 //     llmRequester.lastMeasuredRequest                  src/agent/loop/requestObservation.ts
 //     loop.disposing                                    src/agent/loop/loopService.ts
-//     loop.lastRequestId                                src/agent/loop/turnProjection.ts
 //     mcp.discovery                                     src/features/mcp/agent/mcpDiscoveryOps.ts
 //     mcp.discoveryWritesReady                          src/features/mcp/agent/mcpService.ts
 //     mcp.failures                                      src/features/mcp/agent/mcpFailureOps.ts
@@ -1120,8 +1119,6 @@ export interface AgentStateSnapshot {
       readonly endedAt?: number;
     };
   };
-  // src/agent/loop/turnProjection.ts
-  'loop.lastRequestId': string | undefined;
   // src/agent/media/mediaResolverService.ts
   'media.budgetDropped': Set<string>;
   'media.resolved': Map<string, /* ContentPart — packages/core/src/llm/message.ts */ /* TextPart — packages/core/src/llm/message.ts */ {
