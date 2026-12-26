@@ -43,6 +43,10 @@ export interface ResumeSessionOptions {
   readonly disabledMcpSources?: readonly string[];
 }
 
+export function changesOpenSession(opts: ResumeSessionOptions | undefined): boolean {
+  return opts?.mcpServers !== undefined || requestsDirs(opts);
+}
+
 export function requestsDirs(opts: ResumeSessionOptions | undefined): boolean {
   return opts?.additionalDirsMode === 'replace' || (opts?.additionalDirs?.length ?? 0) > 0;
 }

@@ -1,7 +1,9 @@
+import type { RequestPermissionResponse } from '@agentclientprotocol/sdk';
 import {
   MAIN_AGENT_ID,
   type Interaction,
   type QuestionAnswers,
+  type QuestionItem,
   type QuestionRequest,
   type SessionApprovalRequest as ApprovalRequest,
   type SessionApprovalResult as ApprovalResult,
@@ -104,7 +106,7 @@ export class AcpInteractionBridge {
         const form = new AbortController();
         this.forms.set(interaction.id, form);
         const result = await this.handleQuestion(interaction.payload as QuestionRequest, form.signal);
-        await respond(result);
+        if (result !== 'taken over') await respond(result);
       }
     } catch (error) {
       log.warn('acp: interaction bridge dispatch failed', {
@@ -185,7 +187,7 @@ export class AcpInteractionBridge {
     }
   }
 
-  private async handleQuestion(req: QuestionRequest, withdrawn: AbortSignal): Promise<QuestionAnswers | null> {
+  private async handleQuestion(req: QuestionRequest, withdrawn: AbortSignal): Promise<QuestionAnswers | null | 'taken over'> {
     const questions = req.questions;
     if (questions.length === 0) {
       log.warn('acp: handleQuestion received empty questions array', {
@@ -212,32 +214,36 @@ export class AcpInteractionBridge {
         });
       }
     }
-    if (questions.length > 1) {
-      log.warn('acp: handleQuestion degrading to first question only', {
-        sessionId: this.sessionId,
-        dropped: questions.length - 1,
-      });
+    const answers: QuestionAnswers = {};
+    for (const [index, question] of questions.entries()) {
+      if (withdrawn.aborted) return null;
+      const response = await this.askWithoutForm(question, toolCallId, questions.length === 1 ? '' : `(${index + 1}/${questions.length}) `);
+      const ended = response === undefined || response.outcome.outcome === 'cancelled';
+      if (this.disposed && (ended || index < questions.length - 1)) return 'taken over';
+      if (ended) return null;
+      Object.assign(answers, outcomeToQuestionAnswer(question, response));
     }
-    const q = questions[0]!;
-    const options = questionItemToPermissionOptions(q, 0);
+    return Object.keys(answers).length > 0 ? answers : null;
+  }
+
+  private async askWithoutForm(question: QuestionItem, toolCallId: string, progress: string): Promise<RequestPermissionResponse | undefined> {
     try {
-      const response = await this.conn.requestPermission({
+      return await this.conn.requestPermission({
         sessionId: this.sessionId,
-        options: [...options],
+        options: [...questionItemToPermissionOptions(question, 0)],
         toolCall: {
           toolCallId,
           title: 'AskUserQuestion',
-          content: [{ type: 'content', content: { type: 'text', text: q.question } }],
+          content: [{ type: 'content', content: { type: 'text', text: `${progress}${question.question}` } }],
         },
       });
-      return outcomeToQuestionAnswer(q, response);
     } catch (error) {
-      log.warn('acp: requestPermission (question) failed; dismissing', {
+      log.warn('acp: requestPermission (question) failed; no further question is asked', {
         sessionId: this.sessionId,
-        toolCallId: req.toolCallId,
+        toolCallId,
         error: error instanceof Error ? error.message : String(error),
       });
-      return null;
+      return undefined;
     }
   }
 }
