@@ -6,7 +6,7 @@ import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
 
 import { createWebbridge } from '@moonshot-ai/testkit/services';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { InstallPluginInput, IPluginService } from '#/features/plugin/app/plugin';
 import type {
@@ -21,7 +21,6 @@ import {
 } from '#/app/capability/entries/kimiWebbridge';
 import type { CapabilityEntryContext } from '#/app/capability/entries/context';
 import { CapabilityErrors } from '#/app/capability/errors';
-
 
 function fakeProc(code: number, stdout = '', stderr = ''): IHostProcess {
   return {
@@ -192,6 +191,33 @@ describe('kimi-webbridge entry', () => {
   afterEach(async () => {
     await rm(root, { recursive: true, force: true });
   });
+
+  async function installWithPollingTimers(
+    calls: SpawnCall[],
+    install: () => Promise<string | undefined>,
+    pollSleeps: number,
+    beforeLastSleep?: () => Promise<void>,
+  ): Promise<string | undefined> {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const installing = install();
+      void installing.catch(() => {});
+      await vi.waitFor(() => expect(calls).toHaveLength(1), { interval: 5, timeout: 1_000 });
+      for (let step = 0; step < pollSleeps; step += 1) {
+        if (step === pollSleeps - 1 && beforeLastSleep !== undefined) {
+          await vi.advanceTimersByTimeAsync(400);
+          await beforeLastSleep();
+          await vi.advanceTimersByTimeAsync(100);
+        } else {
+          await vi.advanceTimersByTimeAsync(500);
+        }
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      return await installing;
+    } finally {
+      vi.useRealTimers();
+    }
+  }
 
   function makeCtx(overrides: Partial<CapabilityEntryContext> = {}): CapabilityEntryContext {
     return {
@@ -557,7 +583,7 @@ describe('kimi-webbridge entry', () => {
       { id: 'kimi-browser-extension', enabled: true, state: 'ok', version: '1.11.3' },
     ]);
     const host = fakeHostProcess();
-    const { fetch: fetchImpl } = createWebbridge({
+    const webbridge = createWebbridge({
       statusSequence: [
         { running: true, version: 'v1.11.3', extension_connected: true },
         'error',
@@ -567,12 +593,18 @@ describe('kimi-webbridge entry', () => {
       ],
       binary: new TextEncoder().encode('latest-bin'),
     });
+    const fetchImpl = webbridge.fetch;
     const entry = createKimiWebbridgeEntry(
       makeCtx({ platform: 'win32', arch: 'x64', plugins: plugins.service, hostProcess: host.service, fetchImpl }),
     );
     const reports: string[] = [];
 
-    await entry.install((step) => reports.push(step), { stopRunningProcesses: true });
+    await installWithPollingTimers(
+      host.calls,
+      () => entry.install((step) => reports.push(step), { stopRunningProcesses: true }),
+      1,
+    );
+    expect(webbridge.statusCalls).toBe(5);
 
     expect(host.calls.map((call) => `${call.command} ${call.args.join(' ')}`)).toEqual([
       `${binPath} stop`,
@@ -593,7 +625,7 @@ describe('kimi-webbridge entry', () => {
       { id: 'kimi-browser-extension', enabled: true, state: 'ok', version: '1.11.3' },
     ]);
     const host = fakeHostProcess();
-    const { fetch: fetchImpl } = createWebbridge({
+    const webbridge = createWebbridge({
       statusSequence: [
         { running: true, version: 'v1.11.3', extension_connected: true },
         'error',
@@ -607,11 +639,21 @@ describe('kimi-webbridge entry', () => {
       ],
       binary: new TextEncoder().encode('latest-bin'),
     });
+    const fetchImpl = webbridge.fetch;
     const entry = createKimiWebbridgeEntry(
       makeCtx({ platform: 'win32', arch: 'x64', plugins: plugins.service, hostProcess: host.service, fetchImpl }),
     );
 
-    await entry.install(() => {}, { stopRunningProcesses: true });
+    await installWithPollingTimers(
+      host.calls,
+      () => entry.install(() => {}, { stopRunningProcesses: true }),
+      5,
+      async () => {
+        expect(await readFile(binPath, 'utf8')).toBe('old-bin');
+        expect(host.calls).toHaveLength(1);
+      },
+    );
+    expect(webbridge.statusCalls).toBe(9);
 
     expect(host.calls.map((call) => `${call.command} ${call.args.join(' ')}`)).toEqual([
       `${binPath} stop`,
@@ -665,12 +707,19 @@ describe('kimi-webbridge entry', () => {
       makeCtx({ platform: 'win32', arch: 'x64', plugins: plugins.service, hostProcess: host.service, fetchImpl }),
     );
 
-    await expect(entry.install((step) => {
-      if (step === 'stop-processes') {
-        rmSync(binPath, { force: true });
-        mkdirSync(binPath);
-      }
-    }, { stopRunningProcesses: true })).rejects.toThrow();
+    await expect(
+      installWithPollingTimers(
+        host.calls,
+        () =>
+          entry.install((step) => {
+            if (step === 'stop-processes') {
+              rmSync(binPath, { force: true });
+              mkdirSync(binPath);
+            }
+          }, { stopRunningProcesses: true }),
+        1,
+      ),
+    ).rejects.toThrow();
 
     expect(host.calls.map((call) => `${call.command} ${call.args.join(' ')}`)).toEqual([
       `${binPath} stop`,
@@ -702,9 +751,13 @@ describe('kimi-webbridge entry', () => {
       makeCtx({ platform: 'win32', arch: 'x64', plugins: plugins.service, hostProcess: host.service, fetchImpl }),
     );
 
-    await expect(entry.install(() => {}, { stopRunningProcesses: true })).rejects.toThrow(
-      'kimi-webbridge start failed: broken binary',
-    );
+    await expect(
+      installWithPollingTimers(
+        host.calls,
+        () => entry.install(() => {}, { stopRunningProcesses: true }),
+        1,
+      ),
+    ).rejects.toThrow('kimi-webbridge start failed: broken binary');
 
     expect(host.calls.map((call) => `${call.command} ${call.args.join(' ')}`)).toEqual([
       `${binPath} stop`,
