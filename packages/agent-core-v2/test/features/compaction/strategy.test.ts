@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   HEAD_TAIL_RETENTION_STRATEGY_ID,
   type CompactionRetentionStrategy,
-} from '#/agent/contextMemory/compactionRetention';
+} from '#/features/compaction/compactionRetention';
 import { DefaultCompactionStrategy, RuntimeCompactionStrategy } from '#/features/compaction/strategy';
 import type { ProfileModelContext } from '#/agent/profile/profile';
 

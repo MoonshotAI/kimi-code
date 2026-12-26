@@ -1,5 +1,10 @@
 import type { ServiceRegistration } from '#/_base/di/test';
-import { buildContextCompactionShape, defaultCompactionRetention, type ContextCompactionShape, type ContextCompactionShapeInput } from '#/agent/contextMemory/compactionHandoff';
+import {
+  buildContextCompactionShape,
+  type ContextCompactionShape,
+  type ContextCompactionShapeInput,
+} from '#/features/compaction/compactionHandoff';
+import { defaultCompactionRetention } from '#/features/compaction/compactionRetention';
 import { ContextApplyCompaction, ContextSpliced } from '#/agent/contextMemory/contextEvents';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { contextFromHistoryEntry, historyEntryFromContext } from '#/agent/loop/history';

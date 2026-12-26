@@ -13,6 +13,12 @@ import { grandTotal } from '@moonshot-ai/core/llm/usage';
 import { buildImageCompressionCaption } from '#/agent/media/image-compress';
 import {
   buildContextCompactionShape,
+} from '#/features/compaction/compactionHandoff';
+import {
+  applyContextCompactionRecord,
+  readContextCompactionShapeInput,
+} from '#/features/compaction/compactionRecord';
+import {
   COMPACT_USER_MESSAGE_HEAD_TOKENS,
   COMPACT_USER_MESSAGE_MAX_TOKENS,
   COMPACTION_ELISION_VARIANT,
@@ -23,13 +29,9 @@ import {
   type CompactionRetentionInput,
   type CompactionRetentionStrategy,
   type TokenEstimate,
-} from '#/agent/contextMemory/compactionHandoff';
+} from '#/features/compaction/compactionRetention';
 import { ErrorCodes, isError2 } from '#/errors';
 import { userPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
-import {
-  applyContextCompactionRecord,
-  readContextCompactionShapeInput,
-} from '#/agent/contextMemory/contextOps';
 import { type ContextMessage } from '#/agent/contextMemory/types';
 import {
   closeTrailingOpenToolExchange,

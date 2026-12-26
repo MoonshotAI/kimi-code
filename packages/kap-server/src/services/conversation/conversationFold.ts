@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
 import {
+  parseContextCompactionFields,
   PROVIDER_FILTERED_ERROR_CODE,
   type ContextMessage,
 } from '@moonshot-ai/agent-core-v2';
@@ -884,11 +885,17 @@ function applyTaskStarted(state: ConversationState, record: WireRecord): void {
 }
 
 function applyCompactionSummary(state: ConversationState, record: WireRecord, time: number): void {
+  const parsed = parseContextCompactionFields(record);
+  const summary =
+    parsed.summary === '' && typeof record['summary'] !== 'string' && parsed.legacySummaryMessage === undefined
+      ? stringField(parsed.contextSummary)
+      : parsed.summary;
   const details = {
-    summary: compactionSummaryText(record['summary']) ?? stringField(record['contextSummary']),
-    tokens_before: numberField(record['tokensBefore']),
-    tokens_after: numberField(record['tokensAfter']),
-    compacted_count: numberField(record['compactedCount']) ?? numberField(record['count']),
+    summary,
+    tokens_before: parsed.tokensBefore ?? numberField(record['tokensBefore']),
+    tokens_after: parsed.tokensAfter ?? numberField(record['tokensAfter']),
+    compacted_count:
+      parsed.compactedCount ?? numberField(record['compactedCount']) ?? numberField(record['count']),
   };
   if (state.compaction !== undefined) {
     state.compaction = { ...state.compaction, ...details };
@@ -1192,13 +1199,6 @@ function nextItemId(turn: ConversationTurn): string {
 
 function textOf(content: readonly ContentPart[], separator = ''): string {
   return content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join(separator);
-}
-
-function compactionSummaryText(summary: unknown): string | undefined {
-  if (typeof summary === 'string') return summary;
-  if (typeof summary !== 'object' || summary === null) return undefined;
-  const content = (summary as { content?: unknown }).content;
-  return Array.isArray(content) ? textOf(content as ContentPart[]) : undefined;
 }
 
 function parseArguments(raw: string | null): unknown {

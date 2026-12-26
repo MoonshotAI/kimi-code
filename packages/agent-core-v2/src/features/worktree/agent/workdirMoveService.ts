@@ -4,7 +4,7 @@ import { Disposable } from '#/_base/di/lifecycle';
 import { sameDir } from '#/_base/utils/workdir-slug';
 import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifier';
 import { changeNotifierSnapshotKey } from '#/agent/changeNotifier/changeNotifierOps';
-import { isCompactionSummaryMessage } from '#/agent/contextMemory/compactionHandoff';
+import { isCompactionSummaryMessage } from '#/agent/contextMemory/types';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import type { WorkdirMoveBaseline } from '#/agent/environmentBinding/environmentBindingOps';

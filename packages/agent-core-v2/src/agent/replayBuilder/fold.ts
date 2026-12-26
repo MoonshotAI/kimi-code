@@ -1,6 +1,11 @@
 import type { KimiErrorPayload } from '#/_base/errors/serialize';
 import { placeToolCall, recordedToolCall, type LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
-import type { ContextMessage } from '#/agent/contextMemory/types';
+import { isRealUserInput, type ContextMessage } from '#/agent/contextMemory/types';
+import {
+  parseContextCompactionFields,
+  type ParsedContextCompactionFields,
+} from '#/features/compaction/compactionRecord';
+import { COMPACT_USER_MESSAGE_MAX_TOKENS } from '#/features/compaction/compactionRetention';
 import type { CompactionResult } from '#/features/compaction/types';
 import type { PermissionApprovalResultRecord } from '#/agent/permissionRules/permissionRules';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
@@ -89,8 +94,6 @@ export const FOLD_CARRYOVER_WIRE_TYPES: ReadonlySet<string> = new Set([
 
 const TOOL_INTERRUPTED_ON_RESUME_OUTPUT =
   'Tool execution was interrupted before its result was recorded. Do not assume the tool completed successfully.';
-
-const COMPACT_USER_MESSAGE_MAX_TOKENS = 20_000;
 
 const GOAL_FORK_CLEARED_REMINDER =
   'This fork does not have a current goal. Ignore earlier active-goal reminders from the source session. Handle requests normally unless the user starts a new goal.';
@@ -441,21 +444,22 @@ class WireReplayFoldState {
   }
 
   private applyCompaction(record: WireRecord): void {
-    const summary = readCompactionSummary(record);
-    const contextSummary = readString(record, 'contextSummary') ?? summary;
-    const compactedCount = readNumber(record, 'compactedCount') ?? readNumber(record, 'count') ?? 0;
-    const keptTail = this.selectLegacyKeptTail(record);
+    const parsed = parseContextCompactionFields(record);
+    const summary = parsed.summary ?? '';
+    const contextSummary = parsed.contextSummary ?? summary;
+    const compactedCount = parsed.compactedCount ?? 0;
+    const keptTail = this.selectLegacyKeptTail(parsed);
     const result: CompactionResult = {
       summary,
       contextSummary,
       compactedCount,
-      tokensBefore: readNumber(record, 'tokensBefore') ?? 0,
+      tokensBefore: parsed.tokensBefore ?? 0,
       tokensAfter:
-        readNumber(record, 'tokensAfter') ??
+        parsed.tokensAfter ??
         estimateTokens(contextSummary) + estimateTokensForMessages(keptTail),
-      keptUserMessageCount: readNumber(record, 'keptUserMessageCount') ?? keptTail.length,
-      keptHeadUserMessageCount: readNumber(record, 'keptHeadUserMessageCount'),
-      droppedCount: readNumber(record, 'droppedCount'),
+      keptUserMessageCount: parsed.keptUserMessageCount ?? keptTail.length,
+      keptHeadUserMessageCount: parsed.keptHeadUserMessageCount,
+      droppedCount: parsed.droppedCount,
     };
     this.patchLastCompaction({ result });
     const summaryMessage: ContextMessage = {
@@ -464,7 +468,7 @@ class WireReplayFoldState {
       origin: { kind: 'compaction_summary' },
     };
     this.history =
-      readNumber(record, 'keptUserMessageCount') === undefined &&
+      parsed.keptUserMessageCount === undefined &&
       compactedCount < this.history.length
         ? [summaryMessage, ...this.history.slice(compactedCount)]
         : [summaryMessage];
@@ -481,10 +485,10 @@ class WireReplayFoldState {
     }
   }
 
-  private selectLegacyKeptTail(record: WireRecord): ContextMessage[] {
+  private selectLegacyKeptTail(parsed: ParsedContextCompactionFields): ContextMessage[] {
     if (
-      readNumber(record, 'tokensAfter') !== undefined &&
-      readNumber(record, 'keptUserMessageCount') !== undefined
+      parsed.tokensAfter !== undefined &&
+      parsed.keptUserMessageCount !== undefined
     ) {
       return [];
     }
@@ -638,21 +642,6 @@ function goalBudgetReport(state: FoldGoalState): GoalBudgetReport {
   };
 }
 
-function isRealUserInput(message: ContextMessage): boolean {
-  if (message.role !== 'user') return false;
-  const origin = message.origin;
-  if (origin === undefined) return true;
-  switch (origin.kind) {
-    case 'user':
-      return true;
-    case 'skill_activation':
-    case 'plugin_command':
-      return origin.trigger === 'user-slash';
-    default:
-      return false;
-  }
-}
-
 function readString(record: WireRecord, key: string): string | undefined {
   const value = record[key];
   return typeof value === 'string' ? value : undefined;
@@ -689,25 +678,4 @@ function readErrorPayload(value: unknown): KimiErrorPayload | undefined {
     ...(details === undefined ? {} : { details }),
     retryable: error?.['retryable'] === true,
   };
-}
-
-function readCompactionSummary(record: WireRecord): string {
-  const summary = record['summary'];
-  if (typeof summary === 'string') return summary;
-  const contextSummary = record['contextSummary'];
-  if (typeof contextSummary === 'string') return contextSummary;
-  if (summary !== null && typeof summary === 'object' && !Array.isArray(summary)) {
-    const content = (summary as { readonly content?: unknown }).content;
-    if (Array.isArray(content)) {
-      let text = '';
-      for (const part of content) {
-        if (part !== null && typeof part === 'object') {
-          const typed = part as { readonly type?: unknown; readonly text?: unknown };
-          if (typed.type === 'text' && typeof typed.text === 'string') text += typed.text;
-        }
-      }
-      return text;
-    }
-  }
-  return '';
 }
