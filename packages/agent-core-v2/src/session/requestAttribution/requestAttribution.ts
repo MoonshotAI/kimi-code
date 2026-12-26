@@ -1,11 +1,17 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
-import type { RequestModel, TurnModelStep } from '#/agent/loop/turnOps';
+import type { RequestModel, TurnModelStep, TurnReplyModel } from '#/agent/loop/turnOps';
 
 export interface AgentRequestAttribution {
   readonly userInputId?: string;
   readonly parentRequestId?: string;
   readonly activeRequestId?: string;
   readonly lastRequestId?: string;
+}
+
+export interface TurnAttributionSettlement {
+  readonly requestId: string | undefined;
+  readonly replyModel?: TurnReplyModel;
+  readonly modelSteps?: TurnModelStep[];
 }
 
 export interface ISessionRequestAttributionService {
@@ -18,6 +24,7 @@ export interface ISessionRequestAttributionService {
   noteModel(agentId: string, turnId: number, step: number, model: RequestModel): void;
   modelStep(agentId: string, turnId: number, step: number): (TurnModelStep & { providerName?: string }) | undefined;
   finishModelSteps(agentId: string, turnId: number): TurnModelStep[] | undefined;
+  finishTurn(agentId: string, turnId: number, requestId: string | undefined): TurnAttributionSettlement;
 }
 
 export const ISessionRequestAttributionService: ServiceIdentifier<ISessionRequestAttributionService> =

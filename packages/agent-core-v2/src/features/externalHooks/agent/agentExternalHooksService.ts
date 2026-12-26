@@ -23,7 +23,6 @@ import {
   IAgentLoopService,
   type LoopStepTool,
 } from '#/agent/loop/loop';
-import { TurnEnded } from '#/agent/loop/turnOps';
 import type { FinishReason } from '@moonshot-ai/core/llm/response';
 import { emptyUsage, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { PromptAborted, PromptCompleted, PromptQueued } from '#/agent/prompt/promptEvents';
@@ -424,7 +423,10 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
       ),
     );
     this._register(
-      this.dispatcher.onDidDispatch(TurnEnded, (ended) => {
+      this.loop.onDidCommitTurn((envelope) => {
+        if (envelope.agentId !== this.scopeContext.agentId) return;
+        const ended = envelope.committed;
+        if (ended === undefined) return;
         this.notifyTurnEnded(ended.turnId, {
           reason: ended.reason,
           ...(ended.error === undefined ? {} : { error: ended.error }),

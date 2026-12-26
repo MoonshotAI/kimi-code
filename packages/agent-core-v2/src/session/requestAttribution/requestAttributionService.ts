@@ -1,15 +1,28 @@
 import { Service } from '#/_base/di/service';
-import type { RequestModel, TurnModelStep } from '#/agent/loop/turnOps';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { apiRequestId } from '#/agent/loop/requestObservation';
+import type { RequestModel, TurnModelStep, TurnReplyModel } from '#/agent/loop/turnOps';
+import { ISessionEventBus } from '#/app/event/eventBus';
 
 import {
   type AgentRequestAttribution,
   ISessionRequestAttributionService,
+  type TurnAttributionSettlement,
 } from './requestAttribution';
 
 interface ObservedStep {
   request: TurnModelStep;
   subagents: TurnModelStep[];
   providerName?: string;
+}
+
+interface ModelTurn {
+  turnId: number;
+  steps: Map<number, ObservedStep>;
+  parentStep?: ObservedStep;
+  currentStep?: ObservedStep;
+  stepRequestId?: string;
+  reply?: { requestId?: string; model: TurnReplyModel };
 }
 
 export class SessionRequestAttributionService
@@ -19,12 +32,14 @@ export class SessionRequestAttributionService
   declare readonly _serviceBrand: undefined;
 
   private readonly agents = new Map<string, AgentRequestAttribution>();
-  private readonly modelTurns = new Map<string, {
-    turnId: number;
-    steps: Map<number, ObservedStep>;
-    parentStep?: ObservedStep;
-    currentStep?: ObservedStep;
-  }>();
+  private readonly modelTurns = new Map<string, ModelTurn>();
+
+  constructor(@ISessionEventBus bus?: ISessionEventBus) {
+    super();
+    if (bus !== undefined) {
+      this._register(bus.subscribe(CoreLoopEvent, (envelope) => this.observe(envelope)));
+    }
+  }
 
   of(agentId: string): AgentRequestAttribution {
     return this.agents.get(agentId) ?? {};
@@ -66,11 +81,7 @@ export class SessionRequestAttributionService
   }
 
   noteModel(agentId: string, turnId: number, step: number, model: RequestModel): void {
-    let turn = this.modelTurns.get(agentId);
-    if (turn?.turnId !== turnId) {
-      turn = { turnId, steps: new Map() };
-      this.modelTurns.set(agentId, turn);
-    }
+    const turn = this.ensureTurn(agentId, turnId);
     const current: ObservedStep = {
       request: { model: model.model, provider: model.provider, isKfc: model.isKfc, step, role: 'step' },
       subagents: [],
@@ -103,5 +114,51 @@ export class SessionRequestAttributionService
     this.modelTurns.delete(agentId);
     if (!turn.steps.size) return undefined;
     return Array.from(turn.steps.values()).flatMap(step => [step.request, ...step.subagents]);
+  }
+
+  finishTurn(agentId: string, turnId: number, requestId: string | undefined): TurnAttributionSettlement {
+    const turn = this.modelTurns.get(agentId);
+    const modelSteps = this.finishModelSteps(agentId, turnId);
+    if (turn?.turnId !== turnId) return { requestId, modelSteps };
+    const replyModel = modelSteps !== undefined && turn.reply !== undefined && turn.reply.requestId === requestId ? turn.reply.model : undefined;
+    return { requestId, replyModel, modelSteps };
+  }
+
+  private ensureTurn(agentId: string, turnId: number): ModelTurn {
+    let turn = this.modelTurns.get(agentId);
+    if (turn?.turnId === turnId) return turn;
+    turn = { turnId, steps: new Map() };
+    this.modelTurns.set(agentId, turn);
+    return turn;
+  }
+
+  private observe({ agentId, event }: CoreLoopEvent): void {
+    if (event.type === 'turn.started' || event.type === 'turn.resumed') {
+      const turn = this.modelTurns.get(agentId);
+      if (turn !== undefined && turn.turnId !== event.turnId) this.modelTurns.delete(agentId);
+      return;
+    }
+    if (event.type === 'step.started') {
+      this.ensureTurn(agentId, event.turnId).stepRequestId = undefined;
+      return;
+    }
+    if (event.type === 'llm.delta.request_id') {
+      this.ensureTurn(agentId, event.turnId).stepRequestId = event.requestId;
+      return;
+    }
+    if (event.type === 'llm.ended') {
+      const turn = this.ensureTurn(agentId, event.turnId);
+      const errorRequestId = event.outcome.type === 'failed' ? apiRequestId(event.outcome.error) : undefined;
+      turn.stepRequestId = event.outcome.requestId ?? errorRequestId ?? turn.stepRequestId;
+      return;
+    }
+    if (event.type === 'turn.ended') {
+      if (this.modelTurns.get(agentId)?.turnId === event.turnId) this.modelTurns.delete(agentId);
+      return;
+    }
+    if (event.type !== 'message.appended' || event.source !== 'llm' || event.message?.role !== 'assistant') return;
+    const turn = this.ensureTurn(agentId, event.turnId);
+    const model = event.message.attributes?.model;
+    turn.reply = model === undefined ? undefined : { requestId: turn.stepRequestId, model };
   }
 }

@@ -1,6 +1,6 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import type { UserMessage } from '@moonshot-ai/core/llm/message';
-import type { Cause, LoopEmitted, TurnOutcome } from '@moonshot-ai/core/loop/index';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 
 import type { IDisposable } from '#/_base/di/lifecycle';
 import type { KimiErrorPayload } from '#/_base/errors/serialize';
@@ -8,7 +8,6 @@ import { isUserPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import { USER_PROMPT_ORIGIN, type PromptOrigin } from '#/agent/contextMemory/types';
 import { AgentEvent2 } from '#/app/event/event2';
 import type { IEventBus } from '#/app/event/eventBus';
-import { ErrorCodes, Error2 } from '#/errors';
 
 import { turnPromptText, type TurnEndReason } from './turnEvents';
 import type { TurnEndedPayload } from './turnOps';
@@ -126,26 +125,4 @@ export function coreTurnStart(
     origin,
   );
   return prompt === undefined ? base : { ...base, prompt };
-}
-
-export function isTurnStartingBlocked(outcome: TurnOutcome): outcome is Extract<TurnOutcome, { type: 'blocked' }> {
-  return outcome.type === 'blocked' && outcome.at === 'turn.starting';
-}
-
-export function turnStartingBlockedError(cause: Cause): Error2 {
-  const message = cause.message ?? cause.reason;
-  return new Error2(cause.reason === 'blocked' ? ErrorCodes.PROMPT_BLOCKED : ErrorCodes.INTERNAL, message);
-}
-
-export function turnOutcomeReason(outcome: TurnOutcome): TurnEndReason {
-  switch (outcome.type) {
-    case 'done':
-      return 'completed';
-    case 'aborted':
-      return 'cancelled';
-    case 'failed':
-      return 'failed';
-    case 'blocked':
-      return 'blocked';
-  }
 }

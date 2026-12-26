@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { createUserMessage, type UserMessage } from '@moonshot-ai/core/llm/message';
 import type { LoopEmitted, TurnOutcome } from '@moonshot-ai/core/loop/index';
+import { userCancellationReason } from '#/_base/utils/abort';
 import { userPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import {
@@ -9,15 +10,16 @@ import {
   coreTurnStart,
   onCoreLoopEvent,
   onCoreTurnLifecycle,
-  turnOutcomeReason,
   type CoreTurnStart,
 } from '#/agent/loop/coreLoopEvent';
+import { turnOutcomeReason, turnResultFromCoreEnded } from '#/agent/loop/turnOutcome';
 import {
   subscribeLegacyTurnEvents,
   type LegacyTurnEventProjectorOptions,
   type ProjectedTurnEvent,
 } from '#/agent/loop/legacyTurnEventProjector';
-import type { AgentActivityTurnSnapshot, LoopSnapshot } from '#/agent/loop/loop';
+import { createMaxStepsExceededError, type AgentActivityTurnSnapshot, type LoopSnapshot } from '#/agent/loop/loop';
+import { turnEndedPayloadFromCore, type TurnModelStep } from '#/agent/loop/turnOps';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { EventBusService } from '#/app/event/eventBusService';
 
@@ -748,5 +750,76 @@ describe('subscribeLegacyTurnEvents', () => {
         continuation: 'none',
       },
     ]);
+  });
+});
+
+describe('core turn.ended payload projection', () => {
+  const replyModel = { provider: 'openai-responses', model: 'test-model' };
+  const modelSteps: TurnModelStep[] = [{ step: 1, role: 'step', model: 'test-model', provider: 'openai_responses', isKfc: false, requestId: 'req-ending' }];
+
+  it('clears requestId when cancellation overrides a done turn in the ending window', () => {
+    const event: Extract<LoopEmitted, { type: 'turn.ended' }> = {
+      type: 'turn.ended', promptIds: [],
+      turnId: 3,
+      outcome: { type: 'done' },
+      durationMs: 12,
+      requestId: 'req-ending',
+      continuation: 'none',
+    };
+    const result = turnResultFromCoreEnded(event, { cancellation: { reason: userCancellationReason() }, steps: 1 });
+    expect(result.type).toBe('cancelled');
+    expect(turnEndedPayloadFromCore('main', event, result, { modelSteps })).toEqual({
+      agentId: 'main',
+      turnId: 3,
+      reason: 'cancelled',
+      error: undefined,
+      durationMs: 12,
+      interruptReason: 'user_cancelled',
+      stopReason: undefined,
+      requestId: undefined,
+      replyModel: undefined,
+      modelSteps,
+      continuation: 'none',
+    });
+  });
+
+  it('projects gate-blocked and gate-failed turns with their consumed promptIds', () => {
+    for (const [causeReason, expected] of [['blocked', 'blocked'], ['hook_failed', 'failed']] as const) {
+      const event: Extract<LoopEmitted, { type: 'turn.ended' }> = {
+        type: 'turn.ended', promptIds: [],
+        turnId: 5,
+        outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: causeReason, message: 'Not now.' } },
+        durationMs: 3,
+        continuation: 'none',
+      };
+      const result = turnResultFromCoreEnded(event);
+      const payload = turnEndedPayloadFromCore('main', event, result, { promptIds: ['p5'] });
+      expect(payload).toMatchObject({
+        turnId: 5,
+        reason: expected,
+        error: { message: 'Not now.' },
+        interruptReason: expected === 'blocked' ? 'blocked' : 'error',
+        promptIds: ['p5'],
+      });
+    }
+  });
+
+  it('projects settled replyModel and modelSteps while keeping max-steps interruption details on failures', () => {
+    const event: Extract<LoopEmitted, { type: 'turn.ended' }> = {
+      type: 'turn.ended', promptIds: [],
+      turnId: 6,
+      outcome: { type: 'failed', error: createMaxStepsExceededError(2) },
+      durationMs: 20,
+      requestId: 'req-6',
+      continuation: 'none',
+    };
+    const result = turnResultFromCoreEnded(event, { steps: 2 });
+    expect(turnEndedPayloadFromCore('main', event, result, { modelSteps, replyModel })).toMatchObject({
+      reason: 'failed',
+      interruptReason: 'max_steps',
+      requestId: 'req-6',
+      replyModel,
+      modelSteps,
+    });
   });
 });

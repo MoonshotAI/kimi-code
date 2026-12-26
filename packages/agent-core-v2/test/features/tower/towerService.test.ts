@@ -57,7 +57,6 @@ import { SubagentStarted } from '#/features/subagent/session/mirrorAgentRun';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
-import { IEventDispatcher } from '#/state/eventDispatcher';
 import { EventBusService } from '#/app/event/eventBusService';
 import { IBashParserService } from '#/app/bashParser/bashParser';
 import { BashParserService } from '#/app/bashParser/bashParserService';
@@ -157,10 +156,6 @@ const SORTED_TOWER_MODE_TOOLS: readonly string[] = [...TOWER_MODE_TOOLS].toSorte
 
 function publishAsMain(ix: TestInstantiationService, event: Parameters<IEventBus['publish']>[0]): void {
   ix.get(IEventBus).publish(event, mainAgentContext);
-}
-
-function dispatchTowerTurnEnded(ix: TestInstantiationService, turnId: number): Promise<void> {
-  return ix.get(IEventDispatcher).dispatch(new TurnEnded({ agentId: 'main', turnId, reason: 'completed' }));
 }
 
 function toolCall(name: string, id: string): ToolCall {
@@ -2201,6 +2196,7 @@ describe('AgentTowerService', () => {
         createReminderStub(),
       );
       ix2.stub(IAgentLoopService, {
+        ...stubLoopWithHooks(),
         get: () => [],
         getActiveToolNames: () => undefined,
         beforeStart: () => ({ dispose: () => {} }),
@@ -2310,6 +2306,7 @@ describe('AgentTowerService', () => {
         createReminderStub(),
       );
       ix2.stub(IAgentLoopService, {
+        ...stubLoopWithHooks(),
         get: () => [],
         getActiveToolNames: () => undefined,
         beforeStart: () => ({ dispose: () => {} }),
@@ -2399,6 +2396,7 @@ describe('AgentTowerService', () => {
       } as unknown as ISessionContext);
       ix2.stub(IAgentReminderService, createReminderStub());
       ix2.stub(IAgentLoopService, {
+        ...stubLoopWithHooks(),
         get: () => [],
         getActiveToolNames: () => undefined,
         beforeStart: () => ({ dispose: () => {} }),
@@ -2490,6 +2488,7 @@ describe('AgentTowerService', () => {
         createReminderStub(),
       );
       ix2.stub(IAgentLoopService, {
+        ...stubLoopWithHooks(),
         get: () => [],
         getActiveToolNames: () => undefined,
         beforeStart: () => ({ dispose: () => {} }),
@@ -3455,30 +3454,21 @@ describe('AgentTowerService', () => {
     }
 
     function dispatchFailedTowerTurn(turnId: number, payload: Record<string, unknown>): void {
-      void ix.get(IEventDispatcher).dispatch(
-        new TurnEnded({
+      loop.commitTurn(new CoreLoopEvent({
+        agentId: 'main',
+        event: { type: 'turn.ended', promptIds: [], turnId, outcome: { type: 'failed', error: payload } },
+        committed: new TurnEnded({
           agentId: 'main',
           turnId,
           reason: 'failed',
           error: payload as unknown as KimiErrorPayload,
         }),
-      );
+      }));
     }
 
     function failWakeTurn(turnId: number, error: Record<string, unknown>): void {
       const payload = { requestId: `req-${String(turnId)}`, retryAfterMs: null, headers: null, retryable: true, ...error };
       publishCoreTurnStarted(turnId, wakeOrigin);
-      publishAsMain(ix, new CoreLoopEvent({
-        agentId: 'main',
-        event: {
-          type: 'turn.ended', promptIds: [],
-          turnId,
-          outcome: {
-            type: 'failed',
-            error: payload,
-          },
-        },
-      }));
       dispatchFailedTowerTurn(turnId, payload);
     }
 
@@ -3650,14 +3640,6 @@ describe('AgentTowerService', () => {
         expect(loop.queue.hasPendingRequests()).toBe(true);
 
         const failedAt = Date.now();
-        publishAsMain(ix, new CoreLoopEvent({
-          agentId: 'main',
-          event: {
-            type: 'turn.ended', promptIds: [],
-            turnId: 904,
-            outcome: { type: 'failed', error: { kind: 'overloaded', message: '529 Overloaded', statusCode: 529 } },
-          },
-        }));
         dispatchFailedTowerTurn(904, { kind: 'overloaded', message: '529 Overloaded', statusCode: 529 });
         await Promise.resolve();
         expect(loop.queue.hasPendingRequests()).toBe(false);
@@ -4710,14 +4692,13 @@ describe('AgentTowerService', () => {
 
       const wakeTurn = loop.startTurn();
       publishCoreTurnStarted(wakeTurn.id, { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT });
-      publishAsMain(
-        ix,
+      loop.commitTurn(
         new CoreLoopEvent({
           agentId: 'main',
           event: { type: 'turn.ended', promptIds: [], turnId: wakeTurn.id, outcome: { type: 'done' } },
+          committed: new TurnEnded({ agentId: 'main', turnId: wakeTurn.id, reason: 'completed' }),
         }),
       );
-      await dispatchTowerTurnEnded(ix, wakeTurn.id);
       publishPrompt('p1', { kind: 'user' });
 
       const barrierTurn = loop.startTurn();

@@ -3,6 +3,9 @@ import { bash, batch, call, createGoal, held, httpError, reply, say, think, thin
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { IAgentLoopService, IEventBus, interactions, subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/index';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { AgentErrorEvent } from '#/features/mcp/agent/mcpEvents';
+import { IWireService } from '#/wire/wire';
 
 import {
   createCommandRunner,
@@ -10,10 +13,12 @@ import {
   externalHookServices,
   openTestAgent,
   permissionModeServices,
+  telemetryServices,
   useTestkitModel,
   type TestAgentContext,
   type TestAgentInput,
 } from '../../harness';
+import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 
 const POLL = { timeout: TIMEOUTS.wait, interval: 5 };
 
@@ -415,4 +420,141 @@ it('a late answer to a stopped turn does not reach the next one, and a withdrawn
   await loop().settled();
   expect(received()).toEqual(['user: Old', STOPPED, 'user: New', 'assistant: In time.', 'user: Last']);
   expect(await stops()).toMatchObject([{ turnId: 0, target: 'active' }, { turnId: 2, target: 'queued' }]);
+});
+
+it('stopping during the turn.ending hook without a trace id keeps the reply model while clearing the request id', async () => {
+  await open();
+  const ending = deferred();
+  const release = deferred();
+  const hook = loop().addLoopHook({
+    id: 'test-hold-turn-ending-untraced',
+    point: 'turn.ending',
+    hook: async () => {
+      ending.resolve();
+      await release.promise;
+    },
+  });
+  try {
+    const { ended } = await send('Wrap up untraced', say('All done.'));
+    await ending.promise;
+    expect(await session.rpc.cancel({})).toBe(true);
+    release.resolve();
+    await ended;
+  } finally {
+    release.resolve();
+    hook.dispose();
+  }
+
+  expect(events('turn.ended')).toEqual([
+    expect.objectContaining({
+      type: 'turn.ended',
+      turnId: 0,
+      reason: 'cancelled',
+      interruptReason: 'user_cancelled',
+      requestId: undefined,
+      replyModel: { provider: 'openai', model: 'mock-model' },
+    }),
+  ]);
+  const saved = (await session.persistedWireRecords()).filter(({ type }) => type === 'turn.ended');
+  expect(saved).toHaveLength(1);
+  expect(saved[0]).not.toHaveProperty('requestId');
+  expect(saved[0]).toMatchObject({ reason: 'cancelled', replyModel: { provider: 'openai', model: 'mock-model' } });
+});
+
+it('stopping a traced answer mid-stream clears both the request id and the reply model', async () => {
+  await open();
+  const before = events('assistant.delta').length;
+  const { ended } = await send('Traced', held('Traced', { ...reply(say('Partial'), say('never')), headers: { 'x-trace-id': 'req-stream-stop' } }, 1));
+  await expect.poll(() => events('assistant.delta').length, POLL).toBe(before + 1);
+  await session.rpc.cancel({});
+  await ended;
+  expect(events('turn.ended')).toEqual([
+    expect.objectContaining({
+      type: 'turn.ended',
+      turnId: 0,
+      reason: 'cancelled',
+      requestId: undefined,
+      replyModel: undefined,
+    }),
+  ]);
+  const saved = (await session.persistedWireRecords()).filter(({ type }) => type === 'turn.ended');
+  expect(saved).toHaveLength(1);
+  expect(saved[0]).not.toHaveProperty('requestId');
+  expect(saved[0]).not.toHaveProperty('replyModel');
+});
+
+it('orders wire, CoreLoopEvent, late legacy projection, onDidCommitTurn, goal continuation, error, prompt.completed, and telemetry', async () => {
+  const telemetry: TelemetryRecord[] = [];
+  await open(telemetryServices(recordingTelemetry(telemetry)));
+  const bus = session.get(IEventBus);
+  const wire = session.get(IWireService);
+  const order: string[] = [];
+  let legacyEndedTurn: number | undefined;
+  const appendRecord = wire.appendRecord.bind(wire);
+  vi.spyOn(wire, 'appendRecord').mockImplementation((record, dehydrate) => {
+    if (record.type === 'turn.ended') order.push(`wire:turn.ended:${String(record['turnId'])}`);
+    if (record.type === 'goal.update' && record['turnsUsed'] === 1) order.push('wire:goal.update:turnsUsed=1');
+    if (record.type === 'goal.update' && record['status'] === 'paused') order.push('wire:goal.update:paused');
+    if (record.type === 'prompt.completed') order.push(`wire:prompt.completed:${String(record['reason'])}`);
+    appendRecord(record, dehydrate);
+  });
+  const publish = bus.publish.bind(bus);
+  vi.spyOn(bus, 'publish').mockImplementation((event, agent) => {
+    if (event instanceof CoreLoopEvent && event.event.type === 'turn.ended') {
+      order.push(`core:turn.ended:${String(event.event.turnId)}:${event.committed?.reason ?? 'missing'}:${event.committed?.requestId ?? 'none'}`);
+    }
+    if (event.type === 'goal.updated') {
+      const snapshot = (event as unknown as { snapshot?: { turnsUsed?: number; status?: string } }).snapshot;
+      if (snapshot?.turnsUsed === 1 || snapshot?.status === 'paused') order.push(`emit:goal.updated:${String(snapshot.status)}`);
+    }
+    if (event.type === 'prompt.submitted' && (event as unknown as { origin?: { name?: string } }).origin?.name === 'goal_continuation') {
+      order.push('emit:prompt.submitted:goal_continuation');
+    }
+    publish(event, agent);
+  });
+  subscribeLegacyTurnEvents(bus, {
+    agentId: 'main',
+    onEvent: (event) => {
+      if (event.type !== 'turn.ended') return;
+      legacyEndedTurn = event.turnId;
+      order.push(`legacy:turn.ended:${String(event.turnId)}:${event.reason}`);
+    },
+  });
+  loop().onDidCommitTurn((envelope) => {
+    if (envelope.event.type !== 'turn.ended') return;
+    expect(legacyEndedTurn).toBe(envelope.committed?.turnId);
+    order.push(`commit:turn.ended:${String(envelope.committed?.turnId)}:${envelope.committed?.reason ?? 'missing'}`);
+  });
+  bus.subscribe(AgentErrorEvent, () => order.push('emit:error'));
+
+  model().script(
+    createGoal('Ship the fix'),
+    say('Goal created.'),
+    httpError(400, { message: 'Bad request.', traceId: 'req-goal-fail' }),
+  );
+  await session.rpc.prompt({ input: [{ type: 'text', text: 'Set a goal' }], promptId: 'p-goal-start' });
+  await loop().settled();
+
+  expect(order).toEqual([
+    'wire:turn.ended:0',
+    'core:turn.ended:0:completed:none',
+    'legacy:turn.ended:0:completed',
+    'wire:goal.update:turnsUsed=1',
+    'emit:goal.updated:active',
+    'emit:prompt.submitted:goal_continuation',
+    'commit:turn.ended:0:completed',
+    'wire:prompt.completed:completed',
+    'wire:turn.ended:1',
+    'core:turn.ended:1:failed:req-goal-fail',
+    'legacy:turn.ended:1:failed',
+    'wire:goal.update:paused',
+    'emit:goal.updated:paused',
+    'commit:turn.ended:1:failed',
+    'emit:error',
+    'wire:prompt.completed:failed',
+  ]);
+  expect(telemetry.filter(({ event, properties }) => properties?.['turn_id'] === 1 && (event === 'turn_interrupted' || event === 'turn_ended')).map(({ event, properties }) => [event, properties?.['turn_id'], properties?.['request_id']])).toEqual([
+    ['turn_interrupted', 1, 'req-goal-fail'],
+    ['turn_ended', 1, 'req-goal-fail'],
+  ]);
 });

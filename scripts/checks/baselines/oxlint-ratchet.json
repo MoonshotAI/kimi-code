@@ -604,7 +604,6 @@
     "packages/agent-core-v2/src/_base/di/testInstantiationService.ts": 8,
     "packages/agent-core-v2/src/_base/utils/canonical-args.ts": 1,
     "packages/agent-core-v2/src/agent/agentContext/agentSpace.ts": 2,
-    "packages/agent-core-v2/src/agent/loop/turnProjection.ts": 1,
     "packages/agent-core-v2/src/agent/undo/undoService.ts": 1,
     "packages/agent-core-v2/src/app/telemetry/telemetryService.ts": 1,
     "packages/agent-core-v2/src/features/compaction/fullCompactionService.ts": 1,

@@ -30,7 +30,6 @@ import {
   onCoreTurnLifecycle,
   type CoreTurnEndResult,
 } from '#/agent/loop/coreLoopEvent';
-import { TurnEnded } from '#/agent/loop/turnOps';
 import { PromptAborted } from '#/agent/prompt/promptEvents';
 import type { ToolCallRejection } from '@moonshot-ai/core/tool/types';
 import {
@@ -1353,14 +1352,15 @@ const goalEffects = fromCallback(({
         },
       ),
     );
-    disposables.push(
-      input.runtime.get(IEventDispatcher).onDidDispatch(TurnEnded, (ended) => {
-        handlers.turnEnded(ended.turnId, {
-          reason: ended.reason,
-          ...(ended.error === undefined ? {} : { error: ended.error }),
-        });
-      }),
-    );
+    disposables.push(loop.onDidCommitTurn((envelope) => {
+      if (envelope.agentId !== input.runtime.agent.agentId) return;
+      const ended = envelope.committed;
+      if (ended === undefined) return;
+      handlers.turnEnded(ended.turnId, {
+        reason: ended.reason,
+        ...(ended.error === undefined ? {} : { error: ended.error }),
+      });
+    }));
     disposables.push(bus.subscribe(CoreLoopEvent, (envelope) => {
       const event = envelope.event;
       if (event.type === 'turn.started') {

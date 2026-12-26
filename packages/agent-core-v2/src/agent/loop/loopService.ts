@@ -174,6 +174,8 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private readonly queuedSteers = new Map<string, QueuedSteerState>();
   private readonly queuedSteersEmitter = this._register(new Emitter<void>());
   readonly onDidChangeQueuedSteers = this.queuedSteersEmitter.event;
+  private readonly committedTurnEmitter = this._register(new Emitter<CoreLoopEvent>());
+  readonly onDidCommitTurn = this.committedTurnEmitter.event;
   private taskReconciliation: Promise<void> | undefined;
   readonly loop: Loop;
   private startupGate: LoopGate | undefined;
@@ -253,16 +255,12 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       if (REQUEST_CONFIG_SECTIONS.has(domain)) this.syncRequester();
     }));
     this._register(this.providerCatalog.onChanged(() => this.syncRequester()));
-    this.journal = new LoopJournal(wire, scopeContext.agentId, dispatcher, { events: eventBus, attribution });
-    this._register(this.journal);
-    const snapshot = this.journal.snapshot();
     this.prompts = new AgentPromptProjection(
       dispatcher,
       scopeContext.agentId,
       (includeCurrent) => this.snapshot().queue.length + (includeCurrent ? 1 : 0),
     );
     this.turns = new AgentTurnProjection({
-      commitTurnEnded: (commit) => this.journal.commitTurnEnded(commit),
       dispatcher,
       scopeContext,
       telemetry,
@@ -271,6 +269,13 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       prompts: this.prompts,
       recordStreamPart: (turnId, step, block) => this.journal.recordStreamPart(turnId, step, block),
     });
+    this.journal = new LoopJournal(wire, scopeContext.agentId, dispatcher, {
+      events: eventBus,
+      attribution,
+      resultOf: (turnId) => this.turns.resultOf(turnId),
+      didCommitTurn: (envelope) => this.committedTurnEmitter.fire(envelope),
+    });
+    const snapshot = this.journal.snapshot();
     this.loopHooks.addLoopHook(createMaxStepsHook(
       () => this.config.get<LoopControl>(LOOP_CONTROL_SECTION)?.maxStepsPerTurn,
       (event) => this.loop.state.turn?.bypassMaxSteps === true && event.step === 1,
@@ -352,14 +357,15 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     loop.policy.addResolver(createBashToolSchemaResolver());
     this.startupGate = loop.acquireGate();
     loop.subscribe((event) => {
-      if (event.type !== 'turn.ended' || !this.turns.commitsTurnEnded(event)) {
-        this.publishCoreEvent(event);
-      }
+      if (event.type !== 'turn.ended') this.publishCoreEvent(event);
       this.notifications.project(event);
-      this.turns.project(event, loop);
       this.projectTaskEvent(event);
-      this.journal.append(event);
-      this.prompts.project(event);
+    });
+    this.turns.subscribe(loop);
+    this.journal.subscribe(loop);
+    this.turns.subscribeSettlement(loop);
+    this.prompts.subscribe(loop);
+    loop.subscribe((event) => {
       if ((event.type === 'tool.async_ended' || (event.type === 'tool.ended' && !event.detached)) && event.taskId !== undefined) {
         this.toolExecutor.release(event.taskId);
         this.acpTurnRunner?.release(event.taskId);
@@ -874,7 +880,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         this.loop.flushReminders();
         await this.loop.close();
         await this.acpTurnRunner?.closeAll().catch(() => undefined);
-        await this.turns.drain();
         await this.journal.settled();
         await this.wire.flush();
       }
@@ -927,9 +932,9 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return closing;
   }
 
-  private publishCoreEvent(enriched: LoopEmitted): void {
+  private publishCoreEvent(event: LoopEmitted): void {
     if (!this.sessionBus.isAgentActive(this.scopeContext.agentContext)) return;
-    this.eventBus.publish(new CoreLoopEvent({ agentId: this.scopeContext.agentId, event: enriched }));
+    this.eventBus.publish(new CoreLoopEvent({ agentId: this.scopeContext.agentId, event }));
   }
 
   submit(input: UserMessage): LoopSubmitResult {
@@ -1356,7 +1361,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       await Promise.all(barriers.map((barrier) => barrier.settled()));
       await this.loop.waitForIdle();
     }
-    await this.turns.drain();
     await this.dispatcher.flush();
     await this.wire.flush();
     return this.turns.lastResult;

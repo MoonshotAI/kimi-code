@@ -1427,6 +1427,7 @@ function liveSessionHandle(options: {
           noteModel: () => {},
           modelStep: () => undefined,
           finishModelSteps: () => undefined,
+          finishTurn: (_agentId, _turnId, requestId) => ({ requestId }),
         } satisfies ISessionRequestAttributionService,
       ],
     ]),

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { freeze } from 'immer';
 
-import type { IDisposable } from '#/_base/di/lifecycle';
+import { toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import type { KimiErrorPayload } from '#/_base/errors/serialize';
 import { toKimiErrorPayload } from '#/errors';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
@@ -33,11 +33,18 @@ import {
 import type { AssistantMessage, Message, ToolDescription, UserMessage } from '@moonshot-ai/core/llm/message';
 import { toPublicUsage } from '@moonshot-ai/core/llm/usage';
 
-import { CoreLoopEvent, isTurnStartingBlocked, turnOutcomeReason, turnStartingBlockedError } from './coreLoopEvent';
+import { CoreLoopEvent } from './coreLoopEvent';
+import {
+  isTurnStartingBlocked,
+  turnOutcomeReason,
+  turnResultFromCoreEnded,
+  turnStartingBlockedError,
+} from './turnOutcome';
 import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from './history';
 import type { TurnResult } from './loop';
-import { ToolsSettled, TurnCancel, TurnEnded, TurnPrompt, turnInterruptReason, type TurnReplyModel } from './turnOps';
+import { ToolsSettled, TurnCancel, TurnEnded, turnEndedPayloadFromCore, TurnPrompt } from './turnOps';
 import type {
+  Loop,
   LoopEmitted,
   LoopInput,
   RemindMessage,
@@ -54,14 +61,8 @@ export interface LoopJournalSnapshot {
 export interface LoopJournalCommitOptions {
   readonly events: IEventBus;
   readonly attribution: ISessionRequestAttributionService;
-}
-
-export interface TurnEndedCommit {
-  readonly event: Extract<LoopEmitted, { type: 'turn.ended' }>;
-  readonly result: TurnResult;
-  readonly durationMs: number;
-  readonly requestId: string | undefined;
-  readonly replyModel?: { readonly requestId?: string; readonly model: TurnReplyModel };
+  readonly resultOf?: (turnId: number) => TurnResult | undefined;
+  readonly didCommitTurn?: (envelope: CoreLoopEvent) => void;
 }
 
 interface PendingTurn {
@@ -275,13 +276,11 @@ function callIndexOf(entry: AssistantMessage, toolCallId: string): { callIndex?:
   return callIndex < 0 ? {} : { callIndex };
 }
 
-export class LoopJournal implements IDisposable {
+export class LoopJournal {
   private readonly normal: UserMessage[] = [];
   private readonly notify: UserMessage[] = [];
   private readonly steps = new Map<string, StepJournal>();
   private readonly toolCallUuids = new Map<string, string>();
-  private readonly turnEndedEvents = new Map<number, Extract<LoopEmitted, { type: 'turn.ended' }>>();
-  private readonly commitSubscription: IDisposable | undefined;
   private turn: PendingTurn | undefined;
   private requestingStep: { readonly turnId: number; readonly step: number } | undefined;
   private settledToolsJson: string | undefined;
@@ -291,57 +290,7 @@ export class LoopJournal implements IDisposable {
     private readonly agentId: string,
     private readonly dispatcher?: IEventDispatcher,
     private readonly commit?: LoopJournalCommitOptions,
-  ) {
-    if (dispatcher === undefined || commit === undefined) return;
-    this.commitSubscription = dispatcher.onDidCommit(TurnEnded, (committed) => {
-      const event = this.turnEndedEvents.get(committed.turnId);
-      if (event === undefined) return;
-      this.turnEndedEvents.delete(committed.turnId);
-      commit.events.publish(new CoreLoopEvent({ agentId: this.agentId, event, committed }));
-    });
-  }
-
-  dispose(): void {
-    this.commitSubscription?.dispose();
-    this.turnEndedEvents.clear();
-  }
-
-  commitTurnEnded({ event, result, durationMs, requestId, replyModel }: TurnEndedCommit): Promise<void> {
-    if (!isTurnStartingBlocked(event.outcome)) this.writeTurnPrompt();
-    const promptIds = this.unrecordedPromptIds(event);
-    this.turn = undefined;
-    const dispatcher = this.dispatcher;
-    if (dispatcher === undefined) {
-      this.writeStandaloneTurnEnded(event, promptIds);
-      return Promise.resolve();
-    }
-    const modelSteps = this.commit?.attribution.finishModelSteps(this.agentId, event.turnId);
-    this.turnEndedEvents.set(event.turnId, event);
-    let dispatched: Promise<void>;
-    try {
-      dispatched = dispatcher.dispatch(new TurnEnded({
-        agentId: this.agentId,
-        turnId: event.turnId,
-        reason: result.type,
-        error: result.type === 'failed' || result.type === 'blocked' ? toKimiErrorPayload(result.error) : undefined,
-        durationMs,
-        interruptReason: result.type === 'completed' ? undefined : turnInterruptReason(result),
-        stopReason: result.type === 'completed' ? result.stopReason : undefined,
-        requestId,
-        replyModel: modelSteps !== undefined && replyModel?.requestId === requestId ? replyModel?.model : undefined,
-        modelSteps,
-        continuation: event.continuation,
-        ...(promptIds === undefined ? {} : { promptIds }),
-      }));
-    } catch (error) {
-      this.turnEndedEvents.delete(event.turnId);
-      throw error;
-    }
-    void dispatched.catch(() => {
-      this.turnEndedEvents.delete(event.turnId);
-    });
-    return dispatched;
-  }
+  ) {}
 
   settleTools(tools: readonly ToolDescription[]): void {
     const normalized = tools.map((tool) => ({
@@ -373,7 +322,13 @@ export class LoopJournal implements IDisposable {
     }
   }
 
-  append(event: LoopEmitted): void {
+  subscribe(loop: Loop): IDisposable {
+    return toDisposable(loop.subscribe((event) => {
+      this.append(event);
+    }));
+  }
+
+  private append(event: LoopEmitted): void {
     switch (event.type) {
       case 'prompt.submitted':
         this.normal.push(event.message);
@@ -523,14 +478,9 @@ export class LoopJournal implements IDisposable {
         });
         return;
       }
-      case 'turn.ended': {
-        if (!isTurnStartingBlocked(event.outcome)) this.writeTurnPrompt();
-        const promptIds = this.unrecordedPromptIds(event);
-        this.turn = undefined;
-        if (this.dispatcher !== undefined) return;
-        this.writeStandaloneTurnEnded(event, promptIds);
+      case 'turn.ended':
+        this.appendTurnEnded(event);
         return;
-      }
       case 'context.settled':
         this.settleContext(event.messages, event.reason);
         return;
@@ -551,6 +501,34 @@ export class LoopJournal implements IDisposable {
 
   settled(): Promise<void> {
     return this.wire.settled();
+  }
+
+  private appendTurnEnded(event: Extract<LoopEmitted, { type: 'turn.ended' }>): void {
+    if (!isTurnStartingBlocked(event.outcome)) this.writeTurnPrompt();
+    const promptIds = this.unrecordedPromptIds(event);
+    this.turn = undefined;
+    const dispatcher = this.dispatcher;
+    const commit = this.commit;
+    if (dispatcher === undefined) {
+      this.writeStandaloneTurnEnded(event, promptIds);
+      return;
+    }
+    if (commit === undefined) return;
+    const liveResult = commit.resultOf?.(event.turnId);
+    if (liveResult === undefined && !isTurnStartingBlocked(event.outcome)) {
+      commit.events.publish(new CoreLoopEvent({ agentId: this.agentId, event }));
+      return;
+    }
+    const result = liveResult ?? turnResultFromCoreEnded(event);
+    const requestId = result.type === 'cancelled' ? undefined : event.requestId;
+    const { replyModel, modelSteps } = commit.attribution.finishTurn(this.agentId, event.turnId, requestId);
+    const payload = turnEndedPayloadFromCore(this.agentId, event, result, { replyModel, modelSteps, promptIds });
+    const committed = new TurnEnded(payload);
+    this.wire.appendRecord(committed.serialize(), TurnEnded.dehydrate);
+    dispatcher.fold(committed);
+    const envelope = new CoreLoopEvent({ agentId: this.agentId, event, committed });
+    commit.events.publish(envelope);
+    commit.didCommitTurn?.(envelope);
   }
 
   private appendMessage(event: Extract<LoopEmitted, { type: 'message.appended' }>): void {

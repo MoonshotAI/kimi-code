@@ -16,7 +16,8 @@ import { USER_PROMPT_ORIGIN, type PromptOrigin } from '#/agent/contextMemory/typ
 import type { IEventBus } from '#/app/event/eventBus';
 import { ErrorCodes, Error2, fromErrorPayload, isCodedError, isError2, toKimiErrorPayload } from '#/errors';
 
-import { CoreLoopEvent, coreTurnStart, isTurnStartingBlocked, turnOutcomeReason, turnStartingBlockedError } from './coreLoopEvent';
+import { CoreLoopEvent, coreTurnStart } from './coreLoopEvent';
+import { isTurnStartingBlocked, turnOutcomeReason, turnStartingBlockedError } from './turnOutcome';
 import { isMaxStepsExceededError, type LoopSnapshot } from './loop';
 import {
   turnPromptAttachments,
