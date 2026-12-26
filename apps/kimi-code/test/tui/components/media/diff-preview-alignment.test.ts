@@ -1,8 +1,29 @@
 import { describe, expect, it } from 'vitest';
 
+import { buildDeletionTable } from '#/tui/components/media/diff-alignment';
 import { computeDiffLines } from '#/tui/components/media/diff-preview';
 
 describe('edit preview alignment', () => {
+  it('stays below 64 comparisons per line for an insertion at the top and deletion at the end', () => {
+    const size = 500;
+    let comparisons = 0;
+    const shouldDelete = buildDeletionTable(size, size, (i, j) => {
+      comparisons++;
+      return i + 1 === j;
+    });
+    expect(shouldDelete(size, size)).toBe(true);
+    expect(comparisons).toBeLessThan(size * 64);
+  });
+
+  it('keeps all deletions before additions when every line changes', () => {
+    expect(computeDiffLines('A\nB', 'C\nD')).toEqual([
+      { kind: 'delete', lineNum: 1, code: 'A' },
+      { kind: 'delete', lineNum: 2, code: 'B' },
+      { kind: 'add', lineNum: 1, code: 'C' },
+      { kind: 'add', lineNum: 2, code: 'D' },
+    ]);
+  });
+
   it('matches the last copy of a repeated line and preserves the original line numbers', () => {
     expect(computeDiffLines('A\nA\nB', 'A\nB', 11, 107)).toEqual([
       { kind: 'delete', lineNum: 11, code: 'A' },

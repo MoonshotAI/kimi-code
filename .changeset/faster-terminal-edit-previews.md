@@ -2,4 +2,4 @@
 "@moonshot-ai/kimi-code": patch
 ---
 
-Show large edit previews faster in the terminal.
+Speed up terminal previews of long edits with few changed lines.
