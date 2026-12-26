@@ -119,23 +119,29 @@ function holdSignals(record: RunRecord): string[] | undefined {
   if (![waitStartedMs, timedOutMs, teardownStartedMs, observedMs].every(Number.isFinite) ||
       waitStartedMs > timedOutMs || timedOutMs > teardownStartedMs || teardownStartedMs > observedMs) return undefined;
   const signals = [`等待 ${timedOutMs - waitStartedMs} 毫秒`];
-  if (beforeUnit !== undefined) signals.push(`预定在输出 ${beforeUnit} 个单元后暂停`);
+  if (beforeUnit !== undefined) {
+    if (!Number.isSafeInteger(beforeUnit) || beforeUnit < 0) return undefined;
+    signals.push(beforeUnit === 0 ? '预定在首个单元前暂停' : `预定在输出 ${beforeUnit} 个单元后暂停`);
+  }
   if (requestIndex === undefined) {
     return reachedMs === undefined ? [...signals, '截至记录时未见匹配的请求'] : undefined;
   }
   const request = record.model[requestIndex];
   if (!request || request.index !== requestIndex || !Number.isFinite(request.receivedMs) || request.receivedMs > observedMs) return undefined;
+  const { settledMs } = request;
+  if (settledMs !== null && (!Number.isFinite(settledMs) || settledMs < request.receivedMs || settledMs > observedMs)) return undefined;
   const delta = request.receivedMs - timedOutMs;
   const received = delta > 0 ? `超时后 ${delta} 毫秒收到` : delta < 0 ? '超时前已收到' : '超时同一毫秒收到';
   signals.push(`请求 #${requestIndex} 在${received}`);
   if (reachedMs === undefined) {
     signals.push('截至记录时未到达挂起点');
   } else {
-    if (!Number.isFinite(reachedMs) || reachedMs < timedOutMs || reachedMs < request.receivedMs || reachedMs > observedMs) return undefined;
-    signals.push(`超时后 ${reachedMs - timedOutMs} 毫秒到达挂起点`);
+    if (!Number.isFinite(reachedMs) || reachedMs < timedOutMs || reachedMs < request.receivedMs || reachedMs > (settledMs ?? observedMs)) return undefined;
+    signals.push(reachedMs === timedOutMs ? '与超时同一毫秒到达挂起点' : `超时后 ${reachedMs - timedOutMs} 毫秒到达挂起点`);
   }
-  if (request.state === 'aborted' && request.settledMs !== null) {
-    signals.push(request.settledMs >= teardownStartedMs ? '收尾期间中止' : '收尾前中止');
+  if (request.state === 'aborted' && settledMs !== null) {
+    if (settledMs === teardownStartedMs) signals.push('中止与开始收尾在同一毫秒，先后未确认');
+    else signals.push(settledMs > teardownStartedMs ? '收尾期间中止' : '收尾前中止');
   }
   return signals;
 }

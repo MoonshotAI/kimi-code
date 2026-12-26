@@ -404,3 +404,17 @@ test('does not infer a model timeout from the error text, an unrelated call or i
     expect(renderMarkdown(record)).not.toContain('等待模型挂起点超时');
   }
 });
+
+test('does not guess the order of an abort and teardown rounded to the same millisecond', () => {
+  const aborted = { ...DATA.requests[0]!, state: 'aborted' as const, settledAt: wait.teardownStartedAt - 0.35 };
+  const record = timedOutHold({ ...wait, requestIndex: 0 }, [aborted]);
+  expect(renderMarkdown(record)).toContain('中止与开始收尾在同一毫秒，先后未确认');
+  expect(renderMarkdown(record)).not.toContain('收尾期间中止');
+});
+
+test('requires the matching request and pause to fall within the observation window', () => {
+  const request = { ...DATA.requests[0]!, state: 'aborted' as const, settledAt: wait.observedAt + 1 };
+  const hold = { ...wait, requestIndex: 0 };
+  expect(renderMarkdown(timedOutHold(hold, [request]))).not.toContain('等待模型挂起点超时');
+  expect(renderMarkdown(timedOutHold({ ...hold, reachedAt: wait.timedOutAt + 1 }))).not.toContain('等待模型挂起点超时');
+});
