@@ -399,12 +399,12 @@ function lateArrival(late: Map<string, Late>, sample: PageSample): string | unde
   return found;
 }
 
-function lostSessions(before: SampledArea | undefined, after: SampledArea | undefined): string | undefined {
+function lostSessions(before: SampledArea | undefined, after: SampledArea | undefined, archived?: string): string | undefined {
   if (before === undefined || after === undefined || after.texts.length === 0) return undefined;
   const sessions = (area: SampledArea): Map<string, string> => new Map(area.texts.filter(({ slot }) => slot !== '').map(({ slot, text }) => [slot, text]));
   const old = sessions(before);
   const now = sessions(after);
-  const gone = [...old].filter(([slot]) => !now.has(slot)).map(([, text]) => text);
+  const gone = [...old].filter(([slot]) => !now.has(slot) && slot !== archived).map(([, text]) => text);
   return gone.length > 0 && now.size < old.size ? `the sidebar no longer lists ${listed(gone)}, and nobody had acted there` : undefined;
 }
 
@@ -412,7 +412,7 @@ function arrivedIn(sample: PageSample, { text, size, queued }: { readonly text: 
   return sample.rows.some((row) => row.kind === 'user' && row.content && row.text === text) || sample.size > size || sample.queued.length > queued;
 }
 
-export function pictureProblems(events: readonly PictureEvent[]): readonly PictureProblem[] {
+export function pictureProblems(events: readonly PictureEvent[], peerArchives?: WeakMap<PageSample, string>): readonly PictureProblem[] {
   const problems: PictureProblem[] = [];
   const recent: string[] = [];
   const open: { readonly frames: string[]; left: number }[] = [];
@@ -715,7 +715,11 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
       sidebarActs = actsOf(sample, 'sidebar');
       sidebarActedAt = sample.at;
     }
-    if (previous !== undefined && sample.at - sidebarActedAt > SETTLED_MS) report('lost', lostSessions(previous.areas.find(({ name }) => name === 'sidebar'), sample.areas.find(({ name }) => name === 'sidebar')));
+    if (previous !== undefined && sample.at - sidebarActedAt > SETTLED_MS) {
+      const before = previous.areas.find(({ name }) => name === 'sidebar');
+      const after = sample.areas.find(({ name }) => name === 'sidebar');
+      report('lost', lostSessions(before, after, peerArchives?.get(sample)));
+    }
     previous = sample;
     current.last = sample;
   }

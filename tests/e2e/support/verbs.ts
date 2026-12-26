@@ -1074,7 +1074,7 @@ export type ProductOn<S extends Surface> = { readonly [Name in Verb as [S] exten
 
 export type Product = ProductOn<InteractiveSurface>;
 
-export const SECOND_CLIENT_VERBS = [
+const SHARED_CLIENT_VERBS = [
   'send',
   'queue',
   'expectApproval',
@@ -1089,11 +1089,13 @@ export const SECOND_CLIENT_VERBS = [
   'restoreSession',
 ] as const satisfies readonly Verb[];
 
+export const SECOND_CLIENT_VERBS = [...SHARED_CLIENT_VERBS, 'archiveSession'] as const satisfies readonly Verb[];
+
 export type SecondClientVerb = (typeof SECOND_CLIENT_VERBS)[number];
 
 export type SecondClient = Pick<Actions, SecondClientVerb>;
 
-export const SECOND_TERMINAL_VERBS = [...SECOND_CLIENT_VERBS, 'exit', 'newSession', 'openSession', 'sendWhileInUse', 'retryStillInUse', 'takeOver'] as const satisfies readonly Verb[];
+export const SECOND_TERMINAL_VERBS = [...SHARED_CLIENT_VERBS, 'exit', 'newSession', 'openSession', 'sendWhileInUse', 'retryStillInUse', 'takeOver'] as const satisfies readonly Verb[];
 
 export type SecondTerminalVerb = (typeof SECOND_TERMINAL_VERBS)[number];
 

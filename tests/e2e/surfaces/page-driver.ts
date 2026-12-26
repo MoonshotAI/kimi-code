@@ -61,7 +61,7 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   private lastPage = 'The page never became ready.';
   private readonly signInAccount: KimiAccount | undefined;
   private readonly localHosts: ReadonlySet<string>;
-  private readonly picture: PageObserver | undefined;
+  protected readonly picture: PageObserver | undefined;
   private unfinishedSetup: (() => Promise<void>) | undefined;
 
   protected constructor(context: BrowserContext, root: string, name: string, launch: number, account: KimiAccount | undefined, localHosts = LOOPBACK_HOSTS, picture?: PageObserver) {

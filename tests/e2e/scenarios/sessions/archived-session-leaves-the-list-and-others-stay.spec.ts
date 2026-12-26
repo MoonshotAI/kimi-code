@@ -93,3 +93,35 @@ scenario(
     await product.expectSessions(['Alpha question', 'Beta question']);
   },
 );
+
+scenario(
+  'follows an archive from another tab without losing the current conversation',
+  { onlyOn: ['web'], reason: 'Only Web opens the same session in two tabs with separate sidebars.' },
+  async ({ product, secondClient, model }) => {
+    model.script(say('Beta original.'), say('Alpha original.'), say('Alpha continues.'));
+    await product.send('Beta question');
+    await product.expectReply('Beta original.');
+    await product.waitIdle();
+    await product.newSession();
+    await product.send('Alpha question');
+    await product.expectReply('Alpha original.');
+    await product.waitIdle();
+    await product.expectSessions(['Alpha question', 'Beta question']);
+
+    const other = await secondClient();
+    await other.archiveSession('Beta question');
+    await product.expectSessions(['Alpha question']);
+    await product.send('Follow up in Alpha');
+    await product.expectReply('Alpha continues.');
+    await product.waitIdle();
+    await product.expectSessions(['Alpha question']);
+    await other.expectReply('Alpha continues.');
+
+    const requests = model.requests('main');
+    expect(requests).toHaveLength(3);
+    const followUp = requests[2]!;
+    expect(followUp.userTextsSinceReply).toEqual(['Follow up in Alpha']);
+    expect(followUp.texts('assistant')).toContain('Alpha original.');
+    expect(followUp.texts('user')).not.toContain('Beta question');
+  },
+);

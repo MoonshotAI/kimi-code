@@ -4,6 +4,7 @@ import { basename, isAbsolute, join } from 'node:path';
 import { usingClipboard } from './clipboard';
 import { dropFile } from './drop-file';
 import { Notices, type NoticeWindows } from './notices';
+import type { PageObserver } from './page-observer';
 import { TIMEOUTS, until, WaitTimeoutError } from '@moonshot-ai/testkit/fixtures';
 import type { Locator, Page } from '@playwright/test';
 
@@ -3560,12 +3561,19 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.waitForRemoval(target);
   }
 
-  async archiveSession(title: string): Promise<void> {
+  async archiveSession(title: string, picture?: PageObserver): Promise<void> {
     const target = await this.closedSession('archiveSession()', title);
     const menu = await this.sessionMenu('archiveSession()', target.id);
+    const original = this.originalTab;
+    if (original) await original.checkSessionTarget('archiveSession()', target);
     await this.checkSessionTarget('archiveSession()', target);
-    await this.press('archiveSession()', 'Archive', menu.getByRole('menuitem', { name: 'Archive', exact: true }));
-    await this.waitForRemoval(target);
+    const archive = async (): Promise<void> => {
+      await this.press('archiveSession()', 'Archive', menu.getByRole('menuitem', { name: 'Archive', exact: true }));
+      await this.waitForRemoval(target);
+      if (original) await original.waitForRemoval(target);
+    };
+    if (original && picture) await picture.archiveFrom(this.page, original.page, target.id, archive);
+    else await archive();
   }
 
   async undoArchive(): Promise<void> {

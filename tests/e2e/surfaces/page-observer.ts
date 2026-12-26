@@ -1,13 +1,15 @@
-import type { BrowserContext, Page } from '@playwright/test';
+import { TIMEOUTS, until } from '@moonshot-ai/testkit/fixtures';
+import type { BrowserContext, Frame, Page, Request } from '@playwright/test';
 
 import { describeFrame, pictureProblems, type PictureEvent, type Withdrawal } from './page-rules';
-import { completeSample, samplePage, type PageReport, type SampledText } from './page-sampler';
+import { completeSample, samplePage, type PageReport, type PageSample, type SampledText } from './page-sampler';
 import { DRIVER_SCROLL } from './reach';
 
 const REPORT = '__e2ePageSample';
 const FRAMES_KEPT = 400;
 
 export class PageObserver {
+  private readonly peerArchives = new WeakMap<PageSample, string>();
   private readonly pages = new Map<Page, PictureEvent[]>();
   private readonly texts = new Map<Page, Map<string, readonly SampledText[]>>();
 
@@ -26,9 +28,49 @@ export class PageObserver {
     this.eventsOf(page).push({ withdrawn });
   }
 
+  async archiveFrom(source: Page, original: Page, id: string, archive: () => Promise<void>): Promise<void> {
+    if (source === original || source.context() !== original.context() || new URL(source.url()).origin !== new URL(original.url()).origin) {
+      throw new Error('Archiving from another tab requires two tabs of the same Web app.');
+    }
+    const events = this.eventsOf(original);
+    const address = new URL(`/api/v1/sessions/${encodeURIComponent(id)}:archive`, source.url());
+    let navigated = false;
+    const moved = (frame: Frame) => {
+      if (frame === original.mainFrame() || frame === source.mainFrame()) navigated = true;
+    };
+    const requests: { request: Request; start: number }[] = [];
+    const capture = (request: Request) => {
+      if (request.method() === 'POST' && request.url() === address.href && request.frame() === source.mainFrame()) {
+        requests.push({ request, start: events.length });
+      }
+    };
+    source.on('request', capture);
+    for (const tab of [source, original]) tab.on('framenavigated', moved);
+    try {
+      await archive();
+      const sent = requests[0];
+      if (!sent || !(await sent.request.response())?.ok()) {
+        throw new Error('Expected a successful archive request for the session selected in the second tab.');
+      }
+
+      const frame = await until('the archived session to leave the original sidebar', () =>
+        events.slice(sent.start).find((event): event is PageSample => {
+          if ('withdrawn' in event || !event.settled || event.covered) return false;
+          const sidebar = event.areas.find(area => area.name === 'sidebar');
+          return !!sidebar && sidebar.texts.length > 0 && !sidebar.texts.some(text => text.slot === id);
+        }), { timeoutMs: TIMEOUTS.wait });
+      if (navigated) throw new Error('A tab navigated during archiveSession().');
+      if (requests.length !== 1) throw new Error('The archive request was repeated during archiveSession().');
+      this.peerArchives.set(frame, id);
+    } finally {
+      source.off('request', capture);
+      for (const tab of [source, original]) tab.off('framenavigated', moved);
+    }
+  }
+
   problems(): readonly string[] {
     return [...this.pages.values()]
-      .flatMap((events) => pictureProblems(events))
+      .flatMap((events) => pictureProblems(events, this.peerArchives))
       .map(({ rule, at, path, detail, frames }) => [`The picture went wrong (${rule}) at ${path}, ${at} ms after the page opened: ${detail}. The frames up to it:`, ...frames.map((frame) => `  ${frame}`)].join('\n'));
   }
 

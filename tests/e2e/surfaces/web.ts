@@ -324,7 +324,7 @@ class WebDriver extends PageDriver {
     const address = this.shownAddress();
     const original = this.window();
     const size = await original.conversationSize();
-    return SecondTab.open(await this.context.newPage(), address, this.home.workspace, size, original);
+    return SecondTab.open(await this.context.newPage(), address, this.home.workspace, size, original, this.picture);
   }
 
   private async prepare(address: string): Promise<void> {
