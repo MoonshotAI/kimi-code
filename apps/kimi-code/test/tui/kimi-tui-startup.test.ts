@@ -4708,6 +4708,7 @@ describe('KimiTUI startup', () => {
       const driver = makeDriver(harness, { ...makeStartupInput({}, { tuiMode: 'fullscreen' }), ...input }) as unknown as MigrateExitDriver & {
         mountEditorReplacement(panel: Component): void;
         sendNormalUserInput(text: string): Promise<void>;
+        sendInlineSkillUserInput(text: string): Promise<void>;
       };
       expect(driver.state.terminal).toBe(early.terminal);
       driver.onExit = vi.fn(async () => {});
@@ -4732,7 +4733,7 @@ describe('KimiTUI startup', () => {
     it.each(EARLY_KEYS)('do not answer the workspace trust prompt with %j, and the prompt works after a pause', async (key) => {
       const trustWorkspace = vi.fn(async () => {});
       const { stdio, driver, mountSpy } = earlyStartup({ getWorkspaceTrustInfo: vi.fn(untrusted), trustWorkspace });
-      stdio.type(`a${key}`);
+      stdio.type(`${key}a`);
       const started = driver.start();
       stdio.type(key);
       await vi.waitFor(() => {
@@ -4757,7 +4758,7 @@ describe('KimiTUI startup', () => {
 
     it.each(EARLY_KEYS)('do not answer the migration screen with %j', async (key) => {
       const { stdio, driver, mountSpy } = earlyStartup({}, { migrationPlan: MIGRATION_PLAN });
-      stdio.type(`a${key}`);
+      stdio.type(`${key}a`);
       const started = driver.start();
       stdio.type(key);
       await vi.waitFor(() => {
@@ -4791,6 +4792,73 @@ describe('KimiTUI startup', () => {
         expect(send.mock.calls.map(([text]) => text)).toEqual(['first']);
       });
       expect(driver.state.editor.getText()).toBe('second!');
+    });
+
+    it('run a skill command whose list is still loading', async () => {
+      const skills = Promise.withResolvers<unknown[]>();
+      const { stdio, driver } = earlyStartup({ listWorkspaceSkills: vi.fn(() => skills.promise) });
+      const send = vi.spyOn(driver, 'sendNormalUserInput').mockResolvedValue();
+      const runSkill = vi.spyOn(driver, 'sendInlineSkillUserInput').mockResolvedValue();
+      vi.useFakeTimers({ toFake: ['Date'] });
+      stdio.type('/skill:x');
+      vi.advanceTimersByTime(150);
+      stdio.type('\r');
+      vi.useRealTimers();
+      await driver.start();
+      stdio.type('later');
+      expect(driver.state.editor.getText()).toBe('');
+      skills.resolve([{ name: 'x', description: 'Test skill', path: '/skills/x/SKILL.md', source: 'user', type: 'prompt' }]);
+      await vi.waitFor(() => {
+        expect(driver.state.editor.getText()).toBe('later');
+      });
+      await vi.waitFor(() => {
+        expect(runSkill).toHaveBeenCalledOnce();
+      });
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it('are not sent behind a dialog that an earlier key opened', async () => {
+      const { stdio, driver, mountSpy } = earlyStartup({});
+      const send = vi.spyOn(driver, 'sendNormalUserInput').mockResolvedValue();
+      stdio.type('/help');
+      stdio.type('\r');
+      stdio.type('text');
+      stdio.type('\r');
+      useFakeWaits();
+      await driver.start();
+      await vi.advanceTimersByTimeAsync(QUIET_MS * 2);
+      expect(mountSpy).toHaveBeenCalledOnce();
+      expect(send).not.toHaveBeenCalled();
+      expect(driver.state.editor.getText()).toBe('text');
+    });
+
+    it('shut the interface down normally when Ctrl-C is pressed twice while it starts', async () => {
+      const checked = Promise.withResolvers<{ trusted: boolean }>();
+      const { stdio, driver } = earlyStartup({ getWorkspaceTrustInfo: vi.fn(() => checked.promise) });
+      const exit = vi.spyOn(process, 'exit').mockImplementation((() => {}) as unknown as typeof process.exit);
+      onTestFinished(() => {
+        exit.mockRestore();
+      });
+      const started = driver.start();
+      stdio.type('\u0003');
+      stdio.type('\u0003');
+      await vi.waitFor(() => {
+        expect(driver.onExit).toHaveBeenCalledOnce();
+      });
+      expect(exit).not.toHaveBeenCalled();
+      expect(stdio.isRaw()).toBe(false);
+      checked.resolve({ trusted: true });
+      await started;
+      expect(stdio.isRaw()).toBe(false);
+    });
+
+    it('remember that the window lost the focus while the program loaded', async () => {
+      const { stdio, driver } = earlyStartup({});
+      stdio.type('\u001B[O');
+      await driver.start();
+      expect(driver.state.terminalState.focused).toBe(false);
+      stdio.type('\u001B[I');
+      expect(driver.state.terminalState.focused).toBe(true);
     });
 
     it('are typed into the input box, without sending, after the workspace is trusted', async () => {

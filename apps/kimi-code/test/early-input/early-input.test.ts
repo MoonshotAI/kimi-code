@@ -21,8 +21,8 @@ vi.mock('#/utils/flow-control', () => ({ disableFlowControl: () => undefined }))
 const PASTE_START = '\u001B[200~';
 const PASTE_END = '\u001B[201~';
 
-function showEarly(detectTheme = false): EarlyInput {
-  const early = new EarlyInput({ detectTheme, disablePasteBurst: false });
+function showEarly(detectTheme = false, disablePasteBurst = false): EarlyInput {
+  const early = new EarlyInput({ detectTheme, disablePasteBurst });
   setEarlyInput(early);
   onTestFinished(() => {
     early.withdraw();
@@ -57,7 +57,7 @@ function realEditor(early: EarlyInput) {
   return { editor, submitted };
 }
 
-const canSubmit = { canSubmit: true, disablePasteBurst: false };
+const canSubmit = { canSubmit: () => true, disablePasteBurst: false };
 
 describe('the box shown before the interface has loaded', () => {
   it('stands where the real input box stands and looks the same', async () => {
@@ -269,7 +269,7 @@ describe('keys pressed before the interface has loaded', () => {
     onTestFinished(() => {
       vi.useRealTimers();
     });
-    early.replay(editor, { canSubmit: false, disablePasteBurst: false });
+    early.replay(editor, { canSubmit: () => false, disablePasteBurst: false });
     stdio.type('\r');
     vi.advanceTimersByTime(QUIET_MS * 2);
     expect(submitted).toEqual([]);
@@ -277,7 +277,93 @@ describe('keys pressed before the interface has loaded', () => {
   });
 });
 
+describe('text that arrives in unusual forms before the interface has loaded', () => {
+  it('is not sent when a terminal pastes lines without marking them as a paste', async () => {
+    const stdio = useFakeStdio();
+    const early = showEarly();
+    stdio.type('first long line\rsecond long line\r');
+    await stdio.rowsShowing('second long line');
+    const { editor, submitted } = realEditor(early);
+    early.replay(editor, canSubmit);
+    expect(submitted).toEqual([]);
+    expect(editor.getText()).toBe('first long line\nsecond long line\n');
+  });
+
+  it('is sent line by line when the user turned that check off', () => {
+    const stdio = useFakeStdio();
+    const early = showEarly(false, true);
+    stdio.type('first long line\rsecond long line\r');
+    const { editor, submitted } = realEditor(early);
+    early.replay(editor, { canSubmit: () => true, disablePasteBurst: true });
+    expect(submitted).toEqual(['first long line', 'second long line']);
+  });
+
+  it.each([
+    ['\u001B[27;2;72~i', 'Hi'],
+    ['\u001B[72;2ui', 'Hi'],
+    ['a\u001B[32;2ub', 'a b'],
+    ['\u001B[57400u', '1'],
+  ])('is shown and kept through a prompt: %j', async (sent, text) => {
+    const stdio = useFakeStdio();
+    const early = showEarly();
+    stdio.type(sent);
+    await stdio.rowsShowing(`> ${text}`);
+    const { editor } = realEditor(early);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setImmediate', 'clearImmediate'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    early.replay(editor, { canSubmit: () => false, disablePasteBurst: false });
+    vi.advanceTimersByTime(QUIET_MS * 2);
+    expect(editor.getText()).toBe(text);
+  });
+
+  it('keeps line breaks typed with Shift-Enter through a prompt', () => {
+    const stdio = useFakeStdio();
+    const early = showEarly();
+    stdio.type('one\u001B[13;2utwo');
+    const { editor } = realEditor(early);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setImmediate', 'clearImmediate'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    early.replay(editor, { canSubmit: () => false, disablePasteBurst: false });
+    vi.advanceTimersByTime(QUIET_MS * 2);
+    expect(editor.getText()).toBe('one\ntwo');
+  });
+});
+
 describe('Ctrl-C and Ctrl-D before the interface has loaded', () => {
+  it.each(['\r', '\t', '\u001B[A', '\u001B[27u'])('leaves after %j was pressed, without sending anything', async (key) => {
+    const stdio = useFakeStdio();
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => {}) as unknown as typeof process.exit);
+    onTestFinished(() => {
+      exit.mockRestore();
+    });
+    const early = showEarly();
+    stdio.type('hello');
+    stdio.type(key);
+    stdio.type('\u0003');
+    await stdio.rowsShowing(CTRL_C_HINT);
+    expect(early.mayNeedCommands).toBe(false);
+    stdio.type('\u0003');
+    expect(exit).toHaveBeenCalledWith(0);
+  });
+
+  it('reaches the interface that has taken over but does not take other keys yet', () => {
+    const stdio = useFakeStdio();
+    const early = showEarly();
+    stdio.type('hello');
+    stdio.type('\r');
+    const { editor, submitted } = realEditor(early);
+    const interrupted = vi.fn();
+    editor.onCtrlC = interrupted;
+    stdio.type('\u0003');
+    expect(interrupted).toHaveBeenCalledOnce();
+    early.replay(editor, canSubmit);
+    expect(submitted).toEqual([]);
+  });
+
   it.each([
     ['\u0003', CTRL_C_HINT],
     ['\u0004', CTRL_D_HINT],
@@ -448,6 +534,34 @@ describe('prompts shown during startup', () => {
     expect(answered).not.toHaveBeenCalled();
     expect(stdio.output()).not.toContain('❯ Skip for this run');
 
+    vi.advanceTimersByTime(QUIET_MS * 2);
+    stdio.type('\r');
+    await expect(answer).resolves.toBe('install');
+  });
+
+  it('of a required upgrade do not take the rest of a paste that was still arriving', async () => {
+    const stdio = useFakeStdio();
+    showEarly();
+    stdio.type(`${PASTE_START}one\r`);
+    const answered = vi.fn();
+    const answer = promptForForcedUpgradeChoice({
+      currentVersion: '1.0.0',
+      minimumVersion: '2.0.0',
+      targetVersion: '2.0.0',
+      canInstall: true,
+      skipAvailableAt: 0,
+    });
+    void answer.then(answered);
+    await stdio.rowsShowing('❯ Install update now');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setImmediate', 'clearImmediate'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const pressed = once(process.stdin, 'keypress');
+    stdio.type(`two\rthree${PASTE_END}`);
+    await pressed;
+    await Promise.resolve();
+    expect(answered).not.toHaveBeenCalled();
     vi.advanceTimersByTime(QUIET_MS * 2);
     stdio.type('\r');
     await expect(answer).resolves.toBe('install');

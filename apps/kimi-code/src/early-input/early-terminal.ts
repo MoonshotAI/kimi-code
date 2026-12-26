@@ -1,6 +1,10 @@
 import { ProcessTerminal } from '@moonshot-ai/pi-tui';
 
+import { TERMINAL_FOCUS_IN, TERMINAL_FOCUS_OUT } from '#/tui/constant/terminal';
+
 const MOUSE_REPORT = /^\u001B\[[<M]/u;
+const PASTE_START = '\u001B[200~';
+const PASTE_END = '\u001B[201~';
 const TERMINAL_REPORT = /^\u001B(?:[\]P_^].|\[\?|\[[IO]$|\[[0-9;]*[Rtcn]$)/u;
 
 export class EarlyTerminal extends ProcessTerminal {
@@ -10,6 +14,8 @@ export class EarlyTerminal extends ProcessTerminal {
   onKeyboardProtocol: ((kittyActive: boolean) => void) | undefined;
 
   private lastInput = '';
+  private pasteArriving = false;
+  private focusLost = false;
   private deliverTo: ((data: string) => void) | undefined;
   private resized: (() => void) | undefined;
   private running = false;
@@ -17,7 +23,7 @@ export class EarlyTerminal extends ProcessTerminal {
   private writing = false;
 
   get hasUnfinishedKey(): boolean {
-    return this.lastInput.endsWith('\u001B');
+    return this.pasteArriving || this.lastInput.endsWith('\u001B');
   }
 
   get isWriting(): boolean {
@@ -74,8 +80,17 @@ export class EarlyTerminal extends ProcessTerminal {
     this.deliverTo?.(data);
   }
 
+  repeatFocusLoss(): void {
+    if (this.focusLost) this.deliver(TERMINAL_FOCUS_OUT);
+  }
+
   private readonly noteInput = (data: string | Buffer): void => {
-    this.lastInput = data.toString();
+    const text = data.toString();
+    const joined = this.lastInput.slice(1 - PASTE_START.length) + text;
+    const started = joined.lastIndexOf(PASTE_START);
+    const ended = joined.lastIndexOf(PASTE_END);
+    if (started !== ended) this.pasteArriving = started > ended;
+    this.lastInput = joined;
   };
 
   private receive(data: string): void {
@@ -85,6 +100,7 @@ export class EarlyTerminal extends ProcessTerminal {
       return;
     }
     if (TERMINAL_REPORT.test(data)) {
+      if (data === TERMINAL_FOCUS_IN || data === TERMINAL_FOCUS_OUT) this.focusLost = data === TERMINAL_FOCUS_OUT;
       this.onReport?.(data);
       this.deliver(data);
       return;

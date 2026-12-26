@@ -22,6 +22,7 @@ export const TOWER_TEARDOWN_PROMPT =
   'Tear down the tower: call tower.teardown() via TowerExec and report what it did. It refuses to destroy dirty worktrees unless forced.';
 export const MAX_AUTO_TITLE_ATTEMPTS = 3;
 export const DOUBLE_ESC_WINDOW_MS = 600;
+export const EARLY_COMMANDS_TIMEOUT_MS = 2000;
 
 export const SESSION_LIST_PAGE_SIZE = 50;
 export const UNDO_LIMIT_STATUS_TURN_ID = 'undo-limit-status';

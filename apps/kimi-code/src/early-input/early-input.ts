@@ -37,13 +37,18 @@ export interface EarlyInputOptions {
   readonly disablePasteBurst: boolean;
 }
 
+export interface ReplayOptions {
+  readonly canSubmit: () => boolean;
+  readonly disablePasteBurst: boolean;
+}
+
 export interface ReplayTarget {
   typeKey(data: string): void;
   setDisablePasteBurst(disabled: boolean): void;
 }
 
 class EarlyEditor extends Editor {
-  constructor(tui: TUI, disablePasteBurst: boolean) {
+  constructor(tui: TUI) {
     const paint = (text: string): string => text;
     super(
       tui,
@@ -51,7 +56,7 @@ class EarlyEditor extends Editor {
         borderColor: paint,
         selectList: { selectedPrefix: paint, selectedText: paint, description: paint, scrollInfo: paint, noMatch: paint },
       },
-      { paddingX: PROMPT_PADDING_X, disablePasteBurst },
+      { paddingX: PROMPT_PADDING_X },
     );
   }
 
@@ -71,7 +76,7 @@ export class EarlyInput {
 
   private readonly ui: TuiAltScreen;
   private readonly editor: EarlyEditor;
-  private readonly log = new KeyLog();
+  private readonly log: KeyLog;
   private readonly restoreFlowControl: RestoreFlowControl | undefined;
   private readonly cleanups: (() => void)[] = [];
   private state: 'shown' | 'taken' | 'withdrawn' = 'shown';
@@ -82,12 +87,14 @@ export class EarlyInput {
   private gate: QuietGate | undefined;
   private flowControlClaimed = false;
   private pendingExit: 'ctrl-c' | 'ctrl-d' | undefined;
+  private stopProgram: (() => void) | undefined;
   private pendingExitTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(options: EarlyInputOptions) {
+    this.log = new KeyLog(options.disablePasteBurst);
     this.restoreFlowControl = disableFlowControl();
     this.ui = new TuiAltScreen(this.terminal);
-    this.editor = new EarlyEditor(this.ui, options.disablePasteBurst);
+    this.editor = new EarlyEditor(this.ui);
     this.terminal.onKey = (data) => this.receiveKey(data);
     const root = new VStack();
     const filler: Component = { render: () => [], invalidate: () => {} };
@@ -116,7 +123,16 @@ export class EarlyInput {
     return this.restoreFlowControl;
   }
 
+  get mayNeedCommands(): boolean {
+    return this.log.mayNeedCommands;
+  }
+
+  stopWith(stopProgram: () => void): void {
+    this.stopProgram = stopProgram;
+  }
+
   handOver(onKeyboardProtocol: (kittyActive: boolean) => void): void {
+    this.terminal.onKeyboardProtocol = onKeyboardProtocol;
     if (this.state !== 'shown') return;
     this.state = 'taken';
     this.terminal.acceptsMouse = false;
@@ -124,7 +140,6 @@ export class EarlyInput {
     if (this.pendingExit !== undefined) this.log.add(this.pendingExit === 'ctrl-c' ? '\u0003' : '\u0004');
     this.clearPendingExit();
     onKeyboardProtocol(this.terminal.kittyProtocolActive);
-    this.terminal.onKeyboardProtocol = onKeyboardProtocol;
     this.terminal.handOver(() => {
       this.ui.stop();
     });
@@ -177,27 +192,35 @@ export class EarlyInput {
     this.holding = true;
   }
 
-  replay(target: ReplayTarget, options: { readonly canSubmit: boolean; readonly disablePasteBurst: boolean }): void {
+  replay(target: ReplayTarget, options: ReplayOptions): void {
     this.gate?.dispose();
     this.gate = undefined;
-    if (!options.canSubmit) {
-      this.log.keepTextOnly();
-      this.gate = new QuietGate(() => {
-        this.finishReplay(target, options.disablePasteBurst);
-      });
+    if (options.canSubmit() && this.typeInto(target, options, options.canSubmit)) {
+      this.stopHolding();
       return;
     }
-    this.finishReplay(target, options.disablePasteBurst);
+    this.log.keepTextOnly();
+    this.gate = new QuietGate(() => {
+      this.typeInto(target, options, () => true);
+      this.stopHolding();
+    });
   }
 
-  private finishReplay(target: ReplayTarget, disablePasteBurst: boolean): void {
+  private typeInto(target: ReplayTarget, options: ReplayOptions, mayGoOn: () => boolean): boolean {
+    const keys = this.log.take();
     target.setDisablePasteBurst(true);
     try {
-      for (const key of this.log.take()) target.typeKey(key);
+      for (const [index, key] of keys.entries()) {
+        if (!mayGoOn()) {
+          this.log.putBack(keys.slice(index));
+          return false;
+        }
+        target.typeKey(key);
+      }
     } finally {
-      target.setDisablePasteBurst(disablePasteBurst);
+      target.setDisablePasteBurst(options.disablePasteBurst);
     }
-    this.stopHolding();
+    return true;
   }
 
   private stopHolding(): void {
@@ -209,14 +232,18 @@ export class EarlyInput {
     if (!this.holding) return false;
     if (isKeyRelease(data)) return true;
     this.pressed = true;
+    if (this.state === 'taken' && this.gate === undefined && matchesKey(data, Key.ctrl('c'))) {
+      this.log.clear();
+      return false;
+    }
     this.drawn = false;
     this.gate?.touch();
-    if (this.state === 'shown' && this.echoing && this.handleExitKey(data)) return true;
+    if (this.state === 'shown' && this.handleExitKey(data)) return true;
     this.clearPendingExit();
-    this.log.add(data);
+    const key = this.log.add(data);
     if (this.state !== 'shown' || !this.echoing) return true;
-    if (editsText(data)) {
-      this.terminal.deliver(data);
+    if (editsText(key)) {
+      this.terminal.deliver(key);
     } else {
       this.echoing = false;
       this.ui.requestRender();
@@ -227,16 +254,15 @@ export class EarlyInput {
   private handleExitKey(data: string): boolean {
     const kind = matchesKey(data, Key.ctrl('c')) ? 'ctrl-c' : matchesKey(data, Key.ctrl('d')) ? 'ctrl-d' : undefined;
     if (kind === undefined) return false;
-    if (this.editor.getText().length > 0) {
-      if (kind === 'ctrl-d') return false;
-      this.clearPendingExit();
-      this.log.clear();
-      this.editor.setText('');
-      this.ui.requestRender();
+    if (kind === 'ctrl-d' && (!this.echoing || this.editor.getText().length > 0)) return false;
+    if (this.pendingExit === kind) {
+      this.exit();
       return true;
     }
-    if (this.pendingExit === kind) return this.exit();
     this.clearPendingExit();
+    this.log.clear();
+    this.editor.setText('');
+    this.echoing = true;
     this.pendingExit = kind;
     this.pendingExitTimer = setTimeout(() => {
       this.clearPendingExit();
@@ -246,7 +272,11 @@ export class EarlyInput {
     return true;
   }
 
-  private exit(): never {
+  private exit(): void {
+    if (this.stopProgram !== undefined) {
+      this.stopProgram();
+      return;
+    }
     this.withdraw();
     process.stdout.write(`${' '.repeat(CHROME_GUTTER)}Bye!\n`);
     process.exit(0);
@@ -293,6 +323,7 @@ export class EarlyInput {
     this.cleanups.push(() => process.off('uncaughtExceptionMonitor', withdraw));
     for (const [signal, exitCode] of Object.entries(SIGNAL_EXIT_CODES)) {
       const exit = (): void => {
+        if (this.state !== 'shown') return;
         this.withdraw();
         process.exit(exitCode);
       };

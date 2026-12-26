@@ -149,6 +149,7 @@ import {
   ERROR_STATUS_PREFIX,
   LLM_NOT_SET_MESSAGE,
   MAIN_AGENT_ID,
+  EARLY_COMMANDS_TIMEOUT_MS,
   MAX_AUTO_TITLE_ATTEMPTS,
   NO_ACTIVE_SESSION_MESSAGE,
   PRODUCT_NAME,
@@ -480,6 +481,8 @@ export class KimiTUI {
   private signalCleanupHandlers: Array<() => void> = [];
   private isShuttingDown = false;
   private backgroundRefreshPromise: Promise<void> | undefined;
+  private startupCommands: Promise<unknown> | undefined;
+  private startupInputHistory: Promise<void> | undefined;
   private readonly migrationPlan: MigrationPlan | null;
   private readonly migrateOnly: boolean;
   private readonly telemetryDisabled: boolean;
@@ -891,6 +894,9 @@ export class KimiTUI {
   async start(): Promise<void> {
     startupTrace('tui:start');
     this.registerSignalHandlers();
+    getEarlyInput()?.stopWith(() => {
+      void this.stop();
+    });
     const releaseResume = this.programResume.hold();
     let trustPromptStartedLoop = false;
     try {
@@ -925,7 +931,7 @@ export class KimiTUI {
           );
           this.startBackgroundFdAutocomplete();
           await this.finishStartup(shouldReplayHistory);
-          this.replayEarlyKeys();
+          void this.replayEarlyKeys();
         } catch (error) {
           if (!trustPromptStartedLoop) {
             this.disposeTerminalTracking();
@@ -946,7 +952,7 @@ export class KimiTUI {
         shouldReplayHistory = await this.initMainTui();
       } catch (error) {
         startupSpinner.stop({ ok: false, label: 'Startup failed.' });
-        if (earlyInputShown) early.withdraw();
+        if (earlyInputShown && !this.isShuttingDown) early.withdraw();
         else if (!trustPromptStartedLoop) {
           this.disposeTerminalTracking();
           this.state.ui.stop();
@@ -954,7 +960,7 @@ export class KimiTUI {
         throw error;
       }
       startupSpinner.dismiss();
-      if (earlyInputShown) this.startEventLoop();
+      if (earlyInputShown && !this.isShuttingDown) this.startEventLoop();
       startupTrace('initMainTui:end');
       if (process.env['KIMI_TUI_INPUT_LATENCY']) this.inputLatencyProbe = installInputLatencyProbe(this.state.ui);
       startupTrace('eventLoop:started');
@@ -963,7 +969,7 @@ export class KimiTUI {
         startupTrace('finishStartup:begin');
         await this.finishStartup(shouldReplayHistory);
         startupTrace('finishStartup:end');
-        this.replayEarlyKeys();
+        void this.replayEarlyKeys();
       } catch (error) {
         if (!trustPromptStartedLoop) {
           this.disposeTerminalTracking();
@@ -1049,7 +1055,7 @@ export class KimiTUI {
     void this.loadBanner();
     void this.authFlow.refreshManagedWorkspaceInBackground();
     this.setupAutocomplete();
-    void this.loadPersistedInputHistory();
+    this.startupInputHistory = this.loadPersistedInputHistory();
     setEditorSlot(this.state, this.state.editor);
     this.state.ui.setFocus(this.state.editor);
     this.applyRecommendedEffortInBackground();
@@ -1067,6 +1073,7 @@ export class KimiTUI {
       this.programStatus.acknowledgeResults();
       this.clipboardImageHintController?.recoverTerminalFocus();
     });
+    getEarlyInput()?.terminal.repeatFocusLoss();
     this.refreshTerminalThemeTracking();
   }
 
@@ -1077,10 +1084,17 @@ export class KimiTUI {
     early.letPromptAnswer();
   }
 
-  private replayEarlyKeys(): void {
+  private async replayEarlyKeys(): Promise<void> {
+    const early = getEarlyInput();
+    if (early === undefined) return;
+    if (early.mayNeedCommands) {
+      const loaded = Promise.all([this.startupCommands, this.startupInputHistory]).then(() => {});
+      await raceWithTimeout(loaded, EARLY_COMMANDS_TIMEOUT_MS);
+    }
+    if (this.isShuttingDown) return;
     const { editor } = this.state;
-    getEarlyInput()?.replay(editor, {
-      canSubmit: editorSlotComponent(this.state) === editor,
+    early.replay(editor, {
+      canSubmit: () => editorSlotComponent(this.state) === editor,
       disablePasteBurst: this.state.appState.disablePasteBurst ?? DEFAULT_TUI_CONFIG.disablePasteBurst,
     });
     this.state.ui.requestRender();
@@ -1246,8 +1260,10 @@ export class KimiTUI {
     if (this.session !== undefined) {
       this.updateTerminalTitle();
     }
-    void this.refreshSkillCommands(this.session);
-    void this.refreshPluginCommands(this.session);
+    this.startupCommands = Promise.all([
+      this.refreshSkillCommands(this.session),
+      this.refreshPluginCommands(this.session),
+    ]);
     void this.backgroundRefreshPromise?.then(() => {
       this.modelMigration.request();
     });
@@ -1453,6 +1469,7 @@ export class KimiTUI {
     this.isShuttingDown = true;
     this.programResume.clearForExit();
     this.aborted = true;
+    if (getEarlyInput()?.isShown === true) this.startEventLoop();
     const removeForceExitListener = this.state.ui.addInputListener((data) => {
       if (isKeyRelease(data) || !matchesKey(data, Key.ctrl('c'))) return undefined;
       this.forceExitDuringShutdown();
