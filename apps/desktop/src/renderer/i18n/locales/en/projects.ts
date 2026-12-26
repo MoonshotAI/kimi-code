@@ -335,6 +335,7 @@ export default {
     replyInThread: 'reply in the sub-session',
     skip: 'Skip',
     trustFolder: 'Trust {folder} and move {name} there?',
+    trustFolderText: 'This folder’s instructions will apply to the sub-session and can direct the agent to run commands, so make sure you trust the people who wrote them. Trust is remembered for this folder.',
     trustAndMove: 'Trust and move',
     dontMove: 'Don’t move',
     continue: 'Continue',

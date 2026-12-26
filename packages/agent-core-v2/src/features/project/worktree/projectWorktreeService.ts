@@ -701,7 +701,9 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
     }
     const age = ({ threadId, record }: MergeCandidate): number => known.get(threadId)?.createdAt ?? record.createdAt;
     const approved = ({ record }: MergeCandidate): number => Number(approvalOf(record) !== undefined);
-    const sorted = candidates.toSorted((a, b) => age(a) - age(b) || approved(a) - approved(b));
+    // A thread that moved on may have left a worktree with work behind; that one comes first, so it is not passed over.
+    const left = ({ record }: MergeCandidate): number => Number(record.threadId === undefined);
+    const sorted = candidates.toSorted((a, b) => age(a) - age(b) || left(a) - left(b) || approved(a) - approved(b));
     return new Map(sorted.map((candidate) => [candidate.threadId, candidate]));
   }
 

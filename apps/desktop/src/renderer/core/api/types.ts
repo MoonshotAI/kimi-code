@@ -811,7 +811,7 @@ export interface QuestionItem {
   allowOther?: boolean;
   otherLabel?: string;
   otherDescription?: string;
-  folderTrust?: { path: string; thread: string };
+  folderTrust?: { path: string; shown: string; thread: string };
 }
 
 export interface AppQuestionRequest {

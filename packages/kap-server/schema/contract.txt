@@ -2137,6 +2137,7 @@ GET /api/v1/sessions/{session_id}/interactions response 200<code=0>.data.items[]
 GET /api/v1/sessions/{session_id}/interactions response 200<code=0>.data.items[]<#1>.request.questions[].allow_other: boolean optional
 GET /api/v1/sessions/{session_id}/interactions response 200<code=0>.data.items[]<#1>.request.questions[].body: string optional
 GET /api/v1/sessions/{session_id}/interactions response 200<code=0>.data.items[]<#1>.request.questions[].folder_trust.path: string minLength=1
+GET /api/v1/sessions/{session_id}/interactions response 200<code=0>.data.items[]<#1>.request.questions[].folder_trust.shown: string minLength=1
 GET /api/v1/sessions/{session_id}/interactions response 200<code=0>.data.items[]<#1>.request.questions[].folder_trust.thread: string
 GET /api/v1/sessions/{session_id}/interactions response 200<code=0>.data.items[]<#1>.request.questions[].folder_trust: object closed optional
 GET /api/v1/sessions/{session_id}/interactions response 200<code=0>.data.items[]<#1>.request.questions[].header: string optional
@@ -6087,6 +6088,7 @@ POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_intera
 POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_interactions[]<#1>.request.questions[].allow_other: boolean optional
 POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_interactions[]<#1>.request.questions[].body: string optional
 POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_interactions[]<#1>.request.questions[].folder_trust.path: string minLength=1
+POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_interactions[]<#1>.request.questions[].folder_trust.shown: string minLength=1
 POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_interactions[]<#1>.request.questions[].folder_trust.thread: string
 POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_interactions[]<#1>.request.questions[].folder_trust: object closed optional
 POST /api/v1/sessions/{session_id}:wait response 200<code=0>.data.pending_interactions[]<#1>.request.questions[].header: string optional
@@ -6951,6 +6953,7 @@ ws server message interaction<interaction#1>.request.questions: array minItems=1
 ws server message interaction<interaction#1>.request.questions[].allow_other: boolean optional
 ws server message interaction<interaction#1>.request.questions[].body: string optional
 ws server message interaction<interaction#1>.request.questions[].folder_trust.path: string minLength=1
+ws server message interaction<interaction#1>.request.questions[].folder_trust.shown: string minLength=1
 ws server message interaction<interaction#1>.request.questions[].folder_trust.thread: string
 ws server message interaction<interaction#1>.request.questions[].folder_trust: object optional
 ws server message interaction<interaction#1>.request.questions[].header: string optional

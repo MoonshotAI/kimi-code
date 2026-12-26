@@ -24,7 +24,7 @@ import { IProjectTrustStore } from '#/project/projectTrust/projectTrustStore';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { toInputJsonSchema } from '#/tool/input-schema';
 
-import { userWroteInTurn } from '../forwardedWords';
+import { userMessageWaits, userWroteInTurn } from '../forwardedWords';
 import { canonicalPath, isSameOrInsidePath } from '../projectPaths';
 import { ISessionThreadsService, type ThreadMoveDestination } from '../sessionThreads';
 
@@ -98,9 +98,14 @@ export class ThreadMoveTool implements IThreadMoveTool {
         if (typeof folder !== 'string') return failedToolReturn(folder.refused);
         if (await this.trust.forRoot(folder).get()) {
           if (!userWroteInTurn(this.loop, context.turnId, call.id)) return failedToolReturn(ASK_FIRST);
-        } else if (!(await this.askToTrust(folder, thread.title, { toolCallId: call.id, turnId: context.turnId, signal }))) {
-          return failedToolReturn(`The user did not trust ${folder}, so ${thread.title} was not moved and works on where it was.`);
         } else {
+          const answer = await this.askToTrust(folder, thread.title, { toolCallId: call.id, turnId: context.turnId, signal });
+          if (answer === 'wrote') {
+            return failedToolReturn(
+              `${thread.title} was not moved: the user wrote a message instead of answering the trust question with one of its buttons, so ${folder} is not trusted. Read their message; if they still want the move, call ThreadMove again and the question comes again.`,
+            );
+          }
+          if (answer === 'no') return failedToolReturn(`The user did not trust ${folder}, so ${thread.title} was not moved and works on where it was.`);
           await this.trust.forRoot(folder).trust();
         }
         destination = { kind: 'folder', path: folder };
@@ -167,8 +172,9 @@ export class ThreadMoveTool implements IThreadMoveTool {
     folder: string,
     title: string,
     { toolCallId, turnId, signal }: { readonly toolCallId: string; readonly turnId: number; readonly signal: AbortSignal },
-  ): Promise<boolean> {
-    const question = `Trust ${folder} and move ${title} there?`;
+  ): Promise<'yes' | 'no' | 'wrote'> {
+    const shown = homeRelative(folder, await canonicalPath(this.bootstrap.osHomeDir));
+    const question = `Trust ${shown} and move ${title} there?`;
     const id = `question_${randomUUID()}`;
     const payload: QuestionRequest = {
       turnId,
@@ -177,8 +183,8 @@ export class ThreadMoveTool implements IThreadMoveTool {
         {
           question,
           header: 'Trust folder',
-          body: 'Until trusted, project-level configurations such as agent instructions stay disabled. These files can direct the agent to run commands, so make sure you trust their authors.',
-          folderTrust: { path: folder, thread: title },
+          body: "This folder's instructions will apply to the sub-session and can direct the agent to run commands, so make sure you trust the people who wrote them. Trust is remembered for this folder.",
+          folderTrust: { path: folder, shown, thread: title },
           options: [{ label: FOLDER_TRUST_YES }, { label: FOLDER_TRUST_NO }],
         },
       ],
@@ -199,17 +205,26 @@ export class ThreadMoveTool implements IThreadMoveTool {
     const onAbort = (): void => {
       interactions.respond(id, stopped);
     };
+    let wrote = false;
+    const onMessage = (): void => {
+      if (!userMessageWaits(this.loop)) return;
+      wrote = true;
+      interactions.respond(id, { cancelled: true, reason: 'turn_ended' } satisfies InteractionCancellation);
+    };
+    const stopWatching = this.loop.loop.onDidChangeQueue(onMessage);
     if (signal.aborted) onAbort();
     else signal.addEventListener('abort', onAbort, { once: true });
     try {
       const response = await pending;
       signal.throwIfAborted();
-      if (isInteractionCancellation(response)) return false;
+      if (wrote) return 'wrote';
+      if (isInteractionCancellation(response)) return 'no';
       const result = response as QuestionResult;
-      if (result === null) return false;
+      if (result === null) return 'no';
       const answers: QuestionAnswers = isQuestionResponse(result) ? result.answers : result;
-      return answers[question] === FOLDER_TRUST_YES;
+      return answers[question] === FOLDER_TRUST_YES ? 'yes' : 'no';
     } finally {
+      stopWatching();
       signal.removeEventListener('abort', onAbort);
     }
   }
@@ -218,4 +233,9 @@ export class ThreadMoveTool implements IThreadMoveTool {
 function isQuestionResponse(result: QuestionAnswers | QuestionResponse): result is QuestionResponse {
   const answers = (result as { readonly answers?: unknown }).answers;
   return typeof answers === 'object' && answers !== null;
+}
+
+function homeRelative(folder: string, home: string): string {
+  const root = home.replace(/\/+$/, '');
+  return root !== '' && folder.startsWith(`${root}/`) ? `~${folder.slice(root.length)}` : folder;
 }

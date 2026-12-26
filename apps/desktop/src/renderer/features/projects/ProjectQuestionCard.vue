@@ -45,14 +45,23 @@ function chosen(itemId: string): string[] {
   return [];
 }
 const currentChosen = computed(() => (current.value === undefined ? [] : chosen(current.value.id)));
+const trust = computed(() => {
+  const folder = current.value?.folderTrust;
+  if (folder === undefined) return undefined;
+  const text = folder.shown.length > 44 ? `${folder.shown.slice(0, 18)}…${folder.shown.slice(-25)}` : folder.shown;
+  return { text, path: folder.path, name: folder.thread };
+});
+function spoken(): string {
+  const folder = trust.value;
+  if (folder !== undefined) return t('projects.question.trustFolder', { folder: folder.path, name: folder.name });
+  return plain(current.value?.question ?? '');
+}
 const shown = computed(() => {
   const item = current.value;
   if (item?.folderTrust === undefined) return item;
-  const { path, thread } = item.folderTrust;
   return {
     ...item,
-    question: t('projects.question.trustFolder', { folder: `\`${path}\``, name: thread }),
-    body: t('workspace.trust.desc'),
+    body: t('projects.question.trustFolderText'),
     options: item.options.map((option, index) => ({
       ...option,
       label: t(index === 0 ? 'projects.question.trustAndMove' : 'projects.question.dontMove'),
@@ -107,7 +116,7 @@ function onKeydown(event: KeyboardEvent): void {
   if (item === undefined) return;
   if (event.key === 'Escape') {
     event.preventDefault();
-    if (!busy.value) emit('dismiss', props.question.questionId);
+    if (!busy.value && trust.value === undefined) emit('dismiss', props.question.questionId);
     return;
   }
   const letter = LETTERS.indexOf(event.key.toUpperCase());
@@ -129,7 +138,7 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 watch(current, (item) => {
-  if (item !== undefined) announcement.value = t('projects.question.asks', { question: plain(item.question) });
+  if (item !== undefined) announcement.value = t('projects.question.asks', { question: spoken() });
 });
 
 let observer: IntersectionObserver | undefined;
@@ -157,7 +166,7 @@ watch(() => props.bottomInset, observe);
 onMounted(() => {
   observe();
   void nextTick(() => {
-    if (current.value !== undefined) announcement.value = t('projects.question.asks', { question: plain(current.value.question) });
+    if (current.value !== undefined) announcement.value = t('projects.question.asks', { question: spoken() });
   });
 });
 onBeforeUnmount(() => {
@@ -182,7 +191,13 @@ defineExpose({ reveal });
     <section ref="rootRef" class="pq-card" tabindex="-1" :style="{ scrollMarginBottom: `${Math.round(bottomInset ?? 0) + 12}px` }" :aria-label="t('projects.question.card')" :aria-busy="busy || undefined" @keydown="onKeydown">
       <span class="pq-sr" role="status" aria-live="polite">{{ announcement }}</span>
       <div v-if="$slots.head" class="pq-head"><slot name="head" /></div>
-      <Markdown class="pq-question" :text="shown.question" :open-file="links.openFile.value" :resolve-file-path="links.resolveFilePath.value" :resolve-image="links.resolveImage.value" />
+      <p v-if="trust" class="pq-question pq-trust">
+        <i18n-t keypath="projects.question.trustFolder" scope="global">
+          <template #folder><code class="pq-folder" :data-hint="trust.path">{{ trust.text }}</code></template>
+          <template #name>{{ trust.name }}</template>
+        </i18n-t>
+      </p>
+      <Markdown v-else class="pq-question" :text="shown.question" :open-file="links.openFile.value" :resolve-file-path="links.resolveFilePath.value" :resolve-image="links.resolveImage.value" />
       <Markdown v-if="shown.body" class="pq-body" :text="shown.body" :open-file="links.openFile.value" :resolve-file-path="links.resolveFilePath.value" :resolve-image="links.resolveImage.value" />
       <p v-if="current.multiSelect" class="pq-many">{{ t('projects.question.chooseMany') }}</p>
       <div ref="optionsRef" class="pq-options" role="group" :aria-label="plain(shown.question)">
@@ -210,7 +225,7 @@ defineExpose({ reveal });
           <span v-if="option.description" class="pq-description">{{ option.description }}</span>
         </button>
       </div>
-      <div class="pq-foot">
+      <div v-if="!trust" class="pq-foot">
         <span class="pq-reply">
           <i18n-t :keypath="replyInThread ? 'projects.question.orReplyThread' : 'projects.question.orReply'" scope="global">
             <template #reply><button type="button" class="pq-link" @click="emit('replyInChat')">{{ t(replyInThread ? 'projects.question.replyInThread' : 'projects.question.replyInChat') }}</button></template>
@@ -254,6 +269,8 @@ defineExpose({ reveal });
 </template>
 
 <style scoped>
+.pq-trust { margin: 0; font-weight: var(--weight-medium); }
+.pq-folder { font-family: var(--font-mono); font-size: 0.92em; padding: 1px 4px; border-radius: var(--radius-sm); background: var(--color-fill-2); }
 .pq { position: relative; margin: var(--space-3) 0; color: var(--color-text); font-family: var(--font-ui); font-size: var(--text-base); }
 .pq-card {
   position: relative;

@@ -283,7 +283,8 @@ export function threadPlace(
     return { icon: 'tower-worktree', text: branch, detail: workspace.path, tone: 'quiet' };
   }
   if (workspace?.kind === 'folder') {
-    return { icon: 'folder-closed', text: t('projects.place.otherFolder'), detail: workspace.path, tone: 'quiet' };
+    const name = workspace.path.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) || workspace.path;
+    return { icon: 'folder-closed', text: name, detail: `${t('projects.place.otherFolder')}\n${workspace.path}`, tone: 'quiet' };
   }
   const users = context.mainFolderUsers ?? [];
   const others = users.filter((user) => user.threadId !== thread.id);

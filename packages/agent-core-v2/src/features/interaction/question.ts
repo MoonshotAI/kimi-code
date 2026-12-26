@@ -13,7 +13,7 @@ export interface QuestionItem {
   readonly otherLabel?: string;
   readonly otherDescription?: string;
   /** The question asks the user to trust a folder before a thread of a Tower Project moves there. */
-  readonly folderTrust?: { readonly path: string; readonly thread: string };
+  readonly folderTrust?: { readonly path: string; readonly shown: string; readonly thread: string };
 }
 
 export type QuestionAnswerMethod = 'enter' | 'space' | 'number_key';

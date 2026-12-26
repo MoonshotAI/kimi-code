@@ -199,3 +199,77 @@ test('another folder: only the user trusts it, and only their words move a threa
   expect(lastTool(refused)).toContain('did not ask');
   expect(engine.thread(id).workspace).toMatchObject({ kind: 'main' });
 });
+
+test('work left in an earlier worktree stays listed and is merged first, and the result names it', async ({ open, model }) => {
+  const engine = await openRepository(open, model);
+  const commit = 'git -c user.email=t@example.com -c user.name=Thread';
+  engine.lane('Eta').script(bash(`echo dark > app.txt && ${commit} commit -qam theme`), say('Committed.'));
+  const { id } = await engine.create('Eta', { worktree: true });
+  await idle(engine, id, 2);
+  const first = engine.thread(id).workspace as { worktreeId: string; path: string };
+  await engine.threads.move(id, { kind: 'worktree' });
+  expect((engine.thread(id).workspace as { worktreeId: string }).worktreeId).not.toBe(first.worktreeId);
+
+  const worktrees = engine.get(IProjectWorktreeService);
+  const preview = await worktrees.mergePreview(engine.projectId);
+  expect(preview.items.map((item) => item.worktreeId)).toEqual([first.worktreeId]);
+  const [merged] = await worktrees.merge(engine.projectId, [id]);
+  expect(merged).toMatchObject({ threadId: id, status: 'merged' });
+  expect(await readFile(join(engine.home.workspace, 'app.txt'), 'utf8')).toBe('dark\n');
+});
+
+test('the helpers of a thread move with it and keep their prompt cache', async ({ open, model }) => {
+  const engine = await openRepository(open, model);
+  engine.lane('Theta').script(
+    call('Agent', { description: 'Look', prompt: 'Look where you are.', subagent_type: 'coder', run_in_background: true }),
+    say('My helper looks.'),
+    say('Heard it.'),
+  );
+  const helper = model.scriptFor('Look where you are.', held('helper', bash('pwd')), bash('pwd'), say('Looked.'));
+  const { id } = await engine.create('Theta');
+  await model.hold('helper').reached();
+  await engine.threads.move(id, { kind: 'worktree' });
+  await until('the thread moved', () => engine.thread(id).workspace?.kind === 'worktree');
+  const folder = await realpath(engine.thread(id).workspace!.path);
+  model.hold('helper').release();
+  await until('the helper looked twice', () => helper.requests().length === 3);
+  const [first, second, third] = helper.requests();
+  expect(await pwdOf(second)).toBe(folder);
+  expect(await pwdOf(third)).toBe(folder);
+  expectSamePrefix(first!, second!);
+  expectSamePrefix(second!, third!);
+  await idle(engine, id, 3);
+});
+
+test('a message instead of a button leaves the thread where it was and goes to the coordinator', async ({ open, model }) => {
+  const engine = await openRepository(open, model);
+  const folder = join(engine.home.home, 'Developer', 'web');
+  await mkdir(folder, { recursive: true });
+  const target = await realpath(folder);
+  engine.lane('Iota').script(say('Looked.'));
+  const { id } = await engine.create('Iota');
+  await idle(engine, id, 1);
+  const coordinator = model.lane('main');
+  await until('the coordinator heard the report', () => coordinator.requests().length >= 1);
+  const before = coordinator.requests().length;
+  model.script(call('ThreadMove', { thread_id: id, to: 'folder', path: folder }), say('I see.'));
+  await engine.prompt(MAIN_AGENT_ID, 'continue this in ~/Developer/web');
+  const question = await until('the trust question', () =>
+    interactions.findOne({ kind: 'question', resolved: false, tags: { [FOLDER_TRUST_QUESTION_TAG]: target } }));
+  expect((question.payload as { questions: { folderTrust: { shown: string } }[] }).questions[0]!.folderTrust.shown).toMatch(/Developer\/web$/);
+  await engine.prompt(MAIN_AGENT_ID, 'yes');
+  const request = await coordinator.waitForRequest(before + 1);
+  expect(lastTool(request)).toContain('instead of answering the trust question');
+  expect(engine.thread(id).workspace).toMatchObject({ kind: 'main' });
+  expect(await engine.get(IProjectTrustStore).forRoot(target).get()).toBe(false);
+  await until('the message reached the coordinator', () => coordinator.requests().some((item) => item.userTextsSinceReply.includes('yes')));
+});
+
+test('a worktree left without work is not listed as work to add', async ({ open, model }) => {
+  const engine = await openRepository(open, model);
+  engine.lane('Kappa').script(say('Looked.'));
+  const { id } = await engine.create('Kappa', { worktree: true });
+  await idle(engine, id, 1);
+  await engine.threads.move(id, { kind: 'main' });
+  expect((await engine.get(IProjectWorktreeService).mergePreview(engine.projectId)).items).toEqual([]);
+});

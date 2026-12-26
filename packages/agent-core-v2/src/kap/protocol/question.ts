@@ -21,7 +21,7 @@ export const questionItemSchema = z.object({
   other_label: z.string().optional(),
   other_description: z.string().optional(),
   /** The question asks the user to trust a folder before a sub-session moves there. */
-  folder_trust: z.object({ path: z.string().min(1), thread: z.string() }).optional(),
+  folder_trust: z.object({ path: z.string().min(1), shown: z.string().min(1), thread: z.string() }).optional(),
 });
 export type QuestionItem = z.infer<typeof questionItemSchema>;
 

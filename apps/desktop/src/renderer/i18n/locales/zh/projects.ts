@@ -335,6 +335,7 @@ export default {
     replyInThread: '在子会话里回复',
     skip: '跳过',
     trustFolder: '信任 {folder}，并把 {name} 移到那里？',
+    trustFolderText: '这个文件夹里的说明会对子会话生效，也可以让 Agent 执行命令，请确认你信任写下它们的人。信任会对这个文件夹一直有效。',
     trustAndMove: '信任并移动',
     dontMove: '不移动',
     continue: '继续',

@@ -102,12 +102,22 @@ export class MergeThreadsTool implements IMergeThreadsTool {
         if (refused !== undefined) return failedToolReturn(refused);
       }
       const message = args.commit_user_changes?.trim();
-      const elsewhere = ids.filter((id) => this.threads.getSync(id)?.workspace?.kind === 'folder');
+      const records = await this.worktrees.list(projectId).catch(() => []);
+      const hasWorktree = (id: string): boolean =>
+        records.some((record) => (record.threadId ?? record.lastThreadId) === id && (record.state === 'in_use' || record.state === 'kept'));
+      const elsewhere = ids.filter((id) => this.threads.getSync(id)?.workspace?.kind === 'folder' && !hasWorktree(id));
       const inRepo = ids.filter((id) => !elsewhere.includes(id));
       const results = inRepo.length === 0 ? [] : await this.worktrees.merge(projectId, inRepo, message ? { commitUserFiles: message } : {});
+      const leftBehind = await this.leftBehind(projectId, inRepo);
       return textToolReturn(
         JSON.stringify({
           results: [...results.map((result) => this.describe(result)), ...elsewhere.map((id) => this.outsideRepository(id))],
+          ...(leftBehind.length === 0
+            ? {}
+            : {
+                left_behind: leftBehind,
+                next: 'These earlier worktrees of the threads still hold work that is not in the branch. Call MergeThreads again for them when the user wants it.',
+              }),
           pushed: false,
         }),
       );
@@ -127,6 +137,20 @@ export class MergeThreadsTool implements IMergeThreadsTool {
       if (thread === undefined || !workIsFinished(thread)) return `Nothing was merged. The work of ${thread?.title ?? id} is not finished.`;
     }
     return undefined;
+  }
+
+  /** Worktrees a thread moved away from that still hold work: one merge takes one worktree of a thread. */
+  private async leftBehind(projectId: string, ids: readonly string[]): Promise<readonly Record<string, unknown>[]> {
+    if (ids.length === 0) return [];
+    const records = await this.worktrees.list(projectId).catch(() => []);
+    return records
+      .filter((record) => record.threadId === undefined && record.lastThreadId !== undefined && ids.includes(record.lastThreadId) && record.state === 'kept')
+      .map((record) => ({
+        thread_id: record.lastThreadId,
+        title: this.threads.getSync(record.lastThreadId!)?.title,
+        worktree: record.path,
+        ...(record.branch === undefined ? {} : { branch: record.branch }),
+      }));
   }
 
   /** MergeThreads adds work to the project's own repository only. */
