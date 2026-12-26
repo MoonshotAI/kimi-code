@@ -1,4 +1,5 @@
-import type { ReplyStep, ToolCallSpec } from '#/model/types';
+import { asRecord, optionalString } from '#/model/protocols/json';
+import type { ProtocolName, ReplyStep, ToolCallSpec } from '#/model/types';
 
 export type ThinkingBlock =
   | { readonly type: 'thinking'; readonly thinking: string; readonly signature: string }
@@ -16,8 +17,15 @@ export interface Conversation {
 
 type Block = Readonly<Record<string, unknown>>;
 
+function thoughtSignature(call: ToolCallSpec): string | undefined {
+  const google = asRecord(asRecord(call.extensions?.['extra_content'])['google']);
+  const provider = asRecord(call.extensions?.['provider_specific_fields']);
+  return optionalString(call.extras?.['thought_signature_b64']) || optionalString(google['thought_signature']) || optionalString(provider['thought_signature']) || undefined;
+}
+
 export class SentReplies {
   private readonly calls = new ReturnedValues<ToolCallSpec>();
+  private readonly unsignedCalls = new Set<string>();
   private readonly callGroups = new ReturnedValues<readonly string[]>();
   private readonly thinking = new ReturnedValues<string>();
   private readonly redacted = new ReturnedValues<true>();
@@ -25,7 +33,7 @@ export class SentReplies {
   private readonly turns = new ReturnedValues<ReturnedTurn>();
   private readonly conversations = new ReturnedValues<Conversation>();
 
-  record(model: string | undefined, step: ReplyStep, callId: (callIndex: number, call: ToolCallSpec) => string, conversation?: Conversation): void {
+  record(protocol: ProtocolName, model: string | undefined, step: ReplyStep, callId: (callIndex: number, call: ToolCallSpec) => string, conversation?: Conversation): void {
     let callIndex = 0;
     const run: ThinkingBlock[] = [];
     const order: string[] = [];
@@ -44,7 +52,9 @@ export class SentReplies {
       }
       if (part.type !== 'call') continue;
       const id = callId(callIndex, part.call);
-      this.calls.set(model, id, part.call);
+      const sent = protocol === 'openai' ? part.call : { ...part.call, extensions: undefined };
+      this.calls.set(model, id, sent);
+      if (thoughtSignature(sent) === undefined) this.unsignedCalls.add(keyOf(model, id));
       this.reasoning.set(model, id, reasoning);
       callIds.push(id);
       order.push(`call ${id}`);
@@ -63,6 +73,12 @@ export class SentReplies {
 
   call(id: unknown, model: string | undefined): ToolCallSpec | undefined {
     return this.calls.get(model, id);
+  }
+
+  signatureForCall(id: unknown, model: string | undefined): { required: boolean; value?: string } {
+    if (typeof id === 'string' && this.unsignedCalls.has(keyOf(model, id))) return { required: false };
+    const call = this.call(id, model);
+    return { required: true, value: call === undefined ? undefined : thoughtSignature(call) };
   }
 
   callsReturnedWith(id: unknown, model: string | undefined): readonly string[] {

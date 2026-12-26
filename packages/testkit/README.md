@@ -194,10 +194,10 @@ The checks also follow what the fake model returned. A later request to the same
 - for Claude models that check the prefix of a thinking block (Fable 5.2, Mythos 5.1 and 5.2, Opus 5.6, Sonnet 5.6), the same system prompt, tools and earlier messages as when the block was produced;
 - the `extensions` of an OpenAI chat tool call;
 - the `reasoning_content` of a Kimi tool call unchanged, unless the request turns thinking off;
-- on Gemini 3 and later, the `thoughtSignature` that came with a Google function call (`call(..., { extras: { thought_signature_b64 } })`), or one of the two placeholders Google documents. Like Gemini, the check covers only the first function call of each model step in the current turn, which starts at the last user content that is not only function responses. A call the fake model did not return needs a signature there too;
+- on Gemini 3 and later, the `thoughtSignature` that came with a Google function call (`call(..., { extras: { thought_signature_b64 } })`), or one of the two placeholders Google documents. When the same model and call ID move from OpenAI chat to native Gemini, the fake also checks the signature sent in `extensions.extra_content.google.thought_signature` or `extensions.provider_specific_fields.thought_signature`. Like Gemini, the check covers only the first function call of each model step in the current turn, which starts at the last user content that is not only function responses. A call the fake model did not return needs a signature there too;
 - parallel Google function calls together in one content.
 
-A call ID or signature that the same model returned twice with different values is not checked.
+If the same model returned a call ID or signature twice with different values, the fake skips the exact comparison. For a reused Gemini call ID, it still requires a signature when every reply with that ID was signed. If any reply omitted the signature, replaying the unsigned call is allowed.
 
 `checkFileReferences: true` also refuses a Kimi `ms://` file that this fake model never stored, a Kimi `video_url` that is not `data:` or `ms:` or has no data, and an `ms://` image on an OpenAI chat request. It is off by default, because engine tests seed histories with files nobody uploaded and with videos on the web; the E2E scenarios turn it on.
 
