@@ -541,6 +541,7 @@ describe('a turn that fails after the editor asked to cancel it', () => {
       pendingPromptAborts: new Set(),
       compactionPrompts: new Set(),
       terminalsAwaitingCall: [],
+      sentMessages: [],
       conn: { sessionUpdate: async () => {} },
       imageLimits: { maxEdgePx: () => MAX_IMAGE_EDGE_PX },
       klient: { global: { kosong: { listModels: async () => [] } } },

@@ -82,7 +82,7 @@ import { LiveToolOutput } from './live-output';
 import { log } from './log';
 import { projectModelCatalog } from './model-catalog';
 import { ACP_MODES, type AcpModeId, acpModeToToggles, DEFAULT_MODE_ID } from './modes';
-import { projectHistoryToSessionUpdates, readImages, readShownImages } from './replay';
+import { projectHistoryToSessionUpdates, readImages, readShownImages, sentTexts } from './replay';
 import { buildAcpSkillSlashCommands, detectSlashIntent } from './slash';
 
 function leadingText(blocks: readonly ContentBlock[]): string | undefined {
@@ -95,7 +95,7 @@ function isBlankText(block: ContentBlock): boolean {
   return block.type === 'text' && block.text.trim().length === 0;
 }
 
-const CONTENT_REJECTION = /\bconsidered high risk\b/i;
+const CONTENT_REJECTION = /\brequest was rejected because it was considered high risk\b/i;
 const MISSING_MODEL_FAILURE = /Model (not set|".*" is not configured)/;
 const TURN_AGENT_BUSY_CODE = 'turn.agent_busy';
 const SESSION_OCCUPIED_CODE = 'session.occupied';
@@ -188,6 +188,8 @@ type EarlyDispatch =
   | { readonly kind: 'agentStartedTurnEvent'; readonly dispatch: () => void }
   | { readonly kind: 'unscoped'; readonly dispatch: () => void };
 
+type SentMessageOutcome = 'answered' | 'rejected' | 'blocked';
+
 interface TurnDriver {
   readonly promptId: string;
   resolve(response: PromptResponse): void;
@@ -195,6 +197,8 @@ interface TurnDriver {
   turnId?: number;
   settled: boolean;
   cancelRequested?: boolean;
+  blocked?: boolean;
+  outcome?: SentMessageOutcome;
   awaitingSteer?: boolean;
   deferredEnd?: TurnEndAnswer;
   handedOffTurnId?: number;
@@ -212,6 +216,7 @@ interface CompactionPrompt {
 const REPLAYED_CALL_ID_PREFIX = 'replayed:';
 
 export class AcpSession {
+  private readonly sentMessages: SentMessageOutcome[] = [];
   private readonly klient: Klient;
   private readonly session: SessionHandle;
   private readonly agent: AgentHandle;
@@ -534,25 +539,29 @@ export class AcpSession {
     for (const terminalId of this.heldTerminals.keys()) this.letGoOfTerminal(terminalId);
   }
 
+  private async contextHistory(): Promise<readonly ContextMessage[]> {
+    return (await this.agent.getContext()).history.map((message) => ({
+      ...toCoreMessage(toLlmMessage(message)),
+      id: message.id,
+      providerMessageId: message.providerMessageId,
+      name: message.name,
+      origin: message.origin,
+      isError: message.isError,
+      partial: message.partial,
+      toolCallDisplays: message.toolCallDisplays,
+      note: message.note,
+      usage: message.usage,
+      llmTiming: message.llmTiming,
+      durationMs: message.durationMs,
+    }));
+  }
+
   async replayHistory(cwd?: string): Promise<void> {
     this.detachedCalls.clear();
     let messages: readonly ContextMessage[];
     let history: readonly ContextMessage[];
     try {
-      history = (await this.agent.getContext()).history.map((message) => ({
-        ...toCoreMessage(toLlmMessage(message)),
-        id: message.id,
-        providerMessageId: message.providerMessageId,
-        name: message.name,
-        origin: message.origin,
-        isError: message.isError,
-        partial: message.partial,
-        toolCallDisplays: message.toolCallDisplays,
-        note: message.note,
-        usage: message.usage,
-        llmTiming: message.llmTiming,
-        durationMs: message.durationMs,
-      }));
+      history = await this.contextHistory();
       messages = await this.withCompactedMessages(history);
     } catch (error) {
       log.warn('acp: replayHistory could not read context memory', {
@@ -801,6 +810,7 @@ export class AcpSession {
     try {
       const result = await this.agent.steer({ input: content, promptId });
       if (result.steered || (result.state === 'running' && this.isSteerableDriver(targetDriver))) {
+        this.sentMessages.push('answered');
         return { outcome: 'injected' };
       }
       targetDriver.steeredPromptIds.delete(promptId);
@@ -891,7 +901,7 @@ export class AcpSession {
           modeId: this.currentModeId,
           availableCommands,
           args,
-          undoTurns: (turns) => this.takeBackTurns(turns),
+          takeBack: (count) => this.takeBack(count),
         },
       );
     } catch (error) {
@@ -906,13 +916,31 @@ export class AcpSession {
     return { stopReason: 'end_turn' };
   }
 
-  private async takeBackTurns(turns: number): Promise<void> {
+  private async takeBack(count: number): Promise<string | undefined> {
     if (this.undoTurns === undefined) throw new Error('This host cannot take back messages.');
+    const turns = count - this.sentMessages.slice(-count).filter((outcome) => outcome === 'blocked').length;
+    if (turns === 0) {
+      this.sentMessages.splice(-count);
+      return undefined;
+    }
+    const { skillCommandMap } = this.resolveCommands();
+    const sent = async (): Promise<string[]> => sentTexts(await this.contextHistory(), skillCommandMap);
+    const before = await sent();
+    const modeBefore = this.currentModeId;
     const todos = await this.undoTurns(this.sessionId, turns);
+    this.sentMessages.splice(-count);
     if (todos !== undefined) this.emit(todoListToSessionUpdate(this.sessionId, todos));
     const mode = this.readMode?.();
-    if (mode !== undefined && mode !== this.currentModeId) await this.publishMode(mode);
+    if (mode === 'plan' && modeBefore !== 'plan') await this.setMode('plan');
+    else if (mode !== undefined && mode !== this.currentModeId) await this.publishMode(mode);
     void this.emitUsageUpdate();
+    return before[(await sent()).length] ?? '';
+  }
+
+  private adviceOnRejection(message: string): string {
+    if (!CONTENT_REJECTION.test(message)) return message;
+    const count = this.sentMessages.length - this.sentMessages.lastIndexOf('answered');
+    return `${message.replace(/\.?\s*$/, '')}. The rejected content stays in this session, so later messages can be rejected too. Send ${count > 1 ? `/undo ${count}` : '/undo'} to go back to before it. If messages are still rejected after that, take back more with /undo ${count + 1}, or start a new session.`;
   }
 
   private async driveCompaction(instruction: string): Promise<PromptResponse> {
@@ -972,6 +1000,7 @@ export class AcpSession {
   }
 
   private driveLaunch(promptId: string, launch: () => Promise<unknown>): Promise<PromptResponse> {
+    let launched: TurnDriver | undefined;
     const answer = new Promise<PromptResponse>((resolve, reject) => {
       const driver: TurnDriver = {
         promptId,
@@ -983,6 +1012,7 @@ export class AcpSession {
         early: [],
       };
       this.driver = driver;
+      launched = driver;
       let launchPromise: Promise<unknown>;
       try {
         launchPromise = launch();
@@ -1005,7 +1035,10 @@ export class AcpSession {
         },
       );
     });
-    this.promptAnswered = answer.then(() => {}, () => {});
+    const record = (): void => {
+      if (launched?.outcome !== undefined) this.sentMessages.push(launched.outcome);
+    };
+    this.promptAnswered = answer.then(record, record);
     return answer;
   }
 
@@ -1036,6 +1069,7 @@ export class AcpSession {
       return;
     }
     const reason = turnOutcomeReason(event.outcome);
+    driver.blocked = reason === 'blocked';
     const error = event.outcome.type === 'failed' && event.outcome.error !== undefined
       ? toKimiErrorPayload(event.outcome.error)
       : undefined;
@@ -1458,6 +1492,7 @@ export class AcpSession {
 
   private onCompactionCompleted(event: AgentEventPayloads['compaction.completed']): void {
     this.compacting = false;
+    this.sentMessages.length = 0;
     this.emitLocalChunk(formatCompactionCompleted(event.result));
     void this.emitUsageUpdate();
   }
@@ -1510,6 +1545,7 @@ export class AcpSession {
     }
     const driver = this.driverFor(event.turnId);
     if (driver === undefined) return;
+    driver.blocked = event.reason === 'blocked';
     const error = event.error as TurnEndError | undefined;
     const answer: TurnEndAnswer =
       event.reason === 'failed' && driver.cancelRequested === true
@@ -1558,10 +1594,12 @@ export class AcpSession {
         error: error?.message,
       });
     }
+    const rejected = 'error' in answer && CONTENT_REJECTION.test(answer.error.message);
+    driver.outcome = driver.blocked === true ? 'blocked' : rejected ? 'rejected' : 'answered';
     this.settleDriver(driver, () => {
       if ('error' in answer) {
         const { code, message, data } = answer.error;
-        driver.reject(new RequestError(code, withUndoHint(this.explainFailure(message)), data));
+        driver.reject(new RequestError(code, this.adviceOnRejection(this.explainFailure(message)), data));
         return;
       }
       driver.resolve({ stopReason: answer.stopReason });
@@ -1838,11 +1876,6 @@ export class AcpSession {
       });
     }
   }
-}
-
-function withUndoHint(message: string): string {
-  if (!CONTENT_REJECTION.test(message)) return message;
-  return `${message.replace(/\.?\s*$/, '')}. The rejected content stays in this session, so later messages can be rejected too. Send /undo to take back your last message, or /undo 2 for the last two.`;
 }
 
 function builtinCommandFailure(name: AcpBuiltinSlashCommandName, error: unknown): string {

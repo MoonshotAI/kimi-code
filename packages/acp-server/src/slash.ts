@@ -40,12 +40,12 @@ export function detectSlashIntent(
 ): SlashIntent {
   const parsed = parseSlashInput(text);
   if (parsed === null) return { kind: 'passthrough' };
+  if (builtinCommandNames.has(parsed.name)) {
+    return { kind: 'builtin', name: parsed.name as AcpBuiltinSlashCommandName, args: parsed.args };
+  }
   const skillName = resolveSkillCommand(skillCommandMap, parsed.name);
   if (skillName !== undefined) {
     return { kind: 'skill', skillName, args: parsed.args };
-  }
-  if (builtinCommandNames.has(parsed.name)) {
-    return { kind: 'builtin', name: parsed.name as AcpBuiltinSlashCommandName, args: parsed.args };
   }
   return { kind: 'unknown', name: parsed.name, args: parsed.args };
 }
