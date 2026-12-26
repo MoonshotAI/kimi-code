@@ -142,7 +142,11 @@ test('/undo after a message that a hook blocked keeps the message before it', { 
   expect(model.requests().at(-1)!.texts('user').join('\n')).toContain('Precious.');
 
   expect(await session.prompt('BLOCKME')).toMatchObject({ stopReason: 'refusal' });
+  model.script(say('Four.'));
+  await session.prompt('Go further.');
   await session.prompt('/undo 2');
+  expect(session.shownTexts().at(-1)).toContain('"Go further."');
+  await session.prompt('/undo');
   expect(session.shownTexts().at(-1)).toContain('"Go on."');
 });
 

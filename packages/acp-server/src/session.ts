@@ -912,8 +912,11 @@ export class AcpSession {
     if (this.undoTurns === undefined) throw new Error('This host cannot take back messages.');
     const blocked = this.sentMessages().slice(-count).filter(({ outcome }) => outcome === 'blocked');
     const turns = count - blocked.length;
-    if (turns === 0) {
+    const passOverBlocked = (): void => {
       for (const { promptId } of blocked) if (promptId !== undefined) this.reportedBlocked.add(promptId);
+    };
+    if (turns === 0) {
+      passOverBlocked();
       return undefined;
     }
     const { skillCommandMap } = this.resolveCommands();
@@ -924,6 +927,7 @@ export class AcpSession {
     const before = await sent();
     const modeBefore = this.currentModeId;
     const todos = await this.undoTurns(this.sessionId, turns);
+    passOverBlocked();
     if (todos !== undefined) this.emit(todoListToSessionUpdate(this.sessionId, todos));
     const mode = this.readMode?.();
     if (mode === 'plan' && modeBefore !== 'plan') await this.setMode('plan');
