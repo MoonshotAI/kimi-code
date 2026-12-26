@@ -254,6 +254,7 @@ function attachEntry(): BrowserOverlayEntry {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      focusOnNavigation: false,
     },
   });
   browserOverlayView.setBackgroundColor('#00000000');

@@ -57,7 +57,7 @@ const mocks = vi.hoisted(() => {
     webContents = new FakeWebContents();
     visible = false;
     bounds = { x: 0, y: 0, width: 0, height: 0 };
-    constructor() {
+    constructor(readonly options?: unknown) {
       FakeWebContentsView.instances.push(this);
     }
     setVisible(visible: boolean): void {
@@ -340,6 +340,7 @@ describe('browser-toast surface manager', () => {
     expect(mocks.FakeWebContentsView.instances).toHaveLength(before + 1);
     const view = mocks.FakeWebContentsView.instances.at(-1)!;
     expect(host.contentView.children).toContain(view);
+    expect(view.options).toMatchObject({ webPreferences: { focusOnNavigation: false } });
     expect(view.webContents.loadURL).not.toHaveBeenCalled();
 
     syncBrowserToast({ groups: [{ position: 'top-right', items: [{ key: 'n1', variant: 'warning', title: 'Early warning', duration: 0 }] }] });

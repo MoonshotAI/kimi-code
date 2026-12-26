@@ -295,6 +295,7 @@ describe('browser overlay lifecycle', () => {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
+        focusOnNavigation: false,
       },
     });
     expect(view.background).toBe('#00000000');

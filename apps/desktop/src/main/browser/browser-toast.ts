@@ -289,6 +289,7 @@ function createEntry(host: MainWindow): BrowserToastEntry {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      focusOnNavigation: false,
     },
   });
   view.setBackgroundColor('#00000000');
