@@ -23,7 +23,7 @@ export async function typeDraft(page: Page) {
   return keys;
 }
 
-async function syncClock(page: Page) {
+export async function syncClock(page: Page) {
   const samples = [];
   for (let i = 0; i < 4; i++) {
     const before = performance.now();
