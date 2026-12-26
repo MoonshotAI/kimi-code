@@ -415,9 +415,9 @@ describe('AcpInteractionBridge questions in an editor without forms', () => {
     ['answers every question', [pick('q0_opt_0'), pick('q0_opt_1'), pick('q0_opt_0')], 3, { 'First?': 'A', 'Second?': 'B', 'Third?': 'A' }],
     ['skips one question', [pick('q0_opt_0'), pick('q0_skip'), pick('q0_opt_1')], 3, { 'First?': 'A', 'Third?': 'B' }],
     ['skips every question', [pick('q0_skip'), pick('q0_skip'), pick('q0_skip')], 3, null],
-    ['cancels at the second question', [pick('q0_opt_0'), { outcome: { outcome: 'cancelled' as const } }], 2, { 'First?': 'A' }],
+    ['cancels at the second question', [pick('q0_opt_0'), { outcome: { outcome: 'cancelled' as const } }], 2, null],
     ['cancels at the first question', [{ outcome: { outcome: 'cancelled' as const } }], 1, null],
-    ['loses the editor at the second question', [pick('q0_opt_0')], 2, { 'First?': 'A' }],
+    ['loses the editor at the second question', [pick('q0_opt_0')], 2, null],
   ])('asks one question after the other when the user %s', async (_name, replies, asked, response) => {
     const session = makeFakeSession();
     let next = 0;
@@ -434,5 +434,24 @@ describe('AcpInteractionBridge questions in an editor without forms', () => {
     expect(shown).toEqual(labels.slice(0, asked).map((label, i) => `(${i + 1}/3) ${label}`));
     expect(session.responses).toEqual([{ id: 'question-3', response }]);
     bridge.dispose();
+  });
+
+  it.each([
+    ['answers', pick('q0_opt_0')],
+    ['cancels', { outcome: { outcome: 'cancelled' as const } }],
+  ])('leaves the questions to the reopened session when the user %s the old request', async (_name, reply) => {
+    const session = makeFakeSession();
+    let answer: ((reply: RequestPermissionResponse) => void) | undefined;
+    const requestPermission = vi.fn(() => new Promise<RequestPermissionResponse>((resolve) => { answer = resolve; }));
+    session.setPending([threeQuestions]);
+    const bridge = new AcpInteractionBridge({ requestPermission } as unknown as AcpClient, session.handle, SESSION_ID);
+    await vi.waitFor(() => { expect(requestPermission).toHaveBeenCalledTimes(1); });
+
+    bridge.dispose();
+    answer?.(reply);
+    await flush();
+
+    expect(requestPermission).toHaveBeenCalledTimes(1);
+    expect(session.responses).toEqual([]);
   });
 });

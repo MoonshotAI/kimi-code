@@ -106,7 +106,7 @@ export class AcpInteractionBridge {
         const form = new AbortController();
         this.forms.set(interaction.id, form);
         const result = await this.handleQuestion(interaction.payload as QuestionRequest, form.signal);
-        await respond(result);
+        if (result !== 'taken over') await respond(result);
       }
     } catch (error) {
       log.warn('acp: interaction bridge dispatch failed', {
@@ -187,7 +187,7 @@ export class AcpInteractionBridge {
     }
   }
 
-  private async handleQuestion(req: QuestionRequest, withdrawn: AbortSignal): Promise<QuestionAnswers | null> {
+  private async handleQuestion(req: QuestionRequest, withdrawn: AbortSignal): Promise<QuestionAnswers | null | 'taken over'> {
     const questions = req.questions;
     if (questions.length === 0) {
       log.warn('acp: handleQuestion received empty questions array', {
@@ -216,9 +216,11 @@ export class AcpInteractionBridge {
     }
     const answers: QuestionAnswers = {};
     for (const [index, question] of questions.entries()) {
-      if (withdrawn.aborted) break;
+      if (withdrawn.aborted) return null;
       const response = await this.askWithoutForm(question, toolCallId, questions.length === 1 ? '' : `(${index + 1}/${questions.length}) `);
-      if (response === undefined || response.outcome.outcome === 'cancelled') break;
+      const ended = response === undefined || response.outcome.outcome === 'cancelled';
+      if (this.disposed && (ended || index < questions.length - 1)) return 'taken over';
+      if (ended) return null;
       Object.assign(answers, outcomeToQuestionAnswer(question, response));
     }
     return Object.keys(answers).length > 0 ? answers : null;
