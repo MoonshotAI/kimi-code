@@ -11,7 +11,12 @@ import TOWER_MODE_SPARSE_REMINDER from './tower-mode-sparse-reminder.md?raw';
 const TOWER_MODE_DEDUP_MIN_TURNS = 2;
 const TOWER_MODE_FULL_REFRESH_TURNS = 5;
 const TOWER_MODE_INJECTION_VARIANT = 'tower_mode';
-const TOWER_MODE_EXIT_DISCLOSURE = 'exit';
+
+type TowerModeDisclosure = 'exit' | 'full' | 'sparse';
+
+const TOWER_MODE_EXIT_DISCLOSURE = 'exit' as const;
+const TOWER_MODE_FULL_DISCLOSURE = 'full' as const;
+const TOWER_MODE_SPARSE_DISCLOSURE = 'sparse' as const;
 
 export class TowerModeInjection extends Service {
   constructor(
@@ -22,9 +27,9 @@ export class TowerModeInjection extends Service {
   ) {
     super();
     this._register(
-      injector.register<typeof TOWER_MODE_EXIT_DISCLOSURE>(
+      injector.register<TowerModeDisclosure>(
         TOWER_MODE_INJECTION_VARIANT,
-        ({ injectedPositions, lastInjectedAt: injectedAt, lastDisclosure }) => {
+        ({ injectedPositions, lastDisclosure }) => {
           if (!this.tower.isActive) {
             if (injectedPositions.length === 0 || lastDisclosure === TOWER_MODE_EXIT_DISCLOSURE) {
               return undefined;
@@ -33,11 +38,15 @@ export class TowerModeInjection extends Service {
           }
           if (!this.flags.enabled(TOWER_FLAG_ID)) return undefined;
           if (injectedPositions.length === 0 || lastDisclosure === TOWER_MODE_EXIT_DISCLOSURE) {
-            return TOWER_MODE_FULL_REMINDER;
+            return { content: TOWER_MODE_FULL_REMINDER, disclosure: TOWER_MODE_FULL_DISCLOSURE };
           }
-          const variant = towerModeReminderVariant(injectedAt, this.context.history());
-          if (variant === 'full') return TOWER_MODE_FULL_REMINDER;
-          if (variant === 'sparse') return TOWER_MODE_SPARSE_REMINDER;
+          const variant = towerModeReminderVariant(injectedPositions, this.context.history());
+          if (variant === 'full') {
+            return { content: TOWER_MODE_FULL_REMINDER, disclosure: TOWER_MODE_FULL_DISCLOSURE };
+          }
+          if (variant === 'sparse') {
+            return { content: TOWER_MODE_SPARSE_REMINDER, disclosure: TOWER_MODE_SPARSE_DISCLOSURE };
+          }
           return undefined;
         },
       ),
@@ -48,27 +57,40 @@ export class TowerModeInjection extends Service {
 type TowerModeReminderVariant = 'full' | 'sparse';
 
 function towerModeReminderVariant(
-  injectedAt: number | null,
+  injectedPositions: readonly number[],
   history: readonly ContextMessage[],
 ): TowerModeReminderVariant | null {
-  if (injectedAt === null) return 'full';
-  let assistantTurnsSince = 0;
-  for (let i = injectedAt + 1; i < history.length; i++) {
-    const message = history[i];
-    if (message === undefined) continue;
-    if (message.role === 'assistant') {
-      assistantTurnsSince += 1;
-      continue;
-    }
-    if (
-      message.role === 'user' &&
-      message.origin?.kind !== 'injection' &&
-      assistantTurnsSince >= 1
-    ) {
-      return 'full';
-    }
-  }
-  if (assistantTurnsSince >= TOWER_MODE_FULL_REFRESH_TURNS) return 'full';
-  if (assistantTurnsSince >= TOWER_MODE_DEDUP_MIN_TURNS) return 'sparse';
+  const lastInjectedAt = injectedPositions.at(-1);
+  if (lastInjectedAt === undefined) return 'full';
+  const lastFullAt = findLastFullInjection(history, injectedPositions);
+  if (lastFullAt === undefined) return 'full';
+  if (assistantMessagesSince(history, lastFullAt) >= TOWER_MODE_FULL_REFRESH_TURNS) return 'full';
+  if (assistantMessagesSince(history, lastInjectedAt) >= TOWER_MODE_DEDUP_MIN_TURNS) return 'sparse';
   return null;
+}
+
+function findLastFullInjection(
+  history: readonly ContextMessage[],
+  injectedPositions: readonly number[],
+): number | undefined {
+  for (let index = injectedPositions.length - 1; index >= 0; index -= 1) {
+    const position = injectedPositions[index];
+    if (position === undefined) continue;
+    const origin = history[position]?.origin;
+    if (origin?.kind !== 'injection') continue;
+    if (origin.disclosure === TOWER_MODE_FULL_DISCLOSURE) return position;
+    if (origin.disclosure === undefined) return position;
+  }
+  return undefined;
+}
+
+function assistantMessagesSince(
+  history: readonly ContextMessage[],
+  position: number,
+): number {
+  let count = 0;
+  for (let index = position + 1; index < history.length; index += 1) {
+    if (history[index]?.role === 'assistant') count += 1;
+  }
+  return count;
 }
