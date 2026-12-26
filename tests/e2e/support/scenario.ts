@@ -154,6 +154,7 @@ export type ScenarioProvider = Pick<FakeProviderOptions, 'type' | 'modelName' | 
 export interface ScenarioMcpServer {
   readonly tools: readonly FakeMcpTool[];
   readonly transport?: 'stdio';
+  readonly outlivesItsInput?: true;
   readonly oauth?: true;
   readonly startupDelayMs?: number;
   readonly neverReady?: true;
@@ -1205,9 +1206,9 @@ class ScenarioSession {
   private async startMcpServers(home: TestHome, servers: ScenarioOptions['mcp']): Promise<void> {
     if (servers === undefined) return;
     const entries: Record<string, McpConfigEntry> = {};
-    for (const [name, { tools, startupDelayMs, neverReady, deferred, from, transport, oauth }] of Object.entries(servers)) {
+    for (const [name, { tools, startupDelayMs, neverReady, deferred, from, transport, outlivesItsInput, oauth }] of Object.entries(servers)) {
       if (transport === 'stdio') {
-        const command = fakeMcpServer(name, { tools, shim: { binDir: userBinOf(home), args: [], argvLog: join(home.root, `mcp-${name}-argv.log`) } });
+        const command = fakeMcpServer(name, { tools, outliveStdin: outlivesItsInput, shim: { binDir: userBinOf(home), args: [], argvLog: join(home.root, `mcp-${name}-argv.log`) } });
         entries[name] = deferred === undefined ? command : { ...command, deferred };
         this.stdioMcpServers.add(name);
         continue;
@@ -2199,6 +2200,10 @@ function assertScenarioOptions(title: string, options: ScenarioOptions): void {
   const stdioWithHttpOptions = Object.entries(options.mcp ?? {}).filter(([, server]) => server.transport === 'stdio' && (server.from !== undefined || server.oauth !== undefined || server.neverReady !== undefined || server.startupDelayMs !== undefined));
   if (stdioWithHttpOptions.length > 0) {
     throw new Error(`Scenario "${title}" gives stdio MCP server(s) ${stdioWithHttpOptions.map(([name]) => name).join(', ')} from, oauth, neverReady or startupDelayMs, which only the HTTP stand-in supports; the product starts a stdio server itself from the config file.`);
+  }
+  const outliving = Object.entries(options.mcp ?? {}).filter(([, server]) => server.outlivesItsInput !== undefined && server.transport !== 'stdio');
+  if (outliving.length > 0) {
+    throw new Error(`Scenario "${title}" sets outlivesItsInput on MCP server(s) ${outliving.map(([name]) => name).join(', ')} without transport: 'stdio'; only a server the product starts as its own process has an input to outlive.`);
   }
   const contradictory = Object.entries(options.mcp ?? {}).filter(([, server]) => server.neverReady !== undefined && server.startupDelayMs !== undefined);
   if (contradictory.length > 0) {

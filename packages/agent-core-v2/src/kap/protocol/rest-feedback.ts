@@ -1,10 +1,10 @@
 import { z } from 'zod';
 import { feedbackContactSchema } from './feedback-contact';
 import { feedbackReasonIdSchema } from './feedback-reasons';
-import { FILE_ID_REGEX, hostIdSchema } from './primitives';
+import { FILE_ID_REGEX, hostIdSchema, limitUtf16Length } from './primitives';
 
-const identifier = z.string().trim().min(1).max(200);
-const content = z.string().trim().min(1).max(2000);
+const identifier = limitUtf16Length(z.string().trim().min(1), 200);
+const content = limitUtf16Length(z.string().trim().min(1), 2000);
 const client = z.enum(['desktop', 'web']);
 
 export const createFeedbackSchema = z.discriminatedUnion('kind', [

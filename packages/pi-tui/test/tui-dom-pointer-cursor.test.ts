@@ -337,6 +337,154 @@ describe("TuiDomScreen OSC 22 pointer cursor", () => {
 		assert.deepStrictEqual(harness.oscSince(mark), [osc("copy")]);
 	});
 
+	it("takes the pointer shape over an element set to pointerEvents none from what is under it", async (t) => {
+		const harness = setup(t, 40, 8);
+		const marker = new TextBlock("● ");
+		Object.assign(marker.style, { width: 2, flexShrink: 0, pointerEvents: "none", cursor: "pointer" });
+		const help = boxAt(30, 1, "help");
+		help.style.flexDirection = "row";
+		help.append(marker, new TextBlock("reply"));
+		const margin = new Span("  ");
+		Object.assign(margin.style, { userSelect: "none", pointerEvents: "none", cursor: "grab" });
+		const code = new TextBlock();
+		code.append(margin, "code");
+		const icon = new Span("+");
+		icon.style.pointerEvents = "none";
+		const copy = new Span("path ");
+		copy.style.cursor = "pointer";
+		copy.append(icon);
+		const footer = new TextBlock();
+		footer.append(copy);
+		const faded = boxAt(30, 1, "wait");
+		faded.style.pointerEvents = "none";
+		faded.append(new TextBlock("faded"));
+		const cell = boxAt(30, 1, "cell");
+		cell.append(faded);
+		const root = new Box();
+		root.append(help, code, footer, cell, boxAt(30, 1, "crosshair"));
+		await harness.start(root);
+
+		const shapes: [string, number, number, string][] = [
+			["a block under its own cursor", 0, 0, "help"],
+			["selectable text beside it", 3, 0, "help"],
+			["a span in selectable text", 0, 1, "default"],
+			["the text beside that span", 3, 1, "text"],
+			["a span in a span that sets the cursor", 5, 2, "pointer"],
+			["a box and the text in it", 1, 3, "cell"],
+		];
+		for (const [name, x, y, shape] of shapes) {
+			await harness.move(1, 4);
+			const mark = harness.mark();
+			await harness.move(x, y);
+			assert.deepStrictEqual(harness.oscSince(mark), [osc(shape)], name);
+		}
+	});
+
+	it("shows the I-beam over a span set back to auto in a text block set to pointerEvents none, and the shape of what is under the rest of the block, as Chrome does", async (t) => {
+		const harness = setup(t, 40, 4);
+		const span = new Span("auto span");
+		span.style.pointerEvents = "auto";
+		const text = new TextBlock("before ");
+		text.append(span, " after");
+		text.style.pointerEvents = "none";
+		const host = boxAt(30, 1);
+		host.append(text);
+		await harness.start(host, boxAt(30, 1, "crosshair"));
+
+		for (const [name, x, shape] of [
+			["the span", 9, "text"],
+			["the text before it", 2, "default"],
+		] as const) {
+			await harness.move(1, 1);
+			const mark = harness.mark();
+			await harness.move(x, 0);
+			assert.deepStrictEqual(harness.oscSince(mark), [osc(shape)], name);
+		}
+	});
+
+	it("takes the pointer shape over a popover set to pointerEvents none from the page under it, and the arrow over a modal dialog set to none and its backdrop, as Chrome does over the root", async (t) => {
+		const harness = setup(t, 40, 10);
+		const page = boxAt(40, 1, "help");
+		page.append(new TextBlock("page text under the popover"));
+		const popover = new Popover();
+		Object.assign(popover.style, { top: 0, left: 5, cursor: "wait", pointerEvents: "none" });
+		popover.append(new TextBlock("popover"));
+		const text = new TextBlock("dialog text");
+		const handle = new TextBlock("handle");
+		Object.assign(handle.style, { cursor: "crosshair", pointerEvents: "auto" });
+		const dialog = new Dialog();
+		Object.assign(dialog.style, { cursor: "wait", pointerEvents: "none" });
+		dialog.append(text, handle);
+		await harness.start(page, boxAt(40, 1, "crosshair"), popover, dialog);
+		popover.show();
+		await harness.draw();
+
+		await harness.move(1, 1);
+		const mark = harness.mark();
+		await harness.move(7, 0);
+		assert.deepStrictEqual(harness.oscSince(mark), [osc("help")], "the popover");
+		popover.close();
+		dialog.showModal();
+		await harness.draw();
+		const over = (element: Element): [number, number] => {
+			const { x, y } = element.getBoundingClientRect();
+			return [x + 1, y];
+		};
+		for (const [name, [x, y]] of [
+			["the dialog's text", over(text)],
+			["its backdrop", [0, 9]],
+		] as const) {
+			await harness.move(...over(handle));
+			const before = harness.mark();
+			await harness.move(x, y);
+			assert.deepStrictEqual(harness.oscSince(before), [osc("default")], name);
+		}
+	});
+
+	it("shows the hand over a span set to pointerEvents none in a link, as Chrome shows that of the link, or the shape the link sets", async (t) => {
+		const harness = setup(t, 40, 8);
+		const icon = (): Span => {
+			const span = new Span("+");
+			span.style.pointerEvents = "none";
+			return span;
+		};
+		const link = (...content: (string | Span)[]): Span => {
+			const span = new Span();
+			span.href = "https://example.com/path";
+			span.append(...content);
+			return span;
+		};
+		const line = (...content: (string | Span)[]): TextBlock => {
+			const text = new TextBlock();
+			text.append(...content);
+			return text;
+		};
+		const grab = boxAt(30, 1, "grab");
+		grab.append(line(link("path ", icon())));
+		const help = link("path ", icon());
+		help.style.cursor = "help";
+		const inner = new Span("path ");
+		inner.append(icon());
+		const plain = new Span("path ");
+		plain.append(icon());
+		const root = new Box();
+		root.append(line(link("path ", icon())), grab, line(help), line(link(inner)), line(plain), boxAt(30, 1, "crosshair"));
+		await harness.start(root);
+
+		for (const [name, y, shape] of [
+			["a link", 0, "pointer"],
+			["a link in a box that sets the shape", 1, "pointer"],
+			["a link that sets the shape", 2, "help"],
+			["a span in a link", 3, "pointer"],
+			["a span outside a link", 4, "default"],
+		] as const) {
+			await harness.move(1, 5);
+			const mark = harness.mark();
+			await harness.move(5, y);
+			assert.deepStrictEqual(harness.oscSince(mark), [osc(shape)], name);
+		}
+	});
+
 	it("resolves Input and TextArea content vs scrollbar cursors and auto/thin bars", async (t) => {
 		const harness = setup(t, 50, 24);
 		const outer = boxAt(40, 6, "default");

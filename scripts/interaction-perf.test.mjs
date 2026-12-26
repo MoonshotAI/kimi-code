@@ -15,12 +15,27 @@ await test('runs the daily comparison on every UTC day and covers all profiles i
   assert.throws(() => interactionJobs(9, 'bad'));
 });
 
+await test('pins the cost comparison to the new message layout without moving the other five references', () => {
+  const jobs = interactionJobs(0, 'all');
+  const windows = jobs.find(job => job.name === 'windows');
+  assert.equal(windows.reference, '885e1d565921212b10caebe41b8043c803e9d0e0');
+  assert.deepEqual(new Set(jobs.filter(job => job !== windows).map(job => job.reference)),
+    new Set(['fba05fe11870560d3235453eb4bd5e4d0d66ae06']));
+  assert.deepEqual(interactionJobs(3).find(job => job.name === 'windows'), windows);
+});
+
+await test('checks the coding task on everyday Web and in the desktop rotation', () => {
+  const jobs = interactionJobs(0, 'all').filter(job => job.files.split(' ').includes('coding'));
+  assert.deepEqual(jobs.map(job => job.name).toSorted(), ['daily', 'desktop']);
+  assert.deepEqual(indicators.coding, ['compose', 'mention', 'sent', 'dispatch', 'review', 'approve', 'changes', 'diff', 'resume', 'total']);
+});
+
 await test('requires unskipped results and current measurements even for a successful performance job', () => {
   const results = {
     suite: 'perf', platform: 'linux', status: 'passed',
-    files: ['stream', 'terminal', 'continuation', 'worktree'].map(name => ({ file: name + '.perf.ts', project: 'interaction-perf-daily', passed: 1, failed: 0, skipped: 0 })),
+    files: ['stream', 'terminal', 'continuation', 'worktree', 'coding'].map(name => ({ file: name + '.perf.ts', project: 'interaction-perf-daily', passed: 1, failed: 0, skipped: 0 })),
   };
-  const documents = ['stream', 'terminal', 'continuation'].map(name => ({
+  const documents = ['stream', 'terminal', 'continuation', 'coding'].map(name => ({
     source: 'perf', platform: 'linux', commit: 'today',
     metrics: indicators[name].flatMap(key => ['', '.hits', '.ratio', '.delta', '.stalls'].map(suffix => ({
       name: `interaction.${name}.${key}${suffix}`, kind: suffix ? 'ratio' : 'wallclock',
@@ -39,7 +54,7 @@ await test('requires unskipped results and current measurements even for a succe
   });
   documents.push({ source: 'perf', platform: 'linux', commit: 'today', metrics: worktree });
   const verify = () => checkMeasurements('daily', 'today', results, { documents, problems: [] }, 'linux');
-  assert.equal(verify().length, indicators.stream.length + indicators.terminal.length + 4);
+  assert.equal(verify().length, indicators.stream.length + indicators.terminal.length + 4 + indicators.coding.length);
   const record = {
     run: { sha: 'today' }, jobs: [{ name: 'Performance (interaction) / Performance (daily)', conclusion: 'success' }],
     results: [{ ...results, source: 'e2e-results-interaction-daily' }],
@@ -53,6 +68,10 @@ await test('requires unskipped results and current measurements even for a succe
   assert.match(summary, /worktree.echo 0\/4/);
   assert.match(interactionProblems(record, documents.slice(0, -1))[0], /worktree/);
   assert.match(interactionProblems(record, documents.filter((_, i) => i !== 2))[0], /continuation/);
+  assert.match(interactionProblems(record, documents.filter((_, i) => i !== 3))[0], /coding/);
+  const incomplete = documents[3].metrics.pop();
+  assert.throws(verify, /coding.total/);
+  documents[3].metrics.push(incomplete);
   labels.samples = '3';
   assert.throws(verify, /worktree/);
   labels.samples = '4';

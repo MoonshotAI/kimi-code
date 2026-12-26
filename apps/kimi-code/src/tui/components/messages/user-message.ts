@@ -14,6 +14,7 @@ import {
   themeColor,
 } from '@moonshot-ai/pi-tui/dom';
 
+import { DECORATION } from '#/tui/components/dialogs/dialog-elements';
 import { ImageThumbnail } from '#/tui/components/media/image-thumbnail';
 import { USER_MESSAGE_BULLET } from '#/tui/constant/symbols';
 import { currentTheme, type ColorToken } from '#/tui/theme';
@@ -101,7 +102,7 @@ export class UserMessageComponent extends Box implements DomComponent {
     Object.assign(tree.markerBlock.style, {
       width: visibleWidth(this.marker),
       flexShrink: 0,
-      userSelect: 'none',
+      ...DECORATION,
     });
     Object.assign(tree.element.style, { flexDirection: 'row', paddingTop: 1 });
     tree.element.append(tree.markerBlock, content);
@@ -208,7 +209,7 @@ export class UserMessageComponent extends Box implements DomComponent {
       ...role,
       width: visibleWidth(this.marker),
       flexShrink: 0,
-      userSelect: 'none',
+      ...DECORATION,
     });
     Object.assign(dom.body.style, { ...role, color: themeColor(this.color ?? 'roleUser') });
     if (this.text.length > 0) dom.markerBlock.textContent = this.marker;

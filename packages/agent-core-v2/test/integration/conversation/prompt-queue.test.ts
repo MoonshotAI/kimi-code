@@ -503,8 +503,10 @@ it('each finished background command is reported to the model once, and no messa
   submit('next');
   expect(loop().cancel()).toBe(true);
   await model().hold('next answer').reached();
+  const reports = () => told('submitted').filter(({ promptId }) => promptId?.startsWith('task:')).length;
+  const reported = reports();
   commands.finish('docs');
-  await expect.poll(async () => session.rpc.getTasks({ activeOnly: true }), WAIT).toEqual([]);
+  await expect.poll(reports, WAIT).toBe(reported + 1);
   expect(loop().cancel()).toBe(true);
   await loop().settled();
   expect(model().requests('main')).toHaveLength(11);
@@ -540,8 +542,10 @@ it('a command that ends during a summary is reported after the messages sent mea
   submit('running');
   await model().hold('answer').reached();
   submit('next');
+  const reports = () => told('submitted').filter(({ promptId }) => promptId?.startsWith('task:')).length;
+  const reported = reports();
   commands.finish('docs');
-  await expect.poll(async () => session.rpc.getTasks({ activeOnly: true }), WAIT).toEqual([]);
+  await expect.poll(reports, WAIT).toBe(reported + 1);
   model().hold('answer').release();
   await loop().settled();
   expect(asked().at(-1)).toEqual(['next', expect.stringContaining('docs completed')]);

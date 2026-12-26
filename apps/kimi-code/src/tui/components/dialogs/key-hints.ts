@@ -71,14 +71,6 @@ export function inlineHint(text: string, style: Omit<SpanStyle, 'userSelect'> = 
   return span(text, { ...style, userSelect: 'none' });
 }
 
-export function lineWithHints(line: TextBlock, box: HintBoxStyle = {}): Box {
-  const row = new Box();
-  Object.assign(row.style, box, { userSelect: 'none' });
-  line.style.userSelect = 'text';
-  row.append(line);
-  return row;
-}
-
 export function hintRows(text: string, width: number): number {
   let rows = 0;
   let free = 0;

@@ -1438,6 +1438,13 @@ describe('main window host view', () => {
     expect(sendFailure('external-link')).toBe(false);
   });
 
+  it('leaves the browser menu and toast pages to load after startup', async () => {
+    const { warmUpAfterStartup } = await import('../../../src/main/browser/browser-surface-warmup');
+    const win = await created();
+    expect(mocks.attachBrowserToastWindow).toHaveBeenLastCalledWith(win, warmUpAfterStartup);
+    expect(mocks.attachBrowserOverlayWindow).toHaveBeenLastCalledWith(win, warmUpAfterStartup);
+  });
+
   it('hosts the app renderer in a transparent view that fills the window and follows resizes', async () => {
     const win = await created();
     expect(win.contentView.children).toEqual([win.hostView]);

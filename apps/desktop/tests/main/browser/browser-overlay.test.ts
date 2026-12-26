@@ -14,7 +14,10 @@ const mocks = vi.hoisted(() => {
       this.destroyed = true;
       this.emit('destroyed');
     });
-    loadURL = vi.fn(async () => undefined);
+    static refuseLoad = false;
+    loadURL = vi.fn(async () => {
+      if (FakeWebContents.refuseLoad) throw new Error('refused');
+    });
     setWindowOpenHandler = vi.fn();
     setZoomFactor = vi.fn();
     on(event: string, cb: (...args: unknown[]) => void): void {
@@ -358,7 +361,7 @@ describe('browser overlay lifecycle', () => {
     expect(mocks.FakeWebContentsView.instances).toHaveLength(1);
   });
 
-  it('loads a new page for the next menu when loading outside the window failed', () => {
+  it('keeps the page of the next menu outside the window until it is ready after the last one crashed', () => {
     const host = createHost();
     let warmUp = (): void => {};
     attachBrowserOverlayWindow(host as never, (create) => { warmUp = create; });
@@ -368,8 +371,24 @@ describe('browser overlay lifecycle', () => {
 
     openBrowserOverlayMenu(request);
     const view = mocks.FakeWebContentsView.instances[1]!;
+    expect(host.contentView.children).not.toContain(view);
     markBrowserOverlayReady(view.webContents as never);
     expect(host.contentView.children).not.toContain(failed);
+    expect(host.contentView.children.at(-1)).toBe(view);
+  });
+
+  it('reports the menu closed when its page fails to load and loads a new page for the next one', async () => {
+    const host = createHost();
+    attachBrowserOverlayWindow(host as never, () => undefined);
+    mocks.FakeWebContents.refuseLoad = true;
+    openBrowserOverlayMenu(request);
+    mocks.FakeWebContents.refuseLoad = false;
+    await vi.waitFor(() => {
+      expect(host.webContents.send).toHaveBeenCalledWith(IPC.browserOverlayClosed, { menuId: 'panel-tabs.add', reason: 'replaced' });
+    });
+    openBrowserOverlayMenu(request);
+    const view = mocks.FakeWebContentsView.instances[1]!;
+    markBrowserOverlayReady(view.webContents as never);
     expect(host.contentView.children.at(-1)).toBe(view);
   });
 

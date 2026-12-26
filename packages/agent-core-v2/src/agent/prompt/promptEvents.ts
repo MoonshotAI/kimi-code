@@ -2,6 +2,7 @@ import type { PromptOrigin, UserPromptOrigin } from '#/agent/contextMemory/types
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { z } from 'zod';
 
+import { allowMissing } from '#/_base/utils/allowMissing';
 import { AgentEvent2, registerEvent2Class } from '#/app/event/event2';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import type { MessageContent } from '#/agent/prompt/messageContent';
@@ -99,7 +100,7 @@ const promptSteeredSchema = z.object({
   agentId: z.string(),
   activePromptId: z.string().optional(),
   promptIds: z.array(z.string()),
-  content: z.custom<ContentPart[]>(),
+  content: allowMissing(z.custom<ContentPart[]>()),
   steeredAt: z.string(),
   messageId: z.string().optional(),
 });
