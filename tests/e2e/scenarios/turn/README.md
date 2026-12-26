@@ -32,6 +32,7 @@ ACP 上编辑器在一个回合里只能发一个 `session/prompt`，所以排�
 | `queued-message-is-steered-into-the-running-turn` | 把排队的消息改成插话后，它进入正在跑的回合，跟在命令结果后面 | #5623，迁自旧 Desktop journey | 契约 |
 | `message-steered-while-offline-stays-in-the-input` | 回合进行中断网时插话，界面提示连不上服务，写的内容回到输入框；网络恢复后再发，模型只收到一次 | #6847，插话失败后内容丢了没有测试发现 | 契约：没发出去的内容不能丢。只在 Web 上跑：其他面和回合之间没有会断的网络 |
 | `image-steered-while-offline-comes-back-to-the-input` | 回合进行中断网时插话并带一张图，文字和图片一起回到输入框；网络恢复后再发，模型收到文字和这一张图 | #6847 的审查，插话失败后只有图片丢了没有测试发现 | 契约：没发出去的附件不能丢。只在 Web 上跑：其他面和回合之间没有会断的网络 |
+| `image-added-during-a-turn-reaches-the-model` | 回合进行中粘贴图片再发：回复输出时插话、命令运行时先插文字再插图、目标运行时排队，三种情况下模型都收到图片 | 守 #2593 带来的 bug：插话的图片算在当前回合名下，回合一结束就删，模型只收到「图片已省略」 | 契约：从模型收到的请求里数图片。只在 TUI 上跑；Windows 用真剪贴板，只在 GitHub 的临时机器上跑 |
 | `steer-reaches-the-running-turn` | 模型输出时插话：这次请求被中止，带着插话重发；命令运行时插话：不中止，插话排在工具结果后面随下一次请求送出 | #5373 | 契约：两种时机的处理方式。插话早到、晚到两种时序都合法，剧本两种都接受 |
 | `steered-message-stays-visible-while-its-prompt-hook-runs` | 配了 `UserPromptSubmit` hook 时插话：hook 没放行前，消息一直看得见，模型收不到；放行后插话进入正在跑的回合 | #7014 之后 Desktop 和 Web 上消息会从对话里消失，直到 hook 结束 | 契约。hook 等工作区里的文件，由场景决定何时放行 |
 | `steered-message-refused-by-its-prompt-hook-waits-in-the-queue` | 配了 `UserPromptSubmit` hook 时插话，hook 拒绝：消息回到排队区，不打断正在输出的回复；消息不送给模型，下一问照常 | #7014 之后 hook 能拦下插话；消息在 hook 运行时留在对话里，被拒绝后要能回到排队区 | 契约。终端把被拒绝的消息留在对话里并写明原因，所以只跑 Desktop 和 Web |

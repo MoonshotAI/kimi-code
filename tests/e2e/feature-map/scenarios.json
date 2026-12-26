@@ -344,6 +344,7 @@
     {"file": "turn/skill-queued-during-a-turn-survives-a-page-refresh.spec.ts", "features": ["18", "K110"]},
     {"file": "turn/steer-queue-stop-and-continue.spec.ts", "features": ["34", "35", "36", "19", "T53", "T54", "T55", "T61", "K107", "K108", "K120"]},
     {"file": "turn/steer-reaches-the-running-turn.spec.ts", "features": ["36", "K111", "L06", "T54"]},
+    {"file": "turn/image-added-during-a-turn-reaches-the-model.spec.ts", "features": ["T49", "T53", "T54"]},
     {"file": "turn/steer-tip-aligns-with-composer-under-work-pills.spec.ts", "features": ["36", "K111", "L06"]},
     {"file": "turn/steer-twice-while-thinking.spec.ts", "features": ["36", "38", "C12", "K032", "K046", "K111", "T54"]},
     {"file": "turn/steered-message-stays-visible-while-its-prompt-hook-runs.spec.ts", "features": ["36", "G11", "K111", "T54"]},
