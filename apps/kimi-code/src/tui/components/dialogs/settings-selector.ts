@@ -26,10 +26,7 @@ const settingsOptions = () => [
   {
     value: 'language',
     label: 'Language / 语言',
-    description: t({
-      en: 'Change the interface language, not the language Kimi replies in.',
-      zh: '更改界面语言，不影响 Kimi 回复使用的语言。',
-    }),
+    description: t({ en: 'Change the terminal UI language.', zh: '更改终端界面语言。' }),
   },
   {
     value: 'tuiMode',

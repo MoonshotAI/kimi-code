@@ -2,7 +2,7 @@ import { stripVTControlCharacters } from 'node:util';
 
 import { visibleWidth, type TuiMouseEvent } from '@moonshot-ai/pi-tui';
 import chalk from 'chalk';
-import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   ChoicePickerComponent,
@@ -14,7 +14,6 @@ import { PermissionSelectorComponent } from '#/tui/components/dialogs/permission
 import { SettingsSelectorComponent } from '#/tui/components/dialogs/settings-selector';
 import { ThemeSelectorComponent } from '#/tui/components/dialogs/theme-selector';
 import { UpdatePreferenceSelectorComponent } from '#/tui/components/dialogs/update-preference-selector';
-import { DEFAULT_LOCALE, setLocale } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 
 const ANSI_SGR = /\[[0-9;]*m/g;
@@ -50,10 +49,6 @@ function useMouseClock(): void {
     vi.useRealTimers();
   });
 }
-
-afterEach(() => {
-  setLocale(DEFAULT_LOCALE);
-});
 
 describe('ChoicePickerComponent', () => {
   it('keeps ordinary notices as plain text', () => {
@@ -322,11 +317,15 @@ describe('ChoicePickerComponent', () => {
   });
 
   it('wraps a Chinese description that is wider than the terminal', () => {
-    setLocale('zh');
-    const picker = new SettingsSelectorComponent({ onSelect: vi.fn(), onCancel: vi.fn() });
+    const picker = new ChoicePickerComponent({
+      title: '设置',
+      options: [{ value: 'copy', label: '复制', description: '选中文字后，Kimi 会马上把它复制到系统剪贴板。' }],
+      onSelect: vi.fn(),
+      onCancel: vi.fn(),
+    });
 
     expect(picker.render(40).map(strip).join('\n')).toContain(
-      '\n    更改界面语言，不影响 Kimi 回复使用的\n    语言。\n',
+      '\n    选中文字后，Kimi 会马上把它复制到系\n    统剪贴板。\n',
     );
   });
 
