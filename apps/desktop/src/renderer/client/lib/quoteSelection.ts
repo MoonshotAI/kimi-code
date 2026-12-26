@@ -3,7 +3,7 @@ import { encodeQuoteSourceHeader, expandPastedTextLinks, parseQuoteLinks } from 
 
 export { SELECTION_QUOTE_ENABLED } from '../../editor/model';
 
-export type SelectionActionKind = 'comment' | 'quote';
+export type SelectionActionKind = 'comment' | 'quote' | 'side-chat';
 
 export interface SelectionActionPayload {
   action: SelectionActionKind;

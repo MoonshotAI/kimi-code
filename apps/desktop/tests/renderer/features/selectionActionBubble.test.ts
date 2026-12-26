@@ -129,6 +129,23 @@ describe('selection bubble multi-click selection', () => {
     expect(action.mock.calls[0]?.[0]).toMatchObject({ action: 'quote', quote: 'Selected paragraph' });
   });
 
+  it('offers Add to side chat as the third item and emits side-chat without quoting into main chat', async () => {
+    select(0, 18);
+    await settle();
+    const items = Array.from(document.querySelectorAll<HTMLButtonElement>('.sab [role="menuitem"]'));
+    expect(items.map(item => item.textContent?.trim())).toEqual(['Comment', 'Add to chat', 'Add to side chat']);
+    items[0]!.focus();
+    const menu = document.querySelector('.sab')!;
+    menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    expect(document.activeElement).toBe(items[2]);
+    items[2]!.click();
+    await nextTick();
+    expect(action).toHaveBeenCalledOnce();
+    expect(action.mock.calls[0]?.[0]).toMatchObject({ action: 'side-chat', quote: 'Selected paragraph' });
+    expect(document.querySelector('.sab')).toBeNull();
+  });
+
   it.each([1, 2, 3])('still dismisses on an outside control with click count %i', async (detail) => {
     select(0, 8);
     await settle();
