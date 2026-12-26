@@ -15,6 +15,11 @@ export const ACP_BUILTIN_SLASH_COMMANDS = [
     input: { hint: '<optional custom summarization instructions>' },
   },
   {
+    name: 'undo',
+    description: 'Take back your last message and everything after it (files are not changed)',
+    input: { hint: '<optional number of messages>' },
+  },
+  {
     name: 'status',
     description: 'Show current session status',
   },
@@ -55,6 +60,8 @@ export interface BuiltinCommandDeps {
   readonly thinkingEnabled: boolean;
   readonly modeId: string;
   readonly availableCommands: readonly AvailableCommand[];
+  readonly args: string;
+  readonly undoTurns: (turns: number) => Promise<unknown>;
 }
 
 export async function runBuiltinSlashCommand(
@@ -73,11 +80,21 @@ export async function runBuiltinSlashCommand(
         (await deps.klient.global.kosong.listModels()).find((item) => item.model === deps.modelId)
           ?.max_context_size,
       );
+    case 'undo':
+      return undoText(deps);
     case 'tasks':
       return tasksText(await deps.agent.getTasks({ activeOnly: true }));
     case 'mcp':
       return mcpText(await deps.agent.getMcpServers());
   }
+}
+
+async function undoText({ args, undoTurns }: BuiltinCommandDeps): Promise<string> {
+  const turns = args === '' ? 1 : /^[1-9]\d{0,5}$/.test(args) ? Number(args) : undefined;
+  if (turns === undefined) return 'Usage: /undo [number of messages], for example /undo 2.';
+  await undoTurns(turns);
+  const taken = turns === 1 ? 'the last message' : `the last ${turns} messages`;
+  return `Took back ${taken} and everything after it. Kimi no longer sees that part, even if it is still shown here. Files were not changed.`;
 }
 
 function helpText(commands: readonly AvailableCommand[]): string {

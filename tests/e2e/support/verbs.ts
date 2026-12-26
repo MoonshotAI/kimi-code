@@ -36,7 +36,7 @@ const NO_REASON_OVER_ACP = 'ACP permission options carry only an option id, so a
 const NO_QUEUE_OVER_ACP =
   'ACP has no way to leave a message for the next turn: a second session/prompt is refused while a turn runs (-32600, another turn is already in progress), and _session/steering puts the message into the running turn.';
 const INPUT_IN_THE_EDITOR = "An editor writes prompts in its own input and keeps its own prompt history; the agent behind ACP never sees the user's input.";
-const NO_UNDO_OVER_ACP = 'ACP has no request to withdraw a message from the conversation.';
+const NO_UNDO_OVER_ACP = '/undo over ACP takes a message out of the conversation, but cannot remove it from the editor or put its text back into the input box.';
 const NO_STOP_MARK_OVER_ACP =
   "ACP has no message that marks a turn as stopped: an editor learns it from the cancelled stop reason, which stop() already checks, and a session/load replay carries no trace of it.";
 const NO_WINDOW_TO_RESIZE = {

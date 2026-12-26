@@ -95,6 +95,7 @@ function isBlankText(block: ContentBlock): boolean {
   return block.type === 'text' && block.text.trim().length === 0;
 }
 
+const CONTENT_REJECTION = /\bconsidered high risk\b/i;
 const MISSING_MODEL_FAILURE = /Model (not set|".*" is not configured)/;
 const TURN_AGENT_BUSY_CODE = 'turn.agent_busy';
 const SESSION_OCCUPIED_CODE = 'session.occupied';
@@ -278,6 +279,7 @@ export class AcpSession {
     private readonly notices = false,
     private readonly resolveTranscript?: (sessionId: string) => Promise<readonly ContextMessage[] | undefined>,
     private readonly choices?: EngineChoices,
+    private readonly undoTurns?: (sessionId: string, turns: number) => Promise<readonly TodoItem[] | undefined>,
   ) {
     this.klient = klient;
     this.session = klient.session(sessionId);
@@ -754,7 +756,7 @@ export class AcpSession {
       if (intent.kind === 'builtin') {
         return intent.name === 'compact'
           ? this.driveCompaction(intent.args)
-          : this.driveBuiltinCommand(intent.name, commands.commands);
+          : this.driveBuiltinCommand(intent.name, commands.commands, intent.args);
       }
       if (intent.kind === 'skill') {
         const attached = await this.preparePromptContent(blocks.slice(1).filter((block) => !isBlankText(block)));
@@ -873,6 +875,7 @@ export class AcpSession {
   private async driveBuiltinCommand(
     name: Exclude<AcpBuiltinSlashCommandName, 'compact'>,
     availableCommands: readonly AvailableCommand[],
+    args: string,
   ): Promise<PromptResponse> {
     let text: string;
     try {
@@ -887,6 +890,8 @@ export class AcpSession {
           thinkingEnabled: this.currentThinkingLevel !== 'off',
           modeId: this.currentModeId,
           availableCommands,
+          args,
+          undoTurns: (turns) => this.takeBackTurns(turns),
         },
       );
     } catch (error) {
@@ -899,6 +904,15 @@ export class AcpSession {
     }
     await this.conn.sessionUpdate(this.localMessage(text));
     return { stopReason: 'end_turn' };
+  }
+
+  private async takeBackTurns(turns: number): Promise<void> {
+    if (this.undoTurns === undefined) throw new Error('This host cannot take back messages.');
+    const todos = await this.undoTurns(this.sessionId, turns);
+    if (todos !== undefined) this.emit(todoListToSessionUpdate(this.sessionId, todos));
+    const mode = this.readMode?.();
+    if (mode !== undefined && mode !== this.currentModeId) await this.publishMode(mode);
+    void this.emitUsageUpdate();
   }
 
   private async driveCompaction(instruction: string): Promise<PromptResponse> {
@@ -1547,7 +1561,7 @@ export class AcpSession {
     this.settleDriver(driver, () => {
       if ('error' in answer) {
         const { code, message, data } = answer.error;
-        driver.reject(new RequestError(code, this.explainFailure(message), data));
+        driver.reject(new RequestError(code, withUndoHint(this.explainFailure(message)), data));
         return;
       }
       driver.resolve({ stopReason: answer.stopReason });
@@ -1824,6 +1838,11 @@ export class AcpSession {
       });
     }
   }
+}
+
+function withUndoHint(message: string): string {
+  if (!CONTENT_REJECTION.test(message)) return message;
+  return `${message.replace(/\.?\s*$/, '')}. The rejected content stays in this session, so later messages can be rejected too. Send /undo to take back your last message, or /undo 2 for the last two.`;
 }
 
 function builtinCommandFailure(name: AcpBuiltinSlashCommandName, error: unknown): string {

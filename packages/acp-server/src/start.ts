@@ -10,6 +10,7 @@ import {
   fromPersistentWireRecord,
   getLiveSessionById,
   IAgentEnvironmentOverlay,
+  IAgentConversationUndoService,
   IAgentLifecycleService,
   IAgentLoopService,
   IAgentPermissionModeService,
@@ -54,7 +55,7 @@ import { AcpServer, type AcpServerOptions, createAcpAgentApp } from './server';
 
 const ACP_CLIENT_KIND = 'acp' satisfies ClientKind;
 
-export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode' | 'resolvePolicyWarnings' | 'resolveTodos' | 'resolveMainAgentBus' | 'resolveMediaStore' | 'resolveTranscript' | 'closeOutdatedSession' | 'engineChoices'> {
+export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode' | 'resolvePolicyWarnings' | 'resolveTodos' | 'resolveMainAgentBus' | 'resolveMediaStore' | 'resolveTranscript' | 'closeOutdatedSession' | 'engineChoices' | 'undoTurns'> {
   readonly homeDir?: string;
   readonly configPath?: string;
   readonly input?: NodeJS.ReadableStream;
@@ -138,6 +139,14 @@ export async function runAcpServerWithStream(
     slashCommands: opts.slashCommands,
     agentProfile: opts.agentProfile,
     engineChoices: engineChoices(core),
+    undoTurns: async (sessionId, turns) => {
+      const main = getLiveSessionById(core.accessor, sessionId)?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
+      if (main === undefined) throw new Error('The session is not open.');
+      const todos = main.accessor.get(IAgentTodoService);
+      const before = JSON.stringify(todos.get());
+      await main.accessor.get(IAgentConversationUndoService).undo(turns);
+      return JSON.stringify(todos.get()) === before ? undefined : todos.get();
+    },
     resolveSessionMode: (sessionId) => {
       const session = getLiveSessionById(core.accessor, sessionId);
       const main = session?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);

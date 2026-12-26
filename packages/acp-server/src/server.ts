@@ -106,6 +106,7 @@ export interface AcpServerOptions {
   readonly slashCommands?: SlashCommandsResolver;
   readonly agentProfile?: string;
   readonly engineChoices?: EngineChoices;
+  readonly undoTurns?: (sessionId: string, turns: number) => Promise<readonly TodoItem[] | undefined>;
 }
 
 interface SessionState {
@@ -132,6 +133,7 @@ export class AcpServer {
   ) => Promise<ReadonlyArray<AvailableCommand> | SlashCommandsSnapshot>;
   private readonly agentProfile: string | undefined;
   private readonly engineChoices: EngineChoices | undefined;
+  private readonly undoTurns: AcpServerOptions['undoTurns'];
   private readonly sessions = new Map<string, AcpSession>();
   private readonly lastStep = new Map<string, Promise<unknown>>();
 
@@ -154,6 +156,7 @@ export class AcpServer {
     this.closeOutdatedSession = opts.closeOutdatedSession;
     this.agentProfile = opts.agentProfile;
     this.engineChoices = opts.engineChoices;
+    this.undoTurns = opts.undoTurns;
     const slashCommands = opts.slashCommands;
     this.resolveSlashCommands =
       typeof slashCommands === 'function'
@@ -545,6 +548,7 @@ export class AcpServer {
       Boolean(this.clientCapabilities?.session?.notices),
       this.resolveTranscript,
       this.engineChoices,
+      this.undoTurns,
     );
     await acpSession.init(() => this.resolveSessionMode?.(sessionId));
     return acpSession;
