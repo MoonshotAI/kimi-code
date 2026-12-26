@@ -366,6 +366,20 @@ describe('AgentTaskService — readOutput / getOutputSnapshot', () => {
     expect(first!.newOutput).toContain('TAIL\n');
   });
 
+  it('counts the omitted bytes up to the first complete character of a new preview', async () => {
+    const prefix = 'build started\n错';
+    const tail = '误\n' + 'x'.repeat(32 * 1024 - 6) + '\n';
+    const taskId = await registerProcess(fixture.channel, prefix + tail, 'compiler diagnostics');
+    await manager.wait(taskId);
+
+    const first = await manager.readIncrementalOutput(taskId);
+    expect(first?.newOutput).toBe(tail);
+    expect(first?.newStartBytes).toBe(Buffer.byteLength(prefix));
+    expect(first?.omittedBytes).toBe(Buffer.byteLength(prefix));
+    expect(first?.oldOutput).toBe('');
+    expect(first?.cursorBytes).toBe(Buffer.byteLength(prefix + tail));
+  });
+
   it('handler observation reports contiguous UTF-8 byte offsets', async () => {
     const chunks: { offset: number; text: string }[] = [];
     const output = '  VITE ready\n  ➜  Local: http://localhost:5173/\n';

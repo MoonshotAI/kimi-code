@@ -299,6 +299,9 @@ export class TaskOutputTool implements ITaskOutputTool {
         '',
         `[note: ${String(output.omittedBytes)} bytes omitted before new_output${output.outputPath !== undefined ? `; full log: ${output.outputPath}` : ''}]`,
       );
+      if (info.kind === 'agent' && info.status !== 'completed' && TERMINAL_STATUSES.has(info.status)) {
+        lines.push('[partial output] This excerpt from the subagent is incomplete and unverified.');
+      }
     }
     if (output.newOutput.length === 0) {
       lines.push('', '[new_output] (no new output since last check)');

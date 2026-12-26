@@ -851,6 +851,23 @@ describe('TaskOutputTool', () => {
     expect(output).toContain('TAIL-MARKER');
   });
 
+  it.each([
+    { info: agentTaskInfo({ status: 'timed_out' }), partial: true },
+    { info: agentTaskInfo({ status: 'failed' }), partial: true },
+    { info: agentTaskInfo({ status: 'lost' }), partial: true },
+    { info: agentTaskInfo({ status: 'running', endedAt: null }), partial: false },
+    { info: agentTaskInfo({ status: 'completed' }), partial: false },
+    { info: processTask({ status: 'killed' }), partial: false },
+  ])('shows a partial output notice for a clipped $info.kind with status $info.status: $partial', async ({ info, partial }) => {
+    const tasks = new FakeTaskService();
+    const id = tasks.add(info, outputSnapshot('last line', { outputSizeBytes: 80_000, truncated: true }));
+    const result = await executeTool(taskOutputTool(tasks), context('clipped', { task_id: id }));
+    const output = outputString(result);
+    expect(output).toContain('bytes omitted');
+    expect(output.includes('[partial output]')).toBe(partial);
+    expect(output).toContain('last line');
+  });
+
   it('reports empty incremental output without output_path for a silent task and falls back cleanly on read failure', async () => {
     const tasks = new FakeTaskService();
     const silent = tasks.add(processTask({ taskId: 'bash-silent01', status: 'completed', endedAt: 1_700_000_001_000, exitCode: 0 }));

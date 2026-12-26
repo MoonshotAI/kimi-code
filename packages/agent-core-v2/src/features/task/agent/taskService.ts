@@ -323,13 +323,10 @@ export class AgentTaskRequestService extends Service implements IAgentTaskServic
     const safeTotal = baseOffset + safeEndOffset;
     const previousCursor = this.outputReadCursors.get(taskId);
     const hasCursor = previousCursor !== undefined && previousCursor >= 0 && previousCursor <= safeTotal;
-    const anchor = hasCursor ? previousCursor : safeTotal;
-    const newStart = hasCursor
-      ? Math.max(baseOffset, anchor, safeTotal - newCap)
-      : Math.max(baseOffset, safeTotal - newCap);
-    const omittedBytes = hasCursor ? newStart - anchor : newStart;
-    const oldEnd = hasCursor ? Math.max(baseOffset, anchor) : newStart;
+    const anchor = hasCursor ? previousCursor : 0;
+    const oldEnd = Math.max(baseOffset, anchor);
     const oldStart = Math.max(baseOffset, oldEnd - MAX_OLD_CONTEXT_BYTES);
+    const previewStart = Math.max(oldEnd, safeTotal - newCap);
 
     this.outputReadCursors.set(taskId, safeTotal);
 
@@ -339,10 +336,12 @@ export class AgentTaskRequestService extends Service implements IAgentTaskServic
       oldEnd < safeTotal,
     );
     const newSlice = alignUtf8Slice(
-      data.subarray(newStart - baseOffset, safeEndOffset),
-      newStart > baseOffset,
+      data.subarray(previewStart - baseOffset, safeEndOffset),
+      previewStart > baseOffset,
       false,
     );
+    const newStart = safeTotal - newSlice.byteLength;
+    const omittedBytes = newStart - anchor;
     const decoder = new TextDecoder();
 
     return {
