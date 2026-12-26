@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, open, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readdir, realpath, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -39,6 +39,7 @@ export interface TestHome {
   readonly home: string;
   readonly dataDir: string;
   readonly workspace: string;
+  linkDirectory(target: string, path: string): Promise<void>;
   remove(onFirstFailure?: (error: NodeJS.ErrnoException) => void): Promise<void>;
 }
 
@@ -48,12 +49,17 @@ export async function createTestHome(prefix = 'testkit'): Promise<TestHome> {
   const dataDir = join(root, 'kimi-code-home');
   const workspace = join(root, 'workspace');
   await Promise.all([mkdir(home), mkdir(dataDir), mkdir(workspace)]);
+  const links: string[] = [];
   return {
     root,
     home,
     dataDir,
     workspace,
-    remove: onFirstFailure => removeDirectory(root, onFirstFailure),
+    linkDirectory: async (target, path) => {
+      links.push(path);
+      await symlink(target, path, 'junction');
+    },
+    remove: onFirstFailure => removeDirectory(root, onFirstFailure, links),
   };
 }
 
@@ -115,10 +121,21 @@ export function osHomeEnv(home: string) {
   };
 }
 
-export async function removeDirectory(path: string, onFirstFailure?: (error: NodeJS.ErrnoException) => void): Promise<void> {
+async function unlinkAll(links: readonly string[]): Promise<void> {
+  for (const link of links) {
+    try {
+      await unlink(link);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
+}
+
+export async function removeDirectory(path: string, onFirstFailure?: (error: NodeJS.ErrnoException) => void, links: readonly string[] = []): Promise<void> {
   const deadline = Date.now() + REMOVE_RETRY_BUDGET_MS;
   for (let attempt = 1; ; attempt += 1) {
     try {
+      await unlinkAll(links);
       await rm(path, { recursive: true, force: true });
       return;
     } catch (error) {
