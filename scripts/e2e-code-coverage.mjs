@@ -499,11 +499,18 @@ function verifyCommand(args) {
 
 function producerAttempts() {
   const attempts = new Map();
-  for (const { name, run_attempt: attempt } of JSON.parse(process.env.COVERAGE_PRODUCERS || '[]')) {
+  const executions = new Set();
+  const jobs = JSON.parse(process.env.COVERAGE_PRODUCERS || '[]');
+  for (const { name, run_attempt: attempt, started_at: start, completed_at: end } of jobs.toSorted((a, b) => a.run_attempt - b.run_attempt)) {
     const match = /^E2E code coverage \((\w+)(?: (\d+)\/\d+)?\)$/.exec(name);
     if (!match || !Number.isSafeInteger(attempt) || attempt < 1 || attempt > Number(process.env.GITHUB_RUN_ATTEMPT)) continue;
     const id = match[1].toLowerCase() + (match[2] ? '-' + match[2] : '');
-    attempts.set(id, Math.max(attempt, attempts.get(id) ?? 0));
+    if (start && end) {
+      const execution = `${id}/${start}/${end}`;
+      if (executions.has(execution)) continue;
+      executions.add(execution);
+    }
+    attempts.set(id, attempt);
   }
   return attempts;
 }

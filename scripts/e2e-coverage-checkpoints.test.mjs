@@ -109,6 +109,32 @@ await test('selective reruns keep untouched producers and exclude stale finals e
   assert.deepEqual(partial.lines.tests, { ran: matrix.length * 4 - 2, failed: matrix.length + 1 });
 });
 
+await test('a new check ID and attempt on a copied job do not change which run produced its artifact', t => {
+  const dir = workspace(t);
+  const original = {
+    name: 'E2E code coverage (ACP)', run_attempt: 1, id: 11,
+    started_at: '2026-12-25T23:36:50Z', completed_at: '2026-12-25T23:39:52Z',
+  };
+  const copy = { ...original, run_attempt: 2, id: 21 };
+  const previous = {
+    name: 'E2E code coverage (Web 1/4)', run_attempt: 1, id: 12,
+    started_at: '2026-12-26T00:08:33Z', completed_at: '2026-12-26T00:59:45Z',
+  };
+  const retried = {
+    ...previous, run_attempt: 2, id: 22, started_at: '2026-12-26T01:31:08Z', completed_at: '2026-12-26T02:28:02Z',
+  };
+  const stamp = { run: env.GITHUB_RUN_ID, commit: env.GITHUB_SHA, attempt: '1' };
+  put(dir, 'acp', 18, 0, { progress: { ...stamp, job: 'acp', completed: 18, total: 18 } });
+  put(dir, 'web-1', 4, 4, { progress: { ...stamp, job: 'web-1', completed: 4, total: 4 } });
+  put(dir, 'web-1-checkpoint-817-2-3-of-4', 3, 1);
+  for (const producers of [[copy, previous, retried, original], [original, retried, previous, copy]]) {
+    const { lines, count } = report(dir, 'acp,web-1', producers);
+    assert.deepEqual(lines.tests, { ran: 21, failed: 1 });
+    assert.equal(count('jobs_missing'), 1);
+    assert.equal(count('jobs_partial'), 1);
+  }
+});
+
 await test('a checkpoint without V8 still preserves failed tests while reporting missing coverage', t => {
   const dir = workspace(t);
   put(dir, 'web-1-checkpoint-817-2-1-of-4', 2, 2, { processes: 0, unreadable: 1 });
@@ -152,6 +178,7 @@ await test('allocates enough batch steps for every runner, including both shards
   const producers = reporting.steps.find(step => step.run?.includes('COVERAGE_PRODUCERS='));
   assert.equal(producers.if, "github.run_attempt != '1'");
   assert.match(producers.run, /gh api --paginate .*jobs\?filter=all/);
+  assert.match(producers.run, /run_attempt, started_at, completed_at/);
 });
 
 function shell(dir, command, extra = {}) {

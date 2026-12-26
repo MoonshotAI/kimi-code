@@ -1478,7 +1478,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if producers=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" \
-            --jq '.jobs[] | select(.name | startswith("E2E code coverage (")) | {name, run_attempt}' | jq -sc .); then
+            --jq '.jobs[] | select(.name | startswith("E2E code coverage (")) | {name, run_attempt, started_at, completed_at}' | jq -sc .); then
             echo "COVERAGE_PRODUCERS=$producers" >> "$GITHUB_ENV"
           else
             echo "::warning::Could not verify earlier coverage jobs. Only using this attempt."
