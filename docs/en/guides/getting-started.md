@@ -38,7 +38,7 @@ The script automatically downloads the latest release, verifies the checksum, an
 
 ### npm installation
 
-Requires Node.js 22.19.0 or later:
+The npm package requires Node.js 24.15.0 or later. On Windows, we recommend the latest Node.js 24.x LTS release (at least 24.16.0) to avoid a crash in 24.15.0. Check your version before installing.
 
 ```sh
 node --version
