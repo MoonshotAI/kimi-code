@@ -828,3 +828,38 @@ test('connection evidence stays bounded when cards keep being replaced', () => {
   expect(lines).toHaveLength(13);
   expect(lines.at(-1)).toContain('omitted');
 });
+
+for (const reload of [false, true]) {
+  const outcome = reload ? 'starts a new history on reload' : 'sees a title flash in the same document';
+  test(`the page observer ${outcome} after a clock adjustment`, async ({ page }) => {
+    const observer = await PageObserver.attach(page.context());
+    const html = `<header class="chat-header">Trip plan</header>
+      <div class="app-toasts" data-position="top-right">
+        <div class="ui-toast" role="status"><span class="ui-toast__title">Realtime connection error</span></div>
+      </div>
+      <aside class="side">
+        <button onclick="change()">Change</button>
+        <button onclick="document.querySelector('header').textContent = 'Trip plan'">Restore</button>
+      </aside>
+      <script>
+        function change() {
+          Object.defineProperty(performance, 'timeOrigin', { value: performance.timeOrigin + 1 });
+          document.querySelector('header').textContent = 'New session';
+        }
+      </script>`;
+    await page.goto(`data:text/html,${encodeURIComponent(html)}`);
+    const latest = () => observer.readings().split('\n').at(-1);
+    await expect.poll(latest).toMatch(/frame \d+: .*Trip plan/);
+    observer.socketEvent(page, 'errors');
+    await page.getByRole('button', { name: 'Change' }).click();
+    await expect.poll(latest).toMatch(/frame \d+: .*New session/);
+    expect(latest()).toContain('Realtime connection error');
+    if (reload) await page.reload();
+    else await page.getByRole('button', { name: 'Restore' }).click();
+    await expect.poll(latest).toMatch(/frame \d+: .*Trip plan/);
+    if (reload) expect(observer.problems()).toEqual([]);
+    else expect(observer.problems().join('\n')).toMatch(/\(flash\).*Trip plan/);
+    const last = observer.connectionEvidence().findLast(line => line.includes('sockets with errors:'));
+    expect(last).toContain(`sockets with errors: ${reload ? 0 : 1}`);
+  });
+}

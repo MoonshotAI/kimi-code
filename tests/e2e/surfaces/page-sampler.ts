@@ -116,6 +116,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   ];
   const deliver = (window as unknown as Record<string, ((sample: PageReport) => Promise<void>) | undefined>)[report];
   if (deliver === undefined) return;
+  const documentId = performance.timeOrigin;
   const channel = new MessageChannel();
   let touched = true;
   let stale = true;
@@ -348,7 +349,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
       }
     }
     return {
-      document: Math.round(performance.timeOrigin),
+      document: documentId,
       at: Math.round(performance.now()),
       settled,
       placed,
