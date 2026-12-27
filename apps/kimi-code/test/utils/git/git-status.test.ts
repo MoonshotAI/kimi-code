@@ -7,6 +7,16 @@ const mocks = vi.hoisted(() => ({
   resolveCommandPath: vi.fn(),
   watchers: [] as Array<{
     options: unknown;
+    closed: boolean;
+    _throttled: Map<
+      string,
+      Map<
+        string,
+        { timeoutObject?: ReturnType<typeof setTimeout>; clear?: () => void } | null | undefined
+      >
+    >;
+    baseThrottle: ReturnType<typeof vi.fn>;
+    _throttle: (actionType: string, path: string, timeout: number) => unknown;
     add: ReturnType<typeof vi.fn>;
     close: ReturnType<typeof vi.fn>;
     emit: (event: string) => void;
@@ -24,13 +34,50 @@ vi.mock('#/utils/process/resolve-command', () => ({
 vi.mock('chokidar', () => {
   class FSWatcher {
     options: unknown;
+    closed = false;
+    _throttled = new Map<
+      string,
+      Map<
+        string,
+        { timeoutObject?: ReturnType<typeof setTimeout>; clear?: () => void } | null | undefined
+      >
+    >();
+    baseThrottle = vi.fn((actionType: string, path: string, _timeout: number) => {
+      const timer = setTimeout(() => {}, 10_000);
+      const existing = this._throttled.get(actionType);
+      const byPath =
+        existing ??
+        new Map<
+          string,
+          { timeoutObject?: ReturnType<typeof setTimeout>; clear?: () => void } | null | undefined
+        >();
+      if (existing === undefined) {
+        this._throttled.set(actionType, byPath);
+      }
+      const entry = {
+        timeoutObject: timer,
+        clear: vi.fn(() => {
+          clearTimeout(timer);
+          byPath.delete(path);
+        }),
+      };
+      byPath.set(path, entry);
+      return entry;
+    });
     add = vi.fn();
-    close = vi.fn(() => Promise.resolve());
+    close = vi.fn(() => {
+      this.closed = true;
+      return Promise.resolve();
+    });
     private listeners = new Map<string, Array<() => void>>();
 
     constructor(options: unknown) {
       this.options = options;
       mocks.watchers.push(this);
+    }
+
+    _throttle(actionType: string, path: string, timeout: number): unknown {
+      return this.baseThrottle(actionType, path, timeout);
     }
 
     on(event: string, cb: () => void): this {
@@ -304,5 +351,97 @@ describe('git status cache', () => {
     expect(linked).toContain('[PR#12]');
     expect(linked).toContain('\u001B]8;;https://github.com/acme/repo/pull/12\u0007');
     expect(linked).toContain('\u001B]8;;\u0007');
+  });
+
+  it('unrefs local HEAD watcher throttles, clears pending entries before close, and ignores throttles after close', async () => {
+    const clearedTimers = new Set<ReturnType<typeof setTimeout>>();
+    const originalClearTimeout = globalThis.clearTimeout;
+    const clearSpy = vi.spyOn(globalThis, 'clearTimeout').mockImplementation(((
+      id: Parameters<typeof clearTimeout>[0],
+    ) => {
+      if (id !== undefined) clearedTimers.add(id as ReturnType<typeof setTimeout>);
+      return originalClearTimeout(id);
+    }) as typeof clearTimeout);
+
+    const cache = createGitStatusCache(fakeSource(async () => summary()));
+    const fallbackTimer = setTimeout(() => {}, 10_000);
+    const throwingTimer = setTimeout(() => {}, 10_000);
+    const survivorTimer = setTimeout(() => {}, 10_000);
+    fallbackTimer.unref();
+    throwingTimer.unref();
+    survivorTimer.unref();
+
+    let createdTimer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      cache.getStatus();
+      await drain();
+      const watcher = mocks.watchers[0]!;
+      expect(watcher).toBeDefined();
+
+      const throttled = watcher._throttle('change', join('C:/repo/.git', 'HEAD'), 50) as {
+        timeoutObject?: ReturnType<typeof setTimeout>;
+        clear?: ReturnType<typeof vi.fn>;
+      };
+      createdTimer = throttled.timeoutObject;
+      expect(createdTimer).toBeDefined();
+      expect(createdTimer?.hasRef()).toBe(false);
+
+      const events: string[] = [];
+      const clearOrig = throttled.clear!;
+      const clearHook = vi.fn(() => {
+        events.push('clear');
+        clearOrig();
+      });
+      throttled.clear = clearHook;
+      watcher.close.mockImplementation(() => {
+        events.push('close');
+        watcher.closed = true;
+        return Promise.resolve();
+      });
+
+      const survivorClear = vi.fn(() => {
+        events.push('survivor');
+        clearTimeout(survivorTimer);
+      });
+      watcher._throttled.set('fallback', new Map([['head', { timeoutObject: fallbackTimer }]]));
+      watcher._throttled.set(
+        'drift',
+        new Map([
+          [
+            'throws',
+            {
+              timeoutObject: throwingTimer,
+              clear: () => {
+                throw new Error('chokidar API drift');
+              },
+            },
+          ],
+          ['survives', { timeoutObject: survivorTimer, clear: survivorClear }],
+        ]),
+      );
+
+      expect(() => cache.dispose()).not.toThrow();
+
+      expect(clearHook).toHaveBeenCalledTimes(1);
+      expect(clearedTimers.has(createdTimer!)).toBe(true);
+      expect(clearedTimers.has(fallbackTimer)).toBe(true);
+      expect(clearedTimers.has(throwingTimer)).toBe(true);
+      expect(survivorClear).toHaveBeenCalledTimes(1);
+      expect(clearedTimers.has(survivorTimer)).toBe(true);
+      expect(watcher.close).toHaveBeenCalledTimes(1);
+      expect(events.indexOf('clear')).toBeLessThan(events.indexOf('close'));
+      expect(events.indexOf('survivor')).toBeLessThan(events.indexOf('close'));
+
+      const baseCallsBeforePostDispose = watcher.baseThrottle.mock.calls.length;
+      expect(watcher._throttle('readdir', 'C:/repo/.git', 1000)).toBe(false);
+      expect(watcher.baseThrottle).toHaveBeenCalledTimes(baseCallsBeforePostDispose);
+    } finally {
+      clearSpy.mockRestore();
+      if (createdTimer !== undefined) originalClearTimeout(createdTimer);
+      originalClearTimeout(fallbackTimer);
+      originalClearTimeout(throwingTimer);
+      originalClearTimeout(survivorTimer);
+      cache.dispose();
+    }
   });
 });

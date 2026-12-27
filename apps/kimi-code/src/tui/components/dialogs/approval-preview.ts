@@ -46,6 +46,30 @@ export class ApprovalPreviewViewer extends FramedScrollViewer {
   }
 
   override invalidate(): void {
+    this.syncBody();
+    super.invalidate();
+  }
+
+  protected override handleExtraKey(data: string): boolean {
+    if (matchesKey(data, Key.ctrl('e'))) {
+      this.props.onClose();
+      return true;
+    }
+    return false;
+  }
+
+  protected renderHeaderLine(width: number): string {
+    this.syncBody();
+    const title = currentTheme.boldFg('primary', t({ en: ' Preview ', zh: ' 预览 ' }));
+    return fitViewerLine(title + this.headerTitle, width);
+  }
+
+  protected getBodyLines(): readonly string[] {
+    this.syncBody();
+    return this.bodyLines;
+  }
+
+  private syncBody(): void {
     const nextPalette = currentTheme.palette;
     const nextStyleKey = highlightStyleKey();
     const nextLocale = currentLocaleKey();
@@ -62,24 +86,6 @@ export class ApprovalPreviewViewer extends FramedScrollViewer {
       this.bodyLines = built.lines;
       this.headerTitle = built.title;
     }
-    super.invalidate();
-  }
-
-  protected override handleExtraKey(data: string): boolean {
-    if (matchesKey(data, Key.ctrl('e'))) {
-      this.props.onClose();
-      return true;
-    }
-    return false;
-  }
-
-  protected renderHeaderLine(width: number): string {
-    const title = currentTheme.boldFg('primary', t({ en: ' Preview ', zh: ' 预览 ' }));
-    return fitViewerLine(title + this.headerTitle, width);
-  }
-
-  protected getBodyLines(): readonly string[] {
-    return this.bodyLines;
   }
 
   protected getFooterItems(): readonly ViewerFooterItem[] {
