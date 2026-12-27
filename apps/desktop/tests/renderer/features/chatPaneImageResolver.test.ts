@@ -322,3 +322,108 @@ it('invalidates cached >10 MiB blobs when Write or Bash completes and when switc
   app = null;
   expect(revoke).toHaveBeenCalledWith(s2Url);
 });
+
+it('skips blob invalidation on initial hydration, prepended older turns, and read-only tools, while invalidating on cwd change', async () => {
+  let seq = 0;
+  let version = 0;
+  const revoke = vi.fn();
+  vi.stubGlobal('URL', Object.assign(class extends URL {}, {
+    createObjectURL: () => `blob:guard-${++seq}`,
+    revokeObjectURL: revoke,
+  }));
+  const apiMock = {
+    readFile: vi.fn().mockRejectedValue(new DaemonApiError({ code: 41302, msg: 'too large', requestId: 'r1' })),
+    downloadSessionFile: vi.fn(async () => new Blob([`v${++version}`], { type: 'image/png' })),
+  };
+  initClientApi(createFakeKimiWebApi(apiMock as unknown as KimiWebApi));
+  sessionsStore().setSessions([{ id: 's1', cwd: '/repo-a' } as never]);
+  sessionsStore().setActiveSessionId('s1');
+  const realFiles = useWorkspaceFiles();
+  resolveImageUrl.mockImplementation((src: string) => realFiles.resolveImageUrl(src));
+
+  const cachedBeforeHydration = await realFiles.resolveImageUrl('.tmp/chart.png');
+  expect(cachedBeforeHydration).toBe('blob:guard-1');
+
+  const cwd = ref('/repo-a');
+  turns.value = [];
+  app = createApp({
+    render: () => h(ChatPane, { turns: turns.value, sessionId: 's1', cwd: cwd.value, windowHistory: true }),
+  });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.mount(host);
+  await nextTick();
+
+  const initialHistory: ChatTurn[] = [
+    {
+      id: 'a2',
+      sessionId: 's1',
+      role: 'assistant',
+      no: 2,
+      daemonTurnId: 2,
+      daemonTurnState: 'done',
+      text: '![chart](/repo-a/.tmp/chart.png)',
+      tools: [
+        { id: 't1', name: 'Bash', arg: JSON.stringify({ command: 'echo ok' }), status: 'ok' },
+        { id: 't2', name: 'ReadMediaFile', arg: JSON.stringify({ path: '/repo-a/.tmp/chart.png' }), status: 'running' },
+      ],
+      blocks: [{ kind: 'text', text: '![chart](/repo-a/.tmp/chart.png)' }],
+    } as unknown as ChatTurn,
+  ];
+  turns.value = initialHistory;
+  await nextTick();
+  expect(revoke).not.toHaveBeenCalled();
+
+  turns.value = [
+    {
+      id: 'a1',
+      sessionId: 's1',
+      role: 'assistant',
+      no: 1,
+      daemonTurnId: 1,
+      daemonTurnState: 'done',
+      text: 'Older turn',
+      tools: [{ id: 't0', name: 'Write', arg: JSON.stringify({ path: '/repo-a/.tmp/chart.png' }), status: 'ok' }],
+      blocks: [{ kind: 'text', text: 'Older turn' }],
+    } as unknown as ChatTurn,
+    ...initialHistory,
+  ];
+  await nextTick();
+  expect(revoke).not.toHaveBeenCalled();
+
+  turns.value = [
+    turns.value[0]!,
+    {
+      ...initialHistory[0]!,
+      tools: [
+        { id: 't1', name: 'Bash', arg: JSON.stringify({ command: 'echo ok' }), status: 'ok' },
+        { id: 't2', name: 'ReadMediaFile', arg: JSON.stringify({ path: '/repo-a/.tmp/chart.png' }), status: 'ok' },
+      ],
+    } as unknown as ChatTurn,
+  ];
+  await nextTick();
+  expect(revoke).not.toHaveBeenCalled();
+
+  cwd.value = '/repo-b';
+  sessionsStore().setSessions([{ id: 's1', cwd: '/repo-b' } as never]);
+  await nextTick();
+  expect(revoke).toHaveBeenCalledExactlyOnceWith(cachedBeforeHydration);
+
+  const newCwdBlob = await realFiles.resolveImageUrl('.tmp/chart.png');
+  expect(newCwdBlob).toBe('blob:guard-2');
+
+  const beforeRotate = latestResolver();
+  turns.value = [
+    turns.value[0]!,
+    {
+      ...turns.value[1]!,
+      tools: [
+        { id: 't1', name: 'Bash', arg: JSON.stringify({ command: 'echo ok' }), status: 'ok' },
+        { id: 't2', name: 'ReadMediaFile', arg: JSON.stringify({ path: '/repo-b/.tmp/chart.png' }), status: 'ok' },
+        { id: 't3', name: 'ReadMediaFile', arg: JSON.stringify({ path: '/repo-b/.tmp/extra.png' }), status: 'ok' },
+      ],
+    } as unknown as ChatTurn,
+  ];
+  await nextTick();
+  expect(latestResolver()).not.toBe(beforeRotate);
+  expect(revoke).not.toHaveBeenCalledWith(newCwdBlob);
+});

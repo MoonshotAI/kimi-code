@@ -8,10 +8,11 @@ import { HistoryStateKey, OpenMarkdownImageKey, type OpenMarkdownImage } from '.
 import { createImageObjectUrl, releaseImageObjectUrl, retainImageObjectUrl } from '../core/lib';
 import { initClientApi, resetClientApi } from '../client/client/api';
 import { createFakeKimiWebApi } from '../client/testing/fakeKimiWebApi';
-import { clearImageBlobCache, useWorkspaceFiles } from '../client/composables/useWorkspaceFiles';
+import { clearImageBlobCache, invalidateImageBlobsForSession, useWorkspaceFiles } from '../client/composables/useWorkspaceFiles';
 import { sessionsStore } from '../client/stores/sessions';
 import Markdown from './Markdown.vue';
 import { createHistoryImageCache, HistoryImageCacheKey, tagImageResolver } from './lib/historyImages';
+import { IMAGE_PLACEHOLDER } from './lib/imageSizes';
 import { noteRevokedLocalImageBlobUrl } from './lib/localImageUrls';
 
 vi.mock('./lib/markdownWorkers', () => ({ ensureMarkdownWorkers() {} }));
@@ -432,14 +433,16 @@ it('evicts corrupt large images on terminal error so remounting does not re-deco
 
   image('Bad')!.dispatchEvent(new Event('error'));
   await vi.waitFor(() => expect(revoke).toHaveBeenCalledWith(secondSrc));
+  await vi.waitFor(() => expect(image('Bad')?.getAttribute('src')).toBe('bad.png'));
+  expect(image('Bad')?.getAttribute('src')).not.toContain(IMAGE_PLACEHOLDER);
   expect(resolve).toHaveBeenCalledTimes(2);
   expect(decode).toHaveBeenCalledTimes(2);
 
   visible.value = false;
   await nextTick();
   visible.value = true;
-  await nextTick();
-  await Promise.resolve();
+  await vi.waitFor(() => expect(image('Bad')?.getAttribute('src')).toBe('bad.png'));
+  expect(image('Bad')?.getAttribute('src')).not.toContain(IMAGE_PLACEHOLDER);
   expect(resolve).toHaveBeenCalledTimes(2);
   expect(decode).toHaveBeenCalledTimes(2);
   expect(create).toHaveBeenCalledTimes(2);
@@ -449,6 +452,83 @@ it('evicts corrupt large images on terminal error so remounting does not re-deco
   await vi.waitFor(() => expect(image('Bad')?.src.startsWith('blob:')).toBe(true));
   expect(fixedResolve).toHaveBeenCalledTimes(1);
   expect(decode).toHaveBeenCalledTimes(3);
+});
+
+it('reloads a previously broken image across ConversationPane session remounts with shared historyState', async () => {
+  CSSStyleSheet.prototype.replaceSync = vi.fn();
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  let seq = 0;
+  const create = vi.fn((blob: Blob) => 'blob:session-' + blob.type + '-' + ++seq);
+  const revoke = vi.fn();
+  vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL: create, revokeObjectURL: revoke }));
+  const decode = vi.fn((data: string) => Uint8Array.from(Buffer.from(data, 'base64')));
+  Object.defineProperty(Uint8Array, 'fromBase64', { configurable: true, value: decode });
+
+  const sharedHistoryState = new Map<string, unknown>();
+  const resolve = vi.fn(async () => png);
+  const host = document.createElement('div');
+  const firstCache = createHistoryImageCache();
+  const firstApp = createApp({ render: () => h(Markdown, { text: '![Bad](bad.png)', stateKey: 'answer', resolveImage: resolve }) });
+  firstApp.use(createKimiI18n({ locale: 'en' }));
+  firstApp.provide(HistoryStateKey, sharedHistoryState);
+  firstApp.provide(HistoryImageCacheKey, firstCache);
+  firstApp.mount(host);
+  unmount = () => {
+    firstCache.dispose();
+    firstApp.unmount();
+  };
+
+  const img = () => host.querySelector<HTMLImageElement>('img[alt="Bad"]');
+  await vi.waitFor(() => expect(img()?.src.startsWith('blob:')).toBe(true));
+  const firstSrc = img()!.src;
+  img()!.dispatchEvent(new Event('error'));
+  await vi.waitFor(() => expect(img()?.src && img()!.src !== firstSrc).toBe(true));
+  const secondSrc = img()!.src;
+  img()!.dispatchEvent(new Event('error'));
+  await vi.waitFor(() => expect(revoke).toHaveBeenCalledWith(secondSrc));
+  expect(resolve).toHaveBeenCalledTimes(2);
+
+  firstApp.unmount();
+  firstCache.dispose();
+
+  const secondCache = createHistoryImageCache();
+  const secondApp = createApp({ render: () => h(Markdown, { text: '![Bad](bad.png)', stateKey: 'answer', resolveImage: resolve }) });
+  secondApp.use(createKimiI18n({ locale: 'en' }));
+  secondApp.provide(HistoryStateKey, sharedHistoryState);
+  secondApp.provide(HistoryImageCacheKey, secondCache);
+  secondApp.mount(host);
+  unmount = () => {
+    secondCache.dispose();
+    secondApp.unmount();
+  };
+
+  await vi.waitFor(() => expect(img()?.src.startsWith('blob:')).toBe(true));
+  expect(resolve).toHaveBeenCalledTimes(3);
+  expect(decode).toHaveBeenCalledTimes(3);
+});
+
+it('delivers the refreshed blob to a non-rotating Markdown view when refresh invalidates an in-flight stream', async () => {
+  let finishStale!: (blob: Blob) => void;
+  const apiMock = {
+    readFile: vi.fn().mockRejectedValue(new DaemonApiError({ code: 41302, msg: 'too large', requestId: 'r1' })),
+    downloadSessionFile: vi.fn()
+      .mockImplementationOnce(() => new Promise<Blob>((resolve) => { finishStale = resolve; }))
+      .mockResolvedValueOnce(new Blob(['fresh'], { type: 'image/png' })),
+  };
+  initClientApi(createFakeKimiWebApi(apiMock as unknown as KimiWebApi));
+  sessionsStore().setSessions([{ id: 's-refresh', cwd: '/repo' } as never]);
+  sessionsStore().setActiveSessionId('s-refresh');
+  const { resolveImageUrl } = useWorkspaceFiles();
+
+  const { image } = fixture('', '![Chart](chart.png)', (src) => resolveImageUrl(src));
+  await vi.waitFor(() => expect(finishStale).toBeTypeOf('function'));
+
+  invalidateImageBlobsForSession('s-refresh', { reason: 'refresh' });
+  finishStale(new Blob(['stale'], { type: 'image/png' }));
+
+  await vi.waitFor(() => expect(image('Chart')?.src.startsWith('blob:')).toBe(true));
+  expect(apiMock.downloadSessionFile).toHaveBeenCalledTimes(2);
 });
 
 it('misses history image cache on remount when the resolver token rotates offscreen', async () => {

@@ -213,4 +213,17 @@ describe('history image reuse', () => {
     expect(revoke).toHaveBeenCalledExactlyOnceWith(url);
     expect(cache.get(key, 'body', imageResolverToken(resolverV1))).toBeUndefined();
   });
+
+  it('assigns distinct monotonic generations across separate cache instances', () => {
+    const first = createHistoryImageCache();
+    const second = createHistoryImageCache();
+
+    expect(second.generation()).toBeGreaterThan(first.generation());
+    first.dispose();
+    const third = createHistoryImageCache();
+    expect(third.generation()).toBeGreaterThan(first.generation());
+    expect(third.generation()).toBeGreaterThan(second.generation());
+    second.dispose();
+    third.dispose();
+  });
 });

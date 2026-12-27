@@ -717,6 +717,54 @@ describe('filesStore resolveImageUrl', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('retries an in-flight streamed blob on refresh invalidation and aborts on session switch', async () => {
+    let seq = 0;
+    const createObjectURL = vi.fn(() => `blob:refresh-${++seq}`);
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL, revokeObjectURL }));
+    try {
+      sessionsStore().setSessions([
+        { id: 's1', cwd: '/repo/one' } as never,
+        { id: 's2', cwd: '/repo/two' } as never,
+      ]);
+      sessionsStore().setActiveSessionId('s1');
+      apiMock.readFile.mockRejectedValue(new DaemonApiError({ code: 41302, msg: 'too large', requestId: 'r1' }));
+
+      let finishStale!: (blob: Blob) => void;
+      let finishFresh!: (blob: Blob) => void;
+      apiMock.downloadSessionFile
+        .mockImplementationOnce(() => new Promise<Blob>((resolve) => { finishStale = resolve; }))
+        .mockImplementationOnce(() => new Promise<Blob>((resolve) => { finishFresh = resolve; }));
+
+      const firstCaller = resolveImageUrl('assets/chart.png');
+      await vi.waitFor(() => expect(finishStale).toBeTypeOf('function'));
+
+      invalidateImageBlobsForSession('s1', { reason: 'refresh' });
+      const secondCaller = resolveImageUrl('assets/chart.png');
+      await vi.waitFor(() => expect(finishFresh).toBeTypeOf('function'));
+
+      finishStale(new Blob(['stale'], { type: 'image/png' }));
+      finishFresh(new Blob(['fresh'], { type: 'image/png' }));
+
+      expect(await Promise.all([firstCaller, secondCaller])).toEqual(['blob:refresh-1', 'blob:refresh-1']);
+      expect(apiMock.downloadSessionFile).toHaveBeenCalledTimes(2);
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+
+      let finishRead!: (err: unknown) => void;
+      apiMock.readFile.mockImplementationOnce(() => new Promise((_resolve, reject) => { finishRead = reject; }));
+      const switchedCall = resolveImageUrl('assets/other.png');
+      await vi.waitFor(() => expect(finishRead).toBeTypeOf('function'));
+      sessionsStore().setActiveSessionId('s2');
+      finishRead(new DaemonApiError({ code: 41302, msg: 'too large', requestId: 'r2' }));
+
+      expect(await switchedCall).toBe('assets/other.png');
+      expect(apiMock.downloadSessionFile).toHaveBeenCalledTimes(2);
+    } finally {
+      clearImageBlobCache();
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe('filesStore open/reveal failure reporting', () => {

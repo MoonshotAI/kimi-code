@@ -37,6 +37,8 @@ export interface HistoryImageCache {
   generation(): number;
 }
 
+let nextGeneration = 1;
+
 export function createHistoryImageCache(): HistoryImageCache {
   const entries = new Map<object, ImageEntry>();
   const retainedBlobs = new Map<string, { refs: number; bytes: number }>();
@@ -44,7 +46,7 @@ export function createHistoryImageCache(): HistoryImageCache {
   let blobBytes = 0;
   let count = 0;
   let disposed = false;
-  let currentGeneration = 0;
+  let currentGeneration = nextGeneration++;
 
   const remove = (key: object) => {
     const entry = entries.get(key);
@@ -140,12 +142,12 @@ export function createHistoryImageCache(): HistoryImageCache {
       remove(key);
     },
     clear(): void {
-      currentGeneration += 1;
+      currentGeneration = nextGeneration++;
       clearAll();
     },
     dispose(): void {
       disposed = true;
-      currentGeneration += 1;
+      currentGeneration = nextGeneration++;
       clearAll();
     },
     generation(): number {

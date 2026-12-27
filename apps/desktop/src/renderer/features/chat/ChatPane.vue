@@ -55,7 +55,7 @@ import TableSelectionContextMenu from './TableSelectionContextMenu.vue';
 import { Icon, IconButton, Spinner, Button, Tooltip } from '../../ui';
 import { invalidateImageBlobsForSession, useActivityRunFolding, useConfirmDialog, useDebugContextOverlay, useIsMobile, useTaskActions, useTurnFolding, useWorkspaceFiles, useActiveSkills, usePromptPipeline, useActiveSession } from '../../client/composables';
 import { panelApiKey } from '../../client/panel';
-import { copyTextToClipboard, formatMessageTime, formatTokens, sessionWorktreeHoldsPrompts } from '../../core/lib';
+import { copyTextToClipboard, formatMessageTime, formatTokens, normalizeToolName, sessionWorktreeHoldsPrompts } from '../../core/lib';
 import { editRefillAttachments } from '../../client/lib';
 import { SELECTION_QUOTE_ENABLED, isContextClick, selectionHitByPointer, selectionOwnedByRoot, selectionQuoteAnchor, type SelectionActionPayload, type SelectionQuoteAnchor } from '../../client/lib';
 import { configStore, warningsStore } from '../../client/stores';
@@ -797,16 +797,49 @@ function turnResolverId(turn: ChatTurn): string {
   return `${turn.sessionId ?? ''}:${turn.id}`;
 }
 
-function finishedToolCount(turn: ChatTurn): number {
+const READ_ONLY_TOOL_KINDS = new Set([
+  'read',
+  'readfile',
+  'read_file',
+  'readmediafile',
+  'read_media_file',
+  'glob',
+  'grep',
+  'ls',
+  'search',
+  'web_fetch',
+  'todo',
+  'notifyuser',
+  'tasklist',
+  'taskoutput',
+  'getgoal',
+]);
+
+function countFinishedTools(turn: ChatTurn, include?: (name: string) => boolean): number {
   let count = 0;
   for (const block of turn.blocks ?? []) {
-    if (block.kind === 'tool' && block.tool.status !== 'running') count += 1;
+    if (block.kind === 'tool' && block.tool.status !== 'running' && (include === undefined || include(block.tool.name))) {
+      count += 1;
+    }
   }
   for (const tool of turn.tools ?? []) {
-    if (tool.status !== 'running') count += 1;
+    if (tool.status !== 'running' && (include === undefined || include(tool.name))) count += 1;
   }
   return count;
 }
+
+function isMutatingTool(name: string): boolean {
+  return !READ_ONLY_TOOL_KINDS.has(normalizeToolName(name));
+}
+
+watch(
+  () => props.cwd,
+  (next, prev) => {
+    if (prev !== undefined && next !== prev && props.sessionId) {
+      invalidateImageBlobsForSession(props.sessionId, { reason: 'refresh' });
+    }
+  },
+);
 
 watch(
   () => props.turns,
@@ -818,18 +851,35 @@ watch(
     for (const id of turnFinishedToolCounts.keys()) {
       if (!live.has(id)) turnFinishedToolCounts.delete(id);
     }
+    const hydrated = previous !== undefined && previous.length > 0;
+    let prevTailIndex = -1;
+    if (hydrated) {
+      const indexById = new Map<string, number>();
+      for (let i = 0; i < turns.length; i += 1) indexById.set(turnResolverId(turns[i]!), i);
+      for (let i = previous.length - 1; i >= 0; i -= 1) {
+        const found = indexById.get(turnResolverId(previous[i]!));
+        if (found !== undefined) {
+          prevTailIndex = found;
+          break;
+        }
+      }
+    }
     const invalidatedSessions = new Set<string>();
-    for (const turn of turns) {
+    for (let index = 0; index < turns.length; index += 1) {
+      const turn = turns[index]!;
       const id = turnResolverId(turn);
-      const finished = finishedToolCount(turn);
+      const finished = countFinishedTools(turn, isMutatingTool);
       const prevFinished = turnFinishedToolCounts.get(id);
       turnFinishedToolCounts.set(id, finished);
-      if (previous !== undefined && finished > (prevFinished ?? 0)) {
+      if (!hydrated) continue;
+      const existingTurnIncreased = prevFinished !== undefined && finished > prevFinished;
+      const appendedTurnFinished = prevFinished === undefined && prevTailIndex !== -1 && index > prevTailIndex && finished > 0;
+      if (existingTurnIncreased || appendedTurnFinished) {
         const sid = turn.sessionId ?? props.sessionId;
         if (sid) invalidatedSessions.add(sid);
       }
     }
-    for (const sid of invalidatedSessions) invalidateImageBlobsForSession(sid);
+    for (const sid of invalidatedSessions) invalidateImageBlobsForSession(sid, { reason: 'refresh' });
   },
   { immediate: true },
 );
@@ -837,7 +887,7 @@ watch(
 function turnResolverSignature(turn: ChatTurn): string {
   let signature = turnResolverSignatures.get(turn);
   if (signature === undefined) {
-    signature = `${finishedToolCount(turn)}\0${turnToolFilePaths(turn).join('\0')}`;
+    signature = `${countFinishedTools(turn)}\0${turnToolFilePaths(turn).join('\0')}`;
     turnResolverSignatures.set(turn, signature);
   }
   return signature;
@@ -849,10 +899,6 @@ function turnResolvers(turn: ChatTurn): TurnResolvers {
   const id = turnResolverId(turn);
   const hit = turnResolverCache.get(id);
   if (hit?.key === key) return hit;
-  if (hit !== undefined) {
-    const sid = turn.sessionId ?? props.sessionId;
-    if (sid) invalidateImageBlobsForSession(sid);
-  }
   const fn = createChatFilePathResolver(turn, cwd);
   const imageFn = tagImageResolver((src: string): Promise<string> => {
     const resolved = fn(src);
@@ -1243,11 +1289,11 @@ if (historyImageCache) {
 }
 watch(() => props.sessionId, (_next, prev) => {
   historyImageCache?.clear?.();
-  if (prev) invalidateImageBlobsForSession(prev);
+  if (prev) invalidateImageBlobsForSession(prev, { reason: 'dispose' });
 });
 onBeforeUnmount(() => {
   historyImageCache?.dispose?.();
-  if (props.sessionId) invalidateImageBlobsForSession(props.sessionId);
+  if (props.sessionId) invalidateImageBlobsForSession(props.sessionId, { reason: 'dispose' });
 });
 const historyState = props.historyState ?? new Map<string, unknown>();
 const transcriptHost = inject(TranscriptScrollKey, null);

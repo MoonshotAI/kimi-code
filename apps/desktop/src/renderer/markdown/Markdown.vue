@@ -237,6 +237,7 @@ const brokenBlobImages = new Set<string>(
 
 const ownedImages = new Map<string, () => void>();
 const resolvedImages = reactive(new Map<string, string>());
+for (const src of brokenBlobImages) resolvedImages.set(src, '');
 const cachedImages = imageKey ? imageCache?.get(imageKey, props.text, resolveImageToken.value) : undefined;
 if (cachedImages) {
   for (const [src, url] of cachedImages) {
@@ -366,16 +367,17 @@ function upgradeMaterializedImages(): void {
 function recoverBrokenImage(src: string, failedUrl: string): void {
   if (disposed || resolvedImages.get(src) !== failedUrl) return;
   invalidateLocalImageBlobUrl(failedUrl);
-  resolvedImages.delete(src);
-  releaseOwnedImage(src);
   if (retriedBlobImages.has(src)) {
     brokenBlobImages.add(src);
+    setResolvedImage(src, '');
     syncBrokenBlobImages();
     syncHistoryImageCache();
     return;
   }
   retriedBlobImages.add(src);
   blobEvictionRetries.delete(src);
+  resolvedImages.delete(src);
+  releaseOwnedImage(src);
   syncHistoryImageCache();
   queueImageResolution();
 }
