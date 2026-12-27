@@ -175,15 +175,12 @@ export default {
   },
   roleTools: {
     title: 'Tools',
-    groups: {
-      read: 'Read files',
-      edit: 'Edit files',
-      commands: 'Run commands',
-      browser: 'Use the browser',
-      web: 'Search the web',
-      helpers: 'Start helper agents',
+    sections: {
+      files: 'Files',
+      commands: 'Commands and helpers',
+      web: 'Web',
+      other: 'Other',
     },
-    other: 'Other',
     tools: {
       read: 'Read files',
       grep: 'Search inside files',

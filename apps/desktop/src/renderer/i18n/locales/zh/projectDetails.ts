@@ -175,15 +175,12 @@ export default {
   },
   roleTools: {
     title: '工具',
-    groups: {
-      read: '读取文件',
-      edit: '修改文件',
-      commands: '运行命令',
-      browser: '使用浏览器',
-      web: '搜索网页',
-      helpers: '启动辅助智能体',
+    sections: {
+      files: '文件',
+      commands: '命令和辅助 Agent',
+      web: '网络',
+      other: '其他',
     },
-    other: '其他',
     tools: {
       read: '读取文件',
       grep: '在文件中搜索',

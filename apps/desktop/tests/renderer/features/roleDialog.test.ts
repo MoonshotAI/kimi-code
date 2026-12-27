@@ -642,8 +642,8 @@ describe('tools of a role', () => {
     expect(newServers().getAttribute('aria-checked')).toBe('true');
     const switches = [...dialog.querySelectorAll<HTMLElement>('[data-role-tool]')];
     expect(switches.map((item) => item.dataset.roleTool)).toEqual([
-      'Read', 'Grep', 'Glob', 'ReadMediaFile', 'Write', 'Edit', 'Bash', 'mcp__desktop_browser__run', 'WebSearch', 'FetchURL',
-      'Agent', 'Skill', 'AskUserQuestion', 'CronCreate', 'CronList', 'CronDelete',
+      'Read', 'Grep', 'Glob', 'ReadMediaFile', 'Write', 'Edit', 'Bash', 'Agent', 'mcp__desktop_browser__run', 'WebSearch', 'FetchURL',
+      'Skill', 'AskUserQuestion', 'CronCreate', 'CronList', 'CronDelete',
     ]);
     expect(switches.every((item) => item.getAttribute('aria-checked') === 'true')).toBe(true);
     expect(tool('WebSearch').getAttribute('aria-label')).toBe('Search the web');
