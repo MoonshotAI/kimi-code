@@ -29,7 +29,8 @@ import {
   type ResolvedAgentProfile,
   type SystemPromptContext,
 } from '#/agent/profile/profile';
-import type { LoopJournalSnapshot } from './journal';
+import { reduceProfileBindingFrames } from '#/agent/profile/profileReducer';
+import type { Decoded1x } from '#/wire/v1x/decode1x';
 
 export class AgentLoopProfileAdapter implements EffectiveProfileReader {
   private state: { readonly profile?: ProfileBindingSnapshot; readonly bound: boolean } = { bound: false };
@@ -230,8 +231,9 @@ export class AgentLoopProfileAdapter implements EffectiveProfileReader {
     if (snapshot !== undefined) await this.setProfile(snapshot);
   }
 
-  restore(snapshot: LoopJournalSnapshot): void {
-    this.state = { profile: snapshot.profile, bound: snapshot.profileBound };
+  restore(decoded: Decoded1x): void {
+    const { profile, bound } = reduceProfileBindingFrames(decoded.frames);
+    this.state = { ...(profile === undefined ? {} : { profile }), bound };
     this.requesterInvalidated();
   }
 

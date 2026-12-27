@@ -4,6 +4,8 @@ export {
   type CompactionLifecycleFrame,
   type Decode1xFileOptions,
   type Decoded1x,
+  type DecodedLoopState1x,
+  decodeLoopState1x,
   decode1xFile,
   decode1xRecords,
   type DomainRecordFrame,
