@@ -29,6 +29,8 @@ On macOS and Linux, the script supports x64 and arm64 (two common 64-bit process
 
 If your system falls short of these requirements, skip the script. It can replace your current `kimi` or rename the old Python launcher and report success even if the new CLI cannot start.
 
+Reinstalling can overwrite the installer’s `.bak` file. If you need a rollback copy, save the old backup elsewhere before reinstalling and the new one **before running `kimi`**. In some versions, including 2.11.0 and 2.11.1, even `kimi --version` can delete it.
+
 ::: code-group
 
 ```sh [macOS / Linux]
@@ -42,8 +44,6 @@ irm https://code.kimi.ai/kimi-code/install.ps1 | iex
 :::
 
 The script automatically downloads the latest release, verifies the checksum, and places the `kimi` executable on your `PATH`.
-
-To keep the installer’s `.bak` backup, copy it elsewhere **before running `kimi`**. Even `kimi --version` can delete it in some releases, including 2.11.0 and 2.11.1.
 
 ### npm installation
 
@@ -159,7 +159,7 @@ Kimi Code CLI stores its local data under `~/.kimi-code/` by default — config 
 
 ## Upgrade and uninstall
 
-Before reinstalling or switching back to an older version, [save any installer backup you need](#install-script-recommended). Running the installer again can overwrite it.
+[Save any installer backup you need](#install-script-recommended) before checking the version, reinstalling, or switching back to an older release.
 
 Check the installed version.
 

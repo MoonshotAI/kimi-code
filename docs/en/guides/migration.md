@@ -17,8 +17,8 @@ If you are migrating from the legacy version, follow the steps below — a singl
 
 If `kimi --version` still shows the Python version after installing with npm, [repair the npm command](./getting-started.md#check-the-npm-command) first. Switching launchers leaves your configuration and sessions in place. There are two ways to migrate the data.
 
-::: warning Before importing sessions again
-If you've continued an imported conversation, first copy your [session directory](../configuration/data-locations.md) (by default, `~/.kimi-code/sessions/`) to a separate location. If a session’s state file (`state.json`) is missing, damaged, or unreadable, versions 2.11.0 and 2.11.1 can overwrite newer messages and still report success.
+::: warning
+**Before importing sessions again**, copy your [session directory](../configuration/data-locations.md) (by default, `~/.kimi-code/sessions/`) to a separate location. If a session’s state file (`state.json`) is missing, damaged, or unreadable, versions 2.11.0 and 2.11.1 can overwrite messages added after the first import and still report success.
 
 To skip chat sessions, choose **Config only**.
 :::
@@ -45,6 +45,8 @@ Migration **never modifies or deletes** any of the old data under `~/.kimi/`. Ke
 
 If the CLI skips a session because the destination is occupied, it keeps the existing session. Messages you added in Kimi Code after the first import are absent from the Python copy. **Keep the existing folder.**
 
-Open the latest CLI migration report (by default, `~/.kimi-code/migration-report.json`). Under `summary.sessions.sessionsConflicts`, find the session’s `targetPath` and back up that entire folder. Check file permissions. If `state.json` is missing or damaged, restore it from a backup of the same session if available. Then run `kimi migrate` again.
+Open the latest CLI migration report (by default, `~/.kimi-code/migration-report.json`). Under `summary.sessions.sessionsConflicts`, find the session’s `targetPath` and back up that entire folder. Check file permissions. If `state.json` is missing or damaged, restore it from a backup of the same session if available. Run `kimi migrate` again once you have resolved the conflict.
+
+**If migration reports success but newer messages are missing**, stop reimporting and check the full session backup you made before the reimport. Restoring `state.json` alone cannot recover overwritten messages.
 
 After migration, sessions imported from kimi-cli are tagged with `[imported]` in the session picker so you can tell them apart from new ones.
