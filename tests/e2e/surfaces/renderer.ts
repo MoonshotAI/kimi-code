@@ -449,6 +449,7 @@ const FEEDBACK_CONVERSATION = 'Submit this conversation';
 const FEEDBACK_DIAGNOSTICS = 'Submit diagnostics (logs and crash reports)';
 const ADD_FEEDBACK_MEDIA = 'Add media';
 const SUBMIT_FEEDBACK = 'Submit';
+const FEEDBACK_SUBMITTED = 'Feedback submitted';
 const FEEDBACK_RECEIPT = /Feedback submitted · ID \d+/g;
 const RATE_UP = 'Good response';
 const RATE_DOWN = 'Poor response';
@@ -4915,6 +4916,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     }
     await this.assertEmptyInput('sendFeedback()');
     const earlier = await this.feedbackReceipts();
+    if (options.closeEarlierReceipts === true) await this.closeNotices('the receipts of earlier feedback', this.notices(FEEDBACK_SUBMITTED));
     await this.pickCommand('sendFeedback()', FEEDBACK_COMMAND, FEEDBACK_LABEL);
     const dialog = this.page.getByRole('dialog', { name: FEEDBACK_DIALOG, exact: true });
     const signIn = this.page.getByRole('dialog', { name: SIGN_IN_DIALOG, exact: true });
@@ -5053,6 +5055,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       await this.wait(`${JSON.stringify(REPLY_FEEDBACK_CONVERSATION)} to be ticked`, async () => ((await conversation.isChecked()) ? true : undefined));
     }
     const earlier = await this.feedbackReceipts();
+    if (feedback?.closeEarlierReceipts === true) await this.closeNotices('the receipts of earlier feedback', this.notices(FEEDBACK_SUBMITTED));
     const failures = this.notices(REPLY_FEEDBACK_FAILED);
     await this.press(verb, `the ${JSON.stringify(SUBMIT_FEEDBACK)} button`, dialog.getByRole('button', { name: SUBMIT_FEEDBACK, exact: true }));
     const outcome = await this.wait('the feedback dialog to close and a receipt with the feedback ID to show', async () => {

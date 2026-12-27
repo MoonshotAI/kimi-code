@@ -95,6 +95,12 @@ const vscodeHost = vi.hoisted(() => {
 
 vi.mock("vscode", () => ({
   Uri: vscodeHost.Uri,
+  Position: class {
+    constructor(readonly line: number, readonly character: number) {}
+  },
+  Range: class {
+    constructor(readonly start: unknown, readonly end: unknown) {}
+  },
   RelativePattern: vscodeHost.RelativePattern,
   FileType: { Unknown: 0, File: 1, Directory: 2, SymbolicLink: 64 },
   QuickPickItemKind: { Separator: -1 },
@@ -229,6 +235,27 @@ describe("Webview workspace paths (selected-directory containment)", () => {
 
     expect(result).toEqual({ ok: false });
     expect(vscodeHost.executeCommand).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ line: 42 }, [{ selection: { start: { line: 41, character: 0 }, end: { line: 41, character: 0 } } }]],
+    [{ line: 7, column: 5 }, [{ selection: { start: { line: 6, character: 4 }, end: { line: 6, character: 4 } } }]],
+    [{ line: 0 }, [{ selection: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } } }]],
+    [{}, []],
+  ])("opens a workspace file at %j", async (position, options) => {
+    const workDir = join(root, "project");
+    await mkdir(workDir);
+    await writeFile(join(workDir, "app.ts"), "code\n");
+    const ctx = createContext(vscodeHost.Uri.file(workDir));
+
+    const result = await fileHandlers[Methods.OpenFile]!({ filePath: "app.ts", ...position }, ctx);
+
+    expect(result).toEqual({ ok: true });
+    expect(vscodeHost.executeCommand).toHaveBeenCalledExactlyOnceWith(
+      "vscode.open",
+      expect.objectContaining({ fsPath: join(workDir, "app.ts") }),
+      ...options,
+    );
   });
 
   it("omits an outside symlink when an SDK Write event requests baseline capture", async () => {

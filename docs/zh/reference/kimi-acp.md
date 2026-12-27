@@ -59,7 +59,7 @@ Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截
 | 方法 | 状态 | 说明 |
 | --- | --- | --- |
 | `initialize` | 是 | 版本协商；返回 `agentInfo: { name: 'Kimi Code CLI', version }`、能力矩阵、顶层 `_meta.steering.supported: true`、`authMethods`（一等 `type:'terminal'` 加旧式 `_meta['terminal-auth']` 回退） |
-| `authenticate` | 是 | 校验 `method_id='login'`；token 缺失返回 `authRequired (-32000)`，未知 id 返回 `invalidParams (-32602)` |
+| `authenticate` | 是 | 校验 `method_id='login'`；token 缺失返回 `authRequired (-32000)`；配置文件无法读取、API key 的环境变量没有设置或没有可用模型时，错误信息会写明原因；未知 id 返回 `invalidParams (-32602)` |
 | `logout` | 是 | 丢弃托管供应商的 token；后续受限调用会再次返回 `auth_required` |
 
 ### session agent 侧 — IDE → agent（11 / 11）
@@ -75,7 +75,7 @@ Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截
 | `session/fork` | 是 | 从源会话分叉；打开请求中的 `additionalDirectories`，不继承源会话的额外目录。请求上的 `cwd` / `mcpServers` 会被忽略。会话正在压缩时不能分叉，返回 `-32600`，错误信息写明原因 |
 | `session/close` | 是 | 尽力拆除：中断进行中的 turn（未完成的工具卡片以 `failed` 收尾，打开的提问被撤回）、释放会话级资源并关闭存活会话；会话仍在加载时，等加载结束再关闭；未知 id 不算错误 |
 | `session/delete` | 是 | 永久删除会话及其持久化数据。后续的 `session/list` 调用会从列表中排除该会话。删除未知 ID 视为成功。会话还在、但因所属项目已被移除且无法恢复而不能删除时，返回 `invalidParams (-32602)`。会话已无法识别、但文件夹还留在磁盘上时（例如上次删除中途失败），返回 `-32603`，错误信息写明文件夹的位置，需要手动删除。 |
-| `session/prompt` | 是 | 接受 `text` / `image` / `resource` / `resource_link` 内容块，流式输出 `agent_message_chunk`。回合开始之后失败时返回 JSON-RPC 错误：认证失败返回 `authRequired (-32000)`，其他失败返回 `-32603`，`message` 是错误信息，错误码放在 `data.code`。回复被供应商的内容过滤拦下时，以停止原因 `refusal` 结束；回复因模型的输出上限被截断时，以 `max_tokens` 结束；发出 `session/cancel` 之后失败的回合，仍以 `cancelled` 结束。`/compact` 在压缩完成、失败或被取消后才返回；压缩期间发送 `session/cancel` 会停止压缩 |
+| `session/prompt` | 是 | 接受 `text` / `image` / `resource` / `resource_link` 内容块，流式输出 `agent_message_chunk`。回合开始之后失败时返回 JSON-RPC 错误：认证失败返回 `authRequired (-32000)`，其他失败返回 `-32603`，`message` 是错误信息，错误码放在 `data.code`。回复被供应商的内容过滤拦下时，以停止原因 `refusal` 结束；回复因模型的输出上限被截断时，以 `max_tokens` 结束；发出 `session/cancel` 之后失败的回合，仍以 `cancelled` 结束。`/compact` 在压缩完成、失败或被取消后才返回；压缩期间发送 `session/cancel` 会停止压缩。`/undo [<count>]` 撤回最近一条或最近 `<count>` 条消息以及之后的全部内容，例如供应商拒绝了一条消息、之后的消息也一直被拒绝时。模型不再收到这部分内容，待办列表和 Plan 模式恢复到之前的状态，文件、goal、定时任务和正在运行的命令保持不变。回复里会引用被撤回的那条消息。agent 在这条消息之后自己发起的回合会一起撤回；被 `UserPromptSubmit` hook 拦下的消息没有进入会话，因此没有内容可撤回。ACP 没有办法让客户端移除消息，所以它们会一直显示，直到重新加载会话。最近一次压缩之前的消息不能撤回 |
 | `session/cancel` | 是 | 中断当前 turn（针对 prompt 的 JSON-RPC `$/cancel_request` 走同一条取消路径） |
 | `session/set_mode` | 是 | 校验 `modeId`，与 `set_config_option({configId:'mode'})` 走同一个模式切换 |
 | `session/set_config_option` | 是 | 统一的 model / thinking / mode picker 分发。值无效时返回 `invalidParams (-32602)`。换到另一个模型后，思考档位改为用该模型新建会话时的档位；组织管理策略不允许的模型和模式不会列出。Plan 始终列出；策略不允许逐项审批时，选择 Plan 会保留会话当前的权限模式，因此规划期间 shell 命令和 MCP 工具可能不经询问直接执行 |
@@ -121,6 +121,8 @@ ACP 客户端在 `session/new`、`session/load` 或 `session/resume` 中提供 `
 - `acp` → 丢弃并写一条 warn 日志
 
 会话仍处于打开状态时再次加载或恢复，客户端之前提供的 server 会替换为新列表：新增的会连接，列表里没有的会断开，没有变化的保持连接。`mcp.json` 和插件提供的 server 不受影响。模型如何得知新增的工具，见[运行时增删改](../customization/mcp.md)；不支持动态加载工具的模型需要新建会话才能调用它们。
+
+MCP server 启动失败，或断开后 10 秒内没有重新连上时，编辑器里会显示一条提醒，写明 server 名称；先后不到一秒启动失败的合并成一条。会话打开期间，每个 server 只提醒一次；用 `session/load` 重新加载后会再提醒。运行 `/mcp` 查看所有 server 的状态和失败原因。
 
 ## 下一步
 

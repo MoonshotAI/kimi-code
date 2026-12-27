@@ -31,6 +31,7 @@ export interface TestClient {
   waitForLoadCommands(): Promise<void>;
   onRequest(method: string, handler: RequestHandler): void;
   readonly server: RunningAcpServer;
+  disconnect(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -216,9 +217,15 @@ export async function createTestClient(opts: {
     await reader;
   }
 
+  async function disconnect(): Promise<void> {
+    toAgent.end();
+    await server.conn.closed;
+    await close();
+  }
+
   function onRequest(method: string, handler: RequestHandler): void {
     requestHandlers.set(method, handler);
   }
 
-  return { send, notify, inOneWrite, cancelRequest, received, sessionUpdates, waitForSessionUpdate, waitForLoadCommands, onRequest, server, close };
+  return { send, notify, inOneWrite, cancelRequest, received, sessionUpdates, waitForSessionUpdate, waitForLoadCommands, onRequest, server, disconnect, close };
 }

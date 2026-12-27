@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 import type { SessionNotification } from '@agentclientprotocol/sdk';
 import { getLiveSessionById, IAgentLifecycleService, IAgentLoopService, IWireService, type IAgentScopeHandle } from '@moonshot-ai/agent-core-v2';
-import { bash, httpError, read, say } from '@moonshot-ai/testkit/model';
+import { bash, call, held, httpError, read, say } from '@moonshot-ai/testkit/model';
 import { homeFixtures, modelFixtures, useNetworkGuard, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, onTestFinished, test as base, vi } from 'vitest';
 
@@ -88,6 +88,51 @@ test.for(['compacted and then loaded', 'loaded and then compacted'])('gives a ne
   const fresh = cardIds(session.updates().slice(seen));
   expect(fresh).toHaveLength(2);
   expect(fresh.filter((id) => replayed.has(id))).toEqual([]);
+});
+
+test('gives each card the same title after a session is reopened', { timeout: 30_000 }, async ({ openEditor, model, testHome }) => {
+  const { client, openSession } = await openEditor({ config: { defaultPermissionMode: 'yolo' } });
+  const session = await openSession();
+  const calls: Array<[string, Record<string, unknown>]> = [
+    ['Bash', { command: 'true' }],
+    ['TodoList', {}],
+    ['TaskList', {}],
+    ['TaskStop', { task_id: 'bash-missing' }],
+    ['CronList', {}],
+    ['CreateGoal', { objective: 'Test the parser.' }],
+    ['GetGoal', {}],
+    ['UpdateGoal', { status: 'complete' }],
+  ];
+  model.script(...calls.map(([name, args]) => call(name, args)), say('Done.'));
+  await session.prompt('Use every tool.');
+  const titles = (updates: readonly SessionUpdate[]): unknown[] => {
+    const cards = new Map<string, unknown>();
+    for (const update of updates) {
+      if ((update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') && typeof update.title === 'string') cards.set(update.toolCallId, update.title);
+    }
+    return [...cards.values()];
+  };
+  const live = titles(session.updates());
+  const seen = session.updates().length;
+
+  await client.send('session/load', { sessionId: session.id, cwd: testHome.workspace, mcpServers: [] });
+
+  expect(live).toHaveLength(calls.length);
+  expect(live).not.toContain('TaskList');
+  expect(titles(session.updates().slice(seen))).toEqual(live);
+});
+
+test.for(['close', 'disconnect'] as const)('keeps what was already said when the server ends in the middle of an answer: %s', { timeout: 30_000 }, async (ending, { openEditor, model, testHome }) => {
+  const { client, openSession } = await openEditor();
+  const session = await openSession();
+  model.script(held('rest', say(['It parses ', 'and prints.']), 1));
+  const answered = session.prompt('What does it do?').catch(() => undefined);
+  await vi.waitFor(() => { expect(session.shownTexts().join('')).toBe('It parses '); });
+
+  await client[ending]();
+  void answered;
+
+  expect(await shownAfterReopening(testHome.dataDir, testHome.workspace, session.id)).toEqual(['user: What does it do?', 'agent: It parses ']);
 });
 
 test('replays the conversation once after a compaction that failed', { timeout: 30_000 }, async ({ openEditor, model, testHome }) => {

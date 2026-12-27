@@ -421,7 +421,7 @@ async function readIfPresent(path: string): Promise<string | undefined> {
   }
 }
 
-function promptCheck(verb: 'sendPasted' | 'dropFile' | 'send' | 'importCliSession' | 'sendWhileInUse' | 'mention' | 'mentionBy' | 'editQueued' | 'discardDraft' | 'attach' | 'pasteImage' | 'queue' | 'steer' | 'openSession' | 'searchSession' | 'btw' | 'startGoal' | 'quoteTerminalOutput' | 'rateReply' | 'undo'): (text: string) => void {
+function promptCheck(verb: 'sendPasted' | 'dropFile' | 'send' | 'importCliSession' | 'sendWhileInUse' | 'mention' | 'mentionBy' | 'editQueued' | 'discardDraft' | 'attach' | 'pasteImage' | 'steerImage' | 'queueImage' | 'queue' | 'steer' | 'openSession' | 'searchSession' | 'btw' | 'startGoal' | 'quoteTerminalOutput' | 'rateReply' | 'undo'): (text: string) => void {
   return (text) => {
     const lines = text.split('\n');
     if (verb === 'send' && lines.length > 1) {
@@ -532,7 +532,7 @@ function assertObjective(objective: string): void {
   }
 }
 
-function workspaceFileCheck(verb: 'dropFile' | 'mention' | 'mentionBy' | 'attach' | 'pasteImage' | 'addAttachment' | 'removeAttachment' | 'sendFeedback' | 'expectTurnChanges' | 'expectGitChanges' | 'expandUnchangedLines' | 'expectUnchangedLines' | 'previewTreeFile' | 'sendTreeFile'): (path: string) => void {
+function workspaceFileCheck(verb: 'dropFile' | 'mention' | 'mentionBy' | 'attach' | 'pasteImage' | 'steerImage' | 'queueImage' | 'addAttachment' | 'removeAttachment' | 'sendFeedback' | 'expectTurnChanges' | 'expectGitChanges' | 'expandUnchangedLines' | 'expectUnchangedLines' | 'previewTreeFile' | 'sendTreeFile'): (path: string) => void {
   return (path) => {
     if (!/^[!-~]+$/.test(path) || workspaceKey(path) !== path || path.endsWith('/')) {
       throw new Error(`${verb}() takes a file as a normalized path relative to the workspace, without spaces, like "src/app.ts", got ${JSON.stringify(path)}`);
@@ -608,7 +608,7 @@ function assertTodos(todos: readonly TodoItem[]): void {
   }
 }
 
-function imageFileCheck(verb: 'pasteImage' | 'addAttachment' | 'removeAttachment' | 'sendFeedback', action: string): (path: string) => void {
+function imageFileCheck(verb: 'pasteImage' | 'steerImage' | 'queueImage' | 'addAttachment' | 'removeAttachment' | 'sendFeedback', action: string): (path: string) => void {
   return (path) => {
     workspaceFileCheck(verb)(path);
     if (!/\.(?:png|jpe?g|gif|webp)$/i.test(path)) {
@@ -649,9 +649,11 @@ function assertSelected(text: string): void {
   }
 }
 
-function assertPastedImage(path: string, text: string): void {
-  imageFileCheck('pasteImage', 'pastes')(path);
-  promptCheck('pasteImage')(text);
+function pastedImageCheck(verb: 'pasteImage' | 'steerImage' | 'queueImage'): (path: string, text: string) => void {
+  return (path, text) => {
+    imageFileCheck(verb, 'pastes')(path);
+    promptCheck(verb)(text);
+  };
 }
 
 function assertWorkspaceDirectory(path: string): void {
@@ -715,7 +717,9 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   importCliSession: promptCheck('importCliSession'),
   sendWhileInUse: (text) => promptCheck('sendWhileInUse')(text),
   pasteWindowsImage: promptCheck('pasteImage'),
-  pasteImage: assertPastedImage,
+  pasteImage: pastedImageCheck('pasteImage'),
+  steerImage: pastedImageCheck('steerImage'),
+  queueImage: pastedImageCheck('queueImage'),
   typeInComposer: assertTyped,
   pressInComposer: assertPressed,
   pasteBlock: assertPastedBlock,
@@ -918,7 +922,6 @@ interface Conversation {
 
 interface RunningProduct {
   readonly home: TestHome;
-  readonly model: FakeModel;
   readonly driver: SurfaceDriver<Surface>;
 }
 
@@ -1078,7 +1081,6 @@ class ScenarioSession {
         const launched = performance.now();
         this.driver = await this.launch({
           home,
-          model,
           workspaceTrust: this.workspaceTrust,
           ...(options.windowsConsole ? { windowsConsole: true as const } : {}),
           ...(options.localPages ? { localPages: true as const } : {}),
@@ -1193,7 +1195,7 @@ class ScenarioSession {
     if (this.secondClients.some((client) => client.kind === 'terminal')) throw new Error('secondTerminal() was called twice; the scenario has one second terminal.');
     let driver: SurfaceDriver<'tui'>;
     try {
-      driver = await startTui({ home, model, secondTerminal: true, ...this.launchOptions() });
+      driver = await startTui({ home, secondTerminal: true, ...this.launchOptions() });
     } catch (error) {
       if (error instanceof StartupFailure) {
         for (const diagnostic of error.diagnostics) this.earlierDiagnostics.push({ ...diagnostic, name: `second-terminal-${diagnostic.name}` });
@@ -1470,7 +1472,7 @@ class ScenarioSession {
     if (target === undefined) throw new Error(`${verb}() was called while the product is not running.`);
     const method: unknown = Reflect.get(target, verb);
     if (typeof method !== 'function') throw new Error(`The ${client?.kind === 'terminal' ? 'tui' : this.surface} driver does not implement ${verb}().`);
-    const copied = verb === 'pasteImage' ? String(args[0]) : verb === 'pasteWindowsImage' ? this.options.windowsClipboard : undefined;
+    const copied = verb === 'pasteImage' || verb === 'steerImage' ? String(args[0]) : verb === 'pasteWindowsImage' ? this.options.windowsClipboard : undefined;
     const png = copied && /\.png$/i.test(copied) && this.home ? join(this.home.workspace, workspaceKey(copied)) : undefined;
     const image = png && existsSync(png) && this.model ? { source: await readFile(png), index: this.model.requests('main').length } : undefined;
     const windows = client === undefined ? this.windowsDesktop : undefined;
@@ -1516,7 +1518,7 @@ class ScenarioSession {
     }
     if (verb === 'quoteReply' || verb === 'pasteSessionLink') this.conversation.lastPrompt = String(args[1]);
     if (verb === 'pasteWindowsImage') this.conversation.lastPrompt = String(args[0]);
-    if (verb === 'mention' || verb === 'attach' || verb === 'pasteImage' || verb === 'sendTreeFile') this.conversation.lastPrompt = String(args[1]);
+    if (verb === 'mention' || verb === 'attach' || verb === 'pasteImage' || verb === 'steerImage' || verb === 'queueImage' || verb === 'sendTreeFile') this.conversation.lastPrompt = String(args[1]);
     if (verb === 'undo' || verb === 'commentOnReply') this.conversation.lastPrompt = undefined;
     if (verb === 'renameListedSession') {
       this.conversation = this.conversations.find((conversation) => conversation.title === args[0]) ?? {};
@@ -1547,7 +1549,7 @@ class ScenarioSession {
     try {
       if (this.surface === 'desktop' && launch.serverToken) {
         if (!this.externalServer) {
-          const web = await startWeb({ home: launch.home, model: launch.model, workspaceTrust: undefined }, this.diagnostics, true);
+          const web = await startWeb({ home: launch.home, workspaceTrust: undefined }, this.diagnostics, true);
           try {
             this.externalServer = await web.forDesktop(launch.serverToken === 'corrected');
           } catch (error) {
@@ -1665,10 +1667,10 @@ class ScenarioSession {
   private running(verb: string): RunningProduct {
     const { home, model, driver } = this;
     if (home === undefined || model === undefined || driver === undefined) throw new Error(`${verb}() was called while the product is not running.`);
-    return { home, model, driver };
+    return { home, driver };
   }
 
-  private async reopen(verb: string, { home, model, driver }: RunningProduct, quit: () => Promise<void>, how: Pick<Reopen, 'anotherPort' | 'resume' | 'relaunch'> = {}): Promise<void> {
+  private async reopen(verb: string, { home, driver }: RunningProduct, quit: () => Promise<void>, how: Pick<Reopen, 'anotherPort' | 'resume' | 'relaunch'> = {}): Promise<void> {
     const before = driver.reopenState();
     const problems = await this.shutdownProblems(driver, quit);
     const state = how.relaunch === undefined ? before : driver.reopenState();
@@ -1680,7 +1682,6 @@ class ScenarioSession {
     this.launches += 1;
     this.driver = await this.launch({
       home,
-      model,
       workspaceTrust: this.workspaceTrust,
       reopen: { launch: this.launches, lastPrompt: this.conversation.lastPrompt, state, ...how },
       ...this.launchOptions(),

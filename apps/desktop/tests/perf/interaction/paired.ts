@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 
@@ -24,7 +25,8 @@ async function save(name: string, value: unknown) {
 
 async function fingerprint(entry: string, surface: string) {
   if (!isAbsolute(entry)) throw new Error('Use an absolute path to a built CLI');
-  const assets = [entry];
+  const app = resolve(entry, '../app.mjs');
+  const assets = existsSync(app) ? [entry, app] : [entry];
   if (surface === 'web') assets.push(resolve(entry, '../../web-dist/index.html'));
   if (surface === 'desktop') assets.push(resolve(entry, '../../../desktop/desktop-dist/index.html'), resolve(entry, '../../../desktop/out/main.cjs'));
   const hash = createHash('sha256');
