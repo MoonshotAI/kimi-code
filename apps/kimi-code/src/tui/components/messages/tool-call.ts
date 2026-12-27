@@ -23,7 +23,7 @@ import {
 } from '@moonshot-ai/pi-tui/dom';
 import { DECORATION } from '#/tui/components/dialogs/dialog-elements';
 import { Markdown, type KimiMarkdownOptions } from '#/tui/components/markdown/markdown';
-import { highlightLines, langFromPath } from '#/tui/components/media/code-highlight';
+import { highlightLines, langFromPath, splitPlainLines } from '#/tui/components/media/code-highlight';
 import { renderDiffLinesClustered } from '#/tui/components/media/diff-preview';
 import {
   BRAILLE_SPINNER_FRAMES,
@@ -2954,7 +2954,7 @@ export class ToolCallComponent extends Container implements DomComponent {
     if (name === 'Write') {
       const content = extractPartialStringField(previewText, 'content');
       if (content === undefined || content.length === 0) return;
-      const allLines = content.split('\n');
+      const allLines = splitPlainLines(content);
       const maxLines = COMMAND_PREVIEW_LINES;
       const scrollLines =
         allLines.length > maxLines
@@ -3296,12 +3296,27 @@ function formatActivityLine(
 }
 
 function hasMoreLinesThan(text: string, maxLines: number): boolean {
+  if (!text.includes('\r')) {
+    let lines = 1;
+    let index = text.indexOf('\n');
+    while (index !== -1) {
+      lines += 1;
+      if (lines > maxLines) return true;
+      index = text.indexOf('\n', index + 1);
+    }
+    return lines > maxLines;
+  }
   let lines = 1;
-  let index = text.indexOf('\n');
-  while (index !== -1) {
-    lines += 1;
-    if (lines > maxLines) return true;
-    index = text.indexOf('\n', index + 1);
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code === 10) {
+      lines += 1;
+      if (lines > maxLines) return true;
+    } else if (code === 13) {
+      if (text.charCodeAt(i + 1) === 10) i += 1;
+      lines += 1;
+      if (lines > maxLines) return true;
+    }
   }
   return lines > maxLines;
 }

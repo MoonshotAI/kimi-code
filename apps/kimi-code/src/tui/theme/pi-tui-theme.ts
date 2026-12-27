@@ -1,7 +1,7 @@
 import type { MarkdownTheme, EditorTheme } from '@moonshot-ai/pi-tui';
 import chalk from 'chalk';
 
-import { highlightLines } from '#/tui/components/media/code-highlight';
+import { highlightLines, splitPlainLines } from '#/tui/components/media/code-highlight';
 
 import { currentTheme } from './theme';
 
@@ -32,7 +32,7 @@ export function createMarkdownTheme(options?: { transient?: boolean }): KimiMark
     strikethrough: (text) => chalk.strikethrough(text),
     underline: (text) => chalk.underline(text),
     highlightCode: (code: string, lang?: string) => {
-      if (transient) return code.split('\n');
+      if (transient) return splitPlainLines(code);
       return highlightLines(code, lang);
     },
   };

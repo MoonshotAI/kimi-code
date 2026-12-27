@@ -9,6 +9,7 @@ import {
   clearHighlightCache,
   highlightLines,
   langFromPath,
+  splitPlainLines,
 } from '#/tui/components/media/code-highlight';
 import { darkColors, lightColors } from '#/tui/theme/colors';
 import { codeHighlightTheme } from '#/tui/theme/highlight-theme';
@@ -184,5 +185,67 @@ describe('code-highlight', () => {
 
     highlightLines('const cold = 0;', 'typescript');
     expect(highlightSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([undefined, '', 'text', 'txt', 'plaintext', 'abcxyz'])(
+    'normalizes CRLF and bare CR identically to cli-highlight for plain language %j',
+    (lang) => {
+      const inputs = [
+        'line1\r\nline2\r\n',
+        'line1\rline2\rline3',
+        'line1\r\r\nline2\r',
+        'alpha\nbeta\r\ngamma\rdelta',
+      ];
+      for (const input of inputs) {
+        const expected = cliHighlight
+          .highlight(input, {
+            language: 'text',
+            ignoreIllegals: true,
+            theme: codeHighlightTheme,
+          })
+          .split('\n');
+        const actual = highlightLines(input, lang);
+        expect(actual).toEqual(expected);
+        expect(actual.every((line) => !line.includes('\r'))).toBe(true);
+        expect(splitPlainLines(input)).toEqual(expected);
+      }
+    },
+  );
+
+  it('evicts oldest entries when the total character budget is exceeded below the entry count limit', () => {
+    const highlightSpy = vi.mocked(cliHighlight.highlight);
+    const hotCode = '// hot\nconst hot = 1;';
+    const coldCode = `// cold ${'x'.repeat(60_000)}`;
+    highlightLines(hotCode, 'javascript');
+    highlightLines(coldCode, 'javascript');
+    for (let i = 0; i < 10; i++) {
+      highlightLines(hotCode, 'javascript');
+      highlightLines(`// chunk_${String(i)} ${'y'.repeat(60_000)}`, 'javascript');
+    }
+
+    highlightSpy.mockClear();
+    highlightLines(hotCode, 'javascript');
+    expect(highlightSpy).not.toHaveBeenCalled();
+
+    highlightLines(coldCode, 'javascript');
+    expect(highlightSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('bypasses caching for oversized entries without evicting existing cached entries', () => {
+    const highlightSpy = vi.mocked(cliHighlight.highlight);
+    const cachedCode = 'const kept = 42;';
+    const hugeCode = `// ${'z'.repeat(280_000)}`;
+
+    highlightLines(cachedCode, 'javascript');
+    expect(highlightSpy).toHaveBeenCalledTimes(1);
+
+    highlightSpy.mockClear();
+    highlightLines(hugeCode, 'javascript');
+    highlightLines(hugeCode, 'javascript');
+    expect(highlightSpy).toHaveBeenCalledTimes(2);
+
+    highlightSpy.mockClear();
+    highlightLines(cachedCode, 'javascript');
+    expect(highlightSpy).not.toHaveBeenCalled();
   });
 });

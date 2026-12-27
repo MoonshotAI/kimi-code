@@ -14,6 +14,7 @@ import {
 } from '@moonshot-ai/pi-tui';
 import { setLegacyUserSelect } from '@moonshot-ai/pi-tui/dom';
 
+import { splitPlainLines } from '#/tui/components/media/code-highlight';
 import { CHROME_GUTTER, THINKING_PREVIEW_LINES } from '#/tui/constant/rendering';
 import { FAILURE_MARK, STATUS_BULLET, SUCCESS_MARK } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
@@ -449,7 +450,7 @@ export class BtwPanelComponent extends VStack {
           ? {
               ...this.options.markdownTheme,
               transient: true,
-              highlightCode: (code) => code.split('\n'),
+              highlightCode: (code) => splitPlainLines(code),
             }
           : this.options.markdownTheme;
       lines.push(

@@ -52,6 +52,10 @@ const highlightCacheLru = new Set<HighlightCacheEntry>();
 let highlightCacheChars = 0;
 let highlightCacheStyleKey = '';
 
+export function splitPlainLines(code: string): string[] {
+  return code.includes('\r') ? code.replaceAll(/\r\n?/g, '\n').split('\n') : code.split('\n');
+}
+
 export function clearHighlightCache(): void {
   highlightCacheByLang.clear();
   highlightCacheLru.clear();
@@ -124,7 +128,7 @@ export function highlightLines(code: string, lang: string | undefined): string[]
     PLAIN_LANGUAGES.has(normalizedLang) ||
     !supportsLanguage(normalizedLang)
   ) {
-    return code.split('\n');
+    return splitPlainLines(code);
   }
   const cacheEnabled = isRenderCacheEnabled();
   if (cacheEnabled) {
@@ -147,6 +151,6 @@ export function highlightLines(code: string, lang: string | undefined): string[]
     }
     return highlighted.split('\n');
   } catch {
-    return code.split('\n');
+    return splitPlainLines(code);
   }
 }
