@@ -446,7 +446,7 @@ function refreshMountedTurnRanges(): void {
   }
   if (unresolvedDomZeroTurns.size > 0 && props.turns) {
     let needsSearch = false;
-    for (const turnId of [...unresolvedDomZeroTurns]) {
+    for (const turnId of unresolvedDomZeroTurns) {
       const rowEl = mounted.get(turnId);
       if (!rowEl || hasPendingEnhancement(rowEl)) continue;
       const turnIndex = props.turns.findIndex((t) => t.id === turnId);

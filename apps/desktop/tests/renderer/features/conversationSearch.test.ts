@@ -714,11 +714,10 @@ describe('what counts as a match', () => {
 
     editor.style.visibility = '';
     container.setAttribute('data-markstream-enhancement-state', 'pending');
-    const pendingStateRanges = collectMatchRanges(root, 'lantern').ranges;
-    expect(pendingStateRanges.map((range) => range.toString())).toEqual(['lantern']);
-    expect(fallback.contains(pendingStateRanges[0]!.startContainer)).toBe(true);
+    const handoffRanges = collectMatchRanges(root, 'lantern').ranges;
+    expect(handoffRanges.map((range) => range.toString())).toEqual(['lantern']);
+    expect(shadow.contains(handoffRanges[0]!.startContainer)).toBe(true);
 
-    container.setAttribute('data-markstream-enhancement-state', 'ready');
     const styleOnly = document.createElement('style');
     styleOnly.textContent = 'pre { color: inherit; }';
     shadow.replaceChildren(styleOnly);
@@ -726,6 +725,7 @@ describe('what counts as a match', () => {
     expect(styleOnlyRanges.map((range) => range.toString())).toEqual(['lantern']);
     expect(fallback.contains(styleOnlyRanges[0]!.startContainer)).toBe(true);
 
+    container.setAttribute('data-markstream-enhancement-state', 'ready');
     const emptyPre = document.createElement('pre');
     shadow.replaceChildren(styleOnly, emptyPre);
     const emptyPreRanges = collectMatchRanges(root, 'lantern').ranges;

@@ -305,7 +305,6 @@ function isHiddenCodeEditor(el: Element): boolean {
 function hasVisibleEnhancedCode(fallback: Element): boolean {
   const container = fallback.closest('.code-block-container');
   if (container === null) return false;
-  if (container.getAttribute('data-markstream-enhancement-state') === 'pending') return false;
   const diffs = container.querySelector('diffs-container');
   if (diffs === null || diffs.shadowRoot === null) return false;
   const enhanced = diffs.shadowRoot.querySelector('code[data-code], pre');

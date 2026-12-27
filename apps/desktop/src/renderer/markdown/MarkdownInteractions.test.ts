@@ -60,10 +60,15 @@ beforeAll(() => {
 
 let app: App | null = null;
 let host: HTMLDivElement;
+let resizeCallbacks: ResizeObserverCallback[] = [];
 
 beforeEach(() => {
   renderPropsLog.length = 0;
+  resizeCallbacks = [];
   vi.stubGlobal('ResizeObserver', class {
+    constructor(cb: ResizeObserverCallback) {
+      resizeCallbacks.push(cb);
+    }
     observe() {}
     unobserve() {}
     disconnect() {}
@@ -190,10 +195,9 @@ describe('Markdown interaction regressions', () => {
 
     initialViewport!.scrollLeft = 520;
 
-    const editor = container!.querySelector<HTMLElement>('.code-editor-container') ?? document.createElement('div');
+    for (const old of container!.querySelectorAll('.code-editor-container')) old.remove();
+    const editor = document.createElement('div');
     editor.className = 'code-editor-container';
-    editor.removeAttribute('data-markstream-host-hidden');
-    editor.style.visibility = '';
     const diffs = document.createElement('diffs-container');
     const shadow = diffs.shadowRoot ?? diffs.attachShadow({ mode: 'open' });
     const enhancedCode = document.createElement('code');
@@ -201,15 +205,19 @@ describe('Markdown interaction regressions', () => {
     enhancedCode.textContent = 'const longLine = "searchable_tail_token";';
     enhancedCode.scrollLeft = 520;
     shadow.replaceChildren(enhancedCode);
-    editor.replaceChildren(diffs);
-    if (!editor.isConnected) container!.prepend(editor);
+    editor.append(diffs);
+    container!.prepend(editor);
     expect(resolveCodeBlockViewport(container!)).toBe(enhancedCode);
     container!.setAttribute('data-markstream-enhancement-state', 'ready');
 
-    await Promise.resolve();
-    await nextTick();
+    for (const cb of resizeCallbacks) cb([], {} as ResizeObserver);
     await nextTick();
     expect(enhancedCode.scrollLeft).toBe(520);
+
+    enhancedCode.scrollLeft = 0;
+    for (const cb of resizeCallbacks) cb([], {} as ResizeObserver);
+    await nextTick();
+    expect(enhancedCode.scrollLeft).toBe(0);
   });
 
   it('restores saved scroll to fresh enhanced code viewport when handoff completes before first rAF or fallback resets to 0', async () => {
@@ -218,7 +226,9 @@ describe('Markdown interaction regressions', () => {
       frames.push(cb);
       return frames.length;
     });
-    vi.stubGlobal('cancelAnimationFrame', () => {});
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => {
+      frames[id - 1] = () => {};
+    });
 
     const mdText = '```ts\nconst longLine = "restore_target_token";\n```';
     const historyState = new Map<string, unknown>([
@@ -256,10 +266,9 @@ describe('Markdown interaction regressions', () => {
     initialViewport!.scrollLeft = 0;
     initialViewport!.remove();
 
-    const editor = container!.querySelector<HTMLElement>('.code-editor-container') ?? document.createElement('div');
+    for (const old of container!.querySelectorAll('.code-editor-container')) old.remove();
+    const editor = document.createElement('div');
     editor.className = 'code-editor-container';
-    editor.removeAttribute('data-markstream-host-hidden');
-    editor.style.visibility = '';
     const diffs = document.createElement('diffs-container');
     const shadow = diffs.shadowRoot ?? diffs.attachShadow({ mode: 'open' });
     const enhancedCode = document.createElement('code');
@@ -267,15 +276,15 @@ describe('Markdown interaction regressions', () => {
     enhancedCode.textContent = 'const longLine = "restore_target_token";';
     enhancedCode.scrollLeft = 0;
     shadow.replaceChildren(enhancedCode);
-    editor.replaceChildren(diffs);
-    if (!editor.isConnected) container!.prepend(editor);
+    editor.append(diffs);
+    container!.prepend(editor);
     expect(resolveCodeBlockViewport(container!)).toBe(enhancedCode);
     container!.setAttribute('data-markstream-enhancement-state', 'ready');
 
-    await Promise.resolve();
-    await nextTick();
-    await nextTick();
-    expect(enhancedCode.scrollLeft).toBe(180);
+    await vi.waitFor(async () => {
+      await nextTick();
+      expect(enhancedCode.scrollLeft).toBe(180);
+    });
     while (frames.length) frames.shift()!(0);
     expect(enhancedCode.scrollLeft).toBe(180);
   });
