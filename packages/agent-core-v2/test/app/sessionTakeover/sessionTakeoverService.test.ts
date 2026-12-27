@@ -669,7 +669,8 @@ describe('SessionTakeoverService', () => {
       expect(requester.locks.held(SID)).toBe(accepted);
       expect(owner.locks.peekHolder(SID)?.clientIdentity).toBe(holder);
       expect(existsSync(handoffFilePath(home))).toBe(!accepted);
-      expect(owner.locks.tryHold(SID)).toBe(!accepted);
+      const ownerHasLock = accepted ? owner.locks.tryHold(SID) : owner.locks.held(SID);
+      expect(ownerHasLock).toBe(condition === 'occupied');
     } finally {
       vi.mocked(execFileSync).mockImplementation(originalExecFileSync);
     }
