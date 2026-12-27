@@ -922,7 +922,6 @@ interface Conversation {
 
 interface RunningProduct {
   readonly home: TestHome;
-  readonly model: FakeModel;
   readonly driver: SurfaceDriver<Surface>;
 }
 
@@ -1081,7 +1080,6 @@ class ScenarioSession {
         const launched = performance.now();
         this.driver = await this.launch({
           home,
-          model,
           workspaceTrust: this.workspaceTrust,
           ...(options.windowsConsole ? { windowsConsole: true as const } : {}),
           ...(options.localPages ? { localPages: true as const } : {}),
@@ -1196,7 +1194,7 @@ class ScenarioSession {
     if (this.secondClients.some((client) => client.kind === 'terminal')) throw new Error('secondTerminal() was called twice; the scenario has one second terminal.');
     let driver: SurfaceDriver<'tui'>;
     try {
-      driver = await startTui({ home, model, secondTerminal: true, ...this.launchOptions() });
+      driver = await startTui({ home, secondTerminal: true, ...this.launchOptions() });
     } catch (error) {
       if (error instanceof StartupFailure) {
         for (const diagnostic of error.diagnostics) this.earlierDiagnostics.push({ ...diagnostic, name: `second-terminal-${diagnostic.name}` });
@@ -1549,7 +1547,7 @@ class ScenarioSession {
     try {
       if (this.surface === 'desktop' && launch.serverToken) {
         if (!this.externalServer) {
-          const web = await startWeb({ home: launch.home, model: launch.model, workspaceTrust: undefined }, this.diagnostics, true);
+          const web = await startWeb({ home: launch.home, workspaceTrust: undefined }, this.diagnostics, true);
           try {
             this.externalServer = await web.forDesktop(launch.serverToken === 'corrected');
           } catch (error) {
@@ -1667,10 +1665,10 @@ class ScenarioSession {
   private running(verb: string): RunningProduct {
     const { home, model, driver } = this;
     if (home === undefined || model === undefined || driver === undefined) throw new Error(`${verb}() was called while the product is not running.`);
-    return { home, model, driver };
+    return { home, driver };
   }
 
-  private async reopen(verb: string, { home, model, driver }: RunningProduct, quit: () => Promise<void>, how: Pick<Reopen, 'anotherPort' | 'resume' | 'relaunch'> = {}): Promise<void> {
+  private async reopen(verb: string, { home, driver }: RunningProduct, quit: () => Promise<void>, how: Pick<Reopen, 'anotherPort' | 'resume' | 'relaunch'> = {}): Promise<void> {
     const before = driver.reopenState();
     const problems = await this.shutdownProblems(driver, quit);
     const state = how.relaunch === undefined ? before : driver.reopenState();
@@ -1682,7 +1680,6 @@ class ScenarioSession {
     this.launches += 1;
     this.driver = await this.launch({
       home,
-      model,
       workspaceTrust: this.workspaceTrust,
       reopen: { launch: this.launches, lastPrompt: this.conversation.lastPrompt, state, ...how },
       ...this.launchOptions(),

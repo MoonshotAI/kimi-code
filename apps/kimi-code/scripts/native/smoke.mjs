@@ -134,6 +134,7 @@ async function runPromptSmoke() {
     });
     assertIncludes(output, 'native smoke reply', '-p');
     if (output.includes('ExperimentalWarning')) fail(`-p printed a Node warning:\n${output}`);
+    model.verify();
     console.log('prompt smoke passed');
   } finally {
     await model.close();

@@ -28,6 +28,7 @@ on:
       - 'apps/desktop/src/engine/engine-host.ts'
       - 'tests/e2e/scenarios/conversation/continues-after-restart.spec.ts'
       - 'tests/e2e/scenarios/shell/read-workspace-and-home.spec.ts'
+      - 'tests/e2e/probes/tui-launch.spec.ts'
       - 'tests/e2e/surfaces/desktop.ts'
       - 'packages/agent-core-v2/src/_base/execEnv/shellPathBridge.ts'
       - 'packages/agent-core-v2/src/_base/execEnv/environmentProbe.ts'
