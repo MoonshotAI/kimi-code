@@ -556,19 +556,17 @@ describe('extractTurnSearchSegments', () => {
       blocks: [
         {
           kind: 'notification',
-          items: [
-            {
-              id: 'q-1',
-              type: 'question_answer',
-              sourceKind: 'question',
-              sourceId: 'question-1',
-              title: 'Question',
-              severity: 'info',
-              body: '',
-              raw: '',
-              questionAnswer: { answers: { 'Pick region?': 'Tokyo-East-99' }, note: '' },
-            },
-          ],
+          notification: {
+            id: 'q-1',
+            type: 'question_answer',
+            sourceKind: 'question',
+            sourceId: 'question-1',
+            title: 'Question',
+            severity: 'info',
+            body: '',
+            raw: '',
+            questionAnswer: { answers: { 'Pick region?': 'Tokyo-East-99' }, note: '' },
+          },
         },
       ],
     };
@@ -585,20 +583,18 @@ describe('extractTurnSearchSegments', () => {
       blocks: [
         {
           kind: 'notification',
-          items: [
-            {
-              id: 'tn-1',
-              type: 'task',
-              sourceKind: 'task',
-              sourceId: 'task-88',
-              title: 'Nightly build',
-              severity: 'info',
-              body: 'Build done\nWall time: 1.25 seconds',
-              raw: '',
-              outputFile: { path: '/tmp/build.log', bytes: 1536 },
-              createdAt: '2026-01-01T00:00:00.000Z',
-            },
-          ],
+          notification: {
+            id: 'tn-1',
+            type: 'task',
+            sourceKind: 'task',
+            sourceId: 'task-88',
+            title: 'Nightly build',
+            severity: 'info',
+            body: 'Build done\nWall time: 1.25 seconds',
+            raw: '',
+            outputFile: { path: '/tmp/build.log', bytes: 1536 },
+            createdAt: '2026-01-01T00:00:00.000Z',
+          },
         },
       ],
     };
@@ -606,6 +602,52 @@ describe('extractTurnSearchSegments', () => {
     const notifOpen = makeBlockState('notification-0', [['notification:open', new Set(['tn-1#0'])]]);
     expect(countInTurn(taskNotifTurn, '1.25s', { ...baseOpts, rowState: () => notifOpen })).toBe(1);
     expect(countInTurn(taskNotifTurn, '/tmp/build.log (1.5 KB)', { ...baseOpts, rowState: () => notifOpen })).toBe(1);
+
+    const dialogTool = {
+      id: 'br-dlg-1',
+      name: BROWSER_TOOL_NAME,
+      arg: JSON.stringify({ protocol: 'kimi.browser/1.0.0', operation: 'page.element.click', snapshotId: 's1', ref: 'e2' }),
+      status: 'ok' as const,
+      output: [
+        JSON.stringify({
+          ok: true,
+          handledDialogs: [
+            {
+              id: 'dlg-1',
+              kind: 'prompt',
+              origin: 'https://portal.example.com',
+              message: 'DIALOG_MSG_UNIQUE',
+              text: 'DIALOG_ANSWER_UNIQUE',
+              outcome: 'accepted',
+              answerer: 'agent',
+              settledAt: 100,
+              files: ['/tmp/upload-cert.pem'],
+            },
+          ],
+        }),
+      ],
+    };
+    const dialogTurn: ChatTurn = {
+      id: 'a-browser-dialogs',
+      role: 'assistant',
+      no: 9,
+      text: 'Done',
+      blocks: [
+        { kind: 'tool', tool: dialogTool },
+        { kind: 'text', text: 'Done' },
+      ],
+    };
+    const dialogOpts: Partial<TurnSearchContext> = {
+      turnFolding: true,
+      activityRunFolding: true,
+      assistantRun: () => [dialogTurn],
+      isAssistantRunEnd: () => true,
+    };
+    expect(countInTurn(dialogTurn, 'DIALOG_MSG_UNIQUE', dialogOpts)).toBe(0);
+    const sourcesOpen = new Map<string, unknown>([['browser-sources:open', true]]);
+    expect(countInTurn(dialogTurn, 'DIALOG_MSG_UNIQUE', { ...dialogOpts, rowState: () => sourcesOpen })).toBe(1);
+    expect(countInTurn(dialogTurn, 'DIALOG_ANSWER_UNIQUE', { ...dialogOpts, rowState: () => sourcesOpen })).toBe(1);
+    expect(countInTurn(dialogTurn, '/tmp/upload-cert.pem', { ...dialogOpts, rowState: () => sourcesOpen })).toBe(1);
 
     const detailsMdText = '<details><summary>Shown Summary</summary><p>Saved Open Secret</p></details>';
     const detailsTurn: ChatTurn = { id: 'a-details-saved', role: 'assistant', no: 6, text: detailsMdText };

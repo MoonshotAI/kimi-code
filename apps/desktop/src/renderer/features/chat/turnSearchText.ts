@@ -1699,6 +1699,29 @@ function pushBrowserSources(
       for (const page of group.pages) {
         builder.pushBlock(page.label);
         builder.pushBlock(page.titled ? readableBrowserUrl(page.url) : browserPageHost(page.url));
+        const pageTag = page.read
+          ? t('tools.browser.sources.readTag')
+          : page.visits > 1
+            ? t('tools.browser.sources.visits', { count: page.visits })
+            : t('tools.browser.sources.passedTag');
+        builder.pushBlock(pageTag);
+      }
+    }
+    if (dialogs.length > 0) {
+      builder.pushBlock(t('tools.browser.sources.dialogsGroup'));
+      for (const dialog of dialogs) {
+        builder.pushBlock(t(`browser.dialogRecords.kinds.${dialog.kind}`));
+        const outcome = t('browser.dialogRecords.answeredBy', {
+          outcome: t(`browser.dialogRecords.outcomes.${dialog.outcome}`),
+          answerer: t(`browser.dialogRecords.answerers.${dialog.answerer}`),
+        });
+        const meta = [dialog.origin, outcome].filter(Boolean).join(' · ');
+        if (meta) builder.pushBlock(meta);
+        if (dialog.message) builder.pushBlock(dialog.message);
+        if (dialog.text !== undefined) {
+          builder.pushBlock(t('tools.browser.sources.dialogAnswer', { text: JSON.stringify(dialog.text) }));
+        }
+        for (const file of dialog.files) builder.pushBlock(file);
       }
     }
   }
