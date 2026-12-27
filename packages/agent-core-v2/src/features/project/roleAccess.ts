@@ -27,30 +27,30 @@ export function allowsNoChanges(access: ProjectRoleAccess | undefined): boolean 
   return access?.off.includes('edit') === true && access.off.includes('commands');
 }
 
-/** The refusal for a role that may change nothing; it names the role. */
+/** The refusal for a template that may change nothing; it names the template. */
 export function noChangesRefusal(roleName: string | undefined): string {
-  const role = roleName === undefined ? 'The role of this thread' : `The role "${roleName}"`;
+  const role = roleName === undefined ? 'The template of this thread' : `The template "${roleName}"`;
   return `${role} can't edit files or run commands. You may read workspace files, write notes to the project's memory folder, and put a finished result into Outcome with AddToOutcome, as a file name and its text.`;
 }
 
-/** Says why the role does not allow a call; undefined when it does. */
+/** Says why the template does not allow a call; undefined when it does. */
 export function refusedByRole({ access, tools }: RoleLimits, called: CalledTool): string | undefined {
   if (access?.offTools?.includes(called.name) === true) {
-    return `The role of this thread does not allow the tool ${called.name}.`;
+    return `The template of this thread does not allow the tool ${called.name}.`;
   }
   const group = GROUP_OF_TOOL.get(called.name);
   const isMcp = group === undefined && isMcpToolName(called.name);
   if (group === undefined && !isMcp) return undefined;
   if (tools !== undefined && !isToolActive({ tools }, called.name, isMcpToolName(called.name) ? 'mcp' : 'builtin')) {
-    return `The role of this thread does not allow the tool ${called.name}.`;
+    return `The template of this thread does not allow the tool ${called.name}.`;
   }
   if (access === undefined) return undefined;
   if (group !== undefined) {
-    return access.off.includes(group) ? `The role of this thread may not ${GROUP_TEXT[group]}.` : undefined;
+    return access.off.includes(group) ? `The template of this thread may not ${GROUP_TEXT[group]}.` : undefined;
   }
   return allowsMcpTool(access, called.origin)
     ? undefined
-    : `The role of this thread does not allow ${called.origin === undefined ? called.name : `this tool of the MCP server "${called.origin.server}"`}.`;
+    : `The template of this thread does not allow ${called.origin === undefined ? called.name : `this tool of the MCP server "${called.origin.server}"`}.`;
 }
 
 export function describeRoleLimits(access: ProjectRoleAccess | undefined): readonly string[] {

@@ -25,8 +25,8 @@ scenario(
     await product.expectThreads([{ title: 'Review the readme', status: 'idle' }]);
     const results = review.requests().at(-1)?.texts('tool') ?? [];
     expect(results, '三次调用各有一个结果').toHaveLength(3);
-    expect(results[0], 'Write 被拒绝，并说出角色').toContain('The role "Reader" can\'t edit files or run commands.');
-    expect(results[1], '命令被拒绝，并说出角色').toContain('The role "Reader" can\'t edit files or run commands.');
+    expect(results[0], 'Write 被拒绝，并说出角色').toContain('The template "Reader" can\'t edit files or run commands.');
+    expect(results[1], '命令被拒绝，并说出角色').toContain('The template "Reader" can\'t edit files or run commands.');
     expect(results[2], '读取照常进行').toContain('# Atlas');
     await workspace.expectMissing('review.md');
     await workspace.expectFile('README.md', '# Atlas\n');

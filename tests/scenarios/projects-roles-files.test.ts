@@ -90,12 +90,12 @@ describe('Project roles and files', () => {
     await scenario.waitForThreads({ Auditor: 'idle' });
     await kap.waitIdle(scenario.sessionId);
     const results = lane.requests().map((request) => request.texts('tool').at(-1) ?? '');
-    expect(results[1]).toContain('The role "Auditor" can\'t edit files or run commands.');
-    expect(results[2]).toContain('The role "Auditor" can\'t edit files or run commands.');
+    expect(results[1]).toContain('The template "Auditor" can\'t edit files or run commands.');
+    expect(results[2]).toContain('The template "Auditor" can\'t edit files or run commands.');
     expect(results[3]).toContain('here');
     expect(helper.requests()[1]?.texts('tool').join('\n')).toContain("can't edit files or run commands");
     for (const name of ['tool.txt', 'shell.txt', 'helper.txt']) expect(existsSync(join(workspace, name)), name).toBe(false);
-    expect(results[5]).toContain('The role "Auditor" can\'t edit files or run commands.');
+    expect(results[5]).toContain('The template "Auditor" can\'t edit files or run commands.');
     expect(existsSync(report)).toBe(false);
     const { outcome } = await scenario.detail();
     expect(outcome).toMatchObject([{ name: 'report.md' }]);

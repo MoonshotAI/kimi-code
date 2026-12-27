@@ -81,7 +81,7 @@ test('a thread whose role may neither edit nor run commands cannot change the pr
 
   const answers = model.requests('subagent').at(-1)!.texts('tool');
   expect(answers[0]).toContain('run commands');
-  for (const answer of answers.slice(1, 5)) expect(answer).toContain('The role "Looker" can\'t edit files or run commands.');
+  for (const answer of answers.slice(1, 5)) expect(answer).toContain('The template "Looker" can\'t edit files or run commands.');
   expect(await readdir(folder)).toEqual(before);
   expect(await readFile(join(folder, 'app.txt'), 'utf8')).toBe('original');
   expect(existsSync(report)).toBe(false);

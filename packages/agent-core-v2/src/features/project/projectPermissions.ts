@@ -46,7 +46,7 @@ export const FILE_MUTATION_TOOLS: ReadonlySet<string> = new Set(['Write', 'Edit'
 const NO_PROJECT_MESSAGE =
   'The project of this conversation was deleted or cannot be read, so its agents may not use tools.';
 const ROLE_UNREADABLE_MESSAGE =
-  'The role of this thread cannot be read, so it is not known what the role allows. Tell the coordinator.';
+  'The template of this thread cannot be read, so it is not known what the template allows. Tell the coordinator.';
 const MAX_AGENT_DEPTH = 16;
 
 export interface IAgentProjectGuardService {

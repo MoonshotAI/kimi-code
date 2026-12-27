@@ -544,7 +544,7 @@ describe('Projects Beta runtime E2E', () => {
         .flatMap((r) => r.texts('tool'))
         .join('\n');
       expect(roToolResults).toContain('BETA_CONTENT_456');
-      expect(roToolResults).toContain('The role "Auditor" can\'t edit files or run commands.');
+      expect(roToolResults).toContain('The template "Auditor" can\'t edit files or run commands.');
     } finally {
       await rm(dirB, { recursive: true, force: true });
     }
