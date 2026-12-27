@@ -10,7 +10,9 @@ import { parse } from 'smol-toml';
 import { assert, expect, onTestFinished, vi } from 'vitest';
 
 import type { SlashCommandHost } from '#/tui/commands/dispatch';
+import { readTuiConfigFile } from '#/tui/config';
 import { KimiTUI, type KimiTUIStartupInput, type TUIState } from '#/tui/kimi-tui';
+import { editorSlotComponent } from '#/tui/tui-state';
 import { getTranscriptComponentEntry } from '#/tui/utils/transcript-component-metadata';
 
 vi.setConfig({ testTimeout: 15_000 });
@@ -53,7 +55,7 @@ export interface CommandTerminal {
   reopen(): Promise<CommandTerminal>;
 }
 
-function startup(workDir: string, session?: string): KimiTUIStartupInput {
+async function startup(home: TestHome, session?: string): Promise<KimiTUIStartupInput> {
   return {
     cliOptions: {
       session,
@@ -69,7 +71,7 @@ function startup(workDir: string, session?: string): KimiTUIStartupInput {
       agentFiles: [],
       environment: undefined,
     },
-    tuiConfig: {
+    tuiConfig: (await readTuiConfigFile(join(home.dataDir, 'tui.toml'))) ?? {
       theme: 'dark',
       disablePasteBurst: false,
       editorCommand: null,
@@ -79,7 +81,7 @@ function startup(workDir: string, session?: string): KimiTUIStartupInput {
       statusLine: { items: null, command: null },
     },
     version: '0.0.0-test',
-    workDir,
+    workDir: home.workspace,
   };
 }
 
@@ -126,7 +128,7 @@ async function openTerminal(home: TestHome, session?: string): Promise<CommandTe
     homeDir: home.dataDir,
     identity: { productName: 'kimi-code-cli', version: '0.0.0-test', platform: 'kimi_code_cli' },
   });
-  const tui = new KimiTUI(harness, startup(home.workspace, session)) as unknown as TuiInternals;
+  const tui = new KimiTUI(harness, await startup(home, session)) as unknown as TuiInternals;
   const { state } = tui;
   vi.spyOn(state.ui, 'requestRender').mockImplementation(() => {});
   vi.spyOn(state.terminal, 'write').mockImplementation(() => {});
@@ -147,7 +149,7 @@ async function openTerminal(home: TestHome, session?: string): Promise<CommandTe
   await tui.refreshSkillCommands(tui.session);
   await tui.refreshPluginCommands(tui.session);
 
-  const mounted = () => (state.editorReplacementMounted ? state.editorContainer.children[0] : undefined);
+  const mounted = () => (state.editorReplacementMounted ? editorSlotComponent(state) : undefined);
   const dialog = () => {
     const panel = mounted();
     return panel === undefined ? '' : plain(panel);
