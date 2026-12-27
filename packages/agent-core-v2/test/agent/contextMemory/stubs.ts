@@ -2,7 +2,7 @@ import type { ServiceRegistration } from '#/_base/di/test';
 import { buildContextCompactionShape, defaultCompactionRetention, type ContextCompactionShape, type ContextCompactionShapeInput } from '#/agent/contextMemory/compactionHandoff';
 import { ContextApplyCompaction, ContextSpliced } from '#/agent/contextMemory/contextEvents';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import { contextFromHistoryEntry } from '#/agent/loop/history';
+import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from '#/agent/loop/history';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IEventBus, type ISessionEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
@@ -27,6 +27,7 @@ import { stubLoopWithHooks, type StubLoop } from '../loop/stubs';
 
 export function coreMessageFromContext(entry: ContextMessage): Message {
   const base: MessageAttributes = {
+    ...entry.attributes,
     ...(entry.origin === undefined ? {} : { origin: entry.origin }),
     ...(entry.partial === true ? { partial: true } : {}),
     ...(entry.llmTiming === undefined ? {} : { llmTiming: entry.llmTiming }),
@@ -51,9 +52,9 @@ export function coreMessageFromContext(entry: ContextMessage): Message {
       );
     }
     case 'assistant': {
-      const usage = entry.usage === undefined
-        ? (entry.partial === true ? undefined : emptyUsage())
-        : toPublicUsage(entry.usage);
+      const usage = entry.attributes?.usage ?? (entry.usage === undefined
+        ? (entry.partial === true || entry.attributes?.partial === true ? undefined : emptyUsage())
+        : toPublicUsage(entry.usage));
       const attributes: AssistantMessageAttributes = {
         ...base,
         ...(entry.providerMessageId === undefined ? {} : { messageId: entry.providerMessageId }),
@@ -90,14 +91,14 @@ export function compactContext(
   effects?: { readonly dispatcher: IEventDispatcher },
 ): Omit<ContextCompactionShape, 'messages'> {
   const shape = buildContextCompactionShape(
-    loop.history(),
+    historyFromContextPreservingToolNotes(loop.history()),
     { retentionStrategy: defaultCompactionRetention.id, ...input },
     undefined,
     defaultCompactionRetention,
   );
   const { messages: _messages, ...result } = shape;
   void _messages;
-  loop.replaceHistory(shape.messages.map(coreMessageFromContext), 'compaction', () => {
+  loop.replaceHistory(shape.messages, 'compaction', () => {
     if (effects === undefined) return;
     void effects.dispatcher.dispatch(new ContextApplyCompaction({ agentId: 'main', ...result }));
   });
