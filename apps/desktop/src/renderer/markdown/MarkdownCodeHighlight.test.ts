@@ -3,7 +3,7 @@ import { createSSRApp, defineComponent, h, reactive } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../i18n';
-import { MAIN_THREAD_CODE_CHARS, WORKER_IDLE_MS } from './lib/codeHighlightWorker';
+import { assignCodeCacheKey, CACHEABLE_CODE_CHARS, MAIN_THREAD_CODE_CHARS, WORKER_IDLE_MS } from './lib/codeHighlightWorker';
 
 interface Received {
   codeBlockOptions: { workerManager?: WorkerPoolManager };
@@ -128,4 +128,24 @@ it('does not restart a worker that failed to start', async () => {
   Object.assign(pool!, { working: false, stats: { workersFailed: true } });
   await poolsFor({ text: code(5000) });
   expect(pool!.isWorkingPool()).toBe(false);
+});
+
+it('assigns a collision-free cacheKey to cacheable code files and leaves existing or oversized files untouched', () => {
+  const a: { name?: string; lang?: string; contents?: string; cacheKey?: string } = { name: 'code.ts', lang: 'ts', contents: 'const x = 1;' };
+  const b: { name?: string; lang?: string; contents?: string; cacheKey?: string } = { name: 'code.ts', lang: 'ts', contents: 'const x = 1;' };
+  const c: { name?: string; lang?: string; contents?: string; cacheKey?: string } = { name: 'code.js', lang: 'js', contents: 'const x = 1;' };
+  assignCodeCacheKey(a);
+  assignCodeCacheKey(b);
+  assignCodeCacheKey(c);
+  expect(a.cacheKey).toBeDefined();
+  expect(a.cacheKey).toBe(b.cacheKey);
+  expect(a.cacheKey).not.toBe(c.cacheKey);
+
+  const preset: { name?: string; lang?: string; contents?: string; cacheKey?: string } = { name: 'code.ts', lang: 'ts', contents: 'const x = 1;', cacheKey: 'custom' };
+  assignCodeCacheKey(preset);
+  expect(preset.cacheKey).toBe('custom');
+
+  const huge: { name?: string; lang?: string; contents?: string; cacheKey?: string } = { name: 'code.ts', lang: 'ts', contents: 'x'.repeat(CACHEABLE_CODE_CHARS + 1) };
+  assignCodeCacheKey(huge);
+  expect(huge.cacheKey).toBeUndefined();
 });

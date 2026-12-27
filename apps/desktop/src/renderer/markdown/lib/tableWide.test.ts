@@ -4,8 +4,10 @@ import { CODE_TIP_ATTR } from './codeTooltip';
 import {
   destroyTableWideToggles,
   ensureTableWideToggle,
+  ensureTableWideToggles,
   isTableWideHost,
   positionTableActions,
+  positionTableActionsBatch,
   pruneTableWideToggles,
   TABLE_ACTIONS_CLASS,
   TABLE_COPY_CLASS,
@@ -644,5 +646,94 @@ describe('table actions teardown', () => {
 
     expect(ensureTableWideToggle(wrapper, LABELS, () => TABLE_SOURCE)).not.toBeNull();
     expect(actionsOf(wrapper)).toBeTruthy();
+  });
+});
+
+describe('batched table actions and clipping ancestor cache', () => {
+  it('caches clipping ancestors per wrapper instead of re-walking ancestors on every reposition', () => {
+    const wrapper = makeWrapper({ rectRight: 600 });
+    const pane = new StubElement();
+    pane.rectRight = 900;
+    pane.clientWidth = 900;
+    pane.overflowX = 'auto';
+    pane.appendChild(hostOf(wrapper));
+
+    const computedCalls: StubElement[] = [];
+    (globalThis as Record<string, unknown>).getComputedStyle = (el?: StubElement) => {
+      if (el) computedCalls.push(el);
+      return {
+        columnGap: '6px',
+        overflowX: el?.overflowX ?? 'visible',
+      };
+    };
+
+    ensureTableWideToggle(wrapper, LABELS);
+    expect(computedCalls.filter((el) => el === pane)).toHaveLength(1);
+
+    computedCalls.length = 0;
+    stubOf(wrapper).rectRight = 720;
+    positionTableActions(wrapper);
+    expect(actionsOf(wrapper).style.left).toBe('726px');
+    expect(computedCalls.filter((el) => el === pane)).toHaveLength(0);
+  });
+
+  it('batches reads before style writes across multiple tables in a shared clipping container', () => {
+    const pane = new StubElement();
+    pane.rectRight = 620;
+    pane.clientWidth = 620;
+    pane.overflowX = 'auto';
+    const hostA = new StubElement();
+    const hostB = new StubElement();
+    pane.appendChild(hostA);
+    pane.appendChild(hostB);
+    const first = makeWrapperInHost(hostA, { rectTop: 20, rectRight: 600 });
+    const second = makeWrapperInHost(hostB, { rectTop: 40, rectRight: 500 });
+
+    const ops: string[] = [];
+    for (const [label, el] of [['first', first], ['second', second]] as const) {
+      const origRect = stubOf(el).getBoundingClientRect.bind(stubOf(el));
+      stubOf(el).getBoundingClientRect = () => {
+        ops.push(`read:${label}`);
+        return origRect();
+      };
+    }
+
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+
+    ensureTableWideToggles([first, second], LABELS);
+    expect(ops).toEqual([]);
+    while (frames.length) frames.shift()!(0);
+    const [actionsFirst] = actionsInHost(hostA);
+    const [actionsSecond] = actionsInHost(hostB);
+    expect(actionsFirst!.style.left).toBe('606px');
+    expect(actionsSecond!.style.left).toBe('506px');
+
+    ops.length = 0;
+    stubOf(actionsFirst as unknown as HTMLElement).rectRight = 26;
+    stubOf(actionsSecond as unknown as HTMLElement).rectRight = 26;
+    for (const [label, actions] of [['first', actionsFirst!], ['second', actionsSecond!]] as const) {
+      let leftVal = actions.style.left ?? '';
+      Object.defineProperty(actions.style, 'left', {
+        configurable: true,
+        get: () => leftVal,
+        set: (next: string) => {
+          ops.push(`write:${label}`);
+          leftVal = next;
+        },
+      });
+    }
+
+    stubOf(first).rectRight = 640;
+    stubOf(second).rectRight = 520;
+    positionTableActionsBatch([first, second]);
+
+    const lastRead = Math.max(ops.lastIndexOf('read:first'), ops.lastIndexOf('read:second'));
+    const firstWrite = ops.findIndex((op) => op.startsWith('write:'));
+    expect(lastRead).toBeGreaterThanOrEqual(0);
+    expect(firstWrite).toBeGreaterThan(lastRead);
+    expect(actionsFirst!.style.left).toBe('588px');
+    expect(actionsSecond!.style.left).toBe('526px');
   });
 });

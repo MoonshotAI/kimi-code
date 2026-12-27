@@ -56,44 +56,109 @@ export function isTableWideHost(wrapper: HTMLElement): boolean {
   return wrapper.closest('.a-msg .msg') !== null;
 }
 
-function tableActionsClippingAncestors(host: HTMLElement): HTMLElement[] {
+const wrapperClipAncestors = new WeakMap<HTMLElement, { host: HTMLElement; ancestors: HTMLElement[] }>();
+
+function isClippingOverflowX(ancestor: HTMLElement, overflowCache?: Map<HTMLElement, boolean>): boolean {
+  const cached = overflowCache?.get(ancestor);
+  if (cached !== undefined) return cached;
+  const overflowX = getComputedStyle(ancestor).overflowX;
+  const clipping = overflowX === 'auto' || overflowX === 'hidden' || overflowX === 'scroll' || overflowX === 'clip';
+  overflowCache?.set(ancestor, clipping);
+  return clipping;
+}
+
+function tableActionsClippingAncestors(host: HTMLElement, overflowCache?: Map<HTMLElement, boolean>): HTMLElement[] {
   const ancestors: HTMLElement[] = [];
   for (let ancestor = host.parentElement; ancestor; ancestor = ancestor.parentElement) {
-    const overflowX = getComputedStyle(ancestor).overflowX;
-    if (overflowX === 'auto' || overflowX === 'hidden' || overflowX === 'scroll' || overflowX === 'clip') {
+    if (isClippingOverflowX(ancestor, overflowCache)) {
       ancestors.push(ancestor);
     }
   }
   return ancestors;
 }
 
-function tableActionsClipRight(host: HTMLElement): number {
+function cachedClippingAncestors(
+  wrapper: HTMLElement,
+  host: HTMLElement,
+  overflowCache?: Map<HTMLElement, boolean>,
+): HTMLElement[] {
+  const cached = wrapperClipAncestors.get(wrapper);
+  if (cached && cached.host === host) return cached.ancestors;
+  const ancestors = tableActionsClippingAncestors(host, overflowCache);
+  wrapperClipAncestors.set(wrapper, { host, ancestors });
+  return ancestors;
+}
+
+function tableActionsClipRight(
+  ancestors: readonly HTMLElement[],
+  clipRightCache?: Map<HTMLElement, number>,
+): number {
   let right = Number.POSITIVE_INFINITY;
-  for (const ancestor of tableActionsClippingAncestors(host)) {
-    const rect = ancestor.getBoundingClientRect();
-    right = Math.min(right, rect.left + ancestor.clientWidth);
+  for (const ancestor of ancestors) {
+    let edge = clipRightCache?.get(ancestor);
+    if (edge === undefined) {
+      const rect = ancestor.getBoundingClientRect();
+      edge = rect.left + ancestor.clientWidth;
+      clipRightCache?.set(ancestor, edge);
+    }
+    right = Math.min(right, edge);
   }
   return right;
 }
 
-export function positionTableActions(wrapper: HTMLElement): void {
+interface ActionsPlacement {
+  actions: HTMLElement;
+  left: string;
+  top: string;
+}
+
+function measureTableActions(
+  wrapper: HTMLElement,
+  overflowCache?: Map<HTMLElement, boolean>,
+  clipRightCache?: Map<HTMLElement, number>,
+): ActionsPlacement | null {
   const host = wrapper.parentElement;
   const actions = findActions(wrapper);
-  if (!host || !actions) return;
+  if (!host || !actions) return null;
   const wrapperRect = wrapper.getBoundingClientRect();
   const hostRect = host.getBoundingClientRect();
   const gap = parseFloat(getComputedStyle(actions).columnGap) || 0;
   let left = wrapperRect.right - hostRect.left + gap;
   const actionsWidth = actions.getBoundingClientRect().width;
-  const clipRight = tableActionsClipRight(host);
+  const ancestors = cachedClippingAncestors(wrapper, host, overflowCache);
+  const clipRight = tableActionsClipRight(ancestors, clipRightCache);
   if (actionsWidth > 0 && left + hostRect.left + actionsWidth + gap > clipRight) {
     left = Math.min(
       wrapperRect.right - hostRect.left - actionsWidth - gap,
       clipRight - hostRect.left - actionsWidth - gap,
     );
   }
-  actions.style.left = `${left}px`;
-  actions.style.top = `${wrapperRect.top - hostRect.top}px`;
+  return {
+    actions,
+    left: `${left}px`,
+    top: `${wrapperRect.top - hostRect.top}px`,
+  };
+}
+
+function applyTableActionsPlacement(placement: ActionsPlacement): void {
+  if (placement.actions.style.left !== placement.left) placement.actions.style.left = placement.left;
+  if (placement.actions.style.top !== placement.top) placement.actions.style.top = placement.top;
+}
+
+export function positionTableActions(wrapper: HTMLElement): void {
+  const placement = measureTableActions(wrapper);
+  if (placement) applyTableActionsPlacement(placement);
+}
+
+export function positionTableActionsBatch(wrappers: Iterable<HTMLElement>): void {
+  const overflowCache = new Map<HTMLElement, boolean>();
+  const clipRightCache = new Map<HTMLElement, number>();
+  const placements: ActionsPlacement[] = [];
+  for (const wrapper of wrappers) {
+    const placement = measureTableActions(wrapper, overflowCache, clipRightCache);
+    if (placement) placements.push(placement);
+  }
+  for (const placement of placements) applyTableActionsPlacement(placement);
 }
 
 const actionsObservers = new WeakMap<HTMLElement, ResizeObserver>();
@@ -101,6 +166,54 @@ const actionsFrames = new WeakMap<HTMLElement, number>();
 const copyFeedbackTimers = new WeakMap<HTMLButtonElement, ReturnType<typeof setTimeout>>();
 const actionedWrappers = new Map<HTMLElement, HTMLElement>();
 const wrapperLabels = new WeakMap<HTMLElement, TableWideToggleLabels>();
+const pendingMountWrappers = new Map<HTMLElement, HTMLElement>();
+const pendingPositionWrappers = new Set<HTMLElement>();
+let tableActionsBatchFrame: number | null = null;
+
+function flushTableActionsBatch(): void {
+  tableActionsBatchFrame = null;
+  if (pendingMountWrappers.size === 0 && pendingPositionWrappers.size === 0) return;
+  const toMount = Array.from(pendingMountWrappers.entries());
+  pendingMountWrappers.clear();
+  const toPosition = Array.from(pendingPositionWrappers);
+  pendingPositionWrappers.clear();
+  const overflowCache = new Map<HTMLElement, boolean>();
+  const clipRightCache = new Map<HTMLElement, number>();
+  const placements: ActionsPlacement[] = [];
+  const seen = new Set<HTMLElement>();
+  for (const [wrapper, host] of toMount) {
+    if (wrapper.isConnected === false || wrapper.parentElement !== host || !findActions(wrapper)) continue;
+    observeTableWideActions(wrapper, host, overflowCache);
+    seen.add(wrapper);
+    const placement = measureTableActions(wrapper, overflowCache, clipRightCache);
+    if (placement) placements.push(placement);
+  }
+  for (const wrapper of toPosition) {
+    if (seen.has(wrapper) || wrapper.isConnected === false) continue;
+    const placement = measureTableActions(wrapper, overflowCache, clipRightCache);
+    if (placement) placements.push(placement);
+  }
+  for (const placement of placements) applyTableActionsPlacement(placement);
+}
+
+function scheduleTableActionsBatch(): void {
+  if (tableActionsBatchFrame !== null) return;
+  tableActionsBatchFrame = requestAnimationFrame(flushTableActionsBatch);
+}
+
+function dequeueTableActionsBatch(wrapper: HTMLElement): void {
+  pendingMountWrappers.delete(wrapper);
+  pendingPositionWrappers.delete(wrapper);
+  if (
+    pendingMountWrappers.size === 0 &&
+    pendingPositionWrappers.size === 0 &&
+    tableActionsBatchFrame !== null &&
+    typeof cancelAnimationFrame === 'function'
+  ) {
+    cancelAnimationFrame(tableActionsBatchFrame);
+    tableActionsBatchFrame = null;
+  }
+}
 
 const TABLE_TRANSITION_FALLBACK_MS = 160;
 
@@ -130,6 +243,7 @@ function trackTableActionsWhileResizing(wrapper: HTMLElement): void {
 }
 
 function destroyTableWideToggle(wrapper: HTMLElement): void {
+  dequeueTableActionsBatch(wrapper);
   actionsObservers.get(wrapper)?.disconnect();
   actionsObservers.delete(wrapper);
   const frame = actionsFrames.get(wrapper);
@@ -145,6 +259,7 @@ function destroyTableWideToggle(wrapper: HTMLElement): void {
   }
   actions?.remove();
   wrapperActions.delete(wrapper);
+  wrapperClipAncestors.delete(wrapper);
   actionedWrappers.delete(wrapper);
 }
 
@@ -160,23 +275,27 @@ export function destroyTableWideToggles(root: HTMLElement): void {
   }
 }
 
-export function ensureTableWideToggle(
+function mountTableWideActions(
   wrapper: HTMLElement,
   labels: TableWideToggleLabels,
   resolveSource?: TableSourceResolver,
-): HTMLButtonElement | null {
+): { created: boolean; toggle: HTMLButtonElement | null; host: HTMLElement | null } {
   wrapperLabels.set(wrapper, labels);
   const existing = findActions(wrapper);
   if (existing) {
     if (existing.parentElement === wrapper.parentElement) {
       syncTableActionLabels(wrapper, labels);
-      return existing.querySelector<HTMLButtonElement>(`button.${TABLE_TOGGLE_CLASS}`);
+      return {
+        created: false,
+        toggle: existing.querySelector<HTMLButtonElement>(`button.${TABLE_TOGGLE_CLASS}`),
+        host: existing.parentElement,
+      };
     }
     destroyTableWideToggle(wrapper);
   }
-  if (!isTableWideHost(wrapper)) return null;
+  if (!isTableWideHost(wrapper)) return { created: false, toggle: null, host: null };
   const host = wrapper.parentElement;
-  if (!host) return null;
+  if (!host) return { created: false, toggle: null, host: null };
 
   const actions = document.createElement('div');
   actions.className = TABLE_ACTIONS_CLASS;
@@ -224,18 +343,81 @@ export function ensureTableWideToggle(
   host.insertBefore(actions, wrapper.nextSibling);
   wrapperActions.set(wrapper, actions);
   actionedWrappers.set(wrapper, wrapper.closest('.md') ?? host);
+  return { created: true, toggle, host };
+}
 
+function observeTableWideActions(
+  wrapper: HTMLElement,
+  host: HTMLElement,
+  overflowCache?: Map<HTMLElement, boolean>,
+): void {
   const observer = new ResizeObserver(() => positionTableActions(wrapper));
   observer.observe(wrapper);
   observer.observe(host);
-  for (const ancestor of tableActionsClippingAncestors(host)) observer.observe(ancestor);
+  for (const ancestor of cachedClippingAncestors(wrapper, host, overflowCache)) observer.observe(ancestor);
   actionsObservers.set(wrapper, observer);
+}
 
+export function ensureTableWideToggle(
+  wrapper: HTMLElement,
+  labels: TableWideToggleLabels,
+  resolveSource?: TableSourceResolver,
+): HTMLButtonElement | null {
+  const mounted = mountTableWideActions(wrapper, labels, resolveSource);
+  if (!mounted.created || !mounted.host) return mounted.toggle;
+  observeTableWideActions(wrapper, mounted.host);
   positionTableActions(wrapper);
-  return toggle;
+  return mounted.toggle;
+}
+
+export function ensureTableWideToggles(
+  wrappers: Iterable<HTMLElement>,
+  labels: TableWideToggleLabels,
+  resolveSourceFor?: (wrapper: HTMLElement) => TableSourceResolver | undefined,
+): void {
+  const created: Array<{ wrapper: HTMLElement; host: HTMLElement }> = [];
+  for (const wrapper of wrappers) {
+    const mounted = mountTableWideActions(wrapper, labels, resolveSourceFor?.(wrapper));
+    if (mounted.created && mounted.host) created.push({ wrapper, host: mounted.host });
+  }
+  if (created.length === 0) return;
+  if (typeof requestAnimationFrame === 'function') {
+    for (const item of created) pendingMountWrappers.set(item.wrapper, item.host);
+    scheduleTableActionsBatch();
+    return;
+  }
+  const overflowCache = new Map<HTMLElement, boolean>();
+  const clipRightCache = new Map<HTMLElement, number>();
+  const placements: ActionsPlacement[] = [];
+  for (const item of created) {
+    observeTableWideActions(item.wrapper, item.host, overflowCache);
+    const placement = measureTableActions(item.wrapper, overflowCache, clipRightCache);
+    if (placement) placements.push(placement);
+  }
+  for (const placement of placements) applyTableActionsPlacement(placement);
+}
+
+export function scheduleTableActionsPosition(wrappers: Iterable<HTMLElement>): void {
+  if (typeof requestAnimationFrame !== 'function') {
+    positionTableActionsBatch(wrappers);
+    return;
+  }
+  let added = false;
+  for (const wrapper of wrappers) {
+    if (findActions(wrapper)) {
+      pendingPositionWrappers.add(wrapper);
+      added = true;
+    }
+  }
+  if (added) scheduleTableActionsBatch();
 }
 
 export function toggleTableWide(wrapper: HTMLElement, labels: TableWideToggleLabels): void {
+  const pendingHost = pendingMountWrappers.get(wrapper);
+  if (pendingHost) {
+    pendingMountWrappers.delete(wrapper);
+    observeTableWideActions(wrapper, pendingHost);
+  }
   const wide = wrapper.classList.toggle(TABLE_WIDE_CLASS);
   const button = findToggle(wrapper);
   if (button) {
