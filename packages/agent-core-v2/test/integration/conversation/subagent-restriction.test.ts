@@ -77,3 +77,44 @@ test('puts subagent restrictions on the wire only for k3.1-pro and k3.1-pro-high
     expect(agentToolDescription(view)).toContain('Writing the prompt:');
   }
 });
+
+test('keeps each model request prefix identical across turns and when switching between models and back', async ({ agent, model }) => {
+  const turns = [
+    { alias: 'pro-alias', modelName: 'k3.1-pro', restricted: true },
+    { alias: 'pro-highspeed-alias', modelName: 'k3.1-pro-highspeed', restricted: true },
+    { alias: 'pro-alias', modelName: 'k3.1-pro', restricted: true },
+    { alias: 'pro-highspeed-alias', modelName: 'k3.1-pro-highspeed', restricted: true },
+    { alias: 'flash-alias', modelName: 'k3.2-flash', restricted: false },
+    { alias: 'flash-alias', modelName: 'k3.2-flash', restricted: false },
+    { alias: 'pro-alias', modelName: 'k3.1-pro', restricted: true },
+  ];
+  model.script(...turns.map((turn) => say(`${turn.modelName} reply`)));
+
+  for (const [index, turn] of turns.entries()) {
+    await runTurn(agent, turn.alias, `turn ${String(index + 1)}`);
+  }
+
+  const views = model.requests('main').map((request) => request.view);
+  expect(views.map((view) => view.model)).toEqual(turns.map((turn) => turn.modelName));
+
+  const restrictedViews = views.filter((_, index) => turns[index]!.restricted);
+  const unrestrictedViews = views.filter((_, index) => !turns[index]!.restricted);
+  expect(restrictedViews).toHaveLength(5);
+  expect(unrestrictedViews).toHaveLength(2);
+  for (const view of restrictedViews) {
+    expect(view.system).toContain(SP_RESTRICTION);
+    expect(agentToolDescription(view)).toContain(TOOL_RESTRICTION);
+  }
+  for (const view of unrestrictedViews) {
+    expect(view.system).not.toContain(SP_RESTRICTION);
+    expect(agentToolDescription(view)).not.toContain(TOOL_RESTRICTION);
+  }
+
+  for (const indices of [[0, 2, 6], [1, 3], [4, 5]]) {
+    const [first, ...rest] = indices.map((index) => views[index]!);
+    for (const view of rest) {
+      expect(view.system).toBe(first!.system);
+      expect(agentToolDescription(view)).toBe(agentToolDescription(first!));
+    }
+  }
+});
