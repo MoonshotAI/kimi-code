@@ -83,6 +83,32 @@ test('carries pastes only across interrupted attempts that repeat the unanswered
   expect(pastesByRequest(pastes, [start, afterReply]).batches.get(1)).toEqual([b]);
 });
 
+test('checks the image on an interrupted retry even when no new paste arrived on it', async () => {
+  const map = solidPng(8, 8);
+  const river = solidPng(8, 8, [0, 255, 0, 255]);
+  const first = { firstRequest: 0, source: map, steerText: 'map', requestCountAtIdle: 3 };
+  const second = { firstRequest: 1, source: river, steerText: 'river', requestCountAtIdle: 3 };
+  const attempts = [attempt('map'), attempt('map'), attempt('map', 'river')];
+  const { batches } = pastesByRequest([first, second], attempts);
+  expect([...batches]).toEqual([[0, [map]], [1, [map]], [2, [map, river]]]);
+  const model = { uploads: () => [] };
+  await checkPastedImages(batches.get(0)!, [image(map)], model);
+  await expect(checkPastedImages(batches.get(1)!, attempts[1]!.view.messages, model)).rejects.toThrow('received 0');
+  await checkPastedImages(batches.get(2)!, [image(map, river)], model);
+  expect([...pastesByRequest([first], attempts).batches.keys()]).toEqual([0, 1, 2]);
+});
+
+test('does not carry a stopped image past idle into another conversation with the same opening', () => {
+  const old = solidPng(8, 8);
+  const fresh = solidPng(8, 8, [0, 255, 0, 255]);
+  const pastes = [
+    { firstRequest: 0, source: old, steerText: 'map', requestCountAtIdle: 1 },
+    { firstRequest: 2, source: fresh, steerText: 'river', requestCountAtIdle: 3 },
+  ];
+  const { batches } = pastesByRequest(pastes, [attempt('map'), attempt('map'), attempt('map', 'river')]);
+  expect([...batches]).toEqual([[0, [old]], [2, [fresh]]]);
+});
+
 test('a previous correct image cannot hide different pixels of the same size on the next turn', async () => {
   const source = solidPng(13, 8);
   const other = solidPng(13, 8, [0, 255, 0, 255]);

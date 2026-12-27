@@ -1487,7 +1487,7 @@ class ScenarioSession {
       await windows.sample(this.launches, 'running', this.driver?.processId(), this.steps);
     }
     if (image) this.pastedImages.push({ ...image, steerText: verb === 'steerImage' ? String(args[1]) : undefined });
-    if (verb === 'waitIdle' && this.pastedImages.length > 0 && this.model) {
+    if ((verb === 'waitIdle' || verb === 'stop') && this.pastedImages.length > 0 && this.model) {
       const end = this.model.requests('main').length;
       for (const paste of this.pastedImages) paste.requestCountAtIdle ??= end;
     }

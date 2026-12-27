@@ -38,15 +38,18 @@ function repeatedInput(previous: Attempt | undefined, request: Attempt, texts: r
 export function pastesByRequest(pastes: readonly PastedImage[], requests: readonly Attempt[]) {
   const batches = new Map<number, Uint8Array[]>();
   let next = 0;
-  let unanswered: Uint8Array[] = [];
-  for (let i = pastes[0]?.firstRequest ?? requests.length; i < requests.length && next < pastes.length; i++) {
+  let unanswered: PastedImage[] = [];
+  for (let i = pastes[0]?.firstRequest ?? requests.length; i < requests.length; i++) {
+    const afterIdle = unanswered.some(paste => paste.requestCountAtIdle === i);
+    if (next === pastes.length && (afterIdle || unanswered.length === 0)) break;
     const request = requests[i]!;
     const texts = inputText(request);
-    let cursor = repeatedInput(requests[i - 1], request, texts);
+    let cursor = afterIdle ? 0 : repeatedInput(requests[i - 1], request, texts);
     if (!cursor) unanswered = [];
     const start = next;
     while (next < pastes.length) {
-      const { firstRequest, source, steerText, requestCountAtIdle } = pastes[next]!;
+      const paste = pastes[next]!;
+      const { firstRequest, steerText, requestCountAtIdle } = paste;
       if (i < firstRequest || i >= (requestCountAtIdle ?? requests.length)) break;
       if (steerText !== undefined) {
         const at = texts.findIndex((text, j) => j >= cursor && (text === steerText || text.startsWith(steerText + ' <image ')));
@@ -55,10 +58,10 @@ export function pastesByRequest(pastes: readonly PastedImage[], requests: readon
       } else if (next === start) {
         unanswered = [];
       }
-      unanswered.push(source);
+      unanswered.push(paste);
       next++;
     }
-    if (next > start) batches.set(i, [...unanswered]);
+    if (unanswered.length) batches.set(i, unanswered.map(paste => paste.source));
   }
   return { batches, unmatched: pastes[next] };
 }
