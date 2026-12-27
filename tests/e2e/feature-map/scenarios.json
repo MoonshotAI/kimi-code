@@ -306,6 +306,7 @@
     {"file": "sidebar/flat-list-stays-flat-while-opening-conversations.spec.ts", "features": ["65", "70"]},
     {"file": "sidebar/folded-project-stays-folded-until-its-conversation-is-opened.spec.ts", "features": ["65", "70"]},
     {"file": "sidebar/pinned-conversations-keep-the-order-the-user-drags.spec.ts", "features": ["58"]},
+    {"file": "sidebar/pinned-conversations-update-in-an-open-tab.spec.ts", "features": ["58"]},
     {"file": "sidebar/new-conversations-work-in-the-folder-of-their-project.spec.ts", "features": ["55", "68"]},
     {"file": "sidebar/new-session-stays-in-the-project-the-user-is-in.spec.ts", "features": ["55", "68"]},
     {"file": "sidebar/older-conversations-come-up-after-one-is-continued.spec.ts", "features": ["56", "66"]},

@@ -1106,7 +1106,7 @@ const SHARED_CLIENT_VERBS = [
   'restoreSession',
 ] as const satisfies readonly Verb[];
 
-export const SECOND_CLIENT_VERBS = [...SHARED_CLIENT_VERBS, 'archiveSession'] as const satisfies readonly Verb[];
+export const SECOND_CLIENT_VERBS = [...SHARED_CLIENT_VERBS, 'archiveSession', 'expectPinnedOrder'] as const satisfies readonly Verb[];
 
 export type SecondClientVerb = (typeof SECOND_CLIENT_VERBS)[number];
 
