@@ -1479,3 +1479,139 @@ describe('step facts and settlement envelopes', () => {
     }
   });
 });
+
+describe('starting-window targeted cancel and non-user notify preservation', () => {
+  it('cancelStarting withdraws an unannounced notify head with any reason and retracts without re-queueing', async () => {
+    const entered = deferred();
+    const release = deferred();
+    let requests = 0;
+    const loop = createLoop({
+      requester: fullRequester(() => {
+        requests += 1;
+        return done('unexpected');
+      }),
+      executor: new ToolExecutor([]),
+      hook: {
+        'turn.starting': async () => {
+          entered.resolve();
+          await release.promise;
+        },
+      },
+    });
+    const events: LoopEmitted[] = [];
+    loop.subscribe((event) => events.push(event));
+    try {
+      loop.notify(createUserMessage('task done', {
+        promptId: 'n_task',
+        origin: { kind: 'task' },
+      }));
+      await entered.promise;
+      expect(loop.cancelStarting('n_task', 'Timed out')).toEqual({
+        type: 'prompt.canceled',
+        promptId: 'n_task',
+        canceled: true,
+        startingTurnId: 0,
+      });
+      release.resolve();
+      await loop.waitForIdle();
+
+      expect(labels(events)).toEqual(['prompt.canceled:n_task:0']);
+      expect(loop.state.inbox.notify).toEqual([]);
+      expect(loop.state.inbox.normal).toEqual([]);
+      expect(loop.state.nextTurnId).toBe(0);
+      expect(requests).toBe(0);
+    } finally {
+      release.resolve();
+      await loop.close();
+    }
+  });
+
+  it('user abort during an unannounced notify turn keeps the notification without prompt.canceled and delivers it on next wake', async () => {
+    const entered = deferred();
+    const release = deferred();
+    const seen: string[][] = [];
+    const loop = createLoop({
+      requester: fullRequester((request) => {
+        seen.push(request.content.messages.map((message) => extractText(message)));
+        return done('ok');
+      }),
+      executor: new ToolExecutor([]),
+      hook: {
+        'turn.starting': async (event) => {
+          if (event.trigger !== 'notify') return;
+          entered.resolve();
+          await release.promise;
+        },
+      },
+    });
+    const events: LoopEmitted[] = [];
+    loop.subscribe((event) => events.push(event));
+    try {
+      loop.notify(createUserMessage('task done', {
+        promptId: 'n_task',
+        origin: { kind: 'task' },
+      }));
+      await entered.promise;
+      loop.abort();
+      release.resolve();
+      await loop.waitForIdle();
+
+      expect(labels(events)).toEqual([]);
+      expect(loop.state.inbox.notify.map((message) => message.attributes?.promptId)).toEqual(['n_task']);
+      expect(loop.state.held).toBe(true);
+      expect(seen).toEqual([]);
+
+      loop.submit(createUserMessage('wake up', { promptId: 'p_wake' }));
+      await loop.waitForIdle();
+      expect(seen).toEqual([['wake up', 'task done']]);
+      expect(loop.state.inbox.notify).toEqual([]);
+    } finally {
+      release.resolve();
+      await loop.close();
+    }
+  });
+
+  it('user abort during turn.starting still withdraws a normal skill_activation head instead of parking it in inbox.normal', async () => {
+    const entered = deferred();
+    const release = deferred();
+    const seen: string[][] = [];
+    const loop = createLoop({
+      requester: fullRequester((request) => {
+        seen.push(request.content.messages.map((message) => extractText(message)));
+        return done('ok');
+      }),
+      executor: new ToolExecutor([]),
+      hook: {
+        'turn.starting': async (event) => {
+          if (event.trigger !== 'normal') return;
+          entered.resolve();
+          await release.promise;
+        },
+      },
+    });
+    const events: LoopEmitted[] = [];
+    loop.subscribe((event) => events.push(event));
+    try {
+      loop.submit(createUserMessage('/review', {
+        promptId: 's_slash',
+        origin: { kind: 'skill_activation' },
+      }));
+      await entered.promise;
+      loop.abort();
+      release.resolve();
+      await loop.waitForIdle();
+
+      expect(labels(events)).toEqual(['prompt.canceled:s_slash:0']);
+      expect(loop.state.inbox.normal).toEqual([]);
+      expect(loop.state.inbox.notify).toEqual([]);
+      expect(seen).toEqual([]);
+
+      loop.submit(createUserMessage('next question', { promptId: 'p_next' }));
+      await loop.waitForIdle();
+      expect(seen).toEqual([['next question']]);
+    } finally {
+      release.resolve();
+      await loop.close();
+    }
+  });
+});

@@ -1236,15 +1236,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     ) {
       throw new Error2(ErrorCodes.PROMPT_NOT_FOUND, `prompt ${promptId} not found`);
     }
-    if (
-      runningTurnId !== undefined &&
-      !this.prompts.isAnnounced(runningTurnId) &&
-      this.prompts.pending(runningTurnId)?.entry.attributes?.promptId === promptId
-    ) {
-      this.turns.abort(runningTurnId, cancellation);
-      this.loop.abort(cancellation, { continue: options?.continue ?? false });
-      return true;
-    }
+    if (this.loop.cancelStarting(promptId, cancellation)?.canceled === true) return true;
     const ack = this.loop.cancel(promptId);
     if (ack?.canceled === true) return true;
     throw new Error2(ErrorCodes.PROMPT_NOT_FOUND, `prompt ${promptId} not found`);
@@ -1252,11 +1244,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   private promptAwaitingItsTurn(): string | undefined {
     const state = this.loop.state;
-    const turnId = state.turn?.id;
-    if (turnId !== undefined) {
-      if (this.prompts.isAnnounced(turnId)) return undefined;
-      return this.prompts.pending(turnId)?.entry.attributes?.promptId;
-    }
+    if (state.turn !== undefined) return undefined;
     for (const barrier of this.suspensionBarriers) {
       if (barrier.hasPendingWork()) return undefined;
     }
@@ -1315,8 +1303,9 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     const loop = this.loop;
     const activeTurnId = loop.state.turn?.id;
     if (activeTurnId === undefined || (turnId !== undefined && activeTurnId !== turnId)) return false;
+    const announced = this.prompts.isAnnounced(activeTurnId);
     const ending = this.snapshot().turn?.ending === true;
-    if (!ending) {
+    if (announced && !ending) {
       void this.dispatcher.dispatch(new TurnCancel({
         agentId: this.scopeContext.agentId,
         turnId: activeTurnId,
@@ -1337,7 +1326,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       }
     }
     loop.abort(cancellation, {
-      continue: options?.continue ?? (!isUserCancellation(cancellation) || hasUserContinuation),
+      continue: options?.continue ?? (announced && (!isUserCancellation(cancellation) || hasUserContinuation)),
     });
     return true;
   }

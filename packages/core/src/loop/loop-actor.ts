@@ -890,14 +890,41 @@ class LoopActor implements Loop {
     });
   }
 
-  private withdrawUncommittedInputs(turn: RunningTurn): boolean {
+  cancelStarting(promptId: string, reason?: unknown): LoopAck<'prompt.canceled'> | undefined {
+    this.check({ type: 'input.cancel', promptId });
+    if (!this.open()) return undefined;
+    return this.actor.act(() => {
+      if (!this.open()) return undefined;
+      const missed: LoopAck<'prompt.canceled'> = { type: 'prompt.canceled', promptId, canceled: false };
+      const turn = this.turn;
+      if (turn === undefined || turn.announced || turn.machine.state.kind === 'resume') return missed;
+      if (!turn.pending.some((item) => item.kind !== 'remind' && item.message.attributes?.promptId === promptId)) return missed;
+      turn.pending = turn.pending.filter(
+        (item) => item.kind === 'remind' || item.message.attributes?.promptId !== promptId,
+      );
+      const ack: LoopAck<'prompt.canceled'> = {
+        type: 'prompt.canceled',
+        promptId,
+        canceled: true,
+        startingTurnId: turn.machine.id,
+      };
+      this.record(ack);
+      this.scheduleQueueChanged();
+      this.requestAbort(turn, reason, !this.held, true);
+      return ack;
+    });
+  }
+
+  private withdrawUncommittedInputs(turn: RunningTurn, userOnly: boolean): boolean {
     if (turn.machine.state.kind === 'resume') return false;
     const startingTurnId = turn.announced ? undefined : turn.machine.id;
     const rest: TurnMessage[] = [];
     let withdrew = false;
     for (const item of turn.pending) {
       const promptId = item.kind === 'remind' ? undefined : item.message.attributes?.promptId;
-      if (promptId === undefined || (turn.announced && item.message.attributes?.origin?.kind !== 'user')) {
+      const originKind = item.message.attributes?.origin?.kind;
+      const nonUser = (turn.announced || item.kind === 'notify') && originKind !== undefined && originKind !== 'user';
+      if (promptId === undefined || (userOnly && nonUser)) {
         rest.push(item);
         continue;
       }
@@ -1357,7 +1384,7 @@ class LoopActor implements Loop {
     turn.pending = pending.filter((item) => item.kind === 'normal');
   }
 
-  private requestAbort(turn: RunningTurn | undefined, reason: unknown, continueAfterAbort: boolean): void {
+  private requestAbort(turn: RunningTurn | undefined, reason: unknown, continueAfterAbort: boolean, withdrewTarget = false): void {
     if (turn === undefined) {
       if (this.phase === 'idle') {
         this.closeUnfinished(this.hasFollowUpTurn(this.held));
@@ -1370,10 +1397,10 @@ class LoopActor implements Loop {
       return;
     }
     const wasHeld = this.held;
-    const shouldWithdraw = this.quiescingForClose
+    const shouldWithdraw = !withdrewTarget && (this.quiescingForClose
       ? !turn.announced
-      : reason === undefined || isUserCancellation(reason);
-    const withdrew = shouldWithdraw && this.withdrawUncommittedInputs(turn);
+      : reason === undefined || isUserCancellation(reason));
+    const withdrew = withdrewTarget || (shouldWithdraw && this.withdrawUncommittedInputs(turn, !this.quiescingForClose));
     turn.continueAfterAbort = continueAfterAbort || turn.continueAfterAbort === true || (withdrew && !wasHeld);
     this.held = true;
     turn.machine.abort(reason);
