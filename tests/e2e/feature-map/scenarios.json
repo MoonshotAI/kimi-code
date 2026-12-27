@@ -283,6 +283,7 @@
     {"file": "sessions/search-after-a-restart-opens-the-matching-session.spec.ts", "features": ["65", "K032", "K046", "K047", "T16"]},
     {"file": "sessions/search-by-project-opens-a-conversation-with-the-keyboard.spec.ts", "features": ["65"]},
     {"file": "shell-mode/shell-command-output-reaches-the-model-and-survives-a-restart.spec.ts", "features": ["T50"]},
+    {"file": "shell-mode/undo-after-a-shell-command-withdraws-only-the-picked-prompt.spec.ts", "features": ["T34", "T50"]},
     {"file": "shell/editor-tasks-list-only-live-commands.spec.ts", "features": ["A24"]},
     {"file": "shell/task-settings-control-foreground-timeout.spec.ts", "features": ["G01", "G27", "L07"]},
     {"file": "shell/task-tools-target-the-selected-background-command.spec.ts", "features": ["L09"]},
