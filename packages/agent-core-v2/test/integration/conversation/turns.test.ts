@@ -1,17 +1,22 @@
 import { Readable } from 'node:stream';
 
+import type { ToolMessage } from '@moonshot-ai/core/llm/message';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
+import type { ToolResult } from '@moonshot-ai/core/tool/types';
 import { deferred, TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
-import { agent, bash, batch, call, finishWith, held, say, think, updateGoal, withUsage, write, type Step } from '@moonshot-ai/testkit/model';
+import { agent, bash, batch, call, edit, finishWith, held, say, think, updateGoal, withUsage, write, type Step } from '@moonshot-ai/testkit/model';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import {
-  IAgentLifecycleService, IAgentLoopService, IConfigService, IEventBus, IFileService, IFileSystemStorageService, ISessionMetadata, subscribeLegacyTurnEvents,
+  CoreLoopEvent, IAgentEnvironmentService, IAgentLifecycleService, IAgentLoopService, IAgentToolExecutorService, IConfigService, IEventBus, IFileService, IFileSystemStorageService, ISessionMetadata, subscribeLegacyTurnEvents,
   type ProjectedTurnEvent, type PromptOrigin,
 } from '#/index';
+import { FILE_MUTATION_NOTE } from '#/agent/tools/fileMutation';
 
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
+import { createMapFs, stubPlanEnvironment } from '../../features/plan/stubs';
 import {
-  configServices, createCommandRunner, execEnvServices, externalHookServices, openTestAgent, permissionModeServices, telemetryServices, useTestkitModel,
+  agentService, configServices, createCommandRunner, execEnvServices, externalHookServices, openTestAgent, permissionModeServices, telemetryServices, useTestkitModel,
   type TestAgentContext, type TestAgentInput,
 } from '../../harness';
 
@@ -112,6 +117,89 @@ it('a conversation goes on where it stopped after the session is opened again', 
   const { type: _, time: __, ...ending } = JSON.parse(JSON.stringify(third)) as Told<'turn.ended'>;
   expect(await saved('turn.ended')).toMatchObject([{ turnId: 0, reason: 'completed', requestId: 'req-1' }, { turnId: 1 }, ending]);
   expect((await savedSteps())[0]).toMatchObject({ ...by, provider: 'test-provider', protocol: 'openai', step: 1, turnId: '0', requestId: 'req-1', finishReason: 'end_turn', usage: { inputOther: 20, output: 5 } });
+});
+
+it('file mutation notes reach the model, match the saved tool result, and survive reopening', async () => {
+  const files = new Map([['/work/notes.md', 'alpha\n']]);
+  await open(agentService(IAgentEnvironmentService, stubPlanEnvironment({ fs: createMapFs(files), tempDir: '/work/tmp' })));
+  const coreEvents: LoopEmitted[] = [];
+  const settledResults = new Map<string, ToolResult>();
+  const subscription = session.get(IEventBus).subscribe(CoreLoopEvent, ({ event }) => {
+    coreEvents.push(event);
+    if (event.type !== 'tool.ended' || event.taskId === undefined) return;
+    const result = session.get(IAgentToolExecutorService).handler(event.taskId)?.snapshot().result;
+    if (result !== undefined) settledResults.set(event.toolCallId, result);
+  });
+  try {
+    expect(await ask(
+      'Update the notes.',
+      write({ path: '/work/draft.md', content: 'one\n' }, { id: 'write_note' }),
+      edit({ path: '/work/notes.md', old_string: 'alpha', new_string: 'beta' }, { id: 'edit_note' }),
+      say('Done.'),
+    )).toMatchObject({ reason: 'completed' });
+    expect(files.get('/work/draft.md')).toBe('one\n');
+    expect(files.get('/work/notes.md')).toBe('beta\n');
+
+    const toolMessages = new Map<string, ToolMessage>();
+    for (const event of coreEvents) {
+      if (event.type !== 'message.appended' || event.source !== 'tool' || event.message?.role !== 'tool') continue;
+      toolMessages.set(event.message.toolCallId, event.message);
+    }
+    const endedResults = new Map(
+      coreEvents.flatMap((event) => event.type === 'tool.ended' ? [[event.toolCallId, event.result] as const] : []),
+    );
+    const wireResults = new Map(
+      (await saved('context.append_loop_event')).flatMap(({ event }) => {
+        const recorded = event as { type: string; toolCallId: string; result: { output: unknown; note?: string; durationMs?: number } };
+        return recorded.type === 'tool.result' ? [[recorded.toolCallId, recorded.result] as const] : [];
+      }),
+    );
+
+    for (const id of ['write_note', 'edit_note']) {
+      const settled = settledResults.get(id)!;
+      expect(settled.note).toBe(FILE_MUTATION_NOTE);
+      expect(JSON.stringify(settled.content)).not.toContain(FILE_MUTATION_NOTE);
+      const message = toolMessages.get(id)!;
+      expect(message.attributes?.note).toBe(FILE_MUTATION_NOTE);
+      expect(message.content).toEqual([...settled.content, { type: 'text', text: FILE_MUTATION_NOTE }]);
+      expect(endedResults.get(id)).toMatchObject({ note: FILE_MUTATION_NOTE, durationMs: expect.any(Number) });
+      expect(message.attributes?.durationMs).toBe(endedResults.get(id)?.durationMs);
+      expect(JSON.stringify(endedResults.get(id)?.output)).not.toContain(FILE_MUTATION_NOTE);
+      expect(wireResults.get(id)).toEqual(JSON.parse(JSON.stringify(endedResults.get(id))));
+    }
+
+    const nextRequest = model().requests('main').at(-1)!;
+    const modelToolMessages = nextRequest.view.messages.filter((message) => message.role === 'tool');
+    expect(modelToolMessages).toHaveLength(2);
+    for (const message of modelToolMessages) {
+      expect(message.text).toContain(FILE_MUTATION_NOTE);
+      expect(message.parts.at(-1)).toEqual({ type: 'text', text: FILE_MUTATION_NOTE });
+    }
+    const providerBody = nextRequest.body as { messages?: readonly Record<string, unknown>[] };
+    const providerToolMessages = (providerBody.messages ?? []).filter((message) => message['role'] === 'tool');
+    expect(providerToolMessages).toHaveLength(2);
+    for (const message of providerToolMessages) {
+      expect(message).not.toHaveProperty('attributes');
+      expect(JSON.stringify(message)).toContain(FILE_MUTATION_NOTE);
+    }
+    expect(JSON.stringify(providerBody.messages)).not.toContain('"attributes"');
+    expect(JSON.stringify(providerBody.messages)).not.toContain('"note":');
+
+    const liveHistory = loop().history();
+    const liveToolEntries = liveHistory.filter((message) => message.role === 'tool');
+    expect(liveToolEntries).toHaveLength(2);
+    for (const entry of liveToolEntries) {
+      if (entry.role !== 'tool') continue;
+      expect(entry.note).toBe(FILE_MUTATION_NOTE);
+      expect(JSON.stringify(entry.content)).not.toContain(FILE_MUTATION_NOTE);
+      expect(entry.durationMs).toBe(wireResults.get(entry.toolCallId)?.durationMs);
+    }
+
+    await reopen();
+    expect(loop().history()).toEqual(liveHistory);
+  } finally {
+    subscription.dispose();
+  }
 });
 
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
