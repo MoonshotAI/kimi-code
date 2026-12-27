@@ -88,7 +88,7 @@ class Client {
       agentId: 'main',
       isTurnEnding: () => loop().snapshot().turn?.ending === true,
       snapshot: () => loop().snapshot(),
-      turnSummary: (turnId, requestId) => session.get(ISessionRequestAttributionService).turnSummary('main', turnId, requestId),
+      turnSummary: (turnId) => session.get(ISessionRequestAttributionService).turnSummary('main', turnId),
       onEvent: (event) => this.shown.push({ ...event }),
     });
   }
@@ -230,6 +230,28 @@ it('every turn is reported with its settings, how it ended and the request it en
     { turnId: 7, step: 1, reason: 'aborted', message: undefined },
     { turnId: 8, step: 1, reason: 'aborted', message: 'The session is closing.' },
   ]);
+});
+
+it('clears the turn requestId and replyModel when the final step is blocked at step.starting', async () => {
+  await open(execEnvServices({ processRunner: createCommandRunner('ok') }));
+  const client = new Client();
+  const registration = loop().addLoopHook({
+    point: 'step.starting',
+    hook: (event) => (event.step === 2 ? { blocked: { reason: 'blocked', message: 'stop before step 2' } } : undefined),
+  });
+  try {
+    await ask('Blocked on second step', traced('req-step-1', bash('one')));
+  } finally {
+    registration.dispose();
+  }
+  const ended = client.events('turn.ended');
+  expect(ended).toHaveLength(1);
+  expect(ended[0]).toMatchObject({ reason: 'failed', requestId: undefined, replyModel: undefined });
+  const saved = (await session.persistedWireRecords()).filter(({ type }) => type === 'turn.ended');
+  expect(saved).toHaveLength(1);
+  expect(saved[0]).toMatchObject({ reason: 'failed' });
+  expect(saved[0]).not.toHaveProperty('requestId');
+  expect(saved[0]).not.toHaveProperty('replyModel');
 });
 
 it('a turn is reported with the model, mode and thinking it started with, and what happens between turns belongs to none', async () => {

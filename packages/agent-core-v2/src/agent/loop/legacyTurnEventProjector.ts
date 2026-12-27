@@ -56,7 +56,7 @@ export interface LegacyTurnEventProjectorOptions {
   readonly agentId: string;
   readonly isTurnEnding?: () => boolean;
   readonly snapshot?: () => LoopSnapshot | undefined;
-  readonly turnSummary?: (turnId: number, requestId: string | undefined) => TurnAttributionSummary | undefined;
+  readonly turnSummary?: (turnId: number) => TurnAttributionSummary | undefined;
   readonly onEvent: (event: ProjectedTurnEvent) => void;
 }
 
@@ -425,7 +425,7 @@ export function subscribeLegacyTurnEvents(
         lastStep = undefined;
         const payload = fallbackTurnEnded(agentId, event);
         const requestId = payload.reason === 'cancelled' ? undefined : event.requestId;
-        const summary = options.turnSummary?.(event.turnId, requestId);
+        const summary = options.turnSummary?.(event.turnId);
         if (step !== undefined && isInterruptedStepOutcome(step.outcome)) {
           options.onEvent({
             type: 'turn.step.interrupted',

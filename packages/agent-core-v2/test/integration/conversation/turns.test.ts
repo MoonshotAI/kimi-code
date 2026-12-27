@@ -40,7 +40,7 @@ function follow(): void {
   told = [];
   const agents = session.get(IAgentLifecycleService);
   const attribution = session.get(ISessionRequestAttributionService);
-  const listen = (agentId: string) => subscribeLegacyTurnEvents(agents.handleOf(agentId)!.accessor.get(IEventBus), { agentId, turnSummary: (turnId, requestId) => attribution.turnSummary(agentId, turnId, requestId), onEvent: (event) => told.push(event) });
+  const listen = (agentId: string) => subscribeLegacyTurnEvents(agents.handleOf(agentId)!.accessor.get(IEventBus), { agentId, turnSummary: (turnId) => attribution.turnSummary(agentId, turnId), onEvent: (event) => told.push(event) });
   listen('main');
   agents.onDidCreate(({ agentId }) => listen(agentId));
 }

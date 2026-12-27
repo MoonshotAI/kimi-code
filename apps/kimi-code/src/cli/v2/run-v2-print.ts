@@ -641,7 +641,7 @@ async function runNativeTurn(
     agentId: agent.id,
     isTurnEnding: () => loop.snapshot().turn?.ending === true,
     snapshot: () => loop.snapshot(),
-    turnSummary: (turnId, requestId) => agent.accessor.get(ISessionRequestAttributionService).turnSummary(agent.id, turnId, requestId),
+    turnSummary: (turnId) => agent.accessor.get(ISessionRequestAttributionService).turnSummary(agent.id, turnId),
     onEvent: (event) => {
       dispatchProjectedPrintEvent(writer, event);
       if (event.type === 'turn.ended') turnEndings.push(event);

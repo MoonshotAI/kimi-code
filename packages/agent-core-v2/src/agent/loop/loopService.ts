@@ -165,6 +165,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   private readonly requesterExecution = createLlmRequesterExecution();
   private readonly observer: AgentLoopRequestObserver;
+  private readonly attribution: ISessionRequestAttributionService;
   private readonly requestMetadata: RequestMetadataTracker;
   private readonly suppressedTaskNotifications = new Map<string, 'live' | 'persistent'>();
   private readonly suspensionBarriers = new Set<LoopSuspensionBarrier>();
@@ -240,14 +241,12 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       historyRevision: this.historyRevision(),
       infiniteRetry: this.infiniteRetryEnabled,
     }));
+    this.attribution = attribution;
     this.requestMetadata = new RequestMetadataTracker(
       scopeContext,
-      dispatcher,
-      eventBus,
       this.bootstrap.args.nonInteractive === true ? 'non_interactive' : 'interactive',
       attribution,
     );
-    this._register(this.requestMetadata);
     this._register(this.config.onDidSectionChange(({ domain }) => {
       if (REQUEST_CONFIG_SECTIONS.has(domain)) this.syncRequester();
     }));
@@ -269,7 +268,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       logger,
       prompts: this.prompts,
       recordStreamPart: (turnId, step, block) => this.journal.recordStreamPart(turnId, step, block),
-      noteReplyModel: (turnId, replyModel) => attribution.noteReplyModel(this.scopeContext.agentId, turnId, replyModel),
     });
     this.loopHooks.addLoopHook(createMaxStepsHook(
       () => this.config.get<LoopControl>(LOOP_CONTROL_SECTION)?.maxStepsPerTurn,
@@ -356,6 +354,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     }
     this.startupGate = loop.acquireGate();
     loop.subscribe((event) => {
+      this.attribution.observe(this.scopeContext.agentId, event, { parentAgentId: this.requestMetadata.parentAgentId() });
       if (event.type === 'turn.ended') this.turns.beginTurnEnded(event.turnId);
       this.publishLoopEvent(event);
       this.notifications.project(event);
@@ -408,6 +407,11 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private restoreWire(): DecodedLoopState1x & { readonly decoded: Decoded1x } {
     const decoded = decode1xRecords(this.wire.readLoopChain().map(({ record }) => record));
     const state = decodeLoopState1x(decoded);
+    this.attribution.restoreAgent(
+      this.scopeContext.agentId,
+      decoded.frames.map((frame) => frame.event),
+      this.requestMetadata.parentAgentId(),
+    );
     this.journal.syncRestoredTools(state.input.profile?.tools);
     return { ...state, decoded };
   }

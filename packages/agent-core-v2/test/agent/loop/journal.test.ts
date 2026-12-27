@@ -825,7 +825,11 @@ describe('loop journal terminal records', () => {
         requestId: 'req-1',
       }];
       const attribution = {
-        finishModelSteps: vi.fn(() => modelSteps),
+        turnSummary: vi.fn(() => ({
+          requestId: 'req-1',
+          replyModel: { provider: 'test', model: 'test-model' },
+          modelSteps,
+        })),
       } as unknown as ISessionRequestAttributionService;
       const journal = new LoopJournal(wire, 'main', dispatcher, { attribution });
       const order: string[] = [];
@@ -874,7 +878,6 @@ describe('loop journal terminal records', () => {
         result: { type: 'completed', steps: 1, truncated: false, stopReason: 'guard_stop' },
         durationMs: 42,
         requestId: 'req-1',
-        replyModel: { requestId: 'req-1', model: { provider: 'test', model: 'test-model' } },
       });
       await dispatcher.dispatch(new PromptCompleted({
         agentId: 'main',

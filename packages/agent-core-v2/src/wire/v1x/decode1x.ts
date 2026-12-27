@@ -33,7 +33,7 @@ import {
   type LoopRecordedEvent,
 } from '#/agent/contextMemory/loopEventFold';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import type { TurnCancel, TurnEnded, TurnModelStep, TurnPrompt, TurnReplyModel, ToolsSettled } from '#/agent/loop/turnOps';
+import type { TurnCancel, TurnEnded, TurnPrompt, ToolsSettled } from '#/agent/loop/turnOps';
 
 import {
   EMPTY_LOOP_PROFILE,
@@ -68,16 +68,9 @@ import { WireTurnClock } from '../turnClock';
 import { isWireTurnClockOnly } from '../turnInput';
 import { contextFromHistoryEntry, fromPersistentWireRecord, historyFromContextPreservingToolNotes } from './messageCodec';
 
-export const TURN_ATTRIBUTION_SETTLED_TYPE = 'session.turn_attribution_settled';
+import { TURN_ATTRIBUTION_SETTLED_TYPE, type TurnAttributionSettledFrame } from './attributionFrames';
 
-export interface TurnAttributionSettledFrame {
-  readonly type: typeof TURN_ATTRIBUTION_SETTLED_TYPE;
-  readonly agentId: string;
-  readonly turnId: number;
-  readonly requestId?: string;
-  readonly replyModel?: TurnReplyModel;
-  readonly modelSteps?: readonly TurnModelStep[];
-}
+export { TURN_ATTRIBUTION_SETTLED_TYPE, type TurnAttributionSettledFrame } from './attributionFrames';
 
 export interface CompactionLifecycleFrame {
   readonly type: 'compaction.started' | 'compaction.completed' | 'compaction.cancelled';

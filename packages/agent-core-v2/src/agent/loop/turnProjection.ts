@@ -33,7 +33,7 @@ import {
 import type { AssistantMessage, UserMessage } from '@moonshot-ai/core/llm/message';
 import { AgentErrorEvent } from '#/features/mcp/agent/mcpEvents';
 import type { TurnEndedCommit } from './journal';
-import { turnInterruptReason, type TurnReplyModel } from './turnOps';
+import { turnInterruptReason } from './turnOps';
 import { ErrorCodes, Error2, fromErrorPayload, isCodedError, isError2, toKimiErrorPayload } from '#/errors';
 import type {
   LoopRunResult,
@@ -74,7 +74,6 @@ interface ActiveTurn {
   mode: 'agent' | 'plan' | undefined;
   providerType: string | undefined;
   protocol: string | undefined;
-  replyModel?: { requestId?: string; model: TurnReplyModel };
 }
 
 type TurnEndedEvent = Extract<LoopEmitted, { type: 'turn.ended' }>;
@@ -88,7 +87,6 @@ export interface TurnProjectionOptions {
   readonly logger: ILogService;
   readonly prompts: AgentPromptProjection;
   readonly recordStreamPart: (turnId: number, step: number, block: number) => void;
-  readonly noteReplyModel?: (turnId: number, replyModel: { readonly requestId?: string; readonly model: TurnReplyModel } | undefined) => void;
 }
 
 export class AgentTurnProjection {
@@ -325,9 +323,6 @@ export class AgentTurnProjection {
         step.usage = attributes?.usage ?? step.usage;
         step.providerFinishReason = attributes?.finish?.finishReason ?? step.providerFinishReason;
         step.rawFinishReason = attributes?.finish?.rawFinishReason ?? step.rawFinishReason;
-        const requestId = this.activeRequestId;
-        turn.replyModel = attributes?.model === undefined ? undefined : { requestId, model: attributes.model };
-        this.options.noteReplyModel?.(turn.id, turn.replyModel);
         const toolCalls = step.entry.toolCalls;
         if (toolCalls.length > 0) {
           step.pendingToolIds = new Set(toolCalls.map((call) => call.id));
@@ -490,7 +485,6 @@ export class AgentTurnProjection {
       result,
       durationMs,
       requestId,
-      replyModel: turn.replyModel,
     });
     if (error !== undefined) void this.options.dispatcher.dispatch(new AgentErrorEvent({ ...error, agentId: this.options.scopeContext.agentId }));
     this.options.prompts.complete(turn.id, result);
