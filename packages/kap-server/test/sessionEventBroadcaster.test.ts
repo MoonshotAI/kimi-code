@@ -680,6 +680,7 @@ class FakeFeed {
   pages = 0;
   limits: number[] = [];
   pageOptions: (ConversationPageOptions | undefined)[] = [];
+  readonly flushPending = vi.fn(() => {});
   private gate: Promise<void> = Promise.resolve();
 
   holdPages(): () => void {
@@ -2329,6 +2330,32 @@ describe('SessionEventBroadcaster', () => {
       await vi.waitFor(() => expect(pagesOf(frames)).toHaveLength(3));
       expect(types(frames).at(-1)).toBe('turns');
       expect([feed.listeners.size, feed.debugListeners.size]).toEqual([1, 0]);
+    });
+
+    it('flushes pending conversation frames before sending agent idle on turn end', async () => {
+      const lc = openSession('s1');
+      const main = lc.addAgent('main');
+      const feed = new FakeFeed();
+      conversations.serve('s1', 'main', feed);
+      const order: string[] = [];
+      const { target, frames } = recordingTarget();
+      const send = target.send;
+      target.send = (frame) => {
+        if (frame.type === 'agent' && frame.status === 'idle') order.push('agent:idle');
+        send(frame);
+      };
+      feed.flushPending.mockImplementation(() => order.push('turn.ended'));
+
+      await bc.subscribe('s1', target, ['main']);
+      await vi.waitFor(() => expect(pagesOf(frames)).toHaveLength(1));
+      main.bus.emit(turnBoundaryEvent('main', 'started', 1));
+      await settle();
+      order.length = 0;
+
+      main.bus.emit(turnBoundaryEvent('main', 'ended', 1));
+      await settle();
+
+      expect(order).toEqual(['turn.ended', 'agent:idle']);
     });
 
     it('follows the replacement feed of a recreated agent and reports one that fails to load', async () => {
