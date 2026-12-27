@@ -3,7 +3,7 @@ import {
   isCompactionSummaryMessage,
 } from '@moonshot-ai/agent-core-v2/agent/contextMemory/compactionHandoff';
 import { readContextCompactionShapeInput } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextOps';
-import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from '@moonshot-ai/agent-core-v2/agent/loop/history';
+import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from '@moonshot-ai/agent-core-v2/wire/v1x/messageCodec';
 import { cutTurnUndo } from '@moonshot-ai/agent-core-v2/agent/undo/turnUndo';
 import type { WireRecord } from '@moonshot-ai/agent-core-v2';
 import { createLoopEventFold } from '@moonshot-ai/agent-core-v2/agent/contextMemory/loopEventFold';

@@ -34,7 +34,7 @@ import {
 import type { AssistantMessage, Message, UserMessage } from '@moonshot-ai/core/llm/message';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
-import { contextFromHistoryEntry, EMPTY_LOOP_PROMPT } from './history';
+import { contextFromHistoryEntry, EMPTY_LOOP_PROMPT } from '#/wire/v1x/messageCodec';
 import { AgentErrorEvent } from '#/features/mcp/agent/mcpEvents';
 import type { TurnEndedCommit } from './journal';
 import { turnInterruptReason, type TurnReplyModel } from './turnOps';

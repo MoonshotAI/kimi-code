@@ -1,0 +1,862 @@
+import { open } from 'node:fs/promises';
+
+import type {
+  AssistantMessage,
+  ContentPart,
+  Message,
+  ToolCall,
+  ToolDescription,
+} from '@moonshot-ai/core/llm/message';
+import type { FinishInfo, LlmTiming } from '@moonshot-ai/core/llm/response';
+import { emptyUsage, toPublicUsage } from '@moonshot-ai/core/llm/usage';
+import {
+  CRASHED,
+  type LoopEmitted,
+  type LoopLlmSettlement,
+  type RawToolOutcome,
+  type StepOutcome,
+  type TurnOutcome,
+} from '@moonshot-ai/core/loop/index';
+
+import { applyContextCompactionRecord } from '#/agent/contextMemory/contextOps';
+import {
+  createLoopEventFold,
+  type AssistantSealMeta,
+  type LoopRecordedEvent,
+} from '#/agent/contextMemory/loopEventFold';
+import type { ContextMessage } from '#/agent/contextMemory/types';
+import type { TurnCancel, TurnEnded, TurnModelStep, TurnPrompt, TurnReplyModel, ToolsSettled } from '#/agent/loop/turnOps';
+
+import {
+  EMPTY_LOOP_PROFILE,
+  reduceLoopActiveTools,
+  reduceLoopConfigUpdate,
+  reduceLoopProfileBind,
+  type ProfileBindPayload,
+  type ProfileBindingSnapshot,
+} from '#/agent/profile/profileReducer';
+import { cutTurnUndo, wireLinesOf } from '#/agent/undo/turnUndo';
+import type { FullCompactionBegin } from '#/features/compaction/compactionOps';
+import type { ConfigUpdatePayload } from '#/agent/profile/profileOps';
+
+import { normalizeLegacyTurnSteerRecords } from '../human';
+import {
+  isNewerWireVersion,
+  migrateV1_4ToV1_5,
+  migrateWireRecord,
+  resolveWireMigrations,
+  type WireMigration,
+} from '../migration/migration';
+import {
+  assertWireRecordsReaderVersion,
+  isWireMetadataRecord,
+  isWireRecord,
+  type WireRecord,
+} from '../record';
+import { restorableChain } from '../tree/fork';
+import { parseTree } from '../tree/tree';
+import { WireTurnClock } from '../turnClock';
+import { isWireTurnClockOnly } from '../turnInput';
+import { fromPersistentWireRecord, historyFromContextPreservingToolNotes } from './messageCodec';
+
+export const TURN_ATTRIBUTION_SETTLED_TYPE = 'session.turn_attribution_settled';
+
+export interface TurnAttributionSettledFrame {
+  readonly type: typeof TURN_ATTRIBUTION_SETTLED_TYPE;
+  readonly agentId: string;
+  readonly turnId: number;
+  readonly requestId?: string;
+  readonly replyModel?: TurnReplyModel;
+  readonly modelSteps?: readonly TurnModelStep[];
+}
+
+export interface CompactionLifecycleFrame {
+  readonly type: 'compaction.started' | 'compaction.completed' | 'compaction.cancelled';
+  readonly agentId: string;
+  readonly trigger?: 'manual' | 'auto';
+  readonly instruction?: string;
+  readonly result?: Readonly<Record<string, unknown>>;
+}
+
+export interface DomainRecordFrame {
+  readonly type: string;
+  readonly [key: string]: unknown;
+}
+
+export type CanonicalEvent = LoopEmitted | TurnAttributionSettledFrame | CompactionLifecycleFrame | DomainRecordFrame;
+
+export interface CanonicalReplayFrame {
+  readonly seq: number;
+  readonly time: number;
+  readonly event: CanonicalEvent;
+}
+
+export interface Decoded1x {
+  readonly frames: readonly CanonicalReplayFrame[];
+  readonly nextTurnId: number;
+  readonly toolStore: Readonly<Record<string, unknown>>;
+  readonly skippedLines?: readonly number[];
+  readonly warnings?: readonly string[];
+}
+
+export interface Decode1xFileOptions {
+  readonly turnLimit?: number;
+  readonly onRecord?: (record: WireRecord, line: number, byteOffset: number) => void;
+  readonly onCorruptLine?: (line: number) => void;
+}
+
+interface OpenTurnState {
+  readonly turnId: number;
+  readonly trigger: 'normal' | 'notify' | 'continue';
+  readonly promptIds: readonly string[];
+  step: number;
+  stepOpen: boolean;
+}
+
+interface PendingPromptState {
+  readonly turnId: number;
+  readonly promptId?: string;
+  readonly trigger: 'normal' | 'notify' | 'continue';
+}
+
+interface OpenStepState {
+  readonly turnId: number;
+  readonly step: number;
+  readonly uuid: string;
+  hadContent: boolean;
+}
+
+interface EffectiveChain {
+  readonly records: WireRecord[];
+  readonly clockNextTurnId: number;
+}
+
+type StepEndRecord = Extract<LoopRecordedEvent, { type: 'step.end' }>;
+type StepBeginRecord = Extract<LoopRecordedEvent, { type: 'step.begin' }>;
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function timeOf(record: WireRecord): number {
+  return typeof record.time === 'number' && Number.isFinite(record.time) ? record.time : 0;
+}
+
+function integerField(record: WireRecord, key: string): number | undefined {
+  const value = record[key];
+  return typeof value === 'number' && Number.isInteger(value) ? value : undefined;
+}
+
+function observeTurnRecord(clock: WireTurnClock, record: WireRecord): void {
+  switch (record.type) {
+    case 'turn.prompt':
+      clock.assignPrompt(integerField(record, 'turnId'));
+      return;
+    case 'turn.ended': {
+      const turnId = integerField(record, 'turnId');
+      if (turnId !== undefined) clock.observe(turnId);
+      return;
+    }
+    case 'turn.cancel': {
+      const cancel = record as WireRecord & Partial<TurnCancel>;
+      if (cancel.target === undefined || cancel.turnId === undefined) return;
+      clock.cancelQueued(cancel.turnId);
+      return;
+    }
+    case 'context.append_loop_event': {
+      const event = record['event'];
+      if (!isObject(event) || event['type'] === 'tool.result' || typeof event['turnId'] !== 'string') return;
+      const turnId = Number.parseInt(event['turnId'], 10);
+      if (Number.isInteger(turnId)) clock.observe(turnId);
+      return;
+    }
+  }
+}
+
+function resolveEffectiveChain(input: readonly WireRecord[]): EffectiveChain {
+  const entries = input.map((record, index) => ({ record, line: index + 1 }));
+  const tree = parseTree(entries, entries.length);
+  const restorable = restorableChain(entries, tree).map(({ record }) => record);
+  const records = normalizeLegacyTurnSteerRecords(restorable);
+  const rawClock = new WireTurnClock();
+  for (const record of records) observeTurnRecord(rawClock, record);
+
+  const contextRecords: WireRecord[] = [];
+  for (const record of records) {
+    if (record.type !== 'context.undo') {
+      contextRecords.push(record);
+      continue;
+    }
+    const count = record['count'];
+    if (typeof count !== 'number') continue;
+    const result = cutTurnUndo(wireLinesOf(contextRecords), new Set(), count);
+    if (result.cut === undefined) continue;
+    const removed = contextRecords.splice(result.cut.index);
+    const survivingPromptIds = new Set(contextRecords.flatMap((entry) => {
+      const promptId = entry.type === 'turn.prompt' ? entry['promptId'] : undefined;
+      return typeof promptId === 'string' ? [promptId] : [];
+    }));
+    for (const entry of removed) {
+      if (entry.type !== 'context.append_message') continue;
+      const message = entry['message'] as ContextMessage;
+      const origin = message?.origin;
+      if (origin?.kind !== 'injection') continue;
+      if (origin.ownerPromptId === undefined || survivingPromptIds.has(origin.ownerPromptId)) {
+        contextRecords.push(entry);
+      }
+    }
+  }
+  return { records: contextRecords, clockNextTurnId: rawClock.nextTurnId };
+}
+
+function safeToolArgs(call: ToolCall): unknown {
+  if (call.arguments === null || call.arguments === undefined) return undefined;
+  try {
+    return JSON.parse(call.arguments) as unknown;
+  } catch {
+    return call.arguments;
+  }
+}
+
+function stepTimingOf(event: StepEndRecord): LlmTiming | undefined {
+  const timing: Record<string, number | undefined> = {
+    firstTokenLatencyMs: event.llmFirstTokenLatencyMs,
+    streamDurationMs: event.llmStreamDurationMs,
+    requestBuildMs: event.llmRequestBuildMs,
+    serverFirstTokenMs: event.llmServerFirstTokenMs,
+    serverDecodeMs: event.llmServerDecodeMs,
+    clientConsumeMs: event.llmClientConsumeMs,
+    clientBlockedMs: event.llmClientBlockedMs,
+  };
+  if (!Object.values(timing).some((value) => value !== undefined)) return undefined;
+  return Object.fromEntries(Object.entries(timing).filter(([, value]) => value !== undefined)) as unknown as LlmTiming;
+}
+
+function turnOutcomeOf(record: TurnEnded): TurnOutcome {
+  switch (record.reason) {
+    case 'completed':
+      return { type: 'done', cause: { by: 'loop', reason: record.stopReason ?? 'completed' } };
+    case 'cancelled':
+      return { type: 'aborted', reason: 'user_cancelled' };
+    case 'failed':
+      return { type: 'failed', error: record.error ?? new Error('Turn failed') };
+    case 'blocked':
+      return {
+        type: 'blocked',
+        at: 'turn.starting',
+        cause: { by: 'hook', reason: 'blocked', message: record.error?.message },
+      };
+  }
+}
+
+function stepOutcomeOf(event: StepEndRecord | undefined, hasToolCalls: boolean, crashed: boolean): StepOutcome {
+  if (crashed) return { type: 'aborted', reason: CRASHED };
+  if (event === undefined) {
+    return hasToolCalls ? { type: 'continue', cause: CRASHED } : { type: 'done', cause: CRASHED };
+  }
+  if (event.finishReason === 'error') return { type: 'failed', error: new Error('Step failed') };
+  if (event.finishReason === 'interrupted') return { type: 'aborted', reason: 'interrupted' };
+  if (hasToolCalls || event.finishReason === 'tool_use' || event.finishReason === 'tool_calls') {
+    return { type: 'continue', cause: { by: 'loop', reason: 'tool_calls' } };
+  }
+  return { type: 'done', cause: { by: 'loop', reason: event.finishReason ?? 'completed' } };
+}
+
+function withoutLlmTiming(messages: readonly ContextMessage[]): Message[] {
+  return historyFromContextPreservingToolNotes(
+    messages.map((message) => message.llmTiming === undefined ? message : { ...message, llmTiming: undefined }),
+  );
+}
+
+function llmSettlementOf(stepEnd: StepEndRecord): LoopLlmSettlement {
+  const usage = stepEnd.usage === undefined ? emptyUsage() : toPublicUsage(stepEnd.usage);
+  const timing = stepTimingOf(stepEnd);
+  const finish: FinishInfo | undefined =
+    stepEnd.providerFinishReason !== undefined || stepEnd.rawFinishReason !== undefined
+      ? { finishReason: stepEnd.providerFinishReason ?? null, rawFinishReason: stepEnd.rawFinishReason ?? null }
+      : undefined;
+  const base = {
+    ...(stepEnd.requestId === undefined ? {} : { requestId: stepEnd.requestId }),
+    ...(timing === undefined ? {} : { timing }),
+  };
+  if (stepEnd.finishReason === 'error') {
+    return {
+      type: 'failed',
+      error: { kind: 'unknown', message: 'Step failed', retryable: false },
+      ...base,
+      usage,
+      ...(finish === undefined ? {} : { finish }),
+    };
+  }
+  if (stepEnd.finishReason === 'interrupted') return { type: 'aborted', ...base, usage };
+  return {
+    type: 'done',
+    ...base,
+    usage,
+    ...(finish === undefined ? {} : { finish }),
+    ...(stepEnd.messageId === undefined ? {} : { messageId: stepEnd.messageId }),
+  };
+}
+
+function rawToolOutcomeOf(message: ContextMessage): RawToolOutcome {
+  const output: string | readonly ContentPart[] = message.content.every((part) => part.type === 'text')
+    ? message.content.map((part) => part.type === 'text' ? part.text : '').join('')
+    : message.content;
+  const fields = {
+    output,
+    ...(message.isError === undefined ? {} : { isError: message.isError }),
+    ...(message.note === undefined ? {} : { note: message.note }),
+    ...(message.durationMs === undefined ? {} : { durationMs: message.durationMs }),
+  };
+  if (message.isError === true) return { type: 'failed', error: new Error('Tool failed'), ...fields, isError: true };
+  return { type: 'succeeded', ...fields };
+}
+
+function plainDomainFrame(record: WireRecord): DomainRecordFrame {
+  const { time: _time, ...payload } = record;
+  return { ...payload };
+}
+
+function isToolsSettledRecord(record: WireRecord): record is WireRecord & ToolsSettled {
+  return record.type === 'tools.settled' && typeof record['agentId'] === 'string' && Array.isArray(record['tools']);
+}
+
+function stepTurnId(raw: string | undefined, fallback: number): number {
+  if (raw === undefined) return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isInteger(parsed) ? parsed : fallback;
+}
+
+export function decode1xRecords(input: readonly WireRecord[]): Decoded1x {
+  const { records, clockNextTurnId } = resolveEffectiveChain(input);
+  const frames: CanonicalReplayFrame[] = [];
+  const toolStore: Record<string, unknown> = {};
+  let seq = 0;
+  let stepFrameBuffer: CanonicalReplayFrame[] = [];
+  let currentEventTime = 0;
+  let maxEmittedNextTurnId = 0;
+  let openTurn: OpenTurnState | undefined;
+  let pendingPrompt: PendingPromptState | undefined;
+  let profile: ProfileBindingSnapshot | undefined;
+  let lastSystemPrompt: string | undefined;
+  let lastToolsJson: string | undefined;
+  let requestingStep: StepBeginRecord | undefined;
+  let currentStepEnd: StepEndRecord | undefined;
+  let context: ContextMessage[] = [];
+  let openDraft: (ContextMessage & { role: 'assistant' }) | undefined;
+  let openDraftIndex = -1;
+  let openStep: OpenStepState | undefined;
+  const clock = new WireTurnClock();
+  const pendingToolNames = new Map<string, string>();
+
+  const emit = (event: CanonicalEvent, time: number): void => {
+    frames.push({ seq: ++seq, time, event });
+  };
+  const bufferOrEmit = (event: CanonicalEvent, time: number): void => {
+    if (openDraft !== undefined) {
+      stepFrameBuffer.push({ seq: ++seq, time, event });
+      return;
+    }
+    emit(event, time);
+  };
+  const flushStepBuffer = (): void => {
+    if (stepFrameBuffer.length === 0) return;
+    frames.push(...stepFrameBuffer);
+    stepFrameBuffer = [];
+  };
+
+  function closeStep(time: number, crashed: boolean): void {
+    const info = openStep;
+    if (info === undefined) return;
+    const hadToolCalls = (openDraft?.toolCalls.length ?? 0) > 0 || pendingToolNames.size > 0;
+    fold.settle(time);
+    flushStepBuffer();
+    if (openTurn !== undefined && openTurn.stepOpen) {
+      const outcome = stepOutcomeOf(currentStepEnd, hadToolCalls, crashed);
+      emit({ type: 'step.ended', turnId: openTurn.turnId, step: info.step, outcome }, time);
+      openTurn.stepOpen = false;
+    }
+    openStep = undefined;
+    currentStepEnd = undefined;
+  }
+
+  const ensureTurn = (
+    turnId: number,
+    trigger: 'normal' | 'notify' | 'continue',
+    promptIds: readonly string[],
+    time: number,
+  ): OpenTurnState => {
+    if (openTurn !== undefined && openTurn.turnId !== turnId) {
+      closeStep(time, false);
+      emit({
+        type: 'turn.ended',
+        turnId: openTurn.turnId,
+        outcome: { type: 'done', cause: { by: 'loop', reason: 'implicit' } },
+        promptIds: openTurn.promptIds,
+      }, time);
+      maxEmittedNextTurnId = Math.max(maxEmittedNextTurnId, openTurn.turnId + 1);
+      openTurn = undefined;
+    }
+    if (openTurn === undefined) {
+      openTurn = { turnId, trigger, promptIds, step: 0, stepOpen: false };
+      emit({ type: 'turn.started', turnId, trigger, promptIds }, time);
+      maxEmittedNextTurnId = Math.max(maxEmittedNextTurnId, turnId + 1);
+    }
+    return openTurn;
+  };
+
+  const emitLlmSettlement = (time: number): void => {
+    const info = openStep;
+    const stepEnd = currentStepEnd;
+    if (info === undefined || stepEnd === undefined) return;
+    const hasEvidence =
+      stepEnd.usage !== undefined ||
+      stepEnd.requestId !== undefined ||
+      stepEnd.providerFinishReason !== undefined ||
+      stepEnd.messageId !== undefined ||
+      stepTimingOf(stepEnd) !== undefined ||
+      stepEnd.provider !== undefined ||
+      info.hadContent;
+    if (!hasEvidence) return;
+    emit({ type: 'llm.ended', turnId: info.turnId, step: info.step, outcome: llmSettlementOf(stepEnd) }, time);
+  };
+
+  const fold = createLoopEventFold({
+    openAssistant: (time) => {
+      const info = openStep;
+      if (info === undefined) return;
+      const stamp = time ?? currentEventTime;
+      ensureTurn(info.turnId, openTurn?.trigger ?? 'normal', openTurn?.promptIds ?? [], stamp);
+      if (openTurn !== undefined) {
+        openTurn.step = info.step;
+        openTurn.stepOpen = true;
+      }
+      openDraft = { role: 'assistant', content: [], toolCalls: [], partial: true };
+      context.push(openDraft);
+      openDraftIndex = context.length - 1;
+      emit({ type: 'step.started', turnId: info.turnId, step: info.step, stepId: info.uuid }, stamp);
+    },
+    appendOpenContent: (part) => {
+      if (openDraft === undefined || openDraftIndex < 0) return;
+      openDraft = { ...openDraft, content: [...openDraft.content, part] };
+      context[openDraftIndex] = openDraft;
+      if (openStep !== undefined) openStep.hadContent = true;
+    },
+    insertOpenToolCall: (call, display, position) => {
+      if (openDraft === undefined || openDraftIndex < 0) return;
+      const toolCalls = [...openDraft.toolCalls];
+      toolCalls.splice(position ?? toolCalls.length, 0, call);
+      const displays = display === undefined
+        ? openDraft.toolCallDisplays
+        : { ...openDraft.toolCallDisplays, [call.id]: display };
+      openDraft = { ...openDraft, toolCalls, toolCallDisplays: displays };
+      context[openDraftIndex] = openDraft;
+      pendingToolNames.set(call.id, call.name);
+      if (openStep === undefined) return;
+      bufferOrEmit({
+        type: 'tool.started',
+        turnId: openStep.turnId,
+        step: openStep.step,
+        toolCall: call,
+        args: safeToolArgs(call),
+        ...(display === undefined ? {} : { display }),
+      }, currentEventTime);
+    },
+    dropOpenAssistant: () => {
+      if (openDraftIndex >= 0) context.splice(openDraftIndex, 1);
+      openDraft = undefined;
+      openDraftIndex = -1;
+      emitLlmSettlement(currentEventTime);
+    },
+    sealOpenAssistant: (meta?: AssistantSealMeta) => {
+      if (openDraft === undefined || openStep === undefined) return;
+      const sealedCtx: ContextMessage = {
+        ...openDraft,
+        usage: meta?.usage,
+        llmTiming: meta?.llmTiming,
+        providerMessageId: meta?.providerMessageId,
+        partial: undefined,
+      };
+      const converted = withoutLlmTiming([sealedCtx])[0] as AssistantMessage;
+      const { partial: _partial, llmTiming: _timing, ...restAttrs } = (converted.attributes ?? {}) as Record<string, unknown>;
+      const attributes = Object.keys(restAttrs).length > 0 ? restAttrs : undefined;
+      const assistant: AssistantMessage = {
+        role: 'assistant',
+        content: converted.content,
+        toolCalls: converted.toolCalls,
+        ...(attributes === undefined ? {} : { attributes: attributes as AssistantMessage['attributes'] }),
+      };
+      if (openDraftIndex >= 0) context[openDraftIndex] = sealedCtx;
+      openDraft = undefined;
+      openDraftIndex = -1;
+      emitLlmSettlement(currentEventTime);
+      emit({
+        type: 'message.appended',
+        turnId: openStep.turnId,
+        step: openStep.step,
+        source: 'llm',
+        message: assistant,
+      }, currentEventTime);
+    },
+    pushToolMessage: (message, time) => {
+      const toolMessage = withoutLlmTiming([message])[0]!;
+      const toolCallId = toolMessage.role === 'tool' ? toolMessage.toolCallId : undefined;
+      const wasPending = toolCallId !== undefined && pendingToolNames.delete(toolCallId);
+      const turnId = openStep?.turnId ?? openTurn?.turnId ?? 0;
+      const step = openStep?.step ?? openTurn?.step ?? 0;
+      const stamp = time ?? currentEventTime;
+      context.push(message);
+      if (toolCallId !== undefined && wasPending && openStep !== undefined) {
+        bufferOrEmit({
+          type: 'tool.ended',
+          turnId,
+          step,
+          toolCallId,
+          detached: false,
+          outcome: rawToolOutcomeOf(message),
+        }, stamp);
+      }
+      bufferOrEmit({ type: 'message.appended', turnId, step, source: 'tool', message: toolMessage }, stamp);
+    },
+    pushMessage: (message, time) => {
+      const stamp = time ?? currentEventTime;
+      context.push(message);
+      const converted = withoutLlmTiming([message])[0]!;
+      let turnId = openStep?.turnId ?? openTurn?.turnId ?? pendingPrompt?.turnId ?? 0;
+      let step = openStep?.step ?? (openTurn?.stepOpen === true ? openTurn.step : undefined);
+      let source: Extract<LoopEmitted, { type: 'message.appended' }>['source'] = 'remind';
+      let promptId: string | undefined;
+
+      if (message.role === 'assistant') {
+        source = 'llm';
+      } else if (message.role === 'tool') {
+        source = 'tool';
+      } else if (message.role === 'user') {
+        const origin = message.origin;
+        promptId = message.id;
+        if (
+          pendingPrompt !== undefined &&
+          origin?.kind !== 'injection' &&
+          (pendingPrompt.promptId === undefined || message.id === undefined || pendingPrompt.promptId === message.id)
+        ) {
+          turnId = pendingPrompt.turnId;
+          source = pendingPrompt.trigger === 'notify' ? 'notify' : 'normal';
+          promptId = message.id ?? pendingPrompt.promptId;
+          ensureTurn(turnId, pendingPrompt.trigger, promptId === undefined ? [] : [promptId], stamp);
+          step = undefined;
+          pendingPrompt = undefined;
+        } else if (origin?.kind === 'task') {
+          source = 'notify';
+        }
+      }
+      bufferOrEmit({
+        type: 'message.appended',
+        turnId,
+        ...(step === undefined ? {} : { step }),
+        source,
+        ...(promptId === undefined ? {} : { promptId }),
+        message: converted,
+      }, stamp);
+    },
+  });
+
+  const syncProfile = (time: number): void => {
+    const systemPrompt = profile?.systemPrompt;
+    if (systemPrompt === undefined || systemPrompt === lastSystemPrompt) return;
+    lastSystemPrompt = systemPrompt;
+    emit({ type: 'system_prompt.settled', systemPrompt }, time);
+  };
+
+  const openStepFromBegin = (event: StepBeginRecord): void => {
+    const turnId = stepTurnId(event.turnId, openTurn?.turnId ?? 0);
+    const step = event.step ?? (openTurn?.step ?? 0) + 1;
+    openStep = { turnId, step, uuid: event.uuid, hadContent: false };
+    currentStepEnd = undefined;
+  };
+
+  for (const record of records) {
+    const time = timeOf(record);
+    currentEventTime = time;
+    const clockOnly = isWireTurnClockOnly(record);
+    observeTurnRecord(clock, record);
+    if (clockOnly) continue;
+
+    switch (record.type) {
+      case 'turn.prompt': {
+        const prompt = record as WireRecord & Partial<TurnPrompt>;
+        const trigger = prompt.trigger ?? 'normal';
+        const turnId = prompt.turnId ?? (openTurn === undefined ? clock.nextTurnId : openTurn.turnId);
+        const promptIds = trigger !== 'continue' && prompt.promptId !== undefined ? [prompt.promptId] : [];
+        ensureTurn(turnId, trigger, promptIds, time);
+        pendingPrompt = { turnId, promptId: prompt.promptId, trigger };
+        break;
+      }
+      case 'turn.cancel': {
+        const cancel = record as WireRecord & Partial<TurnCancel>;
+        if (cancel.turnId !== undefined && openTurn?.turnId === cancel.turnId && cancel.target === 'active') {
+          ensureTurn(cancel.turnId, openTurn.trigger, openTurn.promptIds, time);
+        }
+        break;
+      }
+      case 'turn.ended': {
+        const ended = record as WireRecord & TurnEnded;
+        if (!Number.isInteger(ended.turnId)) break;
+        closeStep(time, ended.reason === 'cancelled');
+        flushStepBuffer();
+        const promptIds = Array.isArray(ended.promptIds)
+          ? ended.promptIds.filter((id): id is string => typeof id === 'string')
+          : [];
+        const turn = ensureTurn(ended.turnId, openTurn?.trigger ?? 'normal', openTurn?.promptIds ?? promptIds, time);
+        emit({
+          type: 'turn.ended',
+          turnId: ended.turnId,
+          outcome: turnOutcomeOf(ended),
+          promptIds: turn.promptIds.length > 0 ? turn.promptIds : promptIds,
+          ...(ended.durationMs === undefined ? {} : { durationMs: ended.durationMs }),
+          ...(ended.continuation === undefined ? {} : { continuation: ended.continuation }),
+        }, time);
+        maxEmittedNextTurnId = Math.max(maxEmittedNextTurnId, ended.turnId + 1);
+        openTurn = undefined;
+        pendingPrompt = undefined;
+        if (ended.requestId === undefined && ended.replyModel === undefined && ended.modelSteps === undefined) break;
+        emit({
+          type: TURN_ATTRIBUTION_SETTLED_TYPE,
+          agentId: ended.agentId,
+          turnId: ended.turnId,
+          ...(ended.requestId === undefined ? {} : { requestId: ended.requestId }),
+          ...(ended.replyModel === undefined ? {} : { replyModel: ended.replyModel }),
+          ...(ended.modelSteps === undefined ? {} : { modelSteps: ended.modelSteps }),
+        }, time);
+        break;
+      }
+      case 'context.append_loop_event': {
+        const event = record['event'] as LoopRecordedEvent;
+        if (!isObject(event)) break;
+        if (event.type === 'step.begin') {
+          closeStep(time, false);
+          requestingStep = event;
+          const turnId = stepTurnId(event.turnId, openTurn?.turnId ?? 0);
+          ensureTurn(turnId, openTurn?.trigger ?? 'normal', openTurn?.promptIds ?? [], time);
+          openStepFromBegin(event);
+        } else if (event.type === 'step.end') {
+          currentStepEnd = event;
+        } else if ((event.type === 'content.part' || event.type === 'tool.call') && openStep !== undefined && event.turnId !== undefined) {
+          ensureTurn(stepTurnId(event.turnId, openTurn?.turnId ?? 0), openTurn?.trigger ?? 'normal', openTurn?.promptIds ?? [], time);
+        }
+        fold.loopEvent(event, time);
+        if (event.type !== 'step.end') break;
+        closeStep(time, event.finishReason === 'interrupted');
+        requestingStep = undefined;
+        break;
+      }
+      case 'context.append_message':
+        fold.appendMessage(record['message'] as ContextMessage, time);
+        break;
+      case 'context.apply_compaction': {
+        if (pendingToolNames.size > 0) fold.settle(time);
+        flushStepBuffer();
+        context = [...applyContextCompactionRecord(context, record)];
+        fold.reset();
+        openDraft = undefined;
+        openDraftIndex = -1;
+        pendingToolNames.clear();
+        emit({ type: 'context.settled', reason: 'compaction', messages: withoutLlmTiming(context) }, time);
+        emit({
+          type: 'compaction.completed',
+          agentId: typeof record['agentId'] === 'string' ? record['agentId'] : 'main',
+          result: plainDomainFrame(record),
+        }, time);
+        if (requestingStep === undefined) break;
+        openStepFromBegin(requestingStep);
+        fold.loopEvent(requestingStep, time);
+        break;
+      }
+      case 'context.clear':
+        closeStep(time, true);
+        fold.reset();
+        openDraft = undefined;
+        openDraftIndex = -1;
+        pendingToolNames.clear();
+        requestingStep = undefined;
+        context = [];
+        emit({ type: 'context.settled', reason: 'clear', messages: [] }, time);
+        break;
+      case 'profile.bind':
+        profile = reduceLoopProfileBind(profile, record as WireRecord & ProfileBindPayload);
+        syncProfile(time);
+        emit(plainDomainFrame(record), time);
+        break;
+      case 'config.update':
+        profile = reduceLoopConfigUpdate(profile ?? EMPTY_LOOP_PROFILE, record as WireRecord & ConfigUpdatePayload);
+        syncProfile(time);
+        emit(plainDomainFrame(record), time);
+        break;
+      case 'tools.set_active_tools':
+        profile = reduceLoopActiveTools(profile ?? EMPTY_LOOP_PROFILE, record['names'] as readonly string[]);
+        emit(plainDomainFrame(record), time);
+        break;
+      case 'tools.reset_active_tools':
+        profile = reduceLoopActiveTools(profile ?? EMPTY_LOOP_PROFILE, undefined);
+        emit(plainDomainFrame(record), time);
+        break;
+      case 'tools.settled': {
+        if (!isToolsSettledRecord(record)) break;
+        const json = JSON.stringify(record.tools);
+        if (json === lastToolsJson) break;
+        lastToolsJson = json;
+        emit({ type: 'tools.settled', tools: record.tools as ToolDescription[] }, time);
+        break;
+      }
+      case 'full_compaction.begin': {
+        const begin = record as WireRecord & Partial<FullCompactionBegin>;
+        emit({
+          type: 'compaction.started',
+          agentId: typeof begin.agentId === 'string' ? begin.agentId : 'main',
+          trigger: begin.source === 'manual' ? 'manual' : 'auto',
+          ...(begin.instruction === undefined ? {} : { instruction: begin.instruction }),
+        }, time);
+        break;
+      }
+      case 'full_compaction.cancel':
+        emit({
+          type: 'compaction.cancelled',
+          agentId: typeof record['agentId'] === 'string' ? record['agentId'] : 'main',
+        }, time);
+        break;
+      case 'tools.update_store':
+        if (typeof record['key'] === 'string') toolStore[record['key']] = record['value'];
+        emit(plainDomainFrame(record), time);
+        break;
+      case 'llm.tools_snapshot':
+      case 'prompt.completed':
+      case 'prompt.aborted':
+      case 'prompt.steered':
+      case 'interaction.request':
+      case 'interaction.resolved':
+      case 'subagent.spawned':
+      case 'task.started':
+      case 'task.terminated':
+      case 'goal.create':
+      case 'goal.update':
+      case 'goal.clear':
+      case 'plan_mode.enter':
+      case 'plan_mode.cancel':
+      case 'plan_mode.exit':
+      case 'permission.set_mode':
+      case 'permission.record_approval_result':
+      case 'forked':
+        emit(plainDomainFrame(record), time);
+        break;
+      default:
+        break;
+    }
+  }
+
+  closeStep(currentEventTime, true);
+  if (openTurn !== undefined) {
+    emit({
+      type: 'turn.ended',
+      turnId: openTurn.turnId,
+      outcome: { type: 'aborted', reason: CRASHED },
+      promptIds: openTurn.promptIds,
+    }, currentEventTime);
+    maxEmittedNextTurnId = Math.max(maxEmittedNextTurnId, openTurn.turnId + 1);
+  }
+  flushStepBuffer();
+
+  return { frames, nextTurnId: Math.max(clockNextTurnId, clock.nextTurnId, maxEmittedNextTurnId), toolStore };
+}
+
+const CHUNK_BYTES = 1024 * 1024;
+
+export async function decode1xFile(path: string, options: Decode1xFileOptions = {}): Promise<Decoded1x> {
+  const records: WireRecord[] = [];
+  const skippedLines: number[] = [];
+  let migrations: readonly WireMigration[] = [];
+  let newerWireVersion = false;
+  let sawMetadata = false;
+  let lineNo = 0;
+  let byteOffset = 0;
+
+  const handle = await open(path, 'r');
+  try {
+    let pending: Buffer | undefined;
+    const consume = (lineBytes: Buffer): void => {
+      const startOffset = byteOffset;
+      byteOffset += lineBytes.length + 1;
+      lineNo += 1;
+      const line = lineBytes.toString('utf8').replace(/\r$/, '');
+      if (line.length === 0) return;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(line);
+        if (!isWireRecord(parsed)) throw new SyntaxError('Malformed wire record');
+      } catch {
+        skippedLines.push(lineNo);
+        options.onCorruptLine?.(lineNo);
+        return;
+      }
+      if (!sawMetadata) {
+        sawMetadata = true;
+        if (parsed.type === 'metadata') {
+          assertWireRecordsReaderVersion([parsed]);
+          if (!isWireMetadataRecord(parsed)) throw new Error('Agent wire metadata is malformed');
+          newerWireVersion = isNewerWireVersion(parsed.protocol_version);
+          if (!newerWireVersion) migrations = resolveWireMigrations(parsed.protocol_version);
+          options.onRecord?.(parsed, lineNo, startOffset);
+          records.push(parsed);
+          return;
+        }
+        migrations = [migrateV1_4ToV1_5];
+      }
+      const migrated = newerWireVersion ? parsed : migrateWireRecord(parsed, migrations);
+      options.onRecord?.(parsed, lineNo, startOffset);
+      records.push(fromPersistentWireRecord(migrated));
+    };
+
+    const stream = handle.createReadStream({ highWaterMark: CHUNK_BYTES }) as AsyncIterable<Buffer>;
+    for await (const chunk of stream) {
+      const data = pending === undefined ? chunk : Buffer.concat([pending, chunk]);
+      let start = 0;
+      for (let end = data.indexOf(0x0a, start); end !== -1; end = data.indexOf(0x0a, start)) {
+        consume(data.subarray(start, end));
+        start = end + 1;
+      }
+      pending = start === 0 ? data : data.subarray(start);
+    }
+    if (pending !== undefined && pending.length > 0) consume(pending);
+  } finally {
+    await handle.close();
+  }
+
+  const decoded = decode1xRecords(records);
+  const warnings = skippedLines.length > 0
+    ? [`Skipped ${skippedLines.length} corrupt record(s) while replaying session history (lines ${skippedLines.join(', ')}).`]
+    : undefined;
+  const extras = {
+    ...(skippedLines.length > 0 ? { skippedLines } : {}),
+    ...(warnings === undefined ? {} : { warnings }),
+  };
+  if (options.turnLimit === undefined) return { ...decoded, ...extras };
+
+  const userTurnIndices = decoded.frames.flatMap((frame, index) => {
+    if (frame.event.type !== 'message.appended') return [];
+    const message = (frame.event as Extract<LoopEmitted, { type: 'message.appended' }>).message;
+    if (message?.role !== 'user') return [];
+    const origin = message.attributes?.origin as { kind?: string } | undefined;
+    return origin?.kind === 'user' ? [index] : [];
+  });
+  const limit = options.turnLimit;
+  const cut = limit <= 0
+    ? decoded.frames.length
+    : userTurnIndices.length > limit
+      ? userTurnIndices[userTurnIndices.length - limit]!
+      : 0;
+  const sliced = decoded.frames.slice(cut);
+  const windowNextTurnId = sliced.reduce((max, frame) => {
+    const event = frame.event as { turnId?: number; startingTurnId?: number };
+    const ids = [event.turnId, event.startingTurnId].filter((id): id is number => typeof id === 'number');
+    return ids.length === 0 ? max : Math.max(max, ...ids.map((id) => id + 1));
+  }, 0);
+  return { frames: sliced, nextTurnId: windowNextTurnId, toolStore: decoded.toolStore, ...extras };
+}

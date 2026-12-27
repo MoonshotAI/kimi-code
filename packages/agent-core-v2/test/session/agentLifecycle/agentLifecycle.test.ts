@@ -49,7 +49,7 @@ import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/envi
 import { AgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBindingService';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
-import { contextFromHistoryEntry } from '#/agent/loop/history';
+import { contextFromHistoryEntry } from '#/wire/v1x/messageCodec';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { AgentMcpService } from '#/features/mcp/agent/mcpService';
 import { IAgentMediaToolsRegistrar } from '#/agent/media/mediaTools';

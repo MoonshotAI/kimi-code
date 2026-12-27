@@ -878,7 +878,7 @@ export async function buildWireManifest(): Promise<string> {
     WIRE_PROTOCOL_VERSION: string;
   };
 
-  const { UNDO_PROTOCOL_EVENTS } = await import('#/agent/undo/turnUndo');
+  const { UNDO_PROTOCOL_EVENTS } = await import('#/agent/undo/legacyUndoCheckpoints');
   for (const cls of UNDO_PROTOCOL_EVENTS) {
     registerEvent2Class(cls);
   }
