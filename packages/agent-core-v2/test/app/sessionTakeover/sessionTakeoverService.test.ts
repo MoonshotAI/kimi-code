@@ -622,10 +622,11 @@ describe('SessionTakeoverService', () => {
   ] as const)('checks an acceptance between the final poll and the deadline when the handoff is %s', async (condition, status) => {
     vi.useFakeTimers();
     const home = tempHome();
+    const finishFlush = deferred();
     const finishClose = deferred();
     const abort = new AbortController();
     const spec: FakeSessionSpec = {
-      wireFlush: () => new Promise<void>((resolve) => setTimeout(resolve, condition === 'expired' ? 900 : 1400)),
+      wireFlush: () => finishFlush.promise,
     };
     const owner = createInstance(home, 'kimi_code_cli', new Map([[SID, makeLiveWithLockRef(SID, spec, home)]]));
     const requester = createInstance(home, 'kimi_code_desktop', new Map());
@@ -639,7 +640,10 @@ describe('SessionTakeoverService', () => {
       program === 'ps' ? 'S 01:00' : originalExecFileSync(program, args, options)) as typeof execFileSync);
     try {
       const pending = requester.service.takeover(SID, { signal: abort.signal });
-      await vi.advanceTimersByTimeAsync(11_950);
+      const reserveAt = condition === 'expired' ? 1900 : 2400;
+      await vi.advanceTimersByTimeAsync(reserveAt);
+      finishFlush.resolve();
+      await vi.advanceTimersByTimeAsync(11_950 - reserveAt);
       expect(owner.locks.held(SID)).toBe(true);
       if (condition === 'late') vi.setSystemTime(Date.now() + 100);
       finishClose.resolve();
@@ -660,13 +664,12 @@ describe('SessionTakeoverService', () => {
       await vi.advanceTimersByTimeAsync(50);
       await expect(pending).resolves.toEqual({ status, sessionId: SID });
       expect(mailboxFiles(home)).toEqual([]);
-      expect(requester.locks.held(SID)).toBe(status === 'accepted');
-      if (condition === 'replaced') expect(existsSync(handoffFilePath(home))).toBe(true);
-      if (status === 'accepted') {
-        expect(owner.locks.peekHolder(SID)?.clientIdentity).toBe('kimi_code_desktop');
-        expect(owner.locks.tryHold(SID)).toBe(false);
-        expect(existsSync(handoffFilePath(home))).toBe(false);
-      }
+      const accepted = status === 'accepted';
+      const holder = accepted ? 'kimi_code_desktop' : condition === 'occupied' ? 'kimi_code_cli' : undefined;
+      expect(requester.locks.held(SID)).toBe(accepted);
+      expect(owner.locks.peekHolder(SID)?.clientIdentity).toBe(holder);
+      expect(existsSync(handoffFilePath(home))).toBe(!accepted);
+      expect(owner.locks.tryHold(SID)).toBe(!accepted);
     } finally {
       vi.mocked(execFileSync).mockImplementation(originalExecFileSync);
     }
