@@ -405,6 +405,14 @@ describe('project permissions through the real policy chain', () => {
       expect(await decide(call('SendMessage', { to: 'coordinator' }))).toBe('allowed');
     });
 
+    it('without one tool only that tool is refused, beside its group', async () => {
+      allow({ offTools: ['WebSearch', 'Skill'] });
+      const decide = chainOf(agentId);
+      expect(await decide(call('WebSearch', { query: 'x' }))).toContain('does not allow the tool WebSearch');
+      expect(await decide(call('Skill', { skill: 'x' }))).toContain('does not allow the tool Skill');
+      expect(await decide(call('FetchURL', { url: 'https://example.com' }))).toBe('allowed');
+    });
+
     it('without editing it still writes notes, but not the settings of the project', async () => {
       allow({ off: ['edit'] });
       const decide = chainOf(agentId);

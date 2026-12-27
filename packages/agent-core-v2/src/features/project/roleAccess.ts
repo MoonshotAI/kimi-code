@@ -3,25 +3,9 @@ import type { McpToolOrigin } from '#/mcpCore/tool-naming';
 import { isMcpToolName } from '#/tool/toolContract';
 
 import type { ProjectRoleAccess, ProjectToolGroup, RoleLimits } from './projectTypes';
-import { PROJECT_TOOL_GROUPS } from './roleFields';
+import { GROUP_OF_TOOL, PROJECT_TOOL_GROUPS } from './roleFields';
 
-export const BUILT_IN_BROWSER_TOOL = 'mcp__desktop_browser__run';
-
-const GROUP_OF_TOOL: ReadonlyMap<string, ProjectToolGroup> = new Map([
-  ['Read', 'read'],
-  ['Grep', 'read'],
-  ['Glob', 'read'],
-  ['ReadMediaFile', 'read'],
-  ['Write', 'edit'],
-  ['Edit', 'edit'],
-  ['NotebookEdit', 'edit'],
-  ['Bash', 'commands'],
-  [BUILT_IN_BROWSER_TOOL, 'browser'],
-  ['WebSearch', 'web'],
-  ['FetchURL', 'web'],
-  ['Agent', 'helpers'],
-  ['AgentSwarm', 'helpers'],
-]);
+export { BUILT_IN_BROWSER_TOOL } from './roleFields';
 
 const GROUP_TEXT: Readonly<Record<ProjectToolGroup, string>> = {
   read: 'read files',
@@ -51,6 +35,9 @@ export function noChangesRefusal(roleName: string | undefined): string {
 
 /** Says why the role does not allow a call; undefined when it does. */
 export function refusedByRole({ access, tools }: RoleLimits, called: CalledTool): string | undefined {
+  if (access?.offTools?.includes(called.name) === true) {
+    return `The role of this thread does not allow the tool ${called.name}.`;
+  }
   const group = GROUP_OF_TOOL.get(called.name);
   const isMcp = group === undefined && isMcpToolName(called.name);
   if (group === undefined && !isMcp) return undefined;
@@ -73,9 +60,13 @@ export function describeRoleLimits(access: ProjectRoleAccess | undefined): reado
     choice === 'all' ? `${name}: all tools` : choice === 'none' || choice.length === 0 ? `${name}: none` : `${name}: only ${choice.join(', ')}`,
   );
   const off = PROJECT_TOOL_GROUPS.filter((group) => access.off.includes(group)).map((group) => GROUP_TEXT[group]);
+  const offTools = access.offTools ?? [];
   const limitsServers = !access.newServers || listed.some((line) => !line.endsWith(': all tools'));
   return [
     ...(off.length === 0 ? [] : [`Your role does not allow you to ${off.join(', ')}. Your helper agents may not do it either.`]),
+    ...(offTools.length === 0
+      ? []
+      : [`Your role does not allow the tools ${offTools.join(', ')}. Your helper agents may not use them either.`]),
     ...(limitsServers
       ? [`MCP servers your role allows: ${[...listed, `any other server: ${access.newServers ? 'all tools' : 'none'}`].join('; ')}.`]
       : []),

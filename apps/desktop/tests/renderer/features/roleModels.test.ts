@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { AppModel, AppThreadModelSwitch } from '../../../src/renderer/core/api';
 import type { ChatTurn } from '../../../src/renderer/core/client/types';
 import { switchesByTurn } from '../../../src/renderer/features/projects/modelSwitches';
-import { accessKey, withServer, withTool } from '../../../src/renderer/features/projects/roleAccess';
-import { modelChangeLines, readRoleAccess, readRoleModels } from '../../../src/renderer/features/projects/roleChanges';
+import { accessKey, isReadOnlyAccess, ROLE_TOOLS, withRoleTool, withServer, withTool } from '../../../src/renderer/features/projects/roleAccess';
+import { modelChangeLines, readRoleAccess, readRoleModels, toolChangeLines } from '../../../src/renderer/features/projects/roleChanges';
 import { firstOf, newRoleModel, projectModelChoice, thinkingLevels } from '../../../src/renderer/features/projects/roleModels';
 import { quotaEnd } from '../../../src/renderer/features/projects/useModelAvailability';
 
@@ -53,6 +53,9 @@ describe('role models', () => {
     expect(readRoleAccess('off: edit, web\ngithub: all\nold: \nmy_server: read_page, list_pages\nnew servers: none')).toEqual({
       off: ['edit', 'web'], servers: { github: 'all', old: [], my_server: ['read_page', 'list_pages'] }, newServers: false,
     });
+    expect(readRoleAccess('off: edit\noff tools: WebSearch, Teleport\nnew servers: all')).toEqual({
+      off: ['edit'], offTools: ['WebSearch', 'Teleport'], servers: {}, newServers: true,
+    });
   });
 });
 
@@ -66,6 +69,31 @@ describe('role access', () => {
   it('turns new servers off only with the first limit', () => {
     const limited = { off: [], servers: { a: 'none' as const }, newServers: true };
     expect(withServer(limited, 'b', 'none', ['a', 'b'], false).newServers).toBe(true);
+  });
+
+  const everything = { off: [], servers: {}, newServers: true };
+  const named = (name: string) => ROLE_TOOLS.find((tool) => tool.name === name)!;
+
+  it('turns single tools off, and stores a group once all its tools are off', () => {
+    const noSearch = withRoleTool(everything, named('WebSearch'), false);
+    expect(noSearch).toEqual({ off: [], offTools: ['WebSearch'], servers: {}, newServers: true });
+    const readOnly = ['Write', 'Edit', 'Bash'].reduce((access, name) => withRoleTool(access, named(name), false), noSearch);
+    expect(readOnly).toEqual({ off: ['edit', 'commands'], offTools: ['WebSearch'], servers: {}, newServers: true });
+    expect(isReadOnlyAccess(readOnly)).toBe(true);
+    expect(withRoleTool({ off: ['edit'], servers: {}, newServers: true }, named('Write'), true)).toEqual({
+      off: [], offTools: ['Edit'], servers: {}, newServers: true,
+    });
+  });
+
+  it('records each tool that changed by its name', () => {
+    const t = (key: string) => key;
+    const lines = toolChangeLines(t, { off: ['edit'], servers: {}, newServers: true }, { off: [], offTools: ['Edit', 'Bash', 'Teleport'], servers: {}, newServers: true });
+    expect(lines).toEqual([
+      { key: 'projects.activity.roleTool.on', name: 'Write' },
+      { key: 'projects.activity.roleTool.off', name: 'Bash' },
+      { key: 'projects.activity.roleTool.off', name: 'Teleport' },
+    ]);
+    expect(accessKey({ off: [], offTools: ['Write', 'Edit'], servers: {}, newServers: true })).toBe(accessKey({ off: ['edit'], servers: {}, newServers: true }));
   });
 
   it('counts servers that say what new servers do anyway as no difference', () => {

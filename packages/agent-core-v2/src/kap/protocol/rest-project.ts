@@ -140,6 +140,10 @@ export type ProjectToolGroup = z.infer<typeof projectToolGroupSchema>;
 
 export const projectRoleAccessSchema = z.object({
   off: z.array(projectToolGroupSchema),
+  off_tools: z
+    .array(z.string().min(1))
+    .optional()
+    .describe('Single built-in tools that are off, by tool name, besides the groups in off. Absent when there are none.'),
   servers: z
     .record(z.string(), z.union([z.enum(['all', 'none']), z.array(z.string())]))
     .describe('By MCP server name; a list names the allowed tools.'),

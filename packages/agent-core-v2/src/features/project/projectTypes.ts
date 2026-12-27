@@ -174,6 +174,8 @@ export type ProjectToolGroup = 'read' | 'edit' | 'commands' | 'browser' | 'web' 
 /** What the threads of a role may use. A server that is not named follows `newServers`. */
 export interface ProjectRoleAccess {
   readonly off: readonly ProjectToolGroup[];
+  /** Single tools that are off, by name, besides the groups in `off`; absent when there are none. */
+  readonly offTools?: readonly string[];
   /** By the name of the MCP server; a list names the tools that are allowed. */
   readonly servers: Readonly<Record<string, 'all' | 'none' | readonly string[]>>;
   readonly newServers: boolean;

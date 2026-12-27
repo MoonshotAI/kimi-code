@@ -3094,6 +3094,7 @@ export type AppProjectToolGroup = 'read' | 'edit' | 'commands' | 'browser' | 'we
 
 export interface AppProjectRoleAccess {
   off: AppProjectToolGroup[];
+  offTools?: string[];
   servers: Record<string, 'all' | 'none' | string[]>;
   newServers: boolean;
 }
