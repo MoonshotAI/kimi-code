@@ -292,6 +292,7 @@ const SEARCH_RESULT_TITLE = '.sd-title';
 const COMPACT_COMMAND = '/compact';
 const COMPACTED = /^Context compacted/;
 const COMPACTING = 'Compacting context…';
+const COMPACTION_SCHEDULED = 'Will compact context after this turn';
 const COMPACTION_FAILED = 'Context compaction failed';
 const RELOAD_COMMAND = '/reload';
 const RELOAD_LABEL = 'reload';
@@ -2445,24 +2446,34 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   }
 
   async switchModel(name: string): Promise<void> {
-    const shown = await this.shownModel('switchModel()');
+    await this.pickModel('switchModel()', name, await this.shownModel('switchModel()'));
+  }
+
+  async switchModelDuringTurn(name: string): Promise<void> {
+    const verb = 'switchModelDuringTurn()';
+    await this.assertTurnRunning(verb);
+    await this.pickModel(verb, name, await this.wait('the model button to show the current model', () => this.modelName()));
+    if (await this.idle()) throw new Error(`${verb} needs a running turn, but it ended before the model changed.\n${await this.describe()}`);
+  }
+
+  private async pickModel(verb: string, name: string, shown: string): Promise<void> {
     if (shown === name || shown.startsWith(`${name}${MODEL_SUFFIX}`)) {
-      throw new Error(`switchModel() asked for ${JSON.stringify(name)}, but that is already the model.\n${await this.describe()}`);
+      throw new Error(`${verb} asked for ${JSON.stringify(name)}, but that is already the model.\n${await this.describe()}`);
     }
-    const menu = await this.openModelMenu('switchModel()');
+    const menu = await this.openModelMenu(verb);
     const choice = menu.getByRole('menuitemradio', { name, exact: true });
     if ((await choice.count()) === 0) {
       const offered = (await menu.getByRole('menuitemradio').allTextContents()).map(squashed);
       const tried = await this.showModelOfAnotherProvider(menu, choice);
       if ((await choice.count()) === 0) {
-        await this.closeModelMenu('switchModel()', this.thinkingRow(menu));
+        await this.closeModelMenu(verb, this.thinkingRow(menu));
         const elsewhere = tried.length === 0 ? '' : `, and none of the other providers (${JSON.stringify(tried)}) lists it`;
-        throw new Error(`switchModel() asked for ${JSON.stringify(name)}, but the model menu offers only ${JSON.stringify(offered)}${elsewhere}.\n${await this.describe()}`);
+        throw new Error(`${verb} asked for ${JSON.stringify(name)}, but the model menu offers only ${JSON.stringify(offered)}${elsewhere}.\n${await this.describe()}`);
       }
     }
-    await this.press('switchModel()', name, choice);
+    await this.press(verb, name, choice);
     await this.wait(`the model menu to mark ${name} as chosen`, async () => ((await choice.getAttribute('aria-checked')) === 'true' ? true : undefined));
-    await this.closeModelMenu('switchModel()', choice);
+    await this.closeModelMenu(verb, choice);
     await this.wait(`the model button to show ${name}`, async () => {
       const now = await this.modelName();
       return now === name || now?.startsWith(`${name}${MODEL_SUFFIX}`) === true ? true : undefined;
@@ -3056,6 +3067,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (await this.questionShown()) return false;
     if (await this.interruptButton().isVisible()) return false;
     if (await this.queueShown()) return false;
+    if (await this.scheduledCompaction().isVisible()) return false;
     if (await this.turnAwaitsWorktree()) return false;
     return this.composer().isVisible();
   }
@@ -3089,6 +3101,36 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (outcome !== 'running') throw new Error(`startCompaction() found the compaction already ${outcome}; hold the reply of the compaction lane so it is still running.\n${await this.describe()}`);
   }
 
+  private scheduledCompaction(): Locator {
+    return this.page.getByRole('status').filter({ hasText: COMPACTION_SCHEDULED });
+  }
+
+  async compactDuringTurn(instruction?: string): Promise<void> {
+    const verb = 'compactDuringTurn()';
+    await this.assertTurnRunning(verb);
+    await this.assertEmptyInput(verb);
+    const scheduled = this.scheduledCompaction();
+    if (await scheduled.isVisible()) throw new Error(`${verb} found a compaction scheduled already.\n${await this.describe()}`);
+    if (await this.page.getByRole('status').filter({ hasText: COMPACTING }).isVisible()) {
+      throw new Error(`${verb} cannot schedule a compaction while a compaction is running.\n${await this.describe()}`);
+    }
+    await this.typeCompact(verb, instruction);
+    if ((await this.settle(`the conversation to show ${JSON.stringify(COMPACTION_SCHEDULED)}`, () => scheduled.isVisible())) === 'over') {
+      throw new Error(`${verb} did not see the compaction scheduled before the turn ended.\n${await this.describe()}`);
+    }
+    const shown = squashed((await scheduled.textContent({ timeout: TIMEOUTS.wait })) ?? '');
+    const wanted = instruction === undefined ? COMPACTION_SCHEDULED : `${COMPACTION_SCHEDULED} · ${instruction}`;
+    if (shown !== wanted) throw new Error(`${verb} wanted the conversation to show ${JSON.stringify(wanted)}, but it shows ${JSON.stringify(shown)}.\n${await this.describe()}`);
+  }
+
+  private async typeCompact(verb: string, instruction?: string): Promise<void> {
+    await this.press(verb, 'the message input', this.composer());
+    await this.page.keyboard.type(COMPACT_COMMAND);
+    await this.page.keyboard.press('Enter');
+    if (instruction !== undefined) await this.page.keyboard.type(instruction);
+    await this.page.keyboard.press('Enter');
+  }
+
   private async submitCompact(verb: string, instruction?: string): Promise<{ readonly ended: () => Promise<'failed' | 'compacted' | undefined> }> {
     if (!(await this.idle())) {
       throw new Error(`${verb} needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
@@ -3097,11 +3139,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const before = await compacted.count();
     const failed = this.conversation().getByText(COMPACTION_FAILED);
     const failedBefore = await failed.count();
-    await this.press(verb, 'the message input', this.composer());
-    await this.page.keyboard.type(COMPACT_COMMAND);
-    await this.page.keyboard.press('Enter');
-    if (instruction !== undefined) await this.page.keyboard.type(instruction);
-    await this.page.keyboard.press('Enter');
+    await this.typeCompact(verb, instruction);
     return {
       ended: async () => {
         if ((await failed.count()) > failedBefore) return 'failed';
@@ -3470,8 +3508,17 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (!(await this.idle())) {
       throw new Error(`btw() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
     }
-    await this.assertEmptyInput('btw()');
-    await this.press('btw()', 'the message input', this.composer());
+    await this.askSideQuestion('btw()', question, reply);
+  }
+
+  async btwDuringTurn(question: string, reply: string): Promise<void> {
+    await this.assertTurnRunning('btwDuringTurn()');
+    await this.askSideQuestion('btwDuringTurn()', question, reply);
+  }
+
+  private async askSideQuestion(verb: string, question: string, reply: string): Promise<void> {
+    await this.assertEmptyInput(verb);
+    await this.press(verb, 'the message input', this.composer());
     await this.page.keyboard.type(`${BTW_COMMAND} ${question}`);
     const send = this.page.getByRole('button', { name: SEND, exact: true, disabled: false });
     await this.wait('the Send button to become enabled', async () => (await send.isVisible()) || undefined);
@@ -3496,9 +3543,9 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       return settled ? ('over' as const) : undefined;
     });
     const shown = await this.cardLines(panel);
-    await this.closeSideChat(panel, tab);
+    await this.closeSideChat(verb, panel, tab);
     if (outcome === 'over') {
-      throw new Error(`btw() asked ${JSON.stringify(question)}, but the side chat ended without ${JSON.stringify(reply)}. The side chat showed:\n${shown}\n${await this.describe()}`);
+      throw new Error(`${verb} asked ${JSON.stringify(question)}, but the side chat ended without ${JSON.stringify(reply)}. The side chat showed:\n${shown}\n${await this.describe()}`);
     }
   }
 
@@ -5334,15 +5381,15 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     return tab.locator('xpath=ancestor::*').filter({ has: closeTab }).last().getByRole('button', { name: CLOSE_TAB, exact: true });
   }
 
-  private async closeSideChat(panel: Locator, tab: Locator): Promise<void> {
-    await this.press('btw()', CLOSE_TAB, this.panelTabClose(tab));
+  private async closeSideChat(verb: string, panel: Locator, tab: Locator): Promise<void> {
+    await this.press(verb, CLOSE_TAB, this.panelTabClose(tab));
     const confirm = this.page.getByRole('dialog', { name: CLOSE_SIDE_CHAT_DIALOG, exact: true }).getByRole('button', { name: CLOSE_SIDE_CHAT, exact: true });
     const sideChats = panel.getByRole('tab', { name: SIDE_CHAT });
     const closed = await this.wait('the side chat to ask before closing, or to close', async () => {
       if ((await sideChats.count()) === 0) return true;
       return (await confirm.isVisible()) ? false : undefined;
     });
-    if (!closed) await this.press('btw()', CLOSE_SIDE_CHAT, confirm);
+    if (!closed) await this.press(verb, CLOSE_SIDE_CHAT, confirm);
     await this.wait('the side chat to close and leave one message input', async () =>
       (await sideChats.count()) === 0 && (await this.page.getByRole('combobox', { name: 'Message input' }).count()) === 1 ? true : undefined,
     );

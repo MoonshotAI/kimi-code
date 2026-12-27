@@ -35,6 +35,8 @@ const ONLY_IN_A_SHELL = "Only the terminal UI runs inside the user's own shell, 
 const NO_REASON_OVER_ACP = 'ACP permission options carry only an option id, so an editor cannot send a reason with a rejection.';
 const NO_QUEUE_OVER_ACP =
   'ACP has no way to leave a message for the next turn: a second session/prompt is refused while a turn runs (-32600, another turn is already in progress), and _session/steering puts the message into the running turn.';
+const NO_SCHEDULED_COMPACTION_OVER_ACP =
+  'ACP shows no scheduled compaction: /compact is a prompt of its own there, and packages/acp-server/test/compaction-notices.test.ts covers one sent while a turn runs.';
 const INPUT_IN_THE_EDITOR = "An editor writes prompts in its own input and keeps its own prompt history; the agent behind ACP never sees the user's input.";
 const NO_UNDO_OVER_ACP = '/undo over ACP takes a message out of the conversation, but cannot remove it from the editor or put its text back into the input box.';
 const NO_STOP_MARK_OVER_ACP =
@@ -424,6 +426,7 @@ export const VERBS = {
   addWorkspace: { on: ['web'], absentBecause: PROJECTS_ON_THE_WEB, checksInterface: false },
   compact: { on: SURFACES, checksInterface: false },
   startCompaction: { on: ['tui', 'desktop', 'web'], absentBecause: NO_QUEUE_OVER_ACP, checksInterface: false },
+  compactDuringTurn: { on: ['tui', 'desktop', 'web'], absentBecause: NO_SCHEDULED_COMPACTION_OVER_ACP, checksInterface: false },
   resize: { on: ['tui', 'web'], absentBecause: NO_WINDOW_TO_RESIZE, checksInterface: false },
   reloadPage: { on: ['web'], absentBecause: NO_PAGE_TO_RELOAD, checksInterface: false },
   expectTranscript: { on: SURFACES, checksInterface: true },
@@ -440,6 +443,7 @@ export const VERBS = {
   init: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_INITS, checksInterface: false },
   useSkill: { on: SURFACES, checksInterface: false },
   switchModel: { on: SURFACES, checksInterface: false },
+  switchModelDuringTurn: { on: SURFACES, checksInterface: false },
   switchModelForSession: { on: ['tui'], absentBecause: 'Only the terminal UI has a separate key (Alt+S) that switches the model without saving it as the default.', checksInterface: true },
   editGlobalInstructions: {
     on: ['desktop', 'web'],
@@ -477,6 +481,7 @@ export const VERBS = {
   setPlanMode: { on: SURFACES, checksInterface: false },
   expectModes: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_LISTS_MODES, checksInterface: true },
   btw: { on: ['tui', 'desktop', 'web'], absentBecause: NO_SIDE_QUESTION_OVER_ACP, checksInterface: false },
+  btwDuringTurn: { on: ['tui', 'desktop', 'web'], absentBecause: NO_SIDE_QUESTION_OVER_ACP, checksInterface: false },
   startGoal: { on: ['tui', 'desktop', 'web'], absentBecause: NO_GOAL_OVER_ACP, checksInterface: false },
   controlGoal: { on: ['tui', 'desktop', 'web'], absentBecause: NO_GOAL_OVER_ACP, checksInterface: false },
   expectGoal: { on: ['tui', 'desktop', 'web'], absentBecause: NO_GOAL_OVER_ACP, checksInterface: true },
@@ -1008,6 +1013,7 @@ interface VerbSignatures {
   addWorkspace(): Promise<void>;
   compact(instruction?: string): Promise<void>;
   startCompaction(): Promise<void>;
+  compactDuringTurn(instruction?: string): Promise<void>;
   resize(size: WindowSize): Promise<void>;
   reloadPage(): Promise<void>;
   expectTranscript(text: string, expectedCount?: 0 | 1): Promise<void>;
@@ -1020,6 +1026,7 @@ interface VerbSignatures {
   init(): Promise<void>;
   useSkill(name: string, args?: string): Promise<void>;
   switchModel(name: string): Promise<void>;
+  switchModelDuringTurn(name: string): Promise<void>;
   switchModelForSession(name: string): Promise<void>;
   editGlobalInstructions(previous: string, draft: string, action: 'save' | 'discard'): Promise<void>;
   setSubagentModel(name: string): Promise<void>;
@@ -1049,6 +1056,7 @@ interface VerbSignatures {
   setPlanMode(state: PlanModeState): Promise<void>;
   expectModes(modes: readonly SessionMode[]): Promise<void>;
   btw(question: string, reply: string): Promise<void>;
+  btwDuringTurn(question: string, reply: string): Promise<void>;
   startGoal(objective: string, by?: GoalControl): Promise<void>;
   controlGoal(action: GoalAction, by?: GoalControl): Promise<void>;
   expectGoal(state: GoalState): Promise<void>;

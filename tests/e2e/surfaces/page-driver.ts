@@ -250,6 +250,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().switchModel(name);
   }
 
+  switchModelDuringTurn(name: string): Promise<void> {
+    return this.window().switchModelDuringTurn(name);
+  }
+
   editGlobalInstructions(previous: string, draft: string, action: 'save' | 'discard'): Promise<void> {
     return this.window().editGlobalInstructions(previous, draft, action);
   }
@@ -684,6 +688,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().startCompaction();
   }
 
+  compactDuringTurn(instruction?: string): Promise<void> {
+    return this.window().compactDuringTurn(instruction);
+  }
+
   compact(instruction?: string, reported?: number): Promise<void> {
     return this.window().compact(instruction, reported);
   }
@@ -758,6 +766,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   btw(question: string, reply: string): Promise<void> {
     return this.window().btw(question, reply);
+  }
+
+  btwDuringTurn(question: string, reply: string): Promise<void> {
+    return this.window().btwDuringTurn(question, reply);
   }
 
   startGoal(objective: string, by?: GoalControl): Promise<void> {
