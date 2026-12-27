@@ -751,7 +751,7 @@ describe('watch chokidar mode', () => {
     const rootName = basename(root);
     const trackedTimers: ReturnType<typeof setTimeout>[] = [];
     const clearedTimers = new Set<ReturnType<typeof setTimeout>>();
-    let watcherInstance: ChokidarFSWatcher | undefined;
+    const watchers = new Set<ChokidarFSWatcher>();
     const originalClearTimeout = globalThis.clearTimeout;
     const clearSpy = vi.spyOn(globalThis, 'clearTimeout').mockImplementation(((
       id: Parameters<typeof clearTimeout>[0],
@@ -773,7 +773,7 @@ describe('watch chokidar mode', () => {
       .mockImplementation(function (this: ChokidarFSWatcher, actionType, path, timeout) {
         const result = originalThrottle.call(this, actionType, path, timeout);
         if (typeof path === 'string' && path.includes(rootName)) {
-          watcherInstance = this;
+          watchers.add(this);
           if (result !== false && result.timeoutObject !== undefined) {
             trackedTimers.push(result.timeoutObject);
           }
@@ -808,6 +808,7 @@ describe('watch chokidar mode', () => {
     expect(refStatesBeforeDispose).toEqual(activeAtDispose.map(() => false));
     expect(clearedOnDispose).toBe(activeAtDispose.length);
 
+    const [watcherInstance] = watchers;
     expect(watcherInstance).toBeDefined();
     const timerCountAfterDispose = trackedTimers.length;
     const postDisposeThrottle = (
