@@ -2,11 +2,17 @@
 import { createApp, h, nextTick, shallowRef } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
 import { deferred } from '@moonshot-ai/testkit/fixtures';
+import { DaemonApiError, type KimiWebApi } from '../core/api';
 import { createKimiI18n } from '../i18n';
 import { HistoryStateKey, OpenMarkdownImageKey, type OpenMarkdownImage } from '../core/contracts';
 import { createImageObjectUrl, releaseImageObjectUrl, retainImageObjectUrl } from '../core/lib';
+import { initClientApi, resetClientApi } from '../client/client/api';
+import { createFakeKimiWebApi } from '../client/testing/fakeKimiWebApi';
+import { clearImageBlobCache, useWorkspaceFiles } from '../client/composables/useWorkspaceFiles';
+import { sessionsStore } from '../client/stores/sessions';
 import Markdown from './Markdown.vue';
-import { createHistoryImageCache, HistoryImageCacheKey } from './lib/historyImages';
+import { createHistoryImageCache, HistoryImageCacheKey, tagImageResolver } from './lib/historyImages';
+import { noteRevokedLocalImageBlobUrl } from './lib/localImageUrls';
 
 vi.mock('./lib/markdownWorkers', () => ({ ensureMarkdownWorkers() {} }));
 
@@ -17,6 +23,7 @@ function fixture(
   source = png,
   body = '![One](one.png)\n\n<img src="one.png" alt="Two">',
   customResolve?: (src: string) => Promise<string>,
+  options?: { fromBase64?: boolean },
 ) {
   CSSStyleSheet.prototype.replaceSync = vi.fn();
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
@@ -26,14 +33,16 @@ function fixture(
   const revoke = vi.fn();
   vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL: create, revokeObjectURL: revoke }));
   const decode = vi.fn((data: string) => Uint8Array.from(Buffer.from(data, 'base64')));
-  Object.defineProperty(Uint8Array, 'fromBase64', { configurable: true, value: decode });
+  if (options?.fromBase64 === false) Reflect.deleteProperty(Uint8Array, 'fromBase64');
+  else Object.defineProperty(Uint8Array, 'fromBase64', { configurable: true, value: decode });
   const open = vi.fn<OpenMarkdownImage>();
   const host = document.createElement('div');
   const cache = createHistoryImageCache();
   const visible = shallowRef(true);
   const text = shallowRef(body);
   const resolve = vi.fn(customResolve ?? (async () => source));
-  const app = createApp({ render: () => visible.value ? h(Markdown, { text: text.value, stateKey: 'answer', resolveImage: resolve }) : null });
+  const resolveProp = shallowRef<(src: string) => Promise<string>>(resolve);
+  const app = createApp({ render: () => visible.value ? h(Markdown, { text: text.value, stateKey: 'answer', resolveImage: resolveProp.value }) : null });
   app.use(createKimiI18n({ locale: 'en' }));
   app.provide(HistoryStateKey, new Map());
   app.provide(HistoryImageCacheKey, cache);
@@ -44,7 +53,7 @@ function fixture(
     app.unmount();
   };
   const image = (name: string) => host.querySelector<HTMLImageElement>(`img[alt="${name}"]`);
-  return { host, text, visible, open, resolve, create, revoke, image, decode, cache };
+  return { host, text, visible, open, resolve, resolveProp, create, revoke, image, decode, cache };
 }
 
 const original = Object.getOwnPropertyDescriptor(Uint8Array, 'fromBase64');
@@ -52,8 +61,13 @@ let unmount: (() => void) | undefined;
 afterEach(() => {
   unmount?.();
   unmount = undefined;
+  clearImageBlobCache();
+  resetClientApi();
+  sessionsStore().setSessions([]);
+  sessionsStore().setActiveSessionId(undefined);
   if (original) Object.defineProperty(Uint8Array, 'fromBase64', original);
   else Reflect.deleteProperty(Uint8Array, 'fromBase64');
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -282,4 +296,206 @@ it('does not resurrect a grown turn blob URL into a cleared history cache on unm
   expect(revoke).toHaveBeenCalledExactlyOnceWith(src);
   visible.value = true;
   await vi.waitFor(() => expect(resolve).toHaveBeenCalledTimes(2));
+});
+
+it('keeps all concurrently streamed >64 MiB images alive across LRU eviction during async handoff', async () => {
+  const downloadResolvers = new Map<string, (blob: Blob) => void>();
+  const apiMock = {
+    readFile: vi.fn().mockRejectedValue(new DaemonApiError({ code: 41302, msg: 'too large', requestId: 'r1' })),
+    downloadSessionFile: vi.fn((_sid: string, path: string) => new Promise<Blob>((resolve) => {
+      downloadResolvers.set(path, resolve);
+    })),
+  };
+  initClientApi(createFakeKimiWebApi(apiMock as unknown as KimiWebApi));
+  sessionsStore().setSessions([{ id: 's-concurrent', cwd: '/repo' } as never]);
+  sessionsStore().setActiveSessionId('s-concurrent');
+  const { resolveImageUrl } = useWorkspaceFiles();
+
+  const { image, visible, revoke, cache } = fixture(
+    '',
+    '![A](a.png)\n\n![B](b.png)\n\n![C](c.png)',
+    (src) => resolveImageUrl(src),
+  );
+  await vi.waitFor(() => expect(downloadResolvers.size).toBe(3));
+
+  const makeBigBlob = () => ({ size: 30 * 1024 * 1024, type: 'image/png' } as Blob);
+  downloadResolvers.get('a.png')!(makeBigBlob());
+  downloadResolvers.get('b.png')!(makeBigBlob());
+  downloadResolvers.get('c.png')!(makeBigBlob());
+
+  await vi.waitFor(() => {
+    expect(image('A')?.src.startsWith('blob:')).toBe(true);
+    expect(image('B')?.src.startsWith('blob:')).toBe(true);
+    expect(image('C')?.src.startsWith('blob:')).toBe(true);
+  });
+  const urlA = image('A')!.src;
+  const urlB = image('B')!.src;
+  const urlC = image('C')!.src;
+
+  clearImageBlobCache();
+  const probeA = retainImageObjectUrl(urlA);
+  expect(probeA).toBeTypeOf('function');
+  probeA!();
+  expect(revoke).not.toHaveBeenCalledWith(urlA);
+  expect(revoke).not.toHaveBeenCalledWith(urlB);
+  expect(revoke).not.toHaveBeenCalledWith(urlC);
+
+  visible.value = false;
+  await nextTick();
+  cache.dispose();
+  expect(revoke).toHaveBeenCalledWith(urlA);
+  expect(revoke).toHaveBeenCalledWith(urlB);
+  expect(revoke).toHaveBeenCalledWith(urlC);
+});
+
+it('retries a revoked blob URL without rendering it or consuming error-recovery retries', async () => {
+  let attempt = 0;
+  let deadUrl = '';
+  let liveUrl = '';
+  let recoveredUrl = '';
+  const { image, resolve } = fixture('', '![Shot](shot.png)', async () => {
+    attempt += 1;
+    if (attempt === 1) {
+      deadUrl = createImageObjectUrl(new Blob(['dead'], { type: 'image/png' }), () => noteRevokedLocalImageBlobUrl(deadUrl));
+      releaseImageObjectUrl(deadUrl);
+      return deadUrl;
+    }
+    if (attempt === 2) {
+      liveUrl = createImageObjectUrl(new Blob(['live'], { type: 'image/png' }));
+      return liveUrl;
+    }
+    recoveredUrl = createImageObjectUrl(new Blob(['recovered'], { type: 'image/png' }));
+    return recoveredUrl;
+  });
+
+  await vi.waitFor(() => expect(image('Shot')?.src).toBe(liveUrl));
+  expect(image('Shot')?.src).not.toBe(deadUrl);
+  expect(resolve).toHaveBeenCalledTimes(2);
+
+  image('Shot')!.dispatchEvent(new Event('error'));
+  await vi.waitFor(() => expect(image('Shot')?.src).toBe(recoveredUrl));
+  expect(resolve).toHaveBeenCalledTimes(3);
+  releaseImageObjectUrl(liveUrl);
+  releaseImageObjectUrl(recoveredUrl);
+});
+
+it('invalidates the workspace blob cache when recovering a broken streamed image', async () => {
+  let downloads = 0;
+  const apiMock = {
+    readFile: vi.fn().mockRejectedValue(new DaemonApiError({ code: 41302, msg: 'too large', requestId: 'r1' })),
+    downloadSessionFile: vi.fn(async () => new Blob([`v${++downloads}`], { type: 'image/png' })),
+  };
+  initClientApi(createFakeKimiWebApi(apiMock as unknown as KimiWebApi));
+  sessionsStore().setSessions([{ id: 's-recover', cwd: '/repo' } as never]);
+  sessionsStore().setActiveSessionId('s-recover');
+  const { resolveImageUrl } = useWorkspaceFiles();
+
+  const { image, revoke } = fixture('', '![Streamed](streamed.png)', (src) => resolveImageUrl(src));
+  await vi.waitFor(() => expect(image('Streamed')?.src.startsWith('blob:')).toBe(true));
+  const firstSrc = image('Streamed')!.src;
+  expect(apiMock.downloadSessionFile).toHaveBeenCalledTimes(1);
+
+  image('Streamed')!.dispatchEvent(new Event('error'));
+  await vi.waitFor(() => expect(image('Streamed')?.src && image('Streamed')!.src !== firstSrc).toBe(true));
+  expect(apiMock.downloadSessionFile).toHaveBeenCalledTimes(2);
+  expect(revoke).toHaveBeenCalledWith(firstSrc);
+});
+
+it('recovers a broken HTML image once and revokes its blob URL on terminal error', async () => {
+  const { image, resolve, revoke } = fixture(png, '<img src="one.png" alt="HtmlShot">');
+  await vi.waitFor(() => expect(image('HtmlShot')?.src.startsWith('blob:')).toBe(true));
+  const firstSrc = image('HtmlShot')!.src;
+  expect(resolve).toHaveBeenCalledTimes(1);
+
+  image('HtmlShot')!.dispatchEvent(new Event('error'));
+  await vi.waitFor(() => expect(image('HtmlShot')?.src && image('HtmlShot')!.src !== firstSrc).toBe(true));
+  const secondSrc = image('HtmlShot')!.src;
+  expect(resolve).toHaveBeenCalledTimes(2);
+  expect(revoke).toHaveBeenCalledWith(firstSrc);
+
+  image('HtmlShot')!.dispatchEvent(new Event('error'));
+  await vi.waitFor(() => expect(revoke).toHaveBeenCalledWith(secondSrc));
+  expect(resolve).toHaveBeenCalledTimes(2);
+});
+
+it('evicts corrupt large images on terminal error so remounting does not re-decode them', async () => {
+  const { image, visible, resolve, resolveProp, decode, create, revoke } = fixture(png, '![Bad](bad.png)');
+  await vi.waitFor(() => expect(image('Bad')?.src.startsWith('blob:')).toBe(true));
+  const firstSrc = image('Bad')!.src;
+  expect(decode).toHaveBeenCalledTimes(1);
+
+  image('Bad')!.dispatchEvent(new Event('error'));
+  await vi.waitFor(() => expect(image('Bad')?.src && image('Bad')!.src !== firstSrc).toBe(true));
+  const secondSrc = image('Bad')!.src;
+  expect(decode).toHaveBeenCalledTimes(2);
+  expect(revoke).toHaveBeenCalledWith(firstSrc);
+
+  image('Bad')!.dispatchEvent(new Event('error'));
+  await vi.waitFor(() => expect(revoke).toHaveBeenCalledWith(secondSrc));
+  expect(resolve).toHaveBeenCalledTimes(2);
+  expect(decode).toHaveBeenCalledTimes(2);
+
+  visible.value = false;
+  await nextTick();
+  visible.value = true;
+  await nextTick();
+  await Promise.resolve();
+  expect(resolve).toHaveBeenCalledTimes(2);
+  expect(decode).toHaveBeenCalledTimes(2);
+  expect(create).toHaveBeenCalledTimes(2);
+
+  const fixedResolve = vi.fn(async () => png);
+  resolveProp.value = tagImageResolver(fixedResolve, 'fixed-token');
+  await vi.waitFor(() => expect(image('Bad')?.src.startsWith('blob:')).toBe(true));
+  expect(fixedResolve).toHaveBeenCalledTimes(1);
+  expect(decode).toHaveBeenCalledTimes(3);
+});
+
+it('misses history image cache on remount when the resolver token rotates offscreen', async () => {
+  const resolveV1 = vi.fn(async () => png);
+  const resolveV2 = vi.fn(async () => 'data:image/png;base64,Zm9v');
+  const { image, visible, resolveProp, revoke } = fixture(png, '![Shot](shot.png)', tagImageResolver(resolveV1, 'turn-v1'));
+  await vi.waitFor(() => expect(image('Shot')?.src.startsWith('blob:')).toBe(true));
+  const firstSrc = image('Shot')!.src;
+  expect(resolveV1).toHaveBeenCalledTimes(1);
+
+  visible.value = false;
+  await nextTick();
+  expect(revoke).not.toHaveBeenCalled();
+
+  resolveProp.value = tagImageResolver(resolveV2, 'turn-v2');
+  visible.value = true;
+  await vi.waitFor(() => expect(image('Shot')?.src).toBe('data:image/png;base64,Zm9v'));
+  expect(resolveV2).toHaveBeenCalledTimes(1);
+  expect(revoke).toHaveBeenCalledWith(firstSrc);
+});
+
+it('materializes a preview-only image in place once streaming adds it to the message body', async () => {
+  const { text, visible, image, resolve, decode, create, revoke } = fixture(png, '~~~md\n![One](one.png)\n~~~');
+  await vi.waitFor(() => expect(resolve).toHaveBeenCalledTimes(1));
+  expect(decode).not.toHaveBeenCalled();
+  expect(create).not.toHaveBeenCalled();
+
+  text.value = '~~~md\n![One](one.png)\n~~~\n\n![One](one.png)';
+  await vi.waitFor(() => expect(image('One')?.src.startsWith('blob:')).toBe(true));
+  const src = image('One')!.src;
+  expect(resolve).toHaveBeenCalledTimes(1);
+  expect(decode).toHaveBeenCalledTimes(1);
+  expect(create).toHaveBeenCalledTimes(1);
+
+  visible.value = false;
+  await nextTick();
+  expect(revoke).not.toHaveBeenCalled();
+  visible.value = true;
+  await vi.waitFor(() => expect(image('One')?.src).toBe(src));
+  expect(resolve).toHaveBeenCalledTimes(1);
+  expect(decode).toHaveBeenCalledTimes(1);
+  expect(create).toHaveBeenCalledTimes(1);
+});
+
+it('falls back to the original data URL when Uint8Array.fromBase64 is unavailable', async () => {
+  const { image, create, revoke } = fixture(png, '![One](one.png)', undefined, { fromBase64: false });
+  await vi.waitFor(() => expect(image('One')?.src).toBe(png));
+  expect(create).not.toHaveBeenCalled();
+  expect(revoke).not.toHaveBeenCalled();
 });

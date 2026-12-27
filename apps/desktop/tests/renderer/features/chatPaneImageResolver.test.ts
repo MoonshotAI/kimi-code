@@ -52,8 +52,14 @@ vi.mock('../../../src/renderer/client/client', async () => {
 });
 
 import { createKimiI18n } from '../../../src/renderer/i18n';
+import { DaemonApiError, type KimiWebApi } from '../../../src/renderer/core/api';
 import { createImageObjectUrl, releaseImageObjectUrl } from '../../../src/renderer/core/lib';
 import type { ChatTurn, ToolCall } from '../../../src/renderer/core/client/types';
+import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
+import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
+import { clearImageBlobCache, useWorkspaceFiles } from '../../../src/renderer/client/composables/useWorkspaceFiles';
+import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
+import { imageResolverToken } from '../../../src/renderer/markdown/lib/historyImages';
 import ChatPane from '../../../src/renderer/features/chat/ChatPane.vue';
 
 const read = (id: string, path: string): ToolCall => ({ id, name: 'ReadMediaFile', arg: JSON.stringify({ path }), status: 'ok', output: ['done'] });
@@ -92,7 +98,8 @@ beforeEach(() => {
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
   markdownResolvers.length = 0;
   injectedImageCaches.length = 0;
-  resolveImageUrl.mockClear();
+  resolveImageUrl.mockReset();
+  resolveImageUrl.mockImplementation(async (src: string) => `data:image/png;base64,${src}`);
   host = document.createElement('div');
   document.body.append(host);
 });
@@ -100,7 +107,12 @@ beforeEach(() => {
 afterEach(() => {
   app?.unmount();
   app = null;
+  clearImageBlobCache();
+  resetClientApi();
+  sessionsStore().setSessions([]);
+  sessionsStore().setActiveSessionId(undefined);
   host.remove();
+  vi.unstubAllGlobals();
 });
 
 it('keeps the markdown image resolver stable while the streaming turn is re-projected', async () => {
@@ -202,4 +214,111 @@ it('clears cached blob images on session switch and disposes them on unmount', a
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it('rotates the resolver token on tool completion so offscreen turns miss stale history image cache', async () => {
+  const shot = read('t1', '/repo/.tmp/shot.png');
+  const write = (status: ToolCall['status']): ToolCall => ({
+    id: 't2',
+    name: 'Write',
+    arg: JSON.stringify({ path: '/repo/.tmp/shot.png', content: '<svg/>' }),
+    status,
+  });
+  mount(conversation('![shot](/repo/.tmp/shot.png)', [shot, write('running')]));
+  await nextTick();
+  const before = latestResolver();
+  const beforeToken = imageResolverToken(before);
+  expect(beforeToken).toBeDefined();
+
+  turns.value = conversation('![shot](/repo/.tmp/shot.png)', [shot, write('ok')]);
+  await nextTick();
+  const after = latestResolver();
+  const afterToken = imageResolverToken(after);
+
+  expect(afterToken).toBeDefined();
+  expect(afterToken).not.toBe(beforeToken);
+});
+
+it('invalidates cached >10 MiB blobs when Write or Bash completes and when switching or unmounting sessions', async () => {
+  let seq = 0;
+  let version = 0;
+  const revoke = vi.fn();
+  vi.stubGlobal('URL', Object.assign(class extends URL {}, {
+    createObjectURL: () => `blob:stream-${++seq}`,
+    revokeObjectURL: revoke,
+  }));
+  const apiMock = {
+    readFile: vi.fn().mockRejectedValue(new DaemonApiError({ code: 41302, msg: 'too large', requestId: 'r1' })),
+    downloadSessionFile: vi.fn(async () => new Blob([`image-v${++version}`], { type: 'image/png' })),
+  };
+  initClientApi(createFakeKimiWebApi(apiMock as unknown as KimiWebApi));
+  sessionsStore().setSessions([
+    { id: 's1', cwd: '/repo' } as never,
+    { id: 's2', cwd: '/repo' } as never,
+  ]);
+  sessionsStore().setActiveSessionId('s1');
+  const realFiles = useWorkspaceFiles();
+  resolveImageUrl.mockImplementation((src: string) => realFiles.resolveImageUrl(src));
+
+  const shot = read('t1', '/repo/.tmp/chart.png');
+  const bash = (status: ToolCall['status']): ToolCall => ({
+    id: 't2',
+    name: 'Bash',
+    arg: JSON.stringify({ command: 'python make_chart.py' }),
+    status,
+  });
+  const sessionId = ref('s1');
+  turns.value = conversation('![chart](/repo/.tmp/chart.png)', [shot, bash('running')]);
+  app = createApp({
+    render: () => h(ChatPane, { turns: turns.value, sessionId: sessionId.value, cwd: '/repo', windowHistory: true }),
+  });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.mount(host);
+  await nextTick();
+
+  const firstUrl = await latestResolver()('/repo/.tmp/chart.png');
+  expect(firstUrl).toBe('blob:stream-1');
+  expect(await latestResolver()('/repo/.tmp/chart.png')).toBe('blob:stream-1');
+  expect(apiMock.downloadSessionFile).toHaveBeenCalledTimes(1);
+
+  turns.value = conversation('![chart](/repo/.tmp/chart.png)', [shot, bash('ok')]);
+  await nextTick();
+  expect(revoke).toHaveBeenCalledWith(firstUrl);
+
+  const secondUrl = await latestResolver()('/repo/.tmp/chart.png');
+  expect(secondUrl).toBe('blob:stream-2');
+  expect(apiMock.downloadSessionFile).toHaveBeenCalledTimes(2);
+
+  turns.value = [
+    ...turns.value,
+    {
+      id: 'a2',
+      sessionId: 's1',
+      role: 'assistant',
+      no: 2,
+      daemonTurnId: 2,
+      daemonTurnState: 'done',
+      text: '![chart](/repo/.tmp/chart.png)',
+      tools: [{ id: 't3', name: 'Write', arg: JSON.stringify({ path: '/repo/.tmp/chart.png' }), status: 'ok' }],
+      blocks: [{ kind: 'text', text: '![chart](/repo/.tmp/chart.png)' }],
+    } as unknown as ChatTurn,
+  ];
+  await nextTick();
+  expect(revoke).toHaveBeenCalledWith(secondUrl);
+
+  const thirdUrl = await latestResolver()('/repo/.tmp/chart.png');
+  expect(thirdUrl).toBe('blob:stream-3');
+  expect(apiMock.downloadSessionFile).toHaveBeenCalledTimes(3);
+
+  sessionId.value = 's2';
+  sessionsStore().setActiveSessionId('s2');
+  await nextTick();
+  expect(revoke).toHaveBeenCalledWith(thirdUrl);
+
+  const s2Url = await realFiles.resolveImageUrl('.tmp/chart.png');
+  expect(s2Url).toBe('blob:stream-4');
+
+  app.unmount();
+  app = null;
+  expect(revoke).toHaveBeenCalledWith(s2Url);
 });

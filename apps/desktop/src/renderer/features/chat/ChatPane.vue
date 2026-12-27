@@ -29,6 +29,7 @@ import TurnFilesSummary from './TurnFilesSummary.vue';
 import BrowserSources from './tool-calls/browser/BrowserSources.vue';
 import NotificationCard from './NotificationCard.vue';
 import { createHistoryImageCache, HistoryImageCacheKey, Markdown, tableSelectionContextText } from '../../markdown';
+import { tagImageResolver } from '../../markdown/lib/historyImages';
 import { FetchTurnFileChangesKey, LatestNotifyToolCallIdKey, ModelDisplayKey, NotifyUserEnabledKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveSwarmMembersKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from '../../client/contracts';
 import { useTurnFileStats } from './useTurnFileStats';
 import { editedFileCount } from '../lib/fileStaleness';
@@ -52,7 +53,7 @@ import { retryDelayLabel, retryRawReason, retryTooltipText, type ChatTurnRetry }
 import SelectionActionBubble from './SelectionActionBubble.vue';
 import TableSelectionContextMenu from './TableSelectionContextMenu.vue';
 import { Icon, IconButton, Spinner, Button, Tooltip } from '../../ui';
-import { useActivityRunFolding, useConfirmDialog, useDebugContextOverlay, useIsMobile, useTaskActions, useTurnFolding, useWorkspaceFiles, useActiveSkills, usePromptPipeline, useActiveSession } from '../../client/composables';
+import { invalidateImageBlobsForSession, useActivityRunFolding, useConfirmDialog, useDebugContextOverlay, useIsMobile, useTaskActions, useTurnFolding, useWorkspaceFiles, useActiveSkills, usePromptPipeline, useActiveSession } from '../../client/composables';
 import { panelApiKey } from '../../client/panel';
 import { copyTextToClipboard, formatMessageTime, formatTokens, sessionWorktreeHoldsPrompts } from '../../core/lib';
 import { editRefillAttachments } from '../../client/lib';
@@ -790,20 +791,11 @@ interface TurnResolvers {
 
 const turnResolverSignatures = new WeakMap<ChatTurn, string>();
 const turnResolverCache = new Map<string, TurnResolvers>();
+const turnFinishedToolCounts = new Map<string, number>();
 
 function turnResolverId(turn: ChatTurn): string {
   return `${turn.sessionId ?? ''}:${turn.id}`;
 }
-
-watch(
-  () => props.turns,
-  (turns) => {
-    const live = new Set(turns.map(turnResolverId));
-    for (const id of turnResolverCache.keys()) {
-      if (!live.has(id)) turnResolverCache.delete(id);
-    }
-  },
-);
 
 function finishedToolCount(turn: ChatTurn): number {
   let count = 0;
@@ -815,6 +807,32 @@ function finishedToolCount(turn: ChatTurn): number {
   }
   return count;
 }
+
+watch(
+  () => props.turns,
+  (turns, previous) => {
+    const live = new Set(turns.map(turnResolverId));
+    for (const id of turnResolverCache.keys()) {
+      if (!live.has(id)) turnResolverCache.delete(id);
+    }
+    for (const id of turnFinishedToolCounts.keys()) {
+      if (!live.has(id)) turnFinishedToolCounts.delete(id);
+    }
+    const invalidatedSessions = new Set<string>();
+    for (const turn of turns) {
+      const id = turnResolverId(turn);
+      const finished = finishedToolCount(turn);
+      const prevFinished = turnFinishedToolCounts.get(id);
+      turnFinishedToolCounts.set(id, finished);
+      if (previous !== undefined && finished > (prevFinished ?? 0)) {
+        const sid = turn.sessionId ?? props.sessionId;
+        if (sid) invalidatedSessions.add(sid);
+      }
+    }
+    for (const sid of invalidatedSessions) invalidateImageBlobsForSession(sid);
+  },
+  { immediate: true },
+);
 
 function turnResolverSignature(turn: ChatTurn): string {
   let signature = turnResolverSignatures.get(turn);
@@ -831,11 +849,15 @@ function turnResolvers(turn: ChatTurn): TurnResolvers {
   const id = turnResolverId(turn);
   const hit = turnResolverCache.get(id);
   if (hit?.key === key) return hit;
+  if (hit !== undefined) {
+    const sid = turn.sessionId ?? props.sessionId;
+    if (sid) invalidateImageBlobsForSession(sid);
+  }
   const fn = createChatFilePathResolver(turn, cwd);
-  const imageFn = (src: string): Promise<string> => {
+  const imageFn = tagImageResolver((src: string): Promise<string> => {
     const resolved = fn(src);
     return resolved !== null && !resolved.assumed ? resolveImageUrl(resolved.path) : resolveImageUrl(src);
-  };
+  }, key);
   const entry = { key, fn, imageFn };
   turnResolverCache.set(id, entry);
   return entry;
@@ -1218,9 +1240,15 @@ function copyFinalSummary(onCopied?: (ok: boolean) => void): void {
 const historyImageCache = props.windowHistory ? createHistoryImageCache() : undefined;
 if (historyImageCache) {
   provide(HistoryImageCacheKey, historyImageCache);
-  watch(() => props.sessionId, () => historyImageCache.clear?.());
-  onBeforeUnmount(() => historyImageCache.dispose?.());
 }
+watch(() => props.sessionId, (_next, prev) => {
+  historyImageCache?.clear?.();
+  if (prev) invalidateImageBlobsForSession(prev);
+});
+onBeforeUnmount(() => {
+  historyImageCache?.dispose?.();
+  if (props.sessionId) invalidateImageBlobsForSession(props.sessionId);
+});
 const historyState = props.historyState ?? new Map<string, unknown>();
 const transcriptHost = inject(TranscriptScrollKey, null);
 const transcriptList = props.windowHistory && transcriptHost !== null;

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createImageObjectUrl, releaseImageObjectUrl, retainImageObjectUrl } from '../../core/lib';
-import { createHistoryImageCache } from './historyImages';
+import { createHistoryImageCache, imageResolverToken, tagImageResolver } from './historyImages';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -157,5 +157,60 @@ describe('history image reuse', () => {
     expect(revoke).toHaveBeenCalledWith(third);
     cache.dispose();
     expect(cache.generation()).toBe(beforeClear + 2);
+  });
+
+  it('releases sole and shared blob references accurately on delete', () => {
+    const { revoke } = stubObjectUrls();
+    const cache = createHistoryImageCache();
+    const makeSizedBlob = (size: number) => ({ size } as Blob);
+    const keyA = {};
+    const keyB = {};
+    const keyC = {};
+
+    const shared = createImageObjectUrl(makeSizedBlob(40 * 1024 * 1024));
+    const replacement = createImageObjectUrl(makeSizedBlob(40 * 1024 * 1024));
+
+    cache.set(keyA, 'body-a', new Map([['a.png', shared], ['a-dup.png', shared]]));
+    cache.set(keyB, 'body-b', new Map([['b.png', shared]]));
+    releaseImageObjectUrl(shared);
+
+    cache.delete(keyA);
+    expect(cache.get(keyA, 'body-a')).toBeUndefined();
+    expect(cache.get(keyB, 'body-b')).toEqual(new Map([['b.png', shared]]));
+    expect(revoke).not.toHaveBeenCalled();
+
+    cache.delete(keyB);
+    expect(cache.get(keyB, 'body-b')).toBeUndefined();
+    expect(revoke).toHaveBeenCalledExactlyOnceWith(shared);
+
+    cache.set(keyC, 'body-c', new Map([['c.png', replacement]]));
+    releaseImageObjectUrl(replacement);
+    expect(cache.get(keyC, 'body-c')).toEqual(new Map([['c.png', replacement]]));
+    expect(revoke).toHaveBeenCalledTimes(1);
+
+    cache.delete(keyC);
+    expect(revoke).toHaveBeenCalledWith(replacement);
+  });
+
+  it('invalidates cached entries when the resolver identity or token changes', () => {
+    const { revoke } = stubObjectUrls();
+    const cache = createHistoryImageCache();
+    const key = {};
+    const url = createImageObjectUrl(new Blob([new Uint8Array(64)], { type: 'image/png' }));
+    const resolverV1 = tagImageResolver(async (src: string) => src, 'cwd\01');
+    const resolverV2 = tagImageResolver(async (src: string) => src, 'cwd\02');
+
+    expect(imageResolverToken(resolverV1)).toBe('cwd\01');
+    expect(imageResolverToken(resolverV2)).toBe('cwd\02');
+    expect(imageResolverToken(async (src: string) => src)).toBeUndefined();
+
+    cache.set(key, 'body', new Map([['shot.png', url]]), imageResolverToken(resolverV1));
+    releaseImageObjectUrl(url);
+    expect(cache.get(key, 'body', imageResolverToken(resolverV1))).toEqual(new Map([['shot.png', url]]));
+    expect(revoke).not.toHaveBeenCalled();
+
+    expect(cache.get(key, 'body', imageResolverToken(resolverV2))).toBeUndefined();
+    expect(revoke).toHaveBeenCalledExactlyOnceWith(url);
+    expect(cache.get(key, 'body', imageResolverToken(resolverV1))).toBeUndefined();
   });
 });
