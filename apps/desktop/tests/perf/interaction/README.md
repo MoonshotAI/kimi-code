@@ -8,14 +8,29 @@
 
 | 组 | 观察什么 | 如何避免误判 |
 |---|---|---|
-| `daily` | Web 发送、首段回复、流式期间输入、停止后继续、回合结束和重建工作树后追问、完成一项代码修改，TUI 启动、回显、Esc 和恢复 | 核对待执行编辑没有写入、主请求确实取消、下一条只完成一次。TUI 在虚拟终端的输入区读回键入内容 |
+| `daily` | Web 首问、恢复编辑、首段回复、流式期间输入、停止后继续、回合结束和重建工作树后追问、完成一项代码修改，TUI 启动、回显、Esc 和恢复 | 核对待执行编辑没有写入、主请求确实取消、下一条只完成一次。TUI 在虚拟终端的输入区读回键入内容 |
 | `web` | 七张本地截图、长历史阅读、切换后草稿恢复、命令输出、两个子任务及反复开关历史 | 检查七图尺寸与数量、实际重叠的输入、任务结果和追问。另用延迟 400 ms 的测试页面验证反馈测量能发现按键已送达但迟迟不显示的情况 |
-| `desktop` | 在 Linux 虚拟显示器启动可见的 Electron，跑同一批 Web 用户操作并测流式反馈和恢复后追问 | 使用每个构建自己的桌面资源和配套外部 KAP 服务，显式建立会话连接。只能代表这个显示环境 |
+| `desktop` | 在 Linux 虚拟显示器启动可见的 Electron，测新会话首问、流式反馈和恢复后追问 | 使用每个构建自己的桌面资源和配套外部 KAP 服务，显式建立会话连接。只能代表这个显示环境 |
 | `sessions` | 400 轮后发请求和完成整轮的开销、重开、短任务恢复，以及 ACP 两项并行任务取消 | 核对 800 个步骤、最后一轮、编辑器确认和两个请求的实际终止。ACP 只测协议可见进度 |
-| `windows` | 同机五种协议请求成本、流式操作和回合结束后追问 | 正常路径包含读取文件、子任务和压缩。两版在同一系统比较请求数、消息数、工具数和各段字节数。单段增长超过 512 字节需要排查 |
+| `windows` | 同机五种协议请求成本、新会话首问、流式操作和回合结束后追问 | 正常路径包含读取文件、子任务和压缩。两版在同一系统比较请求数、消息数、工具数和各段字节数。单段增长超过 512 字节需要排查 |
 | `macos` | PTY 操作、多图输入和重建工作树后追问 | 使用与 E2E 相同的 Node 版 PTY，避免与 Electron 原生模块混用 |
 
 [运行计划](../../../../../scripts/interaction-evidence.mjs)每晚选择 `daily` 和一个轮换组。按 UTC 天数模 7 依次选 Web、Desktop、长会话、Windows、Web、macOS、长会话。每个周期中的运行机会未必都成功。缺报、取消、跳过必须保留原始记录。
+
+## 新会话第一问
+
+[首问用例](first.perf.ts)在日常 Web、Windows Web 和 Desktop 组里运行。重启服务后先打开旧会话，再新建对话发普通文本。假模型收到首问后先不回复，直到用户在同一对话里键入下一句的首字母。这样可以核对输入框是否能在首答到来之前恢复。释放回复后继续输入并发送，要求两条消息各提交一次、没有串入旧历史，且第二条请求带有第一条回复。
+
+四项都从驱动向已可发送的输入框发回车时开始。计时区间有重叠。
+
+| 指标 | 结束条件 |
+|---|---|
+| `first.echo` | 逐帧确认本人的首问可读 |
+| `first.editable` | 首问可读后，查到已清空且可编辑的输入框 |
+| `first.draft` | 点击输入框、发键并从有焦点的输入框读回追问第一个字母 |
+| `first.dispatch` | 回环模型收到首问 |
+
+原始样本另有会话创建请求和点击、按键的分段计时。启动提示即使很快出现，输入框也可能仍然只读。回显和可编辑沿用发送反馈的 200 ms 差值，实际键入和收件沿用追问的 250 ms 差值，都要求同时达到 1.5 倍。依旧分别记录一次达到一秒的等待和四对中至少三对同时越线的版本差异。
 
 ## 完成一项代码修改
 
@@ -65,7 +80,7 @@ export PLAYWRIGHT_BROWSERS_PATH="$(mktemp -d)"
 pnpm --filter @moonshot-ai/e2e exec playwright install chromium --only-shell
 suite=apps/desktop/tests/perf/interaction/vitest.config.ts
 export PERF_SAMPLES_DIR="$(mktemp -d)"
-PERF_MODE=smoke pnpm exec vitest run --config "$suite" stream continuation worktree
+PERF_MODE=smoke pnpm exec vitest run --config "$suite" first stream continuation worktree
 PERF_MODE=self pnpm exec vitest run --config "$suite" history
 ```
 

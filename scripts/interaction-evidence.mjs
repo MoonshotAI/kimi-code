@@ -1,15 +1,16 @@
 const groups = {
-  daily: ['stream', 'terminal', 'continuation', 'worktree', 'coding'],
+  daily: ['stream', 'terminal', 'continuation', 'worktree', 'coding', 'first'],
   web: ['history', 'reading', 'background', 'recovery', 'instrument'],
-  desktop: ['history', 'stream', 'reading', 'background', 'recovery', 'continuation', 'worktree', 'coding'],
+  desktop: ['history', 'stream', 'reading', 'background', 'recovery', 'continuation', 'worktree', 'coding', 'first'],
   sessions: ['long', 'editor'],
-  windows: ['cost', 'stream', 'continuation'],
+  windows: ['cost', 'stream', 'continuation', 'first'],
   macos: ['terminal', 'history', 'worktree'],
 };
 
 const worktreeLimits = { echo: 500, dispatch: 1000 };
 
 export const indicators = {
+  first: ['echo', 'editable', 'draft', 'dispatch'],
   coding: ['compose', 'mention', 'sent', 'dispatch', 'review', 'approve', 'changes', 'diff', 'resume', 'total'],
   continuation: ['echo', 'dispatch'],
   worktree: Object.keys(worktreeLimits),
@@ -94,13 +95,14 @@ export function checkMeasurements(profile, commit, results, metrics, platform = 
       lines.push(`${types.size} providers compared on ${platform} against ${costReference}`);
       continue;
     }
-    if (name !== 'worktree') {
-      const { surface } = rows[0].labels;
-      const builds = buildsBySurface.get(surface) ?? rows[0].labels;
-      buildsBySurface.set(surface, builds);
-      if (rows.some(({ labels }) => labels.surface !== surface || labels.reference !== builds.reference || labels.candidate !== builds.candidate)) {
-        problems.push(name);
-      }
+    const surface = ['terminal', 'editor', 'long'].includes(name) ? name : profile === 'desktop' ? 'desktop' : 'web';
+    const previous = buildsBySurface.get(surface);
+    const candidate = previous?.candidate ?? rows[0].labels.candidate;
+    const reference = previous?.reference ?? rows[0].labels.reference;
+    buildsBySurface.set(surface, { candidate, reference });
+    if (rows.some(({ labels }) => labels.surface !== surface || labels.candidate !== candidate ||
+      (name !== 'worktree' && labels.reference !== reference))) {
+      problems.push(name);
     }
     for (const indicator of indicators[name]) {
       const metric = prefix + indicator;

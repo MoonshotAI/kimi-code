@@ -47,12 +47,12 @@ await test('rejects mixed Windows comparisons and invalid cost measurements even
   const [plan] = interactionJobs(0, 'windows');
   const results = {
     suite: 'perf', platform: 'win32', status: 'passed',
-    files: ['cost', 'stream', 'continuation'].map(name => ({
+    files: ['cost', 'stream', 'continuation', 'first'].map(name => ({
       file: name + '.perf.ts', project: 'interaction-perf-windows', passed: 1, failed: 0, skipped: 0,
     })),
   };
   const inputs = { source: 'perf', platform: 'win32', commit: 'today' };
-  const timings = ['stream', 'continuation'].map(name => ({
+  const timings = ['stream', 'continuation', 'first'].map(name => ({
     ...inputs,
     metrics: indicators[name].flatMap(key => ['', '.hits', '.ratio', '.delta', '.stalls'].map(suffix => ({
       name: `interaction.${name}.${key}${suffix}`, kind: suffix ? 'ratio' : 'wallclock',
@@ -79,12 +79,21 @@ await test('rejects mixed Windows comparisons and invalid cost measurements even
   timing.labels.reference = 'base';
   for (const item of timings[1].metrics) item.labels.candidate = 'other';
   assert.throws(verify, /continuation/);
+  for (const item of timings[1].metrics) item.labels.surface = 'desktop';
+  assert.throws(verify, /continuation/);
+  for (const item of timings[1].metrics) item.labels.surface = 'web';
   for (const item of timings[1].metrics) item.labels.candidate = 'head';
   assert.doesNotThrow(verify);
   costs[0].labels.costReference = plan.reference;
   assert.throws(verify, /cost/);
   delete costs[0].labels.costReference;
   assert.throws(verify, /cost/);
+});
+
+await test('measures the first prompt and the ability to type again on daily Web, Windows Web and Desktop', () => {
+  const jobs = interactionJobs(0, 'all').filter(job => job.files.split(' ').includes('first'));
+  assert.deepEqual(jobs.map(job => job.name).toSorted(), ['daily', 'desktop', 'windows']);
+  assert.deepEqual(indicators.first, ['echo', 'editable', 'draft', 'dispatch']);
 });
 
 await test('checks the coding task on everyday Web and in the desktop rotation', () => {
@@ -96,14 +105,14 @@ await test('checks the coding task on everyday Web and in the desktop rotation',
 await test('requires unskipped results and current measurements even for a successful performance job', () => {
   const results = {
     suite: 'perf', platform: 'linux', status: 'passed',
-    files: ['stream', 'terminal', 'continuation', 'worktree', 'coding'].map(name => ({ file: name + '.perf.ts', project: 'interaction-perf-daily', passed: 1, failed: 0, skipped: 0 })),
+    files: ['stream', 'terminal', 'continuation', 'worktree', 'coding', 'first'].map(name => ({ file: name + '.perf.ts', project: 'interaction-perf-daily', passed: 1, failed: 0, skipped: 0 })),
   };
-  const documents = ['stream', 'terminal', 'continuation', 'coding'].map(name => ({
+  const documents = ['stream', 'terminal', 'continuation', 'coding', 'first'].map(name => ({
     source: 'perf', platform: 'linux', commit: 'today',
     metrics: indicators[name].flatMap(key => ['', '.hits', '.ratio', '.delta', '.stalls'].map(suffix => ({
       name: `interaction.${name}.${key}${suffix}`, kind: suffix ? 'ratio' : 'wallclock',
       baseline: 10, value: suffix ? 1 : 11,
-      labels: { mode: 'compare', profile: 'daily', pairs: '4', reference: 'base', candidate: 'head' },
+      labels: { mode: 'compare', profile: 'daily', pairs: '4', surface: name === 'terminal' ? 'terminal' : 'web', reference: 'base', candidate: 'head' },
     }))),
   }));
   const labels = { mode: 'budget', profile: 'daily', surface: 'web', samples: '4', candidate: 'head' };
@@ -117,7 +126,7 @@ await test('requires unskipped results and current measurements even for a succe
   });
   documents.push({ source: 'perf', platform: 'linux', commit: 'today', metrics: worktree });
   const verify = () => checkMeasurements('daily', 'today', results, { documents, problems: [] }, 'linux');
-  assert.equal(verify().length, indicators.stream.length + indicators.terminal.length + 4 + indicators.coding.length);
+  assert.equal(verify().length, indicators.stream.length + indicators.terminal.length + 4 + indicators.coding.length + indicators.first.length);
   const record = {
     run: { sha: 'today' }, jobs: [{ name: 'Performance (interaction) / Performance (daily)', conclusion: 'success' }],
     results: [{ ...results, source: 'e2e-results-interaction-daily' }],
@@ -128,6 +137,15 @@ await test('requires unskipped results and current measurements even for a succe
   const summary = interactionSummary(documents.flatMap(doc => doc.metrics)).join(' ');
   assert.match(summary, /疑似回归 无/);
   assert.match(summary, /stream.dispatch 1\/4/);
+  assert.match(summary, /first.editable 1\/4/);
+  assert.match(interactionProblems(record, documents.filter(d => d !== documents[4]))[0], /first/);
+  const firstDraft = documents[4].metrics.find(m => m.name === 'interaction.first.draft.stalls');
+  documents[4].metrics = documents[4].metrics.filter(m => m !== firstDraft);
+  assert.throws(verify, /first.draft/);
+  documents[4].metrics.push(firstDraft);
+  labels.candidate = 'other';
+  assert.throws(verify, /worktree/);
+  labels.candidate = 'head';
   assert.match(summary, /worktree.echo 0\/4/);
   assert.match(interactionProblems(record, documents.slice(0, -1))[0], /worktree/);
   assert.match(interactionProblems(record, documents.filter((_, i) => i !== 2))[0], /continuation/);
