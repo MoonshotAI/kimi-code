@@ -268,6 +268,8 @@ export const VERBS = {
   queueRefused: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
   sendSkillWithGoalArmed: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: false },
   steer: { on: SURFACES, checksInterface: false },
+  steerImage: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_PASTES_FROM_THE_CLIPBOARD, checksInterface: false },
+  queueImage: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_PASTES_FROM_THE_CLIPBOARD, checksInterface: false },
   steerQueued: { on: ['tui', 'desktop', 'web'], absentBecause: NO_QUEUE_OVER_ACP, checksInterface: false },
   expectQueued: { on: ['tui', 'desktop', 'web'], absentBecause: NO_QUEUE_OVER_ACP, checksInterface: true },
   background: { on: ['tui', 'desktop', 'web'], absentBecause: NO_BACKGROUNDING_OVER_ACP, checksInterface: false },
@@ -866,6 +868,8 @@ interface VerbSignatures {
   queueRefused(command: string, notice: string): Promise<void>;
   sendSkillWithGoalArmed(name: string, args?: string): Promise<void>;
   steer(text: string): Promise<void>;
+  steerImage(path: string, text: string): Promise<void>;
+  queueImage(path: string, text: string): Promise<void>;
   steerQueued(): Promise<void>;
   expectQueued(text: string): Promise<void>;
   background(): Promise<void>;
