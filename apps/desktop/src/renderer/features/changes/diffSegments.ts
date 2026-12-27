@@ -12,12 +12,7 @@ export function buildLineSegments(
   const hasTokens = tokens !== null && tokens !== undefined && tokens.length > 0;
   if (!marks || marks.length === 0) {
     if (!hasTokens) return [{ text, color: undefined, marked: false }];
-    const out: DiffTextSegment[] = new Array(tokens.length);
-    for (let i = 0; i < tokens.length; i++) {
-      const token = tokens[i]!;
-      out[i] = { text: token.content, color: token.color, marked: false };
-    }
-    return out;
+    return tokens.map((token) => ({ text: token.content, color: token.color, marked: false }));
   }
 
   const source = hasTokens

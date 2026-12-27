@@ -92,14 +92,10 @@ export function compactTokenLine(
 }
 
 export function compactTokenLines(
-  lines: readonly (readonly ThemedToken[])[],
+  lines: readonly (readonly RawHighlightToken[])[],
   mergeAdjacent = true,
 ): readonly (readonly HighlightToken[])[] {
-  const out: (readonly HighlightToken[])[] = new Array(lines.length);
-  for (let i = 0; i < lines.length; i++) {
-    out[i] = compactTokenLine(lines[i]!, mergeAdjacent);
-  }
-  return out;
+  return lines.map((line) => compactTokenLine(line, mergeAdjacent));
 }
 
 export interface ChunkHighlighter {

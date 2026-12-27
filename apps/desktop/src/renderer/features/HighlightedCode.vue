@@ -5,7 +5,7 @@ import { codeLanguageFromPath, logWarn } from '../core/lib';
 import { splitLines } from '../core/client';
 import type { DiffFullTexts } from '../core/client';
 import type { DiffViewLine } from '../core/client/types';
-import { registerSelectionTextExtractor } from '../client/lib';
+import { registerSelectionTextExtractor } from '../client/lib/quoteSelection';
 import {
   highlightBlocks,
   type HighlightBlockInput,
@@ -425,12 +425,11 @@ const wrapOffsets = computed<number[] | null>(() => {
   const count = totalRows.value;
   const base = rowHeight.value;
   const cpl = Math.max(16, charsPerLine.value);
-  const offsets = new Array<number>(count + 1);
-  offsets[0] = 0;
+  const offsets: number[] = [0];
   for (let i = 0; i < count; i++) {
     const known = measuredWrapHeights.get(i);
     const h = known !== undefined ? known : Math.max(1, Math.ceil(rawRowText(i).length / cpl)) * base;
-    offsets[i + 1] = offsets[i]! + h;
+    offsets.push(offsets[i]! + h);
   }
   return offsets;
 });

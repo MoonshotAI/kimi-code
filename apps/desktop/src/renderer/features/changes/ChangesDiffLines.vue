@@ -29,7 +29,13 @@ import ChangesCommentBox from './ChangesCommentBox.vue';
 import { CommentSessionKey } from './commentSession';
 import { lineKey, pickKey, rangeLabel, targetOf, type CommentPick, type DiffCommentTarget } from './commentRange';
 import { prefersReducedMotion, useSlide } from './changesMotion';
-import { CHANGES_DEFAULT_ROW_HEIGHT, type CardViewportSlice } from './changesViewport';
+import {
+  appendDiffRowTexts,
+  CHANGES_DEFAULT_ROW_HEIGHT,
+  diffRowCodeSelector,
+  extractMountedRowSelections,
+  type CardViewportSlice,
+} from './changesViewport';
 
 const props = withDefaults(
   defineProps<{
@@ -355,10 +361,9 @@ const wrapOffsets = computed<number[] | null>(() => {
   if (!isVirtualized.value || !props.wrap) return null;
   void wrapHeightVersion.value;
   const count = props.layout === 'unified' ? unifiedRows.value.length : splitRows.value.length;
-  const offsets = new Array<number>(count + 1);
-  offsets[0] = 0;
+  const offsets: number[] = [0];
   for (let i = 0; i < count; i++) {
-    offsets[i + 1] = offsets[i]! + estimateWrappedHeight(i);
+    offsets.push(offsets[i]! + estimateWrappedHeight(i));
   }
   return offsets;
 });
@@ -491,46 +496,12 @@ function onRowsCopy(event: ClipboardEvent): void {
   if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) return;
 
   const selectSide = root.closest<HTMLElement>('.cp-list')?.dataset.selectSide;
-  const codeSelector = props.layout === 'split' && selectSide === 'old'
-    ? '.cdl-code.cdl-left'
-    : props.layout === 'split' && selectSide === 'new'
-      ? '.cdl-code:not(.cdl-left)'
-      : '.cdl-code';
-
-  const matched = new Map<number, string>();
-  let firstIdx = Number.POSITIVE_INFINITY;
-  let lastIdx = -1;
-  const doc = root.ownerDocument;
-  for (const row of root.querySelectorAll<HTMLElement>('[data-row-index]')) {
-    const idx = Number(row.dataset.rowIndex);
-    const codeEl = row.querySelector<HTMLElement>(codeSelector);
-    if (!Number.isFinite(idx) || !codeEl || !range.intersectsNode(codeEl)) continue;
-    const sub = doc.createRange();
-    sub.selectNodeContents(codeEl);
-    if (range.compareBoundaryPoints(Range.START_TO_START, sub) > 0) sub.setStart(range.startContainer, range.startOffset);
-    if (range.compareBoundaryPoints(Range.END_TO_END, sub) < 0) sub.setEnd(range.endContainer, range.endOffset);
-    matched.set(idx, sub.toString());
-    if (idx < firstIdx) firstIdx = idx;
-    if (idx > lastIdx) lastIdx = idx;
-  }
+  const codeSelector = diffRowCodeSelector(props.layout, selectSide);
+  const { matched, firstIdx, lastIdx } = extractMountedRowSelections(root, range, codeSelector);
   if (matched.size === 0 || lastIdx - firstIdx + 1 <= matched.size) return;
 
   const parts: string[] = [];
-  for (let idx = firstIdx; idx <= lastIdx; idx++) {
-    const hit = matched.get(idx);
-    if (hit !== undefined) {
-      parts.push(hit);
-      continue;
-    }
-    if (props.layout === 'unified') {
-      const row = unifiedRows.value[idx];
-      if (row) parts.push(row.text);
-    } else {
-      const row = splitRows.value[idx];
-      const cell = selectSide === 'old' ? row?.left : row?.right ?? row?.left;
-      if (cell) parts.push(cell.text);
-    }
-  }
+  appendDiffRowTexts(parts, matched, firstIdx, lastIdx, props.layout, selectSide, unifiedRows.value, splitRows.value);
   clip.setData('text/plain', parts.join('\n'));
   event.preventDefault();
   event.stopPropagation();

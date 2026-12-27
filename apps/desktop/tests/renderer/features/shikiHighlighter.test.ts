@@ -130,7 +130,7 @@ describe('shikiTokens', () => {
       true,
     );
 
-    const streamed: Array<readonly HighlightToken[]> = new Array(sampleLines.length);
+    const streamed: Array<readonly HighlightToken[]> = Array.from({ length: sampleLines.length });
     const chunkStarts: number[] = [];
     const completed = await tokenizeBlocksChunked(highlighter, {
       lang: 'ts',
@@ -216,10 +216,10 @@ describe('shikiHighlighter worker client', () => {
 
     expect(worker.posted.map((msg) => msg.type)).toEqual(['highlight', 'cancel', 'highlight']);
     const nextJob = worker.posted[2]!;
-    expect(nextJob.type).toBe('highlight');
-    if (nextJob.type === 'highlight') {
-      expect(nextJob.blocks[0]!.lines).toEqual(['const high = 1;']);
-    }
+    expect(nextJob).toMatchObject({
+      type: 'highlight',
+      blocks: [{ lines: ['const high = 1;'] }],
+    });
 
     worker.emit({ type: 'chunk', id: nextJob.id, key: 'plain', startLine: 0, tokens: [[{ content: 'const', color: '#0f0' }]] });
     worker.emit({ type: 'done', id: nextJob.id });

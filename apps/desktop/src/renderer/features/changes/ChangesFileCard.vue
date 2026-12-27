@@ -6,7 +6,18 @@ import type { DiffLineRange } from '../../core/client';
 import type { DiffViewLine } from '../../core/client/types';
 import type { ChangeFileSummary } from '../../client/composables';
 import type { ChangesFileDiffState } from '../../client/stores';
-import { buildHunks, CONTEXT_RADIUS, countHunkRows, fileStatsFromDiff, type ChangeHunk, type DiffLayout, type HiddenContextGap, type HunkStaging } from './diffModel';
+import {
+  buildHunks,
+  buildSplitRows,
+  buildUnifiedRows,
+  CONTEXT_RADIUS,
+  countHunkRows,
+  fileStatsFromDiff,
+  type ChangeHunk,
+  type DiffLayout,
+  type HiddenContextGap,
+  type HunkStaging,
+} from './diffModel';
 import ChangesDiffLines from './ChangesDiffLines.vue';
 import { oldLinesOf, pickableRuns, pickKey, type CommentPick, type DiffCommentTarget } from './commentRange';
 import { useCommentRange } from './useCommentRange';
@@ -14,9 +25,12 @@ import { useDiffHighlighter } from './useDiffHighlighter';
 import { baseOfPath } from './changesNavigation';
 import { isOnScreen, useSlide } from './changesMotion';
 import {
+  appendDiffRowTexts,
   CHANGES_DEFAULT_ROW_HEIGHT,
   CHANGES_HUNK_HEADER_HEIGHT,
   ChangesViewportKey,
+  diffRowCodeSelector,
+  extractMountedRowSelections,
   type CardViewportSlice,
 } from './changesViewport';
 
@@ -133,9 +147,7 @@ function syncHunkSelection(): void {
   }
   const next = new Set<string>();
   const collect = (node: Node | null): void => {
-    if (!node || !card.contains(node)) return;
-    const el = node instanceof Element ? node : node.parentElement;
-    const hunkId = el?.closest<HTMLElement>('.cfc-hunk[data-hunk-id]')?.dataset.hunkId;
+    const hunkId = hunkIdOfNode(node, card);
     if (hunkId !== undefined) next.add(hunkId);
   };
   collect(sel.anchorNode);
@@ -336,6 +348,68 @@ function expandGap(gap: HiddenContextGap): void {
   else emit('revealLines', gap.range, Math.min(MAX_CONTEXT_LINES, contextRadius.value + extra));
 }
 
+function hunkIdOfNode(node: Node | null, card: HTMLElement): string | undefined {
+  if (!node || !card.contains(node)) return undefined;
+  const el = node instanceof Element ? node : node.parentElement;
+  return el?.closest<HTMLElement>('.cfc-hunk[data-hunk-id]')?.dataset.hunkId;
+}
+
+function onCardCopy(event: ClipboardEvent): void {
+  if (event.defaultPrevented || !virtualEnabled.value) return;
+  const card = cardEl.value;
+  const clip = event.clipboardData;
+  if (!card || !clip) return;
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
+  const range = sel.getRangeAt(0);
+  const startId = hunkIdOfNode(range.startContainer, card);
+  const endId = hunkIdOfNode(range.endContainer, card);
+  if (startId === undefined || endId === undefined || startId === endId) return;
+
+  const list = hunks.value;
+  const startIdx = list.findIndex((h) => h.id === startId);
+  const endIdx = list.findIndex((h) => h.id === endId);
+  if (startIdx < 0 || endIdx < 0) return;
+
+  const firstHunk = Math.min(startIdx, endIdx);
+  const lastHunk = Math.max(startIdx, endIdx);
+  const selectSide = card.closest<HTMLElement>('.cp-list')?.dataset.selectSide;
+  const codeSelector = diffRowCodeSelector(props.layout, selectSide);
+  const mountedHunkEls = new Map<string, HTMLElement>();
+  for (const el of card.querySelectorAll<HTMLElement>('.cfc-hunk[data-hunk-id]')) {
+    const id = el.dataset.hunkId;
+    if (id !== undefined) mountedHunkEls.set(id, el);
+  }
+
+  const emptyMatched: ReadonlyMap<number, string> = new Map();
+  const parts: string[] = [];
+  for (let hi = firstHunk; hi <= lastHunk; hi++) {
+    const hunk = list[hi]!;
+    const unified = props.layout === 'unified'
+      ? buildUnifiedRows(hunk, { wordHighlight: false, hideWhitespace: props.hideWhitespace })
+      : [];
+    const split = props.layout === 'split'
+      ? buildSplitRows(hunk, { wordHighlight: false, hideWhitespace: props.hideWhitespace })
+      : [];
+    const rowCount = props.layout === 'unified' ? unified.length : split.length;
+    if (rowCount === 0) continue;
+
+    const hunkEl = mountedHunkEls.get(hunk.id);
+    if (hunkEl && (hi === firstHunk || hi === lastHunk)) {
+      const extracted = extractMountedRowSelections(hunkEl, range, codeSelector);
+      const fromRow = hi === firstHunk && extracted.firstIdx < rowCount ? extracted.firstIdx : 0;
+      const toRow = hi === lastHunk && extracted.lastIdx >= 0 ? Math.min(rowCount - 1, extracted.lastIdx) : rowCount - 1;
+      appendDiffRowTexts(parts, extracted.matched, fromRow, toRow, props.layout, selectSide, unified, split);
+    } else {
+      appendDiffRowTexts(parts, emptyMatched, 0, rowCount - 1, props.layout, selectSide, unified, split);
+    }
+  }
+  if (parts.length === 0) return;
+  clip.setData('text/plain', parts.join('\n'));
+  event.preventDefault();
+  event.stopPropagation();
+}
+
 function gapLabel(count: number): string {
   return t(count === 1 ? 'diff.showUnchangedLinesOne' : 'diff.showUnchangedLinesOther', { number: count });
 }
@@ -393,6 +467,7 @@ function gapLabel(count: number): string {
         @click.capture="onClickCapture"
         @keydown="onKeydown"
         @focusout="onFocusout"
+        @copy="onCardCopy"
       >
         <div v-if="!diff || (diff.loading && rawLines.length === 0 && !diff.unavailable)" class="cfc-loading">
           <Spinner v-if="diff?.loading" size="sm" />

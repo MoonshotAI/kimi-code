@@ -160,10 +160,10 @@ function extractRegisteredSelectionText(range: Range, container: Element | null)
   }
   if (
     container !== null &&
-    typeof container.querySelectorAll === 'function' &&
+    typeof (container as Partial<Record<'querySelectorAll', unknown>>).querySelectorAll === 'function' &&
     typeof range.intersectsNode === 'function'
   ) {
-    const candidates = container.querySelectorAll('[data-virtual-selection]');
+    const candidates = container.querySelectorAll<Element>('[data-virtual-selection]');
     if (candidates.length === 1) {
       const target = candidates[0]!;
       const extractor = selectionTextExtractors.get(target);

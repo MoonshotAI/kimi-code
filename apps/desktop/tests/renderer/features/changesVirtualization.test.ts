@@ -484,6 +484,116 @@ describe('ChangesPanel virtualization and lazy worker highlighting', () => {
       restoreGeometry();
     }
   });
+
+  it('reconstructs selections spanning multiple hunks when middle hunks are unmounted by virtualization', async () => {
+    const hunkCount = 40;
+    const patchLines: string[] = [
+      'diff --git a/src/multi-hunk.ts b/src/multi-hunk.ts',
+      '--- a/src/multi-hunk.ts',
+      '+++ b/src/multi-hunk.ts',
+    ];
+    for (let hIdx = 0; hIdx < hunkCount; hIdx++) {
+      const startLine = hIdx * 100 + 1;
+      patchLines.push(`@@ -${startLine},6 +${startLine},6 @@`);
+      patchLines.push(` ctx_${hIdx}_a`);
+      patchLines.push(`-old_${hIdx}_b`);
+      patchLines.push(`+new_${hIdx}_b`);
+      patchLines.push(` ctx_${hIdx}_c`);
+      patchLines.push(` ctx_${hIdx}_d`);
+      patchLines.push(` ctx_${hIdx}_e`);
+      patchLines.push(` ctx_${hIdx}_f`);
+    }
+    const status: GitStatusEntry = {
+      branch: 'main',
+      ahead: 0,
+      behind: 0,
+      entries: { 'src/multi-hunk.ts': 'modified' },
+      additions: hunkCount,
+      deletions: hunkCount,
+      head: 'abc1234',
+      files: [{
+        path: 'src/multi-hunk.ts',
+        indexStatus: 'modified',
+        worktreeStatus: 'modified',
+        uncommittedStats: { additions: hunkCount, deletions: hunkCount },
+      }],
+      commits: [],
+      refs: [],
+      defaultBranch: 'main',
+    };
+    const api = createFakeKimiWebApi({
+      getGitStatus: vi.fn().mockResolvedValue(status),
+      getFileDiff: vi.fn().mockResolvedValue({ path: 'src/multi-hunk.ts', diff: patchLines.join('\n'), truncated: false }),
+      readFile: vi.fn().mockResolvedValue({ size: 100 }),
+    } as unknown as KimiWebApi);
+    initClientApi(api);
+    changesStore().updatePrefs({ layout: 'unified' });
+
+    const restoreGeometry = installVirtualGeometry(400, hunkCount * 170 + 60);
+    try {
+      host = document.createElement('div');
+      document.body.append(host);
+      app = createApp(ChangesPanel, { sessionId: 's1', cwd: '/repo', root: '/repo', roots: ['/repo'] });
+      app.use(createKimiI18n({ locale: 'en' }));
+      app.provide(IconResolverKey, (name) => () => h('svg', { 'data-icon': name }));
+      app.mount(host);
+      await flush(12);
+
+      const list = host.querySelector<HTMLElement>('.cp-list')!;
+      list.dispatchEvent(new Event('scroll'));
+      await flush(10);
+
+      const hunk0 = host.querySelector<HTMLElement>('.cfc-hunk[data-hunk-id]')!;
+      const hunk0Id = hunk0.dataset.hunkId!;
+      const startCode = hunk0.querySelector<HTMLElement>('.cdl-row[data-row-index="1"] .cdl-code')!;
+      const nextCode = hunk0.querySelector<HTMLElement>('.cdl-row[data-row-index="2"] .cdl-code')!;
+      const sel = window.getSelection()!;
+      const initRange = document.createRange();
+      initRange.setStart(startCode, 0);
+      initRange.setEnd(nextCode, nextCode.childNodes.length);
+      sel.removeAllRanges();
+      sel.addRange(initRange);
+      document.dispatchEvent(new Event('selectionchange'));
+      await flush(6);
+
+      list.scrollTop = 5500;
+      list.dispatchEvent(new Event('scroll'));
+      await flush(10);
+
+      const mountedHunks = [...host.querySelectorAll<HTMLElement>('.cfc-hunk[data-hunk-id]')];
+      expect(mountedHunks.length).toBeLessThan(hunkCount);
+      const pinnedHunk0 = mountedHunks.find((el) => el.dataset.hunkId === hunk0Id)!;
+      const farHunk = mountedHunks.at(-1)!;
+      expect(pinnedHunk0).toBeDefined();
+      expect(farHunk.dataset.hunkId).not.toBe(hunk0Id);
+
+      const pinnedStart = pinnedHunk0.querySelector<HTMLElement>('.cdl-row[data-row-index="1"] .cdl-code')!;
+      const farEnd = farHunk.querySelector<HTMLElement>('.cdl-row[data-row-index="2"] .cdl-code')!;
+      const wideRange = document.createRange();
+      wideRange.setStart(pinnedStart, 0);
+      wideRange.setEnd(farEnd, farEnd.childNodes.length);
+      sel.removeAllRanges();
+      sel.addRange(wideRange);
+      document.dispatchEvent(new Event('selectionchange'));
+      await flush(6);
+
+      const writes: string[] = [];
+      const copyEvent = new Event('copy', { bubbles: true, cancelable: true }) as ClipboardEvent;
+      Object.defineProperty(copyEvent, 'clipboardData', {
+        value: { setData: (_mime: string, value: string) => writes.push(value) },
+      });
+      pinnedStart.dispatchEvent(copyEvent);
+
+      expect(copyEvent.defaultPrevented).toBe(true);
+      expect(writes).toHaveLength(1);
+      expect(writes[0]!).toContain('old_0_b');
+      expect(writes[0]!).toContain('new_15_b');
+      expect(writes[0]!).toContain('new_20_b');
+      sel.removeAllRanges();
+    } finally {
+      restoreGeometry();
+    }
+  });
 });
 
 describe('HighlightedCode virtualization, scrollToLine, copy, selection, font-scale, and file switch', () => {

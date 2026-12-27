@@ -87,7 +87,7 @@ function getCore(): Promise<HighlighterCore> {
       themes: [],
       langs: [],
       engine: createOnigurumaEngine(() => import('shiki/wasm')),
-    }).catch((error) => {
+    }).catch((error: unknown) => {
       corePromise = null;
       throw error;
     });
@@ -109,7 +109,7 @@ export async function ensureCoreHighlighter(
   if (themeReady === undefined) {
     themeReady = themeLoader()
       .then((mod) => highlighter.loadTheme(mod.default))
-      .catch((error) => {
+      .catch((error: unknown) => {
         loadedThemes.delete(theme);
         throw error;
       });
@@ -120,7 +120,7 @@ export async function ensureCoreHighlighter(
   if (langReady === undefined) {
     langReady = langLoader()
       .then((mod) => highlighter.loadLanguage(...mod.default))
-      .catch((error) => {
+      .catch((error: unknown) => {
         loadedLangs.delete(langLoader);
         throw error;
       });

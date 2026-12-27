@@ -85,7 +85,7 @@ export function buildVirtualWindow(
     };
   }
 
-  const sorted = [...chosen].sort((a, b) => a - b);
+  const sorted = [...chosen].toSorted((a, b) => a - b);
   const entries: VirtualWindowEntry[] = [];
   let spaceBefore = 0;
   let prevEnd = 0;
@@ -113,8 +113,7 @@ export function buildVirtualWindow(
 }
 
 export function buildFullWindow(count: number, fixedRowHeight: number): VirtualWindowResult {
-  const entries = new Array<VirtualWindowEntry>(count);
-  for (let i = 0; i < count; i++) entries[i] = { index: i, gapBefore: 0 };
+  const entries = Array.from({ length: count }, (_, index): VirtualWindowEntry => ({ index, gapBefore: 0 }));
   return {
     spaceBefore: 0,
     spaceBeforeStyle: undefined,
