@@ -59,7 +59,7 @@ export interface ActionCall extends DriverEvidence {
   outcome?: 'returned' | 'threw';
 }
 
-export type CheckSource = 'model' | 'service' | 'network' | 'image' | 'workspace' | 'cache' | 'process';
+export type CheckSource = 'model' | 'service' | 'network' | 'image' | 'workspace' | 'cache' | 'process' | 'web-page';
 
 export interface ReplySummary {
   readonly kind: ScriptedStep['kind'];
