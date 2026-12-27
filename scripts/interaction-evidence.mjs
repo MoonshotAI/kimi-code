@@ -29,6 +29,7 @@ const casesPerFile = { background: 3, instrument: 5 };
 
 const reference = 'fba05fe11870560d3235453eb4bd5e4d0d66ae06';
 const windowsReference = '885e1d565921212b10caebe41b8043c803e9d0e0';
+const windowsCostReference = '2d85444334677e82ecf5dd7ae6a216e0bf38fa53';
 
 const weekly = ['web', 'desktop', 'sessions', 'windows', 'web', 'macos', 'sessions'];
 
@@ -41,6 +42,7 @@ export function interactionJobs(day, selection = 'scheduled') {
       name, os: name === 'windows' ? 'windows-latest' : name === 'macos' ? 'macos-15' : 'ubuntu-latest',
       browser: name !== 'sessions', desktop: name === 'desktop',
       reference: name === 'windows' ? windowsReference : reference,
+      ...(name === 'windows' && { costReference: windowsCostReference }),
       files: groups[name].join(' '),
     };
   });
@@ -60,7 +62,7 @@ function validBudget(profile, timing, over, stalls, limit) {
 }
 
 export function checkMeasurements(profile, commit, results, metrics, platform = process.platform) {
-  const [{ files }] = interactionJobs(0, profile);
+  const [{ files, costReference }] = interactionJobs(0, profile);
   if (!commit || results.suite !== 'perf' || results.platform !== platform || results.status !== 'passed') throw new Error('Missing or unsuccessful performance results');
   if (metrics.problems.length) throw new Error(metrics.problems.join('\n'));
   const expected = files.split(' ');
@@ -82,9 +84,10 @@ export function checkMeasurements(profile, commit, results, metrics, platform = 
     const rows = matches[0].metrics;
     if (name === 'worktree' && rows.length !== 3 * indicators.worktree.length) problems.push(name);
     if (name === 'cost') {
-      const types = new Set(rows.filter(item => item.name === 'interaction.cost.bytes' && item.value > 0 && item.baseline > 0).map(item => item.labels.type));
+      const types = new Set(rows.filter(item => item.name === 'interaction.cost.bytes' && item.value > 0 && item.baseline > 0 &&
+        item.labels.profile === profile && item.labels.costReference === costReference).map(item => item.labels.type));
       if (rows.length !== 5 || !['kimi', 'openai', 'openai_responses', 'anthropic', 'google-genai'].every(type => types.has(type))) problems.push(name);
-      lines.push(`${types.size} providers compared on ${platform}`);
+      lines.push(`${types.size} providers compared on ${platform} against ${costReference}`);
       continue;
     }
     for (const indicator of indicators[name]) {

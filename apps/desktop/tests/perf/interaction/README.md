@@ -46,7 +46,8 @@
 
 ## 怎样读结果
 
-- [选组代码](../../../../../scripts/interaction-evidence.mjs)为每个作业指定固定参照，摘要列出提交。Windows 组从 fba05fe118 切到 [885e1d5659](https://github.com/MoonshotAI/kimi-code/commit/885e1d565921212b10caebe41b8043c803e9d0e0)，与 #7016 更新的请求成本基准对齐。动态提示已从系统段移入独立消息，旧版消息数不可直接比较。Windows 的流式和追问也使用同一份参照构建，跨切换点查看原始值和版本，不拼接比值。其他组仍用包含 #6621 的 fba05fe118。2.10.1 可复现多图输入卡顿，适合作为已知慢例。参照和候选必须各用自己的 CLI、Web 和适用的 Desktop 构建。每轮在新的隔离环境中运行，只复用只读输入。切换参照时保留旧值、两版交叉对照、负载版本和变更原因。
+- [选组代码](../../../../../scripts/interaction-evidence.mjs)为每项比较指定固定参照。Windows 流式和追问继续使用 [885e1d5659](https://github.com/MoonshotAI/kimi-code/commit/885e1d565921212b10caebe41b8043c803e9d0e0)，其他组使用包含 #6621 的 fba05fe118。2.10.1 可复现多图输入卡顿，适合作为已知慢例。参照和候选各用自己的 CLI、Web 和适用的 Desktop 构建。每轮在新的隔离环境中运行，只复用只读输入。跨参照切换点需核对原始值和版本。
+- Windows 请求成本单独使用 [2d85444334](https://github.com/MoonshotAI/kimi-code/commit/2d85444334677e82ecf5dd7ae6a216e0bf38fa53)。#7016 将动态提示移入独立消息，#7357 又恢复了子代理的环境提醒，连同[通用请求样本](../../../../../tests/scenarios/request-cost.json)一起更新。需要使用同一消息布局比较五种协议。每行 `interaction.cost.bytes` 的 `costReference` 记录成本参照的实际检出提交。若再调整消息布局，先对比旧参照、改动前和改动后的逐条请求，确认增长来自预期内容，再单独更新成本参照。保留请求顺序、消息数、工具数和各段 512 字节上限。
 - 按 `参照/候选、候选/参照、候选/参照、参照/候选` 的顺序，在同一台机器串行运行。每对分别计算毫秒差和倍数。四对中至少三对同时超过或等于该指标的两条线时，提示疑似变慢。中位数用于展示。普通的发键和草稿反馈最初使用 150 ms、1.5 倍，其他值见各个 `*.perf.ts` 的 `paired` 调用。初始线表示希望检出的变化量，需结合自比和慢例验证。不可把某一版自身波动当成回归。
 - 举例，5 ms 变 15 ms 虽然达到三倍，只多等了 10 ms。150 ms 变 400 ms 同时超过两条线。两版都在 1 秒以上时，仍能在摘要看到等待时间和相应次数，应单独检查。`*.stalls` 是候选中超过或等于 1 秒的样本数。启动、整段加载等操作也可能本来就超过 1 秒。
 - 驱动端用单调时钟记录原计划、实际发键与指令返回。按固定时间表逐键发送，每次发键独立计时。上一键已经出现在草稿里时，驱动可能仍在等待按键调用返回，后续按键按计划继续发出。所有调用都要成功，逐键迟发、送达、回显和往返分别保留在样本中。页面在帧回调中检查输入前缀和回复标记。采样前后各做四次校时，取最短往返，误差估计大于 25 ms 的轮次不用于判定。页面隐藏、丢键或错过负载都要查最后一个完成阶段。`blockedMs` 对每键等待超过 100 ms 的部分求区间并集，同一次阻塞只计一次。
@@ -68,7 +69,7 @@ PERF_MODE=smoke pnpm exec vitest run --config "$suite" stream continuation workt
 PERF_MODE=self pnpm exec vitest run --config "$suite" history
 ```
 
-`smoke` 只跑候选一轮，拒绝用于 CI 的版本对照。`self` 用同一构建估计噪声。正式比较由 `PERF_REFERENCE_ENTRY` 指定绝对路径，候选默认使用当前仓库构建。只有诊断历史慢版才需要指定 `PERF_CANDIDATE_ENTRY`。不要将残留的旧版本环境变量带入下一次运行。
+`smoke` 只跑候选一轮，拒绝用于 CI 的版本对照。`self` 用同一构建估计噪声。正式比较由 `PERF_REFERENCE_ENTRY` 指定绝对路径，候选默认使用当前仓库构建。Windows 同时测成本时，将 `PERF_COST_REFERENCE_ENTRY` 指向独立成本参照检出中的 `apps/kimi-code/dist/main.mjs`。单独在本机复跑时省略该项会沿用 `PERF_REFERENCE_ENTRY`，不产生可供夜报验收的成本参照标识。只有诊断历史慢版才需要指定 `PERF_CANDIDATE_ENTRY`。不要将残留的旧版本环境变量带入下一次运行。
 
 ```bash
 export PERF_REFERENCE_ENTRY="/absolute/path/to/reference/apps/kimi-code/dist/main.mjs"

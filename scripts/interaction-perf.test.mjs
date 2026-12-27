@@ -15,13 +15,46 @@ await test('runs the daily comparison on every UTC day and covers all profiles i
   assert.throws(() => interactionJobs(9, 'bad'));
 });
 
-await test('pins the cost comparison to the new message layout without moving the other five references', () => {
+await test('updates only the Windows request comparison when subagents gain an environment message', () => {
   const jobs = interactionJobs(0, 'all');
   const windows = jobs.find(job => job.name === 'windows');
   assert.equal(windows.reference, '885e1d565921212b10caebe41b8043c803e9d0e0');
+  assert.equal(windows.costReference, '2d85444334677e82ecf5dd7ae6a216e0bf38fa53');
+  assert.deepEqual(jobs.filter(job => job.costReference).map(job => job.name), ['windows']);
   assert.deepEqual(new Set(jobs.filter(job => job !== windows).map(job => job.reference)),
     new Set(['fba05fe11870560d3235453eb4bd5e4d0d66ae06']));
   assert.deepEqual(interactionJobs(3).find(job => job.name === 'windows'), windows);
+  assert.deepEqual(interactionJobs(0, 'windows'), [windows]);
+});
+
+await test('rejects Windows costs compared with the timing reference even when every provider passed', () => {
+  const [plan] = interactionJobs(0, 'windows');
+  const results = {
+    suite: 'perf', platform: 'win32', status: 'passed',
+    files: ['cost', 'stream', 'continuation'].map(name => ({
+      file: name + '.perf.ts', project: 'interaction-perf-windows', passed: 1, failed: 0, skipped: 0,
+    })),
+  };
+  const inputs = { source: 'perf', platform: 'win32', commit: 'today' };
+  const timings = ['stream', 'continuation'].map(name => ({
+    ...inputs,
+    metrics: indicators[name].flatMap(key => ['', '.hits', '.ratio', '.delta', '.stalls'].map(suffix => ({
+      name: `interaction.${name}.${key}${suffix}`, kind: suffix ? 'ratio' : 'wallclock',
+      baseline: 10, value: 1,
+      labels: { mode: 'compare', profile: 'windows', pairs: '4', reference: 'base', candidate: 'head' },
+    }))),
+  }));
+  const costs = ['kimi', 'openai', 'openai_responses', 'anthropic', 'google-genai'].map(type => ({
+    name: 'interaction.cost.bytes', value: 600, baseline: 600, kind: 'count', unit: 'bytes',
+    labels: { type, profile: 'windows', costReference: plan.costReference },
+  }));
+  const verify = () => checkMeasurements('windows', 'today', results,
+    { documents: [...timings, { ...inputs, metrics: costs }], problems: [] }, 'win32');
+  assert.doesNotThrow(verify);
+  costs[0].labels.costReference = plan.reference;
+  assert.throws(verify, /cost/);
+  delete costs[0].labels.costReference;
+  assert.throws(verify, /cost/);
 });
 
 await test('checks the coding task on everyday Web and in the desktop rotation', () => {
