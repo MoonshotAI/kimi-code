@@ -8,29 +8,19 @@ export const CHANGES_HUNK_HEADER_HEIGHT = 28;
 export const CHANGES_CARD_CHROME_HEIGHT = 52;
 
 export interface CardViewportSlice {
-  /** Buffered top offset relative to the top of `.cfc-body`, in px. */
   readonly startY: number;
-  /** Buffered bottom offset relative to the top of `.cfc-body`, in px. */
   readonly endY: number;
 }
 
 export interface ChangesViewportContext {
-  /** True when virtualization is active (laid-out viewport and total rows exceed threshold). */
   readonly enabled: Readonly<Ref<boolean>>;
-  /** True while ChangesPanel is mounted and active (not deactivated in KeepAlive). */
   readonly panelActive: Readonly<Ref<boolean>>;
-  /** Buffered viewport slice relative to `.cfc-body`, or `null` when the card is offscreen. */
   readonly sliceFor: (path: string) => CardViewportSlice | null;
-  /** Request a post-render geometry measurement after card content or layout changes. */
   readonly requestMeasure: () => void;
 }
 
 export const ChangesViewportKey: InjectionKey<ChangesViewportContext> = Symbol('ChangesViewport');
 
-/**
- * Compute the next buffered slice for a card using hysteresis so steady scrolling
- * avoids DOM mutations on most frames while keeping a generous overscan ahead of the viewport.
- */
 export function nextCardSlice(
   prev: CardViewportSlice | null,
   topInView: number,

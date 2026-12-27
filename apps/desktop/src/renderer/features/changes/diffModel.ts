@@ -432,7 +432,6 @@ export function fileStatsFromDiff(lines: readonly DiffViewLine[]): { additions: 
   return hunkStats(lines);
 }
 
-/** Fast row count for raw diff lines in a given layout without running word-level diffing. */
 export function countDiffLinesForLayout(lines: readonly DiffViewLine[], layout: DiffLayout): number {
   if (layout === 'unified') {
     let count = 0;
@@ -467,7 +466,6 @@ export function countDiffLinesForLayout(lines: readonly DiffViewLine[], layout: 
   return count;
 }
 
-/** Fast row count for a hunk without running word-level diffing. */
 export function countHunkRows(hunk: ChangeHunk, layout: DiffLayout, hideWhitespace: boolean): number {
   return countDiffLinesForLayout(shownLines(hunk, hideWhitespace), layout);
 }

@@ -533,6 +533,7 @@ function onRowsCopy(event: ClipboardEvent): void {
   }
   clip.setData('text/plain', parts.join('\n'));
   event.preventDefault();
+  event.stopPropagation();
 }
 
 function measureCommentBoxHeight(): void {

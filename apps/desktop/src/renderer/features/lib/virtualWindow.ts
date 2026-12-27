@@ -25,7 +25,6 @@ export interface HysteresisViewport {
   readonly height: number;
 }
 
-/** Max rows to keep mounted contiguously while dragging a native text selection. */
 export const MAX_CONTIGUOUS_SELECTION_PIN_ROWS = 400;
 
 export function findOffsetIndex(offsets: readonly number[], y: number): number {
@@ -148,10 +147,6 @@ export function computeHysteresisViewport(
   return { startY, endY, height };
 }
 
-/**
- * Detect whether an element is explicitly hidden via `display: none` on itself
- * or any ancestor (distinguishes hidden panels in browsers from zero-size jsdom).
- */
 export function hasDisplayNoneAncestor(el: HTMLElement | null): boolean {
   if (!el || typeof getComputedStyle !== 'function') return false;
   let cur: HTMLElement | null = el;
@@ -200,11 +195,6 @@ function rowIndexOfNode(node: Node | null, root: HTMLElement): number | null {
   return Number.isFinite(idx) ? idx : null;
 }
 
-/**
- * Tracks a live DOM selection inside a virtualized row container so endpoint rows
- * (and intervening rows up to `MAX_CONTIGUOUS_SELECTION_PIN_ROWS`) remain mounted
- * when dragging a selection past the overscan margin.
- */
 export function useSelectionPinning(
   rootRef: Ref<HTMLElement | null | undefined>,
   enabled: Readonly<Ref<boolean>>,

@@ -209,10 +209,8 @@ describe('shikiHighlighter worker client', () => {
     expect(worker.posted).toHaveLength(1);
     const firstId = worker.posted[0]!.id;
 
-    // Stream one chunk for first, then cancel first -> high must run before low
     worker.emit({ type: 'chunk', id: firstId, key: 'plain', startLine: 0, tokens: [[{ content: 'const', color: '#f00' }]] });
     first.cancel();
-    // Late response for cancelled first must be ignored
     worker.emit({ type: 'chunk', id: firstId, key: 'plain', startLine: 1, tokens: [[{ content: 'stale' }]] });
     worker.emit({ type: 'done', id: firstId });
 
@@ -223,7 +221,6 @@ describe('shikiHighlighter worker client', () => {
       expect(nextJob.blocks[0]!.lines).toEqual(['const high = 1;']);
     }
 
-    // Complete high, then verify low runs
     worker.emit({ type: 'chunk', id: nextJob.id, key: 'plain', startLine: 0, tokens: [[{ content: 'const', color: '#0f0' }]] });
     worker.emit({ type: 'done', id: nextJob.id });
     const lowJob = worker.posted[3]!;
@@ -245,7 +242,6 @@ describe('shikiHighlighter worker client', () => {
     });
     const firstWorker = FakeShikiWorker.instances[0]!;
     expect(isShikiWorkerAlive()).toBe(true);
-    // Worker stays alive while job is active
     vi.advanceTimersByTime(HIGHLIGHT_WORKER_IDLE_MS * 2);
     expect(firstWorker.terminated).toBe(false);
 
@@ -293,7 +289,6 @@ describe('shikiHighlighter worker client', () => {
     await vi.waitFor(() => expect(doneCount).toBe(2), { timeout: 15_000 });
     expect(received).toEqual(['a:true', 'b:true']);
 
-    // Subsequent calls do not retry spawning the broken worker
     let thirdDone = false;
     highlightBlocks({
       lang: 'ts',

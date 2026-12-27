@@ -5,6 +5,7 @@ import { codeLanguageFromPath, logWarn } from '../core/lib';
 import { splitLines } from '../core/client';
 import type { DiffFullTexts } from '../core/client';
 import type { DiffViewLine } from '../core/client/types';
+import { registerSelectionTextExtractor } from '../client/lib';
 import {
   highlightBlocks,
   type HighlightBlockInput,
@@ -306,6 +307,7 @@ let lastWrapWidth = 0;
 let fixedRowHeightMeasured = false;
 let scroller: HTMLElement | null = null;
 let resizeObserver: ResizeObserver | null = null;
+let unregisterSelectionExtractor: (() => void) | null = null;
 
 function findScrollContainer(root: HTMLElement): HTMLElement | null {
   if (props.framed) return root;
@@ -389,13 +391,23 @@ function bindScroller(): void {
 
 onMounted(() => {
   if (!scroller) bindScroller();
+  if (rootRef.value) {
+    unregisterSelectionExtractor = registerSelectionTextExtractor(rootRef.value, (range) => {
+      if (!virtualEnabled.value) return null;
+      return extractSelectionFromRange(range)?.plain ?? null;
+    });
+  }
   void document.fonts?.ready.then(() => {
     fixedRowHeightMeasured = false;
     measureMountedRows();
   });
 });
 watch(() => [props.framed, props.virtualize] as const, () => void nextTick(bindScroller));
-onBeforeUnmount(unbindScroller);
+onBeforeUnmount(() => {
+  unregisterSelectionExtractor?.();
+  unregisterSelectionExtractor = null;
+  unbindScroller();
+});
 
 const virtualEnabled = computed(
   () => props.virtualize && totalRows.value > HL_VIRTUALIZE_MIN_ROWS && ((viewport.value?.height ?? 0) > 0 || hiddenVirtualized.value),
@@ -635,13 +647,10 @@ function fullSourceText(): string {
   return plainRows.value.join('\n');
 }
 
-function onCopy(event: ClipboardEvent): void {
-  const sel = window.getSelection();
+function extractSelectionFromRange(range: Range): { plain: string; selected: Range; hasVirtualGap: boolean } | null {
   const root = rootRef.value;
-  const clip = event.clipboardData;
-  if (!sel || sel.isCollapsed || sel.rangeCount === 0 || !root || !clip) return;
+  if (!root) return null;
   const doc = root.ownerDocument;
-  const range = sel.getRangeAt(0);
   const full = doc.createRange();
   full.selectNodeContents(root);
   const before = doc.createRange();
@@ -654,7 +663,7 @@ function onCopy(event: ClipboardEvent): void {
     after.setStart(full.endContainer, full.endOffset);
     after.setEnd(range.endContainer, range.endOffset);
   }
-  if (before.toString().trim().length > 0 || after.toString().trim().length > 0) return;
+  if (before.toString().trim().length > 0 || after.toString().trim().length > 0) return null;
 
   const selected = range.cloneRange();
   if (comparePoints(selected.startContainer, selected.startOffset, full.startContainer, full.startOffset) < 0) selected.setStart(full.startContainer, full.startOffset);
@@ -665,9 +674,7 @@ function onCopy(event: ClipboardEvent): void {
     comparePoints(selected.startContainer, selected.startOffset, full.startContainer, full.startOffset) <= 0 &&
     comparePoints(selected.endContainer, selected.endOffset, full.endContainer, full.endOffset) >= 0
   ) {
-    clip.setData('text/plain', fullSourceText());
-    event.preventDefault();
-    return;
+    return { plain: fullSourceText(), selected, hasVirtualGap: true };
   }
 
   const matched = new Map<number, string>();
@@ -704,7 +711,7 @@ function onCopy(event: ClipboardEvent): void {
     if (rowIndex < firstIdx) firstIdx = rowIndex;
     if (rowIndex > lastIdx) lastIdx = rowIndex;
   }
-  if (matched.size === 0) return;
+  if (matched.size === 0) return null;
 
   const hasVirtualGap = lastIdx - firstIdx + 1 > matched.size;
   const parts: string[] = [];
@@ -726,9 +733,21 @@ function onCopy(event: ClipboardEvent): void {
     }
   }
 
-  clip.setData('text/plain', plain);
-  if (!hasVirtualGap) {
-    const fragment = selected.cloneContents();
+  return { plain, selected, hasVirtualGap };
+}
+
+function onCopy(event: ClipboardEvent): void {
+  const sel = window.getSelection();
+  const root = rootRef.value;
+  const clip = event.clipboardData;
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0 || !root || !clip) return;
+  const extracted = extractSelectionFromRange(sel.getRangeAt(0));
+  if (!extracted) return;
+
+  clip.setData('text/plain', extracted.plain);
+  if (!extracted.hasVirtualGap) {
+    const doc = root.ownerDocument;
+    const fragment = extracted.selected.cloneContents();
     for (const el of fragment.querySelectorAll('.hl-gutter, .hl-sign, .hl-vspace, .hl-hwidth')) el.remove();
     for (const textEl of fragment.querySelectorAll('.hl-text')) {
       if (textEl.textContent === '') textEl.appendChild(doc.createElement('br'));
@@ -746,7 +765,7 @@ function sign(line: DiffViewLine): string {
 </script>
 
 <template>
-  <div ref="rootRef" class="hl-code" :class="{ gutter: showDiffGutter, 'plain-pad': !isDiff && !plainGutter, framed, wrap }" :style="rootStyle" @copy="onCopy">
+  <div ref="rootRef" class="hl-code" :class="{ gutter: showDiffGutter, 'plain-pad': !isDiff && !plainGutter, framed, wrap }" :style="rootStyle" :data-virtual-selection="virtualEnabled ? '' : undefined" @copy="onCopy">
     <div class="hl-body">
       <div
         v-if="hwidthStyle"

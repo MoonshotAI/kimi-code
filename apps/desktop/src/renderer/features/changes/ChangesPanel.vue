@@ -875,6 +875,7 @@ function onListMousedown(event: MouseEvent): void {
 }
 
 function onListCopy(event: ClipboardEvent): void {
+  if (event.defaultPrevented) return;
   const side = listEl.value?.dataset.selectSide;
   if (!listEl.value || (side !== 'old' && side !== 'new') || isEditableTarget(event.target)) return;
   const text = splitSelectionText(listEl.value, window.getSelection(), side);

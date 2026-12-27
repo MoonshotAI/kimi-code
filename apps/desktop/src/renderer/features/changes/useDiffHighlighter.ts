@@ -23,8 +23,6 @@ interface CachedDiffTokens {
 
 const REHIGHLIGHT_DEBOUNCE_MS = 80;
 
-// WeakMap keyed by the store's DiffViewLine[] reference so cached tokens are
-// automatically garbage-collected when sessions/scopes replace or clear diffs.
 const highlighted = new WeakMap<readonly DiffViewLine[], CachedDiffTokens>();
 
 export function useDiffHighlighter(
@@ -175,7 +173,6 @@ export function useDiffHighlighter(
       return;
     }
 
-    // Already running or finished for this exact rows + lang + theme
     if (loadedRows === rows && loadedTag === tag && (loadedComplete || activeJob !== null || timer !== null)) {
       return;
     }
@@ -208,8 +205,7 @@ export function useDiffHighlighter(
   });
 
   const tokensFor: DiffTokensLookup = (side, lineNo) => {
-    void version.value;
-    if (lineNo === undefined) return null;
+    if (version.value < 0 || lineNo === undefined) return null;
     return (side === 'old' ? oldMap : newMap)?.get(lineNo) ?? null;
   };
 

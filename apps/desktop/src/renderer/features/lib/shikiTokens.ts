@@ -1,5 +1,5 @@
 import type { BundledLanguage } from 'shiki';
-import type { GrammarState, ThemedToken, TokensResult } from 'shiki/core';
+import type { GrammarState, TokensResult } from 'shiki/core';
 
 export type ShikiTheme = 'github-dark' | 'github-light';
 
@@ -48,8 +48,14 @@ export type HighlightWorkerResponse =
       readonly message: string;
     };
 
+export interface RawHighlightToken {
+  readonly content: string;
+  readonly color?: string;
+  readonly fontStyle?: number;
+}
+
 export function compactTokenLine(
-  line: readonly ThemedToken[],
+  line: readonly RawHighlightToken[],
   mergeAdjacent = true,
 ): readonly HighlightToken[] {
   if (line.length === 0) return [];
@@ -59,9 +65,6 @@ export function compactTokenLine(
     if (content.length === 0) continue;
     const rawFontStyle = typeof token.fontStyle === 'number' ? token.fontStyle : 0;
     const fontStyle = rawFontStyle > 0 ? rawFontStyle : undefined;
-    // Plain whitespace carries no visible ink unless underlined (fontStyle bit 4),
-    // so absorbing it into the preceding run or leaving leading indentation unstyled
-    // avoids redundant <span> nodes without changing rendered pixels or copied text.
     if (mergeAdjacent && (rawFontStyle & 4) === 0 && !/\S/.test(content)) {
       const prev = out.at(-1);
       if (prev !== undefined) {

@@ -21,11 +21,6 @@ const loadShell: LangLoader = () => import('shiki/langs/shellscript.mjs');
 const loadYaml: LangLoader = () => import('shiki/langs/yaml.mjs');
 const loadMarkdown: LangLoader = () => import('shiki/langs/markdown.mjs');
 
-/**
- * Lazy loaders covering only the languages mapped in `codeLanguageFromPath`.
- * Keeps both the main-thread fallback and Web Worker bundles free of unused
- * Shiki grammars and themes.
- */
 const LANG_LOADERS: Readonly<Partial<Record<BundledLanguage, LangLoader>>> = {
   ts: () => import('shiki/langs/typescript.mjs'),
   tsx: () => import('shiki/langs/tsx.mjs'),

@@ -4,6 +4,7 @@ import { createApp, h, nextTick, ref, type App } from 'vue';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { IconResolverKey } from '../../../src/renderer/ui';
 import type { GitStatusEntry, KimiWebApi } from '../../../src/renderer/core/api';
+import { PANEL_QUOTE_CONTAINER, selectionQuoteAnchor } from '../../../src/renderer/client/lib/quoteSelection';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { changesStore } from '../../../src/renderer/client/stores/changes';
@@ -197,30 +198,24 @@ describe('ChangesPanel virtualization and lazy worker highlighting', () => {
       list.dispatchEvent(new Event('scroll'));
       await flush(12);
 
-      // All 8 file card headers remain mounted for tree/jump navigation
       const cards = host.querySelectorAll<HTMLElement>('.cfc[data-path]');
       expect(cards).toHaveLength(8);
 
-      // Total diff lines across 8 files > 1,900, yet mounted rows stay bounded to visible + overscan
       const mountedRows = host.querySelectorAll('.cdl-row');
       expect(mountedRows.length).toBeGreaterThan(20);
       expect(mountedRows.length).toBeLessThan(150);
 
-      // Offscreen cards (cards 2..7) have 0 mounted diff rows and a virtual height spacer
       expect(cards[0]!.querySelectorAll('.cdl-row').length).toBeGreaterThan(20);
       expect(cards[5]!.querySelectorAll('.cdl-row')).toHaveLength(0);
       expect(cards[5]!.querySelector('.cfc-vspace')).not.toBeNull();
 
-      // Colored tokens appeared on the visible first card with light theme color
       const firstColored = cards[0]!.querySelector<HTMLElement>('.cdl-code span[style*="color"]');
       expect(firstColored).not.toBeNull();
       expect(firstColored!.style.color).toBe('rgb(207, 34, 46)');
 
-      // Offscreen cards were NOT sent to the highlight worker on initial open
       const requestsBeforeScroll = ImmediateHighlightWorker.requests.length;
       expect(requestsBeforeScroll).toBeLessThan(4);
 
-      // Small scroll inside hysteresis buffer keeps the mounted row slice unchanged (zero DOM churn)
       const firstBeforeSmallScroll = cards[0]!.querySelector<HTMLElement>('.cdl-row')?.dataset.line;
       const lastBeforeSmallScroll = [...cards[0]!.querySelectorAll<HTMLElement>('.cdl-row')].at(-1)?.dataset.line;
       list.scrollTop = 120;
@@ -229,7 +224,6 @@ describe('ChangesPanel virtualization and lazy worker highlighting', () => {
       expect(cards[0]!.querySelector<HTMLElement>('.cdl-row')?.dataset.line).toBe(firstBeforeSmallScroll);
       expect([...cards[0]!.querySelectorAll<HTMLElement>('.cdl-row')].at(-1)?.dataset.line).toBe(lastBeforeSmallScroll);
 
-      // Scroll down to card 5 -> card 5 mounts rows & highlights, card 0 unmounts rows
       list.scrollTop = 5 * 4812;
       list.dispatchEvent(new Event('scroll'));
       await flush(12);
@@ -237,7 +231,6 @@ describe('ChangesPanel virtualization and lazy worker highlighting', () => {
       expect(cards[0]!.querySelectorAll('.cdl-row')).toHaveLength(0);
       expect(ImmediateHighlightWorker.requests.length).toBeGreaterThan(requestsBeforeScroll);
 
-      // Live dark theme switch triggers re-highlighting with dark theme color
       document.documentElement.dataset['colorScheme'] = 'dark';
       await flush(12);
       const darkColored = cards[5]!.querySelector<HTMLElement>('.cdl-code span[style*="color"]');
@@ -314,7 +307,6 @@ describe('ChangesPanel virtualization and lazy worker highlighting', () => {
       app.mount(host);
       await flush(12);
 
-      // 30 lines with edits at 10, 20, 30 and 3-line context radius -> 8 + 8 + 5 = 21 hunk rows, unvirtualized
       expect(host.querySelectorAll('.cdl-row')).toHaveLength(21);
       expect(host.querySelector('.cfc-vspace')).toBeNull();
       expect(host.querySelector('.cdl-code span[style*="color"]')).not.toBeNull();
@@ -380,7 +372,6 @@ describe('ChangesPanel virtualization and lazy worker highlighting', () => {
       expect(beforeHide).toBeGreaterThan(20);
       expect(beforeHide).toBeLessThan(150);
 
-      // Hide / collapse panel so clientHeight drops to 0 -> must NOT explode to all ~1,900 rows
       currentHeight = 0;
       for (const cb of resizeCallbacks) {
         cb([{ contentRect: { height: 0, width: 900 } } as ResizeObserverEntry]);
@@ -392,6 +383,105 @@ describe('ChangesPanel virtualization and lazy worker highlighting', () => {
       rectSpy.mockRestore();
       if (origClientHeight) Object.defineProperty(HTMLElement.prototype, 'clientHeight', origClientHeight);
       else Reflect.deleteProperty(HTMLElement.prototype, 'clientHeight');
+    }
+  });
+
+  it('reconstructs split-diff selection across unmounted rows without ChangesPanel onListCopy overwriting it', async () => {
+    const lineCount = 800;
+    const beforeLines = Array.from({ length: lineCount }, (_, i) => `const old_line_${i + 1} = ${i + 1};`);
+    const afterLines = Array.from({ length: lineCount }, (_, i) => `const new_line_${i + 1} = ${i + 1};`);
+    const diff = [
+      'diff --git a/src/split-large.ts b/src/split-large.ts',
+      '--- a/src/split-large.ts',
+      '+++ b/src/split-large.ts',
+      `@@ -1,${lineCount} +1,${lineCount} @@`,
+      ...beforeLines.map((l) => `-${l}`),
+      ...afterLines.map((l) => `+${l}`),
+    ].join('\n');
+    const status: GitStatusEntry = {
+      branch: 'main',
+      ahead: 0,
+      behind: 0,
+      entries: { 'src/split-large.ts': 'modified' },
+      additions: lineCount,
+      deletions: lineCount,
+      head: 'abc1234',
+      files: [{
+        path: 'src/split-large.ts',
+        indexStatus: 'modified',
+        worktreeStatus: 'modified',
+        uncommittedStats: { additions: lineCount, deletions: lineCount },
+      }],
+      commits: [],
+      refs: [],
+      defaultBranch: 'main',
+    };
+    const api = createFakeKimiWebApi({
+      getGitStatus: vi.fn().mockResolvedValue(status),
+      getFileDiff: vi.fn().mockResolvedValue({ path: 'src/split-large.ts', diff, truncated: false }),
+      readFile: vi.fn().mockResolvedValue({ size: 100 }),
+    } as unknown as KimiWebApi);
+    initClientApi(api);
+    changesStore().updatePrefs({ layout: 'split' });
+
+    const restoreGeometry = installVirtualGeometry(500, lineCount * 20 + 60);
+    try {
+      host = document.createElement('div');
+      document.body.append(host);
+      app = createApp(ChangesPanel, { sessionId: 's1', cwd: '/repo', root: '/repo', roots: ['/repo'] });
+      app.use(createKimiI18n({ locale: 'en' }));
+      app.provide(IconResolverKey, (name) => () => h('svg', { 'data-icon': name }));
+      app.mount(host);
+      await flush(12);
+
+      const list = host.querySelector<HTMLElement>('.cp-list')!;
+      list.dispatchEvent(new Event('scroll'));
+      await flush(10);
+      list.dataset.selectSide = 'new';
+
+      const startCode = host.querySelector<HTMLElement>('.cdl-srow[data-row-index="5"] .cdl-code:not(.cdl-left)')!;
+      const nextCode = host.querySelector<HTMLElement>('.cdl-srow[data-row-index="6"] .cdl-code:not(.cdl-left)')!;
+      expect(startCode).not.toBeNull();
+      const sel = window.getSelection()!;
+      const initRange = document.createRange();
+      initRange.setStart(startCode, 0);
+      initRange.setEnd(nextCode, nextCode.childNodes.length);
+      sel.removeAllRanges();
+      sel.addRange(initRange);
+      document.dispatchEvent(new Event('selectionchange'));
+      await flush(6);
+
+      list.scrollTop = 12_000;
+      list.dispatchEvent(new Event('scroll'));
+      await flush(10);
+
+      const pinnedStart = host.querySelector<HTMLElement>('.cdl-srow[data-row-index="5"] .cdl-code:not(.cdl-left)');
+      const endCode = host.querySelector<HTMLElement>('.cdl-srow[data-row-index="600"] .cdl-code:not(.cdl-left)');
+      expect(pinnedStart).not.toBeNull();
+      expect(endCode).not.toBeNull();
+
+      const wideRange = document.createRange();
+      wideRange.setStart(pinnedStart!, 0);
+      wideRange.setEnd(endCode!, endCode!.childNodes.length);
+      sel.removeAllRanges();
+      sel.addRange(wideRange);
+      document.dispatchEvent(new Event('selectionchange'));
+      await flush(6);
+
+      const writes: string[] = [];
+      const copyEvent = new Event('copy', { bubbles: true, cancelable: true }) as ClipboardEvent;
+      Object.defineProperty(copyEvent, 'clipboardData', {
+        value: { setData: (_mime: string, value: string) => writes.push(value) },
+      });
+      pinnedStart!.dispatchEvent(copyEvent);
+
+      expect(copyEvent.defaultPrevented).toBe(true);
+      expect(writes).toHaveLength(1);
+      expect(writes[0]!.split('\n')).toHaveLength(596);
+      expect(writes[0]!).toBe(afterLines.slice(5, 601).join('\n'));
+      sel.removeAllRanges();
+    } finally {
+      restoreGeometry();
     }
   });
 });
@@ -475,14 +565,12 @@ describe('HighlightedCode virtualization, scrollToLine, copy, selection, font-sc
     scroller.dispatchEvent(new Event('scroll'));
     await flush(10);
 
-    // Only a bounded window of rows is mounted (not 1,200!)
     const initialRows = scroller.querySelectorAll<HTMLElement>('.hl-row');
     expect(initialRows.length).toBeGreaterThan(20);
     expect(initialRows.length).toBeLessThan(150);
     expect(scroller.querySelector('.hl-vspace')).not.toBeNull();
     expect(scroller.querySelector('.hl-text span[style*="color"]')).not.toBeNull();
 
-    // Small scroll within hysteresis margin does not churn the mounted window
     const hlFirstBefore = initialRows[0]!.dataset.rowIndex;
     const hlLastBefore = initialRows[initialRows.length - 1]!.dataset.rowIndex;
     scroller.scrollTop = 120;
@@ -492,7 +580,6 @@ describe('HighlightedCode virtualization, scrollToLine, copy, selection, font-sc
     expect(rowsAfterSmallScroll[0]!.dataset.rowIndex).toBe(hlFirstBefore);
     expect(rowsAfterSmallScroll[rowsAfterSmallScroll.length - 1]!.dataset.rowIndex).toBe(hlLastBefore);
 
-    // Jump to line 800 via exposed scrollToLine
     codeRef.value!.scrollToLine(800, 'center');
     await flush(8);
     expect(scroller.scrollTop).toBeGreaterThan(15_000);
@@ -500,7 +587,6 @@ describe('HighlightedCode virtualization, scrollToLine, copy, selection, font-sc
     expect(line800).not.toBeNull();
     expect(line800!.textContent).toContain('line_800');
 
-    // Partial selection copy inside scrolled virtualized rows preserves CRLF using data-row-index
     const row800Text = line800!.querySelector('.hl-text')!;
     const row801Text = scroller.querySelector<HTMLElement>('.hl-row[data-line="801"] .hl-text')!;
     const range = document.createRange();
@@ -518,7 +604,6 @@ describe('HighlightedCode virtualization, scrollToLine, copy, selection, font-sc
     expect(copyEvent.defaultPrevented).toBe(true);
     expect(copied.get('text/plain')).toBe('export const line_800 = 800;\r\nexport const line_801 = 801;');
 
-    // Select all copies the full 1,200-line file even while virtualized
     sel.selectAllChildren(hlRoot);
     const allCopied = new Map<string, string>();
     const allEvent = new Event('copy', { bubbles: true, cancelable: true }) as ClipboardEvent;
@@ -530,7 +615,6 @@ describe('HighlightedCode virtualization, scrollToLine, copy, selection, font-sc
     expect(allCopied.get('text/plain')).toBe(code.value);
     sel.removeAllRanges();
 
-    // Switching path immediately re-highlights the new file
     const reqBefore = ImmediateHighlightWorker.requests.length;
     path.value = 'src/other.ts';
     code.value = 'export const other = true;\n';
@@ -564,11 +648,9 @@ describe('HighlightedCode virtualization, scrollToLine, copy, selection, font-sc
     app.mount(scroller);
     await flush(8);
 
-    // Mounted hidden (display: none, clientHeight = 0): must stay virtualized with 0 mounted rows
     expect(scroller.querySelectorAll('.hl-row')).toHaveLength(0);
     expect(scroller.querySelector('.hl-vspace')).not.toBeNull();
 
-    // Unhide to height 600 -> mounts bounded window
     scroller.style.display = 'block';
     currentHeight = 600;
     for (const cb of resizeCallbacks) cb();
@@ -577,7 +659,6 @@ describe('HighlightedCode virtualization, scrollToLine, copy, selection, font-sc
     expect(visibleCount).toBeGreaterThan(20);
     expect(visibleCount).toBeLessThan(150);
 
-    // Collapse back to height 0 -> must NOT explode to 1,200 rows
     currentHeight = 0;
     for (const cb of resizeCallbacks) cb();
     scroller.dispatchEvent(new Event('scroll'));
@@ -635,7 +716,6 @@ describe('HighlightedCode virtualization, scrollToLine, copy, selection, font-sc
       await flush(14);
 
       const body = host.querySelector<HTMLElement>('.fp-body')!;
-      // Exact target centered: 799 * 18 - 600 / 2 + 18 / 2 = 14091 (NOT ~15690 from 20px default and NOT 0)
       expect(body.scrollTop).toBeGreaterThan(13_800);
       expect(body.scrollTop).toBeLessThan(14_400);
       const targetRow = host.querySelector<HTMLElement>('.hl-row[data-line="800"]');
@@ -648,12 +728,19 @@ describe('HighlightedCode virtualization, scrollToLine, copy, selection, font-sc
     }
   });
 
-  it('pins drag selection endpoints across virtualized bounds and reconstructs full copied text across gaps', async () => {
+  it('pins drag selection endpoints across virtualized bounds and reconstructs full copied and quoted text across gaps', async () => {
     const lineCount = 1200;
     const rawLines = Array.from({ length: lineCount }, (_, i) => `line_${i + 1}_payload`);
     const code = rawLines.join('\r\n');
+    const origRangeRect = Object.getOwnPropertyDescriptor(Range.prototype, 'getBoundingClientRect');
+    Object.defineProperty(Range.prototype, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({ top: 40, bottom: 60, left: 20, right: 200, width: 180, height: 20, x: 20, y: 40, toJSON: () => {} }),
+    });
     host = document.createElement('div');
+    host.className = 'file-preview';
     const scroller = document.createElement('div');
+    scroller.className = 'fp-body';
     scroller.style.overflowY = 'auto';
     Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 600 });
     vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue({
@@ -662,75 +749,81 @@ describe('HighlightedCode virtualization, scrollToLine, copy, selection, font-sc
     host.append(scroller);
     document.body.append(host);
 
-    app = createApp({
-      render: () => h(HighlightedCode, {
-        code,
-        path: 'src/select.ts',
-        lineNumbers: Array.from({ length: lineCount }, (_, i) => i + 1),
-        framed: false,
-        virtualize: true,
-      }),
-    });
-    app.mount(scroller);
+    try {
+      app = createApp({
+        render: () => h(HighlightedCode, {
+          code,
+          path: 'src/select.ts',
+          lineNumbers: Array.from({ length: lineCount }, (_, i) => i + 1),
+          framed: false,
+          virtualize: true,
+        }),
+      });
+      app.mount(scroller);
 
-    const hlRoot = scroller.querySelector<HTMLElement>('.hl-code')!;
-    vi.spyOn(hlRoot, 'getBoundingClientRect').mockImplementation(() => ({
-      top: -scroller.scrollTop, bottom: lineCount * 20 - scroller.scrollTop, left: 0, right: 800, width: 800, height: lineCount * 20, x: 0, y: -scroller.scrollTop, toJSON: () => {},
-    }));
-    scroller.dispatchEvent(new Event('scroll'));
-    await flush(10);
+      const hlRoot = scroller.querySelector<HTMLElement>('.hl-code')!;
+      vi.spyOn(hlRoot, 'getBoundingClientRect').mockImplementation(() => ({
+        top: -scroller.scrollTop, bottom: lineCount * 20 - scroller.scrollTop, left: 0, right: 800, width: 800, height: lineCount * 20, x: 0, y: -scroller.scrollTop, toJSON: () => {},
+      }));
+      scroller.dispatchEvent(new Event('scroll'));
+      await flush(10);
 
-    const firstTextNode = (el: HTMLElement): Text => {
-      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-      let node = walker.nextNode() as Text | null;
-      while (node && node.data.length === 0) node = walker.nextNode() as Text | null;
-      return node!;
-    };
+      const firstTextNode = (el: HTMLElement): Text => {
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        let node = walker.nextNode() as Text | null;
+        while (node && node.data.length === 0) node = walker.nextNode() as Text | null;
+        return node!;
+      };
 
-    // Start selection on row 5 (line 6), notify selectionchange, then scroll 12,000px down (row 600)
-    const row5Text = scroller.querySelector<HTMLElement>('.hl-row[data-row-index="5"] .hl-text')!;
-    const row6Text = scroller.querySelector<HTMLElement>('.hl-row[data-row-index="6"] .hl-text')!;
-    const sel = window.getSelection()!;
-    const initialRange = document.createRange();
-    initialRange.setStart(firstTextNode(row5Text), 0);
-    initialRange.setEnd(firstTextNode(row6Text), 4);
-    sel.removeAllRanges();
-    sel.addRange(initialRange);
-    document.dispatchEvent(new Event('selectionchange'));
-    await flush(4);
+      const row5Text = scroller.querySelector<HTMLElement>('.hl-row[data-row-index="5"] .hl-text')!;
+      const row6Text = scroller.querySelector<HTMLElement>('.hl-row[data-row-index="6"] .hl-text')!;
+      const sel = window.getSelection()!;
+      const initialRange = document.createRange();
+      initialRange.setStart(firstTextNode(row5Text), 0);
+      initialRange.setEnd(firstTextNode(row6Text), 4);
+      sel.removeAllRanges();
+      sel.addRange(initialRange);
+      document.dispatchEvent(new Event('selectionchange'));
+      await flush(4);
 
-    // Scroll far past overscan -> row 5 must remain pinned in DOM!
-    scroller.scrollTop = 12_000;
-    scroller.dispatchEvent(new Event('scroll'));
-    await flush(8);
-    const pinnedRow5 = scroller.querySelector<HTMLElement>('.hl-row[data-row-index="5"] .hl-text');
-    const row600 = scroller.querySelector<HTMLElement>('.hl-row[data-row-index="600"] .hl-text');
-    expect(pinnedRow5).not.toBeNull();
-    expect(row600).not.toBeNull();
+      scroller.scrollTop = 12_000;
+      scroller.dispatchEvent(new Event('scroll'));
+      await flush(8);
+      const pinnedRow5 = scroller.querySelector<HTMLElement>('.hl-row[data-row-index="5"] .hl-text');
+      const row600 = scroller.querySelector<HTMLElement>('.hl-row[data-row-index="600"] .hl-text');
+      expect(pinnedRow5).not.toBeNull();
+      expect(row600).not.toBeNull();
 
-    // Extend selection from row 5 (offset 5) across 595 lines (spanning an unmounted gap!) to row 600 (offset 8)
-    const wideRange = document.createRange();
-    wideRange.setStart(firstTextNode(pinnedRow5!), 5);
-    wideRange.setEnd(firstTextNode(row600!), 8);
-    sel.removeAllRanges();
-    sel.addRange(wideRange);
-    document.dispatchEvent(new Event('selectionchange'));
-    await flush(4);
+      const wideRange = document.createRange();
+      wideRange.setStart(firstTextNode(pinnedRow5!), 5);
+      wideRange.setEnd(firstTextNode(row600!), 8);
+      sel.removeAllRanges();
+      sel.addRange(wideRange);
+      document.dispatchEvent(new Event('selectionchange'));
+      await flush(4);
 
-    const copied = new Map<string, string>();
-    const copyEvent = new Event('copy', { bubbles: true, cancelable: true }) as ClipboardEvent;
-    Object.defineProperty(copyEvent, 'clipboardData', {
-      value: { setData: (mime: string, value: string) => copied.set(mime, value) },
-    });
-    hlRoot.dispatchEvent(copyEvent);
-    expect(copyEvent.defaultPrevented).toBe(true);
-    const expected = [
-      rawLines[5]!.slice(5),
-      ...rawLines.slice(6, 600),
-      rawLines[600]!.slice(0, 8),
-    ].join('\r\n');
-    expect(copied.get('text/plain')).toBe(expected);
-    sel.removeAllRanges();
+      const copied = new Map<string, string>();
+      const copyEvent = new Event('copy', { bubbles: true, cancelable: true }) as ClipboardEvent;
+      Object.defineProperty(copyEvent, 'clipboardData', {
+        value: { setData: (mime: string, value: string) => copied.set(mime, value) },
+      });
+      hlRoot.dispatchEvent(copyEvent);
+      expect(copyEvent.defaultPrevented).toBe(true);
+      const expected = [
+        rawLines[5]!.slice(5),
+        ...rawLines.slice(6, 600),
+        rawLines[600]!.slice(0, 8),
+      ].join('\r\n');
+      expect(copied.get('text/plain')).toBe(expected);
+
+      const quoteAnchor = selectionQuoteAnchor(sel, PANEL_QUOTE_CONTAINER);
+      expect(quoteAnchor).not.toBeNull();
+      expect(quoteAnchor!.quote).toBe(expected);
+      sel.removeAllRanges();
+    } finally {
+      if (origRangeRect) Object.defineProperty(Range.prototype, 'getBoundingClientRect', origRangeRect);
+      else Reflect.deleteProperty(Range.prototype, 'getBoundingClientRect');
+    }
   });
 
   it('re-measures cached rowHeight when data-font-scale changes', async () => {
@@ -775,7 +868,6 @@ describe('HighlightedCode virtualization, scrollToLine, copy, selection, font-sc
       const expectedTotal18 = mountedAt18 * 18 + spaceAfterHeight();
       expect(expectedTotal18).toBe(lineCount * 18);
 
-      // Switch font scale -> row height grows from 18px to 24px -> spacer geometry must update
       measuredRowH = 24;
       document.documentElement.dataset['fontScale'] = 'xlarge';
       await flush(10);
@@ -800,7 +892,6 @@ describe('HighlightedCode virtualization, scrollToLine, copy, selection, font-sc
     expect(host.querySelector('.hl-code')!.textContent).toContain('"old": 1');
     expect(host.querySelector('.hl-text span[style*="color"]')).not.toBeNull();
 
-    // Update code with the SAME path while throttle timer hasn't fired yet -> must immediately show new text
     code.value = '{"fresh": 2}';
     await nextTick();
     expect(host.querySelector('.hl-code')!.textContent).toContain('"fresh": 2');
