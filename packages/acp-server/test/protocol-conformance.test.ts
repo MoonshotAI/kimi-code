@@ -338,7 +338,10 @@ test('shows the plan, the diff and the image again after the editor restarts kim
 });
 
 test('shows the picture a tool returned, live and after a load', T, async ({ openEditor, model, testHome }) => {
-  const editor = await openEditor({ ...YOLO, modelOptions: { capabilities: ['image_in'] } });
+  const editor = await openEditor({
+    config: { ...YOLO.config, extra: { mcp: { startup_wait_ms: 20_000 } } },
+    modelOptions: { capabilities: ['image_in'] },
+  });
   const picture = { type: 'image', mimeType: 'image/png', data: solidPngBase64(8, 8) } as const;
   const { command, args, env } = fakeMcpServer('camera', {
     tools: [{ name: 'shoot', reply: { content: [{ type: 'text', text: 'Taken.' }, picture] } }],

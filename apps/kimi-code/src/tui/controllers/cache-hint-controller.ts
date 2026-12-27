@@ -2,7 +2,7 @@ import type { Component, Focusable } from '@moonshot-ai/pi-tui';
 import type { KimiHarness, Session } from '@moonshot-ai/kimi-code-sdk';
 
 import { getCacheHintConfig, peekCacheHintConfig } from '#/utils/cache-hint-config';
-import { currentTuiConfig } from '../commands/config';
+import { savedTuiConfig } from '../commands/config';
 import {
   CacheHintDialogComponent,
   type CacheHintAction,
@@ -319,7 +319,7 @@ export class CacheHintController {
       case 'never':
         host.setAppState({ cacheExpiryHint: false });
         try {
-          await saveTuiConfig({ ...currentTuiConfig(host), cacheExpiryHint: false });
+          await saveTuiConfig({ ...(await savedTuiConfig(host)), cacheExpiryHint: false });
         } catch {
           host.showError('Failed to save the tui.toml preference.');
         }

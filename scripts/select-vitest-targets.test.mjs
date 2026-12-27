@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { AFTER_MERGE, MAX_SHARDS, SECOND_TUI_RUN, SHARD_COST_MS, UNDECLARED_READS, costOf, dependentsOf, leftForMain, selectTargets, shardCount, withoutTests, workspacePatterns } from './select-vitest-targets.mjs';
+import { trackedFiles } from './checks/ratchet.mjs';
+import { AFTER_MERGE, MAX_SHARDS, SECOND_TUI_RUN, SHARD_COST_MS, UNDECLARED_READS, costOf, dependentsOf, leftForMain, readManifests, selectTargets, shardCount, withoutTests, workspacePatterns } from './select-vitest-targets.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
@@ -86,6 +87,35 @@ await test('points every undeclared read at a test path that exists', () => {
   for (const read of UNDECLARED_READS) assert.ok(existsSync(new URL(read.tests, `file://${root}`)), read.tests);
 });
 
+function* relativeInputs(file, files) {
+  const source = readFileSync(join(root, file), 'utf8');
+  const references = /(?:\bfrom\s+|\bimport\s*\(\s*|new URL\(\s*|(?:resolve|join)\(\s*(?:import\.meta\.dirname|__dirname),\s*)['"]((?:\.\.\/)+[^'"]+)['"]/g;
+  for (const [, specifier] of source.matchAll(references)) {
+    const path = posix.join(posix.dirname(file), specifier);
+    const input = [path, `${path}.ts`, `${path}.tsx`, `${path}/index.ts`].find(name => files.has(name));
+    if (input) yield input;
+    else if (path !== '.' && source.includes('readdir') && source.includes('.json')) {
+      for (const name of files) if (name.endsWith('.json') && posix.dirname(name) === path) yield name;
+    }
+  }
+}
+
+await test('selects consumers of relative imports and JSON directory reads across packages', () => {
+  const graph = dependentsOf(readManifests(root));
+  const files = new Set(trackedFiles(root, () => true));
+  const missing = [];
+  for (const file of files) {
+    if (!/^(?:apps|packages|tests\/scenarios)\/.*\.(?:test|integration|e2e)\.[cm]?tsx?$/.test(file)) continue;
+    for (const changed of relativeInputs(file, files)) {
+      const selection = selectTargets({ changed: [changed], dependents: graph });
+      if (selection.mode === 'all') continue;
+      const selected = selection.targets.some(target => target === file || (target.endsWith('/') && file.startsWith(target)));
+      if (!selected || leftForMain([changed]).tests.includes(file)) missing.push(`${changed} -> ${file}`);
+    }
+  }
+  assert.deepEqual(missing, [], 'Register cross-package inputs in UNDECLARED_READS');
+});
+
 await test('sizes the shard count by how long the selected tests take', () => {
   assert.equal(shardCount(0), 0);
   assert.equal(shardCount(1), 1);
@@ -135,9 +165,7 @@ await test('splits a selected directory around the tests left out and keeps ever
 });
 
 await test('points every test left out, and every path that brings one back, at something that exists', () => {
-  const { status, stdout } = spawnSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-  assert.equal(status, 0);
-  const files = stdout.split('\0');
+  const files = trackedFiles(root, () => true);
   for (const { test: file, unless } of [...AFTER_MERGE, { test: 'apps/kimi-code/test/setup-tui-dom.ts', unless: SECOND_TUI_RUN.unless }]) {
     assert.ok(files.includes(file), file);
     for (const pattern of unless) assert.ok(files.some(path => pattern.test(path)), `${file}: ${pattern}`);
@@ -163,6 +191,21 @@ function run(t, changed, ...args) {
   assert.equal(status, 0);
   return { ...Object.fromEntries(readFileSync(output, 'utf8').trim().split('\n').map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)])), stdout };
 }
+
+await test('runs the consumers of a feature map or nightly report change on its own', { skip: process.platform === 'win32' }, t => {
+  const cli = 'apps/kimi-code/test/cli/feature-map.test.ts';
+  const sequences = 'packages/agent-core-v2/test/integration/conversation/randomSequences/';
+  for (const [input, expected] of [
+    ['tests/e2e/feature-map/features/cli.json', [cli]],
+    ['tests/e2e/feature-map/features/engine.json', [cli]],
+    ['scripts/e2e-nightly-notify.mjs', ['nightlyReport', 'nightlySeeds', 'recovery'].map(name => `${sequences}${name}.test.ts`)],
+  ]) {
+    const { mode, shards, filters } = run(t, [input], '--pull-request');
+    assert.equal(mode, 'some', input);
+    assert.equal(shards, '1', input);
+    assert.deepEqual(filters.split(' '), expected.map(file => join(root, file)), input);
+  }
+});
 
 await test('gives Vitest every test a pull request reaches except the ones it names as left out', { skip: process.platform === 'win32' }, t => {
   const { mode, filters, stdout } = run(t, ['packages/agent-core-v2/src/agent/undo/undo.ts'], '--pull-request');

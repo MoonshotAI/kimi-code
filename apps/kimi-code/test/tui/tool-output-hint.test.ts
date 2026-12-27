@@ -44,7 +44,7 @@ describe('footer hint for hidden tool output', () => {
     terminal.press(CTRL_O);
     expect(footer(terminal)).toContain('ctrl+o collapse');
 
-    for (const reply of later) await terminal.ask(`next ${reply}`, reply);
+    for (const [index, reply] of later.entries()) await terminal.ask(`next question ${index + 1}`, reply);
     expect(footer(terminal)).toContain('ctrl+o collapse');
 
     terminal.press(CTRL_O);
