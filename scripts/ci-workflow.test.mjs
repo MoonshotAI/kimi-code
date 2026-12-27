@@ -295,3 +295,26 @@ await test('every e2e job that needs gate outputs declares gate in needs', () =>
     if (text.includes('needs.gate.outputs')) assert.ok([job.needs ?? []].flat().includes('gate'), `${id} must declare needs: gate`);
   }
 });
+
+await test('CI windows-smoke job runs only for non-draft pull requests with selected Windows tests', () => {
+  const jobs = jobsOf('ci.yml');
+  const smoke = jobs['windows-smoke'];
+  assert.ok(smoke);
+  assert.equal(smoke['runs-on'], 'windows-latest');
+  assert.equal(smoke.needs, 'lint');
+  assert.ok(Number.isInteger(smoke['timeout-minutes']) && smoke['timeout-minutes'] > 0);
+  const runStep = smoke.steps.find(step => step.name === 'Run targeted Windows tests');
+  assert.equal(runStep.env.TESTS, '${{ needs.lint.outputs.windows_smoke }}');
+  assert.doesNotMatch(runStep.run, /needs\.lint\.outputs/);
+
+  const runsWhen = (eventName, draft, output, lintResult = 'success') => Boolean(evalGha(smoke.if, {
+    github: { event_name: eventName, event: { pull_request: { draft } } },
+    needs: { lint: { result: lintResult, outputs: { windows_smoke: output } } },
+  }));
+  assert.equal(runsWhen('pull_request', false, 'tests/scenarios/process-cleanup.test.ts'), true);
+  assert.equal(runsWhen('pull_request', false, 'tests/scenarios/process-cleanup.test.ts', 'failure'), true);
+  assert.equal(runsWhen('pull_request', false, ''), false);
+  assert.equal(runsWhen('pull_request', true, 'tests/scenarios/process-cleanup.test.ts'), false);
+  assert.equal(runsWhen('push', false, 'tests/scenarios/process-cleanup.test.ts'), false);
+  assert.equal(runsWhen('workflow_dispatch', false, 'tests/scenarios/process-cleanup.test.ts'), false);
+});

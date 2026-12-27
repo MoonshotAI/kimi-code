@@ -177,6 +177,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       infrastructure: ${{ steps.infrastructure.outputs.selection }}
+      windows_smoke: ${{ steps.windows_smoke.outputs.tests }}
 
     steps:
       - uses: actions/checkout@v4
@@ -194,6 +195,12 @@ jobs:
             echo 'Test infrastructure selection unavailable. No result.' >> "$GITHUB_STEP_SUMMARY"
             exit 1
           }
+      - name: Select targeted Windows smoke tests from the PR merge
+        if: github.event_name == 'pull_request'
+        id: windows_smoke
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/select-windows-smoke.mjs
 
       - uses: pnpm/action-setup@v6
 
@@ -248,6 +255,47 @@ jobs:
     uses: ./.github/workflows/test-infra.yml
     with:
       selection: ${{ needs.lint.outputs.infrastructure }}
+
+  # Run targeted Windows unit tests on pull requests that touch Windows
+  # process, shell, lock, or testkit process-tree files so Windows-only
+  # regressions are caught before merge without spending Windows runners on
+  # unrelated pull requests.
+  windows-smoke:
+    needs: lint
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft && needs.lint.outputs.windows_smoke != '' }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+        env:
+          KIMI_SKIP_DESKTOP_PTY_REBUILD: '1'
+
+      - name: Keep temporary files on the local disk
+        shell: pwsh
+        run: |
+          $tmp = Join-Path $env:RUNNER_TEMP 'tmp'
+          fsutil 8dot3name set $tmp.Substring(0, 2) 0
+          New-Item -ItemType Directory -Force $tmp | Out-Null
+          Add-Content -Path $env:GITHUB_ENV -Value "TEMP=$tmp", "TMP=$tmp"
+
+      - name: Run targeted Windows tests
+        shell: pwsh
+        env:
+          TESTS: ${{ needs.lint.outputs.windows_smoke }}
+        run: |
+          $targets = @(-split $env:TESTS)
+          pnpm run test @targets --testTimeout=30000 --no-color --silent=passed-only --reporter=default --reporter=github-actions
+          exit $LASTEXITCODE
 
   typecheck:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
