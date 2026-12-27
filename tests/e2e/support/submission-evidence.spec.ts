@@ -3,7 +3,7 @@ import type { FileUpload } from '@moonshot-ai/testkit/model';
 import { expect, test } from '@playwright/test';
 
 import { feedbackArchive } from './feedback-archive';
-import { checkPastedImages } from './pasted-image';
+import { checkPastedImages, pastesByRequest } from './pasted-image';
 import { referencedSession } from './session-reference';
 
 function reference(id: string, logId = id): string {
@@ -37,6 +37,31 @@ function image(...pictures: Buffer[]) {
     parts: pictures.map(png => ({ type: 'image' as const, url: `data:image/png;base64,${png.toString('base64')}` })),
   };
 }
+
+test('carries pastes only across interrupted attempts that repeat the unanswered input', () => {
+  const a = solidPng(8, 8);
+  const b = solidPng(8, 8, [0, 255, 0, 255]);
+  const first = { index: 0, source: a, steer: false };
+  const next = { index: 1, source: b, steer: true };
+  const attempt = (...texts: string[]) => ({
+    state: 'aborted' as const,
+    view: { messages: [{
+      role: 'user' as const, text: texts.join(''), calls: [],
+      parts: texts.map(text => ({ type: 'text' as const, text })),
+    }] },
+  });
+  const start = attempt('map');
+  const both = attempt('map', 'river');
+  const pastes = [first, next];
+  expect([...pastesByRequest(pastes, [start, both]).values()]).toEqual([[a], [a, b]]);
+  expect(pastesByRequest([first, { ...next, index: 2 }], [start, both, attempt('map', 'river', 'bridge')]).get(2)).toEqual([a, b]);
+  expect(pastesByRequest(pastes, [start, attempt('maple', 'river')]).get(1)).toEqual([b]);
+  expect(pastesByRequest(pastes, [{ ...start, state: 'finished' }, both]).get(1)).toEqual([b]);
+  expect(pastesByRequest([first, { ...next, steer: false }], [start, both]).get(1)).toEqual([b]);
+  const reply = { role: 'assistant' as const, text: 'A draft', parts: [], calls: [] };
+  const afterReply = { ...both, view: { messages: [...start.view.messages, reply, ...both.view.messages] } };
+  expect(pastesByRequest(pastes, [start, afterReply]).get(1)).toEqual([b]);
+});
 
 test('a previous correct image cannot hide different pixels of the same size on the next turn', async () => {
   const source = solidPng(13, 8);

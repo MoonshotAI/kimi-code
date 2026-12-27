@@ -68,7 +68,7 @@ import { startWeb, type DesktopServer } from '../surfaces/web';
 import { checkBrowserToolResults } from './browser';
 import { Diagnostics } from './diagnostics';
 import { attachMetric } from './metrics';
-import { checkPastedImages } from './pasted-image';
+import { checkPastedImages, pastesByRequest, type PastedImage } from './pasted-image';
 import type { DesktopShutdown } from './desktop-shutdown';
 import { IDLE_SHELLS_LEFT, WindowsDesktop, WINDOWS_CLEANUP } from './windows-desktop';
 import { HeldCommand, type HeldExit } from './held-command';
@@ -970,7 +970,7 @@ class ScenarioSession {
   private kept: readonly RecordingStart[] = [];
   private readonly performed = new Set<Verb>();
   private readonly rebuilds: Rebuild[] = [];
-  private readonly pastedImages = new Map<number, Uint8Array[]>();
+  private readonly pastedImages: PastedImage[] = [];
   private kind: CaseKind = 'self-test';
   private noRequestAfterRebuild: string | undefined;
   private terminalLagMs: number | undefined;
@@ -1486,11 +1486,7 @@ class ScenarioSession {
     if (windows && (verb === 'background' || verb === 'openTask' || (verb === 'expectTask' && (args[0] as { status: string }).status === 'running'))) {
       await windows.sample(this.launches, 'running', this.driver?.processId(), this.steps);
     }
-    if (image) {
-      const previous = this.pastedImages.get(image.index);
-      if (previous) previous.push(image.source);
-      else this.pastedImages.set(image.index, [image.source]);
-    }
+    if (image) this.pastedImages.push({ ...image, steer: verb === 'steerImage' });
     const conversation = client?.kind === 'terminal' ? client.conversation : this.conversation;
     if (verb === 'renameSession') conversation.title = String(args[0]);
     if (verb === 'send' || verb === 'sendToBlockedWorktree' || verb === 'queue' || verb === 'steer' || verb === 'submit' || verb === 'startGoal') {
@@ -2063,9 +2059,10 @@ class ScenarioSession {
           'A provider reuses a cached prefix only under the same key, so every request of a session must keep its key, also after a restart.',
       );
     }
-    for (const [index, sources] of this.pastedImages) {
+    const mainRequests = model.requests('main');
+    for (const [index, sources] of pastesByRequest(this.pastedImages, mainRequests)) {
       try {
-        await checkPastedImages(sources, model.requests('main')[index]?.view.messages, model);
+        await checkPastedImages(sources, mainRequests[index]?.view.messages, model);
       } catch (error) {
         this.checks.add('image');
         problems.push(`Pasted image at main request ${index}: ${problemOf(error)}`);

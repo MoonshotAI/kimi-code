@@ -1,12 +1,62 @@
-import type { FakeModel, ModelRequest } from '@moonshot-ai/testkit/model';
+import { withoutReminders, type FakeModel, type ModelRequest } from '@moonshot-ai/testkit/model';
 import { PNG } from 'pngjs';
 
 import type { PictureColor } from './verbs';
 
-export async function checkPastedImages(expected: readonly Uint8Array[], history: ModelRequest['view']['messages'] | undefined, model: Pick<FakeModel, 'uploads'>): Promise<void> {
+export interface PastedImage {
+  readonly source: Uint8Array;
+  readonly index: number;
+  readonly steer: boolean;
+}
+
+type History = ModelRequest['view']['messages'];
+type Attempt = { readonly state: ModelRequest['state']; readonly view: { readonly messages: History } };
+
+function lastReply(history: History): number {
+  return history.findLastIndex(message => message.role === 'assistant');
+}
+
+function userPartsSinceReply(history: History) {
+  return history.slice(lastReply(history) + 1)
+    .filter(message => message.role === 'user')
+    .flatMap(message => message.parts);
+}
+
+function inputText(request: Attempt): string[] {
+  return userPartsSinceReply(request.view.messages)
+    .flatMap(part => part.type === 'text' ? [withoutReminders(part.text)] : [])
+    .filter(Boolean);
+}
+
+function extendsUnansweredInput(previous: Attempt | undefined, current: Attempt | undefined): boolean {
+  if (previous?.state !== 'aborted' || !current) return false;
+  if (lastReply(previous.view.messages) !== lastReply(current.view.messages)) return false;
+  const before = inputText(previous);
+  const after = inputText(current);
+  return before.length > 0 && after.length > before.length && before.every((text, i) => after[i] === text);
+}
+
+export function pastesByRequest(pastes: readonly PastedImage[], requests: readonly Attempt[]): Map<number, Uint8Array[]> {
+  const batches = new Map<number, Uint8Array[]>();
+  for (const { index, source, steer } of pastes) {
+    const batch = batches.get(index);
+    if (batch) {
+      batch.push(source);
+      continue;
+    }
+    let start = index;
+    while (steer && extendsUnansweredInput(requests[start - 1], requests[start])) {
+      start--;
+      if (batches.has(start)) break;
+    }
+    batches.set(index, [...(batches.get(start) ?? []), source]);
+  }
+  return batches;
+}
+
+export async function checkPastedImages(expected: readonly Uint8Array[], history: History | undefined, model: Pick<FakeModel, 'uploads'>): Promise<void> {
   if (!history) throw new Error('The pasted image never reached the model.');
-  const current = history.slice(history.findLastIndex(message => message.role === 'assistant') + 1);
-  const images = current.filter(message => message.role === 'user').flatMap(message => message.parts.filter(part => part.type === 'image'));
+  const images = userPartsSinceReply(history).filter(part => part.type === 'image');
   if (images.length !== expected.length) {
     const wanted = expected.length === 1 ? 'one image' : `${expected.length} images`;
     throw new Error(`Expected ${wanted} in the new user input, received ${images.length}.`);

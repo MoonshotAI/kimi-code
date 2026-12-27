@@ -1,4 +1,4 @@
-import { bash, held, say, type ModelRequest } from '@moonshot-ai/testkit/model';
+import { bash, held, say, think, type ModelRequest } from '@moonshot-ai/testkit/model';
 
 import { expect, selfTest, solidPng } from '../support/scenario';
 
@@ -16,6 +16,26 @@ function userImages(request: ModelRequest) {
 
 selfTest('steerImage', {
   positive: {
+    'keeps the first image when another steer interrupts thinking before a reply appears': {
+      ...SETUP,
+      run: async ({ product, model }) => {
+        model.script(
+          held('first', think(['Planning ', 'the page']), 1),
+          held('second', think(['Checking ', 'the header']), 1),
+          say('I checked both areas.'),
+        );
+        await product.send('Review the page.');
+        await model.hold('first').reached();
+        await product.steerImage('shot.png', 'Check the header.');
+        await model.hold('second').reached();
+        await product.steerImage('shot.png', 'Check the footer.');
+        await product.waitIdle();
+        await product.expectReply('I checked both areas.');
+        const requests = model.requests('main');
+        expect(requests.map((request) => request.state)).toEqual(['aborted', 'aborted', 'finished']);
+        expect(requests.map((request) => userImages(request).length)).toEqual([0, 1, 2]);
+      },
+    },
     'delivers both pastes when two steers share the request after a command': {
       ...SETUP,
       run: async ({ product, model, workspace }) => {
