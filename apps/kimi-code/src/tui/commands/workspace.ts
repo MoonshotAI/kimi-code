@@ -28,11 +28,11 @@ const NO_BUSINESS_WORKSPACES_MESSAGE: LocalizedText = {
 };
 const ACTIVE_PROMPT_DEFER_MESSAGE: LocalizedText = {
   en: 'Finish or dismiss the active prompt before switching workspaces.',
-  zh: '先处理或关闭打开的面板，再切换空间。',
+  zh: '先处理或关闭打开的面板，再切换工作空间。',
 };
 const STREAMING_DEFER_MESSAGE: LocalizedText = {
   en: 'Cannot switch workspaces while streaming — press Esc or Ctrl-C first.',
-  zh: '正在生成回复，无法切换空间。先按 Esc 或 Ctrl-C 中断。',
+  zh: '正在生成回复，无法切换工作空间。先按 Esc 或 Ctrl-C 中断。',
 };
 
 function isSessionBusy(host: SlashCommandHost): boolean {
@@ -158,7 +158,7 @@ export async function handleWorkspaceCommand(host: SlashCommandHost): Promise<vo
       ok: true,
       label: t({
         en: `Switched to ${switched.displayName}. Usage will be billed accordingly.`,
-        zh: `已切换到「${switched.displayName}」，之后的用量会计入这个空间。`,
+        zh: `已切换到「${switched.displayName}」，之后的用量会计入这个工作空间。`,
       }),
     });
     if (switched.warning !== undefined) {
@@ -168,7 +168,7 @@ export async function handleWorkspaceCommand(host: SlashCommandHost): Promise<vo
       );
     }
   } catch (error) {
-    spinner.stop({ ok: false, label: t({ en: 'Workspace switch failed.', zh: '切换空间失败。' }) });
+    spinner.stop({ ok: false, label: t({ en: 'Workspace switch failed.', zh: '切换工作空间失败。' }) });
     const message = formatErrorMessage(error);
     if (isBusinessMembershipRevokedError(error, message)) {
       const currentBusiness = resolveRevokedWorkspaceName(host, activeBusinessFromList);
@@ -205,7 +205,7 @@ export async function handleWorkspaceCommand(host: SlashCommandHost): Promise<vo
       await host.authFlow.waitForRevocationLogout?.();
     } else {
       host.showError(
-        t({ en: `Failed to switch workspace: ${message}`, zh: `切换空间失败：${message}` }),
+        t({ en: `Failed to switch workspace: ${message}`, zh: `切换工作空间失败：${message}` }),
       );
     }
   } finally {

@@ -15,7 +15,7 @@ export function formatManagedLoginSuccessLabel(
     return profile.workspaces.length > 1
       ? t({
           en: `Logged in to ${name}. Run /workspace to switch.`,
-          zh: `已登录「${name}」。运行 /workspace 可以切换空间。`,
+          zh: `已登录「${name}」。运行 /workspace 可以切换工作空间。`,
         })
       : t({ en: `Logged in to ${name}.`, zh: `已登录「${name}」。` });
   }

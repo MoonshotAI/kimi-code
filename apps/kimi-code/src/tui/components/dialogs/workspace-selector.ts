@@ -266,7 +266,7 @@ export class WorkspaceSelectorComponent extends ElementDialog<SelectorElements> 
 
     const lines: string[] = [
       border,
-      currentTheme.boldFg('primary', t({ en: ' Switch workspace', zh: ' 切换空间' })) + titleSuffix,
+      currentTheme.boldFg('primary', t({ en: ' Switch workspace', zh: ' 切换工作空间' })) + titleSuffix,
       currentTheme.fg('textMuted', ' ' + this.hint()),
       ...warningLines(this.warningShown ? t(DISABLED_WORKSPACE_WARNING) : undefined, width),
       '',
@@ -335,7 +335,7 @@ export class WorkspaceSelectorComponent extends ElementDialog<SelectorElements> 
     });
     const title = singleLine('');
     title.append(
-      span(t({ en: 'Switch workspace', zh: '切换空间' }), {
+      span(t({ en: 'Switch workspace', zh: '切换工作空间' }), {
         color: themeColor('primary'),
         bold: true,
       }),
