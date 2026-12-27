@@ -13,6 +13,7 @@ import type {
 import type { IPluginService } from '#/features/plugin/app/plugin';
 import type { ILogService } from '#/_base/log/log';
 import type { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { isTurnStartingBlocked, turnStartingBlockedError } from '#/wire/turnOutcome';
 import type { ActiveTurnPrompts, AgentPromptProjection, PendingTurn } from './promptProjection';
 import {
   pairedRequestMessages,
@@ -37,7 +38,6 @@ import { contextFromHistoryEntry, EMPTY_LOOP_PROMPT } from './history';
 import { AgentErrorEvent } from '#/features/mcp/agent/mcpEvents';
 import type { TurnEndedCommit } from './journal';
 import { turnInterruptReason, type TurnReplyModel } from './turnOps';
-import { isTurnStartingBlocked, turnStartingBlockedError } from './coreLoopEvent';
 import { ErrorCodes, Error2, fromErrorPayload, isCodedError, isError2, toKimiErrorPayload } from '#/errors';
 import type {
   LoopRunResult,

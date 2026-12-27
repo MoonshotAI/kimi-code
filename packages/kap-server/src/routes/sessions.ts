@@ -41,6 +41,7 @@ import {
   type IAgentScopeHandle,
   type IDisposable,
   type ISessionScopeHandle,
+  type PromptOrigin,
   type Scope,
   type SessionSummary,
   sessionWarnings,
@@ -51,7 +52,7 @@ import { ISessionTakeoverService } from '@moonshot-ai/agent-core-v2/app/sessionT
 import { collectDetachedTaskRefs } from '@moonshot-ai/agent-core-v2/features/task/agent/detachedTasks';
 import { IAtomicDocumentStore } from '@moonshot-ai/agent-core-v2/persistence/interface/atomicDocumentStore';
 import { ISessionRunGate } from '@moonshot-ai/agent-core-v2/session/sessionActivity/sessionRunGate';
-import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
+import { createUserMessage } from '@moonshot-ai/core/llm/message';
 import { wrapSystemReminder } from '@moonshot-ai/agent-core-v2/features/reminder/systemReminder';
 import {
   legacySessionMetaScopeOf,
@@ -1093,14 +1094,12 @@ async function continueSessionAction(ctx: SessionActionCtx): Promise<void> {
     }
 
     loop.continueTurn([
-      historyEntryFromContext({
-        role: 'user',
-        content: [{ type: 'text', text: wrapSystemReminder(CONTINUE_INTERRUPTED_REMINDER) }],
+      createUserMessage(wrapSystemReminder(CONTINUE_INTERRUPTED_REMINDER), {
         origin: {
           kind: 'injection',
           variant: 'turn_continue',
-          ownerPromptId: finalState.ownerPromptId,
-        },
+          ...(finalState.ownerPromptId === undefined ? {} : { ownerPromptId: finalState.ownerPromptId }),
+        } as PromptOrigin,
       }),
     ]);
     requestLog(req)?.info({ session_id: id, action: 'continue' }, 'session action completed');

@@ -42,7 +42,6 @@ import {
   createUserMessage,
   type ContentPart,
   type Message,
-  type SystemMessage,
   type ToolDescription as Tool,
   type UserMessage,
 } from '@moonshot-ai/core/llm/message';
@@ -123,7 +122,7 @@ import {
   type TurnResult,
 } from './loop';
 import { TurnCancel, turnKey } from './turnOps';
-import { EMPTY_LOOP_PROMPT, historyEntryFromContext } from './history';
+import { EMPTY_LOOP_PROMPT } from './history';
 import {
   createLoop,
   createMaxStepsHook,
@@ -327,7 +326,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         steerSignal: this.turns.steerSignal,
         requestId: this.turns.requestTrace?.requestId,
         trace: this.turns.requestTrace,
-        remind: (message: SystemMessage | UserMessage) => this.remind(historyEntryFromContext(message)),
+        remind: (message) => this.remind(message),
       }),
       hook: this.loopHooks.hook,
       input: snapshot.input,

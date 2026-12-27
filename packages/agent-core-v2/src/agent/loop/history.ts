@@ -17,10 +17,7 @@ function compactAttributes<T extends object>(attributes: T): T | undefined {
   return entries.length === 0 ? undefined : (Object.fromEntries(entries) as T);
 }
 
-function historyEntryFromContextWithOptions(
-  entry: ContextMessage,
-  preserveToolNotes: boolean,
-): Message {
+function historyEntryFromContextPreservingToolNotes(entry: ContextMessage): Message {
   const base: MessageAttributes = {
     origin: entry.origin,
     partial: entry.partial === true ? true : undefined,
@@ -69,10 +66,9 @@ function historyEntryFromContextWithOptions(
         ...base,
         isError: entry.isError === true ? true : undefined,
       });
-      let content = entry.content;
-      if (preserveToolNotes && entry.note !== undefined) {
-        content = [...content, { type: 'text', text: entry.note }];
-      }
+      const content = entry.note === undefined
+        ? entry.content
+        : [...entry.content, { type: 'text' as const, text: entry.note }];
       return {
         role: 'tool',
         content,
@@ -83,14 +79,10 @@ function historyEntryFromContextWithOptions(
   }
 }
 
-export function historyEntryFromContext(entry: ContextMessage): Message {
-  return historyEntryFromContextWithOptions(entry, false);
-}
-
 export function historyFromContextPreservingToolNotes(
   messages: readonly ContextMessage[],
 ): Message[] {
-  return messages.map((entry) => historyEntryFromContextWithOptions(entry, true));
+  return messages.map(historyEntryFromContextPreservingToolNotes);
 }
 
 export function contextFromHistoryEntry(

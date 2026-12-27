@@ -13,6 +13,12 @@ import { dehydrateLoopJournalRecord } from '#/wire/dehydrate';
 import type { IEventDispatcher } from '#/state/eventDispatcher';
 import type { IEventBus } from '#/app/event/eventBus';
 import type { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
+import {
+  isTurnStartingBlocked,
+  turnOutcomeReason,
+  turnStartingBlockedError,
+} from '#/wire/turnOutcome';
+import { stepFinishReason } from '#/wire/stepFinishReason';
 import { ContextAppendLoopEvent, ContextAppendMessage, ContextClear } from '#/agent/contextMemory/contextEvents';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import type { ProfileBindingSnapshot } from '#/agent/profile/profile';
@@ -33,15 +39,14 @@ import {
 import type { AssistantMessage, Message, ToolDescription, UserMessage } from '@moonshot-ai/core/llm/message';
 import { toPublicUsage } from '@moonshot-ai/core/llm/usage';
 
-import { CoreLoopEvent, isTurnStartingBlocked, turnOutcomeReason, turnStartingBlockedError } from './coreLoopEvent';
+import { CoreLoopEvent } from './coreLoopEvent';
 import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from './history';
 import type { TurnResult } from './loop';
-import { ToolsSettled, TurnCancel, TurnEnded, TurnPrompt, turnInterruptReason, type TurnReplyModel } from './turnOps';
+import { ToolsSettled, TurnCancel, TurnEnded, turnInterruptReason, TurnPrompt, type TurnReplyModel } from './turnOps';
 import type {
   LoopEmitted,
   LoopInput,
   RemindMessage,
-  StepOutcome,
   TurnOutcome,
 } from '@moonshot-ai/core/loop/index';
 
@@ -223,30 +228,6 @@ function stepKey(turnId: number, step: number): string {
 
 function origin(entry: UserMessage): PromptOrigin {
   return (entry.attributes?.origin as PromptOrigin | undefined) ?? { kind: 'user' };
-}
-
-function normalizeFinishReason(reason: string): string {
-  if (reason === 'tool_calls') return 'tool_use';
-  if (reason === 'completed') return 'end_turn';
-  if (reason === 'truncated') return 'max_tokens';
-  return reason;
-}
-
-function stepFinishReason(outcome: StepOutcome, assistant: AssistantMessage | undefined): string {
-  if (outcome.type === 'done' && outcome.cause?.reason === 'steered') return 'interrupted';
-  switch (outcome.type) {
-    case 'failed':
-    case 'blocked':
-      return 'error';
-    case 'aborted':
-      return 'interrupted';
-    default: {
-      const finish = assistant?.attributes?.finish?.finishReason;
-      if (finish === 'tool_calls' && assistant?.toolCalls.length === 0) return 'other';
-      if (finish !== undefined && finish !== null) return normalizeFinishReason(finish);
-      return outcome.type === 'continue' ? 'tool_use' : 'end_turn';
-    }
-  }
 }
 
 function standaloneTurnError(outcome: TurnOutcome): KimiErrorPayload | undefined {
