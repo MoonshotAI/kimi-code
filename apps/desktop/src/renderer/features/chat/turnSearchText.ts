@@ -2,14 +2,10 @@ import { getMarkdown, languageMap, type MarkdownIt } from 'markstream-vue';
 import type { ChatTurn, ContextCue, DiffViewLine, TaskNotification, ToolCall, TurnAttachment, TurnFileChange } from '../../core/client/types';
 import {
   buildSwarmCardRows,
-  cleanNotificationRest,
-  compactNotificationOutputPath,
   formatNotificationDuration,
   formatProviderErrorMessage,
-  isStockNotificationTitle,
   notificationStatus,
   splitLines,
-  splitNotificationWallTime,
   stockNotificationDisplay,
   type SwarmMember,
 } from '../../core/client';
@@ -36,6 +32,7 @@ import {
   parseWaitForResult,
   pathRelativeTo,
   type CompiledSearchSegments,
+  type CronJobFields,
   type SegmentText,
   type WhitespaceMode,
 } from '../../core/lib';
@@ -74,7 +71,15 @@ import {
 import { summarizeActivity } from '../lib/activitySummary';
 import { computerUseArgFields, toolLabel, toolSummary } from '../lib/toolMeta';
 import { formatCronHeadLabel } from './cronNoticeFormat';
-import { foldBrowserRetries, type ActivityRunItem } from './tool-calls/browserRetries';
+import {
+  notificationDetailPanelMeta,
+  notificationDetailRows,
+  notificationHasPreview,
+  notificationPreviewCaption,
+  notificationSubjectText,
+  notificationWallTimeMs,
+} from './notificationFormat';
+import { foldBrowserRetries, type ActivityRunItem, type BrowserRetryItem } from './tool-calls/browserRetries';
 import { browserHandledDialogs, digestBrowserActivity } from './tool-calls/browserActivity';
 import { browserPageHost, readableBrowserUrl } from './tool-calls/browserPages';
 import {
@@ -135,6 +140,7 @@ export interface TurnSearchContext {
   readonly rowState: (turnId: string) => Map<string, unknown> | undefined;
   readonly turnFileChanges: (turnId: string) => { changes: TurnFileChange[]; expected?: number } | undefined;
   readonly browserContexts: ReadonlyMap<ToolCall, BrowserToolContext>;
+  readonly cronContexts?: ReadonlyMap<string, CronJobFields>;
   readonly assistantRun: (index: number) => readonly ChatTurn[];
   readonly isAssistantRunEnd: (index: number) => boolean;
   readonly assistantRunHasOutput: (index: number) => boolean;
@@ -252,11 +258,25 @@ function decodeHtmlEntities(text: string): string {
   });
 }
 
-function stripHtmlTags(html: string): string {
+interface DetailsCursor {
+  readonly saved: readonly boolean[];
+  index: number;
+}
+
+function resolveDetailsOpen(attrs: string, cursor?: DetailsCursor): boolean {
+  const defaultOpen = /\bopen\b/i.test(attrs);
+  if (!cursor) return defaultOpen;
+  const saved = cursor.saved[cursor.index];
+  cursor.index += 1;
+  return typeof saved === 'boolean' ? saved : defaultOpen;
+}
+
+function stripHtmlTags(html: string, detailsCursor?: DetailsCursor): string {
   const withoutComments = html.replace(/<!--[\s\S]*?-->/g, '');
   const visible = withoutComments.replace(
-    /<details(?![^>]*\bopen\b)[^>]*>([\s\S]*?)<\/details>/gi,
-    (_full, inner: string) => {
+    /<details([^>]*)>([\s\S]*?)<\/details>/gi,
+    (_full, attrs: string, inner: string) => {
+      if (resolveDetailsOpen(attrs, detailsCursor)) return inner;
       const summary = /<summary[^>]*>([\s\S]*?)<\/summary>/i.exec(inner);
       return summary ? summary[1]! : '';
     },
@@ -296,7 +316,11 @@ function collectLinkText(children: readonly MarkdownTokenLike[], startIndex: num
   return { text, endIndex: i, hasImage };
 }
 
-function pushInlineTokens(builder: SegmentBuilder, children: readonly MarkdownTokenLike[]): void {
+function pushInlineTokens(
+  builder: SegmentBuilder,
+  children: readonly MarkdownTokenLike[],
+  detailsCursor?: DetailsCursor,
+): void {
   for (let i = 0; i < children.length; i += 1) {
     const child = children[i]!;
     switch (child.type) {
@@ -332,13 +356,13 @@ function pushInlineTokens(builder: SegmentBuilder, children: readonly MarkdownTo
         if (/^<\s*(?:br|hr|wbr)\b/i.test(child.content)) {
           builder.breakBlock();
         } else {
-          const plain = stripHtmlTags(child.content);
+          const plain = stripHtmlTags(child.content, detailsCursor);
           if (plain) builder.push(plain, 'collapse');
         }
         break;
       }
       case 'html_block': {
-        const plain = stripHtmlTags(child.content);
+        const plain = stripHtmlTags(child.content, detailsCursor);
         if (plain.trim()) builder.pushBlock(plain, 'collapse');
         else builder.breakBlock();
         break;
@@ -354,6 +378,7 @@ function pushMarkdownSegment(
   text: string,
   renderAsPre: boolean,
   t: Translator,
+  detailsCursor?: DetailsCursor,
 ): void {
   const md = searchMarkdown();
   if (md === null) {
@@ -361,40 +386,47 @@ function pushMarkdownSegment(
     return;
   }
   const tokens = md.parse(text, {}) as unknown as MarkdownTokenLike[];
-  let closedDetailsDepth = 0;
+  const detailsOpenStack: boolean[] = [];
+  const inClosedDetails = () => detailsOpenStack.some((open) => !open);
   for (const token of tokens) {
     if (token.type === 'html_block') {
       const content = token.content;
-      const opensClosedDetails = /<details(?![^>]*\bopen\b)[^>]*>/i.test(content) && !/<\/details>/i.test(content);
-      const closesDetails = /<\/details>/i.test(content) && !/<details\b/i.test(content);
-      if (opensClosedDetails) {
-        if (closedDetailsDepth === 0) {
-          const summaryMatch = /<summary[^>]*>([\s\S]*?)<\/summary>/i.exec(content);
-          if (summaryMatch) {
-            const plain = stripHtmlTags(summaryMatch[1]!);
+      const openMatch = /<details([^>]*)>/i.exec(content);
+      const hasClose = /<\/details>/i.test(content);
+      if (openMatch && !hasClose) {
+        const isOpen = resolveDetailsOpen(openMatch[1]!, detailsCursor);
+        if (!inClosedDetails()) {
+          if (isOpen) {
+            const plain = stripHtmlTags(content);
             if (plain.trim()) builder.pushBlock(plain, 'collapse');
+          } else {
+            const summaryMatch = /<summary[^>]*>([\s\S]*?)<\/summary>/i.exec(content);
+            if (summaryMatch) {
+              const plain = stripHtmlTags(summaryMatch[1]!);
+              if (plain.trim()) builder.pushBlock(plain, 'collapse');
+            }
           }
         }
-        closedDetailsDepth += 1;
+        detailsOpenStack.push(isOpen);
         builder.breakBlock();
         continue;
       }
-      if (closesDetails) {
-        if (closedDetailsDepth > 0) closedDetailsDepth -= 1;
+      if (hasClose && !openMatch) {
+        detailsOpenStack.pop();
         builder.breakBlock();
         continue;
       }
-      if (closedDetailsDepth > 0) continue;
-      const plain = stripHtmlTags(content);
+      if (inClosedDetails()) continue;
+      const plain = stripHtmlTags(content, detailsCursor);
       if (plain.trim()) builder.pushBlock(plain, 'collapse');
       else builder.breakBlock();
       continue;
     }
-    if (closedDetailsDepth > 0) continue;
+    if (inClosedDetails()) continue;
     switch (token.type) {
       case 'inline':
         if (token.children && token.children.length > 0) {
-          pushInlineTokens(builder, token.children);
+          pushInlineTokens(builder, token.children, detailsCursor);
         } else if (token.content) {
           builder.push(token.content, 'collapse');
         }
@@ -441,7 +473,24 @@ function pushMarkdownSegment(
   }
 }
 
-export function pushMarkdownSegments(builder: SegmentBuilder, text: string, t: Translator): void {
+function retainedMarkdownDetails(
+  state: Map<string, unknown> | undefined,
+  stateKey: string,
+  text: string,
+): readonly boolean[] | undefined {
+  const raw = state?.get(`markdown:${stateKey}`);
+  if (!raw || typeof raw !== 'object') return undefined;
+  const saved = raw as { text?: unknown; details?: unknown };
+  if (saved.text !== text || !Array.isArray(saved.details)) return undefined;
+  return saved.details.filter((entry): entry is boolean => typeof entry === 'boolean');
+}
+
+export function pushMarkdownSegments(
+  builder: SegmentBuilder,
+  text: string,
+  t: Translator,
+  savedDetails?: readonly boolean[],
+): void {
   if (!text) return;
   const { frontmatter, body } = splitFrontmatter(text);
   if (frontmatter !== null) {
@@ -461,11 +510,12 @@ export function pushMarkdownSegments(builder: SegmentBuilder, text: string, t: T
   }
   if (!body) return;
   const plan = markdownRenderPlan(body);
+  const detailsCursor = savedDetails && savedDetails.length > 0 ? { saved: savedDetails, index: 0 } : undefined;
   for (const seg of splitDiffFences(body)) {
     if (seg.kind === 'diff') {
       pushDiffFence(builder, seg.code);
     } else {
-      pushMarkdownSegment(builder, seg.text, plan.renderCodeBlocksAsPre, t);
+      pushMarkdownSegment(builder, seg.text, plan.renderCodeBlocksAsPre, t, detailsCursor);
     }
   }
 }
@@ -629,18 +679,11 @@ function pushNotification(
       ? t('conversation.notification.senderShort.subagent')
       : t('conversation.notification.senderShort.task');
     const stock = stockNotificationDisplay(n);
-    const customTitle = isStockNotificationTitle(n.title) ? '' : n.title.trim();
-    const { content, wallTimeMs } = splitNotificationWallTime(n.body);
-    const firstLine = (content.split(/\r?\n/)[0] ?? '').trim();
-    const subject = stock !== undefined
-      ? stock.description
-      : customTitle !== '' && firstLine !== '' && customTitle !== firstLine
-        ? `${customTitle} · ${firstLine}`
-        : customTitle || firstLine;
+    const subject = notificationSubjectText(n);
     const status = stock?.userStopped === true
       ? t('conversation.notification.userStopped')
       : t(`conversation.notification.statusTitle.${notificationStatus(n)}`);
-    const duration = formatNotificationDuration(stock?.wallTimeMs ?? wallTimeMs, locale);
+    const duration = formatNotificationDuration(notificationWallTimeMs(n), locale);
 
     builder.pushBlock(senderLabel);
     builder.pushBlock(senderShort);
@@ -649,19 +692,26 @@ function pushNotification(
     if (duration) builder.pushBlock(duration);
 
     if (openKeys?.has(key)) {
-      const fullDesc = stock !== undefined
-        ? [stock.description, cleanNotificationRest(stock.rest)].filter(Boolean).join('\n')
-        : customTitle !== '' && content.trim() !== '' && customTitle !== content.trim()
-          ? `${customTitle}\n${content.trim()}`
-          : customTitle || content.trim();
-      if (fullDesc) builder.pushBlock(fullDesc, 'preserve');
-      if (stock?.reason) builder.pushBlock(stock.reason, 'preserve');
-      if (n.sourceId) builder.pushBlock(n.sourceId);
-      if (n.outputFile?.path) {
-        builder.pushBlock(compactNotificationOutputPath(n.outputFile.path));
-        builder.pushBlock(n.outputFile.path);
+      const rows = notificationDetailRows(n, t);
+      if (rows.length > 0 || n.outputFile) {
+        builder.pushBlock(n.outputFile ? t('conversation.notification.outputFileLabel') : senderShort);
+        const meta = notificationDetailPanelMeta(n);
+        if (meta) builder.pushBlock(meta);
+        for (const row of rows) {
+          builder.pushBlock(row.label);
+          if (row.key === 'createdAt') {
+            builder.pushBlock(formatMessageTime(row.value, t('conversation.yesterday')));
+          } else {
+            builder.pushBlock(row.value, 'preserve');
+          }
+        }
       }
-      if (n.outputPreview?.text) builder.pushBlock(n.outputPreview.text, 'preserve');
+      if (notificationHasPreview(n, t)) {
+        builder.pushBlock(t('tasks.fieldOutput'));
+        const caption = notificationPreviewCaption(n, t);
+        if (caption) builder.pushBlock(caption);
+        if (n.outputPreview?.text) builder.pushBlock(n.outputPreview.text, 'preserve');
+      }
     }
   });
 }
@@ -709,7 +759,14 @@ function pushBrowserValue(builder: SegmentBuilder, value: BrowserValue | null | 
       builder.pushBlock(value.name || t('tools.browser.element'));
       builder.pushBlock(value.ref);
       return;
-    default: {
+    case 'number':
+    case 'bool':
+    case 'duration':
+    case 'time':
+    case 'bytes':
+    case 'point':
+    case 'size':
+    case 'region': {
       const plain = formatBrowserPlainValue(value, t);
       if (plain) builder.pushBlock(plain);
       return;
@@ -841,7 +898,7 @@ function pushToolCall(
       builder.pushBlock(formatMessageTime(tool.startedAt, t('conversation.yesterday')));
     }
     if (isToolCardOpen(state, tool.id, ctx.latestNotifyToolCallId === tool.id) && update.message) {
-      pushMarkdownSegments(builder, update.message, t);
+      pushMarkdownSegments(builder, update.message, t, retainedMarkdownDetails(state, 'body', update.message));
     }
     return;
   }
@@ -854,7 +911,7 @@ function pushToolCall(
     if (isToolCardOpen(state, tool.id, tool.defaultExpanded === true)) {
       const path = tool.plan?.path ?? tool.planPath;
       if (path) builder.pushBlock(path);
-      if (tool.plan?.plan) pushMarkdownSegments(builder, tool.plan.plan, t);
+      if (tool.plan?.plan) pushMarkdownSegments(builder, tool.plan.plan, t, retainedMarkdownDetails(state, 'body', tool.plan.plan));
       else pushToolOutput(builder, tool.output);
       if (tool.plan?.review?.selectedOption) {
         builder.pushBlock(t('tools.plan.selectedOption'));
@@ -1400,7 +1457,7 @@ function pushToolCall(
     const parsed = created !== null || deleted !== null || list !== null;
     const hasOutput = !!(tool.output && tool.output.length > 0);
     const showArgs = !parsed && summaryFull !== '' && summaryFull !== summary;
-    const fieldSource = deleted ?? created;
+    const fieldSource = deleted ? (ctx.cronContexts?.get(tool.id) ?? deleted) : created;
     const canExpand = fieldSource !== null || list !== null || showArgs || (!parsed && hasOutput);
     builder.pushBlock(toolLabel(t, tool.name, tool.arg));
     if (summary) builder.pushBlock(summary);
@@ -1408,6 +1465,9 @@ function pushToolCall(
       if (fieldSource) {
         const schedule = fieldSource.cron ? (humanizeCronSchedule(t, fieldSource.cron, fieldSource.recurring !== 'false') ?? '') : '';
         const promptVal = deleted ? (fieldSource.prompt ?? '') : promptArg;
+        const recurringVal = fieldSource.recurring === undefined
+          ? ''
+          : t(fieldSource.recurring === 'false' ? 'tools.cron.recurring.no' : 'tools.cron.recurring.yes');
         const nextFire = !deleted && fieldSource.nextFireAt && fieldSource.nextFireAt !== 'null'
           ? formatZonedDateTime(locale, fieldSource.nextFireAt)
           : '';
@@ -1416,6 +1476,7 @@ function pushToolCall(
           ['cron', fieldSource.cron ?? ''],
           ['schedule', schedule],
           ['prompt', promptVal],
+          ['recurring', recurringVal],
           ['nextFireAt', nextFire],
         ] as const) {
           if (!val) continue;
@@ -1477,6 +1538,35 @@ function pushToolCall(
   }
 }
 
+function pushBrowserRetryRun(
+  builder: SegmentBuilder,
+  item: BrowserRetryItem,
+  ctx: TurnSearchContext,
+  state: Map<string, unknown> | undefined,
+): void {
+  const { t } = ctx;
+  const bctx = ctx.browserContexts.get(item.tool) ?? {};
+  const presentation = browserToolPresentation(item.tool, bctx, t);
+  builder.pushBlock(presentation.label);
+  if (presentation.detail) builder.pushBlock(presentation.detail);
+  builder.pushBlock(t('tools.browser.retry.chip', { count: item.retries }));
+  if (!isToolCardOpen(state, item.tool.id, false, 'retries-open')) return;
+  const calls = item.attempts.filter((attempt) => attempt.kind === 'tool').length;
+  builder.pushBlock(t('tools.browser.retry.attempts', { count: calls }));
+  for (const attempt of item.attempts) {
+    const attemptKey = attempt.kind === 'tool'
+      ? `tool-${attempt.tool.id || attempt.sourceIndex}`
+      : `thinking-${attempt.sourceIndex}`;
+    const rawAttemptState = state?.get(`retry:${attemptKey}`);
+    const attemptState = rawAttemptState instanceof Map ? (rawAttemptState as Map<string, unknown>) : undefined;
+    if (attempt.kind === 'thinking') {
+      pushThinking(builder, attempt, ctx, attemptState);
+    } else {
+      pushToolCall(builder, attempt.tool, ctx, attemptState);
+    }
+  }
+}
+
 function activityRunItemKey(item: ActivityRunItem): string {
   if (item.kind === 'browser-retry') return `retry-${toolStackKey(item)}`;
   return item.kind === 'tool' ? toolStackKey(item) : `thinking-${item.sourceIndex}`;
@@ -1523,7 +1613,7 @@ function pushActivityRun(
       if (item.kind === 'thinking') {
         pushThinking(builder, item, ctx, itemState);
       } else if (item.kind === 'browser-retry') {
-        pushToolCall(builder, item.tool, ctx, itemState);
+        pushBrowserRetryRun(builder, item, ctx, itemState);
       } else {
         pushToolCall(builder, item.tool, ctx, itemState);
         if (ctx.showDebugContext && item.tool.note) {
@@ -1541,13 +1631,14 @@ function pushAssistantBlock(
   ctx: TurnSearchContext,
   blockStates: Map<string, Map<string, unknown>> | undefined,
 ): void {
-  const state = blockStates?.get(renderBlockKey(block, index));
+  const blockKey = renderBlockKey(block, index);
+  const state = blockStates?.get(blockKey);
   switch (block.kind) {
     case 'thinking':
       pushThinking(builder, block, ctx, state);
       break;
     case 'text':
-      if (block.text) pushMarkdownSegments(builder, block.text, ctx.t);
+      if (block.text) pushMarkdownSegments(builder, block.text, ctx.t, retainedMarkdownDetails(state, blockKey, block.text));
       break;
     case 'activity-run':
       pushActivityRun(builder, block.items, ctx, state);
@@ -1819,6 +1910,18 @@ function appendRowStateSignature(map: Map<string, unknown> | undefined, prefix: 
       }
       continue;
     }
+    if (k.startsWith('retry:') && v instanceof Map) {
+      appendRowStateSignature(v as Map<string, unknown>, `${prefix}${k}:`, parts);
+      continue;
+    }
+    if (k.startsWith('markdown:') && v !== null && typeof v === 'object') {
+      const saved = v as { text?: unknown; details?: unknown };
+      if (Array.isArray(saved.details) && saved.details.length > 0) {
+        const flags = saved.details.map((entry) => (entry === true ? '1' : '0')).join('');
+        parts.push(`${prefix}${k}:details=${flags}:${typeof saved.text === 'string' ? saved.text.length : ''}`);
+      }
+      continue;
+    }
     if (typeof v === 'boolean') {
       parts.push(`${prefix}${k}=${v ? '1' : '0'}`);
     } else if ((Array.isArray(v) && v.length > 0) || (v instanceof Set && v.size > 0)) {
@@ -1872,6 +1975,9 @@ function assistantRunDynamicSignature(
             `sw:${block.tool.id}:${members.map((m) => `${m.id}:${m.phase}:${m.name}:${m.agentId ?? ''}:${m.subagentType ?? ''}:${m.model ?? ''}:${m.thinkingEffort ?? ''}:${m.text ?? ''}:${m.outputLines?.length ?? 0}`).join(',')}`,
           );
         }
+      } else if (entry === turn && normalizeToolName(block.tool.name) === 'crondelete') {
+        const cctx = ctx.cronContexts?.get(block.tool.id);
+        if (cctx) parts.push(`cron:${block.tool.id}:${cctx.id ?? ''}:${cctx.cron ?? ''}:${cctx.prompt ?? ''}:${cctx.recurring ?? ''}`);
       }
     }
   }

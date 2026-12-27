@@ -593,7 +593,8 @@ const workingLabel = computed(() => {
 
 const browserContextsMap = computed(() => browserToolContexts(props.turns));
 provide(BrowserToolContextKey, browserContextsMap);
-provide(CronToolContextKey, computed(() => cronToolContexts(props.turns)));
+const cronContextsMap = computed(() => cronToolContexts(props.turns));
+provide(CronToolContextKey, cronContextsMap);
 const latestNotifyId = computed(() => latestNotifyToolCallId(props.turns));
 provide(LatestNotifyToolCallIdKey, latestNotifyId);
 const notifyUserEnabled = computed(
@@ -1291,6 +1292,7 @@ function buildTurnSearchContext(): TurnSearchContext {
     rowState: historyRowState,
     turnFileChanges: (turnId) => turnFileChangesById.value.get(turnId),
     browserContexts: browserContextsMap.value,
+    cronContexts: cronContextsMap.value,
     assistantRun: stableAssistantRun,
     isAssistantRunEnd,
     assistantRunHasOutput,

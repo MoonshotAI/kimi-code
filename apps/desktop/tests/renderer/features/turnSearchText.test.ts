@@ -549,28 +549,137 @@ describe('extractTurnSearchSegments', () => {
     expect(countInTurn(browserTurn, '8000 ms', { ...baseOpts, browserContexts, rowState: () => browserOpen })).toBe(1);
 
     const questionReceiptTurn: ChatTurn = {
-      id: 'u-q-receipt',
-      role: 'notification',
+      id: 'a-q-receipt',
+      role: 'assistant',
       no: 4,
       text: '',
-      notifications: [
+      blocks: [
         {
-          id: 'q-1',
-          type: 'question_answer',
-          sourceKind: 'question',
-          sourceId: 'question-1',
-          title: 'Question',
-          severity: 'info',
-          body: '',
-          raw: '',
-          questionAnswer: { answers: { 'Pick region?': 'Tokyo-East-99' }, note: '' },
+          kind: 'notification',
+          items: [
+            {
+              id: 'q-1',
+              type: 'question_answer',
+              sourceKind: 'question',
+              sourceId: 'question-1',
+              title: 'Question',
+              severity: 'info',
+              body: '',
+              raw: '',
+              questionAnswer: { answers: { 'Pick region?': 'Tokyo-East-99' }, note: '' },
+            },
+          ],
         },
       ],
     };
-    expect(countInTurn(questionReceiptTurn, 'Tokyo-East-99')).toBe(1);
-    const receiptClosed = new Map<string, unknown>([['notification:question:q-1#0:open', false]]);
-    expect(countInTurn(questionReceiptTurn, 'Tokyo-East-99', { rowState: () => receiptClosed })).toBe(0);
-    expect(countInTurn(questionReceiptTurn, msg('tools.ask.collected'), { rowState: () => receiptClosed })).toBe(1);
+    expect(countInTurn(questionReceiptTurn, 'Tokyo-East-99', baseOpts)).toBe(1);
+    const receiptClosed = makeBlockState('notification-0', [['notification:question:q-1#0:open', false]]);
+    expect(countInTurn(questionReceiptTurn, 'Tokyo-East-99', { ...baseOpts, rowState: () => receiptClosed })).toBe(0);
+    expect(countInTurn(questionReceiptTurn, msg('tools.ask.collected'), { ...baseOpts, rowState: () => receiptClosed })).toBe(1);
+
+    const taskNotifTurn: ChatTurn = {
+      id: 'a-task-notif',
+      role: 'assistant',
+      no: 5,
+      text: '',
+      blocks: [
+        {
+          kind: 'notification',
+          items: [
+            {
+              id: 'tn-1',
+              type: 'task',
+              sourceKind: 'task',
+              sourceId: 'task-88',
+              title: 'Nightly build',
+              severity: 'info',
+              body: 'Build done\nWall time: 1.25 seconds',
+              raw: '',
+              outputFile: { path: '/tmp/build.log', bytes: 1536 },
+              createdAt: '2026-01-01T00:00:00.000Z',
+            },
+          ],
+        },
+      ],
+    };
+    expect(countInTurn(taskNotifTurn, '1.25s', baseOpts)).toBe(0);
+    const notifOpen = makeBlockState('notification-0', [['notification:open', new Set(['tn-1#0'])]]);
+    expect(countInTurn(taskNotifTurn, '1.25s', { ...baseOpts, rowState: () => notifOpen })).toBe(1);
+    expect(countInTurn(taskNotifTurn, '/tmp/build.log (1.5 KB)', { ...baseOpts, rowState: () => notifOpen })).toBe(1);
+
+    const detailsMdText = '<details><summary>Shown Summary</summary><p>Saved Open Secret</p></details>';
+    const detailsTurn: ChatTurn = { id: 'a-details-saved', role: 'assistant', no: 6, text: detailsMdText };
+    expect(countInTurn(detailsTurn, 'Saved Open Secret', baseOpts)).toBe(0);
+    const detailsOpenedState = makeBlockState('text-0', [['markdown:text-0', { text: detailsMdText, details: [true] }]]);
+    expect(countInTurn(detailsTurn, 'Saved Open Secret', { ...baseOpts, rowState: () => detailsOpenedState })).toBe(1);
+    expect(turnSearchCacheKey(detailsTurn, 0, makeContext({ rowState: () => detailsOpenedState }))).not.toBe(
+      turnSearchCacheKey(detailsTurn, 0, makeContext()),
+    );
+
+    const failedAttempt = {
+      id: 'br-fail-1',
+      name: BROWSER_TOOL_NAME,
+      arg: JSON.stringify({ protocol: 'kimi.browser/1.0.0', operation: 'page.element.click', snapshotId: 's1', ref: 'e1' }),
+      status: 'error' as const,
+      output: [JSON.stringify({ ok: false, error: { code: 'STALE_ELEMENT', message: 'RETRY_ERR_UNIQUE_404' } })],
+    };
+    const okAttempt = {
+      id: 'br-ok-2',
+      name: BROWSER_TOOL_NAME,
+      arg: JSON.stringify({ protocol: 'kimi.browser/1.0.0', operation: 'page.element.click', snapshotId: 's2', ref: 'e1' }),
+      status: 'ok' as const,
+      output: [JSON.stringify({ ok: true })],
+    };
+    const retryTurn: ChatTurn = {
+      id: 'a-browser-retry',
+      role: 'assistant',
+      no: 7,
+      text: '',
+      blocks: [
+        { kind: 'tool', tool: failedAttempt },
+        { kind: 'tool', tool: okAttempt },
+      ],
+    };
+    const retryContexts = new Map([
+      [failedAttempt, { element: 'Submit', page: 'Form' }],
+      [okAttempt, { element: 'Submit', page: 'Form' }],
+    ]);
+    expect(countInTurn(retryTurn, 'RETRY_ERR_UNIQUE_404', { ...baseOpts, browserContexts: retryContexts })).toBe(0);
+    const failCardState = new Map<string, unknown>([['tool:br-fail-1:open', true]]);
+    const retryItemState = new Map<string, unknown>([
+      ['tool:br-ok-2:retries-open', true],
+      ['retry:tool-br-fail-1', failCardState],
+    ]);
+    const actItems = new Map<string, Map<string, unknown>>([['retry-br-ok-2', retryItemState]]);
+    const actState = new Map<string, unknown>([['blocks:activity:br-fail-1', actItems]]);
+    const retryRowState = new Map<string, unknown>([['blocks:visible-blocks', new Map([['activity-run-0', actState]])]]);
+    expect(
+      countInTurn(retryTurn, 'RETRY_ERR_UNIQUE_404', { ...baseOpts, browserContexts: retryContexts, rowState: () => retryRowState }),
+    ).toBe(1);
+
+    const cronDelTurn: ChatTurn = {
+      id: 'a-cron-del',
+      role: 'assistant',
+      no: 8,
+      text: '',
+      blocks: [
+        {
+          kind: 'tool',
+          tool: {
+            id: 'cd-1',
+            name: 'CronDelete',
+            arg: JSON.stringify({ id: 'job-9' }),
+            status: 'ok',
+            output: ['Deleted cron job job-9.'],
+          },
+        },
+      ],
+    };
+    const cronContexts = new Map([['cd-1', { id: 'job-9', cron: '0 9 * * *', prompt: 'RECALLED_CRON_PROMPT', recurring: 'true' }]]);
+    const cronOpen = makeBlockState('cd-1', [['tool:cd-1:open', true]]);
+    expect(
+      countInTurn(cronDelTurn, 'RECALLED_CRON_PROMPT', { ...baseOpts, cronContexts, rowState: () => cronOpen }),
+    ).toBe(1);
 
     const longSkillArgs = `${'deploy-step-argument '.repeat(8)}SKILL_TAIL_TOKEN`;
     const skillTurn: ChatTurn = {

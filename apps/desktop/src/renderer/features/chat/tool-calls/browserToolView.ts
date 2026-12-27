@@ -609,7 +609,11 @@ export function formatBrowserPlainValue(
       return `${value.width} × ${value.height}`;
     case 'region':
       return `(${value.x}, ${value.y}) · ${value.width} × ${value.height}`;
-    default:
+    case 'text':
+    case 'code':
+    case 'url':
+    case 'keys':
+    case 'element':
       return '';
   }
 }
