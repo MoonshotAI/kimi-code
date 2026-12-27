@@ -10,11 +10,12 @@ import { WebSocketServer, type WebSocket as ServerSocket } from 'ws';
 import { KapRestartCheckError, KapSchemaError, WaitTimeoutError } from '#/errors';
 import { createTestHome, type TestHome } from '#/fixtures/home';
 import { FIXED_TIME } from '#/fixtures/normalize';
+import type { ProcessEntry } from '#/fixtures/process-tree';
 import { KapClient } from '#/kap/client';
 import { isConversationFrame, turnsFromFrames, type KapFrame, type KapTurn } from '#/kap/frames';
 import { startKap, type KapHarness, type KapRunningServer } from '#/kap/harness';
 import { verifyKapInvariants } from '#/kap/invariants';
-import { KapProcess } from '#/kap/process';
+import { KapProcess, processesToStop } from '#/kap/process';
 import { dropFrames, duplicateFrames, insertUnknownFrame, KapRecorder, mutateKapRecording, readKapRecording, replayKapRecording, UNKNOWN_FRAME_TYPE, type KapRecording } from '#/kap/recording';
 import { KapEnvelopeError, KapRest, type KapExchange } from '#/kap/rest';
 import { verifyKapRestart } from '#/kap/restart-check';
@@ -1155,6 +1156,53 @@ describe('KapProcess', () => {
       cause: expect.objectContaining({ message: expect.stringContaining('does not describe a loopback server') }),
     });
   }, 20_000);
+});
+
+describe('processesToStop', () => {
+  const entry = (pid: number, parent: number, command: string, options: { readonly group?: number; readonly started?: string } = {}): ProcessEntry => ({
+    pid,
+    parent,
+    started: options.started ?? String(pid),
+    command,
+    ...(options.group === undefined ? {} : { group: options.group }),
+  });
+
+  it('keeps the full process tree when no kept process id is supplied', () => {
+    const tree = [
+      entry(100, 1, 'node.exe kimi web'),
+      entry(150, 100, '\\??\\C:\\Windows\\system32\\conhost.exe 0x4'),
+      entry(200, 100, 'bash.exe -c "sleep 600"'),
+      entry(201, 200, '\\??\\C:\\Windows\\system32\\conhost.exe 0x4'),
+    ];
+    expect(processesToStop(tree, 100, [], 'win32')).toEqual(tree);
+    expect(processesToStop(tree, 100, [0], 'win32')).toEqual(tree);
+  });
+
+  it('exempts a kept Windows command, its conhost and descendants, and shared server conhost while still reporting unrelated siblings', () => {
+    const server = entry(100, 1, 'node.exe kimi web');
+    const sharedConhost = entry(110, 100, '\\??\\C:\\Windows\\system32\\conhost.exe 0x4');
+    const keptBash = entry(6876, 100, 'bash.exe -c "until [ -e stop ]; do sleep 0.2; done"');
+    const keptConhost = entry(7820, 6876, '\\??\\C:\\Windows\\system32\\conhost.exe 0x4');
+    const keptSleep = entry(7821, 6876, 'sleep.exe 0.2');
+    const keptGrandchild = entry(7822, 7821, 'helper.exe');
+    const leakedMcp = entry(9000, 100, 'node.exe mcp-server.mjs');
+    const leakedConhost = entry(9001, 9000, '\\??\\C:\\Windows\\system32\\conhost.exe 0x4');
+    const tree = [server, sharedConhost, keptBash, keptConhost, keptSleep, keptGrandchild, leakedMcp, leakedConhost];
+
+    expect(processesToStop(tree, 100, [6876], 'win32')).toEqual([server, leakedMcp, leakedConhost]);
+  });
+
+  it('exempts kept POSIX process groups and descendants without exempting unrelated children', () => {
+    const server = entry(100, 1, 'node kimi web', { group: 100 });
+    const sibling = entry(120, 100, 'node mcp.mjs', { group: 100 });
+    const unrelatedConhost = entry(130, 100, '\\??\\C:\\Windows\\system32\\conhost.exe 0x4', { group: 100 });
+    const keptLeader = entry(200, 100, 'bash -c "sleep 600"', { group: 200 });
+    const keptGroupMember = entry(201, 1, 'sleep 600', { group: 200 });
+    const keptDetachedChild = entry(202, 200, 'worker', { group: 202 });
+    const tree = [server, sibling, unrelatedConhost, keptLeader, keptGroupMember, keptDetachedChild];
+
+    expect(processesToStop(tree, 100, [200], 'linux')).toEqual([server, sibling, unrelatedConhost]);
+  });
 });
 
 describe('KAP recordings', () => {

@@ -3,7 +3,7 @@ import { kimiCliCommand, kimiCliEnv, kimiServiceStubs } from '#/fixtures/cli';
 import type { TestHome } from '#/fixtures/home';
 import type { FetchStub } from '#/fixtures/network';
 import { TestProcess, type NodeCommand, type ProcessExit } from '#/fixtures/process';
-import { childProcessTree, stopLeftoverProcesses, type ProcessEntry } from '#/fixtures/process-tree';
+import { childProcessTree, processTree, stopLeftoverProcesses, type ProcessEntry } from '#/fixtures/process-tree';
 import { TIMEOUTS } from '#/fixtures/timeouts';
 import { KapClient } from '#/kap/client';
 import type { KapFrame } from '#/kap/frames';
@@ -87,7 +87,7 @@ export class KapProcess extends KapClient {
     let started: readonly ProcessEntry[] = [];
     try {
       if (mode === 'close' && !exitedEarly) {
-        started = (await childProcessTree(child.pid)).filter((entry) => !staysOpen(entry, child.pid, keepsRunning));
+        started = processesToStop(await childProcessTree(child.pid), child.pid, keepsRunning);
       }
       const exit = mode === 'crash' ? await child.forceKill() : await this.shutdown(child, signal);
       await this.closeSockets();
@@ -144,9 +144,31 @@ async function launch(options: StartKapProcessOptions, port: string): Promise<{ 
   }
 }
 
-function staysOpen(entry: ProcessEntry, server: number | undefined, keepsRunning: readonly number[]): boolean {
-  const consoleSharedWithKeptCommands = keepsRunning.length > 0 && process.platform === 'win32' && entry.parent === server && /\\conhost\.exe\b/i.test(entry.command);
-  return consoleSharedWithKeptCommands || keepsRunning.includes(entry.group ?? entry.pid);
+export function processesToStop(
+  tree: readonly ProcessEntry[],
+  server: number | undefined,
+  keepsRunning: readonly number[],
+  platform: NodeJS.Platform = process.platform,
+): readonly ProcessEntry[] {
+  const keptIds = keepsRunning.filter((pid) => pid > 0);
+  if (keptIds.length === 0) return tree;
+  const kept = new Set<ProcessEntry>();
+  for (const entry of tree) {
+    if (isKeptRoot(entry, server, keptIds, platform)) {
+      for (const descendant of processTree(entry.pid, tree)) kept.add(descendant);
+    }
+  }
+  return tree.filter((entry) => !kept.has(entry));
+}
+
+function isKeptRoot(
+  entry: ProcessEntry,
+  server: number | undefined,
+  keepsRunning: readonly number[],
+  platform: NodeJS.Platform,
+): boolean {
+  const consoleSharedWithKeptCommands = platform === 'win32' && entry.parent === server && /(?:^|\\)conhost\.exe\b/i.test(entry.command);
+  return consoleSharedWithKeptCommands || keepsRunning.includes(entry.pid) || (entry.group !== undefined && keepsRunning.includes(entry.group));
 }
 
 function killedByTest(exit: ProcessExit): boolean {
