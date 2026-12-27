@@ -202,6 +202,10 @@ function validateParams(method: RpcMethod, params: unknown): boolean {
           || (Number.isInteger(params["maxCount"]) && (params["maxCount"] as number) >= 0))
         && isOptionalType(params["includeVideo"], "boolean");
     case Methods.OpenFile:
+      return isPlainObject(params)
+        && typeof params["filePath"] === "string"
+        && (params["line"] === undefined || Number.isInteger(params["line"]))
+        && (params["column"] === undefined || Number.isInteger(params["column"]));
     case Methods.OpenFileDiff:
     case Methods.CheckFileExists:
     case Methods.GetImageDataUri:
