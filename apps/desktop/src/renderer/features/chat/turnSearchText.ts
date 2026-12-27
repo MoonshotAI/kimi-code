@@ -278,7 +278,7 @@ interface DetailsFrame {
 }
 
 function resolveDetailsOpen(attrs: string, cursor?: DetailsCursor): boolean {
-  const defaultOpen = /\bopen\b/i.test(attrs);
+  const defaultOpen = /(?:^|\s)open(?=\s|=|\/|$)/i.test(attrs);
   if (!cursor) return defaultOpen;
   const saved = cursor.saved[cursor.index];
   cursor.index += 1;

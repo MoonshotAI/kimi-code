@@ -1009,6 +1009,17 @@ describe('extractTurnSearchSegments', () => {
     expect(countInTurn(turn, 'SECOND_OPEN_TARGET', opts)).toBe(1);
     expect(countInTurn(turn, 'Visible preview one', opts)).toBe(1);
     expect(countInTurn(turn, 'SECOND_OPEN_TARGET', { turnFolding: false, activityRunFolding: false })).toBe(0);
+
+    const attrMd = [
+      '<details class="open"><summary>ClassAttr</summary><p>CLASS_ATTR_HIDDEN</p></details>',
+      '<details data-open="false"><summary>DataAttr</summary><p>DATA_ATTR_HIDDEN</p></details>',
+      '<details open><summary>RealOpen</summary><p>REAL_OPEN_VISIBLE</p></details>',
+    ].join('\n\n');
+    const attrTurn: ChatTurn = { id: 'a-details-attrs', role: 'assistant', no: 2, text: attrMd };
+    const plainOpts: Partial<TurnSearchContext> = { turnFolding: false, activityRunFolding: false };
+    expect(countInTurn(attrTurn, 'CLASS_ATTR_HIDDEN', plainOpts)).toBe(0);
+    expect(countInTurn(attrTurn, 'DATA_ATTR_HIDDEN', plainOpts)).toBe(0);
+    expect(countInTurn(attrTurn, 'REAL_OPEN_VISIBLE', plainOpts)).toBe(1);
   });
 
   it('keeps OutputPanel lines and EditTool diff signs in separate blocks and indexes CronList jobMeta and WaitForTool details', () => {

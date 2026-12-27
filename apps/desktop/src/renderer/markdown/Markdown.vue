@@ -120,7 +120,7 @@ let savedTables: boolean[] = retained?.tables ?? [];
 let savedDetails: boolean[] = retained?.details ?? [];
 let savedScroll: { top: number; left: number }[] = retained?.scroll ?? [];
 let restoredElements = new WeakSet<Element>();
-let restoredScroll = new Set<number>();
+let restoredScroll = new Map<number, HTMLElement>();
 
 function historyNodes<T extends Element>(root: HTMLElement, selector: string): T[] {
   return Array.from(root.querySelectorAll<T>(selector)).filter(node => !node.closest('.markdown-code-preview'));
@@ -144,7 +144,7 @@ function saveWindowState(): void {
   savedDetails = Array.from(historyNodes<HTMLDetailsElement>(root, 'details'), (el) => el.open);
   savedScroll = scrollSurfaces().map((el) => ({ top: el?.scrollTop ?? 0, left: el?.scrollLeft ?? 0 }));
   restoredElements = new WeakSet();
-  restoredScroll = new Set();
+  restoredScroll = new Map();
 }
 
 let scannedFileLinkText = new WeakMap<Text, string>();
@@ -157,7 +157,7 @@ watch(() => props.text, () => {
   savedTables = [];
   savedDetails = [];
   savedScroll = [];
-  restoredScroll = new Set();
+  restoredScroll = new Map();
   scannedFileLinkText = new WeakMap();
   processedPunctuation = new WeakMap();
 });
@@ -192,14 +192,26 @@ function restoreWindowState(): void {
   if (savedScroll.some((s) => s.top !== 0 || s.left !== 0)) {
     scrollSurfaces().forEach((el, index) => {
       const saved = savedScroll[index];
-      if (!saved || !el || restoredScroll.has(index)) return;
+      if (!saved || !el) return;
+      const prevEl = restoredScroll.get(index);
+      if (prevEl === el) return;
       if (saved.top === 0 && saved.left === 0) {
-        restoredScroll.add(index);
+        restoredScroll.set(index, el);
         return;
       }
-      el.scrollTop = saved.top;
-      el.scrollLeft = saved.left;
-      if (Math.abs(el.scrollTop - saved.top) < 1 && Math.abs(el.scrollLeft - saved.left) < 1) restoredScroll.add(index);
+      if (prevEl !== undefined && (el.scrollTop !== 0 || el.scrollLeft !== 0)) {
+        restoredScroll.set(index, el);
+        return;
+      }
+      const prevTop = prevEl !== undefined && prevEl.isConnected ? prevEl.scrollTop : 0;
+      const prevLeft = prevEl !== undefined && prevEl.isConnected ? prevEl.scrollLeft : 0;
+      const targetTop = prevTop || saved.top;
+      const targetLeft = prevLeft || saved.left;
+      el.scrollTop = targetTop;
+      el.scrollLeft = targetLeft;
+      if (Math.abs(el.scrollTop - targetTop) < 1 && Math.abs(el.scrollLeft - targetLeft) < 1) {
+        restoredScroll.set(index, el);
+      }
     });
   }
 }

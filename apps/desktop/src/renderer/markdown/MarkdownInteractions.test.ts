@@ -211,4 +211,72 @@ describe('Markdown interaction regressions', () => {
     await nextTick();
     expect(enhancedCode.scrollLeft).toBe(520);
   });
+
+  it('restores saved scroll to fresh enhanced code viewport when handoff completes before first rAF or fallback resets to 0', async () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      frames.push(cb);
+      return frames.length;
+    });
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+
+    const mdText = '```ts\nconst longLine = "restore_target_token";\n```';
+    const historyState = new Map<string, unknown>([
+      [
+        'markdown:body',
+        {
+          text: mdText,
+          code: [],
+          tables: [],
+          details: [],
+          scroll: [{ top: 0, left: 180 }],
+          wraps: [],
+          numbers: [],
+        },
+      ],
+    ]);
+    app = createApp({ render: () => h(Markdown, { text: mdText }) });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(HistoryStateKey, historyState);
+    app.mount(host);
+
+    let container: HTMLElement | null = null;
+    let initialViewport: HTMLElement | null = null;
+    await vi.waitFor(
+      async () => {
+        await nextTick();
+        container = host.querySelector<HTMLElement>('.code-block-container');
+        initialViewport = container ? resolveCodeBlockViewport(container) : null;
+        expect(initialViewport).not.toBeNull();
+        expect(initialViewport!.scrollLeft).toBe(180);
+      },
+      { timeout: 10_000 },
+    );
+
+    initialViewport!.scrollLeft = 0;
+    initialViewport!.remove();
+
+    const editor = container!.querySelector<HTMLElement>('.code-editor-container') ?? document.createElement('div');
+    editor.className = 'code-editor-container';
+    editor.removeAttribute('data-markstream-host-hidden');
+    editor.style.visibility = '';
+    const diffs = document.createElement('diffs-container');
+    const shadow = diffs.shadowRoot ?? diffs.attachShadow({ mode: 'open' });
+    const enhancedCode = document.createElement('code');
+    enhancedCode.setAttribute('data-code', '');
+    enhancedCode.textContent = 'const longLine = "restore_target_token";';
+    enhancedCode.scrollLeft = 0;
+    shadow.replaceChildren(enhancedCode);
+    editor.replaceChildren(diffs);
+    if (!editor.isConnected) container!.prepend(editor);
+    expect(resolveCodeBlockViewport(container!)).toBe(enhancedCode);
+    container!.setAttribute('data-markstream-enhancement-state', 'ready');
+
+    await Promise.resolve();
+    await nextTick();
+    await nextTick();
+    expect(enhancedCode.scrollLeft).toBe(180);
+    while (frames.length) frames.shift()!(0);
+    expect(enhancedCode.scrollLeft).toBe(180);
+  });
 });

@@ -105,12 +105,20 @@ let paneResizeObserver: ResizeObserver | null = null;
 let scrollRingTimer: ReturnType<typeof setTimeout> | null = null;
 let deferredMountedRefreshFrame: number | null = null;
 let immediateRefreshFrame: number | null = null;
+let virtualMountRefreshFrame: number | null = null;
 let lastAutoRefreshAt = 0;
 
 function cancelImmediateRefresh(): void {
   if (immediateRefreshFrame !== null) {
     cancelAnimationFrame(immediateRefreshFrame);
     immediateRefreshFrame = null;
+  }
+}
+
+function cancelVirtualMountRefresh(): void {
+  if (virtualMountRefreshFrame !== null) {
+    cancelAnimationFrame(virtualMountRefreshFrame);
+    virtualMountRefreshFrame = null;
   }
 }
 
@@ -261,6 +269,14 @@ function isVirtualizedListMutation(mutation: MutationRecord): boolean {
   );
 }
 
+function hasAddedVirtualizedRow(mutation: MutationRecord): boolean {
+  if (!isVirtualizedListMutation(mutation)) return false;
+  for (const node of mutation.addedNodes) {
+    if (node instanceof Element && node.hasAttribute('data-row-key')) return true;
+  }
+  return false;
+}
+
 function isIgnorableMutation(mutation: MutationRecord, pane: HTMLElement | null): boolean {
   if (mutation.type === 'attributes') {
     if (mutation.target === pane) return true;
@@ -346,11 +362,16 @@ function recordTurnDomCount(
     }
     return;
   }
-  if (!allowZeroCache || unresolvedDomZeroTurns.has(turn.id) || hasPendingEnhancement(rowEl)) {
+  if (hasPendingEnhancement(rowEl)) {
+    domCountCache.delete(turn.id);
+    return;
+  }
+  if (!allowZeroCache) {
     unresolvedDomZeroTurns.add(turn.id);
     domCountCache.delete(turn.id);
     return;
   }
+  unresolvedDomZeroTurns.delete(turn.id);
   if (sig !== null) {
     domCountCache.set(turn.id, { turn, sig, count: 0, truncated: false });
   }
@@ -423,6 +444,27 @@ function refreshMountedTurnRanges(): void {
       countsChanged = true;
     }
   }
+  if (unresolvedDomZeroTurns.size > 0 && props.turns) {
+    let needsSearch = false;
+    for (const turnId of [...unresolvedDomZeroTurns]) {
+      const rowEl = mounted.get(turnId);
+      if (!rowEl || hasPendingEnhancement(rowEl)) continue;
+      const turnIndex = props.turns.findIndex((t) => t.id === turnId);
+      if (turnIndex === -1) {
+        unresolvedDomZeroTurns.delete(turnId);
+        continue;
+      }
+      const turnObj = props.turns[turnIndex]!;
+      const probe = collectMatchRanges(rowEl, activeQuery, 1);
+      if (probe.ranges.length > 0) {
+        unresolvedDomZeroTurns.delete(turnId);
+        needsSearch = true;
+      } else {
+        recordTurnDomCount(turnObj, turnIndex, rowEl, 0, true);
+      }
+    }
+    if (needsSearch) scheduleImmediateRefresh();
+  }
   if (countsChanged) {
     groups = groups.filter((g) => g.count > 0);
     rebuildOffsets();
@@ -435,16 +477,37 @@ function refreshMountedTurnRanges(): void {
   }
 }
 
+function refreshMountedHighlightsAndRings(): void {
+  if (activeQuery !== '' && groups.length > 0 && !navigatingTurn) {
+    refreshMountedTurnRanges();
+    syncHighlights();
+  }
+  updateRings();
+}
+
+function scheduleMountedRangeRefresh(): void {
+  if (disposed || activeQuery === '' || groups.length === 0 || navigatingTurn || scrollRingTimer !== null) {
+    return;
+  }
+  if (virtualMountRefreshFrame !== null) return;
+  const run = (): void => {
+    virtualMountRefreshFrame = null;
+    if (disposed || searchTimer !== null || scrollRingTimer !== null) return;
+    refreshMountedHighlightsAndRings();
+  };
+  if (typeof requestAnimationFrame === 'function') {
+    virtualMountRefreshFrame = requestAnimationFrame(run);
+  } else {
+    run();
+  }
+}
+
 function onPaneScroll(): void {
   if (activeQuery === '' && ringRects.value.length === 0) return;
   if (scrollRingTimer !== null) clearTimeout(scrollRingTimer);
   scrollRingTimer = setTimeout(() => {
     scrollRingTimer = null;
-    if (activeQuery !== '' && groups.length > 0 && !navigatingTurn) {
-      refreshMountedTurnRanges();
-      syncHighlights();
-    }
-    updateRings();
+    refreshMountedHighlightsAndRings();
   }, SCROLL_REFRESH_DEBOUNCE_MS);
 }
 
@@ -691,6 +754,7 @@ function runSearch(reveal: 'first' | 'backward' | false = 'first'): void {
     searchTimer = null;
   }
   cancelImmediateRefresh();
+  cancelVirtualMountRefresh();
   searching.value = false;
   const root = transcriptRoot();
   const q = query.value.trim();
@@ -961,9 +1025,14 @@ watch(
     unresolvedDomZeroTurns.clear();
     cancelPendingNavigation(true);
     cancelImmediateRefresh();
+    cancelVirtualMountRefresh();
     if (mutationTimer !== null) {
       clearTimeout(mutationTimer);
       mutationTimer = null;
+    }
+    if (scrollRingTimer !== null) {
+      clearTimeout(scrollRingTimer);
+      scrollRingTimer = null;
     }
     lastAutoRefreshAt = Date.now();
     groups = [];
@@ -1021,7 +1090,12 @@ onMounted(() => {
   if (props.pane && typeof MutationObserver === 'function') {
     observer = new MutationObserver((mutations) => {
       if (query.value.trim() === '') return;
-      if (mutations.every((m) => isIgnorableMutation(m, props.pane))) return;
+      if (mutations.every((m) => isIgnorableMutation(m, props.pane))) {
+        if (mutations.some(hasAddedVirtualizedRow)) {
+          scheduleMountedRangeRefresh();
+        }
+        return;
+      }
       if (mutations.some(isEnhancementReadyMutation) || hasDisconnectedActiveRange()) {
         scheduleImmediateRefresh();
         return;
@@ -1046,7 +1120,7 @@ onMounted(() => {
   props.pane?.addEventListener('scroll', onPaneScroll, { passive: true });
   const layoutTargets = [props.pane, props.pane?.querySelector('.content-wrap') ?? null];
   if (typeof ResizeObserver === 'function') {
-    paneResizeObserver = new ResizeObserver(() => updateRings());
+    paneResizeObserver = new ResizeObserver(() => refreshMountedHighlightsAndRings());
     for (const target of layoutTargets) {
       if (target) paneResizeObserver.observe(target);
     }
@@ -1057,6 +1131,7 @@ onUnmounted(() => {
   disposed = true;
   cancelPendingNavigation(true);
   cancelImmediateRefresh();
+  cancelVirtualMountRefresh();
   if (searchTimer !== null) clearTimeout(searchTimer);
   if (mutationTimer !== null) clearTimeout(mutationTimer);
   if (scrollRingTimer !== null) clearTimeout(scrollRingTimer);

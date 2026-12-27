@@ -711,6 +711,26 @@ describe('what counts as a match', () => {
     const hiddenStyleRanges = collectMatchRanges(root, 'lantern').ranges;
     expect(hiddenStyleRanges.map((range) => range.toString())).toEqual(['lantern']);
     expect(fallback.contains(hiddenStyleRanges[0]!.startContainer)).toBe(true);
+
+    editor.style.visibility = '';
+    container.setAttribute('data-markstream-enhancement-state', 'pending');
+    const pendingStateRanges = collectMatchRanges(root, 'lantern').ranges;
+    expect(pendingStateRanges.map((range) => range.toString())).toEqual(['lantern']);
+    expect(fallback.contains(pendingStateRanges[0]!.startContainer)).toBe(true);
+
+    container.setAttribute('data-markstream-enhancement-state', 'ready');
+    const styleOnly = document.createElement('style');
+    styleOnly.textContent = 'pre { color: inherit; }';
+    shadow.replaceChildren(styleOnly);
+    const styleOnlyRanges = collectMatchRanges(root, 'lantern').ranges;
+    expect(styleOnlyRanges.map((range) => range.toString())).toEqual(['lantern']);
+    expect(fallback.contains(styleOnlyRanges[0]!.startContainer)).toBe(true);
+
+    const emptyPre = document.createElement('pre');
+    shadow.replaceChildren(styleOnly, emptyPre);
+    const emptyPreRanges = collectMatchRanges(root, 'lantern').ranges;
+    expect(emptyPreRanges.map((range) => range.toString())).toEqual(['lantern']);
+    expect(fallback.contains(emptyPreRanges[0]!.startContainer)).toBe(true);
     root.remove();
   });
 
