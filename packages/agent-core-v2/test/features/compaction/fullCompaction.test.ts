@@ -34,7 +34,9 @@ import {
   fullCompactionObservedMaxContextTokensByModelKey,
 } from '#/features/compaction/fullCompactionService';
 import { DEFAULT_COMPACTION_CONFIG } from '#/features/compaction/strategy';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
+import { IAgentPromptService } from '#/agent/prompt/promptService';
 import { IEventBus } from '#/app/event/eventBus';
 import { IAgentStateService } from '#/agent/state/agentState';
 import {
@@ -2191,40 +2193,33 @@ describe('FullCompaction', () => {
     async ({ agent: ctx }) => {
       const states = ctx.get(IAgentStateService);
       const bus = ctx.get(IEventBus);
+      const prompts = ctx.get(IAgentPromptService);
+      const emit = (event: LoopEmitted): void => {
+        prompts.observe(event);
+        bus.publish(new AgentLoopEvent({ agentId: 'main', event }));
+      };
       states.set(fullCompactionLastCompactedTokenCountKey, 123);
       states.set(fullCompactionConsecutiveOverflowCompactionsKey, 1);
       states.set(fullCompactionActiveTurnIdKey, 7);
 
-      bus.publish(new AgentLoopEvent({ agentId: 'main', event: { type: 'turn.started', promptIds: [], turnId: 0, trigger: 'normal' } }));
-      bus.publish(new AgentLoopEvent({
-        agentId: 'main',
-        event: {
-          type: 'turn.ended', promptIds: [],
-          turnId: 0,
-          outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'gate', reason: 'blocked' } },
-        },
-      }));
-      bus.publish(new AgentLoopEvent({
-        agentId: 'main',
-        event: { type: 'turn.ended', promptIds: [], turnId: 1, outcome: { type: 'aborted' } },
-      }));
+      emit({ type: 'turn.started', promptIds: [], turnId: 0, trigger: 'normal' });
+      emit({
+        type: 'turn.ended', promptIds: [],
+        turnId: 0,
+        outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'gate', reason: 'blocked' } },
+      });
+      emit({ type: 'turn.ended', promptIds: [], turnId: 1, outcome: { type: 'aborted' } });
 
       expect(states.get(fullCompactionLastCompactedTokenCountKey)).toBe(123);
       expect(states.get(fullCompactionConsecutiveOverflowCompactionsKey)).toBe(1);
       expect(states.get(fullCompactionActiveTurnIdKey)).toBe(7);
 
-      bus.publish(new AgentLoopEvent({
-        agentId: 'main',
-        event: { type: 'turn.started', promptIds: [], turnId: 2, trigger: 'notify', promptOnly: true },
-      }));
+      emit({ type: 'turn.started', promptIds: [], turnId: 2, trigger: 'notify', promptOnly: true, message: { role: 'user', content: [{ type: 'text', text: 'note' }] } });
       expect(states.get(fullCompactionLastCompactedTokenCountKey)).toBeNull();
       expect(states.get(fullCompactionConsecutiveOverflowCompactionsKey)).toBe(0);
       expect(states.get(fullCompactionActiveTurnIdKey)).toBe(7);
 
-      bus.publish(new AgentLoopEvent({
-        agentId: 'main',
-        event: { type: 'turn.ended', promptIds: [], turnId: 2, outcome: { type: 'done' } },
-      }));
+      emit({ type: 'turn.ended', promptIds: [], turnId: 2, outcome: { type: 'done' } });
       expect(states.get(fullCompactionActiveTurnIdKey)).toBeUndefined();
     },
   );

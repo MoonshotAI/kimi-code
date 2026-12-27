@@ -10,8 +10,10 @@ import {
   IAgentLifecycleService,
   IAppendLogStore,
   IConfigService,
+  IAgentPromptService,
   IEventBus,
   IEventDispatcher,
+  ISessionRequestAttributionService,
   ISessionManager,
   logSeed,
   resolveLoggingConfig,
@@ -85,25 +87,36 @@ async function completeTurn(agent: IAgentScopeHandle): Promise<void> {
   const dispatcher = agent.accessor.get(IEventDispatcher);
   await dispatcher.dispatch(new TurnPrompt({ agentId: MAIN_AGENT_ID, input: [], origin, turnId: 1 }));
   const bus = agent.accessor.get(IEventBus);
+  const prompts = agent.accessor.get(IAgentPromptService);
+  const attribution = agent.accessor.get(ISessionRequestAttributionService);
   const message = {
     role: 'user' as const,
     content: [{ type: 'text' as const, text: 'rate this turn' }],
-    attributes: { origin },
+    attributes: { promptId: 'p-rating-1', origin },
   };
-  bus.publish(new AgentLoopEvent({
-    agentId: MAIN_AGENT_ID,
-    event: { type: 'turn.started', promptIds: [], turnId: 1, trigger: 'normal', message },
-  }));
-  bus.publish(new AgentLoopEvent({
-    agentId: MAIN_AGENT_ID,
-    event: { type: 'step.started', turnId: 1, step: 1, stepId: 'step-1' },
-  }));
+  const emit = (event: Parameters<IAgentPromptService['observe']>[0]): void => {
+    prompts.observe(event);
+    bus.publish(new AgentLoopEvent({ agentId: MAIN_AGENT_ID, event }));
+  };
+  emit({ type: 'prompt.submitted', message });
+  emit({ type: 'turn.started', promptIds: ['p-rating-1'], turnId: 1, trigger: 'normal' });
+  emit({ type: 'message.appended', turnId: 1, source: 'normal', promptId: 'p-rating-1', message });
+  emit({ type: 'step.started', turnId: 1, step: 1, stepId: 'step-1' });
+  const llmEnded: Parameters<IAgentPromptService['observe']>[0] = {
+    type: 'llm.ended',
+    turnId: 1,
+    step: 1,
+    outcome: {
+      type: 'done',
+      requestId: 'req-rating-1',
+      usage: { inputOther: 1, output: 1, inputCacheCreation: 0 },
+    },
+  };
+  emit(llmEnded);
+  attribution.observe(MAIN_AGENT_ID, llmEnded);
   const ended = new TurnEnded({ agentId: MAIN_AGENT_ID, turnId: 1, reason: 'completed', requestId: 'req-rating-1' });
   await dispatcher.dispatch(ended);
-  bus.publish(new AgentLoopEvent({
-    agentId: MAIN_AGENT_ID,
-    event: { type: 'turn.ended', promptIds: [], turnId: 1, outcome: { type: 'done' }, requestId: 'req-rating-1' },
-  }));
+  emit({ type: 'turn.ended', promptIds: ['p-rating-1'], turnId: 1, outcome: { type: 'done' } });
   await setImmediate();
   now += 2000;
 }

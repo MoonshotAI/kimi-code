@@ -21,10 +21,12 @@ import {
   turnStartingBlockedError,
 } from '#/wire/turnOutcome';
 
-import { AgentLoopEvent, coreTurnStart } from './agentLoopEvent';
+import { AgentLoopEvent } from './agentLoopEvent';
+import { isUserPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import { isMaxStepsExceededError, type LoopSnapshot } from './loop';
 import {
   turnPromptAttachments,
+  turnPromptText,
   type AssistantDeltaPayload,
   type ThinkingDeltaPayload,
   type ToolCallDeltaPayload,
@@ -551,4 +553,28 @@ function fallbackTurnEnded(
     interruptReason: turnInterruptReason({ type: 'failed', steps: 0, error: fromErrorPayload(error) }),
     ...(requestId === undefined ? {} : { requestId }),
   };
+}
+
+interface LegacyTurnStart {
+  readonly turnId: number;
+  readonly promptId?: string;
+  readonly origin: PromptOrigin;
+  readonly prompt?: string;
+}
+
+function coreTurnStart(
+  turnId: number,
+  message?: UserMessage,
+  originOverride?: PromptOrigin,
+  promptIdOverride?: string,
+): LegacyTurnStart {
+  const origin = originOverride ?? (message?.attributes?.origin as PromptOrigin | undefined) ?? USER_PROMPT_ORIGIN;
+  const promptId = promptIdOverride ?? message?.attributes?.promptId;
+  const base = promptId === undefined ? { turnId, origin } : { turnId, promptId, origin };
+  if (message === undefined) return base;
+  const prompt = turnPromptText(
+    message.content.filter((part) => !isUserPromptSubmitHookPart(part)),
+    origin,
+  );
+  return prompt === undefined ? base : { ...base, prompt };
 }

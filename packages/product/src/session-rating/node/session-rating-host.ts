@@ -20,7 +20,11 @@ import {
   ITelemetryService,
   MAIN_AGENT_ID,
   CompactionCompleted,
-  onCoreTurnLifecycle,
+  IAgentPromptService,
+  ISessionRequestAttributionService,
+  onLoopEvent,
+  onTurnStarted,
+  turnStartFromView,
   SubagentSpawned,
   type AgentMeta,
   type IAgentScopeHandle,
@@ -239,20 +243,21 @@ export class SessionRatingHost implements IDisposable {
         this.options.log?.('session rating history unavailable', { error: String(error) });
       });
       const bus = agent.accessor.get(IEventBus);
+      const prompts = agent.accessor.get(IAgentPromptService);
+      const attribution = agent.accessor.get(ISessionRequestAttributionService);
       const subscriptions = [
         counter,
-        onCoreTurnLifecycle(
-          bus,
-          {
-            onStarted: (_turnId, _envelope, started) => {
-              if (isSurveyTurnOrigin(started.origin) === true) userTurnsObserved += 1;
-              mount.observe({ kind: 'turn-started', origin: started.origin });
-            },
-            onEnded: (event) => {
-              mount.observe({ kind: 'turn-ended', requestId: event.outcome.type === 'aborted' ? undefined : event.requestId });
-            },
-          },
-        ),
+        onTurnStarted(bus, prompts, (view) => {
+          if (view.trigger === 'continue') return;
+          const started = turnStartFromView(view);
+          if (isSurveyTurnOrigin(started.origin) === true) userTurnsObserved += 1;
+          mount.observe({ kind: 'turn-started', origin: started.origin });
+        }),
+        onLoopEvent(bus, 'turn.ended', (event, envelope) => {
+          if (event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting') return;
+          const requestId = event.outcome.type === 'aborted' ? undefined : attribution.turnSummary(envelope.agentId, event.turnId)?.requestId;
+          mount.observe({ kind: 'turn-ended', requestId });
+        }),
         bus.subscribe(ToolCallStarted, (event) => {
           mount.observe({
             kind: 'tool-call-started',

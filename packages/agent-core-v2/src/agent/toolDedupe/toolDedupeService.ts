@@ -17,7 +17,7 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IEventBus } from '#/app/event/eventBus';
-import { onCoreTurnLifecycle } from '#/agent/loop/agentLoopEvent';
+import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
 import { IAgentToolExecutorService, type ToolCallDupType } from '#/agent/toolExecutor/toolExecutor';
 import { createUserMessage, type ContentPart } from '@moonshot-ai/core/llm/message';
@@ -163,7 +163,7 @@ export class AgentToolDedupeService extends Service implements IAgentToolDedupeS
     this.states.contributeState(toolDedupeActiveStepKey);
     this.states.contributeState(toolDedupeTurnCallRecordsKey);
     this.states.contributeState(toolDedupeTurnRepeatCountKey);
-    this._register(onCoreTurnLifecycle(eventBus, { onEnded: () => this.clearTurnRecords() }));
+    this._register(onLoopEvent(eventBus, 'turn.ended', () => this.clearTurnRecords()));
     this._register(loop.addLoopHook({
       id: 'toolDedupe',
       point: 'step.starting',

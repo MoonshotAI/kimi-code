@@ -7,7 +7,7 @@ import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolExecutorService, type AgentToolDecisionContext } from '#/agent/toolExecutor/toolExecutor';
 import { toolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
-import { onCoreTurnLifecycle } from '#/agent/loop/agentLoopEvent';
+import { AgentLoopEvent, onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { isHostFsNotFound } from '#/os/interface/hostFsErrors';
@@ -85,19 +85,18 @@ export class AgentFileHistoryService extends Service implements IAgentFileHistor
     this._register(toolExecutor.registerHook({
       beforeExecute: (context) => this.captureBeforeExecute(context),
     }));
-    this._register(
-      onCoreTurnLifecycle(eventBus, {
-        onStarted: (turnId, envelope) => {
-          if (envelope.agentId !== this.agentCtx.agentId) return;
-          this.activeTurnId = turnId;
-        },
-        onEnded: (event, envelope) => {
-          if (envelope.agentId !== this.agentCtx.agentId) return;
-          if (this.activeTurnId === event.turnId) this.activeTurnId = undefined;
-          void this.enqueue(() => this.endCheckpoint(event.turnId));
-        },
-      }),
-    );
+    const onStarted = (turnId: number, envelope: AgentLoopEvent): void => {
+      if (envelope.agentId !== this.agentCtx.agentId) return;
+      this.activeTurnId = turnId;
+    };
+    this._register(onLoopEvent(eventBus, 'turn.started', (event, envelope) => onStarted(event.turnId, envelope)));
+    this._register(onLoopEvent(eventBus, 'turn.resumed', (event, envelope) => onStarted(event.turnId, envelope)));
+    this._register(onLoopEvent(eventBus, 'turn.ended', (event, envelope) => {
+      if (envelope.agentId !== this.agentCtx.agentId) return;
+      if (this.activeTurnId === event.turnId) this.activeTurnId = undefined;
+      if (event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting') return;
+      void this.enqueue(() => this.endCheckpoint(event.turnId));
+    }));
     this.effect(() => () => this.queue, 'fileHistory:drain');
   }
 
