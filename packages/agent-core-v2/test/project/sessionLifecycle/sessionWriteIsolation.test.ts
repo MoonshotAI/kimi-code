@@ -92,7 +92,11 @@ describe('saving a new session', () => {
     expect(await readFile(join(older, 'agents/main', AGENT_WIRE_RECORD_KEY), 'utf8')).toContain('metadata');
   });
 
-  it.for([SESSION_INDEX_KEY, AGENT_WIRE_RECORD_KEY])('propagates failures when saving its own %s', async key => {
+  it.for([
+    { key: SESSION_INDEX_KEY, agent: 'main' },
+    { key: AGENT_WIRE_RECORD_KEY, agent: 'main' },
+    { key: AGENT_WIRE_RECORD_KEY, agent: 'child' },
+  ])('propagates a failure writing $key when preparing $agent', async ({ key, agent }) => {
     const storage = app.accessor.get(IFileSystemStorageService);
     const append = storage.append.bind(storage);
     const failure = new Error('cannot save new session');
@@ -104,7 +108,7 @@ describe('saving a new session', () => {
       workDir: home.workspace,
       sessionId: 'task',
       prepare: async session => {
-        const scope = session.accessor.get(ISessionContext).scope('agents/main');
+        const scope = session.accessor.get(ISessionContext).scope(`agents/${agent}`);
         app.accessor.get(IAppendLogStore).append(scope, AGENT_WIRE_RECORD_KEY, createWireMetadataRecord());
       },
     })).rejects.toBe(failure);

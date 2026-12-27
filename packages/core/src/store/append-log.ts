@@ -114,6 +114,8 @@ export interface AppendLogMemoryStats {
 }
 
 interface LogState {
+  readonly scope: string;
+  readonly key: string;
   pending: unknown[];
   flushStartedAt?: number;
   flushPromise: Promise<void> | undefined;
@@ -370,9 +372,9 @@ export class AppendLogStore {
   }
 
   async flush(include?: (scope: string, key: string) => boolean): Promise<void> {
-    const logs = [...this.logs].map(([id, state]) => ({ ...fromLogId(id), state }));
+    const logs = [...this.logs.values()];
     const selected = include === undefined ? logs : logs.filter(({ scope, key }) => include(scope, key));
-    const settled = await Promise.allSettled(selected.map(({ scope, key, state }) => this.flushState(scope, key, state)));
+    const settled = await Promise.allSettled(selected.map(state => this.flushState(state.scope, state.key, state)));
     for (const result of settled) {
       if (result.status === 'rejected') throw result.reason;
     }
@@ -401,8 +403,8 @@ export class AppendLogStore {
 
   unflushedCount(scopePrefix: string): number {
     let total = 0;
-    for (const [id, state] of this.logs) {
-      if (fromLogId(id).scope.startsWith(scopePrefix)) total += state.pending.length;
+    for (const state of this.logs.values()) {
+      if (state.scope.startsWith(scopePrefix)) total += state.pending.length;
     }
     for (const [scope, count] of this.droppedOnClose) {
       if (scope.startsWith(scopePrefix)) total += count;
@@ -463,6 +465,8 @@ export class AppendLogStore {
     if (state === undefined || state.retired) {
       const ready = state?.retirement ?? Promise.resolve();
       state = {
+        scope,
+        key,
         pending: [],
         flushPromise: undefined,
         flushScheduled: false,
@@ -715,12 +719,7 @@ export class AppendLogStore {
 }
 
 function logId(scope: string, key: string): string {
-  return `${scope}\n${key}`;
-}
-
-function fromLogId(id: string): { scope: string; key: string } {
-  const index = id.indexOf('\n');
-  return { scope: id.slice(0, index), key: id.slice(index + 1) };
+  return `${scope.length}:${scope}${key}`;
 }
 
 function encodeBatch(records: readonly unknown[]): Uint8Array {
