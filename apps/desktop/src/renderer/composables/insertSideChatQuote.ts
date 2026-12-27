@@ -30,7 +30,8 @@ export async function insertSideChatQuote(opts: InsertSideChatQuoteOptions): Pro
     opts.panel.activateTab(tab.id);
   }
   for (let attempt = 0; attempt < 10; attempt += 1) {
-    if (opts.insertQuote(opts.quote, opts.source)) return;
     await nextTick();
+    if (opts.panel.activeTabId.value !== tab.id || opts.activeSessionId.value !== sessionId) return;
+    if (opts.insertQuote(opts.quote, opts.source)) return;
   }
 }
