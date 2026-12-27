@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { createLoopHookRegistry } from '#/hook/loop/registry';
-import { createUserMessage, extractText, type ToolCall } from '#/llm/message';
+import { createAssistantMessage, createUserMessage, extractText, type ToolCall } from '#/llm/message';
+import { emptyUsage } from '#/llm/usage';
 import {
   createLoop,
   createMaxStepsExceededError,
@@ -1237,5 +1238,149 @@ describe('requester and profile snapshot frozen at construction', () => {
     expect(seenA).toEqual(['initial sys']);
     expect(seenB).toEqual([]);
     await loop.close();
+  });
+});
+
+describe('step facts and settlement envelopes', () => {
+  it('emits slimmed Loop llm.ended in LoopRecord without message or headers echoes', async () => {
+    const usage = { ...emptyUsage(), inputOther: 10, output: 5 };
+    let calls = 0;
+    const loop = createLoop({
+      requester: fullRequester(() => {
+        calls += 1;
+        if (calls === 1) {
+          return {
+            type: 'done',
+            message: createAssistantMessage([{ type: 'text', text: 'hello' }], [], {
+              usage,
+              headers: { 'x-secret': 'omit-me' },
+              finish: { finishReason: 'completed', rawFinishReason: 'stop' },
+              messageId: 'msg-1',
+            }),
+            usage,
+            requestId: 'req-done',
+            headers: { 'x-secret': 'omit-me' },
+            finish: { finishReason: 'completed', rawFinishReason: 'stop' },
+            messageId: 'msg-1',
+          };
+        }
+        return {
+          type: 'failed',
+          error: { kind: 'provider', message: 'boom', retryable: false },
+          requestId: 'req-failed',
+          message: createAssistantMessage([{ type: 'text', text: 'partial' }], [], { usage }),
+          headers: { 'x-secret': 'omit-me' },
+        };
+      }),
+      executor: new ToolExecutor([]),
+    });
+    const events: LoopEmitted[] = [];
+    loop.subscribe((event) => events.push(event));
+    try {
+      await loop.runTurn(createUserMessage('done step'));
+      await expect(loop.runTurn(createUserMessage('failed step'))).resolves.toMatchObject({ type: 'failed' });
+      const ended = events.filter((event) => event.type === 'llm.ended');
+      expect(ended[0]?.outcome).toMatchObject({
+        type: 'done',
+        usage: { inputOther: 10, output: 5 },
+        requestId: 'req-done',
+        finish: { finishReason: 'completed' },
+        messageId: 'msg-1',
+      });
+      expect(ended[1]?.outcome).toMatchObject({
+        type: 'failed',
+        error: { kind: 'provider', message: 'boom' },
+        requestId: 'req-failed',
+      });
+      for (const event of ended) {
+        expect(event.outcome).not.toHaveProperty('message');
+        expect(event.outcome).not.toHaveProperty('headers');
+        const record = toLoopRecord(event);
+        expect(record).toBeDefined();
+        expect(record).not.toHaveProperty('message');
+        expect(JSON.stringify(record)).not.toContain('omit-me');
+      }
+    } finally {
+      await loop.close();
+    }
+  });
+
+  it('passes step llm settlement and model-ordered RawToolOutcome tools to step hooks', async () => {
+    const releaseSlow = deferred();
+    const calls: ToolCall[] = [
+      { type: 'function', id: 'c_slow', name: 'slow', arguments: '{}' },
+      { type: 'function', id: 'c_fast', name: 'fast', arguments: '{}' },
+      { type: 'function', id: 'c_syn', name: 'syn', arguments: '{}' },
+    ];
+    const tools = new ToolExecutor<LoopToolContext>([
+      {
+        name: 'slow',
+        description: 'slow',
+        parameters: { type: 'object' },
+        execute: async (ctx) => {
+          await releaseSlow.promise;
+          ctx.set({ isError: true });
+          return { content: [{ type: 'text', text: 'slow soft error' }] };
+        },
+      },
+      {
+        name: 'fast',
+        description: 'fast',
+        parameters: { type: 'object' },
+        execute: async () => ({ content: [{ type: 'text', text: 'fast ok' }] }),
+      },
+      {
+        name: 'syn',
+        description: 'syn',
+        parameters: { type: 'object' },
+        prepare: () => ({ type: 'synthetic', prepared: undefined, result: { content: [{ type: 'text', text: 'syn ok' }] } }),
+      },
+    ]);
+    const seen: { point: string; llm: unknown; toolIds: string[]; outcomes: unknown[] }[] = [];
+    let requests = 0;
+    const loop = createLoop({
+      requester: fullRequester(() => (++requests === 1
+        ? done('', { toolCalls: calls, requestId: 'req-step', finish: { finishReason: 'tool_calls', rawFinishReason: 'tool_calls' } })
+        : done('done'))),
+      executor: tools,
+      hook: {
+        'step.stopping': (event) => {
+          if (event.step !== 1) return undefined;
+          seen.push({
+            point: 'step.stopping',
+            llm: event.llm,
+            toolIds: event.tools.map((tool) => tool.toolCall.id),
+            outcomes: event.tools.map((tool) => tool.outcome),
+          });
+          queueMicrotask(() => releaseSlow.resolve());
+          return undefined;
+        },
+        'step.continuing': (event) => {
+          seen.push({
+            point: 'step.continuing',
+            llm: event.llm,
+            toolIds: event.tools.map((tool) => tool.toolCall.id),
+            outcomes: event.tools.map((tool) => tool.outcome),
+          });
+          return undefined;
+        },
+      },
+    });
+    try {
+      const running = loop.runTurn(createUserMessage('parallel tools'));
+      setTimeout(() => releaseSlow.resolve(), 20);
+      await running;
+      expect(seen.length).toBeGreaterThanOrEqual(2);
+      for (const entry of seen) {
+        expect(entry.llm).toMatchObject({ type: 'done', requestId: 'req-step', finish: { finishReason: 'tool_calls' } });
+        expect(entry.toolIds).toEqual(['c_slow', 'c_fast', 'c_syn']);
+        expect(entry.outcomes[0]).toMatchObject({ type: 'succeeded', output: 'slow soft error', isError: true });
+        expect(entry.outcomes[1]).toMatchObject({ type: 'succeeded', output: 'fast ok', synthetic: false });
+        expect(entry.outcomes[2]).toMatchObject({ type: 'succeeded', output: 'syn ok', synthetic: true });
+      }
+    } finally {
+      releaseSlow.resolve();
+      await loop.close();
+    }
   });
 });

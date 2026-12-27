@@ -444,7 +444,6 @@ export function subscribeLegacyTurnEvents(
       case 'llm.delta.timing':
       case 'llm.delta.tool_call_end':
       case 'llm.notice':
-      case 'llm.queued':
       case 'llm.started':
       case 'prompt.canceled':
       case 'prompt.notified':

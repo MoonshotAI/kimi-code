@@ -107,7 +107,6 @@ import {
   type LoopCancelOptions,
   type LoopCancelTarget,
   type LoopDetachedTask,
-  type LoopStepTool,
   type LoopNotify,
   type LoopNotifyMessage,
   type LoopNotifyHandle,
@@ -1301,10 +1300,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return toDisposable(() => {
       this.loopHooks.remove(id);
     });
-  }
-
-  stepTools(): readonly LoopStepTool[] {
-    return this.turns.stepTools();
   }
 
   private cancelActiveTurn(turnId: number | undefined, cancellation: unknown, options?: LoopCancelOptions): boolean {

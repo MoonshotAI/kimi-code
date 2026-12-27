@@ -612,6 +612,7 @@ describe('subscribeLegacyTurnEvents', () => {
         systemPromptHash: 'sys',
         toolsHash: 'tools',
         messageCount: 2,
+        attempt: 1,
       });
       projector.emit({
         type: 'llm.delta.part',

@@ -20,6 +20,7 @@ const recordTypes = [
   'tool.ended',
   'tool.async_ended',
   'hook.failed',
+  'llm.ended',
   'llm.retry',
   'llm.notice',
 ] as const;

@@ -42,7 +42,6 @@ import { ErrorCodes, Error2, fromErrorPayload, isCodedError, isError2, toKimiErr
 import type {
   LoopRunResult,
   LoopSnapshot,
-  LoopStepTool,
   TurnResult,
 } from './loop';
 
@@ -59,7 +58,6 @@ interface CoreStepState {
   rawFinishReason?: string;
   llmOutcomeType?: LlmOutcome['type'];
   pendingToolIds: Set<string>;
-  tools: LoopStepTool[];
 }
 
 interface ActiveTurn {
@@ -203,10 +201,6 @@ export class AgentTurnProjection {
     turn.current = step;
     EventEmitter.setMaxListeners(MAX_STEP_SIGNAL_LISTENERS, turn.controller.signal);
     return undefined;
-  }
-
-  stepTools(): readonly LoopStepTool[] {
-    return this.active?.current?.tools ?? [];
   }
 
   project(event: LoopEmitted, loop: Loop): void {
@@ -377,15 +371,6 @@ export class AgentTurnProjection {
         const step = turn?.current;
         if (turn === undefined || step === undefined) return;
         step.pendingToolIds.delete(event.toolCallId);
-        const toolCall = step.entry?.toolCalls.find((call) => call.id === event.toolCallId);
-        if (toolCall !== undefined) {
-          const { output, isError, note, durationMs, stopTurn, stopTurnReason } = event.outcome;
-          step.tools.push({
-            toolCall,
-            outcome: event.outcome,
-            result: { output, isError, note, durationMs, stopTurn, stopTurnReason },
-          });
-        }
         if (step.pendingToolIds.size > 0) return;
         if (turn.controller.signal.aborted) {
           turn.current = undefined;
@@ -617,5 +602,5 @@ export class AgentTurnProjection {
 }
 
 function createStepState(number: number, signal: AbortSignal, uuid: string = randomUUID()): CoreStepState {
-  return { number, uuid, signal, pendingToolIds: new Set(), tools: [] };
+  return { number, uuid, signal, pendingToolIds: new Set() };
 }

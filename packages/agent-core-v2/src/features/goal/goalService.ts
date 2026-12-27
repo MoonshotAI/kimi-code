@@ -688,11 +688,10 @@ function stopAfterBudgetReached(context: GoalOperationContext, ctx: StepStopping
     return 'none';
   }
   const maxSteps = context.runtime.get(IConfigService).get<LoopControl>(LOOP_CONTROL_SECTION)?.maxStepsPerTurn;
-  const loop = context.runtime.get(IAgentLoopService);
-  const finishReason = loop.snapshot().turn?.providerFinishReason ?? 'completed';
+  const finishReason = ctx.llm?.finish?.finishReason ?? 'completed';
   if (
     (finishReason === 'tool_calls' || finishReason === 'completed') &&
-    loop.stepTools().length > 0 &&
+    ctx.tools.length > 0 &&
     !context.effects.budgetGraceTurns.has(ctx.turnId) &&
     hasStepBudgetRemaining(maxSteps, ctx.step)
   ) {
@@ -1211,13 +1210,13 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
     if (goalId === undefined) return false;
     const maxSteps = context.runtime.get(IConfigService).get<LoopControl>(LOOP_CONTROL_SECTION)?.maxStepsPerTurn;
     let stopTurn = false;
-    for (const tool of context.runtime.get(IAgentLoopService).stepTools()) {
-      const output = typeof tool.result?.output === 'string'
-        ? tool.result.output
-        : [...(tool.result?.output ?? [])];
+    for (const tool of step.tools) {
+      const output = typeof tool.outcome.output === 'string'
+        ? tool.outcome.output
+        : [...tool.outcome.output];
       const result: AgentToolResultData = {
         output,
-        isError: tool.result?.isError ?? (tool.outcome.type === 'succeeded' ? undefined : true),
+        isError: tool.outcome.isError ?? (tool.outcome.type === 'succeeded' ? undefined : true),
       };
       const args = parseToolCallArguments(tool.toolCall.arguments).data;
       if (!isTerminalUpdateGoalResult(tool.toolCall.name, args, result)) continue;

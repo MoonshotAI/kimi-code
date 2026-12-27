@@ -327,7 +327,6 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
         loopHooks.remove(id);
       });
     },
-    stepTools: () => [],
     ready: async () => {},
     beforeStart: () => toDisposable(() => {}),
     canDispatchImmediately: () => !hasPending() && active === undefined,

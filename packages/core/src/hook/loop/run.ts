@@ -6,6 +6,7 @@ import type {
   MessageAppendingDecision,
   MessageAppendingEvent,
   StepContinuingVerdict,
+  StepFactFields,
   StepStartingDecision,
   StepStartingEvent,
   StepStoppingVerdict,
@@ -188,11 +189,8 @@ export async function runToolBatchStarting(
     : { blocked: { cause: run.blocked }, failures: run.failures };
 }
 
-export interface StepEndingInput {
-  readonly turnId: number;
-  readonly step: number;
+export interface StepEndingInput extends StepFactFields {
   readonly draft: StepOutcome;
-  readonly messages: readonly Message[];
 }
 
 export interface StepEndingFailure {

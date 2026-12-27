@@ -17,6 +17,7 @@ import {
   CRASHED,
   STEERED,
   type AsyncToolOutcome,
+  type RawToolOutcome,
   type StepOutcome,
   type ToolCallOutcome,
   type TurnOutcome,
@@ -68,6 +69,7 @@ import {
   type TurnState,
   type TurnToolBatch,
   type TurnToolBatchResult,
+  type TurnToolCallResult,
 } from './turn';
 
 type LoopCommand =
@@ -395,7 +397,7 @@ function turnOf(state: LoopActorState): RunningTurn | undefined {
 }
 
 interface ActiveToolBatch extends TurnToolBatch {
-  readonly outcomes: (ToolCallOutcome | null | undefined)[];
+  readonly results: (TurnToolCallResult | undefined)[];
   failure?: unknown;
   resolve(result: TurnToolBatchResult): void;
 }
@@ -1583,7 +1585,7 @@ class LoopActor implements Loop {
       if (batch?.turnId === turn.machine.id) {
         this.toolBatch = undefined;
         batch.resolve({
-          outcomes: batch.calls.map((_, index) => batch.outcomes[index] ?? null),
+          results: batch.calls.map((_, index) => batch.results[index] ?? { outcome: null, raw: null }),
           failure: batch.failure,
         });
       }
@@ -1629,26 +1631,14 @@ class LoopActor implements Loop {
 
   private executeToolBatch(batch: TurnToolBatch): TurnToolBatchResult | Promise<TurnToolBatchResult> {
     if (batch.blocked !== undefined) {
-      return this.transition(() => {
-        // jscpd:ignore-start
-        const blocked = batch.blocked!;
-        const outcomes = batch.calls.map(({ toolCall }) => {
-          const outcome = blockedToolOutcome(toolCall, blocked.cause, blocked.result);
-          this.record({ type: 'tool.started', turnId: batch.turnId, step: batch.step, toolCall, args: fallbackToolArgs(toolCall) });
-          this.record({ type: 'tool.ended', turnId: batch.turnId, step: batch.step, toolCallId: toolCall.id, outcome: rawToolOutcome(outcome), detached: false });
-          return outcome;
-        });
-        const result = { outcomes };
-        this.completedToolBatch = { turnId: batch.turnId, step: batch.step, result };
-        return result;
-        // jscpd:ignore-end
-      });
+      const blocked = batch.blocked;
+      return this.recordUnstartedToolBatch(batch, (toolCall) => blockedToolOutcome(toolCall, blocked.cause, blocked.result));
     }
     if (batch.aborted !== undefined) return this.abortedBatchResult(batch, batch.aborted.reason);
     const completion = deferred<TurnToolBatchResult>();
     const active: ActiveToolBatch = {
       ...batch,
-      outcomes: Array.from({ length: batch.calls.length }),
+      results: Array.from({ length: batch.calls.length }),
       resolve: (result) => {
         completion.resolve(result);
       },
@@ -1703,25 +1693,26 @@ class LoopActor implements Loop {
       }
       if (options?.force === true) {
         for (const [index, call] of active.calls.entries()) {
-          if (active.outcomes[index] !== undefined) continue;
+          if (active.results[index] !== undefined) continue;
           const slot = this.tools.get(call.key);
           if (slot === undefined || slot.done) continue;
           this.announceTool(slot);
           slot.responded = true;
           slot.done = true;
           const outcome = abortedToolOutcome(call.toolCall, reason);
+          const raw = rawToolOutcome(outcome, slot.handler.snapshot());
           this.record({
             type: 'tool.ended',
             taskId: slot.handler.taskId,
             turnId: slot.turnId,
             step: slot.step,
             toolCallId: call.toolCall.id,
-            outcome: rawToolOutcome(outcome, slot.handler.snapshot()),
+            outcome: raw,
             detached: false,
           });
           this.tools.delete(slot.key);
           this.notifyTool(slot);
-          active.outcomes[index] = outcome;
+          active.results[index] = { outcome, raw };
         }
       }
       this.checkToolBatch(active);
@@ -1733,45 +1724,60 @@ class LoopActor implements Loop {
   }
 
   private abortedBatchResult(batch: TurnToolBatch, reason: unknown): TurnToolBatchResult {
+    return this.recordUnstartedToolBatch(batch, (toolCall) => abortedToolOutcome(toolCall, reason));
+  }
+
+  private recordUnstartedToolBatch(
+    batch: TurnToolBatch,
+    makeOutcome: (toolCall: ToolCall) => ToolCallOutcome,
+  ): TurnToolBatchResult {
     return this.transition(() => {
-      // jscpd:ignore-start
-      const outcomes = batch.calls.map(({ toolCall }) => {
+      const results = batch.calls.map(({ toolCall }) => {
+        const outcome = makeOutcome(toolCall);
+        const raw = rawToolOutcome(outcome);
         this.record({ type: 'tool.started', turnId: batch.turnId, step: batch.step, toolCall, args: fallbackToolArgs(toolCall) });
-        const outcome = abortedToolOutcome(toolCall, reason);
-        this.record({ type: 'tool.ended', turnId: batch.turnId, step: batch.step, toolCallId: toolCall.id, outcome: rawToolOutcome(outcome), detached: false });
-        return outcome;
+        this.record({ type: 'tool.ended', turnId: batch.turnId, step: batch.step, toolCallId: toolCall.id, outcome: raw, detached: false });
+        return { outcome, raw };
       });
-      const result = { outcomes };
+      const result = { results };
       this.completedToolBatch = { turnId: batch.turnId, step: batch.step, result };
       return result;
-      // jscpd:ignore-end
     });
   }
 
   private settleUnstartedBatchCalls(batch: ActiveToolBatch, reason: unknown): void {
     for (const [index, call] of batch.calls.entries()) {
-      if (batch.outcomes[index] !== undefined || this.tools.has(call.key)) continue;
+      if (batch.results[index] !== undefined || this.tools.has(call.key)) continue;
       this.record({ type: 'tool.started', turnId: batch.turnId, step: batch.step, toolCall: call.toolCall, args: fallbackToolArgs(call.toolCall) });
       const outcome = abortedToolOutcome(call.toolCall, reason);
-      this.record({ type: 'tool.ended', turnId: batch.turnId, step: batch.step, toolCallId: call.toolCall.id, outcome: rawToolOutcome(outcome), detached: false });
-      batch.outcomes[index] = outcome;
+      const raw = rawToolOutcome(outcome);
+      this.record({ type: 'tool.ended', turnId: batch.turnId, step: batch.step, toolCallId: call.toolCall.id, outcome: raw, detached: false });
+      batch.results[index] = { outcome, raw };
     }
   }
 
-  private settleToolBatch(slot: LiveTool, outcome: ToolCallOutcome | null, failure?: unknown): void {
+  private settleToolBatch(
+    slot: LiveTool,
+    outcome: ToolCallOutcome | null,
+    raw: RawToolOutcome | null,
+    failure?: unknown,
+  ): void {
     const batch = this.toolBatch;
     if (batch === undefined || batch.turnId !== slot.turnId || batch.step !== slot.step) return;
     const index = batch.calls.findIndex((call) => call.key === slot.key);
-    if (index < 0 || batch.outcomes[index] !== undefined) return;
-    batch.outcomes[index] = outcome;
+    if (index < 0 || batch.results[index] !== undefined) return;
+    batch.results[index] = { outcome, raw };
     if (failure !== undefined) batch.failure = failure;
     this.checkToolBatch(batch);
   }
 
   private checkToolBatch(batch: ActiveToolBatch): void {
-    if (batch.outcomes.some((outcome) => outcome === undefined)) return;
+    if (batch.results.some((entry) => entry === undefined)) return;
     if (this.toolBatch === batch) this.toolBatch = undefined;
-    const result = { outcomes: [...batch.outcomes] as (ToolCallOutcome | null)[], failure: batch.failure };
+    const result = {
+      results: [...batch.results] as TurnToolCallResult[],
+      failure: batch.failure,
+    };
     this.completedToolBatch = { turnId: batch.turnId, step: batch.step, result };
     batch.resolve(result);
   }
@@ -1844,7 +1850,7 @@ class LoopActor implements Loop {
     slot.done = true;
     this.tools.delete(slot.key);
     this.notifyTool(slot);
-    this.settleToolBatch(slot, null, error);
+    this.settleToolBatch(slot, null, null, error);
   }
 
   private respondToTool(slot: LiveTool, response: ToolExecutionResponse): void {
@@ -1858,20 +1864,21 @@ class LoopActor implements Loop {
     const outcome = isToolDetachAck(response)
       ? { type: 'succeeded' as const, message: toolOutcomeMessage(slot.toolCall, response, { detached: true }) }
       : toolOutcomeOf(slot);
+    const raw = rawToolOutcome(outcome, slot.handler.snapshot(), { detachAck: slot.detached });
     this.record({
       type: 'tool.ended',
       taskId: slot.handler.taskId,
       turnId: slot.turnId,
       step: slot.step,
       toolCallId: slot.toolCall.id,
-      outcome: rawToolOutcome(outcome, slot.handler.snapshot(), { detachAck: slot.detached }),
+      outcome: raw,
       detached: slot.detached,
     });
     if (!slot.detached) {
       this.tools.delete(slot.key);
       this.notifyTool(slot);
     }
-    this.settleToolBatch(slot, outcome);
+    this.settleToolBatch(slot, outcome, raw);
   }
 
   private completeTool(slot: LiveTool, result: ToolResult): void {
