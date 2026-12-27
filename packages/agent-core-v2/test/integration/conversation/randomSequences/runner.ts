@@ -1074,7 +1074,7 @@ export class Conversation {
   }
 
   private summaryPrefix(): readonly Message[] {
-    return planCompactionCut(this.loop().history()).summaryPrefix;
+    return planCompactionCut(this.loop().previewRequestContent().messages).summaryPrefix;
   }
 
   private observeAutomaticCompaction(): void {
@@ -1083,7 +1083,7 @@ export class Conversation {
       const baseline = this.lastMainRequest(this.loop().getModel());
       if (baseline === undefined) return;
       const kept = this.compactionCutoff(baseline, this.summaryPrefix())?.kept;
-      const capture = capturedTools(this.loop().history(), baseline.lane);
+      const capture = capturedTools(this.loop().previewRequestContent().messages, baseline.lane);
       const first = this.model.requests().length;
       void task.promise.then(() => {
         const entry = this.model.promptCache().find((request) => request.request >= first && request.role === 'compaction' && !request.rejected);
