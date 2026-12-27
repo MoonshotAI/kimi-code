@@ -2,6 +2,7 @@
 import { computed, h, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type FunctionalComponent } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { DiffViewLine } from '../../core/client/types';
+import { isEditableTarget } from '../../core/lib';
 import { buildLineSegments, type DiffTextSegment } from './diffSegments';
 import {
   buildSplitRows,
@@ -499,6 +500,7 @@ function onBarScroll(side: DiffSide, event: Event): void {
 }
 
 function onRowsCopy(event: ClipboardEvent): void {
+  if (event.defaultPrevented || isEditableTarget(event.target)) return;
   const root = rowsEl.value;
   const clip = event.clipboardData;
   if (!root || !clip || !isVirtualized.value) return;

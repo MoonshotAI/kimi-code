@@ -758,9 +758,11 @@ describe('ChangesPanel virtualization and lazy worker highlighting', () => {
   it('keeps expanded card rendered during WAAPI bodySlide at t=0 and re-measures cards after expand/collapse finishes', async () => {
     setupMultiFileRepo(3, 220);
     document.documentElement.style.setProperty('--duration-base', '150ms');
-    const runningAnims = new Map<Element, { finish: () => void; cancel: () => void }>();
+    const runningAnims = new Map<Element, { phase: 'enter' | 'leave'; finish: () => void; cancel: () => void }>();
     const origAnimate = Element.prototype.animate;
-    Element.prototype.animate = function (this: Element) {
+    Element.prototype.animate = function (this: Element, keyframes: Keyframe[] | PropertyIndexedKeyframes | null) {
+      const firstFrame = Array.isArray(keyframes) ? (keyframes[0] as Keyframe | undefined) : undefined;
+      const phase: 'enter' | 'leave' = firstFrame?.height === '0px' ? 'enter' : 'leave';
       const listeners = new Map<string, Set<EventListener>>();
       const emit = (type: string) => {
         for (const fn of listeners.get(type) ?? []) fn(new Event(type));
@@ -781,6 +783,7 @@ describe('ChangesPanel virtualization and lazy worker highlighting', () => {
         },
       } as unknown as Animation;
       runningAnims.set(this, {
+        phase,
         finish: () => {
           runningAnims.delete(this);
           emit('finish');
@@ -813,6 +816,10 @@ describe('ChangesPanel virtualization and lazy worker highlighting', () => {
         return this.classList.contains('cfc-body') ? 4760 : 40;
       },
     });
+    const bodyHeightOf = (el: HTMLElement | null): number => {
+      if (!el) return 0;
+      return runningAnims.get(el)?.phase === 'enter' ? 0 : 4760;
+    };
     const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       const list = this.classList.contains('cp-list') ? this : this.closest<HTMLElement>('.cp-list');
       if (this.classList.contains('cp-list')) {
@@ -824,12 +831,10 @@ describe('ChangesPanel virtualization and lazy worker highlighting', () => {
         const idx = cards.indexOf(card);
         let top = 12 - list.scrollTop;
         for (let i = 0; i < idx; i++) {
-          const prevBody = cards[i]!.querySelector<HTMLElement>('.cfc-body');
-          const prevBodyH = prevBody ? (runningAnims.has(prevBody) ? 0 : 4760) : 0;
+          const prevBodyH = bodyHeightOf(cards[i]!.querySelector<HTMLElement>('.cfc-body'));
           top += 40 + prevBodyH + 12;
         }
-        const body = card.querySelector<HTMLElement>('.cfc-body');
-        const bodyH = body ? (runningAnims.has(body) ? 0 : 4760) : 0;
+        const bodyH = bodyHeightOf(card.querySelector<HTMLElement>('.cfc-body'));
         if (this.classList.contains('cfc')) {
           return { top, bottom: top + 40 + bodyH, left: 0, right: 900, width: 900, height: 40 + bodyH, x: 0, y: top, toJSON: () => {} };
         }
@@ -859,17 +864,17 @@ describe('ChangesPanel virtualization and lazy worker highlighting', () => {
 
       cards[0]!.querySelector<HTMLButtonElement>('.cfc-tw')!.click();
       await flush(8);
-      const card0Body = cards[0]!.querySelector<HTMLElement>('.cfc-body');
-      if (card0Body && runningAnims.has(card0Body)) {
-        runningAnims.get(card0Body)!.finish();
-      }
+      const card0Body = cards[0]!.querySelector<HTMLElement>('.cfc-body')!;
+      expect(runningAnims.get(card0Body)?.phase).toBe('leave');
+      expect(cards[2]!.querySelectorAll('.cdl-row')).toHaveLength(0);
+      runningAnims.get(card0Body)!.finish();
       await flush(10);
       expect(cards[2]!.querySelectorAll('.cdl-row').length).toBeGreaterThan(20);
 
       cards[1]!.querySelector<HTMLButtonElement>('.cfc-tw')!.click();
       await flush(10);
       const card1Body = cards[1]!.querySelector<HTMLElement>('.cfc-body')!;
-      expect(runningAnims.has(card1Body)).toBe(true);
+      expect(runningAnims.get(card1Body)?.phase).toBe('enter');
       expect(card1Body.getBoundingClientRect().height).toBe(0);
       expect(cards[1]!.querySelectorAll('.cdl-row').length).toBeGreaterThan(20);
       runningAnims.get(card1Body)!.finish();
@@ -878,15 +883,16 @@ describe('ChangesPanel virtualization and lazy worker highlighting', () => {
 
       cards[1]!.querySelector<HTMLButtonElement>('.cfc-tw')!.click();
       await flush(6);
-      const collapsingBody = cards[1]!.querySelector<HTMLElement>('.cfc-body');
-      if (collapsingBody && runningAnims.has(collapsingBody)) runningAnims.get(collapsingBody)!.finish();
+      const collapsingBody = cards[1]!.querySelector<HTMLElement>('.cfc-body')!;
+      expect(runningAnims.get(collapsingBody)?.phase).toBe('leave');
+      runningAnims.get(collapsingBody)!.finish();
       await flush(8);
 
       simulateZeroScrollHeight = true;
       cards[1]!.querySelector<HTMLButtonElement>('.cfc-tw')!.click();
       await flush(8);
       const zeroBody = cards[1]!.querySelector<HTMLElement>('.cfc-body')!;
-      expect(runningAnims.has(zeroBody)).toBe(true);
+      expect(runningAnims.get(zeroBody)?.phase).toBe('enter');
       runningAnims.get(zeroBody)!.finish();
       await flush(10);
       expect(cards[1]!.querySelectorAll('.cdl-row').length).toBeGreaterThan(20);
@@ -1034,6 +1040,19 @@ describe('ChangesPanel virtualization and lazy worker highlighting', () => {
       expect(gutterWrites[0]!).toContain('const old_6 = 6;');
       expect(gutterWrites[0]!).toContain('const old_600 = 600;');
       expect(gutterWrites[0]!).not.toContain('const old_601 = 601;');
+
+      const editableInRows = document.createElement('textarea');
+      editableInRows.value = 'comment draft';
+      host.querySelector('.cdl-rows')!.append(editableInRows);
+      const editableWrites: string[] = [];
+      const editableCopy = new Event('copy', { bubbles: true, cancelable: true }) as ClipboardEvent;
+      Object.defineProperty(editableCopy, 'clipboardData', {
+        value: { setData: (_m: string, v: string) => editableWrites.push(v) },
+      });
+      editableInRows.dispatchEvent(editableCopy);
+      expect(editableCopy.defaultPrevented).toBe(false);
+      expect(editableWrites).toEqual([]);
+      editableInRows.remove();
 
       const zeroBoundaryRange = document.createRange();
       zeroBoundaryRange.setStart(pinned5, pinned5.childNodes.length);
@@ -1289,6 +1308,13 @@ describe('ChangesPanel virtualization and lazy worker highlighting', () => {
       expect(crossHunkCopy.plain).toContain('const h0_ctx_0 = 0;');
       expect(crossHunkCopy.plain).toContain('const h0_line_1 = 1;');
       expect(crossHunkCopy.plain).toContain('const h1_line_2 = 2;');
+
+      const editableInRows = document.createElement('textarea');
+      editableInRows.value = 'draft comment text';
+      hunk0.querySelector('.cdl-rows')!.append(editableInRows);
+      expect(runCopy(editableInRows)).toEqual({ prevented: false, plain: null });
+      editableInRows.remove();
+
       sel.removeAllRanges();
     } finally {
       restoreGeometry();

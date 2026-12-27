@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { Badge, Icon, IconButton, Skeleton, Spinner, Tooltip } from '../../ui';
 import type { DiffLineRange } from '../../core/client';
 import type { DiffViewLine } from '../../core/client/types';
+import { isEditableTarget } from '../../core/lib';
 import type { ChangeFileSummary } from '../../client/composables';
 import type { ChangesFileDiffState } from '../../client/stores';
 import {
@@ -346,7 +347,7 @@ function expandGap(gap: HiddenContextGap): void {
 }
 
 function onCardCopy(event: ClipboardEvent): void {
-  if (event.defaultPrevented || !virtualEnabled.value) return;
+  if (event.defaultPrevented || !virtualEnabled.value || isEditableTarget(event.target)) return;
   const card = cardEl.value;
   const clip = event.clipboardData;
   if (!card || !clip) return;
