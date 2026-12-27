@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { restoreLoopJournal } from '#/agent/loop/journal';
 import { foldWireRecords } from '#/agent/replayBuilder/fold';
 import type { AgentReplayRecord } from '#/agent/replayBuilder/types';
 import type { ContextMessage } from '#/agent/contextMemory/types';
@@ -194,6 +195,134 @@ describe('foldWireRecords', () => {
     expect(synthesized.message).toMatchObject({ role: 'tool', toolCallId: 'tc1', isError: true });
   });
 
+  it('closes pending tool calls at step.end in call order and preserves earlier turns across context.undo', () => {
+    const records: WireRecord[] = [
+      {
+        type: 'turn.prompt',
+        turnId: 0,
+        promptId: 'p0',
+        input: [{ type: 'text', text: 'first' }],
+        origin: { kind: 'user' },
+        trigger: 'normal',
+        time: 1,
+      },
+      appendMessage({ ...userMessage('first', { kind: 'user' }), id: 'p0' }, 2),
+      loopEvent({ type: 'step.begin', uuid: 's1', turnId: '0', step: 1 }, 3),
+      loopEvent(
+        {
+          type: 'tool.call',
+          uuid: 'c2',
+          stepUuid: 's1',
+          turnId: '0',
+          step: 1,
+          toolCallId: 'tc2',
+          callIndex: 1,
+          name: 'Bash',
+          args: { command: 'pwd' },
+        },
+        4,
+      ),
+      loopEvent(
+        {
+          type: 'tool.call',
+          uuid: 'c1',
+          stepUuid: 's1',
+          turnId: '0',
+          step: 1,
+          toolCallId: 'tc1',
+          callIndex: 0,
+          name: 'Bash',
+          args: { command: 'ls' },
+        },
+        4,
+      ),
+      loopEvent({ type: 'step.end', uuid: 's1', turnId: '0', step: 1, finishReason: 'interrupted' }, 5),
+      { type: 'turn.ended', turnId: 0, reason: 'cancelled', time: 6 },
+      {
+        type: 'turn.prompt',
+        turnId: 1,
+        promptId: 'p1',
+        input: [{ type: 'text', text: 'second' }],
+        origin: { kind: 'user' },
+        trigger: 'normal',
+        time: 7,
+      },
+      appendMessage({ ...userMessage('second', { kind: 'user' }), id: 'p1' }, 8),
+      { type: 'turn.ended', turnId: 1, reason: 'failed', time: 9 },
+      { type: 'context.undo', count: 1, time: 10 },
+    ];
+
+    const restored = restoreLoopJournal(records);
+    const folded = fold(records);
+    const replayedMessages = messageRecords(folded.replay);
+
+    expect(restored.input.messages!.map((message) => message.role)).toEqual([
+      'user',
+      'assistant',
+      'tool',
+      'tool',
+    ]);
+    expect(replayedMessages.map((record) => record.message.role)).toEqual([
+      'user',
+      'assistant',
+      'tool',
+      'tool',
+    ]);
+    expect(
+      replayedMessages
+        .filter((record) => record.message.role === 'tool')
+        .map((record) => ({
+          toolCallId: record.message.role === 'tool' ? record.message.toolCallId : undefined,
+          isError: record.message.isError,
+          time: record.time,
+        })),
+    ).toEqual([
+      { toolCallId: 'tc1', isError: true, time: 5 },
+      { toolCallId: 'tc2', isError: true, time: 5 },
+    ]);
+    expect(folded.replay.filter((record) => record.type === 'turn_ended')).toEqual([
+      { type: 'turn_ended', turnId: 0, reason: 'cancelled', time: 6 },
+    ]);
+
+    const rejectedCallRecords: WireRecord[] = [
+      appendMessage(userMessage('check', { kind: 'user' }), 1),
+      loopEvent({ type: 'step.begin', uuid: 's_reject', turnId: '0', step: 1 }, 2),
+      loopEvent(
+        {
+          type: 'tool.call',
+          stepUuid: 's_reject',
+          turnId: '0',
+          step: 1,
+          toolCallId: 'tc_reject',
+          name: 'UnknownTool',
+          args: {},
+        },
+        3,
+      ),
+      appendMessage(
+        {
+          role: 'tool',
+          toolCallId: 'tc_reject',
+          content: [{ type: 'text', text: 'Unknown tool: UnknownTool' }],
+          isError: true,
+        },
+        4,
+      ),
+      loopEvent({ type: 'step.end', uuid: 's_reject', turnId: '0', step: 1, finishReason: 'tool_use' }, 5),
+    ];
+
+    expect(restoreLoopJournal(rejectedCallRecords).input.messages!.map((message) => message.role)).toEqual([
+      'user',
+      'assistant',
+      'tool',
+    ]);
+    const rejectedMessages = messageRecords(fold(rejectedCallRecords).replay);
+    expect(rejectedMessages.map((record) => record.message.role)).toEqual(['user', 'assistant', 'tool']);
+    expect(rejectedMessages[2]?.message.content).toEqual([
+      { type: 'text', text: 'Unknown tool: UnknownTool' },
+    ]);
+  });
+
   it('drops a tool result whose call is not pending', () => {
     const folded = fold([
       loopEvent({ type: 'step.begin', uuid: 's1' }, 1),
@@ -302,6 +431,107 @@ describe('foldWireRecords', () => {
       },
     ]);
     expect(orphanApply.replay).toEqual([]);
+  });
+
+  it('reopens an in-flight step across mid-step compaction and preserves its reply across a later context.undo', () => {
+    const turnZeroRecords: WireRecord[] = [
+      {
+        type: 'turn.prompt',
+        turnId: 0,
+        promptId: 'p0',
+        input: [{ type: 'text', text: 'hi' }],
+        origin: { kind: 'user' },
+        trigger: 'normal',
+        time: 1,
+      },
+      appendMessage({ ...userMessage('hi', { kind: 'user' }), id: 'p0' }, 1),
+      loopEvent({ type: 'step.begin', uuid: 's2', turnId: '0', step: 1 }, 2),
+      { type: 'full_compaction.begin', time: 3 },
+      {
+        type: 'context.apply_compaction',
+        summary: 'S',
+        compactedCount: 1,
+        keptUserMessageCount: 1,
+        tokensBefore: 100,
+        tokensAfter: 20,
+        time: 4,
+      },
+      loopEvent(
+        {
+          type: 'content.part',
+          stepUuid: 's2',
+          turnId: '0',
+          step: 1,
+          block: 0,
+          part: { type: 'text', text: 'done' },
+        },
+        5,
+      ),
+      loopEvent(
+        {
+          type: 'tool.call',
+          stepUuid: 's2',
+          turnId: '0',
+          step: 1,
+          toolCallId: 'tc_after',
+          name: 'Bash',
+          args: { command: 'pwd' },
+        },
+        6,
+      ),
+      loopEvent(
+        { type: 'tool.result', toolCallId: 'tc_after', result: { output: '/work', isError: false } },
+        7,
+      ),
+      loopEvent({ type: 'step.end', uuid: 's2', turnId: '0', step: 1, finishReason: 'stop' }, 8),
+      { type: 'turn.ended', turnId: 0, reason: 'completed', time: 9 },
+    ];
+
+    const restored = restoreLoopJournal(turnZeroRecords);
+    expect(restored.input.messages!.slice(-2).map((message) => message.role)).toEqual([
+      'assistant',
+      'tool',
+    ]);
+
+    const folded = fold(turnZeroRecords);
+    expect(folded.replay.map((record) => record.type)).toEqual([
+      'message',
+      'compaction',
+      'message',
+      'message',
+      'turn_ended',
+    ]);
+    const postCompactionAssistant = folded.replay[2];
+    if (postCompactionAssistant?.type !== 'message' || postCompactionAssistant.message.role !== 'assistant') {
+      throw new Error('expected post-compaction assistant message');
+    }
+    expect(postCompactionAssistant.message.content).toEqual([{ type: 'text', text: 'done' }]);
+    expect(postCompactionAssistant.message.toolCalls).toMatchObject([
+      { id: 'tc_after', name: 'Bash', arguments: '{"command":"pwd"}' },
+    ]);
+
+    const withLaterUndo: WireRecord[] = [
+      ...turnZeroRecords,
+      {
+        type: 'turn.prompt',
+        turnId: 1,
+        promptId: 'p1',
+        input: [{ type: 'text', text: 'follow up' }],
+        origin: { kind: 'user' },
+        trigger: 'normal',
+        time: 10,
+      },
+      appendMessage({ ...userMessage('follow up', { kind: 'user' }), id: 'p1' }, 11),
+      { type: 'turn.ended', turnId: 1, reason: 'cancelled', time: 12 },
+      { type: 'context.undo', count: 1, time: 13 },
+      { type: 'context.undo', count: 1, time: 14 },
+    ];
+
+    expect(restoreLoopJournal(withLaterUndo).input.messages!.slice(-2).map((message) => message.role)).toEqual([
+      'assistant',
+      'tool',
+    ]);
+    expect(fold(withLaterUndo).replay).toEqual(folded.replay);
   });
 
   it('folds goal create/update/clear into goal_updated records', () => {
