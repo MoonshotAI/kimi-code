@@ -590,7 +590,7 @@ describe('extractTurnSearchSegments', () => {
             sourceId: 'task-88',
             title: 'Nightly build',
             severity: 'info',
-            body: 'Build done\nWall time: 1.25 seconds',
+            body: 'Wall time: 1.25 seconds\nBuild done',
             raw: '',
             outputFile: { path: '/tmp/build.log', bytes: 1536 },
             createdAt: '2026-01-01T00:00:00.000Z',
@@ -722,6 +722,42 @@ describe('extractTurnSearchSegments', () => {
     expect(
       countInTurn(cronDelTurn, 'RECALLED_CRON_PROMPT', { ...baseOpts, cronContexts, rowState: () => cronOpen }),
     ).toBe(1);
+
+    const mdFenceText = '```markdown\nHello **previewed world**\n```';
+    const mdFenceTurn: ChatTurn = { id: 'a-md-preview', role: 'assistant', no: 10, text: mdFenceText };
+    expect(countInTurn(mdFenceTurn, 'Hello previewed world', baseOpts)).toBe(0);
+    const mdPreviewState = makeBlockState('text-0', [['markdown:text-0', { text: mdFenceText, previews: [0] }]]);
+    expect(countInTurn(mdFenceTurn, 'Hello previewed world', { ...baseOpts, rowState: () => mdPreviewState })).toBe(1);
+    expect(turnSearchCacheKey(mdFenceTurn, 0, makeContext({ rowState: () => mdPreviewState }))).not.toBe(
+      turnSearchCacheKey(mdFenceTurn, 0, makeContext()),
+    );
+
+    const bgTaskTurn: ChatTurn = {
+      id: 'a-bg-task',
+      role: 'assistant',
+      no: 11,
+      text: '',
+      blocks: [
+        {
+          kind: 'tool',
+          tool: {
+            id: 'bg-1',
+            name: 'TaskOutput',
+            arg: JSON.stringify({ task_id: 'bg-1' }),
+            status: 'ok',
+            output: ['task_id: bg-1', 'status: completed', 'kind: process', 'description: Nightly check', '[output]', 'All green'],
+          },
+        },
+      ],
+    };
+    const zhBgOpts: Partial<TurnSearchContext> = {
+      ...baseOpts,
+      t: (key) => (key === 'tools.bgTask.status.completed' ? '已完成' : key === 'tools.bgTask.kind.process' ? '命令' : msg(key)),
+    };
+    expect(countInTurn(bgTaskTurn, '已完成', zhBgOpts)).toBe(1);
+    const bgOpen = makeBlockState('bg-1', [['tool:bg-1:open', true]]);
+    expect(countInTurn(bgTaskTurn, '已完成', { ...zhBgOpts, rowState: () => bgOpen })).toBe(2);
+    expect(countInTurn(bgTaskTurn, '命令', { ...zhBgOpts, rowState: () => bgOpen })).toBe(1);
 
     const longSkillArgs = `${'deploy-step-argument '.repeat(8)}SKILL_TAIL_TOKEN`;
     const skillTurn: ChatTurn = {

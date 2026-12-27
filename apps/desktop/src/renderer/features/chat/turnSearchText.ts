@@ -373,12 +373,23 @@ function pushInlineTokens(
   }
 }
 
+interface PreviewCursor {
+  readonly saved: ReadonlySet<number>;
+  index: number;
+}
+
+interface RetainedMarkdownState {
+  readonly details?: readonly boolean[];
+  readonly previews?: ReadonlySet<number>;
+}
+
 function pushMarkdownSegment(
   builder: SegmentBuilder,
   text: string,
   renderAsPre: boolean,
   t: Translator,
   detailsCursor?: DetailsCursor,
+  previewCursor?: PreviewCursor,
 ): void {
   const md = searchMarkdown();
   if (md === null) {
@@ -434,16 +445,24 @@ function pushMarkdownSegment(
       case 'fence': {
         builder.breakBlock();
         const info = token.info ?? '';
+        const isMd = !renderAsPre && isMarkdownFence(info);
+        let previewActive = false;
+        if (isMd && previewCursor) {
+          previewActive = previewCursor.saved.has(previewCursor.index);
+          previewCursor.index += 1;
+        }
         if (!renderAsPre) {
           const title = displayLanguageTitle(info);
           if (title) builder.pushBlock(title);
-          if (isMarkdownFence(info)) {
+          if (isMd) {
             builder.pushBlock(t('filePreview.markdownCode'));
             builder.pushBlock(t('filePreview.preview'));
           }
         }
         const content = token.content.endsWith('\n') ? token.content.slice(0, -1) : token.content;
-        if (renderAsPre) {
+        if (previewActive) {
+          pushMarkdownSegments(builder, content, t);
+        } else if (renderAsPre) {
           builder.pushBlock(content, 'preserve');
         } else {
           for (const line of content.split('\n')) {
@@ -473,23 +492,30 @@ function pushMarkdownSegment(
   }
 }
 
-function retainedMarkdownDetails(
+function retainedMarkdownState(
   state: Map<string, unknown> | undefined,
   stateKey: string,
   text: string,
-): readonly boolean[] | undefined {
+): RetainedMarkdownState | undefined {
   const raw = state?.get(`markdown:${stateKey}`);
   if (!raw || typeof raw !== 'object') return undefined;
-  const saved = raw as { text?: unknown; details?: unknown };
-  if (saved.text !== text || !Array.isArray(saved.details)) return undefined;
-  return saved.details.filter((entry): entry is boolean => typeof entry === 'boolean');
+  const saved = raw as { text?: unknown; details?: unknown; previews?: unknown };
+  if (saved.text !== text) return undefined;
+  const details = Array.isArray(saved.details)
+    ? saved.details.filter((entry): entry is boolean => typeof entry === 'boolean')
+    : undefined;
+  const previews = Array.isArray(saved.previews)
+    ? new Set(saved.previews.filter((entry): entry is number => typeof entry === 'number'))
+    : undefined;
+  if ((!details || details.length === 0) && (!previews || previews.size === 0)) return undefined;
+  return { details, previews };
 }
 
 export function pushMarkdownSegments(
   builder: SegmentBuilder,
   text: string,
   t: Translator,
-  savedDetails?: readonly boolean[],
+  retained?: RetainedMarkdownState,
 ): void {
   if (!text) return;
   const { frontmatter, body } = splitFrontmatter(text);
@@ -510,12 +536,13 @@ export function pushMarkdownSegments(
   }
   if (!body) return;
   const plan = markdownRenderPlan(body);
-  const detailsCursor = savedDetails && savedDetails.length > 0 ? { saved: savedDetails, index: 0 } : undefined;
+  const detailsCursor = retained?.details && retained.details.length > 0 ? { saved: retained.details, index: 0 } : undefined;
+  const previewCursor = retained?.previews && retained.previews.size > 0 ? { saved: retained.previews, index: 0 } : undefined;
   for (const seg of splitDiffFences(body)) {
     if (seg.kind === 'diff') {
       pushDiffFence(builder, seg.code);
     } else {
-      pushMarkdownSegment(builder, seg.text, plan.renderCodeBlocksAsPre, t, detailsCursor);
+      pushMarkdownSegment(builder, seg.text, plan.renderCodeBlocksAsPre, t, detailsCursor, previewCursor);
     }
   }
 }
@@ -898,7 +925,7 @@ function pushToolCall(
       builder.pushBlock(formatMessageTime(tool.startedAt, t('conversation.yesterday')));
     }
     if (isToolCardOpen(state, tool.id, ctx.latestNotifyToolCallId === tool.id) && update.message) {
-      pushMarkdownSegments(builder, update.message, t, retainedMarkdownDetails(state, 'body', update.message));
+      pushMarkdownSegments(builder, update.message, t, retainedMarkdownState(state, 'body', update.message));
     }
     return;
   }
@@ -911,7 +938,7 @@ function pushToolCall(
     if (isToolCardOpen(state, tool.id, tool.defaultExpanded === true)) {
       const path = tool.plan?.path ?? tool.planPath;
       if (path) builder.pushBlock(path);
-      if (tool.plan?.plan) pushMarkdownSegments(builder, tool.plan.plan, t, retainedMarkdownDetails(state, 'body', tool.plan.plan));
+      if (tool.plan?.plan) pushMarkdownSegments(builder, tool.plan.plan, t, retainedMarkdownState(state, 'body', tool.plan.plan));
       else pushToolOutput(builder, tool.output);
       if (tool.plan?.review?.selectedOption) {
         builder.pushBlock(t('tools.plan.selectedOption'));
@@ -1411,12 +1438,18 @@ function pushToolCall(
     const read = isOk && kind === 'taskoutput' ? parseTaskOutputResult(tool.output) : null;
     const stop = isOk && kind === 'taskstop' ? parseTaskStopResult(tool.output) : null;
     const fields = read?.fields ?? stop;
+    const bgStatuses = new Set(['running', 'completed', 'failed', 'timed_out', 'killed', 'lost']);
+    const bgKinds = new Set(['process', 'agent', 'question']);
+    const trStatus = (val: string | undefined): string =>
+      val ? (bgStatuses.has(val) ? t(`tools.bgTask.status.${val}`) : val) : '';
+    const trKind = (val: string | undefined): string =>
+      val ? (bgKinds.has(val) ? t(`tools.bgTask.kind.${val}`) : val) : '';
     const subject = kind === 'tasklist'
       ? t(activeOnly ? 'tools.bgTask.active' : 'tools.bgTask.all')
       : (fields?.description || taskId);
     const chip = list
       ? (list.count > 0 ? t('tools.bgTask.count', { count: list.count }) : t('tools.bgTask.none'))
-      : (fields?.status ?? '');
+      : trStatus(fields?.status);
     builder.pushBlock(toolLabel(t, tool.name));
     if (subject) builder.pushBlock(subject);
     if (chip) builder.pushBlock(chip);
@@ -1427,15 +1460,16 @@ function pushToolCall(
         for (const task of list.tasks) {
           const desc = task.description || task.task_id;
           if (desc) builder.pushBlock(desc);
-          if (task.kind) builder.pushBlock(task.kind);
-          if (task.status) builder.pushBlock(task.status);
+          const meta = [trKind(task.kind), trStatus(task.status)].filter(Boolean).join(' · ');
+          if (meta) builder.pushBlock(meta);
         }
       } else if (fields) {
         for (const key of ['status', 'kind', 'command', 'pid', 'exit_code', 'subagent_type', 'model', 'reason', 'stop_reason', 'output_path']) {
-          const val = fields[key];
-          if (!val) continue;
+          const rawVal = fields[key];
+          if (!rawVal) continue;
+          const displayVal = key === 'status' ? trStatus(rawVal) : key === 'kind' ? trKind(rawVal) : rawVal;
           builder.pushBlock(t(`tools.bgTask.field.${key}`));
-          builder.pushBlock(val, 'preserve');
+          builder.pushBlock(displayVal, 'preserve');
         }
       }
       if (read?.truncated) builder.pushBlock(t('tools.bgTask.truncated'));
@@ -1638,7 +1672,7 @@ function pushAssistantBlock(
       pushThinking(builder, block, ctx, state);
       break;
     case 'text':
-      if (block.text) pushMarkdownSegments(builder, block.text, ctx.t, retainedMarkdownDetails(state, blockKey, block.text));
+      if (block.text) pushMarkdownSegments(builder, block.text, ctx.t, retainedMarkdownState(state, blockKey, block.text));
       break;
     case 'activity-run':
       pushActivityRun(builder, block.items, ctx, state);
@@ -1938,10 +1972,15 @@ function appendRowStateSignature(map: Map<string, unknown> | undefined, prefix: 
       continue;
     }
     if (k.startsWith('markdown:') && v !== null && typeof v === 'object') {
-      const saved = v as { text?: unknown; details?: unknown };
+      const saved = v as { text?: unknown; details?: unknown; previews?: unknown };
+      const textLen = typeof saved.text === 'string' ? saved.text.length : '';
       if (Array.isArray(saved.details) && saved.details.length > 0) {
         const flags = saved.details.map((entry) => (entry === true ? '1' : '0')).join('');
-        parts.push(`${prefix}${k}:details=${flags}:${typeof saved.text === 'string' ? saved.text.length : ''}`);
+        parts.push(`${prefix}${k}:details=${flags}:${textLen}`);
+      }
+      if (Array.isArray(saved.previews) && saved.previews.length > 0) {
+        const ids = serializePrimitiveList(saved.previews);
+        if (ids) parts.push(`${prefix}${k}:previews=${ids}:${textLen}`);
       }
       continue;
     }
