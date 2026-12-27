@@ -1,4 +1,4 @@
-import { held, say } from '@moonshot-ai/testkit/model';
+import { held, say, withoutReminders } from '@moonshot-ai/testkit/model';
 import { expect, it } from 'vitest';
 
 import { waitForFeedback, withRenderer } from './browser';
@@ -65,8 +65,8 @@ it('shows a new session’s first prompt and accepts a draft before the first re
       expect((await server.waitIdle(id)).last_turn_outcome).toBe('completed');
       const requests = model.requests('main').slice(before);
       expect(requests.map(r => r.state)).toEqual(['finished', 'finished']);
-      expect(requests[0]!.texts('assistant')).not.toContain(marker);
-      expect(requests[1]!.texts('assistant')).toContain(answer);
+      expect(requests.map(r => r.texts('user').map(withoutReminders).filter(Boolean))).toEqual([[question], [question, followUp]]);
+      expect(requests.map(r => r.texts('assistant'))).toEqual([[], [answer]]);
       expect(requests[1]!.userTextsSinceReply).toEqual([followUp]);
       expect(await server.turns(id)).toHaveLength(2);
       expect(page.url()).toContain(id);
