@@ -13,7 +13,7 @@ import { MarkdownRender, enableKatex, enableMermaid, languageMap } from 'markstr
 import { ensureMarkdownWorkers } from './lib/markdownWorkers';
 import { useIsDark } from '../core/composables';
 import { HistoryStateKey, OpenFileLinkKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, PinScrollKey, ResolveImageKey } from '../core/contracts';
-import { fileUrlPath, hasDesktopBridge, isAbsoluteLocalPath, isHomePathInput } from '../core/lib';
+import { fileUrlPath, hasDesktopBridge, isAbsoluteLocalPath, isHomePathInput, retainImageObjectUrl } from '../core/lib';
 import { classifyMentionHref, decodeSessionMention, decodeSkillMention, mentionActionLine, mentionActionPath, mentionActionSuffix, unescapeLinkDest, unescapeRenderedLinkText } from '../editor/model';
 import { mentionHrefToPath, mentionIconSvg, truncateMentionName } from '../editor/features/mention';
 import { collectFilePathAliases, findFilePathLinks, isRelativeLinkCandidate, type FilePathResolution } from './lib/filePathLinks';
@@ -29,7 +29,7 @@ import { MARKDOWN_CODE_THEME, MARKDOWN_CODE_THEME_DARK } from './lib/codeTheme';
 import { isMarkdownCodeHeader, markdownFenceSources } from './lib/codePreview';
 import { listMarkerWidth } from './lib/listMarkerWidth';
 import { HistoryImageCacheKey } from './lib/historyImages';
-import { acquireLocalImage, displayImageUrl, isDirectImage } from './lib/localImageUrls';
+import { acquireLocalImage, displayImageUrl, isDirectImage, materializeLocalImage } from './lib/localImageUrls';
 import { createMarkdownImageSizes, MarkdownImageSizesKey, pendingImageIndex, pendingImageSrc, type ImageSize } from './lib/imageSizes';
 import { copyCodeBlockFallback, copyTextToClipboard } from './lib/clipboard';
 import { markdownTableSources } from './lib/tableSource';
@@ -199,20 +199,118 @@ const isDark = useIsDark();
 
 const allowBatchRender = computed(() => !props.streaming && !historyState);
 
-const resolvedImages = reactive(new Map<string, string>(imageKey ? imageCache?.get(imageKey, props.text) : undefined));
+let disposed = false;
+let imageResolutionEpoch = 0;
+
+const ownedImages = new Map<string, () => void>();
+const resolvedImages = reactive(new Map<string, string>());
+const cachedImages = imageKey ? imageCache?.get(imageKey, props.text) : undefined;
+if (cachedImages) {
+  for (const [src, url] of cachedImages) {
+    if (url.startsWith('blob:')) {
+      const release = retainImageObjectUrl(url);
+      if (!release) continue;
+      ownedImages.set(src, release);
+    }
+    resolvedImages.set(src, url);
+  }
+}
 const pendingImages = new Set<string>();
 const staleImages = new Set<string>();
+const retriedBlobImages = new Set<string>();
+const unconvertibleImages = new Set<string>();
+const cacheGeneration = imageCache?.generation?.();
+let syncedCacheText: string | undefined = cachedImages ? props.text : undefined;
 
 const images = computed(() => imageSources(markdownBody.value));
 const placements = computed(() => imagePlacements(markdownBody.value, images.value));
 
-function directImage(token: string): { url: string; path?: string } | undefined {
+function releaseOwnedImage(src: string): void {
+  const release = ownedImages.get(src);
+  if (!release) return;
+  ownedImages.delete(src);
+  release();
+}
+
+function setResolvedImage(src: string, url: string, release?: () => void): void {
+  const previous = ownedImages.get(src);
+  if (release) ownedImages.set(src, release);
+  else ownedImages.delete(src);
+  resolvedImages.set(src, url);
+  previous?.();
+}
+
+function cacheGenerationCurrent(): boolean {
+  return cacheGeneration === undefined || imageCache?.generation?.() === cacheGeneration;
+}
+
+function syncHistoryImageCache(): void {
+  if (!imageKey || !imageCache || !cacheGenerationCurrent()) return;
+  if (resolvedImages.size > 0) {
+    imageCache.set(imageKey, props.text, resolvedImages);
+    syncedCacheText = props.text;
+  } else {
+    imageCache.delete?.(imageKey);
+    syncedCacheText = undefined;
+  }
+}
+
+function isActiveImage(src: string): boolean {
+  for (const [index, entry] of images.value.entries()) {
+    if (entry.src === src && placements.value[index] !== 'code' && isLocalImageSrc(src)) return true;
+  }
+  return false;
+}
+
+function hasTextPlacement(src: string): boolean {
+  for (const [index, entry] of images.value.entries()) {
+    if (entry.src === src && placements.value[index] === 'text') return true;
+  }
+  return false;
+}
+
+function pruneUnusedImages(): void {
+  const active = new Set<string>();
+  for (const [index, { src }] of images.value.entries()) {
+    if (src && placements.value[index] !== 'code' && isLocalImageSrc(src)) active.add(src);
+  }
+  let removed = false;
+  for (const src of resolvedImages.keys()) {
+    if (active.has(src)) continue;
+    resolvedImages.delete(src);
+    staleImages.delete(src);
+    retriedBlobImages.delete(src);
+    unconvertibleImages.delete(src);
+    releaseOwnedImage(src);
+    removed = true;
+  }
+  if (removed) syncHistoryImageCache();
+}
+
+function recoverBrokenImage(src: string, failedUrl: string): void {
+  if (disposed || retriedBlobImages.has(src)) return;
+  if (resolvedImages.get(src) !== failedUrl) return;
+  retriedBlobImages.add(src);
+  resolvedImages.delete(src);
+  releaseOwnedImage(src);
+  syncHistoryImageCache();
+  queueImageResolution();
+}
+
+function directImage(token: string): { url: string; path?: string; convert?: boolean; onError?: () => void } | undefined {
   const index = pendingImageIndex(token);
   if (index === null) return;
   const original = images.value[index]?.src;
   if (!original || !isLocalImageSrc(original)) return;
   const url = resolvedImages.get(original);
-  if (url && isDirectImage(url)) return { url, path: localImagePath(original) };
+  if (url && isDirectImage(url)) {
+    return {
+      url,
+      path: localImagePath(original),
+      convert: !unconvertibleImages.has(original),
+      onError: url.startsWith('blob:') ? () => recoverBrokenImage(original, url) : undefined,
+    };
+  }
 }
 
 provide(MarkdownImageUrlsKey, directImage);
@@ -226,11 +324,22 @@ function processHtmlImages(): void {
     const src = img.getAttribute('src') ?? '';
     const shown = htmlImages.get(img);
     const token = shown?.url === src ? shown.token : src;
-    const source = directImage(token)?.url;
+    const resolved = directImage(token);
+    const source = resolved?.url;
     if (shown && shown.url === src && shown.source === source) continue;
     if (source !== undefined) {
-      const display = acquireLocalImage(source);
-      htmlImages.set(img, { token, source, ...display });
+      const display = acquireLocalImage(source, { convert: resolved?.convert });
+      let release = display.release;
+      if (display.url.startsWith('blob:') && resolved?.onError) {
+        const handleError = () => resolved.onError?.();
+        img.addEventListener('error', handleError, { once: true });
+        const prevRelease = release;
+        release = () => {
+          img.removeEventListener('error', handleError);
+          prevRelease?.();
+        };
+      }
+      htmlImages.set(img, { token, source, url: display.url, release });
       img.setAttribute('src', display.url);
     } else if (shown !== undefined) {
       htmlImages.delete(img);
@@ -268,16 +377,28 @@ function queueImageResolution(): void {
     pendingImages.add(src);
     resolveImage(src)
       .then((url) => {
-        if (epoch !== imageResolutionEpoch) return;
+        if (disposed || epoch !== imageResolutionEpoch || !isActiveImage(src)) return;
         const resolved = url !== src ? url : '';
         staleImages.delete(src);
-        resolvedImages.set(src, resolved);
-        if (resolved && imageKey) imageCache?.set(imageKey, props.text, resolvedImages);
+        if (!resolved) {
+          setResolvedImage(src, '');
+          syncHistoryImageCache();
+          return;
+        }
+        const textPlaced = hasTextPlacement(src);
+        const materialized = textPlaced
+          ? materializeLocalImage(resolved)
+          : { url: resolved, release: retainImageObjectUrl(resolved) };
+        if (textPlaced && materialized.url === resolved && !resolved.startsWith('blob:')) unconvertibleImages.add(src);
+        else unconvertibleImages.delete(src);
+        setResolvedImage(src, materialized.url, materialized.release);
+        syncHistoryImageCache();
       })
       .catch(() => {
-        if (epoch !== imageResolutionEpoch) return;
+        if (disposed || epoch !== imageResolutionEpoch || !isActiveImage(src)) return;
         staleImages.delete(src);
-        resolvedImages.set(src, '');
+        setResolvedImage(src, '');
+        syncHistoryImageCache();
       })
       .finally(() => {
         if (epoch === imageResolutionEpoch) pendingImages.delete(src);
@@ -285,14 +406,14 @@ function queueImageResolution(): void {
   }
 }
 
-let imageResolutionEpoch = 0;
-
 watch(resolveImageFn, () => {
   imageResolutionEpoch += 1;
+  retriedBlobImages.clear();
+  unconvertibleImages.clear();
   for (const src of resolvedImages.keys()) staleImages.add(src);
   pendingImages.clear();
   queueImageResolution();
-})
+});
 
 function rewriteImageSrcs(text: string, shown: readonly ImagePlacement[]): string {
   const resolveImage = resolveImageFn.value;
@@ -309,7 +430,10 @@ function rewriteImageSrcs(text: string, shown: readonly ImagePlacement[]): strin
 
 watch(
   markdownBody,
-  () => queueImageResolution(),
+  () => {
+    pruneUnusedImages();
+    queueImageResolution();
+  },
   { immediate: true },
 );
 
@@ -753,7 +877,6 @@ function positionAllTableActions(): void {
   }
 }
 
-let disposed = false;
 let fileLinkProcessingPending = false;
 
 function scheduleFileLinkProcessing(): void {
@@ -846,6 +969,9 @@ onBeforeUnmount(() => {
     saveWindowState();
     historyState.set(historyKey, { text: props.text, code: savedCode, tables: savedTables, details: savedDetails, scroll: savedScroll, wraps: [...wrappedDiffs], numbers: [...numberedDiffs], previews: [...new Set([...pendingPreviews, ...codePreviews.value.filter(entry => previewedCode.has(entry.sourceIndex)).map(entry => entry.sourceIndex)])] });
   }
+  if (resolvedImages.size > 0 && syncedCacheText !== props.text) syncHistoryImageCache();
+  for (const release of ownedImages.values()) release();
+  ownedImages.clear();
   codeScrollbars?.destroy();
   codeScrollbars = null;
   if (mdRef.value) {

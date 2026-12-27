@@ -4,7 +4,7 @@ import { browserReferenceAnchor, useComposerBrowserReferenceHost } from '../comp
 import BrowserReferenceDetails from '../composer/BrowserReferenceDetails.vue';
 import { useBrowserReferenceDetails } from '../composer/browserReferenceDetails';
 import { composerSnapshotFromMetadata, rebindComposerSnapshotMedia } from '../../client/lib';
-import { computed, inject, nextTick, onMounted, onUnmounted, provide, reactive, ref, watch, watchSyncEffect, type Component } from 'vue';
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, onUnmounted, provide, reactive, ref, watch, watchSyncEffect, type Component } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import type { ChatTurn, ApprovalBlock, OpenMediaRequest, ToolMedia, QueuedPromptView, TurnAttachment, UIQuestion } from '../../core/client/types';
@@ -1215,7 +1215,12 @@ function copyFinalSummary(onCopied?: (ok: boolean) => void): void {
   });
 }
 
-if (props.windowHistory) provide(HistoryImageCacheKey, createHistoryImageCache());
+const historyImageCache = props.windowHistory ? createHistoryImageCache() : undefined;
+if (historyImageCache) {
+  provide(HistoryImageCacheKey, historyImageCache);
+  watch(() => props.sessionId, () => historyImageCache.clear?.());
+  onBeforeUnmount(() => historyImageCache.dispose?.());
+}
 const historyState = props.historyState ?? new Map<string, unknown>();
 const transcriptHost = inject(TranscriptScrollKey, null);
 const transcriptList = props.windowHistory && transcriptHost !== null;
