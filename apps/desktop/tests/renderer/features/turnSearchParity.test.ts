@@ -128,6 +128,7 @@ function domCount(root: HTMLElement, query: string): number {
 
 let activeApps: App[] = [];
 let host: HTMLDivElement;
+let uaStyle: HTMLStyleElement;
 
 function mountComponent(
   component: Component,
@@ -161,6 +162,13 @@ beforeEach(() => {
       return [{ x: 0, y: 0, top: 0, left: 0, width: 100, height: 20, right: 100, bottom: 20, toJSON: () => ({}) }];
     },
   });
+  uaStyle = document.createElement('style');
+  uaStyle.textContent = [
+    'span, a, b, strong, em, i, code, small, mark, sub, sup { display: inline; }',
+    'button { display: inline-block; }',
+    '.cron-job > span { display: block; }',
+  ].join('\n');
+  document.head.append(uaStyle);
   host = document.createElement('div');
   document.body.append(host);
 });
@@ -169,6 +177,7 @@ afterEach(() => {
   for (const app of activeApps) app.unmount();
   activeApps = [];
   host.remove();
+  uaStyle.remove();
   Reflect.deleteProperty(Range.prototype, 'getClientRects');
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -194,6 +203,8 @@ describe('mounted component DOM vs offscreen search model parity', () => {
       await nextTick();
       detailsEls = Array.from(host.querySelectorAll<HTMLDetailsElement>('details'));
       expect(detailsEls).toHaveLength(2);
+      expect(host.textContent).toContain('ALPHA_FOLD_SECRET');
+      expect(host.textContent).toContain('BETA_FOLD_SECRET');
     });
 
     detailsEls[1]!.open = true;
@@ -265,6 +276,7 @@ describe('mounted component DOM vs offscreen search model parity', () => {
       await nextTick();
       details = host.querySelector<HTMLDetailsElement>('details');
       expect(details).not.toBeNull();
+      expect(host.textContent).toContain('NOTIFY_PARITY_SECRET');
     });
 
     details!.open = true;
@@ -500,6 +512,8 @@ describe('mounted component DOM vs offscreen search model parity', () => {
       await nextTick();
       detailsEls = Array.from(host.querySelectorAll<HTMLDetailsElement>('details'));
       expect(detailsEls).toHaveLength(3);
+      expect(host.textContent).toContain('NESTED_HIDDEN_BODY');
+      expect(host.textContent).toContain('FOLLOWING_OPEN_BODY');
     });
 
     detailsEls[2]!.open = true;
@@ -507,17 +521,20 @@ describe('mounted component DOM vs offscreen search model parity', () => {
 
     const domResults = {
       outer: domCount(host, 'Outer closed'),
+      nestedSummary: domCount(host, 'Nested closed'),
       nestedHidden: domCount(host, 'NESTED_HIDDEN_BODY'),
       following: domCount(host, 'FOLLOWING_OPEN_BODY'),
     };
-    expect(domResults).toEqual({ outer: 1, nestedHidden: 0, following: 1 });
+    expect(domResults).toEqual({ outer: 1, nestedSummary: 0, nestedHidden: 0, following: 1 });
 
     app.unmount();
     activeApps = [];
 
     const turn: ChatTurn = { id: 'a-md-details', role: 'assistant', no: 1, text: mdText };
     const ctxOpts: Partial<TurnSearchContext> = { rowState: () => rowState };
+    expect(modelCount(turn, '<details>', ctxOpts)).toBe(0);
     expect(modelCount(turn, 'Outer closed', ctxOpts)).toBe(domResults.outer);
+    expect(modelCount(turn, 'Nested closed', ctxOpts)).toBe(domResults.nestedSummary);
     expect(modelCount(turn, 'NESTED_HIDDEN_BODY', ctxOpts)).toBe(domResults.nestedHidden);
     expect(modelCount(turn, 'FOLLOWING_OPEN_BODY', ctxOpts)).toBe(domResults.following);
   });

@@ -975,6 +975,8 @@ describe('extractTurnSearchSegments', () => {
       '<details>',
       '<summary>Outer closed</summary>',
       '',
+      'OUTER_CLOSED_PARAGRAPH',
+      '',
       '<details><summary>Nested closed</summary><p>HIDDEN_NESTED</p></details>',
       '',
       '```markdown',
@@ -999,10 +1001,14 @@ describe('extractTurnSearchSegments', () => {
       ['markdown:text-0', { text: md, details: [false, false, true], previews: [1] }],
     ]);
     const opts: Partial<TurnSearchContext> = { turnFolding: false, activityRunFolding: false, rowState: () => state };
+    expect(countInTurn(turn, 'Outer closed', opts)).toBe(1);
+    expect(countInTurn(turn, 'OUTER_CLOSED_PARAGRAPH', opts)).toBe(0);
+    expect(countInTurn(turn, 'Nested closed', opts)).toBe(0);
     expect(countInTurn(turn, 'HIDDEN_NESTED', opts)).toBe(0);
     expect(countInTurn(turn, 'Hidden preview zero', opts)).toBe(0);
     expect(countInTurn(turn, 'SECOND_OPEN_TARGET', opts)).toBe(1);
     expect(countInTurn(turn, 'Visible preview one', opts)).toBe(1);
+    expect(countInTurn(turn, 'SECOND_OPEN_TARGET', { turnFolding: false, activityRunFolding: false })).toBe(0);
   });
 
   it('keeps OutputPanel lines and EditTool diff signs in separate blocks and indexes CronList jobMeta and WaitForTool details', () => {
