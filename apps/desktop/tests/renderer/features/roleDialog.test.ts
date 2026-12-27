@@ -181,7 +181,7 @@ describe('role dialog', () => {
     const { events, button, type, field } = mountDialog();
     await vi.waitFor(() => expect(document.activeElement).toBe(field('Name')));
     expect(button('Save').disabled).toBe(true);
-    expect(button('Delete role')).toBeUndefined();
+    expect(button('Delete template')).toBeUndefined();
     await type('Name', '   ');
     expect(button('Save').disabled).toBe(true);
     await type('Name', ' Designer ');
@@ -196,10 +196,10 @@ describe('role dialog', () => {
   it('opens an existing role with everything it has', async () => {
     const role = defaultProjectRolesFixture()[1]!;
     const { events, button, field, dialog } = mountDialog(role);
-    expect(dialog.textContent).toContain('Edit role');
+    expect(dialog.textContent).toContain('Edit template');
     expect(field<HTMLInputElement>('Name').value).toBe(role.name);
     expect(field<HTMLTextAreaElement>('Instructions').value).toBe(role.prompt);
-    button('Delete role').click();
+    button('Delete template').click();
     expect(events).toEqual([['delete']]);
   });
 

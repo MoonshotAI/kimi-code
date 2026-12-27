@@ -7,10 +7,11 @@ import { projectsStore, sessionsStore } from '../../client/stores';
 
 export const PROJECT_PANEL_BESIDE_MIN = 800;
 
-export type ProjectSettingsTab = 'general' | 'notifications' | 'memory' | 'worktrees' | 'usage';
+export type ProjectSettingsTab = 'general' | 'subSessions' | 'notifications' | 'memory' | 'worktrees' | 'usage';
 
-export interface ProjectDetailsHandle {
-  editRole: (roleId: string) => void;
+export interface RolePromptRequest {
+  roleId?: string;
+  mode: 'describe' | 'change';
 }
 
 export interface ProjectChatHandle {
@@ -30,7 +31,6 @@ export interface ProjectShellOptions {
   areaWidth: Ref<number>;
   mobile: Ref<boolean>;
   chat: () => ProjectChatHandle;
-  details: () => ProjectDetailsHandle | null;
   selectSession: (sessionId: string) => void;
   openOnPhone?: (sessionId: string, keepPanel: boolean) => Promise<void>;
   leaveSession: () => void;
@@ -102,12 +102,6 @@ export function useProjectShell(options: ProjectShellOptions) {
   function showDetails(): void {
     pane.showDetails();
     panel.openTab('project-details');
-  }
-
-  async function editRole(roleId: string): Promise<void> {
-    showDetails();
-    await nextTick();
-    options.details()?.editRole(roleId);
   }
 
   function showChat(messageId?: string): void {
@@ -263,12 +257,16 @@ export function useProjectShell(options: ProjectShellOptions) {
   }
 
   const newProjectOpen = ref(false);
-  const settings = ref<{ projectId: string; tab?: ProjectSettingsTab } | null>(null);
+  const settings = ref<{ projectId: string; tab?: ProjectSettingsTab; roleId?: string } | null>(null);
   const deletingId = ref<string | null>(null);
   const dialogOpen = computed(() => newProjectOpen.value || settings.value !== null || deletingId.value !== null);
 
-  function openSettings(id: string, tab?: ProjectSettingsTab): void {
-    settings.value = tab === undefined ? { projectId: id } : { projectId: id, tab };
+  function openSettings(id: string, tab?: ProjectSettingsTab, roleId?: string): void {
+    settings.value = { projectId: id, ...(tab === undefined ? {} : { tab }), ...(roleId === undefined ? {} : { roleId }) };
+  }
+
+  function editRole(roleId: string): void {
+    if (projectId.value !== undefined) openSettings(projectId.value, 'subSessions', roleId);
   }
 
   function onCreated(created: Pick<AppProjectDetail, 'id'>): void {
@@ -317,14 +315,21 @@ export function useProjectShell(options: ProjectShellOptions) {
     if (projectId.value === id) options.leaveSession();
   }
 
-  function requestRolePrompt(request: { roleId?: string; mode: 'describe' | 'change' }): void {
-    const role = project.value?.roles.find((item) => item.id === request.roleId);
+  async function requestRolePrompt(id: string, request: RolePromptRequest): Promise<void> {
+    const role = store.detailById[id]?.roles.find((item) => item.id === request.roleId);
     const text =
       request.mode === 'change' && role
         ? t('projectDetails.rolePrompt.change', { name: role.name })
         : t('projectDetails.rolePrompt.describe');
+    if (projectId.value !== id || sessionId.value === undefined) {
+      await openProject(id);
+      await nextTick();
+      if (projectId.value !== id || !(await chatLoaded())) return;
+    }
     showChat();
-    void nextTick(() => options.chat().appendToComposer(text));
+    if (mobile.value) closePanel();
+    await nextTick();
+    options.chat().appendToComposer(text);
   }
 
   const changes = computed(() => {

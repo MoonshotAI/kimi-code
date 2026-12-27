@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick, ref, type Component, type Ref } from 'vue';
+import { createApp, h, nextTick, type Component } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client';
 import { projectsStore, warningsStore } from '../../../src/renderer/client/stores';
-import { resetProjectPanes, useConfirmDialog } from '../../../src/renderer/client/composables';
+import { resetProjectPanes } from '../../../src/renderer/client/composables';
 import {
   atlasProjectFixture,
   createFakeKimiWebApi,
@@ -19,22 +19,17 @@ import { projectActions } from '../../../src/renderer/client/composables/project
 
 const cleanups: Array<() => void> = [];
 
-interface Exposed {
-  editRole: (roleId: string) => void;
-}
-
 function mount(component: Component, props: Record<string, unknown>, locale: 'en' | 'zh' = 'en') {
   const host = document.createElement('div');
   document.body.append(host);
-  const exposed: Ref<Exposed | null> = ref(null);
-  const app = createApp({ setup: () => () => h(component, { ref: exposed, ...props }) });
+  const app = createApp({ setup: () => () => h(component, props) });
   app.use(createKimiI18n({ locale }));
   app.mount(host);
   cleanups.push(() => {
     app.unmount();
     host.remove();
   });
-  return { host, exposed };
+  return { host };
 }
 
 let api: KimiWebApi;
@@ -79,12 +74,6 @@ function button(scope: ParentNode, name: string): HTMLButtonElement {
   return found;
 }
 
-async function choose(scope: ParentNode, trigger: string, item: string): Promise<void> {
-  button(scope, trigger).click();
-  await vi.waitFor(() => button(document.querySelector('.more-menu')!, item).click());
-  await vi.waitFor(() => expect(document.querySelector('.more-menu')).toBeNull());
-}
-
 const editor = (host: HTMLElement): HTMLElement | null => host.querySelector('[role="textbox"]');
 
 function type(input: HTMLElement, value: string): void {
@@ -105,11 +94,11 @@ const titles = (host: HTMLElement): (string | undefined)[] =>
   [...host.querySelectorAll('.ds-title')].map((el) => el.textContent?.replaceAll(/\s+/g, ' ').trim());
 
 describe('project details', () => {
-  it('shows instructions, files, roles and memory', async () => {
+  it('shows instructions, files and memory, and leaves sub-session templates to Project settings', async () => {
     const { host } = await details();
-    expect(titles(host)).toEqual(['Instructions', 'Associated Files 27', 'Outcome 3', 'Roles 4', 'Memory 3']);
+    expect(titles(host)).toEqual(['Instructions', 'Associated Files 27', 'Outcome 3', 'Memory 3']);
     expect(host.textContent).toContain('Use strict TypeScript');
-    expect(rowOf(host, 'Reviewer').textContent).toContain('kimi-k2.5');
+    expect(host.querySelector('.dt-row[data-hint^="Reviewer"]')).toBeNull();
     expect(rowOf(host, 'MEMORY.md')).toBeTruthy();
   });
 
@@ -124,7 +113,7 @@ describe('project details', () => {
 
   it('is fully translated', async () => {
     const { host } = await details('zh');
-    expect(titles(host)).toEqual(['指令', '关联文件 27', '成果 3', '角色 4', '记忆 3']);
+    expect(titles(host)).toEqual(['指令', '关联文件 27', '成果 3', '记忆 3']);
     expect(host.innerHTML).not.toContain('projectDetails.');
   });
 
@@ -218,49 +207,6 @@ describe('project details', () => {
     button(dialog()!, 'Save').click();
     await vi.waitFor(() => expect(dialog()!.textContent).toContain('There is already a note with this name.'));
     expect((await api.getProjectMemory(PROJECT_FIXTURE_ID, 'releases.md')).content).toBe('theirs');
-  });
-
-  it('asks for a role in words, or for a change to one', async () => {
-    const asked: unknown[] = [];
-    const { host } = await details('en', { onRequestRolePrompt: (request: unknown) => asked.push(request) });
-    await choose(host, 'Add a role', 'Have the coordinator create it');
-    const reviewer = atlasProjectFixture().detail.roles.find((role) => role.name === 'Reviewer')!;
-    await choose(rowOf(host, 'Reviewer'), 'More', 'Change with a prompt');
-    expect(asked).toEqual([{ mode: 'describe' }, { roleId: reviewer.id, mode: 'change' }]);
-  });
-
-  it('adds a role with the form', async () => {
-    const { host } = await details();
-    await choose(host, 'Add a role', 'Create it yourself');
-    await vi.waitFor(() => expect(dialog()?.textContent).toContain('New role'));
-    type(dialog()!.querySelector<HTMLInputElement>('.role-name-input')!, 'Designer');
-    await nextTick();
-    button(dialog()!, 'Save').click();
-    await vi.waitFor(() => expect(dialog()).toBeNull());
-    await vi.waitFor(() => rowOf(host, 'Designer'));
-  });
-
-  it('deletes a role only after it is confirmed', async () => {
-    const { host } = await details();
-    const { current, settle } = useConfirmDialog();
-    await choose(rowOf(host, 'Writer'), 'More', 'Delete');
-    await vi.waitFor(() => expect(current.value?.title).toBe('Delete the role “Writer”?'));
-    settle(false);
-    await nextTick();
-    expect(rowOf(host, 'Writer')).toBeTruthy();
-    await choose(rowOf(host, 'Writer'), 'More', 'Delete');
-    await vi.waitFor(() => expect(current.value?.title).toBe('Delete the role “Writer”?'));
-    settle(true);
-    await vi.waitFor(() => expect(host.querySelector('.dt-row[data-hint^="Writer"]')).toBeNull());
-  });
-
-  it('opens a role when asked, also before the project has loaded', async () => {
-    const { exposed } = mount(ProjectDetailsPane, { projectId: PROJECT_FIXTURE_ID });
-    const role = atlasProjectFixture().detail.roles[1]!;
-    exposed.value!.editRole(role.id);
-    await vi.waitFor(() => expect(dialog()?.querySelector<HTMLInputElement>('.role-name-input')?.value).toBe(role.name));
-    button(dialog()!, 'Cancel').click();
-    await vi.waitFor(() => expect(dialog()).toBeNull());
   });
 
   it('edits a memory note and adds one under a free name', async () => {

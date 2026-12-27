@@ -9,10 +9,10 @@ selfTest('expectRoleChange', {
     'unfolds the line and reads what was there before and after': {
       run: async ({ product, model }) => {
         await product.startProject('Atlas Reader');
-        model.script(call('RoleWrite', { role: 'Writer', when_to_use: 'For every text.' }), say('It is for every text now.'));
-        await product.changeRoleByPrompt('Writer', 'use it for every text.');
+        model.script(call('RoleWrite', { role: 'Writing', when_to_use: 'For every text.' }), say('It is for every text now.'));
+        await product.changeRoleByPrompt('Writing', 'use it for every text.');
         await product.expectReply('It is for every text now.');
-        await product.expectRoleChange('Writer', CHANGE);
+        await product.expectRoleChange('Writing', CHANGE);
       },
     },
   },
@@ -20,11 +20,11 @@ selfTest('expectRoleChange', {
     'fails for another text and another field': {
       run: async ({ product, model }) => {
         await product.startProject('Atlas Reader');
-        model.script(call('RoleWrite', { role: 'Writer', when_to_use: 'For every text.' }), say('It is for every text now.'));
-        await product.changeRoleByPrompt('Writer', 'use it for every text.');
+        model.script(call('RoleWrite', { role: 'Writing', when_to_use: 'For every text.' }), say('It is for every text now.'));
+        await product.changeRoleByPrompt('Writing', 'use it for every text.');
         await product.expectReply('It is for every text now.');
-        await expect(product.expectRoleChange('Writer', { ...CHANGE, after: 'For no text.' }, { against: CHANGE })).rejects.toMatchObject(observedMismatch('For every text.'));
-        await expect(product.expectRoleChange('Writer', { ...CHANGE, before: '' }, { against: CHANGE })).rejects.toMatchObject(observedMismatch('For every text.'));
+        await expect(product.expectRoleChange('Writing', { ...CHANGE, after: 'For no text.' }, { against: CHANGE })).rejects.toMatchObject(observedMismatch('For every text.'));
+        await expect(product.expectRoleChange('Writing', { ...CHANGE, before: '' }, { against: CHANGE })).rejects.toMatchObject(observedMismatch('For every text.'));
       },
     },
   },

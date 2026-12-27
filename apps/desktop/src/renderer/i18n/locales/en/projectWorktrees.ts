@@ -17,7 +17,7 @@ export default {
     coordinator: 'Coordinator decides',
     coordinatorHint: 'Small edits happen in the main folder, parallel work gets worktrees.',
     always: 'Always',
-    alwaysHint: 'Every sub-session that changes files gets its own worktree. Sub-sessions whose role can’t edit files or run commands don’t need one.',
+    alwaysHint: 'Every sub-session that changes files gets its own worktree. Sub-sessions whose template can’t edit files or run commands don’t need one.',
   },
   shared: {
     now: 'Working in the main folder now:',

@@ -6733,12 +6733,14 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
 
   async createRole(role: ProjectRole): Promise<void> {
     const verb = 'createRole()';
-    const details = await this.showProjectDetails(verb);
-    const row = this.roleRow(details, role.name);
-    if ((await row.count()) > 0) throw new Error(`${verb} found the role ${JSON.stringify(role.name)} already in the list.\n${await this.describe()}`);
-    await this.press(verb, 'Add a role', details.getByRole('button', { name: 'Add a role', exact: true }));
+    const settings = await this.openProjectSettings(verb, 'Sub-sessions');
+    const add = settings.getByRole('button', { name: 'Add a template', exact: true });
+    await this.wait('the sub-session templates', async () => ((await add.isVisible()) ? true : undefined));
+    const row = this.roleRow(settings, role.name);
+    if ((await row.count()) > 0) throw new Error(`${verb} found the template ${JSON.stringify(role.name)} already in the list.\n${await this.describe()}`);
+    await this.press(verb, 'Add a template', add);
     await this.press(verb, 'Create it yourself', this.page.getByRole('menuitem', { name: 'Create it yourself', exact: true }));
-    const dialog = this.page.getByRole('dialog', { name: 'New role', exact: true });
+    const dialog = this.page.getByRole('dialog', { name: 'New template', exact: true });
     await this.fill(verb, 'Name', dialog.getByRole('textbox', { name: 'Name', exact: true }), role.name);
     const look = dialog.getByRole('button', { name: 'Icon and colour', exact: true });
     await this.press(verb, 'Icon and colour', look);
@@ -6749,51 +6751,56 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.press(verb, 'Icon and colour', look);
     await this.fill(verb, 'When to use it', dialog.getByRole('textbox', { name: 'When to use it', exact: true }), role.whenToUse);
     await this.fill(verb, 'Instructions', dialog.getByRole('textbox', { name: 'Instructions', exact: true }), role.instructions);
-    await this.pictureDialog('角色对话框');
+    await this.pictureDialog('子会话模板对话框');
     await this.press(verb, 'Save', dialog.getByRole('button', { name: 'Save', exact: true }));
-    await this.wait(`the role ${JSON.stringify(role.name)} in the list`, async () => (!(await dialog.isVisible()) && (await row.isVisible()) ? true : undefined));
+    await this.wait(`the template ${JSON.stringify(role.name)} in the list`, async () => (!(await dialog.isVisible()) && (await row.isVisible()) ? true : undefined));
+    await this.closeProjectSettings(verb, settings);
   }
 
   async expectRole(role: ProjectRole, control?: Control<ProjectRole>): Promise<void> {
     const verb = 'expectRole()';
-    const details = await this.showProjectDetails(verb);
-    const row = this.roleRow(details, role.name);
-    await this.wait(`the role ${JSON.stringify(role.name)} in the list`, async () => ((await row.isVisible()) ? true : undefined));
+    const settings = await this.openProjectSettings(verb, 'Sub-sessions');
+    const row = this.roleRow(settings, role.name);
+    await this.wait(`the template ${JSON.stringify(role.name)} in the list`, async () => ((await row.isVisible()) ? true : undefined));
     await this.press(verb, role.name, row);
-    const dialog = this.page.getByRole('dialog', { name: 'Edit role', exact: true });
+    const dialog = this.page.getByRole('dialog', { name: 'Edit template', exact: true });
     const text = (name: string): Promise<string> => dialog.getByRole('textbox', { name, exact: true }).inputValue({ timeout: TIMEOUTS.wait });
     const look = dialog.getByRole('button', { name: 'Icon and colour', exact: true });
     await this.press(verb, 'Icon and colour', look);
     const chosen = this.page.getByRole('group', { name: 'Icon and colour', exact: true }).locator('button[aria-pressed="true"]');
     const same = (shown: ProjectRole, wanted: ProjectRole): boolean => (Object.keys(wanted) as (keyof ProjectRole)[]).every((key) => shown[key] === wanted[key]);
     try {
-      await observe(`the role ${JSON.stringify(role.name)}`, {
+      await observe(`the template ${JSON.stringify(role.name)}`, {
         read: async (): Promise<ProjectRole> => {
           const [colour = '', icon = ''] = (await attributesOf(chosen, 'aria-label')).map(String);
           return { name: await text('Name'), whenToUse: await text('When to use it'), instructions: await text('Instructions'), icon, colour };
         },
         matches: (shown) => same(shown, role),
         alternative: control && ((shown) => same(shown, control.against)),
-        difference: (shown) => `The role dialog shows ${JSON.stringify(shown)} instead of ${JSON.stringify(role)}.`,
+        difference: (shown) => `The template dialog shows ${JSON.stringify(shown)} instead of ${JSON.stringify(role)}.`,
       });
     } finally {
       await this.press(verb, 'Icon and colour', look);
       await this.press(verb, 'Cancel', dialog.getByRole('button', { name: 'Cancel', exact: true }));
     }
-    await this.wait('the role dialog to close', async () => ((await dialog.count()) === 0 ? true : undefined));
+    await this.wait('the template dialog to close', async () => ((await dialog.count()) === 0 ? true : undefined));
+    await this.closeProjectSettings(verb, settings);
   }
 
   async changeRoleByPrompt(name: string, text: string): Promise<void> {
     const verb = 'changeRoleByPrompt()';
     if (!(await this.idle())) throw new Error(`${verb} needs an idle product.\n${await this.describe()}`);
     await this.assertEmptyInput(verb);
-    const details = await this.showProjectDetails(verb);
-    const row = this.roleRow(details, name).locator('xpath=..');
-    if ((await row.count()) !== 1) throw new Error(`${verb} found no role ${JSON.stringify(name)}.\n${await this.describe()}`);
+    const settings = await this.openProjectSettings(verb, 'Sub-sessions');
+    const main = this.roleRow(settings, name);
+    await this.wait(`the template ${JSON.stringify(name)} in the list`, async () => ((await main.isVisible()) ? true : undefined));
+    const row = main.locator('xpath=..');
+    if ((await row.count()) !== 1) throw new Error(`${verb} found no template ${JSON.stringify(name)}.\n${await this.describe()}`);
     await row.hover({ timeout: TIMEOUTS.wait });
     await this.press(verb, `the menu of ${name}`, row.getByRole('button', { name: 'More', exact: true }));
     await this.press(verb, 'Change with a prompt', this.page.getByRole('menuitem', { name: 'Change with a prompt', exact: true }));
-    const start = `Change the role ${name}:`;
+    await this.wait('the project settings to close', async () => ((await settings.count()) === 0 ? true : undefined));
+    const start = `Change the sub-session template ${name}:`;
     await this.wait(`the message input to begin with ${JSON.stringify(start)}`, async () => ((await this.composerText()) === start ? true : undefined));
     const before = await this.conversationSize();
     await this.page.keyboard.type(text);
@@ -6802,13 +6809,13 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
 
   async expectRoleChange(role: string, change: RoleChange, control?: Control<RoleChange>): Promise<void> {
     const verb = 'expectRoleChange()';
-    const title = `Changed the role ${role}`;
+    const title = `Changed the template ${role}`;
     await this.expectProjectLine(title);
     const line = this.conversation().locator('.act').filter({ hasText: title }).last();
     const toggle = line.locator('.act-toggle');
     if ((await toggle.getAttribute('aria-expanded', { timeout: TIMEOUTS.wait })) !== 'true') await this.press(verb, title, toggle);
     const same = (shown: readonly string[], wanted: RoleChange): boolean => sameRows(shown, [wanted.field, 'Before', wanted.before, 'After', wanted.after]);
-    await observe(`what changed in the role ${JSON.stringify(role)}`, {
+    await observe(`what changed in the template ${JSON.stringify(role)}`, {
       read: async () => {
         const section = line.locator('.role-change').filter({ has: this.page.locator('.role-change-field').getByText(change.field, { exact: true }) });
         if ((await section.count()) !== 1) return [];
@@ -6936,8 +6943,8 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.wait(`the project ${JSON.stringify(name)} to leave the sidebar`, async () => (!(await dialog.isVisible()) && (await this.kimiProjectRow(name).count()) === 0 ? true : undefined));
   }
 
-  private roleRow(details: Locator, name: string): Locator {
-    return details.getByRole('button', { name: new RegExp(`^${escaped(name)}, `) });
+  private roleRow(place: Locator, name: string): Locator {
+    return place.getByRole('button', { name: new RegExp(`^${escaped(name)}, `) });
   }
 
   private async pickSetting(verb: string, settings: Locator, name: string, option: string): Promise<void> {
@@ -6957,7 +6964,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.press(verb, item, choice);
   }
 
-  private async openProjectSettings(verb: string, tab: 'General' | 'Notifications' | 'Memory' | 'Worktrees'): Promise<Locator> {
+  private async openProjectSettings(verb: string, tab: 'General' | 'Sub-sessions' | 'Notifications' | 'Memory' | 'Worktrees'): Promise<Locator> {
     const current = this.sidebar().getByRole('region', { name: 'Tower Projects', exact: true }).locator('.project-row[aria-current="page"] .project-name');
     if ((await current.count()) !== 1) throw new Error(`${verb} needs an open project.\n${await this.describe()}`);
     const name = (await current.innerText({ timeout: TIMEOUTS.wait })).trim();
@@ -6975,7 +6982,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   private async showProjectDetails(verb: string): Promise<Locator> {
     const panel = await this.showProjectTab(verb, 'Details');
     await this.wait('the Details view', async () => {
-      if (await panel.getByRole('region', { name: 'Roles', exact: true }).isVisible()) return true;
+      if (await panel.getByRole('region', { name: 'Instructions', exact: true }).isVisible()) return true;
       const back = panel.getByRole('button', { name: 'Back to Details', exact: true });
       if (await back.isVisible()) await this.press(verb, 'Back to Details', back);
       return undefined;

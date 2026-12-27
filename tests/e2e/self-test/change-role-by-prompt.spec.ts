@@ -7,10 +7,10 @@ selfTest('changeRoleByPrompt', {
     'starts the message in the project chat and sends it with the rest': {
       run: async ({ product, model }) => {
         await product.startProject('Atlas Reader');
-        model.script(call('RoleWrite', { role: 'Writer', when_to_use: 'For every text.' }), say('It is for every text now.'));
-        await product.changeRoleByPrompt('Writer', 'use it for every text.');
+        model.script(call('RoleWrite', { role: 'Writing', when_to_use: 'For every text.' }), say('It is for every text now.'));
+        await product.changeRoleByPrompt('Writing', 'use it for every text.');
         await product.expectReply('It is for every text now.');
-        expect(model.requests('main')[0]?.texts('user').join('\n')).toContain('Change the role Writer: use it for every text.');
+        expect(model.requests('main')[0]?.texts('user').join('\n')).toContain('Change the sub-session template Writing: use it for every text.');
       },
     },
   },

@@ -31,13 +31,13 @@ describe('project roles', () => {
     await rm(homeDir, { recursive: true, force: true });
   });
 
-  it('gives a new project four roles', async () => {
+  it('gives a new project four roles named after the work', async () => {
     const roles = await store.listRoles(projectId);
     expect(roles.map(({ id, name, icon, color }) => [id, name, icon, color])).toEqual([
-      ['implementer', 'Implementer', 'x-code', 'blue'],
-      ['reviewer', 'Reviewer', 'x-eye', 'violet'],
-      ['researcher', 'Researcher', 'microscope', 'teal'],
-      ['writer', 'Writer', 'pencil', 'pink'],
+      ['implementer', 'Code changes', 'x-code', 'blue'],
+      ['reviewer', 'Review', 'x-eye', 'violet'],
+      ['researcher', 'Research', 'microscope', 'teal'],
+      ['writer', 'Writing', 'pencil', 'pink'],
     ]);
     for (const role of roles) {
       expect(role.whenToUse?.length).toBeGreaterThan(10);
@@ -51,7 +51,7 @@ describe('project roles', () => {
     await store.writeRole(projectId, undefined, { name: 'Accountant', prompt: 'Count.' });
 
     expect((await store.listRoles(projectId)).map((role) => role.name)).toEqual([
-      'Zed', 'Reviewer', 'Researcher', 'Writer', 'Accountant', 'Translator',
+      'Zed', 'Review', 'Research', 'Writing', 'Accountant', 'Translator',
     ]);
   });
 
@@ -70,7 +70,7 @@ describe('project roles', () => {
     expect(result).toMatchObject({
       created: false,
       role: { id: 'reviewer', file: 'reviewer.md', name: 'Second pair of eyes', icon: 'x-eye' },
-      changes: [{ field: 'name', before: 'Reviewer', after: 'Second pair of eyes' }],
+      changes: [{ field: 'name', before: 'Review', after: 'Second pair of eyes' }],
     });
     expect(await readdir(rolesDir)).toEqual(files);
     expect((await store.readRole(projectId, 'reviewer'))?.name).toBe('Second pair of eyes');

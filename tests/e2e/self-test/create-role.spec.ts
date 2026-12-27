@@ -16,7 +16,7 @@ selfTest('createRole', {
     'refuses a name the list already has': {
       run: async ({ product }) => {
         await product.startProject('Atlas Reader');
-        await expect(product.createRole({ ...ROLE, name: 'Writer' })).rejects.toThrow('already in the list');
+        await expect(product.createRole({ ...ROLE, name: 'Writing' })).rejects.toThrow('already in the list');
         await product.expectProjects(['Atlas Reader']);
       },
     },

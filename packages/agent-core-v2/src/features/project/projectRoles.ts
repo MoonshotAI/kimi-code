@@ -111,12 +111,12 @@ const DEFAULT_ROLES: readonly DefaultRole[] = [
     icon: 'x-code',
     color: 'blue',
     en: {
-      name: 'Implementer',
+      name: 'Code changes',
       whenToUse: 'For work that changes code.',
       prompt: 'Make the smallest change that solves the problem. Run the tests before you finish.',
     },
     zh: {
-      name: '开发',
+      name: '写代码',
       whenToUse: '需要修改代码的工作。',
       prompt: '用最小的改动解决问题。完成前先运行测试。',
     },
@@ -126,7 +126,7 @@ const DEFAULT_ROLES: readonly DefaultRole[] = [
     icon: 'x-eye',
     color: 'violet',
     en: {
-      name: 'Reviewer',
+      name: 'Review',
       whenToUse: 'When a change is finished, or a branch needs a second look.',
       prompt: REVIEW_TEXT_EN,
     },
@@ -141,7 +141,7 @@ const DEFAULT_ROLES: readonly DefaultRole[] = [
     icon: 'microscope',
     color: 'teal',
     en: {
-      name: 'Researcher',
+      name: 'Research',
       whenToUse: 'For questions to answer before anyone writes code.',
       prompt: 'Answer from the code and the docs. Give a source for each claim.',
     },
@@ -156,7 +156,7 @@ const DEFAULT_ROLES: readonly DefaultRole[] = [
     icon: 'pencil',
     color: 'pink',
     en: {
-      name: 'Writer',
+      name: 'Writing',
       whenToUse: 'For docs, release notes and text in the app.',
       prompt: 'Write for someone who has never used the app. One idea in each sentence.',
     },
@@ -368,12 +368,12 @@ export function diffRole(
 function requireRoleName(raw: string): string {
   const name = raw.trim();
   if (name.length === 0) {
-    throw new Error2(ErrorCodes.REQUEST_INVALID, 'Role name must not be empty');
+    throw new Error2(ErrorCodes.REQUEST_INVALID, 'A sub-session template needs a name');
   }
   if (name.length > MAX_ROLE_NAME) {
     throw new Error2(
       ErrorCodes.REQUEST_INVALID,
-      `Role name must have at most ${String(MAX_ROLE_NAME)} characters`,
+      `The name of a sub-session template has at most ${String(MAX_ROLE_NAME)} characters`,
     );
   }
   return name;

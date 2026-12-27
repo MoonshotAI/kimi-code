@@ -791,7 +791,6 @@ const projectShell = useProjectShell({
     sendBlocked: conversationPaneRef.value?.sendBlocked ?? true,
     loading: conversationPaneRef.value?.sessionLoading ?? true,
   }),
-  details: () => panelTabsRef.value?.projectDetails() ?? null,
   selectSession: (sessionId) => handleSelectSession({ sessionId, source: 'sidebar' }),
   openOnPhone: openProjectChatOnPhone,
   leaveSession: () => {
@@ -826,7 +825,6 @@ const projectPanel = computed(() => activeProjectId.value === undefined ? undefi
   previewFile: previewProjectFile,
   openBrowserTab: openBrowserPage,
   ...(isMobile.value ? { stepBack: projectShell.stepBackOnPhone, pickFolder: pickProjectFolder } : {}),
-  requestRolePrompt: projectShell.requestRolePrompt,
   openSettings: (section?: string) => projectShell.openSettings(activeProjectId.value!, section as ProjectSettingsTab | undefined),
   quoteToThread: (threadId: string, payload: SelectionActionPayload, source: string) => {
     if (activeSessionId.value) queueThreadQuote(activeSessionId.value, threadId, { quote: payload.quote, ...(payload.action === 'comment' ? { comment: payload.comment } : {}), source });

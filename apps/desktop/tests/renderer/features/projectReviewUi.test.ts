@@ -190,18 +190,18 @@ describe('review: notes and instructions', () => {
   });
 });
 
-describe('review: roles', () => {
+describe('review: sub-session templates', () => {
   it('saves only what the user changed, so a newer prompt written by the coordinator survives', async () => {
-    const { host, exposed } = mount(ProjectDetailsPane, { projectId: PROJECT_FIXTURE_ID });
-    await vi.waitFor(() => expect(host.querySelector('.ds')).not.toBeNull());
+    const { props } = mount(ProjectSettings, { projectId: PROJECT_FIXTURE_ID, tab: 'subSessions' });
+    await vi.waitFor(() => expect(document.querySelector('.templates .dt-row')).not.toBeNull());
     const role: AppProjectRole = projectsStore().detailById[PROJECT_FIXTURE_ID]!.roles[0]!;
-    exposed.value!['editRole']!(role.id as never);
+    props.roleId = role.id;
     await settle();
     await projectActions().putRole(PROJECT_FIXTURE_ID, role.id, { name: role.name, prompt: 'newer prompt from the coordinator' });
     await settle();
     type(document.querySelector<HTMLInputElement>('.role-name-input input, input.role-name-input')!, 'Renamed');
     await settle();
-    button('Save', document.querySelector('.ui-dialog')!).click();
+    button('Save', document.querySelector('.role-dialog')!).click();
     await settle(20);
     const saved = (await api.getProject(PROJECT_FIXTURE_ID)).roles.find((item) => item.id === role.id)!;
     expect(saved.name).toBe('Renamed');
@@ -211,17 +211,17 @@ describe('review: roles', () => {
 
 describe('review: text being typed in a dialog', () => {
   it('is not thrown away by one press of Escape', async () => {
-    const { host } = mount(ProjectDetailsPane, { projectId: PROJECT_FIXTURE_ID });
-    await vi.waitFor(() => expect(host.querySelector('.ds')).not.toBeNull());
+    mount(ProjectSettings, { projectId: PROJECT_FIXTURE_ID, tab: 'subSessions' });
+    await vi.waitFor(() => expect(document.querySelector('.templates')).not.toBeNull());
     const newRole = async (): Promise<void> => {
-      button('Add a role', host).click();
+      button('Add a template', document.querySelector('.project-settings')!).click();
       await vi.waitFor(() => button('Create it yourself', document.querySelector('.more-menu')!).click());
       await settle();
     };
     await newRole();
     type(document.querySelector<HTMLTextAreaElement>('.role-text textarea, textarea.role-text')!, 'a page of instructions for a new role');
     await settle();
-    document.querySelector('.ui-dialog')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    document.querySelector('.role-dialog')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     await settle();
     await newRole();
     expect(document.querySelector<HTMLTextAreaElement>('.role-text textarea, textarea.role-text')!.value).toBe('a page of instructions for a new role');

@@ -38,7 +38,6 @@ import { createSideChatCloseGuard, panelCloseTargets, type PanelCloseAction } fr
 import type { SelectionActionPayload } from '../../client/lib';
 import { panelComponents } from './panelComponents';
 import { panelTabProps, type PanelAdapterCtx, type ProjectPanelContext } from './panelAdapters';
-import type { ProjectDetailsHandle } from '../projects/useProjectShell';
 import type { OpenMediaRequest } from '../../types';
 import type { BrowserSettingsSection } from '../../../shared/browser-data';
 
@@ -399,13 +398,7 @@ function activatePanelTab(id: string): void {
   props.panel.activateTab(id);
 }
 
-const activePanelRef = ref<({
-  focusInput?: () => void;
-} & Partial<ProjectDetailsHandle>) | null>(null);
-function projectDetails(): ProjectDetailsHandle | null {
-  const pane = activePanelRef.value;
-  return pane?.editRole ? { editRole: pane.editRole } : null;
-}
+const activePanelRef = ref<{ focusInput?: () => void } | null>(null);
 function focusSideChatInput(): void {
   activePanelRef.value?.focusInput?.();
 }
@@ -559,7 +552,7 @@ function onOpenPluginPanel(entry: UiPluginPanelEntry): void {
   });
 }
 
-defineExpose({ projectDetails, focusSideChatInput, openBrowserUrl, browserShortcut, requestClose, openLauncherTab: onAddTab, syncActiveBrowserBounds, rootEl, pfcHostEl, pluginHostSlotEl, activePluginHostEntry });
+defineExpose({ focusSideChatInput, openBrowserUrl, browserShortcut, requestClose, openLauncherTab: onAddTab, syncActiveBrowserBounds, rootEl, pfcHostEl, pluginHostSlotEl, activePluginHostEntry });
 const pfcHostH = ref(0);
 const terminalArea = ref<HTMLElement | null>(null);
 useTerminalArea('panelTabs', terminalArea, () => !props.panel.panelVisible.value || props.layoutMoving, pfcHostH);
