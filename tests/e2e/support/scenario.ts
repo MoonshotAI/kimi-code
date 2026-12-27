@@ -67,6 +67,7 @@ import { startTui } from '../surfaces/tui';
 import { startWeb, WebPageCheckFailure, type DesktopServer } from '../surfaces/web';
 import { checkBrowserToolResults } from './browser';
 import { Diagnostics } from './diagnostics';
+import { FirstSendObserver } from './first-send';
 import { attachMetric } from './metrics';
 import { checkPastedImages, pastesByRequest, type PastedImage } from './pasted-image';
 import type { DesktopShutdown } from './desktop-shutdown';
@@ -889,6 +890,11 @@ export function checkActionArguments(verb: Verb, args: readonly unknown[]): void
   (PRECHECKS[verb] as ((...values: readonly unknown[]) => void) | undefined)?.(...args);
 }
 
+function waitsForInteraction(verb: Verb): boolean {
+  return verb === 'approve' || verb === 'reject' || verb === 'answer' || verb === 'answerSeveral' ||
+    verb === 'answerEach' || verb === 'answerOther' || verb === 'dismissQuestion' || verb === 'answerByKey';
+}
+
 function onlyObserves(verb: Verb): boolean {
   return verb.startsWith('expect') || verb === 'waitIdle' || verb === 'waitForUsageUpdates';
 }
@@ -962,6 +968,7 @@ class ScenarioSession {
   private startupMs: number | undefined;
   private firstSend: { readonly at: number; readonly requestIndex: number } | undefined;
   private actedAfterFirstSend: number | undefined;
+  private directSend?: FirstSendObserver;
   private conversation: Conversation = {};
   private readonly conversations: Conversation[] = [this.conversation];
   private workspaceTrust: SurfaceLaunch['workspaceTrust'];
@@ -1293,6 +1300,7 @@ class ScenarioSession {
   }
 
   async finish(testInfo: TestInfo): Promise<void> {
+    this.directSend?.close();
     const windows = this.windowsDesktop;
     if (!windows) return this.finishSession(testInfo);
     await windows.finish(
@@ -1429,6 +1437,13 @@ class ScenarioSession {
 
   private async dispatch(verb: Verb, args: readonly unknown[], client: OtherClient | undefined, call: ActionCall): Promise<void> {
     const dispatchedAt = performance.now();
+    if (this.kind === 'scenario' && this.calls.length === 1 && client === undefined && verb === 'send' && this.model) {
+      this.directSend = new FirstSendObserver(String(args[0]), dispatchedAt, {
+        requireEnter: this.surface === 'web' || this.surface === 'desktop',
+      });
+    } else if (this.directSend && (client !== undefined || !onlyObserves(verb) && !waitsForInteraction(verb))) {
+      this.directSend.close();
+    }
     if (this.firstSend === undefined) {
       if (verb === 'send' && client?.kind !== 'terminal' && this.model !== undefined) this.firstSend = { at: dispatchedAt, requestIndex: this.model.requests('main').length };
     } else if (this.actedAfterFirstSend === undefined && !onlyObserves(verb)) this.actedAfterFirstSend = dispatchedAt;
@@ -1480,7 +1495,9 @@ class ScenarioSession {
       call.phase = 'driver';
       const observed = verb === 'queue' || verb === 'stop' || verb === 'expectReply';
       const passed = verb === 'compact' && client === undefined ? [args[0], this.contextBeforeCompacting()] : verb === 'expectContextUsage' ? [args[0], this.options.provider?.maxContextSize ?? FAKE_PROVIDER_DEFAULTS.maxContextSize] : observed ? [...args, call] : args;
-      await Reflect.apply(method, target, passed);
+      const first = verb === 'send' && this.calls[0] === call ? this.directSend : undefined;
+      await Reflect.apply(method, target, first ? [...passed, first] : passed);
+      first?.returned();
     } finally {
       if (windows && verb === 'stopTask') await windows.sample(this.launches, 'after-stop', this.driver?.processId(), this.steps);
     }
@@ -1977,6 +1994,15 @@ class ScenarioSession {
     }
   }
 
+  private firstSendEvidence(): RecordData['firstSend'] {
+    const call = this.calls[0];
+    if (this.kind !== 'scenario' || call?.action !== 'send' || call.client !== 0) return null;
+    const evidence = this.directSend?.result(this.model?.requests()[0]) ?? { state: 'not-dispatched' };
+    const delayed = this.options.terminalLagMs || this.options.sessionLoadLagMs || this.options.serverMessageGapMs ||
+      Object.values(this.options.mcp ?? {}).some(server => server.startupDelayMs || server.neverReady);
+    return delayed ? { ...evidence, delayed: true } : evidence;
+  }
+
   private async attachRecordData(testInfo: TestInfo): Promise<void> {
     let disk: DiskChange[] | null;
     try {
@@ -1997,6 +2023,7 @@ class ScenarioSession {
       console.warn(`[Desktop] ${testInfo.title} — ${IDLE_SHELLS_LEFT}: ${description}`);
     }
     const data: RecordData = {
+      firstSend: this.firstSendEvidence(),
       timeOrigin: Date.now() - performance.now(),
       launches: this.launches,
       steps: this.stepRequests,

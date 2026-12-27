@@ -487,3 +487,15 @@ await test('a PR summary counts first results, rejects stale reports and disting
     assert.match(read({ ...result, ...change }), /证据不足[\s\S]*已核实结束 0 项/);
   }
 });
+
+await test('Windows Web keeps all its shards but only one worker records Chromium on each runner', () => {
+  const suite = jobs.windows.steps.find(step => step.id === 'suite');
+  for (const surface of ['web', 'desktop', 'tui', 'acp']) {
+    const matrix = { surface, shard: 2, shards: 6, extraProjects: '', variant: '' };
+    const needs = { gate: { outputs: { filter: 'chosen.spec.ts' } } };
+    const args = suite.run.replaceAll(/\$\{\{(.+?)\}\}/g, (_, expression) =>
+      runInNewContext(expression, { matrix, needs })).trim().split(/\s+/);
+    assert.ok(args.includes('chosen.spec.ts') && args.includes(`--project=${surface}`) && args.includes('--shard=2/6'));
+    assert.deepEqual(args.filter(arg => arg.startsWith('--workers')), surface === 'web' ? ['--workers=1'] : []);
+  }
+});

@@ -4,7 +4,7 @@ import { basename, dirname, join } from 'node:path';
 
 import { METRIC_PREFIX, parseMetric, type Metric } from './metrics';
 import { evidenceText, failureEvidence } from './failure-evidence';
-import { CLEANUP_ERROR, DEFINED_AT, RECORD_DATA, SELF_TEST, type RecordData } from './record-data';
+import { CLEANUP_ERROR, DEFINED_AT, readRecordData, RECORD_DATA, SELF_TEST, type RecordData } from './record-data';
 import { WINDOWS_CLEANUP, type DesktopCleanup } from './windows-desktop';
 import { PRODUCT_LOG, REPLAY_TYPES, SECOND_TERMINAL_CAST } from './replay';
 import {
@@ -12,6 +12,7 @@ import {
   caseId,
   caseRows,
   recordProblems,
+  recordStem,
   renderMarkdown,
   type AttemptStatus,
   type CaseRow,
@@ -241,7 +242,7 @@ export default class RunRecords {
     });
     const invalid = recordProblems(record);
     for (const problem of [...record.problems, ...invalid]) this.problems.push(`${project} ${id}: ${problem}`);
-    const name = `${createHash('sha256').update(`${project}\u0000${id}`).digest('hex').slice(0, 16)}-${test.repeatEachIndex}-${result.retry}${this.run.rerun ? '-rerun' : ''}`;
+    const name = recordStem(project, id, test.repeatEachIndex, result.retry, this.run.rerun);
     const target = join(this.directory, 'records', project);
     mkdirSync(target, { recursive: true });
     const checked = invalid.length === 0 ? record : { ...record, problems: [...record.problems, ...invalid] };
@@ -327,7 +328,7 @@ export default class RunRecords {
     const body = result.attachments.find((attachment) => attachment.name === RECORD_DATA)?.body;
     if (body === undefined) return undefined;
     try {
-      const data = JSON.parse(body.toString('utf8')) as RecordData;
+      const data = readRecordData(body);
       const cleanup = result.attachments.find(attachment => attachment.name === WINDOWS_CLEANUP)?.body;
       if (data.expectsDesktopCleanup && !cleanup) problems.push('Windows Desktop cleanup evidence is missing');
       return cleanup ? { ...data, desktopCleanup: JSON.parse(cleanup.toString('utf8')) as DesktopCleanup } : data;

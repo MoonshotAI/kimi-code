@@ -1,6 +1,12 @@
 {
   "exceptions": [
     {
+      "file": "tests/e2e/support/first-send.ts",
+      "rule": "backdoor",
+      "pattern": "/api/v1",
+      "reason": "FirstSendObserver times requests the Web or Desktop renderer has already issued after the driver presses Enter. It only classifies the method and path in passive Playwright events. It never calls the API, changes traffic or supplies an action, assertion or wait condition. Only relative timings and status codes are reported."
+    },
+    {
       "file": "tests/e2e/surfaces/page-observer.ts",
       "rule": "backdoor",
       "pattern": ".exposeBinding(",
