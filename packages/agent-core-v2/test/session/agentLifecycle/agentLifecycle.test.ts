@@ -92,6 +92,7 @@ import { ICronCreateTool } from '#/features/cron/tools/cron-create/cron-create';
 import { ICronDeleteTool } from '#/features/cron/tools/cron-delete/cron-delete';
 import { ICronListTool } from '#/features/cron/tools/cron-list/cron-list';
 import {
+    attachInteractionAgent,
     cancelInteractionsForTurn,
     detachInteractionAgent,
 } from '#/features/interaction/interactionWiring';
@@ -2156,5 +2157,49 @@ describe('AgentLifecycleService', () => {
     interactions.respond(other.id, { decision: 'approved' });
     interactions.purgeSession('sess_test');
     interactions.purgeSession('sess_other');
+  });
+
+  it('cancels pending interactions on TurnEnded dispatch and disposes the listener on re-attach and detach', () => {
+    const listeners = new Set<(event: { readonly turnId: number }) => void>();
+    const dispatcher = {
+      onDidDispatch: (_cls: unknown, listener: (event: { readonly turnId: number }) => void) => {
+        listeners.add(listener);
+        return toDisposable(() => {
+          listeners.delete(listener);
+        });
+      },
+      dispatch: async () => {},
+    } as unknown as IEventDispatcher;
+
+    try {
+      attachInteractionAgent('main', 'sess_dispatch', dispatcher);
+      attachInteractionAgent('main', 'sess_dispatch', dispatcher);
+      expect(listeners.size).toBe(1);
+
+      const own = interactions.enqueue({
+        kind: 'approval',
+        payload: {},
+        tags: { agentId: 'main', sessionId: 'sess_dispatch', turnId: 7 },
+      });
+      const other = interactions.enqueue({
+        kind: 'approval',
+        payload: {},
+        tags: { agentId: 'main', sessionId: 'sess_dispatch_other', turnId: 7 },
+      });
+      for (const listener of [...listeners]) listener({ turnId: 7 });
+      expect(interactions.findOne({ id: own.id })).toMatchObject({
+        resolved: true,
+        response: { cancelled: true, reason: 'turn_ended' },
+      });
+      expect(interactions.findOne({ id: other.id, resolved: false })).toBeDefined();
+
+      detachInteractionAgent('main', 'sess_dispatch');
+      expect(listeners.size).toBe(0);
+      interactions.respond(other.id, { decision: 'approved' });
+    } finally {
+      detachInteractionAgent('main', 'sess_dispatch');
+      interactions.purgeSession('sess_dispatch');
+      interactions.purgeSession('sess_dispatch_other');
+    }
   });
 });
