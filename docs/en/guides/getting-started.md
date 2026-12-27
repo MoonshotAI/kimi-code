@@ -22,6 +22,13 @@ Kimi Code CLI is a fully interactive TUI application. For the best visual experi
 
 ### Install script (recommended)
 
+On macOS and Linux, the script installs an x64 or arm64 executable. On older systems, check these requirements before installing or upgrading.
+
+- **macOS 13.5 or later**. Run `sw_vers -productVersion` to check.
+- **Linux with glibc 2.28 or later**. Run `getconf GNU_LIBC_VERSION` to check. The script does not support musl distributions such as Alpine Linux.
+
+If your system is too old, keep your current installation. The script can report success even when the new `kimi` cannot start.
+
 ::: code-group
 
 ```sh [macOS / Linux]

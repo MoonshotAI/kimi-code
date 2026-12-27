@@ -16,7 +16,7 @@ Kimi Code CLI 是一个运行在终端里的 AI 编程 agent，可以帮你读�
 
 推荐使用官方安装脚本，不需要提前安装 Node.js。
 
-- **macOS / Linux**：
+- **macOS 13.5 及以上版本，或使用 glibc 2.28 及以上版本的 Linux**（x64 或 arm64）：
 
 ```sh
 curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash

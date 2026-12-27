@@ -12,7 +12,7 @@ Kimi Code CLI is an AI coding agent that runs in your terminal. It can read and 
 
 The recommended install path is the official script. It does not require Node.js to be installed first.
 
-- **macOS / Linux**:
+- **macOS 13.5+ or Linux with glibc 2.28+** (x64 or arm64):
 
 ```sh
 curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash
