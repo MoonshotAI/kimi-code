@@ -13,7 +13,7 @@ import type {
   ToolCallLocation,
 } from '@agentclientprotocol/sdk';
 import { RequestError } from '@agentclientprotocol/sdk';
-import { HookResult, onCoreLoopEvent, promptDisplayTextFromContentParts, toKimiErrorPayload, turnOutcomeReason, type ContextMessage, type IEventBus, type ISessionMediaStore, type PermissionMode, type SentPrompt, type TodoItem } from '@moonshot-ai/agent-core-v2';
+import { HookResult, McpServerStatusChanged, onCoreLoopEvent, promptDisplayTextFromContentParts, toKimiErrorPayload, turnOutcomeReason, type ContextMessage, type IEventBus, type ISessionMediaStore, type PermissionMode, type SentPrompt, type TodoItem } from '@moonshot-ai/agent-core-v2';
 import type { TurnEndedPayload } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { toCoreMessage } from '@moonshot-ai/agent-core-v2/human/message';
@@ -25,6 +25,7 @@ import {
   type ContentPart,
   type IDisposable,
   type Klient,
+  type McpServerEntry,
   type SessionEventPayloads,
   type SessionHandle,
   type SkillSummary,
@@ -81,10 +82,15 @@ import { AcpInteractionBridge } from './interaction-bridge';
 import { LiveToolArgs } from './live-args';
 import { LiveToolOutput } from './live-output';
 import { log } from './log';
+import { mcpFailureMessage } from './mcp-failures';
 import { projectModelCatalog } from './model-catalog';
 import { ACP_MODES, type AcpModeId, acpModeToToggles, DEFAULT_MODE_ID } from './modes';
 import { projectHistoryToSessionUpdates, readImages, readShownImages, sentTexts } from './replay';
 import { buildAcpSkillSlashCommands, detectSlashIntent } from './slash';
+
+const MCP_START_WAIT_MS = 1000;
+const MCP_RECONNECT_WAIT_MS = 10_000;
+const MCP_PENDING_POLL_MS = 2000;
 
 function leadingText(blocks: readonly ContentBlock[]): string | undefined {
   const first = blocks[0];
@@ -234,6 +240,11 @@ export class AcpSession {
   private currentModelName = '';
   private replacedModel: ReplacedModel | undefined;
   private disposed = false;
+  private readonly mcpFailures = new Map<string, NodeJS.Timeout | undefined>();
+  private readonly connectedMcpServers = new Set<string>();
+  private readonly shownMcpFailures = new Set<string>();
+  private mcpWarningsHeld = false;
+  private pendingMcpPoll: NodeJS.Timeout | undefined;
   private configWarnings: readonly string[] = [];
   private shownConfigWarnings: ReadonlySet<string> = new Set();
   private reportedUnavailableModelId: string | undefined;
@@ -391,6 +402,10 @@ export class AcpSession {
         const title = `${hookEvent} hook ${blocked === true ? 'blocked' : 'failed'}`;
         this.emitWarning(title, content, blocked === true ? `${title}: ${content}` : undefined);
       }),
+      bus.subscribe(McpServerStatusChanged, ({ server }) => {
+        this.noteMcpServer(server);
+        this.reportWarnings();
+      }),
       onCoreLoopEvent(bus, 'llm.delta.part', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
           this.onStreamPart(event);
@@ -513,11 +528,21 @@ export class AcpSession {
   }
 
   adoptAgentStartedTurns(previous: AcpSession): void {
+    for (const name of previous.connectedMcpServers) this.connectedMcpServers.add(name);
     this.replacedModel = previous.replacedModel;
     for (const turnId of previous.agentStartedTurnIds) this.agentStartedTurnIds.add(turnId);
     for (const [key, result] of previous.finishedCalls) this.finishedCalls.set(key, result);
     for (const key of previous.detachedCalls) this.detachedCalls.add(key);
     for (const [key, { card }] of previous.openCards) this.openCards.set(key, { card: withoutTerminals(card), shown: false });
+  }
+
+  holdMcpWarnings(hold: boolean): void {
+    this.mcpWarningsHeld = hold;
+    if (!hold) this.reportWarnings();
+  }
+
+  adoptReportedMcpServers(previous: AcpSession): void {
+    for (const name of previous.shownMcpFailures) this.shownMcpFailures.add(name);
   }
 
   adoptCards(previous: AcpSession): void {
@@ -528,6 +553,8 @@ export class AcpSession {
 
   dispose(): void {
     this.disposed = true;
+    for (const wait of this.mcpFailures.values()) clearTimeout(wait);
+    clearTimeout(this.pendingMcpPoll);
     this.cancelPrompt();
     const driver = this.driver;
     if (driver !== undefined) {
@@ -661,6 +688,7 @@ export class AcpSession {
     await this.emitAvailableCommandsUpdate();
     for (const warning of policyWarnings) this.emitWarning('Managed policy', warning);
     await this.readConfigWarnings();
+    await this.readMcpFailures();
     if (this.modelCatalogStale) await this.modelCatalogChanged();
     this.reportWarnings();
   }
@@ -687,10 +715,11 @@ export class AcpSession {
 
   private reportWarnings(): void {
     if (this.disposed || !this.knownToClient) return;
-    if (!this.notices && this.driver !== undefined && !this.driver.settled) return;
+    if (!this.notices && (this.hasRunningTurn() || this.compacting || this.compactionPrompts.size > 0)) return;
     this.reportReplacedModel();
     this.reportUnavailableModel();
     this.reportConfigWarnings();
+    this.reportMcpFailures();
   }
 
   private async readConfigWarnings(): Promise<void> {
@@ -702,6 +731,55 @@ export class AcpSession {
         error: error instanceof Error ? error.message : String(error),
       });
     }
+  }
+
+  private async readMcpFailures(): Promise<void> {
+    if (!this.knownToClient) return;
+    try {
+      for (const server of await this.agent.getMcpServers()) this.noteMcpServer(server);
+    } catch (error) {
+      if (!this.knownToClient) return;
+      log.warn('acp: could not read the MCP server status', {
+        sessionId: this.sessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  private noteMcpServer({ name, status }: Pick<McpServerEntry, 'name' | 'status'>): void {
+    if (this.disposed) return;
+    if (status === 'pending') {
+      if (!this.shownMcpFailures.has(name)) this.pollPendingMcpServers();
+      return;
+    }
+    if (status === 'connected') this.connectedMcpServers.add(name);
+    if (status !== 'failed') {
+      clearTimeout(this.mcpFailures.get(name));
+      this.mcpFailures.delete(name);
+      return;
+    }
+    if (this.mcpFailures.has(name)) return;
+    const wait = this.connectedMcpServers.has(name) ? MCP_RECONNECT_WAIT_MS : MCP_START_WAIT_MS;
+    this.mcpFailures.set(name, setTimeout(() => {
+      this.mcpFailures.set(name, undefined);
+      this.reportWarnings();
+    }, wait));
+  }
+
+  private pollPendingMcpServers(): void {
+    this.pendingMcpPoll ??= setTimeout(() => {
+      this.pendingMcpPoll = undefined;
+      void this.readMcpFailures();
+    }, MCP_PENDING_POLL_MS);
+  }
+
+  private reportMcpFailures(): void {
+    if (this.mcpWarningsHeld) return;
+    const unseen = [...this.mcpFailures].filter(([name]) => !this.shownMcpFailures.has(name));
+    if (unseen.every(([, wait]) => wait !== undefined)) return;
+    const names = unseen.filter(([name, wait]) => wait === undefined || !this.connectedMcpServers.has(name)).map(([name]) => name);
+    for (const name of names) this.shownMcpFailures.add(name);
+    this.emitWarning('MCP server not connected', mcpFailureMessage(names));
   }
 
   private reportConfigWarnings(): void {
@@ -978,6 +1056,7 @@ export class AcpSession {
       if (!compaction.cancelRequested) this.emitLocalChunk(builtinCommandFailure('compact', error));
     } finally {
       this.compactionPrompts.delete(compaction);
+      this.reportWarnings();
     }
     return { stopReason: compaction.cancelRequested ? 'cancelled' : 'end_turn' };
   }
@@ -1500,6 +1579,7 @@ export class AcpSession {
     this.compacting = false;
     this.emitLocalChunk(formatCompactionCompleted(event.result));
     void this.emitUsageUpdate();
+    this.reportWarnings();
   }
 
   private onCompactionStopped(): void {
@@ -1520,6 +1600,7 @@ export class AcpSession {
     if (this.stoppedCompaction === undefined) return;
     this.stoppedCompaction = undefined;
     this.emitLocalChunk('Compaction cancelled.');
+    this.reportWarnings();
   }
 
   private hasRunningTurn(): boolean {
@@ -1546,6 +1627,7 @@ export class AcpSession {
     this.driver?.pendingSteeredTurnIds.delete(event.turnId);
     if (this.agentStartedTurnIds.delete(event.turnId)) {
       void this.emitUsageUpdate();
+      this.reportWarnings();
       return;
     }
     const driver = this.driverFor(event.turnId);

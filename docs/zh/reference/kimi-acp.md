@@ -59,7 +59,7 @@ Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截
 | 方法 | 状态 | 说明 |
 | --- | --- | --- |
 | `initialize` | 是 | 版本协商；返回 `agentInfo: { name: 'Kimi Code CLI', version }`、能力矩阵、顶层 `_meta.steering.supported: true`、`authMethods`（一等 `type:'terminal'` 加旧式 `_meta['terminal-auth']` 回退） |
-| `authenticate` | 是 | 校验 `method_id='login'`；token 缺失返回 `authRequired (-32000)`，未知 id 返回 `invalidParams (-32602)` |
+| `authenticate` | 是 | 校验 `method_id='login'`；token 缺失返回 `authRequired (-32000)`；配置文件无法读取、API key 的环境变量没有设置或没有可用模型时，错误信息会写明原因；未知 id 返回 `invalidParams (-32602)` |
 | `logout` | 是 | 丢弃托管供应商的 token；后续受限调用会再次返回 `auth_required` |
 
 ### session agent 侧 — IDE → agent（11 / 11）
@@ -121,6 +121,8 @@ ACP 客户端在 `session/new`、`session/load` 或 `session/resume` 中提供 `
 - `acp` → 丢弃并写一条 warn 日志
 
 会话仍处于打开状态时再次加载或恢复，客户端之前提供的 server 会替换为新列表：新增的会连接，列表里没有的会断开，没有变化的保持连接。`mcp.json` 和插件提供的 server 不受影响。模型如何得知新增的工具，见[运行时增删改](../customization/mcp.md)；不支持动态加载工具的模型需要新建会话才能调用它们。
+
+MCP server 启动失败，或断开后 10 秒内没有重新连上时，编辑器里会显示一条提醒，写明 server 名称；先后不到一秒启动失败的合并成一条。会话打开期间，每个 server 只提醒一次；用 `session/load` 重新加载后会再提醒。运行 `/mcp` 查看所有 server 的状态和失败原因。
 
 ## 下一步
 

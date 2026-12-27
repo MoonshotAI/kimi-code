@@ -59,7 +59,7 @@ With `@agentclientprotocol/sdk@1.x`, the ACP method set is organized by namespac
 | Method | Implemented | Description |
 | --- | --- | --- |
 | `initialize` | Yes | Version negotiation; returns `agentInfo: { name: 'Kimi Code CLI', version }`, capability matrix, top-level `_meta.steering.supported: true`, and `authMethods` (first-class `type:'terminal'` plus the legacy `_meta['terminal-auth']` fallback) |
-| `authenticate` | Yes | Validates `method_id='login'`; returns `authRequired (-32000)` if the token is missing, `invalidParams (-32602)` for an unknown ID |
+| `authenticate` | Yes | Validates `method_id='login'`; returns `authRequired (-32000)` if the token is missing, with the reason in the message when the config file cannot be read, the API key's environment variable is not set, or no usable model is configured; `invalidParams (-32602)` for an unknown ID |
 | `logout` | Yes | Drops the managed provider's token; subsequent gated calls return `auth_required` again |
 
 ### Session agent-side — IDE → agent (11 / 11)
@@ -121,6 +121,8 @@ When an ACP client provides `mcpServers` in `session/new`, `session/load`, or `s
 - `acp` → discarded with a warn log entry
 
 Loading or resuming a session that is still open replaces the servers the client gave earlier with the new list: added servers connect, servers missing from the list disconnect, and unchanged ones stay connected. The servers from `mcp.json` and plugins are not affected. How the model learns about the added tools is described in [Runtime changes](../customization/mcp.md); a model without dynamic tool loading needs a new session to call them.
+
+When an MCP server fails to start, or disconnects and is not back within 10 seconds, the editor shows a warning with the server name. Servers that fail to start within a second of each other share one warning. Each server is reported once while the session stays open; loading it again with `session/load` repeats the warning. Run `/mcp` to see the status of every server and why it failed.
 
 ## Next steps
 

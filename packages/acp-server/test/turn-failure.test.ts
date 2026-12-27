@@ -939,8 +939,8 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
       false,
       undefined,
       () => ({
-        subscribe: (_event: unknown, listener: (envelope: { event: unknown }) => void) => {
-          busListeners.push(listener);
+        subscribe: (event: unknown, listener: (envelope: { event: unknown }) => void) => {
+          if (event === CoreLoopEvent) busListeners.push(listener);
           return unsubscribed;
         },
       }) as unknown as ReturnType<SessionArgs[6]>,
@@ -1076,8 +1076,8 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
       false,
       undefined,
       () => ({
-        subscribe: (_event: unknown, listener: (envelope: { event: unknown }) => void) => {
-          busListeners.push(listener);
+        subscribe: (event: unknown, listener: (envelope: { event: unknown }) => void) => {
+          if (event === CoreLoopEvent) busListeners.push(listener);
           return unsubscribed;
         },
       }) as unknown as ReturnType<SessionArgs[6]>,
@@ -1214,8 +1214,8 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
         false,
         undefined,
         () => ({
-          subscribe: (_event: unknown, listener: (envelope: { event: unknown }) => void) => {
-            busListeners.push(listener);
+          subscribe: (event: unknown, listener: (envelope: { event: unknown }) => void) => {
+            if (event === CoreLoopEvent) busListeners.push(listener);
             return unsubscribed;
           },
         }) as unknown as ReturnType<SessionArgs[6]>,
@@ -1348,8 +1348,8 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
         false,
         undefined,
         () => ({
-          subscribe: (_event: unknown, listener: (envelope: { event: unknown }) => void) => {
-            busListeners.push(listener);
+          subscribe: (event: unknown, listener: (envelope: { event: unknown }) => void) => {
+            if (event === CoreLoopEvent) busListeners.push(listener);
             return unsubscribed;
           },
         }) as unknown as ReturnType<SessionArgs[6]>,
