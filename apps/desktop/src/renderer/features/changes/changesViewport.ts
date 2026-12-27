@@ -1,5 +1,12 @@
 import type { InjectionKey, Ref } from 'vue';
-import type { DiffLayout, SplitDiffRow, UnifiedDiffRow } from './diffModel';
+import {
+  buildSplitRows,
+  buildUnifiedRows,
+  type ChangeHunk,
+  type DiffLayout,
+  type SplitDiffRow,
+  type UnifiedDiffRow,
+} from './diffModel';
 
 export const CHANGES_VIRTUALIZE_MIN_ROWS = 150;
 export const CHANGES_OVERSCAN_PX = 800;
@@ -82,7 +89,7 @@ export function extractMountedRowSelections(
   for (const row of root.querySelectorAll<HTMLElement>('[data-row-index]')) {
     const idx = Number(row.dataset.rowIndex);
     const codeEl = row.querySelector<HTMLElement>(codeSelector);
-    if (!Number.isFinite(idx) || !codeEl || !range.intersectsNode(codeEl)) continue;
+    if (!Number.isFinite(idx) || !codeEl || codeEl.classList.contains('is-empty') || !range.intersectsNode(codeEl)) continue;
     const sub = doc.createRange();
     sub.selectNodeContents(codeEl);
     if (range.compareBoundaryPoints(Range.START_TO_START, sub) > 0) sub.setStart(range.startContainer, range.startOffset);
@@ -117,6 +124,59 @@ export function appendDiffRowTexts(
       const row = splitRows[idx];
       const cell = selectSide === 'old' ? row?.left : selectSide === 'new' ? row?.right : (row?.right ?? row?.left);
       if (cell) parts.push(cell.text);
+    }
+  }
+}
+
+export function hunkIdOfNode(node: Node | null, root: HTMLElement): string | undefined {
+  if (!node || !root.contains(node)) return undefined;
+  const el = node instanceof Element ? node : node.parentElement;
+  return el?.closest<HTMLElement>('.cfc-hunk[data-hunk-id]')?.dataset.hunkId;
+}
+
+export function appendHunksRangeSelection(
+  parts: string[],
+  hunks: readonly ChangeHunk[],
+  firstHunk: number,
+  lastHunk: number,
+  cardEl: HTMLElement | null,
+  range: Range,
+  layout: DiffLayout,
+  selectSide: string | undefined,
+  hideWhitespace: boolean,
+  partialStart: boolean,
+  partialEnd: boolean,
+): void {
+  const codeSelector = diffRowCodeSelector(layout, selectSide);
+  const mountedHunkEls = new Map<string, HTMLElement>();
+  if (cardEl && (partialStart || partialEnd)) {
+    for (const el of cardEl.querySelectorAll<HTMLElement>('.cfc-hunk[data-hunk-id]')) {
+      const id = el.dataset.hunkId;
+      if (id !== undefined) mountedHunkEls.set(id, el);
+    }
+  }
+  const emptyMatched: ReadonlyMap<number, string> = new Map();
+  for (let hi = firstHunk; hi <= lastHunk; hi++) {
+    const hunk = hunks[hi]!;
+    const unified = layout === 'unified'
+      ? buildUnifiedRows(hunk, { wordHighlight: false, hideWhitespace })
+      : [];
+    const split = layout === 'split'
+      ? buildSplitRows(hunk, { wordHighlight: false, hideWhitespace })
+      : [];
+    const rowCount = layout === 'unified' ? unified.length : split.length;
+    if (rowCount === 0) continue;
+
+    const hunkEl = mountedHunkEls.get(hunk.id);
+    const clipStart = partialStart && hi === firstHunk;
+    const clipEnd = partialEnd && hi === lastHunk;
+    if (hunkEl && (clipStart || clipEnd)) {
+      const extracted = extractMountedRowSelections(hunkEl, range, codeSelector);
+      const fromRow = clipStart && extracted.firstIdx < rowCount ? extracted.firstIdx : 0;
+      const toRow = clipEnd && extracted.lastIdx >= 0 ? Math.min(rowCount - 1, extracted.lastIdx) : rowCount - 1;
+      appendDiffRowTexts(parts, extracted.matched, fromRow, toRow, layout, selectSide, unified, split);
+    } else {
+      appendDiffRowTexts(parts, emptyMatched, 0, rowCount - 1, layout, selectSide, unified, split);
     }
   }
 }

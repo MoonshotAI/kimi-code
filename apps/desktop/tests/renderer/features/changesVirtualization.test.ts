@@ -386,31 +386,38 @@ describe('ChangesPanel virtualization and lazy worker highlighting', () => {
     }
   });
 
-  it('reconstructs split-diff selection across unmounted rows without ChangesPanel onListCopy overwriting it', async () => {
+  it('reconstructs split-diff selection across unmounted rows without ChangesPanel onListCopy overwriting it and excludes .is-empty placeholders', async () => {
     const lineCount = 800;
     const beforeLines = Array.from({ length: lineCount }, (_, i) => `const old_line_${i + 1} = ${i + 1};`);
-    const afterLines = Array.from({ length: lineCount }, (_, i) => `const new_line_${i + 1} = ${i + 1};`);
+    const afterLines = Array.from({ length: lineCount - 2 }, (_, i) =>
+      i === 6 ? '' : `const new_line_${i + 1} = ${i + 1};`,
+    );
     const diff = [
       'diff --git a/src/split-large.ts b/src/split-large.ts',
       '--- a/src/split-large.ts',
       '+++ b/src/split-large.ts',
-      `@@ -1,${lineCount} +1,${lineCount} @@`,
-      ...beforeLines.map((l) => `-${l}`),
-      ...afterLines.map((l) => `+${l}`),
+      `@@ -1,${lineCount} +1,${afterLines.length} @@`,
+      ...beforeLines.slice(0, 6).map((l) => `-${l}`),
+      ...afterLines.slice(0, 6).map((l) => `+${l}`),
+      `-const del_only_a = 1;`,
+      `-const del_only_b = 2;`,
+      ` `,
+      ...beforeLines.slice(9).map((l) => `-${l}`),
+      ...afterLines.slice(7).map((l) => `+${l}`),
     ].join('\n');
     const status: GitStatusEntry = {
       branch: 'main',
       ahead: 0,
       behind: 0,
       entries: { 'src/split-large.ts': 'modified' },
-      additions: lineCount,
+      additions: afterLines.length,
       deletions: lineCount,
       head: 'abc1234',
       files: [{
         path: 'src/split-large.ts',
         indexStatus: 'modified',
         worktreeStatus: 'modified',
-        uncommittedStats: { additions: lineCount, deletions: lineCount },
+        uncommittedStats: { additions: afterLines.length, deletions: lineCount },
       }],
       commits: [],
       refs: [],
@@ -440,8 +447,10 @@ describe('ChangesPanel virtualization and lazy worker highlighting', () => {
       list.dataset.selectSide = 'new';
 
       const startCode = host.querySelector<HTMLElement>('.cdl-srow[data-row-index="5"] .cdl-code:not(.cdl-left)')!;
-      const nextCode = host.querySelector<HTMLElement>('.cdl-srow[data-row-index="6"] .cdl-code:not(.cdl-left)')!;
+      const nextCode = host.querySelector<HTMLElement>('.cdl-srow[data-row-index="8"] .cdl-code:not(.cdl-left)')!;
       expect(startCode).not.toBeNull();
+      expect(host.querySelector('.cdl-srow[data-row-index="6"] .cdl-code:not(.cdl-left).is-empty')).not.toBeNull();
+      expect(host.querySelector('.cdl-srow[data-row-index="7"] .cdl-code:not(.cdl-left).is-empty')).not.toBeNull();
       const sel = window.getSelection()!;
       const initRange = document.createRange();
       initRange.setStart(startCode, 0);
@@ -477,8 +486,8 @@ describe('ChangesPanel virtualization and lazy worker highlighting', () => {
 
       expect(copyEvent.defaultPrevented).toBe(true);
       expect(writes).toHaveLength(1);
-      expect(writes[0]!.split('\n')).toHaveLength(596);
-      expect(writes[0]!).toBe(afterLines.slice(5, 601).join('\n'));
+      const expected = [afterLines[5]!, '', ...afterLines.slice(7, 599)];
+      expect(writes[0]!).toBe(expected.join('\n'));
       sel.removeAllRanges();
     } finally {
       restoreGeometry();
@@ -589,6 +598,73 @@ describe('ChangesPanel virtualization and lazy worker highlighting', () => {
       expect(writes[0]!).toContain('old_0_b');
       expect(writes[0]!).toContain('new_15_b');
       expect(writes[0]!).toContain('new_20_b');
+      sel.removeAllRanges();
+    } finally {
+      restoreGeometry();
+    }
+  });
+
+  it('reconstructs selections spanning multiple file cards when middle cards are unmounted', async () => {
+    setupMultiFileRepo(6, 220);
+    const restoreGeometry = installVirtualGeometry(500, 4800);
+    try {
+      host = document.createElement('div');
+      document.body.append(host);
+      app = createApp(ChangesPanel, { sessionId: 's1', cwd: '/repo', root: '/repo', roots: ['/repo'] });
+      app.use(createKimiI18n({ locale: 'en' }));
+      app.provide(IconResolverKey, (name) => () => h('svg', { 'data-icon': name }));
+      app.mount(host);
+      await flush(12);
+
+      const list = host.querySelector<HTMLElement>('.cp-list')!;
+      list.dispatchEvent(new Event('scroll'));
+      await flush(12);
+
+      const cards = [...host.querySelectorAll<HTMLElement>('.cfc[data-path]')];
+      expect(cards).toHaveLength(6);
+      const startCode = cards[0]!.querySelector<HTMLElement>('.cdl-row[data-row-index="0"] .cdl-code')!;
+      const nextCode = cards[0]!.querySelector<HTMLElement>('.cdl-row[data-row-index="1"] .cdl-code')!;
+      const sel = window.getSelection()!;
+      const initRange = document.createRange();
+      initRange.setStart(startCode, 0);
+      initRange.setEnd(nextCode, nextCode.childNodes.length);
+      sel.removeAllRanges();
+      sel.addRange(initRange);
+      document.dispatchEvent(new Event('selectionchange'));
+      await flush(6);
+
+      list.scrollTop = 5 * 4812;
+      list.dispatchEvent(new Event('scroll'));
+      await flush(12);
+
+      expect(cards[2]!.querySelectorAll('.cdl-row')).toHaveLength(0);
+      expect(cards[3]!.querySelectorAll('.cdl-row')).toHaveLength(0);
+      const pinnedStart = cards[0]!.querySelector<HTMLElement>('.cdl-row[data-row-index="0"] .cdl-code');
+      const endCode = cards[5]!.querySelector<HTMLElement>('.cdl-row[data-row-index="1"] .cdl-code');
+      expect(pinnedStart).not.toBeNull();
+      expect(endCode).not.toBeNull();
+
+      const wideRange = document.createRange();
+      wideRange.setStart(pinnedStart!, 0);
+      wideRange.setEnd(endCode!, endCode!.childNodes.length);
+      sel.removeAllRanges();
+      sel.addRange(wideRange);
+      document.dispatchEvent(new Event('selectionchange'));
+      await flush(6);
+
+      const writes: string[] = [];
+      const copyEvent = new Event('copy', { bubbles: true, cancelable: true }) as ClipboardEvent;
+      Object.defineProperty(copyEvent, 'clipboardData', {
+        value: { setData: (_mime: string, value: string) => writes.push(value) },
+      });
+      pinnedStart!.dispatchEvent(copyEvent);
+
+      expect(copyEvent.defaultPrevented).toBe(true);
+      expect(writes).toHaveLength(1);
+      expect(writes[0]!).toContain('src_mod_01_ts');
+      expect(writes[0]!).toContain('src_mod_03_ts');
+      expect(writes[0]!).toContain('src_mod_04_ts');
+      expect(writes[0]!).toContain('src_mod_06_ts');
       sel.removeAllRanges();
     } finally {
       restoreGeometry();

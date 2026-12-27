@@ -27,7 +27,7 @@ import ChangesFileCard from './ChangesFileCard.vue';
 import ChangesCommitMeta from './ChangesCommitMeta.vue';
 import ChangesCommentBox from './ChangesCommentBox.vue';
 import ChangesTip from './ChangesTip.vue';
-import { codeOf, followPick, pickOf, rangeLabel, rangePayload, samePick, targetOf, type CommentPick, type CommentRangePayload, type DiffCommentTarget } from './commentRange';
+import { codeOf, followPick, oldLinesOf, pickOf, rangeLabel, rangePayload, samePick, targetOf, type CommentPick, type CommentRangePayload, type DiffCommentTarget } from './commentRange';
 import { captureScroll, restoreScroll } from './panelScroll';
 import { extendSelectionOnSide, splitSelectionText, splitSideAt } from './splitSelection';
 import { countBranchCommits, formatCommitCount } from './branchCommits';
@@ -36,16 +36,18 @@ import { baseOfPath, groupChangeFiles, orderChangeFiles } from './changesNavigat
 import { useSlide } from './changesMotion';
 import { useSmoothScroll } from './useSmoothScroll';
 import {
+  appendHunksRangeSelection,
   CHANGES_CARD_CHROME_HEIGHT,
   CHANGES_DEFAULT_ROW_HEIGHT,
   CHANGES_OVERSCAN_PX,
   CHANGES_REFILL_MARGIN_PX,
   CHANGES_VIRTUALIZE_MIN_ROWS,
   ChangesViewportKey,
+  hunkIdOfNode,
   nextCardSlice,
   type CardViewportSlice,
 } from './changesViewport';
-import { countDiffLinesForLayout } from './diffModel';
+import { buildHunks, countDiffLinesForLayout } from './diffModel';
 import { hasDisplayNoneAncestor } from '../lib/virtualWindow';
 import FileTreeSidebarFrame from '../FileTreeSidebarFrame.vue';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
@@ -874,10 +876,88 @@ function onListMousedown(event: MouseEvent): void {
   else delete list.dataset.selectSide;
 }
 
+function cardPathOfNode(node: Node | null, list: HTMLElement): string | undefined {
+  if (!node || !list.contains(node)) return undefined;
+  const el = node instanceof Element ? node : node.parentElement;
+  return el?.closest<HTMLElement>('.cfc[data-path]')?.dataset.path;
+}
+
+function reconstructCrossCardCopy(list: HTMLElement, range: Range, selectSide: string | undefined): string | null {
+  const startPath = cardPathOfNode(range.startContainer, list);
+  const endPath = cardPathOfNode(range.endContainer, list);
+  if (startPath === undefined || endPath === undefined || startPath === endPath) return null;
+
+  const ordered = sections.value.flatMap((section) => section.files);
+  const startIdx = ordered.findIndex((file) => file.path === startPath);
+  const endIdx = ordered.findIndex((file) => file.path === endPath);
+  if (startIdx < 0 || endIdx < 0) return null;
+
+  const firstCard = Math.min(startIdx, endIdx);
+  const lastCard = Math.max(startIdx, endIdx);
+  const cardEls = new Map<string, HTMLElement>();
+  for (const el of list.querySelectorAll<HTMLElement>('.cfc[data-path]')) {
+    const path = el.dataset.path;
+    if (path !== undefined) cardEls.set(path, el);
+  }
+
+  const layout = effectiveLayout.value;
+  const hideWhitespace = prefs.value.hideWhitespace;
+  const parts: string[] = [];
+  for (let ci = firstCard; ci <= lastCard; ci++) {
+    const file = ordered[ci]!;
+    if (store.isFileCollapsed(viewKey.value, file.path)) continue;
+    const diff = diffFor(file.path);
+    if (!diff || diff.lines.length === 0) continue;
+    const revealed = store.revealedLinesOf(cardDiffKey(file.path));
+    const commented = oldLinesOf(commentOnFile(file.path)?.pick?.covered ?? []);
+    const fileHunks = buildHunks(diff.lines, diff.stagingPatches, [...revealed, ...commented]);
+    if (fileHunks.length === 0) continue;
+
+    const cardEl = cardEls.get(file.path) ?? null;
+    let firstHunk = 0;
+    let lastHunk = fileHunks.length - 1;
+    if (ci === firstCard && cardEl) {
+      const sid = hunkIdOfNode(range.startContainer, cardEl);
+      const found = sid === undefined ? -1 : fileHunks.findIndex((h) => h.id === sid);
+      if (found >= 0) firstHunk = found;
+    }
+    if (ci === lastCard && cardEl) {
+      const eid = hunkIdOfNode(range.endContainer, cardEl);
+      const found = eid === undefined ? -1 : fileHunks.findIndex((h) => h.id === eid);
+      if (found >= 0) lastHunk = found;
+    }
+    appendHunksRangeSelection(
+      parts,
+      fileHunks,
+      firstHunk,
+      lastHunk,
+      cardEl,
+      range,
+      layout,
+      selectSide,
+      hideWhitespace,
+      ci === firstCard,
+      ci === lastCard,
+    );
+  }
+  return parts.length > 0 ? parts.join('\n') : null;
+}
+
 function onListCopy(event: ClipboardEvent): void {
-  if (event.defaultPrevented) return;
-  const side = listEl.value?.dataset.selectSide;
-  if (!listEl.value || (side !== 'old' && side !== 'new') || isEditableTarget(event.target)) return;
+  if (event.defaultPrevented || !listEl.value || isEditableTarget(event.target)) return;
+  const side = listEl.value.dataset.selectSide;
+  if (virtualEnabled.value && event.clipboardData) {
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed && sel.rangeCount > 0) {
+      const reconstructed = reconstructCrossCardCopy(listEl.value, sel.getRangeAt(0), side);
+      if (reconstructed !== null) {
+        event.clipboardData.setData('text/plain', reconstructed);
+        event.preventDefault();
+        return;
+      }
+    }
+  }
+  if (side !== 'old' && side !== 'new') return;
   const text = splitSelectionText(listEl.value, window.getSelection(), side);
   if (text === null || !event.clipboardData) return;
   event.clipboardData.setData('text/plain', text);
