@@ -197,11 +197,11 @@ describe('history image reuse', () => {
     const cache = createHistoryImageCache();
     const key = {};
     const url = createImageObjectUrl(new Blob([new Uint8Array(64)], { type: 'image/png' }));
-    const resolverV1 = tagImageResolver(async (src: string) => src, 'cwd\01');
-    const resolverV2 = tagImageResolver(async (src: string) => src, 'cwd\02');
+    const resolverV1 = tagImageResolver(async (src: string) => src, 'cwd:v1');
+    const resolverV2 = tagImageResolver(async (src: string) => src, 'cwd:v2');
 
-    expect(imageResolverToken(resolverV1)).toBe('cwd\01');
-    expect(imageResolverToken(resolverV2)).toBe('cwd\02');
+    expect(imageResolverToken(resolverV1)).toBe('cwd:v1');
+    expect(imageResolverToken(resolverV2)).toBe('cwd:v2');
     expect(imageResolverToken(async (src: string) => src)).toBeUndefined();
 
     cache.set(key, 'body', new Map([['shot.png', url]]), imageResolverToken(resolverV1));
