@@ -85,7 +85,7 @@ export function invalidateImageBlobUrl(url: string): void {
   for (const [key, entry] of imageBlobCache) {
     if (entry.url === url) removeCachedImageBlob(key, entry);
   }
-  for (const pending of [...deferredBlobReleases]) {
+  for (const pending of deferredBlobReleases) {
     if (pending.url === url) pending.flush();
   }
 }
@@ -97,7 +97,7 @@ export function invalidateImageBlobsForSession(sessionId: string): void {
   for (const [key, entry] of imageBlobInFlight) {
     if (entry.sessionId === sessionId) imageBlobInFlight.delete(key);
   }
-  for (const pending of [...deferredBlobReleases]) {
+  for (const pending of deferredBlobReleases) {
     if (pending.sessionId === sessionId) pending.flush();
   }
 }
@@ -113,7 +113,7 @@ export function clearImageBlobCache(sessionId?: string): void {
   }
   imageBlobCacheBytes = 0;
   imageBlobInFlight.clear();
-  for (const pending of [...deferredBlobReleases]) pending.flush();
+  for (const pending of deferredBlobReleases) pending.flush();
 }
 
 registerLocalImageBlobInvalidator(invalidateImageBlobUrl);
@@ -132,11 +132,10 @@ async function streamImageBlob(sessionId: string, key: string, load: () => Promi
   const pending = imageBlobInFlight.get(key);
   if (pending !== undefined) return pending.promise;
   if (typeof URL.createObjectURL !== 'function') return null;
-  let entry!: ImageBlobInFlightEntry;
   const task = (async (): Promise<string | null> => {
     try {
       const blob = await load();
-      if (imageBlobInFlight.get(key) !== entry) return null;
+      if (imageBlobInFlight.get(key)?.promise !== task) return null;
       const bytes = Number.isFinite(blob.size) ? blob.size : 0;
       if (bytes > IMAGE_STREAM_MAX_BYTES) return null;
       const existing = imageBlobCache.get(key);
@@ -158,10 +157,9 @@ async function streamImageBlob(sessionId: string, key: string, load: () => Promi
       return null;
     }
   })();
-  entry = { promise: task, sessionId };
-  imageBlobInFlight.set(key, entry);
+  imageBlobInFlight.set(key, { promise: task, sessionId });
   void task.finally(() => {
-    if (imageBlobInFlight.get(key) === entry) imageBlobInFlight.delete(key);
+    if (imageBlobInFlight.get(key)?.promise === task) imageBlobInFlight.delete(key);
   });
   return task;
 }
