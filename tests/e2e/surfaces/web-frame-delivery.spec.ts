@@ -101,30 +101,34 @@ for (const [title, steps, result, painted] of [
   });
 }
 
-test('typing while frame reports are delayed does not count as a layout loop', async ({ page }) => {
-  const observer = await PageObserver.attach(page.context());
-  const editor = `
-    <header class="chat-header">Trip plan</header>
-    <div contenteditable="true" role="textbox" style="height:80px;overflow:auto"></div>
-    <button>Finish</button>
-    <script>
-      const pending = [];
-      const post = MessagePort.prototype.postMessage;
-      MessagePort.prototype.postMessage = function (...args) {
-        pending.push(() => post.apply(this, args));
-      };
-      document.querySelector('button').onclick = () => {
-        MessagePort.prototype.postMessage = post;
-        for (const send of pending) send();
-        document.querySelector('header').textContent = 'Done';
-      };
-    </script>`;
-  await page.goto(`data:text/html,${encodeURIComponent(editor)}`);
-  await expect.poll(() => observer.readings()).toContain('Trip plan');
-  const request = 'Point 1 of a long request that wraps. '.repeat(56);
-  await page.getByRole('textbox').pressSequentially(request, { delay: 1 });
-  await expect(page.getByRole('textbox')).toHaveText(request);
-  await page.getByRole('button', { name: 'Finish' }).click();
-  await expect.poll(() => observer.readings()).toContain('Done');
-  expect(observer.problems(), observer.readings()).toHaveLength(0);
-});
+for (const [input, request] of [
+  ['keyboard', 'Point 1 of a long request that wraps. '.repeat(56)],
+  ['direct text', '请仔细比较这一段文字的版本差异。'.repeat(100)],
+] as const) {
+  test(`typing via ${input} while frame reports are delayed does not count as a layout loop`, async ({ page }) => {
+    const observer = await PageObserver.attach(page.context());
+    const editor = `
+      <header class="chat-header">Trip plan</header>
+      <div contenteditable="true" role="textbox" style="height:80px;overflow:auto"></div>
+      <button>Finish</button>
+      <script>
+        const pending = [];
+        const post = MessagePort.prototype.postMessage;
+        MessagePort.prototype.postMessage = function (...args) {
+          pending.push(() => post.apply(this, args));
+        };
+        document.querySelector('button').onclick = () => {
+          MessagePort.prototype.postMessage = post;
+          for (const send of pending) send();
+          document.querySelector('header').textContent = 'Done';
+        };
+      </script>`;
+    await page.goto(`data:text/html,${encodeURIComponent(editor)}`);
+    await expect.poll(() => observer.readings()).toContain('Trip plan');
+    await page.getByRole('textbox').pressSequentially(request, { delay: 1 });
+    await expect(page.getByRole('textbox')).toHaveText(request);
+    await page.getByRole('button', { name: 'Finish' }).click();
+    await expect.poll(() => observer.readings()).toContain('Done');
+    expect(observer.problems(), observer.readings()).toHaveLength(0);
+  });
+}

@@ -195,7 +195,6 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   const actsIn = (area: string): number => (acts.get(area) ?? 0) + (acts.get('popup') ?? 0) + (acts.get('page') ?? 0);
 
   const acted = (event: Event): void => {
-    if (event.isTrusted && event instanceof KeyboardEvent) reportFrame();
     const area = areaOf(event.target);
     act(area);
     if (area === 'input' && (event instanceof KeyboardEvent ? event.key === 'Enter' : event.type === 'pointerdown')) sends += 1;
@@ -429,6 +428,10 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
     last = text;
     void deliver(report).catch(() => undefined);
   };
+
+  window.addEventListener('beforeinput', (event) => {
+    if (event.isTrusted) reportFrame();
+  }, { capture: true, passive: true });
 
   let messagePending = false;
   const queueReport = (): void => {
