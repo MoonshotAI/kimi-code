@@ -183,6 +183,7 @@ export class CloudAppender implements ITelemetryAppender {
 
   async shutdown(): Promise<void> {
     this.stopPeriodicFlush();
+    this.transport.stopRetrying();
     await this.flush();
   }
 
