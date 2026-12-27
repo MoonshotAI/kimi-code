@@ -302,6 +302,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   connectPluginApp: (plugin, app) => `用户在插件${quote(plugin)}的详情里给应用${quote(app)}点 Connect，在浏览器里授权，产品显示已连接`,
   addDir: (path) => `用户用 /add-dir 把${quote(path)}加进本会话的工作区`,
   setBrowserControl: (state) => (state === 'off' ? '用户在设置里关掉「让 agent 控制内置浏览器」' : '用户在设置里打开「让 agent 控制内置浏览器」'),
+  setAgentDownloadLimit: (limit) => `用户在浏览器设置里把 agent 下载上限改为「${limit}」`,
   takeOverBrowser: () => '用户接管内置浏览器，等控制工具栏消失',
   answerUpload: (choice, file) => `用户核对上传文件${quote(file)}，${choice === 'allow' ? '允许上传一次' : '拒绝上传'}`,
   expectPageDialog: (message, answerer) => `检查内置浏览器弹出了写着${quote(message)}的网页对话框，${answerer === 'agent' ? '标着由 agent 回答' : '没有 agent 的标记，由用户回答'}`,

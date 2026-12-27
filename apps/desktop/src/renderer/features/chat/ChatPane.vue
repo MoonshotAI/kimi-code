@@ -4,7 +4,7 @@ import { browserReferenceAnchor, useComposerBrowserReferenceHost } from '../comp
 import BrowserReferenceDetails from '../composer/BrowserReferenceDetails.vue';
 import { useBrowserReferenceDetails } from '../composer/browserReferenceDetails';
 import { composerSnapshotFromMetadata, rebindComposerSnapshotMedia } from '../../client/lib';
-import { computed, inject, nextTick, onMounted, onUnmounted, provide, reactive, ref, watch, watchSyncEffect, type Component } from 'vue';
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, onUnmounted, provide, reactive, ref, watch, watchSyncEffect, type Component } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import type { ChatTurn, ApprovalBlock, OpenMediaRequest, ToolMedia, QueuedPromptView, TurnAttachment, UIQuestion } from '../../core/client/types';
@@ -29,7 +29,7 @@ import TurnFilesSummary from './TurnFilesSummary.vue';
 import BrowserSources from './tool-calls/browser/BrowserSources.vue';
 import NotificationCard from './NotificationCard.vue';
 import { createHistoryImageCache, HistoryImageCacheKey, Markdown, tableSelectionContextText } from '../../markdown';
-import { FetchTurnFileChangesKey, LatestNotifyToolCallIdKey, NotifyUserEnabledKey, SelectionContextMenuKey, SessionRatingKey } from '../../client/contracts';
+import { FetchTurnFileChangesKey, LatestNotifyToolCallIdKey, ModelDisplayKey, NotifyUserEnabledKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveSwarmMembersKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from '../../client/contracts';
 import { useTurnFileStats } from './useTurnFileStats';
 import { editedFileCount } from '../lib/fileStaleness';
 import type { TurnFileChange } from '../../core/client/types';
@@ -43,6 +43,8 @@ import MessageTime from './MessageTime.vue';
 import MediaLightbox from './MediaLightbox.vue';
 import { openFileContextMenu } from './fileContextMenu';
 import { createChatFilePathResolver, turnToolFilePaths } from './turnFilePathIndex';
+import { createTurnSearchIndexCache, turnSearchCacheKey, type TurnSearchContext } from './turnSearchText';
+import type { CompiledSearchSegments } from '../../core/lib';
 import MediaRail from './MediaRail.vue';
 import WorkingIndicator from './WorkingIndicator.vue';
 import TurnFailedCard from './TurnFailedCard.vue';
@@ -148,6 +150,7 @@ const props = withDefaults(
     inspector?: boolean;
     windowHistory?: boolean;
     renderAllHistory?: boolean;
+    pinnedRowKey?: string | null;
     historyState?: Map<string, unknown>;
     queued?: QueuedPromptView[];
     pendingCompaction?: { promptId: string; instruction?: string } | null;
@@ -177,6 +180,7 @@ const props = withDefaults(
     inspector: false,
     windowHistory: false,
     renderAllHistory: false,
+    pinnedRowKey: null,
     queued: () => [],
     pendingCompaction: null,
     interruptedTurnId: null,
@@ -587,9 +591,12 @@ const workingLabel = computed(() => {
   return t(hasOutput ? 'conversation.working' : 'conversation.requesting');
 });
 
-provide(BrowserToolContextKey, computed(() => browserToolContexts(props.turns)));
-provide(CronToolContextKey, computed(() => cronToolContexts(props.turns)));
-provide(LatestNotifyToolCallIdKey, computed(() => latestNotifyToolCallId(props.turns)));
+const browserContextsMap = computed(() => browserToolContexts(props.turns));
+provide(BrowserToolContextKey, browserContextsMap);
+const cronContextsMap = computed(() => cronToolContexts(props.turns));
+provide(CronToolContextKey, cronContextsMap);
+const latestNotifyId = computed(() => latestNotifyToolCallId(props.turns));
+provide(LatestNotifyToolCallIdKey, latestNotifyId);
 const notifyUserEnabled = computed(
   () => experimentalFlags.value['notify_user'] === true,
 );
@@ -1172,7 +1179,12 @@ function assistantRunFinalTurn(index: number): ChatTurn | undefined {
 }
 
 function assistantRunHasOutput(index: number): boolean {
-  return assistantRunEndingAt(index).some(turnHasOutput);
+  for (let i = index; i >= 0; i -= 1) {
+    const turn = props.turns[i];
+    if (!turn || turn.role !== 'assistant') break;
+    if (turnHasOutput(turn)) return true;
+  }
+  return false;
 }
 
 function finalSummaryText(): string {
@@ -1203,7 +1215,12 @@ function copyFinalSummary(onCopied?: (ok: boolean) => void): void {
   });
 }
 
-if (props.windowHistory) provide(HistoryImageCacheKey, createHistoryImageCache());
+const historyImageCache = props.windowHistory ? createHistoryImageCache() : undefined;
+if (historyImageCache) {
+  provide(HistoryImageCacheKey, historyImageCache);
+  watch(() => props.sessionId, () => historyImageCache.clear?.());
+  onBeforeUnmount(() => historyImageCache.dispose?.());
+}
 const historyState = props.historyState ?? new Map<string, unknown>();
 const transcriptHost = inject(TranscriptScrollKey, null);
 const transcriptList = props.windowHistory && transcriptHost !== null;
@@ -1233,7 +1250,7 @@ const historyList = computed<{ is: Component; key: string; props: Record<string,
   ? {
       is: TranscriptList,
       key: `v2:${props.sessionId ?? 'empty'}`,
-      props: { scope: props.sessionId ?? 'empty', state: historyState, items: props.turns, itemKey: historyTurnKey, estimate: historyTurnEstimate, kind: historyTurnKind, renderAll: props.renderAllHistory },
+      props: { scope: props.sessionId ?? 'empty', state: historyState, items: props.turns, itemKey: historyTurnKey, estimate: historyTurnEstimate, kind: historyTurnKind, renderAll: props.renderAllHistory, pinnedKey: props.pinnedRowKey },
     }
   : {
       is: BlockList,
@@ -1244,7 +1261,73 @@ const historyRef = ref<{ reveal: (key: string) => Promise<HTMLElement | null>; r
 async function revealTurn(id: string): Promise<HTMLElement | null> {
   return await historyRef.value?.reveal(id) ?? null;
 }
-defineExpose({ copyConversation, copyFinalSummary, revealTurn });
+function releaseTurn(): void {
+  historyRef.value?.release();
+}
+const resolveSwarmMembers = inject(ResolveSwarmMembersKey, undefined);
+const resolveAgentTaskId = inject(ResolveAgentTaskIdKey, undefined);
+const resolveAgentModel = inject(ResolveAgentModelKey, undefined);
+const resolveAgentTaskState = inject(ResolveAgentTaskStateKey, undefined);
+const modelDisplay = inject(ModelDisplayKey, undefined);
+const subagentEffort = inject(SubagentEffortKey, undefined);
+const compiledTurnSearch = createTurnSearchIndexCache();
+function historyRowState(turnId: string): Map<string, unknown> | undefined {
+  const scopeStates = historyState.get(`transcript:${props.sessionId ?? 'empty'}`) as
+    | Map<string, Map<string, unknown>>
+    | undefined;
+  return scopeStates?.get(turnId);
+}
+function buildTurnSearchContext(): TurnSearchContext {
+  return {
+    t: (key, params) => (params === undefined ? t(key) : t(key, params)),
+    locale: locale.value,
+    cwd: props.cwd,
+    inspector: props.inspector,
+    turnFolding: turnFolding.value,
+    activityRunFolding: activityRunFolding.value,
+    notifyUserEnabled: notifyUserEnabled.value,
+    showDebugContext: showDebugContext.value,
+    contextPrelude: !props.hasMoreMessages ? contextPrelude.value : null,
+    streamingTurnId: streamingTurnId.value,
+    latestNotifyToolCallId: latestNotifyId.value,
+    isMobile: isMobile.value,
+    turnFilesInteractive: props.turnFilesInteractive,
+    mediaLabels: mediaLabels.value,
+    pastedTextMeta,
+    userTextContent,
+    turnSnapshot,
+    editRefillAttachments,
+    fileAttachments,
+    rowState: historyRowState,
+    turnFileChanges: (turnId) => turnFileChangesById.value.get(turnId),
+    browserContexts: browserContextsMap.value,
+    cronContexts: cronContextsMap.value,
+    assistantRun: stableAssistantRun,
+    isAssistantRunEnd,
+    assistantRunHasOutput,
+    assistantRunFinalText,
+    forkEntryAvailable,
+    interruptedTurnId: props.interruptedTurnId,
+    isNextTurnSteered: (ti) => props.turns[ti + 1]?.steered === true,
+    steerReceiptText,
+    turnTimeLabel,
+    clampableUserTurns,
+    expandedUserTurns,
+    resolveSwarmMembers,
+    resolveAgentTaskId,
+    resolveAgentModel,
+    resolveAgentTaskState,
+    modelDisplay,
+    subagentEffort,
+  };
+}
+function searchTurnIndex(turn: ChatTurn, index: number): CompiledSearchSegments {
+  return compiledTurnSearch(turn, index, buildTurnSearchContext());
+}
+function searchTurnSignature(turn: ChatTurn, index: number): string | null {
+  return turnSearchCacheKey(turn, index, buildTurnSearchContext());
+}
+defineExpose({ copyConversation, copyFinalSummary, revealTurn, releaseTurn, searchTurnIndex, searchTurnSignature });
 
 function isAssistantRunEnd(index: number): boolean {
   const turn = props.turns[index];

@@ -25,6 +25,7 @@ import {
   isRainbowDancing,
   renderDanceFooterModel,
 } from '#/tui/easter-eggs/dance';
+import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme, type ColorToken } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
 import type { PointerLook } from '#/tui/theme/theme';
@@ -109,14 +110,26 @@ const GOAL_TIMER_INTERVAL_MS = 1_000;
 const TIP_ROTATE_INTERVAL_MS = 10_000;
 const TIP_SEPARATOR = ' | ';
 
-export function buildWeightedTips(tips: readonly ToolbarTip[]): readonly ToolbarTip[] {
-  const items = tips.map((t) => ({
-    tip: t,
-    weight: Math.max(1, Math.trunc(t.priority ?? 1)),
+const EXPAND_SHORTCUTS: Readonly<Record<ToolOutputExpandHint, LocalizedText>> = {
+  expand: { en: 'ctrl+o expand', zh: 'ctrl+o 展开' },
+  collapse: { en: 'ctrl+o collapse', zh: 'ctrl+o 收起' },
+};
+const GOAL_STATUS_LABELS: Readonly<Record<'active' | 'paused' | 'blocked', LocalizedText>> = {
+  active: { en: 'active', zh: '进行中' },
+  paused: { en: 'paused', zh: '已暂停' },
+  blocked: { en: 'blocked', zh: '已阻塞' },
+};
+
+export function buildWeightedTips<T extends { readonly text: unknown; readonly priority?: number }>(
+  tips: readonly T[],
+): readonly T[] {
+  const items = tips.map((tip) => ({
+    tip,
+    weight: Math.max(1, Math.trunc(tip.priority ?? 1)),
     current: 0,
   }));
   const total = items.reduce((sum, it) => sum + it.weight, 0);
-  const seq: ToolbarTip[] = [];
+  const seq: T[] = [];
   for (let n = 0; n < total; n++) {
     let best = items[0]!;
     for (const it of items) {
@@ -152,10 +165,11 @@ function tipsForIndex(
   if (n === 0) return { primary: '', pair: null };
   const offset = ((index % n) + n) % n;
   const current = rotation[offset]!;
-  if (n === 1 || current.solo) return { primary: current.text, pair: null };
+  const primary = t(current.text);
+  if (n === 1 || current.solo) return { primary, pair: null };
   const next = rotation[(offset + 1) % n]!;
-  if (next.solo || next.text === current.text) return { primary: current.text, pair: null };
-  return { primary: current.text, pair: current.text + TIP_SEPARATOR + next.text };
+  if (next.solo || next.text === current.text) return { primary, pair: null };
+  return { primary, pair: primary + TIP_SEPARATOR + t(next.text) };
 }
 
 function goalBadgeSegments(
@@ -174,11 +188,17 @@ function goalBadgeSegments(
         : 'textMuted';
   const turns =
     goal.budget.turnBudget !== null
-      ? `${goal.turnsUsed}/${goal.budget.turnBudget} turns`
-      : `${goal.turnsUsed} ${goal.turnsUsed === 1 ? 'turn' : 'turns'}`;
-  const label = `${goal.status} · ${formatBadgeElapsed(wallClockMs ?? goal.wallClockMs)} · ${turns}`;
+      ? t({
+          en: `${goal.turnsUsed}/${goal.budget.turnBudget} turns`,
+          zh: `${goal.turnsUsed}/${goal.budget.turnBudget} 轮`,
+        })
+      : t({
+          en: `${goal.turnsUsed} ${goal.turnsUsed === 1 ? 'turn' : 'turns'}`,
+          zh: `${goal.turnsUsed} 轮`,
+        });
+  const label = `${t(GOAL_STATUS_LABELS[goal.status])} · ${formatBadgeElapsed(wallClockMs ?? goal.wallClockMs)} · ${turns}`;
   return [
-    { kind: 'styled', text: '[goal ', color: 'textMuted' },
+    { kind: 'styled', text: t({ en: '[goal ', zh: '[目标 ' }), color: 'textMuted' },
     { kind: 'styled', text: '●', color: dotColor },
     { kind: 'styled', text: ` ${label}]`, color: 'textMuted' },
   ];
@@ -222,9 +242,15 @@ function shortenCwd(path: string, home: string | undefined): string {
 function formatContextStatus(usage: number, tokens?: number, maxTokens?: number): string {
   if (maxTokens !== undefined && maxTokens > 0 && tokens !== undefined) {
     const pct = String(usagePercent(tokens, maxTokens));
-    return `context: ${pct}% (${formatTokenCount(tokens)}/${formatTokenCount(maxTokens)})`;
+    return t({
+      en: `context: ${pct}% (${formatTokenCount(tokens)}/${formatTokenCount(maxTokens)})`,
+      zh: `上下文：${pct}%（${formatTokenCount(tokens)}/${formatTokenCount(maxTokens)}）`,
+    });
   }
-  return `context: ${String(usagePercentFromRatio(usage))}%`;
+  return t({
+    en: `context: ${String(usagePercentFromRatio(usage))}%`,
+    zh: `上下文：${String(usagePercentFromRatio(usage))}%`,
+  });
 }
 
 function worktreeCwdSegments(
@@ -233,7 +259,7 @@ function worktreeCwdSegments(
 ): FooterSegment[] {
   const subdir = relative(worktree.root, cwd);
   const segments: FooterSegment[] = [
-    { kind: 'styled', text: 'worktree', color: 'textDim', copy: cwd },
+    { kind: 'styled', text: t({ en: 'worktree', zh: '工作树' }), color: 'textDim', copy: cwd },
     { kind: 'plain', text: ' ', copy: cwd },
     { kind: 'styled', text: worktree.name, color: 'accent', copy: cwd },
   ];
@@ -246,7 +272,7 @@ function worktreeCwdSegments(
 
 function gitBadgeSegments(status: GitStatus): FooterSegment[] {
   const baseText = formatGitBadgeBase(
-    status.branch === '' ? { ...status, branch: 'detached' } : status,
+    status.branch === '' ? { ...status, branch: t({ en: 'detached', zh: '分离头指针' }) } : status,
   );
   const base: FooterSegment = {
     kind: 'styled',
@@ -898,7 +924,7 @@ export class FooterComponent implements Component, DomComponent {
 
   private expandShortcut(): string | null {
     const hint = this.expandHintProvider?.() ?? null;
-    return hint === null ? null : `ctrl+o ${hint}`;
+    return hint === null ? null : t(EXPAND_SHORTCUTS[hint]);
   }
 
   private buildRightSegments(tips: readonly string[], remaining: number): FooterSegment[] {
@@ -947,11 +973,11 @@ export class FooterComponent implements Component, DomComponent {
       if (modes.length > 0) modes.push({ kind: 'plain', text: ' ' });
       modes.push({ kind: 'styled', text, color, bold: true });
     };
-    if (state.permissionMode === 'auto') pushMode(PERMISSION_MODE_DISPLAY_NAMES.auto, 'warning');
-    if (state.permissionMode === 'yolo') pushMode(PERMISSION_MODE_DISPLAY_NAMES.yolo, 'warning');
-    if (state.planMode) pushMode('plan', 'primary');
-    if (state.swarmMode) pushMode('swarm', 'accent');
-    if (state.towerMode) pushMode('tower', 'accent');
+    if (state.permissionMode === 'auto') pushMode(t(PERMISSION_MODE_DISPLAY_NAMES.auto), 'warning');
+    if (state.permissionMode === 'yolo') pushMode(t(PERMISSION_MODE_DISPLAY_NAMES.yolo), 'warning');
+    if (state.planMode) pushMode(t({ en: 'plan', zh: '计划模式' }), 'primary');
+    if (state.swarmMode) pushMode(t({ en: 'swarm', zh: 'Swarm 模式' }), 'accent');
+    if (state.towerMode) pushMode(t({ en: 'tower', zh: 'Tower 模式' }), 'accent');
     if (modes.length > 0) slots['mode'] = [modes];
 
     const goalBadge = goalBadgeSegments(state.goal, this.goalWallClockMs(state.goal));
@@ -967,8 +993,8 @@ export class FooterComponent implements Component, DomComponent {
       const thinkingLabel =
         effort !== 'off'
           ? hasEfforts && effort !== 'on'
-            ? ` thinking: ${effort}`
-            : ' thinking'
+            ? t({ en: ` thinking: ${effort}`, zh: ` 思考：${effort}` })
+            : t({ en: ' thinking', zh: ' 思考' })
           : '';
       const modelLabel = `${model}${thinkingLabel}`;
       slots['model'] = [
@@ -981,15 +1007,19 @@ export class FooterComponent implements Component, DomComponent {
     const taskBadges: FooterSegment[][] = [];
     if (this.backgroundBashTaskCount > 0) {
       const noun = this.backgroundBashTaskCount === 1 ? 'task' : 'tasks';
-      taskBadges.push([
-        { kind: 'styled', text: `[${String(this.backgroundBashTaskCount)} ${noun} running]`, color: 'primary' },
-      ]);
+      const text = t({
+        en: `[${String(this.backgroundBashTaskCount)} ${noun} running]`,
+        zh: `[${String(this.backgroundBashTaskCount)} 个任务运行中]`,
+      });
+      taskBadges.push([{ kind: 'styled', text, color: 'primary' }]);
     }
     if (this.backgroundAgentCount > 0) {
       const noun = this.backgroundAgentCount === 1 ? 'agent' : 'agents';
-      taskBadges.push([
-        { kind: 'styled', text: `[${String(this.backgroundAgentCount)} ${noun} running]`, color: 'primary' },
-      ]);
+      const text = t({
+        en: `[${String(this.backgroundAgentCount)} ${noun} running]`,
+        zh: `[${String(this.backgroundAgentCount)} 个智能体运行中]`,
+      });
+      taskBadges.push([{ kind: 'styled', text, color: 'primary' }]);
     }
     slots['tasks'] = taskBadges;
 

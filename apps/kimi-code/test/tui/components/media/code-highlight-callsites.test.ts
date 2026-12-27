@@ -15,6 +15,7 @@ import {
   TranscriptRowComponent,
 } from '#/tui/components/messages/transcript-group';
 import { BtwPanelComponent } from '#/tui/components/panes/btw-panel';
+import { setLocale } from '#/tui/i18n';
 import { darkColors, lightColors } from '#/tui/theme/colors';
 import { createMarkdownTheme } from '#/tui/theme/pi-tui-theme';
 import { currentTheme } from '#/tui/theme/theme';
@@ -349,6 +350,29 @@ describe('TUI syntax highlighting callsites', () => {
 
     for (const spy of spies) {
       expect(spy).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('rebuilds ApprovalPreviewViewer diff separators when locale changes before invalidate', () => {
+    const unchanged = Array.from({ length: 12 }, (_, i) => `same_${String(i)}`);
+    const oldText = ['before_a', ...unchanged, 'before_b'].join('\n');
+    const newText = ['after_a', ...unchanged, 'after_b'].join('\n');
+    try {
+      setLocale('en');
+      const viewer = new ApprovalPreviewViewer(
+        {
+          block: { type: 'diff', path: 'src/demo.ts', old_text: oldText, new_text: newText },
+          onClose: () => {},
+        },
+        fakeTerminal(24, 100),
+      );
+      expect(viewer.render(100).join('\n')).toContain('unchanged lines');
+
+      setLocale('zh');
+      viewer.invalidate();
+      expect(viewer.render(100).join('\n')).toContain('行未改动');
+    } finally {
+      setLocale('en');
     }
   });
 });

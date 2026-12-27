@@ -460,6 +460,7 @@ export const VERBS = {
   connectPluginApp: { on: ['desktop', 'web'], absentBecause: PLUGIN_APPS_IN_THE_APP, checksInterface: true },
   addDir: { on: ['tui'], absentBecause: NO_ADD_DIR, checksInterface: false },
   setBrowserControl: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
+  setAgentDownloadLimit: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
   takeOverBrowser: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
   answerUpload: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
   expectPageDialog: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: true },
@@ -1032,6 +1033,7 @@ interface VerbSignatures {
   connectPluginApp(plugin: string, app: string): Promise<void>;
   addDir(path: string): Promise<void>;
   setBrowserControl(state: BrowserControl): Promise<void>;
+  setAgentDownloadLimit(limit: '100 MB' | '500 MB' | '1.0 GB' | '5.0 GB' | 'No limit'): Promise<void>;
   takeOverBrowser(): Promise<void>;
   answerUpload(choice: 'allow' | 'deny', file: string): Promise<void>;
   expectPageDialog(message: string, answerer: PageDialogAnswerer): Promise<void>;

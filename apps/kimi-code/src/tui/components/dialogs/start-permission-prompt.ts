@@ -2,7 +2,6 @@ import {
   Key,
   matchesKey,
   truncateToWidth,
-  visibleWidth,
   type Focusable,
   type TuiMouseEvent,
   type TuiMouseEventResult,
@@ -11,8 +10,11 @@ import { AnsiComponentElement, Box, TextBlock, themeColor, type Span } from '@mo
 
 import { DockSection, type DockLayout, type DockPart } from '#/tui/components/chrome/dock-section';
 import { SELECT_POINTER } from '#/tui/constant/symbols';
+import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
+import { PERMISSION_MODE_DISPLAY_NAMES } from '#/tui/utils/permission-mode';
 import { isSettlingClick } from '#/tui/utils/terminal-focus';
+import { wrapWords } from '#/tui/utils/text-width';
 
 import {
   blankRow,
@@ -47,9 +49,20 @@ export interface StartPermissionPromptOptions<
   readonly layout?: DockLayout;
 }
 
-const NAVIGATION_HINT = '↑↓ navigate · Enter select · Esc cancel';
-const SCROLL_HINT = ' · shift+↑/↓ scroll';
-const MODE_NAMES = /(\b(?:Always Ask|Ask When Needed|Never Ask)\b)/;
+export const switchToAskWhenNeededOption = (): StartPermissionOption<'yolo'> => ({
+  value: 'yolo',
+  label: t({ en: 'Switch to Ask When Needed and start', zh: '切换到「必要时询问」并开始' }),
+  description: t({
+    en: 'Tools are approved automatically. Kimi Code may still ask you questions.',
+    zh: '工具自动批准，但 Kimi Code 仍可能向你提问。',
+  }),
+});
+
+const NAVIGATION_HINT: LocalizedText = {
+  en: '↑↓ navigate · Enter select · Esc cancel',
+  zh: '↑↓ 移动 · Enter 确认 · Esc 取消',
+};
+const SCROLL_HINT: LocalizedText = { en: ' · shift+↑/↓ scroll', zh: ' · shift+↑/↓ 滚动' };
 
 interface OptionElements {
   readonly row: TextBlock;
@@ -123,7 +136,7 @@ export class StartPermissionPromptComponent<
           currentTheme.boldFg('primary', ` ${this.opts.title}`),
         ];
         if (this.layout === undefined) {
-          lines.push(currentTheme.fg('textMuted', ` ${NAVIGATION_HINT}`));
+          lines.push(currentTheme.fg('textMuted', ` ${t(NAVIGATION_HINT)}`));
         }
         lines.push('');
         return lines.map((line) => truncateToWidth(line, width));
@@ -132,7 +145,7 @@ export class StartPermissionPromptComponent<
         const lines: string[] = [];
         const textWidth = Math.max(20, width - 2);
         for (const paragraph of this.opts.noticeLines) {
-          for (const line of wrapPlain(paragraph, textWidth)) {
+          for (const line of wrapWords(paragraph, textWidth)) {
             lines.push(` ${styleModeNames(line, 'textMuted')}`);
           }
           lines.push('');
@@ -164,7 +177,7 @@ export class StartPermissionPromptComponent<
           : line,
       );
       if (!docked) {
-        for (const line of wrapPlain(option.description, Math.max(20, width - 4))) {
+        for (const line of wrapWords(option.description, Math.max(20, width - 4))) {
           lines.push(`    ${styleModeNames(line, 'textMuted')}`);
         }
         lines.push('');
@@ -187,7 +200,9 @@ export class StartPermissionPromptComponent<
   }
 
   private descriptionArea(width: number, shown: number): string[] {
-    const descriptions = this.opts.options.map((option) => wrapPlain(option.description, Math.max(20, width)));
+    const descriptions = this.opts.options.map((option) =>
+      wrapWords(option.description, Math.max(20, width)),
+    );
     const areaHeight = Math.min(3, Math.max(0, ...descriptions.map((rows) => rows.length)));
     const rows = descriptions[shown] ?? [];
     return Array.from({ length: areaHeight }, (_, row) => {
@@ -215,12 +230,11 @@ export class StartPermissionPromptComponent<
     Object.assign(body.style, { paddingLeft: 1, paddingRight: 1 });
     for (const paragraph of this.opts.noticeLines) {
       const block = new TextBlock('');
-      for (const part of paragraph.split(MODE_NAMES)) {
-        if (part.length === 0) continue;
+      for (const { text, modeName } of splitModeNames(paragraph)) {
         block.append(
-          isModeName(part)
-            ? span(part, { color: themeColor('textStrong'), bold: true })
-            : span(part, { color: themeColor('textMuted') }),
+          modeName
+            ? span(text, { color: themeColor('textStrong'), bold: true })
+            : span(text, { color: themeColor('textMuted') }),
         );
       }
       body.append(block, blankRow());
@@ -299,15 +313,15 @@ export class StartPermissionPromptComponent<
 }
 
 function footHint(bodyOverflows: boolean): string {
-  return bodyOverflows ? `${NAVIGATION_HINT}${SCROLL_HINT}` : NAVIGATION_HINT;
+  return bodyOverflows ? `${t(NAVIGATION_HINT)}${t(SCROLL_HINT)}` : t(NAVIGATION_HINT);
 }
 
 function optionElements(label: string): OptionElements {
   const pointer = pointerSpan();
-  const words = label
-    .split(MODE_NAMES)
-    .filter((text) => text.length > 0)
-    .map((text) => ({ span: span(text, {}), modeName: isModeName(text) }));
+  const words = splitModeNames(label).map(({ text, modeName }) => ({
+    span: span(text, {}),
+    modeName,
+  }));
   const row = singleLine('');
   row.append(pointer, ...words.map((word) => word.span));
   return { row, pointer, words };
@@ -318,33 +332,18 @@ function styleLabel(label: string, selected: boolean): string {
   return styleModeNames(label, 'text');
 }
 
-function styleModeNames(text: string, baseToken: 'text' | 'textMuted'): string {
-  return text
-    .split(MODE_NAMES)
-    .map((part) => {
-      if (isModeName(part)) return currentTheme.boldFg('textStrong', part);
-      return currentTheme.fg(baseToken, part);
-    })
+function styleModeNames(line: string, baseToken: 'text' | 'textMuted'): string {
+  return splitModeNames(line)
+    .map(({ text, modeName }) =>
+      modeName ? currentTheme.boldFg('textStrong', text) : currentTheme.fg(baseToken, text),
+    )
     .join('');
 }
 
-function isModeName(text: string): boolean {
-  return text === 'Always Ask' || text === 'Ask When Needed' || text === 'Never Ask';
-}
-
-function wrapPlain(text: string, width: number): string[] {
-  const words = text.split(/\s+/).filter((word) => word.length > 0);
-  const lines: string[] = [];
-  let current = '';
-  for (const word of words) {
-    const candidate = current.length === 0 ? word : `${current} ${word}`;
-    if (visibleWidth(candidate) <= width) {
-      current = candidate;
-      continue;
-    }
-    if (current.length > 0) lines.push(current);
-    current = visibleWidth(word) <= width ? word : truncateToWidth(word, width, '…');
-  }
-  if (current.length > 0) lines.push(current);
-  return lines.length > 0 ? lines : [''];
+function splitModeNames(line: string): { readonly text: string; readonly modeName: boolean }[] {
+  const names = Object.values(PERMISSION_MODE_DISPLAY_NAMES).map((name) => t(name));
+  return line
+    .split(new RegExp(`(${names.join('|')})`))
+    .filter((text) => text.length > 0)
+    .map((text) => ({ text, modeName: names.includes(text) }));
 }

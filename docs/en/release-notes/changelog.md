@@ -6,6 +6,12 @@ outline: 2
 
 This page documents the changes in each Kimi Code CLI release.
 
+## 2.11.1 (2026-12-27)
+
+### Polish
+
+- Optimize prompts
+
 ## 2.11.0 (2026-12-23)
 
 ### Polish

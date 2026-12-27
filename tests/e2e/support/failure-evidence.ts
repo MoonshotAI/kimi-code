@@ -43,6 +43,7 @@ function binding(record: RunRecord): RecordStep | undefined {
 const checks: Record<CheckSource, string> = {
   model: '模型对账', service: '服务替身对账', network: '网络守卫', image: '粘贴图片核对',
   workspace: '工作区变化', cache: '缓存对账', process: '进程退出检查',
+  'web-page': 'Web 页面检查失败，服务退出码 0',
 };
 
 function callSignal(record: RunRecord, step: RecordStep): string | undefined {

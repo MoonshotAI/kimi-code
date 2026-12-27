@@ -1,11 +1,34 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import type { ThemedToken } from 'shiki';
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch, nextTick } from 'vue';
 import { useIsDark } from '../core/composables';
 import { codeLanguageFromPath, logWarn } from '../core/lib';
 import { splitLines } from '../core/client';
 import type { DiffFullTexts } from '../core/client';
 import type { DiffViewLine } from '../core/client/types';
+import { registerSelectionTextExtractor } from '../client/lib/quoteSelection';
+import {
+  highlightBlocks,
+  type HighlightBlockInput,
+  type HighlightJobHandle,
+  type HighlightToken,
+  type ShikiTheme,
+} from './lib/shikiHighlighter';
+import {
+  addPinnedSelectionRows,
+  buildFullWindow,
+  buildVirtualWindow,
+  computeHysteresisViewport,
+  hasDisplayNoneAncestor,
+  useFontScale,
+  useSelectionPinning,
+  type HysteresisViewport,
+  type VirtualWindowResult,
+} from './lib/virtualWindow';
+
+const HL_VIRTUALIZE_MIN_ROWS = 120;
+const HL_OVERSCAN_PX = 800;
+const HL_REFILL_MARGIN_PX = 360;
+const HL_DEFAULT_ROW_HEIGHT = 20;
 
 const props = withDefaults(
   defineProps<{
@@ -18,8 +41,22 @@ const props = withDefaults(
     lineClass?: (lineNo: number) => Record<string, boolean> | undefined;
     wrap?: boolean;
     boldWords?: readonly string[];
+    targetLine?: number;
+    virtualize?: boolean;
   }>(),
-  { code: undefined, lines: undefined, path: undefined, lineNumbers: false, framed: true, fullTexts: null, lineClass: undefined, wrap: false },
+  {
+    code: undefined,
+    lines: undefined,
+    path: undefined,
+    lineNumbers: false,
+    framed: true,
+    fullTexts: null,
+    lineClass: undefined,
+    wrap: false,
+    boldWords: undefined,
+    targetLine: undefined,
+    virtualize: false,
+  },
 );
 
 const isDark = useIsDark();
@@ -31,62 +68,125 @@ const showNewGutter = computed(() => (props.lines ?? []).some((l) => l.newNo !==
 const plainGutter = computed(() => (Array.isArray(props.lineNumbers) ? props.lineNumbers : null));
 
 const plainRows = computed(() => (Array.isArray(props.code) ? props.code : splitLines(props.code ?? '')));
+const totalRows = computed(() => (isDiff.value ? (props.lines?.length ?? 0) : plainRows.value.length));
 
-const diffTexts = computed(() => {
+const diffLineLists = computed<{ before: string[]; after: string[] } | null>(() => {
   const lines = props.lines;
   if (!lines) return null;
-  if (props.fullTexts) return props.fullTexts;
-  return {
-    before: lines.filter((l) => l.oldNo !== undefined).map((l) => l.text).join('\n'),
-    after: lines.filter((l) => l.newNo !== undefined).map((l) => l.text).join('\n'),
-  };
+  if (props.fullTexts) {
+    return {
+      before: props.fullTexts.before ? props.fullTexts.before.split('\n') : [],
+      after: props.fullTexts.after ? props.fullTexts.after.split('\n') : [],
+    };
+  }
+  const before: string[] = [];
+  const after: string[] = [];
+  for (const l of lines) {
+    if (l.oldNo !== undefined) before.push(l.text);
+    if (l.newNo !== undefined) after.push(l.text);
+  }
+  return { before, after };
 });
 
-const plainTokens = ref<ThemedToken[][] | null>(null);
-const beforeTokens = ref<ThemedToken[][] | null>(null);
-const afterTokens = ref<ThemedToken[][] | null>(null);
+// Plain non-reactive token storage + single shallowRef version counter to avoid deep Vue proxies.
+let plainTokenRows: Array<readonly HighlightToken[] | undefined> = [];
+let beforeTokenRows: Array<readonly HighlightToken[] | undefined> = [];
+let afterTokenRows: Array<readonly HighlightToken[] | undefined> = [];
+const tokenVersion = shallowRef(0);
 
 function clearTokens(): void {
-  plainTokens.value = null;
-  beforeTokens.value = null;
-  afterTokens.value = null;
+  const had = plainTokenRows.length > 0 || beforeTokenRows.length > 0 || afterTokenRows.length > 0;
+  plainTokenRows = [];
+  beforeTokenRows = [];
+  afterTokenRows = [];
+  if (had) tokenVersion.value++;
 }
 
 const HIGHLIGHT_INTERVAL_MS = 200;
 let throttleTimer: ReturnType<typeof setTimeout> | null = null;
 let lastHighlightAt = 0;
-
+let activeJob: HighlightJobHandle | null = null;
+let highlightComplete = false;
 let ticket = 0;
-async function highlight(): Promise<void> {
-  const mine = ++ticket;
+
+function cancelHighlight(): void {
+  ticket++;
+  if (throttleTimer !== null) {
+    clearTimeout(throttleTimer);
+    throttleTimer = null;
+  }
+  if (activeJob !== null) {
+    activeJob.cancel();
+    activeJob = null;
+  }
+}
+
+function highlight(): void {
+  cancelHighlight();
+  const mine = ticket;
   lastHighlightAt = Date.now();
+  highlightComplete = false;
   const lang = language.value;
   const path = props.path;
   if (!lang) {
-    if (mine === ticket) clearTokens();
+    clearTokens();
+    highlightComplete = true;
     return;
   }
-  try {
-    const { codeToTokens } = await import('shiki');
-    const theme = isDark.value ? 'github-dark' : 'github-light';
-    const texts = diffTexts.value;
-    if (texts) {
-      const [before, after] = await Promise.all([
-        texts.before ? codeToTokens(texts.before, { lang, theme }) : Promise.resolve(null),
-        texts.after ? codeToTokens(texts.after, { lang, theme }) : Promise.resolve(null),
-      ]);
-      if (mine !== ticket) return;
-      beforeTokens.value = before?.tokens ?? null;
-      afterTokens.value = after?.tokens ?? null;
-    } else {
-      const result = plainRows.value.length > 0 ? await codeToTokens(plainRows.value.join('\n'), { lang, theme }) : null;
-      if (mine !== ticket) return;
-      plainTokens.value = result?.tokens ?? null;
-    }
-  } catch (error) {
-    if (mine === ticket) clearTokens();
-    logWarn('code highlight failed', { lang, path, error });
+
+  const theme: ShikiTheme = isDark.value ? 'github-dark' : 'github-light';
+  const blocks: HighlightBlockInput[] = [];
+  const lists = diffLineLists.value;
+  if (lists) {
+    if (lists.after.length > 0) blocks.push({ key: 'after', lines: lists.after });
+    if (lists.before.length > 0) blocks.push({ key: 'before', lines: lists.before });
+  } else if (plainRows.value.length > 0) {
+    blocks.push({ key: 'plain', lines: plainRows.value });
   }
+
+  if (blocks.length === 0) {
+    clearTokens();
+    highlightComplete = true;
+    return;
+  }
+
+  const nextPlain: Array<readonly HighlightToken[] | undefined> = [];
+  const nextBefore: Array<readonly HighlightToken[] | undefined> = [];
+  const nextAfter: Array<readonly HighlightToken[] | undefined> = [];
+  const mergeAdjacent = !props.boldWords || props.boldWords.length === 0;
+
+  activeJob = highlightBlocks({
+    lang,
+    theme,
+    blocks,
+    priority: 2,
+    mergeAdjacent,
+    onChunk: (key, startLine, chunkTokens) => {
+      if (mine !== ticket) return;
+      if (key === 'plain') {
+        for (let i = 0; i < chunkTokens.length; i++) nextPlain[startLine + i] = chunkTokens[i];
+        plainTokenRows = nextPlain;
+      } else if (key === 'before') {
+        for (let i = 0; i < chunkTokens.length; i++) nextBefore[startLine + i] = chunkTokens[i];
+        beforeTokenRows = nextBefore;
+      } else {
+        for (let i = 0; i < chunkTokens.length; i++) nextAfter[startLine + i] = chunkTokens[i];
+        afterTokenRows = nextAfter;
+      }
+      tokenVersion.value++;
+    },
+    onDone: () => {
+      if (mine !== ticket) return;
+      activeJob = null;
+      highlightComplete = true;
+    },
+    onError: (error) => {
+      if (mine !== ticket) return;
+      activeJob = null;
+      clearTokens();
+      logWarn('code highlight failed', { lang, path, error });
+    },
+  });
 }
 
 function scheduleHighlight(): void {
@@ -94,26 +194,37 @@ function scheduleHighlight(): void {
   const wait = Math.max(0, HIGHLIGHT_INTERVAL_MS - (Date.now() - lastHighlightAt));
   throttleTimer = setTimeout(() => {
     throttleTimer = null;
-    void highlight();
+    highlight();
   }, wait);
 }
 
-const plainText = computed(() => plainRows.value.join('\n'));
-const diffBefore = computed(() => diffTexts.value?.before ?? null);
-const diffAfter = computed(() => diffTexts.value?.after ?? null);
-
-watch([plainText, diffBefore, diffAfter], scheduleHighlight);
-watch([language, isDark, () => props.fullTexts], () => {
-  ticket++;
+watch(
+  () => [props.code, props.lines] as const,
+  () => {
+    if (activeJob !== null) {
+      ticket++;
+      activeJob.cancel();
+      activeJob = null;
+    }
+    clearTokens();
+    scheduleHighlight();
+  },
+);
+watch([() => props.path, language, isDark, () => props.fullTexts, () => props.boldWords], () => {
+  cancelHighlight();
   clearTokens();
-  scheduleHighlight();
+  highlight();
 });
 
 onMounted(highlight);
-onUnmounted(() => {
-  ticket++;
-  if (throttleTimer !== null) clearTimeout(throttleTimer);
-  throttleTimer = null;
+onDeactivated(() => {
+  if (!highlightComplete) cancelHighlight();
+});
+onActivated(() => {
+  if (!highlightComplete && activeJob === null && throttleTimer === null) highlight();
+});
+onBeforeUnmount(() => {
+  cancelHighlight();
 });
 
 const gutterCh = computed(() => {
@@ -128,17 +239,6 @@ const gutterCh = computed(() => {
   }
   return Math.max(4, String(maxNo).length);
 });
-
-function rowTokens(line: DiffViewLine): ThemedToken[] | null {
-  if (line.type === 'del') {
-    if (line.oldNo === undefined) return null;
-    const row = props.fullTexts ? line.oldNo - 1 : oldTokenRow.value.get(line.oldNo);
-    return row === undefined ? null : (beforeTokens.value?.[row] ?? null);
-  }
-  if (line.newNo === undefined) return null;
-  const row = props.fullTexts ? line.newNo - 1 : newTokenRow.value.get(line.newNo);
-  return row === undefined ? null : (afterTokens.value?.[row] ?? null);
-}
 
 const oldTokenRow = computed(() => {
   const map = new Map<number, number>();
@@ -157,19 +257,357 @@ const newTokenRow = computed(() => {
   return map;
 });
 
-function tokenStyle(token: ThemedToken): Record<string, string> {
-  const style: Record<string, string> = {};
-  if (token.color) style.color = token.color;
-  const fontStyle = token.fontStyle ?? 0;
-  if (fontStyle & 1) style.fontStyle = 'italic';
-  if (fontStyle & 2 || props.boldWords?.includes(token.content.trim())) {
-    style.fontWeight = 'var(--weight-semibold)';
+function plainTokensAt(index: number): readonly HighlightToken[] | null {
+  void tokenVersion.value;
+  return plainTokenRows[index] ?? null;
+}
+
+function rowTokens(line: DiffViewLine): readonly HighlightToken[] | null {
+  void tokenVersion.value;
+  if (line.type === 'del') {
+    if (line.oldNo === undefined) return null;
+    const row = props.fullTexts ? line.oldNo - 1 : oldTokenRow.value.get(line.oldNo);
+    return row === undefined ? null : (beforeTokenRows[row] ?? null);
   }
+  if (line.newNo === undefined) return null;
+  const row = props.fullTexts ? line.newNo - 1 : newTokenRow.value.get(line.newNo);
+  return row === undefined ? null : (afterTokenRows[row] ?? null);
+}
+
+const styleCache = new Map<string, Readonly<Record<string, string>>>();
+function tokenStyle(token: HighlightToken): Readonly<Record<string, string>> | null {
+  const color = token.color ?? '';
+  const fontStyle = token.fontStyle ?? 0;
+  const isBold = Boolean((fontStyle & 2) || props.boldWords?.includes(token.content.trim()));
+  if (color === '' && fontStyle === 0 && !isBold) return null;
+  const key = `${color}|${fontStyle}|${isBold ? 1 : 0}`;
+  const cached = styleCache.get(key);
+  if (cached !== undefined) return cached;
+  const style: Record<string, string> = {};
+  if (color !== '') style.color = color;
+  if (fontStyle & 1) style.fontStyle = 'italic';
+  if (isBold) style.fontWeight = 'var(--weight-semibold)';
   if (fontStyle & 4) style.textDecoration = 'underline';
+  Object.freeze(style);
+  styleCache.set(key, style);
   return style;
 }
 
+// Virtualization
 const rootRef = ref<HTMLElement | null>(null);
+const viewport = shallowRef<HysteresisViewport | null>(null);
+const hasLaidOutViewport = shallowRef(false);
+const hiddenVirtualized = shallowRef(false);
+const rowHeight = shallowRef(HL_DEFAULT_ROW_HEIGHT);
+const charsPerLine = shallowRef(80);
+const measuredWrapHeights = new Map<number, number>();
+const wrapVersion = shallowRef(0);
+const fontScale = useFontScale();
+let lastWrapWidth = 0;
+let fixedRowHeightMeasured = false;
+let scroller: HTMLElement | null = null;
+let resizeObserver: ResizeObserver | null = null;
+let unregisterSelectionExtractor: (() => void) | null = null;
+
+function findScrollContainer(root: HTMLElement): HTMLElement | null {
+  if (props.framed) return root;
+  let el = root.parentElement;
+  while (el) {
+    const overflowY = getComputedStyle(el).overflowY;
+    if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') return el;
+    el = el.parentElement;
+  }
+  return root.parentElement;
+}
+
+function estimatedTotalHeight(): number {
+  const offsets = wrapOffsets.value;
+  if (offsets) return offsets[totalRows.value] ?? 0;
+  return totalRows.value * rowHeight.value;
+}
+
+function measureViewport(force = false): void {
+  if (!props.virtualize || totalRows.value <= HL_VIRTUALIZE_MIN_ROWS) {
+    if (viewport.value !== null) viewport.value = null;
+    hiddenVirtualized.value = false;
+    return;
+  }
+  const root = rootRef.value;
+  if (!root || !scroller) return;
+  const height = scroller.clientHeight;
+  if (height <= 0) {
+    if (hasLaidOutViewport.value) return;
+    if (hasDisplayNoneAncestor(scroller)) {
+      hiddenVirtualized.value = true;
+      if (viewport.value !== null) viewport.value = null;
+    }
+    return;
+  }
+  hasLaidOutViewport.value = true;
+  hiddenVirtualized.value = false;
+  const top = scroller === root
+    ? root.scrollTop
+    : scroller.getBoundingClientRect().top - root.getBoundingClientRect().top;
+  const next = computeHysteresisViewport(
+    viewport.value,
+    top,
+    height,
+    estimatedTotalHeight(),
+    HL_OVERSCAN_PX,
+    HL_REFILL_MARGIN_PX,
+    force,
+  );
+  if (next !== viewport.value) viewport.value = next;
+}
+
+function onScrollerScroll(): void {
+  measureViewport(false);
+}
+
+function unbindScroller(): void {
+  scroller?.removeEventListener('scroll', onScrollerScroll);
+  resizeObserver?.disconnect();
+  resizeObserver = null;
+  scroller = null;
+}
+
+function bindScroller(): void {
+  unbindScroller();
+  const root = rootRef.value;
+  if (!root) return;
+  scroller = findScrollContainer(root);
+  if (!scroller) return;
+  scroller.addEventListener('scroll', onScrollerScroll, { passive: true });
+  if (typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(() => {
+      measureViewport(false);
+      if (props.wrap || !fixedRowHeightMeasured) measureMountedRows();
+    });
+    resizeObserver.observe(scroller);
+    if (scroller !== root) resizeObserver.observe(root);
+  }
+  measureViewport(true);
+}
+
+onMounted(() => {
+  if (!scroller) bindScroller();
+  if (rootRef.value) {
+    unregisterSelectionExtractor = registerSelectionTextExtractor(rootRef.value, (range) => {
+      if (!virtualEnabled.value) return null;
+      return extractSelectionFromRange(range)?.plain ?? null;
+    });
+  }
+  void document.fonts?.ready.then(() => {
+    fixedRowHeightMeasured = false;
+    measureMountedRows();
+  });
+});
+watch(() => [props.framed, props.virtualize] as const, () => void nextTick(bindScroller));
+onBeforeUnmount(() => {
+  unregisterSelectionExtractor?.();
+  unregisterSelectionExtractor = null;
+  unbindScroller();
+});
+
+const virtualEnabled = computed(
+  () => props.virtualize && totalRows.value > HL_VIRTUALIZE_MIN_ROWS && ((viewport.value?.height ?? 0) > 0 || hiddenVirtualized.value),
+);
+
+const selectionSpan = useSelectionPinning(rootRef, virtualEnabled);
+
+function rawRowText(index: number): string {
+  return isDiff.value ? (props.lines?.[index]?.text ?? '') : (plainRows.value[index] ?? '');
+}
+
+const wrapOffsets = computed<number[] | null>(() => {
+  if (!virtualEnabled.value || !props.wrap) return null;
+  void wrapVersion.value;
+  const count = totalRows.value;
+  const base = rowHeight.value;
+  const cpl = Math.max(16, charsPerLine.value);
+  const offsets: number[] = [0];
+  for (let i = 0; i < count; i++) {
+    const known = measuredWrapHeights.get(i);
+    const h = known !== undefined ? known : Math.max(1, Math.ceil(rawRowText(i).length / cpl)) * base;
+    offsets.push(offsets[i]! + h);
+  }
+  return offsets;
+});
+
+const pinnedRowIndex = computed<number | null>(() => {
+  if (isDiff.value || props.targetLine === undefined) return null;
+  const gutter = plainGutter.value;
+  if (gutter) {
+    const idx = gutter.indexOf(props.targetLine);
+    return idx >= 0 ? idx : null;
+  }
+  const idx = props.targetLine - 1;
+  return idx >= 0 && idx < plainRows.value.length ? idx : null;
+});
+
+const rootStyle = computed<Readonly<Record<string, string>>>(() => ({ '--gutter-ch': `${gutterCh.value}ch` }));
+
+const displayWindow = computed<VirtualWindowResult>(() => {
+  const count = totalRows.value;
+  if (!virtualEnabled.value) return buildFullWindow(count, rowHeight.value);
+  const pinned = new Set<number>();
+  if (pinnedRowIndex.value !== null) pinned.add(pinnedRowIndex.value);
+  addPinnedSelectionRows(pinned, selectionSpan.value, count);
+  return buildVirtualWindow(count, rowHeight.value, wrapOffsets.value, viewport.value, pinned);
+});
+
+const maxLineChars = computed(() => {
+  if (!virtualEnabled.value || props.wrap) return 0;
+  let max = 0;
+  if (isDiff.value) {
+    for (const line of props.lines ?? []) if (line.text.length > max) max = line.text.length;
+  } else {
+    for (const row of plainRows.value) if (row.length > max) max = row.length;
+  }
+  return max;
+});
+
+const hwidthStyle = computed(() =>
+  maxLineChars.value > 0
+    ? { width: `calc(${maxLineChars.value}ch + var(--gutter-ch, 4ch) + 40px)` }
+    : undefined,
+);
+
+function measureMountedRows(): void {
+  const root = rootRef.value;
+  if (!root || !virtualEnabled.value) return;
+  if (!props.wrap) {
+    if (fixedRowHeightMeasured) return;
+    const first = root.querySelector<HTMLElement>('.hl-row');
+    const h = first?.getBoundingClientRect().height ?? 0;
+    if (h > 0) {
+      fixedRowHeightMeasured = true;
+      if (Math.abs(h - rowHeight.value) > 0.5) {
+        rowHeight.value = h;
+      }
+    }
+    return;
+  }
+  const width = root.clientWidth;
+  if (width > 0 && Math.abs(width - lastWrapWidth) > 4) {
+    lastWrapWidth = width;
+    measuredWrapHeights.clear();
+    charsPerLine.value = Math.max(16, Math.floor(Math.max(120, width - 80) / 7.5));
+    wrapVersion.value++;
+  }
+  let changed = false;
+  for (const row of root.querySelectorAll<HTMLElement>('.hl-row[data-row-index]')) {
+    const idx = Number(row.dataset.rowIndex);
+    const h = row.getBoundingClientRect().height;
+    if (!Number.isFinite(idx) || h <= 0) continue;
+    const prev = measuredWrapHeights.get(idx);
+    if (prev === undefined || Math.abs(prev - h) > 0.5) {
+      measuredWrapHeights.set(idx, h);
+      changed = true;
+    }
+  }
+  if (changed) wrapVersion.value++;
+}
+
+watch(fontScale, () => {
+  fixedRowHeightMeasured = false;
+  measuredWrapHeights.clear();
+  wrapVersion.value++;
+  void nextTick(() => {
+    measureMountedRows();
+    measureViewport(true);
+  });
+});
+
+watch(
+  () => [props.code, props.lines, props.wrap] as const,
+  (_next, prev) => {
+    if (prev === undefined || prev[2] !== props.wrap) fixedRowHeightMeasured = false;
+    measuredWrapHeights.clear();
+    wrapVersion.value++;
+    void nextTick(() => {
+      measureViewport(true);
+      if (props.wrap || !fixedRowHeightMeasured) measureMountedRows();
+    });
+  },
+);
+
+watch(
+  () => [displayWindow.value.entries.length, displayWindow.value.entries[0]?.index ?? -1] as const,
+  () => {
+    if (virtualEnabled.value && (props.wrap || !fixedRowHeightMeasured)) measureMountedRows();
+  },
+  { flush: 'post' },
+);
+
+function alignTargetRow(clamped: number, align: 'center' | 'start'): boolean {
+  const root = rootRef.value;
+  if (!root || !scroller) return false;
+  const target = root.querySelector<HTMLElement>(`.hl-row[data-row-index="${clamped}"]`);
+  if (!target) return false;
+  const bodyRect = scroller.getBoundingClientRect();
+  const elRect = target.getBoundingClientRect();
+  const relTop = elRect.top - bodyRect.top + scroller.scrollTop;
+  scroller.scrollTop = Math.max(
+    0,
+    align === 'center' ? relTop - scroller.clientHeight / 2 + elRect.height / 2 : relTop,
+  );
+  return true;
+}
+
+function computeEstimatedScrollTop(clamped: number, align: 'center' | 'start'): number {
+  const root = rootRef.value!;
+  const container = scroller!;
+  const offsets = wrapOffsets.value;
+  const estTop = offsets ? offsets[clamped]! : clamped * rowHeight.value;
+  const estHeight = offsets ? (offsets[clamped + 1]! - offsets[clamped]!) : rowHeight.value;
+  const rootOffset = container === root
+    ? 0
+    : root.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
+  const desired = align === 'center'
+    ? rootOffset + estTop - container.clientHeight / 2 + estHeight / 2
+    : rootOffset + estTop;
+  return Math.max(0, desired);
+}
+
+function scrollToRow(index: number, align: 'center' | 'start' = 'center'): void {
+  const root = rootRef.value;
+  if (!root || totalRows.value === 0) return;
+  if (!scroller) bindScroller();
+  if (!scroller) return;
+  const clamped = Math.max(0, Math.min(totalRows.value - 1, index));
+  if (!virtualEnabled.value) {
+    alignTargetRow(clamped, align);
+    return;
+  }
+  measureMountedRows();
+  scroller.scrollTop = computeEstimatedScrollTop(clamped, align);
+  measureViewport(true);
+  void nextTick(() => {
+    measureMountedRows();
+    if (!alignTargetRow(clamped, align) && scroller) {
+      scroller.scrollTop = computeEstimatedScrollTop(clamped, align);
+      measureViewport(true);
+      void nextTick(() => {
+        measureMountedRows();
+        alignTargetRow(clamped, align);
+        measureViewport(true);
+      });
+      return;
+    }
+    measureViewport(true);
+  });
+}
+
+function scrollToLine(lineNo: number, align: 'center' | 'start' = 'center'): void {
+  if (isDiff.value) return;
+  const gutter = plainGutter.value;
+  const index = gutter ? gutter.indexOf(lineNo) : lineNo - 1;
+  if (index < 0 || index >= plainRows.value.length) return;
+  scrollToRow(index, align);
+}
+
+defineExpose({ scrollToRow, scrollToLine });
 
 function comparePoints(aNode: Node, aOffset: number, bNode: Node, bOffset: number): -1 | 0 | 1 {
   if (aNode === bNode) return aOffset < bOffset ? -1 : aOffset > bOffset ? 1 : 0;
@@ -202,13 +640,16 @@ const lineEols = computed<string[] | null>(() => {
   return eols;
 });
 
-function onCopy(event: ClipboardEvent): void {
-  const sel = window.getSelection();
+function fullSourceText(): string {
+  if (isDiff.value) return (props.lines ?? []).map((line) => line.text).join('\n');
+  if (typeof props.code === 'string') return props.code;
+  return plainRows.value.join('\n');
+}
+
+function extractSelectionFromRange(range: Range): { plain: string; selected: Range; hasVirtualGap: boolean } | null {
   const root = rootRef.value;
-  const clip = event.clipboardData;
-  if (!sel || sel.isCollapsed || sel.rangeCount === 0 || !root || !clip) return;
+  if (!root) return null;
   const doc = root.ownerDocument;
-  const range = sel.getRangeAt(0);
   const full = doc.createRange();
   full.selectNodeContents(root);
   const before = doc.createRange();
@@ -221,25 +662,35 @@ function onCopy(event: ClipboardEvent): void {
     after.setStart(full.endContainer, full.endOffset);
     after.setEnd(range.endContainer, range.endOffset);
   }
-  if (before.toString().trim().length > 0 || after.toString().trim().length > 0) return;
+  if (before.toString().trim().length > 0 || after.toString().trim().length > 0) return null;
 
   const selected = range.cloneRange();
   if (comparePoints(selected.startContainer, selected.startOffset, full.startContainer, full.startOffset) < 0) selected.setStart(full.startContainer, full.startOffset);
   if (comparePoints(selected.endContainer, selected.endOffset, full.endContainer, full.endOffset) > 0) selected.setEnd(full.endContainer, full.endOffset);
 
-  const parts: string[] = [];
-  const partEols: string[] = [];
-  const textEls = root.querySelectorAll('.hl-row .hl-text');
+  if (
+    virtualEnabled.value &&
+    comparePoints(selected.startContainer, selected.startOffset, full.startContainer, full.startOffset) <= 0 &&
+    comparePoints(selected.endContainer, selected.endOffset, full.endContainer, full.endOffset) >= 0
+  ) {
+    return { plain: fullSourceText(), selected, hasVirtualGap: true };
+  }
+
+  const matched = new Map<number, string>();
+  let firstIdx = Number.POSITIVE_INFINITY;
+  let lastIdx = -1;
   const eols = lineEols.value;
   let startClamped = false;
   let endClamped = false;
-  let rowIndex = -1;
-  for (const row of root.querySelectorAll('.hl-row')) {
-    rowIndex++;
+  let fallbackIndex = -1;
+  for (const row of root.querySelectorAll<HTMLElement>('.hl-row')) {
+    fallbackIndex++;
+    const rawIdx = row.dataset.rowIndex;
+    const rowIndex = rawIdx !== undefined ? Number(rawIdx) : fallbackIndex;
     const textEl = row.querySelector('.hl-text');
     if (!textEl) continue;
     if (comparePoints(selected.endContainer, selected.endOffset, textEl, 0) <= 0) {
-      if (parts.length > 0) break;
+      if (matched.size > 0) break;
       continue;
     }
     if (comparePoints(selected.startContainer, selected.startOffset, textEl, textEl.childNodes.length) > 0) continue;
@@ -255,22 +706,25 @@ function onCopy(event: ClipboardEvent): void {
     }
     const eol = eols?.[rowIndex] ?? '';
     const text = eol === '\r\n' ? rowRange.toString().replace(/\r$/, '') : rowRange.toString();
+    matched.set(rowIndex, text);
+    if (rowIndex < firstIdx) firstIdx = rowIndex;
+    if (rowIndex > lastIdx) lastIdx = rowIndex;
+  }
+  if (matched.size === 0) return null;
+
+  const hasVirtualGap = lastIdx - firstIdx + 1 > matched.size;
+  const parts: string[] = [];
+  const partEols: string[] = [];
+  for (let idx = firstIdx; idx <= lastIdx; idx++) {
+    const eol = eols?.[idx] ?? '';
+    const text = matched.get(idx) ?? (eol === '\r\n' ? rawRowText(idx).replace(/\r$/, '') : rawRowText(idx));
     parts.push(text);
     partEols.push(eol);
   }
-  if (parts.length === 0) return;
-
-  const fragment = selected.cloneContents();
-  for (const el of fragment.querySelectorAll('.hl-gutter, .hl-sign')) el.remove();
-  for (const textEl of fragment.querySelectorAll('.hl-text')) {
-    if (textEl.textContent === '') textEl.appendChild(doc.createElement('br'));
-  }
-  const htmlHost = doc.createElement('div');
-  htmlHost.appendChild(fragment);
 
   let plain = parts.join('\n');
   if (eols !== null) {
-    const coversAll = parts.length === textEls.length && !startClamped && !endClamped;
+    const coversAll = parts.length === totalRows.value && !startClamped && !endClamped;
     plain = '';
     for (let k = 0; k < parts.length; k++) {
       plain += parts[k];
@@ -278,8 +732,29 @@ function onCopy(event: ClipboardEvent): void {
     }
   }
 
-  clip.setData('text/plain', plain);
-  clip.setData('text/html', htmlHost.innerHTML);
+  return { plain, selected, hasVirtualGap };
+}
+
+function onCopy(event: ClipboardEvent): void {
+  const sel = window.getSelection();
+  const root = rootRef.value;
+  const clip = event.clipboardData;
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0 || !root || !clip) return;
+  const extracted = extractSelectionFromRange(sel.getRangeAt(0));
+  if (!extracted) return;
+
+  clip.setData('text/plain', extracted.plain);
+  if (!extracted.hasVirtualGap) {
+    const doc = root.ownerDocument;
+    const fragment = extracted.selected.cloneContents();
+    for (const el of fragment.querySelectorAll('.hl-gutter, .hl-sign, .hl-vspace, .hl-hwidth')) el.remove();
+    for (const textEl of fragment.querySelectorAll('.hl-text')) {
+      if (textEl.textContent === '') textEl.appendChild(doc.createElement('br'));
+    }
+    const htmlHost = doc.createElement('div');
+    htmlHost.appendChild(fragment);
+    clip.setData('text/html', htmlHost.innerHTML);
+  }
   event.preventDefault();
 }
 
@@ -289,24 +764,32 @@ function sign(line: DiffViewLine): string {
 </script>
 
 <template>
-  <div ref="rootRef" class="hl-code" :class="{ gutter: showDiffGutter, 'plain-pad': !isDiff && !plainGutter, framed, wrap }" :style="{ '--gutter-ch': `${gutterCh}ch` }" @copy="onCopy">
+  <div ref="rootRef" class="hl-code" :class="{ gutter: showDiffGutter, 'plain-pad': !isDiff && !plainGutter, framed, wrap }" :style="rootStyle" :data-virtual-selection="virtualEnabled ? '' : undefined" @copy="onCopy">
     <div class="hl-body">
+      <div
+        v-if="hwidthStyle"
+        class="hl-hwidth"
+        aria-hidden="true"
+        :style="hwidthStyle"
+      />
+      <div v-if="displayWindow.spaceBefore > 0" class="hl-vspace" aria-hidden="true" :style="displayWindow.spaceBeforeStyle" />
       <template v-if="isDiff">
-        <div v-for="(line, i) in lines ?? []" :key="i" class="hl-row" :class="`row-${line.type}`">
+        <div v-for="entry in displayWindow.entries" :key="entry.index" class="hl-row" :class="`row-${lines![entry.index]!.type}`" :data-row-index="entry.index" :style="entry.gapBefore > 0 ? { marginTop: `${entry.gapBefore}px` } : undefined">
           <template v-if="showDiffGutter">
-            <span v-if="showOldGutter" class="hl-gutter">{{ line.oldNo ?? '' }}</span>
-            <span v-if="showNewGutter" class="hl-gutter new">{{ line.newNo ?? '' }}</span>
+            <span v-if="showOldGutter" class="hl-gutter">{{ lines![entry.index]!.oldNo ?? '' }}</span>
+            <span v-if="showNewGutter" class="hl-gutter new">{{ lines![entry.index]!.newNo ?? '' }}</span>
           </template>
-          <span class="hl-sign">{{ sign(line) }}</span>
-          <span class="hl-text"><template v-if="rowTokens(line)"><span v-for="(t, j) in rowTokens(line) ?? []" :key="j" :style="tokenStyle(t)">{{ t.content }}</span></template><template v-else>{{ line.text }}</template></span>
+          <span class="hl-sign">{{ sign(lines![entry.index]!) }}</span>
+          <span class="hl-text"><template v-if="rowTokens(lines![entry.index]!)"><template v-for="(t, j) in rowTokens(lines![entry.index]!) ?? []" :key="j"><span v-if="tokenStyle(t)" :style="tokenStyle(t)!">{{ t.content }}</span><template v-else>{{ t.content }}</template></template></template><template v-else>{{ lines![entry.index]!.text }}</template></span>
         </div>
       </template>
       <template v-else>
-        <div v-for="(row, i) in plainRows" :key="i" class="hl-row" :class="lineClass?.(plainGutter?.[i] ?? -1)" :data-line="plainGutter?.[i]">
-          <span v-if="plainGutter" class="hl-gutter">{{ plainGutter[i] ?? '' }}</span>
-          <span class="hl-text"><template v-if="plainTokens?.[i]"><span v-for="(t, j) in plainTokens[i] ?? []" :key="j" :style="tokenStyle(t)">{{ t.content }}</span></template><template v-else>{{ row }}</template></span>
+        <div v-for="entry in displayWindow.entries" :key="entry.index" class="hl-row" :class="lineClass?.(plainGutter?.[entry.index] ?? -1)" :data-line="plainGutter?.[entry.index]" :data-row-index="entry.index" :style="entry.gapBefore > 0 ? { marginTop: `${entry.gapBefore}px` } : undefined">
+          <span v-if="plainGutter" class="hl-gutter">{{ plainGutter[entry.index] ?? '' }}</span>
+          <span class="hl-text"><template v-if="plainTokensAt(entry.index)"><template v-for="(t, j) in plainTokensAt(entry.index) ?? []" :key="j"><span v-if="tokenStyle(t)" :style="tokenStyle(t)!">{{ t.content }}</span><template v-else>{{ t.content }}</template></template></template><template v-else>{{ plainRows[entry.index] }}</template></span>
         </div>
       </template>
+      <div v-if="displayWindow.spaceAfter > 0" class="hl-vspace" aria-hidden="true" :style="displayWindow.spaceAfterStyle" />
     </div>
   </div>
 </template>
@@ -336,6 +819,15 @@ function sign(line: DiffViewLine): string {
   width: max-content;
   min-width: 100%;
   padding: var(--space-1) 0 var(--space-2);
+}
+.hl-vspace {
+  pointer-events: none;
+  overflow-anchor: none;
+}
+.hl-hwidth {
+  height: 0;
+  pointer-events: none;
+  overflow-anchor: none;
 }
 .hl-code.plain-pad .hl-body {
   padding-left: var(--space-3);
@@ -370,6 +862,7 @@ function sign(line: DiffViewLine): string {
   padding-right: 14px;
   white-space: pre;
   color: var(--color-text);
+  contain: style;
 }
 .hl-gutter + .hl-text {
   padding-left: var(--space-2);

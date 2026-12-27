@@ -18,6 +18,7 @@ import {
   type DockPart,
 } from '#/tui/components/chrome/dock-section';
 import { CURRENT_MARK, SELECT_POINTER } from '#/tui/constant/symbols';
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import {
   focusOnUnfocusedMouse,
@@ -27,7 +28,7 @@ import {
   type MouseColRegion,
   type MouseRowRegion,
 } from '#/tui/utils/mouse-hit-test';
-import { SearchableList } from '#/tui/utils/searchable-list';
+import { moreBelowLabel, SearchableList } from '#/tui/utils/searchable-list';
 
 import type { ChoiceOption } from './choice-picker';
 
@@ -126,6 +127,8 @@ export function segmentsFor(model: ModelAlias): readonly string[] {
 }
 
 export function effortLabel(effort: string): string {
+  if (effort === 'on') return t({ en: 'On', zh: '开' });
+  if (effort === 'off') return t({ en: 'Off', zh: '关' });
   if (effort.length === 0) return effort;
   return effort.charAt(0).toUpperCase() + effort.slice(1);
 }
@@ -343,20 +346,26 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
 
     const titleSuffix =
       searchable && view.query.length === 0
-        ? currentTheme.fg('textMuted', '  (type to search)')
+        ? currentTheme.fg('textMuted', t({ en: '  (type to search)', zh: '  （输入即可搜索）' }))
         : '';
 
     const hintParts: string[] = [];
-    if (this.opts.providerSwitchHint) hintParts.push('Tab toggle provider');
-    hintParts.push('↑↓ navigate');
-    if (searchable && view.query.length > 0) hintParts.push('Backspace clear');
-    hintParts.push('Enter select');
-    if (this.opts.onSessionOnlySelect !== undefined) hintParts.push('Alt+S session-only');
-    hintParts.push('Esc cancel');
+    if (this.opts.providerSwitchHint)
+      hintParts.push(t({ en: 'Tab toggle provider', zh: 'Tab 切换供应商' }));
+    hintParts.push(t({ en: '↑↓ navigate', zh: '↑↓ 移动' }));
+    if (searchable && view.query.length > 0)
+      hintParts.push(t({ en: 'Backspace clear', zh: 'Backspace 清空' }));
+    hintParts.push(t({ en: 'Enter select', zh: 'Enter 确认' }));
+    if (this.opts.onSessionOnlySelect !== undefined)
+      hintParts.push(t({ en: 'Alt+S session-only', zh: 'Alt+S 仅本次会话' }));
+    hintParts.push(t({ en: 'Esc cancel', zh: 'Esc 取消' }));
 
     const lines: string[] = [
       currentTheme.fg('primary', '─'.repeat(width)),
-      currentTheme.boldFg('primary', this.opts.title ?? ' Select a model') + titleSuffix,
+      currentTheme.boldFg(
+        'primary',
+        this.opts.title ?? t({ en: ' Select a model', zh: ' 选择模型' }),
+      ) + titleSuffix,
       currentTheme.fg('textMuted', ' ' + hintParts.join(' · ')),
       ...warningLines(this.opts.warning, width),
       '',
@@ -365,7 +374,10 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
       lines.push(...extraBelowHeader);
     }
     if (searchable && view.query.length > 0) {
-      lines.push(currentTheme.fg('primary', ' Search: ') + currentTheme.fg('text', view.query));
+      lines.push(
+        currentTheme.fg('primary', t({ en: ' Search: ', zh: ' 搜索：' })) +
+          currentTheme.fg('text', view.query),
+      );
     }
     return finishDialogLines(lines, width, this.focused);
   }
@@ -374,7 +386,9 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
     const view = this.list.view();
     if (view.items.length === 0) {
       this.choiceRegions = [];
-      const emptyLines = [currentTheme.fg('textMuted', '   No matches')];
+      const emptyLines = [
+        currentTheme.fg('textMuted', t({ en: '   No matches', zh: '   没有匹配项' })),
+      ];
       if (unpaged) {
         while (emptyLines.length < this.minBodyRows) emptyLines.push('');
       }
@@ -410,7 +424,7 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
           : currentTheme.fg('text', truncatedName)) + namePad;
       line += '  ' + currentTheme.fg('textMuted', choice.provider);
       if (isCurrent) {
-        line += ' ' + currentTheme.fg('success', CURRENT_MARK);
+        line += ' ' + currentTheme.fg('success', t(CURRENT_MARK));
       }
       lines.push(line);
       regions.push({ start: row, end: lines.length, index: i });
@@ -436,7 +450,7 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
       const below = view.items.length - view.page.end;
       if (below > 0) {
         lines.push('');
-        lines.push(currentTheme.fg('textMuted', ` ▼ ${String(below)} more`));
+        lines.push(currentTheme.fg('textMuted', ` ${moreBelowLabel(below)}`));
       }
     }
 
@@ -444,7 +458,9 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
     const selected = this.selectedChoice();
     if (selected !== undefined && this.opts.thinkingControl !== false) {
       const canSwitch = segmentsFor(selected.model).length > 1;
-      const thinkingHeader = canSwitch ? ' Thinking  (←→ to switch)' : ' Thinking';
+      const thinkingHeader = canSwitch
+        ? t({ en: ' Thinking  (←→ to switch)', zh: ' 思考  （←→ 切换）' })
+        : t({ en: ' Thinking', zh: ' 思考' });
       lines.push(currentTheme.fg('textMuted', thinkingHeader));
       const { line: controlLine, regions } = this.renderThinkingControl(selected);
       this.thinkingRow = canSwitch ? lines.length : -1;
@@ -502,15 +518,24 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
         ? currentTheme.boldFg('primary', `[ ${label} ]`)
         : currentTheme.fg('text', `  ${label}  `);
     const unavailable = (label: string): string =>
-      currentTheme.fg('textMuted', `  ${label} (Unsupported)  `);
+      currentTheme.fg(
+        'textMuted',
+        t({ en: `  ${label} (Unsupported)  `, zh: `  ${label}（不支持）  ` }),
+      );
 
     const efforts = effortsOf(choice.model);
     const availability = thinkingAvailability(choice.model);
     if (efforts.length === 0 && availability === 'always-on') {
-      return { line: `  ${segment('On', true)} ${unavailable('Off')}`, regions: [] };
+      return {
+        line: `  ${segment(effortLabel('on'), true)} ${unavailable(effortLabel('off'))}`,
+        regions: [],
+      };
     }
     if (efforts.length === 0 && availability === 'unsupported') {
-      return { line: `  ${unavailable('On')} ${segment('Off', true)}`, regions: [] };
+      return {
+        line: `  ${unavailable(effortLabel('on'))} ${segment(effortLabel('off'), true)}`,
+        regions: [],
+      };
     }
 
     const segments = segmentsFor(choice.model);

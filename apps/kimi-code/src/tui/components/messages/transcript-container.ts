@@ -79,7 +79,7 @@ interface ProjectionCache {
 export class TranscriptContainer implements DomComponent, TranscriptGroupInteraction {
   private readonly sourceChildren: Component[] = [];
   private readonly gutter: GutterContainer;
-  private readonly inspector = new TranscriptItemInspector();
+  private inspector = new TranscriptItemInspector();
   private groups = new Map<Component, TranscriptGroupComponent>();
   private rows = new Map<Component, TranscriptRowComponent>();
   private expandedGroups = new WeakMap<Component, boolean>();
@@ -204,6 +204,8 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
         }
       }
     }
+    this.inspector = new TranscriptItemInspector();
+    this.projectionCache = undefined;
     this.gutter.invalidate();
     for (const child of this.sourceChildren) {
       if (!invalidated.has(child)) child.invalidate();

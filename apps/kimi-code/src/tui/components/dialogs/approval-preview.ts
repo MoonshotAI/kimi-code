@@ -6,6 +6,7 @@ import {
   langFromPath,
 } from '#/tui/components/media/code-highlight';
 import { renderDiffLinesClustered } from '#/tui/components/media/diff-preview';
+import { t } from '#/tui/i18n';
 import type { DiffDisplayBlock, FileContentDisplayBlock } from '#/tui/reverse-rpc/types';
 import { currentTheme, type ColorPalette } from '#/tui/theme';
 import { isRenderCacheEnabled } from '#/tui/utils/render-cache';
@@ -13,6 +14,7 @@ import { isRenderCacheEnabled } from '#/tui/utils/render-cache';
 import {
   fitViewerLine,
   FramedScrollViewer,
+  scrollFooterItems,
   type ViewerFooterItem,
 } from './framed-scroll-viewer';
 
@@ -30,12 +32,14 @@ export class ApprovalPreviewViewer extends FramedScrollViewer {
   private headerTitle: string;
   private renderedPalette: ColorPalette;
   private renderedStyleKey: string;
+  private renderedLocale: string;
 
   constructor(props: ApprovalPreviewViewerProps, terminal: Terminal) {
     super({ terminal, requestRender: props.requestRender });
     this.props = props;
     this.renderedPalette = currentTheme.palette;
     this.renderedStyleKey = highlightStyleKey();
+    this.renderedLocale = currentLocaleKey();
     const built = buildBody(props.block);
     this.bodyLines = built.lines;
     this.headerTitle = built.title;
@@ -44,13 +48,16 @@ export class ApprovalPreviewViewer extends FramedScrollViewer {
   override invalidate(): void {
     const nextPalette = currentTheme.palette;
     const nextStyleKey = highlightStyleKey();
+    const nextLocale = currentLocaleKey();
     if (
       !isRenderCacheEnabled() ||
       this.renderedPalette !== nextPalette ||
-      this.renderedStyleKey !== nextStyleKey
+      this.renderedStyleKey !== nextStyleKey ||
+      this.renderedLocale !== nextLocale
     ) {
       this.renderedPalette = nextPalette;
       this.renderedStyleKey = nextStyleKey;
+      this.renderedLocale = nextLocale;
       const built = buildBody(this.props.block);
       this.bodyLines = built.lines;
       this.headerTitle = built.title;
@@ -67,7 +74,7 @@ export class ApprovalPreviewViewer extends FramedScrollViewer {
   }
 
   protected renderHeaderLine(width: number): string {
-    const title = currentTheme.boldFg('primary', ' Preview ');
+    const title = currentTheme.boldFg('primary', t({ en: ' Preview ', zh: ' 预览 ' }));
     return fitViewerLine(title + this.headerTitle, width);
   }
 
@@ -77,16 +84,22 @@ export class ApprovalPreviewViewer extends FramedScrollViewer {
 
   protected getFooterItems(): readonly ViewerFooterItem[] {
     return [
-      { keys: '↑↓', label: 'line' },
-      { keys: 'PgUp/PgDn', label: 'page' },
-      { keys: 'g/G', label: 'top/bot' },
-      { keys: 'Q/Esc/Ctrl+E', label: 'cancel', onClick: () => this.props.onClose() },
+      ...scrollFooterItems(),
+      {
+        keys: 'Q/Esc/Ctrl+E',
+        label: t({ en: 'cancel', zh: '关闭' }),
+        onClick: () => this.props.onClose(),
+      },
     ];
   }
 
   protected onClose(): void {
     this.props.onClose();
   }
+}
+
+function currentLocaleKey(): string {
+  return t({ en: 'en', zh: 'zh' });
 }
 
 interface BuiltBody {

@@ -1,50 +1,88 @@
-import { computed, onUnmounted, shallowRef, toRaw, watch, type Ref } from 'vue';
-import type { ThemedToken } from 'shiki';
+import { computed, onUnmounted, ref, shallowRef, toRaw, watch, type Ref } from 'vue';
 import { useIsDark } from '../../core/composables';
 import { codeLanguageFromPath, logWarn } from '../../core/lib';
 import type { DiffViewLine } from '../../core/client/types';
+import {
+  highlightBlocks,
+  type HighlightBlockInput,
+  type HighlightJobHandle,
+  type HighlightToken,
+  type ShikiTheme,
+} from '../lib/shikiHighlighter';
 
 export type DiffSide = 'old' | 'new';
-export type DiffTokensLookup = (side: DiffSide, lineNo: number | undefined) => readonly ThemedToken[] | null;
+export type DiffTokensLookup = (side: DiffSide, lineNo: number | undefined) => readonly HighlightToken[] | null;
 
-type TokenMap = ReadonlyMap<number, readonly ThemedToken[]>;
+type TokenMap = Map<number, readonly HighlightToken[]>;
 
-const highlighted = new WeakMap<readonly DiffViewLine[], { source: string; before: TokenMap; after: TokenMap }>();
+interface CachedDiffTokens {
+  readonly cacheTag: string;
+  readonly before: ReadonlyMap<number, readonly HighlightToken[]>;
+  readonly after: ReadonlyMap<number, readonly HighlightToken[]>;
+}
 
-export function useDiffHighlighter(path: Ref<string>, lines: Ref<readonly DiffViewLine[]>) {
+const REHIGHLIGHT_DEBOUNCE_MS = 80;
+
+const highlighted = new WeakMap<readonly DiffViewLine[], CachedDiffTokens>();
+
+export function useDiffHighlighter(
+  path: Ref<string>,
+  lines: Ref<readonly DiffViewLine[]>,
+  active: Ref<boolean> = ref(true),
+) {
   const isDark = useIsDark();
   const language = computed(() => codeLanguageFromPath(path.value));
-  const oldMap = shallowRef<TokenMap | null>(null);
-  const newMap = shallowRef<TokenMap | null>(null);
+  const version = shallowRef(0);
 
+  let oldMap: ReadonlyMap<number, readonly HighlightToken[]> | null = null;
+  let newMap: ReadonlyMap<number, readonly HighlightToken[]> | null = null;
+  let loadedRows: readonly DiffViewLine[] | null = null;
+  let loadedTag = '';
+  let loadedComplete = false;
+  let lastStartedTag = '';
   let ticket = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let activeJob: HighlightJobHandle | null = null;
 
-  const sourceKey = computed(() => {
-    const oldParts: string[] = [];
-    const newParts: string[] = [];
-    for (const line of lines.value) {
-      if (line.oldNo !== undefined) oldParts.push(`${line.oldNo}:${line.text}`);
-      if (line.newNo !== undefined) newParts.push(`${line.newNo}:${line.text}`);
+  function cancelPending(): void {
+    ticket++;
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
     }
-    return `${language.value ?? ''}|${isDark.value}|${oldParts.join('\n')}|${newParts.join('\n')}`;
-  });
+    if (activeJob !== null) {
+      activeJob.cancel();
+      activeJob = null;
+    }
+  }
 
-  async function run(): Promise<void> {
+  function clearTokens(): void {
+    const had = oldMap !== null || newMap !== null;
+    oldMap = null;
+    newMap = null;
+    loadedRows = null;
+    loadedTag = '';
+    loadedComplete = false;
+    if (had) version.value++;
+  }
+
+  function startHighlight(): void {
     const mine = ++ticket;
     const lang = language.value;
-    const source = sourceKey.value;
+    const theme: ShikiTheme = isDark.value ? 'github-dark' : 'github-light';
     const rows = toRaw(lines.value);
-    if (!lang || lines.value.length === 0) {
-      oldMap.value = null;
-      newMap.value = null;
+    const tag = `${lang ?? ''}|${theme}`;
+
+    if (!lang || rows.length === 0) {
+      clearTokens();
       return;
     }
+
     const oldNos: number[] = [];
     const oldTexts: string[] = [];
     const newNos: number[] = [];
     const newTexts: string[] = [];
-    for (const line of lines.value) {
+    for (const line of rows) {
       if (line.oldNo !== undefined) {
         oldNos.push(line.oldNo);
         oldTexts.push(line.text);
@@ -54,61 +92,121 @@ export function useDiffHighlighter(path: Ref<string>, lines: Ref<readonly DiffVi
         newTexts.push(line.text);
       }
     }
-    try {
-      const { codeToTokens } = await import('shiki');
-      const theme = isDark.value ? 'github-dark' : 'github-light';
-      const [before, after] = await Promise.all([
-        oldTexts.length > 0 ? codeToTokens(oldTexts.join('\n'), { lang, theme }) : Promise.resolve(null),
-        newTexts.length > 0 ? codeToTokens(newTexts.join('\n'), { lang, theme }) : Promise.resolve(null),
-      ]);
-      if (mine !== ticket) return;
-      const nextOld = new Map<number, readonly ThemedToken[]>();
-      const nextNew = new Map<number, readonly ThemedToken[]>();
-      before?.tokens.forEach((row, index) => {
-        const no = oldNos[index];
-        if (no !== undefined) nextOld.set(no, row);
-      });
-      after?.tokens.forEach((row, index) => {
-        const no = newNos[index];
-        if (no !== undefined) nextNew.set(no, row);
-      });
-      oldMap.value = nextOld;
-      newMap.value = nextNew;
-      highlighted.set(rows, { source, before: nextOld, after: nextNew });
-    } catch (error) {
-      if (mine !== ticket) return;
-      oldMap.value = null;
-      newMap.value = null;
-      logWarn('changes diff highlight failed', { lang, path: path.value, error });
-    }
-  }
 
-  function schedule(): void {
-    ticket++;
-    if (timer !== null) clearTimeout(timer);
-    const known = highlighted.get(toRaw(lines.value));
-    if (known?.source === sourceKey.value) {
-      oldMap.value = known.before;
-      newMap.value = known.after;
+    const blocks: HighlightBlockInput[] = [];
+    if (newTexts.length > 0) blocks.push({ key: 'new', lines: newTexts });
+    if (oldTexts.length > 0) blocks.push({ key: 'old', lines: oldTexts });
+    if (blocks.length === 0) {
+      clearTokens();
       return;
     }
-    oldMap.value = null;
-    newMap.value = null;
-    timer = setTimeout(() => {
-      timer = null;
-      void run();
-    }, 80);
+
+    const nextOld: TokenMap = new Map();
+    const nextNew: TokenMap = new Map();
+    oldMap = nextOld;
+    newMap = nextNew;
+    loadedRows = rows;
+    loadedTag = tag;
+    lastStartedTag = tag;
+    loadedComplete = false;
+
+    activeJob = highlightBlocks({
+      lang,
+      theme,
+      blocks,
+      priority: 1,
+      mergeAdjacent: true,
+      onChunk: (key, startLine, chunkTokens) => {
+        if (mine !== ticket) return;
+        const target = key === 'old' ? nextOld : nextNew;
+        const nos = key === 'old' ? oldNos : newNos;
+        for (let i = 0; i < chunkTokens.length; i++) {
+          const no = nos[startLine + i];
+          if (no !== undefined) target.set(no, chunkTokens[i]!);
+        }
+        version.value++;
+      },
+      onDone: () => {
+        if (mine !== ticket) return;
+        activeJob = null;
+        loadedComplete = true;
+        highlighted.set(rows, { cacheTag: tag, before: nextOld, after: nextNew });
+      },
+      onError: (error) => {
+        if (mine !== ticket) return;
+        activeJob = null;
+        clearTokens();
+        logWarn('changes diff highlight failed', { lang, path: path.value, error });
+      },
+    });
   }
 
-  watch(sourceKey, schedule, { immediate: true });
+  function sync(): void {
+    const lang = language.value;
+    const theme: ShikiTheme = isDark.value ? 'github-dark' : 'github-light';
+    const rows = toRaw(lines.value);
+    const tag = `${lang ?? ''}|${theme}`;
+
+    if (!lang || rows.length === 0) {
+      cancelPending();
+      clearTokens();
+      return;
+    }
+
+    const known = highlighted.get(rows);
+    if (known !== undefined && known.cacheTag === tag) {
+      cancelPending();
+      if (oldMap !== known.before || newMap !== known.after) {
+        oldMap = known.before;
+        newMap = known.after;
+        loadedRows = rows;
+        loadedTag = tag;
+        loadedComplete = true;
+        version.value++;
+      }
+      return;
+    }
+
+    if (!active.value) {
+      cancelPending();
+      if (loadedRows !== rows || loadedTag !== tag) clearTokens();
+      return;
+    }
+
+    if (loadedRows === rows && loadedTag === tag && (loadedComplete || activeJob !== null || timer !== null)) {
+      return;
+    }
+
+    const sameTarget = loadedRows === rows && loadedTag === tag;
+    const shouldDebounce = lastStartedTag === tag && loadedRows !== rows;
+    cancelPending();
+    if (!sameTarget) clearTokens();
+
+    if (shouldDebounce) {
+      loadedRows = rows;
+      loadedTag = tag;
+      timer = setTimeout(() => {
+        timer = null;
+        if (active.value) startHighlight();
+      }, REHIGHLIGHT_DEBOUNCE_MS);
+    } else {
+      startHighlight();
+    }
+  }
+
+  watch(
+    [() => toRaw(lines.value), language, isDark, active] as const,
+    sync,
+    { immediate: true },
+  );
+
   onUnmounted(() => {
-    ticket++;
-    if (timer !== null) clearTimeout(timer);
+    cancelPending();
   });
 
   const tokensFor: DiffTokensLookup = (side, lineNo) => {
-    if (lineNo === undefined) return null;
-    return (side === 'old' ? oldMap.value : newMap.value)?.get(lineNo) ?? null;
+    if (version.value < 0 || lineNo === undefined) return null;
+    return (side === 'old' ? oldMap : newMap)?.get(lineNo) ?? null;
   };
 
   return { tokensFor };

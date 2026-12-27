@@ -64,11 +64,12 @@ import { clockFileOf, cronClockFileOf, userBinOf } from '../surfaces/environment
 import { hostedClipboard } from '../surfaces/clipboard';
 import { startPrint } from '../surfaces/print';
 import { startTui } from '../surfaces/tui';
-import { startWeb, type DesktopServer } from '../surfaces/web';
+import { startWeb, WebPageCheckFailure, type DesktopServer } from '../surfaces/web';
 import { checkBrowserToolResults } from './browser';
 import { Diagnostics } from './diagnostics';
+import { FirstSendObserver } from './first-send';
 import { attachMetric } from './metrics';
-import { checkPastedImage } from './pasted-image';
+import { checkPastedImages, pastesByRequest, type PastedImage } from './pasted-image';
 import type { DesktopShutdown } from './desktop-shutdown';
 import { IDLE_SHELLS_LEFT, WindowsDesktop, WINDOWS_CLEANUP } from './windows-desktop';
 import { HeldCommand, type HeldExit } from './held-command';
@@ -125,6 +126,7 @@ import {
 } from './verbs';
 
 export { OUTLIVES_THE_TERMINAL } from './outliving-command';
+export { DIRECT_TERMINAL_WRITE } from './direct-terminal-write';
 export { referencedSession } from './session-reference';
 import { reportedContext } from './context-usage';
 export { reportedContext };
@@ -133,7 +135,7 @@ export { occupyImportedSession } from './imported-session';
 export { busyTerminal, desktopTakenOver, HELD_CLOSE, holdNextClose, ON_DESKTOP, ON_WEB, TERMINAL_AND_WEB, webTakenOver } from './takeover';
 export { expect };
 export { expectCompactionChain, expectSummary, expectTrailingStub } from './compaction-cache';
-export { KIMI, PROTOCOLS, RESPONSES, type ProtocolCase } from './protocols';
+export { deviceHeaderNames, KIMI, PROTOCOLS, RESPONSES, type ProtocolCase } from './protocols';
 export type { SecondTerminal };
 
 export { mp4Video, solidPng } from '@moonshot-ai/testkit/fixtures';
@@ -251,6 +253,7 @@ export interface NewerReleaseSession {
 }
 
 export interface ScenarioContext<S extends Surface> {
+  readonly expectDownloads: (files: Readonly<Record<string, string>>) => Promise<void>;
   readonly site: BrowserSite;
   readonly outsideFile: (path: string) => string;
   readonly product: ProductOn<S>;
@@ -273,6 +276,7 @@ export interface ScenarioContext<S extends Surface> {
 export type ScenarioBody<S extends Surface> = (context: ScenarioContext<S>) => Promise<void>;
 
 interface RunningContext {
+  readonly expectDownloads: (files: Readonly<Record<string, string>>) => Promise<void>;
   readonly site: BrowserSite;
   readonly outsideFile: (path: string) => string;
   readonly product: Actions;
@@ -888,6 +892,11 @@ export function checkActionArguments(verb: Verb, args: readonly unknown[]): void
   (PRECHECKS[verb] as ((...values: readonly unknown[]) => void) | undefined)?.(...args);
 }
 
+function waitsForInteraction(verb: Verb): boolean {
+  return verb === 'approve' || verb === 'reject' || verb === 'answer' || verb === 'answerSeveral' ||
+    verb === 'answerEach' || verb === 'answerOther' || verb === 'dismissQuestion' || verb === 'answerByKey';
+}
+
 function onlyObserves(verb: Verb): boolean {
   return verb.startsWith('expect') || verb === 'waitIdle' || verb === 'waitForUsageUpdates';
 }
@@ -961,6 +970,7 @@ class ScenarioSession {
   private startupMs: number | undefined;
   private firstSend: { readonly at: number; readonly requestIndex: number } | undefined;
   private actedAfterFirstSend: number | undefined;
+  private directSend?: FirstSendObserver;
   private conversation: Conversation = {};
   private readonly conversations: Conversation[] = [this.conversation];
   private workspaceTrust: SurfaceLaunch['workspaceTrust'];
@@ -970,7 +980,7 @@ class ScenarioSession {
   private kept: readonly RecordingStart[] = [];
   private readonly performed = new Set<Verb>();
   private readonly rebuilds: Rebuild[] = [];
-  private readonly pastedImages: { source: Uint8Array; index: number }[] = [];
+  private readonly pastedImages: PastedImage[] = [];
   private kind: CaseKind = 'self-test';
   private noRequestAfterRebuild: string | undefined;
   private terminalLagMs: number | undefined;
@@ -1111,6 +1121,18 @@ class ScenarioSession {
         return kimi;
       },
       workspace: this.workspace(home.workspace),
+      expectDownloads: (files) =>
+        base.step(
+          '核对隔离下载目录的全部文件名和内容',
+          async () => {
+            if (this.surface !== 'desktop') throw new Error('expectDownloads() needs the Desktop browser.');
+            const expected = Object.fromEntries(Object.entries(files).map(([name, text]) => [name, contentDigest(text)]));
+            const directory = join(home.home, 'Downloads');
+            await expect.poll(async () => (await readdir(directory)).toSorted(), { message: '下载目录只留下预期文件' }).toEqual(Object.keys(files).toSorted());
+            await expect.poll(() => snapshotDirectory(directory), { message: '下载目录的文件内容完整' }).toEqual(expected);
+          },
+          stepOptions({ action: 'expectDownloads', args: [files] }, callerLocation()),
+        ),
       mcp: (name) => this.mcpServer(name),
       get releasedSession(): ReleasedSession {
         if (released === undefined) throw new Error('releasedSession is the session the last released version wrote; give the scenario the releasedSession option to install it.');
@@ -1292,6 +1314,7 @@ class ScenarioSession {
   }
 
   async finish(testInfo: TestInfo): Promise<void> {
+    this.directSend?.close();
     const windows = this.windowsDesktop;
     if (!windows) return this.finishSession(testInfo);
     await windows.finish(
@@ -1428,6 +1451,13 @@ class ScenarioSession {
 
   private async dispatch(verb: Verb, args: readonly unknown[], client: OtherClient | undefined, call: ActionCall): Promise<void> {
     const dispatchedAt = performance.now();
+    if (this.kind === 'scenario' && this.calls.length === 1 && client === undefined && verb === 'send' && this.model) {
+      this.directSend = new FirstSendObserver(String(args[0]), dispatchedAt, {
+        requireEnter: this.surface === 'web' || this.surface === 'desktop',
+      });
+    } else if (this.directSend && (client !== undefined || !onlyObserves(verb) && !waitsForInteraction(verb))) {
+      this.directSend.close();
+    }
     if (this.firstSend === undefined) {
       if (verb === 'send' && client?.kind !== 'terminal' && this.model !== undefined) this.firstSend = { at: dispatchedAt, requestIndex: this.model.requests('main').length };
     } else if (this.actedAfterFirstSend === undefined && !onlyObserves(verb)) this.actedAfterFirstSend = dispatchedAt;
@@ -1472,21 +1502,27 @@ class ScenarioSession {
     if (typeof method !== 'function') throw new Error(`The ${client?.kind === 'terminal' ? 'tui' : this.surface} driver does not implement ${verb}().`);
     const copied = verb === 'pasteImage' || verb === 'steerImage' ? String(args[0]) : verb === 'pasteWindowsImage' ? this.options.windowsClipboard : undefined;
     const png = copied && /\.png$/i.test(copied) && this.home ? join(this.home.workspace, workspaceKey(copied)) : undefined;
-    const image = png && existsSync(png) && this.model ? { source: await readFile(png), index: this.model.requests('main').length } : undefined;
+    const image = png && existsSync(png) && this.model ? { source: await readFile(png), firstRequest: this.model.requests('main').length } : undefined;
     const windows = client === undefined ? this.windowsDesktop : undefined;
     if (windows && verb === 'stopTask') await windows.sample(this.launches, 'before-stop', this.driver?.processId(), this.steps);
     try {
       call.phase = 'driver';
       const observed = verb === 'queue' || verb === 'stop' || verb === 'expectReply';
       const passed = verb === 'compact' && client === undefined ? [args[0], this.contextBeforeCompacting()] : verb === 'expectContextUsage' ? [args[0], this.options.provider?.maxContextSize ?? FAKE_PROVIDER_DEFAULTS.maxContextSize] : observed ? [...args, call] : args;
-      await Reflect.apply(method, target, passed);
+      const first = verb === 'send' && this.calls[0] === call ? this.directSend : undefined;
+      await Reflect.apply(method, target, first ? [...passed, first] : passed);
+      first?.returned();
     } finally {
       if (windows && verb === 'stopTask') await windows.sample(this.launches, 'after-stop', this.driver?.processId(), this.steps);
     }
     if (windows && (verb === 'background' || verb === 'openTask' || (verb === 'expectTask' && (args[0] as { status: string }).status === 'running'))) {
       await windows.sample(this.launches, 'running', this.driver?.processId(), this.steps);
     }
-    if (image) this.pastedImages.push(image);
+    if (image) this.pastedImages.push({ ...image, steerText: verb === 'steerImage' ? String(args[1]) : undefined });
+    if ((verb === 'waitIdle' || verb === 'stop') && this.pastedImages.length > 0 && this.model) {
+      const end = this.model.requests('main').length;
+      for (const paste of this.pastedImages) paste.requestCountAtIdle ??= end;
+    }
     const conversation = client?.kind === 'terminal' ? client.conversation : this.conversation;
     if (verb === 'renameSession') conversation.title = String(args[0]);
     if (verb === 'send' || verb === 'sendToBlockedWorktree' || verb === 'queue' || verb === 'steer' || verb === 'submit' || verb === 'startGoal') {
@@ -1676,7 +1712,7 @@ class ScenarioSession {
     problems.push(...(await this.killProduct(driver)));
     this.recordings.push(...(await driver.recordings()));
     this.driver = undefined;
-    if (problems.length > 0) throw new Error(`The product did not shut down cleanly before ${verb}():\n\n${problems.join('\n\n')}`);
+    if (problems.length > 0) throw new Error(`Checks failed before ${verb}():\n\n${problems.join('\n\n')}`);
     this.launches += 1;
     this.driver = await this.launch({
       home,
@@ -1716,7 +1752,12 @@ class ScenarioSession {
     try {
       await quit();
     } catch (error) {
-      problems.push(`The product did not shut down cleanly:\n${problemOf(error)}`);
+      if (error instanceof WebPageCheckFailure) {
+        this.checks.add('web-page');
+        problems.push(`Web page checks failed after kimi web exited with code 0:\n${error.message}`);
+      } else {
+        problems.push(`The product did not shut down cleanly:\n${problemOf(error)}`);
+      }
     }
     const held = driver === this.driver && driver.processId() === undefined
       ? this.releaseHolds(background)
@@ -1967,6 +2008,15 @@ class ScenarioSession {
     }
   }
 
+  private firstSendEvidence(): RecordData['firstSend'] {
+    const call = this.calls[0];
+    if (this.kind !== 'scenario' || call?.action !== 'send' || call.client !== 0) return null;
+    const evidence = this.directSend?.result(this.model?.requests()[0]) ?? { state: 'not-dispatched' };
+    const delayed = this.options.terminalLagMs || this.options.sessionLoadLagMs || this.options.serverMessageGapMs ||
+      Object.values(this.options.mcp ?? {}).some(server => server.startupDelayMs || server.neverReady);
+    return delayed ? { ...evidence, delayed: true } : evidence;
+  }
+
   private async attachRecordData(testInfo: TestInfo): Promise<void> {
     let disk: DiskChange[] | null;
     try {
@@ -1987,6 +2037,7 @@ class ScenarioSession {
       console.warn(`[Desktop] ${testInfo.title} — ${IDLE_SHELLS_LEFT}: ${description}`);
     }
     const data: RecordData = {
+      firstSend: this.firstSendEvidence(),
       timeOrigin: Date.now() - performance.now(),
       launches: this.launches,
       steps: this.stepRequests,
@@ -2059,9 +2110,15 @@ class ScenarioSession {
           'A provider reuses a cached prefix only under the same key, so every request of a session must keep its key, also after a restart.',
       );
     }
-    for (const { source, index } of this.pastedImages) {
+    const mainRequests = model.requests('main');
+    const { batches, unmatched } = pastesByRequest(this.pastedImages, mainRequests);
+    if (unmatched) {
+      this.checks.add('image');
+      problems.push(`Pasted image at main request ${unmatched.firstRequest} or later: no matching input arrived before the turn ended.`);
+    }
+    for (const [index, sources] of batches) {
       try {
-        await checkPastedImage(source, model.requests('main')[index]?.view.messages, model);
+        await checkPastedImages(sources, mainRequests[index]?.view.messages, model);
       } catch (error) {
         this.checks.add('image');
         problems.push(`Pasted image at main request ${index}: ${problemOf(error)}`);

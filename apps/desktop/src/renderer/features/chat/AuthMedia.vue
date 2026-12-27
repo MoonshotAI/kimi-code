@@ -38,6 +38,7 @@ const resolvedUrl = useAuthorizedMediaUrl(mediaEl, props);
     :src="resolvedUrl || undefined"
     :alt="alt || ''"
     loading="lazy"
+    decoding="async"
   />
 </template>
 

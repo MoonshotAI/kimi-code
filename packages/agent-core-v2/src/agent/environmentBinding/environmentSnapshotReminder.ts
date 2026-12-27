@@ -8,12 +8,10 @@ import {
   WINDOWS_NOTES,
 } from '#/app/agentProfileCatalog/profile-shared';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
 import { reminderOriginOf } from '#/features/reminder/hashStateFold';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import type { ReminderFold } from '#/features/reminder/types';
-import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 
 export const ENVIRONMENT_SNAPSHOT_REMINDER_VARIANT = 'environment_snapshot';
@@ -53,14 +51,12 @@ export class AgentEnvironmentSnapshotReminderService
 
   constructor(
     @IAgentReminderService reminder: IAgentReminderService,
-    @IAgentScopeContext scopeContext: IAgentScopeContext,
     @IAgentLoopService loop: IAgentLoopService,
     @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
     @ISessionWorkspaceContext private readonly workspace: ISessionWorkspaceContext,
     @ILogService log: ILogService,
   ) {
     super();
-    if (scopeContext.agentId !== MAIN_AGENT_ID) return;
     this._register(
       reminder.registerState<EnvironmentSnapshotState>(
         ENVIRONMENT_SNAPSHOT_REMINDER_VARIANT,

@@ -71,7 +71,9 @@ export abstract class ToolCallGroupComponent<
   }
 
   invalidate(): void {
-    this.showLines(this.calls());
+    const calls = this.calls();
+    this.showLines(calls);
+    if (this.dom !== undefined) this.showElement(this.dom, calls);
     this.lines.invalidate();
   }
 
