@@ -347,7 +347,12 @@ function parseRequest(body: unknown): RequestView {
       case 'reasoning': {
         const target = assistant();
         const summary = asArray(item['summary']).map((entry) => stringOf(asRecord(entry)['text'])).join('');
-        target.reasoning = (target.reasoning ?? '') + summary;
+        const text = summary !== '' ? summary : asArray(item['content'])
+          .map(asRecord)
+          .filter((part) => part['type'] === 'reasoning_text')
+          .map((part) => optionalString(part['text']) ?? '')
+          .join('');
+        target.reasoning = (target.reasoning ?? '') + text;
         break;
       }
       default:

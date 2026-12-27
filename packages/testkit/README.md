@@ -138,6 +138,8 @@ Tool calls get deterministic ids, `call_<requestIndex>_<callIndex>`; `model.call
 
 The model also answers the Kimi files API: `POST …/files` stores the upload and returns a ready file object with ID `file-<uploadIndex>`, and `GET …/files/<id>` returns it again. `model.uploads()` lists each upload's filename, purpose, content types and raw body. Use `await upload.fileBytes()` to read the binary file part without converting it to text. Match the upload ID to the URL in the model request first. After `model.holdUploads()`, uploads stay open until the client gives up, and are then recorded as `aborted`.
 
+For OpenAI Responses history, each reasoning item contributes its summary to the assistant's `reasoning` in `request.view.messages`. If the summary has no text, the view joins the item's `reasoning_text` content parts in order. To check which field was sent, inspect `request.body`.
+
 When inspecting Google request history, use the IDs in `request.view.messages` to match results to calls. The view preserves explicit wire IDs. Each call with an omitted ID gets its own ID, and results with omitted IDs match pending calls of the same name in order.
 
 A Google user content opens with its function responses when it starts with tool results; when a following user message, such as the compaction instruction after a tool call, merges into that content, its text parts are appended after the existing parts in their original order. User parts anywhere else in the content, such as between two results, keep their wire position and are still checked. Media right after a function response, which the engine sends for a tool result with images on models before Gemini 3, belongs to that result's tool message.
