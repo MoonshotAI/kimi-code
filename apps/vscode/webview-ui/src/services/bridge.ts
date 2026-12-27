@@ -1,4 +1,4 @@
-import { Methods, Events } from "shared/bridge";
+import { Methods, Events, type RpcResult } from "shared/bridge";
 import type {
   ApprovalResponse,
   ApprovalResponseDetail,
@@ -31,6 +31,18 @@ interface PendingRequest {
 const DEFAULT_REQUEST_TIMEOUT_MS = 10 * 60 * 1000;
 const OAUTH_REQUEST_TIMEOUT_MS = 16 * 60 * 1000;
 
+type EventName = (typeof Events)[keyof typeof Events];
+
+interface StreamMessage {
+  readonly event: typeof Events.StreamEvent;
+  readonly data: UIStreamEvent;
+}
+
+interface OtherMessage extends Partial<RpcResult> {
+  readonly event?: Exclude<EventName, typeof Events.StreamEvent>;
+  readonly data?: unknown;
+}
+
 interface VSCodeAPI {
   postMessage(message: unknown): void;
   getState(): unknown;
@@ -43,6 +55,9 @@ class Bridge {
   private vscode: VSCodeAPI;
   private pending = new Map<string, PendingRequest>();
   private eventHandlers = new Map<string, Set<(data: unknown) => void>>();
+  private streamHandlers = new Set<(events: UIStreamEvent[]) => void>();
+  private streamEvents: UIStreamEvent[] = [];
+  private streamTimer: ReturnType<typeof setTimeout> | undefined;
   private requestId = 0;
   private webviewId: string;
 
@@ -63,9 +78,34 @@ class Bridge {
     window.addEventListener("message", this.handleMessage);
   }
 
-  private handleMessage = (event: MessageEvent) => {
+  private handleMessage = (event: MessageEvent<StreamMessage | OtherMessage>) => {
     const msg = event.data;
 
+    if (msg.event === Events.StreamEvent) {
+      this.streamEvents.push(msg.data);
+      this.streamTimer ??= setTimeout(this.flushStreamEvents, 0);
+      return;
+    }
+
+    try {
+      this.flushStreamEvents();
+    } finally {
+      this.dispatch(msg);
+    }
+  };
+
+  private flushStreamEvents = () => {
+    clearTimeout(this.streamTimer);
+    this.streamTimer = undefined;
+    if (this.streamEvents.length === 0) {
+      return;
+    }
+    const events = this.streamEvents;
+    this.streamEvents = [];
+    this.streamHandlers.forEach((h) => h(events));
+  };
+
+  private dispatch(msg: OtherMessage) {
     if (msg.id && this.pending.has(msg.id)) {
       const { resolve, reject, timeout } = this.pending.get(msg.id)!;
       clearTimeout(timeout);
@@ -83,7 +123,7 @@ class Bridge {
       const handlers = this.eventHandlers.get(msg.event);
       handlers?.forEach((h) => h(msg.data));
     }
-  };
+  }
 
   private call<T>(method: string, params?: unknown, timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS): Promise<T> {
     const id = `${++this.requestId}_${Date.now()}`;
@@ -107,6 +147,13 @@ class Bridge {
 
     return () => {
       this.eventHandlers.get(event)?.delete(handler as (data: unknown) => void);
+    };
+  }
+
+  onStreamEvents(handler: (events: UIStreamEvent[]) => void): () => void {
+    this.streamHandlers.add(handler);
+    return () => {
+      this.streamHandlers.delete(handler);
     };
   }
 
