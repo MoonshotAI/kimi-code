@@ -523,18 +523,24 @@ class LoopActor implements Loop {
       emit: (event) => {
         if (event.type === 'turn.ended' && this.turn?.machine.id === event.turnId) {
           const turn = this.turn;
-          if (this.retractTurn(turn, event.outcome)) return;
-          const continuation = this.postTurnContinuation(turn, event.outcome);
+          const stateOutcome = turn.machine.state.outcome;
+          const outcome: TurnOutcome = event.outcome.type !== 'aborted' && stateOutcome?.type === 'aborted'
+            ? stateOutcome
+            : event.outcome;
+          if (this.retractTurn(turn, outcome)) return;
+          const continuation = this.postTurnContinuation(turn, outcome);
           const origin = turn.origin;
           const promptId = turn.promptId;
           this.record({
             ...event,
+            outcome,
+            ...(outcome !== event.outcome ? { requestId: undefined } : {}),
             ...(origin === undefined ? {} : { origin }),
             ...(promptId === undefined ? {} : { promptId }),
             promptIds: turn.promptIds,
             ...(continuation === undefined ? {} : { continuation }),
           });
-          this.finishTurn(turn, event.outcome);
+          this.finishTurn(turn, outcome);
           return;
         }
         this.record(event);
@@ -649,17 +655,17 @@ class LoopActor implements Loop {
 
   private postTurnContinuation(turn: RunningTurn, outcome: TurnOutcome): TurnContinuation | undefined {
     const held = outcome.type === 'aborted' && turn.continueAfterAbort === true ? false : this.held;
-    return this.resolveContinuation(held);
+    return this.resolveContinuation(held, turn);
   }
 
-  private resolveContinuation(held: boolean): TurnContinuation | undefined {
+  private resolveContinuation(held: boolean, turn?: RunningTurn): TurnContinuation | undefined {
     if (!this.open()) return undefined;
-    if (this.hasFollowUpTurn(held)) return 'turn';
+    if (this.hasFollowUpTurn(held, turn)) return 'turn';
     return this.hasActiveBackgroundTasks ? 'background' : 'none';
   }
 
-  private hasFollowUpTurn(held: boolean): boolean {
-    if (!held && this.mailbox.hasTrigger) return true;
+  private hasFollowUpTurn(held: boolean, turn?: RunningTurn): boolean {
+    if (!held && (this.mailbox.hasTrigger || (!this.quiescingForClose && turn?.pending.some((item) => item.kind !== 'remind') === true))) return true;
     for (const slot of this.tools.values()) {
       if (slot.completionPending === true && (this.shouldQueueTaskNotification?.(slot.handler.taskId) ?? true)) {
         return true;

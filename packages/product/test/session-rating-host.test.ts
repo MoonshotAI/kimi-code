@@ -20,7 +20,7 @@ import {
   type ISessionScopeHandle,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
-import { CoreLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/coreLoopEvent';
+import { AgentLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/agentLoopEvent';
 import { TurnEnded, TurnPrompt } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -90,20 +90,19 @@ async function completeTurn(agent: IAgentScopeHandle): Promise<void> {
     content: [{ type: 'text' as const, text: 'rate this turn' }],
     attributes: { origin },
   };
-  bus.publish(new CoreLoopEvent({
+  bus.publish(new AgentLoopEvent({
     agentId: MAIN_AGENT_ID,
     event: { type: 'turn.started', promptIds: [], turnId: 1, trigger: 'normal', message },
   }));
-  bus.publish(new CoreLoopEvent({
+  bus.publish(new AgentLoopEvent({
     agentId: MAIN_AGENT_ID,
     event: { type: 'step.started', turnId: 1, step: 1, stepId: 'step-1' },
   }));
   const ended = new TurnEnded({ agentId: MAIN_AGENT_ID, turnId: 1, reason: 'completed', requestId: 'req-rating-1' });
   await dispatcher.dispatch(ended);
-  bus.publish(new CoreLoopEvent({
+  bus.publish(new AgentLoopEvent({
     agentId: MAIN_AGENT_ID,
     event: { type: 'turn.ended', promptIds: [], turnId: 1, outcome: { type: 'done' }, requestId: 'req-rating-1' },
-    committed: ended,
   }));
   await setImmediate();
   now += 2000;

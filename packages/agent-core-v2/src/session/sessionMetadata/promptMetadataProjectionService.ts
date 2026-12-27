@@ -1,6 +1,6 @@
 import { Disposable, DisposableStore } from '#/_base/di/lifecycle';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { ContextUndone } from '#/agent/undo/undoService';
 import { IEventService } from '#/app/event/event';
 import { IEventBus } from '#/app/event/eventBus';
@@ -46,7 +46,7 @@ export class SessionPromptMetadataProjection
     if (handle === undefined || bus === undefined) return;
     const subscription = new DisposableStore();
     this.mainSubscription = subscription;
-    subscription.add(bus.subscribe(CoreLoopEvent, (envelope) => {
+    subscription.add(bus.subscribe(AgentLoopEvent, (envelope) => {
       if (envelope.agentId === MAIN_AGENT_ID) this.observe(envelope.event);
     }));
     subscription.add(bus.subscribe(ContextUndone, () => {
@@ -63,7 +63,7 @@ export class SessionPromptMetadataProjection
     this.mainSubscription = undefined;
   }
 
-  private observe(event: CoreLoopEvent['event']): void {
+  private observe(event: AgentLoopEvent['event']): void {
     if (event.type !== 'message.appended' || event.message === undefined) return;
     if (event.source !== 'normal' && event.source !== 'notify') return;
     if (event.message.role !== 'user') return;

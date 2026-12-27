@@ -34,7 +34,7 @@ import {
   fullCompactionObservedMaxContextTokensByModelKey,
 } from '#/features/compaction/fullCompactionService';
 import { DEFAULT_COMPACTION_CONFIG } from '#/features/compaction/strategy';
-import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IEventBus } from '#/app/event/eventBus';
 import { IAgentStateService } from '#/agent/state/agentState';
 import {
@@ -1773,8 +1773,10 @@ describe('FullCompaction', () => {
     });
     ctx.appendExchange(1, 'old user one', 'old assistant one', 13);
 
+    const errored = ctx.once('error');
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'x'.repeat(40) }] });
     const events = await ctx.untilTurnEnd();
+    await errored;
 
     expect(model().requests().length).toBe(1);
     expect(events).not.toContainEqual(expect.objectContaining({ event: 'error' }));
@@ -1787,17 +1789,14 @@ describe('FullCompaction', () => {
     );
     expect(events).toContainEqual(
       expect.objectContaining({
-        type: '[rpc]',
-        event: 'core.loop.event',
+        type: '[wire]',
+        event: 'turn.ended',
         args: expect.objectContaining({
-          committed: expect.objectContaining({
-            turnId: 0,
-            reason: 'failed',
-            error: expect.objectContaining({
-              code: 'compaction.failed',
-              message: 'APIStatusError: Bad request',
-            }),
-            interruptReason: 'error',
+          turnId: 0,
+          reason: 'failed',
+          error: expect.objectContaining({
+            code: 'compaction.failed',
+            message: 'APIStatusError: Bad request',
           }),
         }),
       }),
@@ -2154,7 +2153,7 @@ describe('FullCompaction', () => {
           activeTurnId: states.get(fullCompactionActiveTurnIdKey),
         });
       };
-      const subscription = ctx.get(IEventBus).subscribe(CoreLoopEvent, (envelope) => {
+      const subscription = ctx.get(IEventBus).subscribe(AgentLoopEvent, (envelope) => {
         const { event } = envelope;
         if (event.type !== 'turn.started' && event.type !== 'step.started' && event.type !== 'turn.ended') return;
         if (event.turnId !== 1) return;
@@ -2195,8 +2194,8 @@ describe('FullCompaction', () => {
       states.set(fullCompactionConsecutiveOverflowCompactionsKey, 1);
       states.set(fullCompactionActiveTurnIdKey, 7);
 
-      bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', promptIds: [], turnId: 0, trigger: 'normal' } }));
-      bus.publish(new CoreLoopEvent({
+      bus.publish(new AgentLoopEvent({ agentId: 'main', event: { type: 'turn.started', promptIds: [], turnId: 0, trigger: 'normal' } }));
+      bus.publish(new AgentLoopEvent({
         agentId: 'main',
         event: {
           type: 'turn.ended', promptIds: [],
@@ -2204,7 +2203,7 @@ describe('FullCompaction', () => {
           outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'gate', reason: 'blocked' } },
         },
       }));
-      bus.publish(new CoreLoopEvent({
+      bus.publish(new AgentLoopEvent({
         agentId: 'main',
         event: { type: 'turn.ended', promptIds: [], turnId: 1, outcome: { type: 'aborted' } },
       }));
@@ -2213,7 +2212,7 @@ describe('FullCompaction', () => {
       expect(states.get(fullCompactionConsecutiveOverflowCompactionsKey)).toBe(1);
       expect(states.get(fullCompactionActiveTurnIdKey)).toBe(7);
 
-      bus.publish(new CoreLoopEvent({
+      bus.publish(new AgentLoopEvent({
         agentId: 'main',
         event: { type: 'turn.started', promptIds: [], turnId: 2, trigger: 'notify', promptOnly: true },
       }));
@@ -2221,7 +2220,7 @@ describe('FullCompaction', () => {
       expect(states.get(fullCompactionConsecutiveOverflowCompactionsKey)).toBe(0);
       expect(states.get(fullCompactionActiveTurnIdKey)).toBe(7);
 
-      bus.publish(new CoreLoopEvent({
+      bus.publish(new AgentLoopEvent({
         agentId: 'main',
         event: { type: 'turn.ended', promptIds: [], turnId: 2, outcome: { type: 'done' } },
       }));
@@ -2858,7 +2857,7 @@ describe('FullCompaction', () => {
     const events = await ctx.untilTurnEnd();
     const stepStartedIndex = events.findIndex((event) => {
       const entry = event as { event?: string; args?: { event?: { type?: string } } };
-      return entry.event === 'core.loop.event' && entry.args?.event?.type === 'step.started';
+      return entry.event === 'agent.loop.event' && entry.args?.event?.type === 'step.started';
     });
     expect(events).toEqual(
       expect.arrayContaining([

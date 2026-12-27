@@ -38,7 +38,7 @@ import { fromCoreToolOutput } from '@moonshot-ai/agent-core-v2/human/message';
  */
 const DROPPED_DOMAIN_EVENT_TYPES: ReadonlySet<string> = new Set([
   'context.spliced',
-  'core.loop.event',
+  'agent.loop.event',
   'task.notified',
   'plan.revision',
   'permission.approval.requested',

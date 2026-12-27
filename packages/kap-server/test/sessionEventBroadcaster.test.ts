@@ -12,7 +12,7 @@ import type {
   SessionActivityState,
 } from '@moonshot-ai/agent-core-v2';
 import {
-  CoreLoopEvent,
+  AgentLoopEvent,
   Error2,
   ErrorCodes,
   IBootstrapService,
@@ -307,8 +307,8 @@ class FakeLifecycle {
   addAgent(id: string): FakeAgentHandle {
     const handle = new FakeAgentHandle(id);
     const onTurnStarted = handle.bus.subscribe((e) => {
-      if (e.type !== 'core.loop.event') return;
-      const inner = (e as unknown as CoreLoopEvent).event;
+      if (e.type !== 'agent.loop.event') return;
+      const inner = (e as unknown as AgentLoopEvent).event;
       if (inner.type !== 'step.started' && inner.type !== 'turn.resumed' && !(inner.type === 'turn.started' && inner.promptOnly === true)) return;
       handle.activity = {
         turn: {
@@ -322,8 +322,8 @@ class FakeLifecycle {
       };
     });
     const onTurnEnded = handle.bus.subscribe((e) => {
-      if (e.type !== 'core.loop.event') return;
-      const inner = (e as unknown as CoreLoopEvent).event;
+      if (e.type !== 'agent.loop.event') return;
+      const inner = (e as unknown as AgentLoopEvent).event;
       if (inner.type !== 'turn.ended') return;
       handle.activity = {};
     });
@@ -610,7 +610,7 @@ function agentEvent(type: string, extra: Record<string, unknown> = {}): FakeBusE
 }
 
 function turnBoundaryEvent(agentId: string, kind: 'started' | 'ended', turnId: number): FakeBusEvent {
-  return agentEvent('core.loop.event', {
+  return agentEvent('agent.loop.event', {
     agentId,
     event: kind === 'started'
       ? { type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` }

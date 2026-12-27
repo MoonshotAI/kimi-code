@@ -22,7 +22,7 @@ import {
 import { join } from 'pathe';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { HostFileSystem, IAgentLoopService, IBootstrapService, IEventBus, InMemorySkillCatalog, IPluginService, subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/index';
+import { HostFileSystem, IAgentLoopService, ISessionRequestAttributionService, IBootstrapService, IEventBus, InMemorySkillCatalog, IPluginService, subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/index';
 
 import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
@@ -88,6 +88,7 @@ class Client {
       agentId: 'main',
       isTurnEnding: () => loop().snapshot().turn?.ending === true,
       snapshot: () => loop().snapshot(),
+      turnSummary: (turnId, requestId) => session.get(ISessionRequestAttributionService).turnSummary('main', turnId, requestId),
       onEvent: (event) => this.shown.push({ ...event }),
     });
   }

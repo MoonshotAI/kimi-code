@@ -13,10 +13,10 @@ import {
 } from '#/features/compaction/fullCompaction';
 import type { CompactionResult } from '#/features/compaction/types';
 import {
-  onCoreLoopEvent,
+  onLoopEvent,
   onCoreTurnLifecycle,
   type CoreTurnStart,
-} from '#/agent/loop/coreLoopEvent';
+} from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import type { StepStoppingEvent } from '@moonshot-ai/core/loop/index';
 import { TurnEnded, type TurnEndedPayload } from '#/agent/loop/turnOps';
@@ -528,7 +528,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
       this.eventBus.subscribe(TaskStarted, (e) => this.notifyTaskStarted(e.info)),
     );
     this._register(
-      onCoreLoopEvent(this.eventBus, 'message.appended', ({ message }) => {
+      onLoopEvent(this.eventBus, 'message.appended', ({ message }) => {
         const origin = message?.role === 'user' ? (message.attributes?.origin as PromptOrigin | undefined) : undefined;
         if (origin?.kind === 'task') void this.notifyTaskNotification(origin).catch(() => undefined);
       }),

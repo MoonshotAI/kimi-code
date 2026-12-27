@@ -14,7 +14,7 @@ import {
   isMaxStepsExceededError,
   type TurnResult,
 } from '#/agent/loop/loop';
-import { CoreLoopEvent, onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { AgentLoopEvent, onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { agentContextOf } from '#/agent/scopeContext/scopeContext';
 import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 
@@ -74,7 +74,7 @@ export async function runAgentTurn(
     readyNotified = true;
     options.onReady?.();
   };
-  const bindingSubscription = bus.subscribe(CoreLoopEvent, (envelope) => {
+  const bindingSubscription = bus.subscribe(AgentLoopEvent, (envelope) => {
     const event = envelope.event;
     const id = promptId;
     if (id === undefined) return;
@@ -212,7 +212,7 @@ function watchRunCompletion(
     };
 
     subscriptions.push(
-      bus.subscribe(CoreLoopEvent, (envelope) => {
+      bus.subscribe(AgentLoopEvent, (envelope) => {
         const event = envelope.event;
         if (event.type === 'turn.ended' && event.continuation === 'turn') return;
         if (event.type === 'prompt.canceled' && !event.canceled) return;
@@ -385,17 +385,17 @@ function collectLoopOutput(bus: IEventBus, onReady?: () => void): LoopOutputColl
   const text = new RunText();
   let ready = false;
   const subscriptions = [
-    onCoreLoopEvent(bus, 'step.started', () => {
+    onLoopEvent(bus, 'step.started', () => {
       text.startStep();
       if (ready) return;
       ready = true;
       onReady?.();
     }),
-    onCoreLoopEvent(bus, 'llm.delta.part', (event) => {
+    onLoopEvent(bus, 'llm.delta.part', (event) => {
       if (event.part.type !== 'text') return;
       text.append(event.part.text);
     }),
-    onCoreLoopEvent(bus, 'llm.retry', (event) => {
+    onLoopEvent(bus, 'llm.retry', (event) => {
       if (event.reason === 'recovery') return;
       text.discardStep();
     }),
@@ -422,14 +422,14 @@ function collectRunOutput(bus: IEventBus): RunOutputCollector {
     return text;
   };
   const subscriptions = [
-    onCoreLoopEvent(bus, 'step.started', (event) => {
+    onLoopEvent(bus, 'step.started', (event) => {
       textOf(event.turnId)?.startStep();
     }),
-    onCoreLoopEvent(bus, 'llm.delta.part', (event) => {
+    onLoopEvent(bus, 'llm.delta.part', (event) => {
       if (event.part.type !== 'text') return;
       textOf(event.turnId)?.append(event.part.text);
     }),
-    onCoreLoopEvent(bus, 'llm.retry', (event) => {
+    onLoopEvent(bus, 'llm.retry', (event) => {
       if (event.reason === 'recovery') return;
       textOf(event.turnId)?.discardStep();
     }),

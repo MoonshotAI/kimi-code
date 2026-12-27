@@ -9,7 +9,7 @@ import { Emitter, type Event } from '#/_base/event';
 import { defineState } from '#/state/state';
 import { IEventBus } from '#/app/event/eventBus';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { turnKey, type TurnEndedEvent } from '#/agent/loop/turnOps';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
@@ -149,7 +149,7 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
       );
     }
     subscriptions.add(
-      bus.subscribe(CoreLoopEvent, (envelope) => {
+      bus.subscribe(AgentLoopEvent, (envelope) => {
         const event = envelope.event;
         if (event.type === 'prompt.submitted') {
           this.syncLoopWork(handle.id);

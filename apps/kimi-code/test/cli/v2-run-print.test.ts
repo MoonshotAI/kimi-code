@@ -7,12 +7,12 @@ import { normalize } from 'pathe';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
-  CoreLoopEvent,
+  AgentLoopEvent,
   IAgentCronService,
   IAgentFileHistoryService,
   IAgentGoalService,
   IAgentLifecycleService,
-  IAgentLoopService,
+  IAgentLoopService, ISessionRequestAttributionService,
   IAgentPermissionModeService,
   IAgentPlanService,
   IAgentProfileService,
@@ -189,6 +189,7 @@ function makeFakeHarness(toolUpdates = false) {
       },
     ],
     [IAgentPermissionModeService, { mode: 'auto', setMode: vi.fn() }],
+    [ISessionRequestAttributionService, { turnSummary: vi.fn(() => undefined) }],
     [
       IAgentPlanService,
       {
@@ -239,7 +240,7 @@ function makeFakeHarness(toolUpdates = false) {
         submit: vi.fn(() => {
           queueMicrotask(() => {
             for (const listener of [...eventListeners]) {
-              listener(new CoreLoopEvent({
+              listener(new AgentLoopEvent({
                 agentId: 'main',
                 event: {
                   type: 'turn.started',
@@ -249,7 +250,7 @@ function makeFakeHarness(toolUpdates = false) {
                   promptIds: ['p1'],
                 },
               }));
-              listener(new CoreLoopEvent({
+              listener(new AgentLoopEvent({
                 agentId: 'main',
                 event: { type: 'step.started', turnId: 1, step: 1, stepId: 'step-1' },
               }));
@@ -266,7 +267,7 @@ function makeFakeHarness(toolUpdates = false) {
                 listener({ ...base, fields: { status: 'working' } } as unknown as Event2<any>);
                 listener({ ...base, fields: {}, output: { offset: 0, text: 'chunk' } } as unknown as Event2<any>);
               }
-              listener(new CoreLoopEvent({
+              listener(new AgentLoopEvent({
                 agentId: 'main',
                 event: {
                   type: 'llm.delta.part',
@@ -276,7 +277,7 @@ function makeFakeHarness(toolUpdates = false) {
                   part: { type: 'text', text: 'hello world' },
                 },
               }));
-              listener(new CoreLoopEvent({
+              listener(new AgentLoopEvent({
                 agentId: 'main',
                 event: {
                   type: 'turn.ended',
@@ -439,8 +440,8 @@ function makeFakeHarness(toolUpdates = false) {
     ],
   ]);
   const app = fakeScope('app', appServices);
-  const emitCoreEvent = (event: ConstructorParameters<typeof CoreLoopEvent>[0]['event']): void => {
-    const envelope = new CoreLoopEvent({ agentId: 'main', event });
+  const emitCoreEvent = (event: ConstructorParameters<typeof AgentLoopEvent>[0]['event']): void => {
+    const envelope = new AgentLoopEvent({ agentId: 'main', event });
     for (const listener of [...eventListeners]) listener(envelope);
   };
   return {

@@ -7,9 +7,9 @@ import { InstantiationService } from '#/_base/di/instantiationService';
 import { ServiceCollection } from '#/_base/di/serviceCollection';
 import { ILogService } from '#/_base/log/log';
 import { ContextClear, ContextUndo } from '#/agent/contextMemory/contextEvents';
-import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import type { TurnEndedPayload, TurnModelState } from '#/agent/loop/turnOps';
+import { TurnEnded, type TurnEndedPayload, type TurnModelState } from '#/agent/loop/turnOps';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IEventBus } from '#/app/event/eventBus';
@@ -203,11 +203,11 @@ function createHarness(options: HarnessOptions = {}) {
       continuation: overrides.continuation ?? 'none',
       ...(overrides.promptIds === undefined ? {} : { promptIds: overrides.promptIds }),
     };
-    bus.publish(new CoreLoopEvent({
+    bus.publish(new AgentLoopEvent({
       agentId: MAIN_AGENT_ID,
-      event: { type: 'turn.ended', turnId, outcome: { type: 'done', cause: { by: 'loop', reason: 'stop' } }, promptIds: [] },
-      ...(overrides.committed === false ? {} : { committed }),
+      event: { type: 'turn.ended', turnId, outcome: { type: 'done' }, promptIds: [] },
     }, endedAt), agent);
+    if (overrides.committed !== false) bus.publish(new TurnEnded(committed, endedAt), agent);
   }
 
   return {
@@ -218,7 +218,7 @@ function createHarness(options: HarnessOptions = {}) {
     generatedRequests,
     endTurn,
     startTurn: (turnId: number, trigger: 'normal' | 'notify' | 'continue' = 'normal') => {
-      bus.publish(new CoreLoopEvent({
+      bus.publish(new AgentLoopEvent({
         agentId: MAIN_AGENT_ID,
         event: { type: 'turn.started', turnId, trigger, promptIds: [] },
       }), agent);

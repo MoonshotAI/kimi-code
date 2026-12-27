@@ -1,12 +1,12 @@
 import { readFile } from 'node:fs/promises';
 
 import {
-  CoreLoopEvent,
+  AgentLoopEvent,
   IAgentCronService,
   IAgentFileHistoryService,
   IAgentGoalService,
   IAgentLifecycleService,
-  IAgentLoopService,
+  IAgentLoopService, ISessionRequestAttributionService,
   ISessionAdditionalDirs,
   IAgentPermissionModeService,
   IAgentPlanService,
@@ -46,6 +46,7 @@ import {
   resolvePrintBackgroundMode,
   setClampedTimeout,
   subscribeLegacyTurnEvents,
+  toKimiErrorPayload,
   type Error2,
   type Event2,
   type IAgentScopeHandle,
@@ -640,6 +641,7 @@ async function runNativeTurn(
     agentId: agent.id,
     isTurnEnding: () => loop.snapshot().turn?.ending === true,
     snapshot: () => loop.snapshot(),
+    turnSummary: (turnId, requestId) => agent.accessor.get(ISessionRequestAttributionService).turnSummary(agent.id, turnId, requestId),
     onEvent: (event) => {
       dispatchProjectedPrintEvent(writer, event);
       if (event.type === 'turn.ended') turnEndings.push(event);
@@ -657,7 +659,7 @@ async function runNativeTurn(
     finishTurnOutcome = resolve;
     failTurnOutcome = reject;
   });
-  const promptSubscription = bus.subscribe(CoreLoopEvent, (envelope) => {
+  const promptSubscription = bus.subscribe(AgentLoopEvent, (envelope) => {
     if (envelope.agentId !== agent.id || promptId === undefined) return;
     const { event } = envelope;
     if (event.type === 'turn.started') {
@@ -693,7 +695,7 @@ async function runNativeTurn(
         finishTurnOutcome({
           type: 'failed',
           steps: 0,
-          error: envelope.committed?.error ?? event.outcome.error,
+          error: toKimiErrorPayload(event.outcome.error ?? new Error('Turn failed')),
         });
       } else {
         finishTurnOutcome({
