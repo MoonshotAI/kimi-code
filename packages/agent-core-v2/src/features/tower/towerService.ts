@@ -14,6 +14,7 @@ import { ToolsSettled, TurnEnded } from '#/agent/loop/turnOps';
 import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
 import { WarningIssued } from '#/agent/profile/profileOps';
 import { PromptSubmitted } from '#/agent/prompt/promptEvents';
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { ContextUndone } from '#/agent/undo/undoService';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -1187,7 +1188,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       message: {
         role: 'user',
         content: [{ type: 'text', text }],
-        origin: { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT },
+        attributes: { origin: { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT } as PromptOrigin },
       },
       onConsume: () => {
         this.inboxWakeHandle = undefined;

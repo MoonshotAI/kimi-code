@@ -22,7 +22,6 @@ import {
   ISessionSkillCatalog,
   isUserActivatableSkillType,
   ProfileError,
-  type ContextMessage,
   type PromptOrigin,
   type PromptState,
   type PromptWithSkillsResult,
@@ -61,6 +60,7 @@ import {
   type SteerSubmission,
 } from '../protocol/rest-prompt';
 import type { ConversationService } from '../services/conversation/conversationService';
+import type { UserMessage } from '@moonshot-ai/core/llm/message';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { z } from 'zod';
 
@@ -539,17 +539,13 @@ function projectPromptList(loop: IAgentLoopService) {
       : loop.promptSnapshot(snapshot.activePromptId);
   return {
     active: active === undefined ? null : projectPromptSnapshot(active),
-    queued: snapshot.queue
-      .map((item) => {
-        const { attributes: _attributes, ...coreMessage } = item;
-        return projectPromptSnapshot({
-          id: item.attributes?.promptId ?? '',
-          userMessageId: item.attributes?.userMessageId ?? '',
-          createdAt: item.attributes?.createdAt ?? '',
-          state: 'pending',
-          message: { ...coreMessage, origin: item.attributes?.origin as PromptOrigin | undefined },
-        });
-      }),
+    queued: snapshot.queue.map((item) => projectPromptSnapshot({
+      id: item.attributes?.promptId ?? '',
+      userMessageId: item.attributes?.userMessageId ?? '',
+      createdAt: item.attributes?.createdAt ?? '',
+      state: 'pending',
+      message: item,
+    })),
   };
 }
 
@@ -558,17 +554,17 @@ export function projectPromptSnapshot(prompt: {
   readonly userMessageId: string;
   readonly createdAt: string;
   readonly state: PromptState;
-  readonly message: ContextMessage;
+  readonly message: UserMessage;
 }): PromptItem {
   const status = prompt.state === 'running' || prompt.state === 'steered'
     ? 'running'
     : prompt.state === 'blocked' || prompt.state === 'failed' ? prompt.state : 'queued';
-  const origin = prompt.message.origin;
+  const origin = prompt.message.attributes?.origin as PromptOrigin | undefined;
   return {
     prompt_id: prompt.id,
     user_message_id: prompt.userMessageId,
     status,
-    content: projectUserContent(prompt.message),
+    content: projectUserContent({ content: prompt.message.content, origin }),
     created_at: prompt.createdAt,
     metadata: origin?.kind === 'user' || origin?.kind === 'skill_activation' ? origin.clientMetadata?.[0] : undefined,
   };

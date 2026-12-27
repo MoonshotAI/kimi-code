@@ -5689,7 +5689,7 @@ kapTest('continues a failed turn woken by an injection prompt', { timeout: 30_00
     message: {
       role: 'user',
       content: [{ type: 'text', text: '1 new tower inbox message' }],
-      origin: { kind: 'injection', variant: 'tower_inbox' },
+      attributes: { origin: { kind: 'injection', variant: 'tower_inbox' } as PromptOrigin },
     },
   });
   await socket.waitFor((frame) => frame.type === 'turn.ended' && frame['session_id'] === session.id, { after: wakeMark });

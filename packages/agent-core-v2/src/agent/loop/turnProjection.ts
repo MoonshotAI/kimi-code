@@ -14,7 +14,7 @@ import type { IPluginService } from '#/features/plugin/app/plugin';
 import type { ILogService } from '#/_base/log/log';
 import type { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { isTurnStartingBlocked, turnStartingBlockedError } from '#/wire/turnOutcome';
-import type { ActiveTurnPrompts, AgentPromptProjection, PendingTurn } from './promptProjection';
+import type { IAgentPromptService } from '#/agent/prompt/promptService';
 import {
   type Loop,
   type LoopEmitted,
@@ -42,7 +42,6 @@ import type {
 } from './loop';
 
 const MAX_STEP_SIGNAL_LISTENERS = 64;
-const EMPTY_LOOP_PROMPT: UserMessage = { role: 'user', content: [] };
 
 interface CoreStepState {
   readonly number: number;
@@ -59,7 +58,6 @@ interface CoreStepState {
 
 interface ActiveTurn {
   readonly id: number;
-  readonly prompt: ActiveTurnPrompts;
   readonly controller: AbortController;
   steerController: AbortController;
   readonly startedAt: number;
@@ -85,7 +83,7 @@ export interface TurnProjectionOptions {
   readonly telemetry: ITelemetryService;
   readonly plugins: IPluginService;
   readonly logger: ILogService;
-  readonly prompts: AgentPromptProjection;
+  readonly prompts: IAgentPromptService;
   readonly recordStreamPart: (turnId: number, step: number, block: number) => void;
 }
 
@@ -181,7 +179,6 @@ export class AgentTurnProjection {
     this.endingTurn = turn;
     this.active = undefined;
     this.activeRequestId = undefined;
-    this.options.prompts.endActive(turn.prompt);
     this.disarmTurnWatch();
   }
 
@@ -210,29 +207,16 @@ export class AgentTurnProjection {
     switch (event.type) {
       case 'turn.started': {
         if (event.promptOnly !== true || this.active !== undefined) return;
-        const pending = this.options.prompts.activatePromptOnly(event);
-        if (pending !== undefined) this.activate(pending, event.turnId);
+        this.activate(event.turnId);
         return;
       }
       case 'turn.resumed': {
         if (this.active !== undefined) return;
-        const entry = event.message ?? EMPTY_LOOP_PROMPT;
-        this.activate({ entry, trigger: event.trigger, message: entry }, event.turnId);
+        this.activate(event.turnId);
         return;
       }
       case 'step.started': {
-        if (this.active === undefined) {
-          const pending = this.options.prompts.activatePending(event.turnId);
-          const startedMessage = this.turnStartMessages.get(event.turnId);
-          const entry = pending?.entry ?? startedMessage ?? EMPTY_LOOP_PROMPT;
-          const trigger = pending?.trigger ?? this.turnTriggers.get(event.turnId) ?? 'continue';
-          const promptRecord = pending?.prompt
-            ?? (trigger !== 'continue' && startedMessage !== undefined ? this.options.prompts.ensure(startedMessage, false) : undefined);
-          this.activate(
-            { entry, prompt: promptRecord, trigger, message: startedMessage ?? pending?.message ?? entry },
-            event.turnId,
-          );
-        }
+        if (this.active === undefined) this.activate(event.turnId);
         const turn = this.active;
         if (turn === undefined || turn.id !== event.turnId) return;
         const step = createStepState(event.step, turn.controller.signal, event.stepId);
@@ -308,12 +292,7 @@ export class AgentTurnProjection {
         return;
       }
       case 'message.appended': {
-        if (event.message === undefined) return;
-        this.options.prompts.appended(
-          event,
-          this.active !== undefined && this.active.id === event.turnId ? this.active.id : undefined,
-        );
-        if (event.source !== 'llm') return;
+        if (event.message === undefined || event.source !== 'llm') return;
         const turn = this.active;
         const step = turn?.current;
         if (turn === undefined || step === undefined) return;
@@ -386,23 +365,16 @@ export class AgentTurnProjection {
       durationMs: event.durationMs ?? 0,
       requestId: event.requestId,
     });
-    if (this.turnTriggers.get(event.turnId) === 'notify') this.options.prompts.activatePending(event.turnId);
-    else this.options.prompts.gateRejected(event.turnId, blocked ? 'blocked' : 'failed', event.promptIds);
     if (!blocked) this.options.logger.warn('prompt gate failed', { error: outcome.cause });
     await turnEnded;
   }
 
-  private activate(pending: PendingTurn, turnId: number): void {
-    const promptRecord = pending.prompt;
+  private activate(turnId: number): void {
     if (this.active !== undefined) return;
-    const prompt = promptRecord === undefined
-      ? this.options.prompts.beginWithoutPrompt()
-      : this.options.prompts.begin(promptRecord, { ...pending.entry, content: pending.message.content });
     const controller = new AbortController();
     EventEmitter.setMaxListeners(MAX_STEP_SIGNAL_LISTENERS, controller.signal);
     const active: ActiveTurn = {
       id: turnId,
-      prompt,
       controller,
       steerController: new AbortController(),
       startedAt: Date.now(),
@@ -434,7 +406,6 @@ export class AgentTurnProjection {
       enabled_plugins: this.options.plugins.enabledPluginIds()?.join(','),
     };
     this.options.telemetry.track2('turn_started', started);
-    if (promptRecord !== undefined) this.options.prompts.launched(promptRecord, turnId);
   }
 
   private async finishTurn(turn: ActiveTurn, event: TurnEndedEvent): Promise<void> {
@@ -473,7 +444,6 @@ export class AgentTurnProjection {
     this.lastResultValue = result;
     if (this.active === turn) {
       this.active = undefined;
-      this.options.prompts.endActive(turn.prompt);
       this.disarmTurnWatch();
     }
     const durationMs = event.durationMs ?? 0;
@@ -487,7 +457,6 @@ export class AgentTurnProjection {
       requestId,
     });
     if (error !== undefined) void this.options.dispatcher.dispatch(new AgentErrorEvent({ ...error, agentId: this.options.scopeContext.agentId }));
-    this.options.prompts.complete(turn.id, result);
     if (interruptReason !== undefined) {
       const interrupted: TurnInterruptedEvent = {
         turn_id: turn.id,

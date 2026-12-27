@@ -1,4 +1,4 @@
-import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { isUserPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import { annotateBundledSkillParts, isSkillActivationPart } from '@moonshot-ai/core/llm/origin';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -104,11 +104,11 @@ export class AgentTitlePromptSourceService implements IAgentTitlePromptSource {
 }
 
 function titleOrigin(message: Message): PromptOrigin | undefined {
-  return (message.attributes?.origin ?? (message as ContextMessage).origin) as PromptOrigin | undefined;
+  return message.attributes?.origin as PromptOrigin | undefined;
 }
 
 function titlePromptId(message: Message): string | undefined {
-  return (message.role === 'user' ? message.attributes?.promptId : undefined) ?? (message as ContextMessage).id;
+  return message.role === 'user' ? message.attributes?.promptId : undefined;
 }
 
 function isUserTitlePrompt(message: Message): boolean {

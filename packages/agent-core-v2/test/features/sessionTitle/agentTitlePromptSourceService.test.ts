@@ -2,40 +2,39 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
-import type { ContextMessage } from '#/agent/contextMemory/types';
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentLoopService, type PromptSnapshot } from '#/agent/loop/loop';
-import type { ContentPart } from '@moonshot-ai/core/llm/message';
+import type { ContentPart, Message, UserMessage } from '@moonshot-ai/core/llm/message';
 import { IAgentTitlePromptSource } from '#/features/sessionTitle/agentTitlePromptSource';
 import { AgentTitlePromptSourceService } from '#/features/sessionTitle/agentTitlePromptSourceService';
 
-const USER_ORIGIN: ContextMessage['origin'] = { kind: 'user' };
+const USER_ORIGIN: PromptOrigin = { kind: 'user' };
 
 function userMessage(
   id: string,
   text: string,
-  origin: ContextMessage['origin'] = USER_ORIGIN,
-): ContextMessage {
+  origin: PromptOrigin = USER_ORIGIN,
+): UserMessage {
   return {
-    id,
     role: 'user',
     content: [{ type: 'text', text }],
-    origin,
+    attributes: { promptId: id, userMessageId: id, origin },
   };
 }
 
-function assistantMessage(id: string, parts: ContentPart[]): ContextMessage {
-  return { id, role: 'assistant', content: parts, toolCalls: [] };
+function assistantMessage(_id: string, parts: ContentPart[]): Message {
+  return { role: 'assistant', content: parts, toolCalls: [] };
 }
 
-function toolMessage(id: string, text: string): ContextMessage {
-  return { id, role: 'tool', content: [{ type: 'text', text }], toolCallId: id };
+function toolMessage(id: string, text: string): Message {
+  return { role: 'tool', content: [{ type: 'text', text }], toolCallId: id };
 }
 
 interface MockQueueState {
   active?: PromptSnapshot;
   pending: {
     id: string;
-    message: ContextMessage;
+    message: UserMessage;
     createdAt: string;
     userMessageId: string;
   }[];
@@ -44,7 +43,7 @@ interface MockQueueState {
 describe('AgentTitlePromptSource', () => {
   let disposables: DisposableStore;
   let ix: TestInstantiationService;
-  let liveMessages: readonly ContextMessage[];
+  let liveMessages: readonly Message[];
   let queue: MockQueueState;
 
   beforeEach(() => {
@@ -64,7 +63,7 @@ describe('AgentTitlePromptSource', () => {
               content: [...item.message.content],
               attributes: {
                 promptId: item.id,
-                origin: item.message.origin,
+                origin: item.message.attributes?.origin,
                 createdAt: item.createdAt,
                 userMessageId: item.userMessageId,
               },
