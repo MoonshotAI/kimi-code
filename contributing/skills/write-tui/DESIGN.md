@@ -72,7 +72,7 @@
 
 - **键位 token 首字母大写**（`Enter` / `Esc` / `Tab` / `Backspace` / `D`），**英文描述词全小写**（navigate / select / cancel / page / delete / clear）；方向符 `↑↓` / `←→` 原样。
 - 方向符统一 `↑↓`（不用 `▲/▼`）。
-- 「离开对话框」统一只说 `cancel`，中文说「取消」（不混用 close / back / exit / dismiss）。业务语义（如审批的 reject）例外。只读的查看器（帮助、任务列表、任务输出、智能体活动、审批预览）里没有可取消的操作，中文说「关闭」，英文仍是 `cancel`。
+- 「离开对话框」统一只说 `cancel`，中文说「取消」（不混用 close / back / exit / dismiss）。业务语义（如审批的 reject）例外。只读的查看器没有可取消的操作，中文说「关闭」，英文仍是 `cancel`。
 - hint 随状态精简：可搜索列表无 query 时，「type to search」在标题后缀已出现，hint 不重复；有 query 时 hint 追加 `Backspace clear`。
 
 ## 5. Tab 条（`/model` 的 provider 切换）
