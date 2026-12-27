@@ -57,7 +57,7 @@ import {
   textRows,
   wrappedText,
 } from './dialog-elements';
-import { HintRow, hintRows, inlineHint, KeyHints, lineWithHints } from './key-hints';
+import { HintRow, hintRows, inlineHint, KeyHints } from './key-hints';
 import {
   bindHoverBackground,
   bindPanelKeys,
@@ -318,7 +318,7 @@ function descriptionRows({ key, description }: PluginsOverviewItem): Box[] {
   if (key === undefined) return wrappedText(4, description, 'textMuted');
   const block = multiLine('', { color: themeColor('textMuted') });
   block.append(inlineHint(`${key} · `), description.trim().split(/\s+/).join(' '));
-  return [lineWithHints(block, { paddingLeft: 4 })];
+  return [indented(4, block)];
 }
 
 function itemStatusTone(item: PluginsOverviewItem): ColorToken {

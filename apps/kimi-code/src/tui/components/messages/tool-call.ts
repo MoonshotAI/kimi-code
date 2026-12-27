@@ -21,6 +21,7 @@ import {
   themeColor,
   type DomComponent,
 } from '@moonshot-ai/pi-tui/dom';
+import { DECORATION } from '#/tui/components/dialogs/dialog-elements';
 import { Markdown, type KimiMarkdownOptions } from '#/tui/components/markdown/markdown';
 import { highlightLines, langFromPath } from '#/tui/components/media/code-highlight';
 import { renderDiffLinesClustered } from '#/tui/components/media/diff-preview';
@@ -591,7 +592,7 @@ class PrefixedWrappedLine extends WidthAwareDomBox {
     Object.assign(gutterBlock.style, {
       width: prefixWidth,
       flexShrink: 0,
-      userSelect: 'none',
+      ...DECORATION,
     });
     for (let index = 0; index < rowCount; index++) {
       if (index > 0) gutterBlock.append('\n');
@@ -601,7 +602,7 @@ class PrefixedWrappedLine extends WidthAwareDomBox {
     Object.assign(contentBlock.style, { flexGrow: 1, flexBasis: 0 });
     const hasVisibleText = tail.some((line) => stripTerminalSequences(line).trim().length > 0);
     if (!hasVisibleText) {
-      contentBlock.style.userSelect = 'none';
+      Object.assign(contentBlock.style, DECORATION);
       contentBlock.append(' ');
     } else {
       contentBlock.append(...spansFromAnsi(tail.join('\n')));
@@ -773,7 +774,7 @@ class NotifyUserHeader extends TruncatedHeaderLine {
     Object.assign(prefixBlock.style, {
       width: visibleWidth(this.prefix),
       flexShrink: 0,
-      userSelect: 'none',
+      ...DECORATION,
       backgroundColor: background,
     });
     prefixBlock.append(...spansFromAnsi(this.prefix));
@@ -982,7 +983,7 @@ class WritePreviewComponent extends MultiLineTextDomBox {
       block.append(
         styledToolSpan(String(lineNumber).padStart(4) + '  ', {
           dim: true,
-          userSelect: 'none',
+          ...DECORATION,
         }),
         ...spansFromAnsi(highlighted),
       );
@@ -1007,9 +1008,9 @@ function splitNodesWithUnselectablePrefix(
     if (text.length <= remaining) {
       remaining -= text.length;
       if (typeof node === 'string') {
-        out.push(styledToolSpan(text, { userSelect: 'none' }));
+        out.push(styledToolSpan(text, DECORATION));
       } else {
-        const clone = styledToolSpan(text, { ...node.style, userSelect: 'none' });
+        const clone = styledToolSpan(text, { ...node.style, ...DECORATION });
         if (node.href !== undefined) clone.href = node.href;
         out.push(clone);
       }
@@ -1019,9 +1020,9 @@ function splitNodesWithUnselectablePrefix(
     const tailText = text.slice(remaining);
     remaining = 0;
     if (typeof node === 'string') {
-      out.push(styledToolSpan(headText, { userSelect: 'none' }), tailText);
+      out.push(styledToolSpan(headText, DECORATION), tailText);
     } else {
-      const headClone = styledToolSpan(headText, { ...node.style, userSelect: 'none' });
+      const headClone = styledToolSpan(headText, { ...node.style, ...DECORATION });
       const tailClone = styledToolSpan(tailText, { ...node.style });
       if (node.href !== undefined) {
         headClone.href = node.href;
@@ -2770,9 +2771,9 @@ export class ToolCallComponent extends Container implements DomComponent {
         ];
         if (keyArg) nodes.push(styledToolSpan(` (${keyArg})`, { dim: true }));
         if (current.phase === 'failed') {
-          nodes.push(styledToolSpan(' ✗', { color: themeColor('error'), userSelect: 'none' }));
+          nodes.push(styledToolSpan(' ✗', { color: themeColor('error'), ...DECORATION }));
         } else if (current.phase === 'done') {
-          nodes.push(styledToolSpan(' ✓', { color: themeColor('success'), userSelect: 'none' }));
+          nodes.push(styledToolSpan(' ✓', { color: themeColor('success'), ...DECORATION }));
         }
         return nodes;
       },
@@ -3179,7 +3180,7 @@ export class ToolCallComponent extends Container implements DomComponent {
               nodes.push(
                 styledToolSpan(entry.mark, {
                   color: themeColor(entry.color),
-                  userSelect: 'none',
+                  ...DECORATION,
                 }),
                 styledToolSpan(entry.text, { color: themeColor(entry.color) }),
               );
@@ -3206,7 +3207,7 @@ export class ToolCallComponent extends Container implements DomComponent {
         paddingRight: 2,
         build: () => [
           styledToolSpan('Agent swarm: ', { color: themeColor('textDim') }),
-          styledToolSpan(statusMark, { color: themeColor(colorToken), userSelect: 'none' }),
+          styledToolSpan(statusMark, { color: themeColor(colorToken), ...DECORATION }),
           styledToolSpan(statusText, { color: themeColor(colorToken) }),
         ],
       }),

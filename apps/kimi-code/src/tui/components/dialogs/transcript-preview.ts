@@ -1,7 +1,7 @@
 import { stripVTControlCharacters } from 'node:util';
 
 import type { Component } from '@moonshot-ai/pi-tui';
-import { spansFromAnsi, type Element, type Span } from '@moonshot-ai/pi-tui/dom';
+import { spansFromAnsi, type Element, type Span, type SpanStyle } from '@moonshot-ai/pi-tui/dom';
 
 import { ThinkingComponent } from '#/tui/components/messages/thinking';
 import { ToolCallComponent } from '#/tui/components/messages/tool-call';
@@ -10,7 +10,7 @@ import type { TranscriptConfig } from '#/tui/config';
 import { currentTheme, type ColorPalette } from '#/tui/theme';
 import { hasDispose } from '#/tui/utils/component-capabilities';
 
-import { blankRow, indented, singleLine, span } from './dialog-elements';
+import { blankRow, DECORATION, indented, singleLine, span } from './dialog-elements';
 
 const SAMPLE_FILE = 'src/app.ts';
 const SAMPLE_THINKING = [
@@ -20,7 +20,8 @@ const SAMPLE_THINKING = [
   'Then run the tests to catch any caller that breaks.',
 ].join('\n');
 
-const DECORATION_PREFIX = /^(?:[▸●⎿]\s+|\d+\s+(?:[+-]\s| {2})|…\s+(?:\+\d+\s+lines|\(\d+\s+more\s+lines)\b.*$)/;
+const DECORATION_PREFIX = /^(?:[▸●⎿]\s+|\d+\s+(?:[+-]\s| {2}))/;
+const HINT_LINE = /^…\s+(?:\+\d+\s+lines|\(\d+\s+more\s+lines)\b.*$/;
 
 function sampleTranscript(): Component[] {
   const thinking = new ThinkingComponent(SAMPLE_THINKING);
@@ -40,10 +41,12 @@ export function cleanAnsiPreviewElement(line: string): Element {
   const trimmed = plain.trimStart();
   if (trimmed.length === 0) return blankRow();
   const indent = plain.length - trimmed.length;
-  const decorationLength = DECORATION_PREFIX.exec(trimmed)?.[0].length ?? 0;
+  const decoration = DECORATION_PREFIX.exec(trimmed)?.[0];
+  const hint = HINT_LINE.exec(trimmed)?.[0];
+  const unselectable: SpanStyle = decoration === undefined ? { userSelect: 'none' } : DECORATION;
   const block = singleLine('');
   let remainingIndent = indent;
-  let remainingDecoration = decorationLength;
+  let remainingDecoration = (decoration ?? hint ?? '').length;
   for (const part of spansFromAnsi(line)) {
     const rawText = typeof part === 'string' ? part : part.textContent;
     if (rawText.length === 0) continue;
@@ -58,22 +61,22 @@ export function cleanAnsiPreviewElement(line: string): Element {
     if (remainingDecoration > 0) {
       const take = Math.min(remainingDecoration, rest.length);
       remainingDecoration -= take;
-      block.append(cloneWithStyle(part, rest.slice(0, take), true));
+      block.append(cloneWithStyle(part, rest.slice(0, take), unselectable));
       const after = rest.slice(take);
-      if (after.length > 0) block.append(cloneWithStyle(part, after, false));
+      if (after.length > 0) block.append(cloneWithStyle(part, after));
     } else {
-      block.append(cloneWithStyle(part, rest, false));
+      block.append(cloneWithStyle(part, rest));
     }
   }
   return indent > 0 ? indented(indent, block) : block;
 }
 
-function cloneWithStyle(source: Span | string, text: string, nonSelectable: boolean): Span | string {
+function cloneWithStyle(source: Span | string, text: string, unselectable?: SpanStyle): Span | string {
   if (typeof source === 'string') {
-    return nonSelectable ? span(text, { userSelect: 'none' }) : text;
+    return unselectable === undefined ? text : span(text, unselectable);
   }
   const copy = new (source.constructor as typeof Span)(text);
-  Object.assign(copy.style, source.style, nonSelectable ? { userSelect: 'none' as const } : {});
+  Object.assign(copy.style, source.style, unselectable);
   if (source.href !== undefined) copy.href = source.href;
   return copy;
 }

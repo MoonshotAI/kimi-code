@@ -96,6 +96,8 @@ $KIMI_CODE_HOME  （默认 ~/.kimi-code）
 
 `Grep` 工具第一次需要 ripgrep 时，CLI 可自动下载 `rg` 并缓存到 `bin/rg`（Windows 为 `bin/rg.exe`）。终端界面的文件引用补全使用 `fd`；需要时 CLI 会在后台自动下载并缓存到 `bin/fd`（Windows 为 `bin/fd.exe`）。之后的运行会直接复用缓存的二进制。`rg` 优先使用系统 `PATH`，再使用缓存；`fd` 优先检查托管缓存，再回退到系统 `fd` / `fdfind`。删除 `bin/` 目录会在下次需要时触发重新下载。
 
+用 npm 安装的 CLI 还会把 Node.js 编译好的程序代码存进系统的用户缓存目录，下次启动直接使用，不必重新编译：macOS 是 `~/Library/Caches/kimi-code/compile/`，Linux 是 `~/.cache/kimi-code/compile/`，Windows 是 `%LOCALAPPDATA%\kimi-code\compile\`。里面没有会话或配置，可以随时删除，下次启动会重新生成。设置 `NODE_DISABLE_COMPILE_CACHE=1` 可以关闭。
+
 ## 日志与更新状态
 
 - **`logs/kimi-code.log`**（全局）：记录启动、登录、导出等跨会话事件。

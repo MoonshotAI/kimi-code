@@ -57,7 +57,7 @@ function grow<T extends Element>(element: T): T {
 
 function decoration(text: string, width = Math.max(...text.split("\n").map((line) => visibleWidth(line)))): TextBlock {
 	const element = new TextBlock(text);
-	Object.assign(element.style, { width, flexShrink: 0, userSelect: "none" });
+	Object.assign(element.style, { width, flexShrink: 0, userSelect: "none", pointerEvents: "none" });
 	return element;
 }
 
@@ -78,7 +78,11 @@ function list(...items: (readonly [marker: string, ...content: Element[]])[]): B
 
 function codeBlock(language: string, lines: readonly string[]): Box {
 	const code = new TextBlock();
-	lines.forEach((line, index) => code.append(...(index > 0 ? ["\n"] : []), unselectable("  "), line));
+	lines.forEach((line, index) => {
+		const margin = unselectable("  ");
+		margin.style.pointerEvents = "none";
+		code.append(...(index > 0 ? ["\n"] : []), margin, line);
+	});
 	return box({}, decoration(`\`\`\`${language}`), code, decoration("```"));
 }
 
@@ -1929,6 +1933,195 @@ describe("TuiDomScreen text selection", () => {
 			assert.strictEqual(await screen.click([0, 1]), undefined);
 			assert.deepStrictEqual(screen.highlighted().slice(0, 2), ["", ""]);
 			assert.strictEqual(await screen.copy(), undefined);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("starts no selection from a press on a span, a text block or legacy lines set to none, or on what is inside them", async () => {
+		const screen = new Screen(30, 5);
+		try {
+			const button = unselectable("[");
+			button.append(new Span("x"), "] close");
+			const status = block("status line");
+			status.style.userSelect = "none";
+			const lines = legacy(["legacy row"]);
+			lines.style.userSelect = "none";
+			assert.deepStrictEqual(
+				(await screen.show(block("Pick a file", unselectable(" (esc)")), block(button), status, lines)).slice(0, 4),
+				["Pick a file (esc)", "[x] close", "status line", "legacy row"],
+			);
+			const matrix: [string, Cell][] = [
+				["a span", [13, 0]],
+				["a span inside one set to none", [1, 1]],
+				["a text block", [2, 2]],
+				["legacy lines", [2, 3]],
+			];
+			for (const [name, from] of matrix) assert.strictEqual(await screen.select(from, [4, 0]), undefined, name);
+			assert.strictEqual(await screen.select([0, 0], [29, 0]), "Pick a file");
+			assert.strictEqual(await screen.select([29, 0], [2, 0]), "ck a file");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("starts a selection from a press on a decoration that lets the pointer through, at the text under it, and copies the text without it", async () => {
+		const screen = new Screen(30, 3);
+		try {
+			const marker = new Span("❯ ");
+			Object.assign(marker.style, { userSelect: "none", pointerEvents: "none" });
+			await screen.show(
+				box({ flexDirection: "row" }, decoration("● "), grow(block("one answer"))),
+				block(marker, "first choice"),
+			);
+			assert.strictEqual(await screen.select([0, 0], [7, 0]), "one an");
+			assert.strictEqual(await screen.select([1, 1], [6, 1]), "first");
+			assert.strictEqual(await screen.select([0, 0], [29, 1]), "one answer\nfirst choice");
+			assert.deepStrictEqual(screen.highlighted().slice(0, 2), ["one answer", "first choice"]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("starts a selection from a press on a span set back to pointerEvents auto in a text block set to none, as from one on any span", async () => {
+		const screen = new Screen(30, 2);
+		try {
+			const span = new Span("auto span");
+			span.style.pointerEvents = "auto";
+			const text = block("before ", span, " after");
+			text.style.pointerEvents = "none";
+			const value = new Span("value");
+			Object.assign(value.style, { pointerEvents: "auto", userSelect: "text" });
+			const label = block("label ", value, " end");
+			Object.assign(label.style, { pointerEvents: "none", userSelect: "none" });
+			assert.deepStrictEqual(
+				(await screen.show(text, box({ userSelect: "none" }, label))).slice(0, 2),
+				["before auto span after", "label value end"],
+			);
+			assert.strictEqual(await screen.select([9, 0], [15, 0]), "to span");
+			assert.strictEqual(await screen.select([7, 1], [14, 1]), "alue");
+			assert.strictEqual(await screen.select([2, 1], [14, 1]), undefined);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("selects the page text under a popover set to pointerEvents none from a press on it, and in a modal dialog set to none only from a press on a child set back to auto", async () => {
+		const screen = new Screen(40, 8);
+		try {
+			const popover = new Popover();
+			Object.assign(popover.style, { top: 0, left: 10 });
+			popover.append(block("popover"));
+			await screen.show(block("page text under the popover"), popover);
+			popover.show();
+			await screen.tui.draw();
+			assert.strictEqual(await screen.select([11, 0], [16, 0]), undefined);
+			popover.style.pointerEvents = "none";
+			await screen.tui.draw();
+			assert.strictEqual(await screen.select([11, 0], [16, 0]), "nder t");
+			popover.close();
+
+			const text = block("dialog text");
+			const choice = block("auto choice");
+			choice.style.pointerEvents = "auto";
+			const dialog = new Dialog();
+			dialog.style.pointerEvents = "none";
+			dialog.append(text, choice);
+			screen.root.append(dialog);
+			dialog.showModal();
+			await screen.tui.draw();
+			const { x, y } = text.getBoundingClientRect();
+			assert.strictEqual(await screen.select([x, y], [x + 5, y]), undefined);
+			assert.strictEqual(screen.tui.host.hasActiveSelection(), false);
+			assert.strictEqual(await screen.select([x + 5, y + 1], [x + 10, y + 1]), "choice");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("starts and ends a selection over text set to pointerEvents none where the pointer is, as Chrome does, since selecting does not read it", async () => {
+		const screen = new Screen(30, 5);
+		try {
+			const none = (text: string): TextBlock => {
+				const element = block(text);
+				element.style.pointerEvents = "none";
+				return element;
+			};
+			const span = new Span("auto span");
+			span.style.pointerEvents = "auto";
+			const mixed = block("before ", span, " after");
+			mixed.style.pointerEvents = "none";
+			assert.deepStrictEqual(
+				(await screen.show(none("alpha beta gamma"), block("first line"), none("second none line"), block("third line"), mixed)).slice(0, 5),
+				["alpha beta gamma", "first line", "second none line", "third line", "before auto span after"],
+			);
+			assert.strictEqual(await screen.select([8, 0], [15, 0]), "ta gamma");
+			assert.strictEqual(await screen.select([3, 2], [9, 3]), "ond none line\nthird line");
+			assert.strictEqual(await screen.select([2, 1], [8, 2]), "rst line\nsecond no");
+			assert.strictEqual(await screen.select([4, 4], [21, 4]), "re auto span after");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("starts a selection from a press on a child set back to pointerEvents auto in a box set to contain and to none as from one on a child of any box set to contain, within that box", async () => {
+		const screen = new Screen(30, 4);
+		try {
+			const child = block("auto child text");
+			Object.assign(child.style, { pointerEvents: "auto", userSelect: "text" });
+			const button = block("[ button ]");
+			Object.assign(button.style, { pointerEvents: "auto", userSelect: "none" });
+			const faded = contained(child, block("none child text"), button);
+			faded.style.pointerEvents = "none";
+			assert.deepStrictEqual(
+				(await screen.show(box({ userSelect: "none" }, faded, block("text after the box")))).slice(0, 4),
+				["auto child text", "none child text", "[ button ]", "text after the box"],
+			);
+			assert.strictEqual(await screen.select([5, 0], [29, 3]), "child text\nnone child text");
+			assert.strictEqual(await screen.select([2, 1], [5, 0]), undefined);
+			assert.strictEqual(await screen.select([2, 2], [5, 0]), undefined);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("starts a selection from a press on an absolutely positioned box set to pointerEvents none as from one on the row under it, as Chrome does", async () => {
+		const screen = new Screen(40, 4);
+		try {
+			const short = block("short");
+			short.style.width = 5;
+			const overlay = block("overlay text");
+			Object.assign(overlay.style, { position: "absolute", top: 0, left: 10, pointerEvents: "none" });
+			assert.deepStrictEqual(
+				(await screen.show(box({ flexDirection: "row" }, short, overlay), block("next line"))).slice(0, 2),
+				["short     overlay text", "next line"],
+			);
+			assert.strictEqual(await screen.select([14, 0], [0, 0]), "short");
+			assert.strictEqual(await screen.select([14, 0], [8, 1]), "overlay text\nnext line");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("leaves a selection from a child set back to pointerEvents auto in a modal dialog set to none as it is while a drag is over the rest of the dialog or its backdrop, as Chrome does over inert content", async () => {
+		const screen = new Screen(40, 8);
+		try {
+			const child = block("auto child of the dialog");
+			child.style.pointerEvents = "auto";
+			const dialog = new Dialog();
+			dialog.style.pointerEvents = "none";
+			dialog.append(block("dialog text set to none"), child);
+			await screen.show(block("page"));
+			screen.root.append(dialog);
+			dialog.showModal();
+			await screen.tui.draw();
+			const { x, y } = child.getBoundingClientRect();
+			const above: Cell = [x + 5, y - 1];
+
+			await screen.input(press([x, y]), drag([x + 2, y]), drag(above), release(above));
+			await screen.input(press([x, y]), drag([x + 2, y]), drag([0, 7]), release([0, 7]));
+			await screen.input(press([x, y]), drag([x + 2, y]), drag(above), drag([x + 7, y]), release([x + 7, y]));
+			assert.deepStrictEqual(screen.copied, ["aut", "aut", "auto chi"]);
 		} finally {
 			screen.stop();
 		}

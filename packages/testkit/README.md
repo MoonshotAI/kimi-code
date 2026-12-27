@@ -74,6 +74,8 @@ Define `test` in the test file itself with `base.extend(...)`. The repository's 
 
 The `model` fixture calls `model.verify()` after the test and prints a request summary on failure. The `kap` fixture runs verification before shutdown so an unreleased hold stays visible. It then stops the server and removes the temporary home. A fixture that owns another driver of the model, such as the engine harness's `testkitAgentFixtures()`, calls `verifyModelOnce(model)` before tearing that driver down; the `model` fixture then skips its own verification.
 
+For models created by hand through `@moonshot-ai/testkit/model`, call `verify()` after your assertions and close the model in `finally`. The Vitest preset checks outstanding work when a passing test finishes. It checks a shared model in the test that scripts it and checks scripts from `beforeAll` at suite teardown. Adding work after `verifyModelOnce()` requires another check. When the model closes first, the preset saves verification errors before shutdown releases held requests. A failed test keeps its original error. Outside Vitest the caller owns verification and cleanup.
+
 Make assertions that need `kap` or `model` while the fixture is active. Teardown removes each instance from the Vitest task context so completed tests can release their servers and request histories. Failure hooks still print the saved diagnostics.
 
 With `verifyInvariants: true`, the `kap` fixture also calls `verifyKapInvariants(kap)` after a test that passed, then verifies the model again so a request sent while the sessions settle is checked too. It looks at every session the test created with `kap.createSession()` or `kap.fork()` or saw on a WebSocket, and fails the test when:
@@ -194,10 +196,10 @@ The checks also follow what the fake model returned. A later request to the same
 - for Claude models that check the prefix of a thinking block (Fable 5.2, Mythos 5.1 and 5.2, Opus 5.6, Sonnet 5.6), the same system prompt, tools and earlier messages as when the block was produced;
 - the `extensions` of an OpenAI chat tool call;
 - the `reasoning_content` of a Kimi tool call unchanged, unless the request turns thinking off;
-- on Gemini 3 and later, the `thoughtSignature` that came with a Google function call (`call(..., { extras: { thought_signature_b64 } })`), or one of the two placeholders Google documents. Like Gemini, the check covers only the first function call of each model step in the current turn, which starts at the last user content that is not only function responses. A call the fake model did not return needs a signature there too;
+- on Gemini 3 and later, the `thoughtSignature` that came with a Google function call (`call(..., { extras: { thought_signature_b64 } })`), or one of the two placeholders Google documents. When the same model and call ID move from OpenAI chat to native Gemini, the fake also checks the signature sent in `extensions.extra_content.google.thought_signature` or `extensions.provider_specific_fields.thought_signature`. Like Gemini, the check covers only the first function call of each model step in the current turn, which starts at the last user content that is not only function responses. A call the fake model did not return needs a signature there too;
 - parallel Google function calls together in one content.
 
-A call ID or signature that the same model returned twice with different values is not checked.
+If the same model returned a call ID or signature twice with different values, the fake skips the exact comparison. For a reused Gemini call ID, it still requires a signature when every reply with that ID was signed. If any reply omitted the signature, replaying the unsigned call is allowed.
 
 `checkFileReferences: true` also refuses a Kimi `ms://` file that this fake model never stored, a Kimi `video_url` that is not `data:` or `ms:` or has no data, and an `ms://` image on an OpenAI chat request. It is off by default, because engine tests seed histories with files nobody uploaded and with videos on the web; the E2E scenarios turn it on.
 

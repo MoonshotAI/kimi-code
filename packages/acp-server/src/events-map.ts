@@ -189,6 +189,12 @@ function argsPath(name: string, args: unknown): string | undefined {
   return undefined;
 }
 
+function firstLineRead(name: string, args: unknown): number | undefined {
+  if (name !== 'Read' || typeof args !== 'object' || args === null) return undefined;
+  const offset = (args as Record<string, unknown>)['line_offset'];
+  return typeof offset === 'number' && Number.isInteger(offset) && offset > 0 ? offset : undefined;
+}
+
 export function toolCallLocations(
   name: string,
   args: unknown,
@@ -212,7 +218,8 @@ export function toolCallLocations(
     (candidate): candidate is string => candidate !== undefined && isAbsolute(candidate),
   );
   if (path === undefined) return undefined;
-  return [{ path }];
+  const line = firstLineRead(name, args);
+  return [line === undefined ? { path } : { path, line }];
 }
 
 function searchedDirectory(cwd: string | undefined): string {
@@ -234,6 +241,8 @@ export function replayedToolTitle(name: string, args: unknown, cwd?: string): st
       return titled(background ? 'Starting background: ' : 'Running: ', text('command'), 50);
     case 'Read':
       return titled('Reading ', text('path'));
+    case 'ReadMediaFile':
+      return titled('Reading media: ', text('path'));
     case 'Write':
       return titled('Writing ', text('path'));
     case 'Edit':
@@ -244,6 +253,8 @@ export function replayedToolTitle(name: string, args: unknown, cwd?: string): st
       return titled('Searching for ', text('pattern') && `'${text('pattern')}' in ${text('path') ?? searchedDirectory(cwd)}`);
     case 'Agent':
       return titled(`Launching ${background ? 'background ' : ''}${text('resume') === undefined ? (text('subagent_type') ?? 'coder') : 'subagent'} agent: `, text('description'));
+    case 'AgentSwarm':
+      return titled('Launching agent swarm: ', text('description'));
     case 'FetchURL':
       return titled('Fetching: ', text('url'), 50);
     case 'WebSearch':
@@ -257,6 +268,22 @@ export function replayedToolTitle(name: string, args: unknown, cwd?: string): st
     }
     case 'ExitPlanMode':
       return 'Presenting plan and exiting plan mode';
+    case 'AskUserQuestion':
+      return (args as Record<string, unknown>)['background'] === true ? undefined : 'Asking user questions';
+    case 'TaskList':
+      return 'Listing background tasks';
+    case 'TaskStop':
+      return titled('Stopping task ', text('task_id'));
+    case 'CreateGoal':
+      return 'Creating a goal';
+    case 'GetGoal':
+      return 'Reading the current goal';
+    case 'UpdateGoal':
+      return titled('Setting goal status: ', text('status'));
+    case 'CronList':
+      return 'Listing scheduled cron jobs';
+    case 'CronDelete':
+      return titled('Deleting cron ', text('id'));
     default:
       return undefined;
   }

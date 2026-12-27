@@ -99,6 +99,25 @@ test('answers /compact when the compaction is done, so the next prompt is accept
   expect(await session.prompt('What does it return?')).toEqual({ stopReason: 'end_turn' });
 });
 
+test('keeps the files and the text after them in the instructions of /compact', { timeout: 30_000 }, async ({ openEditor, model }) => {
+  const { client, openSession } = await openEditor();
+  const session = await openSession();
+  model.lane('compaction').script(say('Summary: the parser was read.'));
+  model.script(say('The parser reads tokens.'));
+  await session.prompt('Explain the parser.');
+
+  await client.send('session/prompt', {
+    sessionId: session.id,
+    prompt: [
+      { type: 'text', text: '/compact keep what concerns ' },
+      { type: 'resource_link', uri: 'file:///work/src/parser.ts', name: 'parser.ts' },
+      { type: 'text', text: ' and its tests' },
+    ],
+  });
+
+  expect(model.lane('compaction').requests().at(-1)!.texts('user').at(-1)).toMatch(/keep what concerns \/work\/src\/parser\.ts\s+and its tests/);
+});
+
 test.for([401, 403])('tells the user why a requested compaction failed when the service answers %i', { timeout: 30_000 }, async (status, { session, model }) => {
   model.lane('compaction').script(httpError(status, { message: 'The key was turned down.' }));
   model.script(say('The parser reads tokens.'));

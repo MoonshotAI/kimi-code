@@ -384,6 +384,24 @@ describe('AgentSwarmProgressComponent on TuiDomScreen', () => {
     }, { width: 120 });
   });
 
+  it.each([
+    { what: 'the number of a subagent', from: '001', text: RESULT },
+    { what: 'the mark in front of what a subagent reports', from: `✓ ${RESULT}`, text: RESULT },
+    { what: 'the rule in front of the description', from: '─ Review', text: 'Review' },
+  ])('selects the text after $what, without it', async ({ from, text }) => {
+    const panel = launched();
+    start([panel]);
+    finish([panel]);
+    await withMessages([panel], async (screen) => {
+      const end = at(screen, text, text.length - 1);
+      press(screen, at(screen, from));
+      dragTo(screen, end);
+      await settle(screen);
+      expect(highlighted(screen)).toEqual([text]);
+      expect(await release(screen, end)).toBe(text);
+    }, { width: 120 });
+  });
+
   it('keeps its elements and a selection of the description while the subagents run and finish', async () => {
     const frames = manualFrames();
     const panel = launched({ ui: frames.ui });

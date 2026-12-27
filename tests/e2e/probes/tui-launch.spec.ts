@@ -1,8 +1,8 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { CLI_BUILD_ENV, CLI_ENTRY_ENV, createTestHome, isolateProcessEnv, solidPng } from '@moonshot-ai/testkit/fixtures';
-import { createFakeModel } from '@moonshot-ai/testkit/model';
+import { CLI_BUILD_ENV, CLI_ENTRY_ENV, createTestHome, isolateProcessEnv, solidPng, writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
+import { createFakeModel, fakeModelConfig } from '@moonshot-ai/testkit/model';
 import { expect, test } from '@playwright/test';
 
 import { StartupFailure } from '../support/verbs';
@@ -166,7 +166,9 @@ if (process.platform === 'win32' && process.env['E2E_EXPECT_NO_GIT_BASH'] === '1
     const home = await createTestHome('tui-no-git-bash');
     const model = createFakeModel();
     try {
-      const failure = await startTui({ home, model }).then(
+      await model.listen();
+      await writeKimiConfig(home.dataDir, fakeModelConfig(model));
+      const failure = await startTui({ home }).then(
         async driver => {
           await driver.kill();
           throw new Error('The terminal UI reached the editor on a host that should have no Git Bash');
@@ -181,6 +183,7 @@ if (process.platform === 'win32' && process.env['E2E_EXPECT_NO_GIT_BASH'] === '1
       expect(shown).toContain(hint.replace(/\s+/g, ''));
       expect(failure.message).toContain('Exit status: 1');
       expect(model.requests('main'), 'no request reaches the model before the shell is found').toHaveLength(0);
+      model.verify();
     } finally {
       await model.close();
       await home.remove();
@@ -193,7 +196,6 @@ if (process.platform === 'win32') {
     const home = await createTestHome('tui-startup');
     const entry = join(home.root, 'stop-at-preflight.mjs');
     const restore = isolateProcessEnv({ set: { [CLI_ENTRY_ENV]: entry, [CLI_BUILD_ENV]: undefined } });
-    const model = createFakeModel();
     try {
       await writeFile(entry, `
         import { writeFileSync } from 'node:fs';
@@ -203,7 +205,7 @@ if (process.platform === 'win32') {
       `);
       const image = hostedClipboard() ? 'clip.png' : undefined;
       if (image) await writeFile(join(home.workspace, image), solidPng(3, 2));
-      const failure = await startTui({ home, model, windowsConsole: true, windowsClipboard: image }).then(
+      const failure = await startTui({ home, windowsConsole: true, windowsClipboard: image }).then(
         async driver => {
           await driver.kill();
           throw new Error('The preflight failure unexpectedly reached the editor');
@@ -223,10 +225,8 @@ if (process.platform === 'win32') {
       expect(trace.body).toContain('driver first PTY output');
       expect(trace.body).toContain('CLI preflight:begin');
       expect(trace.body).not.toContain('driver editor and model ready');
-      model.verify();
     } finally {
       restore();
-      await model.close();
       await home.remove();
     }
   });

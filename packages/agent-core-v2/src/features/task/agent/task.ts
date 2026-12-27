@@ -10,6 +10,9 @@ export type {
   AgentTaskStatus,
 } from './types';
 
+export const PARTIAL_OUTPUT_NOTICE =
+  '[partial output] The subagent did not finish this run. Below is the text it wrote before it ended; it is incomplete and unverified.';
+
 export const SESSION_CLOSED_REASON = 'Session closed';
 
 /** Stop reason for a host that ends its tasks because it is closing the session. */
@@ -47,6 +50,7 @@ export interface AgentTaskIncrementalOutput {
   readonly oldEndBytes: number;
   readonly newStartBytes: number;
   readonly cursorBytes: number;
+  readonly firstContext?: { readonly startBytes: number; readonly text: string };
   readonly oldOutput: string;
   readonly newOutput: string;
   readonly newOutputBytes: number;

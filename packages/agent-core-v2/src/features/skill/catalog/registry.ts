@@ -9,12 +9,11 @@ import type { SkillContribution } from './skillSource';
 import type {
   SkillCatalog,
   SkillDefinition,
-  SkillMetadata,
   SkillPluginContext,
   SkillSource,
   SkippedSkill,
 } from './types';
-import { isInlineSkillType, normalizeSkillName } from './types';
+import { isInlineSkillType, normalizeSkillName, skillArgumentNames } from './types';
 
 const LISTING_DESC_MAX = 250;
 
@@ -303,15 +302,6 @@ function expandSkillParameters(
     return `${content}\n\nARGUMENTS: ${escapeXmlTags(rawArgs)}`;
   }
   return content;
-}
-
-function skillArgumentNames(metadata: SkillMetadata): readonly string[] {
-  const value = metadata.arguments;
-  const isValidName = (name: string): boolean =>
-    name.trim() !== '' && !/^\d+$/.test(name);
-  if (typeof value === 'string') return value.split(/\s+/).filter(isValidName);
-  if (!Array.isArray(value)) return [];
-  return value.filter((item): item is string => typeof item === 'string' && isValidName(item));
 }
 
 function pluginSkillKey(pluginId: string, skillName: string): string {

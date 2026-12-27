@@ -37,7 +37,7 @@ interface CacheEntry {
 const cacheFileEnvelopeSchema = z.object({
   version: z.literal(1),
   fetchedAt: z.number(),
-  config: z.unknown(),
+  config: z.preprocess((value) => value, z.unknown()),
 });
 
 export class ClientConfigClient<R extends string = string> {

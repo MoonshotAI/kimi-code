@@ -11,6 +11,7 @@ import chalk from 'chalk';
 import {
   blankRow,
   choiceLine,
+  DECORATION,
   ElementDialog,
   indented,
   indentedLine,
@@ -563,7 +564,7 @@ export class MigrationScreenComponent extends ElementDialog<ScreenElements> {
       counterRows.append(counter.line, blankRow());
       const marks = new Map<string, Span>();
       const steps = STEP_LABELS.map(([key, label]) => {
-        const mark = span('', { userSelect: 'none' });
+        const mark = span('', DECORATION);
         marks.set(key, mark);
         const line = singleLine('');
         line.append(mark, span(label, { color: themeColor('text') }));
