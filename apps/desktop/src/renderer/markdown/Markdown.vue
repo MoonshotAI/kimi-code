@@ -13,7 +13,7 @@ import { MarkdownRender, enableKatex, enableMermaid, languageMap } from 'markstr
 import { ensureMarkdownWorkers } from './lib/markdownWorkers';
 import { useIsDark } from '../core/composables';
 import { HistoryStateKey, OpenFileLinkKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, PinScrollKey, ResolveImageKey } from '../core/contracts';
-import { fileUrlPath, hasDesktopBridge, isAbsoluteLocalPath, isHomePathInput, retainImageObjectUrl } from '../core/lib';
+import { fileUrlPath, hasDesktopBridge, isAbsoluteLocalPath, isHomePathInput } from '../core/lib';
 import { classifyMentionHref, decodeSessionMention, decodeSkillMention, mentionActionLine, mentionActionPath, mentionActionSuffix, unescapeLinkDest, unescapeRenderedLinkText } from '../editor/model';
 import { mentionHrefToPath, mentionIconSvg, truncateMentionName } from '../editor/features/mention';
 import { collectFilePathAliases, findFilePathLinks, isRelativeLinkCandidate, type FilePathResolution } from './lib/filePathLinks';
@@ -29,6 +29,7 @@ import { MARKDOWN_CODE_THEME, MARKDOWN_CODE_THEME_DARK } from './lib/codeTheme';
 import { isMarkdownCodeHeader, markdownFenceSources } from './lib/codePreview';
 import { listMarkerWidth } from './lib/listMarkerWidth';
 import { HistoryImageCacheKey } from './lib/historyImages';
+import { acquireLocalImage, displayImageUrl, isDirectImage } from './lib/localImageUrls';
 import { createMarkdownImageSizes, MarkdownImageSizesKey, pendingImageIndex, pendingImageSrc, type ImageSize } from './lib/imageSizes';
 import { copyCodeBlockFallback, copyTextToClipboard } from './lib/clipboard';
 import { markdownTableSources } from './lib/tableSource';
@@ -205,10 +206,6 @@ const staleImages = new Set<string>();
 const images = computed(() => imageSources(markdownBody.value));
 const placements = computed(() => imagePlacements(markdownBody.value, images.value));
 
-function isDirectImage(url: string): boolean {
-  return url.startsWith('blob:') || /^data:image\/(?:png|gif|jpe?g|webp|avif|bmp);base64,/i.test(url);
-}
-
 function directImage(token: string): { url: string; path?: string } | undefined {
   const index = pendingImageIndex(token);
   if (index === null) return;
@@ -220,7 +217,7 @@ function directImage(token: string): { url: string; path?: string } | undefined 
 
 provide(MarkdownImageUrlsKey, directImage);
 
-const htmlImages = new Map<HTMLImageElement, { token: string; url: string; release?: () => void }>();
+const htmlImages = new Map<HTMLImageElement, { token: string; source: string; url: string; release?: () => void }>();
 
 function processHtmlImages(): void {
   if (!mdRef.value) return;
@@ -229,11 +226,12 @@ function processHtmlImages(): void {
     const src = img.getAttribute('src') ?? '';
     const shown = htmlImages.get(img);
     const token = shown?.url === src ? shown.token : src;
-    const url = directImage(token)?.url;
-    if (url === src) continue;
-    if (url !== undefined) {
-      htmlImages.set(img, { token, url, release: retainImageObjectUrl(url) });
-      img.setAttribute('src', url);
+    const source = directImage(token)?.url;
+    if (shown && shown.url === src && shown.source === source) continue;
+    if (source !== undefined) {
+      const display = acquireLocalImage(source);
+      htmlImages.set(img, { token, source, ...display });
+      img.setAttribute('src', display.url);
     } else if (shown !== undefined) {
       htmlImages.delete(img);
       if (token !== src) img.setAttribute('src', token);
@@ -326,7 +324,7 @@ function imageSourceOf(src: string): { key: string; pending: boolean } {
     return { key, pending: !resolvedImages.has(key) };
   }
   for (const [original, resolved] of resolvedImages) {
-    if (resolved === src) return { key: original, pending: false };
+    if (resolved === src || displayImageUrl(resolved) === src) return { key: original, pending: false };
   }
   return { key: src, pending: false };
 }

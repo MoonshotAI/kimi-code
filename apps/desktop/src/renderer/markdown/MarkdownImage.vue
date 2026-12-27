@@ -7,7 +7,7 @@ export const MarkdownImageUrlsKey: InjectionKey<(src: string) => { url: string; 
 <script setup lang="ts">
 import { computed, inject, nextTick, onMounted, ref, watch, type ComponentPublicInstance } from 'vue';
 import { ImageNode, type ImageNodeProps } from 'markstream-vue';
-import { retainImageObjectUrl } from '../core/lib';
+import { acquireLocalImage } from './lib/localImageUrls';
 import { OpenMarkdownImageKey } from '../core/contracts';
 import { MarkdownImageSizesKey } from './lib/imageSizes';
 
@@ -22,12 +22,12 @@ const loadedSrc = ref<string | null>(null);
 
 const src = computed(() => props.node?.src ?? '');
 const direct = computed(() => imageUrls?.(src.value));
-const directSrc = computed(() => direct.value?.url);
+const directSrc = ref<string>();
 const displaySrc = computed(() => directSrc.value ?? src.value);
-watch(directSrc, (url, _, onCleanup) => {
-  if (!url) return;
-  const release = retainImageObjectUrl(url);
-  if (release) onCleanup(release);
+watch(() => direct.value?.url, (url, _, onCleanup) => {
+  const display = url ? acquireLocalImage(url) : undefined;
+  directSrc.value = display?.url;
+  if (display?.release) onCleanup(display.release);
 }, { immediate: true });
 const info = computed(() => (sizes && src.value ? sizes.lookup(src.value) : undefined));
 const sizeStyle = computed(() => {

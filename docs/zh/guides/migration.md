@@ -37,4 +37,8 @@ kimi migrate
 迁移**不会改动或删除** `~/.kimi/` 下的任何旧数据。保留旧启动器不会恢复已停用的 Python 版功能。迁移也可以重复运行，已经迁移过的会话不会被重复导入。
 :::
 
+如果 CLI 提示目标位置已被占用并跳过某个会话，已有会话会保留下来。首次导入后在 Kimi Code 里新增的消息无法从 Python 版的记录恢复。**请保留已有会话目录。**
+
+打开最近一次 CLI 迁移的报告（默认在 `~/.kimi-code/migration-report.json`）。在 `summary.sessions.sessionsConflicts` 中找到该会话的 `targetPath`，备份这个目录的全部内容，然后检查文件权限。如果 `state.json` 缺失或损坏，且有同一会话的备份，请从中恢复该文件。处理后重新运行 `kimi migrate`。
+
 迁移完成后，从 kimi-cli 导入的会话会带上 `[imported]` 标记，方便你与新建的会话区分。
