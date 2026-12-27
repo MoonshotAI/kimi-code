@@ -38,29 +38,49 @@ function image(...pictures: Buffer[]) {
   };
 }
 
-test('carries pastes only across interrupted attempts that repeat the unanswered input', () => {
-  const a = solidPng(8, 8);
-  const b = solidPng(8, 8, [0, 255, 0, 255]);
-  const first = { index: 0, source: a, steer: false };
-  const next = { index: 1, source: b, steer: true };
-  const attempt = (...texts: string[]) => ({
+function attempt(...texts: string[]) {
+  return {
     state: 'aborted' as const,
     view: { messages: [{
       role: 'user' as const, text: texts.join(''), calls: [],
       parts: texts.map(text => ({ type: 'text' as const, text })),
     }] },
-  });
+  };
+}
+
+test('identifies the receiving request by new input, even if a command ends during a paste', () => {
+  const a = solidPng(8, 8);
+  const b = solidPng(8, 8, [0, 255, 0, 255]);
+  const first = { firstRequest: 0, source: a, steerText: 'map' };
+  const second = { firstRequest: 0, source: b, steerText: 'river' };
+  const result = { ...attempt('map'), state: 'finished' as const };
+  const split = [result, attempt('river <image name="photo.png">')];
+  expect([...pastesByRequest([first, second], split).batches]).toEqual([[0, [a]], [1, [b]]]);
+  expect([...pastesByRequest([first, second], [attempt('map', 'river')]).batches]).toEqual([[0, [a, b]]]);
+  expect([...pastesByRequest([first, first], [attempt('map', 'map')]).batches]).toEqual([[0, [a, a]]]);
+  expect([...pastesByRequest([first, first], [result, result]).batches]).toEqual([[0, [a]], [1, [a]]]);
+  const late = { ...second, requestCountAtIdle: 1 };
+  expect(pastesByRequest([first, late], split).unmatched).toBe(late);
+  expect(pastesByRequest([first, first], [result]).unmatched).toBe(first);
+  expect(pastesByRequest([first], [attempt('maple')]).unmatched).toBe(first);
+});
+
+test('carries pastes only across interrupted attempts that repeat the unanswered input', () => {
+  const a = solidPng(8, 8);
+  const b = solidPng(8, 8, [0, 255, 0, 255]);
+  const first = { firstRequest: 0, source: a };
+  const next = { firstRequest: 1, source: b, steerText: 'river' };
   const start = attempt('map');
   const both = attempt('map', 'river');
   const pastes = [first, next];
-  expect([...pastesByRequest(pastes, [start, both]).values()]).toEqual([[a], [a, b]]);
-  expect(pastesByRequest([first, { ...next, index: 2 }], [start, both, attempt('map', 'river', 'bridge')]).get(2)).toEqual([a, b]);
-  expect(pastesByRequest(pastes, [start, attempt('maple', 'river')]).get(1)).toEqual([b]);
-  expect(pastesByRequest(pastes, [{ ...start, state: 'finished' }, both]).get(1)).toEqual([b]);
-  expect(pastesByRequest([first, { ...next, steer: false }], [start, both]).get(1)).toEqual([b]);
+  expect([...pastesByRequest(pastes, [start, both]).batches.values()]).toEqual([[a], [a, b]]);
+  expect(pastesByRequest([first, { ...next, firstRequest: 2, steerText: 'bridge' }], [start, both, attempt('map', 'river', 'bridge')]).batches.get(2)).toEqual([a, b]);
+  expect(pastesByRequest(pastes, [start, attempt('maple', 'river')]).batches.get(1)).toEqual([b]);
+  expect(pastesByRequest(pastes, [{ ...start, state: 'finished' }, both]).batches.get(1)).toEqual([b]);
+  expect(pastesByRequest([first, { firstRequest: 1, source: b }], [start, both]).batches.get(1)).toEqual([b]);
   const reply = { role: 'assistant' as const, text: 'A draft', parts: [], calls: [] };
   const afterReply = { ...both, view: { messages: [...start.view.messages, reply, ...both.view.messages] } };
-  expect(pastesByRequest(pastes, [start, afterReply]).get(1)).toEqual([b]);
+  expect(pastesByRequest(pastes, [start, afterReply]).batches.get(1)).toEqual([b]);
 });
 
 test('a previous correct image cannot hide different pixels of the same size on the next turn', async () => {

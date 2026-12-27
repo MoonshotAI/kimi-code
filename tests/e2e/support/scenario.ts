@@ -1472,7 +1472,7 @@ class ScenarioSession {
     if (typeof method !== 'function') throw new Error(`The ${client?.kind === 'terminal' ? 'tui' : this.surface} driver does not implement ${verb}().`);
     const copied = verb === 'pasteImage' || verb === 'steerImage' ? String(args[0]) : verb === 'pasteWindowsImage' ? this.options.windowsClipboard : undefined;
     const png = copied && /\.png$/i.test(copied) && this.home ? join(this.home.workspace, workspaceKey(copied)) : undefined;
-    const image = png && existsSync(png) && this.model ? { source: await readFile(png), index: this.model.requests('main').length } : undefined;
+    const image = png && existsSync(png) && this.model ? { source: await readFile(png), firstRequest: this.model.requests('main').length } : undefined;
     const windows = client === undefined ? this.windowsDesktop : undefined;
     if (windows && verb === 'stopTask') await windows.sample(this.launches, 'before-stop', this.driver?.processId(), this.steps);
     try {
@@ -1486,7 +1486,11 @@ class ScenarioSession {
     if (windows && (verb === 'background' || verb === 'openTask' || (verb === 'expectTask' && (args[0] as { status: string }).status === 'running'))) {
       await windows.sample(this.launches, 'running', this.driver?.processId(), this.steps);
     }
-    if (image) this.pastedImages.push({ ...image, steer: verb === 'steerImage' });
+    if (image) this.pastedImages.push({ ...image, steerText: verb === 'steerImage' ? String(args[1]) : undefined });
+    if (verb === 'waitIdle' && this.pastedImages.length > 0 && this.model) {
+      const end = this.model.requests('main').length;
+      for (const paste of this.pastedImages) paste.requestCountAtIdle ??= end;
+    }
     const conversation = client?.kind === 'terminal' ? client.conversation : this.conversation;
     if (verb === 'renameSession') conversation.title = String(args[0]);
     if (verb === 'send' || verb === 'sendToBlockedWorktree' || verb === 'queue' || verb === 'steer' || verb === 'submit' || verb === 'startGoal') {
@@ -2060,7 +2064,12 @@ class ScenarioSession {
       );
     }
     const mainRequests = model.requests('main');
-    for (const [index, sources] of pastesByRequest(this.pastedImages, mainRequests)) {
+    const { batches, unmatched } = pastesByRequest(this.pastedImages, mainRequests);
+    if (unmatched) {
+      this.checks.add('image');
+      problems.push(`Pasted image at main request ${unmatched.firstRequest} or later: no matching input arrived before the turn ended.`);
+    }
+    for (const [index, sources] of batches) {
       try {
         await checkPastedImages(sources, mainRequests[index]?.view.messages, model);
       } catch (error) {

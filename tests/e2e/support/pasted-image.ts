@@ -5,8 +5,9 @@ import type { PictureColor } from './verbs';
 
 export interface PastedImage {
   readonly source: Uint8Array;
-  readonly index: number;
-  readonly steer: boolean;
+  readonly firstRequest: number;
+  readonly steerText?: string;
+  requestCountAtIdle?: number;
 }
 
 type History = ModelRequest['view']['messages'];
@@ -28,30 +29,38 @@ function inputText(request: Attempt): string[] {
     .filter(Boolean);
 }
 
-function extendsUnansweredInput(previous: Attempt | undefined, current: Attempt | undefined): boolean {
-  if (previous?.state !== 'aborted' || !current) return false;
-  if (lastReply(previous.view.messages) !== lastReply(current.view.messages)) return false;
+function repeatedInput(previous: Attempt | undefined, request: Attempt, texts: readonly string[]): number {
+  if (previous?.state !== 'aborted' || lastReply(previous.view.messages) !== lastReply(request.view.messages)) return 0;
   const before = inputText(previous);
-  const after = inputText(current);
-  return before.length > 0 && after.length > before.length && before.every((text, i) => after[i] === text);
+  return before.every((text, i) => texts[i] === text) ? before.length : 0;
 }
 
-export function pastesByRequest(pastes: readonly PastedImage[], requests: readonly Attempt[]): Map<number, Uint8Array[]> {
+export function pastesByRequest(pastes: readonly PastedImage[], requests: readonly Attempt[]) {
   const batches = new Map<number, Uint8Array[]>();
-  for (const { index, source, steer } of pastes) {
-    const batch = batches.get(index);
-    if (batch) {
-      batch.push(source);
-      continue;
+  let next = 0;
+  let unanswered: Uint8Array[] = [];
+  for (let i = pastes[0]?.firstRequest ?? requests.length; i < requests.length && next < pastes.length; i++) {
+    const request = requests[i]!;
+    const texts = inputText(request);
+    let cursor = repeatedInput(requests[i - 1], request, texts);
+    if (!cursor) unanswered = [];
+    const start = next;
+    while (next < pastes.length) {
+      const { firstRequest, source, steerText, requestCountAtIdle } = pastes[next]!;
+      if (i < firstRequest || i >= (requestCountAtIdle ?? requests.length)) break;
+      if (steerText !== undefined) {
+        const at = texts.findIndex((text, j) => j >= cursor && (text === steerText || text.startsWith(steerText + ' <image ')));
+        if (at < 0) break;
+        cursor = at + 1;
+      } else if (next === start) {
+        unanswered = [];
+      }
+      unanswered.push(source);
+      next++;
     }
-    let start = index;
-    while (steer && extendsUnansweredInput(requests[start - 1], requests[start])) {
-      start--;
-      if (batches.has(start)) break;
-    }
-    batches.set(index, [...(batches.get(start) ?? []), source]);
+    if (next > start) batches.set(i, [...unanswered]);
   }
-  return batches;
+  return { batches, unmatched: pastes[next] };
 }
 
 export async function checkPastedImages(expected: readonly Uint8Array[], history: History | undefined, model: Pick<FakeModel, 'uploads'>): Promise<void> {
