@@ -746,9 +746,12 @@ describe('watch chokidar mode', () => {
 
   it('unrefs chokidar throttle timers and clears active ones on dispose', async () => {
     root = await mkdtemp(join(tmpdir(), 'watch-throttle-'));
+    const file = join(root, 'a.txt');
+    await writeFile(file, 'v1');
     const rootName = basename(root);
     const trackedTimers: ReturnType<typeof setTimeout>[] = [];
     const clearedTimers = new Set<ReturnType<typeof setTimeout>>();
+    let watcherInstance: ChokidarFSWatcher | undefined;
     const originalClearTimeout = globalThis.clearTimeout;
     const clearSpy = vi.spyOn(globalThis, 'clearTimeout').mockImplementation(((
       id: Parameters<typeof clearTimeout>[0],
@@ -769,13 +772,11 @@ describe('watch chokidar mode', () => {
       .spyOn(throttleHost, '_throttle')
       .mockImplementation(function (this: ChokidarFSWatcher, actionType, path, timeout) {
         const result = originalThrottle.call(this, actionType, path, timeout);
-        if (
-          result !== false &&
-          result.timeoutObject !== undefined &&
-          typeof path === 'string' &&
-          path.includes(rootName)
-        ) {
-          trackedTimers.push(result.timeoutObject);
+        if (typeof path === 'string' && path.includes(rootName)) {
+          watcherInstance = this;
+          if (result !== false && result.timeoutObject !== undefined) {
+            trackedTimers.push(result.timeoutObject);
+          }
         }
         return result;
       });
@@ -786,10 +787,6 @@ describe('watch chokidar mode', () => {
 
     const events = await start();
     await untilWatching(events, root);
-
-    const file = join(root, 'a.txt');
-    await writeFile(file, 'v1');
-    await expect.poll(() => events.some((e) => e.path === file && e.action === 'created')).toBe(true);
 
     const modified = Promise.withResolvers<void>();
     handle?.onDidChange((event) => {
@@ -810,6 +807,16 @@ describe('watch chokidar mode', () => {
     expect(activeAtDispose.length).toBeGreaterThan(0);
     expect(refStatesBeforeDispose).toEqual(activeAtDispose.map(() => false));
     expect(clearedOnDispose).toBe(activeAtDispose.length);
+
+    expect(watcherInstance).toBeDefined();
+    const timerCountAfterDispose = trackedTimers.length;
+    const postDisposeThrottle = (
+      watcherInstance as unknown as {
+        _throttle(actionType: string, path: string, timeout: number): unknown;
+      }
+    )._throttle('readdir', root, 1000);
+    expect(postDisposeThrottle).toBe(false);
+    expect(trackedTimers.length).toBe(timerCountAfterDispose);
   });
 
   it.skipIf(process.platform !== 'win32')(
