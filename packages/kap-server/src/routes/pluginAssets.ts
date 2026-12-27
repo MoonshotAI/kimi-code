@@ -115,7 +115,7 @@ const MAX_INLINE_PLUGIN_MODULE_BYTES = 4 * 1024 * 1024;
 const MAX_INLINE_PLUGIN_MODULE_FILES = 32;
 const RELATIVE_JS_MODULE_EXT_RE = /\.(?:m?js)$/i;
 const RELATIVE_MODULE_SPECIFIER_RE =
-  /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(['"])(\.\.?\/[^'"\r\n]+)\1/g;
+  /(?<![.$\w])(?:from\s*|import\s*\(\s*|import(?:\s+|(?=['"])))(['"])(\.\.?\/[^'"\r\n]+)\1/g;
 
 export function registerPluginAssetRoutes(
   app: PluginAssetsRouteHost,
@@ -485,6 +485,25 @@ function extractRelativeModuleSpecifiers(sourceText: string): string[] {
   return specs;
 }
 
+function hasModuleGraphCycle(
+  entryRel: string,
+  edges: ReadonlyMap<string, readonly string[]>,
+): boolean {
+  const visitState = new Map<string, 1 | 2>();
+  const visit = (node: string): boolean => {
+    const cur = visitState.get(node);
+    if (cur === 1) return true;
+    if (cur === 2) return false;
+    visitState.set(node, 1);
+    for (const next of edges.get(node) ?? []) {
+      if (visit(next)) return true;
+    }
+    visitState.set(node, 2);
+    return false;
+  };
+  return visit(entryRel);
+}
+
 async function loadInlinePluginEntryPayload(
   pluginRoot: string,
   entryPath: string,
@@ -529,6 +548,7 @@ async function loadInlinePluginEntryPayload(
   }
 
   const modulesRecord: Record<string, string> = { [entryRel]: entryBase64 };
+  const moduleEdges = new Map<string, string[]>();
   const queue: Array<{ readonly relPath: string; readonly source: string }> = [
     { relPath: entryRel, source: entryText },
   ];
@@ -538,6 +558,8 @@ async function loadInlinePluginEntryPayload(
 
   while (queue.length > 0 && !abortedGraph) {
     const current = queue.shift()!;
+    const outgoing: string[] = [];
+    moduleEdges.set(current.relPath, outgoing);
     const specs =
       current.relPath === entryRel ? entrySpecs : extractRelativeModuleSpecifiers(current.source);
     for (const spec of specs) {
@@ -556,6 +578,7 @@ async function loadInlinePluginEntryPayload(
         continue;
       }
       if (Object.hasOwn(modulesRecord, targetRel)) {
+        outgoing.push(targetRel);
         continue;
       }
       if (Object.keys(modulesRecord).length >= MAX_INLINE_PLUGIN_MODULE_FILES) {
@@ -579,17 +602,19 @@ async function loadInlinePluginEntryPayload(
         break;
       }
       totalBytes += childBytes.byteLength;
+      outgoing.push(targetRel);
       modulesRecord[targetRel] = childBytes.toString('base64');
       queue.push({ relPath: targetRel, source: childBytes.toString('utf8') });
     }
   }
 
   if (!abortedGraph && Object.keys(modulesRecord).length > 1) {
+    const hasCycle = hasModuleGraphCycle(entryRel, moduleEdges);
     return {
       kind: 'ok',
       inlineEntryBase64: entryBase64,
       inlineEntryMime: 'text/javascript',
-      ...(hasUnresolvedSpec ? { allowEntrySrcFallback: true } : {}),
+      ...(hasUnresolvedSpec || hasCycle ? { allowEntrySrcFallback: true } : {}),
       inlineModuleMapJson: JSON.stringify({ entry: entryRel, modules: modulesRecord }),
     };
   }

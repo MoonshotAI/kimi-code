@@ -53,7 +53,7 @@ import {
   type ResolvedSource,
 } from './source';
 import { readInstalled, writeInstalled, type InstalledRecord } from './store';
-import { discoverSubdirectoryPlugins } from './subpath';
+import { assertNoEscapingSymlinks, discoverSubdirectoryPlugins } from './subpath';
 import {
   type ExportedPluginPackage,
   type PluginAgentRoot,
@@ -424,7 +424,12 @@ export class PluginManager {
       if (migrateFrom !== undefined) {
         this.closePluginWatcher(migrateFrom);
       }
-      managedCopy = await copyPluginToManagedRoot(this.kimiHomeDir, id, sourceRoot);
+      managedCopy = await copyPluginToManagedRoot(
+        this.kimiHomeDir,
+        id,
+        sourceRoot,
+        sourceType !== 'local-path',
+      );
       const normalizedRoot = managedCopy.root;
       const managedParsed = await parseManifest(normalizedRoot);
       const effectiveOrigin = options.origin ?? legacy?.origin ?? 'custom';
@@ -1957,6 +1962,7 @@ async function copyPluginToManagedRoot(
   kimiHomeDir: string,
   id: string,
   sourceRoot: string,
+  enforceContainedSymlinks = false,
 ): Promise<ManagedPluginCopy> {
   const managedRoot = path.join(kimiHomeDir, 'plugins', 'managed', id);
   const managedDir = path.dirname(managedRoot);
@@ -1967,7 +1973,10 @@ async function copyPluginToManagedRoot(
   let movedPreviousRoot = false;
   let published = false;
   try {
-    await cp(sourceRoot, stagingRoot, { recursive: true });
+    await cp(sourceRoot, stagingRoot, { recursive: true, verbatimSymlinks: true });
+    if (enforceContainedSymlinks) {
+      await assertNoEscapingSymlinks(stagingRoot, stagingRoot);
+    }
     try {
       await rename(managedRoot, previousRoot);
       movedPreviousRoot = true;

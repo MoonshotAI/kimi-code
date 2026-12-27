@@ -1437,7 +1437,11 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
     if (Boolean(prevFn) !== Boolean(nextFn)) return false;
     if (prevFn === nextFn) return true;
     const key = viewKind + ':' + id;
-    return Boolean(viewSlots.get(key)?.mounted || activeMountCleanups.has(key)) && JSON.stringify(normalizeTitleSpecInput(prevDef.title)) !== JSON.stringify(normalizeTitleSpecInput(nextDef.title));
+    const mpKey = viewKind === 'page' && !marketplacePages.has(id) ? 'marketplacePage:' + id : '';
+    const isMounted =
+      Boolean(viewSlots.get(key)?.mounted || activeMountCleanups.has(key)) ||
+      Boolean(mpKey && (viewSlots.get(mpKey)?.mounted || activeMountCleanups.has(mpKey)));
+    return isMounted && JSON.stringify(normalizeTitleSpecInput(prevDef.title)) !== JSON.stringify(normalizeTitleSpecInput(nextDef.title));
   }
 
   const ctx = {
@@ -1591,8 +1595,15 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         void rpc('ui.registerPage', { id: def.id, ...(normalizedTitle !== undefined ? { title: normalizedTitle } : {}), icon: def.icon, url: def.url, html: def.html, hasMount, ...(preserveMount ? { preserveMount: true } : {}) }).catch(() => {});
         if (viewMode === 'page' && pageId === targetPageId && (hasMount || typeof def.html === 'string') && !viewSlots.get('page:' + pageId)?.mounted) pendingCardMountPromises.push(mountRegisteredView('page', pageId));
         return attachSetTitle(toHybridDisposable(() => {
-          if (pages.get(def.id) === def) pages.delete(def.id);
+          if (pages.get(def.id) !== def) return;
+          pages.delete(def.id);
           unmountRegisteredView('page', def.id);
+          if (
+            !marketplacePages.has(def.id) &&
+            (viewSlots.has('marketplacePage:' + def.id) || activeMountCleanups.has('marketplacePage:' + def.id))
+          ) {
+            unmountRegisteredView('marketplacePage', def.id);
+          }
           if (viewMode === 'primary') void rpc('ui.unregisterPage', { id: def.id }).catch(() => {});
         }), 'page', def.id, pages);
       },
@@ -2235,8 +2246,260 @@ function attachSessionCardAutoHeightObserver(root, cardId, reportHeight) {
 }
 
 const RELATIVE_IMPORT_SPECIFIER_RE =
-  /(?:\\bfrom\\s*|\\bimport\\s*\\(\\s*|\\bimport\\s+)(['"])(\\.\\.?\\/[^'"\\r\\n]+)\\1/g;
+  /(?<![.$\\w])(?:from\\s*|import\\s*\\(\\s*|import(?:\\s+|(?=['"])))(['"])(\\.\\.?\\/[^'"\\r\\n]+)\\1/g;
 const retainedModuleBlobUrls = [];
+const REGEX_PREFIX_KEYWORDS = new Set([
+  'return',
+  'throw',
+  'case',
+  'delete',
+  'void',
+  'typeof',
+  'yield',
+  'await',
+  'in',
+  'of',
+  'instanceof',
+  'else',
+  'do',
+]);
+
+function isJsIdentStartCode(code) {
+  return (
+    (code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122) ||
+    code === 95 ||
+    code === 36 ||
+    code > 127
+  );
+}
+
+function isJsIdentPartCode(code) {
+  return isJsIdentStartCode(code) || (code >= 48 && code <= 57);
+}
+
+function skipJsTrivia(source, start) {
+  const len = source.length;
+  let idx = start;
+  while (idx < len) {
+    const c = source[idx];
+    if (c === ' ' || c === '\\t' || c === '\\n' || c === '\\r' || c === '\\f' || c === '\\v') {
+      idx += 1;
+      continue;
+    }
+    if (c === '/' && source[idx + 1] === '/') {
+      idx += 2;
+      while (idx < len && source[idx] !== '\\n' && source[idx] !== '\\r') idx += 1;
+      continue;
+    }
+    if (c === '/' && source[idx + 1] === '*') {
+      const end = source.indexOf('*/', idx + 2);
+      idx = end >= 0 ? end + 2 : len;
+      continue;
+    }
+    break;
+  }
+  return idx;
+}
+
+function matchImportMetaUrlEnd(source, afterImportIdx) {
+  let idx = skipJsTrivia(source, afterImportIdx);
+  if (source[idx] !== '.') return -1;
+  idx = skipJsTrivia(source, idx + 1);
+  if (source.slice(idx, idx + 4) !== 'meta' || isJsIdentPartCode(source.charCodeAt(idx + 4))) {
+    return -1;
+  }
+  idx = skipJsTrivia(source, idx + 4);
+  if (source[idx] !== '.') return -1;
+  idx = skipJsTrivia(source, idx + 1);
+  if (source.slice(idx, idx + 3) !== 'url' || isJsIdentPartCode(source.charCodeAt(idx + 3))) {
+    return -1;
+  }
+  const tail = skipJsTrivia(source, idx + 3);
+  if (source[tail] === '=' && source[tail + 1] !== '=') {
+    return -1;
+  }
+  return idx + 3;
+}
+
+function rewriteImportMetaUrl(sourceText, moduleUrl) {
+  if (
+    !moduleUrl ||
+    typeof sourceText !== 'string' ||
+    !sourceText.includes('import') ||
+    !sourceText.includes('meta')
+  ) {
+    return sourceText;
+  }
+  const replacement = '(' + JSON.stringify(moduleUrl) + ')';
+  const len = sourceText.length;
+  let out = '';
+  let lastCopy = 0;
+  let i = 0;
+  let braceDepth = 0;
+  const templateStack = [];
+  let prevToken = '';
+  let prevSigChar = '';
+
+  function canStartRegex() {
+    return (
+      prevSigChar === '' ||
+      '(=:[!,;&|?+-*~^%<>{}'.includes(prevSigChar) ||
+      (prevToken !== '' && REGEX_PREFIX_KEYWORDS.has(prevToken))
+    );
+  }
+
+  function scanTemplateChunk() {
+    while (i < len) {
+      const code = sourceText.charCodeAt(i);
+      if (code === 92) {
+        i += 2;
+        continue;
+      }
+      if (code === 96) {
+        i += 1;
+        prevSigChar = String.fromCharCode(96);
+        prevToken = '';
+        return;
+      }
+      if (code === 36 && sourceText.charCodeAt(i + 1) === 123) {
+        templateStack.push(braceDepth);
+        i += 2;
+        prevSigChar = '{';
+        prevToken = '';
+        return;
+      }
+      i += 1;
+    }
+  }
+
+  while (i < len) {
+    const ch = sourceText[i];
+    if (ch === ' ' || ch === '\\t' || ch === '\\n' || ch === '\\r' || ch === '\\f' || ch === '\\v') {
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && sourceText[i + 1] === '/') {
+      i += 2;
+      while (i < len && sourceText[i] !== '\\n' && sourceText[i] !== '\\r') i += 1;
+      continue;
+    }
+    if (ch === '/' && sourceText[i + 1] === '*') {
+      const end = sourceText.indexOf('*/', i + 2);
+      i = end >= 0 ? end + 2 : len;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i += 1;
+      while (i < len && sourceText[i] !== quote) {
+        if (sourceText[i] === '\\\\') i += 2;
+        else i += 1;
+      }
+      if (i < len) i += 1;
+      prevSigChar = quote;
+      prevToken = '';
+      continue;
+    }
+    if (sourceText.charCodeAt(i) === 96) {
+      i += 1;
+      scanTemplateChunk();
+      continue;
+    }
+    if (ch === '}') {
+      if (templateStack.length > 0 && templateStack[templateStack.length - 1] === braceDepth) {
+        templateStack.pop();
+        i += 1;
+        scanTemplateChunk();
+        continue;
+      }
+      if (braceDepth > 0) braceDepth -= 1;
+      prevSigChar = '}';
+      prevToken = '';
+      i += 1;
+      continue;
+    }
+    if (ch === '{') {
+      braceDepth += 1;
+      prevSigChar = '{';
+      prevToken = '';
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && canStartRegex()) {
+      i += 1;
+      let inClass = false;
+      while (i < len) {
+        const rc = sourceText[i];
+        if (rc === '\\\\') {
+          i += 2;
+          continue;
+        }
+        if (rc === '\\n' || rc === '\\r') break;
+        if (rc === '[') {
+          inClass = true;
+          i += 1;
+          continue;
+        }
+        if (rc === ']') {
+          inClass = false;
+          i += 1;
+          continue;
+        }
+        if (rc === '/' && !inClass) {
+          i += 1;
+          while (i < len && isJsIdentPartCode(sourceText.charCodeAt(i))) i += 1;
+          break;
+        }
+        i += 1;
+      }
+      prevSigChar = '/';
+      prevToken = '';
+      continue;
+    }
+    if (isJsIdentStartCode(sourceText.charCodeAt(i))) {
+      const start = i;
+      i += 1;
+      while (i < len && isJsIdentPartCode(sourceText.charCodeAt(i))) i += 1;
+      const word = sourceText.slice(start, i);
+      if (word === 'import' && prevSigChar !== '.') {
+        const metaUrlEnd = matchImportMetaUrlEnd(sourceText, i);
+        if (metaUrlEnd > 0) {
+          out += sourceText.slice(lastCopy, start) + replacement;
+          lastCopy = metaUrlEnd;
+          i = metaUrlEnd;
+          prevSigChar = ')';
+          prevToken = '';
+          continue;
+        }
+      }
+      prevToken = word;
+      prevSigChar = word[word.length - 1];
+      continue;
+    }
+    prevSigChar = ch;
+    prevToken = '';
+    i += 1;
+  }
+  if (lastCopy === 0) return sourceText;
+  return out + sourceText.slice(lastCopy);
+}
+
+function resolveModuleAssetUrl(resolvedEntryHref, entryKey, modPath) {
+  if (!resolvedEntryHref) return '';
+  if (modPath === entryKey) return resolvedEntryHref;
+  try {
+    const base = new URL(resolvedEntryHref);
+    base.search = '';
+    base.hash = '';
+    const depth = entryKey.split('/').length - 1;
+    const rootUrl = new URL(depth > 0 ? '../'.repeat(depth) : './', base);
+    const encodedRel = modPath.split('/').map(encodeURIComponent).join('/');
+    return new URL(encodedRel, rootUrl).href;
+  } catch {
+    return '';
+  }
+}
 
 function normalizePosixRelPath(rawPath) {
   const parts = String(rawPath || '').replace(/\\\\/g, '/').split('/');
@@ -2310,7 +2573,7 @@ function createSubmoduleObjectUrl(sourceText, mime = 'text/javascript') {
   return 'data:' + mime + ';base64,' + bytesToBase64(bytes);
 }
 
-function buildLinkedEntrySourceFromModuleMap(payload) {
+function buildLinkedEntrySourceFromModuleMap(payload, resolvedEntryHref = '') {
   if (!payload || typeof payload !== 'object') return null;
   const entryKey = normalizePosixRelPath(payload.entry);
   const rawModules = payload.modules;
@@ -2327,6 +2590,7 @@ function buildLinkedEntrySourceFromModuleMap(payload) {
 
   const visiting = new Set();
   const linkedUrls = new Map();
+  const retainedBefore = retainedModuleBlobUrls.length;
 
   function linkModule(modPath, isEntry) {
     if (!isEntry && linkedUrls.has(modPath)) return linkedUrls.get(modPath);
@@ -2348,13 +2612,25 @@ function buildLinkedEntrySourceFromModuleMap(payload) {
     });
     visiting.delete(modPath);
     if (cycleDetected) return null;
-    if (isEntry) return rewritten;
-    const url = createSubmoduleObjectUrl(rewritten);
+    const modAssetUrl = resolveModuleAssetUrl(resolvedEntryHref, entryKey, modPath);
+    const finalCode = modAssetUrl ? rewriteImportMetaUrl(rewritten, modAssetUrl) : rewritten;
+    if (isEntry) return finalCode;
+    const url = createSubmoduleObjectUrl(finalCode);
     linkedUrls.set(modPath, url);
     return url;
   }
 
-  return linkModule(entryKey, true);
+  const linkedEntry = linkModule(entryKey, true);
+  if (linkedEntry === null) {
+    if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      while (retainedModuleBlobUrls.length > retainedBefore) {
+        const unusedUrl = retainedModuleBlobUrls.pop();
+        if (unusedUrl) URL.revokeObjectURL(unusedUrl);
+      }
+    }
+    return null;
+  }
+  return linkedEntry;
 }
 
 export async function loadSandboxedPluginModule(options = {}) {
@@ -2368,6 +2644,17 @@ export async function loadSandboxedPluginModule(options = {}) {
         : '';
   const bootVersion = typeof options.bootVersion === 'string' ? options.bootVersion : '';
 
+  let resolvedEntryHref = '';
+  if (bakedEntrySrc) {
+    try {
+      const resolvedEntryUrl = new URL(bakedEntrySrc, locationHref || undefined);
+      if (bootVersion && !resolvedEntryUrl.searchParams.has('v')) {
+        resolvedEntryUrl.searchParams.set('v', bootVersion);
+      }
+      resolvedEntryHref = resolvedEntryUrl.href;
+    } catch {}
+  }
+
   const moduleMapEl = doc ? doc.getElementById('kimi-plugin-modules-json') : null;
   const inlineEntryEl = doc ? doc.getElementById('kimi-plugin-entry-b64') : null;
   const inlineMime =
@@ -2376,14 +2663,22 @@ export async function loadSandboxedPluginModule(options = {}) {
     inlineEntryEl && inlineEntryEl.getAttribute('data-allow-src-fallback') === 'true',
   );
 
+  let triedLinkedEntry = false;
   if (moduleMapEl && typeof moduleMapEl.textContent === 'string' && moduleMapEl.textContent.trim()) {
     let parsedMap = null;
     try {
       parsedMap = JSON.parse(moduleMapEl.textContent);
     } catch {}
-    const linkedEntrySource = buildLinkedEntrySourceFromModuleMap(parsedMap);
+    const linkedEntrySource = buildLinkedEntrySourceFromModuleMap(parsedMap, resolvedEntryHref);
     if (typeof linkedEntrySource === 'string') {
-      return importInlineModuleBytes(new TextEncoder().encode(linkedEntrySource), inlineMime);
+      triedLinkedEntry = true;
+      try {
+        return await importInlineModuleBytes(new TextEncoder().encode(linkedEntrySource), inlineMime);
+      } catch (inlineError) {
+        if (!allowSrcFallback || !resolvedEntryHref || !(inlineError instanceof TypeError)) {
+          throw inlineError;
+        }
+      }
     }
   }
 
@@ -2391,24 +2686,28 @@ export async function loadSandboxedPluginModule(options = {}) {
     inlineEntryEl && typeof inlineEntryEl.textContent === 'string'
       ? inlineEntryEl.textContent.trim()
       : '';
-  if (inlineB64.length > 0) {
+  if (!triedLinkedEntry && inlineB64.length > 0) {
+    let inlineBytes = base64ToBytes(inlineB64);
+    if (resolvedEntryHref) {
+      const decodedEntry = new TextDecoder('utf-8').decode(inlineBytes);
+      const rewrittenEntry = rewriteImportMetaUrl(decodedEntry, resolvedEntryHref);
+      if (rewrittenEntry !== decodedEntry) {
+        inlineBytes = new TextEncoder().encode(rewrittenEntry);
+      }
+    }
     try {
-      return await importInlineModuleBytes(base64ToBytes(inlineB64), inlineMime);
+      return await importInlineModuleBytes(inlineBytes, inlineMime);
     } catch (inlineError) {
-      if (!allowSrcFallback || !bakedEntrySrc || !(inlineError instanceof TypeError)) {
+      if (!allowSrcFallback || !resolvedEntryHref || !(inlineError instanceof TypeError)) {
         throw inlineError;
       }
     }
   }
 
-  if (!bakedEntrySrc) {
+  if (!bakedEntrySrc || !resolvedEntryHref) {
     throw new Error('Plugin host HTML has no server-verified entry module');
   }
-  const resolvedEntryUrl = new URL(bakedEntrySrc, locationHref);
-  if (bootVersion && !resolvedEntryUrl.searchParams.has('v')) {
-    resolvedEntryUrl.searchParams.set('v', bootVersion);
-  }
-  return import(resolvedEntryUrl.href);
+  return import(resolvedEntryHref);
 }
 
 export function setupHostBootstrap(targetWindow, targetDocument) {

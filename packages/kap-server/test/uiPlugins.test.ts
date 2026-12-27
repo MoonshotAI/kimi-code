@@ -2357,4 +2357,244 @@ describe('KAP Extension v1 (per-plugin HMAC asset tokens, kimi-ui.css, baked hos
       channel.port2.close();
     }
   });
+
+  it('handles spaceless ESM imports, circular module fallback, partial module-map fallback, and lexical import.meta.url rewriting across entry and submodules', async () => {
+    await setUiPluginsFlag(true);
+
+    const spacelessDir = await writePluginFixture(
+      fixturesDir,
+      'inline-edge-suite',
+      {
+        name: 'inline-edge-suite',
+        version: '0.1.0',
+        apiVersion: 1,
+        main: './dist/index.js',
+      },
+      [
+        'import"./side-dq.js";',
+        "import'./side-sq.js';",
+        'import{subMeta}from"./sub/card.js";',
+        'const quoteRe = /"/;',
+        'const literalStr = "import.meta.url";',
+        'const fakeObj = { import: { meta: { url: "kept-prop" } } };',
+        'const tplVal = `keep import.meta.url and ${new URL("./entry-icon.svg", import.meta.url).pathname}`;',
+        'export const entryIconUrl = new URL("./entry-icon.svg", import.meta.url).href;',
+        'export const checkProp = fakeObj.import.meta.url + ":" + Boolean(quoteRe);',
+        'export { subMeta, literalStr, tplVal };',
+      ].join('\n'),
+      {
+        'dist/side-dq.js': 'globalThis.__kcSpacelessSide = "dq";\n',
+        'dist/side-sq.js':
+          'globalThis.__kcSpacelessSide = (globalThis.__kcSpacelessSide || "") + "+sq";\n',
+        'dist/sub/card.js':
+          'export const subMeta = { badgeUrl: new URL("../assets/badge.svg", import.meta.url).href, selfUrl: import.meta.url };\n',
+      },
+    );
+
+    const soloMetaDir = await writePluginFixture(
+      fixturesDir,
+      'inline-solo-meta',
+      {
+        name: 'inline-solo-meta',
+        version: '0.1.0',
+        apiVersion: 1,
+        main: './dist/index.js',
+      },
+      'export const soloAssetUrl = new URL("./solo.svg", import.meta.url).href;\n',
+    );
+
+    const cycleDir = await writePluginFixture(
+      fixturesDir,
+      'inline-cycle-plugin',
+      {
+        name: 'inline-cycle-plugin',
+        version: '0.1.0',
+        apiVersion: 1,
+        main: './dist/index.js',
+      },
+      [
+        'import { readFromCycle } from "./cycle.js";',
+        'export const entryTag = "cycle-ok";',
+        'export function verifyCycle() { return readFromCycle(); }',
+      ].join('\n'),
+      {
+        'dist/cycle.js': [
+          'import { entryTag } from "./index.js";',
+          'export function readFromCycle() { return "from-cycle:" + entryTag; }',
+        ].join('\n'),
+      },
+    );
+
+    const partialDir = await writePluginFixture(
+      fixturesDir,
+      'inline-partial-map',
+      {
+        name: 'inline-partial-map',
+        version: '0.1.0',
+        apiVersion: 1,
+        main: './dist/index.js',
+      },
+      [
+        'import { presentVal } from "./present.js";',
+        'import { lateVal } from "./late.js";',
+        'export const combined = presentVal + "+" + lateVal;',
+      ].join('\n'),
+      {
+        'dist/present.js': 'export const presentVal = "present";\n',
+      },
+    );
+
+    for (const src of [spacelessDir, soloMetaDir, cycleDir, partialDir]) {
+      const res = await fetch(`${baseUrl}/api/v1/plugins`, {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ source: src, overwrite: true, grant_permissions: true }),
+      });
+      expect(res.status).toBe(200);
+    }
+
+    const listRes = await fetch(`${baseUrl}/api/v1/plugins`, {
+      headers: authHeaders(server),
+    });
+    const listBody = (await listRes.json()) as Envelope<{
+      plugins: Array<{ id: string; asset_token?: string }>;
+    }>;
+    const tokenOf = (id: string): string => {
+      const tok = listBody.data.plugins.find((p) => p.id === id)?.asset_token;
+      expect(tok).toBeTruthy();
+      return tok!;
+    };
+
+    const fetchHostHtml = async (id: string, token: string): Promise<string> => {
+      const res = await fetch(
+        `${baseUrl}/api/v1/plugin-assets/${token}/_runtime/host.html?pluginId=${id}&theme=dark`,
+      );
+      expect(res.status).toBe(200);
+      return res.text();
+    };
+
+    const makeDocFromHtml = (html: string) => {
+      const entryTag = /<script id="kimi-plugin-entry-b64"([^>]*)>([^<]*)<\/script>/.exec(html);
+      const modulesTag =
+        /<script id="kimi-plugin-modules-json" type="application\/json">([\s\S]*?)<\/script>/.exec(
+          html,
+        );
+      expect(entryTag).not.toBeNull();
+      const attrs = entryTag![1]!;
+      const mimeMatch = /data-mime="([^"]+)"/.exec(attrs);
+      const allowFallback = /data-allow-src-fallback="true"/.test(attrs);
+      return {
+        allowFallback,
+        hasModuleMap: modulesTag !== null,
+        document: {
+          getElementById(id: string) {
+            if (id === 'kimi-plugin-entry-b64') {
+              return {
+                textContent: entryTag![2]!,
+                getAttribute(name: string) {
+                  if (name === 'data-mime') return mimeMatch?.[1] ?? 'text/javascript';
+                  if (name === 'data-allow-src-fallback') return allowFallback ? 'true' : null;
+                  return null;
+                },
+              };
+            }
+            if (id === 'kimi-plugin-modules-json' && modulesTag !== null) {
+              return {
+                textContent: modulesTag[1]!,
+                getAttribute: () => null,
+              };
+            }
+            return null;
+          },
+        },
+      };
+    };
+
+    const spacelessToken = tokenOf('inline-edge-suite');
+    const spacelessHtml = await fetchHostHtml('inline-edge-suite', spacelessToken);
+    const bridgeScriptMatch = /<script type="module" nonce="[^"]+">([\s\S]*?)<\/script>/.exec(
+      spacelessHtml,
+    );
+    expect(bridgeScriptMatch).not.toBeNull();
+    const bridgeMod = (await import(
+      `data:text/javascript;base64,${Buffer.from(bridgeScriptMatch![1]!, 'utf8').toString('base64')}`
+    )) as {
+      loadSandboxedPluginModule: (opts: {
+        document: unknown;
+        entrySrc: string;
+        locationHref: string;
+        bootVersion?: string;
+      }) => Promise<Record<string, unknown>>;
+    };
+
+    (globalThis as { __kcSpacelessSide?: string }).__kcSpacelessSide = undefined;
+    const spacelessParsed = makeDocFromHtml(spacelessHtml);
+    expect(spacelessParsed.hasModuleMap).toBe(true);
+    expect(spacelessParsed.allowFallback).toBe(false);
+    const loadedSpaceless = await bridgeMod.loadSandboxedPluginModule({
+      document: spacelessParsed.document,
+      entrySrc: '../inline-edge-suite/dist/index.js',
+      locationHref: `${baseUrl}/api/v1/plugin-assets/${spacelessToken}/_runtime/host.html?pluginId=inline-edge-suite`,
+      bootVersion: '1',
+    });
+    expect((globalThis as { __kcSpacelessSide?: string }).__kcSpacelessSide).toBe('dq+sq');
+    expect(loadedSpaceless['entryIconUrl']).toBe(
+      `${baseUrl}/api/v1/plugin-assets/${spacelessToken}/inline-edge-suite/dist/entry-icon.svg`,
+    );
+    expect(loadedSpaceless['subMeta']).toEqual({
+      badgeUrl: `${baseUrl}/api/v1/plugin-assets/${spacelessToken}/inline-edge-suite/dist/assets/badge.svg`,
+      selfUrl: `${baseUrl}/api/v1/plugin-assets/${spacelessToken}/inline-edge-suite/dist/sub/card.js`,
+    });
+    expect(loadedSpaceless['literalStr']).toBe('import.meta.url');
+    expect(loadedSpaceless['checkProp']).toBe('kept-prop:true');
+    expect(loadedSpaceless['tplVal']).toBe(
+      `keep import.meta.url and /api/v1/plugin-assets/${spacelessToken}/inline-edge-suite/dist/entry-icon.svg`,
+    );
+
+    const soloToken = tokenOf('inline-solo-meta');
+    const soloHtml = await fetchHostHtml('inline-solo-meta', soloToken);
+    const soloParsed = makeDocFromHtml(soloHtml);
+    expect(soloParsed.hasModuleMap).toBe(false);
+    const loadedSolo = await bridgeMod.loadSandboxedPluginModule({
+      document: soloParsed.document,
+      entrySrc: '../inline-solo-meta/dist/index.js',
+      locationHref: `${baseUrl}/api/v1/plugin-assets/${soloToken}/_runtime/host.html?pluginId=inline-solo-meta`,
+      bootVersion: '1',
+    });
+    expect(loadedSolo['soloAssetUrl']).toBe(
+      `${baseUrl}/api/v1/plugin-assets/${soloToken}/inline-solo-meta/dist/solo.svg`,
+    );
+
+    const cycleToken = tokenOf('inline-cycle-plugin');
+    const cycleHtml = await fetchHostHtml('inline-cycle-plugin', cycleToken);
+    const cycleParsed = makeDocFromHtml(cycleHtml);
+    expect(cycleParsed.hasModuleMap).toBe(true);
+    expect(cycleParsed.allowFallback).toBe(true);
+    const fallbackCycleDataUrl = `data:text/javascript;base64,${Buffer.from(
+      'export function verifyCycle() { return "from-cycle:cycle-ok"; }\n',
+      'utf8',
+    ).toString('base64')}`;
+    const loadedCycle = await bridgeMod.loadSandboxedPluginModule({
+      document: cycleParsed.document,
+      entrySrc: fallbackCycleDataUrl,
+      locationHref: `${baseUrl}/api/v1/plugin-assets/${cycleToken}/_runtime/host.html?pluginId=inline-cycle-plugin`,
+    });
+    expect((loadedCycle['verifyCycle'] as () => string)()).toBe('from-cycle:cycle-ok');
+
+    const partialToken = tokenOf('inline-partial-map');
+    const partialHtml = await fetchHostHtml('inline-partial-map', partialToken);
+    const partialParsed = makeDocFromHtml(partialHtml);
+    expect(partialParsed.hasModuleMap).toBe(true);
+    expect(partialParsed.allowFallback).toBe(true);
+    const fallbackPartialDataUrl = `data:text/javascript;base64,${Buffer.from(
+      'export const combined = "present+from-entry-fallback";\n',
+      'utf8',
+    ).toString('base64')}`;
+    const loadedPartial = await bridgeMod.loadSandboxedPluginModule({
+      document: partialParsed.document,
+      entrySrc: fallbackPartialDataUrl,
+      locationHref: `${baseUrl}/api/v1/plugin-assets/${partialToken}/_runtime/host.html?pluginId=inline-partial-map`,
+    });
+    expect(loadedPartial['combined']).toBe('present+from-entry-fallback');
+  });
 });

@@ -10,6 +10,7 @@ import type { UiPluginPageEntry, UiPluginRuntimePermissionRequest } from '../../
 const fakes = vi.hoisted(() => ({
   shelfState: null as unknown as PluginsShelfState,
   pages: [] as UiPluginPageEntry[],
+  allPages: undefined as UiPluginPageEntry[] | undefined,
   activePluginPageKey: { value: null as string | null },
   pluginCrashErrors: {} as Record<string, string | null>,
   pendingRuntimePermissionRequest: { value: null as UiPluginRuntimePermissionRequest | null },
@@ -40,6 +41,7 @@ vi.mock('../../src/renderer/client/plugins', async (importOriginal) => {
     requestPluginPermissionApproval: fakes.requestPluginPermissionApproval,
     useUiPlugins: () => ({
       pages: computed(() => fakes.pages),
+      ...(fakes.allPages !== undefined ? { allPages: computed(() => fakes.allPages!) } : {}),
       activePluginPageKey: fakes.activePluginPageKey,
       pluginCrashErrors: fakes.pluginCrashErrors,
       pendingRuntimePermissionRequest: fakes.pendingRuntimePermissionRequest,
@@ -69,6 +71,7 @@ describe('PluginPageView', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    fakes.allPages = undefined;
     fakes.activePluginPageKey = ref<string | null>('acme-board:home');
     fakes.pendingRuntimePermissionRequest = ref<UiPluginRuntimePermissionRequest | null>(null);
     fakes.pluginCrashErrors = reactive({});
@@ -224,5 +227,33 @@ describe('PluginPageView', () => {
     expect(fakes.dismissPluginCrashError).toHaveBeenCalledWith('acme-board');
     expect(fakes.pluginCrashErrors['acme-board']).toBeUndefined();
     expect(el.querySelector('[data-testid="plugin-page-crash-bar"]')).toBeNull();
+  });
+
+  it('resolves marketplace-bound active pages from allPages even when filtered out of sidebar pages', async () => {
+    fakes.pages = [];
+    fakes.allPages = [
+      {
+        key: 'acme-board:bound-hub',
+        pluginId: 'acme-board',
+        id: 'bound-hub',
+        title: 'Bound Marketplace Hub',
+        iconName: 'plugin',
+        isLocalAsset: true,
+        hasMount: true,
+        usesHostFrame: true,
+        iframeSandbox: 'allow-scripts',
+        iframeAllow: '',
+        bootNonce: 1,
+        needsPermissionApproval: false,
+      },
+    ];
+    fakes.activePluginPageKey = ref<string | null>('acme-board:bound-hub');
+
+    const el = mountView();
+    await nextTick();
+
+    expect(el.querySelector('.ppv-title')?.textContent).toBe('Bound Marketplace Hub');
+    expect(el.querySelector('[data-testid="plugin-page-reload-btn"]')).not.toBeNull();
+    expect(el.querySelector('[data-testid="plugin-page-more-btn"]')).not.toBeNull();
   });
 });

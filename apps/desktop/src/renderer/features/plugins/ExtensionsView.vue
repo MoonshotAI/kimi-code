@@ -28,6 +28,7 @@ import {
   isCustomMarketplaceTab,
   type CustomMarketplaceTabKey,
   usePluginRowStates,
+  showRetryToast,
   showSuccessToast,
   shouldOpenMcpAfterInstall,
   useExtensionsPageData,
@@ -452,8 +453,12 @@ watch(
   { immediate: true },
 );
 
+const customMarketplaceHeaderRefreshing = ref(false);
 const headerRefreshing = computed(
-  () => refreshing.value || (showCustomMarketplacePage.value && customMarketplaceReloadBusy.value),
+  () =>
+    refreshing.value ||
+    customMarketplaceHeaderRefreshing.value ||
+    (showCustomMarketplacePage.value && customMarketplaceReloadBusy.value),
 );
 
 async function onHeaderRefresh(): Promise<void> {
@@ -463,14 +468,32 @@ async function onHeaderRefresh(): Promise<void> {
     return;
   }
   if (headerRefreshing.value) return;
-  await Promise.all([
-    plugins
-      .refresh(true)
-      .then(() => refreshAuthorizations())
-      .catch(() => {}),
-    reloadPluginSandbox(customPage.pluginId).catch(() => false),
-  ]);
-  showSuccessToast(t('plugins.refreshSucceeded'));
+  customMarketplaceHeaderRefreshing.value = true;
+  try {
+    let catalogRefreshFailed = false;
+    const [, reloaded] = await Promise.all([
+      plugins
+        .refresh(true)
+        .then(() => refreshAuthorizations())
+        .catch(() => {
+          catalogRefreshFailed = true;
+        }),
+      reloadPluginSandbox(customPage.pluginId).catch(() => false),
+    ]);
+    const activeGroup = customMarketplaceGroups.value.find((group) => group.key === topTab.value);
+    const failed =
+      catalogRefreshFailed ||
+      !reloaded ||
+      state.error !== null ||
+      activeGroup?.error !== undefined;
+    if (failed) {
+      showRetryToast(t('plugins.refreshFailed'), t('plugins.retry'), onHeaderRefresh);
+      return;
+    }
+    showSuccessToast(t('plugins.refreshSucceeded'));
+  } finally {
+    customMarketplaceHeaderRefreshing.value = false;
+  }
 }
 
 const activeMarketplaceHostView = computed<{

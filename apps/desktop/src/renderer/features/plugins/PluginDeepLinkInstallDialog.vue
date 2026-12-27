@@ -144,7 +144,7 @@ async function confirm(): Promise<void> {
   const result = await installSource(source, {
     overwrite: true,
     grantPermissions: true,
-    trustLocalProcess: needsLocalProcessCheck.value ? localProcessChecked.value : false,
+    ...(needsLocalProcessCheck.value ? { trustLocalProcess: localProcessChecked.value } : {}),
     rowId: DEEP_LINK_INSTALL_ROW_ID,
   });
   const installed = lastInstalledFor(DEEP_LINK_INSTALL_ROW_ID);

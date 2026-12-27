@@ -2,7 +2,7 @@
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ServerExperimentalFeature } from '../core/api/types';
-import { isMacosDesktop } from '../core/lib';
+import { hasDesktopBridge, isMacosDesktop } from '../core/lib';
 import { Icon, IconButton, Menu, MenuItem, Spinner, Tooltip } from '../ui';
 import {
   useCanaryChannel,
@@ -157,8 +157,14 @@ onUnmounted(() => {
   window.removeEventListener('resize', closeMenu);
 });
 
+const isPreviewDesktopBuild = hasDesktopBridge() && buildInfo.version.includes('-preview.');
+
 const branchLabel =
-  typeof __KIMI_BRANCH__ === 'string' && __KIMI_BRANCH__.trim() !== '' ? __KIMI_BRANCH__.trim() : 'debug';
+  typeof __KIMI_BRANCH__ === 'string' && __KIMI_BRANCH__.trim() !== ''
+    ? __KIMI_BRANCH__.trim()
+    : isPreviewDesktopBuild
+      ? 'preview'
+      : 'debug';
 
 function stripUrlProtocol(raw: string): string {
   return raw.replace(/^https?:\/\//i, '').replace(/\/$/, '');
@@ -183,6 +189,12 @@ const hasSavedTestOverrides = computed(
 
 const canaryFeatures = computed(() =>
   configStore().experimentalFeatures.filter((feature) => feature.stage === 'canary'),
+);
+const hasCanaryFeatureControls = computed(
+  () => canaryFeatures.value.length > 0 && !prPreview.extraWindow.value,
+);
+const menuVisible = computed(
+  () => canary.enabled.value || (isPreviewDesktopBuild && hasCanaryFeatureControls.value),
 );
 const togglingCanaryFeatureId = ref<string | null>(null);
 
@@ -397,7 +409,7 @@ watch(
 
 <template>
   <span
-    v-if="canary.enabled.value"
+    v-if="menuVisible"
     class="dbg"
     :class="{
       'dbg--macos': isMacosDesktop,
@@ -466,7 +478,7 @@ watch(
           <span v-if="buildInfo.built !== ''" class="dbg-build-line dbg-build-time">{{ buildInfo.built }}</span>
         </button>
 
-        <template v-if="runtimeEnv.available.value && !prPreview.extraWindow.value">
+        <template v-if="canary.enabled.value && runtimeEnv.available.value && !prPreview.extraWindow.value">
           <MenuItem separator />
           <MenuItem
             role="menuitemradio"
@@ -503,7 +515,7 @@ watch(
           </MenuItem>
         </template>
 
-        <template v-if="canaryFeatures.length > 0 && !prPreview.extraWindow.value">
+        <template v-if="hasCanaryFeatureControls">
           <MenuItem separator />
           <div class="dbg-section-label">{{ t('settings.canaryFeaturesGroup') }}</div>
           <MenuItem
@@ -523,36 +535,38 @@ watch(
           </MenuItem>
         </template>
 
-        <MenuItem separator />
-        <MenuItem
-          v-if="activeUpdate?.phase === 'ready' && prPreview.active.value !== null"
-          role="menuitem"
-          :disabled="prPreview.busy.value"
-          @click="onUpdateActivePrPreview"
-        >
-          <Icon class="dbg-update-icon" name="download" size="sm" />
-          <span>{{ t('settings.prPreviewUpdateNowBtn', { sha: activeUpdate.latestShortSha }) }}</span>
-        </MenuItem>
-        <MenuItem v-if="prPreview.available.value" role="menuitem" @click="openPrPreviewModal">
-          <Icon name="git-pull-request" size="sm" />
-          <span>{{ t('settings.prPreviewTitle') }}</span>
-        </MenuItem>
-        <MenuItem v-if="prPreview.active.value !== null && !prPreview.extraWindow.value" role="menuitem" @click="onExitPrPreview">
-          <Icon name="undo" size="sm" />
-          <span>{{ t('settings.prPreviewExitBtn') }}</span>
-        </MenuItem>
-        <MenuItem v-if="prPreview.extraWindow.value" role="menuitem" @click="onExitPrPreview">
-          <Icon name="close" size="sm" />
-          <span>{{ t('settings.prPreviewCloseWindowBtn') }}</span>
-        </MenuItem>
-        <MenuItem v-if="prPreview.active.value === null" role="menuitem" :disabled="checking" @click="onCheck">
-          <Icon name="download" size="sm" />
-          <span>{{ t('settings.canaryUpdate') }}</span>
-        </MenuItem>
-        <MenuItem v-if="canary.isRealCanaryBuild.value && !prPreview.extraWindow.value" role="menuitem" @click="onImportStable">
-          <Icon name="download" size="sm" />
-          <span>{{ t('settings.canaryImportStable') }}</span>
-        </MenuItem>
+        <template v-if="canary.enabled.value">
+          <MenuItem separator />
+          <MenuItem
+            v-if="activeUpdate?.phase === 'ready' && prPreview.active.value !== null"
+            role="menuitem"
+            :disabled="prPreview.busy.value"
+            @click="onUpdateActivePrPreview"
+          >
+            <Icon class="dbg-update-icon" name="download" size="sm" />
+            <span>{{ t('settings.prPreviewUpdateNowBtn', { sha: activeUpdate.latestShortSha }) }}</span>
+          </MenuItem>
+          <MenuItem v-if="prPreview.available.value" role="menuitem" @click="openPrPreviewModal">
+            <Icon name="git-pull-request" size="sm" />
+            <span>{{ t('settings.prPreviewTitle') }}</span>
+          </MenuItem>
+          <MenuItem v-if="prPreview.active.value !== null && !prPreview.extraWindow.value" role="menuitem" @click="onExitPrPreview">
+            <Icon name="undo" size="sm" />
+            <span>{{ t('settings.prPreviewExitBtn') }}</span>
+          </MenuItem>
+          <MenuItem v-if="prPreview.extraWindow.value" role="menuitem" @click="onExitPrPreview">
+            <Icon name="close" size="sm" />
+            <span>{{ t('settings.prPreviewCloseWindowBtn') }}</span>
+          </MenuItem>
+          <MenuItem v-if="prPreview.active.value === null" role="menuitem" :disabled="checking" @click="onCheck">
+            <Icon name="download" size="sm" />
+            <span>{{ t('settings.canaryUpdate') }}</span>
+          </MenuItem>
+          <MenuItem v-if="canary.isRealCanaryBuild.value && !prPreview.extraWindow.value" role="menuitem" @click="onImportStable">
+            <Icon name="download" size="sm" />
+            <span>{{ t('settings.canaryImportStable') }}</span>
+          </MenuItem>
+        </template>
       </Menu>
     </Teleport>
 
