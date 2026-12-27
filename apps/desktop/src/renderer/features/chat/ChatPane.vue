@@ -1282,6 +1282,7 @@ function buildTurnSearchContext(): TurnSearchContext {
     activityRunFolding: activityRunFolding.value,
     notifyUserEnabled: notifyUserEnabled.value,
     showDebugContext: showDebugContext.value,
+    contextPrelude: !props.hasMoreMessages ? contextPrelude.value : null,
     streamingTurnId: streamingTurnId.value,
     latestNotifyToolCallId: latestNotifyId.value,
     isMobile: isMobile.value,

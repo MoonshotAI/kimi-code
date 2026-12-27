@@ -786,6 +786,44 @@ describe('extractTurnSearchSegments', () => {
       turnSearchCacheKey(agentModelTurn, 0, makeContext(baseOpts)),
     );
 
+    const restBrowserTool = {
+      id: 'br-rest-1',
+      name: BROWSER_TOOL_NAME,
+      arg: JSON.stringify({ protocol: 'kimi.browser/1.0.0', operation: 'tab.reload', customFlag: 'REST_SECRET_VAL' }),
+      status: 'ok' as const,
+      output: [JSON.stringify({ ok: true })],
+    };
+    const restBrowserTurn: ChatTurn = {
+      id: 'a-browser-rest',
+      role: 'assistant',
+      no: 13,
+      text: '',
+      blocks: [{ kind: 'tool', tool: restBrowserTool }],
+    };
+    const brCardOpen = makeBlockState('br-rest-1', [['tool:br-rest-1:open', true]]);
+    expect(countInTurn(restBrowserTurn, 'REST_SECRET_VAL', { ...baseOpts, rowState: () => brCardOpen })).toBe(0);
+    const brRestOpen = makeBlockState('br-rest-1', [
+      ['tool:br-rest-1:open', true],
+      ['tool:br-rest-1:browser-rest', true],
+    ]);
+    expect(countInTurn(restBrowserTurn, 'REST_SECRET_VAL', { ...baseOpts, rowState: () => brRestOpen })).toBe(1);
+
+    const preludeSnapshot = {
+      system_prompt: '# Mission Rules\nFirst section secret body\n# Extra Policy\nSecond section body',
+      tools: [{ name: 'prelude_alpha_tool', description: 'Prelude tool desc', parameters: {} }],
+    };
+    const firstTurn: ChatTurn = { id: 'u-first', role: 'user', no: 1, text: 'Hi' };
+    expect(countInTurn(firstTurn, 'Mission Rules', { contextPrelude: preludeSnapshot })).toBe(1);
+    expect(countInTurn(firstTurn, 'prelude_alpha_tool', { contextPrelude: preludeSnapshot })).toBe(1);
+    expect(countInTurn(firstTurn, 'First section secret body', { contextPrelude: preludeSnapshot })).toBe(0);
+    const preludeSysOpen = new Map<string, unknown>([['context-prelude:system', true]]);
+    expect(
+      countInTurn(firstTurn, 'First section secret body', { contextPrelude: preludeSnapshot, rowState: () => preludeSysOpen }),
+    ).toBe(1);
+    expect(turnSearchCacheKey(firstTurn, 0, makeContext({ contextPrelude: preludeSnapshot }))).not.toBe(
+      turnSearchCacheKey(firstTurn, 0, makeContext()),
+    );
+
     const longSkillArgs = `${'deploy-step-argument '.repeat(8)}SKILL_TAIL_TOKEN`;
     const skillTurn: ChatTurn = {
       id: 'a-skill',

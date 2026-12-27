@@ -1,5 +1,6 @@
 import { getMarkdown, languageMap, type MarkdownIt } from 'markstream-vue';
 import type { ChatTurn, ContextCue, DiffViewLine, TaskNotification, ToolCall, TurnAttachment, TurnFileChange } from '../../core/client/types';
+import type { ModelContextSnapshot } from '../../core/conversation';
 import {
   buildSwarmCardRows,
   formatNotificationDuration,
@@ -71,6 +72,7 @@ import {
 import { summarizeActivity } from '../lib/activitySummary';
 import { computerUseArgFields, toolLabel, toolSummary } from '../lib/toolMeta';
 import { formatCronHeadLabel } from './cronNoticeFormat';
+import { promptSystemPreview, promptToolsPreview, splitPromptSections } from './sessionContextPreludeFormat';
 import {
   notificationDetailPanelMeta,
   notificationDetailRows,
@@ -127,6 +129,7 @@ export interface TurnSearchContext {
   readonly activityRunFolding: boolean;
   readonly notifyUserEnabled: boolean;
   readonly showDebugContext: boolean;
+  readonly contextPrelude?: ModelContextSnapshot | null;
   readonly streamingTurnId: string | null;
   readonly latestNotifyToolCallId: string | undefined;
   readonly isMobile: boolean;
@@ -811,7 +814,13 @@ function pushBrowserFacts(builder: SegmentBuilder, facts: readonly BrowserFact[]
   }
 }
 
-function pushBrowserToolView(builder: SegmentBuilder, view: BrowserToolView, t: Translator): void {
+function pushBrowserToolView(
+  builder: SegmentBuilder,
+  view: BrowserToolView,
+  tool: ToolCall,
+  t: Translator,
+  state: Map<string, unknown> | undefined,
+): void {
   for (const section of view.sections) {
     switch (section.kind) {
       case 'error':
@@ -873,10 +882,29 @@ function pushBrowserToolView(builder: SegmentBuilder, view: BrowserToolView, t: 
         break;
     }
   }
-  for (const entry of view.rest) {
-    builder.pushBlock(entry.path);
-    const val = typeof entry.value === 'string' ? entry.value : (JSON.stringify(entry.value) ?? '');
-    if (val) builder.pushBlock(val, 'preserve');
+  if (view.rest.length > 0) {
+    builder.pushBlock(t('tools.browser.detail.rest'));
+    builder.pushBlock(String(view.rest.length));
+    if (isToolCardOpen(state, tool.id, false, 'browser-rest')) {
+      for (const source of ['args', 'result'] as const) {
+        const entries = view.rest.filter((entry) => entry.source === source);
+        if (entries.length === 0) continue;
+        builder.pushBlock(t(source === 'args' ? 'tools.browser.detail.rawRequest' : 'tools.browser.detail.rawResult'));
+        for (const entry of entries) {
+          builder.pushBlock(entry.path);
+          const val = typeof entry.value === 'string' ? entry.value : (JSON.stringify(entry.value) ?? '');
+          if (val) builder.pushBlock(val, 'preserve');
+        }
+      }
+    }
+  }
+  if (view.resultUnreadable) builder.pushBlock(t('tools.browser.detail.unreadable'));
+  builder.pushBlock(t('tools.browser.detail.raw'));
+  if (isToolCardOpen(state, tool.id, view.resultUnreadable, 'browser-raw')) {
+    builder.pushBlock(t('tools.browser.detail.rawRequest'));
+    if (tool.arg) builder.pushBlock(tool.arg, 'preserve');
+    builder.pushBlock(t('tools.browser.detail.rawResult'));
+    pushToolOutput(builder, tool.output);
   }
 }
 
@@ -914,8 +942,14 @@ function pushToolCall(
     if (tool.timing) builder.pushBlock(tool.timing);
     if (isToolCardOpen(state, tool.id, tool.defaultExpanded === true)) {
       const view = browserToolView(tool, bctx);
-      if (view) pushBrowserToolView(builder, view, t);
-      else pushToolOutput(builder, tool.output);
+      if (view) {
+        pushBrowserToolView(builder, view, tool, t, state);
+      } else {
+        builder.pushBlock(t('tools.browser.detail.rawRequest'));
+        if (tool.arg) builder.pushBlock(tool.arg, 'preserve');
+        builder.pushBlock(t('tools.browser.detail.rawResult'));
+        pushToolOutput(builder, tool.output);
+      }
     }
     return;
   }
@@ -1828,6 +1862,54 @@ function pushTurnFilesSummary(
   }
 }
 
+function pushContextPrelude(
+  builder: SegmentBuilder,
+  snapshot: ModelContextSnapshot,
+  t: Translator,
+  rowState: Map<string, unknown> | undefined,
+): void {
+  const charsLabel = (count: number) => t('inspector.debug.chars', { n: formatTokens(count) });
+  const systemPrompt = snapshot.system_prompt ?? '';
+  if (systemPrompt) {
+    const sections = splitPromptSections(systemPrompt);
+    const sectionsLabel = t('inspector.debug.sectionsCount', { n: sections.length });
+    const systemSize = charsLabel(systemPrompt.length);
+    const preview = promptSystemPreview(sections);
+    builder.pushBlock(t('inspector.debug.systemPrompt'));
+    builder.pushBlock(sectionsLabel);
+    if (preview) builder.pushBlock(preview);
+    builder.pushBlock(systemSize);
+    if (rowState?.get('context-prelude:system') === true) {
+      builder.pushBlock(t('inspector.debug.systemPrompt'));
+      builder.pushBlock(`${sectionsLabel} · ${systemSize}`);
+      for (const section of sections) {
+        builder.pushBlock(section.title === undefined ? t('inspector.debug.unnamedSection') : `# ${section.title}`);
+        builder.pushBlock(charsLabel(section.text.length));
+        if (section.index === 0 && section.text) builder.pushBlock(section.text, 'preserve');
+      }
+    }
+  }
+  const tools = snapshot.tools ?? [];
+  if (tools.length > 0) {
+    const toolsText = JSON.stringify(tools, null, 2);
+    const toolsSize = charsLabel(toolsText.length);
+    const preview = promptToolsPreview(tools);
+    builder.pushBlock(t('inspector.debug.toolDefinitions'));
+    builder.pushBlock(String(tools.length));
+    if (preview) builder.pushBlock(preview);
+    builder.pushBlock(toolsSize);
+    if (rowState?.get('context-prelude:tools') === true) {
+      builder.pushBlock(t('inspector.debug.toolDefinitions'));
+      builder.pushBlock(`${tools.length} · ${toolsSize}`);
+      for (const tool of tools) {
+        builder.pushBlock(tool.name);
+        if (tool.description) builder.pushBlock(tool.description);
+        builder.pushBlock(charsLabel(JSON.stringify(tool, null, 2).length));
+      }
+    }
+  }
+}
+
 export function extractTurnSearchSegments(
   turn: ChatTurn,
   turnIndex: number,
@@ -1836,6 +1918,10 @@ export function extractTurnSearchSegments(
   const builder = new SegmentBuilder();
   const { t, locale } = ctx;
   const rowState = ctx.rowState(turn.id);
+
+  if (turnIndex === 0 && ctx.contextPrelude) {
+    pushContextPrelude(builder, ctx.contextPrelude, t, rowState);
+  }
 
   if (turn.contextBefore?.length) {
     for (const cue of turn.contextBefore) pushContextCue(builder, cue, ctx, rowState);
@@ -2028,6 +2114,19 @@ function turnFileChangesSignature(info: { changes: TurnFileChange[]; expected?: 
   return `${info.expected ?? ''}|${rows.join(';')}`;
 }
 
+const snapshotIds = new WeakMap<ModelContextSnapshot, number>();
+let nextSnapshotId = 1;
+
+function contextPreludeSignature(turnIndex: number, snapshot: ModelContextSnapshot | null | undefined): string {
+  if (turnIndex !== 0 || !snapshot) return '';
+  let id = snapshotIds.get(snapshot);
+  if (id === undefined) {
+    id = nextSnapshotId++;
+    snapshotIds.set(snapshot, id);
+  }
+  return String(id);
+}
+
 function assistantRunDynamicSignature(
   turn: ChatTurn,
   turnIndex: number,
@@ -2036,10 +2135,11 @@ function assistantRunDynamicSignature(
 ): string {
   if (turn.role !== 'assistant') return '';
   const includesRunSources = isRunEnd && !ctx.inspector && turn.daemonTurnContinuation !== 'turn';
-  const runTurns = includesRunSources ? ctx.assistantRun(turnIndex) : [turn];
+  const rawRunTurns = includesRunSources ? ctx.assistantRun(turnIndex) : [turn];
+  const runTurns = rawRunTurns.includes(turn) ? rawRunTurns : [...rawRunTurns, turn];
   const parts: string[] = [];
-  if (includesRunSources && runTurns.length > 1) {
-    parts.push(`run:${runTurns.map((entry) => entry.id).join(',')}`);
+  if (includesRunSources && rawRunTurns.length > 1) {
+    parts.push(`run:${rawRunTurns.map((entry) => entry.id).join(',')}`);
   }
   for (const entry of runTurns) {
     for (const block of turnBlocks(entry)) {
@@ -2101,6 +2201,7 @@ export function turnSearchCacheKey(
     ctx.activityRunFolding ? '1' : '0',
     ctx.notifyUserEnabled ? '1' : '0',
     ctx.showDebugContext ? '1' : '0',
+    contextPreludeSignature(turnIndex, ctx.contextPrelude),
     ctx.isMobile ? '1' : '0',
     ctx.turnFilesInteractive ? '1' : '0',
     isRunEnd ? '1' : '0',
