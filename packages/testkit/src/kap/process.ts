@@ -3,7 +3,7 @@ import { kimiCliCommand, kimiCliEnv, kimiServiceStubs } from '#/fixtures/cli';
 import type { TestHome } from '#/fixtures/home';
 import type { FetchStub } from '#/fixtures/network';
 import { TestProcess, type NodeCommand, type ProcessExit } from '#/fixtures/process';
-import { childProcessTree, processTree, stopLeftoverProcesses, type ProcessEntry } from '#/fixtures/process-tree';
+import { childProcessTree, processSubtrees, startedNoEarlier, stopLeftoverProcesses, type ProcessEntry } from '#/fixtures/process-tree';
 import { TIMEOUTS } from '#/fixtures/timeouts';
 import { KapClient } from '#/kap/client';
 import type { KapFrame } from '#/kap/frames';
@@ -84,6 +84,9 @@ export class KapProcess extends KapClient {
   private async stop(mode: KapStopMode, { keepsRunning = [], signal }: CloseKapProcessOptions = {}): Promise<void> {
     const child = this.running.child;
     const exitedEarly = child.exited;
+    const exclude = keepsRunning.some((pid) => Number.isSafeInteger(pid) && pid > 0)
+      ? (table: readonly ProcessEntry[]): readonly ProcessEntry[] => processesToStop(table, child.pid, keepsRunning)
+      : undefined;
     let started: readonly ProcessEntry[] = [];
     try {
       if (mode === 'close' && !exitedEarly) {
@@ -95,12 +98,12 @@ export class KapProcess extends KapClient {
       if (blocked.length > 0) throw new TestkitError(`The KAP server tried to reach non-loopback addresses: ${blocked.join(', ')}`);
       const expected = mode === 'crash' ? killedByTest(exit) : exit.code === 0;
       if (exitedEarly || !expected) throw new TestkitError(`The KAP server ended unexpectedly while the test asked it to ${mode}`);
-      const left = await stopLeftoverProcesses(started);
+      const left = await stopLeftoverProcesses(started, { exclude });
       if (left !== undefined) throw new TestkitError(`The KAP server exited but left processes it had started still running: ${left}`);
     } catch (cause) {
       await child.forceKill();
       await this.closeSockets();
-      const left = await stopLeftoverProcesses(started, { timeoutMs: LEFTOVER_AFTER_KILL_MS }).catch((error: unknown) => `they could not be listed (${String(error)})`);
+      const left = await stopLeftoverProcesses(started, { timeoutMs: LEFTOVER_AFTER_KILL_MS, exclude }).catch((error: unknown) => `they could not be listed (${String(error)})`);
       const running = left === undefined ? '' : `\nProcesses it had started were still running after it was killed: ${left}`;
       throw new TestkitError(`Could not ${mode} the KAP server\n${child.describe()}${running}`, { cause });
     }
@@ -144,31 +147,69 @@ async function launch(options: StartKapProcessOptions, port: string): Promise<{ 
   }
 }
 
+const WINDOWS_CONSOLE_HOST_EXECUTABLE = /^(?:\\\?\?\\)?[a-z]:\\windows\\system32\\conhost\.exe$/i;
+const WINDOWS_CONSOLE_HOST_COMMAND = /^(?:"(?:(?:\\\?\?\\)?[a-z]:\\windows\\system32\\)?conhost\.exe"|(?:(?:\\\?\?\\)?[a-z]:\\windows\\system32\\)?conhost\.exe)(?:\s|$)/i;
+
 export function processesToStop(
   tree: readonly ProcessEntry[],
   server: number | undefined,
   keepsRunning: readonly number[],
   platform: NodeJS.Platform = process.platform,
 ): readonly ProcessEntry[] {
-  const keptIds = keepsRunning.filter((pid) => pid > 0);
+  const keptIds = keepsRunning.filter((pid) => Number.isSafeInteger(pid) && pid > 0);
   if (keptIds.length === 0) return tree;
-  const kept = new Set<ProcessEntry>();
-  for (const entry of tree) {
-    if (isKeptRoot(entry, server, keptIds, platform)) {
-      for (const descendant of processTree(entry.pid, tree)) kept.add(descendant);
+  const keptRoots = tree.filter((entry) => keptIds.includes(entry.pid) || (entry.group !== undefined && keptIds.includes(entry.group)));
+  const kept = new Set<ProcessEntry>(processSubtrees(keptRoots, tree, platform));
+  if (platform === 'win32') {
+    const consoleOwners = windowsConsoleOwners(tree, server, keptRoots, platform);
+    for (const entry of tree) {
+      if (consoleOwners.has(entry.parent) && isWindowsConsoleHost(entry)) kept.add(entry);
     }
   }
   return tree.filter((entry) => !kept.has(entry));
 }
 
-function isKeptRoot(
-  entry: ProcessEntry,
+function windowsConsoleOwners(
+  tree: readonly ProcessEntry[],
   server: number | undefined,
-  keepsRunning: readonly number[],
+  keptRoots: readonly ProcessEntry[],
   platform: NodeJS.Platform,
-): boolean {
-  const consoleSharedWithKeptCommands = platform === 'win32' && entry.parent === server && /(?:^|\\)conhost\.exe\b/i.test(entry.command);
-  return consoleSharedWithKeptCommands || keepsRunning.includes(entry.pid) || (entry.group !== undefined && keepsRunning.includes(entry.group));
+): ReadonlySet<number> {
+  const byPid = new Map<number, ProcessEntry[]>();
+  for (const entry of tree) {
+    const entries = byPid.get(entry.pid);
+    if (entries === undefined) byPid.set(entry.pid, [entry]);
+    else entries.push(entry);
+  }
+  const owners = new Set<number>();
+  if (server !== undefined) owners.add(server);
+  for (const root of keptRoots) {
+    let current: ProcessEntry | undefined = root;
+    const visited = new Set<ProcessEntry>();
+    while (current !== undefined && !visited.has(current)) {
+      visited.add(current);
+      owners.add(current.pid);
+      if (current.pid === server || current.parent <= 0) break;
+      const candidates = byPid.get(current.parent);
+      if (candidates === undefined) {
+        owners.add(current.parent);
+        break;
+      }
+      const parent = candidates.find((candidate) => startedNoEarlier(current!, candidate, platform));
+      if (parent === undefined) break;
+      owners.add(parent.pid);
+      if (parent.pid === server) break;
+      current = parent;
+    }
+  }
+  return owners;
+}
+
+function isWindowsConsoleHost(entry: ProcessEntry): boolean {
+  if (entry.executable !== undefined && entry.executable !== '') {
+    return WINDOWS_CONSOLE_HOST_EXECUTABLE.test(entry.executable);
+  }
+  return WINDOWS_CONSOLE_HOST_COMMAND.test(entry.command.trimStart());
 }
 
 function killedByTest(exit: ProcessExit): boolean {
