@@ -292,6 +292,7 @@ const SEARCH_RESULT_TITLE = '.sd-title';
 const COMPACT_COMMAND = '/compact';
 const COMPACTED = /^Context compacted/;
 const COMPACTING = 'Compacting context…';
+const COMPACTION_ALREADY_RUNNING = 'Compaction is already running — wait for it to finish';
 const COMPACTION_SCHEDULED = 'Will compact context after this turn';
 const COMPACTION_FAILED = 'Context compaction failed';
 const RELOAD_COMMAND = '/reload';
@@ -3114,9 +3115,26 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (await this.page.getByRole('status').filter({ hasText: COMPACTING }).isVisible()) {
       throw new Error(`${verb} cannot schedule a compaction while a compaction is running.\n${await this.describe()}`);
     }
+    const alreadyRunning = this.page.getByText(COMPACTION_ALREADY_RUNNING);
+    const alreadyRunningBefore = await alreadyRunning.count();
+    let outcome: 'scheduled' | 'compacting' | undefined;
     await this.typeCompact(verb, instruction);
-    if ((await this.settle(`the conversation to show ${JSON.stringify(COMPACTION_SCHEDULED)}`, () => scheduled.isVisible())) === 'over') {
+    const settled = await this.settle(`the conversation to show ${JSON.stringify(COMPACTION_SCHEDULED)}`, async () => {
+      if (await scheduled.isVisible()) {
+        outcome = 'scheduled';
+        return true;
+      }
+      if ((await alreadyRunning.count()) > alreadyRunningBefore) {
+        outcome = 'compacting';
+        return true;
+      }
+      return false;
+    });
+    if (settled === 'over') {
       throw new Error(`${verb} did not see the compaction scheduled before the turn ended.\n${await this.describe()}`);
+    }
+    if (outcome === 'compacting') {
+      throw new Error(`${verb} cannot schedule a compaction while a compaction is running.\n${await this.describe()}`);
     }
     const shown = squashed((await scheduled.textContent({ timeout: TIMEOUTS.wait })) ?? '');
     const wanted = instruction === undefined ? COMPACTION_SCHEDULED : `${COMPACTION_SCHEDULED} · ${instruction}`;

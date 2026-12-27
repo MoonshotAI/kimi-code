@@ -330,6 +330,7 @@ const NOT_MOVED = ['No foreground task running.', 'Task already finished.', 'Com
 const COMPACTION_DONE = 'Compaction complete';
 const COMPACTION_CANCELLED = 'Compaction cancelled';
 const COMPACTION_RUNNING = 'Compacting…';
+const COMPACT_WHILE_COMPACTING = 'Cannot /compact while compacting';
 const NEW_SESSION_NOTICE = 'Started a new session (';
 const SESSIONS_COMMAND = '/sessions';
 const FORK_COMMAND = '/fork';
@@ -2147,14 +2148,23 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     this.assertEmptyInput(verb, screen);
     const earlier = scheduledCompaction(screen);
     if (earlier !== undefined) throw this.failure(`${verb} found a compaction scheduled already: ${JSON.stringify(earlier)}.`, screen);
-    if (screen.viewport.some((row) => row.includes(COMPACTION_RUNNING))) {
+    if (screen.status.some((line) => ACTIVITY.test(line) && line.includes(COMPACTION_RUNNING))) {
       throw this.failure(`${verb} cannot schedule a compaction while a compaction is running.`, screen);
     }
+    const alreadyRunningBefore = screen.viewport.filter((line) => line.includes(COMPACT_WHILE_COMPACTING)).length;
     await this.command(instruction === undefined ? COMPACT_COMMAND : `${COMPACT_COMMAND} ${instruction}`);
     const wanted = instruction === undefined ? COMPACTION_SCHEDULED : `${COMPACTION_SCHEDULED}: ${instruction}`;
-    const settled = await this.settle(`${JSON.stringify(wanted)} above the input box`, scheduledCompaction);
+    const settled = await this.settle(`${JSON.stringify(wanted)} above the input box`, (current) => {
+      const scheduled = scheduledCompaction(current);
+      if (scheduled !== undefined) return { kind: 'scheduled' as const, found: scheduled };
+      if (current.viewport.filter((line) => line.includes(COMPACT_WHILE_COMPACTING)).length > alreadyRunningBefore) {
+        return { kind: 'compacting' as const };
+      }
+      return undefined;
+    });
     if ('over' in settled) throw this.failure(`${verb} did not see the compaction scheduled before the turn ended.`, settled.over);
-    if (settled.found !== wanted) throw this.failure(`${verb} wanted ${JSON.stringify(wanted)} above the input box, but it shows ${JSON.stringify(settled.found)}.`, await this.read());
+    if (settled.found.kind === 'compacting') throw this.failure(`${verb} cannot schedule a compaction while a compaction is running.`, await this.read());
+    if (settled.found.found !== wanted) throw this.failure(`${verb} wanted ${JSON.stringify(wanted)} above the input box, but it shows ${JSON.stringify(settled.found.found)}.`, await this.read());
   }
 
   async fork(): Promise<void> {

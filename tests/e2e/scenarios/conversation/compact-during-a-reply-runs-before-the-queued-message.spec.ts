@@ -4,7 +4,7 @@ import { expect, scenario } from '../../support/scenario';
 
 scenario(
   'finishes the reply the user asked to compact in the middle of, compacts, and only then answers the queued message from the summary, also after a restart',
-  { except: { acp: 'ACP has no queue for the next turn and shows no scheduled compaction; packages/acp-server/test/compaction-notices.test.ts covers /compact sent while a turn runs.' } },
+  { except: { acp: 'ACP has no queue for the next turn, and /compact there is a prompt that waits until compaction finishes rather than returning as scheduled; packages/acp-server/test/compaction-notices.test.ts covers /compact sent while a turn runs.' } },
   async ({ product, model }) => {
     const first = 'Plan the ferry trip.';
     const firstReply = 'Take the harbor ferry at nine.';

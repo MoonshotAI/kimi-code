@@ -19,7 +19,7 @@ selfTest('compactDuringTurn', {
         await expect(product.compact()).rejects.toThrow('needs an idle product');
         model.hold('first').release();
         await model.hold('summing up').reached();
-        await expect(product.compactDuringTurn()).rejects.toThrow('compactDuringTurn()');
+        await expect(product.compactDuringTurn()).rejects.toThrow(/scheduled already|while a compaction is running/);
         model.hold('summing up').release();
         await product.waitIdle();
         expect(model.requests().map((request) => [request.lane, request.state])).toEqual([['main', 'finished'], ['compaction', 'finished']]);

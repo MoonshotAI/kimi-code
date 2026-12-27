@@ -36,7 +36,7 @@ const NO_REASON_OVER_ACP = 'ACP permission options carry only an option id, so a
 const NO_QUEUE_OVER_ACP =
   'ACP has no way to leave a message for the next turn: a second session/prompt is refused while a turn runs (-32600, another turn is already in progress), and _session/steering puts the message into the running turn.';
 const NO_SCHEDULED_COMPACTION_OVER_ACP =
-  'ACP shows no scheduled compaction: /compact is a prompt of its own there, and packages/acp-server/test/compaction-notices.test.ts covers one sent while a turn runs.';
+  'ACP has no next-turn queue, and /compact there is a prompt that waits until compaction finishes rather than returning as scheduled; packages/acp-server/test/compaction-notices.test.ts covers /compact sent while a turn runs.';
 const INPUT_IN_THE_EDITOR = "An editor writes prompts in its own input and keeps its own prompt history; the agent behind ACP never sees the user's input.";
 const NO_UNDO_OVER_ACP = '/undo over ACP takes a message out of the conversation, but cannot remove it from the editor or put its text back into the input box.';
 const NO_STOP_MARK_OVER_ACP =

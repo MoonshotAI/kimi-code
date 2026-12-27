@@ -909,6 +909,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     if (this.permissions.length > 0) throw new Error(`${verb} cannot tell a turn at work from one waiting for an answer; answer the pending request first.\n${this.describe()}`);
     if (this.turnOver()) throw new Error(`${verb} needs a running turn, but the product is idle.\n${this.describe()}`);
     await this.pickModel(verb, name);
+    if (this.turnOver()) throw new Error(`${verb} needs a running turn, but it ended before the model changed.\n${this.describe()}`);
   }
 
   private async pickModel(verb: string, name: string): Promise<void> {
