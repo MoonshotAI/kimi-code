@@ -948,6 +948,7 @@ class ScenarioSession {
   private home: TestHome | undefined;
   private diskWatch: DiskWatch | undefined;
   private model: FakeModel | undefined;
+  bodyError?: unknown;
   private kimi: KimiServices | undefined;
   private site: BrowserSite | undefined;
   private kimiOnly = false;
@@ -1314,17 +1315,18 @@ class ScenarioSession {
   }
 
   async finish(testInfo: TestInfo): Promise<void> {
+    const teardownStartedAt = performance.now();
     this.directSend?.close();
     const windows = this.windowsDesktop;
-    if (!windows) return this.finishSession(testInfo);
+    if (!windows) return this.finishSession(testInfo, teardownStartedAt);
     await windows.finish(
-      () => this.finishSession(testInfo),
+      () => this.finishSession(testInfo, teardownStartedAt),
       this.desktopShutdown,
       report => this.diagnostics.attach(testInfo, WINDOWS_CLEANUP, { body: JSON.stringify(report), contentType: 'application/json' }),
     );
   }
 
-  private async finishSession(testInfo: TestInfo): Promise<void> {
+  private async finishSession(testInfo: TestInfo, teardownStartedAt: number): Promise<void> {
     const { home, model } = this;
     if (home === undefined) return;
     let clean = false;
@@ -1373,7 +1375,7 @@ class ScenarioSession {
           clean = false;
           this.diagnostics.error(error);
         }
-        await this.attachRecordData(testInfo);
+        await this.attachRecordData(testInfo, teardownStartedAt);
       }
       if (left.length > 0) testInfo.annotations.push({ type: 'leftover processes', description: left.join('\n\n') });
       let cleanup: 'services' | 'home' | undefined = 'services';
@@ -2017,7 +2019,7 @@ class ScenarioSession {
     return delayed ? { ...evidence, delayed: true } : evidence;
   }
 
-  private async attachRecordData(testInfo: TestInfo): Promise<void> {
+  private async attachRecordData(testInfo: TestInfo, teardownStartedAt: number): Promise<void> {
     let disk: DiskChange[] | null;
     try {
       disk = await this.diskChanges();
@@ -2036,7 +2038,9 @@ class ScenarioSession {
       testInfo.annotations.push({ type: IDLE_SHELLS_LEFT, description });
       console.warn(`[Desktop] ${testInfo.title} — ${IDLE_SHELLS_LEFT}: ${description}`);
     }
+    const timeout = this.model?.holdTimeout(this.bodyError);
     const data: RecordData = {
+      holdTimeout: timeout && { ...timeout, teardownStartedAt, observedAt: performance.now() },
       firstSend: this.firstSendEvidence(),
       timeOrigin: Date.now() - performance.now(),
       launches: this.launches,
@@ -2418,10 +2422,15 @@ function register(title: string, options: ScenarioOptions, body: RunningBody, fr
     const selfTestVerb = target?.verb;
     const needsExternalServer = surface === 'desktop' && (selfTestVerb === 'stopServer' || selfTestVerb === 'startServer' || selfTestVerb === 'sendWithoutServer');
     const context = await session.start(needsExternalServer ? { ...options, serverToken: 'typed' } : options, frames, kind, testInfo);
-    if (options.browserSite === true) {
-      await session.runBrowser(context, body, testInfo.timeout);
-    } else {
-      await body(context);
+    try {
+      if (options.browserSite === true) {
+        await session.runBrowser(context, body, testInfo.timeout);
+      } else {
+        await body(context);
+      }
+    } catch (error) {
+      session.bodyError = error;
+      throw error;
     }
   });
 }
