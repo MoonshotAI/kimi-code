@@ -16,6 +16,7 @@ interface GetProjectFilesParams {
 }
 interface PickMediaParams { maxCount?: number; includeVideo?: boolean }
 interface FilePathParams { filePath: string }
+interface OpenFileParams extends FilePathParams { line?: number; column?: number }
 interface OptionalFilePathParams { filePath?: string }
 interface PathsParams { paths: string[] }
 interface CheckFilesExistParams { paths: string[] }
@@ -83,10 +84,15 @@ const pickMedia: Handler<PickMediaParams, string[]> = async (params) => {
   return results;
 };
 
-const openFile: Handler<FilePathParams, { ok: boolean }> = async ({ filePath }, ctx) => {
+const openFile: Handler<OpenFileParams, { ok: boolean }> = async ({ filePath, line, column }, ctx) => {
   const resolved = await resolveExistingWorkspaceFile(ctx.requireWorkDirUri(), filePath);
   if (resolved === undefined) return { ok: false };
-  await vscode.commands.executeCommand("vscode.open", resolved.uri);
+  if (line === undefined) {
+    await vscode.commands.executeCommand("vscode.open", resolved.uri);
+  } else {
+    const start = new vscode.Position(Math.max(line - 1, 0), Math.max((column ?? 1) - 1, 0));
+    await vscode.commands.executeCommand("vscode.open", resolved.uri, { selection: new vscode.Range(start, start) });
+  }
   return { ok: true };
 };
 
