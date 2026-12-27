@@ -3,12 +3,20 @@ import { PNG } from 'pngjs';
 
 import type { PictureColor } from './verbs';
 
-export async function checkPastedImage(expected: Uint8Array, history: ModelRequest['view']['messages'] | undefined, model: Pick<FakeModel, 'uploads'>): Promise<void> {
+export async function checkPastedImages(expected: readonly Uint8Array[], history: ModelRequest['view']['messages'] | undefined, model: Pick<FakeModel, 'uploads'>): Promise<void> {
   if (!history) throw new Error('The pasted image never reached the model.');
   const current = history.slice(history.findLastIndex(message => message.role === 'assistant') + 1);
   const images = current.filter(message => message.role === 'user').flatMap(message => message.parts.filter(part => part.type === 'image'));
-  if (images.length !== 1) throw new Error(`Expected one image in the new user input, received ${images.length}.`);
-  const { url } = images[0]!;
+  if (images.length !== expected.length) {
+    const wanted = expected.length === 1 ? 'one image' : `${expected.length} images`;
+    throw new Error(`Expected ${wanted} in the new user input, received ${images.length}.`);
+  }
+  for (const [index, source] of expected.entries()) {
+    await checkPixels(source, images[index]!.url, model, index + 1);
+  }
+}
+
+async function checkPixels(expected: Uint8Array, url: string, model: Pick<FakeModel, 'uploads'>, position: number): Promise<void> {
   const data = /^data:image\/png;base64,(.+)$/u.exec(url);
   const upload = data ? undefined : model.uploads().find(item => url === `ms://${item.id}`);
   const bytes = data ? Buffer.from(data[1]!, 'base64') : upload?.state === 'stored' ? await upload.fileBytes() : undefined;
@@ -16,7 +24,7 @@ export async function checkPastedImage(expected: Uint8Array, history: ModelReque
   const source = PNG.sync.read(Buffer.from(expected));
   const actual = PNG.sync.read(Buffer.from(bytes));
   if (source.width !== actual.width || source.height !== actual.height || !source.data.equals(actual.data)) {
-    throw new Error('The pixels of the image delivered to the model differ from the copied PNG.');
+    throw new Error(`The pixels of image ${position} delivered to the model differ from the copied PNG.`);
   }
 }
 

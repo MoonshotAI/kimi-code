@@ -1,4 +1,4 @@
-import { held, say } from '@moonshot-ai/testkit/model';
+import { bash, held, say, type ModelRequest } from '@moonshot-ai/testkit/model';
 
 import { expect, selfTest, solidPng } from '../support/scenario';
 
@@ -8,8 +8,39 @@ const SETUP = {
   provider: { capabilities: ['image_in'] },
 } as const;
 
+function userImages(request: ModelRequest) {
+  return request.view.messages
+    .filter((message) => message.role === 'user')
+    .flatMap((message) => message.parts.filter((part) => part.type === 'image'));
+}
+
 selfTest('steerImage', {
   positive: {
+    'delivers both pastes when two steers share the request after a command': {
+      ...SETUP,
+      run: async ({ product, model, workspace }) => {
+        const command = "printf 'rea%s\\n' dy; while [ ! -f gate.txt ]; do sleep 0.1; done";
+        model.script(bash(command), say('I have both notes.'));
+        await product.send('Start the build.');
+        await product.approve();
+        await product.expectTool({ name: 'Bash', target: command, status: 'running', output: 'ready' });
+        try {
+          await product.steerImage('shot.png', 'Check the header.');
+          await product.steerImage('shot.png', 'Check the footer.');
+        } finally {
+          await workspace.write('gate.txt', '');
+        }
+        await product.waitIdle();
+        await product.expectReply('I have both notes.');
+        const requests = model.requests('main');
+        expect(requests).toHaveLength(2);
+        expect(requests[1]?.userTextsSinceReply).toEqual([
+          expect.stringContaining('Check the header.'),
+          expect.stringContaining('Check the footer.'),
+        ]);
+        expect(userImages(requests[1]!)).toHaveLength(2);
+      },
+    },
     'steers the pasted image into the turn that is still writing': {
       ...SETUP,
       run: async ({ product, model }) => {
@@ -20,8 +51,7 @@ selfTest('steerImage', {
         await product.waitIdle();
         const requests = model.requests('main');
         expect(requests.map((request) => request.state)).toEqual(['aborted', 'finished']);
-        const parts = requests[1]!.view.messages.filter((message) => message.role === 'user').flatMap((message) => message.parts);
-        expect(parts.filter((part) => part.type === 'image')).toHaveLength(1);
+        expect(userImages(requests[1]!)).toHaveLength(1);
         await product.expectReply('A red square.');
       },
     },
