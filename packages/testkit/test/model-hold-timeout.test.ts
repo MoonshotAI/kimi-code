@@ -16,10 +16,11 @@ afterEach(async () => {
   await model.close();
 });
 
-function send(text: string) {
+function send(text: string, headers: Record<string, string> = {}, signal?: AbortSignal) {
   return model.fetch('http://testkit.invalid/v1/chat/completions', {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    signal,
+    headers: { 'content-type': 'application/json', ...headers },
     body: JSON.stringify({
       model: 'testkit-model', stream: true, prompt_cache_key: text, messages: [{ role: 'user', content: text }],
       tools: [{ type: 'function', function: { name: 'Bash', parameters: { type: 'object' } } }],
@@ -53,6 +54,32 @@ it('keeps a timed-out wait failed when its own request arrives during teardown',
   expect(model.hold('list').isSettled).toBe(false);
   model.hold('list').release();
   await response.text();
+  model.verify();
+});
+
+it('identifies the late subagent request even after the main lane sends another request', async () => {
+  model.script(say('started'), say('continued'));
+  model.lane('subagent').script(held('list', say('42 files')));
+  const wait = waitForList();
+  await (await send('start')).text();
+  await vi.advanceTimersByTimeAsync(20_001);
+  const error = await wait;
+  assert.instanceOf(error, WaitTimeoutError);
+
+  const controller = new AbortController();
+  const headers = { 'X-Msh-Client-Metadata': JSON.stringify({ agent_role: 'subagent' }) };
+  const response = send('count', headers, controller.signal).catch((reason: unknown) => reason);
+  await vi.advanceTimersByTimeAsync(1);
+  const request = model.request(1);
+  expect(request.state).toBe('held');
+  await (await send('continue')).text();
+  controller.abort();
+  expect(await response).toBe(controller.signal.reason);
+  await vi.advanceTimersByTimeAsync(1);
+
+  expect(request.state).toBe('aborted');
+  expect(model.requests().map(item => item.lane)).toEqual(['main', 'subagent', 'main']);
+  expect(model.holdTimeout(error)).toMatchObject({ requestIndex: 1, beforeUnit: 0, timedOutAt: 20_000, reachedAt: 20_001 });
   model.verify();
 });
 
