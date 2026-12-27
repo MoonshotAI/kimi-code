@@ -1399,6 +1399,7 @@ function closeOverlays(): void {
 }
 
 const isEmpty = () => text.value.trim().length === 0 && activeAttachmentEntries.value.length === 0;
+const ownsFocus = (target: EventTarget | null) => target instanceof Node && editorHostRef.value?.contains(target) === true;
 
 function rememberInHistory(text: string, snapshot?: ComposerDocumentSnapshot): void {
   history.push(text, snapshot);
@@ -1412,7 +1413,7 @@ function fillDraft(value: string, mode: 'replace' | 'append' = 'replace'): void 
   loadForEdit(next);
 }
 
-defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => { toolbar.value?.openModelMenu(targetSid); }, closeOverlays, anyPopupOpen, isEmpty, clearAfterDispatch });
+defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => { toolbar.value?.openModelMenu(targetSid); }, closeOverlays, anyPopupOpen, isEmpty, ownsFocus, clearAfterDispatch });
 
 function onAddFiles(): void {
   if (isMobile.value && document.activeElement instanceof HTMLElement) {

@@ -47,6 +47,14 @@ export const CoordinatorWrapUpInputSchema = WrapUpInputSchema.extend({
     .describe(
       'Optional, only with `ask` and `options`: 2 to 10 things that the answer is about, such as the names of finished sub-sessions. The user ticks the ones they mean, and a click sends "<option>: <item>, <item>".',
     ),
+  recommended: z
+    .string()
+    .min(1)
+    .max(80)
+    .optional()
+    .describe(
+      'Optional, only with `options`: the exact text of the one option you advise, which the user can also take with Command+Enter. Give it when one answer is clearly what you advise, and leave it out when the choice is open. Do not write "(Recommended)" into an option: a click sends its text.',
+    ),
 });
 
 export type WrapUpInput = z.infer<typeof CoordinatorWrapUpInputSchema>;
@@ -92,6 +100,14 @@ function checkedOptions(options: readonly string[], ask: string | undefined): st
   return checkedTexts(options, 'option');
 }
 
+/** What is wrong with the recommended option, or its text as one of the options. */
+function checkedRecommended(recommended: string, options: readonly string[] | undefined): string | { readonly text: string } {
+  if (options === undefined) return 'Give `ask` and `options` together with `recommended`: it names one of the options.';
+  const text = recommended.trim().replace(/\s+/g, ' ');
+  if (!options.includes(text)) return '`recommended` is not one of the options. Give the exact text of the option you advise.';
+  return { text };
+}
+
 function checkedItems(items: readonly string[], options: readonly string[] | undefined): string | readonly string[] {
   if (options === undefined) return 'Give `ask` and `options` together with `items`: the list says what the answer is about.';
   return checkedTexts(items, 'item');
@@ -135,6 +151,9 @@ export class WrapUpTool implements IWrapUpTool {
     if (typeof options === 'string') return failedToolReturn(options);
     const items = args.items === undefined ? undefined : checkedItems(args.items, options);
     if (typeof items === 'string') return failedToolReturn(items);
+    const advised = args.recommended === undefined ? undefined : checkedRecommended(args.recommended, options);
+    if (typeof advised === 'string') return failedToolReturn(advised);
+    const recommended = advised?.text;
 
     if (this.scopeContext.agentId !== MAIN_AGENT_ID) {
       await this.threads.recordWrapUp(
@@ -156,6 +175,7 @@ export class WrapUpTool implements IWrapUpTool {
         recap,
         ...(ask !== undefined && ask.length > 0 ? { ask } : {}),
         ...(options === undefined ? {} : { options }),
+        ...(recommended === undefined ? {} : { recommended }),
         ...(items === undefined ? {} : { items }),
         ...(status === undefined ? {} : { status }),
         ...(options === undefined || endsTurn ? {} : { next: 'Write your answer to the user now. The question appears under it.' }),

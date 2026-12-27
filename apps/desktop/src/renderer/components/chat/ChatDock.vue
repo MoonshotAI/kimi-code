@@ -240,6 +240,7 @@ const composerRef = ref<{
   closeOverlays?: () => void;
   anyPopupOpen?: boolean;
   isEmpty?: () => boolean;
+  ownsFocus?: (target: EventTarget | null) => boolean;
 } | null>(null);
 const anyPopupOpen = computed(() => composerRef.value?.anyPopupOpen === true);
 const raisedForPanel = computed(() => anyPopupOpen.value || props.dockPanel != null);
@@ -322,6 +323,7 @@ function clearAfterDispatch(expectedSnapshot?: ComposerDocumentSnapshot): void {
 }
 
 const isEmpty = () => composerRef.value?.isEmpty?.() ?? false;
+const ownsFocus = (target: EventTarget | null) => composerRef.value?.ownsFocus?.(target) ?? false;
 
 function onDocumentMouseDown(event: MouseEvent): void {
   if (!props.dockPanel) return;
@@ -501,7 +503,7 @@ onUnmounted(() => {
   workBodyResizeObserver = null;
 });
 
-defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, hasInsertableComposer, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => composerRef.value?.openModelMenu?.(targetSid), anyPopupOpen, isEmpty, clearAfterDispatch });
+defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, hasInsertableComposer, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => composerRef.value?.openModelMenu?.(targetSid), anyPopupOpen, isEmpty, ownsFocus, clearAfterDispatch });
 </script>
 
 <template>

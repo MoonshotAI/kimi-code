@@ -80,16 +80,18 @@ export interface WrapUpQuestion {
   ask: string;
   options: readonly string[];
   items?: readonly string[];
+  recommended?: string;
 }
 
 export function wrapUpQuestion(tool: ToolCall): WrapUpQuestion | undefined {
   if (tool.status !== 'ok' || projectToolKind(tool) !== 'wrapup') return undefined;
-  const { ask, options } = projectToolResult(tool);
+  const { ask, options, recommended } = projectToolResult(tool);
   const isText = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
   if (!isText(ask) || !Array.isArray(options) || options.length < 2 || !options.every(isText)) return undefined;
+  const question = { toolId: tool.id, ask, options, ...(typeof recommended === 'string' && options.includes(recommended) ? { recommended } : {}) };
   const items = projectToolResult(tool).items ?? parseArgRecord(tool.arg)?.items;
-  if (!Array.isArray(items) || items.length === 0 || !items.every(isText)) return { toolId: tool.id, ask, options };
-  return { toolId: tool.id, ask, options, items: [...new Set(items.map((item) => item.trim()))] };
+  if (!Array.isArray(items) || items.length === 0 || !items.every(isText)) return question;
+  return { ...question, items: [...new Set(items.map((item) => item.trim()))] };
 }
 
 export function choiceText(option: string, items: readonly string[]): string {
@@ -124,10 +126,21 @@ export function openWrapUpQuestion(turns: readonly ChatTurn[]): WrapUpQuestion |
   return undefined;
 }
 
+export type WrapUpKeyFocus = 'nothing' | 'empty-message-box' | 'message-box' | 'elsewhere';
+
+type WrapUpKey = Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'repeat' | 'defaultPrevented'>;
+
+export function takesRecommended(event: WrapUpKey, focus: WrapUpKeyFocus, apple: boolean): boolean {
+  if (event.key !== 'Enter' || event.repeat || event.altKey || event.shiftKey || event.defaultPrevented) return false;
+  if (apple ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) return false;
+  return focus === 'nothing' || focus === 'empty-message-box';
+}
+
 export interface WrapUpChoices {
   openId: ComputedRef<string | undefined>;
   disabled: ComputedRef<boolean>;
   choose: (question: WrapUpQuestion, option: string, items: readonly string[]) => void;
+  keyFocus: (event: KeyboardEvent) => WrapUpKeyFocus;
 }
 
 export const WrapUpChoicesKey: InjectionKey<WrapUpChoices> = Symbol('wrapUpChoices');
