@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ToolCall } from '../../../src/renderer/core/client/types';
-import { canChoose, choiceText, openWrapUpQuestion, wrapUpQuestion } from '../../../src/renderer/features/chat/projectTools';
+import { canChoose, choiceText, openWrapUpQuestion, takesRecommended, wrapUpQuestion } from '../../../src/renderer/features/chat/projectTools';
 import { assistantRenderBlocks } from '../../../src/renderer/features/chatTurnRendering';
 import { assistant, incoming, tool, user } from './fixtures/projectTurns';
 
@@ -68,6 +68,33 @@ describe('a question about several things', () => {
     const long = Array.from({ length: 10 }, (_, index) => `${index} ${'x'.repeat(900)}`);
     expect(canChoose(call(long)!, 'Leave', long.slice(0, 8))).toBe(true);
     expect(canChoose(call(long)!, 'Leave', long)).toBe(false);
+  });
+});
+
+describe('the recommended answer', () => {
+  const advised = (recommended: unknown) => {
+    const base = { recap: 'Both are ready.', ask: 'Merge now?', options: ['Merge PR 12 into main', 'Wait'] };
+    return wrapUpQuestion(tool('WrapUp', { ...base, recommended }, { ok: true, ...base, recommended }));
+  };
+  const key = (overrides: Partial<Record<'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'repeat' | 'defaultPrevented', unknown>> = {}) =>
+    ({ key: 'Enter', metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, repeat: false, defaultPrevented: false, ...overrides }) as KeyboardEvent;
+
+  it('is one of the options, and a card without one has none', () => {
+    expect(advised('Wait')?.recommended).toBe('Wait');
+    for (const recommended of [undefined, 'Merge', 2]) expect(advised(recommended)).not.toHaveProperty('recommended');
+    expect(wrapUpQuestion(choice())).not.toHaveProperty('recommended');
+  });
+
+  it('is taken with Command+Enter, or Ctrl+Enter off Apple, where the key would send nothing else', () => {
+    expect(takesRecommended(key(), 'nothing', true)).toBe(true);
+    expect(takesRecommended(key(), 'empty-message-box', true)).toBe(true);
+    expect(takesRecommended(key({ metaKey: false, ctrlKey: true }), 'nothing', false)).toBe(true);
+    expect(takesRecommended(key(), 'message-box', true)).toBe(false);
+    expect(takesRecommended(key(), 'elsewhere', true)).toBe(false);
+    for (const overrides of [{ key: 'a' }, { metaKey: false }, { ctrlKey: true }, { altKey: true }, { shiftKey: true }, { repeat: true }, { defaultPrevented: true }]) {
+      expect(takesRecommended(key(overrides), 'nothing', true)).toBe(false);
+    }
+    expect(takesRecommended(key(), 'nothing', false)).toBe(false);
   });
 });
 

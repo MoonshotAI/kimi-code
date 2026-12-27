@@ -6,7 +6,7 @@ import { useI18n } from 'vue-i18n';
 import type { ChatTurn, ConversationStatus, OpenMediaRequest, QueuedPromptView, TaskItem, TurnAttachment, UIQuestion } from '../../types';
 import type { QuestionResponse } from '../../api/types';
 import { useSidebarTabs } from '../../core/composables';
-import { BottomSheet, canChoose, ChatPane, choiceText, JumpToBottomPill, ModelSwitchLine, openQuestions, openWrapUpQuestion, ProjectQuestionCard, ProjectQuestionHint, questionDraft, replyToQuestion, TurnFailedCard, useCoordinatorSwitches, WrapUpChoicesKey, ErrorBoundary, Composer, WorkspaceTrustDialog, WorkspaceRecentSessions, ConversationToc, type ConversationTocItem, KimiCodeWordmark, KimiMascotPeek, CreateEnvironmentPicker, CreateSourceBranchPicker, turnHasOutput, turnTocTitle } from '../../features';
+import { BottomSheet, canChoose, ChatPane, choiceText, JumpToBottomPill, ModelSwitchLine, openQuestions, openWrapUpQuestion, ProjectQuestionCard, ProjectQuestionHint, questionDraft, replyToQuestion, TurnFailedCard, useCoordinatorSwitches, WrapUpChoicesKey, ErrorBoundary, Composer, WorkspaceTrustDialog, WorkspaceRecentSessions, ConversationToc, type ConversationTocItem, KimiCodeWordmark, KimiMascotPeek, CreateEnvironmentPicker, CreateSourceBranchPicker, turnHasOutput, turnTocTitle, type WrapUpKeyFocus } from '../../features';
 import { HostNotice, resolveCompactPhase, WorkspaceIcon, WorkspacePickMenu } from '../../features/support';
 import { hostsStore, configStore, sessionShellStore, promptStore, approvalsStore, sessionRuntimeStore } from '../../client/stores';
 import ChatHeader from './ChatHeader.vue';
@@ -548,7 +548,17 @@ provide(WrapUpChoicesKey, {
     if (question.toolId !== openChoiceId.value || !canChoose(question, option, items)) return;
     sendAsUser(choiceText(option, items));
   },
+  keyFocus: wrapUpKeyFocus,
 });
+
+/** Where Command+Enter lands for the wrap-up card: only this chat's message box gives it up, and only while empty. */
+function wrapUpKeyFocus(event: KeyboardEvent): WrapUpKeyFocus {
+  if (anyOverlayOpen.value || composerPopupOpen() || projectThreadViewFor(event) !== null) return 'elsewhere';
+  const composer = dockedComposerRef.value;
+  if (composer?.ownsFocus?.(event.target) === true) return composer.isEmpty?.() === true ? 'empty-message-box' : 'message-box';
+  if (isEditableTarget(event.target) || (event.target instanceof Element && event.target.closest('.terminal-host') !== null)) return 'elsewhere';
+  return 'nothing';
+}
 
 const transcriptSearchOpen = ref(false);
 const historySelection = ref(false);
@@ -632,6 +642,7 @@ type ComposerHandle = {
   clearAfterDispatch: (expectedSnapshot?: ComposerDocumentSnapshot) => void;
   anyPopupOpen?: boolean;
   isEmpty?: () => boolean;
+  ownsFocus?: (target: EventTarget | null) => boolean;
 };
 type RefArg = Element | (ComponentPublicInstance & Partial<ComposerHandle>) | null;
 
@@ -695,6 +706,8 @@ function bindChatDock(el: RefArg): void {
       },
       isEmpty:
         'isEmpty' in el && typeof el.isEmpty === 'function' ? el.isEmpty.bind(el) : undefined,
+      ownsFocus:
+        'ownsFocus' in el && typeof el.ownsFocus === 'function' ? el.ownsFocus.bind(el) : undefined,
     };
   } else {
     dockedComposerRef.value = null;

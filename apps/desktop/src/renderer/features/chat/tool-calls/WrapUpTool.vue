@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, inject, ref } from 'vue';
+import { computed, inject, onActivated, onDeactivated, onMounted, onUnmounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ToolCall } from '../../../core/client/types';
+import { isApplePlatform } from '../../../core/lib';
 import { Markdown } from '../../../markdown';
-import { Button, Checkbox } from '../../../ui';
-import { canChoose, choiceText, isTooLongToSend, WrapUpChoicesKey, wrapUpQuestion } from '../projectTools';
+import { Button, Checkbox, isImeKeyEvent, Kbd, openDialogCount } from '../../../ui';
+import { canChoose, choiceText, isTooLongToSend, takesRecommended, WrapUpChoicesKey, wrapUpQuestion } from '../projectTools';
 import { parseArgRecord, str } from './toolArgs';
 
 const props = defineProps<{ tool: ToolCall; question?: 'alone' | 'after-recap' }>();
@@ -25,10 +26,31 @@ const chosen = computed(() => (asked.value?.items ?? []).filter((item) => ticked
 function tick(item: string, on: boolean): void {
   ticked.value = on ? [...ticked.value, item] : ticked.value.filter((one) => one !== item);
 }
+
+const root = ref<HTMLElement | null>(null);
+const apple = isApplePlatform();
+const recommended = computed(() => (open.value ? asked.value?.recommended : undefined));
+
+/** Command+Enter takes the recommended answer the way a click does, while the card shows and the key would do nothing else. */
+function takeRecommended(event: KeyboardEvent): void {
+  const question = asked.value;
+  const option = recommended.value;
+  if (question === undefined || option === undefined || choices === undefined) return;
+  if (openDialogCount.value > 0 || isImeKeyEvent(event) || root.value === null || root.value.getClientRects().length === 0) return;
+  if (!takesRecommended(event, choices.keyFocus(event), apple)) return;
+  if (choices.disabled.value || !canChoose(question, option, chosen.value)) return;
+  event.preventDefault();
+  choices.choose(question, option, chosen.value);
+}
+
+onMounted(() => document.addEventListener('keydown', takeRecommended, true));
+onUnmounted(() => document.removeEventListener('keydown', takeRecommended, true));
+onActivated(() => document.addEventListener('keydown', takeRecommended, true));
+onDeactivated(() => document.removeEventListener('keydown', takeRecommended, true));
 </script>
 
 <template>
-  <div class="wrap-up" :class="{ 'is-question': asked, 'is-open': open }">
+  <div ref="root" class="wrap-up" :class="{ 'is-question': asked, 'is-open': open }">
     <Markdown v-if="open && recap" :text="recap" />
     <div :class="{ 'wrap-up-box': open }">
       <Markdown :text="text" />
@@ -44,7 +66,7 @@ function tick(item: string, on: boolean): void {
       <div v-if="open && asked" class="wrap-up-answers">
         <!-- Keeps the room of the longest texts, so that the list does not move while the user ticks. -->
         <div v-if="asked.items" class="wrap-up-options is-listed is-room" aria-hidden="true">
-          <Button v-for="option in asked.options" :key="option" variant="outline" class="wrap-up-option" disabled>{{ choiceText(option, asked.items) }}</Button>
+          <Button v-for="option in asked.options" :key="option" variant="outline" class="wrap-up-option" disabled>{{ choiceText(option, asked.items) }}<Kbd v-if="option === recommended" class="wrap-up-key" :keys="['mod', 'enter']" variant="button" /></Button>
         </div>
         <div class="wrap-up-options" :class="{ 'is-listed': asked.items }" role="group" :aria-label="asked.ask">
           <Button
@@ -55,8 +77,9 @@ function tick(item: string, on: boolean): void {
             :disabled="choices?.disabled.value || !canChoose(asked, option, chosen)"
             :data-hint="isTooLongToSend(option, chosen) ? t('projects.question.tooLong') : undefined"
             :aria-description="isTooLongToSend(option, chosen) ? t('projects.question.tooLong') : undefined"
+            :aria-keyshortcuts="option === recommended ? (apple ? 'Meta+Enter' : 'Control+Enter') : undefined"
             @click="choices?.choose(asked, option, chosen)"
-          >{{ choiceText(option, chosen) }}</Button>
+          >{{ choiceText(option, chosen) }}<Kbd v-if="option === recommended" class="wrap-up-key" :keys="['mod', 'enter']" variant="button" /></Button>
         </div>
       </div>
     </div>
@@ -91,6 +114,7 @@ function tick(item: string, on: boolean): void {
 /* The usual focus ring has the colour of the box, so it would not show here. */
 .wrap-up-options .wrap-up-option:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; box-shadow: none; }
 .wrap-up-option :deep(.ui-button__content) { min-width: 0; }
+.wrap-up-key { margin-left: var(--space-1); }
 @media (pointer: coarse), (max-width: 640px) {
   .wrap-up-item { width: 100%; min-height: 44px; }
   .wrap-up-options .wrap-up-option { min-height: 44px; padding-block: 11px; }
