@@ -195,12 +195,12 @@ describe('Markdown interaction regressions', () => {
     editor.removeAttribute('data-markstream-host-hidden');
     editor.style.visibility = '';
     const diffs = document.createElement('diffs-container');
-    const shadow = diffs.attachShadow({ mode: 'open' });
+    const shadow = diffs.shadowRoot ?? diffs.attachShadow({ mode: 'open' });
     const enhancedCode = document.createElement('code');
     enhancedCode.setAttribute('data-code', '');
     enhancedCode.textContent = 'const longLine = "searchable_tail_token";';
     enhancedCode.scrollLeft = 520;
-    shadow.append(enhancedCode);
+    shadow.replaceChildren(enhancedCode);
     editor.replaceChildren(diffs);
     if (!editor.isConnected) container!.prepend(editor);
     expect(resolveCodeBlockViewport(container!)).toBe(enhancedCode);

@@ -34,6 +34,18 @@ vi.mock('markstream-vue', async (importOriginal) => ({
 vi.mock('../../../src/renderer/markdown/lib/markdownWorkers', () => ({ ensureMarkdownWorkers: () => {} }));
 
 beforeAll(() => {
+  if (typeof HTMLElement !== 'undefined' && !('inert' in HTMLElement.prototype)) {
+    Object.defineProperty(HTMLElement.prototype, 'inert', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.hasAttribute('inert');
+      },
+      set(this: HTMLElement, value: boolean) {
+        if (value) this.setAttribute('inert', '');
+        else this.removeAttribute('inert');
+      },
+    });
+  }
   if (typeof CSSStyleSheet !== 'undefined' && typeof CSSStyleSheet.prototype.replaceSync !== 'function') {
     CSSStyleSheet.prototype.replaceSync = () => {};
   }
@@ -457,7 +469,12 @@ describe('mounted component DOM vs offscreen search model parity', () => {
       '<details>',
       '<summary>Outer closed</summary>',
       '',
-      '<details><summary>Nested closed</summary><p>NESTED_HIDDEN_BODY</p></details>',
+      '<details>',
+      '<summary>Nested closed</summary>',
+      '',
+      'NESTED_HIDDEN_BODY',
+      '',
+      '</details>',
       '',
       '</details>',
       '',

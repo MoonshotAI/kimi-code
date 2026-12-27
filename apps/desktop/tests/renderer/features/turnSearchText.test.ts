@@ -1138,7 +1138,8 @@ describe('extractTurnSearchSegments', () => {
     expect(countInTurn(waitTurn, msg('tools.waitfor.field.timeout'), { ...baseOpts, rowState: () => waitOpen })).toBe(1);
     expect(countInTurn(waitTurn, '1m', { ...baseOpts, rowState: () => waitOpen })).toBe(1);
     expect(countInTurn(waitTurn, msg('tools.waitfor.field.finishedDuringWait'), { ...baseOpts, rowState: () => waitOpen })).toBe(1);
-    expect(countInTurn(waitTurn, msg('tools.waitfor.field.stillRunning'), { ...baseOpts, rowState: () => waitOpen })).toBe(1);
+    expect(countInTurn(waitTurn, msg('tools.waitfor.field.stillRunning'), baseOpts)).toBe(1);
+    expect(countInTurn(waitTurn, msg('tools.waitfor.field.stillRunning'), { ...baseOpts, rowState: () => waitOpen })).toBe(2);
     expect(countInTurn(waitTurn, msg('tools.waitfor.moreRunning', { count: 1 }), { ...baseOpts, rowState: () => waitOpen })).toBe(1);
   });
 });
