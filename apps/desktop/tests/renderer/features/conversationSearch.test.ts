@@ -5,6 +5,7 @@ vi.mock('../../../src/renderer/markdown', () => import('./helpers/plainMarkdown'
 
 import { collectMatchRanges, isApplePlatform, TRANSCRIPT_SEARCH_DEBOUNCE_MS } from '../../../src/renderer/core/lib';
 import { openDialogCount } from '../../../src/renderer/ui';
+import { useTurnFolding } from '../../../src/renderer/client/composables';
 import { useSessionSelection } from '../../../src/renderer/client/composables/useSessionSelection';
 import { cleanup, msg, nextMillisecond, press, screen, settle, typeInto } from './helpers/dom';
 import { addSession, eventually, exchange, openConversation, reply, restoreLayout, stackMessages, stubBrowser, type ConversationRig, userMessage, watchSizes } from './helpers/conversationRig';
@@ -530,6 +531,97 @@ describe('searching in the open conversation', () => {
     expect(screen.queryByRole('search')).toBeNull();
     expect(allMatches()).toEqual([]);
   });
+
+  it('restores focus to an originating turn control on Escape after jumping to a distant unmounted match', async () => {
+    const longTurns = Array.from({ length: 30 }, (_, index) => {
+      if (index === 0) return exchange(index, 'Origin target far above.', 'First reply.');
+      if (index === 29) {
+        const longText = Array.from({ length: 20 }, (_, line) => `tail line ${line}`).join('\n');
+        return exchange(index, longText, 'Tail reply.');
+      }
+      return exchange(index, `Question ${index}`, `Answer ${index}`);
+    });
+    const rig = await openConversation({ turns: longTurns });
+    const layout = stackMessages(rig.host);
+    layout.scrollTo(58);
+    await settle();
+
+    const originRow = rig.host.querySelector<HTMLElement>('[data-row-key="u29"]');
+    expect(originRow).not.toBeNull();
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.textContent = 'Focus origin';
+    originRow!.append(trigger);
+    trigger.focus();
+    expect(document.activeElement).toBe(trigger);
+
+    pressFind(trigger);
+    await settle();
+    expect(document.activeElement).toBe(searchBox());
+
+    await searchFor('Origin target far above');
+    await eventually(() => expect(currentMatch()).toBe('Origin target far above in Origin target far above.'));
+    expect(trigger.isConnected).toBe(true);
+
+    press(searchBox(), 'Escape');
+    await settle();
+    expect(screen.queryByRole('search')).toBeNull();
+    expect(trigger.isConnected).toBe(true);
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('invalidates cached DOM counts for unmounted turns when folding settings change', async () => {
+    const { turnFolding, setTurnFolding } = useTurnFolding();
+    const previousFolding = turnFolding.value;
+    setTurnFolding(true);
+    try {
+      const longTurns = Array.from({ length: 20 }, (_, index) => {
+        if (index === 0) {
+          return {
+            ...exchange(0, 'Ask zero', 'Final visible zero.'),
+            items: [
+              userMessage('u0', 'Ask zero'),
+              {
+                type: 'assistant_message' as const,
+                item_id: 'a0-mid',
+                status: 'ended' as const,
+                outcome: 'completed' as const,
+                created_at: '2026-01-01T00:00:00.000Z',
+                text: 'Hidden folded lantern.',
+              },
+              {
+                type: 'tool_call' as const,
+                item_id: 'tc0',
+                status: 'ended' as const,
+                outcome: 'completed' as const,
+                created_at: '2026-01-01T00:00:00.000Z',
+                started_at: '2026-01-01T00:00:00.000Z',
+                name: 'Read',
+                input: { path: 'a.ts' },
+                output: 'ok',
+              },
+              reply('a0', 'Final visible lantern.'),
+            ],
+          };
+        }
+        return exchange(index, `Q${index}`, `A${index}`);
+      });
+      const { layout } = await openSearch({ turns: longTurns });
+      layout.scrollTo(0);
+      await settle();
+      await searchFor('lantern');
+      expect(resultCount()).toBe('1/1 results');
+
+      layout.scrollTo(39);
+      await settle();
+      setTurnFolding(false);
+      await settle();
+      await searchFor('lantern');
+      expect(resultCount()).toBe('1/2 results');
+    } finally {
+      setTurnFolding(previousFolding);
+    }
+  });
 });
 
 describe('what counts as a match', () => {
@@ -562,10 +654,13 @@ describe('what counts as a match', () => {
     expect(found(html, query)).toEqual(matches);
   });
 
-  it('finds matches inside open shadow roots such as highlighted code blocks', () => {
+  it('finds matches inside open shadow roots without double-counting unslotted light DOM fallback', () => {
     stubBrowser();
     const root = document.createElement('div');
     const host = document.createElement('diffs-container');
+    const lightFallback = document.createElement('pre');
+    lightFallback.textContent = 'const lantern = 42;';
+    host.append(lightFallback);
     const shadow = host.attachShadow({ mode: 'open' });
     const style = document.createElement('style');
     style.textContent = '.lantern { color: red; }';

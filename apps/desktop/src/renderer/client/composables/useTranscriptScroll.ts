@@ -43,7 +43,7 @@ export interface TranscriptScroll {
   onInput: (event: Event) => void;
   follow: (options?: { smooth?: boolean }) => void;
   navigateToTurn: (id: string) => Promise<void>;
-  revealRange: (range: Range) => void;
+  revealRange: (range: Range, options?: { smooth?: boolean }) => void;
 }
 
 type AuxEntry = { kind: AuxKind; el: HTMLElement; id?: string };
@@ -294,7 +294,7 @@ export function useTranscriptScroll(options: TranscriptScrollOptions): Transcrip
     await controller.value?.navigate({ row: id }, { align: 'center', smooth: !prefersReducedMotion() });
   }
 
-  function revealRange(range: Range): void {
+  function revealRange(range: Range, options?: { smooth?: boolean }): void {
     const pane = scroller.value;
     const current = controller.value;
     if (!pane || !current || !adapter) return;
@@ -306,7 +306,8 @@ export function useTranscriptScroll(options: TranscriptScrollOptions): Transcrip
     if (!path || !target) return;
     const rect = range.getClientRects()[0] ?? owner.getBoundingClientRect();
     const shift = rect.top + rect.height / 2 - target.getBoundingClientRect().top - pane.clientHeight / 2;
-    void current.navigate(path, { align: 'start', shift, smooth: !prefersReducedMotion() });
+    const smooth = options?.smooth ?? !prefersReducedMotion();
+    void current.navigate(path, { align: 'start', shift, smooth });
   }
 
   function remember(key: string, snapshot: ScrollSnapshot): void {

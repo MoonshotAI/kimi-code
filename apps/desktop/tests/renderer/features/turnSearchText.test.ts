@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatTurn } from '../../../src/renderer/core/client/types';
 import { compileSearchQuery, compileSearchSegments, countCompiledMatches } from '../../../src/renderer/core/lib';
-import { createTurnSearchIndexCache, extractTurnSearchSegments, type TurnSearchContext } from '../../../src/renderer/features/chat/turnSearchText';
+import { createTurnSearchIndexCache, extractTurnSearchSegments, turnSearchCacheKey, type TurnSearchContext } from '../../../src/renderer/features/chat/turnSearchText';
 import { msg } from './helpers/dom';
 
 function makeContext(overrides: Partial<TurnSearchContext> = {}): TurnSearchContext {
@@ -200,5 +200,311 @@ describe('extractTurnSearchSegments', () => {
     const third = getIndex(turn, 0, ctx);
     expect(third).not.toBe(first);
     expect(countCompiledMatches(third, compileSearchQuery('sentinel')).count).toBe(1);
+  });
+
+  it('invalidates cached index when a default-open card is explicitly collapsed with false in rowState', () => {
+    const getIndex = createTurnSearchIndexCache();
+    const turn: ChatTurn = {
+      id: 'a-task',
+      role: 'assistant',
+      no: 1,
+      text: '',
+      blocks: [
+        {
+          kind: 'tool',
+          tool: {
+            id: 'task-1',
+            name: 'Task',
+            arg: JSON.stringify({ description: 'Audit virtualized search edge cases', subagent_type: 'explore' }),
+            status: 'ok',
+          },
+        },
+      ],
+    };
+    const blockState = new Map<string, unknown>();
+    const visibleStates = new Map<string, Map<string, unknown>>([['task-1', blockState]]);
+    const rowState = new Map<string, unknown>([['blocks:visible-blocks', visibleStates]]);
+    const ctx = makeContext({ turnFolding: false, activityRunFolding: false, rowState: () => rowState });
+
+    const opened = getIndex(turn, 0, ctx);
+    expect(countCompiledMatches(opened, compileSearchQuery('Audit virtualized search')).count).toBe(1);
+
+    blockState.set('tool:task-1:expanded', false);
+    const collapsed = getIndex(turn, 0, ctx);
+    expect(collapsed).not.toBe(opened);
+    expect(countCompiledMatches(collapsed, compileSearchQuery('Audit virtualized search')).count).toBe(0);
+  });
+
+  it('extracts TodoTool, SwarmTool, EditTool, BashTool, ReadTool, GrepTool, and GlobTool parity across collapsed and expanded states', () => {
+    const makeBlockState = (toolId: string, entries: [string, unknown][]) => {
+      const card = new Map<string, unknown>(entries);
+      const visible = new Map<string, Map<string, unknown>>([[toolId, card]]);
+      return new Map<string, unknown>([['blocks:visible-blocks', visible]]);
+    };
+
+    const todoTurn: ChatTurn = {
+      id: 't-todo',
+      role: 'assistant',
+      no: 1,
+      text: '',
+      blocks: [
+        {
+          kind: 'tool',
+          tool: {
+            id: 'todo-1',
+            name: 'TodoWrite',
+            arg: JSON.stringify({
+              todos: [
+                { title: 'Prepare fixture', status: 'done' },
+                { title: 'Run paired bench', status: 'in_progress' },
+                { title: 'Verify Windows CI', status: 'pending' },
+              ],
+            }),
+            status: 'ok',
+          },
+        },
+      ],
+    };
+    const baseOpts: Partial<TurnSearchContext> = { turnFolding: false, activityRunFolding: false };
+    expect(countInTurn(todoTurn, 'Run paired bench', baseOpts)).toBe(1);
+    expect(countInTurn(todoTurn, 'Verify Windows CI', baseOpts)).toBe(0);
+    expect(countInTurn(todoTurn, '1 / 3', baseOpts)).toBe(1);
+    const todoOpen = makeBlockState('todo-1', [['tool:todo-1:open', true]]);
+    expect(countInTurn(todoTurn, 'Verify Windows CI', { ...baseOpts, rowState: () => todoOpen })).toBe(1);
+    expect(countInTurn(todoTurn, 'Prepare fixture', { ...baseOpts, rowState: () => todoOpen })).toBe(1);
+
+    const swarmTurn: ChatTurn = {
+      id: 't-swarm',
+      role: 'assistant',
+      no: 2,
+      text: '',
+      blocks: [
+        {
+          kind: 'tool',
+          tool: {
+            id: 'sw-1',
+            name: 'AgentSwarm',
+            arg: JSON.stringify({ description: 'Parallel review pass', items: [{}, {}] }),
+            status: 'ok',
+            output: [
+              '<agent_swarm_result>',
+              '<summary>completed: 1, failed: 0, aborted: 0</summary>',
+              '<subagent outcome="completed" item="Track Reviewer">Found shadow host bug</subagent>',
+              '</agent_swarm_result>',
+            ],
+          },
+        },
+      ],
+    };
+    expect(countInTurn(swarmTurn, 'Parallel review pass', baseOpts)).toBe(2);
+    expect(countInTurn(swarmTurn, 'Track Reviewer', baseOpts)).toBe(1);
+    expect(countInTurn(swarmTurn, '01', baseOpts)).toBe(1);
+    expect(countInTurn(swarmTurn, 'Found shadow host bug', baseOpts)).toBe(0);
+    const swarmRowExpanded = makeBlockState('sw-1', [['tool:sw-1:openRows', ['Track Reviewer']]]);
+    expect(countInTurn(swarmTurn, 'Found shadow host bug', { ...baseOpts, rowState: () => swarmRowExpanded })).toBe(1);
+    const swarmClosed = makeBlockState('sw-1', [['tool:sw-1:open', false]]);
+    expect(countInTurn(swarmTurn, 'Parallel review pass', { ...baseOpts, rowState: () => swarmClosed })).toBe(1);
+    expect(countInTurn(swarmTurn, 'Track Reviewer', { ...baseOpts, rowState: () => swarmClosed })).toBe(0);
+
+    const editTurn: ChatTurn = {
+      id: 't-edit',
+      role: 'assistant',
+      no: 3,
+      text: '',
+      blocks: [
+        {
+          kind: 'tool',
+          tool: {
+            id: 'ed-1',
+            name: 'Edit',
+            arg: JSON.stringify({
+              file_path: 'src/app/search.ts',
+              old_string: 'const oldLimit = 800;',
+              new_string: 'const newLimit = 120;',
+            }),
+            status: 'ok',
+          },
+        },
+      ],
+    };
+    expect(countInTurn(editTurn, 'search.ts', baseOpts)).toBe(1);
+    expect(countInTurn(editTurn, 'newLimit', baseOpts)).toBe(0);
+    const editOpen = makeBlockState('ed-1', [['tool:ed-1:open', true]]);
+    expect(countInTurn(editTurn, 'src/app/search.ts', { ...baseOpts, rowState: () => editOpen })).toBe(1);
+    expect(countInTurn(editTurn, 'newLimit', { ...baseOpts, rowState: () => editOpen })).toBe(1);
+
+    const writeTurn: ChatTurn = {
+      id: 't-write',
+      role: 'assistant',
+      no: 4,
+      text: '',
+      blocks: [
+        {
+          kind: 'tool',
+          tool: {
+            id: 'wr-1',
+            name: 'Write',
+            arg: JSON.stringify({ file_path: 'src/newFile.ts', content: 'export const createdToken = 99;' }),
+            status: 'ok',
+          },
+        },
+      ],
+    };
+    expect(countInTurn(writeTurn, msg('tools.chip.created'), baseOpts)).toBe(1);
+    expect(countInTurn(writeTurn, 'createdToken', baseOpts)).toBe(0);
+    const writeOpen = makeBlockState('wr-1', [['tool:wr-1:open', true]]);
+    expect(countInTurn(writeTurn, 'createdToken', { ...baseOpts, rowState: () => writeOpen })).toBe(1);
+
+    const longCommand = `echo ${'x'.repeat(140)} tailSentinelCommand`;
+    const bashTurn: ChatTurn = {
+      id: 't-bash',
+      role: 'assistant',
+      no: 5,
+      text: '',
+      blocks: [
+        {
+          kind: 'tool',
+          tool: {
+            id: 'bash-1',
+            name: 'Bash',
+            arg: JSON.stringify({ command: longCommand, cwd: '/workspace/pkg' }),
+            status: 'ok',
+            output: ['command stdout line'],
+          },
+        },
+      ],
+    };
+    expect(countInTurn(bashTurn, 'tailSentinelCommand', baseOpts)).toBe(1);
+    expect(countInTurn(bashTurn, '/workspace/pkg', baseOpts)).toBe(0);
+    const bashOpen = makeBlockState('bash-1', [['tool:bash-1:open', true]]);
+    expect(countInTurn(bashTurn, '/workspace/pkg', { ...baseOpts, rowState: () => bashOpen })).toBe(1);
+    expect(countInTurn(bashTurn, msg('tasks.fieldOutput'), { ...baseOpts, rowState: () => bashOpen })).toBe(1);
+    expect(countInTurn(bashTurn, 'command stdout line', { ...baseOpts, rowState: () => bashOpen })).toBe(1);
+
+    const readTurn: ChatTurn = {
+      id: 't-read',
+      role: 'assistant',
+      no: 6,
+      text: '',
+      blocks: [
+        {
+          kind: 'tool',
+          tool: {
+            id: 'rd-1',
+            name: 'Read',
+            arg: JSON.stringify({ file_path: '/workspace/file.ts' }),
+            status: 'ok',
+            output: ['     1\tconst alpha = 1;', '     2\tconst beta = 2;'],
+          },
+        },
+      ],
+    };
+    expect(countInTurn(readTurn, msg('tools.chip.lines', { count: 2 }), baseOpts)).toBe(1);
+    expect(countInTurn(readTurn, 'const alpha = 1;', baseOpts)).toBe(0);
+    const readOpen = makeBlockState('rd-1', [['tool:rd-1:open', true]]);
+    expect(countInTurn(readTurn, 'const alpha = 1;', { ...baseOpts, rowState: () => readOpen })).toBe(1);
+
+    const grepTurn: ChatTurn = {
+      id: 't-grep',
+      role: 'assistant',
+      no: 7,
+      text: '',
+      blocks: [
+        {
+          kind: 'tool',
+          tool: {
+            id: 'gr-1',
+            name: 'Grep',
+            arg: JSON.stringify({ pattern: 'needlePattern', path: 'apps/desktop' }),
+            status: 'ok',
+            output: ['src/a.ts:12:found needlePattern here'],
+          },
+        },
+      ],
+    };
+    expect(countInTurn(grepTurn, 'needlePattern', baseOpts)).toBe(1);
+    expect(countInTurn(grepTurn, 'apps/desktop', baseOpts)).toBe(1);
+    expect(countInTurn(grepTurn, msg('tools.chip.results', { count: 1 }), baseOpts)).toBe(1);
+    const grepOpen = makeBlockState('gr-1', [['tool:gr-1:open', true]]);
+    expect(countInTurn(grepTurn, 'src/a.ts:12', { ...baseOpts, rowState: () => grepOpen })).toBe(1);
+
+    const globTurn: ChatTurn = {
+      id: 't-glob',
+      role: 'assistant',
+      no: 8,
+      text: '',
+      blocks: [
+        {
+          kind: 'tool',
+          tool: {
+            id: 'gl-1',
+            name: 'Glob',
+            arg: JSON.stringify({ pattern: '**/*.vue', path: 'src/features' }),
+            status: 'ok',
+            output: ['src/features/A.vue', 'src/features/B.vue'],
+          },
+        },
+      ],
+    };
+    expect(countInTurn(globTurn, '**/*.vue', baseOpts)).toBe(1);
+    expect(countInTurn(globTurn, 'src/features', baseOpts)).toBe(1);
+    expect(countInTurn(globTurn, msg('tools.chip.files', { count: 2 }), baseOpts)).toBe(1);
+    const globOpen = makeBlockState('gl-1', [['tool:gl-1:open', true]]);
+    expect(countInTurn(globTurn, 'src/features/B.vue', { ...baseOpts, rowState: () => globOpen })).toBe(1);
+  });
+
+  it('decodes HTML entities, excludes closed details body, and reports ActivityRun error status', () => {
+    const htmlTurn: ChatTurn = {
+      id: 'a-html',
+      role: 'assistant',
+      no: 1,
+      text: '<div>Tom &amp; Jerry &#39;ok&#39;</div>\n\n<details><summary>Shown Summary</summary><p>Hidden Detail Body</p></details>',
+    };
+    expect(countInTurn(htmlTurn, "Tom & Jerry 'ok'")).toBe(1);
+    expect(countInTurn(htmlTurn, 'Shown Summary')).toBe(1);
+    expect(countInTurn(htmlTurn, 'Hidden Detail Body')).toBe(0);
+
+    const errorRunTurn: ChatTurn = {
+      id: 'a-browser-err',
+      role: 'assistant',
+      no: 2,
+      text: '',
+      blocks: [
+        { kind: 'thinking', thinking: 'Checking button' },
+        {
+          kind: 'tool',
+          tool: {
+            id: 'br-1',
+            name: 'browser_click',
+            arg: '{"selector":"#go"}',
+            status: 'error',
+            output: ['Timeout'],
+          },
+        },
+      ],
+    };
+    expect(countInTurn(errorRunTurn, 'error', { turnFolding: false, activityRunFolding: true })).toBe(1);
+  });
+
+  it('changes turnSearchCacheKey when secondary context fields or rowState openRows update', () => {
+    const turn: ChatTurn = { id: 'a-sig', role: 'assistant', no: 1, text: 'hello' };
+    const base = turnSearchCacheKey(turn, 0, makeContext());
+    expect(base).not.toBeNull();
+    expect(turnSearchCacheKey(turn, 0, makeContext({ streamingTurnId: 'a-sig' }))).toBeNull();
+    expect(turnSearchCacheKey(turn, 0, makeContext({ turnFilesInteractive: false }))).not.toBe(base);
+    expect(turnSearchCacheKey(turn, 0, makeContext({ forkEntryAvailable: () => true }))).not.toBe(base);
+    expect(turnSearchCacheKey(turn, 0, makeContext({ assistantRunHasOutput: () => false }))).not.toBe(base);
+    expect(turnSearchCacheKey(turn, 0, makeContext({ turnTimeLabel: () => '12:00' }))).not.toBe(base);
+    expect(
+      turnSearchCacheKey(
+        turn,
+        0,
+        makeContext({
+          turnFileChanges: () => ({ changes: [{ path: 'a.ts', added: 2, removed: 1 }] }),
+        }),
+      ),
+    ).not.toBe(base);
+    const rs = new Map<string, unknown>([['tool:sw-1:openRows', ['r1']]]);
+    expect(turnSearchCacheKey(turn, 0, makeContext({ rowState: () => rs }))).not.toBe(base);
   });
 });

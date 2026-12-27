@@ -316,56 +316,66 @@ export function collectMatchRanges(
   }[] = [];
   let pendingGap = false;
 
-  function walk(container: Element | ShadowRoot): void {
-    const walker = doc.createTreeWalker(container, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
-      acceptNode(node) {
-        if (node.nodeType === Node.ELEMENT_NODE) {
-          const el = node as Element;
-          if (el.matches(SKIP_SUBTREE_SELECTOR)) return NodeFilter.FILTER_REJECT;
-          if (el.shadowRoot !== null) return NodeFilter.FILTER_ACCEPT;
-          if (el.matches('br, hr, wbr')) return NodeFilter.FILTER_ACCEPT;
-          return NodeFilter.FILTER_SKIP;
+  function pushTextNode(node: Node, boundary: Element | ShadowRoot): void {
+    const raw = node.nodeValue ?? '';
+    if (raw.length === 0) return;
+    const parent = node.parentElement;
+    if (parent === null) return;
+    let mode = wsModeCache.get(parent);
+    if (mode === undefined) {
+      mode = whitespaceModeOf(getComputedStyle(parent).whiteSpace);
+      wsModeCache.set(parent, mode);
+    }
+    let { text, map: wsMap } = collapseWhitespaceWithMap(raw, mode);
+    if (text.length === 0) return;
+    const block = blockAncestor(node, boundary, blockCache);
+    const prev = segments.at(-1);
+    const gapBefore = pendingGap || prev === undefined || prev.block !== block;
+    if (!gapBefore && prev!.text.endsWith(' ') && text.startsWith(' ')) {
+      text = text.slice(1);
+      wsMap = wsMap.slice(1);
+      if (text.length === 0) return;
+    }
+    segments.push({ text, gapBefore, node, block, wsMap });
+    pendingGap = false;
+  }
+
+  function visitElement(el: Element, boundary: Element | ShadowRoot): void {
+    if (el.matches(SKIP_SUBTREE_SELECTOR)) return;
+    if (el.shadowRoot !== null) {
+      pendingGap = true;
+      walk(el.shadowRoot, el.shadowRoot);
+      pendingGap = true;
+      return;
+    }
+    if (el.matches('br, hr, wbr')) {
+      pendingGap = true;
+      return;
+    }
+    if (el.tagName === 'SLOT' && typeof (el as HTMLSlotElement).assignedNodes === 'function') {
+      for (const assigned of (el as HTMLSlotElement).assignedNodes({ flatten: true })) {
+        if (assigned.nodeType === Node.TEXT_NODE) {
+          pushTextNode(assigned, boundary);
+        } else if (assigned.nodeType === Node.ELEMENT_NODE) {
+          visitElement(assigned as Element, boundary);
         }
-        return NodeFilter.FILTER_ACCEPT;
-      },
-    });
-    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-      if (node.nodeType === Node.ELEMENT_NODE) {
-        const el = node as Element;
-        if (el.shadowRoot !== null) {
-          pendingGap = true;
-          walk(el.shadowRoot);
-          pendingGap = true;
-          continue;
-        }
-        pendingGap = true;
-        continue;
       }
-      const raw = node.nodeValue ?? '';
-      if (raw.length === 0) continue;
-      const parent = node.parentElement;
-      if (parent === null) continue;
-      let mode = wsModeCache.get(parent);
-      if (mode === undefined) {
-        mode = whitespaceModeOf(getComputedStyle(parent).whiteSpace);
-        wsModeCache.set(parent, mode);
+      return;
+    }
+    walk(el, boundary);
+  }
+
+  function walk(container: Element | ShadowRoot, boundary: Element | ShadowRoot): void {
+    for (let child = container.firstChild; child !== null; child = child.nextSibling) {
+      if (child.nodeType === Node.ELEMENT_NODE) {
+        visitElement(child as Element, boundary);
+      } else if (child.nodeType === Node.TEXT_NODE) {
+        pushTextNode(child, boundary);
       }
-      let { text, map: wsMap } = collapseWhitespaceWithMap(raw, mode);
-      if (text.length === 0) continue;
-      const block = blockAncestor(node, container, blockCache);
-      const prev = segments.at(-1);
-      const gapBefore = pendingGap || prev === undefined || prev.block !== block;
-      if (!gapBefore && prev!.text.endsWith(' ') && text.startsWith(' ')) {
-        text = text.slice(1);
-        wsMap = wsMap.slice(1);
-        if (text.length === 0) continue;
-      }
-      segments.push({ text, gapBefore, node, block, wsMap });
-      pendingGap = false;
     }
   }
 
-  walk(root);
+  walk(root, root);
   const ranges: Range[] = [];
   for (const match of matchSegmentsLazy(segments, query)) {
     const startSeg = segments[match.startSeg]!;

@@ -1,26 +1,30 @@
 import { getMarkdown, languageMap, type MarkdownIt } from 'markstream-vue';
-import type { ChatTurn, ContextCue, TaskNotification, ToolCall, TurnAttachment, TurnFileChange } from '../../core/client/types';
+import type { ChatTurn, ContextCue, DiffViewLine, TaskNotification, ToolCall, TurnAttachment, TurnFileChange } from '../../core/client/types';
 import {
+  buildSwarmCardRows,
   cleanNotificationRest,
   compactNotificationOutputPath,
   formatNotificationDuration,
   formatProviderErrorMessage,
   isStockNotificationTitle,
   notificationStatus,
+  splitLines,
   splitNotificationWallTime,
   stockNotificationDisplay,
+  type SwarmMember,
 } from '../../core/client';
 import type { Translator } from '../../core/contracts';
 import {
   basename,
   collapseWhitespaceWithMap,
   compileSearchSegments,
-  cronScheduleText,
   formatDuration,
   formatMessageTime,
   formatTokens,
   normalizeToolName,
   parseNotifyUserArgs,
+  parseReadOutput,
+  parseSwarmResult,
   pathRelativeTo,
   type CompiledSearchSegments,
   type SegmentText,
@@ -31,15 +35,13 @@ import {
   pastedTextLineCount,
   pastedTextPillLabel,
   quotePillLabel,
-  splitInlineSegments,
-  splitQuoteBlocks,
   unescapeRenderedLinkText,
   type AttachmentAttrs,
   type ComposerDocumentSnapshot,
 } from '../../editor/model';
 import { attachmentTargetFor } from '../../editor/features/attachment';
 import { truncateMentionName } from '../../editor/features/mention';
-import { snapshotRenderBlocks, type ComposerRenderBlock } from '../../editor/transcript/snapshotBlocks';
+import { composerSepTouchesQuote, resolveComposerRenderBlocks } from '../../editor/transcript/snapshotBlocks';
 import { splitDiffFences } from '../../markdown/lib/codeFences';
 import { isMarkdownFence } from '../../markdown/lib/codePreview';
 import { splitFrontmatter } from '../../markdown/lib/frontmatter';
@@ -61,12 +63,29 @@ import {
 } from '../chatTurnRendering';
 import { summarizeActivity } from '../lib/activitySummary';
 import { toolLabel, toolSummary } from '../lib/toolMeta';
+import { formatCronHeadLabel } from './cronNoticeFormat';
 import { foldBrowserRetries, type ActivityRunItem } from './tool-calls/browserRetries';
 import { browserHandledDialogs, digestBrowserActivity } from './tool-calls/browserActivity';
 import { browserPageHost, readableBrowserUrl } from './tool-calls/browserPages';
-import { isBrowserTool, type BrowserToolContext } from './tool-calls/browserToolPresentation';
+import { browserToolFailed, isBrowserTool, type BrowserToolContext } from './tool-calls/browserToolPresentation';
 import { answerFor, parseAskBackground, parseAskInput, parseAskOutput, resolveAnswer } from './tool-calls/askUserToolParse';
-import { argFallbackText, argFilePath, num, parseArgRecord } from './tool-calls/toolArgs';
+import {
+  argFallbackText,
+  argFilePath,
+  canExpandSwarmRow,
+  parseArgRecord,
+  parseBashToolArgs,
+  parseEditToolView,
+  parseGlobToolArgs,
+  parseGrepMatches,
+  parseGrepToolArgs,
+  parseReadLineRange,
+  parseSwarmInput,
+  parseTodoItems,
+  SWARM_ROW_STATUS_KEYS,
+  swarmHeaderMeta,
+  swarmRowStatus,
+} from './tool-calls/toolArgs';
 
 export interface TurnSearchContext {
   readonly t: Translator;
@@ -101,6 +120,9 @@ export interface TurnSearchContext {
   readonly turnTimeLabel: (turn: ChatTurn) => string;
   readonly clampableUserTurns: ReadonlySet<string>;
   readonly expandedUserTurns: ReadonlySet<string>;
+  readonly resolveSwarmMembers?: (toolCallId: string) => SwarmMember[] | undefined;
+  readonly modelDisplay?: (alias: string | undefined) => string | undefined;
+  readonly subagentEffort?: (effort: string | undefined) => string | undefined;
 }
 
 const LANGUAGE_OVERRIDES: Record<string, string> = {
@@ -179,8 +201,41 @@ function pushDiffFence(builder: SegmentBuilder, code: string): void {
   }
 }
 
+const HTML_ENTITIES: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: '\u00a0',
+};
+
+function decodeHtmlEntities(text: string): string {
+  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, code: string) => {
+    const lower = code.toLowerCase();
+    if (lower in HTML_ENTITIES) return HTML_ENTITIES[lower]!;
+    if (lower.startsWith('#x')) {
+      const cp = Number.parseInt(lower.slice(2), 16);
+      return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : match;
+    }
+    if (lower.startsWith('#')) {
+      const cp = Number.parseInt(lower.slice(1), 10);
+      return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : match;
+    }
+    return match;
+  });
+}
+
 function stripHtmlTags(html: string): string {
-  return html.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]+>/g, '');
+  const withoutComments = html.replace(/<!--[\s\S]*?-->/g, '');
+  const visible = withoutComments.replace(
+    /<details(?![^>]*\bopen\b)[^>]*>([\s\S]*?)<\/details>/gi,
+    (_full, inner: string) => {
+      const summary = /<summary[^>]*>([\s\S]*?)<\/summary>/i.exec(inner);
+      return summary ? summary[1]! : '';
+    },
+  );
+  return decodeHtmlEntities(visible.replace(/<[^>]+>/g, ''));
 }
 
 interface MarkdownTokenLike {
@@ -256,6 +311,12 @@ function pushInlineTokens(builder: SegmentBuilder, children: readonly MarkdownTo
         }
         break;
       }
+      case 'html_block': {
+        const plain = stripHtmlTags(child.content);
+        if (plain.trim()) builder.pushBlock(plain, 'collapse');
+        else builder.breakBlock();
+        break;
+      }
       default:
         break;
     }
@@ -274,7 +335,36 @@ function pushMarkdownSegment(
     return;
   }
   const tokens = md.parse(text, {}) as unknown as MarkdownTokenLike[];
+  let closedDetailsDepth = 0;
   for (const token of tokens) {
+    if (token.type === 'html_block') {
+      const content = token.content;
+      const opensClosedDetails = /<details(?![^>]*\bopen\b)[^>]*>/i.test(content) && !/<\/details>/i.test(content);
+      const closesDetails = /<\/details>/i.test(content) && !/<details\b/i.test(content);
+      if (opensClosedDetails) {
+        if (closedDetailsDepth === 0) {
+          const summaryMatch = /<summary[^>]*>([\s\S]*?)<\/summary>/i.exec(content);
+          if (summaryMatch) {
+            const plain = stripHtmlTags(summaryMatch[1]!);
+            if (plain.trim()) builder.pushBlock(plain, 'collapse');
+          }
+        }
+        closedDetailsDepth += 1;
+        builder.breakBlock();
+        continue;
+      }
+      if (closesDetails) {
+        if (closedDetailsDepth > 0) closedDetailsDepth -= 1;
+        builder.breakBlock();
+        continue;
+      }
+      if (closedDetailsDepth > 0) continue;
+      const plain = stripHtmlTags(content);
+      if (plain.trim()) builder.pushBlock(plain, 'collapse');
+      else builder.breakBlock();
+      continue;
+    }
+    if (closedDetailsDepth > 0) continue;
     switch (token.type) {
       case 'inline':
         if (token.children && token.children.length > 0) {
@@ -312,12 +402,6 @@ function pushMarkdownSegment(
       case 'math_block':
         builder.pushBlock(token.content, 'collapse');
         break;
-      case 'html_block': {
-        const plain = stripHtmlTags(token.content);
-        if (plain.trim()) builder.pushBlock(plain, 'collapse');
-        else builder.breakBlock();
-        break;
-      }
       default:
         if (
           token.type.endsWith('_open') ||
@@ -385,43 +469,7 @@ function pushComposerText(
   attachments: TurnAttachment[],
   ctx: TurnSearchContext,
 ): void {
-  const blocks: ComposerRenderBlock[] = snapshot !== undefined
-    ? snapshotRenderBlocks(snapshot)
-    : splitQuoteBlocks(text).map((block) => {
-        if (block.type === 'quote' && !block.source) {
-          const segments = splitInlineSegments(block.text);
-          const segment = segments[0];
-          if (segments.length === 1 && segment?.type === 'attachment') {
-            return {
-              type: 'inline' as const,
-              text: block.text,
-              annotation: true,
-              segments: [{ ...segment, attrs: { ...segment.attrs, comment: block.comment } }],
-            };
-          }
-        }
-        if (block.type !== 'inline') return block;
-        return {
-          type: 'inline' as const,
-          text: block.text,
-          segments: splitInlineSegments(block.text).map((segment) =>
-            segment.type === 'quote' || segment.type === 'pasted-text'
-              ? { type: 'text' as const, value: segment.attrs.text }
-              : segment,
-          ),
-        };
-      });
-
-  const sepTouchesQuote = (index: number): boolean => {
-    const prev = blocks[index - 1];
-    const next = blocks[index + 1];
-    return (
-      prev?.type === 'quote' ||
-      next?.type === 'quote' ||
-      (prev?.type === 'inline' && prev.annotation === true) ||
-      (next?.type === 'inline' && next.annotation === true)
-    );
-  };
+  const blocks = resolveComposerRenderBlocks(text, snapshot);
 
   builder.breakBlock();
   for (let index = 0; index < blocks.length; index += 1) {
@@ -438,7 +486,7 @@ function pushComposerText(
       continue;
     }
     if (block.type === 'sep') {
-      builder.push(block.text, sepTouchesQuote(index) ? 'collapse' : 'preserve');
+      builder.push(block.text, composerSepTouchesQuote(blocks, index) ? 'collapse' : 'preserve');
       continue;
     }
     for (const segment of block.segments) {
@@ -579,6 +627,26 @@ function pushNotification(
   });
 }
 
+function isToolCardOpen(
+  state: Map<string, unknown> | undefined,
+  toolId: string,
+  defaultOpen: boolean,
+  suffix = 'open',
+): boolean {
+  const key = `tool:${toolId}:${suffix}`;
+  return state?.has(key) ? state.get(key) === true : defaultOpen;
+}
+
+function pushToolOutput(builder: SegmentBuilder, output: readonly string[] | undefined): void {
+  if (output && output.length > 0) {
+    builder.pushBlock(output.join('\n'), 'preserve');
+  }
+}
+
+function diffLineSign(line: DiffViewLine): string {
+  return line.type === 'add' ? '+' : line.type === 'del' ? '-' : ' ';
+}
+
 function pushToolCall(
   builder: SegmentBuilder,
   tool: ToolCall,
@@ -595,11 +663,7 @@ function pushToolCall(
     if (tool.startedAt && Number.isFinite(Date.parse(tool.startedAt))) {
       builder.pushBlock(formatMessageTime(tool.startedAt, t('conversation.yesterday')));
     }
-    const openKey = `tool:${tool.id}:open`;
-    const isOpen = state?.has(openKey)
-      ? state.get(openKey) === true
-      : ctx.latestNotifyToolCallId === tool.id;
-    if (isOpen && update.message) {
+    if (isToolCardOpen(state, tool.id, ctx.latestNotifyToolCallId === tool.id) && update.message) {
       pushMarkdownSegments(builder, update.message, t);
     }
     return;
@@ -610,13 +674,11 @@ function pushToolCall(
     const reviewState = tool.plan?.review?.state;
     if (reviewState) builder.pushBlock(t(`tools.plan.review.${reviewState}`));
     if (tool.timing) builder.pushBlock(tool.timing);
-    const openKey = `tool:${tool.id}:open`;
-    const isOpen = state?.has(openKey) ? state.get(openKey) === true : tool.defaultExpanded === true;
-    if (isOpen) {
+    if (isToolCardOpen(state, tool.id, tool.defaultExpanded === true)) {
       const path = tool.plan?.path ?? tool.planPath;
       if (path) builder.pushBlock(path);
       if (tool.plan?.plan) pushMarkdownSegments(builder, tool.plan.plan, t);
-      else if (tool.output?.length) builder.pushBlock(tool.output.join('\n'), 'preserve');
+      else pushToolOutput(builder, tool.output);
       if (tool.plan?.review?.selectedOption) {
         builder.pushBlock(t('tools.plan.selectedOption'));
         builder.pushBlock(tool.plan.review.selectedOption);
@@ -625,6 +687,65 @@ function pushToolCall(
         builder.pushBlock(t('tools.plan.feedback'));
         builder.pushBlock(tool.plan.review.feedback, 'preserve');
       }
+    }
+    return;
+  }
+
+  if (kind === 'todo') {
+    const todos = parseTodoItems(tool.arg);
+    const total = todos.length;
+    const doneCount = todos.filter((td) => td.status === 'done').length;
+    const current = todos.find((td) => td.status === 'in_progress');
+    const hasOutput = !!(tool.output && tool.output.length > 0);
+    const isOpen = isToolCardOpen(state, tool.id, tool.defaultExpanded === true && (total > 0 || hasOutput));
+    builder.pushBlock(t('tools.label.todo'));
+    if (!isOpen) {
+      if (current) builder.pushBlock(current.title);
+      if (total > 0) builder.pushBlock(`${doneCount} / ${total}`);
+      return;
+    }
+    if (total > 0) {
+      if (current?.title) builder.pushBlock(current.title);
+      builder.pushBlock(`${doneCount} / ${total}`);
+      for (const td of todos) builder.pushBlock(td.title);
+    } else if (hasOutput) {
+      pushToolOutput(builder, tool.output);
+    }
+    return;
+  }
+
+  if (kind === 'agentswarm') {
+    const input = parseSwarmInput(tool.arg);
+    const label = toolLabel(t, tool.name);
+    const description = input.description ?? '';
+    const members = ctx.resolveSwarmMembers?.(tool.id) ?? [];
+    const result = parseSwarmResult(tool.output);
+    const rows = buildSwarmCardRows(members, result);
+    const total = Math.max(rows.length, input.itemCount ?? 0);
+    const done = rows.filter((r) => r.phase === 'completed' || r.phase === 'failed' || r.phase === 'cancelled').length;
+    builder.pushBlock(label);
+    if (description) builder.pushBlock(description);
+    if (total > 0) builder.pushBlock(`${done} / ${total}`);
+    if (!isToolCardOpen(state, tool.id, true)) return;
+    builder.pushBlock(description || label);
+    const meta = swarmHeaderMeta(members, ctx.modelDisplay, ctx.subagentEffort);
+    if (meta) builder.pushBlock(meta);
+    if (total > 0) builder.pushBlock(`${done} / ${total}`);
+    if (rows.length > 0) {
+      const rawOpenRows = state?.get(`tool:${tool.id}:openRows`);
+      const openRows = Array.isArray(rawOpenRows) ? (rawOpenRows as unknown[]) : [];
+      rows.forEach((row, index) => {
+        builder.pushBlock(row.name);
+        builder.pushBlock(t(SWARM_ROW_STATUS_KEYS[swarmRowStatus(row)]));
+        builder.pushBlock(String(index + 1).padStart(2, '0'));
+        if (canExpandSwarmRow(row) && openRows.includes(row.id)) {
+          builder.pushBlock(row.detail, 'preserve');
+        }
+      });
+    } else {
+      const fallbackOutput = !result && tool.status !== 'running' ? (tool.output ?? []).join('\n').trim() : '';
+      if (fallbackOutput) builder.pushBlock(fallbackOutput, 'preserve');
+      else if (tool.status === 'running') builder.pushBlock(t('tools.swarm.waiting'));
     }
     return;
   }
@@ -644,9 +765,7 @@ function pushToolCall(
     const headline = runInBackground ? t('tools.agent.backgroundAgent') : t('tools.agent.foregroundAgent');
     builder.pushBlock(headline);
     builder.pushBlock(`${tool.status === 'ok' ? 1 : 0} / 1`);
-    const expandedKey = `tool:${tool.id}:expanded`;
-    const isExpanded = state?.has(expandedKey) ? state.get(expandedKey) === true : true;
-    if (isExpanded) {
+    if (isToolCardOpen(state, tool.id, true, 'expanded')) {
       builder.pushBlock(description || subagentType || toolLabel(t, tool.name));
       if (description && subagentType) builder.pushBlock(subagentType);
     }
@@ -667,9 +786,7 @@ function pushToolCall(
       return;
     }
     if (recognized && tool.status === 'ok') {
-      const openKey = `tool:${tool.id}:open`;
-      const isOpen = state?.has(openKey) ? state.get(openKey) === true : !backgroundLaunch && questions.length > 0;
-      if (isOpen) {
+      if (isToolCardOpen(state, tool.id, !backgroundLaunch && questions.length > 0)) {
         questions.forEach((q, qi) => {
           builder.pushBlock(q.question);
           const resolved = resolveAnswer(answerFor(output.answers, q.question, qi), q.options);
@@ -687,29 +804,147 @@ function pushToolCall(
     }
   }
 
+  if (kind === 'edit' || kind === 'write' || kind === 'multi_edit') {
+    const isWrite = kind === 'write';
+    const view = parseEditToolView(tool);
+    const isOpen = isToolCardOpen(state, tool.id, false);
+    const pushStats = (): void => {
+      if (!view.hasStats) return;
+      if (view.stats.added > 0) builder.pushBlock(`+${view.stats.added}`);
+      if (view.stats.removed > 0) builder.pushBlock(`−${view.stats.removed}`);
+    };
+    builder.pushBlock(isWrite ? t('tools.label.write') : t('tools.label.edit'));
+    if (!isOpen) {
+      if (view.fileName) builder.pushBlock(view.fileName);
+      else if (view.pathText) builder.pushBlock(view.pathText);
+      pushStats();
+    }
+    if (!view.hasStats && isWrite && tool.status === 'ok') {
+      builder.pushBlock(t('tools.chip.created'));
+    }
+    if (!isOpen) return;
+    builder.breakBlock();
+    if (view.dirName) {
+      builder.push(view.dirName);
+      builder.push('/');
+    }
+    if (view.fileName) builder.push(view.fileName);
+    else if (view.pathText) builder.push(view.pathText);
+    builder.breakBlock();
+    pushStats();
+    if (view.showDiff && view.editDiff) {
+      for (const line of view.editDiff) {
+        builder.breakBlock();
+        builder.push(diffLineSign(line), 'preserve');
+        builder.push(line.text, 'preserve');
+        builder.breakBlock();
+      }
+    } else if (view.showContent && view.writeContent) {
+      for (const line of splitLines(view.writeContent.content)) {
+        builder.pushBlock(line, 'preserve');
+      }
+    } else if (tool.output?.length) {
+      pushToolOutput(builder, tool.output);
+    } else {
+      builder.pushBlock(t('tools.output.waiting'));
+    }
+    return;
+  }
+
+  if (kind === 'bash') {
+    const { command, cwd } = parseBashToolArgs(tool.arg);
+    const hasOutput = !!(tool.output && tool.output.length > 0);
+    const isRunning = tool.status === 'running';
+    const canExpand = hasOutput || isRunning || command.length > 0;
+    const isOpen = isToolCardOpen(state, tool.id, tool.defaultExpanded === true && canExpand);
+    builder.pushBlock(t('tools.label.bash'));
+    if (command && !isOpen) builder.pushBlock(command);
+    if (tool.timing) builder.pushBlock(tool.timing);
+    if (!isOpen) return;
+    if (command) {
+      builder.pushBlock(tool.name?.trim() || 'Bash');
+      if (cwd) builder.pushBlock(cwd);
+      for (const line of splitLines(command)) builder.pushBlock(line, 'preserve');
+    }
+    builder.pushBlock(t('tasks.fieldOutput'));
+    if (hasOutput) pushToolOutput(builder, tool.output);
+    else builder.pushBlock(isRunning ? t('tools.output.waiting') : t('tools.output.empty'));
+    return;
+  }
+
   if (kind === 'read') {
     const args = parseArgRecord(tool.arg);
     const path = argFilePath(args) ?? '';
     const fileName = path ? basename(path) : '';
     const argText = argFallbackText(tool.arg);
-    const startLine = args ? (num(args.offset) ?? num(args.line_start) ?? num(args.start_line)) : undefined;
-    const len = args ? (num(args.limit) ?? num(args.length)) : undefined;
-    const endLine = args
-      ? (num(args.line_end) ?? num(args.end_line) ?? (startLine !== undefined && len !== undefined ? startLine + len : undefined))
-      : undefined;
-    const range = startLine !== undefined && endLine !== undefined
-      ? `:${startLine}-${endLine}`
-      : startLine !== undefined
-        ? `:${startLine}`
-        : '';
+    const { range } = parseReadLineRange(args);
+    const parsed = tool.status === 'ok' ? parseReadOutput(tool.output ?? []) : null;
+    const hasMedia = tool.status === 'ok' && tool.media !== undefined;
+    const lineCount = parsed?.contents.length ?? tool.output?.length ?? 0;
+    const canExpand = hasMedia || parsed !== null || !!(tool.output && tool.output.length > 0);
     builder.pushBlock(t('tools.label.read'));
     if (fileName) builder.pushBlock(fileName);
     if (range) builder.pushBlock(range);
     if (!fileName && (path || argText)) builder.pushBlock(path || argText);
-    const openKey = `tool:${tool.id}:open`;
-    const isOpen = state?.has(openKey) ? state.get(openKey) === true : tool.defaultExpanded === true;
-    if (isOpen && tool.output?.length) {
-      builder.pushBlock(tool.output.join('\n'), 'preserve');
+    if (!hasMedia && lineCount > 0) builder.pushBlock(t('tools.chip.lines', { count: lineCount }));
+    if (isToolCardOpen(state, tool.id, tool.defaultExpanded === true && canExpand) && !hasMedia) {
+      const panelTitle = fileName || path;
+      if (panelTitle) builder.pushBlock(panelTitle);
+      if (parsed) {
+        parsed.contents.forEach((row, index) => {
+          const lineNo = parsed.lineNumbers?.[index];
+          if (lineNo !== undefined) builder.pushBlock(String(lineNo));
+          builder.pushBlock(row, 'preserve');
+        });
+      } else if (tool.output?.length) {
+        pushToolOutput(builder, tool.output);
+      } else {
+        builder.pushBlock(t('tools.output.waiting'));
+      }
+    }
+    return;
+  }
+
+  if (kind === 'grep' || kind === 'search') {
+    const isContentSearch = kind === 'grep';
+    const { pattern, scope } = parseGrepToolArgs(parseArgRecord(tool.arg));
+    const argText = argFallbackText(tool.arg);
+    const matches = parseGrepMatches(tool.output);
+    builder.pushBlock(t(isContentSearch ? 'tools.label.grep' : 'tools.label.search'));
+    if (pattern) builder.pushBlock(pattern);
+    else if (argText) builder.pushBlock(argText);
+    if (scope) builder.pushBlock(scope);
+    if (matches.length > 0) builder.pushBlock(t('tools.chip.results', { count: matches.length }));
+    if (isToolCardOpen(state, tool.id, tool.defaultExpanded === true && matches.length > 0)) {
+      if (isContentSearch) {
+        for (const match of matches) {
+          if (match.path) builder.pushBlock(`${match.path}:${match.line}`);
+          builder.pushBlock(match.text);
+        }
+      } else {
+        pushToolOutput(builder, tool.output);
+      }
+    }
+    return;
+  }
+
+  if (kind === 'glob' || kind === 'ls') {
+    const isGlob = kind === 'glob';
+    const { pattern, dir } = parseGlobToolArgs(parseArgRecord(tool.arg));
+    const argText = argFallbackText(tool.arg);
+    const files = (tool.output ?? []).filter((l) => l.trim().length > 0);
+    builder.pushBlock(t(isGlob ? 'tools.label.glob' : 'tools.label.ls'));
+    if (isGlob && pattern) builder.pushBlock(pattern);
+    else if (!isGlob && dir) builder.pushBlock(dir);
+    else if (argText) builder.pushBlock(argText);
+    if (isGlob && dir) builder.pushBlock(dir);
+    if (isGlob && files.length > 0) builder.pushBlock(t('tools.chip.files', { count: files.length }));
+    if (isToolCardOpen(state, tool.id, tool.defaultExpanded === true && files.length > 0)) {
+      if (isGlob) {
+        for (const file of files) builder.pushBlock(file);
+      } else {
+        pushToolOutput(builder, tool.output);
+      }
     }
     return;
   }
@@ -719,10 +954,8 @@ function pushToolCall(
   if (summary) builder.pushBlock(summary);
   if (tool.timing) builder.pushBlock(tool.timing);
 
-  const openKey = `tool:${tool.id}:open`;
-  const isOpen = state?.has(openKey) ? state.get(openKey) === true : tool.defaultExpanded === true;
-  if (isOpen && tool.output?.length) {
-    builder.pushBlock(tool.output.join('\n'), 'preserve');
+  if (isToolCardOpen(state, tool.id, tool.defaultExpanded === true)) {
+    pushToolOutput(builder, tool.output);
   }
 }
 
@@ -753,7 +986,9 @@ function pushActivityRun(
     });
     const runStatus = items.some((item) => item.kind === 'tool' && item.tool.status === 'running')
       ? 'running'
-      : 'done';
+      : items.some((item) => item.kind === 'tool' && browserToolFailed(item.tool) && !folded.recovered.has(item.tool))
+        ? 'error'
+        : 'done';
     builder.pushBlock(runStatus);
     builder.breakBlock();
     summary.clauses.forEach((clause, ci) => {
@@ -972,24 +1207,7 @@ export function extractTurnSearchSegments(
       }
     }
   } else if (turn.role === 'cron') {
-    const c = turn.cron;
-    const missed = c?.missedCount !== undefined;
-    const parts = [missed ? t('conversation.cron.missed') : t('conversation.cron.fired')];
-    if (c?.cron && c.recurring !== false) {
-      const sched = cronScheduleText(t, c.cron);
-      if (sched) parts.push(sched);
-    }
-    if (c) {
-      if (c.recurring === false) parts.push(t('conversation.cron.oneShot'));
-      if (typeof c.coalescedCount === 'number' && c.coalescedCount > 1) {
-        parts.push(t('conversation.cron.coalesced', { n: c.coalescedCount }));
-      }
-      if (c.missedCount !== undefined) {
-        parts.push(t('conversation.cron.missedCount', { n: c.missedCount }));
-      }
-      if (c.stale === true) parts.push(t('conversation.cron.finalDelivery'));
-    }
-    builder.pushBlock(parts.join(' · '));
+    builder.pushBlock(formatCronHeadLabel(t, turn.cron));
     if (turn.text) builder.pushBlock(turn.text, 'preserve');
     if (turn.createdAt) builder.pushBlock(formatMessageTime(turn.createdAt, t('conversation.yesterday')));
   } else if (turn.role === 'goal') {
@@ -1063,6 +1281,15 @@ export function extractTurnSearchSegments(
   return builder.segments;
 }
 
+function serializePrimitiveList(values: Iterable<unknown>): string {
+  const entries: string[] = [];
+  for (const entry of values) {
+    if (typeof entry === 'string' || typeof entry === 'number') entries.push(String(entry));
+  }
+  entries.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return entries.join(',');
+}
+
 function appendRowStateSignature(map: Map<string, unknown> | undefined, prefix: string, parts: string[]): void {
   if (!map || map.size === 0) return;
   for (const [k, v] of map) {
@@ -1074,15 +1301,11 @@ function appendRowStateSignature(map: Map<string, unknown> | undefined, prefix: 
       }
       continue;
     }
-    if (v === true) {
-      parts.push(`${prefix}${k}=1`);
-    } else if (v instanceof Set && v.size > 0) {
-      const entries: string[] = [];
-      for (const entry of v) {
-        if (typeof entry === 'string' || typeof entry === 'number') entries.push(String(entry));
-      }
-      entries.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-      parts.push(`${prefix}${k}=${entries.join(',')}`);
+    if (typeof v === 'boolean') {
+      parts.push(`${prefix}${k}=${v ? '1' : '0'}`);
+    } else if ((Array.isArray(v) && v.length > 0) || (v instanceof Set && v.size > 0)) {
+      const serialized = serializePrimitiveList(v);
+      if (serialized) parts.push(`${prefix}${k}=${serialized}`);
     } else if (k.endsWith(':duration') && typeof v === 'number') {
       parts.push(`${prefix}${k}=${v}`);
     }
@@ -1093,7 +1316,78 @@ function rowStateSignature(rowState: Map<string, unknown> | undefined): string {
   if (!rowState || rowState.size === 0) return '';
   const parts: string[] = [];
   appendRowStateSignature(rowState, '', parts);
+  parts.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   return parts.join('|');
+}
+
+function turnFileChangesSignature(info: { changes: TurnFileChange[]; expected?: number } | undefined): string {
+  if (info === undefined) return '';
+  const rows = info.changes.map(
+    (c) => `${c.path}:${c.added}:${c.removed}:${c.binary === true ? 1 : 0}:${c.oversize === true ? 1 : 0}`,
+  );
+  return `${info.expected ?? ''}|${rows.join(';')}`;
+}
+
+function assistantRunDynamicSignature(turn: ChatTurn, turnIndex: number, ctx: TurnSearchContext): string {
+  if (turn.role !== 'assistant') return '';
+  const isRunEnd = ctx.isAssistantRunEnd(turnIndex);
+  const runTurns = isRunEnd ? ctx.assistantRun(turnIndex) : [turn];
+  const parts: string[] = [];
+  if (isRunEnd && runTurns.length > 1) {
+    parts.push(`run:${runTurns.map((entry) => entry.id).join(',')}`);
+  }
+  for (const entry of runTurns) {
+    for (const block of turnBlocks(entry)) {
+      if (block.kind !== 'tool') continue;
+      if (isBrowserTool(block.tool)) {
+        const bctx = ctx.browserContexts.get(block.tool);
+        if (bctx) parts.push(`b:${block.tool.id}:${bctx.url ?? ''}:${bctx.title ?? ''}:${bctx.page ?? ''}:${bctx.address ?? ''}`);
+      } else if (entry === turn && normalizeToolName(block.tool.name) === 'agentswarm') {
+        const members = ctx.resolveSwarmMembers?.(block.tool.id);
+        if (members && members.length > 0) {
+          parts.push(
+            `sw:${block.tool.id}:${members.map((m) => `${m.id}:${m.phase}:${m.name}:${m.agentId ?? ''}:${m.subagentType ?? ''}:${m.model ?? ''}:${m.thinkingEffort ?? ''}:${m.text ?? ''}:${m.outputLines?.length ?? 0}`).join(',')}`,
+          );
+        }
+      }
+    }
+  }
+  return parts.join('|');
+}
+
+export function turnSearchCacheKey(
+  turn: ChatTurn,
+  turnIndex: number,
+  ctx: TurnSearchContext,
+): string | null {
+  if (turn.id === ctx.streamingTurnId) return null;
+  const rowState = ctx.rowState(turn.id);
+  const clampFlag = ctx.clampableUserTurns.has(turn.id)
+    ? (ctx.expandedUserTurns.has(turn.id) ? 'E' : 'C')
+    : '';
+  return [
+    ctx.locale,
+    ctx.cwd ?? '',
+    ctx.inspector ? '1' : '0',
+    ctx.turnFolding ? '1' : '0',
+    ctx.activityRunFolding ? '1' : '0',
+    ctx.notifyUserEnabled ? '1' : '0',
+    ctx.showDebugContext ? '1' : '0',
+    ctx.isMobile ? '1' : '0',
+    ctx.turnFilesInteractive ? '1' : '0',
+    ctx.isAssistantRunEnd(turnIndex) ? '1' : '0',
+    ctx.isNextTurnSteered(turnIndex) ? '1' : '0',
+    ctx.assistantRunHasOutput(turnIndex) ? '1' : '0',
+    ctx.forkEntryAvailable(turn) ? '1' : '0',
+    ctx.turnTimeLabel(turn),
+    turn.id === ctx.interruptedTurnId ? '1' : '0',
+    clampFlag,
+    ctx.steerReceiptText(turn),
+    ctx.latestNotifyToolCallId ?? '',
+    turnFileChangesSignature(ctx.turnFileChanges(turn.id)),
+    assistantRunDynamicSignature(turn, turnIndex, ctx),
+    rowStateSignature(rowState),
+  ].join('\0');
 }
 
 export function createTurnSearchIndexCache() {
@@ -1104,31 +1398,10 @@ export function createTurnSearchIndexCache() {
     turnIndex: number,
     ctx: TurnSearchContext,
   ): CompiledSearchSegments {
-    const rowState = ctx.rowState(turn.id);
-    if (turn.id === ctx.streamingTurnId || ctx.turnFileChanges(turn.id) !== undefined) {
+    const key = turnSearchCacheKey(turn, turnIndex, ctx);
+    if (key === null) {
       return compileSearchSegments(extractTurnSearchSegments(turn, turnIndex, ctx));
     }
-
-    const clampFlag = ctx.clampableUserTurns.has(turn.id)
-      ? (ctx.expandedUserTurns.has(turn.id) ? 'E' : 'C')
-      : '';
-    const key = [
-      ctx.locale,
-      ctx.cwd ?? '',
-      ctx.inspector ? '1' : '0',
-      ctx.turnFolding ? '1' : '0',
-      ctx.activityRunFolding ? '1' : '0',
-      ctx.notifyUserEnabled ? '1' : '0',
-      ctx.showDebugContext ? '1' : '0',
-      ctx.isMobile ? '1' : '0',
-      ctx.isAssistantRunEnd(turnIndex) ? '1' : '0',
-      ctx.isNextTurnSteered(turnIndex) ? '1' : '0',
-      turn.id === ctx.interruptedTurnId ? '1' : '0',
-      clampFlag,
-      ctx.steerReceiptText(turn),
-      ctx.latestNotifyToolCallId ?? '',
-      rowStateSignature(rowState),
-    ].join('\0');
 
     const hit = cache.get(turn);
     if (hit !== undefined && hit.key === key) return hit.compiled;

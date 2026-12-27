@@ -29,7 +29,7 @@ import TurnFilesSummary from './TurnFilesSummary.vue';
 import BrowserSources from './tool-calls/browser/BrowserSources.vue';
 import NotificationCard from './NotificationCard.vue';
 import { createHistoryImageCache, HistoryImageCacheKey, Markdown, tableSelectionContextText } from '../../markdown';
-import { FetchTurnFileChangesKey, LatestNotifyToolCallIdKey, NotifyUserEnabledKey, SelectionContextMenuKey, SessionRatingKey } from '../../client/contracts';
+import { FetchTurnFileChangesKey, LatestNotifyToolCallIdKey, ModelDisplayKey, NotifyUserEnabledKey, ResolveSwarmMembersKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from '../../client/contracts';
 import { useTurnFileStats } from './useTurnFileStats';
 import { editedFileCount } from '../lib/fileStaleness';
 import type { TurnFileChange } from '../../core/client/types';
@@ -43,7 +43,7 @@ import MessageTime from './MessageTime.vue';
 import MediaLightbox from './MediaLightbox.vue';
 import { openFileContextMenu } from './fileContextMenu';
 import { createChatFilePathResolver, turnToolFilePaths } from './turnFilePathIndex';
-import { createTurnSearchIndexCache, type TurnSearchContext } from './turnSearchText';
+import { createTurnSearchIndexCache, turnSearchCacheKey, type TurnSearchContext } from './turnSearchText';
 import type { CompiledSearchSegments } from '../../core/lib';
 import MediaRail from './MediaRail.vue';
 import WorkingIndicator from './WorkingIndicator.vue';
@@ -150,6 +150,7 @@ const props = withDefaults(
     inspector?: boolean;
     windowHistory?: boolean;
     renderAllHistory?: boolean;
+    pinnedRowKey?: string | null;
     historyState?: Map<string, unknown>;
     queued?: QueuedPromptView[];
     pendingCompaction?: { promptId: string; instruction?: string } | null;
@@ -179,6 +180,7 @@ const props = withDefaults(
     inspector: false,
     windowHistory: false,
     renderAllHistory: false,
+    pinnedRowKey: null,
     queued: () => [],
     pendingCompaction: null,
     interruptedTurnId: null,
@@ -1237,7 +1239,7 @@ const historyList = computed<{ is: Component; key: string; props: Record<string,
   ? {
       is: TranscriptList,
       key: `v2:${props.sessionId ?? 'empty'}`,
-      props: { scope: props.sessionId ?? 'empty', state: historyState, items: props.turns, itemKey: historyTurnKey, estimate: historyTurnEstimate, kind: historyTurnKind, renderAll: props.renderAllHistory },
+      props: { scope: props.sessionId ?? 'empty', state: historyState, items: props.turns, itemKey: historyTurnKey, estimate: historyTurnEstimate, kind: historyTurnKind, renderAll: props.renderAllHistory, pinnedKey: props.pinnedRowKey },
     }
   : {
       is: BlockList,
@@ -1251,6 +1253,9 @@ async function revealTurn(id: string): Promise<HTMLElement | null> {
 function releaseTurn(): void {
   historyRef.value?.release();
 }
+const resolveSwarmMembers = inject(ResolveSwarmMembersKey, undefined);
+const modelDisplay = inject(ModelDisplayKey, undefined);
+const subagentEffort = inject(SubagentEffortKey, undefined);
 const compiledTurnSearch = createTurnSearchIndexCache();
 function historyRowState(turnId: string): Map<string, unknown> | undefined {
   const scopeStates = historyState.get(`transcript:${props.sessionId ?? 'empty'}`) as
@@ -1258,8 +1263,8 @@ function historyRowState(turnId: string): Map<string, unknown> | undefined {
     | undefined;
   return scopeStates?.get(turnId);
 }
-function searchTurnIndex(turn: ChatTurn, index: number): CompiledSearchSegments {
-  const ctx: TurnSearchContext = {
+function buildTurnSearchContext(): TurnSearchContext {
+  return {
     t: (key, params) => (params === undefined ? t(key) : t(key, params)),
     locale: locale.value,
     cwd: props.cwd,
@@ -1292,10 +1297,18 @@ function searchTurnIndex(turn: ChatTurn, index: number): CompiledSearchSegments 
     turnTimeLabel,
     clampableUserTurns,
     expandedUserTurns,
+    resolveSwarmMembers,
+    modelDisplay,
+    subagentEffort,
   };
-  return compiledTurnSearch(turn, index, ctx);
 }
-defineExpose({ copyConversation, copyFinalSummary, revealTurn, releaseTurn, searchTurnIndex });
+function searchTurnIndex(turn: ChatTurn, index: number): CompiledSearchSegments {
+  return compiledTurnSearch(turn, index, buildTurnSearchContext());
+}
+function searchTurnSignature(turn: ChatTurn, index: number): string | null {
+  return turnSearchCacheKey(turn, index, buildTurnSearchContext());
+}
+defineExpose({ copyConversation, copyFinalSummary, revealTurn, releaseTurn, searchTurnIndex, searchTurnSignature });
 
 function isAssistantRunEnd(index: number): boolean {
   const turn = props.turns[index];

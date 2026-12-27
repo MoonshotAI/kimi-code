@@ -18,12 +18,13 @@ import { track } from '../../lib/track';
 const props = withDefaults(
   defineProps<{
     pane: HTMLElement | null;
-    reveal: (range: Range) => void;
+    reveal: (range: Range, options?: { smooth?: boolean }) => void;
     sessionId?: string;
     turns?: readonly ChatTurn[];
     revealTurn?: (turnId: string) => Promise<HTMLElement | null>;
     releaseTurn?: () => void;
     getTurnSearchIndex?: (turn: ChatTurn, index: number) => CompiledSearchSegments | null;
+    getTurnSearchSignature?: (turn: ChatTurn, index: number) => string | null;
     mobile?: boolean;
   }>(),
   {
@@ -33,6 +34,7 @@ const props = withDefaults(
     revealTurn: undefined,
     releaseTurn: undefined,
     getTurnSearchIndex: undefined,
+    getTurnSearchSignature: undefined,
   },
 );
 const emit = defineEmits<{ close: [] }>();
@@ -93,14 +95,29 @@ let navSeq = 0;
 let navigatingTurn = false;
 let disposed = false;
 
-const domCountCache = new Map<string, { turn: ChatTurn; count: number; truncated: boolean }>();
+const domCountCache = new Map<string, { turn: ChatTurn; sig: string; count: number; truncated: boolean }>();
 
 let searchTimer: ReturnType<typeof setTimeout> | null = null;
 let mutationTimer: ReturnType<typeof setTimeout> | null = null;
 let observer: MutationObserver | null = null;
 let paneResizeObserver: ResizeObserver | null = null;
 let scrollRingTimer: ReturnType<typeof setTimeout> | null = null;
+let deferredMountedRefreshFrame: number | null = null;
 let lastAutoRefreshAt = 0;
+
+function cancelDeferredMountedRefresh(): void {
+  if (deferredMountedRefreshFrame !== null) {
+    cancelAnimationFrame(deferredMountedRefreshFrame);
+    deferredMountedRefreshFrame = null;
+  }
+}
+
+function cancelPendingNavigation(release = true): void {
+  navSeq += 1;
+  navigatingTurn = false;
+  cancelDeferredMountedRefresh();
+  if (release) props.releaseTurn?.();
+}
 
 interface RingRect {
   top: string;
@@ -152,12 +169,15 @@ function captureAnchor(): MatchAnchor | null {
   };
 }
 
+function isLiveRange(range: Range | undefined): range is Range {
+  return range !== undefined && !range.collapsed && range.startContainer.isConnected;
+}
+
 function currentRange(): Range | undefined {
   const loc = locateGlobal(current.value);
   if (loc === null || loc.group.ranges === null) return undefined;
   const range = loc.group.ranges[loc.localIndex];
-  if (range === undefined || !range.startContainer.isConnected) return undefined;
-  return range;
+  return isLiveRange(range) ? range : undefined;
 }
 
 function syncHighlights(): void {
@@ -169,7 +189,7 @@ function syncHighlights(): void {
     if (group.ranges === null) continue;
     for (let li = 0; li < group.ranges.length; li += 1) {
       const range = group.ranges[li]!;
-      if (!range.startContainer.isConnected) continue;
+      if (!isLiveRange(range)) continue;
       if (loc !== null && loc.groupIndex === gi && loc.localIndex === li) {
         activeVisibleIndex = visible.length;
       }
@@ -231,6 +251,24 @@ function mountedTurnRows(listEl: Element): Map<string, HTMLElement> {
   return map;
 }
 
+function collectTurnDomRanges(
+  turnId: string,
+  turnIndex: number,
+  rowEl: HTMLElement,
+  q: string,
+  budget: number,
+): { ranges: Range[]; truncated: boolean } {
+  const res = budget > 0 ? collectMatchRanges(rowEl, q, budget) : { ranges: [], truncated: true };
+  const turnObj = props.turns?.[turnIndex];
+  if (turnObj && turnObj.id === turnId && !res.truncated) {
+    const sig = props.getTurnSearchSignature?.(turnObj, turnIndex) ?? null;
+    if (sig !== null) {
+      domCountCache.set(turnId, { turn: turnObj, sig, count: res.ranges.length, truncated: false });
+    }
+  }
+  return res;
+}
+
 function refreshMountedTurnRanges(): void {
   const root = transcriptRoot();
   if (!root || activeQuery === '' || groups.length === 0) return;
@@ -238,6 +276,7 @@ function refreshMountedTurnRanges(): void {
   if (!listEl) return;
   const mounted = mountedTurnRows(listEl);
   let countsChanged = false;
+  let totalBefore = total.value;
   const anchor = captureAnchor();
   for (const group of groups) {
     if (group.kind !== 'turn') continue;
@@ -247,16 +286,21 @@ function refreshMountedTurnRanges(): void {
       group.ranges = null;
       continue;
     }
-    if (group.el === rowEl && group.ranges !== null) continue;
-    const res = collectMatchRanges(rowEl, activeQuery, MAX_MATCHES);
+    if (
+      group.el === rowEl &&
+      group.ranges !== null &&
+      group.ranges.every(isLiveRange)
+    ) {
+      continue;
+    }
+    const budget = Math.max(0, MAX_MATCHES - (totalBefore - group.count));
+    const res = collectTurnDomRanges(group.id, group.turnIndex, rowEl, activeQuery, budget);
     group.el = rowEl;
     group.ranges = res.ranges;
     group.source = 'dom';
-    const turnObj = props.turns?.[group.turnIndex];
-    if (turnObj && turnObj.id === group.id) {
-      domCountCache.set(group.id, { turn: turnObj, count: res.ranges.length, truncated: res.truncated });
-    }
+    if (res.truncated) truncated.value = true;
     if (group.count !== res.ranges.length) {
+      totalBefore += res.ranges.length - group.count;
       group.count = res.ranges.length;
       countsChanged = true;
     }
@@ -422,7 +466,10 @@ function collectGroups(root: Element, q: string): {
     if (rowEl !== null) {
       const result = collectMatchRanges(rowEl, q, remaining);
       if (!result.truncated) {
-        domCountCache.set(turn.id, { turn, count: result.ranges.length, truncated: false });
+        const sig = props.getTurnSearchSignature?.(turn, ti) ?? null;
+        if (sig !== null) {
+          domCountCache.set(turn.id, { turn, sig, count: result.ranges.length, truncated: false });
+        }
       }
       if (result.ranges.length > 0) {
         nextGroups.push({
@@ -441,7 +488,8 @@ function collectGroups(root: Element, q: string): {
     }
 
     const cachedDom = domCountCache.get(turn.id);
-    if (cachedDom !== undefined && cachedDom.turn === turn && !cachedDom.truncated) {
+    const sig = cachedDom !== undefined ? (props.getTurnSearchSignature?.(turn, ti) ?? null) : null;
+    if (cachedDom !== undefined && cachedDom.turn === turn && sig !== null && cachedDom.sig === sig && !cachedDom.truncated) {
       const count = cachedDom.count;
       if (count > 0) {
         if (count > remaining) {
@@ -510,16 +558,16 @@ function runSearch(reveal: 'first' | 'backward' | false = 'first'): void {
     activeQuery = q;
   }
   if (reveal !== false) {
-    navSeq += 1;
+    cancelPendingNavigation(true);
     lastAutoRefreshAt = Date.now();
   }
   if (q === '' || root === null) {
+    cancelPendingNavigation(true);
     groups = [];
     groupOffsets = [];
     total.value = 0;
     truncated.value = false;
     current.value = 0;
-    props.releaseTurn?.();
     clearSearchHighlights();
     updateRings();
     return;
@@ -555,10 +603,59 @@ function runSearch(reveal: 'first' | 'backward' | false = 'first'): void {
   updateRings();
 }
 
+function scanAndSelectMountedGroup(
+  groupIndex: number,
+  targetLocalIndex: number,
+  rowEl: HTMLElement,
+  q: string,
+  direction: 1 | -1,
+): Range | null {
+  const group = groups[groupIndex];
+  if (!group || group.kind !== 'turn') return null;
+
+  const prevCount = group.count;
+  const maxForGroup = Math.max(0, MAX_MATCHES - (total.value - prevCount));
+  const res = collectTurnDomRanges(group.id, group.turnIndex, rowEl, q, maxForGroup);
+
+  if (res.ranges.length === 0) {
+    groups.splice(groupIndex, 1);
+    rebuildOffsets();
+    if (total.value === 0) {
+      current.value = 0;
+      syncHighlights();
+      updateRings();
+    } else {
+      current.value = direction >= 0
+        ? Math.min(groupOffsets[groupIndex] ?? 0, total.value - 1)
+        : ((groupOffsets[groupIndex] ?? total.value) - 1 + total.value) % total.value;
+    }
+    return null;
+  }
+
+  group.el = rowEl;
+  group.ranges = res.ranges;
+  group.source = 'dom';
+  if (res.truncated) truncated.value = true;
+  if (prevCount !== res.ranges.length) {
+    group.count = res.ranges.length;
+    rebuildOffsets();
+  }
+  const clampedLocal =
+    direction < 0 && targetLocalIndex === prevCount - 1 && res.ranges.length > prevCount
+      ? res.ranges.length - 1
+      : Math.min(targetLocalIndex, res.ranges.length - 1);
+  current.value = groupOffsets[groupIndex]! + clampedLocal;
+  return group.ranges[clampedLocal]!;
+}
+
 async function revealMatch(direction: 1 | -1 = 1): Promise<void> {
+  const wasNavigating = navigatingTurn;
   const token = ++navSeq;
+  cancelDeferredMountedRefresh();
   const loc = locateGlobal(current.value);
   if (loc === null) {
+    navigatingTurn = false;
+    if (wasNavigating) props.releaseTurn?.();
     syncHighlights();
     updateRings();
     return;
@@ -566,7 +663,9 @@ async function revealMatch(direction: 1 | -1 = 1): Promise<void> {
 
   if (loc.group.ranges !== null) {
     const range = loc.group.ranges[loc.localIndex];
-    if (range !== undefined && range.startContainer.isConnected) {
+    if (isLiveRange(range)) {
+      navigatingTurn = false;
+      if (wasNavigating) props.releaseTurn?.();
       syncHighlights();
       props.reveal(range);
       updateRings();
@@ -577,7 +676,30 @@ async function revealMatch(direction: 1 | -1 = 1): Promise<void> {
     }
   }
 
+  if (loc.group.kind === 'turn') {
+    const listEl = transcriptRoot()?.querySelector(':scope > .transcript-list') ?? null;
+    const mountedEl = listEl ? mountedTurnRows(listEl).get(loc.group.id) ?? null : null;
+    if (mountedEl !== null && mountedEl.isConnected) {
+      navigatingTurn = false;
+      if (wasNavigating) props.releaseTurn?.();
+      const range = scanAndSelectMountedGroup(loc.groupIndex, loc.localIndex, mountedEl, activeQuery, direction);
+      if (range !== null) {
+        syncHighlights();
+        props.reveal(range);
+        updateRings();
+        void nextTick(() => {
+          if (!disposed && token === navSeq) updateRings();
+        });
+      } else if (total.value > 0) {
+        void revealMatch(direction);
+      }
+      return;
+    }
+  }
+
   if (loc.group.kind !== 'turn' || !props.revealTurn) {
+    navigatingTurn = false;
+    if (wasNavigating) props.releaseTurn?.();
     syncHighlights();
     updateRings();
     return;
@@ -593,6 +715,9 @@ async function revealMatch(direction: 1 | -1 = 1): Promise<void> {
   let rowEl: HTMLElement | null = null;
   try {
     rowEl = await props.revealTurn(targetTurnId);
+  } catch {
+    if (token === navSeq) props.releaseTurn?.();
+    return;
   } finally {
     if (token === navSeq) navigatingTurn = false;
   }
@@ -607,57 +732,30 @@ async function revealMatch(direction: 1 | -1 = 1): Promise<void> {
     props.releaseTurn?.();
     return;
   }
-  const group = groups[groupIndex]!;
-  if (group.kind !== 'turn') {
+
+  const range = scanAndSelectMountedGroup(groupIndex, targetLocalIndex, rowEl, q, direction);
+  if (range === null) {
     props.releaseTurn?.();
+    if (total.value > 0) void revealMatch(direction);
     return;
   }
 
-  const otherCount = total.value - group.count;
-  const maxForGroup = Math.max(0, MAX_MATCHES - otherCount);
-  const res = collectMatchRanges(rowEl, q, maxForGroup || MAX_MATCHES);
-  const turnObj = props.turns?.[group.turnIndex];
-  if (turnObj && turnObj.id === targetTurnId && !res.truncated) {
-    domCountCache.set(targetTurnId, { turn: turnObj, count: res.ranges.length, truncated: false });
-  }
-
-  if (res.ranges.length === 0) {
-    groups.splice(groupIndex, 1);
-    rebuildOffsets();
-    props.releaseTurn?.();
-    if (total.value === 0) {
-      current.value = 0;
-      syncHighlights();
-      updateRings();
-      return;
-    }
-    current.value = direction >= 0
-      ? Math.min(groupOffsets[groupIndex] ?? 0, total.value - 1)
-      : ((groupOffsets[groupIndex] ?? total.value) - 1 + total.value) % total.value;
-    void revealMatch(direction);
-    return;
-  }
-
-  group.el = rowEl;
-  group.ranges = res.ranges;
-  group.source = 'dom';
-  if (res.truncated) truncated.value = true;
-  if (group.count !== res.ranges.length) {
-    group.count = res.ranges.length;
-    rebuildOffsets();
-  }
-  const clampedLocal = Math.min(targetLocalIndex, res.ranges.length - 1);
-  current.value = groupOffsets[groupIndex]! + clampedLocal;
-
-  refreshMountedTurnRanges();
-  const range = group.ranges[clampedLocal]!;
   syncHighlights();
-  props.reveal(range);
+  props.reveal(range, { smooth: false });
   props.releaseTurn?.();
   updateRings();
   void nextTick(() => {
     if (!disposed && token === navSeq) updateRings();
   });
+  if (typeof requestAnimationFrame === 'function') {
+    deferredMountedRefreshFrame = requestAnimationFrame(() => {
+      deferredMountedRefreshFrame = null;
+      if (disposed || token !== navSeq || navigatingTurn || q !== activeQuery) return;
+      refreshMountedTurnRanges();
+      syncHighlights();
+      updateRings();
+    });
+  }
 }
 
 function step(delta: number): void {
@@ -681,6 +779,10 @@ function scheduleAutoRefresh(): void {
   mutationTimer = setTimeout(() => {
     mutationTimer = null;
     if (disposed || searchTimer !== null || query.value.trim() === '') return;
+    if (navigatingTurn) {
+      scheduleAutoRefresh();
+      return;
+    }
     lastAutoRefreshAt = Date.now();
     runSearch(false);
   }, MUTATION_DEBOUNCE_MS);
@@ -690,9 +792,7 @@ watch(
   () => props.sessionId,
   () => {
     domCountCache.clear();
-    navSeq += 1;
-    navigatingTurn = false;
-    props.releaseTurn?.();
+    cancelPendingNavigation(true);
     if (query.value.trim() !== '' && searchTimer === null) {
       void nextTick(() => {
         if (!disposed && searchTimer === null && query.value.trim() !== '') runSearch(false);
@@ -749,7 +849,7 @@ onMounted(() => {
       childList: true,
       characterData: true,
       attributes: true,
-      attributeFilter: ['inert', 'style', 'class', 'data-markstream-host-hidden'],
+      attributeFilter: ['inert', 'style', 'class', 'data-markstream-host-hidden', 'data-markstream-enhancement-state'],
     });
   }
   props.pane?.addEventListener('scroll', onPaneScroll, { passive: true });
@@ -764,8 +864,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   disposed = true;
-  navSeq += 1;
-  navigatingTurn = false;
+  cancelPendingNavigation(true);
   if (searchTimer !== null) clearTimeout(searchTimer);
   if (mutationTimer !== null) clearTimeout(mutationTimer);
   if (scrollRingTimer !== null) clearTimeout(scrollRingTimer);
@@ -774,7 +873,6 @@ onUnmounted(() => {
   paneResizeObserver?.disconnect();
   paneResizeObserver = null;
   props.pane?.removeEventListener('scroll', onPaneScroll);
-  props.releaseTurn?.();
   clearSearchHighlights();
 });
 </script>
