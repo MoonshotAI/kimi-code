@@ -369,12 +369,10 @@ export class AppendLogStore {
     await this.ownFlush(scope, key, state, rewrite, { value: false });
   }
 
-  async flush(): Promise<void> {
-    const inFlight = [...this.logs.entries()].map(([id, state]) => {
-      const { scope, key } = fromLogId(id);
-      return this.flushState(scope, key, state);
-    });
-    const settled = await Promise.allSettled(inFlight);
+  async flush(include?: (scope: string, key: string) => boolean): Promise<void> {
+    const logs = [...this.logs].map(([id, state]) => ({ ...fromLogId(id), state }));
+    const selected = include === undefined ? logs : logs.filter(({ scope, key }) => include(scope, key));
+    const settled = await Promise.allSettled(selected.map(({ scope, key, state }) => this.flushState(scope, key, state)));
     for (const result of settled) {
       if (result.status === 'rejected') throw result.reason;
     }
