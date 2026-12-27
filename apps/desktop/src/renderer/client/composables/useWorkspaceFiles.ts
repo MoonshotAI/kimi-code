@@ -41,6 +41,7 @@ interface ImageBlobCacheEntry {
 interface ImageBlobInFlightEntry {
   promise: Promise<string | null>;
   sessionId: string;
+  token: symbol;
 }
 
 interface DeferredBlobRelease {
@@ -132,10 +133,11 @@ async function streamImageBlob(sessionId: string, key: string, load: () => Promi
   const pending = imageBlobInFlight.get(key);
   if (pending !== undefined) return pending.promise;
   if (typeof URL.createObjectURL !== 'function') return null;
+  const token = Symbol('stream-image-blob');
   const task = (async (): Promise<string | null> => {
     try {
       const blob = await load();
-      if (imageBlobInFlight.get(key)?.promise !== task) return null;
+      if (imageBlobInFlight.get(key)?.token !== token) return null;
       const bytes = Number.isFinite(blob.size) ? blob.size : 0;
       if (bytes > IMAGE_STREAM_MAX_BYTES) return null;
       const existing = imageBlobCache.get(key);
@@ -157,9 +159,9 @@ async function streamImageBlob(sessionId: string, key: string, load: () => Promi
       return null;
     }
   })();
-  imageBlobInFlight.set(key, { promise: task, sessionId });
+  imageBlobInFlight.set(key, { promise: task, sessionId, token });
   void task.finally(() => {
-    if (imageBlobInFlight.get(key)?.promise === task) imageBlobInFlight.delete(key);
+    if (imageBlobInFlight.get(key)?.token === token) imageBlobInFlight.delete(key);
   });
   return task;
 }
