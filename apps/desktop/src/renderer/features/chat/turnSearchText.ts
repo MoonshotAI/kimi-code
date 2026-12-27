@@ -91,8 +91,10 @@ import {
   type BrowserToolContext,
 } from './tool-calls/browserToolPresentation';
 import {
+  BROWSER_URL_HEAD,
   browserToolView,
   formatBrowserPlainValue,
+  parseBrowserUrlParts,
   type BrowserFact,
   type BrowserToolView,
   type BrowserValue,
@@ -769,6 +771,25 @@ function diffLineSign(line: DiffViewLine): string {
   return line.type === 'add' ? '+' : line.type === 'del' ? '-' : ' ';
 }
 
+function pushBrowserUrl(builder: SegmentBuilder, url: string, t: Translator): void {
+  const parts = parseBrowserUrlParts(url);
+  if (parts === undefined) {
+    builder.pushBlock(url);
+    return;
+  }
+  builder.pushBlock(`${parts.scheme}${parts.host}${parts.path}`);
+  for (const param of parts.params) {
+    if (param.value === undefined) {
+      builder.pushBlock(param.key);
+    } else {
+      const shown = param.long ? `${param.value.slice(0, BROWSER_URL_HEAD)}…` : param.value;
+      builder.pushBlock(`${param.key}=${shown}`);
+      if (param.long) builder.pushBlock(t('tools.browser.detail.urlExpand'));
+    }
+  }
+  if (parts.hash) builder.pushBlock(parts.hash);
+}
+
 function pushBrowserValue(builder: SegmentBuilder, value: BrowserValue | null | undefined, t: Translator): void {
   if (value === undefined) return;
   if (value === null) {
@@ -783,7 +804,7 @@ function pushBrowserValue(builder: SegmentBuilder, value: BrowserValue | null | 
       builder.pushBlock(value.text);
       return;
     case 'url':
-      builder.pushBlock(value.url);
+      pushBrowserUrl(builder, value.url, t);
       return;
     case 'keys':
       for (const key of value.keys) builder.pushBlock(key);
@@ -834,7 +855,7 @@ function pushBrowserToolView(
         break;
       case 'page':
         if (section.title) builder.pushBlock(section.title);
-        if (section.url) builder.pushBlock(section.url);
+        if (section.url) pushBrowserUrl(builder, section.url, t);
         pushBrowserFacts(builder, section.facts, t);
         for (const change of section.changes) {
           builder.pushBlock(t(`tools.browser.detail.facts.${change.key}`));
@@ -861,9 +882,9 @@ function pushBrowserToolView(
         break;
       case 'tabs':
         for (const row of section.rows) {
-          for (const field of [row.tabId, row.title, row.url]) {
-            if (field) builder.pushBlock(field);
-          }
+          if (row.tabId) builder.pushBlock(row.tabId);
+          if (row.title) builder.pushBlock(row.title);
+          if (row.url) pushBrowserUrl(builder, row.url, t);
         }
         break;
       case 'text':

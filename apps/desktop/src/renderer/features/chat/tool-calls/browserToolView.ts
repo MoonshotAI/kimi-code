@@ -617,3 +617,51 @@ export function formatBrowserPlainValue(
       return '';
   }
 }
+
+export const BROWSER_URL_LONG = 32;
+export const BROWSER_URL_HEAD = 16;
+
+export interface BrowserUrlParamPart {
+  readonly key: string;
+  readonly value: string | undefined;
+  readonly long: boolean;
+}
+
+export interface BrowserUrlParts {
+  readonly scheme: string;
+  readonly host: string;
+  readonly path: string;
+  readonly params: readonly BrowserUrlParamPart[];
+  readonly hash: string;
+}
+
+function decodeBrowserUrlPiece(value: string, whole: boolean): string {
+  try {
+    return whole ? decodeURI(value) : decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+export function parseBrowserUrlParts(rawUrl: string): BrowserUrlParts | undefined {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return undefined;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined;
+  const query = parsed.search.slice(1);
+  return {
+    scheme: `${parsed.protocol}//`,
+    host: parsed.username || parsed.password ? `${parsed.username}${parsed.password ? `:${parsed.password}` : ''}@${parsed.host}` : parsed.host,
+    path: decodeBrowserUrlPiece(parsed.pathname, true),
+    params: query === '' ? [] : query.split('&').map((pair) => {
+      const at = pair.indexOf('=');
+      const key = decodeBrowserUrlPiece(at === -1 ? pair : pair.slice(0, at), false);
+      const value = at === -1 ? undefined : decodeBrowserUrlPiece(pair.slice(at + 1), false);
+      return { key, value, long: value !== undefined && value.length > BROWSER_URL_LONG };
+    }),
+    hash: decodeBrowserUrlPiece(parsed.hash, true),
+  };
+}

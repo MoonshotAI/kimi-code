@@ -808,6 +808,24 @@ describe('extractTurnSearchSegments', () => {
     ]);
     expect(countInTurn(restBrowserTurn, 'REST_SECRET_VAL', { ...baseOpts, rowState: () => brRestOpen })).toBe(1);
 
+    const urlBrowserTool = {
+      id: 'br-url-1',
+      name: BROWSER_TOOL_NAME,
+      arg: JSON.stringify({ protocol: 'kimi.browser/1.0.0', operation: 'tab.navigate', url: 'https://example.test/?q=%E6%90%9C%E7%B4%A2%E8%AF%8D&token=prefix1234567890_HIDDEN_URL_SUFFIX_9999999' }),
+      status: 'ok' as const,
+      output: [JSON.stringify({ ok: true, tab: { title: 'Search', url: 'https://example.test/?q=%E6%90%9C%E7%B4%A2%E8%AF%8D&token=prefix1234567890_HIDDEN_URL_SUFFIX_9999999' } })],
+    };
+    const urlBrowserTurn: ChatTurn = {
+      id: 'a-browser-url',
+      role: 'assistant',
+      no: 14,
+      text: '',
+      blocks: [{ kind: 'tool', tool: urlBrowserTool }],
+    };
+    const urlOpen = makeBlockState('br-url-1', [['tool:br-url-1:open', true]]);
+    expect(countInTurn(urlBrowserTurn, '搜索词', { ...baseOpts, rowState: () => urlOpen })).toBeGreaterThanOrEqual(1);
+    expect(countInTurn(urlBrowserTurn, 'HIDDEN_URL_SUFFIX_9999999', { ...baseOpts, rowState: () => urlOpen })).toBe(0);
+
     const preludeSnapshot = {
       system_prompt: '# Mission Rules\nFirst section secret body\n# Extra Policy\nSecond section body',
       tools: [{ name: 'prelude_alpha_tool', description: 'Prelude tool desc', parameters: {} }],
