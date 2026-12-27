@@ -22,12 +22,12 @@ Kimi Code CLI 为全交互式 TUI 应用，推荐在支持真彩色与连字的�
 
 ### 脚本安装（推荐）
 
-在 macOS 和 Linux 上，脚本会安装 x64 或 arm64 版可执行文件。如果系统较旧，安装或升级前请先确认以下要求。
+macOS 和 Linux 安装脚本支持 x64 和 arm64（两种常见的 64 位处理器架构）。如果系统较旧，运行脚本前请先确认以下要求。
 
 - **macOS 13.5 或更高版本**。运行 `sw_vers -productVersion` 查看系统版本。
-- **Linux 需要 glibc 2.28 或更高版本**。运行 `getconf GNU_LIBC_VERSION` 查看 glibc 版本。脚本不支持 Alpine Linux 等使用 musl 的发行版。
+- **Linux** 需要 glibc（系统的基础运行库）2.28 或更高版本。运行 `getconf GNU_LIBC_VERSION` 查看版本。脚本不支持 Alpine Linux 等使用 musl（另一种基础运行库）的系统。
 
-如果系统版本过低，请保留现有安装。即使脚本提示安装成功，新版 `kimi` 也可能无法启动。
+如果系统不满足要求，请先不要运行脚本。即使新版 CLI 无法启动，脚本也可能替换现有的 `kimi` 或将旧版 Python 启动器改名，然后提示安装成功。
 
 ::: code-group
 
