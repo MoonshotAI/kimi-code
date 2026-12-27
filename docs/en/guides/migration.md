@@ -37,4 +37,8 @@ You can choose whether to migrate chat sessions as well. If you don't need the h
 Migration **never modifies or deletes** any of the old data under `~/.kimi/`. Keeping the launcher does not restore features disabled in the retired Python CLI. Migration can also be run repeatedly — sessions that have already been migrated are not imported again.
 :::
 
+If the CLI skips a session because the destination is occupied, it keeps the existing session. Messages you added in Kimi Code after the first import are absent from the Python copy. **Keep the existing folder.**
+
+Open the latest CLI migration report (by default, `~/.kimi-code/migration-report.json`). Under `summary.sessions.sessionsConflicts`, find the session’s `targetPath` and back up that entire folder. Check file permissions. If `state.json` is missing or damaged, restore it from a backup of the same session if available. Then run `kimi migrate` again.
+
 After migration, sessions imported from kimi-cli are tagged with `[imported]` in the session picker so you can tell them apart from new ones.
