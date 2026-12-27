@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+
+import { parse } from 'yaml';
 
 import { scorecard, scorecardMarkdown } from './nightly-scorecard.mjs';
 import { checkMeasurements, indicators, interactionJobs, interactionProblems, interactionSummary } from './interaction-evidence.mjs';
@@ -27,7 +30,20 @@ await test('updates only the Windows request comparison when subagents gain an e
   assert.deepEqual(interactionJobs(0, 'windows'), [windows]);
 });
 
-await test('rejects Windows costs compared with the timing reference even when every provider passed', () => {
+await test('passes each reference build to the right comparison', () => {
+  const source = readFileSync(new URL('../.github/workflows/interaction-performance.yml', import.meta.url), 'utf8');
+  const { steps } = parse(source).jobs.measure;
+  const build = key => steps.find(step => step.with?.commit === `\${{ matrix.${key} }}`);
+  const timing = build('reference');
+  const cost = build('costReference');
+  const env = steps.find(step => step.env?.PERF_MODE === 'compare').env;
+  assert.notEqual(timing.with.directory, cost.with.directory);
+  assert.notEqual(timing.id, cost.id);
+  assert.equal(env.PERF_REFERENCE_ENTRY, `\${{ steps.${timing.id}.outputs.entry }}`);
+  assert.equal(env.PERF_COST_REFERENCE_ENTRY, `\${{ steps.${cost.id}.outputs.entry }}`);
+});
+
+await test('rejects mixed Windows comparisons and invalid cost measurements even when every provider passed', () => {
   const [plan] = interactionJobs(0, 'windows');
   const results = {
     suite: 'perf', platform: 'win32', status: 'passed',
@@ -41,7 +57,7 @@ await test('rejects Windows costs compared with the timing reference even when e
     metrics: indicators[name].flatMap(key => ['', '.hits', '.ratio', '.delta', '.stalls'].map(suffix => ({
       name: `interaction.${name}.${key}${suffix}`, kind: suffix ? 'ratio' : 'wallclock',
       baseline: 10, value: 1,
-      labels: { mode: 'compare', profile: 'windows', pairs: '4', reference: 'base', candidate: 'head' },
+      labels: { mode: 'compare', profile: 'windows', pairs: '4', surface: 'web', reference: 'base', candidate: 'head' },
     }))),
   }));
   const costs = ['kimi', 'openai', 'openai_responses', 'anthropic', 'google-genai'].map(type => ({
@@ -50,6 +66,20 @@ await test('rejects Windows costs compared with the timing reference even when e
   }));
   const verify = () => checkMeasurements('windows', 'today', results,
     { documents: [...timings, { ...inputs, metrics: costs }], problems: [] }, 'win32');
+  assert.doesNotThrow(verify);
+  for (const change of [{ kind: 'wallclock' }, { unit: 'ms' }, { value: 1.5 }, { baseline: 0.5 }]) {
+    const original = costs[0];
+    costs[0] = { ...original, ...change };
+    assert.throws(verify, /cost/);
+    costs[0] = original;
+  }
+  const timing = timings[0].metrics[1];
+  timing.labels.reference = 'other';
+  assert.throws(verify, /stream/);
+  timing.labels.reference = 'base';
+  for (const item of timings[1].metrics) item.labels.candidate = 'other';
+  assert.throws(verify, /continuation/);
+  for (const item of timings[1].metrics) item.labels.candidate = 'head';
   assert.doesNotThrow(verify);
   costs[0].labels.costReference = plan.reference;
   assert.throws(verify, /cost/);

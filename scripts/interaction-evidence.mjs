@@ -73,6 +73,7 @@ export function checkMeasurements(profile, commit, results, metrics, platform = 
   }
   const cases = expected.filter(name => name !== 'instrument').flatMap(name => name === 'background' ? ['agents', 'output', 'command'] : [name]);
   const lines = [];
+  const buildsBySurface = new Map();
   for (const name of cases) {
     const prefix = `interaction.${name}.`;
     const matches = metrics.documents.filter(doc => doc.source === 'perf' && doc.platform === platform && doc.commit === commit &&
@@ -84,11 +85,22 @@ export function checkMeasurements(profile, commit, results, metrics, platform = 
     const rows = matches[0].metrics;
     if (name === 'worktree' && rows.length !== 3 * indicators.worktree.length) problems.push(name);
     if (name === 'cost') {
-      const types = new Set(rows.filter(item => item.name === 'interaction.cost.bytes' && item.value > 0 && item.baseline > 0 &&
-        item.labels.profile === profile && item.labels.costReference === costReference).map(item => item.labels.type));
+      const types = new Set(rows.filter(item =>
+        item.name === 'interaction.cost.bytes' && item.unit === 'bytes' && item.kind === 'count' &&
+        Number.isSafeInteger(item.value) && item.value > 0 && Number.isSafeInteger(item.baseline) && item.baseline > 0 &&
+        item.labels.profile === profile && item.labels.costReference === costReference
+      ).map(item => item.labels.type));
       if (rows.length !== 5 || !['kimi', 'openai', 'openai_responses', 'anthropic', 'google-genai'].every(type => types.has(type))) problems.push(name);
       lines.push(`${types.size} providers compared on ${platform} against ${costReference}`);
       continue;
+    }
+    if (name !== 'worktree') {
+      const { surface } = rows[0].labels;
+      const builds = buildsBySurface.get(surface) ?? rows[0].labels;
+      buildsBySurface.set(surface, builds);
+      if (rows.some(({ labels }) => labels.surface !== surface || labels.reference !== builds.reference || labels.candidate !== builds.candidate)) {
+        problems.push(name);
+      }
     }
     for (const indicator of indicators[name]) {
       const metric = prefix + indicator;
