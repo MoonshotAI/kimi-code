@@ -1178,7 +1178,12 @@ function assistantRunFinalTurn(index: number): ChatTurn | undefined {
 }
 
 function assistantRunHasOutput(index: number): boolean {
-  return assistantRunEndingAt(index).some(turnHasOutput);
+  for (let i = index; i >= 0; i -= 1) {
+    const turn = props.turns[i];
+    if (!turn || turn.role !== 'assistant') break;
+    if (turnHasOutput(turn)) return true;
+  }
+  return false;
 }
 
 function finalSummaryText(): string {

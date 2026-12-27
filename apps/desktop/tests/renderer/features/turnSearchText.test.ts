@@ -47,6 +47,12 @@ function countInTurn(turn: ChatTurn, query: string, overrides: Partial<TurnSearc
   return countCompiledMatches(compileSearchSegments(segments), compileSearchQuery(query)).count;
 }
 
+function makeBlockState(toolId: string, entries: [string, unknown][]): Map<string, unknown> {
+  const card = new Map<string, unknown>(entries);
+  const visible = new Map<string, Map<string, unknown>>([[toolId, card]]);
+  return new Map<string, unknown>([['blocks:visible-blocks', visible]]);
+}
+
 describe('extractTurnSearchSegments', () => {
   it('matches rendered markdown across inline formatting, headings, lists, tables, links, and code blocks', () => {
     const turn: ChatTurn = {
@@ -236,12 +242,6 @@ describe('extractTurnSearchSegments', () => {
   });
 
   it('extracts TodoTool, SwarmTool, EditTool, BashTool, ReadTool, GrepTool, and GlobTool parity across collapsed and expanded states', () => {
-    const makeBlockState = (toolId: string, entries: [string, unknown][]) => {
-      const card = new Map<string, unknown>(entries);
-      const visible = new Map<string, Map<string, unknown>>([[toolId, card]]);
-      return new Map<string, unknown>([['blocks:visible-blocks', visible]]);
-    };
-
     const todoTurn: ChatTurn = {
       id: 't-todo',
       role: 'assistant',
@@ -486,25 +486,90 @@ describe('extractTurnSearchSegments', () => {
     expect(countInTurn(errorRunTurn, 'error', { turnFolding: false, activityRunFolding: true })).toBe(1);
   });
 
-  it('changes turnSearchCacheKey when secondary context fields or rowState openRows update', () => {
+  it('indexes background AskUserQuestion disclosures in collapsed and expanded states', () => {
+    const longQ1 = `${'Please confirm the deployment target for the staging environment before we proceed '.repeat(2)}TAIL_TOKEN_Q1`;
+    const q2 = 'SECOND_QUESTION_ONLY_WHEN_EXPANDED';
+    const bgAskTurn: ChatTurn = {
+      id: 'a-ask-bg',
+      role: 'assistant',
+      no: 1,
+      text: '',
+      blocks: [
+        {
+          kind: 'tool',
+          tool: {
+            id: 'ask-bg',
+            name: 'AskUserQuestion',
+            arg: JSON.stringify({
+              background: true,
+              questions: [
+                { question: longQ1, header: 'Env', options: [], multi_select: false },
+                { question: q2, header: 'Follow-up', options: [], multi_select: false },
+              ],
+            }),
+            status: 'ok',
+            output: ['Launched in background'],
+          },
+        },
+      ],
+    };
+    const baseOpts: Partial<TurnSearchContext> = { turnFolding: false, activityRunFolding: false };
+    expect(countInTurn(bgAskTurn, msg('tools.ask.background'), baseOpts)).toBe(1);
+    expect(countInTurn(bgAskTurn, msg('tools.ask.waiting'), baseOpts)).toBe(1);
+    expect(countInTurn(bgAskTurn, 'TAIL_TOKEN_Q1', baseOpts)).toBe(0);
+    expect(countInTurn(bgAskTurn, q2, baseOpts)).toBe(0);
+    const expanded = makeBlockState('ask-bg', [['tool:ask-bg:open', true]]);
+    expect(countInTurn(bgAskTurn, 'TAIL_TOKEN_Q1', { ...baseOpts, rowState: () => expanded })).toBe(1);
+    expect(countInTurn(bgAskTurn, q2, { ...baseOpts, rowState: () => expanded })).toBe(1);
+  });
+
+  it('changes turnSearchCacheKey when secondary context fields or rowState openRows update and avoids quadratic run scans', () => {
     const turn: ChatTurn = { id: 'a-sig', role: 'assistant', no: 1, text: 'hello' };
-    const base = turnSearchCacheKey(turn, 0, makeContext());
+    const withTime = makeContext({ turnTimeLabel: () => '12:00' });
+    const base = turnSearchCacheKey(turn, 0, withTime);
     expect(base).not.toBeNull();
     expect(turnSearchCacheKey(turn, 0, makeContext({ streamingTurnId: 'a-sig' }))).toBeNull();
-    expect(turnSearchCacheKey(turn, 0, makeContext({ turnFilesInteractive: false }))).not.toBe(base);
-    expect(turnSearchCacheKey(turn, 0, makeContext({ forkEntryAvailable: () => true }))).not.toBe(base);
-    expect(turnSearchCacheKey(turn, 0, makeContext({ assistantRunHasOutput: () => false }))).not.toBe(base);
-    expect(turnSearchCacheKey(turn, 0, makeContext({ turnTimeLabel: () => '12:00' }))).not.toBe(base);
+    expect(turnSearchCacheKey(turn, 0, makeContext({ turnTimeLabel: () => '12:00', turnFilesInteractive: false }))).not.toBe(base);
+    expect(turnSearchCacheKey(turn, 0, makeContext({ turnTimeLabel: () => '12:00', forkEntryAvailable: () => true }))).not.toBe(base);
+    expect(turnSearchCacheKey(turn, 0, makeContext({ turnTimeLabel: () => '12:00', assistantRunHasOutput: () => false }))).not.toBe(base);
+    expect(turnSearchCacheKey(turn, 0, makeContext({ turnTimeLabel: () => '12:01' }))).not.toBe(base);
     expect(
       turnSearchCacheKey(
         turn,
         0,
         makeContext({
+          turnTimeLabel: () => '12:00',
           turnFileChanges: () => ({ changes: [{ path: 'a.ts', added: 2, removed: 1 }] }),
         }),
       ),
     ).not.toBe(base);
     const rs = new Map<string, unknown>([['tool:sw-1:openRows', ['r1']]]);
-    expect(turnSearchCacheKey(turn, 0, makeContext({ rowState: () => rs }))).not.toBe(base);
+    expect(turnSearchCacheKey(turn, 0, makeContext({ turnTimeLabel: () => '12:00', rowState: () => rs }))).not.toBe(base);
+
+    let runCalls = 0;
+    let hasOutputCalls = 0;
+    const runTurns: ChatTurn[] = Array.from({ length: 200 }, (_, i) => ({
+      id: `a-run-${i}`,
+      role: 'assistant',
+      no: i + 1,
+      text: `Step ${i}`,
+    }));
+    const runCtx = makeContext({
+      turnTimeLabel: () => '12:00',
+      isAssistantRunEnd: (idx) => idx === runTurns.length - 1,
+      assistantRun: () => {
+        runCalls += 1;
+        return runTurns;
+      },
+      assistantRunHasOutput: () => {
+        hasOutputCalls += 1;
+        return true;
+      },
+    });
+    for (let i = 0; i < runTurns.length; i += 1) {
+      expect(turnSearchCacheKey(runTurns[i]!, i, runCtx)).not.toBeNull();
+    }
+    expect(runCalls).toBe(1);
+    expect(hasOutputCalls).toBe(1);
   });
 });

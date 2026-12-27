@@ -68,7 +68,7 @@ import { foldBrowserRetries, type ActivityRunItem } from './tool-calls/browserRe
 import { browserHandledDialogs, digestBrowserActivity } from './tool-calls/browserActivity';
 import { browserPageHost, readableBrowserUrl } from './tool-calls/browserPages';
 import { browserToolFailed, isBrowserTool, type BrowserToolContext } from './tool-calls/browserToolPresentation';
-import { answerFor, parseAskBackground, parseAskInput, parseAskOutput, resolveAnswer } from './tool-calls/askUserToolParse';
+import { answerFor, clipAskSummary, formatAskQuestionSummary, parseAskBackground, parseAskInput, parseAskOutput, resolveAnswer } from './tool-calls/askUserToolParse';
 import {
   argFallbackText,
   argFilePath,
@@ -786,6 +786,7 @@ function pushToolCall(
       return;
     }
     if (recognized && tool.status === 'ok') {
+      builder.pushBlock(t('tools.ask.collected'));
       if (isToolCardOpen(state, tool.id, !backgroundLaunch && questions.length > 0)) {
         questions.forEach((q, qi) => {
           builder.pushBlock(q.question);
@@ -797,11 +798,41 @@ function pushToolCall(
             : resolved.indeterminate
               ? t('tools.ask.answered')
               : t('tools.ask.unanswered');
-          builder.pushBlock(ans);
+          builder.pushBlock(ans, 'preserve');
         });
       }
       return;
     }
+    const questionSummary = formatAskQuestionSummary(questions, (count) => t('tools.ask.more', { count }));
+    const summaryText = recognized
+      ? (isDismissed ? t('tools.ask.dismissed') : questionSummary)
+      : (backgroundLaunch ? questionSummary : clipAskSummary(tool.output?.[0] ?? ''));
+    const chipText = backgroundLaunch
+      ? t('tools.ask.waiting')
+      : !recognized
+        ? ''
+        : isDismissed
+          ? t('tools.ask.dismissed')
+          : answeredCount === 0
+            ? ''
+            : answeredCount === 1
+              ? t('tools.ask.answer', { count: 1 })
+              : t('tools.ask.answers', { count: answeredCount });
+    const hasOutput = !!(tool.output && tool.output.length > 0);
+    const canExpand = backgroundLaunch
+      ? questions.length > 0 || hasOutput
+      : (recognized && (questions.length > 0 || isDismissed)) || hasOutput;
+    builder.pushBlock(backgroundLaunch ? t('tools.ask.background') : toolLabel(t, tool.name));
+    if (summaryText) builder.pushBlock(summaryText);
+    if (chipText) builder.pushBlock(chipText);
+    if (canExpand && isToolCardOpen(state, tool.id, !backgroundLaunch && canExpand)) {
+      if (backgroundLaunch) {
+        for (const q of questions) builder.pushBlock(q.question);
+      } else if (hasOutput) {
+        pushToolOutput(builder, tool.output);
+      }
+    }
+    return;
   }
 
   if (kind === 'edit' || kind === 'write' || kind === 'multi_edit') {
@@ -1328,12 +1359,17 @@ function turnFileChangesSignature(info: { changes: TurnFileChange[]; expected?: 
   return `${info.expected ?? ''}|${rows.join(';')}`;
 }
 
-function assistantRunDynamicSignature(turn: ChatTurn, turnIndex: number, ctx: TurnSearchContext): string {
+function assistantRunDynamicSignature(
+  turn: ChatTurn,
+  turnIndex: number,
+  ctx: TurnSearchContext,
+  isRunEnd: boolean,
+): string {
   if (turn.role !== 'assistant') return '';
-  const isRunEnd = ctx.isAssistantRunEnd(turnIndex);
-  const runTurns = isRunEnd ? ctx.assistantRun(turnIndex) : [turn];
+  const includesRunSources = isRunEnd && !ctx.inspector && turn.daemonTurnContinuation !== 'turn';
+  const runTurns = includesRunSources ? ctx.assistantRun(turnIndex) : [turn];
   const parts: string[] = [];
-  if (isRunEnd && runTurns.length > 1) {
+  if (includesRunSources && runTurns.length > 1) {
     parts.push(`run:${runTurns.map((entry) => entry.id).join(',')}`);
   }
   for (const entry of runTurns) {
@@ -1365,6 +1401,19 @@ export function turnSearchCacheKey(
   const clampFlag = ctx.clampableUserTurns.has(turn.id)
     ? (ctx.expandedUserTurns.has(turn.id) ? 'E' : 'C')
     : '';
+  const isAssistant = turn.role === 'assistant';
+  const isRunEnd = isAssistant && ctx.isAssistantRunEnd(turnIndex);
+  const forkAvail = isRunEnd && ctx.forkEntryAvailable(turn);
+  const nextSteered = isRunEnd && ctx.isNextTurnSteered(turnIndex);
+  const timeLabel = isRunEnd ? ctx.turnTimeLabel(turn) : '';
+  const runHasOutput =
+    isRunEnd &&
+    !ctx.inspector &&
+    turn.daemonTurnContinuation !== 'turn' &&
+    timeLabel !== '' &&
+    !nextSteered &&
+    !forkAvail &&
+    ctx.assistantRunHasOutput(turnIndex);
   return [
     ctx.locale,
     ctx.cwd ?? '',
@@ -1375,17 +1424,17 @@ export function turnSearchCacheKey(
     ctx.showDebugContext ? '1' : '0',
     ctx.isMobile ? '1' : '0',
     ctx.turnFilesInteractive ? '1' : '0',
-    ctx.isAssistantRunEnd(turnIndex) ? '1' : '0',
-    ctx.isNextTurnSteered(turnIndex) ? '1' : '0',
-    ctx.assistantRunHasOutput(turnIndex) ? '1' : '0',
-    ctx.forkEntryAvailable(turn) ? '1' : '0',
-    ctx.turnTimeLabel(turn),
+    isRunEnd ? '1' : '0',
+    nextSteered ? '1' : '0',
+    runHasOutput ? '1' : '0',
+    forkAvail ? '1' : '0',
+    timeLabel,
     turn.id === ctx.interruptedTurnId ? '1' : '0',
     clampFlag,
-    ctx.steerReceiptText(turn),
+    turn.role === 'user' ? ctx.steerReceiptText(turn) : '',
     ctx.latestNotifyToolCallId ?? '',
-    turnFileChangesSignature(ctx.turnFileChanges(turn.id)),
-    assistantRunDynamicSignature(turn, turnIndex, ctx),
+    isAssistant && !ctx.inspector ? turnFileChangesSignature(ctx.turnFileChanges(turn.id)) : '',
+    assistantRunDynamicSignature(turn, turnIndex, ctx, isRunEnd),
     rowStateSignature(rowState),
   ].join('\0');
 }
