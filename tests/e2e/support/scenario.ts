@@ -1120,7 +1120,7 @@ class ScenarioSession {
             if (this.surface !== 'desktop') throw new Error('expectDownloads() needs the Desktop browser.');
             const expected = Object.fromEntries(Object.entries(files).map(([name, text]) => [name, contentDigest(text)]));
             const directory = join(home.home, 'Downloads');
-            await expect.poll(async () => (await readdir(directory)).sort(), { message: '下载目录只留下预期文件' }).toEqual(Object.keys(files).sort());
+            await expect.poll(async () => (await readdir(directory)).toSorted(), { message: '下载目录只留下预期文件' }).toEqual(Object.keys(files).toSorted());
             await expect.poll(() => snapshotDirectory(directory), { message: '下载目录的文件内容完整' }).toEqual(expected);
           },
           stepOptions({ action: 'expectDownloads', args: [files] }, callerLocation()),
