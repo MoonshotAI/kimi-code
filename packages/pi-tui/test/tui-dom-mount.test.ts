@@ -1147,4 +1147,118 @@ describe("TuiDomScreen search", () => {
 		assert.match(box()[1] ?? "", / 2\/2 │$/);
 		tui.stop();
 	});
+
+	it("opens search via openSearch and Ctrl+F before the first frame, after setLayoutRoot, and after requestRender(true)", async () => {
+		const mounted = new Mounted();
+		mounted.box.append(new TextBlock("needle one"), new TextBlock("needle two"));
+		const tui = new TestTui(80, 12);
+		tui.host.setLayoutRoot(new ScrollView(mounted, { primary: true, scrollbar: "hidden" }));
+
+		tui.host.openSearch("needle");
+		assert.strictEqual(tui.host.hasOverlay(), false);
+
+		tui.host.start();
+		try {
+			const writesBeforeRelease = tui.writes.length;
+			tui.terminal.sendInput("\x1b[102;5:3u");
+			assert.strictEqual(tui.writes.length, writesBeforeRelease);
+			assert.strictEqual(tui.host.hasOverlay(), false);
+
+			tui.host.openSearch("needle");
+			assert.strictEqual(tui.host.hasOverlay(), true);
+			await tui.flush();
+			assert.match(tui.screen().join("\n"), /needle.*1\/2/);
+
+			tui.terminal.sendInput("\x1b[102;5:3u");
+			assert.strictEqual(tui.host.hasOverlay(), true);
+
+			tui.terminal.sendInput("\x1b");
+			await tui.flush();
+			assert.strictEqual(tui.host.hasOverlay(), false);
+
+			tui.host.requestRender(true);
+			tui.terminal.sendInput("\x06");
+			assert.strictEqual(tui.host.hasOverlay(), true);
+			await tui.flush();
+			assert.ok(tui.document.activeElement instanceof Input);
+
+			tui.terminal.sendInput("\x1b");
+			await tui.flush();
+			assert.strictEqual(tui.host.hasOverlay(), false);
+
+			const takeoverInputs: string[] = [];
+			const takeover: Component = {
+				render: () => ["takeover"],
+				invalidate: () => {},
+				handleInput: (data) => {
+					takeoverInputs.push(data);
+				},
+			};
+			tui.host.setLayoutRoot(takeover);
+			tui.host.setFocus(takeover);
+			tui.host.openSearch("needle");
+			assert.strictEqual(tui.host.hasOverlay(), false);
+			tui.terminal.sendInput("\x06");
+			assert.strictEqual(tui.host.hasOverlay(), false);
+			assert.deepStrictEqual(takeoverInputs, ["\x06"]);
+
+			const replacement = new Mounted();
+			replacement.box.append(new TextBlock("gamma match"));
+			tui.host.setLayoutRoot(new ScrollView(replacement, { primary: true, scrollbar: "hidden" }));
+			tui.host.openSearch("gamma");
+			assert.strictEqual(tui.host.hasOverlay(), true);
+			await tui.flush();
+			assert.match(tui.screen().join("\n"), /gamma.*1\/1/);
+		} finally {
+			tui.stop();
+		}
+
+		tui.host.openSearch("needle");
+		assert.strictEqual(tui.host.hasOverlay(), false);
+	});
+
+	it("keeps search inert when a modal dialog is open or opens during search layout", async () => {
+		const mounted = new Mounted();
+		mounted.box.append(new TextBlock("needle one"), new TextBlock("needle two"));
+		const dialog = new Dialog();
+		Object.assign(dialog.style, { width: 40, height: 6 });
+		dialog.append(new TextBlock("modal"));
+		mounted.box.append(dialog);
+
+		const tui = new TestTui(80, 12);
+		tui.host.setLayoutRoot(new ScrollView(mounted, { primary: true, scrollbar: "hidden" }));
+		let openModalInEffect = false;
+		tui.host.addLayoutEffect(() => {
+			if (!openModalInEffect) return;
+			openModalInEffect = false;
+			dialog.showModal();
+		});
+		tui.host.start();
+		try {
+			openModalInEffect = true;
+			tui.host.openSearch("needle");
+			assert.strictEqual(tui.host.hasOverlay(), false);
+			assert.strictEqual(tui.document.activeElement, dialog);
+
+			tui.host.requestRender(true);
+			tui.host.openSearch("needle");
+			tui.terminal.sendInput("\x06");
+			assert.strictEqual(tui.host.hasOverlay(), false);
+			assert.strictEqual(tui.document.activeElement, dialog);
+
+			dialog.close();
+			await tui.flush();
+			tui.host.openSearch("needle");
+			await tui.flush();
+			assert.strictEqual(tui.host.hasOverlay(), true);
+			assert.ok(tui.document.activeElement instanceof Input);
+
+			openModalInEffect = true;
+			tui.host.requestRender(true);
+			tui.host.openSearch("two");
+			assert.strictEqual(tui.document.activeElement, dialog);
+		} finally {
+			tui.stop();
+		}
+	});
 });

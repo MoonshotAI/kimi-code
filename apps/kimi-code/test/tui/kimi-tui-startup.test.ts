@@ -59,7 +59,7 @@ import { setEarlyInput } from '#/early-input/slot';
 import { KimiTUI, type KimiTUIStartupInput, type TUIState } from '#/tui/kimi-tui';
 import { maybeShowModelMigrationPrompt } from '#/tui/controllers/model-migration';
 import type { ApprovalPanelData, QuestionPanelData } from '#/tui/reverse-rpc/types';
-import { EARLY_COMMANDS_TIMEOUT_MS, SESSION_LIST_PAGE_SIZE } from '#/tui/constant/kimi-tui';
+import { SESSION_LIST_PAGE_SIZE } from '#/tui/constant/kimi-tui';
 import type { WorkLocation } from '#/tui/types';
 import { REPLAY_FETCH_TURN_LIMIT } from '#/tui/utils/message-replay';
 import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
@@ -4800,10 +4800,13 @@ describe('KimiTUI startup', () => {
       const send = vi.spyOn(driver, 'sendNormalUserInput').mockResolvedValue();
       const runSkill = vi.spyOn(driver, 'sendInlineSkillUserInput').mockResolvedValue();
       vi.useFakeTimers({ toFake: ['Date'] });
-      stdio.type('/skill:x');
-      vi.advanceTimersByTime(150);
-      stdio.type('\r');
-      vi.useRealTimers();
+      try {
+        stdio.type('/skill:x');
+        vi.advanceTimersByTime(150);
+        stdio.type('\r');
+      } finally {
+        vi.useRealTimers();
+      }
       await driver.start();
       stdio.type('later');
       expect(driver.state.editor.getText()).toBe('');
@@ -4820,13 +4823,31 @@ describe('KimiTUI startup', () => {
     it.each(['/help', '/find'])('are not sent behind what %s opened', async (command) => {
       const { stdio, driver } = earlyStartup({});
       const send = vi.spyOn(driver, 'sendNormalUserInput').mockResolvedValue();
-      stdio.type(command);
-      stdio.type('\r');
-      stdio.type('text');
-      stdio.type('\r');
+      const replay = vi.spyOn(driver as unknown as { replayEarlyKeys(): Promise<void> }, 'replayEarlyKeys');
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        stdio.type(command);
+        vi.advanceTimersByTime(150);
+        stdio.type('\r');
+        vi.advanceTimersByTime(150);
+        stdio.type('text');
+        vi.advanceTimersByTime(150);
+        stdio.type('\r');
+      } finally {
+        vi.useRealTimers();
+      }
       useFakeWaits();
       await driver.start();
-      await vi.advanceTimersByTimeAsync(EARLY_COMMANDS_TIMEOUT_MS + QUIET_MS * 2);
+      expect(replay).toHaveBeenCalledOnce();
+      await replay.mock.results[0]!.value;
+      expect(send).not.toHaveBeenCalled();
+      expect(driver.state.editor.getText()).toBe('');
+      const focused = driver.state.ui.getFocusedComponent();
+      expect(focused).not.toBeNull();
+      expect(focused).not.toBe(driver.state.editor);
+      expect(driver.state.ui.hasOverlay()).toBe(command === '/find');
+      expect(driver.state.activeDialog).toBe(command === '/help' ? 'help' : null);
+      await vi.advanceTimersByTimeAsync(QUIET_MS * 2);
       expect(send).not.toHaveBeenCalled();
       expect(driver.state.editor.getText()).toBe('text');
     });

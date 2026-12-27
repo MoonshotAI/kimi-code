@@ -637,6 +637,11 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		super.requestViewRender();
 	}
 
+	protected override requestImmediateRender(): void {
+		if (this.layoutEffects.deferRender(false)) return;
+		super.requestImmediateRender();
+	}
+
 	override render(width: number): readonly string[] {
 		return this.layoutRoot?.render(width) ?? super.render(width);
 	}
@@ -651,6 +656,30 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 
 	private hasSearchableScrollView(): boolean {
 		return this.layoutRoot === undefined || this.currentLayout?.primaryScrollView !== undefined;
+	}
+
+	private ensureCurrentLayout(): void {
+		if (
+			this.layoutRoot !== undefined &&
+			this.currentLayout === undefined &&
+			!this.stopped &&
+			this.modes.active &&
+			!this.layoutEffects.active
+		) {
+			this.renderNow();
+		}
+	}
+
+	private ensureLayoutForSearch(): boolean {
+		if (this.stopped || !this.modes.active || this.isTranscriptInert()) return false;
+		if (this.layoutRoot === undefined) return true;
+		this.ensureCurrentLayout();
+		return (
+			!this.stopped &&
+			this.modes.active &&
+			!this.isTranscriptInert() &&
+			this.currentLayout?.primaryScrollView !== undefined
+		);
 	}
 
 	protected override beforeTerminalStart(): void {
@@ -895,8 +924,11 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	openSearch(query?: string): void {
 		if (this.isTranscriptInert()) return;
 		const sanitized = query === undefined ? undefined : sanitizeSearchQuery(query);
+		if (!this.activeSearch && !this.ensureLayoutForSearch()) return;
 		const existing = this.activeSearch;
 		if (existing) {
+			this.ensureCurrentLayout();
+			if (this.activeSearch !== existing || this.isTranscriptInert()) return;
 			existing.box?.focus();
 			if (sanitized !== undefined) {
 				existing.component.setQuery(sanitized);
@@ -908,10 +940,9 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 				existing.anchorRow = this.getPrimaryScrollView().scrollTop;
 				existing.selectionMode = "query";
 			}
-			this.requestRender();
+			this.requestImmediateRender();
 			return;
 		}
-		if (!this.hasSearchableScrollView()) return;
 
 		const component = new AltScreenSearchComponent(
 			(nextQuery) => this.updateSearchQuery(nextQuery),
@@ -936,7 +967,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 			clearSelection: () => this.clearTextSelection(),
 			pasteOnRightClick: () => this.pasteOnRightClick(),
 		});
-		this.requestRender();
+		this.requestImmediateRender();
 	}
 
 	/**
@@ -966,14 +997,6 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		| undefined {
 		const search = this.activeSearch;
 		return search && { index: search.index, matches: search.matches, current: search.selectedIndex };
-	}
-
-	private toggleSearch(): void {
-		if (this.activeSearch) {
-			this.closeSearch();
-			return;
-		}
-		this.openSearch();
 	}
 
 	protected closeSearch(): void {
@@ -1175,13 +1198,15 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		// full-screen component mounted as the layout root), let navigation keys
 		// fall through to the focused component instead of consuming them.
 		const primaryScrollable = this.getPrimaryScrollView().canScroll;
-		if (
-			!this.isTranscriptInert() &&
-			keybindings.matches(data, "tui.altScreen.search") &&
-			(this.activeSearch || this.hasSearchableScrollView())
-		) {
-			if (!isRelease) this.toggleSearch();
-			return { consume: true };
+		if (!this.isTranscriptInert() && keybindings.matches(data, "tui.altScreen.search")) {
+			if (this.activeSearch) {
+				if (!isRelease) this.closeSearch();
+				return { consume: true };
+			}
+			if (isRelease ? this.hasSearchableScrollView() : this.ensureLayoutForSearch()) {
+				if (!isRelease && !this.activeSearch) this.openSearch();
+				return { consume: true };
+			}
 		}
 		if (!this.isTranscriptInert() && this.activeSearch?.box?.isFocused()) {
 			if (keybindings.matches(data, "tui.altScreen.searchNext")) {
