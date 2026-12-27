@@ -227,7 +227,6 @@
     "apps/desktop/src/renderer/features/chat/ActivityRun.vue": 1,
     "apps/desktop/src/renderer/features/chat/ChatPane.vue": 3,
     "apps/desktop/src/renderer/features/chat/TurnFilesSummary.vue": 1,
-    "apps/desktop/src/renderer/features/chat/tool-calls/EditTool.vue": 1,
     "apps/desktop/src/renderer/features/chat/tool-calls/ReadTool.vue": 1,
     "apps/desktop/src/renderer/features/composer/Composer.vue": 3,
     "apps/desktop/src/renderer/lib/browserAnnotationHost.ts": 1,
