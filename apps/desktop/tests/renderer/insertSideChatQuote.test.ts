@@ -76,6 +76,21 @@ describe('insertSideChatQuote', () => {
     expect(ctx.insertQuote).not.toHaveBeenCalled();
   });
 
+  it('stops retrying without inserting again after the active tab changes mid-wait', async () => {
+    const ctx = setup([
+      { id: 'tab-1', type: 'btw', payload: { parentId: 'session-1', agentId: 'agent-1', seq: 1 } },
+      { id: 'tab-2', type: 'btw', payload: { parentId: 'session-1', agentId: 'agent-2', seq: 2 } },
+    ]);
+    ctx.panel.activeTabId.value = 'tab-2';
+    ctx.panel.panelVisible.value = true;
+    ctx.insertQuote.mockImplementationOnce(() => {
+      ctx.panel.activeTabId.value = 'tab-1';
+      return false;
+    });
+    await ctx.run();
+    expect(ctx.insertQuote).toHaveBeenCalledTimes(1);
+  });
+
   it('does not insert into a side chat after the active session changes mid-open', async () => {
     const ctx = setup([]);
     ctx.openSideChatTab.mockImplementationOnce(async () => {
