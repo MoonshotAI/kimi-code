@@ -3,12 +3,13 @@ import { join } from 'node:path';
 
 import { createGitRepository } from '@moonshot-ai/testkit/fixtures';
 import { bash, edit, read, say } from '@moonshot-ai/testkit/model';
-import type { Page, Request, Response } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { expect, it } from 'vitest';
 
-import { input, withRenderer } from './browser';
+import { withRenderer } from './browser';
 import { codingVisible } from './coding-view';
 import { continueInSession } from './continue';
+import { observeSessionCreation, openDraft } from './draft';
 import { seed, withSession } from './fixture';
 import { paired } from './paired';
 import { syncClock } from './sampling';
@@ -21,44 +22,8 @@ const command = 'sh check.sh';
 const result = 'Receipt check passed.';
 const marker = 'Review ready.';
 
-function observeSessionCreation(page: Page) {
-  const posts: { request: Request; started: number; responded?: number }[] = [];
-  function onRequest(request: Request) {
-    if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/sessions') {
-      posts.push({ request, started: performance.now() });
-    }
-  }
-  function onResponse(response: Response) {
-    const post = posts.find(p => p.request === response.request());
-    if (post && response.ok()) post.responded = performance.now();
-  }
-  page.on('request', onRequest);
-  page.on('response', onResponse);
-  return ({ sent, shown }: { sent: number; shown: number }) => {
-    page.off('request', onRequest);
-    page.off('response', onResponse);
-    expect(posts).toHaveLength(1);
-    const { started, responded, request } = posts[0]!;
-    expect(started).toBeGreaterThanOrEqual(sent);
-    if (responded === undefined) throw new Error('Missing the session creation response');
-    const { requestStart, responseStart } = request.timing();
-    return {
-      beforeCreate: started - sent,
-      createSession: responded - started,
-      createToEcho: shown - responded,
-      ...(requestStart >= 0 && responseStart >= requestStart ? { createResponseHeaders: responseStart - requestStart, createRequestStart: requestStart } : {}),
-    };
-  };
-}
-
 async function newTask(page: Page) {
-  await page.getByText(marker, { exact: true }).first().waitFor();
-  const begin = performance.now();
-  await page.getByRole('button', { name: /^New Session/ }).first().click();
-  await page.waitForFunction(() => document.querySelector('.chat-scroll .empty-composer, .chat-scroll .chat-empty') !== null);
-  const editor = input(page);
-  await editor.click();
-  const ready = performance.now();
+  const { begin, ready } = await openDraft(page, marker);
   await page.keyboard.type('@receipt');
   const option = page.getByRole('option').filter({ hasText: 'receipt.ts' });
   await page.waitForFunction(() => Array.from(document.querySelectorAll('[role="option"] .mention-name')).some(el => el.textContent === 'receipt.ts' && el.checkVisibility()));
