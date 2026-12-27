@@ -39,7 +39,7 @@ import { approvalResultText } from '../utils/approval-result-text';
 import { formatErrorMessage, formatErrorPayload } from '../utils/event-payload';
 import { formatCliBusinessMembershipRevokedMessage } from '../utils/business-membership';
 import { formatBackgroundAgentTranscript } from '../utils/background-agent-status';
-import { formatBackgroundTaskTranscript } from '../utils/background-task-status';
+import { formatBackgroundTaskTranscript, isBackgroundTaskStatus } from '../utils/background-task-status';
 import { modelDisplayName } from '../components/dialogs/model-selector';
 import { buildGoalCompletionMessage } from '../utils/goal-completion';
 import { PERMISSION_MODE_DISPLAY_NAMES } from '../utils/permission-mode';
@@ -806,6 +806,7 @@ export class SessionReplayRenderer {
   }
 
   private renderPermissionUpdate(context: ReplayRenderContext, mode: PermissionMode): void {
+    if (!Object.hasOwn(PERMISSION_MODE_DISPLAY_NAMES, mode)) return;
     if (mode === 'yolo') {
       this.host.appendTranscriptEntry(
         replayEntry(
@@ -907,7 +908,9 @@ export class SessionReplayRenderer {
     const { sessionEventHandler } = this.host;
     const task = sessionEventHandler.backgroundTasks.get(origin.taskId);
     if (task !== undefined && task.kind !== 'agent') {
-      const status = formatBackgroundTaskTranscript({ ...task, status: origin.status });
+      const status = formatBackgroundTaskTranscript(
+        isBackgroundTaskStatus(origin.status) ? { ...task, status: origin.status } : task,
+      );
       this.host.appendTranscriptEntry({
         ...replayEntry(context, 'status', status.headline, 'plain'),
         detail: status.detail,

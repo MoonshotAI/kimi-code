@@ -23,6 +23,10 @@ const PREDICATE: Record<BackgroundTaskStatus, LocalizedText> = {
   lost: { en: ' lost', zh: '已丢失' },
 };
 
+export function isBackgroundTaskStatus(value: unknown): value is BackgroundTaskStatus {
+  return typeof value === 'string' && Object.hasOwn(PREDICATE, value);
+}
+
 export function stopReasonText(reason: string): string {
   return reason === USER_STOP_REASON ? t({ en: reason, zh: '手动停止' }) : reason;
 }

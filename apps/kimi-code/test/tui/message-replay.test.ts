@@ -1091,6 +1091,41 @@ describe('KimiTUI resume message replay', () => {
     expect(transcript).toContain(headline);
   });
 
+  it('shows the history after a permission record without a mode', async () => {
+    const driver = await replayIntoDriver([
+      { time: REPLAY_TIME, type: 'permission_updated' } as AgentReplayRecord,
+      message('user', [{ type: 'text', text: 'What comes next?' }]),
+    ]);
+
+    const transcript = stripAnsi(driver.state.transcriptContainer.render(120).join('\n'));
+    expect(transcript).toContain('What comes next?');
+    expect(transcript).not.toContain('undefined');
+  });
+
+  it.each([undefined, 'paused'])(
+    'takes the state of the task when its notification has no known one: %s',
+    async (status) => {
+      const driver = await replayIntoDriver(
+        [
+          message('user', [{ type: 'text', text: 'Background process ended.' }], {
+            origin: {
+              kind: 'task',
+              taskId: 'bash-done0000',
+              status,
+              notificationId: 'task:bash-done0000',
+            } as unknown as TaskNotificationOrigin,
+          }),
+          message('user', [{ type: 'text', text: 'What comes next?' }]),
+        ],
+        { background: [backgroundTask('bash-done0000', 'Build the app', 'completed')] },
+      );
+
+      const transcript = stripAnsi(driver.state.transcriptContainer.render(120).join('\n'));
+      expect(transcript).toContain('bash task completed in background');
+      expect(transcript).toContain('What comes next?');
+    },
+  );
+
   it('renders replayed v2 task notifications (task origin) as bash tasks', async () => {
     const driver = await replayIntoDriver(
       [
