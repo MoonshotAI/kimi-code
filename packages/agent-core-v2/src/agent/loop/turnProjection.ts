@@ -24,7 +24,7 @@ import {
   type TurnTrigger,
 } from '@moonshot-ai/core/loop/index';
 import { apiRequestId, type LLMRequestTrace } from '#/agent/loop/requestObservation';
-import type { FinishReason, LlmTiming } from '@moonshot-ai/core/llm/response';
+import type { FinishReason, LlmOutcome, LlmTiming } from '@moonshot-ai/core/llm/response';
 import type { ThinkingEffort } from '@moonshot-ai/core/llm/request';
 import {
   mergeUsagePatch,
@@ -57,6 +57,7 @@ interface CoreStepState {
   timing?: LlmTiming;
   providerFinishReason?: FinishReason;
   rawFinishReason?: string;
+  llmOutcomeType?: LlmOutcome['type'];
   pendingToolIds: Set<string>;
   tools: LoopStepTool[];
 }
@@ -291,6 +292,7 @@ export class AgentTurnProjection {
         const errorRequestId = outcome.type === 'failed' ? apiRequestId(outcome.error) : undefined;
         this.activeRequestId = outcome.requestId ?? errorRequestId ?? this.activeRequestId;
         const step = this.active?.current;
+        if (step !== undefined) step.llmOutcomeType = outcome.type;
         if (step !== undefined && outcome.type === 'done') {
           step.timing = outcome.timing;
           step.usage = toPublicUsage(outcome.usage);
@@ -349,6 +351,7 @@ export class AgentTurnProjection {
         const turn = this.active;
         const step = turn?.current;
         if (turn === undefined || step === undefined) return;
+        if (step.llmOutcomeType === 'failed') return;
         step.entry = event.message as AssistantMessage;
         const attributes = step.entry.attributes;
         step.usage = attributes?.usage ?? step.usage;

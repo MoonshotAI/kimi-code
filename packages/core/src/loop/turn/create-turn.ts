@@ -722,7 +722,7 @@ class ActorTurn implements Turn {
         this.emit({
           type: 'message.appended',
           ...this.point,
-          source: outcome.type === 'failed' ? 'partial' : 'llm',
+          source: 'llm',
           message,
         });
       }

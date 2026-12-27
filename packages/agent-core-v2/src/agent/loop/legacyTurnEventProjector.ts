@@ -1,5 +1,5 @@
 import type { AssistantMessage, UserMessage } from '@moonshot-ai/core/llm/message';
-import type { FinishReason, LlmTiming } from '@moonshot-ai/core/llm/response';
+import type { FinishReason, LlmOutcome, LlmTiming } from '@moonshot-ai/core/llm/response';
 import {
   emptyUsage,
   mergeUsagePatch,
@@ -66,6 +66,7 @@ interface StepStreamState {
   timing?: LlmTiming;
   providerFinishReason?: FinishReason;
   rawFinishReason?: string;
+  llmOutcomeType?: LlmOutcome['type'];
   pendingToolIds: Set<string>;
 }
 
@@ -206,6 +207,7 @@ export function subscribeLegacyTurnEvents(
           return;
         }
         if (event.source !== 'llm' || activeTurnId !== event.turnId || current === undefined) return;
+        if (current.llmOutcomeType === 'failed') return;
         const entry = event.message as AssistantMessage;
         const attributes = entry.attributes;
         current.usage = attributes?.usage ?? current.usage;
@@ -325,6 +327,7 @@ export function subscribeLegacyTurnEvents(
       }
       case 'llm.ended': {
         if (activeTurnId !== event.turnId || current === undefined) return;
+        current.llmOutcomeType = event.outcome.type;
         if (event.outcome.type === 'done') {
           current.timing = event.outcome.timing;
           current.usage = toPublicUsage(event.outcome.usage);

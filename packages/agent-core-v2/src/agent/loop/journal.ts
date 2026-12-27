@@ -544,7 +544,7 @@ export class LoopJournal implements IDisposable {
       return;
     }
     this.writeTurnPrompt(input ? event.message as UserMessage : undefined);
-    if (event.source === 'llm' || event.source === 'partial') {
+    if (event.source === 'llm') {
       const assistant = event.message as AssistantMessage;
       const step = event.step === undefined ? undefined : this.steps.get(stepKey(event.turnId, event.step));
       if (step === undefined) return;

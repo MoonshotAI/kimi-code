@@ -14,19 +14,8 @@ export interface StructureRepairOptions {
   readonly renderWallTime?: (toolName: string) => boolean;
 }
 
-interface LegacyMessageFields {
-  readonly partial?: boolean;
-  readonly isError?: boolean;
-  readonly note?: string;
-  readonly durationMs?: number;
-}
-
-function legacyFieldsOf(message: Message): LegacyMessageFields {
-  return message as Message & LegacyMessageFields;
-}
-
 function isPartialMessage(message: Message): boolean {
-  return legacyFieldsOf(message).partial === true || message.attributes?.partial === true;
+  return message.attributes?.partial === true;
 }
 
 function sameMessages(left: readonly Message[], right: readonly Message[]): boolean {
@@ -389,12 +378,11 @@ function projectedContent(
     return [...dropBlankText(source, options.report, true)];
   }
   const toolAttributes = source.attributes;
-  const legacy = legacyFieldsOf(source);
   const toolName = source.toolCallId !== undefined
     ? toolNames.get(source.toolCallId)
     : undefined;
-  const durationMs = legacy.durationMs ?? toolAttributes?.durationMs;
-  const rawNote = legacy.note ?? toolAttributes?.note;
+  const durationMs = toolAttributes?.durationMs;
+  const rawNote = toolAttributes?.note;
   const lastPart = source.content.at(-1);
   const noteRendered =
     rawNote !== undefined &&
@@ -403,7 +391,7 @@ function projectedContent(
     (lastPart.text === rawNote || lastPart.text.endsWith(`\n${rawNote}`));
   const rendered = renderToolResultForModel({
     output: source.content,
-    isError: legacy.isError ?? toolAttributes?.isError,
+    isError: toolAttributes?.isError,
     note: noteRendered ? undefined : rawNote,
     durationMs: toolName !== undefined && options.renderWallTime?.(toolName) === true
       ? durationMs

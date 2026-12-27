@@ -770,18 +770,23 @@ describe('loop request history pairing', () => {
     expect(nextMessages[1]).toMatchObject({
       role: 'assistant',
       content: [{ type: 'text', text: 'partial stream' }],
-      attributes: { source: 'salvaged', partial: true },
+      attributes: { source: 'llm' },
       toolCalls: [],
     });
     expect(loop.state.messages[1]).toBe(durablePartial);
     expect(loop.state.messages[1]).toMatchObject({
       role: 'assistant',
+      attributes: { source: 'llm' },
       toolCalls: [workCall('call_failed_stream_dangling')],
     });
+    expect(durablePartial.attributes?.partial).toBeUndefined();
     const appended = emitted.filter((event) => event.type === 'message.appended');
     expect(appended[1]).toMatchObject({
-      source: 'partial',
-      message: { toolCalls: [workCall('call_failed_stream_dangling')] },
+      source: 'llm',
+      message: {
+        attributes: { source: 'llm' },
+        toolCalls: [workCall('call_failed_stream_dangling')],
+      },
     });
     await loop.close();
   });

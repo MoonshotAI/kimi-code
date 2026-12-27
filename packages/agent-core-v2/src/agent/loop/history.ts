@@ -85,6 +85,23 @@ export function historyFromContextPreservingToolNotes(
   return messages.map(historyEntryFromContextPreservingToolNotes);
 }
 
+export function projectionInputFromContext(messages: readonly ContextMessage[]): Message[] {
+  return messages.map((entry) => {
+    const partial = entry.partial === true ? { partial: true as const } : {};
+    const note = entry.note === undefined ? {} : { note: entry.note };
+    const durationMs = entry.durationMs === undefined ? {} : { durationMs: entry.durationMs };
+    if (entry.role === 'tool') {
+      if (entry.partial !== true && entry.note === undefined && entry.durationMs === undefined && entry.isError !== true) {
+        return entry;
+      }
+      const isError = entry.isError === true ? { isError: true as const } : {};
+      return { ...entry, attributes: { ...entry.attributes, ...partial, ...note, ...durationMs, ...isError } };
+    }
+    if (entry.partial !== true && entry.note === undefined && entry.durationMs === undefined) return entry;
+    return { ...entry, attributes: { ...entry.attributes, ...partial, ...note, ...durationMs } };
+  });
+}
+
 export function contextFromHistoryEntry(
   entry: Message,
   toolCallDisplays?: Record<string, ToolInputDisplay>,
