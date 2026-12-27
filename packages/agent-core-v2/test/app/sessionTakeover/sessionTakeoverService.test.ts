@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import os from 'node:os';
 import { join } from 'node:path';
 
+import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -609,6 +610,66 @@ describe('SessionTakeoverService', () => {
 
     a.locks.release(SID);
     expect(b.service.sessionAccess(SID).writable).toBe(true);
+  });
+
+  it.each([
+    ['available', 'accepted'],
+    ['expired', 'timeout'],
+    ['occupied', 'timeout'],
+    ['late', 'timeout'],
+    ['replaced', 'timeout'],
+    ['cancelled', 'cancelled'],
+  ] as const)('checks an acceptance between the final poll and the deadline when the handoff is %s', async (condition, status) => {
+    vi.useFakeTimers();
+    const home = tempHome();
+    const finishClose = deferred();
+    const abort = new AbortController();
+    const spec: FakeSessionSpec = {
+      wireFlush: () => new Promise<void>((resolve) => setTimeout(resolve, condition === 'expired' ? 900 : 1400)),
+    };
+    const owner = createInstance(home, 'kimi_code_cli', new Map([[SID, makeLiveWithLockRef(SID, spec, home)]]));
+    const requester = createInstance(home, 'kimi_code_desktop', new Map());
+    const close = owner.sessionManager.withLifecycleSerialization.bind(owner.sessionManager);
+    vi.spyOn(owner.sessionManager, 'withLifecycleSerialization').mockImplementation(async (id, work) => {
+      await finishClose.promise;
+      return close(id, work);
+    });
+    owner.locks.hold(SID);
+    vi.mocked(execFileSync).mockImplementation(((program: string, args: string[], options: object) =>
+      program === 'ps' ? 'S 01:00' : originalExecFileSync(program, args, options)) as typeof execFileSync);
+    try {
+      const pending = requester.service.takeover(SID, { signal: abort.signal });
+      await vi.advanceTimersByTimeAsync(11_950);
+      expect(owner.locks.held(SID)).toBe(true);
+      if (condition === 'late') vi.setSystemTime(Date.now() + 100);
+      finishClose.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(owner.closed).toEqual([SID]);
+      expect(owner.locks.held(SID)).toBe(false);
+      expect(mailboxFiles(home).some((file) => file.includes('.reply.'))).toBe(true);
+
+      if (condition === 'occupied') owner.locks.hold(SID);
+      if (condition === 'replaced') {
+        const handoff = JSON.parse(readFileSync(handoffFilePath(home), 'utf8')) as Record<string, unknown>;
+        writeFileSync(handoffFilePath(home), JSON.stringify({ ...handoff, requestId: 'different-request' }));
+      }
+      if (condition === 'cancelled') {
+        vi.setSystemTime(Date.now() + 50);
+        abort.abort();
+      }
+      await vi.advanceTimersByTimeAsync(50);
+      await expect(pending).resolves.toEqual({ status, sessionId: SID });
+      expect(mailboxFiles(home)).toEqual([]);
+      expect(requester.locks.held(SID)).toBe(status === 'accepted');
+      if (condition === 'replaced') expect(existsSync(handoffFilePath(home))).toBe(true);
+      if (status === 'accepted') {
+        expect(owner.locks.peekHolder(SID)?.clientIdentity).toBe('kimi_code_desktop');
+        expect(owner.locks.tryHold(SID)).toBe(false);
+        expect(existsSync(handoffFilePath(home))).toBe(false);
+      }
+    } finally {
+      vi.mocked(execFileSync).mockImplementation(originalExecFileSync);
+    }
   });
 
   it('times out after 12s without forcing lock and cleans own request files', async () => {
