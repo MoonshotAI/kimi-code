@@ -280,7 +280,8 @@ describe('HostProcessService', () => {
 describe('HostProcessService on Windows', () => {
   let savedPlatform: string;
   let spawnedCommands: string[];
-  let nativeSpawnOptions: Array<{ shell?: boolean; windowsHide?: boolean }>;
+  let nativeSpawnOptions: Array<{ shell?: boolean; windowsHide?: boolean; stdio?: unknown }>;
+  let nativeSpawnArgs: Array<readonly string[]>;
   let crossSpawnCalls: Array<{
     command: string;
     args: readonly string[];
@@ -298,6 +299,7 @@ describe('HostProcessService on Windows', () => {
     vi.stubEnv('SystemRoot', 'C:\\Windows');
     spawnedCommands = [];
     nativeSpawnOptions = [];
+    nativeSpawnArgs = [];
     crossSpawnCalls = [];
     crossSpawnError = undefined;
     autoSpawn = true;
@@ -333,7 +335,10 @@ describe('HostProcessService on Windows', () => {
       },
       spawn: (command: string, args: readonly string[], options: { shell?: boolean; windowsHide?: boolean }) => {
         spawnedCommands.push([command, ...args].join(' '));
-        if (command !== TASKKILL) nativeSpawnOptions.push(options);
+        if (command !== TASKKILL) {
+          nativeSpawnOptions.push(options);
+          nativeSpawnArgs.push(args);
+        }
         const child = Object.assign(new EventEmitter(), {
           pid: 4242,
           stdin: new PassThrough(),
@@ -419,6 +424,34 @@ describe('HostProcessService on Windows', () => {
       ]);
     } finally {
       await proc.dispose();
+    }
+  });
+
+  it('lets the shell open the output file, so the command inherits no descriptor that would keep it on this console', async () => {
+    const { HostProcessService: WindowsHostProcessService } = await import(
+      '#/os/backends/node-local/hostProcessService'
+    );
+    const dir = await mkdtemp(nativeJoin(tmpdir(), "it's output "));
+    const outputFile = nativeJoin(dir, 'output.log');
+    const command = [String.raw`printf '%s\n' 'a\nb "ü" $HOME'`, 'nosuch-command', 'echo "args: $#" >&2', 'if'].join('\n');
+    const proc = await new WindowsHostProcessService().spawn('C:\\Git\\bin\\bash.exe', ['-c', command], { outputFile });
+    try {
+      const spawned = crossSpawnCalls[0] ?? { args: nativeSpawnArgs[0]!, options: nativeSpawnOptions[0]! };
+      expect(spawned.options).toMatchObject({ stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true, detached: false });
+      if (savedPlatform === 'win32') return;
+      const { spawnSync } = await vi.importActual<typeof import('node:child_process')>('node:child_process');
+      expect(spawnSync('bash', [...spawned.args], { encoding: 'utf8' })).toMatchObject({ status: 2, stdout: '', stderr: '' });
+      const output = await readFile(outputFile, 'utf8');
+      expect(output.split('\n')).toEqual([
+        String.raw`a\nb "ü" $HOME`,
+        expect.stringMatching(/line 2: nosuch-command: command not found$/),
+        'args: 0',
+        expect.stringMatching(/line [45]: syntax error/),
+        '',
+      ]);
+    } finally {
+      await proc.dispose();
+      await rm(dir, { recursive: true, force: true });
     }
   });
 

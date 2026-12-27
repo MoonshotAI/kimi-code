@@ -121,6 +121,22 @@ function spawnFailedError(
   );
 }
 
+// Keeps the text on one line, so that the shell counts the lines of a command from its first one.
+function quotedOnOneLine(value: string): string {
+  const escaped = value.replaceAll('\\', '\\\\').replaceAll("'", "\\'").replaceAll('\n', '\\n').replaceAll('\r', '\\r');
+  return `$'${escaped}'`;
+}
+
+// On Windows a child that inherits a file descriptor gets no hidden console of its own and shares
+// the terminal Kimi draws on. So the shell opens the output file itself. `eval` reads the command
+// only after that, so the shell's own message about a syntax error reaches the file too.
+function redirectedByShell(args: readonly string[], outputFile: string): string[] | undefined {
+  const [flag, command, ...rest] = args;
+  if (flag !== '-c' || command === undefined) return undefined;
+  const target = quotedOnOneLine(outputFile.replaceAll('\\', '/'));
+  return [flag, `exec > ${target} 2>&1; eval ${quotedOnOneLine(command)}`, ...rest];
+}
+
 class HostProcess implements IHostProcess {
   declare readonly _serviceBrand: undefined;
 
@@ -291,7 +307,10 @@ export class HostProcessService implements IHostProcessService {
       const fileHandle = await open(options.outputFile, 'w', 0o600);
       let spawned: Promise<IHostProcess>;
       try {
-        child = spawnImpl(command, [...args], buildSpawnOptions(spawnOptions, fileHandle.fd));
+        const redirected = shell === undefined ? undefined : redirectedByShell(args, options.outputFile);
+        child = redirected === undefined
+          ? spawnImpl(command, [...args], buildSpawnOptions(spawnOptions, fileHandle.fd))
+          : spawnImpl(command, redirected, { ...buildSpawnOptions(spawnOptions), stdio: ['pipe', 'ignore', 'ignore'] });
         spawned = waitForSpawn(child, options.mergeStderr ?? false, shell, options.outputFile);
         void spawned.catch(() => {});
       } finally {
