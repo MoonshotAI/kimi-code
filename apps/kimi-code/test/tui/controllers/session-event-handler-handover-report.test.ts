@@ -67,7 +67,7 @@ describe('handover structured report session warning rendering', () => {
     });
 
     expect(showNotice).toHaveBeenCalledWith(
-      '交接状态已开启（Handover active）',
+      'Handover active',
       '截止 2031-01-01T08:00:00.000Z（约 8 小时），主控权限已切到 Never Ask。',
     );
     expect(setAppState).toHaveBeenCalledWith({ towerHandoverActive: true });
@@ -83,7 +83,7 @@ describe('handover structured report session warning rendering', () => {
       message: '已预约定时交接（尚未开始），开始时间 2031-01-01T23:00:00+08:00。',
     });
     expect(showNotice).toHaveBeenCalledWith(
-      '已预约定时交接（Handover scheduled）',
+      'Handover scheduled',
       '已预约定时交接（尚未开始），开始时间 2031-01-01T23:00:00+08:00。',
     );
 
@@ -92,7 +92,7 @@ describe('handover structured report session warning rendering', () => {
       code: 'tower.handover_schedule_cancelled',
       message: '已取消定时交接。',
     });
-    expect(showNotice).toHaveBeenCalledWith('定时交接已取消（Handover schedule cancelled）', '已取消定时交接。');
+    expect(showNotice).toHaveBeenCalledWith('Handover schedule cancelled', '已取消定时交接。');
     expect(setAppState).not.toHaveBeenCalled();
   });
 

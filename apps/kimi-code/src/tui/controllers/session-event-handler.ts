@@ -1203,15 +1203,15 @@ export class SessionEventHandler {
   private handleSessionWarning(event: WarningEvent): void {
     if (event.code === 'tower.handover_started') {
       this.host.setAppState({ towerHandoverActive: true });
-      this.host.showNotice('交接状态已开启（Handover active）', event.message);
+      this.host.showNotice(t({ en: 'Handover active', zh: '交接状态已开启（Handover active）' }), event.message);
       return;
     }
     if (event.code === 'tower.handover_scheduled') {
-      this.host.showNotice('已预约定时交接（Handover scheduled）', event.message);
+      this.host.showNotice(t({ en: 'Handover scheduled', zh: '已预约定时交接（Handover scheduled）' }), event.message);
       return;
     }
     if (event.code === 'tower.handover_schedule_cancelled') {
-      this.host.showNotice('定时交接已取消（Handover schedule cancelled）', event.message);
+      this.host.showNotice(t({ en: 'Handover schedule cancelled', zh: '定时交接已取消（Handover schedule cancelled）' }), event.message);
       return;
     }
     if (event.code === 'tower.handover_report' || event.message.includes('<!-- handover-report -->')) {
