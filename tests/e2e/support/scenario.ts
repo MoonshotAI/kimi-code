@@ -133,7 +133,7 @@ export { occupyImportedSession } from './imported-session';
 export { busyTerminal, desktopTakenOver, HELD_CLOSE, holdNextClose, ON_DESKTOP, ON_WEB, TERMINAL_AND_WEB, webTakenOver } from './takeover';
 export { expect };
 export { expectCompactionChain, expectSummary, expectTrailingStub } from './compaction-cache';
-export { KIMI, PROTOCOLS, RESPONSES, type ProtocolCase } from './protocols';
+export { deviceHeaderNames, KIMI, PROTOCOLS, RESPONSES, type ProtocolCase } from './protocols';
 export type { SecondTerminal };
 
 export { mp4Video, solidPng } from '@moonshot-ai/testkit/fixtures';
