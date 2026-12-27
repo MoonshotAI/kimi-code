@@ -1158,7 +1158,7 @@ GET /api/v1/projects/{project_id} response 200<code=0>.data.recent_finishes[].at
 GET /api/v1/projects/{project_id} response 200<code=0>.data.recent_finishes[].thread_id: string minLength=1
 GET /api/v1/projects/{project_id} response 200<code=0>.data.recent_finishes[]: object closed
 GET /api/v1/projects/{project_id} response 200<code=0>.data.roles: array
-GET /api/v1/projects/{project_id} response 200<code=0>.data.roles[]: shape c75a22f1
+GET /api/v1/projects/{project_id} response 200<code=0>.data.roles[]: shape a9479ee6
 GET /api/v1/projects/{project_id} response 200<code=0>.data.thread_counts: shape d776993f optional
 GET /api/v1/projects/{project_id} response 200<code=0>.data.updated_at: any
 GET /api/v1/projects/{project_id} response 200<code=0>.data.wait_reason: oneOf optional
@@ -1293,7 +1293,7 @@ GET /api/v1/projects/{project_id}/roles/{role} param path:project_id: string min
 GET /api/v1/projects/{project_id}/roles/{role} param path:role: string minLength=1
 GET /api/v1/projects/{project_id}/roles/{role} response 200: oneOf
 GET /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.code: enum 0
-GET /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.data: shape c75a22f1
+GET /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.data: shape a9479ee6
 GET /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.details: any optional
 GET /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.msg: string
 GET /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.request_id: string
@@ -4256,7 +4256,7 @@ POST /api/v1/projects response 200<code=0>.data.recent_finishes[].at: any
 POST /api/v1/projects response 200<code=0>.data.recent_finishes[].thread_id: string minLength=1
 POST /api/v1/projects response 200<code=0>.data.recent_finishes[]: object closed
 POST /api/v1/projects response 200<code=0>.data.roles: array
-POST /api/v1/projects response 200<code=0>.data.roles[]: shape c75a22f1
+POST /api/v1/projects response 200<code=0>.data.roles[]: shape a9479ee6
 POST /api/v1/projects response 200<code=0>.data.thread_counts: shape d776993f optional
 POST /api/v1/projects response 200<code=0>.data.updated_at: any
 POST /api/v1/projects response 200<code=0>.data.wait_reason: oneOf optional
@@ -6654,6 +6654,8 @@ PUT /api/v1/projects/{project_id}/roles/{role} request.access: anyOf optional
 PUT /api/v1/projects/{project_id}/roles/{role} request.access<#0>.new_servers: boolean
 PUT /api/v1/projects/{project_id}/roles/{role} request.access<#0>.off: array
 PUT /api/v1/projects/{project_id}/roles/{role} request.access<#0>.off[]: enum "browser"|"commands"|"edit"|"helpers"|"read"|"web"
+PUT /api/v1/projects/{project_id}/roles/{role} request.access<#0>.off_tools: array optional
+PUT /api/v1/projects/{project_id}/roles/{role} request.access<#0>.off_tools[]: string minLength=1
 PUT /api/v1/projects/{project_id}/roles/{role} request.access<#0>.servers: object
 PUT /api/v1/projects/{project_id}/roles/{role} request.access<#0>.servers{*}: anyOf optional
 PUT /api/v1/projects/{project_id}/roles/{role} request.access<#0>.servers{*}<#0>: enum "all"|"none"
@@ -6685,7 +6687,7 @@ PUT /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.data.changes
 PUT /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.data.changes[].field: enum "color"|"icon"|"model"|"models"|"name"|"prompt"|"thinking"|"tools"|"when_to_use"
 PUT /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.data.changes[]: object closed
 PUT /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.data.created: boolean
-PUT /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.data.role: shape c75a22f1
+PUT /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.data.role: shape a9479ee6
 PUT /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.data: object closed
 PUT /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.details: any optional
 PUT /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.msg: string
@@ -8517,6 +8519,16 @@ shape 85fd33f3.data: enum null nullable
 shape 85fd33f3.details: any optional
 shape 85fd33f3.msg: string
 shape 85fd33f3.request_id: string
+shape 86fc907d.new_servers: boolean
+shape 86fc907d.off: array
+shape 86fc907d.off[]: enum "browser"|"commands"|"edit"|"helpers"|"read"|"web"
+shape 86fc907d.off_tools: array optional
+shape 86fc907d.off_tools[]: string minLength=1
+shape 86fc907d.servers: object
+shape 86fc907d.servers{*}: anyOf optional
+shape 86fc907d.servers{*}<#0>: enum "all"|"none"
+shape 86fc907d.servers{*}<#1>: array
+shape 86fc907d.servers{*}<#1>[]: string
 shape 87f50821.input_cache_creation: number minimum=0
 shape 87f50821.input_cache_read: number minimum=0
 shape 87f50821.input_other: number minimum=0
@@ -8643,6 +8655,26 @@ shape a642160a.request_id: string
 shape a8c90137.command: string optional
 shape a8c90137.message: string
 shape a8c90137.reason: enum "access"|"branch_missing"|"connection_lost"|"disk_full"|"failed"|"git_missing"|"offline"
+shape a9479ee6.access: shape 86fc907d optional
+shape a9479ee6.access_unreadable: boolean optional
+shape a9479ee6.color: enum "amber"|"blue"|"brown"|"green"|"grey"|"indigo"|"lime"|"orange"|"pink"|"red"|"rose"|"sky"|"slate"|"teal"|"violet"|"yellow" optional
+shape a9479ee6.description: string
+shape a9479ee6.disallowed_tools: array optional
+shape a9479ee6.disallowed_tools[]: string
+shape a9479ee6.file: string minLength=1
+shape a9479ee6.icon: string pattern="^[a-z0-9-]{1,40}$" optional
+shape a9479ee6.id: string minLength=1
+shape a9479ee6.model: string optional
+shape a9479ee6.models: array
+shape a9479ee6.models[]: shape 222fd3e5
+shape a9479ee6.name: string minLength=1
+shape a9479ee6.prompt: string
+shape a9479ee6.raw: string
+shape a9479ee6.thinking: string optional
+shape a9479ee6.tools: array optional
+shape a9479ee6.tools[]: string
+shape a9479ee6.updated_at: any
+shape a9479ee6.when_to_use: string optional
 shape aaa33e5e.client_blocked_ms: number optional
 shape aaa33e5e.client_consume_ms: number optional
 shape aaa33e5e.first_token_ms: number optional
@@ -8748,14 +8780,6 @@ shape b64f394d.data: enum null nullable
 shape b64f394d.details: any optional
 shape b64f394d.msg: string
 shape b64f394d.request_id: string
-shape b6ddc6a1.new_servers: boolean
-shape b6ddc6a1.off: array
-shape b6ddc6a1.off[]: enum "browser"|"commands"|"edit"|"helpers"|"read"|"web"
-shape b6ddc6a1.servers: object
-shape b6ddc6a1.servers{*}: anyOf optional
-shape b6ddc6a1.servers{*}<#0>: enum "all"|"none"
-shape b6ddc6a1.servers{*}<#1>: array
-shape b6ddc6a1.servers{*}<#1>[]: string
 shape b7b0ee06.code: enum 40407
 shape b7b0ee06.data: enum null nullable
 shape b7b0ee06.details: any optional
@@ -8815,26 +8839,6 @@ shape c5ac1e84.excluded: array
 shape c5ac1e84.excluded[]: string
 shape c5ac1e84.id: string minLength=1
 shape c5ac1e84.url: string minLength=1
-shape c75a22f1.access: shape b6ddc6a1 optional
-shape c75a22f1.access_unreadable: boolean optional
-shape c75a22f1.color: enum "amber"|"blue"|"brown"|"green"|"grey"|"indigo"|"lime"|"orange"|"pink"|"red"|"rose"|"sky"|"slate"|"teal"|"violet"|"yellow" optional
-shape c75a22f1.description: string
-shape c75a22f1.disallowed_tools: array optional
-shape c75a22f1.disallowed_tools[]: string
-shape c75a22f1.file: string minLength=1
-shape c75a22f1.icon: string pattern="^[a-z0-9-]{1,40}$" optional
-shape c75a22f1.id: string minLength=1
-shape c75a22f1.model: string optional
-shape c75a22f1.models: array
-shape c75a22f1.models[]: shape 222fd3e5
-shape c75a22f1.name: string minLength=1
-shape c75a22f1.prompt: string
-shape c75a22f1.raw: string
-shape c75a22f1.thinking: string optional
-shape c75a22f1.tools: array optional
-shape c75a22f1.tools[]: string
-shape c75a22f1.updated_at: any
-shape c75a22f1.when_to_use: string optional
 shape c8fef53e.code: enum 50001
 shape c8fef53e.data: enum null nullable
 shape c8fef53e.details: any optional

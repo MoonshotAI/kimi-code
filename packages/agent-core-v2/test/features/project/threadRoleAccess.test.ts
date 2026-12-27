@@ -145,3 +145,23 @@ test('a role that cannot be read allows nothing; a deleted one leaves what it al
   expect(await answer(7)).toContain('may not search the web');
   await idle(engine);
 });
+
+test('a single tool that is off is refused to the thread and its helper, and the rest of its group stays', async ({ open, model }) => {
+  const engine = await openWith(open, model, { off: [], offTools: ['FetchURL'], servers: {}, newServers: true });
+  engine.lane('Alpha').script(
+    call('FetchURL', { url: 'https://example.com' }),
+    bash('echo ran'),
+    helper({ description: 'Look', prompt: 'helper-task: fetch it' }),
+    say('Done.'),
+  );
+  const route = model.route('helper', (request) => request.firstUserText.includes('helper-task'));
+  route.script(call('FetchURL', { url: 'https://example.com' }), say('The page could not be fetched, because the tool is not allowed here.'));
+  const { id } = await engine.create('Alpha', { role: 'writer' });
+  await engine.untilStatus(id, 'idle');
+  const requests = engine.lane('Alpha').requests();
+  expect(requests[0]!.rawBody).toContain('Your role does not allow the tools FetchURL.');
+  expect(requests[1]!.texts('tool').at(-1)).toContain('does not allow the tool FetchURL');
+  expect(requests[2]!.texts('tool').at(-1)).toContain('ran');
+  expect(route.requests()[1]!.texts('tool').at(-1)).toContain('does not allow the tool FetchURL');
+  await idle(engine);
+});

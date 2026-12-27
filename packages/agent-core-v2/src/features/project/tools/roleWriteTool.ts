@@ -7,12 +7,17 @@ import { failedToolReturn, textToolReturn, type AgentToolPrepared } from '#/agen
 import { toInputJsonSchema } from '#/tool/input-schema';
 
 import { PROJECT_COLORS } from '../projectRoles';
-import { MAX_ROLE_MODELS, PROJECT_TOOL_GROUPS } from '../roleFields';
+import { MAX_ROLE_MODELS, PROJECT_TOOL_GROUPS, ROLE_TOOLS } from '../roleFields';
 import { ISessionProjectService } from '../projectSession';
 import { IProjectStoreService } from '../projectStore';
-import type { ProjectColor, ProjectToolGroup, RoleFieldChange } from '../projectTypes';
+import type { ProjectColor, RoleFieldChange } from '../projectTypes';
 
-const toolGroupSchema = z.enum(PROJECT_TOOL_GROUPS as [ProjectToolGroup, ...ProjectToolGroup[]]);
+const toolNameSchema = z
+  .string()
+  .min(1)
+  .describe(
+    `A group: ${PROJECT_TOOL_GROUPS.join(', ')}; or one tool: ${ROLE_TOOLS.map(({ name }) => name).join(', ')}.`,
+  );
 
 export const RoleWriteInputSchema = z.object({
   role: z.string().min(1).optional().describe('Id or name of the role to change. Omit it to create a new role.'),
@@ -34,10 +39,13 @@ export const RoleWriteInputSchema = z.object({
   tools: z
     .object({
       off: z
-        .array(toolGroupSchema)
+        .array(toolNameSchema)
         .optional()
-        .describe('What threads with this role may not do any more, in addition to the present limits. With both "edit" and "commands" off they can change nothing in the workspace, by no tool; notes in the memory folder and results in Outcome stay allowed.'),
-      allow: z.array(toolGroupSchema).optional().describe('Limits to take back, only when the user asks for it.'),
+        .describe('Groups or single tools that threads with this role may not use any more, in addition to the present limits. With both "edit" and "commands" off they can change nothing in the workspace, by no tool; notes in the memory folder and results in Outcome stay allowed.'),
+      allow: z
+        .array(toolNameSchema)
+        .optional()
+        .describe('Groups or single tools to allow again, only when the user asks for it. Allowing one tool of a group that is off leaves the other tools of the group off.'),
       servers: z
         .record(z.string(), z.union([z.enum(['all', 'none']), z.array(z.string())]))
         .optional()

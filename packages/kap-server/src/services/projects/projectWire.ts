@@ -151,6 +151,7 @@ export function toWireProjectMemory(entry: ProjectMemoryEntry): WireProjectMemor
 function toWireRoleAccess(access: CoreProjectRoleAccess): ProjectRoleAccess {
   return {
     off: [...access.off],
+    ...(access.offTools === undefined || access.offTools.length === 0 ? {} : { off_tools: [...access.offTools] }),
     servers: Object.fromEntries(
       Object.entries(access.servers).map(([name, choice]) => [name, typeof choice === 'string' ? choice : [...choice]]),
     ),
@@ -159,7 +160,12 @@ function toWireRoleAccess(access: CoreProjectRoleAccess): ProjectRoleAccess {
 }
 
 export function fromWireRoleAccess(access: ProjectRoleAccess): CoreProjectRoleAccess {
-  return { off: access.off, servers: access.servers, newServers: access.new_servers };
+  return {
+    off: access.off,
+    ...(access.off_tools === undefined ? {} : { offTools: access.off_tools }),
+    servers: access.servers,
+    newServers: access.new_servers,
+  };
 }
 
 export function toWireProjectRole(role: ProjectRoleEntry): ProjectRole {

@@ -1620,7 +1620,12 @@ function toAppProjectRole(wire: WireProjectRole): AppProjectRole {
 }
 
 function toAppRoleAccess(wire: NonNullable<WireProjectRole['access']>): AppProjectRoleAccess {
-  return { off: wire.off, servers: wire.servers, newServers: wire.new_servers };
+  return {
+    off: wire.off,
+    ...(wire.off_tools === undefined || wire.off_tools.length === 0 ? {} : { offTools: wire.off_tools }),
+    servers: wire.servers,
+    newServers: wire.new_servers,
+  };
 }
 
 export function toWireProjectRoleInput(input: PutProjectRoleInput): Record<string, unknown> {
@@ -1628,7 +1633,12 @@ export function toWireProjectRoleInput(input: PutProjectRoleInput): Record<strin
   if (access === undefined || access === null) return { ...snakeKeys(fields), ...(access === null ? { access } : {}) };
   return {
     ...snakeKeys(fields),
-    access: { off: access.off, servers: access.servers, new_servers: access.newServers },
+    access: {
+      off: access.off,
+      ...(access.offTools === undefined || access.offTools.length === 0 ? {} : { off_tools: access.offTools }),
+      servers: access.servers,
+      new_servers: access.newServers,
+    },
   };
 }
 

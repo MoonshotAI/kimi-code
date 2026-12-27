@@ -4795,6 +4795,14 @@
               "off": {
                 "$ref": "#/components/schemas/PutProjectsRolesRequestAccessOff"
               },
+              "off_tools": {
+                "description": "Single built-in tools that are off, by tool name, besides the groups in off. Absent when there are none.",
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "servers": {
                 "additionalProperties": {
                   "$ref": "#/components/schemas/PutProjectsRolesRequestAccessServersValue"
@@ -23836,6 +23844,14 @@
                           },
                           "off": {
                             "$ref": "#/components/schemas/PutProjectsRolesRequestAccessOff"
+                          },
+                          "off_tools": {
+                            "description": "Single built-in tools that are off, by tool name, besides the groups in off. Absent when there are none.",
+                            "items": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "type": "array"
                           },
                           "servers": {
                             "additionalProperties": {

@@ -1,12 +1,28 @@
 <script setup lang="ts">
+import { storeToRefs } from 'pinia';
 import { computed, onMounted, ref, shallowRef } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { configStore } from '../../client/stores';
 import type { AppProjectRoleAccess, AppProjectToolServer } from '../../core/api';
 import { Button, Icon, Spinner, Switch } from '../../ui';
+import type { IconName } from '../../ui/icons/icons';
+import { toolIconName } from '../lib/toolMeta';
 import RoleServer from './RoleServer.vue';
 import SettingsRow from './settings/SettingsRow.vue';
 import SettingsSection from './settings/SettingsSection.vue';
-import { isReadOnlyAccess, serverAccess, TOOL_GROUPS, withGroup, withNewServers, withServer, type ServerAccess } from './roleAccess';
+import {
+  commandsCanEdit,
+  isReadOnlyAccess,
+  isToolOn,
+  ROLE_TOOLS,
+  serverAccess,
+  TOOL_GROUPS,
+  withNewServers,
+  withRoleTool,
+  withServer,
+  type RoleTool,
+  type ServerAccess,
+} from './roleAccess';
 
 const props = defineProps<{
   access: AppProjectRoleAccess;
@@ -40,7 +56,18 @@ const servers = computed<AppProjectToolServer[]>(() => {
 });
 const names = computed(() => servers.value.map((server) => server.name));
 
-const isOn = (group: (typeof TOOL_GROUPS)[number]): boolean => !props.access.off.includes(group);
+const { experimentalFlags } = storeToRefs(configStore());
+const available = (tool: RoleTool): boolean => tool.name !== 'NotifyUser' || experimentalFlags.value['notify_user'] === true;
+const sections = computed(() =>
+  [...TOOL_GROUPS, 'other' as const]
+    .map((group) => ({
+      group,
+      tools: ROLE_TOOLS.filter((tool) => (tool.group ?? 'other') === group && available(tool)),
+    }))
+    .filter(({ tools }) => tools.length > 0),
+);
+const ICONS: Readonly<Record<string, IconName>> = { browser: 'browser', readMediaFile: 'image' };
+const iconOf = (tool: RoleTool): IconName => ICONS[tool.id] ?? toolIconName(tool.name);
 
 function setServer(name: string, value: ServerAccess): void {
   emit('change', withServer(props.access, name, value, names.value, props.newServersChosen));
@@ -55,19 +82,23 @@ function setNewServers(allowed: boolean): void {
 <template>
   <SettingsSection :title="t('projectDetails.roleTools.title')">
     <p v-if="unreadable" class="unreadable" role="alert"><Icon name="alert-triangle" size="sm" /><span>{{ t('projectDetails.roleTools.unreadable') }}</span></p>
-    <div class="group groups">
-      <SettingsRow v-for="group in TOOL_GROUPS" :key="group" :label="t(`projectDetails.roleTools.groups.${group}`)">
-        <Switch
-          :model-value="isOn(group)"
-          :label="t(`projectDetails.roleTools.groups.${group}`)"
-          :data-group="group"
-          @update:model-value="emit('change', withGroup(access, group, $event))"
-        />
-      </SettingsRow>
+    <div v-for="{ group, tools } in sections" :key="group" class="kind" role="group" :aria-labelledby="`role-tools-${group}`">
+      <h4 :id="`role-tools-${group}`" class="kind-title">{{ t(group === 'other' ? 'projectDetails.roleTools.other' : `projectDetails.roleTools.groups.${group}`) }}</h4>
+      <div class="group groups">
+        <SettingsRow v-for="tool in tools" :key="tool.name" :label="t(`projectDetails.roleTools.tools.${tool.id}`)" :hint="tool.name">
+          <template #lead><Icon :name="iconOf(tool)" size="sm" /></template>
+          <Switch
+            :model-value="isToolOn(access, tool)"
+            :label="t(`projectDetails.roleTools.tools.${tool.id}`)"
+            :data-role-tool="tool.name"
+            @update:model-value="emit('change', withRoleTool(access, tool, $event))"
+          />
+        </SettingsRow>
+      </div>
     </div>
     <p class="under" role="status">
       <template v-if="isReadOnlyAccess(access) && !(unreadable && access.off.length === TOOL_GROUPS.length)"><b>{{ t('projectDetails.roleTools.readOnly') }}</b>{{ locale.startsWith('zh') ? '' : ' ' }}{{ t('projectDetails.roleTools.readOnlyDetail') }}</template>
-      <template v-else-if="!isOn('edit') && isOn('commands')">{{ t('projectDetails.roleTools.commandsCanEdit') }}</template>
+      <template v-else-if="commandsCanEdit(access)">{{ t('projectDetails.roleTools.commandsCanEdit') }}</template>
     </p>
     <p v-if="fileLimits" class="under is-file">{{ t('projectDetails.roleTools.fileLimits') }}</p>
   </SettingsSection>
@@ -109,8 +140,10 @@ function setNewServers(allowed: boolean): void {
 
 <style scoped>
 .group { border-radius: var(--radius-xl); background: var(--color-well); }
+.kind + .kind { margin-top: var(--space-3); }
+.kind-title { margin: 0 var(--space-4) var(--space-1); font-size: var(--text-xs); font-weight: var(--weight-medium); line-height: 18px; color: var(--color-text-muted); }
 .groups { padding: var(--space-1) 0; }
-.groups > * { min-height: 36px; padding-block: var(--space-1); }
+.groups > * { min-height: 44px; padding-block: var(--space-1); }
 .servers { padding: var(--space-1) 0; }
 .new-servers { min-height: 42px; padding-block: 6px; border-top: var(--p-hairline) solid var(--color-line); }
 .unreadable { display: flex; align-items: flex-start; gap: var(--space-2); margin: 0 0 var(--space-3); line-height: 20px; color: var(--color-warning); }

@@ -1,5 +1,5 @@
 import type { AppModel, AppProjectRoleAccess, AppProjectRoleModel } from '../../core/api';
-import { fullAccess, serverAccess, TOOL_GROUPS } from './roleAccess';
+import { fullAccess, isToolOn, ROLE_TOOLS, serverAccess, TOOL_GROUPS, withToolsOff, type RoleTool } from './roleAccess';
 import { findModel, rangeText, roleModelName } from './roleModels';
 import type { Translate } from './settings/format';
 
@@ -32,10 +32,11 @@ export function readRoleAccess(text: string | undefined): AppProjectRoleAccess {
     const items = value.split(', ').filter(Boolean);
     const groups = TOOL_GROUPS.filter((group) => items.includes(group));
     if (index === 0 && name === 'off' && groups.length === items.length) access.off = groups;
+    else if (index <= 1 && name === 'off tools') access.offTools = items;
     else if (index === all.length - 1 && name === 'new servers') access.newServers = value === 'all';
     else access.servers[name] = value === 'all' || value === 'none' ? value : items;
   });
-  return access;
+  return withToolsOff(access, access.off, access.offTools ?? []);
 }
 
 export function modelChangeLines(
@@ -69,10 +70,13 @@ export function modelChangeLines(
 export function toolChangeLines(t: Translate, before: AppProjectRoleAccess, after: AppProjectRoleAccess): RoleChangeLine[] {
   const key = (name: string) => `projects.activity.roleTool.${name}`;
   const lines: RoleChangeLine[] = [];
-  for (const group of TOOL_GROUPS) {
-    const off = after.off.includes(group);
-    if (off === before.off.includes(group)) continue;
-    lines.push({ key: key(off ? 'off' : 'on'), name: t(`projectDetails.roleTools.groups.${group}`) });
+  const unknown = (access: AppProjectRoleAccess): RoleTool[] =>
+    (access.offTools ?? []).filter((name) => !ROLE_TOOLS.some((tool) => tool.name === name)).map((name) => ({ id: '', name }));
+  const tools = [...ROLE_TOOLS, ...[...unknown(before), ...unknown(after)].filter((tool, index, all) => all.findIndex(({ name }) => name === tool.name) === index)];
+  for (const tool of tools) {
+    const on = isToolOn(after, tool);
+    if (on === isToolOn(before, tool)) continue;
+    lines.push({ key: key(on ? 'on' : 'off'), name: toolRecordName(t, tool) });
   }
   const names = new Set([...Object.keys(before.servers), ...Object.keys(after.servers)]);
   for (const name of names) {
@@ -86,6 +90,10 @@ export function toolChangeLines(t: Translate, before: AppProjectRoleAccess, afte
     lines.push({ key: key(after.newServers ? 'on' : 'off'), name: t('projectDetails.roleTools.allowNew') });
   }
   return lines;
+}
+
+export function toolRecordName(t: Translate, tool: RoleTool): string {
+  return tool.id === 'browser' ? t('projectDetails.roleTools.tools.browser') : tool.name;
 }
 
 export function changeLineText(t: Translate, line: RoleChangeLine): string {

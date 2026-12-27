@@ -250,6 +250,60 @@ describe('project roles', () => {
       expect(await change({ allow: ['web'] })).toMatchObject({ off: ['commands'] });
       await expect(change({ allow: ['edit'], off: ['edit'] })).rejects.toMatchObject({ code: ErrorCodes.REQUEST_INVALID });
     });
+
+    describe('single tools', () => {
+      const write = async (access: unknown) => (await store.writeRole(projectId, 'writer', { access: access as never })).role;
+      const change = async (accessChange: WriteProjectRoleInput['accessChange']) =>
+        (await store.writeRole(projectId, 'writer', { accessChange })).role.access;
+
+      it('keeps single tools beside the groups, and reports them', async () => {
+        const { role, changes } = await store.writeRole(projectId, 'writer', {
+          access: { off: ['commands'], offTools: ['FetchURL', 'Read', 'Read'], servers: {}, newServers: true },
+        });
+        expect(role.access).toEqual({ off: ['commands'], offTools: ['Read', 'FetchURL'], servers: {}, newServers: true });
+        expect(changes).toEqual([{ field: 'tools', after: 'off: commands\noff tools: Read, FetchURL\nnew servers: all' }]);
+        expect(await readFile(join(rolesDir, 'writer.md'), 'utf8')).toContain('offTools:\n    - Read\n    - FetchURL');
+      });
+
+      it('stores a group when all its tools are off, so that no edits and no commands still change nothing', async () => {
+        const role = await write({ off: [], offTools: ['Write', 'Edit', 'Bash', 'WebSearch'], servers: {}, newServers: true });
+        expect(role.access).toEqual({ off: ['edit', 'commands'], offTools: ['WebSearch'], servers: {}, newServers: true });
+        expect((await write({ off: ['edit'], offTools: ['Edit'], servers: {}, newServers: true })).access).toEqual({
+          off: ['edit'], servers: {}, newServers: true,
+        });
+      });
+
+      it('keeps a name it does not know, and drops the tools a sub-session cannot work without', async () => {
+        await writeFile(join(rolesDir, 'writer.md'), '---\naccess: {offTools: [" Teleport ", WrapUp, TaskStop, Skill], newServers: true}\n---\nWrite.');
+        const role = await store.readRole(projectId, 'writer');
+        expect(role?.access).toEqual({ off: [], offTools: ['Skill', 'Teleport'], servers: {}, newServers: true });
+        expect(role).not.toHaveProperty('accessUnreadable');
+      });
+
+      it.each(['access: {offTools: Bash}', 'access: {offTools: [Bash, 3]}', 'access: {offTools: [""]}'])(
+        'allows nothing when the tools cannot be read: %s',
+        async (yaml) => {
+          await writeFile(join(rolesDir, 'writer.md'), `---\n${yaml}\n---\nWrite.`);
+          const role = await store.readRole(projectId, 'writer');
+          expect(role).toMatchObject({ accessUnreadable: true });
+          expect(role?.access?.off).toHaveLength(6);
+          expect(role?.access?.offTools).toEqual(['Skill', 'AskUserQuestion', 'NotifyUser', 'CronCreate', 'CronList', 'CronDelete']);
+        },
+      );
+
+      it('can be changed by name; allowing one tool of a group that is off leaves the others off', async () => {
+        expect(await change({ off: ['websearch'] })).toEqual({ off: [], offTools: ['WebSearch'], servers: {}, newServers: true });
+        expect(await change({ off: ['edit', 'Bash'] })).toEqual({ off: ['edit', 'commands'], offTools: ['WebSearch'], servers: {}, newServers: true });
+        expect(await change({ allow: ['Write', 'WebSearch'] })).toEqual({ off: ['commands'], offTools: ['Edit'], servers: {}, newServers: true });
+        expect(await change({ allow: ['edit'] })).toEqual({ off: ['commands'], servers: {}, newServers: true });
+        expect(await change({ off: ['read'], allow: ['Grep'] })).toEqual({
+          off: ['commands'], offTools: ['Read', 'Glob', 'ReadMediaFile'], servers: {}, newServers: true,
+        });
+        await expect(change({ off: ['Write'], allow: ['edit'] })).rejects.toMatchObject({ code: ErrorCodes.REQUEST_INVALID });
+        await expect(change({ off: ['Bsh'] })).rejects.toThrow('"Bsh" is neither a group nor a tool that a role can turn off.');
+        await expect(change({ off: ['WrapUp'] })).rejects.toThrow('WrapUp cannot be turned off');
+      });
+    });
   });
 
   it('skips a broken role file instead of failing the list', async () => {

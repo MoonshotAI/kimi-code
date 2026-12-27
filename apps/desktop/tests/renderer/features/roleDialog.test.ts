@@ -294,7 +294,7 @@ describe('role dialog', () => {
     button('Cancel').click();
     expect(events).toEqual([['close']]);
     await part('tools');
-    document.querySelector<HTMLElement>('[data-group="web"]')!.click();
+    document.querySelector<HTMLElement>('[data-role-tool="WebSearch"]')!.click();
     await nextTick();
     button('Cancel').click();
     await vi.waitFor(() => expect(current.value?.title).toBe('Discard your changes?'));
@@ -324,30 +324,37 @@ describe('role row', () => {
 describe('a role whose choice of tools cannot be read', () => {
   const broken = roleWith({
     models: [{ model: 'flash' }],
-    access: { off: ['read', 'edit', 'commands', 'browser', 'web', 'helpers'], servers: {}, newServers: false },
+    access: {
+      off: ['read', 'edit', 'commands', 'browser', 'web', 'helpers'],
+      offTools: ['Skill', 'AskUserQuestion', 'NotifyUser', 'CronCreate', 'CronList', 'CronDelete'],
+      servers: {},
+      newServers: false,
+    },
     accessUnreadable: true,
   });
   const allOff = broken.access;
 
   it('has a warning mark in its row, with the reason on hover and for a screen reader', () => {
     const host = mount(RoleRow, () => ({ role: broken }));
-    const reason = 'The tools in this role’s file can’t be read, so its sub-sessions can’t use any.';
+    const reason = 'The tools in this template’s file can’t be read, so its sub-sessions can’t use any.';
     expect(host.querySelector('.role-problem')!.getAttribute('data-hint')).toBe(reason);
     expect(host.querySelector('.dt-main')!.getAttribute('aria-label')).toBe(`Reviewer, flash, ${reason}`);
     expect(mount(RoleRow, () => ({ role: roleWith({}) })).querySelector('.role-problem')).toBeNull();
   });
 
-  it('warns in Tools, shows every group off, and saves what is chosen there', async () => {
+  it('warns in Tools, shows every tool off, and saves what is chosen there', async () => {
     const { button, dialog, part, saved } = mountDialog(broken, { loadServers: async () => [] });
     await part('tools');
     expect(words(dialog.querySelector('.unreadable'))).toContain('Choose them here and save to repair it.');
-    expect(dialog.textContent).not.toContain('This role is read-only.');
-    const switches = [...dialog.querySelectorAll<HTMLElement>('[data-group]')];
-    expect(switches.map((item) => item.getAttribute('aria-checked'))).toEqual(Array(6).fill('false'));
+    expect(dialog.textContent).not.toContain('This template is read-only.');
+    const switches = [...dialog.querySelectorAll<HTMLElement>('[data-role-tool]')];
+    expect(switches.map((item) => item.getAttribute('aria-checked'))).toEqual(Array(16).fill('false'));
     switches[0]!.click();
     await nextTick();
     button('Save').click();
-    expect(saved()).toEqual({ access: { ...allOff, off: ['edit', 'commands', 'browser', 'web', 'helpers'] } });
+    expect(saved()).toEqual({
+      access: { ...allOff, off: ['edit', 'commands', 'browser', 'web', 'helpers'], offTools: ['Grep', 'Glob', 'ReadMediaFile', ...allOff!.offTools!] },
+    });
   });
 
   it('repairs the file also when everything stays off, but not when only another part was changed', async () => {
@@ -617,7 +624,7 @@ describe('tools of a role', () => {
     await nextTick();
     await nextTick();
   };
-  const group = (id: string) => document.querySelector<HTMLElement>(`[data-group="${id}"]`)!;
+  const tool = (name: string) => document.querySelector<HTMLElement>(`[data-role-tool="${name}"]`)!;
   const newServers = () => document.querySelector<HTMLElement>('[data-new-servers]')!;
   const toggle = async (element: HTMLElement) => {
     element.click();
@@ -630,18 +637,32 @@ describe('tools of a role', () => {
     return dialog;
   };
 
-  it('has a switch for each group and says when the role only reads', async () => {
+  it('has a switch for each built-in tool, all on, and says when the template only reads', async () => {
     const { button, dialog, saved } = await open(roleWith({}));
     expect(newServers().getAttribute('aria-checked')).toBe('true');
-    expect([...dialog.querySelectorAll('[data-group]')].map((item) => item.getAttribute('aria-label'))).toEqual([
-      'Read files', 'Edit files', 'Run commands', 'Use the browser', 'Search the web', 'Start helper agents',
+    const switches = [...dialog.querySelectorAll<HTMLElement>('[data-role-tool]')];
+    expect(switches.map((item) => item.dataset.roleTool)).toEqual([
+      'Read', 'Grep', 'Glob', 'ReadMediaFile', 'Write', 'Edit', 'Bash', 'mcp__desktop_browser__run', 'WebSearch', 'FetchURL',
+      'Agent', 'Skill', 'AskUserQuestion', 'CronCreate', 'CronList', 'CronDelete',
     ]);
-    await toggle(group('edit'));
+    expect(switches.every((item) => item.getAttribute('aria-checked') === 'true')).toBe(true);
+    expect(tool('WebSearch').getAttribute('aria-label')).toBe('Search the web');
+    await toggle(tool('Write'));
     expect(dialog.textContent).toContain('Commands can still change files.');
-    await toggle(group('commands'));
-    expect(dialog.textContent).toContain('This role is read-only. It can still write to Memory');
+    await toggle(tool('Edit'));
+    await toggle(tool('Bash'));
+    expect(dialog.textContent).toContain('This template is read-only. It can still write to Memory');
     button('Save').click();
     expect(saved()).toEqual({ access: { off: ['edit', 'commands'], servers: {}, newServers: true } });
+  });
+
+  it('shows a template saved with a group off as all the tools of that group off, and turns one back on alone', async () => {
+    const { button, saved } = await open(roleWith({ access: { off: ['edit'], servers: {}, newServers: true } }));
+    expect(['Write', 'Edit', 'Bash'].map((name) => tool(name).getAttribute('aria-checked'))).toEqual(['false', 'false', 'true']);
+    await toggle(tool('Edit'));
+    await toggle(tool('WebSearch'));
+    button('Save').click();
+    expect(saved()).toEqual({ access: { off: [], offTools: ['Write', 'WebSearch'], servers: {}, newServers: true } });
   });
 
   it('turns new servers off with the first limit and keeps the other servers allowed', async () => {
@@ -709,7 +730,8 @@ describe('tools of a role', () => {
 
   it('allows everything again as the full shape', async () => {
     const { button, saved } = await open(roleWith({ access: { off: ['web'], servers: { github: 'none' }, newServers: true } }));
-    await toggle(group('web'));
+    await toggle(tool('WebSearch'));
+    await toggle(tool('FetchURL'));
     await choose('github', 'All');
     button('Save').click();
     expect(saved()).toEqual({ access: { off: [], servers: {}, newServers: true } });
@@ -719,14 +741,14 @@ describe('tools of a role', () => {
     const { button, type, part, saved } = mountDialog(undefined, { loadServers });
     await type('Name', 'Reader');
     await part('tools');
-    await toggle(group('helpers'));
+    await toggle(tool('Agent'));
     button('Save').click();
     expect(saved()).toMatchObject({ name: 'Reader', models: [], access: { off: ['helpers'], servers: {}, newServers: true } });
   });
 
   it('notes that the file of the role limits tools too', async () => {
     const { dialog } = await open(roleWith({ disallowedTools: ['Write'] }));
-    expect(dialog.textContent).toContain('The file of this role limits its tools too.');
+    expect(dialog.textContent).toContain('The file of this template limits its tools too.');
   });
 
   it('offers to load the servers again, and says when there are none', async () => {
