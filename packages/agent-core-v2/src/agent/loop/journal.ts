@@ -8,7 +8,6 @@ import type { IWireService } from '#/wire/wire';
 import type { WireRecord } from '#/wire/record';
 import { dehydrateLoopJournalRecord } from '#/wire/dehydrate';
 import type { IEventDispatcher } from '#/state/eventDispatcher';
-import type { IEventBus } from '#/app/event/eventBus';
 import type { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import {
   isTurnStartingBlocked,
@@ -23,7 +22,6 @@ import type { AssistantMessage, Message, ToolDescription, UserMessage } from '@m
 import { toPublicUsage } from '@moonshot-ai/core/llm/usage';
 import type { LlmTiming } from '@moonshot-ai/core/llm/response';
 
-import { CoreLoopEvent } from './coreLoopEvent';
 import { contextFromHistoryEntry } from '#/wire/v1x/messageCodec';
 import type { TurnResult } from './loop';
 import { ToolsSettled, TurnCancel, TurnEnded, turnInterruptReason, TurnPrompt, type TurnReplyModel } from './turnOps';
@@ -34,7 +32,6 @@ import type {
 } from '@moonshot-ai/core/loop/index';
 
 export interface LoopJournalCommitOptions {
-  readonly events: IEventBus;
   readonly attribution: ISessionRequestAttributionService;
 }
 
@@ -109,8 +106,6 @@ export class LoopJournal implements IDisposable {
   private readonly notify: UserMessage[] = [];
   private readonly steps = new Map<string, StepJournal>();
   private readonly toolCallUuids = new Map<string, string>();
-  private readonly turnEndedEvents = new Map<number, Extract<LoopEmitted, { type: 'turn.ended' }>>();
-  private readonly commitSubscription: IDisposable | undefined;
   private turn: PendingTurn | undefined;
   private requestingStep: { readonly turnId: number; readonly step: number } | undefined;
   private settledToolsJson: string | undefined;
@@ -121,18 +116,9 @@ export class LoopJournal implements IDisposable {
     private readonly dispatcher?: IEventDispatcher,
     private readonly commit?: LoopJournalCommitOptions,
   ) {
-    if (dispatcher === undefined || commit === undefined) return;
-    this.commitSubscription = dispatcher.onDidCommit(TurnEnded, (committed) => {
-      const event = this.turnEndedEvents.get(committed.turnId);
-      if (event === undefined) return;
-      this.turnEndedEvents.delete(committed.turnId);
-      commit.events.publish(new CoreLoopEvent({ agentId: this.agentId, event, committed }));
-    });
   }
 
   dispose(): void {
-    this.commitSubscription?.dispose();
-    this.turnEndedEvents.clear();
   }
 
   commitTurnEnded({ event, result, durationMs, requestId, replyModel }: TurnEndedCommit): Promise<void> {
@@ -145,10 +131,7 @@ export class LoopJournal implements IDisposable {
       return Promise.resolve();
     }
     const modelSteps = this.commit?.attribution.finishModelSteps(this.agentId, event.turnId);
-    this.turnEndedEvents.set(event.turnId, event);
-    let dispatched: Promise<void>;
-    try {
-      dispatched = dispatcher.dispatch(new TurnEnded({
+    const dispatched = dispatcher.dispatch(new TurnEnded({
         agentId: this.agentId,
         turnId: event.turnId,
         reason: result.type,
@@ -160,15 +143,8 @@ export class LoopJournal implements IDisposable {
         replyModel: modelSteps !== undefined && replyModel?.requestId === requestId ? replyModel?.model : undefined,
         modelSteps,
         continuation: event.continuation,
-        ...(promptIds === undefined ? {} : { promptIds }),
-      }));
-    } catch (error) {
-      this.turnEndedEvents.delete(event.turnId);
-      throw error;
-    }
-    void dispatched.catch(() => {
-      this.turnEndedEvents.delete(event.turnId);
-    });
+      ...(promptIds === undefined ? {} : { promptIds }),
+    }));
     return dispatched;
   }
 

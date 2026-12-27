@@ -7,7 +7,7 @@ import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolExecutorService, type AgentToolDecisionContext } from '#/agent/toolExecutor/toolExecutor';
 import { toolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
-import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
+import { onCoreTurnLifecycle } from '#/agent/loop/agentLoopEvent';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { isHostFsNotFound } from '#/os/interface/hostFsErrors';

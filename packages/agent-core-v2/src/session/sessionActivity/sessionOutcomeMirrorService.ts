@@ -1,7 +1,7 @@
 import { Disposable, DisposableStore } from '#/_base/di/lifecycle';
 import { isUserCancellation } from '#/_base/utils/abort';
 import { IEventBus } from '#/app/event/eventBus';
-import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
+import { onCoreTurnLifecycle } from '#/agent/loop/agentLoopEvent';
 import { turnKey } from '#/agent/loop/turnOps';
 import { ContextUndone } from '#/agent/undo/undoService';
 import { IAgentStateService } from '#/agent/state/agentState';

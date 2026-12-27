@@ -8,7 +8,7 @@ import { userCancellationReason } from '#/_base/utils/abort';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IAgentTodoService } from '#/features/todo/todoService';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
-import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
+import { onCoreTurnLifecycle } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService, type LoopNotifyHandle } from '#/agent/loop/loop';
 import { ToolsSettled, TurnEnded } from '#/agent/loop/turnOps';
 import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';

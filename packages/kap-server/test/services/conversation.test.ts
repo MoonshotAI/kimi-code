@@ -1,5 +1,5 @@
 import {
-  CoreLoopEvent,
+  AgentLoopEvent,
   IAgentBlobService,
   IAgentLoopService,
   IEventBus,
@@ -1215,7 +1215,7 @@ const userPrompt = (id: string, text: string): ContextAppendMessage =>
 const loopEvent = (event: LoopRecordedEvent): ContextAppendLoopEvent => new ContextAppendLoopEvent({ agentId: 'main', event });
 
 const emitCore = (h: FeedHarness, event: LoopEmitted): void => {
-  h.bus.publish(new CoreLoopEvent({ agentId: 'main', event }), h.agentContext);
+  h.bus.publish(new AgentLoopEvent({ agentId: 'main', event }), h.agentContext);
 };
 
 const streamPart = (

@@ -28,7 +28,7 @@ import { InMemoryStorageService } from '#/persistence/backends/memory/inMemorySt
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { createAssistantMessage } from '@moonshot-ai/core/llm/message';
-import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { ToolsUpdateStore } from '#/features/todo/todoOps';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import type { Event2Class } from '#/app/event/event2';
@@ -184,7 +184,7 @@ describe('v1 wire vocabulary', () => {
   it('keeps core loop retry and step-ended events live-only and replays safely', async () => {
     await dispatcher.restore();
     await dispatcher.dispatch(
-      new CoreLoopEvent({
+      new AgentLoopEvent({
         agentId: 'test-agent',
         event: {
           type: 'llm.retry',
@@ -207,7 +207,7 @@ describe('v1 wire vocabulary', () => {
       }),
     );
     await dispatcher.dispatch(
-      new CoreLoopEvent({
+      new AgentLoopEvent({
         agentId: 'test-agent',
         event: {
           type: 'step.ended',

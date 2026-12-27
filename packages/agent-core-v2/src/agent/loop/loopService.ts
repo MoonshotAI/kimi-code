@@ -140,7 +140,7 @@ import {
   type TurnStartingEvent,
 } from '@moonshot-ai/core/loop/index';
 import { createLoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
-import { CoreLoopEvent } from './coreLoopEvent';
+import { AgentLoopEvent } from './agentLoopEvent';
 import { decode1xRecords, decodeLoopState1x, type Decoded1x, type DecodedLoopState1x } from '#/wire/v1x/decode1x';
 import { LoopJournal } from './journal';
 import { AgentPromptProjection } from './promptProjection';
@@ -254,7 +254,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       if (REQUEST_CONFIG_SECTIONS.has(domain)) this.syncRequester();
     }));
     this._register(this.providerCatalog.onChanged(() => this.syncRequester()));
-    this.journal = new LoopJournal(wire, scopeContext.agentId, dispatcher, { events: eventBus, attribution });
+    this.journal = new LoopJournal(wire, scopeContext.agentId, dispatcher, { attribution });
     this._register(this.journal);
     const restored = this.restoreWire();
     this.prompts = new AgentPromptProjection(
@@ -271,6 +271,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       logger,
       prompts: this.prompts,
       recordStreamPart: (turnId, step, block) => this.journal.recordStreamPart(turnId, step, block),
+      noteReplyModel: (turnId, replyModel) => attribution.noteReplyModel(this.scopeContext.agentId, turnId, replyModel),
     });
     this.loopHooks.addLoopHook(createMaxStepsHook(
       () => this.config.get<LoopControl>(LOOP_CONTROL_SECTION)?.maxStepsPerTurn,
@@ -355,9 +356,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     loop.policy.addResolver(createSubagentRestrictionResolver());
     this.startupGate = loop.acquireGate();
     loop.subscribe((event) => {
-      if (event.type !== 'turn.ended' || !this.turns.commitsTurnEnded(event)) {
-        this.publishCoreEvent(event);
-      }
+      this.publishLoopEvent(event);
       this.notifications.project(event);
       this.turns.project(event, loop);
       this.projectTaskEvent(event);
@@ -927,9 +926,9 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return closing;
   }
 
-  private publishCoreEvent(enriched: LoopEmitted): void {
+  private publishLoopEvent(enriched: LoopEmitted): void {
     if (!this.sessionBus.isAgentActive(this.scopeContext.agentContext)) return;
-    this.eventBus.publish(new CoreLoopEvent({ agentId: this.scopeContext.agentId, event: enriched }));
+    this.eventBus.publish(new AgentLoopEvent({ agentId: this.scopeContext.agentId, event: enriched }));
   }
 
   submit(input: UserMessage): LoopSubmitResult {

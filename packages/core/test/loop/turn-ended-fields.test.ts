@@ -401,3 +401,91 @@ describe('loop turn.ended.requestId', () => {
     }
   });
 });
+
+describe('loop turn.ended abort and continuation convergence', () => {
+  it('emits an aborted outcome and clears requestId when aborted inside a turn.ending hook', async () => {
+    const entered = deferred();
+    const release = deferred();
+    const reason = new Error('user stop');
+    const loop = createLoop({
+      requester: fullRequester(() => done('reply', { requestId: 'req-ending' })),
+      executor: new ToolExecutor([]),
+      hook: {
+        'turn.ending': async () => {
+          entered.resolve();
+          await release.promise;
+        },
+      },
+    });
+    const events = recordEvents(loop);
+    try {
+      loop.start();
+      const running = loop.runTurn(createUserMessage('hi'));
+      await entered.promise;
+      loop.abort(reason);
+      release.resolve();
+      await expect(running).resolves.toEqual({ type: 'aborted', reason });
+      expect(turnEnded(events)).toMatchObject({
+        outcome: { type: 'aborted', reason },
+        requestId: undefined,
+      });
+    } finally {
+      release.resolve();
+      await loop.close();
+    }
+  });
+
+  it('reports continuation: turn when an announced turn is continued after abort with uncommitted pending input', async () => {
+    const entered = deferred();
+    const release = deferred();
+    const loop = createLoop({
+      requester: fullRequester(() => done('next')),
+      executor: new ToolExecutor([]),
+      hook: {
+        'message.appending': async (event) => {
+          if (event.item.message.role !== 'user' || event.item.message.attributes?.promptId !== 'task-1') return;
+          entered.resolve();
+          await release.promise;
+        },
+      },
+    });
+    const events = recordEvents(loop);
+    try {
+      loop.start();
+      loop.notify(createUserMessage('deferred task', { promptId: 'task-1', origin: { kind: 'task' } }));
+      await entered.promise;
+      expect(loop.state.inbox.notify).toHaveLength(0);
+      loop.abort('system abort', { continue: true });
+      release.resolve();
+      await loop.waitForIdle();
+      expect(turnEnded(events, 0)).toMatchObject({
+        outcome: { type: 'aborted', reason: 'system abort' },
+        continuation: 'turn',
+      });
+      expect(turnEnded(events, 1)).toMatchObject({ outcome: { type: 'done' } });
+    } finally {
+      release.resolve();
+      await loop.close();
+    }
+  });
+
+  it('does not report continuation: turn when turn.ending only appends reminders', async () => {
+    const loop = createLoop({
+      requester: fullRequester(() => done('first')),
+      executor: new ToolExecutor([]),
+      hook: {
+        'turn.ending': (event) => {
+          event.append(createUserMessage('reminder only'));
+        },
+      },
+    });
+    const events = recordEvents(loop);
+    try {
+      loop.start();
+      await loop.runTurn(createUserMessage('hi'));
+      expect(turnEnded(events, 0).continuation).toBe('none');
+    } finally {
+      await loop.close();
+    }
+  });
+});

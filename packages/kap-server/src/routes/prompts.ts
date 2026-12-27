@@ -12,7 +12,7 @@ import {
   IAgentToolPolicyService,
   IAgentSkillService,
   IAgentSwarmService,
-  CoreLoopEvent,
+  AgentLoopEvent,
   IEventBus,
   IEventService,
   IFileService,
@@ -698,7 +698,7 @@ export function waitForLegacyPromptStatus(
     };
 
     const subscription = events.subscribe((event) => {
-      if (event instanceof CoreLoopEvent) {
+      if (event instanceof AgentLoopEvent) {
         onCoreEvent(event.event);
         return;
       }
@@ -1030,7 +1030,7 @@ export function watchPromptSettlements(events: IEventBus): {
     release();
   };
   const subscription = events.subscribe((event) => {
-    if (event instanceof CoreLoopEvent) {
+    if (event instanceof AgentLoopEvent) {
       onCoreEvent(event.event);
       return;
     }

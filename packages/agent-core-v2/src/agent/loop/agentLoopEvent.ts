@@ -9,27 +9,25 @@ import { AgentEvent2 } from '#/app/event/event2';
 import type { IEventBus } from '#/app/event/eventBus';
 
 import { turnPromptText } from './turnEvents';
-import type { TurnEndedPayload } from './turnOps';
 
-export interface CoreLoopEventPayload {
+export interface AgentLoopEventPayload {
   readonly agentId: string;
   readonly event: LoopEmitted;
-  readonly committed?: TurnEndedPayload;
 }
 
-export class CoreLoopEvent extends AgentEvent2<CoreLoopEventPayload> {
-  static override readonly type = 'core.loop.event';
+export class AgentLoopEvent extends AgentEvent2<AgentLoopEventPayload> {
+  static override readonly type = 'agent.loop.event';
   static override readonly durable = false;
   static override readonly observable = true;
 }
-export interface CoreLoopEvent extends CoreLoopEventPayload {}
+export interface AgentLoopEvent extends AgentLoopEventPayload {}
 
-export function onCoreLoopEvent<T extends LoopEmitted['type']>(
+export function onLoopEvent<T extends LoopEmitted['type']>(
   bus: IEventBus,
   type: T,
-  handler: (event: Extract<LoopEmitted, { type: T }>, envelope: CoreLoopEvent) => void,
+  handler: (event: Extract<LoopEmitted, { type: T }>, envelope: AgentLoopEvent) => void,
 ): IDisposable {
-  return bus.subscribe(CoreLoopEvent, (envelope) => {
+  return bus.subscribe(AgentLoopEvent, (envelope) => {
     if (envelope.event.type !== type) return;
     handler(envelope.event as Extract<LoopEmitted, { type: T }>, envelope);
   });
@@ -45,12 +43,12 @@ export interface CoreTurnStart {
 export interface CoreTurnLifecycleHandlers {
   readonly onStarted?: (
     turnId: number,
-    envelope: CoreLoopEvent,
+    envelope: AgentLoopEvent,
     started: CoreTurnStart,
   ) => void;
   readonly onEnded?: (
     event: Extract<LoopEmitted, { type: 'turn.ended' }>,
-    envelope: CoreLoopEvent,
+    envelope: AgentLoopEvent,
   ) => void;
 }
 
@@ -77,7 +75,7 @@ export function onCoreTurnLifecycle(
   handlers: CoreTurnLifecycleHandlers,
 ): IDisposable {
   const openTurns = new Map<string, OpenTurn>();
-  return bus.subscribe(CoreLoopEvent, (envelope) => {
+  return bus.subscribe(AgentLoopEvent, (envelope) => {
     const { agentId, event } = envelope;
     if (event.type === 'turn.started' || event.type === 'turn.resumed') {
       const open = openTurnFromEnvelope(event);

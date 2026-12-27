@@ -3,7 +3,7 @@ import type { IDisposable } from '@moonshot-ai/agent-core-v2/_base/di/lifecycle'
 import { Service } from '@moonshot-ai/agent-core-v2/_base/di/service';
 import { Emitter } from '@moonshot-ai/agent-core-v2/_base/event';
 import { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
-import { onCoreTurnLifecycle } from '@moonshot-ai/agent-core-v2/agent/loop/coreLoopEvent';
+import { onCoreTurnLifecycle } from '@moonshot-ai/agent-core-v2/agent/loop/agentLoopEvent';
 import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/agent/media/sessionMediaStore';
 import { IImageLimitsService } from '@moonshot-ai/agent-core-v2/agent/media/imageLimits';
 import { mcpResultToToolResultData, mcpResultToToolReturn } from '@moonshot-ai/agent-core-v2/features/mcp/agent/output';

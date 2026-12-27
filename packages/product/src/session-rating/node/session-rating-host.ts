@@ -248,8 +248,8 @@ export class SessionRatingHost implements IDisposable {
               if (isSurveyTurnOrigin(started.origin) === true) userTurnsObserved += 1;
               mount.observe({ kind: 'turn-started', origin: started.origin });
             },
-            onEnded: (event, envelope) => {
-              mount.observe({ kind: 'turn-ended', requestId: envelope.committed?.requestId ?? event.requestId });
+            onEnded: (event) => {
+              mount.observe({ kind: 'turn-ended', requestId: event.outcome.type === 'aborted' ? undefined : event.requestId });
             },
           },
         ),

@@ -1,5 +1,5 @@
 import {
-  CoreLoopEvent,
+  AgentLoopEvent,
   IAgentLifecycleService,
   IAgentLoopService,
   IEventBus,
@@ -70,7 +70,7 @@ export function watchSessionStopPoint(
         work.settle(event.promptId);
         check();
       }),
-      bus.subscribe(CoreLoopEvent, (envelope) => {
+      bus.subscribe(AgentLoopEvent, (envelope) => {
         work.project(envelope.event);
         check();
       }),

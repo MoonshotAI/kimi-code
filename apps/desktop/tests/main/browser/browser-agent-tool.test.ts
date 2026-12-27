@@ -25,7 +25,7 @@ import type { AgentCoreTool } from '@moonshot-ai/agent-core-v2/agent/toolExecuto
 import { failedToolReturn } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolPrepared';
 import { removeDirectory, startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures';
 import { ISessionEventBus } from '@moonshot-ai/agent-core-v2/app/event/eventBus';
-import { CoreLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/coreLoopEvent';
+import { AgentLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/agentLoopEvent';
 import { createDesktopBrowserHost } from '../../../src/main/browser/browser-host';
 import { HOST_BROWSER_REMINDER_VARIANT } from '../../../src/engine/browser/browser-agent-service';
 import { HostBrowserFeature } from '../../../src/engine/browser/browser-feature';
@@ -642,11 +642,11 @@ it('passes trusted subagent runs through dynamic and direct tools without weaken
     const revoked = vi.fn();
     harness.access.runs.onDidRevoke(revoked);
     worker.agent.accessor.get(IEventBus).publish(
-      new CoreLoopEvent({ agentId: 'worker', event: { type: 'step.started', turnId: 7, step: 1, stepId: 'step-7' } }),
+      new AgentLoopEvent({ agentId: 'worker', event: { type: 'step.started', turnId: 7, step: 1, stepId: 'step-7' } }),
       workerContext,
     );
     worker.agent.accessor.get(IEventBus).publish(
-      new CoreLoopEvent({ agentId: 'worker', event: { type: 'turn.ended', turnId: 7, promptIds: [], outcome: { type: 'done' } } }),
+      new AgentLoopEvent({ agentId: 'worker', event: { type: 'turn.ended', turnId: 7, promptIds: [], outcome: { type: 'done' } } }),
       workerContext,
     );
     expect(revoked).toHaveBeenCalledWith(session.id, { agentId: 'worker', generation: workerContext.generation, turnId: 7 });
@@ -728,13 +728,13 @@ it('hands back main browser control when the main agent starts a new turn, not w
     expect(browserControlOwnership.isBlocked(session.id)).toBe(true);
 
     worker.accessor.get(IEventBus).publish(
-      new CoreLoopEvent({ agentId: 'worker', event: { type: 'step.started', turnId: 2, step: 1, stepId: 'worker-step-2' } }),
+      new AgentLoopEvent({ agentId: 'worker', event: { type: 'step.started', turnId: 2, step: 1, stepId: 'worker-step-2' } }),
       workerContext,
     );
     expect(browserControlOwnership.isBlocked(session.id)).toBe(true);
 
     main.accessor.get(IEventBus).publish(
-      new CoreLoopEvent({ agentId: 'main', event: { type: 'step.started', turnId: 2, step: 1, stepId: 'main-step-2' } }),
+      new AgentLoopEvent({ agentId: 'main', event: { type: 'step.started', turnId: 2, step: 1, stepId: 'main-step-2' } }),
       mainContext,
     );
     expect(browserControlOwnership.isBlocked(session.id)).toBe(false);
@@ -863,10 +863,10 @@ it('binds main browser calls to the live engine turn, including turn zero, and r
     const events = main.accessor.get(IEventBus);
     const context = session.accessor.get(IAgentLifecycleService).get('main')!;
     const start = (turnId: number) => events.publish(
-      new CoreLoopEvent({ agentId: 'main', event: { type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` } }), context,
+      new AgentLoopEvent({ agentId: 'main', event: { type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` } }), context,
     );
     const end = (turnId: number) => events.publish(
-      new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId, promptIds: [], outcome: { type: 'done' } } }), context,
+      new AgentLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId, promptIds: [], outcome: { type: 'done' } } }), context,
     );
     const latest = () => vi.mocked(runBrowserAutomation).mock.calls.at(-1)!;
     start(0);

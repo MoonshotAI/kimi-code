@@ -3,7 +3,7 @@ import type { IEventBus } from '#/app/event/eventBus';
 import type { IDisposable } from '#/_base/di/lifecycle';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import type { AgentLLMRequestSource } from '#/features/usage/agent/usage';
-import { onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { TurnEnded, TurnPrompt } from '#/agent/loop/turnOps';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import type { LlmResolver } from '@moonshot-ai/core/llm/policy/resolver';
@@ -168,7 +168,7 @@ export class RequestMetadataTracker implements IDisposable {
     private readonly sessionMode: SessionMode,
     private readonly attribution?: ISessionRequestAttributionService,
   ) {
-    this.subscription = onCoreLoopEvent(bus, 'step.ended', (event) => {
+    this.subscription = onLoopEvent(bus, 'step.ended', (event) => {
       this.onStepEnded(event);
     });
     const participant = {

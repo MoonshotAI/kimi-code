@@ -1092,7 +1092,7 @@ export function defineKlientConformance(
         }
 
         expect(errors).toEqual([]);
-        expect(seen.some((event) => event['type'] === 'core.loop.event')).toBe(false);
+        expect(seen.some((event) => event['type'] === 'agent.loop.event')).toBe(false);
         expect(seen.every((event) => !('agentId' in event))).toBe(true);
         expect(seen[0]).toEqual({
           type: 'turn.started',

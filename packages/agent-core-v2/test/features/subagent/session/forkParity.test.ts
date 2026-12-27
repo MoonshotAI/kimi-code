@@ -13,7 +13,7 @@ import { Event } from '#/_base/event';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { AgentLoopService } from '#/agent/loop/loopService';
-import { onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentTaskService } from '#/features/task/agent/task';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
@@ -129,7 +129,7 @@ describe('subagent task reminders and btw request parity', () => {
 
   function childWrote(text: string): Promise<void> {
     return new Promise((resolve) => {
-      const subscription = onCoreLoopEvent(ctx.get(ISessionEventBus), 'llm.delta.part', (event) => {
+      const subscription = onLoopEvent(ctx.get(ISessionEventBus), 'llm.delta.part', (event) => {
         if (event.part.type !== 'text' || !event.part.text.includes(text)) return;
         subscription.dispose();
         resolve();

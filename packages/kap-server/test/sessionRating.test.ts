@@ -21,7 +21,7 @@ import {
   type TelemetryAppenderRecord,
 } from '@moonshot-ai/agent-core-v2';
 import { ContextAppendMessage } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
-import { CoreLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/coreLoopEvent';
+import { AgentLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/agentLoopEvent';
 import { TurnEnded, TurnPrompt } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import {
   ToolCallStarted,
@@ -101,11 +101,11 @@ class RatingClient {
       content: [{ type: 'text' as const, text: 'Please rate.' }],
       attributes: { origin },
     };
-    bus.publish(new CoreLoopEvent({
+    bus.publish(new AgentLoopEvent({
       agentId: MAIN_AGENT_ID,
       event: { type: 'turn.started', promptIds: [], turnId, trigger: 'normal', message },
     }));
-    bus.publish(new CoreLoopEvent({
+    bus.publish(new AgentLoopEvent({
       agentId: MAIN_AGENT_ID,
       event: { type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` },
     }));
@@ -114,10 +114,9 @@ class RatingClient {
       agentId: MAIN_AGENT_ID, turnId, reason: 'completed', requestId: 'trace-1',
     });
     await dispatcher.dispatch(ended);
-    bus.publish(new CoreLoopEvent({
+    bus.publish(new AgentLoopEvent({
       agentId: MAIN_AGENT_ID,
       event: { type: 'turn.ended', promptIds: [], turnId, outcome: { type: 'done' }, requestId: 'trace-1' },
-      committed: ended,
     }));
   }
 

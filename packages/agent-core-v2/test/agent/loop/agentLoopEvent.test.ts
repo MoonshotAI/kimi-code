@@ -5,12 +5,12 @@ import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { userPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import {
-  CoreLoopEvent,
+  AgentLoopEvent,
   coreTurnStart,
-  onCoreLoopEvent,
+  onLoopEvent,
   onCoreTurnLifecycle,
   type CoreTurnStart,
-} from '#/agent/loop/coreLoopEvent';
+} from '#/agent/loop/agentLoopEvent';
 import {
   subscribeLegacyTurnEvents,
   type LegacyTurnEventProjectorOptions,
@@ -26,12 +26,12 @@ const STOP_HOOK_ORIGIN: PromptOrigin = { kind: 'system_trigger', name: 'stop_hoo
 const TOWER_WAKE_ORIGIN: PromptOrigin = { kind: 'injection', variant: 'tower_inbox' };
 const GOAL_CONTINUATION_ORIGIN: PromptOrigin = { kind: 'system_trigger', name: 'goal_continuation' };
 
-describe('CoreLoopEvent', () => {
+describe('AgentLoopEvent', () => {
   it('declares a non-durable observable agent-domain event', () => {
-    expect(CoreLoopEvent.type).toBe('core.loop.event');
-    expect(CoreLoopEvent.durable).toBe(false);
-    expect(CoreLoopEvent.observable).toBe(true);
-    expect(CoreLoopEvent.agentDomain).toBe(true);
+    expect(AgentLoopEvent.type).toBe('agent.loop.event');
+    expect(AgentLoopEvent.durable).toBe(false);
+    expect(AgentLoopEvent.observable).toBe(true);
+    expect(AgentLoopEvent.agentDomain).toBe(true);
   });
 
   it('subscribes by core event type with the narrowed payload and agent envelope until disposed', () => {
@@ -40,25 +40,25 @@ describe('CoreLoopEvent', () => {
     bus.activateAgent(agent);
     try {
       const seen: Array<{ stepId: string; agentId: string; type: string }> = [];
-      const subscription = onCoreLoopEvent(bus, 'step.started', (event, envelope) => {
+      const subscription = onLoopEvent(bus, 'step.started', (event, envelope) => {
         seen.push({ stepId: event.stepId, agentId: envelope.agentId, type: envelope.type });
       });
 
-      bus.publish(new CoreLoopEvent({
+      bus.publish(new AgentLoopEvent({
         agentId: 'main',
         event: { type: 'turn.started', promptIds: [], turnId: 0, trigger: 'normal' },
       }), agent);
-      bus.publish(new CoreLoopEvent({
+      bus.publish(new AgentLoopEvent({
         agentId: 'main',
         event: { type: 'step.started', turnId: 0, step: 1, stepId: 'step-a' },
       }), agent);
       subscription.dispose();
-      bus.publish(new CoreLoopEvent({
+      bus.publish(new AgentLoopEvent({
         agentId: 'main',
         event: { type: 'step.started', turnId: 0, step: 2, stepId: 'step-b' },
       }), agent);
 
-      expect(seen).toEqual([{ stepId: 'step-a', agentId: 'main', type: 'core.loop.event' }]);
+      expect(seen).toEqual([{ stepId: 'step-a', agentId: 'main', type: 'agent.loop.event' }]);
     } finally {
       bus.dispose();
     }
@@ -67,7 +67,7 @@ describe('CoreLoopEvent', () => {
 
 describe('onCoreTurnLifecycle', () => {
   function emit(bus: EventBusService, agent: AgentContext, event: LoopEmitted): void {
-    bus.publish(new CoreLoopEvent({ agentId: agent.agentId, event }), agent);
+    bus.publish(new AgentLoopEvent({ agentId: agent.agentId, event }), agent);
   }
 
   function setup(handlers: Parameters<typeof onCoreTurnLifecycle>[1] = {}) {
@@ -256,7 +256,7 @@ describe('onCoreTurnLifecycle prompt and origin resolution', () => {
       onStarted: (_turnId, _envelope, started) => starts.push(started),
     });
     const emit = (event: LoopEmitted) =>
-      bus.publish(new CoreLoopEvent({ agentId: 'main', event }), agent);
+      bus.publish(new AgentLoopEvent({ agentId: 'main', event }), agent);
     try {
       emit({
         type: 'turn.started', promptIds: [],
@@ -302,7 +302,7 @@ describe('onCoreTurnLifecycle prompt and origin resolution', () => {
       onStarted: (_turnId, _envelope, started) => starts.push(started),
     });
     const emit = (event: LoopEmitted) =>
-      bus.publish(new CoreLoopEvent({ agentId: 'main', event }), agent);
+      bus.publish(new AgentLoopEvent({ agentId: 'main', event }), agent);
     try {
       emit({
         type: 'turn.started', promptIds: [],
@@ -342,7 +342,7 @@ describe('onCoreTurnLifecycle prompt and origin resolution', () => {
       onStarted: (_turnId, _envelope, started) => starts.push(started),
     });
     const emit = (event: LoopEmitted) =>
-      bus.publish(new CoreLoopEvent({ agentId: 'main', event }), agent);
+      bus.publish(new AgentLoopEvent({ agentId: 'main', event }), agent);
     try {
       emit({ type: 'turn.started', promptIds: [], turnId: 2, trigger: 'continue', message });
       emit({ type: 'step.started', turnId: 2, step: 1, stepId: 's2' });
@@ -375,7 +375,7 @@ describe('onCoreTurnLifecycle prompt and origin resolution', () => {
       onStarted: (_turnId, _envelope, started) => starts.push(started),
     });
     const emit = (event: LoopEmitted) =>
-      bus.publish(new CoreLoopEvent({ agentId: 'main', event }), agent);
+      bus.publish(new AgentLoopEvent({ agentId: 'main', event }), agent);
     try {
       emit({
         type: 'turn.started', promptIds: [],
@@ -428,7 +428,7 @@ describe('subscribeLegacyTurnEvents', () => {
       onEvent: (event) => events.push(event),
     });
     const emit = (event: LoopEmitted, time = 100): void => {
-      bus.publish(new CoreLoopEvent({ agentId: 'main', event }, time), agent);
+      bus.publish(new AgentLoopEvent({ agentId: 'main', event }, time), agent);
     };
     return {
       bus,

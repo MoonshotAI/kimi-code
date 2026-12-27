@@ -6,9 +6,9 @@ import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import { abortable, abortError, createDeadlineAbortSignal, type DeadlineAbortSignal } from '#/_base/utils/abort';
 import { ContextClear, ContextUndo } from '#/agent/contextMemory/contextEvents';
-import { onCoreLoopEvent, type CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService, type LoopSnapshot } from '#/agent/loop/loop';
-import { turnKey } from '#/agent/loop/turnOps';
+import { TurnEnded, turnKey } from '#/agent/loop/turnOps';
 import { errorFromLlmMessage } from '#/features/providerCatalog/catalog/errors';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -144,17 +144,17 @@ export const sessionPromptPredictionService = Object.assign(
         return;
       }
       const subscriptions = new DisposableStore();
-      subscriptions.add(onCoreLoopEvent(bus, 'turn.started', (_event, envelope) => {
+      subscriptions.add(onLoopEvent(bus, 'turn.started', (_event, envelope) => {
         if (envelope.agentId !== MAIN_AGENT_ID) return;
         invalidate('activity_turn_started');
       }));
-      subscriptions.add(onCoreLoopEvent(bus, 'turn.resumed', (_event, envelope) => {
+      subscriptions.add(onLoopEvent(bus, 'turn.resumed', (_event, envelope) => {
         if (envelope.agentId !== MAIN_AGENT_ID) return;
         invalidate('activity_turn_started');
       }));
-      subscriptions.add(onCoreLoopEvent(bus, 'turn.ended', (_event, envelope) => {
-        if (envelope.agentId !== MAIN_AGENT_ID) return;
-        onTurnEnded(envelope);
+      subscriptions.add(bus.subscribe(TurnEnded, (ended) => {
+        if (ended.agentId !== MAIN_AGENT_ID) return;
+        onTurnEnded(ended);
       }));
       subscriptions.add(bus.subscribe(ContextUndo, () => invalidate('session')));
       subscriptions.add(bus.subscribe(ContextClear, () => invalidate('session')));
@@ -325,22 +325,20 @@ export const sessionPromptPredictionService = Object.assign(
       }
     }
 
-    function onTurnEnded(envelope: CoreLoopEvent): void {
-      const committed = envelope.committed;
-      if (committed === undefined) return;
+    function onTurnEnded(ended: TurnEnded): void {
       if (!isEnabled()) return;
       if (bootstrap.args.nonInteractive === true) return;
-      if (committed.reason !== 'completed' || committed.promptIds !== undefined) return;
-      if (committed.continuation === 'turn') return;
+      if (ended.reason !== 'completed' || ended.promptIds !== undefined) return;
+      if (ended.continuation === 'turn') return;
       const scope = resolveScope();
       if (scope === undefined || !idle(scope.loop.snapshot(), activity.state())) return;
 
       invalidate('new_turn');
       const controller = new AbortController();
       const created: PredictionSlot = {
-        turnId: committed.turnId,
+        turnId: ended.turnId,
         predictionId: randomUUID(),
-        endedAt: envelope.time,
+        endedAt: ended.time,
         startedAt: Date.now(),
         handle: scope.handle,
         controller,

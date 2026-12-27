@@ -91,6 +91,7 @@ export interface TurnProjectionOptions {
   readonly logger: ILogService;
   readonly prompts: AgentPromptProjection;
   readonly recordStreamPart: (turnId: number, step: number, block: number) => void;
+  readonly noteReplyModel?: (turnId: number, replyModel: { readonly requestId?: string; readonly model: TurnReplyModel } | undefined) => void;
 }
 
 export class AgentTurnProjection {
@@ -353,6 +354,7 @@ export class AgentTurnProjection {
         step.rawFinishReason = attributes?.finish?.rawFinishReason ?? step.rawFinishReason;
         const requestId = this.activeRequestId;
         turn.replyModel = attributes?.model === undefined ? undefined : { requestId, model: attributes.model };
+        this.options.noteReplyModel?.(turn.id, turn.replyModel);
         const toolCalls = step.entry.toolCalls;
         if (toolCalls.length > 0) {
           step.pendingToolIds = new Set(toolCalls.map((call) => call.id));
@@ -415,10 +417,6 @@ export class AgentTurnProjection {
     else this.options.prompts.gateRejected(event.turnId, blocked ? 'blocked' : 'failed', event.promptIds);
     if (!blocked) this.options.logger.warn('prompt gate failed', { error: outcome.cause });
     await turnEnded;
-  }
-
-  commitsTurnEnded(event: TurnEndedEvent): boolean {
-    return this.isActive(event.turnId) || isTurnStartingBlocked(event.outcome);
   }
 
   private activate(pending: PendingTurn, turnId: number): void {

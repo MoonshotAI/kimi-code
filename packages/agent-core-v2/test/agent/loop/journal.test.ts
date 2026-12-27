@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { TestInstantiationService } from '#/_base/di/test';
 
-import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { LoopJournal } from '#/agent/loop/journal';
 import { restore1x } from '../../wire/v1x/restore';
 import { dehydrateLoopJournalRecord } from '#/wire/dehydrate';
@@ -27,7 +27,7 @@ import { createAssistantMessage, createUserMessage, type ToolCall, type UserMess
 import type { ThinkingEffort } from '@moonshot-ai/core/llm/request';
 import type { LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
-import { TurnCancel } from '#/agent/loop/turnOps';
+import { TurnCancel, TurnEnded } from '#/agent/loop/turnOps';
 import { PromptCompleted } from '#/agent/prompt/promptEvents';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { AgentEventBusView, EventBusService } from '#/app/event/eventBusService';
@@ -783,7 +783,7 @@ describe('loop journal terminal records', () => {
       runtime: { historyRevision: () => 0 },
     });
 
-    const journal = new LoopJournal(memoryWire(records), 'main', undefined, { events: new EventBusService(), attribution });
+    const journal = new LoopJournal(memoryWire(records), 'main', undefined, { attribution });
     observer.noteModel(context('high', 1));
     observer.noteModel(context('off', 2));
     attribution.noteModel('main', 0, 4, { model: 'example-model', provider: 'openai', isKfc: false });
@@ -802,7 +802,7 @@ describe('loop journal terminal records', () => {
     expect(stepEnds.map((event) => event.thinkingEffort)).toEqual(['high', 'off', undefined, undefined]);
   });
 
-  it('commits TurnEnded through the dispatcher and publishes CoreLoopEvent after wire enqueue before drain and flush', async () => {
+  it('commits TurnEnded through the dispatcher and publishes AgentLoopEvent after wire enqueue before drain and flush', async () => {
     const persisted: WireRecord[] = [];
     const sessionBus = new EventBusService();
     const ix = new TestInstantiationService();
@@ -827,7 +827,7 @@ describe('loop journal terminal records', () => {
       const attribution = {
         finishModelSteps: vi.fn(() => modelSteps),
       } as unknown as ISessionRequestAttributionService;
-      const journal = new LoopJournal(wire, 'main', dispatcher, { events: bus, attribution });
+      const journal = new LoopJournal(wire, 'main', dispatcher, { attribution });
       const order: string[] = [];
       const enqueued: string[] = [];
       let flushes = 0;
@@ -840,13 +840,12 @@ describe('loop journal terminal records', () => {
       vi.spyOn(wire, 'flush').mockImplementation(async () => {
         flushes += 1;
       });
-      let corePublications = 0;
-      bus.subscribe(CoreLoopEvent, (envelope) => {
-        if (envelope.event.type !== 'turn.ended') return;
-        corePublications += 1;
+      let loopPublications = 0;
+      bus.subscribe(AgentLoopEvent, () => { loopPublications += 1; });
+      dispatcher.onDidCommit(TurnEnded, (committed) => {
         expect(enqueued).toEqual(['turn.prompt', 'turn.ended']);
         expect(flushes).toBe(0);
-        expect(envelope.committed).toMatchObject({
+        expect(committed).toMatchObject({
           turnId: 0,
           reason: 'completed',
           durationMs: 42,
@@ -856,7 +855,7 @@ describe('loop journal terminal records', () => {
           modelSteps,
           continuation: 'none',
         });
-        order.push(`core:turn.ended:${envelope.committed?.reason ?? 'missing'}`);
+        order.push(`committed:turn.ended:${committed.reason}`);
         void dispatcher.dispatch(new TurnCancel({ agentId: 'main', turnId: 0, target: 'active', reason: 'aborted' }));
       });
       bus.subscribe(PromptCompleted, () => order.push('v2:PromptCompleted'));
@@ -887,11 +886,11 @@ describe('loop journal terminal records', () => {
       journal.append(event);
       await wire.settled();
 
-      expect(corePublications).toBe(1);
+      expect(loopPublications).toBe(0);
       expect(order).toEqual([
         'wire:turn.prompt',
         'wire:turn.ended',
-        'core:turn.ended:completed',
+        'committed:turn.ended:completed',
         'wire:turn.cancel',
         'wire:prompt.completed',
         'v2:PromptCompleted',

@@ -8,7 +8,7 @@ import { agent, bash, batch, call, edit, finishWith, held, say, think, updateGoa
 import { afterEach, expect, it, vi } from 'vitest';
 
 import {
-  CoreLoopEvent, IAgentEnvironmentService, IAgentLifecycleService, IAgentLoopService, IAgentToolExecutorService, IConfigService, IEventBus, IFileService, IFileSystemStorageService, ISessionMetadata, subscribeLegacyTurnEvents,
+  AgentLoopEvent, ISessionRequestAttributionService, IAgentEnvironmentService, IAgentLifecycleService, IAgentLoopService, IAgentToolExecutorService, IConfigService, IEventBus, IFileService, IFileSystemStorageService, ISessionMetadata, subscribeLegacyTurnEvents,
   type ProjectedTurnEvent, type PromptOrigin,
 } from '#/index';
 import { FILE_MUTATION_NOTE } from '#/agent/tools/fileMutation';
@@ -38,7 +38,8 @@ const events = <T extends ProjectedTurnEvent['type']>(type: T, agentId = 'main')
 function follow(): void {
   told = [];
   const agents = session.get(IAgentLifecycleService);
-  const listen = (agentId: string) => subscribeLegacyTurnEvents(agents.handleOf(agentId)!.accessor.get(IEventBus), { agentId, onEvent: (event) => told.push(event) });
+  const attribution = session.get(ISessionRequestAttributionService);
+  const listen = (agentId: string) => subscribeLegacyTurnEvents(agents.handleOf(agentId)!.accessor.get(IEventBus), { agentId, turnSummary: (turnId, requestId) => attribution.turnSummary(agentId, turnId, requestId), onEvent: (event) => told.push(event) });
   listen('main');
   agents.onDidCreate(({ agentId }) => listen(agentId));
 }
@@ -124,7 +125,7 @@ it('file mutation notes reach the model, match the saved tool result, and surviv
   await open(agentService(IAgentEnvironmentService, stubPlanEnvironment({ fs: createMapFs(files), tempDir: '/work/tmp' })));
   const coreEvents: LoopEmitted[] = [];
   const settledResults = new Map<string, ToolResult>();
-  const subscription = session.get(IEventBus).subscribe(CoreLoopEvent, ({ event }) => {
+  const subscription = session.get(IEventBus).subscribe(AgentLoopEvent, ({ event }) => {
     coreEvents.push(event);
     if (event.type !== 'tool.ended' || event.taskId === undefined) return;
     const result = session.get(IAgentToolExecutorService).handler(event.taskId)?.snapshot().result;

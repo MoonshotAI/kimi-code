@@ -1,26 +1,25 @@
 import { bash, batch, held, say, updateGoal, withUsage } from '@moonshot-ai/testkit/model';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { contextFromHistoryEntry } from '#/wire/v1x/messageCodec';
 import type { TestAgentContext } from '../../harness';
 import { openTestAgent, permissionModeServices, useTestkitModel } from '../../harness';
 
-import { decode1xRecords } from '#/wire/v1x/decode1x';
 import { assertPlainFrames, restoreFromRecords } from './live-helpers';
 
 const model = useTestkitModel();
 const active: TestAgentContext[] = [];
 
 afterEach(async () => {
-  await Promise.all(active.splice(0).map((ctx) => ctx.dispose()));
+  vi.useRealTimers();
+  for (const ctx of active.splice(0)) await ctx.dispose();
 });
 
 async function open(realPermission = false): Promise<TestAgentContext> {
   const ctx = realPermission
     ? await openTestAgent({ model: model() })
     : await openTestAgent(permissionModeServices('yolo'), { model: model() });
-  ctx.skipResumeCheck('test explicitly asserts decode1x parity against resumeFromWire() cold history and next turnId');
   active.push(ctx);
   await ctx.restorePersisted();
   return ctx;
@@ -48,7 +47,6 @@ describe('decode1x live harness parity', () => {
 
     const liveHistory = (await ctx.rpc.getContext({})).history;
     const reopened = await ctx.resumeFromWire();
-    reopened.skipResumeCheck('model script is already exhausted by explicit reopen assertions');
     active.push(reopened);
     await reopened.restorePersisted();
     const coldHistory = (await reopened.rpc.getContext({})).history;
@@ -97,7 +95,6 @@ describe('decode1x live harness parity', () => {
     assertPlainFrames(afterUndo);
 
     const reopened = await ctx.resumeFromWire();
-    reopened.skipResumeCheck('model script is already exhausted by explicit reopen assertions');
     active.push(reopened);
     await reopened.restorePersisted();
     const decodedState = restoreFromRecords(afterUndo);
@@ -139,7 +136,6 @@ describe('decode1x live harness parity', () => {
     expect(decoded.frames.some((frame) => frame.event.type === 'goal_created')).toBe(false);
 
     const reopened = await ctx.resumeFromWire();
-    reopened.skipResumeCheck('model script is already exhausted by explicit reopen assertions');
     active.push(reopened);
     await reopened.restorePersisted();
     expect(restoreFromRecords(await reopened.persistedWireRecords()).input.messages)

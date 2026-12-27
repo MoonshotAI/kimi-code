@@ -9,7 +9,7 @@ import { IAgentPluginService } from '#/features/plugin/agent/agentPlugin';
 import { AgentPluginService } from '#/features/plugin/agent/agentPluginService';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IEventBus } from '#/app/event/eventBus';
-import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IPluginService } from '#/features/plugin/app/plugin';
 import type {
   EnabledPluginSessionStart,
@@ -119,7 +119,7 @@ describe('AgentPluginService plugin session-start wiring', () => {
 
     await runInjectionBoundary(ctx);
     ctx.get(IEventBus).publish(
-      new CoreLoopEvent({
+      new AgentLoopEvent({
         agentId: 'main',
         event: {
           type: 'step.started',

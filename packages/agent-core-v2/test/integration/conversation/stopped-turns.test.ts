@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import { abortError } from '#/_base/utils/abort';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
-import { IAgentLoopService, IEventBus, interactions, subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/index';
+import { IAgentLoopService, IEventBus, interactions, ISessionRequestAttributionService, subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/index';
 
 import {
   createCommandRunner,
@@ -39,6 +39,7 @@ async function open(...inputs: TestAgentInput[]): Promise<void> {
     agentId: 'main',
     isTurnEnding: () => loop().snapshot().turn?.ending === true,
     snapshot: () => loop().snapshot(),
+    turnSummary: (turnId, requestId) => session.get(ISessionRequestAttributionService).turnSummary('main', turnId, requestId),
     onEvent: (event) => shown.push({ ...event }),
   });
 }
