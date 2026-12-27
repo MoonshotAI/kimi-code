@@ -149,3 +149,27 @@ it('assigns a collision-free cacheKey to cacheable code files and leaves existin
   assignCodeCacheKey(huge);
   expect(huge.cacheKey).toBeUndefined();
 });
+
+it('keeps generated cacheKey non-enumerable and reactive to spread clones and in-place mutations', () => {
+  const file: { name?: string; lang?: string; contents?: string; cacheKey?: string } = { name: 'code.txt', lang: 'txt', contents: 'const x = 1;' };
+  assignCodeCacheKey(file);
+  const initialKey = file.cacheKey;
+  expect(initialKey).toBeDefined();
+  expect(Object.keys(file)).not.toContain('cacheKey');
+
+  const relanguaged: { name?: string; lang?: string; contents?: string; cacheKey?: string } = { ...file, lang: 'ts' };
+  expect(relanguaged.cacheKey).toBeUndefined();
+  assignCodeCacheKey(relanguaged);
+  expect(relanguaged.cacheKey).toBeDefined();
+  expect(relanguaged.cacheKey).not.toBe(initialKey);
+
+  file.contents = 'const x = 2;';
+  expect(file.cacheKey).toBeDefined();
+  expect(file.cacheKey).not.toBe(initialKey);
+
+  file.contents = 'x'.repeat(CACHEABLE_CODE_CHARS + 1);
+  expect(file.cacheKey).toBeUndefined();
+
+  file.cacheKey = 'explicit-override';
+  expect(file.cacheKey).toBe('explicit-override');
+});

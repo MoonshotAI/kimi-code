@@ -9,6 +9,7 @@ import {
   positionTableActions,
   positionTableActionsBatch,
   pruneTableWideToggles,
+  scheduleTableActionsPosition,
   TABLE_ACTIONS_CLASS,
   TABLE_COPY_CLASS,
   TABLE_LAYOUT_EVENT,
@@ -48,6 +49,7 @@ class StubElement {
   dataset: Record<string, string> = {};
   children: StubElement[] = [];
   parent: StubElement | null = null;
+  isConnected = true;
   title = '';
   type = '';
   textContent = '';
@@ -114,6 +116,7 @@ class StubElement {
     return child;
   }
   remove(): void {
+    this.isConnected = false;
     this.parent?.removeChild(this);
   }
   contains(el: StubElement): boolean {
@@ -204,7 +207,10 @@ class StubResizeObserver {
     StubResizeObserver.instances.push(this);
   }
   observe(el: Element): void { this.observed.push(el as unknown as StubElement); }
-  unobserve(): void {}
+  unobserve(el: Element): void {
+    const index = this.observed.indexOf(el as unknown as StubElement);
+    if (index >= 0) this.observed.splice(index, 1);
+  }
   disconnect(): void { this.disconnected = true; }
   fire(): void { this.callback(); }
 }
@@ -735,5 +741,78 @@ describe('batched table actions and clipping ancestor cache', () => {
     expect(firstWrite).toBeGreaterThan(lastRead);
     expect(actionsFirst!.style.left).toBe('588px');
     expect(actionsSecond!.style.left).toBe('526px');
+  });
+
+  it('refreshes clipping ancestors when overflow flips across toggleTableWide and container resize', () => {
+    const foldBody = new StubElement();
+    foldBody.rectRight = 620;
+    foldBody.clientWidth = 620;
+    const host = new StubElement();
+    foldBody.appendChild(host);
+    const wrapper = makeWrapperInHost(host, { rectTop: 40, rectRight: 600 });
+
+    let containerAtLeast760 = true;
+    (globalThis as Record<string, unknown>).getComputedStyle = (el?: StubElement) => ({
+      columnGap: '6px',
+      overflowX:
+        el === foldBody
+          ? (containerAtLeast760 && stubOf(wrapper).classList.contains(TABLE_WIDE_CLASS) ? 'visible' : 'hidden')
+          : (el?.overflowX ?? 'visible'),
+    });
+
+    ensureTableWideToggle(wrapper, LABELS);
+    const actions = actionsOf(wrapper);
+    stubOf(actions).rectRight = 26;
+    const observer = StubResizeObserver.instances[0]!;
+    expect(observer.observed).toEqual([wrapper, host, foldBody]);
+
+    positionTableActions(wrapper);
+    expect(actions.style.left).toBe('568px');
+
+    stubOf(wrapper).rectRight = 840;
+    toggleTableWide(wrapper, LABELS);
+    expect(actions.style.left).toBe('846px');
+    expect(observer.observed).toEqual([wrapper, host]);
+
+    containerAtLeast760 = false;
+    foldBody.clientWidth = 620;
+    observer.fire();
+    expect(actions.style.left).toBe('588px');
+    expect(observer.observed).toEqual([wrapper, host, foldBody]);
+
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+
+    containerAtLeast760 = true;
+    scheduleTableActionsPosition([wrapper], { refreshAncestors: true });
+    while (frames.length) frames.shift()!(0);
+    expect(actions.style.left).toBe('846px');
+    expect(observer.observed).toEqual([wrapper, host]);
+
+    stubOf(wrapper).rectRight = 600;
+    toggleTableWide(wrapper, LABELS);
+    expect(actions.style.left).toBe('568px');
+    expect(observer.observed).toEqual([wrapper, host, foldBody]);
+  });
+
+  it('isolates per-table failures in a batched rAF flush so other tables still position', () => {
+    const hostA = new StubElement();
+    const hostB = new StubElement();
+    const broken = makeWrapperInHost(hostA, { rectTop: 20, rectRight: 500 });
+    const healthy = makeWrapperInHost(hostB, { rectTop: 40, rectRight: 600 });
+    stubOf(broken).getBoundingClientRect = () => {
+      throw new Error('broken rect');
+    };
+
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+
+    ensureTableWideToggles([broken, healthy], LABELS);
+    while (frames.length) frames.shift()!(0);
+
+    expect(actionsOf(healthy).style.left).toBe('606px');
+    expect(actionsOf(healthy).style.top).toBe('40px');
   });
 });

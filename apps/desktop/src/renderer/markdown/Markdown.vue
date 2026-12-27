@@ -794,7 +794,7 @@ function positionAllTableActions(): void {
   if (!mdRef.value || props.streaming) return;
   const wrappers = mdRef.value.querySelectorAll<HTMLElement>('.table-node-wrapper');
   if (wrappers.length === 0) return;
-  scheduleTableActionsPosition(wrappers);
+  scheduleTableActionsPosition(wrappers, { refreshAncestors: true });
 }
 
 let disposed = false;

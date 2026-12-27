@@ -47,7 +47,11 @@ function flushScrollbarBatch(): void {
   if (pendingEntries.size === 0) return;
   const batch = Array.from(pendingEntries);
   pendingEntries.clear();
-  for (const entry of batch) entry.prepare();
+  for (const entry of batch) {
+    try {
+      entry.prepare();
+    } catch {}
+  }
   let cachedRootFontSize: number | undefined;
   const rootFontSize = () => {
     if (cachedRootFontSize === undefined) {
@@ -55,8 +59,16 @@ function flushScrollbarBatch(): void {
     }
     return cachedRootFontSize;
   };
-  for (const entry of batch) entry.measure(rootFontSize);
-  for (const entry of batch) entry.apply();
+  for (const entry of batch) {
+    try {
+      entry.measure(rootFontSize);
+    } catch {}
+  }
+  for (const entry of batch) {
+    try {
+      entry.apply();
+    } catch {}
+  }
 }
 
 function enqueueScrollbarBatch(entry: ScrollbarBatchEntry): void {

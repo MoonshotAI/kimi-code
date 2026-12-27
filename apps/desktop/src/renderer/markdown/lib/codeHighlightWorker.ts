@@ -14,14 +14,40 @@ interface CacheableFileLike {
   name?: string;
   lang?: string;
   contents?: string;
-  cacheKey?: string;
+  cacheKey?: string | null;
+}
+
+function computeCodeCacheKey(file: CacheableFileLike): string | undefined {
+  if (typeof file.contents !== 'string' || file.contents.length > CACHEABLE_CODE_CHARS) return undefined;
+  const lang = file.lang ?? '';
+  const name = file.name ?? '';
+  return `${lang.length}:${lang}:${name.length}:${name}:${file.contents}`;
 }
 
 export function assignCodeCacheKey(file: CacheableFileLike): void {
-  if (file.cacheKey != null || typeof file.contents !== 'string' || file.contents.length > CACHEABLE_CODE_CHARS) return;
-  const lang = file.lang ?? '';
-  const name = file.name ?? '';
-  file.cacheKey = `${lang.length}:${lang}:${name.length}:${name}:${file.contents}`;
+  const descriptor = Object.getOwnPropertyDescriptor(file, 'cacheKey');
+  if (descriptor !== undefined) {
+    if (descriptor.get !== undefined || !descriptor.configurable) return;
+  } else if (!Object.isExtensible(file)) {
+    return;
+  }
+  if (file.cacheKey !== undefined && file.cacheKey !== null) return;
+  if (typeof file.contents !== 'string' || file.contents.length > CACHEABLE_CODE_CHARS) return;
+  Object.defineProperty(file, 'cacheKey', {
+    configurable: true,
+    enumerable: false,
+    get(this: CacheableFileLike): string | undefined {
+      return computeCodeCacheKey(this);
+    },
+    set(this: CacheableFileLike, value: string | undefined) {
+      Object.defineProperty(this, 'cacheKey', {
+        configurable: true,
+        enumerable: true,
+        writable: true,
+        value,
+      });
+    },
+  });
 }
 
 function startPool(): WorkerPoolManager {
