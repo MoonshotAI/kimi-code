@@ -279,6 +279,13 @@ function resolveDetailsOpen(attrs: string, cursor?: DetailsCursor): boolean {
   return typeof saved === 'boolean' ? saved : defaultOpen;
 }
 
+function advanceDetailsCursor(html: string, cursor?: DetailsCursor): void {
+  if (!cursor) return;
+  const withoutComments = html.replace(/<!--[\s\S]*?-->/g, '');
+  const matches = withoutComments.match(/<details\b[^>]*>/gi);
+  if (matches) cursor.index += matches.length;
+}
+
 function stripHtmlTags(html: string, detailsCursor?: DetailsCursor): string {
   const withoutComments = html.replace(/<!--[\s\S]*?-->/g, '');
   const visible = withoutComments.replace(
@@ -435,13 +442,30 @@ function pushMarkdownSegment(
         builder.breakBlock();
         continue;
       }
-      if (inClosedDetails()) continue;
+      if (inClosedDetails()) {
+        advanceDetailsCursor(content, detailsCursor);
+        continue;
+      }
       const plain = stripHtmlTags(content, detailsCursor);
       if (plain.trim()) builder.pushBlock(plain, 'collapse');
       else builder.breakBlock();
       continue;
     }
-    if (inClosedDetails()) continue;
+    if (inClosedDetails()) {
+      if (token.type === 'fence') {
+        const info = token.info ?? '';
+        if (!renderAsPre && isMarkdownFence(info) && previewCursor) {
+          previewCursor.index += 1;
+        }
+      } else if (token.type === 'inline' && token.children && detailsCursor) {
+        for (const child of token.children) {
+          if (child.type === 'html_inline' || child.type === 'html_block') {
+            advanceDetailsCursor(child.content, detailsCursor);
+          }
+        }
+      }
+      continue;
+    }
     switch (token.type) {
       case 'inline':
         if (token.children && token.children.length > 0) {
@@ -762,8 +786,9 @@ function isToolCardOpen(
 }
 
 function pushToolOutput(builder: SegmentBuilder, output: readonly string[] | undefined): void {
-  if (output && output.length > 0) {
-    builder.pushBlock(output.join('\n'), 'preserve');
+  if (!output || output.length === 0) return;
+  for (const line of output) {
+    builder.pushBlock(line, 'preserve');
   }
 }
 
@@ -983,7 +1008,7 @@ function pushToolCall(
       builder.pushBlock(formatMessageTime(tool.startedAt, t('conversation.yesterday')));
     }
     if (isToolCardOpen(state, tool.id, ctx.latestNotifyToolCallId === tool.id) && update.message) {
-      pushMarkdownSegments(builder, update.message, t, retainedMarkdownState(state, 'body', update.message));
+      pushMarkdownSegments(builder, update.message, t, retainedMarkdownState(state, `notify:${tool.id}`, update.message));
     }
     return;
   }
@@ -1198,10 +1223,8 @@ function pushToolCall(
     pushStats();
     if (view.showDiff && view.editDiff) {
       for (const line of view.editDiff) {
-        builder.breakBlock();
-        builder.push(diffLineSign(line), 'preserve');
-        builder.push(line.text, 'preserve');
-        builder.breakBlock();
+        builder.pushBlock(diffLineSign(line), 'preserve');
+        builder.pushBlock(line.text, 'preserve');
       }
     } else if (view.showContent && view.writeContent) {
       for (const line of splitLines(view.writeContent.content)) {
@@ -1435,8 +1458,11 @@ function pushToolCall(
     const taskId = str(rec?.task_id) ?? str(rec?.taskId);
     const parsed = tool.status === 'error' ? null : parseWaitForResult(tool.output);
     const firstLine = tool.output?.find((l) => l.trim().length > 0) ?? '';
+    const waitFinishedStatuses = new Set(['completed', 'failed', 'timed_out', 'killed', 'lost']);
     const finStatus = parsed?.finishedStatus
-      ? t(`conversation.notification.status.${parsed.finishedStatus}`)
+      ? (waitFinishedStatuses.has(parsed.finishedStatus)
+        ? t(`conversation.notification.status.${parsed.finishedStatus}`)
+        : parsed.finishedStatus)
       : '';
     const headline = tool.status === 'running'
       ? (taskId ? t('tools.waitfor.waitingTask', { id: taskId }) : t('tools.waitfor.waitingAny'))
@@ -1485,9 +1511,24 @@ function pushToolCall(
           builder.pushBlock(t('tools.waitfor.field.waited'));
           builder.pushBlock(waited);
         }
+        const timeoutText = parsed.timeoutMs === undefined ? '' : formatDuration(parsed.timeoutMs, locale);
+        if (timeoutText) {
+          builder.pushBlock(t('tools.waitfor.field.timeout'));
+          builder.pushBlock(timeoutText);
+        }
+        if (parsed.extraCount > 0) {
+          builder.pushBlock(t('tools.waitfor.field.finishedDuringWait'));
+          builder.pushBlock(String(parsed.extraCount));
+        }
+        if (parsed.runningCount > 0) {
+          builder.pushBlock(t('tools.waitfor.field.stillRunning'));
+          builder.pushBlock(String(parsed.runningCount));
+        }
         if (parsed.runningSamples.length > 0) {
           builder.pushBlock(t('tools.waitfor.field.runningTasks'));
           for (const sample of parsed.runningSamples) builder.pushBlock(sample);
+          const moreRunning = parsed.runningCount - parsed.runningSamples.length;
+          if (moreRunning > 0) builder.pushBlock(t('tools.waitfor.moreRunning', { count: moreRunning }));
         }
         if (parsed.warning) {
           builder.pushBlock(t('tools.waitfor.field.warning'));
@@ -1568,15 +1609,17 @@ function pushToolCall(
     builder.pushBlock(toolLabel(t, tool.name, tool.arg));
     if (summary) builder.pushBlock(summary);
     if (canExpand && isToolCardOpen(state, tool.id, tool.defaultExpanded === true && canExpand)) {
+      const cronSchedule = (cron: string | undefined, recurring: boolean): string =>
+        cron ? (humanizeCronSchedule(t, cron, recurring) ?? '') : '';
+      const cronNextFire = (value: string | undefined): string =>
+        !value || value === 'null' ? '—' : formatZonedDateTime(locale, value);
       if (fieldSource) {
-        const schedule = fieldSource.cron ? (humanizeCronSchedule(t, fieldSource.cron, fieldSource.recurring !== 'false') ?? '') : '';
+        const schedule = cronSchedule(fieldSource.cron, fieldSource.recurring !== 'false');
         const promptVal = deleted ? (fieldSource.prompt ?? '') : promptArg;
         const recurringVal = fieldSource.recurring === undefined
           ? ''
           : t(fieldSource.recurring === 'false' ? 'tools.cron.recurring.no' : 'tools.cron.recurring.yes');
-        const nextFire = !deleted && fieldSource.nextFireAt && fieldSource.nextFireAt !== 'null'
-          ? formatZonedDateTime(locale, fieldSource.nextFireAt)
-          : '';
+        const nextFire = deleted ? '' : cronNextFire(fieldSource.nextFireAt);
         for (const [key, val] of [
           ['id', fieldSource.id ?? ''],
           ['cron', fieldSource.cron ?? ''],
@@ -1601,7 +1644,15 @@ function pushToolCall(
           }
           const jobLabel = preview || job.id;
           if (jobLabel) builder.pushBlock(jobLabel, 'preserve');
-          if (job.id) builder.pushBlock(job.id);
+          const recurring = job.recurring !== 'false';
+          const metaParts = [
+            cronSchedule(job.cron, recurring) || job.cron || '',
+            t(recurring ? 'tools.cron.recurring.yes' : 'tools.cron.recurring.no'),
+            cronNextFire(job.nextFireAt),
+            job.stale === 'true' ? t('conversation.cron.finalDelivery') : '',
+          ].filter(Boolean);
+          const metaLine = [job.id ?? '', ...metaParts].filter(Boolean).join(' · ');
+          if (metaLine) builder.pushBlock(metaLine);
         }
       }
       if (showArgs) builder.pushBlock(summaryFull, 'preserve');

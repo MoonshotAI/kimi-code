@@ -27,6 +27,7 @@ vi.mock('@pierre/diffs/worker', () => ({
     stats = { managerState: 'initialized', queuedTasks: 0, activeTasks: 0, workersFailed: false };
     working = true;
     report?: (stats: unknown) => void;
+    fileCache = new Map<string, { id: number }>();
     constructor(...args: unknown[]) {
       seen.pools.push(args);
     }
@@ -39,6 +40,15 @@ vi.mock('@pierre/diffs/worker', () => ({
     }
     isWorkingPool() {
       return this.working;
+    }
+    getFileResultCache(file: { cacheKey?: string | null }) {
+      const key = file.cacheKey;
+      if (!key) return undefined;
+      const existing = this.fileCache.get(key);
+      if (existing) return existing;
+      const entry = { id: this.fileCache.size + 1 };
+      this.fileCache.set(key, entry);
+      return entry;
     }
     terminate() {
       this.working = false;
@@ -172,4 +182,46 @@ it('keeps generated cacheKey non-enumerable and reactive to spread clones and in
 
   file.cacheKey = 'explicit-override';
   expect(file.cacheKey).toBe('explicit-override');
+});
+
+it('patches WorkerPoolManager.getFileResultCache to populate cacheKey for cacheable files', async () => {
+  const [pool] = await poolsFor({ text: code(5000) });
+  expect(pool).toBeDefined();
+  const getCache = pool!.getFileResultCache as unknown as (
+    file: { name?: string; lang?: string; contents?: string; cacheKey?: string | null },
+  ) => { id: number } | undefined;
+
+  const first: { name?: string; lang?: string; contents?: string; cacheKey?: string | null } = {
+    name: 'snippet.ts',
+    lang: 'ts',
+    contents: 'const answer = 42;',
+  };
+  const second: { name?: string; lang?: string; contents?: string; cacheKey?: string | null } = {
+    name: 'snippet.ts',
+    lang: 'ts',
+    contents: 'const answer = 42;',
+  };
+  const entryA = getCache(first);
+  const entryB = getCache(second);
+  expect(first.cacheKey).toBeDefined();
+  expect(second.cacheKey).toBe(first.cacheKey);
+  expect(entryA).toBeDefined();
+  expect(entryB).toBe(entryA);
+
+  const oversized: { name?: string; lang?: string; contents?: string; cacheKey?: string | null } = {
+    name: 'big.ts',
+    lang: 'ts',
+    contents: 'x'.repeat(CACHEABLE_CODE_CHARS + 1),
+  };
+  expect(getCache(oversized)).toBeUndefined();
+  expect(oversized.cacheKey).toBeUndefined();
+
+  const manual: { name?: string; lang?: string; contents?: string; cacheKey?: string | null } = {
+    name: 'manual.ts',
+    lang: 'ts',
+    contents: 'const z = 1;',
+    cacheKey: 'manual-key',
+  };
+  expect(getCache(manual)).toBeDefined();
+  expect(manual.cacheKey).toBe('manual-key');
 });

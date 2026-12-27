@@ -675,6 +675,45 @@ describe('what counts as a match', () => {
     expect(texts).toEqual(['lantern']);
   });
 
+  it('skips sibling pre.code-pre-fallback once diffs-container is visible, while still scanning fallback when hidden', () => {
+    stubBrowser();
+    const root = document.createElement('div');
+    const container = document.createElement('div');
+    container.className = 'code-block-container';
+    const editor = document.createElement('div');
+    editor.className = 'code-editor-container';
+    const diffs = document.createElement('diffs-container');
+    const shadow = diffs.attachShadow({ mode: 'open' });
+    const pre = document.createElement('pre');
+    pre.style.whiteSpace = 'pre';
+    pre.textContent = 'const lantern = 42;';
+    shadow.append(pre);
+    editor.append(diffs);
+    const fallback = document.createElement('pre');
+    fallback.className = 'code-pre-fallback';
+    fallback.style.whiteSpace = 'pre';
+    fallback.textContent = 'const lantern = 42;';
+    container.append(editor, fallback);
+    root.append(container);
+    document.body.append(root);
+
+    const visibleRanges = collectMatchRanges(root, 'lantern').ranges;
+    expect(visibleRanges.map((range) => range.toString())).toEqual(['lantern']);
+    expect(shadow.contains(visibleRanges[0]!.startContainer)).toBe(true);
+
+    editor.setAttribute('data-markstream-host-hidden', 'true');
+    const hiddenAttrRanges = collectMatchRanges(root, 'lantern').ranges;
+    expect(hiddenAttrRanges.map((range) => range.toString())).toEqual(['lantern']);
+    expect(fallback.contains(hiddenAttrRanges[0]!.startContainer)).toBe(true);
+
+    editor.removeAttribute('data-markstream-host-hidden');
+    editor.style.visibility = 'hidden';
+    const hiddenStyleRanges = collectMatchRanges(root, 'lantern').ranges;
+    expect(hiddenStyleRanges.map((range) => range.toString())).toEqual(['lantern']);
+    expect(fallback.contains(hiddenStyleRanges[0]!.startContainer)).toBe(true);
+    root.remove();
+  });
+
   it.each([
     { count: 1000, truncated: false },
     { count: 1001, truncated: true },

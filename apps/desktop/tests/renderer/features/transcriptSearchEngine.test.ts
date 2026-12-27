@@ -50,6 +50,7 @@ function makeRow(key: string, text: string): HTMLElement {
 function mountSearch(options: {
   pane: HTMLElement;
   turns: ChatTurn[];
+  sessionId?: string;
   reveal?: (range: Range, opts?: { smooth?: boolean }) => void;
   revealTurn?: (id: string) => Promise<HTMLElement | null>;
   releaseTurn?: () => void;
@@ -59,12 +60,14 @@ function mountSearch(options: {
   const host = document.createElement('div');
   document.body.append(host);
   const turnsRef = ref(options.turns);
+  const sessionIdRef = ref(options.sessionId ?? 'session-a');
   const i18n = createKimiI18n({ locale: 'en' });
   const app = createApp({
     setup() {
       return () =>
         h(TranscriptSearch, {
           pane: options.pane,
+          sessionId: sessionIdRef.value,
           turns: turnsRef.value,
           reveal: options.reveal ?? vi.fn(),
           revealTurn: options.revealTurn,
@@ -83,7 +86,7 @@ function mountSearch(options: {
   };
   const input = () => host.querySelector<HTMLInputElement>(`input[placeholder="${msg('conversation.search.placeholder')}"]`)!;
   const status = () => host.querySelector('[role="status"]:not([aria-label])')?.textContent ?? '';
-  return { host, input, status, turnsRef };
+  return { host, input, status, turnsRef, sessionIdRef };
 }
 
 beforeEach(() => {
@@ -98,6 +101,7 @@ afterEach(() => {
   cleanupApp = null;
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('TranscriptSearch virtualized edge cases', () => {
@@ -271,5 +275,340 @@ describe('TranscriptSearch virtualized edge cases', () => {
     input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true }));
     await settle();
     expect(status()).toBe(`${MAX_MATCHES}/${MAX_MATCHES}+ results`);
+  });
+
+  it('ignores scroll-period chrome and virtualized row mutations while still reacting to content and state mutations', async () => {
+    vi.useFakeTimers();
+    const turns: ChatTurn[] = [
+      { id: 't0', role: 'assistant', no: 1, text: 'needle in zero' },
+      { id: 't1', role: 'assistant', no: 2, text: 'needle in one' },
+    ];
+    const row0 = makeRow('t0', 'needle in zero');
+    const scrollbar = document.createElement('div');
+    scrollbar.className = 'md-code-scrollbar';
+    const thumb = document.createElement('span');
+    thumb.className = 'md-code-scrollbar-thumb';
+    scrollbar.append(thumb);
+    const tableHost = document.createElement('div');
+    tableHost.className = 'md-table-scroll-host';
+    const tableActions = document.createElement('div');
+    tableActions.className = 'md-table-actions';
+    const tableBtn = document.createElement('button');
+    tableActions.append(tableBtn);
+    tableHost.append(tableActions);
+    row0.append(scrollbar, tableHost);
+
+    const { pane, list } = buildPane({ t0: row0 });
+    const spacer = document.createElement('div');
+    spacer.className = 'transcript-space';
+    list.append(spacer);
+
+    const getTurnSearchIndex = vi.fn((turn: ChatTurn) =>
+      compileSearchSegments([{ text: turn.text, gapBefore: true }]),
+    );
+    const getTurnSearchSignature = vi.fn((turn: ChatTurn) => turn.id);
+    const { input, status } = mountSearch({
+      pane,
+      turns,
+      getTurnSearchIndex,
+      getTurnSearchSignature,
+    });
+    await nextTick();
+
+    typeInto(input(), 'needle');
+    press(input(), 'Enter');
+    await nextTick();
+    expect(status()).toBe('1/2 results');
+
+    getTurnSearchIndex.mockClear();
+    getTurnSearchSignature.mockClear();
+
+    await vi.advanceTimersByTimeAsync(2000);
+    spacer.style.height = '180px';
+    list.style.minHeight = '640px';
+    scrollbar.style.width = '120px';
+    thumb.style.transform = 'translateX(20px)';
+    tableActions.style.left = '606px';
+    tableHost.classList.add('md-table-scrolling');
+    const virtualRow = makeRow('t1', 'needle in one');
+    const anchorComment = document.createComment('v-if');
+    list.append(anchorComment, virtualRow);
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(getTurnSearchIndex).not.toHaveBeenCalled();
+    expect(getTurnSearchSignature).not.toHaveBeenCalled();
+
+    const extra = document.createElement('p');
+    extra.textContent = 'another needle';
+    row0.append(extra);
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(status()).toBe('1/3 results');
+
+    const hiddenHost = document.createElement('div');
+    hiddenHost.setAttribute('data-markstream-host-hidden', 'true');
+    hiddenHost.textContent = 'revealed needle';
+    row0.append(hiddenHost);
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(status()).toBe('1/3 results');
+
+    hiddenHost.removeAttribute('data-markstream-host-hidden');
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(status()).toBe('1/4 results');
+  });
+
+  it('does not poison domCountCache with 0 when a model-matched turn mounts before async content renders', async () => {
+    vi.useFakeTimers();
+    const turns: ChatTurn[] = [
+      { id: 't0', role: 'assistant', no: 1, text: 'formula alpha' },
+      { id: 't1', role: 'assistant', no: 2, text: 'anchor alpha' },
+    ];
+    const row1 = makeRow('t1', 'anchor alpha');
+    const { pane, list } = buildPane({ t1: row1 });
+    let mountedAsyncRow: HTMLElement | null = null;
+    const revealTurn = vi.fn(async (id: string) => {
+      const row0 = document.createElement('div');
+      row0.setAttribute('data-row-key', id);
+      list.prepend(row0);
+      mountedAsyncRow = row0;
+      return row0;
+    });
+    const { input, status } = mountSearch({
+      pane,
+      turns,
+      revealTurn,
+      getTurnSearchIndex: (turn) => compileSearchSegments([{ text: turn.text, gapBefore: true }]),
+      getTurnSearchSignature: (turn) => turn.id,
+    });
+    await nextTick();
+
+    typeInto(input(), 'alpha');
+    press(input(), 'Enter');
+    await nextTick();
+    expect(status()).toBe('2/2 results');
+
+    input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true }));
+    await Promise.resolve();
+    await nextTick();
+    await Promise.resolve();
+    expect(revealTurn).toHaveBeenCalledWith('t0');
+    expect(mountedAsyncRow).not.toBeNull();
+
+    mountedAsyncRow!.remove();
+    press(input(), 'Enter');
+    typeInto(input(), 'alpha');
+    press(input(), 'Enter');
+    await nextTick();
+    expect(status()).toBe('2/2 results');
+
+    list.prepend(mountedAsyncRow!);
+    const renderedFormula = document.createElement('span');
+    renderedFormula.textContent = 'formula alpha';
+    mountedAsyncRow!.append(renderedFormula);
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(status()).toBe('2/2 results');
+    expect(highlights.get('kimi-transcript-search')?.ranges).toHaveLength(2);
+  });
+
+  it('detects MAX_MATCHES cross-turn and post-list truncation at the exact 1000 boundary', async () => {
+    const exactTurns: ChatTurn[] = [
+      { id: 't0', role: 'assistant', no: 1, text: 'zz '.repeat(600).trim() },
+      { id: 't1', role: 'assistant', no: 2, text: 'zz '.repeat(400).trim() },
+      { id: 't2', role: 'assistant', no: 3, text: 'no match here' },
+    ];
+    const { pane, list } = buildPane({ t0: makeRow('t0', exactTurns[0]!.text) });
+    const { input, status, turnsRef } = mountSearch({
+      pane,
+      turns: exactTurns,
+      getTurnSearchIndex: (turn) => compileSearchSegments([{ text: turn.text, gapBefore: true }]),
+      getTurnSearchSignature: (turn) => turn.id,
+    });
+    await nextTick();
+
+    typeInto(input(), 'zz');
+    press(input(), 'Enter');
+    await settle();
+    expect(status()).toBe(`1/${MAX_MATCHES} results`);
+
+    turnsRef.value = [
+      exactTurns[0]!,
+      exactTurns[1]!,
+      { id: 't2', role: 'assistant', no: 3, text: 'zz' },
+    ];
+    await settle();
+    typeInto(input(), 'zz');
+    press(input(), 'Enter');
+    await settle();
+    expect(status()).toBe(`1/${MAX_MATCHES}+ results`);
+
+    const row2 = makeRow('t2', 'zz');
+    list.append(row2);
+    await settle();
+    typeInto(input(), 'zz');
+    press(input(), 'Enter');
+    await settle();
+    expect(status()).toBe(`1/${MAX_MATCHES}+ results`);
+    row2.remove();
+
+    turnsRef.value = exactTurns;
+    const queued = document.createElement('div');
+    queued.textContent = 'zz';
+    list.parentElement!.append(queued);
+    await settle();
+    typeInto(input(), 'zz');
+    press(input(), 'Enter');
+    await settle();
+    expect(status()).toBe(`1/${MAX_MATCHES}+ results`);
+  });
+
+  it('refreshes matches and updates domCountCache when a mounted details element toggles open', async () => {
+    vi.useFakeTimers();
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      value(this: Range) {
+        let el: Element | null =
+          this.startContainer instanceof Element ? this.startContainer : this.startContainer.parentElement;
+        while (el !== null) {
+          const parent = el.parentElement;
+          if (parent instanceof HTMLDetailsElement && !parent.open) {
+            const summary = [...parent.children].find((child) => child.tagName === 'SUMMARY');
+            if (el !== summary) return [];
+          }
+          el = parent;
+        }
+        return [{ x: 0, y: 0, top: 0, left: 0, width: 100, height: 20, right: 100, bottom: 20, toJSON: () => ({}) }];
+      },
+    });
+    const turns: ChatTurn[] = [{ id: 't0', role: 'assistant', no: 1, text: 'hidden secret' }];
+    const row0 = document.createElement('div');
+    row0.setAttribute('data-row-key', 't0');
+    const details = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = 'Toggle me';
+    const body = document.createElement('p');
+    body.textContent = 'hidden secret';
+    details.append(summary, body);
+    row0.append(details);
+    const { pane } = buildPane({ t0: row0 });
+
+    const { input, status } = mountSearch({
+      pane,
+      turns,
+      getTurnSearchIndex: () => compileSearchSegments([{ text: 'hidden secret', gapBefore: true }]),
+      getTurnSearchSignature: () => 't0',
+    });
+    await nextTick();
+
+    typeInto(input(), 'hidden secret');
+    press(input(), 'Enter');
+    await nextTick();
+    expect(status()).toBe('No results');
+
+    details.open = true;
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(450);
+    expect(status()).toBe('1/1 results');
+
+    details.open = false;
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(450);
+    expect(status()).toBe('No results');
+
+    row0.remove();
+    typeInto(input(), 'hidden secret');
+    press(input(), 'Enter');
+    await nextTick();
+    expect(status()).toBe('No results');
+  });
+
+  it('resets stale groups anchor synchronously when switching sessions with overlapping turn IDs', async () => {
+    const turnsA: ChatTurn[] = [{ id: 't0', role: 'assistant', no: 1, text: 'echo one echo two echo three' }];
+    const turnsB: ChatTurn[] = [{ id: 't0', role: 'assistant', no: 1, text: 'echo alpha echo beta echo gamma' }];
+    const row0 = makeRow('t0', turnsA[0]!.text);
+    const { pane, list } = buildPane({ t0: row0 });
+    const { input, status, turnsRef, sessionIdRef } = mountSearch({
+      pane,
+      sessionId: 'session-a',
+      turns: turnsA,
+      getTurnSearchIndex: (turn) => compileSearchSegments([{ text: turn.text, gapBefore: true }]),
+      getTurnSearchSignature: (turn) => `${sessionIdRef.value}:${turn.id}`,
+    });
+    await nextTick();
+
+    typeInto(input(), 'echo');
+    press(input(), 'Enter');
+    await settle();
+    press(input(), 'Enter');
+    press(input(), 'Enter');
+    await settle();
+    expect(status()).toBe('3/3 results');
+
+    row0.remove();
+    list.append(makeRow('t0', turnsB[0]!.text));
+    turnsRef.value = turnsB;
+    sessionIdRef.value = 'session-b';
+    await settle();
+    expect(status()).toBe('1/3 results');
+  });
+
+  it('refreshes on the next animation frame when code enhancement becomes ready or active range disconnects', async () => {
+    vi.useFakeTimers();
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      frames.push(cb);
+      return frames.length;
+    });
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+
+    const turns: ChatTurn[] = [{ id: 't0', role: 'assistant', no: 1, text: 'const beacon = 1;' }];
+    const row0 = document.createElement('div');
+    row0.setAttribute('data-row-key', 't0');
+    const codeBlock = document.createElement('div');
+    codeBlock.className = 'code-block-container';
+    codeBlock.setAttribute('data-markstream-enhancement-state', 'pending');
+    const editor = document.createElement('div');
+    editor.className = 'code-editor-container';
+    editor.setAttribute('data-markstream-host-hidden', 'true');
+    const diffs = document.createElement('diffs-container');
+    const shadow = diffs.attachShadow({ mode: 'open' });
+    const enhancedPre = document.createElement('pre');
+    enhancedPre.style.whiteSpace = 'pre';
+    enhancedPre.textContent = 'const beacon = 1;';
+    shadow.append(enhancedPre);
+    editor.append(diffs);
+    const fallback = document.createElement('pre');
+    fallback.className = 'code-pre-fallback';
+    fallback.style.whiteSpace = 'pre';
+    fallback.textContent = 'const beacon = 1;';
+    codeBlock.append(editor, fallback);
+    row0.append(codeBlock);
+
+    const { pane } = buildPane({ t0: row0 });
+    const { input, status } = mountSearch({
+      pane,
+      turns,
+      getTurnSearchIndex: () => compileSearchSegments([{ text: 'const beacon = 1;', gapBefore: true }]),
+      getTurnSearchSignature: () => 't0',
+    });
+    await nextTick();
+
+    typeInto(input(), 'beacon');
+    press(input(), 'Enter');
+    await nextTick();
+    expect(status()).toBe('1/1 results');
+    expect(fallback.contains(highlights.get('kimi-transcript-search')?.ranges[0]!.startContainer ?? null)).toBe(true);
+
+    editor.removeAttribute('data-markstream-host-hidden');
+    codeBlock.setAttribute('data-markstream-enhancement-state', 'ready');
+    fallback.remove();
+    await Promise.resolve();
+
+    expect(frames.length).toBeGreaterThan(0);
+    while (frames.length) frames.shift()!(0);
+    expect(status()).toBe('1/1 results');
+    expect(shadow.contains(highlights.get('kimi-transcript-search')?.ranges[0]!.startContainer ?? null)).toBe(true);
   });
 });
