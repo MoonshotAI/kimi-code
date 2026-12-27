@@ -702,7 +702,7 @@ describe('Agent tool description', () => {
     const description = agentDescription();
 
     expect(description).toContain('Launch a subagent to handle a task in its own context.');
-    expect(description).toContain('Agent type descriptions in the latest system reminder guide selection');
+    expect(description).not.toContain('Agent type descriptions in the latest system reminder guide selection');
     expect(description).toContain('With `run_in_background=true`');
     expect(description).not.toContain('Available agent types');
     expect(description).not.toContain('Tools:');

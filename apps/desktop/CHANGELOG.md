@@ -1,5 +1,11 @@
 # kimi-code-app
 
+## 1.8.1
+
+### Patch Changes
+
+- [#7334](https://github.com/MoonshotAI/kimi-code/pull/7334) [`9775320`](https://github.com/MoonshotAI/kimi-code/commit/9775320b6ccd91065b237fbe9933484a46f7fb3b) Thanks [@RealKai42](https://github.com/RealKai42)! - Optimize prompts
+
 ## 1.8.0
 
 ### Minor Changes

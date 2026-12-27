@@ -14,6 +14,7 @@ import type { LlmNoticeInput } from '@moonshot-ai/core/llm/response';
 import { shouldRenderWallTime } from '#/agent/contextMemory/toolResultRender';
 import { createBashToolSchemaResolver } from './bashToolSchemaResolver';
 import { createManagedInstructionsResolver } from './managedInstructionsPolicy';
+import { createSubagentRestrictionResolver } from './subagentRestrictionPolicy';
 import { RequestMetadataTracker, createRequestMetadataResolver } from './requestMetadata';
 import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
 import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
@@ -352,6 +353,9 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       createManagedInstructionsResolver(() => this.managedPolicy?.instructions ?? ''),
     );
     loop.policy.addResolver(createBashToolSchemaResolver());
+    if (this.scopeContext.agentId === MAIN_AGENT_ID) {
+      loop.policy.addResolver(createSubagentRestrictionResolver());
+    }
     this.startupGate = loop.acquireGate();
     loop.subscribe((event) => {
       const enriched = this.turns.enrich(event, this.toolExecutor, this.acpTurnRunner);
