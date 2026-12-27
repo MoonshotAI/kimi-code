@@ -1,13 +1,12 @@
 import type {
-  AgentReplayRecordPayload as V2AgentReplayRecordPayload,
   ModelCapability,
   SessionSummary as V2SessionSummary,
 } from '@moonshot-ai/agent-core-v2';
 import type { LlmModelSpec } from '@moonshot-ai/core/llm/request';
 import type { PlanData } from '@moonshot-ai/agent-core-v2/features/plan/plan';
-import type { UsageStatus } from '@moonshot-ai/agent-core-v2/features/usage/agent/usage';
 
 import type { AgentContextData, ContextMessage } from '#/context';
+import type { NonMessageReplayRecordPayload, UsageStatus } from './v1-dto';
 import type { ProviderConfig } from '#/model-provider';
 import type { PermissionData } from '#/permission';
 import type { BackgroundTaskInfo } from '#/task';
@@ -61,7 +60,7 @@ export interface SessionMeta {
 export type AgentReplayRecordPayload =
   | { type: 'message'; message: ContextMessage; turnId?: number }
   | { type: 'config_updated'; config: AgentConfigUpdateData }
-  | Exclude<V2AgentReplayRecordPayload, { type: 'message' | 'config_updated' }>;
+  | NonMessageReplayRecordPayload;
 
 export type AgentReplayRecord = { readonly time: number } & AgentReplayRecordPayload;
 
