@@ -220,7 +220,7 @@ function goalReportParts(goal: GoalSnapshot, wrapWidth: number): PanelPart[][] {
   }
   lines.push(row(t({ en: 'Running', zh: '用时' }), value(formatGoalElapsed(goal.wallClockMs))));
   lines.push(row(t({ en: 'Turns', zh: '轮数' }), value(`${goal.turnsUsed}`)));
-  lines.push(row('Tokens', value(formatTokenCount(goal.tokensUsed))));
+  lines.push(row(t({ en: 'Tokens', zh: 'Token' }), value(formatTokenCount(goal.tokensUsed))));
   if (!isComplete) {
     const stop = formatStopRow(goal);
     lines.push(

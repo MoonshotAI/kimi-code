@@ -3,6 +3,7 @@ import { truncateToWidth, visibleWidth } from '@moonshot-ai/pi-tui';
 
 import type { SlashCommandHost } from '../commands/dispatch';
 import type { ParsedSlashInput } from '../commands/types';
+import { t } from '../i18n';
 import { currentTheme } from '../theme';
 
 export const DANCE_FRAME_MS = 110;
@@ -225,10 +226,18 @@ export function tryHandleDanceCommand(host: SlashCommandHost, parsed: ParsedSlas
     currentDanceController.stop();
   } else if (sub === 'on') {
     currentDanceController.start({ hold: true });
-    host.showStatus(['Dancing — use ', { command: '/dance off' }, ' to turn it off.']);
+    host.showStatus([
+      t({ en: 'Dancing — use ', zh: '彩虹已开启，运行 ' }),
+      { command: '/dance off' },
+      t({ en: ' to turn it off.', zh: ' 关闭。' }),
+    ]);
   } else {
     currentDanceController.start({ hold: false });
-    host.showStatus(['Use ', { command: '/dance on' }, ' to keep the rainbow on.']);
+    host.showStatus([
+      t({ en: 'Use ', zh: '运行 ' }),
+      { command: '/dance on' },
+      t({ en: ' to keep the rainbow on.', zh: ' 可以让彩虹一直亮着。' }),
+    ]);
   }
   return true;
 }

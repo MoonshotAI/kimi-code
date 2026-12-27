@@ -53,7 +53,7 @@ export class WrappingSelectList extends SelectList {
       const item = filteredItems[i];
       if (!item) continue;
       if (item.data?.['group'] === 'skill' && filteredItems[i - 1]?.data?.['group'] !== 'skill') {
-        lines.push(theme.description('  Skills'));
+        lines.push(theme.description(t({ en: '  Skills', zh: '  技能' })));
       }
       lines.push(...this.renderItemLines(item, i === selectedIndex, width, primaryColumnWidth));
     }
