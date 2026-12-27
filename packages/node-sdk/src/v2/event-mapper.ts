@@ -12,7 +12,7 @@
  * `IEventService` (`session.meta.updated`) is unwrapped from its
  * `{type, payload}` envelope.
  */
-import type { Event } from '@moonshot-ai/agent-core-v2/events';
+import type { Event } from '../v1-dto';
 import type { Event2, ProjectedTurnEvent } from '@moonshot-ai/agent-core-v2';
 import { projectPromptContentParts } from '@moonshot-ai/agent-core-v2';
 import { fromCoreToolOutput } from '@moonshot-ai/agent-core-v2/human/message';
