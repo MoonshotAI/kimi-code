@@ -62,7 +62,7 @@ import { SessionMetaUpdated } from '@moonshot-ai/agent-core-v2/session/sessionMe
 import { sessionWorkDir } from '@moonshot-ai/agent-core-v2/session/workspaceContext/workspaceRoots';
 import { ErrorCode } from '../protocol/error-codes';
 import { listPendingInteractions } from '../services/conversation/interactionWire';
-import { watchSessionStopPoint } from '../services/sessionWait/sessionStopPoint';
+import { watchSessionStopPoint, type SessionStopPoint } from '../services/sessionWait/sessionStopPoint';
 import type { PendingInteraction } from '../protocol/interaction';
 import type { ConversationService } from '../services/conversation/conversationService';
 import { deleteSessionRequestSchema } from '../protocol/rest-worktree';
@@ -687,13 +687,14 @@ const sessionActions: ActionTable<SessionAction, SessionActionExtra> = {
 async function readWaitSnapshot(
   core: Scope,
   id: string,
+  stopPoint: SessionStopPoint | undefined,
 ): Promise<{
   session: Session;
   pendingInteractions: PendingInteraction[];
+  settled: boolean;
   live: ISessionScopeHandle | undefined;
 }> {
   const live = getLiveSessionById(core.accessor, id);
-  const pendingInteractions = listPendingInteractions(id);
   let baseSession: Session;
   if (live !== undefined) {
     baseSession = await toLiveWireSession(core, live);
@@ -712,11 +713,15 @@ async function readWaitSnapshot(
       resolveSessionFacts(core, id),
     );
   }
-  const session =
-    pendingInteractions.length > 0 && baseSession.pending_interaction === 'none'
-      ? { ...baseSession, pending_interaction: pendingInteractions[0]!.kind }
-      : baseSession;
-  return { session, pendingInteractions, live };
+  const pendingInteractions = listPendingInteractions(id);
+  const session: Session = {
+    ...baseSession,
+    pending_interaction: pendingInteractions.some(item => item.kind === 'approval')
+      ? 'approval'
+      : pendingInteractions[0]?.kind ?? 'none',
+  };
+  const settled = stopPoint?.reached(pendingInteractions) ?? true;
+  return { session, pendingInteractions, settled, live };
 }
 
 async function persistSessionWrites(live: ISessionScopeHandle | undefined): Promise<void> {
@@ -738,11 +743,9 @@ async function waitSessionAction(
   const stopPoint = watchedSession === undefined
     ? undefined
     : watchSessionStopPoint(watchedSession, id, () => onStopPoint());
-  const atStopPoint = (pendingInteractions: readonly PendingInteraction[]): boolean =>
-    stopPoint === undefined || stopPoint.reached() || pendingInteractions.length > 0;
   try {
-    const initial = await readWaitSnapshot(core, id);
-    if (atStopPoint(initial.pendingInteractions)) {
+    const initial = await readWaitSnapshot(core, id, stopPoint);
+    if (initial.settled) {
       await persistSessionWrites(initial.live);
       reply.send(
         okEnvelope(
@@ -818,15 +821,15 @@ async function waitSessionAction(
       const timer = setTimeout(() => finish('timeout'), timeoutMs);
       disposables.push(toDisposable(() => clearTimeout(timer)));
 
-      if (atStopPoint(listPendingInteractions(id))) finish('settled');
+      if (stopPoint?.reached() ?? true) finish('settled');
     });
 
     if (outcome === 'aborted') {
       return;
     }
 
-    const after = await readWaitSnapshot(core, id);
-    const settled = outcome === 'settled' || atStopPoint(after.pendingInteractions);
+    const after = await readWaitSnapshot(core, id, stopPoint);
+    const settled = outcome === 'settled' || after.settled;
     if (settled) await persistSessionWrites(after.live);
     reply.send(
       okEnvelope(
