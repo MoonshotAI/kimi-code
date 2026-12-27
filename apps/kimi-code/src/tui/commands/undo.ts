@@ -286,13 +286,32 @@ function createUndoChoices(
 ): readonly UndoChoice[] {
   if (maxCount <= 0) return [];
   const anchors = activeUndoAnchorEntries(entries, children).anchors.slice(-maxCount);
-  return anchors.map((entry, index) => ({
-    id: entry.id,
-    count: anchors.length - index,
-    input: formatUndoChoiceInput(entry),
-    inlineSkillActivations: entry.inlineSkillActivations,
-    label: formatUndoChoiceLabel(entry),
-  }));
+  return anchors.map((anchor, index) => {
+    const entry = withEntriesSentTogether(entries, anchor);
+    return {
+      id: entry.id,
+      count: anchors.length - index,
+      input: formatUndoChoiceInput(entry),
+      inlineSkillActivations: entry.inlineSkillActivations,
+      label: formatUndoChoiceLabel(entry),
+    };
+  });
+}
+
+function withEntriesSentTogether(
+  entries: readonly TranscriptEntry[],
+  anchor: TranscriptEntry,
+): TranscriptEntry {
+  const together = [anchor];
+  for (let i = entries.indexOf(anchor) + 1; i > 0 && entries[i]?.sentWithPrevious === true; i++) {
+    together.push(entries[i]!);
+  }
+  if (together.length === 1) return anchor;
+  return {
+    ...anchor,
+    content: together.map((entry) => entry.content).join('\n\n'),
+    imageAttachmentIds: together.flatMap((entry) => entry.imageAttachmentIds ?? []),
+  };
 }
 
 function activeUndoAnchorEntries(
@@ -306,9 +325,9 @@ function activeUndoAnchorEntries(
     return {
       anchors: children
         .slice(lastCompactionChildIndex + 1)
+        .filter(isUndoAnchorComponent)
         .map((child) => getTranscriptComponentEntry(child))
-        .filter((entry): entry is TranscriptEntry => entry !== undefined)
-        .filter(isUndoAnchorEntry),
+        .filter((entry): entry is TranscriptEntry => entry !== undefined),
       stoppedAtCompaction: true,
     };
   }
@@ -426,7 +445,7 @@ function undoLimitFromError(
 
 function isUndoAnchorEntry(entry: TranscriptEntry): boolean {
   return (
-    entry.kind === 'user' ||
+    (entry.kind === 'user' && entry.shellCommand !== true && entry.sentWithPrevious !== true) ||
     (entry.kind === 'skill_activation' &&
       entry.skillTrigger === 'user-slash' &&
       entry.bundledWithPrompt !== true) ||
@@ -461,7 +480,7 @@ function isUndoContextEntry(entry: TranscriptEntry): boolean {
       return true;
     case 'status':
     case 'goal':
-      return entry.turnId !== undefined;
+      return entry.turnId !== undefined || entry.shellCommand === true;
     case 'welcome':
       return false;
   }
@@ -504,7 +523,7 @@ function removeUndoContextComponents(
 function isUndoAnchorComponent(child: Component): boolean {
   const entry = getTranscriptComponentEntry(child);
   return (
-    child instanceof UserMessageComponent ||
+    (child instanceof UserMessageComponent && (entry === undefined || isUndoAnchorEntry(entry))) ||
     (child instanceof SkillActivationComponent &&
       child.trigger === 'user-slash' &&
       entry?.bundledWithPrompt !== true) ||

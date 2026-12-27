@@ -41,6 +41,8 @@ const asksAgain = (acts: number, wait: number): PageSample => asks(acts, wait, {
 const answers = (acts: number, wait: number): PageSample => asks(acts, wait, { answering: true });
 const leaves = (acts: number, wait: number): PageSample => asks(acts, wait, { areas: [area('dock', [], acts)] });
 const without = (name: string): readonly SampledArea[] => page.filter((item) => item.name !== name);
+const toolCard = [asked[0]!, row(2, 'assistant', 80, 80, { texts: written('Running a command', 'Thinking', 'Run') })];
+const startingCard = [asked[0]!, row(2, 'assistant', 80, 30, { texts: [] })];
 const half = [asked[0]!, row(2, 'assistant', 80, 200, { texts: written('First half.', 'Second half.') })];
 const scrolledUp = (by: number, more: Partial<PageSample> = {}): PageSample => frame({ rows: lower(asked, by), scrollTop: 1500 - by, scrollRange: 1500, ...more });
 const clickedInput = (by: number, more: Partial<PageSample> = {}): PageSample => scrolledUp(by, { acted: 1, sends: 1, areas: [area('input', [], 1)], ...more });
@@ -227,6 +229,13 @@ const steady: Record<string, readonly PictureEvent[]> = {
   'a new conversation that has no session info until its first message': [frame({ rows: [], areas: [...page, area('info', written('Tokens'))] }), frame({ rows: [], areas: without('header') }), frame({ rows: asked, areas: [...page, area('info', written('Tokens'))] })],
   'a message a slow computer puts in the queue after two seconds': [frame({ rows: asked, working: 'Working…', composer: 'next' }), frame({ rows: asked, working: 'Working…', sends: 1 }), frame({ rows: asked, working: 'Working…', sends: 1, at: clock + 2000 }), frame({ rows: asked, working: 'Working…', sends: 1, queued: ['next'], at: clock + 2100 })],
   'a running reply that comes back the same after the page said it was retrying': [frame({ rows: half, working: 'Working…' }), frame({ rows: [asked[0]!], working: 'Retrying (1/10) · 2s' }), frame({ rows: [asked[0]!], working: 'Requesting…' }), frame({ rows: half, working: 'Working…' })],
+  'a retry that drops a command and draws the same labels in stages on the next attempt': [
+    frame({ rows: toolCard, working: 'Working…' }),
+    frame({ rows: [asked[0]!], working: 'Retrying (4/10) · 3s' }),
+    frame({ rows: [asked[0]!], working: 'Requesting…' }),
+    frame({ rows: startingCard, working: 'Working…' }),
+    frame({ rows: toolCard, working: 'Working…' }),
+  ],
   'a goal that a typed command pauses and another one resumes': [frame({ rows: asked, areas: [area('dock', written('Active'))] }), frame({ rows: asked, sends: 1, areas: [area('dock', written('Paused'))] }), frame({ rows: asked, sends: 2, areas: [area('dock', written('Active'))] })],
   'an input that loads its permission mode again with the first message': [frame({ rows: [], areas: [area('input', written('Always Ask'))] }), frame({ rows: [], areas: [area('input', written('Send'))] }), frame({ rows: asked, areas: [area('input', written('Always Ask'))] })],
   'a new conversation that has no header until its first message': [frame({ rows: [], areas: page }), frame({ rows: [], areas: without('header') }), frame({ rows: asked, areas: page })],
@@ -271,6 +280,47 @@ function problemsOf(events: readonly PictureEvent[]): readonly { readonly rule: 
   }
 }
 
+test('an archive in another tab explains only the row that was archived', async ({ page }) => {
+  const observer = await PageObserver.attach(page.context());
+  const other = await page.context().newPage();
+  const body = `<aside class="side"><b data-session-id="current">Current</b><b data-session-id="b">Beta</b><b data-session-id="c">Gamma</b></aside>
+    <div class="app-toasts"></div>
+    <button onclick="document.querySelector('[data-session-id=b]').remove(); document.querySelector('.app-toasts').innerHTML='<button>Undo</button> or view archived chats in <button>Settings</button>'">Archive</button>
+    <div class="chat-header">
+      <button onclick="document.querySelector('[data-session-id=b]').remove()">Deliver archive</button>
+      <button onclick="document.querySelector('[data-session-id=c]').remove()">Lose another row</button>
+    </div>`;
+  const address = `data:text/html,${encodeURIComponent(body)}`;
+  await page.clock.install();
+  await page.goto(address);
+  await expect.poll(() => observer.readings()).toMatch(/frame \d+: .*sidebar .*Beta/);
+  await page.clock.fastForward(6000);
+  await other.goto(address);
+  await observer.archiveFrom(other, page, 'b', async () => {
+    await other.getByRole('button', { name: 'Archive', exact: true }).click();
+    await page.getByRole('button', { name: 'Deliver archive' }).press('Enter');
+  });
+  expect(observer.problems()).toEqual([]);
+  await page.getByRole('button', { name: 'Lose another row' }).press('Enter');
+  await expect.poll(() => observer.problems().join('\n')).toContain('the sidebar no longer lists "Gamma"');
+});
+
+test('a confirmed archive in another tab accounts for one session in one frame', () => {
+  const list = sessions('Current', 'Same title', 'Same title');
+  const sidebar = (at: number, ...removed: string[]) =>
+    frame({ at, areas: [area('sidebar', list.filter(text => !removed.includes(text.slot)))] });
+  const before = [sidebar(0), sidebar(9000)];
+  const drop = sidebar(9016, 'session-1');
+  const archived = new WeakMap([[drop, 'session-1']]);
+  const rules = (frames: PageSample[]) => pictureProblems([...before, ...frames], archived).map(problem => problem.rule);
+  expect(pictureProblems([...before, drop]).map(problem => problem.rule)).toEqual(['lost']);
+  expect(rules([drop])).toEqual([]);
+  expect(pictureProblems([...before, drop], new WeakMap([[drop, 'session-2']])).map(problem => problem.rule)).toEqual(['lost']);
+  const both = sidebar(9016, 'session-1', 'session-2');
+  expect(pictureProblems([...before, both], new WeakMap([[both, 'session-1']])).map(problem => problem.rule)).toEqual(['lost']);
+  expect(rules([drop, sidebar(9020), sidebar(9040, 'session-1')])).toContain('lost');
+});
+
 test('the picture rules accept every steady picture', () => {
   const flagged = Object.entries(steady).map(([name, events]) => ({ name, problems: problemsOf(events) })).filter(({ problems }) => problems.length > 0);
   expect(flagged).toEqual([]);
@@ -284,6 +334,16 @@ const broken: Record<string, readonly [rule: string, events: readonly PictureEve
   'work that starts before the message is shown': ['message-nowhere', [frame({ rows: asked, composer: 'next' }), frame({ rows: asked, working: 'Requesting…', sends: 1 }), frame({ rows: followed, sends: 1, working: 'Requesting…' })]],
   'history that scrolls to the end smoothly while the product does not follow the latest message': ['jump', [longAt(3782), longAt(1226, { wheeled: -2556, inputs: 1 }), ...later([longAt(1226, { wheeled: -2556, inputs: 1 }), longAt(1500, { wheeled: -2556, inputs: 1 }), longAt(2700, { wheeled: -2556, inputs: 1 }), longAt(3782, { wheeled: -2556, inputs: 1 })], 100)]],
   'history that jumps once a wheel turn has ended': ['jump', [...wheelSettledAfterEvent, longAt(1226, { following: false, wheeled: -2556, inputs: 1, areas: [area('conversation', [], 1)], at: clock + 2000 }), longAt(1316, { following: false, wheeled: -2556, inputs: 1, areas: [area('conversation', [], 1)], at: clock + 2400 })]],
+  'a command that flashes while retrying without dropping the row': ['flash', [
+    frame({ rows: toolCard, working: 'Working…' }),
+    frame({ rows: startingCard, working: 'Retrying (4/10) · 3s' }),
+    frame({ rows: toolCard, working: 'Working…' }),
+  ]],
+  'an earlier reply that flashes when a later reply is dropped for a retry': ['flash', [
+    frame({ rows: [...toolCard, row(3, 'user', 160, 80), row(4, 'assistant', 240, 40)], working: 'Working…' }),
+    frame({ rows: [...startingCard, row(3, 'user', 110, 80)], working: 'Retrying (4/10) · 3s' }),
+    frame({ rows: [...toolCard, row(3, 'user', 160, 80)], working: 'Requesting…' }),
+  ]],
   'a command that is drawn again long after the last click': ['flash', commandDrawnAgain(1500)],
   'steps that leave and come back in a conversation the user came back to': ['flash', [frame({ rows: opened('Run', 'ls', 'Done.') }), frame({ path: '/' }), frame({ rows: opened('Run', 'ls', 'Done.') }), frame({ rows: opened('Done.') }), frame({ rows: opened('Run', 'ls', 'Done.') })]],
   'steps of a reply that finished a while ago and are drawn again': ['flash', stepsDrawnAgain(600)],

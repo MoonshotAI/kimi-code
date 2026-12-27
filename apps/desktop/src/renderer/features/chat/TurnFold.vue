@@ -72,7 +72,7 @@ const open = ref((historyState?.get(openKey) as boolean | undefined) ?? (false))
 watch(open, value => historyState?.set(openKey, value), { flush: 'sync' });
 const effectiveOpen = computed(() => streaming.value || open.value);
 
-const { bodyMounted, bodyOpen } = useAnimatedFoldBody(effectiveOpen);
+const { bodyMounted, bodyOpen, bodyStyle, foldOnCompletion } = useAnimatedFoldBody(effectiveOpen, open);
 
 const pinScroll = inject(PinScrollKey, () => {});
 const headEl = ref<HTMLElement | null>(null);
@@ -104,7 +104,7 @@ watch(
       stopTick();
     }
     if (prev !== undefined && prev !== 'settled' && now === 'settled') {
-      open.value = false;
+      foldOnCompletion();
     }
   },
   { immediate: true },
@@ -169,7 +169,7 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
       <span class="tf-sum" :title="label">{{ label }}</span>
       <Icon class="tf-car" name="chevron-right" size="sm" aria-hidden="true" />
     </button>
-    <div v-if="bodyMounted" class="tf-body" :class="{ open: bodyOpen }" :inert="!effectiveOpen">
+    <div v-if="bodyMounted" class="tf-body" :class="{ open: bodyOpen }" :style="bodyStyle" :inert="!effectiveOpen">
       <div class="tf-body-inner">
         <BlockList :items="visibleItems" :item-key="renderBlockKey" :enabled="!!historyState" scope="turn-fold"><template #default="{ item: blk }">
           <ThinkingBlock

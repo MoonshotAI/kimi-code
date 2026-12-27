@@ -19,6 +19,18 @@
       "reason": "DesktopNotices asks Electron which of the Desktop windows that show notices are on screen, and where. The page inside cannot tell: it reports itself visible while its window is hidden, and several of these windows share one address. The code only reads getVisible() and getBounds(); it never shows, moves or changes a window and calls nothing of the product. It makes the driver stricter: a notice whose window never appears does not count as shown. The text is still read from the page by role, and Close is still a real click."
     },
     {
+      "file": "tests/e2e/surfaces/desktop-keyboard-focus.spec.ts",
+      "rule": "backdoor",
+      "pattern": ".evaluate(",
+      "reason": "The check asks Electron which page holds the keyboard, gives it to the window and page a user has just clicked, and sends keys to whichever page holds it. Playwright's own click and typing go straight to one page, so they still work when the system keyboard belongs to a hidden page and a user's keys are lost. One case also listens for the focus event of pages that open later, because a page that takes the keyboard for half a second gives it back before the next key. It calls only Electron's own focus() and sendInputEvent() and nothing of the product, and the text is still read from the message input by role."
+    },
+    {
+      "file": "tests/e2e/surfaces/desktop-keyboard-focus.spec.ts",
+      "rule": "no-flake-masking",
+      "pattern": ".skip(",
+      "reason": "By default Desktop runs on macOS with windows that never become active, so no page there holds the keyboard and there is nothing to check. The skip depends only on the platform and the window mode, never on what the product did. macOS runs it with E2E_HEADED=1; Linux and Windows always run it."
+    },
+    {
       "file": "tests/e2e/surfaces/reach.ts",
       "rule": "backdoor",
       "pattern": ".evaluate(",

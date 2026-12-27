@@ -200,6 +200,22 @@ it('a turn says why it ended: blocked by the provider, cut off at the limit, wit
   expect([ends[0], ends.at(-1)]).toMatchObject([ending, repeated]);
 });
 
+it('reopening a conversation keeps the parent reply after a subagent hits its output limit', async () => {
+  await open();
+  model().lane('subagent').script(finishWith('truncated', say('There are')));
+  const reply = 'The file count is incomplete.';
+  const turn = await ask('Count the files.', agent({ description: 'Count', prompt: 'Count the files.' }), say(reply));
+  expect(turn.reason).toBe('completed');
+  expect(model().requests('main').at(-1)!.texts('tool')).toEqual([expect.stringContaining('reason=max_tokens')]);
+
+  await reopen();
+  const question = 'What did you find?';
+  await ask(question, say('I could not finish the count.'));
+  const followUp = model().requests('main').at(-1)!;
+  expect(followUp.texts('user')).toContain(question);
+  expect(followUp.texts('assistant').filter(Boolean)).toEqual([reply]);
+});
+
 it('the client is told what started each turn', async () => {
   await open();
   session.configure({ modelCapabilities: { image_in: true, video_in: false, tool_use: true, thinking: false, maxContextSize: 1_000_000 } });

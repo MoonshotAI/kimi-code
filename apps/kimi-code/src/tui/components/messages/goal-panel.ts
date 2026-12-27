@@ -2,7 +2,7 @@ import { Text, truncateToWidth, visibleWidth, wrapTextWithAnsi } from '@moonshot
 import { Box, DOM_ELEMENT, type DomComponent, type TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 import type { GoalSnapshot, GoalStatus } from '@moonshot-ai/kimi-code-sdk';
 
-import { multiLine } from '#/tui/components/dialogs/dialog-elements';
+import { DECORATION, multiLine } from '#/tui/components/dialogs/dialog-elements';
 import { MESSAGE_INDENT, WIDTH_BEFORE_LAYOUT } from '#/tui/constant/rendering';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
@@ -35,7 +35,7 @@ function bulletColumn(tone: ColorToken): TextBlock {
   return multiLine(STATUS_BULLET, {
     width: MESSAGE_INDENT.length,
     flexShrink: 0,
-    userSelect: 'none',
+    ...DECORATION,
     bold: true,
     color: themeColor(tone),
   });
@@ -174,8 +174,8 @@ export function buildGoalReportLines(goal: GoalSnapshot, wrapWidth: number = WRA
 function goalReportParts(goal: GoalSnapshot, wrapWidth: number): PanelPart[][] {
   const statusColor = statusToken(goal.status);
   const bar: PanelPart[] = [
-    { text: '▌', tone: statusColor, userSelect: 'none' },
-    { text: ' ', userSelect: 'none' },
+    { text: '▌', tone: statusColor, ...DECORATION },
+    { text: ' ', ...DECORATION },
   ];
   const value = (text: string): PanelPart => ({ text, tone: 'text' });
   const muted = (text: string): PanelPart => ({ text, tone: 'textDim' });

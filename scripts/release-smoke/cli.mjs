@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
-import { delimiter, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
@@ -56,8 +56,12 @@ function onlyTarball(dir) {
   return join(dir, tarballs[0]);
 }
 
-function digestOf(file) {
-  return existsSync(file) ? createHash('sha256').update(readFileSync(file)).digest('hex') : undefined;
+export function programDigest(entry) {
+  if (!existsSync(entry)) return undefined;
+  const hash = createHash('sha256').update(readFileSync(entry));
+  const app = join(dirname(entry), 'app.mjs');
+  if (existsSync(app)) hash.update(readFileSync(app));
+  return hash.digest('hex');
 }
 
 export function installTools(work) {
@@ -120,8 +124,9 @@ function globalInstallChecks({ work, tarball, version, localEntry, previous, too
     if (!result.ok) return checks;
   }
   const globalEntry = join(installedPackageDir(prefix, 'global'), 'dist', 'main.mjs');
-  const same = digestOf(globalEntry) !== undefined && digestOf(globalEntry) === digestOf(localEntry);
-  checks.push({ title: 'global install holds the packed dist/main.mjs', passed: same, note: same ? '' : `${globalEntry} is missing or differs from the packed one` });
+  const digest = programDigest(globalEntry);
+  const same = digest !== undefined && digest === programDigest(localEntry);
+  checks.push({ title: 'global install holds the packed program', passed: same, note: same ? '' : `${globalEntry} or the app.mjs beside it is missing or differs from the packed one` });
   checks.push(versionCheck('global kimi command prints the packed version', join(globalBinDir(prefix), process.platform === 'win32' ? 'kimi.cmd' : 'kimi'), ['--version'], version, { cwd: work, env }));
   return checks;
 }

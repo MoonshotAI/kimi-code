@@ -47,7 +47,7 @@ export default defineConfig<SurfaceOptions>({
     { name: 'acp', testMatch: [...SCENARIOS, 'surfaces/acp-*.spec.ts', 'support/*.spec.ts'], use: { surface: 'acp' } },
     { name: 'acp-bare', use: { surface: 'acp', variant: 'bare-editor' } },
     { name: 'print', testMatch: PRINT_CASES, use: { surface: 'print' } },
-    { name: 'desktop', use: { surface: 'desktop' }, workers: process.env['E2E_HEADED'] === '1' || process.platform !== 'darwin' ? 1 : 2 },
+    { name: 'desktop', testMatch: [...SCENARIOS, 'surfaces/desktop-*.spec.ts'], use: { surface: 'desktop' }, workers: process.env['E2E_HEADED'] === '1' || process.platform !== 'darwin' ? 1 : 2 },
     { name: 'web', testMatch: [...SCENARIOS, 'surfaces/web-*.spec.ts'], use: { surface: 'web' } },
     { name: 'web-insecure', testMatch: INSECURE_ORIGIN_SMOKE, use: { surface: 'web', variant: 'insecure-origin' } },
     { name: 'web-webkit', testMatch: process.env['E2E_WEBKIT_ALL'] === '1' ? SCENARIOS : WEBKIT_SMOKE, use: { surface: 'web', variant: 'webkit' } },

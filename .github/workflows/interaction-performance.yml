@@ -16,9 +16,6 @@ on:
 permissions:
   contents: read
 
-env:
-  REFERENCE_COMMIT: fba05fe11870560d3235453eb4bd5e4d0d66ae06
-
 jobs:
   plan:
     name: Performance plan
@@ -56,6 +53,7 @@ jobs:
     env:
       KIMI_SKIP_DESKTOP_PTY_REBUILD: ${{ !matrix.desktop && '1' || '' }}
       PROFILE: ${{ matrix.name }}
+      REFERENCE_COMMIT: ${{ matrix.reference }}
       PERF_SURFACE: ${{ matrix.desktop && 'desktop' || 'web' }}
     steps:
       - uses: actions/checkout@v6

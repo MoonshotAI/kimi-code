@@ -191,12 +191,12 @@ function streamData(records: readonly BroadcastRecord[]): unknown[] {
   return records.filter((record) => record.event === Events.StreamEvent).map((record) => record.data);
 }
 
-function turnStarted(): Event {
+function turnStarted(turnId = 7): Event {
   return {
     type: "turn.started",
     sessionId: "session-1",
     agentId: "main",
-    turnId: 7,
+    turnId,
     origin: { kind: "user" },
   };
 }
@@ -204,12 +204,13 @@ function turnStarted(): Event {
 function turnEnded(
   reason: "completed" | "cancelled" | "failed",
   error?: Extract<Event, { type: "turn.ended" }>["error"],
+  turnId = 7,
 ): Event {
   return {
     type: "turn.ended",
     sessionId: "session-1",
     agentId: "main",
-    turnId: 7,
+    turnId,
     reason,
     error,
   };
@@ -316,6 +317,59 @@ describe("session runtime (adapts one SDK session for subscribed Webviews)", () 
     await expect(operation).resolves.toBe("forked");
     expect(operationStarted).toBe(true);
     expect(runtime.isBusy).toBe(false);
+  });
+
+  it("reports a turn that no prompt started as running until it ends", () => {
+    const { runtime, sdk, broadcasts } = createRuntime();
+
+    sdk.emit(turnStarted());
+
+    expect(runtime.isBusy).toBe(true);
+    expect(streamData(broadcasts)).toEqual([
+      { type: "TurnContinue", payload: {}, _sessionId: "session-1" },
+    ]);
+
+    sdk.emit(turnEnded("completed"));
+
+    expect(runtime.isBusy).toBe(false);
+    expect(streamData(broadcasts).at(-1)).toEqual({
+      type: "stream_complete",
+      result: { status: "finished" },
+      _sessionId: "session-1",
+    });
+  });
+
+  it("gives a prompt sent during such a turn its own message and result", async () => {
+    const { runtime, sdk, broadcasts } = createRuntime();
+    sdk.emit(turnStarted(7));
+
+    const prompt = runtime.prompt("And then this");
+    sdk.emit(turnEnded("failed", undefined, 7));
+    sdk.emit(turnStarted(8));
+    sdk.emit(turnEnded("completed", undefined, 8));
+
+    await expect(prompt).resolves.toEqual({ status: "finished" });
+    expect(streamData(broadcasts)).toContainEqual({
+      type: "TurnBegin",
+      payload: { user_input: "And then this", turnIndex: 8 },
+      _sessionId: "session-1",
+    });
+  });
+
+  it("keeps such a turn running after an error in the middle of it", () => {
+    const { runtime, sdk, broadcasts } = createRuntime();
+    sdk.emit(turnStarted());
+
+    sdk.emit({
+      type: "error",
+      sessionId: "session-1",
+      agentId: "main",
+      code: "mcp.startup_failed",
+      message: "A server did not start.",
+    } as Event);
+
+    expect(runtime.isBusy).toBe(true);
+    expect(streamData(broadcasts).at(-1)).toMatchObject({ type: "error", phase: "runtime", terminal: false });
   });
 
   it("keeps a public turn action attached to its original slash input", async () => {

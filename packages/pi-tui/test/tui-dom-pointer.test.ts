@@ -37,6 +37,19 @@ function block(text: string): TextBlock {
 	return new TextBlock(text);
 }
 
+function line(...content: (string | Span)[]): TextBlock {
+	const text = block("");
+	text.append(...content);
+	return text;
+}
+
+function link(url: string, ...content: (string | Span)[]): Span {
+	const span = new Span();
+	span.href = url;
+	span.append(...content);
+	return span;
+}
+
 function row(...children: Element[]): Box {
 	const box = new Box();
 	box.style.flexDirection = "row";
@@ -315,6 +328,284 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 		}
 	});
 
+	it("sends the pointer events over an element set to pointerEvents none to the element under it, and those over a child set back to auto to the child, as CSS does", async () => {
+		const screen = new Screen(20, 4);
+		const marker = block("● ");
+		Object.assign(marker.style, { width: 2, flexShrink: 0, pointerEvents: "none" });
+		const reply = block("reply");
+		const line = row(marker, reply);
+		const label = block("label");
+		label.style.pointerEvents = "auto";
+		const faded = column(block("faded"), label);
+		faded.style.pointerEvents = "none";
+		const content = column(line, faded);
+		const names = new Map<Element, string>([
+			[marker, "marker"],
+			[reply, "reply"],
+			[line, "line"],
+			[label, "label"],
+			[faded, "faded"],
+			[content, "content"],
+		]);
+		const events: string[] = [];
+		try {
+			await screen.show(new VStack([{ component: mounted(content), basis: 4, shrink: 0 }]));
+			assert.deepStrictEqual(screen.tui.screen().slice(0, 3), ["● reply", "faded", "label"]);
+			const markerHover = hovers(marker);
+			const lineHover = hovers(line);
+			record(events, "root", screen.root, names, { types: ["pointerdown", "click", "wheel"] });
+
+			await screen.input(move([0, 0]), move([3, 0]), move([1, 0]), move([4, 0]));
+			assert.deepStrictEqual(markerHover, []);
+			assert.deepStrictEqual(lineHover, ["enter"]);
+			await screen.click([0, 0]);
+			await screen.input(wheel("down", [1, 0]));
+			await screen.click([1, 1]);
+			await screen.click([1, 2]);
+			assert.deepStrictEqual(events, [
+				"root pointerdown line 0,0",
+				"root click line 0,0 1",
+				"root wheel line 1,0 1",
+				"root pointerdown content 1,1",
+				"root click content 1,1 1",
+				"root pointerdown label 1,2",
+				"root click label 1,2 1",
+			]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("sends the pointer events over a span set to pointerEvents none to the span or the block around it, and those over a span in it set back to auto to that span", async () => {
+		const screen = new Screen(20, 2);
+		const bullet = new Span("• ");
+		bullet.style.pointerEvents = "none";
+		const icon = new Span("+");
+		icon.style.pointerEvents = "none";
+		const copy = new Span("path ");
+		copy.append(icon);
+		const shown = new Span("x");
+		shown.style.pointerEvents = "auto";
+		const faded = new Span(" faded ");
+		faded.style.pointerEvents = "none";
+		faded.append(shown);
+		const text = block("");
+		text.append(bullet, copy, faded);
+		const names = new Map<Element, string>([
+			[bullet, "bullet"],
+			[icon, "icon"],
+			[copy, "copy"],
+			[shown, "shown"],
+			[faded, "faded"],
+			[text, "text"],
+		]);
+		const clicks: string[] = [];
+		try {
+			await screen.show(new VStack([{ component: mounted(column(text)), basis: 2, shrink: 0 }]));
+			assert.deepStrictEqual(screen.tui.screen()[0], "• path + faded x");
+			const iconHover = hovers(icon);
+			const copyHover = hovers(copy);
+			record(clicks, "root", screen.root, names, { types: ["click"] });
+
+			await screen.input(move([3, 0]), move([7, 0]), move([0, 0]));
+			assert.deepStrictEqual(iconHover, []);
+			assert.deepStrictEqual(copyHover, ["enter", "leave"]);
+			for (const cell of [[0, 0], [3, 0], [7, 0], [10, 0], [15, 0]] as const) await screen.click(cell);
+			assert.deepStrictEqual(clicks, [
+				"root click text 0,0 1",
+				"root click copy 3,0 1",
+				"root click copy 7,0 1",
+				"root click text 10,0 1",
+				"root click shown 15,0 1",
+			]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("sends the pointer events over a span set back to auto in a text block set to pointerEvents none to the span, and those over the rest of the block to what is under it, as CSS does", async () => {
+		const screen = new Screen(30, 2);
+		const span = new Span("auto span");
+		span.style.pointerEvents = "auto";
+		const text = block("before ");
+		text.append(span, " after");
+		text.style.pointerEvents = "none";
+		const host = column(text);
+		const names = new Map<Element, string>([
+			[span, "span"],
+			[text, "text"],
+			[host, "host"],
+		]);
+		const clicks: string[] = [];
+		try {
+			await screen.show(new VStack([{ component: mounted(host), basis: 2, shrink: 0 }]));
+			assert.deepStrictEqual(screen.tui.screen()[0], "before auto span after");
+			const spanHover = hovers(span);
+			const textHover = hovers(text);
+			record(clicks, "root", screen.root, names, { types: ["click"] });
+
+			await screen.input(move([9, 0]), move([2, 0]), move([12, 0]), move([19, 0]));
+			assert.deepStrictEqual(spanHover, ["enter", "leave", "enter", "leave"]);
+			assert.deepStrictEqual(textHover, ["enter", "leave", "enter", "leave"]);
+			for (const cell of [[9, 0], [2, 0], [19, 0]] as const) await screen.click(cell);
+			assert.deepStrictEqual(clicks, ["root click span 9,0 1", "root click host 2,0 1", "root click host 19,0 1"]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("sends the pointer over a popover or a dialog set to pointerEvents none to what is under it, as CSS does: the page under a popover, and the root over a modal dialog, whose backdrop takes the pointer as the dialog does", async () => {
+		const screen = new Screen(30, 10);
+		const under = block("line under the popover");
+		const page = column(block("line 0"), under, ...lines(8, "row"));
+		const mark = block("✦");
+		Object.assign(mark.style, { width: 1, flexShrink: 0, pointerEvents: "none" });
+		const item = row(mark, block(" item"));
+		const popover = new Popover();
+		Object.assign(popover.style, { top: 1, left: 12 });
+		popover.append(item);
+		const sign = block("$");
+		Object.assign(sign.style, { width: 1, flexShrink: 0, pointerEvents: "none" });
+		const command = row(sign, block(" command"));
+		const choice = block("choice");
+		choice.style.pointerEvents = "auto";
+		const dialog = new Dialog();
+		dialog.append(command, choice);
+		const names = new Map<Element, string>([
+			[under, "under"],
+			[item, "item"],
+			[popover, "popover"],
+			[command, "command"],
+			[choice, "choice"],
+			[dialog, "dialog"],
+		]);
+		const clicks: string[] = [];
+		try {
+			await screen.show(new VStack([{ component: mounted(column(page, popover, dialog)), basis: 10, shrink: 0 }]));
+			names.set(screen.root, "root");
+			popover.show();
+			await screen.tui.draw();
+			record(clicks, "root", screen.root, names, { types: ["click"] });
+
+			await screen.click(screen.locate("✦"));
+			const popoverHover = hovers(popover);
+			const underHover = hovers(under);
+			popover.style.pointerEvents = "none";
+			await screen.tui.draw();
+			await screen.input(move(screen.locate("item")));
+			assert.deepStrictEqual([popoverHover, underHover], [["leave"], ["enter"]]);
+			await screen.click(screen.locate("✦"));
+			await screen.click(screen.locate("item"));
+			popover.close();
+			dialog.showModal();
+			await screen.tui.draw();
+			const at = screen.locate("$");
+			await screen.click(at);
+			await screen.click([0, 9]);
+			dialog.style.pointerEvents = "none";
+			await screen.tui.draw();
+			await screen.click(at);
+			await screen.click([0, 9]);
+			const [x, y] = screen.locate("choice");
+			await screen.click([x, y]);
+			assert.deepStrictEqual(clicks, [
+				"root click item 12,1 1",
+				"root click under 12,1 1",
+				"root click under 14,1 1",
+				`root click command ${at[0]},${at[1]} 1`,
+				"root click dialog 0,9 1",
+				`root click root ${at[0]},${at[1]} 1`,
+				"root click root 0,9 1",
+				`root click choice ${x},${y} 1`,
+			]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("closes a popover or a dialog set to pointerEvents none that closes on a click outside it on a click that goes through it, as Chrome light dismisses one, and keeps it open on a click on a child set back to auto", async () => {
+		const screen = new Screen(30, 10);
+		const item = block("popover item");
+		const popover = new Popover();
+		Object.assign(popover.style, { top: 1, left: 12, pointerEvents: "none" });
+		popover.closeOnOutsideClick = true;
+		popover.append(item);
+		const choice = block("choice");
+		choice.style.pointerEvents = "auto";
+		const dialog = new Dialog();
+		dialog.style.pointerEvents = "none";
+		dialog.closeOnOutsideClick = true;
+		dialog.append(block("dialog text"), choice);
+		try {
+			await screen.show(new VStack([{ component: mounted(column(...lines(10), popover, dialog)), basis: 10, shrink: 0 }]));
+			popover.show();
+			await screen.tui.draw();
+			await screen.click(screen.locate("item"));
+			assert.strictEqual(popover.open, false);
+			item.style.pointerEvents = "auto";
+			popover.show();
+			await screen.tui.draw();
+			await screen.click(screen.locate("item"));
+			assert.strictEqual(popover.open, true);
+			popover.close();
+
+			dialog.showModal();
+			await screen.tui.draw();
+			await screen.click(screen.locate("choice"));
+			assert.strictEqual(dialog.open, true);
+			await screen.click(screen.locate("dialog text"));
+			assert.strictEqual(dialog.open, false);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("opens the link around the element a click goes to, as Chrome follows it: under a popover set to pointerEvents none, and around a span set to none or back to auto, but not a link set to none", async () => {
+		const screen = new Screen(40, 6);
+		const none = link("https://example.com/none", "none link");
+		none.style.pointerEvents = "none";
+		const icon = new Span("+");
+		icon.style.pointerEvents = "none";
+		const auto = new Span("auto");
+		auto.style.pointerEvents = "auto";
+		const holder = link("https://example.com/auto", "none ", auto);
+		holder.style.pointerEvents = "none";
+		const popover = new Popover();
+		Object.assign(popover.style, { top: 0, left: 5, pointerEvents: "none" });
+		popover.closeOnOutsideClick = true;
+		popover.append(block("popover"));
+		try {
+			await screen.show(
+				page(
+					column(
+						line("page ", link("https://example.com/under", "the link under")),
+						line("row ", none, " after"),
+						line("row ", link("https://example.com/icon", "icon ", icon)),
+						line("row ", holder, " end"),
+						popover,
+					),
+				),
+			);
+			popover.show();
+			assert.deepStrictEqual((await screen.tui.draw()).slice(0, 4), [
+				"page popoverk under",
+				"row none link after",
+				"row icon +",
+				"row none auto end",
+			]);
+
+			for (const cell of [[8, 0], [6, 1], [9, 2], [10, 3], [5, 3]] as const) await screen.click(cell);
+			assert.deepStrictEqual(screen.opened, [
+				"https://example.com/under",
+				"https://example.com/icon",
+				"https://example.com/auto",
+			]);
+			assert.strictEqual(popover.open, false);
+		} finally {
+			screen.stop();
+		}
+	});
+
 	it("clicks the text block of a pressed span that left the document before the release while the block stayed, as when the block shows new text", async () => {
 		const screen = new Screen(10, 2);
 		const text = block("");
@@ -571,6 +862,32 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 			await screen.input(press([19, 0]), drag([19, 3]), release([19, 3]));
 			assert.strictEqual(view.scrollTop, 0);
 			assert.deepStrictEqual(events, ["root pointerdown line 0 19,0"]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("opens no link under a legacy scroll bar drawn over it, also while a search leaves the bar's presses to the content", async () => {
+		const screen = new Screen(20, 8);
+		const rows = Array.from({ length: 20 }, (_, index) =>
+			line(link(`https://example.com/${index}`, `${String(index).padStart(2, "0")}abcdefghijklmnopqr`)),
+		);
+		try {
+			const view = new LegacyScrollView(mounted(column(...rows)), {
+				primary: true,
+				scrollbar: "auto",
+				scrollbarHideDelayMs: 60_000,
+			});
+			await screen.show(view);
+			assert.match((await screen.input(wheel("down", [0, 0])))[0]!, /^01abcdefghijklmnopq┃$/);
+			await screen.click([19, 0]);
+			view.scrollTo(0);
+			screen.tui.host.openSearch("abc");
+			assert.match((await screen.tui.draw())[0]!, /^00abcdefghijklmnopq[┃█]$/);
+			await screen.click([19, 0]);
+			assert.deepStrictEqual(screen.opened, []);
+			await screen.click([18, 4]);
+			assert.deepStrictEqual(screen.opened, ["https://example.com/4"]);
 		} finally {
 			screen.stop();
 		}

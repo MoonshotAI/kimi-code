@@ -235,6 +235,8 @@ export interface TranscriptEntry {
   hookResult?: boolean;
   pluginCommandData?: PluginCommandTranscriptData;
   steerPending?: true;
+  shellCommand?: true;
+  sentWithPrevious?: true;
 }
 
 export type LivePaneMode =

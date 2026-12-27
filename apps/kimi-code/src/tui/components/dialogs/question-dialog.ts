@@ -33,6 +33,7 @@ import { layoutStyledTabStrip } from '#/tui/utils/tab-strip';
 
 import {
   blankRow,
+  DECORATION,
   fadeUnlessFocused,
   indented,
   multiLine,
@@ -112,7 +113,7 @@ function prefixedWrappedRow(
     color: themeColor(prefixStyle.color),
     bold: prefixStyle.bold,
     flexShrink: 0,
-    userSelect: 'none',
+    ...DECORATION,
   });
   const text = new TextBlock(bodyText);
   Object.assign(text.style, {
@@ -132,7 +133,7 @@ function dimText(indent: number, text: string): Box {
 }
 
 function buildAnswerRow(): SubmitAnswerDom {
-  const prefix = singleLine('  →  ', { flexShrink: 0, userSelect: 'none' });
+  const prefix = singleLine('  →  ', { flexShrink: 0, ...DECORATION });
   const text = new TextBlock('');
   Object.assign(text.style, { flexGrow: 1, flexBasis: 0 });
   const row = new Box();
@@ -511,7 +512,7 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
   }
 
   private buildOptionDom(option: DisplayOption, index: number): QuestionOptionDom {
-    const prefix = singleLine('', { flexShrink: 0, userSelect: 'none' });
+    const prefix = singleLine('', { flexShrink: 0, ...DECORATION });
     const label = new TextBlock('');
     Object.assign(label.style, { flexGrow: 1, flexBasis: 0 });
     const labelRow = new Box();

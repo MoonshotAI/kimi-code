@@ -150,7 +150,7 @@ function staysOpen(entry: ProcessEntry, server: number | undefined, keepsRunning
 }
 
 function killedByTest(exit: ProcessExit): boolean {
-  return process.platform === 'win32' ? exit.code !== 0 : exit.signal === 'SIGKILL';
+  return process.platform === 'win32' ? exit.code === 1 : exit.signal === 'SIGKILL';
 }
 
 function readyLineOf(line: string): ReadyLine {

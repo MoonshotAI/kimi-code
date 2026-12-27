@@ -6,7 +6,7 @@ import type { ProvidersChangedEvent } from '@moonshot-ai/agent-core-v2/features/
 import type { ReloadSummary } from '@moonshot-ai/agent-core-v2/features/plugin/app/types';
 import type { IProviderDiscoveryService, RetiredModel } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/discovery';
 
-import { stringDeltaSchema } from '../helpers.js';
+import { allowMissing, stringDeltaSchema } from '../helpers.js';
 import { configDiagnosticSchema } from './config.js';
 import { refreshProviderModelsResponseSchema } from './providerDiscovery.js';
 import type { EventRegistration } from '../types.js';
@@ -53,8 +53,8 @@ export type KlientEventName = keyof KlientEventPayloads;
 const configChangedSchema = z.object({
   domain: z.string(),
   source: z.enum(['load', 'reload', 'set']),
-  value: z.unknown(),
-  previousValue: z.unknown(),
+  value: allowMissing(z.unknown()),
+  previousValue: allowMissing(z.unknown()),
 });
 
 const reloadSummarySchema = z.object({

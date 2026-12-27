@@ -1,7 +1,7 @@
 import { truncateToWidth } from '@moonshot-ai/pi-tui';
 import { Box, DOM_ELEMENT, type DomComponent, themeColor } from '@moonshot-ai/pi-tui/dom';
 
-import { singleLine, span } from '#/tui/components/dialogs/dialog-elements';
+import { DECORATION, singleLine, span } from '#/tui/components/dialogs/dialog-elements';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
 
@@ -11,7 +11,7 @@ export class SwarmModeMarkerComponent extends Box implements DomComponent {
   constructor(private readonly state: SwarmModeMarkerState) {
     super();
     const line = singleLine('', { bold: true, color: themeColor(swarmMarkerToken(state)) });
-    line.append(span(STATUS_BULLET, { userSelect: 'none' }), swarmMarkerLabel(state));
+    line.append(span(STATUS_BULLET, DECORATION), swarmMarkerLabel(state));
     this.style.paddingTop = 1;
     this.append(line);
   }

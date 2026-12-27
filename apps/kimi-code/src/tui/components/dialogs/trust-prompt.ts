@@ -28,7 +28,7 @@ import {
   singleLine,
   wrappedText,
 } from './dialog-elements';
-import { HintRow, hintRows, inlineHint, KeyHints, lineWithHints } from './key-hints';
+import { HintRow, hintRows, inlineHint, KeyHints } from './key-hints';
 
 export type TrustPromptChoice = 'trust' | 'distrust';
 
@@ -321,9 +321,7 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
     body.append(content, spacer);
     const pageNote = new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }, { paddingLeft: 1 });
     const options = OPTIONS.map(({ label }) => choiceLine(label));
-    const choices = new Box();
-    choices.style.userSelect = 'none';
-    choices.append(...options.map(({ line }) => line));
+    for (const { line } of options) line.style.userSelect = 'none';
     const title = indented(1, singleLine(TITLE, { color: themeColor('primary'), bold: true }));
     title.style.userSelect = 'none';
     const full = new Box();
@@ -335,7 +333,7 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
       pageNote.element,
       ...FOOTER_NOTES.flatMap((note) => wrappedText(1, note, 'textMuted')),
       blankRow(),
-      choices,
+      ...options.map(({ line }) => line),
     );
     const elements: PromptElements = {
       root: ruledFrame(),
@@ -429,5 +427,5 @@ function sanitizeForDisplay(value: string): string {
 function enlargeNotice(): Box {
   const line = multiLine(ENLARGE_NOTICE);
   line.append(inlineHint(ENLARGE_KEY));
-  return lineWithHints(line, { paddingLeft: 1 });
+  return indented(1, line);
 }

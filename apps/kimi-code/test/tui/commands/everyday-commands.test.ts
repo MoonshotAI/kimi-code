@@ -3,9 +3,21 @@ import { join } from 'node:path';
 
 import { fakeModelConfig, say, startFakeModel } from '@moonshot-ai/testkit/model';
 import { useKimiServices } from '@moonshot-ai/testkit/vitest';
-import { parse } from 'smol-toml';
+import { parse, stringify } from 'smol-toml';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
+import {
+  applyCopyOnSelectChoice,
+  applyFollowUpBehaviorChoice,
+  applyMermaidPreferenceChoice,
+  applyScrollSpeedChoice,
+  applyTranscriptConfigChoice,
+  applyTuiModeChoice,
+  applyUpdatePreferenceChoice,
+  handleEditorCommand,
+  handleThemeCommand,
+} from '#/tui/commands/config';
+import type { SlashCommandHost } from '#/tui/commands/dispatch';
 import { currentTheme, darkColors, lightColors } from '#/tui/theme';
 
 import { eventually, KEY, openCommandTerminal, openConversation, writeFiles, type CommandTerminal } from './command-terminal';
@@ -60,6 +72,31 @@ describe('commands that change how the terminal looks and edits', () => {
     expect(await savedLook(terminal)).toMatchObject({ theme: 'ember', editor: { command: 'nano' } });
     terminal.enter('/version');
     await terminal.shows('Kimi Code v0.0.0-test');
+  });
+
+  it.each<readonly [string, (host: SlashCommandHost) => Promise<void>, Record<string, unknown>]>([
+    ['automatic updates', (host) => applyUpdatePreferenceChoice(host, false), { upgrade: { auto_install: false } }],
+    ['mermaid diagrams', (host) => applyMermaidPreferenceChoice(host, false), { markdown: { mermaid: 'off' } }],
+    ['copy on select', (host) => applyCopyOnSelectChoice(host, false), { copy_on_select: false }],
+    ['scroll speed', (host) => applyScrollSpeedChoice(host, 5), { wheel_scroll_lines: 5 }],
+    ['thinking', (host) => applyTranscriptConfigChoice(host, { thinking: 'grouped' }), { transcript: { tool_call_density: 'detailed', thinking: 'grouped' } }],
+    ['TUI mode', (host) => applyTuiModeChoice(host, 'regular'), { tui_mode: 'regular' }],
+    ['follow-up behavior', (host) => applyFollowUpBehaviorChoice(host, 'steer'), { follow_up_behavior: 'steer' }],
+    ['editor', (host) => handleEditorCommand(host, 'vim'), { editor: { command: 'vim' } }],
+    ['theme', (host) => handleThemeCommand(host, 'light'), { theme: 'light' }],
+  ])('keeps what another window saved when it saves %s', async (_setting, change, saved) => {
+    const terminal = await openCommandTerminal();
+    const other = {
+      theme: 'dark',
+      notifications: { enabled: true, notification_condition: 'always' },
+      status_line: { items: ['model', 'cwd'] },
+      transcript: { tool_call_density: 'detailed', thinking: 'ungrouped' },
+    };
+    await writeFiles(terminal.home.dataDir, { 'tui.toml': stringify(other) });
+
+    await change(terminal.host);
+
+    expect(await savedLook(terminal)).toMatchObject({ ...other, ...saved });
   });
 
   it('keeps the colors when the theme cannot be saved', async () => {

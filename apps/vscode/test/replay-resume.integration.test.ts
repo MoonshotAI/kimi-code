@@ -163,6 +163,12 @@ async function replayAfterResume(rig: ReplayRig, sessionId: string): Promise<UIS
   return replaySessionToWebviewEvents(state, resumed.id);
 }
 
+function answersOf(events: readonly UIStreamEvent[]): unknown[] {
+  return events.flatMap((event) =>
+    event.type === "ContentPart" ? [(event.payload as { text?: string }).text] : [],
+  );
+}
+
 describe("VS Code replay from a public Node SDK resume state", () => {
   it("restores the same inline error that the live failed turn showed", async () => {
     const rig = await createReplayRig();
@@ -205,6 +211,21 @@ describe("VS Code replay from a public Node SDK resume state", () => {
       { type: "stream_complete", result: { status: "cancelled" }, _sessionId: session.id },
     ]);
     expect(turnOutcomes(restored)).toEqual(turnOutcomes(live.streamed));
+  });
+
+  it("gives a chat that is already open every turn so far", async () => {
+    const rig = await createReplayRig();
+    rig.replies.script(say("First answer"), say("Second answer"));
+    const session = await rig.harness.createSession({
+      id: "ses_vscode_replay_open_chat",
+      workDir: rig.workDir,
+      model: MODEL_ALIAS,
+    });
+
+    await runPrompt(session, "First question");
+    expect(answersOf(await replayAfterResume(rig, session.id))).toEqual(["First answer"]);
+    await runPrompt(session, "Second question");
+    expect(answersOf(await replayAfterResume(rig, session.id))).toEqual(["First answer", "Second answer"]);
   });
 
   it("restores persisted file and todo displays", async () => {
