@@ -1,14 +1,12 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import { Disposable } from '#/_base/di/lifecycle';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import {
   isCompactionSummaryOrigin,
   variantInjectionOrigin,
 } from '#/features/reminder/hashStateFold';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import type { ReminderFold } from '#/features/reminder/types';
-import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 
 import {
@@ -76,12 +74,10 @@ export class AgentWorkspaceDirsReminderService
 
   constructor(
     @IAgentReminderService reminder: IAgentReminderService,
-    @IAgentScopeContext scopeContext: IAgentScopeContext,
     @IAgentLoopService loop: IAgentLoopService,
     @ISessionWorkspaceContext private readonly workspace: ISessionWorkspaceContext,
   ) {
     super();
-    if (scopeContext.agentId !== MAIN_AGENT_ID) return;
     this._register(
       reminder.registerState<WorkspaceDirsState>(
         WORKSPACE_DIRS_REMINDER_VARIANT,
