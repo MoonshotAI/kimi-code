@@ -134,7 +134,7 @@ function redirectedByShell(args: readonly string[], outputFile: string): string[
   const [flag, command, ...rest] = args;
   if (flag !== '-c' || command === undefined) return undefined;
   const target = quotedOnOneLine(outputFile.replaceAll('\\', '/'));
-  return [flag, `exec > ${target} 2>&1; eval ${quotedOnOneLine(command)}`, ...rest];
+  return [flag, `exec >| ${target} 2>&1 || exit; eval -- ${quotedOnOneLine(command)}`, ...rest];
 }
 
 class HostProcess implements IHostProcess {
@@ -304,13 +304,16 @@ export class HostProcessService implements IHostProcessService {
       }
       const directory = dirname(options.outputFile);
       await mkdir(directory, { recursive: true, mode: 0o700 });
+      const redirected = shell === undefined ? undefined : redirectedByShell(args, options.outputFile);
       const fileHandle = await open(options.outputFile, 'w', 0o600);
+      if (redirected !== undefined) {
+        await fileHandle.close();
+        child = spawnImpl(command, redirected, { ...buildSpawnOptions(spawnOptions), stdio: ['pipe', 'ignore', 'ignore'] });
+        return await waitForSpawn(child, options.mergeStderr ?? false, shell, options.outputFile);
+      }
       let spawned: Promise<IHostProcess>;
       try {
-        const redirected = shell === undefined ? undefined : redirectedByShell(args, options.outputFile);
-        child = redirected === undefined
-          ? spawnImpl(command, [...args], buildSpawnOptions(spawnOptions, fileHandle.fd))
-          : spawnImpl(command, redirected, { ...buildSpawnOptions(spawnOptions), stdio: ['pipe', 'ignore', 'ignore'] });
+        child = spawnImpl(command, [...args], buildSpawnOptions(spawnOptions, fileHandle.fd));
         spawned = waitForSpawn(child, options.mergeStderr ?? false, shell, options.outputFile);
         void spawned.catch(() => {});
       } finally {
