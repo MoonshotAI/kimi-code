@@ -278,7 +278,7 @@ export const BUILTIN_SLASH_COMMANDS = [
     aliases: [],
     description: {
       en: 'Ask a forked side agent a question',
-      zh: '在旁路对话中向 fork 出的智能体提问',
+      zh: '在侧边聊天中向 fork 出的智能体提问',
     },
     priority: 90,
     availability: 'always',
@@ -571,7 +571,7 @@ export const BUILTIN_SLASH_COMMANDS = [
     aliases: ['rc'],
     description: {
       en: 'Open the current session through Kimi Remote Control',
-      zh: '通过 Kimi Remote Control 打开当前会话',
+      zh: '通过 Kimi 远程控制打开当前会话',
     },
     priority: 40,
     availability: 'always',

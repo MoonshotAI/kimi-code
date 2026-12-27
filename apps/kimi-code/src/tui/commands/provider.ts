@@ -273,7 +273,7 @@ function promptProviderAddSource(
         },
         {
           value: 'custom',
-          label: t({ en: 'Custom registry (api.json)', zh: '自定义 registry（api.json）' }),
+          label: t({ en: 'Custom registry (api.json)', zh: '自定义 api.json 源' }),
         },
       ],
       onSelect: (value) => {
@@ -499,7 +499,7 @@ async function handleCustomRegistryAddViaDialog(host: SlashCommandHost): Promise
     });
   } catch (error) {
     if (error instanceof RegistryImportError && error.phase === 'empty') {
-      host.showStatus(t({ en: 'Registry contained no providers.', zh: 'registry 中没有供应商。' }));
+      host.showStatus(t({ en: 'Registry contained no providers.', zh: 'api.json 源中没有供应商。' }));
       return false;
     }
     const phase =
@@ -507,7 +507,7 @@ async function handleCustomRegistryAddViaDialog(host: SlashCommandHost): Promise
     host.showError(
       t({
         en: `Failed to ${phase} registry: ${formatErrorMessage(error)}`,
-        zh: `${phase === 'import' ? '导入' : '应用'} registry 失败：${formatErrorMessage(error)}`,
+        zh: `${phase === 'import' ? '导入' : '应用'} api.json 源失败：${formatErrorMessage(error)}`,
       }),
     );
     if (
@@ -518,7 +518,7 @@ async function handleCustomRegistryAddViaDialog(host: SlashCommandHost): Promise
       host.showStatus(
         t({
           en: 'This registry requires authentication — paste its Bearer token.',
-          zh: '这个 registry 需要认证，请粘贴它的 Bearer token。',
+          zh: '这个 api.json 源需要认证，请粘贴它的 Bearer token。',
         }),
         'warning',
       );
@@ -531,7 +531,7 @@ async function handleCustomRegistryAddViaDialog(host: SlashCommandHost): Promise
     host.showError(
       t({
         en: `Failed to apply registry: ${formatErrorMessage(error)}`,
-        zh: `应用 registry 失败：${formatErrorMessage(error)}`,
+        zh: `应用 api.json 源失败：${formatErrorMessage(error)}`,
       }),
     );
     return false;
@@ -540,10 +540,10 @@ async function handleCustomRegistryAddViaDialog(host: SlashCommandHost): Promise
   const count = addedProviderIds.length;
   host.showStatus(
     count === 1
-      ? t({ en: 'Imported 1 provider from registry.', zh: '已从 registry 导入 1 个供应商。' })
+      ? t({ en: 'Imported 1 provider from registry.', zh: '已从 api.json 源导入 1 个供应商。' })
       : t({
           en: `Imported ${String(count)} providers from registry.`,
-          zh: `已从 registry 导入 ${String(count)} 个供应商。`,
+          zh: `已从 api.json 源导入 ${String(count)} 个供应商。`,
         }),
     'success',
   );

@@ -46,7 +46,7 @@ export async function handleRemoteControlCommand(host: SlashCommandHost): Promis
       t({
         en: formatRemoteControlAlreadyRunning(holder),
         zh: [
-          `Remote Control 已经在这台电脑上运行（pid ${holder.pid}，${holder.localOrigin}，启动于 ${new Date(holder.startedAt).toLocaleString()}）。`,
+          `远程控制已经在这台电脑上运行（pid ${holder.pid}，${holder.localOrigin}，启动于 ${new Date(holder.startedAt).toLocaleString()}）。`,
           `直接使用已有的链接：${holder.url}`,
           '要在这里重新启动，先停止另一个 `kimi web --remote-control` 进程。',
         ].join('\n'),
@@ -98,7 +98,7 @@ export async function handleRemoteControlCommand(host: SlashCommandHost): Promis
               process.stderr.write(
                 t({
                   en: `Remote Control lock release failed: ${formatErrorMessage(error)}\n`,
-                  zh: `释放 Remote Control 锁失败：${formatErrorMessage(error)}\n`,
+                  zh: `释放远程控制锁失败：${formatErrorMessage(error)}\n`,
                 }),
               );
               controls?.requestShutdown('remote_control_closed');
@@ -133,7 +133,7 @@ export async function handleRemoteControlCommand(host: SlashCommandHost): Promis
       process.stderr.write(
         t({
           en: `Failed to start Remote Control: ${formatErrorMessage(error)}\n`,
-          zh: `启动 Remote Control 失败：${formatErrorMessage(error)}\n`,
+          zh: `启动远程控制失败：${formatErrorMessage(error)}\n`,
         }),
       );
       process.exit(1);

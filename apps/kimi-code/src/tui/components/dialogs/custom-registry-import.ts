@@ -30,15 +30,15 @@ export type CustomRegistryImportResult =
 
 const TITLE: LocalizedText = {
   en: 'Import custom provider registry',
-  zh: '导入自定义供应商 registry',
+  zh: '从 api.json 源导入供应商',
 };
 const SUBTITLE_DEFAULT: LocalizedText = {
   en: 'Paste an api.json URL; the Bearer token is optional.',
-  zh: '粘贴 api.json 的地址，Bearer token 选填。',
+  zh: '粘贴 api.json 源的 URL，Bearer token 选填。',
 };
 const SUBTITLE_URL_EMPTY: LocalizedText = {
   en: 'Registry URL cannot be empty.',
-  zh: 'registry 地址不能为空。',
+  zh: 'api.json 源 URL 不能为空。',
 };
 const FOOTER_NOT_LAST: LocalizedText = {
   en: 'Tab / ↑↓ to switch  ·  Enter for next field  ·  Esc to cancel',
@@ -48,7 +48,7 @@ const FOOTER_LAST: LocalizedText = {
   en: 'Tab / ↑↓ to switch  ·  Enter to submit  ·  Esc to cancel',
   zh: 'Tab / ↑↓ 切换  ·  Enter 提交  ·  Esc 取消',
 };
-const URL_LABEL: LocalizedText = { en: 'Registry URL', zh: 'registry 地址' };
+const URL_LABEL: LocalizedText = { en: 'Registry URL', zh: 'api.json 源 URL' };
 const TOKEN_LABEL: LocalizedText = { en: 'Bearer token (optional)', zh: 'Bearer token（选填）' };
 
 type FieldId = 'url' | 'token';
