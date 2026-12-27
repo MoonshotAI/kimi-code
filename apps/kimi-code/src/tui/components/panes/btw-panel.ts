@@ -446,7 +446,11 @@ export class BtwPanelComponent extends VStack {
       }
       const theme: KimiMarkdownTheme =
         turn.phase === 'running'
-          ? { ...this.options.markdownTheme, transient: true }
+          ? {
+              ...this.options.markdownTheme,
+              transient: true,
+              highlightCode: (code) => code.split('\n'),
+            }
           : this.options.markdownTheme;
       lines.push(
         ...new Markdown(answer, 0, 0, theme, undefined, createMarkdownOptions()).render(width),

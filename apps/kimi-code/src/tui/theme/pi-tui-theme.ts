@@ -1,9 +1,9 @@
 import type { MarkdownTheme, EditorTheme } from '@moonshot-ai/pi-tui';
 import chalk from 'chalk';
-import { highlight, supportsLanguage } from 'cli-highlight';
+
+import { highlightLines } from '#/tui/components/media/code-highlight';
 
 import { currentTheme } from './theme';
-import { codeHighlightTheme } from './highlight-theme';
 
 const HEADING_HASH_PREFIX = /^((?:\u001B\[[0-9;]*m)*)#{1,6}[ \t]+/;
 
@@ -33,16 +33,7 @@ export function createMarkdownTheme(options?: { transient?: boolean }): KimiMark
     underline: (text) => chalk.underline(text),
     highlightCode: (code: string, lang?: string) => {
       if (transient) return code.split('\n');
-
-      const normalizedLang = lang?.trim().toLowerCase();
-      const language =
-        normalizedLang !== undefined && supportsLanguage(normalizedLang) ? normalizedLang : 'text';
-      try {
-        const highlighted = highlight(code, { language, ignoreIllegals: true, theme: codeHighlightTheme });
-        return highlighted.split('\n');
-      } catch {
-        return code.split('\n');
-      }
+      return highlightLines(code, lang);
     },
   };
 }

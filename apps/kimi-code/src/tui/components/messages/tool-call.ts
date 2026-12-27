@@ -1549,8 +1549,7 @@ export class ToolCallComponent extends Container implements DomComponent {
       }
       case 'Write': {
         const content = str(args['content']);
-        const filePath = str(args['file_path'] ?? args['path']);
-        return highlightLines(content, langFromPath(filePath)).length > COMMAND_PREVIEW_LINES + 1;
+        return hasMoreLinesThan(content, COMMAND_PREVIEW_LINES + 1);
       }
       default:
         return false;
@@ -2955,12 +2954,7 @@ export class ToolCallComponent extends Container implements DomComponent {
     if (name === 'Write') {
       const content = extractPartialStringField(previewText, 'content');
       if (content === undefined || content.length === 0) return;
-      const filePath =
-        extractPartialStringField(previewText, 'file_path') ??
-        extractPartialStringField(previewText, 'path') ??
-        '';
-      const lang = langFromPath(filePath);
-      const allLines = highlightLines(content, lang);
+      const allLines = content.split('\n');
       const maxLines = COMMAND_PREVIEW_LINES;
       const scrollLines =
         allLines.length > maxLines
@@ -3299,4 +3293,15 @@ function formatActivityLine(
 ): string {
   const keyArg = extractKeyArgument(toolName, args, workspaceDir);
   return keyArg ? `${verb} ${toolName} (${keyArg})` : `${verb} ${toolName}`;
+}
+
+function hasMoreLinesThan(text: string, maxLines: number): boolean {
+  let lines = 1;
+  let index = text.indexOf('\n');
+  while (index !== -1) {
+    lines += 1;
+    if (lines > maxLines) return true;
+    index = text.indexOf('\n', index + 1);
+  }
+  return lines > maxLines;
 }

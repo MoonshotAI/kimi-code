@@ -194,8 +194,20 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
   }
 
   invalidate(): void {
+    const invalidated = new Set<Component>(this.gutter.children);
+    if (this.projectionCache !== undefined) {
+      for (const projection of this.projectionCache.projections) {
+        if (projection.kind === 'group') {
+          for (const member of projection.members) invalidated.add(member.display);
+        } else if (projection.kind === 'row') {
+          invalidated.add(projection.item.display);
+        }
+      }
+    }
     this.gutter.invalidate();
-    for (const child of this.sourceChildren) child.invalidate();
+    for (const child of this.sourceChildren) {
+      if (!invalidated.has(child)) child.invalidate();
+    }
   }
 
   render(width: number): string[] {
