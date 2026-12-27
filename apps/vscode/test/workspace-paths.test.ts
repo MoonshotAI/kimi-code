@@ -1,5 +1,5 @@
 import { mkdtemp, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, posix, win32 } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Event, Session } from "@moonshot-ai/kimi-code-sdk";
@@ -12,7 +12,7 @@ import type { HandlerContext } from "../src/handlers/types";
 import { FileManager } from "../src/managers/file.manager";
 import { SessionRuntime } from "../src/runtime/session-runtime";
 import { areSameFsPath, isFsPathInsideOrEqual } from "../src/utils/fs-path";
-import { relativeWorkspacePath } from "../src/utils/workspace-path";
+import { relativeWorkspacePath, resolveWorkspacePath, workDirUriFromPath } from "../src/utils/workspace-path";
 
 const vscodeHost = vi.hoisted(() => {
   function normalizeUriPath(value: string): string {
@@ -48,9 +48,14 @@ const vscodeHost = vi.hoisted(() => {
 
     static joinPath(base: Uri, ...segments: string[]): Uri {
       const path = normalizeUriPath(`${base.path}/${segments.join("/")}`);
-      const suffix = segments.join("/");
-      const separator = base.fsPath.endsWith("/") ? "" : "/";
-      return new Uri(base.scheme, base.authority, path, `${base.fsPath}${separator}${suffix}`);
+      const isWindowsFs =
+        process.platform === "win32" ||
+        (base.scheme === "file" &&
+          (/^[A-Za-z]:[\\/]/.test(base.fsPath) || /^[\\/]{2}[^\\/]+[\\/][^\\/]+/.test(base.fsPath)));
+      const fsPath = isWindowsFs
+        ? win32.join(base.fsPath, ...segments)
+        : posix.join(base.fsPath, ...segments);
+      return new Uri(base.scheme, base.authority, path, fsPath, base.query);
     }
 
     static from(parts: { scheme: string; path?: string; query?: string }): Uri {
@@ -437,6 +442,25 @@ describe("native workspace path comparison (Windows drive and UNC semantics)", (
         "\\\\Server\\OtherShare\\Workspace\\app.ts",
       ),
     ).toBe(false);
+  });
+
+  it("resolves and round-trips Windows drive, UNC, and remote workspace paths", () => {
+    const driveRoot = vscodeHost.Uri.file("C:\\Users\\Alice\\Workspace") as vscode.Uri;
+    const driveFile = resolveWorkspacePath(driveRoot, "src/app.ts");
+    expect(driveFile?.relativePath).toBe("src/app.ts");
+    expect(driveFile?.uri.fsPath).toBe("C:\\Users\\Alice\\Workspace\\src\\app.ts");
+    expect(relativeWorkspacePath(driveRoot, driveFile!.uri)).toBe("src/app.ts");
+
+    const uncRoot = vscodeHost.Uri.file("//Server/Share/Workspace") as vscode.Uri;
+    const uncWorkDir = workDirUriFromPath(uncRoot, "//Server/Share/Workspace", "\\\\Server\\Share\\Workspace\\pkg");
+    expect(uncWorkDir?.fsPath).toBe("\\\\Server\\Share\\Workspace\\pkg");
+    expect(relativeWorkspacePath(uncRoot, uncWorkDir!)).toBe("pkg");
+
+    const remoteRoot = vscodeHost.Uri.remote("ssh-remote+box", "/workspace/project") as vscode.Uri;
+    const remoteFile = resolveWorkspacePath(remoteRoot, "src/app.ts");
+    expect(remoteFile?.relativePath).toBe("src/app.ts");
+    expect(remoteFile?.uri.path).toBe("/workspace/project/src/app.ts");
+    expect(relativeWorkspacePath(remoteRoot, remoteFile!.uri)).toBe("src/app.ts");
   });
 });
 
