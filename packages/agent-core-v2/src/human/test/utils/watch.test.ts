@@ -791,7 +791,6 @@ describe('watch chokidar mode', () => {
     const modified = Promise.withResolvers<void>();
     let activeAtDispose: ReturnType<typeof setTimeout>[] = [];
     let refStatesBeforeDispose: boolean[] = [];
-    let clearedOnDispose = 0;
 
     handle?.onDidChange((event) => {
       if (event.path !== file || event.action !== 'modified' || handle === undefined) return;
@@ -800,7 +799,6 @@ describe('watch chokidar mode', () => {
       activeAtDispose = trackedTimers.filter((timer) => !clearedTimers.has(timer));
       refStatesBeforeDispose = activeAtDispose.map((timer) => timer.hasRef());
       current.dispose();
-      clearedOnDispose = activeAtDispose.filter((timer) => clearedTimers.has(timer)).length;
       modified.resolve();
     });
 
@@ -808,10 +806,13 @@ describe('watch chokidar mode', () => {
     const waitTimeout = setTimeout(() => {
       modified.reject(new Error(`timed out waiting for modified event on ${file}`));
     }, 5000);
+    let clearedOnDispose = 0;
     try {
-      await Promise.all([writePromise, modified.promise]);
+      await modified.promise;
+      clearedOnDispose = activeAtDispose.filter((timer) => clearedTimers.has(timer)).length;
     } finally {
       clearTimeout(waitTimeout);
+      await writePromise;
     }
 
     expect(activeAtDispose.length).toBeGreaterThan(0);

@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
     baseThrottle: ReturnType<typeof vi.fn>;
     _throttle: (actionType: string, path: string, timeout: number) => unknown;
     add: ReturnType<typeof vi.fn>;
-    close: ReturnType<typeof vi.fn>;
+    close: ReturnType<typeof vi.fn<() => Promise<void>>>;
     emit: (event: string) => void;
   }>,
 }));
@@ -65,7 +65,7 @@ vi.mock('chokidar', () => {
       return entry;
     });
     add = vi.fn();
-    close = vi.fn(() => {
+    close = vi.fn<() => Promise<void>>(() => {
       this.closed = true;
       return Promise.resolve();
     });
@@ -380,7 +380,7 @@ describe('git status cache', () => {
 
       const throttled = watcher._throttle('change', join('C:/repo/.git', 'HEAD'), 50) as {
         timeoutObject?: ReturnType<typeof setTimeout>;
-        clear?: ReturnType<typeof vi.fn>;
+        clear?: () => void;
       };
       createdTimer = throttled.timeoutObject;
       expect(createdTimer).toBeDefined();
