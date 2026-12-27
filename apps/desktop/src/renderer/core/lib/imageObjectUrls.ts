@@ -1,26 +1,23 @@
-const owners = new Map<string, number>();
+const owners = new Map<string, { count: number; onRevoke?: () => void }>();
 
-export function createImageObjectUrl(blob: Blob): string {
+export function createImageObjectUrl(blob: Blob, onRevoke?: () => void): string {
   const url = URL.createObjectURL(blob);
-  owners.set(url, 1);
+  owners.set(url, { count: 1, onRevoke });
   return url;
 }
 
 export function retainImageObjectUrl(url: string): (() => void) | undefined {
   if (!url.startsWith('blob:')) return;
-  const count = owners.get(url);
-  if (count === undefined) return;
-  owners.set(url, count + 1);
+  const owner = owners.get(url);
+  if (!owner) return;
+  owner.count++;
   return () => releaseImageObjectUrl(url);
 }
 
 export function releaseImageObjectUrl(url: string): void {
-  const count = owners.get(url);
-  if (count === undefined) return;
-  if (count > 1) {
-    owners.set(url, count - 1);
-    return;
-  }
+  const owner = owners.get(url);
+  if (!owner || --owner.count > 0) return;
   owners.delete(url);
+  owner.onRevoke?.();
   URL.revokeObjectURL(url);
 }
