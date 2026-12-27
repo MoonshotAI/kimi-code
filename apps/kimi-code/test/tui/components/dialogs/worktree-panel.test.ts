@@ -310,15 +310,30 @@ describe('WorktreePanelComponent', () => {
     expect(handlers.onCancel).toHaveBeenCalledTimes(1);
   });
 
-  it('finds a worktree by the Chinese status beside its name', () => {
-    setLocale('zh');
-    const { panel, text } = makePanel();
-    for (const ch of '目录不存在') panel.handleInput(ch);
+  it.each(['目录不存在', 'missing'])(
+    'finds a worktree in the Chinese panel by the status beside its name: %s',
+    (query) => {
+      setLocale('zh');
+      const { panel, text } = makePanel();
+      for (const ch of query) panel.handleInput(ch);
 
-    expect(text()).toContain('gone');
-    expect(text()).toContain('1 / 4');
-    expect(text()).not.toContain('fix-login');
-  });
+      expect(text()).toContain('gone');
+      expect(text()).toContain('1 / 4');
+      expect(text()).not.toContain('fix-login');
+    },
+  );
+
+  it.each(['分离头指针', 'detached'])(
+    'finds a worktree without a branch in the Chinese panel: %s',
+    (query) => {
+      setLocale('zh');
+      const { panel, text } = makePanel();
+      for (const ch of query) panel.handleInput(ch);
+
+      expect(text()).toContain('fix-login');
+      expect(text()).not.toContain('feat-ui');
+    },
+  );
 
   it('shows a notice under the hint and closes on Esc', () => {
     const { panel, handlers, text } = makePanel();

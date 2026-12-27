@@ -11,7 +11,7 @@ import { Box, Span, themeColor } from '@moonshot-ai/pi-tui/dom';
 
 import { warningLines } from '#/tui/components/chrome/dock-section';
 import { CURRENT_MARK, SELECT_POINTER } from '#/tui/constant/symbols';
-import { t, type LocalizedText } from '#/tui/i18n';
+import { searchWords, t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import { businessWorkspaceLabel } from '#/tui/utils/business-membership';
 import { focusOnUnfocusedMouse, rowIndexAt } from '#/tui/utils/mouse-hit-test';
@@ -68,11 +68,16 @@ const DISABLED_WORKSPACE_WARNING: LocalizedText = {
 function buildWorkspaceChoices(workspaces: readonly ManagedWorkspace[]): readonly WorkspaceChoice[] {
   return workspaces.map((ws) => {
     const name = ws.kind === 'business' ? businessWorkspaceLabel(ws.name) : ws.name;
-    const secondaryLabel = t({
+    const kind: LocalizedText = {
       en: ws.kindLabel,
       zh: ws.kind === 'business' ? '企业空间' : '个人空间',
-    });
-    return { workspace: ws, name, secondaryLabel, searchText: `${name} ${secondaryLabel}` };
+    };
+    return {
+      workspace: ws,
+      name,
+      secondaryLabel: t(kind),
+      searchText: `${name} ${searchWords(kind)}`,
+    };
   });
 }
 

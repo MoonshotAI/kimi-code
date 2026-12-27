@@ -12,3 +12,7 @@ export function setLocale(locale: Locale): void {
 export function t(text: LocalizedText): string {
   return text[current];
 }
+
+export function searchWords(text: LocalizedText): string {
+  return current === 'en' ? text.en : `${text.en} ${t(text)}`;
+}

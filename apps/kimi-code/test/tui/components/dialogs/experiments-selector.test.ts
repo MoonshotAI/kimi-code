@@ -185,17 +185,20 @@ describe('ExperimentsSelectorComponent', () => {
     expect(onCancel).toHaveBeenCalledOnce();
   });
 
-  it('finds the experimental features by their Chinese heading', () => {
-    setLocale('zh');
-    const selector = new ExperimentsSelectorComponent({
-      features: [feature()],
-      onApply: vi.fn(),
-      onCancel: vi.fn(),
-    });
+  it.each(['实验性', 'experimental'])(
+    'finds the experimental features in the Chinese panel by their heading: %s',
+    (query) => {
+      setLocale('zh');
+      const selector = new ExperimentsSelectorComponent({
+        features: [feature()],
+        onApply: vi.fn(),
+        onCancel: vi.fn(),
+      });
 
-    selector.handleInput('实验性');
+      for (const ch of query) selector.handleInput(ch);
 
-    expect(text(selector)).toContain('Prompt prediction');
-    expect(text(selector)).not.toContain('开启全部 Beta 功能');
-  });
+      expect(text(selector)).toContain('Prompt prediction');
+      expect(text(selector)).not.toContain('开启全部 Beta 功能');
+    },
+  );
 });

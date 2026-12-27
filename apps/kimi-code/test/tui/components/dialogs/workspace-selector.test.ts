@@ -126,6 +126,20 @@ describe('WorkspaceSelectorComponent', () => {
     expect(filtered).not.toContain('Alice');
   });
 
+  it.each(['企业空间', 'business'])('finds the business workspaces in the Chinese panel: %s', (query) => {
+    setLocale('zh');
+    const selector = new WorkspaceSelectorComponent({
+      workspaces: sampleWorkspaces,
+      onSelect: vi.fn(),
+      onCancel: vi.fn(),
+    });
+
+    for (const ch of query) selector.handleInput(ch);
+
+    expect(renderPlain(selector)).toContain('Acme Corp');
+    expect(renderPlain(selector)).not.toContain('Alice');
+  });
+
   it('blocks selecting a disabled business workspace and shows an inline warning', () => {
     const onSelect = vi.fn();
     const selector = new WorkspaceSelectorComponent({

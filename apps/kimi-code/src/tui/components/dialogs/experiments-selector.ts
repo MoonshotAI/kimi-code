@@ -14,7 +14,7 @@ import {
 } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { SELECT_POINTER } from '#/tui/constant/symbols';
-import { t } from '#/tui/i18n';
+import { searchWords, t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 import { printableChar } from '#/tui/utils/printable-key';
@@ -146,7 +146,7 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
     this.list = new SearchableList({
       items: this.items,
       toSearchText: (item) => {
-        const group = t({ en: item.group, zh: groupHeadings()[item.group][0] });
+        const group = searchWords({ en: item.group, zh: groupHeadings()[item.group][0] });
         return `${item.title} ${item.id} ${item.description} ${group}`;
       },
       searchable: true,

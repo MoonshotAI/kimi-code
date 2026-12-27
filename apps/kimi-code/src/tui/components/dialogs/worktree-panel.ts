@@ -18,7 +18,7 @@ import {
   type DockPart,
 } from '#/tui/components/chrome/dock-section';
 import { CURRENT_MARK, SELECT_POINTER } from '#/tui/constant/symbols';
-import { t, type LocalizedText } from '#/tui/i18n';
+import { searchWords, t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme, type ColorToken } from '#/tui/theme';
 import {
   focusOnUnfocusedMouse,
@@ -725,13 +725,13 @@ function rowPath(row: WorktreePanelRow): string {
 function rowSearchText(row: WorktreePanelRow, repoName: string): string {
   if (row.kind === 'source') {
     const ref =
-      row.branch ?? (row.head !== undefined && row.head.length > 0 ? t(DETACHED_TAG) : '');
+      row.branch ?? (row.head !== undefined && row.head.length > 0 ? searchWords(DETACHED_TAG) : '');
     return ref === ''
       ? `${repoName} ${abbreviateHome(row.path)} ${row.path}`
       : `${repoName} ${abbreviateHome(row.path)} ${row.path} ${ref}`;
   }
-  const branch = row.worktree.branch ?? t(DETACHED_TAG);
-  const status = row.worktree.missing ? `${t(MISSING_TAG)} ${branch}` : branch;
+  const branch = row.worktree.branch ?? searchWords(DETACHED_TAG);
+  const status = row.worktree.missing ? `${searchWords(MISSING_TAG)} ${branch}` : branch;
   return `${row.worktree.name} ${abbreviateHome(row.worktree.path)} ${row.worktree.path} ${status}`;
 }
 
