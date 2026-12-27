@@ -382,17 +382,10 @@ function projectedContent(
     ? toolNames.get(source.toolCallId)
     : undefined;
   const durationMs = toolAttributes?.durationMs;
-  const rawNote = toolAttributes?.note;
-  const lastPart = source.content.at(-1);
-  const noteRendered =
-    rawNote !== undefined &&
-    rawNote.length > 0 &&
-    lastPart?.type === 'text' &&
-    (lastPart.text === rawNote || lastPart.text.endsWith(`\n${rawNote}`));
   const rendered = renderToolResultForModel({
     output: source.content,
     isError: toolAttributes?.isError,
-    note: noteRendered ? undefined : rawNote,
+    note: toolAttributes?.note,
     durationMs: toolName !== undefined && options.renderWallTime?.(toolName) === true
       ? durationMs
       : undefined,

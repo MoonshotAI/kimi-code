@@ -7,9 +7,10 @@ import {
   type Message,
   type ToolCall,
 } from '#/llm/message';
+import { projectMessages } from '#/llm/protocol/rules/structure';
 import type { LoopToolContext, LoopToolExecutor } from '#/loop/create-loop';
 import { CRASHED } from '#/loop/contract/outcome';
-import { createLoop, type Loop, type LoopEmitted } from '#/loop/index';
+import { createLoop, loopProjection, toLoopRecord, type Loop, type LoopEmitted, type LoopRecord } from '#/loop/index';
 import { ToolExecutor, textToolContent } from '#/tool/tool-executor';
 import type { AfterExecuteHookContext, ToolExecutionHandler, ToolResult, ToolReturn } from '#/tool/types';
 import { deferred, done, fullRequester } from './helpers';
@@ -121,8 +122,9 @@ describe('loop tool.ended.result', () => {
         await expect(loop.runTurn(createUserMessage(label))).resolves.toMatchObject({ type: 'done' });
         expect(events.find((event) => event.type === 'tool.started')).toMatchObject({ display: { kind: 'custom' } });
         const ended = toolEnded(events, 'c_custom');
-        expect(ended.outcome.message.content).toEqual([text('payload'), text('done note')]);
+        expect(ended.outcome.message.content).toEqual([text('payload')]);
         expect(ended.outcome.message.attributes?.note).toBe('done note');
+        expect(projectMessages(loop.state.messages).filter((message) => message.role === 'tool').at(-1)?.content).toEqual([text('payload'), text('done note')]);
         expect(ended.result).toStrictEqual({
           output: 'payload',
           isError: false,
@@ -137,7 +139,7 @@ describe('loop tool.ended.result', () => {
     }
   });
 
-  it('strips a trailing note from result while keeping media parts and the full tool message for the model', async () => {
+  it('keeps note out of stored tool content while rendering media parts and note once for the model', async () => {
     const executor = new ToolExecutor<LoopToolContext>([
       {
         name: 'screenshot',
@@ -182,10 +184,12 @@ describe('loop tool.ended.result', () => {
         stopTurn: undefined,
         stopTurnReason: undefined,
       });
+      const rawContent = [text('shot'), image];
       const modelContent = [text('shot'), image, text('image captured')];
-      expect(ended.outcome.message.content).toEqual(modelContent);
+      expect(ended.outcome.message.content).toEqual(rawContent);
       expect(ended.outcome.message.attributes?.note).toBe('image captured');
-      expect(requests[1]?.at(-1)).toMatchObject({ role: 'tool', toolCallId: 'c_img', content: modelContent });
+      expect(requests[1]?.at(-1)).toMatchObject({ role: 'tool', toolCallId: 'c_img', content: rawContent });
+      expect(projectMessages(requests[1]!).at(-1)).toMatchObject({ role: 'tool', toolCallId: 'c_img', content: modelContent });
     } finally {
       await loop.close();
     }
@@ -229,8 +233,9 @@ describe('loop tool.ended.result', () => {
     try {
       await expect(loop.runTurn(createUserMessage('run coincidental'))).resolves.toMatchObject({ type: 'done' });
       const coincidental = toolEnded(events, 'c_same');
-      expect(coincidental.outcome.message.content).toEqual([text('body'), text('same'), text('same')]);
+      expect(coincidental.outcome.message.content).toEqual([text('body'), text('same')]);
       expect(coincidental.outcome.message.attributes?.note).toBe('same');
+      expect(projectMessages(loop.state.messages).find((message) => message.role === 'tool' && message.toolCallId === 'c_same')?.content).toEqual([text('body'), text('same'), text('same')]);
       expect(coincidental.result).toStrictEqual({
         output: 'bodysame',
         isError: undefined,
@@ -288,7 +293,8 @@ describe('loop tool.ended.result', () => {
     const events = recordEvents(loop);
     try {
       await expect(loop.runTurn(createUserMessage('run soft'))).resolves.toMatchObject({ type: 'done' });
-      expect(toolEnded(events, 'c_soft').result).toStrictEqual({
+      const soft = toolEnded(events, 'c_soft');
+      expect(soft.result).toStrictEqual({
         output: 'recoverable',
         isError: false,
         note: undefined,
@@ -296,6 +302,8 @@ describe('loop tool.ended.result', () => {
         stopTurn: true,
         stopTurnReason: 'handled',
       });
+      expect(soft.outcome.message.attributes).toMatchObject({ stopTurn: true });
+      expect(soft.outcome.message.attributes?.isError).toBeUndefined();
 
       await expect(loop.runTurn(createUserMessage('run hard'))).resolves.toMatchObject({ type: 'done' });
       const hard = toolEnded(events, 'c_hard');
@@ -394,8 +402,13 @@ describe('loop tool.ended.result', () => {
       await expect(loop.runTurn(createUserMessage('run structured veto'))).resolves.toMatchObject({ type: 'done' });
       const structured = toolEnded(events, 'c_veto_structured');
       expect(structured.outcome.type).toBe('failed');
-      expect(structured.outcome.message.content).toEqual([text('blocked body'), text('veto note')]);
+      expect(structured.outcome.message.content).toEqual([text('blocked body')]);
       expect(structured.outcome.message.attributes?.note).toBe('veto note');
+      expect(projectMessages(loop.state.messages).find((message) => message.role === 'tool' && message.toolCallId === 'c_veto_structured')?.content).toEqual([
+        text('<system>ERROR: Tool execution failed.</system>'),
+        text('blocked body'),
+        text('veto note'),
+      ]);
       expect(structured.result).toStrictEqual({
         output: 'blocked body',
         isError: true,
@@ -629,6 +642,91 @@ describe('loop tool.ended.result', () => {
       });
     } finally {
       await loop.close();
+    }
+  });
+
+  it('marks soft-error successes on ToolMessage.attributes.isError and renders error status for the model', async () => {
+    const executor = new ToolExecutor<LoopToolContext>([{
+      name: 'soft_error',
+      description: 'soft error',
+      parameters: { type: 'object' },
+      execute: async (ctx) => {
+        ctx.set({ isError: true });
+        return { content: [text('soft failure')] };
+      },
+    }]);
+    let step = 0;
+    const loop = createLoop({
+      requester: fullRequester(() => (++step === 1 ? done('', { toolCalls: [call('c_soft_err', 'soft_error')] }) : done('seen'))),
+      executor,
+    });
+    const events = recordEvents(loop);
+    try {
+      await expect(loop.runTurn(createUserMessage('run soft error'))).resolves.toMatchObject({ type: 'done' });
+      const ended = toolEnded(events, 'c_soft_err');
+      expect(ended.outcome.type).toBe('succeeded');
+      expect(ended.result?.isError).toBe(true);
+      expect(ended.outcome.message.content).toEqual([text('soft failure')]);
+      expect(ended.outcome.message.attributes?.isError).toBe(true);
+      expect(projectMessages(loop.state.messages).filter((message) => message.role === 'tool').at(-1)?.content).toEqual([
+        text('<system>ERROR: Tool execution failed.</system>\nsoft failure'),
+      ]);
+    } finally {
+      await loop.close();
+    }
+  });
+
+  it('persists stopTurn on ToolMessage.attributes so crash recovery does not resume a tool-stopped turn', async () => {
+    let calls = 0;
+    const executor = new ToolExecutor<LoopToolContext>([{
+      name: 'stopper',
+      description: 'stops the turn',
+      parameters: { type: 'object' },
+      execute: async () => ({ content: [text('halted by tool')], stopTurn: true, stopTurnReason: 'done early' }),
+    }]);
+    const first = createLoop({
+      requester: fullRequester(() => {
+        calls += 1;
+        return done('', { toolCalls: [call('c_stop', 'stopper')] });
+      }),
+      executor,
+    });
+    const records: LoopRecord[] = [];
+    first.subscribe((event) => {
+      if (event.type === 'step.ended') return;
+      const record = toLoopRecord(event);
+      if (record !== undefined) records.push(record);
+    });
+    try {
+      await first.runTurn(createUserMessage('stop via tool'));
+    } finally {
+      void first.close();
+    }
+    const toolMessage = records.findLast((event) => event.type === 'message.appended' && event.message?.role === 'tool');
+    expect(toolMessage).toMatchObject({ message: { attributes: { stopTurn: true } } });
+
+    const projection = loopProjection();
+    const crashed = records.reduce(
+      (state, event, seq) => projection.reduce(state, { seq, time: 0, event }),
+      projection.initial(),
+    );
+    const events: LoopEmitted[] = [];
+    const recovered = createLoop({
+      requester: fullRequester(() => {
+        calls += 1;
+        return done('unexpected resume');
+      }),
+      executor,
+      input: { messages: crashed.messages, nextTurnId: crashed.nextTurnId, unfinished: crashed.unfinished },
+    });
+    recovered.subscribe((event) => events.push(event));
+    try {
+      recovered.resume();
+      await recovered.waitForIdle();
+      expect(calls).toBe(1);
+      expect(events.some((event) => event.type === 'turn.resumed')).toBe(false);
+    } finally {
+      await recovered.close();
     }
   });
 });

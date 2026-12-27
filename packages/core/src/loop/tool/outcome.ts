@@ -69,17 +69,16 @@ export function toolEventResult(
 export function toolOutcomeMessage(
   toolCall: ToolCall,
   result: ToolResult | ToolDetachAck,
-  detached?: true,
+  options: { readonly detached?: true; readonly isError?: boolean } = {},
 ): ToolMessage {
   const failed = 'outcome' in result && result.outcome.type !== 'success';
   const note = 'note' in result ? result.note : undefined;
-  const content = typeof note === 'string'
-    ? [...result.content, { type: 'text' as const, text: note }]
-    : result.content;
-  return createToolMessage(toolCall.id, content, {
+  const stopTurn = 'stopTurn' in result && result.stopTurn === true ? true : undefined;
+  return createToolMessage(toolCall.id, [...result.content], {
     source: 'tool',
-    isError: failed ? true : undefined,
-    detached,
+    isError: failed || options.isError === true ? true : undefined,
+    stopTurn,
+    detached: options.detached,
     durationMs: 'durationMs' in result ? result.durationMs : undefined,
     note,
   });

@@ -48,6 +48,7 @@ import {
   blockedToolOutcome,
   completionMessage,
   resolveCompletionMessage,
+  settledToolIsError,
   toolEventResult,
   toolOutcomeMessage,
   type ToolCompletionFactory,
@@ -104,7 +105,9 @@ function isStepBoundaryPoint(point: HookPoint): boolean {
 function toolOutcomeOf(slot: LiveTool): ToolCallOutcome {
   const result = slot.result!;
   const outcome = result.outcome;
-  const message = toolOutcomeMessage(slot.toolCall, result);
+  const message = toolOutcomeMessage(slot.toolCall, result, {
+    isError: settledToolIsError(slot.handler.snapshot()),
+  });
   const stop = {
     ...(result.stopTurn === true ? { stopTurn: true as const } : {}),
     ...(result.stopTurnReason === undefined ? {} : { stopTurnReason: result.stopTurnReason }),
@@ -1819,7 +1822,7 @@ class LoopActor implements Loop {
       slot.result = response;
     }
     const outcome = isToolDetachAck(response)
-      ? { type: 'succeeded' as const, message: toolOutcomeMessage(slot.toolCall, response, true) }
+      ? { type: 'succeeded' as const, message: toolOutcomeMessage(slot.toolCall, response, { detached: true }) }
       : toolOutcomeOf(slot);
     this.record({
       type: 'tool.ended',

@@ -161,7 +161,8 @@ it('file mutation notes reach the model, match the saved tool result, and surviv
       expect(JSON.stringify(settled.content)).not.toContain(FILE_MUTATION_NOTE);
       const message = toolMessages.get(id)!;
       expect(message.attributes?.note).toBe(FILE_MUTATION_NOTE);
-      expect(message.content).toEqual([...settled.content, { type: 'text', text: FILE_MUTATION_NOTE }]);
+      expect(message.content).toEqual(settled.content);
+      expect(JSON.stringify(message.content)).not.toContain(FILE_MUTATION_NOTE);
       expect(endedResults.get(id)).toMatchObject({ note: FILE_MUTATION_NOTE, durationMs: expect.any(Number) });
       expect(message.attributes?.durationMs).toBe(endedResults.get(id)?.durationMs);
       expect(JSON.stringify(endedResults.get(id)?.output)).not.toContain(FILE_MUTATION_NOTE);
