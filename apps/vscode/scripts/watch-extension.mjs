@@ -10,11 +10,9 @@ const sourceDirectories = [
   join(extensionRoot, 'src'),
   join(extensionRoot, 'shared'),
   ...[
-    'kaos',
-    'kosong',
     'migration-legacy',
     'node-sdk',
-    'oauth',
+    'account',
     'protocol',
     'telemetry',
   ].map((name) => resolve(extensionRoot, `../../packages/${name}/src`)),

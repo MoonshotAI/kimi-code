@@ -1,20 +1,28 @@
 import type { Session } from '@moonshot-ai/kimi-code-sdk';
+import type { Component } from '@moonshot-ai/pi-tui';
 
 import { AgentGroupComponent } from '../components/messages/agent-group';
 import { AssistantMessageComponent } from '../components/messages/assistant-message';
-import { currentWorkingTip } from '../components/chrome/working-tips';
 import { CompactionComponent } from '../components/dialogs/compaction';
 import { ReadGroupComponent } from '../components/messages/read-group';
 import { ThinkingComponent } from '../components/messages/thinking';
 import { ToolCallComponent } from '../components/messages/tool-call';
-import { STREAMING_UI_FLUSH_MS } from '../constant/streaming';
+import { STREAMING_UI_FLUSH_MS, UNNAMED_TOOL_CALL_NAME } from '../constant/streaming';
 import { hasDispose } from '../utils/component-capabilities';
 import { appendStreamingArgsPreview, parseStreamingArgs } from '../utils/event-payload';
+import { isDetachableForegroundToolCall } from '../utils/foreground-task';
 import { notifyTerminalOnce } from '../utils/terminal-notification';
+import {
+  getTranscriptComponentEntry,
+  getTranscriptComponentTurnId,
+  markTranscriptComponent,
+  markTranscriptComponentTurnId,
+} from '../utils/transcript-component-metadata';
 import { nextTranscriptId } from '../utils/transcript-id';
-import type { TodoItem } from '../components/chrome/todo-panel';
+import { TurnTimeline } from '../utils/turn-timeline';
 import type {
   AppState,
+  Elapsed,
   LivePaneState,
   QueuedMessage,
   ToolCallBlockData,
@@ -30,11 +38,13 @@ export interface StreamingUIHost {
   patchLivePane(patch: Partial<LivePaneState>): void;
   resetLivePane(): void;
   updateActivityPane(): void;
+  updateActivityPaneForTranscriptGrouping(): void;
   updateQueueDisplay(): void;
   requireSession(): Session;
   deferUserMessages: boolean;
   shiftQueuedMessage(): QueuedMessage | undefined;
   pushTranscriptEntry(entry: TranscriptEntry): void;
+  removeTranscriptEntries(entries: readonly TranscriptEntry[]): void;
   mergeCurrentTurnSteps(): void;
   mergeCompletedTurnAssistants(): void;
 }
@@ -45,19 +55,23 @@ export class StreamingUIController {
   private pendingAssistantFlush = false;
   private pendingThinkingFlush = false;
   readonly pendingToolCallFlushIds = new Set<string>();
-
-  // ---------------------------------------------------------------------------
-  // Streaming runtime state (private — accessed via semantic methods below)
-  // ---------------------------------------------------------------------------
+  readonly backgroundNotificationTurnIds = new Set<string>();
 
   private _currentTurnId: string | undefined = undefined;
+  private lastCompletedTurnKey: string | undefined;
+  private endedTurnId: number | undefined;
+  private heldContinuation: 'background' | 'none' | undefined;
   private _currentStep = 0;
+  private _stepOutput: Component[] = [];
   private _assistantDraft = '';
   private _thinkingDraft = '';
   private _streamingBlock: { component: AssistantMessageComponent; entry: TranscriptEntry } | null = null;
   private _activeThinkingComponent: ThinkingComponent | undefined = undefined;
-  private _activeCompactionBlock: CompactionComponent | undefined = undefined;
+  private _activeCompaction: { instruction: string | undefined } | undefined = undefined;
   private _activeToolCalls = new Map<string, ToolCallBlockData>();
+  private _runningTaskOutputWaitCalls = new Set<string>();
+  private _foregroundTaskStarts = new Map<string, number>();
+  private _foregroundTaskEnded = new Set<string>();
   private _streamingToolCallArguments = new Map<
     string,
     { name?: string; argumentsText: string; startedAtMs: number }
@@ -76,11 +90,9 @@ export class StreamingUIController {
     group?: ReadGroupComponent;
   } | null = null;
 
-  constructor(private readonly host: StreamingUIHost) {}
+  readonly timeline = new TurnTimeline();
 
-  // ---------------------------------------------------------------------------
-  // Turn context — read/write accessors
-  // ---------------------------------------------------------------------------
+  constructor(private readonly host: StreamingUIHost) {}
 
   getTurnContext(): { turnId: string | undefined; step: number } {
     return { turnId: this._currentTurnId, step: this._currentStep };
@@ -92,15 +104,16 @@ export class StreamingUIController {
 
   setStep(step: number): void {
     this._currentStep = step;
+    this._stepOutput = [];
   }
 
   hasActiveTurn(): boolean {
     return this._currentTurnId !== undefined;
   }
 
-  // ---------------------------------------------------------------------------
-  // Text streaming — semantic write accessors
-  // ---------------------------------------------------------------------------
+  hasHeldContinuation(): boolean {
+    return this.heldContinuation !== undefined;
+  }
 
   appendThinkingDelta(delta: string): void {
     this._thinkingDraft += delta;
@@ -135,10 +148,6 @@ export class StreamingUIController {
     this._assistantDraft = '';
   }
 
-  // ---------------------------------------------------------------------------
-  // Tool call state — semantic accessors
-  // ---------------------------------------------------------------------------
-
   getActiveToolCall(id: string): ToolCallBlockData | undefined {
     return this._activeToolCalls.get(id);
   }
@@ -147,12 +156,126 @@ export class StreamingUIController {
     return this._activeToolCalls.has(id);
   }
 
+  markTaskOutputWaitRunning(toolCallId: string): boolean {
+    const call = this._activeToolCalls.get(toolCallId);
+    if (call === undefined) return false;
+    if (call.name !== 'WaitFor' && (call.name !== 'TaskOutput' || (call.args['timeout'] ?? 0) === 0)) {
+      return false;
+    }
+    if (this._runningTaskOutputWaitCalls.has(toolCallId)) return false;
+    this._runningTaskOutputWaitCalls.add(toolCallId);
+    return true;
+  }
+
+  isTaskOutputWaitRunning(): boolean {
+    return this._runningTaskOutputWaitCalls.size > 0;
+  }
+
+  markForegroundTaskRunning(toolCallId: string, startedAtMs: number = Date.now()): boolean {
+    const toolCall = this.toolCallViewFor(toolCallId);
+    if (toolCall !== undefined && !isDetachableForegroundToolCall(toolCall)) return false;
+    const existing = this._foregroundTaskStarts.get(toolCallId);
+    const tc = this.findToolComponent(toolCallId);
+    if (existing !== undefined) {
+      if (tc !== undefined && tc.foregroundTaskStartedAtMs === undefined) {
+        tc.markForegroundTaskRunning(existing);
+        return true;
+      }
+      return false;
+    }
+    this._foregroundTaskStarts.set(toolCallId, startedAtMs);
+    this._foregroundTaskEnded.delete(toolCallId);
+    if (tc !== undefined && tc.foregroundTaskStartedAtMs === undefined) {
+      tc.markForegroundTaskRunning(startedAtMs);
+    }
+    return true;
+  }
+
+  clearForegroundTaskRunning(toolCallId: string): boolean {
+    const removed = this._foregroundTaskStarts.delete(toolCallId);
+    const active = this._activeToolCalls.get(toolCallId);
+    const pending = this._pendingToolComponents.get(toolCallId);
+    if (active === undefined && pending === undefined && !removed) return false;
+
+    const toolCall = active ?? pending?.toolCallView;
+    if (removed || (toolCall !== undefined && isDetachableForegroundToolCall(toolCall))) {
+      this._foregroundTaskEnded.add(toolCallId);
+    }
+    const tc = pending ?? (removed ? this.findToolComponent(toolCallId) : undefined);
+    const hadComponentState = tc?.foregroundTaskStartedAtMs !== undefined;
+    tc?.clearForegroundTaskRunning();
+    return removed || hadComponentState;
+  }
+
+  startingForegroundTaskKind(): 'Bash' | 'Agent' | undefined {
+    let agentStarting = false;
+    for (const [toolCallId, toolCall] of this._activeToolCalls) {
+      if (!isDetachableForegroundToolCall(toolCall)) continue;
+      if (toolCall.streamingArguments !== undefined) continue;
+      if (toolCall.result !== undefined || this._foregroundTaskEnded.has(toolCallId)) continue;
+      const tc = this._pendingToolComponents.get(toolCallId);
+      if (tc?.toolResultView !== undefined) continue;
+      if (tc?.foregroundTaskStartedAtMs !== undefined) continue;
+      if (this._foregroundTaskStarts.has(toolCallId)) continue;
+      if (toolCall.name === 'Bash') return 'Bash';
+      agentStarting = true;
+    }
+    return agentStarting ? 'Agent' : undefined;
+  }
+
+  private toolCallViewFor(toolCallId: string): ToolCallBlockData | undefined {
+    return this._activeToolCalls.get(toolCallId) ?? this.findToolComponent(toolCallId)?.toolCallView;
+  }
+
+  private findToolComponent(toolCallId: string): ToolCallComponent | undefined {
+    const pending = this._pendingToolComponents.get(toolCallId);
+    if (pending !== undefined) return pending;
+    for (const child of this.host.state.transcriptContainer.children) {
+      if (child instanceof ToolCallComponent) {
+        if (child.toolCallView.id === toolCallId) return child;
+      } else if (child instanceof AgentGroupComponent) {
+        for (const tc of child.getToolComponents()) {
+          if (tc.toolCallView.id === toolCallId) return tc;
+        }
+      }
+    }
+    return undefined;
+  }
+
+  private syncForegroundToolCall(toolCall: ToolCallBlockData): void {
+    if (isDetachableForegroundToolCall(toolCall)) return;
+    if (this.clearForegroundTaskRunning(toolCall.id)) {
+      this.host.updateActivityPaneForTranscriptGrouping();
+    }
+  }
+
+  private clearAllForegroundTaskState(): boolean {
+    let changed = false;
+    const trackedIds = new Set([...this._foregroundTaskStarts.keys(), ...this._foregroundTaskEnded]);
+    for (const component of this._pendingToolComponents.values()) {
+      if (component.foregroundTaskStartedAtMs !== undefined) changed = true;
+      component.clearForegroundTaskRunning();
+    }
+    for (const id of trackedIds) {
+      const component = this.findToolComponent(id);
+      if (component === undefined) continue;
+      if (component.foregroundTaskStartedAtMs !== undefined) changed = true;
+      component.clearForegroundTaskRunning();
+    }
+    if (this._foregroundTaskStarts.size > 0) changed = true;
+    this._foregroundTaskStarts.clear();
+    this._foregroundTaskEnded.clear();
+    return changed;
+  }
+
   setActiveToolCall(id: string, toolCall: ToolCallBlockData): void {
     this._activeToolCalls.set(id, toolCall);
   }
 
   removeActiveToolCall(id: string): void {
     this._activeToolCalls.delete(id);
+    this._foregroundTaskStarts.delete(id);
+    this._foregroundTaskEnded.delete(id);
   }
 
   getToolComponent(id: string): ToolCallComponent | undefined {
@@ -177,50 +300,22 @@ export class StreamingUIController {
     }
   }
 
-  /**
-   * Push the actual terminal status of a background agent task into the
-   * matching `Agent` tool call component so its snapshot phase no longer
-   * trusts the spawn-success ToolResult (which would otherwise label every
-   * terminated bg agent — including `lost` ones — as `✓ Completed`).
-   *
-   * Resolution policy: an `args.agentId` is treated as authoritative — we
-   * either find a card whose `getSubagentAgentId()` returns the same id
-   * (in-memory metadata for live foreground, parsed from the spawn-success
-   * `agent_id: ...` line for live backgrounded and replayed cards) or we
-   * skip. We deliberately do NOT fall back to description match when
-   * `agentId` is provided, because:
-   *   - On resume, `applyTerminalBackgroundAgentStatuses` iterates every
-   *     persisted terminal task, including ones whose tool calls fell
-   *     outside the `REPLAY_TURN_LIMIT` window. A description fallback
-   *     would let an old `lost` task stamp its status onto an unrelated
-   *     recent Agent card that happens to share `args.description`.
-   *   - During a live spawn / terminate race, the same card can briefly
-   *     appear in both `_pendingToolComponents` and `transcriptContainer`,
-   *     so a description match could double-visit the same component and
-   *     mark itself ambiguous. agentId match short-circuits on the first
-   *     hit and is immune.
-   *
-   * Description fallback is kept as a best-effort path only when
-   * `agentId` is unknown — that is, on resume of pre-PR sessions whose
-   * disk records pre-date `agent_id` persistence.
-   *
-   * Search scope includes both in-flight components and already-mounted
-   * cards (some live in `transcriptContainer` standalone, others are
-   * borrowed by an `AgentGroupComponent` and reachable only via
-   * `getToolComponents()`).
-   *
-   * Returns true iff a component was found and updated.
-   */
+  discardToolCall(toolCallId: string): void {
+    const component = this._pendingToolComponents.get(toolCallId);
+    this._pendingToolComponents.delete(toolCallId);
+    this._activeToolCalls.delete(toolCallId);
+    this._foregroundTaskStarts.delete(toolCallId);
+    this._foregroundTaskEnded.delete(toolCallId);
+    if (component === undefined) return;
+    component.dispose();
+    this.host.state.transcriptContainer.removeChild(component);
+    this.host.state.ui.requestRender();
+  }
+
   applyBackgroundTaskTerminalStatus(args: {
     agentId?: string | undefined;
     description: string;
     status: 'completed' | 'failed' | 'timed_out' | 'killed' | 'lost';
-    /**
-     * Real failure message to surface on the card. Pass the `subagent.failed`
-     * event's `error` for live crashes — it is far more useful than the
-     * friendly generic the card falls back to. Omit on the resume / terminate
-     * path where no real error is available.
-     */
     errorText?: string | undefined;
   }): boolean {
     const useAgentIdOnly = args.agentId !== undefined;
@@ -268,23 +363,15 @@ export class StreamingUIController {
     return true;
   }
 
-  /**
-   * Mark a foreground subagent card as detached-to-background (`◐ backgrounded`).
-   * Routed from a `background.task.started` event whose `info.kind === 'agent'`,
-   * keyed by `agentId`. Returns true iff a matching component was found.
-   *
-   * Gated to cards that are currently foreground-running: `background.task.started`
-   * also fires for `Agent(run_in_background=true)` launches and for background
-   * resumes, and those must not mutate older completed rows that happen to share
-   * the same `agentId` (a resume's new card has no parsed `agent_id` yet, so the
-   * search can otherwise hit the previous completed card).
-   */
   markSubagentBackgrounded(agentId: string | undefined): boolean {
     if (agentId === undefined) return false;
     const visit = (tc: ToolCallComponent): boolean => {
       if (tc.getSubagentAgentId() !== agentId) return false;
       const phase = tc.getSubagentSnapshot().phase;
       if (phase !== 'running' && phase !== 'queued' && phase !== 'spawning') return false;
+      const toolCallId = tc.toolCallView.id;
+      this._foregroundTaskStarts.delete(toolCallId);
+      this._foregroundTaskEnded.add(toolCallId);
       tc.markBackgrounded();
       return true;
     };
@@ -303,9 +390,6 @@ export class StreamingUIController {
     return false;
   }
 
-  /** Registers a tool call that arrived via tool.call.started.
-   *  Clears any pending streaming state for this id, updates or creates the
-   *  component, and returns whether the call was new (no previous entry). */
   registerToolCall(toolCall: ToolCallBlockData): boolean {
     const existing = this._activeToolCalls.get(toolCall.id);
     this._activeToolCalls.set(toolCall.id, toolCall);
@@ -314,16 +398,17 @@ export class StreamingUIController {
     const existingComponent = this._pendingToolComponents.get(toolCall.id);
     if (existingComponent !== undefined) {
       existingComponent.updateToolCall(toolCall);
+      this.host.updateActivityPaneForTranscriptGrouping();
     } else if (existing === undefined) {
       this.finalizeLiveTextBuffers('tool');
       if (toolCall.name !== 'Agent' && toolCall.name !== 'AgentSwarm') {
         this.onToolCallStart(toolCall);
       }
     }
+    this.syncForegroundToolCall(toolCall);
     return existing === undefined;
   }
 
-  /** Accumulates a streaming tool-call argument delta. */
   accumulateToolCallDelta(
     id: string,
     eventName: string | undefined,
@@ -331,7 +416,7 @@ export class StreamingUIController {
   ): void {
     const existing = this._streamingToolCallArguments.get(id);
     const argumentsText = appendStreamingArgsPreview(existing?.argumentsText, argumentsPart);
-    const name = eventName ?? existing?.name ?? this._activeToolCalls.get(id)?.name ?? 'Tool';
+    const name = eventName ?? existing?.name ?? this._activeToolCalls.get(id)?.name ?? UNNAMED_TOOL_CALL_NAME;
     const startedAtMs = existing?.startedAtMs ?? Date.now();
     this._streamingToolCallArguments.set(id, { name, argumentsText, startedAtMs });
     this.pendingToolCallFlushIds.add(id);
@@ -343,27 +428,26 @@ export class StreamingUIController {
     const streaming = this._streamingToolCallArguments.get(id);
     if (streaming === undefined) return undefined;
     return {
-      name: streaming.name ?? this._activeToolCalls.get(id)?.name ?? 'Tool',
+      name: streaming.name ?? this._activeToolCalls.get(id)?.name ?? UNNAMED_TOOL_CALL_NAME,
       args: parseStreamingArgs(streaming.argumentsText),
       argumentsText: streaming.argumentsText,
       startedAtMs: streaming.startedAtMs,
     };
   }
 
-  /** Completes a tool call: delivers the result and removes tracking state.
-   *  Returns the matched ToolCallBlockData, or undefined if no call was tracked. */
   completeToolResult(toolCallId: string, result: ToolResultBlockData): ToolCallBlockData | undefined {
     const matchedCall = this._activeToolCalls.get(toolCallId);
     if (matchedCall !== undefined) {
       this.onToolCallEnd(toolCallId, result);
     }
     this._activeToolCalls.delete(toolCallId);
+    this._runningTaskOutputWaitCalls.delete(toolCallId);
     this._streamingToolCallArguments.delete(toolCallId);
+    this._foregroundTaskStarts.delete(toolCallId);
+    this._foregroundTaskEnded.delete(toolCallId);
     return matchedCall;
   }
 
-  /** Marks in-flight tool calls as truncated when a step hits max_tokens.
-   *  Returns the count of tool calls that were truncated. */
   markStepTruncated(turnId: string, step: number): number {
     let count = 0;
     for (const toolCall of this._activeToolCalls.values()) {
@@ -376,14 +460,15 @@ export class StreamingUIController {
       if (component !== undefined) {
         component.updateToolCall(toolCall);
       }
+      this.clearForegroundTaskRunning(toolCall.id);
       count += 1;
     }
     this._streamingToolCallArguments.clear();
     return count;
   }
 
-  /** Tears down replay-specific state after session history has been rendered. */
   cleanupAfterReplay(completedToolCallIds: Set<string>): void {
+    const clearedForeground = this.clearAllForegroundTaskState();
     this._activeToolCalls.clear();
     for (const toolCallId of completedToolCallIds) {
       this._pendingToolComponents.delete(toolCallId);
@@ -394,12 +479,9 @@ export class StreamingUIController {
     this._currentStep = 0;
     this._streamingToolCallArguments.clear();
     this.pendingToolCallFlushIds.clear();
+    if (clearedForeground) this.host.updateActivityPaneForTranscriptGrouping();
     this.host.state.ui.requestRender();
   }
-
-  // ---------------------------------------------------------------------------
-  // Dispose helpers (moved from KimiTUI)
-  // ---------------------------------------------------------------------------
 
   disposeActiveThinkingComponent(): void {
     if (this._activeThinkingComponent !== undefined) {
@@ -415,16 +497,9 @@ export class StreamingUIController {
     this._pendingToolComponents.clear();
   }
 
-  disposeActiveCompactionBlock(): void {
-    if (this._activeCompactionBlock !== undefined) {
-      this._activeCompactionBlock.dispose();
-      this._activeCompactionBlock = undefined;
-    }
+  clearActiveCompaction(): void {
+    this._activeCompaction = undefined;
   }
-
-  // ---------------------------------------------------------------------------
-  // Flush control
-  // ---------------------------------------------------------------------------
 
   hasPending(): boolean {
     return (
@@ -491,18 +566,6 @@ export class StreamingUIController {
     }
   }
 
-  markAssistantDirty(): void {
-    this.pendingAssistantFlush = true;
-  }
-
-  markThinkingDirty(): void {
-    this.pendingThinkingFlush = true;
-  }
-
-  // ---------------------------------------------------------------------------
-  // Text streaming
-  // ---------------------------------------------------------------------------
-
   flushThinkingToTranscript(nextMode: LivePaneState['mode'] = 'idle'): void {
     this.flushNow();
     this._thinkingDraft = '';
@@ -530,6 +593,31 @@ export class StreamingUIController {
     this.disposeActiveThinkingComponent();
   }
 
+  discardStepOutput(): void {
+    const { state } = this.host;
+    this.discardPending();
+    this._assistantDraft = '';
+    this._streamingBlock = null;
+    this._thinkingDraft = '';
+    this.disposeActiveThinkingComponent();
+    this.timeline.forget([...this._activeToolCalls.keys(), ...this._streamingToolCallArguments.keys()]);
+    this.resetToolUi();
+    const entries: TranscriptEntry[] = [];
+    for (const component of this._stepOutput) {
+      const entry = getTranscriptComponentEntry(component);
+      if (entry !== undefined) {
+        entries.push(entry);
+        continue;
+      }
+      if (!state.transcriptContainer.children.includes(component)) continue;
+      state.transcriptContainer.removeChild(component);
+      if (hasDispose(component)) component.dispose();
+    }
+    this._stepOutput = [];
+    this.host.removeTranscriptEntries(entries);
+    this.host.updateActivityPaneForTranscriptGrouping();
+  }
+
   resetToolUi(): void {
     this.pendingToolCallFlushIds.clear();
     this.clearFlushTimerIfIdle();
@@ -542,6 +630,10 @@ export class StreamingUIController {
 
   resetToolCallState(): void {
     this._activeToolCalls.clear();
+    this._runningTaskOutputWaitCalls.clear();
+    if (this.clearAllForegroundTaskState()) {
+      this.host.updateActivityPaneForTranscriptGrouping();
+    }
   }
 
   finalizeLiveTextBuffers(nextMode: LivePaneState['mode'] = 'idle'): void {
@@ -549,46 +641,114 @@ export class StreamingUIController {
     this.finalizeAssistantStream();
   }
 
-  finalizeTurn(sendQueued: (item: QueuedMessage) => void): void {
+  finalizeTurn(): void {
+    if (this.completeRequest('waiting') === undefined) return;
+    this.host.setAppState({ streamingPhase: 'waiting' });
+  }
+
+  private completeRequest(nextMode: 'waiting' | 'idle'): string | undefined {
+    this.timeline.turnEnded();
     const { state } = this.host;
-    if (state.appState.streamingPhase === 'idle') return;
+    if (state.appState.streamingPhase === 'idle') {
+      this._currentTurnId = undefined;
+      return undefined;
+    }
     this.host.deferUserMessages = false;
     const completedTurnKey =
       this._currentTurnId ?? `local:${String(state.appState.streamingStartTime)}`;
-    this.finalizeLiveTextBuffers('idle');
-    // The finished turn keeps only its conclusion-bearing tail; intermediate
-    // chatter folds into the step summary.
+    this.lastCompletedTurnKey = completedTurnKey;
+    this.finalizeLiveTextBuffers(nextMode);
     this.host.mergeCompletedTurnAssistants();
     this.resetToolCallState();
     this._currentTurnId = undefined;
-
-    const next = this.host.shiftQueuedMessage();
-    if (next !== undefined) {
-      // The message is out of the queue but not yet sent. Mark the dispatch
-      // pending *before* setAppState — that call synchronously retries
-      // queued-goal promotion, which would otherwise see an empty queue and an
-      // idle phase and start a goal ahead of this message.
-      state.queuedMessageDispatchPending = true;
-      this.host.setAppState({ streamingPhase: 'idle' });
-      this.host.resetLivePane();
-      setTimeout(() => {
-        state.queuedMessageDispatchPending = false;
-        sendQueued(next);
-      }, 0);
-      return;
-    }
-
-    this.host.setAppState({ streamingPhase: 'idle' });
-    this.host.resetLivePane();
-    notifyTerminalOnce(state, `turn-complete:${completedTurnKey}`, {
-      title: 'Kimi Code task complete',
-      body: state.appState.sessionTitle ?? undefined,
-    });
+    return completedTurnKey;
   }
 
-  // ---------------------------------------------------------------------------
-  // Live Render Hooks
-  // ---------------------------------------------------------------------------
+  resetContinuation(): void {
+    this.endedTurnId = undefined;
+    this.heldContinuation = undefined;
+  }
+
+  finalizeContinuation(
+    sendQueued: (item: QueuedMessage) => void,
+    continuation: 'background' | 'none',
+    turnId: number,
+  ): void {
+    const { state } = this.host;
+    if (this.endedTurnId !== undefined && turnId <= this.endedTurnId) return;
+    this.endedTurnId = turnId;
+    if (state.appState.isCompacting || state.scheduledCompaction !== undefined) {
+      this.heldContinuation = continuation;
+      return;
+    }
+    this.settleContinuation(sendQueued, continuation);
+  }
+
+  settlePromptWithoutTurn(sendQueued: (item: QueuedMessage) => void): void {
+    this.finalizeTurn();
+    this.settleContinuation(sendQueued, 'none');
+  }
+
+  resumeContinuation(sendQueued: (item: QueuedMessage) => void): void {
+    const { state } = this.host;
+    if (state.appState.isCompacting || state.scheduledCompaction !== undefined) return;
+    const held = this.heldContinuation;
+    this.heldContinuation = undefined;
+    if (state.queuedMessageDispatchPending) return;
+    if (held !== undefined) {
+      this.settleContinuation(sendQueued, held);
+      return;
+    }
+    const next = this.host.shiftQueuedMessage();
+    if (next === undefined) return;
+    this.dispatchQueuedAfterContinuation(sendQueued, next);
+  }
+
+  private settleContinuation(
+    sendQueued: (item: QueuedMessage) => void,
+    continuation: 'background' | 'none',
+  ): void {
+    const { state } = this.host;
+    const next = this.host.shiftQueuedMessage();
+    if (next !== undefined) {
+      this.dispatchQueuedAfterContinuation(sendQueued, next);
+      return;
+    }
+    this.host.setAppState({ streamingPhase: 'idle' });
+    this.host.resetLivePane();
+    const completedTurnKey =
+      this.lastCompletedTurnKey ?? `local:${String(state.appState.streamingStartTime)}`;
+    notifyTerminalOnce(
+      state,
+      `turn-complete:${completedTurnKey}`,
+      continuation === 'background'
+        ? {
+            title: 'Kimi Code background tasks still running',
+            body: state.appState.sessionTitle ?? undefined,
+          }
+        : {
+            title: 'Kimi Code task complete',
+            body: state.appState.sessionTitle ?? undefined,
+          },
+    );
+  }
+
+  private dispatchQueuedAfterContinuation(sendQueued: (item: QueuedMessage) => void, next: QueuedMessage): void {
+    const { state } = this.host;
+    state.queuedMessageDispatchPending = true;
+    this.host.setAppState({ streamingPhase: 'idle' });
+    this.host.resetLivePane();
+    setTimeout(() => {
+      state.queuedMessageDispatchPending = false;
+      if (state.appState.isCompacting || state.scheduledCompaction !== undefined) {
+        state.queuedMessages.unshift(next);
+        this.host.setAppState({ streamingPhase: 'waiting' });
+        this.host.updateQueueDisplay();
+        return;
+      }
+      sendQueued(next);
+    }, 0);
+  }
 
   onStreamingTextStart(): void {
     const { state } = this.host;
@@ -604,8 +764,10 @@ export class StreamingUIController {
     };
     const component = new AssistantMessageComponent();
     this._streamingBlock = { component, entry };
-    this.host.pushTranscriptEntry(entry);
+    markTranscriptComponent(component, entry);
     state.transcriptContainer.addChild(component);
+    this.trackStepOutput(component);
+    this.host.pushTranscriptEntry(entry);
     state.ui.requestRender();
   }
 
@@ -627,10 +789,6 @@ export class StreamingUIController {
   }
 
   onThinkingUpdate(fullText: string): void {
-    // Skip thinking that carries nothing visible — empty (e.g. encrypted
-    // reasoning) or whitespace-only (a model occasionally streams a single
-    // space as thinking). Session replay funnels through here as well, so a
-    // stored whitespace-only think part never becomes a bare bullet line.
     if (fullText.trim().length === 0 && this._activeThinkingComponent === undefined) return;
     const { state } = this.host;
     if (this._activeThinkingComponent === undefined) {
@@ -642,8 +800,10 @@ export class StreamingUIController {
         'live',
         state.ui,
       );
-      if (state.toolOutputExpanded) this._activeThinkingComponent.setExpanded(true);
+      if (state.transcriptContainer.toolOutputExpanded) this._activeThinkingComponent.setExpanded(true);
+      markTranscriptComponentTurnId(this._activeThinkingComponent, this._currentTurnId);
       state.transcriptContainer.addChild(this._activeThinkingComponent);
+      this.trackStepOutput(this._activeThinkingComponent);
     } else {
       this._activeThinkingComponent.setText(fullText);
     }
@@ -652,7 +812,8 @@ export class StreamingUIController {
 
   onThinkingEnd(): void {
     if (this._activeThinkingComponent === undefined) return;
-    this._activeThinkingComponent.finalize();
+    const component = this._activeThinkingComponent;
+    component.finalize(elapsedSince(component.startedAtMs, this.host.state.appState.isReplaying));
     this._activeThinkingComponent = undefined;
     this.host.state.ui.requestRender();
     this.host.mergeCurrentTurnSteps();
@@ -668,8 +829,11 @@ export class StreamingUIController {
       state.ui,
       state.appState.workDir,
     );
-    if (state.toolOutputExpanded) tc.setExpanded(true);
+    if (state.transcriptContainer.toolOutputExpanded) tc.setExpanded(true);
+    markTranscriptComponentTurnId(tc, toolCall.turnId ?? this._currentTurnId);
     this._pendingToolComponents.set(toolCall.id, tc);
+    const foregroundStartedAtMs = this._foregroundTaskStarts.get(toolCall.id);
+    if (foregroundStartedAtMs !== undefined) tc.markForegroundTaskRunning(foregroundStartedAtMs);
 
     if (toolCall.name !== 'Agent') this._pendingAgentGroup = null;
     if (toolCall.name !== 'Read') this._pendingReadGroup = null;
@@ -680,13 +844,15 @@ export class StreamingUIController {
       state.transcriptContainer.addChild(tc);
       state.ui.requestRender();
     }
+    this.trackStepOutput(tc, this._pendingAgentGroup?.group, this._pendingReadGroup?.group);
+    this.host.updateActivityPaneForTranscriptGrouping();
 
     if (toolCall.name === 'ExitPlanMode' && typeof toolCall.args['plan'] !== 'string') {
       const session = this.host.requireSession();
       void (async () => {
         try {
           const plan = await session.getPlan();
-          tc.setPlanInfo(plan === null ? {} : { plan: plan.content, path: plan.path });
+          tc.setPlanInfo(plan === null ? {} : { plan: plan.content, path: plan.path ?? undefined });
         } catch {
           tc.setPlanInfo({});
         }
@@ -698,9 +864,12 @@ export class StreamingUIController {
     const { state } = this.host;
     const matchedCall = this._activeToolCalls.get(toolCallId);
     const tc = this._pendingToolComponents.get(toolCallId);
+    this._foregroundTaskStarts.delete(toolCallId);
+    this._foregroundTaskEnded.delete(toolCallId);
     if (tc) {
-      tc.setResult(result);
+      tc.setResult(result, elapsedSince(tc.startedAtMs, state.appState.isReplaying));
       this._pendingToolComponents.delete(toolCallId);
+      this.host.updateActivityPaneForTranscriptGrouping();
       state.ui.requestRender();
       this.host.mergeCurrentTurnSteps();
       return;
@@ -713,64 +882,55 @@ export class StreamingUIController {
         state.ui,
         state.appState.workDir,
       );
-      if (state.toolOutputExpanded) completed.setExpanded(true);
+      if (state.transcriptContainer.toolOutputExpanded) completed.setExpanded(true);
+      markTranscriptComponentTurnId(completed, matchedCall.turnId ?? this._currentTurnId);
       state.transcriptContainer.addChild(completed);
       state.ui.requestRender();
     }
     this.host.mergeCurrentTurnSteps();
   }
 
-  setTodoList(todos: readonly TodoItem[]): void {
-    const { state } = this.host;
-    state.todoPanel.setTodos(todos);
-    state.todoPanelContainer.clear();
-    if (!state.todoPanel.isEmpty()) {
-      state.todoPanelContainer.addChild(state.todoPanel);
-    }
-    state.ui.requestRender();
-  }
-
   beginCompaction(instruction?: string): void {
-    const { state } = this.host;
-    if (this._activeCompactionBlock !== undefined) {
-      this._activeCompactionBlock.markDone();
-      this._activeCompactionBlock = undefined;
-    }
-    const block = new CompactionComponent(state.ui, instruction, currentWorkingTip()?.text);
-    this._activeCompactionBlock = block;
-    state.transcriptContainer.addChild(block);
-    if (state.toolOutputExpanded) {
-      block.setExpanded(true);
-    }
-    state.ui.requestRender();
+    if (this._activeCompaction !== undefined) this.endCompaction();
+    this._activeCompaction = { instruction };
+    this.host.state.ui.requestRender();
   }
 
   endCompaction(tokensBefore?: number, tokensAfter?: number, summary?: string): void {
-    const block = this._activeCompactionBlock;
-    if (block === undefined) return;
+    const compaction = this._activeCompaction;
+    if (compaction === undefined) return;
+    const { state } = this.host;
+    const block = new CompactionComponent(state.ui, compaction.instruction);
     block.markDone(tokensBefore, tokensAfter, summary);
-    this._activeCompactionBlock = undefined;
-    this.host.state.ui.requestRender();
+    this._activeCompaction = undefined;
+    this.mountCompactionBlock(block);
+    state.ui.requestRender();
   }
 
   cancelCompaction(): void {
-    const block = this._activeCompactionBlock;
-    if (block === undefined) return;
+    const compaction = this._activeCompaction;
+    if (compaction === undefined) return;
+    const { state } = this.host;
+    const block = new CompactionComponent(state.ui, compaction.instruction);
     block.markCanceled();
-    this._activeCompactionBlock = undefined;
-    this.host.state.ui.requestRender();
+    this._activeCompaction = undefined;
+    this.mountCompactionBlock(block);
+    state.ui.requestRender();
   }
 
-  // ---------------------------------------------------------------------------
-  // Tool call grouping
-  // ---------------------------------------------------------------------------
+  private mountCompactionBlock(block: CompactionComponent): void {
+    const { state } = this.host;
+    markTranscriptComponentTurnId(block, this._currentTurnId);
+    state.transcriptContainer.addChild(block);
+    if (state.transcriptContainer.toolOutputExpanded) block.setExpanded(true);
+  }
 
   private flushToolCallPreview(id: string): void {
     const streaming = this._streamingToolCallArguments.get(id);
     if (streaming === undefined) return;
     const toolCall: ToolCallBlockData = {
       id,
-      name: streaming.name ?? this._activeToolCalls.get(id)?.name ?? 'Tool',
+      name: streaming.name ?? this._activeToolCalls.get(id)?.name ?? UNNAMED_TOOL_CALL_NAME,
       args: parseStreamingArgs(streaming.argumentsText),
       streamingArguments: streaming.argumentsText,
       streamingStartedAtMs: streaming.startedAtMs,
@@ -789,6 +949,7 @@ export class StreamingUIController {
     } else if (toolCall.name !== 'Agent' && toolCall.name !== 'AgentSwarm') {
       this.onToolCallStart(toolCall);
     }
+    this.syncForegroundToolCall(toolCall);
   }
 
   private tryAttachAgentToolCall(toolCall: ToolCallBlockData, tc: ToolCallComponent): boolean {
@@ -836,12 +997,9 @@ export class StreamingUIController {
   private upgradeSoloAgentToGroup(solo: ToolCallComponent): AgentGroupComponent {
     const { state } = this.host;
     const group = new AgentGroupComponent(state.ui);
-    const children = state.transcriptContainer.children;
-    const idx = children.indexOf(solo);
-    if (idx >= 0) {
-      // In-place replacement is picked up by the container's ref-checked
-      // render cache; a tree-wide invalidate is unnecessary (and costly).
-      children[idx] = group;
+    markTranscriptComponentTurnId(group, getTranscriptComponentTurnId(solo) ?? this._currentTurnId);
+    if (state.transcriptContainer.children.includes(solo)) {
+      state.transcriptContainer.replaceChild(solo, group);
     } else {
       state.transcriptContainer.addChild(group);
     }
@@ -894,17 +1052,26 @@ export class StreamingUIController {
   private upgradeSoloReadToGroup(solo: ToolCallComponent): ReadGroupComponent {
     const { state } = this.host;
     const group = new ReadGroupComponent(state.ui);
-    if (state.toolOutputExpanded) group.setExpanded(true);
-    const children = state.transcriptContainer.children;
-    const idx = children.indexOf(solo);
-    if (idx >= 0) {
-      // In-place replacement is picked up by the container's ref-checked
-      // render cache; a tree-wide invalidate is unnecessary (and costly).
-      children[idx] = group;
+    markTranscriptComponentTurnId(group, getTranscriptComponentTurnId(solo) ?? this._currentTurnId);
+    if (state.transcriptContainer.toolOutputExpanded) group.setExpanded(true);
+    if (state.transcriptContainer.children.includes(solo)) {
+      state.transcriptContainer.replaceChild(solo, group);
     } else {
       state.transcriptContainer.addChild(group);
     }
     group.attach(solo.toolCallView.id, solo);
     return group;
   }
+
+  private trackStepOutput(...candidates: (Component | undefined)[]): void {
+    const { children } = this.host.state.transcriptContainer;
+    for (const component of candidates) {
+      if (component === undefined || this._stepOutput.includes(component)) continue;
+      if (children.includes(component)) this._stepOutput.push(component);
+    }
+  }
+}
+
+function elapsedSince(startedAtMs: number, isReplaying: boolean): Elapsed {
+  return isReplaying ? { known: false } : { known: true, ms: Date.now() - startedAtMs };
 }

@@ -11,6 +11,8 @@ export interface IAgentPermissionModeService {
   readonly _serviceBrand: undefined;
 
   readonly mode: PermissionMode;
+  applyStartupDefault(): void;
+  alignMode?(configuredDefault?: PermissionMode): void;
   setMode(mode: PermissionMode): void;
   setModeAndBroadcast(mode: PermissionMode): void;
 

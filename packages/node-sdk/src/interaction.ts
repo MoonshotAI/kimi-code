@@ -1,28 +1,37 @@
 import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/tool/toolInputDisplay';
-import type { ContentPart } from '@moonshot-ai/kosong';
+import type { ContentPart } from '@moonshot-ai/agent-core-v2';
+import type { ApprovalReviewDetail } from '@moonshot-ai/agent-core-v2/features/interaction/approval';
+import type { QuestionRequest as CoreQuestionRequest } from '@moonshot-ai/agent-core-v2/features/interaction/question';
 
-export type {
-  ApprovalDecision,
-  ApprovalResponse,
-} from '@moonshot-ai/agent-core-v2/agent/interaction/approval';
+export {
+  formatApprovalReviewTitle,
+  type ApprovalDecision,
+  type ApprovalResponse,
+  type ApprovalReviewDetail,
+} from '@moonshot-ai/agent-core-v2/features/interaction/approval';
 export type {
   QuestionAnswerMethod,
   QuestionAnswers,
   QuestionItem,
   QuestionOption,
-  QuestionRequest,
   QuestionResponse,
   QuestionResult,
-} from '@moonshot-ai/agent-core-v2/agent/interaction/question';
+} from '@moonshot-ai/agent-core-v2/features/interaction/question';
 
 export type ApprovalScope = 'session';
 
 export interface ApprovalRequest {
+  readonly agentId?: string;
   readonly turnId?: number | undefined;
   readonly toolCallId: string;
   readonly toolName: string;
   readonly action: string;
   readonly display: ToolInputDisplay;
+  readonly approvalDetail?: ApprovalReviewDetail;
+}
+
+export interface QuestionRequest extends CoreQuestionRequest {
+  readonly agentId?: string;
 }
 
 export interface ToolCallRequest {

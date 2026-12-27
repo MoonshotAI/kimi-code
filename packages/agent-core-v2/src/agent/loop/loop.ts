@@ -1,29 +1,59 @@
 import { createDecorator } from '#/_base/di/instantiation';
 import type { IDisposable } from '#/_base/di/lifecycle';
+import type { Event } from '#/_base/event';
 import { Error2, isError2, type Error2Options } from '#/_base/errors/errors';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import type { FinishReason } from '#human/llm/finish-reason';
-import type { ContentPart } from '#human/llm/message';
-import type { TokenUsage } from '#human/llm/usage';
-import type { Hooks } from '#/hooks';
-import type { UserEntry } from '#human/agent/turn';
-import { LoopErrors } from './errors';
+import type { AgentTaskInfo } from '#/features/task/agent/types';
+import type { FinishReason, LlmTiming } from '@moonshot-ai/core/llm/response';
+import type { ContentPart, Message, ToolCall, ToolDescription as Tool, UserMessage } from '@moonshot-ai/core/llm/message';
+import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
+import type { LlmRequestModel } from '@moonshot-ai/core/llm/request';
+import type { FullLoopLlmRequester } from '@moonshot-ai/core/loop/request';
+import type { HookImplementerRegistration, HookRegistration } from '@moonshot-ai/core/hook/registry';
 import type {
-  MachineEngine,
-  MachineEngineAttachBundle,
-  MachineEngineAttachRef,
-  MachineEngineRetrySnapshot,
-  MachineEngineToolCallSnapshot,
-} from './machine/engine';
+  BindAgentInput,
+  EffectiveProfileReader,
+  ProfileBindingSnapshot,
+  ProfileSetModelResult,
+  ProfileUpdateData,
+  ResolvedAgentProfile,
+  SystemPromptContext,
+  ApplyProfileOptions,
+} from '#/agent/profile/profile';
+import { LoopErrors } from './errors';
+import type { ToolCompletionFactory } from '@moonshot-ai/core/loop/tool/outcome';
+import type { ToolCallOutcome } from '@moonshot-ai/core/loop/contract/outcome';
+import type { LoopHooks } from '@moonshot-ai/core/loop/contract/hook';
+import type { ContextCheckpoint } from '@moonshot-ai/core/loop/contract/emitted';
+import type { LoopGate, LoopHold, LoopHoldKind, QuiesceAndCloseOptions } from '@moonshot-ai/core/loop/contract/hold';
+import type { Loop } from '@moonshot-ai/core/loop/create-loop';
+export interface AgentActivityRetrySnapshot {
+  readonly failedAttempt: number;
+  readonly nextAttempt: number;
+  readonly maxAttempts: number;
+  readonly delayMs: number;
+  readonly errorName?: string;
+  readonly statusCode?: number;
+}
+
+export interface AgentActivityToolCallSnapshot {
+  readonly toolCallId: string;
+  readonly name: string;
+}
 
 export interface AgentActivityTurnSnapshot {
   readonly turnId: number;
   readonly phase: 'running' | 'tool_call' | 'retrying';
   readonly step: number;
+  readonly stepId?: string;
   readonly ending: boolean;
   readonly endingReason?: 'aborted';
-  readonly retry?: MachineEngineRetrySnapshot;
-  readonly activeToolCalls: readonly MachineEngineToolCallSnapshot[];
+  readonly retry?: AgentActivityRetrySnapshot;
+  readonly activeToolCalls: readonly AgentActivityToolCallSnapshot[];
+  readonly usage?: TokenUsage;
+  readonly timing?: LlmTiming;
+  readonly providerFinishReason?: FinishReason;
+  readonly rawFinishReason?: string;
   readonly since?: number;
 }
 
@@ -35,12 +65,12 @@ export interface LoopSnapshot {
   readonly state: 'idle' | 'running';
   readonly activeTurnId?: number;
   readonly activePromptId?: string;
-  readonly queue: readonly UserEntry[];
+  readonly queue: readonly UserMessage[];
   readonly notificationCount: number;
   readonly paused: boolean;
   readonly hasPendingRequests: boolean;
   readonly turn?: AgentActivityTurnSnapshot;
-  readonly activeTraceId?: string;
+  readonly activeRequestId?: string;
 }
 
 export type LoopErrorCode = (typeof LoopErrors.codes)[keyof typeof LoopErrors.codes];
@@ -65,37 +95,17 @@ export function isMaxStepsExceededError(error: unknown): boolean {
   return isError2(error) && error.code === LoopErrors.codes.LOOP_MAX_STEPS_EXCEEDED;
 }
 
-export interface BeforeStepContext {
-  readonly turnId: number;
-  readonly step: number;
-  readonly firstStepOfTurn: boolean;
-  readonly signal: AbortSignal;
-}
-
-export interface AfterStepContext extends BeforeStepContext {
-  readonly usage: TokenUsage;
-  readonly finishReason: FinishReason;
-  stopTurn: boolean;
-}
-
-export interface LoopErrorContext {
-  readonly turnId: number;
-  readonly step?: number;
-  readonly stepId?: string;
-  readonly signal: AbortSignal;
-  readonly error: unknown;
-  retry(): void;
-}
-
-export interface LoopErrorHandler {
-  readonly id: string;
-  match(context: LoopErrorContext): boolean;
-  handle(context: LoopErrorContext): Promise<boolean | undefined>;
-}
-
-export interface LoopErrorHandlerRegistrationOptions {
-  readonly before?: string;
-  readonly after?: string;
+export interface LoopStepTool {
+  readonly toolCall: ToolCall;
+  readonly outcome: ToolCallOutcome;
+  readonly result?: {
+    readonly output: string | readonly ContentPart[];
+    readonly isError?: boolean;
+    readonly note?: string;
+    readonly durationMs?: number;
+    readonly stopTurn?: boolean;
+    readonly stopTurnReason?: string;
+  };
 }
 
 export type LoopRunResult =
@@ -111,6 +121,11 @@ export type LoopRunResult =
       readonly error: unknown;
     }
   | {
+      readonly type: 'blocked';
+      readonly steps: number;
+      readonly error: unknown;
+    }
+  | {
       readonly type: 'cancelled';
       readonly steps: number;
       readonly reason: unknown;
@@ -118,27 +133,33 @@ export type LoopRunResult =
 
 export type TurnResult = LoopRunResult;
 
-export interface Turn {
-  readonly id?: number;
-  readonly state?: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
-  readonly signal: AbortSignal;
-  readonly ready: Promise<void>;
-  readonly result: Promise<LoopRunResult>;
-  cancel(reason?: unknown): boolean;
-}
-
-export interface LoopSubmitOptions {
-  readonly steerIfActive?: boolean;
-  readonly onMaterialize?: () => void;
-}
-
 export interface LoopSubmitResult {
   readonly id: string;
+  readonly acceptedAs: 'turn' | 'steer' | 'queue';
 }
+
+export interface LoopSuspensionBarrier {
+  hasPendingWork(): boolean;
+  hasUserContinuation(): boolean;
+  ownsPrompt(promptId: string): boolean;
+  cancel(promptId: string | undefined, reason?: unknown): boolean;
+  settled(): Promise<void>;
+}
+
+export interface LoopSteerCheck {
+  applies(message: UserMessage): boolean;
+  allows(message: UserMessage): Promise<boolean>;
+}
+
+export type QueuedSteerState = 'checking' | 'refused';
 
 export interface LoopCancelTarget {
   readonly turnId?: number;
   readonly promptId?: string;
+}
+
+export interface LoopCancelOptions {
+  readonly continue?: boolean;
 }
 
 export type PromptState =
@@ -150,10 +171,12 @@ export type PromptState =
   | 'cancelled'
   | 'blocked';
 
+export type TerminalPromptState = Extract<PromptState, 'completed' | 'failed' | 'cancelled' | 'blocked'>;
+
 export interface PromptCompletion {
   readonly promptId: string;
   readonly result: TurnResult | undefined;
-  readonly state: Extract<PromptState, 'completed' | 'failed' | 'cancelled' | 'blocked'>;
+  readonly state: TerminalPromptState;
 }
 
 export interface PromptSnapshot {
@@ -162,80 +185,172 @@ export interface PromptSnapshot {
   readonly createdAt: string;
   readonly state: PromptState;
   readonly message: ContextMessage;
-}
-
-export interface PromptHandle extends PromptSnapshot {
-  readonly launched: Promise<Turn | undefined>;
-  readonly completion: Promise<PromptCompletion>;
+  readonly turnId?: number;
+  readonly result?: TurnResult;
 }
 
 export interface PromptPayload {
   readonly input: readonly ContentPart[];
   readonly promptId?: string;
+  readonly rejectIfBusy?: boolean;
 }
 
-export interface SteerPayload {
-  readonly input: readonly ContentPart[];
-}
-
-export interface PromptLaunchResult {
-  readonly turn_id: number;
-}
-
-export interface PromptSubmitContext {
-  readonly promptMessage: ContextMessage;
-  readonly isSteer: boolean;
-  block: boolean;
+export interface SteerResult {
+  readonly prompt_id: string;
+  readonly created_at: string;
+  readonly state: 'running' | 'queued' | 'blocked';
+  readonly steered?: boolean;
 }
 
 export interface LoopNotify {
   readonly message?: ContextMessage;
-  readonly turnScoped?: boolean;
   readonly bypassMaxSteps?: boolean;
   readonly onConsume?: () => void;
   readonly onDrop?: () => void;
 }
+
+export type LoopNotifyMessage = UserMessage;
 
 export interface LoopNotifyHandle {
   readonly dropped: boolean;
   drop(): void;
 }
 
-export interface IAgentLoopService {
+export interface LoopDetachedTask {
+  readonly taskId: string;
+  readonly toolCallId: string;
+  info(): AgentTaskInfo;
+  readonly completion: ToolCompletionFactory;
+}
+
+export interface LoopRequestContent {
+  readonly systemPrompt: string;
+  readonly tools: readonly Tool[];
+  readonly messages: readonly Message[];
+}
+
+export interface IAgentLoopSeed {
+  readonly _serviceBrand: undefined;
+  readonly initialTools?: readonly Tool[];
+}
+
+export const IAgentLoopSeed = createDecorator<IAgentLoopSeed>('agentLoopSeed');
+
+export interface IAgentLoopService extends EffectiveProfileReader {
   readonly _serviceBrand: undefined;
 
-  submit(input: UserEntry, options?: LoopSubmitOptions): LoopSubmitResult;
+  readonly requester: FullLoopLlmRequester;
+
+  readonly loop: Loop;
+
+  resolveMaxOutputTokens(maxOutputSize?: number): LlmRequestModel['maxOutputTokens'];
+
+  ready(): Promise<void>;
+
+  beforeStart(id: string, task: () => Promise<void> | void): IDisposable;
+
+  readonly hasPersistedState: boolean;
+
+  baselineTools(): readonly Tool[];
+
+  settledTools(): readonly Tool[] | undefined;
+
+  bindingSnapshot(): ProfileBindingSnapshot;
+
+  setProfile(profile: ProfileBindingSnapshot): Promise<void>;
+
+  bindProfile(input: BindAgentInput): Promise<void>;
+
+  applyBindingSnapshot(profile: ProfileBindingSnapshot): Promise<void>;
+
+  applyProfile(profile: ResolvedAgentProfile, options?: ApplyProfileOptions): Promise<void>;
+
+  useProfile(profile: ResolvedAgentProfile, context: SystemPromptContext): void;
+
+  update(changed: ProfileUpdateData): void;
+
+  setModel(model: string): Promise<ProfileSetModelResult>;
+
+  setThinking(level: string): void;
+
+  addActiveTool(name: string): void;
+
+  removeActiveTool(name: string): void;
+
+  history(): readonly ContextMessage[];
+
+  rawHistory(): readonly Message[];
+
+  previewRequestContent(): LoopRequestContent;
+
+  historyRevision(): number;
+
+  replaceHistory(
+    messages: readonly Message[],
+    reason?: string,
+    onAccepted?: () => void,
+    checkpoint?: ContextCheckpoint,
+  ): boolean;
+
+  initializeHistory(messages: readonly Message[]): Promise<void>;
+
+  submit(input: UserMessage): LoopSubmitResult;
 
   steer(promptIds: readonly string[]): Promise<void>;
 
-  cancel(target?: LoopCancelTarget, reason?: unknown): boolean;
+  moveQueued(promptId: string, beforePromptId?: string): boolean;
+
+  canDispatchImmediately(): boolean;
+
+  registerSuspensionBarrier(barrier: LoopSuspensionBarrier): IDisposable;
+
+  registerSteerCheck(check: LoopSteerCheck): IDisposable;
+
+  readonly onDidChangeQueuedSteers: Event<void>;
+
+  queuedSteerState(promptId: string): QueuedSteerState | undefined;
+
+  cancel(target?: LoopCancelTarget, reason?: unknown, options?: LoopCancelOptions): boolean;
+
+  detachTool(task: LoopDetachedTask, text?: string): void;
+
+  suppressTaskNotifications(taskIds: readonly string[], options?: { readonly onRestore?: boolean }): void;
+
+  abortTool(toolCallId: string, reason?: unknown): void;
+
+  addLoopHook(registration: HookRegistration<LoopHooks>): IDisposable;
+
+  addLoopImplementer(registration: HookImplementerRegistration<LoopHooks>): IDisposable;
+
+  stepTools(): readonly LoopStepTool[];
 
   snapshot(): LoopSnapshot;
 
-  settled(): Promise<void>;
+  settled(): Promise<TurnResult | undefined>;
 
-  tryAcquireQuiescence(): IDisposable | undefined;
+  continueTurn(reminders?: readonly Message[]): void;
 
+  retry(): Promise<TurnResult | undefined>;
+
+  close(): Promise<void>;
+
+  tryAcquireHold(kind: LoopHoldKind): LoopHold | undefined;
+
+  acquireGate(): LoopGate | undefined;
+
+  quiesceAndClose(options?: QuiesceAndCloseOptions): Promise<void>;
+
+  notifyClient(input: LoopNotifyMessage): Promise<SteerResult>;
+  notify(input: LoopNotifyMessage): LoopSubmitResult;
   notify(note?: LoopNotify): LoopNotifyHandle;
+  sendNow(input: LoopNotifyMessage): LoopSubmitResult;
+  sendNow(promptIds: readonly string[]): Promise<void>;
 
-  buildAttachBundle(): MachineEngineAttachBundle;
+  remind(...messages: readonly Message[]): void;
 
-  attachEngine(ref: MachineEngineAttachRef, bundle: MachineEngineAttachBundle): MachineEngine;
+  flushReminders(): void;
 
-  resetMachineEngine(): Promise<void>;
-
-  promptHandle(id: string): PromptHandle | undefined;
-
-  registerLoopErrorHandler(
-    handler: LoopErrorHandler,
-    options?: LoopErrorHandlerRegistrationOptions,
-  ): IDisposable;
-
-  readonly hooks: Hooks<{
-    onWillBeginStep: BeforeStepContext;
-    onDidFinishStep: AfterStepContext;
-    onBeforeSubmitPrompt: PromptSubmitContext;
-  }>;
+  promptSnapshot(id: string): PromptSnapshot | undefined;
 }
 
 export const IAgentLoopService = createDecorator<IAgentLoopService>('agentLoopService');

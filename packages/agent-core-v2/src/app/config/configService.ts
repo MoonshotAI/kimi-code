@@ -5,12 +5,12 @@ import { parse as parseToml } from 'smol-toml';
 
 import { type CollectionView } from '#/_base/di/collection';
 import { Disposable } from '#/_base/di/lifecycle';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Emitter, type Event } from '#/_base/event';
+import { withoutByteOrderMark } from '#/_base/text/encoding';
 import { TimeoutTimer } from '#/_base/utils/timer';
 import { BugIndicatingError, Error2, ErrorCodes, onUnexpectedError } from '#/errors';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { ILogService } from '#/_base/log/log';
 import { IAtomicTomlDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { setWatchEnabled, watchCandidates } from '#human/utils/watch';
@@ -49,6 +49,7 @@ import {
   applySectionToToml,
   camelToSnake,
   cloneRecord,
+  describeInvalidSection,
   describeTomlSyntaxError,
   TomlError,
   transformTomlData,
@@ -150,6 +151,38 @@ export function applySectionEnv(
   const target: Record<string, unknown> = isPlainObject(base) ? { ...base } : {};
   applyEnvBindings(target, env, getEnv, onDeprecatedEnv);
   return target;
+}
+
+function collectEnvNames(bindings: AnyEnvBindings, into: string[]): void {
+  if (isEnvBinding(bindings)) {
+    if (typeof bindings === 'string') {
+      into.push(bindings);
+      return;
+    }
+    into.push(bindings.env);
+    if (bindings.deprecatedEnv !== undefined) into.push(bindings.deprecatedEnv);
+    return;
+  }
+  for (const child of Object.values(bindings)) {
+    if (child !== undefined) collectEnvNames(child, into);
+  }
+}
+
+function sameEnvValues(
+  a: readonly (string | undefined)[],
+  b: readonly (string | undefined)[],
+): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+interface EnvSectionResolution {
+  readonly base: unknown;
+  readonly envValues: readonly (string | undefined)[];
+  readonly value: unknown;
 }
 
 function isSameSection(
@@ -297,9 +330,9 @@ export class ConfigRegistry extends Disposable implements IConfigRegistry {
     return (schema === undefined ? value : schema.parse(value)) as T;
   }
 
-  merge<T>(domain: string, base: T | undefined, patch: unknown): T {
+  merge<T>(domain: string, base: T | undefined, patch: unknown): T | undefined {
     const merge = this.sections.get(domain)?.merge ?? deepMerge;
-    return merge(base, patch) as T;
+    return merge(base, patch) as T | undefined;
   }
 
   defaultValue<T>(domain: string): T | undefined {
@@ -332,19 +365,25 @@ export class ConfigService extends Disposable implements IConfigService {
   private readonly diagnosticsList: ConfigDiagnostic[] = [];
   private lastDiagnosticsSnapshot = '[]';
   private readonly configKey: string;
-  private tainted = false;
+  private readError?: unknown;
+  private readonly envNamesBySection = new WeakMap<ConfigSection, readonly string[]>();
+  private readonly envSectionResolutions = new WeakMap<ConfigSection, EnvSectionResolution>();
 
   constructor(
     @IConfigRegistry private readonly registry: IConfigRegistry,
     @IBootstrapService private readonly bootstrap: IBootstrapService,
     @ILogService private readonly log: ILogService,
     @IAtomicTomlDocumentStore private readonly documentStore: IAtomicTomlDocumentStore,
+    @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
   ) {
     super();
     this.configKey = this.bootstrap.configKey;
     this._register(this.registry.onDidRegisterSection((e) => this.revalidateDomain(e.domain)));
     this._register(this.registry.onDidUnregisterSection((e) => this.devalidateDomain(e.domain)));
     this._register(this.registry.onDidRegisterOverlay(() => this.reapplyOverlays()));
+    if (this.managedPolicy?.onDidReload !== undefined) {
+      this._register(this.managedPolicy.onDidReload(() => this.reapplyManaged()));
+    }
     const { configKey } = this;
     const { homeDir } = this.bootstrap;
     this.seedInitialLoad();
@@ -364,7 +403,13 @@ export class ConfigService extends Disposable implements IConfigService {
   }
 
   get<T = unknown>(domain: string): T {
-    if (Object.prototype.hasOwnProperty.call(this.memory, domain)) {
+    const managed = this.managedPolicy?.managedConfig;
+    const hasMemory = Object.prototype.hasOwnProperty.call(this.memory, domain);
+    if (managed !== undefined && Object.prototype.hasOwnProperty.call(managed, domain)) {
+      const base = hasMemory ? this.memory[domain] : this.freshEffective()[domain];
+      return this.registry.merge<T>(domain, base as T, managed[domain]) as T;
+    }
+    if (hasMemory) {
       return this.memory[domain] as T;
     }
     return this.freshEffective()[domain] as T;
@@ -372,16 +417,73 @@ export class ConfigService extends Disposable implements IConfigService {
 
   inspect<T = unknown>(domain: string): ConfigInspectValue<T> {
     const memoryValue = this.memory[domain] as T | undefined;
+    const section = this.registry.getSection(domain);
+    let envValue: T | undefined;
+    if (section?.env !== undefined) {
+      try {
+        envValue = applySectionEnv(undefined, section.env, (name) =>
+          this.bootstrap.getEnv(name),
+        ) as T;
+      } catch {
+        envValue = undefined;
+      }
+    }
+    const managedValue = this.managedPolicy?.managedConfig?.[domain] as T | undefined;
     return {
       value: this.get<T>(domain),
       defaultValue: this.registry.defaultValue<T>(domain),
+      envValue,
       userValue: this.raw[domain] as T | undefined,
       memoryValue,
+      managedValue,
     };
   }
 
+  assertValid(domain: string): void {
+    if (this.readError !== undefined) {
+      throw new Error2(
+        ErrorCodes.CONFIG_INVALID,
+        `Cannot use config section '${domain}' because ${this.bootstrap.configPath} could not be read`,
+        { cause: this.readError },
+      );
+    }
+    const value = this.raw[domain];
+    if (value === undefined) return;
+    try {
+      this.registry.validate(domain, value);
+    } catch (error) {
+      throw new Error2(
+        ErrorCodes.CONFIG_INVALID,
+        `Invalid config section '${domain}': ${describeUnknownError(error)}`,
+        { cause: error },
+      );
+    }
+  }
+
   getAll(): ResolvedConfig {
-    return { ...this.freshEffective(), ...this.memory };
+    return this.withManagedLayer({ ...this.freshEffective(), ...this.memory });
+  }
+
+  private withManagedLayer(base: ResolvedConfig): ResolvedConfig {
+    const managed = this.managedPolicy?.managedConfig;
+    if (managed === undefined) return base;
+    let next = base;
+    for (const [domain, patch] of Object.entries(managed)) {
+      if (next === base) next = { ...base };
+      next[domain] = this.registry.merge(domain, next[domain], patch);
+    }
+    return next;
+  }
+
+  private reapplyManaged(): void {
+    const domains = new Set([
+      ...Object.keys(this.effective),
+      ...Object.keys(this.memory),
+      ...Object.keys(this.delivered),
+      ...Object.keys(this.managedPolicy?.managedConfig ?? {}),
+    ]);
+    this.commit('reload', [...domains]);
+    this.emitDiagnosticsIfChanged();
   }
 
   private freshEffective(): ResolvedConfig {
@@ -392,7 +494,11 @@ export class ConfigService extends Disposable implements IConfigService {
   }
 
   diagnostics(): readonly ConfigDiagnostic[] {
-    return [...this.diagnosticsList];
+    const managed = this.managedPolicy?.diagnostics ?? [];
+    return [
+      ...this.diagnosticsList,
+      ...managed.map((item) => ({ severity: item.severity, message: item.message })),
+    ];
   }
 
   private pushDiagnostic(diagnostic: ConfigDiagnostic): void {
@@ -406,10 +512,11 @@ export class ConfigService extends Disposable implements IConfigService {
   }
 
   private emitDiagnosticsIfChanged(): void {
-    const snapshot = JSON.stringify(this.diagnosticsList);
+    const diagnostics = this.diagnostics();
+    const snapshot = JSON.stringify(diagnostics);
     if (snapshot === this.lastDiagnosticsSnapshot) return;
     this.lastDiagnosticsSnapshot = snapshot;
-    this._onDidChangeDiagnostics.fire(this.diagnostics());
+    this._onDidChangeDiagnostics.fire(diagnostics);
   }
 
   async set(
@@ -420,7 +527,7 @@ export class ConfigService extends Disposable implements IConfigService {
     await this.ready;
     if (target === ConfigTarget.Memory) {
       const next = this.registry.merge(domain, this.memory[domain], patch);
-      const validated = this.registry.validate(domain, next);
+      const validated = next === undefined ? undefined : this.registry.validate(domain, next);
       if (validated === undefined) {
         delete this.memory[domain];
       } else {
@@ -433,7 +540,7 @@ export class ConfigService extends Disposable implements IConfigService {
       this.assertPersistable();
       await this.persist(domain, (stagedRaw, stagedRawSnake) => {
         const next = this.registry.merge(domain, stagedRaw[domain], patch);
-        const validated = this.registry.validate(domain, next);
+        const validated = next === undefined ? undefined : this.registry.validate(domain, next);
         const stripped = this.stripEnv(domain, validated, stagedRaw, stagedRawSnake);
         if (stripped === undefined) {
           delete stagedRaw[domain];
@@ -566,15 +673,15 @@ export class ConfigService extends Disposable implements IConfigService {
     rawSnake: ResolvedConfig,
   ): unknown {
     let result = value;
+    const getEnv = (name: string): string | undefined => this.bootstrap.getEnv(name);
     const section = this.registry.getSection(domain);
     if (section?.stripEnv !== undefined) {
-      const getEnv = (name: string): string | undefined => this.bootstrap.getEnv(name);
       result = section.stripEnv(result, raw[domain], getEnv);
     }
     if (result === undefined) return result;
     for (const overlay of this.registry.listEffectiveOverlays()) {
       if (overlay.strip === undefined) continue;
-      result = overlay.strip(domain, result, rawSnake);
+      result = overlay.strip(domain, result, rawSnake, getEnv);
       if (result === undefined) return result;
     }
     return result;
@@ -597,7 +704,7 @@ export class ConfigService extends Disposable implements IConfigService {
   private seedInitialLoad(): void {
     let fileData: ResolvedConfig;
     try {
-      const text = readFileSync(this.bootstrap.configPath, 'utf8');
+      const text = withoutByteOrderMark(readFileSync(this.bootstrap.configPath, 'utf8'));
       const data: unknown = text.trim().length === 0 ? {} : parseToml(text);
       if (!isPlainObject(data)) return;
       fileData = data;
@@ -613,41 +720,49 @@ export class ConfigService extends Disposable implements IConfigService {
     this.effective = next;
   }
 
-  private async load(source: ConfigChangeSource): Promise<void> {
-    this.diagnosticsList.length = 0;
-    let fileData: ResolvedConfig = {};
-    let failed = false;
-    try {
-      const data = await this.documentStore.get<ResolvedConfig>(CONFIG_SCOPE, this.configKey);
-      fileData = data !== undefined && isPlainObject(data) ? data : {};
-    } catch (error) {
-      failed = true;
-      const message =
-        error instanceof TomlError
-          ? `Failed to parse ${this.bootstrap.configPath}: ${describeTomlSyntaxError(error)}`
-          : describeUnknownError(error);
-      this.pushDiagnostic({ severity: 'error', message });
-      this.log.warn('config load failed', { error: describeUnknownError(error) });
-      if (source !== 'load') {
-        this.tainted = true;
-        this.emitDiagnosticsIfChanged();
-        return;
-      }
-    }
-    this.tainted = failed;
-    const nextRawSnake = cloneRecord(fileData);
-    for (const diagnostic of collectKeyDeprecations(nextRawSnake, this.registry.listSections())) {
+  private collectRawDiagnostics(rawSnake: ResolvedConfig): void {
+    for (const diagnostic of collectKeyDeprecations(rawSnake, this.registry.listSections())) {
       this.pushDiagnostic(diagnostic);
     }
     for (const section of this.registry.listSections()) {
       if (section.collectDiagnostics === undefined) continue;
-      const rawSection = nextRawSnake[camelToSnake(section.domain)];
-      for (const diagnostic of section.collectDiagnostics(rawSection)) {
+      const rawSection = rawSnake[camelToSnake(section.domain)];
+      for (const diagnostic of section.collectDiagnostics(rawSection, (name) =>
+        this.bootstrap.getEnv(name),
+      )) {
         this.pushDiagnostic(diagnostic);
       }
     }
+  }
+
+  private describeReadError(error: unknown): string {
+    const cause = error instanceof Error ? error.cause : undefined;
+    return cause instanceof TomlError
+      ? `Failed to parse ${this.bootstrap.configPath}: ${describeTomlSyntaxError(cause)}`
+      : describeUnknownError(error);
+  }
+
+  private async load(source: ConfigChangeSource): Promise<void> {
+    let fileData: ResolvedConfig = {};
+    try {
+      const data = await this.documentStore.get<ResolvedConfig>(CONFIG_SCOPE, this.configKey);
+      fileData = data !== undefined && isPlainObject(data) ? data : {};
+      this.readError = undefined;
+      this.diagnosticsList.length = 0;
+    } catch (error) {
+      this.diagnosticsList.length = 0;
+      this.readError = error;
+      this.pushDiagnostic({ severity: 'error', message: this.describeReadError(error) });
+      this.log.warn('config load failed', { error: describeUnknownError(error) });
+      if (source !== 'load') {
+        this.emitDiagnosticsIfChanged();
+        return;
+      }
+    }
+    const nextRawSnake = cloneRecord(fileData);
+    this.collectRawDiagnostics(nextRawSnake);
     if (source !== 'load' && JSON.stringify(nextRawSnake) === JSON.stringify(this.rawSnake)) {
-      const scratch = { ...this.validated };
+      const scratch = this.buildValidated(this.raw, this.validated);
       this.applySectionEnvBindings(scratch, true);
       this.applyEnvOverlay(scratch);
       this.emitDiagnosticsIfChanged();
@@ -663,7 +778,7 @@ export class ConfigService extends Disposable implements IConfigService {
     domains?: readonly string[],
   ): void {
     const previous = this.effective;
-    this.validated = this.buildValidated(this.raw);
+    this.validated = this.buildValidated(this.raw, this.validated);
     const next = { ...this.validated };
     this.applySectionEnvBindings(next, true);
     this.applyEnvOverlay(next);
@@ -685,9 +800,7 @@ export class ConfigService extends Disposable implements IConfigService {
   }
 
   private deliveredValue(domain: string): unknown {
-    return Object.prototype.hasOwnProperty.call(this.memory, domain)
-      ? this.memory[domain]
-      : this.effective[domain];
+    return this.get(domain);
   }
 
   private commit(source: ConfigChangeSource, domains: readonly string[]): void {
@@ -702,16 +815,19 @@ export class ConfigService extends Disposable implements IConfigService {
     }
   }
 
-  private buildValidated(raw: ResolvedConfig): ResolvedConfig {
+  private buildValidated(raw: ResolvedConfig, previous: ResolvedConfig = {}): ResolvedConfig {
     const validated: ResolvedConfig = {};
     for (const [domain, value] of Object.entries(raw)) {
       try {
         validated[domain] = this.registry.validate(domain, value);
       } catch (error) {
+        if (Object.prototype.hasOwnProperty.call(previous, domain)) {
+          validated[domain] = previous[domain];
+        }
         this.pushDiagnostic({
           domain,
           severity: 'warning',
-          message: `Ignored invalid config section '${domain}': ${describeUnknownError(error)}`,
+          message: describeInvalidSection(domain, this.rawSnake[camelToSnake(domain)], error),
         });
       }
     }
@@ -723,12 +839,32 @@ export class ConfigService extends Disposable implements IConfigService {
     return validated;
   }
 
+  private sectionEnvNames(section: ConfigSection): readonly string[] {
+    const cached = this.envNamesBySection.get(section);
+    if (cached !== undefined) return cached;
+    const names: string[] = [];
+    if (section.env !== undefined) collectEnvNames(section.env, names);
+    this.envNamesBySection.set(section, names);
+    return names;
+  }
+
   private applySectionEnvBindings(effective: ResolvedConfig, reportErrors: boolean): void {
     const getEnv = (name: string): string | undefined => this.bootstrap.getEnv(name);
     for (const section of this.registry.listSections()) {
       if (section.env === undefined) continue;
+      const base = effective[section.domain];
+      const envValues = this.sectionEnvNames(section).map(getEnv);
+      const resolved = this.envSectionResolutions.get(section);
+      if (
+        !reportErrors &&
+        resolved !== undefined &&
+        resolved.base === base &&
+        sameEnvValues(resolved.envValues, envValues)
+      ) {
+        effective[section.domain] = resolved.value;
+        continue;
+      }
       try {
-        const base = effective[section.domain];
         const onDeprecatedEnv: OnDeprecatedEnv | undefined = reportErrors
           ? (oldName, newName) => {
               this.pushDiagnostic({
@@ -739,8 +875,11 @@ export class ConfigService extends Disposable implements IConfigService {
             }
           : undefined;
         const next = applySectionEnv(base, section.env, getEnv, onDeprecatedEnv);
-        effective[section.domain] = this.registry.validate(section.domain, next);
+        const value = this.registry.validate(section.domain, next);
+        effective[section.domain] = value;
+        this.envSectionResolutions.set(section, { base, envValues, value });
       } catch (error) {
+        this.envSectionResolutions.delete(section);
         if (reportErrors) {
           this.pushDiagnostic({
             domain: section.domain,
@@ -853,7 +992,7 @@ export class ConfigService extends Disposable implements IConfigService {
   }
 
   private assertPersistable(): void {
-    if (!this.tainted) return;
+    if (this.readError === undefined) return;
     throw new Error2(
       ErrorCodes.CONFIG_PERSIST_BLOCKED,
       `Refusing to persist config: ${this.bootstrap.configPath} could not be read; fix the file and reload before writing.`,
@@ -880,16 +1019,12 @@ export class ConfigService extends Disposable implements IConfigService {
       const data = await this.documentStore.get<ResolvedConfig>(CONFIG_SCOPE, this.configKey);
       onDisk = data !== undefined && isPlainObject(data) ? data : {};
     } catch (error) {
-      const message =
-        error instanceof TomlError
-          ? `Failed to parse ${this.bootstrap.configPath}: ${describeTomlSyntaxError(error)}`
-          : describeUnknownError(error);
-      this.pushDiagnostic({ severity: 'error', message });
+      this.pushDiagnostic({ severity: 'error', message: this.describeReadError(error) });
       this.emitDiagnosticsIfChanged();
       this.log.warn('config persist aborted: re-read failed', {
         error: describeUnknownError(error),
       });
-      this.tainted = true;
+      this.readError = error;
       throw new Error2(
         ErrorCodes.CONFIG_PERSIST_BLOCKED,
         `Refusing to persist config: ${this.bootstrap.configPath} could not be read; fix the file and reload before writing.`,
@@ -942,26 +1077,18 @@ export class ConfigService extends Disposable implements IConfigService {
             stagedRawSnake,
           );
     if (plannedText === undefined) {
+      this.log.warn('config local writeback unavailable; falling back to full-file serialization', {
+        domains: [...domains],
+        reason: onDiskText === undefined ? 'missing_on_disk_text' : 'plan_or_verify_failed',
+        hadComments: onDiskText?.includes('#') ?? false,
+      });
       await this.documentStore.set(CONFIG_SCOPE, this.configKey, stagedRawSnake);
     } else if (plannedText !== onDiskText) {
       await this.documentStore.setText(CONFIG_SCOPE, this.configKey, plannedText);
     }
     this.rawSnake = stagedRawSnake;
     this.raw = stagedRaw;
+    this.diagnosticsList.length = 0;
+    this.collectRawDiagnostics(stagedRawSnake);
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IConfigRegistry,
-  ConfigRegistry,
-  ScopeActivation.OnScopeCreated,
-  'config',
-);
-registerScopedService(
-  LifecycleScope.App,
-  IConfigService,
-  ConfigService,
-  ScopeActivation.OnScopeCreated,
-  'config',
-);

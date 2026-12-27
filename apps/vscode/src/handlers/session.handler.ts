@@ -5,7 +5,7 @@ import type { SessionSummary } from "@moonshot-ai/kimi-code-sdk";
 import { Events, Methods } from "../../shared/bridge";
 import type { SessionInfo } from "../../shared/legacy-sdk";
 import type { BaselineSession } from "../managers/baseline.manager";
-import { replaySessionToWebviewEvents } from "../runtime/replay-adapter";
+import { hydrateReplayAttachments, replaySessionToWebviewEvents } from "../runtime/replay-adapter";
 import { areSameFsPath, isFsPathInsideOrEqual } from "../utils/fs-path";
 import {
   isWorkspacePathContained,
@@ -79,9 +79,7 @@ export const sessionHandlers: Record<string, Handler<any, any>> = {
         .filter(([name, type]) => type === vscode.FileType.Directory && !name.startsWith("."))
         .map(([name]) => name)
         .toSorted();
-    } catch {
-      // The native picker remains available when directory enumeration fails.
-    }
+    } catch {}
 
     const picked = await vscode.window.showQuickPick(
       [
@@ -138,7 +136,10 @@ export const sessionHandlers: Record<string, Handler<any, any>> = {
       if (resumeState?.agents["main"] === undefined) {
         throw new Error("Session history is unavailable.");
       }
-      history = replaySessionToWebviewEvents(resumeState, runtime.id);
+      history = await hydrateReplayAttachments(
+        replaySessionToWebviewEvents(resumeState, runtime.id),
+        (fileId) => runtime.session.readAttachment(fileId),
+      );
     } catch (error) {
       await ctx.closeSession();
       throw error;

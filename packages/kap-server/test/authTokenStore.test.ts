@@ -125,6 +125,15 @@ describe('tokenStore', () => {
     expect(existsSync(store.tokenPath)).toBe(true);
   });
 
+  it('keeps accepting the current token after the token file is deleted', async () => {
+    const store = await createTokenStore(tmpDir);
+    const token = store.getToken();
+    rmSync(join(tmpDir, 'server.token'));
+    expect(store.getToken()).toBe(token);
+    expect(store.isValid(token)).toBe(true);
+    expect(store.isValid(`${token}x`)).toBe(false);
+  });
+
   it('re-reads the token after the file is rewritten (live rotation)', async () => {
     const home = join(tmpDir, 'home');
     const store = await createTokenStore(home);

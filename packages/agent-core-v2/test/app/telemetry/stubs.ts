@@ -16,6 +16,13 @@ export function recordingTelemetry(
   let enabled = true;
   const service: ITelemetryService = {
     _serviceBrand: undefined,
+    track: (event, properties) => {
+      if (!enabled) return;
+      records.push({
+        event,
+        properties: composeTelemetryProperties(currentContext, properties),
+      });
+    },
     track2: (event, properties) => {
       if (!enabled) return;
       records.push({
@@ -33,6 +40,7 @@ export function recordingTelemetry(
       currentContext = { ...currentContext, ...patch };
     },
     getContext: () => currentContext,
+    setIdentity: () => {},
     addAppender: () => ({ dispose: () => {} }),
     removeAppender: () => {},
     setEnabled(next) {

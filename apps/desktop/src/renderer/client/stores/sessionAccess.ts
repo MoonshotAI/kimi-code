@@ -1,0 +1,41 @@
+import { reactive } from 'vue';
+import { defineStore } from 'pinia';
+import type { AppSessionLockHolder } from '../../core/api';
+import { clientPinia } from './pinia';
+
+export interface SessionReadOnlyInfo {
+  readonly holder?: AppSessionLockHolder;
+  readonly reason: 'takeover' | 'in-use';
+}
+
+export const useSessionAccessStore = defineStore('kimi.sessionAccess', () => {
+  const readOnlyBySession = reactive<Record<string, SessionReadOnlyInfo>>({});
+
+  function setReadOnly(sessionId: string, info: SessionReadOnlyInfo): void {
+    readOnlyBySession[sessionId] = info;
+  }
+
+  function clearReadOnly(sessionId: string): void {
+    delete readOnlyBySession[sessionId];
+  }
+
+  function isReadOnly(sessionId: string | undefined): boolean {
+    return sessionId !== undefined && readOnlyBySession[sessionId] !== undefined;
+  }
+
+  function reset(): void {
+    for (const key of Object.keys(readOnlyBySession)) delete readOnlyBySession[key];
+  }
+
+  return {
+    readOnlyBySession,
+    setReadOnly,
+    clearReadOnly,
+    isReadOnly,
+    reset,
+  };
+});
+
+export function sessionAccessStore() {
+  return useSessionAccessStore(clientPinia);
+}

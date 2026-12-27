@@ -10,6 +10,18 @@ export const AGENTS_MD_RECOMMENDED_MAX_BYTES = 32 * 1024;
 export const LIST_DIR_ROOT_WIDTH = 30;
 export const LIST_DIR_CHILD_WIDTH = 10;
 
+const LIST_DIR_COLLAPSED_DIRS: ReadonlySet<string> = new Set([
+  '.bzr',
+  '.git',
+  '.hg',
+  '.jj',
+  '.sl',
+  '.svn',
+  'node_modules',
+]);
+
+const LIST_DIR_IGNORED_FILES: ReadonlySet<string> = new Set(['.DS_Store']);
+
 interface ProfileContextDeps {
   readonly fs: IHostFileSystem;
   readonly homeDir: string;
@@ -53,27 +65,44 @@ export async function prepareSystemPromptContext(
   };
 }
 
-export async function loadAgentsMd(
-  deps: ProfileContextDeps,
-  workDir: string,
-  brandHome?: string,
-): Promise<string> {
-  const result = await loadAgentsMdForRoots(deps, brandHome, [workDir]);
-  return result.content;
-}
-
 export async function loadAgentsMdDetailed(
   deps: ProfileContextDeps,
   workDir: string,
   brandHome?: string,
+  personalFs?: IHostFileSystem,
 ): Promise<LoadedAgentsMd> {
-  return loadAgentsMdForRoots(deps, brandHome, [workDir]);
+  return loadAgentsMdForRoots(deps, brandHome, [workDir], personalFs);
 }
 
 export interface LoadedAgentsMd {
   readonly content: string;
   readonly warning: string | undefined;
   readonly paths: readonly string[];
+  readonly files: ReadonlyMap<string, string>;
+  readonly personal: { readonly content: string; readonly paths: readonly string[] };
+}
+
+export function splitAgentsMdFiles(
+  content: string,
+  paths: readonly string[],
+): ReadonlyMap<string, string> {
+  const wanted = new Set(paths.map(normalize));
+  const files = new Map<string, string>();
+  const markerRe = /^<!-- From: (.+) -->$/gm;
+  let prev: { key: string; bodyStart: number } | undefined;
+  const flush = (end: number): void => {
+    if (prev === undefined) return;
+    files.set(prev.key, content.slice(prev.bodyStart, end).trim());
+    prev = undefined;
+  };
+  for (const match of content.matchAll(markerRe)) {
+    const key = normalize(match[1]!);
+    if (!wanted.has(key)) continue;
+    flush(match.index);
+    prev = { key, bodyStart: match.index + match[0].length + 1 };
+  }
+  flush(content.length);
+  return files;
 }
 
 export const AGENTS_MD_PLAIN_NAMES = ['AGENTS.md', 'agents.md'] as const;
@@ -138,18 +167,21 @@ export async function loadAgentsMdForRoots(
   deps: ProfileContextDeps,
   brandHome: string | undefined,
   workDirs: readonly string[],
+  personalFs: IHostFileSystem = deps.fs,
 ): Promise<LoadedAgentsMd> {
   const discovered: AgentFile[] = [];
-  const seen = new Set<string>();
+  const seenByFs = new Map<IHostFileSystem, Set<string>>();
   const loadWarnings: string[] = [];
   const warnLoad = (message: string): void => {
     loadWarnings.push(message);
   };
 
-  const collect = async (path: string): Promise<boolean> => {
-    const file = await readAgentFile(deps, path, warnLoad);
+  const collect = async (fs: IHostFileSystem, path: string): Promise<boolean> => {
+    const file = await readAgentFile({ fs }, path, warnLoad);
     if (file === undefined) return false;
     const key = normalize(file.path);
+    const seen = seenByFs.get(fs) ?? new Set<string>();
+    seenByFs.set(fs, seen);
     if (seen.has(key)) return false;
     seen.add(key);
     discovered.push(file);
@@ -158,15 +190,19 @@ export async function loadAgentsMdForRoots(
 
   const realHome = deps.homeDir;
   const brandDir = brandHome ?? join(realHome, '.kimi-code');
-  await collect(join(brandDir, 'AGENTS.md'));
+  await collect(personalFs, join(brandDir, 'AGENTS.md'));
 
   const genericDirs = [join(realHome, '.agents')];
   const genericFiles = genericDirs.flatMap((dir) =>
     AGENTS_MD_PLAIN_NAMES.map((name) => join(dir, name)),
   );
   for (const file of genericFiles) {
-    if (await collect(file)) break;
+    if (await collect(personalFs, file)) break;
   }
+  const personal = {
+    content: renderAgentFiles(discovered),
+    paths: discovered.map((file) => normalize(file.path)),
+  };
 
   for (const workDir of workDirs) {
     const rootWorkDir = normalize(workDir);
@@ -174,9 +210,9 @@ export async function loadAgentsMdForRoots(
     const dirs = dirsRootToLeaf(rootWorkDir, projectRoot);
 
     for (const dir of dirs) {
-      await collect(dotKimiAgentsMdPath(dir));
+      await collect(deps.fs, dotKimiAgentsMdPath(dir));
       for (const fileName of AGENTS_MD_PLAIN_NAMES) {
-        if (await collect(join(dir, fileName))) break;
+        if (await collect(deps.fs, join(dir, fileName))) break;
       }
     }
   }
@@ -192,7 +228,8 @@ export async function loadAgentsMdForRoots(
   }
   const warning = loadWarnings.length > 0 ? loadWarnings.join('\n') : undefined;
   const paths = discovered.map((file) => normalize(file.path));
-  return { content, warning, paths };
+  const files = new Map(discovered.map((file) => [normalize(file.path), file.content]));
+  return { content, warning, paths, files, personal };
 }
 
 export interface AgentsMdWatchRoot {
@@ -228,7 +265,7 @@ export async function agentsMdWatchRoots(
   return plan;
 }
 
-async function loadAdditionalDirsInfo(
+export async function loadAdditionalDirsInfo(
   deps: ProfileContextDeps,
   additionalDirs: readonly string[],
 ): Promise<string> {
@@ -270,7 +307,7 @@ interface AgentFile {
 }
 
 async function readAgentFile(
-  deps: ProfileContextDeps,
+  deps: { readonly fs: IHostFileSystem },
   path: string,
   warn: (message: string) => void,
 ): Promise<AgentFile | undefined> {
@@ -362,6 +399,7 @@ async function collectEntries(
   try {
     const dirents = await deps.fs.readdir(dirPath);
     for (const d of dirents) {
+      if (!d.isDirectory && LIST_DIR_IGNORED_FILES.has(d.name)) continue;
       all.push({ name: d.name, isDir: d.isDirectory });
     }
   } catch {
@@ -375,10 +413,12 @@ async function collectEntries(
 }
 
 function shouldCollapseDirectory(entry: Entry, options: ListDirectoryOptions): boolean {
-  return options.collapseHiddenDirs === true && entry.isDir && entry.name.startsWith('.');
+  if (!entry.isDir) return false;
+  if (LIST_DIR_COLLAPSED_DIRS.has(entry.name)) return true;
+  return options.collapseHiddenDirs === true && entry.name.startsWith('.');
 }
 
-async function listDirectory(
+export async function listDirectory(
   deps: ProfileContextDeps,
   workDir: string,
   options: ListDirectoryOptions = {},
@@ -387,6 +427,14 @@ async function listDirectory(
   const { entries, total, readable } = await collectEntries(deps, workDir, LIST_DIR_ROOT_WIDTH);
   if (!readable) return '[not readable]';
   const remaining = total - entries.length;
+
+  const children = await Promise.all(
+    entries.map(async (entry) =>
+      entry.isDir && !shouldCollapseDirectory(entry, options)
+        ? collectEntries(deps, join(workDir, entry.name), LIST_DIR_CHILD_WIDTH)
+        : undefined,
+    ),
+  );
 
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
@@ -397,10 +445,9 @@ async function listDirectory(
 
     if (isDir) {
       lines.push(`${connector}${name}/`);
-      if (shouldCollapseDirectory(entry, options)) continue;
+      const child = children[i];
+      if (child === undefined) continue;
       const childPrefix = isLast ? '    ' : '│   ';
-      const childDir = join(workDir, name);
-      const child = await collectEntries(deps, childDir, LIST_DIR_CHILD_WIDTH);
       if (!child.readable) {
         lines.push(`${childPrefix}└── [not readable]`);
         continue;

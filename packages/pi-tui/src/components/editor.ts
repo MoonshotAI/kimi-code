@@ -1,18 +1,21 @@
-import type { AutocompleteProvider, AutocompleteSuggestions } from "../autocomplete.ts";
+import type { AutocompleteContext, AutocompleteProvider, AutocompleteSuggestions } from "../autocomplete.ts";
 import { getKeybindings } from "../keybindings.ts";
-import { decodePrintableKey, matchesKey } from "../keys.ts";
+import { decodePastedControlKeys, decodePrintableKey, matchesKey } from "../keys.ts";
 import { KillRing } from "../kill-ring.ts";
 import { PasteBurst } from "../paste-burst.ts";
 import {
 	type Component,
 	CURSOR_MARKER,
 	type Focusable,
+	renderFakeCursor,
 	type TUI,
 	type TuiMouseEvent,
 	type TuiMouseEventResult,
 } from "../tui.ts";
 import { UndoStack } from "../undo-stack.ts";
 import {
+	autocompleteBoundaryRegex,
+	autocompleteSeparatorRegex,
 	cjkBreakRegex,
 	getGraphemeSegmenter,
 	getWordSegmenter,
@@ -21,7 +24,7 @@ import {
 	visibleWidth,
 } from "../utils.ts";
 import { findWordBackward, findWordForward } from "../word-navigation.ts";
-import { SelectList, type SelectListLayoutOptions, type SelectListTheme } from "./select-list.ts";
+import { type SelectItem, SelectList, type SelectListLayoutOptions, type SelectListTheme } from "./select-list.ts";
 
 const graphemeSegmenter = getGraphemeSegmenter();
 const wordSegmenter = getWordSegmenter();
@@ -269,18 +272,28 @@ const SLASH_COMMAND_SELECT_LIST_LAYOUT: SelectListLayoutOptions = {
 
 const ATTACHMENT_AUTOCOMPLETE_DEBOUNCE_MS = 20;
 const DEFAULT_AUTOCOMPLETE_TRIGGER_CHARACTERS = ["@", "#"];
+// Unquoted completions end at whitespace or CJK punctuation; quoted paths may contain either.
+const unquotedAutocompleteSuffixRegex = new RegExp(`(?:(?!${autocompleteSeparatorRegex.source}).)*`, "u");
+// Trigger tokens may be wrapped in prose, e.g. "(@src/foo" or "`@src/foo".
+const autocompleteTokenStartSource = `${autocompleteBoundaryRegex.source}[([{<\`]*`;
 
 function escapeCharacterClass(value: string): string {
 	return value.replace(/[\\^$.*+?()[\]{}|-]/g, "\\$&");
 }
 
 function buildTriggerPattern(triggerCharacters: string[]): RegExp {
-	return new RegExp(`(?:^|[\\s])[${triggerCharacters.map(escapeCharacterClass).join("")}][^\\s]*$`);
+	return new RegExp(
+		`${autocompleteTokenStartSource}(?:@"[^"]*|[${triggerCharacters.map(escapeCharacterClass).join("")}]${unquotedAutocompleteSuffixRegex.source})$`,
+		"u",
+	);
 }
 
 function buildDebouncePattern(triggerCharacters: string[]): RegExp {
 	const escapedWithoutAt = triggerCharacters.filter((character) => character !== "@").map(escapeCharacterClass);
-	return new RegExp(`(?:^|[ \\t])(?:@(?:"[^"]*|[^\\s]*)|[${escapedWithoutAt.join("")}][^\\s]*)$`);
+	return new RegExp(
+		`${autocompleteTokenStartSource}(?:@(?:"[^"]*|${unquotedAutocompleteSuffixRegex.source})|[${escapedWithoutAt.join("")}]${unquotedAutocompleteSuffixRegex.source})$`,
+		"u",
+	);
 }
 
 function createScrollBorder(direction: "↑" | "↓", hiddenLineCount: number, width: number): string {
@@ -311,6 +324,11 @@ export class Editor implements Component, Focusable {
 	/** Focusable interface - set by TUI when focus changes */
 	focused: boolean = false;
 
+	/** The open autocomplete menu receives fullscreen viewport keys, such as PageUp/PageDown. */
+	get capturesViewportInput(): boolean {
+		return this.autocompleteState !== null && this.autocompleteList !== undefined;
+	}
+
 	protected tui: TUI;
 	private theme: EditorTheme;
 	private paddingX: number = 0;
@@ -319,6 +337,7 @@ export class Editor implements Component, Focusable {
 	private lastWidth: number = 80;
 	private renderedVisibleLineCount = 1;
 	private renderedAutocompleteHeight = 0;
+	private renderedPaddingX: number | undefined;
 
 	// Vertical scrolling support
 	private scrollOffset: number = 0;
@@ -340,6 +359,8 @@ export class Editor implements Component, Focusable {
 	private autocompleteRequestTask: Promise<void> = Promise.resolve();
 	private autocompleteStartToken: number = 0;
 	private autocompleteRequestId: number = 0;
+	private autocompleteAuthoritative?: { context: AutocompleteContext; suggestions: AutocompleteSuggestions };
+	private autocompleteNavigated: boolean = false;
 
 	// Paste tracking for large pastes
 	private pastes: Map<number, string> = new Map();
@@ -362,7 +383,7 @@ export class Editor implements Component, Focusable {
 	private historyFilter: ((entry: string) => boolean) | null = null;
 
 	// Kill ring for Emacs-style kill/yank operations
-	private killRing = new KillRing();
+	private killRing = new KillRing<string>((first, second) => first + second);
 	private lastAction: "kill" | "yank" | "type-word" | null = null;
 
 	// Character jump mode
@@ -470,18 +491,27 @@ export class Editor implements Component, Focusable {
 
 	/**
 	 * Add a prompt to history for up/down arrow navigation.
-	 * Called after successful submission.
+	 * A prompt already in history moves to the most recent position instead of being added twice.
 	 */
 	addToHistory(text: string): void {
 		const trimmed = text.trim();
 		if (!trimmed) return;
-		// Don't add consecutive duplicates
-		if (this.history.length > 0 && this.history[0] === trimmed) return;
+		// Callers re-add prompts when re-rendering a session (tree navigation, fork, resume).
+		const existing = this.history.indexOf(trimmed);
+		if (existing !== -1) this.history.splice(existing, 1);
 		this.history.unshift(trimmed);
 		// Limit history size
 		if (this.history.length > 100) {
 			this.history.pop();
 		}
+	}
+
+	clearHistory(): void {
+		if (this.historyIndex !== -1) {
+			this.restoreHistoryDraft();
+		}
+		this.history = [];
+		this.exitHistoryBrowsing();
 	}
 
 	private isEditorEmpty(): boolean {
@@ -544,25 +574,30 @@ export class Editor implements Component, Focusable {
 		this.historyIndex = newIndex;
 
 		if (this.historyIndex === -1) {
-			const draft = this.historyDraft;
-			this.historyDraft = null;
-			if (draft) {
-				this.state = draft;
-				this.preferredVisualCol = null;
-				this.snappedFromCursorCol = null;
-				this.scrollOffset = 0;
-				if (this.hostHistoryDraft !== undefined) {
-					this.onHistoryDraftRestore?.(this.hostHistoryDraft);
-					this.hostHistoryDraft = undefined;
-				}
-				if (this.onChange) this.onChange(this.getText());
-			} else {
-				this.setTextInternal("");
-			}
+			this.restoreHistoryDraft();
 		} else {
 			const rawEntry = this.history[this.historyIndex] || "";
 			const entry = this.onRecall ? this.onRecall(rawEntry, direction) ?? rawEntry : rawEntry;
 			this.setTextInternal(entry, direction === -1 ? "start" : "end");
+		}
+	}
+
+	private restoreHistoryDraft(): void {
+		const draft = this.historyDraft;
+		this.historyDraft = null;
+		const hostDraft = this.hostHistoryDraft;
+		this.hostHistoryDraft = undefined;
+		if (draft) {
+			this.state = draft;
+			this.preferredVisualCol = null;
+			this.snappedFromCursorCol = null;
+			this.scrollOffset = 0;
+			if (hostDraft !== undefined) {
+				this.onHistoryDraftRestore?.(hostDraft);
+			}
+			if (this.onChange) this.onChange(this.getText());
+		} else {
+			this.setTextInternal("");
 		}
 	}
 
@@ -611,6 +646,7 @@ export class Editor implements Component, Focusable {
 
 		// Store for cursor navigation (must match wrapping width)
 		this.lastWidth = layoutWidth;
+		this.renderedPaddingX = paddingX;
 
 		// Layout the text
 		const layoutLines = this.layoutText(layoutWidth);
@@ -670,12 +706,12 @@ export class Editor implements Component, Focusable {
 					const afterGraphemes = [...this.segment(after, "grapheme")];
 					const firstGrapheme = afterGraphemes[0]?.segment || "";
 					const restAfter = after.slice(firstGrapheme.length);
-					const cursor = `\x1b[7m${firstGrapheme}\x1b[0m`;
+					const cursor = renderFakeCursor(firstGrapheme);
 					displayText = before + marker + cursor + restAfter;
 					// lineVisibleWidth stays the same - we're replacing, not adding
 				} else {
 					// Cursor is at the end - add highlighted space
-					const cursor = "\x1b[7m \x1b[0m";
+					const cursor = renderFakeCursor(" ");
 					displayText = before + marker + cursor;
 					lineVisibleWidth = lineVisibleWidth + 1;
 					// If cursor overflows content width into the padding, flag it
@@ -775,6 +811,20 @@ export class Editor implements Component, Focusable {
 		return { handled: true, focus: true };
 	}
 
+	/**
+	 * The cell of the editor as last rendered that shows a position in the text; undefined before the first render, for
+	 * a position outside the text, and while the position is scrolled away.
+	 */
+	cellAt(line: number, col: number): { x: number; y: number } | undefined {
+		const text = this.state.lines[line];
+		if (this.renderedPaddingX === undefined || text === undefined || col < 0 || col > text.length) return undefined;
+		const visualLines = this.buildVisualLineMap(this.lastWidth);
+		const index = this.findVisualLineAt(visualLines, line, col);
+		const row = index - this.scrollOffset;
+		if (row < 0 || row >= this.renderedVisibleLineCount) return undefined;
+		return { x: this.renderedPaddingX + visibleWidth(text.slice(visualLines[index]!.startCol, col)), y: row + 1 };
+	}
+
 	handleInput(data: string): void {
 		const kb = getKeybindings();
 
@@ -853,35 +903,35 @@ export class Editor implements Component, Focusable {
 				return;
 			}
 
-			if (kb.matches(data, "tui.select.up") || kb.matches(data, "tui.select.down")) {
+			if (
+				kb.matches(data, "tui.select.up") ||
+				kb.matches(data, "tui.select.down") ||
+				kb.matches(data, "tui.select.pageUp") ||
+				kb.matches(data, "tui.select.pageDown")
+			) {
+				this.autocompleteNavigated = true;
 				this.autocompleteList.handleInput(data);
 				return;
 			}
 
 			if (kb.matches(data, "tui.input.tab")) {
 				const selected = this.autocompleteList.getSelectedItem();
-				if (selected && this.autocompleteProvider) {
-					this.pushUndoSnapshot();
-					this.lastAction = null;
-					const result = this.autocompleteProvider.applyCompletion(
-						this.state.lines,
-						this.state.cursorLine,
-						this.state.cursorCol,
-						selected,
-						this.autocompletePrefix,
-					);
-					this.state.lines = result.lines;
-					this.state.cursorLine = result.cursorLine;
-					this.setCursorCol(result.cursorCol);
-					this.cancelAutocomplete();
-					if (this.onChange) this.onChange(this.getText());
-				}
+				if (selected) this.acceptAutocompleteItem(selected);
 				return;
 			}
 
 			if (kb.matches(data, "tui.select.confirm")) {
 				const selected = this.autocompleteList.getSelectedItem();
 				if (selected && this.autocompleteProvider) {
+					// Enter runs a slash command only from the command-name menu. Path and argument menus can also have a
+					// "/" prefix ("look at /tmp/fi", "/open /tm"), so the prefix alone does not identify the menu. Read the
+					// context before applying the completion: the completed "/model " already contains a space.
+					// Inline completions marked by the provider (e.g. an inline skill token) are content edits and never submit.
+					const beforeCursor = (this.state.lines[this.state.cursorLine] || "").slice(0, this.state.cursorCol);
+					const submitsCommand =
+						this.autocompletePrefix.startsWith("/") &&
+						this.isInSlashCommandNameContext(beforeCursor) &&
+						selected.data?.["inlineSkill"] !== true;
 					this.pushUndoSnapshot();
 					this.lastAction = null;
 					const result = this.autocompleteProvider.applyCompletion(
@@ -895,11 +945,7 @@ export class Editor implements Component, Focusable {
 					this.state.cursorLine = result.cursorLine;
 					this.setCursorCol(result.cursorCol);
 
-					// Slash-command completions submit on confirm (Enter runs the
-					// command); inline completions marked by the provider (e.g. an
-					// inline skill token mid-prompt) are content edits, so confirm
-					// behaves like Tab and never submits.
-					if (this.autocompletePrefix.startsWith("/") && selected.data?.["inlineSkill"] !== true) {
+					if (submitsCommand) {
 						this.cancelAutocomplete();
 						// Fall through to submit
 					} else {
@@ -1348,13 +1394,12 @@ export class Editor implements Component, Focusable {
 			else if (this.autocompleteTriggerCharacters.includes(char)) {
 				const currentLine = this.state.lines[this.state.cursorLine] || "";
 				const textBeforeCursor = currentLine.slice(0, this.state.cursorCol);
-				const charBeforeSymbol = textBeforeCursor[textBeforeCursor.length - 2];
-				if (textBeforeCursor.length === 1 || charBeforeSymbol === " " || charBeforeSymbol === "\t") {
+				if (this.autocompleteTriggerPattern.test(textBeforeCursor)) {
 					this.tryTriggerAutocomplete();
 				}
 			}
 			// Also auto-trigger when typing letters in a slash command or symbol completion context
-			else if (/[a-zA-Z0-9.:\-_]/.test(char)) {
+			else if (/[a-zA-Z0-9.:\-_]/.test(char) || cjkBreakRegex.test(char)) {
 				const currentLine = this.state.lines[this.state.cursorLine] || "";
 				const textBeforeCursor = currentLine.slice(0, this.state.cursorCol);
 				// Check if we're in a slash command (with or without space for arguments)
@@ -1384,20 +1429,8 @@ export class Editor implements Component, Focusable {
 
 		this.pushUndoSnapshot();
 
-		// Some terminals (e.g. tmux popups with extended-keys-format=csi-u) re-encode
-		// control bytes inside bracketed paste as CSI-u Ctrl+<letter> sequences
-		// (ESC [ <codepoint> ; 5 u). Decode those back to their literal byte so the
-		// per-char filter below preserves newlines instead of stripping ESC and
-		// leaking the printable tail (e.g. "[106;5u") into the editor.
-		const decodedText = pastedText.replace(/\x1b\[(\d+);5u/g, (match, code) => {
-			const cp = Number(code);
-			if (cp >= 97 && cp <= 122) return String.fromCharCode(cp - 96);
-			if (cp >= 65 && cp <= 90) return String.fromCharCode(cp - 64);
-			return match;
-		});
-
-		// Clean the pasted text: normalize line endings, expand tabs
-		const cleanText = this.normalizeText(decodedText);
+		// Clean the pasted text: decode control keys, normalize line endings, expand tabs
+		const cleanText = this.normalizeText(decodePastedControlKeys(pastedText));
 
 		// Filter out non-printable characters except newlines
 		let filteredText = cleanText
@@ -1534,7 +1567,7 @@ export class Editor implements Component, Focusable {
 					line.replace(PASTE_MARKER_REGEX, (fullMatch, idGroup, suffixGroup) => {
 						const x = Number(idGroup);
 						if (x <= targetId) return fullMatch;
-						return `[paste #${x - 1}${suffixGroup}]`;
+						return `[paste #${x - 1}${suffixGroup ?? ""}]`;
 					}),
 				);
 			}
@@ -2355,6 +2388,11 @@ export class Editor implements Component, Focusable {
 		return this.isSlashMenuAllowed() && textBeforeCursor.trimStart().startsWith("/");
 	}
 
+	// A slash command name is being typed: "/mo", not "/model cla" or "/open /tm".
+	private isInSlashCommandNameContext(textBeforeCursor: string): boolean {
+		return this.isInSlashCommandContext(textBeforeCursor) && !textBeforeCursor.trimStart().includes(" ");
+	}
+
 	// Autocomplete methods
 	/**
 	 * Find the best autocomplete item index for the given prefix.
@@ -2390,25 +2428,26 @@ export class Editor implements Component, Focusable {
 		items: Array<{ value: string; label: string; description?: string }>,
 	): SelectList {
 		const layout = prefix.startsWith("/") ? SLASH_COMMAND_SELECT_LIST_LAYOUT : undefined;
-		const list = new SelectList(items, this.autocompleteMaxVisible, this.theme.selectList, layout);
-		list.onSelect = (selected) => {
-			if (!this.autocompleteProvider) return;
-			this.pushUndoSnapshot();
-			this.lastAction = null;
-			const result = this.autocompleteProvider.applyCompletion(
-				this.state.lines,
-				this.state.cursorLine,
-				this.state.cursorCol,
-				selected,
-				this.autocompletePrefix,
-			);
-			this.state.lines = result.lines;
-			this.state.cursorLine = result.cursorLine;
-			this.setCursorCol(result.cursorCol);
-			this.cancelAutocomplete();
-			this.onChange?.(this.getText());
-		};
-		return list;
+		return new SelectList(items, this.autocompleteMaxVisible, this.theme.selectList, layout);
+	}
+
+	/** Inserts the item and closes the list, for Tab or a click on the item. */
+	protected acceptAutocompleteItem(selected: SelectItem): void {
+		if (!this.autocompleteProvider) return;
+		this.pushUndoSnapshot();
+		this.lastAction = null;
+		const result = this.autocompleteProvider.applyCompletion(
+			this.state.lines,
+			this.state.cursorLine,
+			this.state.cursorCol,
+			selected,
+			this.autocompletePrefix,
+		);
+		this.state.lines = result.lines;
+		this.state.cursorLine = result.cursorLine;
+		this.setCursorCol(result.cursorCol);
+		this.cancelAutocomplete();
+		this.onChange?.(this.getText());
 	}
 
 	private tryTriggerAutocomplete(explicitTab: boolean = false): void {
@@ -2421,7 +2460,7 @@ export class Editor implements Component, Focusable {
 		const currentLine = this.state.lines[this.state.cursorLine] || "";
 		const beforeCursor = currentLine.slice(0, this.state.cursorCol);
 
-		if (this.isInSlashCommandContext(beforeCursor) && !beforeCursor.trimStart().includes(" ")) {
+		if (this.isInSlashCommandNameContext(beforeCursor)) {
 			this.handleSlashCommandCompletion();
 		} else {
 			this.forceFileAutocomplete(true);
@@ -2457,6 +2496,28 @@ export class Editor implements Component, Focusable {
 
 		const debounceMs = this.getAutocompleteDebounceMs(options);
 		if (debounceMs > 0) {
+			const previous = this.autocompleteAuthoritative;
+			if (previous && this.autocompleteProvider.getAutocompletePreview) {
+				const preview = this.autocompleteProvider.getAutocompletePreview({
+					lines: [...this.state.lines],
+					cursorLine: this.state.cursorLine,
+					cursorCol: this.state.cursorCol,
+					previous: {
+						lines: previous.context.lines,
+						cursorLine: previous.context.cursorLine,
+						cursorCol: previous.context.cursorCol,
+						suggestions: previous.suggestions,
+					},
+				});
+				if (preview !== null) {
+					if (preview.items.length === 0) {
+						this.autocompleteList = undefined;
+					} else {
+						this.applyAutocompleteSuggestions(preview, options.force ? "force" : "regular");
+					}
+					this.tui.requestRender();
+				}
+			}
 			this.autocompleteDebounceTimer = setTimeout(() => {
 				this.autocompleteDebounceTimer = undefined;
 				void this.startAutocompleteRequest(startToken, options);
@@ -2510,7 +2571,12 @@ export class Editor implements Component, Focusable {
 
 		const currentLine = this.state.lines[this.state.cursorLine] || "";
 		const textBeforeCursor = currentLine.slice(0, this.state.cursorCol);
-		return this.autocompleteDebouncePattern.test(textBeforeCursor) ? ATTACHMENT_AUTOCOMPLETE_DEBOUNCE_MS : 0;
+		if (!this.autocompleteDebouncePattern.test(textBeforeCursor)) return 0;
+		const configured = this.autocompleteProvider?.autocompleteDebounceMs;
+		if (configured !== undefined && (textBeforeCursor.endsWith("@") || textBeforeCursor.endsWith("@\""))) {
+			return 0;
+		}
+		return configured ?? ATTACHMENT_AUTOCOMPLETE_DEBOUNCE_MS;
 	}
 
 	private async runAutocompleteRequest(
@@ -2527,7 +2593,18 @@ export class Editor implements Component, Focusable {
 			this.state.lines,
 			this.state.cursorLine,
 			this.state.cursorCol,
-			{ signal: controller.signal, force: options.force },
+			{
+				signal: controller.signal,
+				force: options.force,
+				onUpdate: (partial) => {
+					if (!this.isAutocompleteRequestCurrent(requestId, controller, snapshotText, snapshotLine, snapshotCol)) {
+						return;
+					}
+					if (!partial || !Array.isArray(partial.items) || partial.items.length === 0) return;
+					this.applyCurrentAutocompleteSuggestions(partial, this.autocompleteState ?? (options.force ? "force" : "regular"));
+					this.tui.requestRender();
+				},
+			},
 		);
 
 		if (!this.isAutocompleteRequestCurrent(requestId, controller, snapshotText, snapshotLine, snapshotCol)) {
@@ -2557,12 +2634,32 @@ export class Editor implements Component, Focusable {
 			this.state.cursorLine = result.cursorLine;
 			this.setCursorCol(result.cursorCol);
 			if (this.onChange) this.onChange(this.getText());
+			this.cancelAutocomplete();
 			this.tui.requestRender();
 			return;
 		}
 
-		this.applyAutocompleteSuggestions(suggestions, options.force ? "force" : "regular");
+		this.autocompleteAuthoritative = {
+			context: {
+				lines: [...this.state.lines],
+				cursorLine: this.state.cursorLine,
+				cursorCol: this.state.cursorCol,
+			},
+			suggestions,
+		};
+		this.applyCurrentAutocompleteSuggestions(suggestions, options.force ? "force" : "regular");
 		this.tui.requestRender();
+	}
+
+	private applyCurrentAutocompleteSuggestions(suggestions: AutocompleteSuggestions, state: "regular" | "force"): void {
+		const wasNavigated = this.autocompleteNavigated;
+		const selectedValue = wasNavigated ? this.autocompleteList?.getSelectedItem()?.value : undefined;
+		this.applyAutocompleteSuggestions(suggestions, state);
+		if (selectedValue === undefined || !this.autocompleteList) return;
+		const index = suggestions.items.findIndex((item) => item.value === selectedValue);
+		if (index < 0) return;
+		this.autocompleteList.setSelectedIndex(index);
+		this.autocompleteNavigated = true;
 	}
 
 	private isAutocompleteRequestCurrent(
@@ -2582,8 +2679,13 @@ export class Editor implements Component, Focusable {
 	}
 
 	private applyAutocompleteSuggestions(suggestions: AutocompleteSuggestions, state: "regular" | "force"): void {
+		this.autocompleteNavigated = false;
 		this.autocompletePrefix = suggestions.prefix;
 		this.autocompleteList = this.createAutocompleteList(suggestions.prefix, suggestions.items);
+		this.autocompleteList.onSelect = (selected) => this.acceptAutocompleteItem(selected);
+		this.autocompleteList.onSelectionChange = () => {
+			this.autocompleteNavigated = true;
+		};
 
 		const bestMatchIndex = this.getBestAutocompleteMatchIndex(suggestions.items, suggestions.prefix);
 		if (bestMatchIndex >= 0) {
@@ -2611,6 +2713,7 @@ export class Editor implements Component, Focusable {
 
 	private cancelAutocomplete(): void {
 		this.cancelAutocompleteRequest();
+		this.autocompleteAuthoritative = undefined;
 		this.clearAutocompleteUi();
 	}
 

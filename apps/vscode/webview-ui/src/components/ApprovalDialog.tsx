@@ -2,7 +2,9 @@ import { useState, useEffect } from "react";
 import { IconChevronDown, IconChevronUp } from "@tabler/icons-react";
 import { useApprovalStore } from "@/stores";
 import { DisplayBlocks } from "./DisplayBlocks";
+import { PlanReviewApproval } from "./PlanReviewApproval";
 import { cn } from "@/lib/utils";
+import { findPlanBlock } from "@/lib/plan-review";
 import type { ApprovalResponse } from "shared/legacy-sdk";
 
 export function ApprovalDialog() {
@@ -12,7 +14,6 @@ export function ApprovalDialog() {
 
   const req = pending[0];
 
-  // Auto-expand if there's a diff block (code change)
   useEffect(() => {
     if (req) {
       const hasDiff = req.display?.some((b) => b.type === "diff") ?? false;
@@ -21,6 +22,8 @@ export function ApprovalDialog() {
   }, [req?.id]);
 
   if (!req) return null;
+  const planBlock = findPlanBlock(req.display);
+  if (planBlock) return <PlanReviewApproval key={req.id} request={req} plan={planBlock} />;
   const hasDisplay = req.display && req.display.length > 0;
 
   const handleResponse = async (response: ApprovalResponse) => {

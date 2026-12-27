@@ -36,12 +36,17 @@ $KIMI_CODE_HOME  (default: ~/.kimi-code)
 │   ├── installed.json      # Installed plugin records and enabled state
 │   └── managed/            # Plugin copies installed from zip/local paths
 ├── session_index.jsonl     # Session index
+├── database/               # SQLite derived indexes (e.g. session-index-v5.sqlite)
 ├── credentials/            # OAuth credentials (dir 0700, files 0600)
 │   ├── <name>.json
 │   └── mcp/
 │       └── <key>-<suffix>.json
 ├── sessions/               # Session data (see below)
 │   └── <workDirKey>/<sessionId>/
+├── worktrees/              # Kimi-managed Git worktrees
+│   └── <repoKey>/<name>/
+├── locks/
+│   └── sessions/           # Cross-process occupancy locks while a client writes a session
 ├── bin/
 │   ├── rg                  # managed ripgrep binary for Grep (rg.exe on Windows)
 │   └── fd                  # managed fd binary for file references (fd.exe on Windows)
@@ -49,6 +54,7 @@ $KIMI_CODE_HOME  (default: ~/.kimi-code)
 │   └── kimi-code.log       # Global diagnostic log
 ├── updates/
 │   ├── latest.json
+│   ├── upgrade-policy.json
 │   ├── install.json
 │   ├── install.lock
 │   └── rollout.log
@@ -67,10 +73,13 @@ Each top-level file under the data root serves a specific purpose; most are mana
 - **`skills/`**: Kimi-specific user-level Skills. This directory moves with `KIMI_CODE_HOME`; generic cross-tool Skills can still live under `~/.agents/skills/`. See [Agent Skills](../customization/skills.md).
 - **`plugins/installed.json`**: records installed plugins, each plugin's enabled state, and MCP server capability state changes made via `/plugins` or `/plugins mcp disable|enable`. Files installed from local paths or zip URLs are copied to `plugins/managed/<id>/`. See [Plugins](../customization/plugins.md).
 - **`credentials/`**: OAuth credential directory, with permissions `0o700` (directory) / `0o600` (files), readable and writable only by the current user. Managed provider credentials are stored as `credentials/<name>.json`; MCP server credentials are stored under `credentials/mcp/`. Credentials are written using an atomic flow (tmp → fsync → rename) to prevent corruption.
+- **`worktrees/`**: Kimi-managed [Git worktrees](../guides/worktrees.md), stored under `worktrees/<repoKey>/<name>/`. Remove them via `/worktree` or the exit prompt rather than deleting folders directly so Git does not leave stale worktree records.
 
 ## Session data
 
-Each session's data is stored under `sessions/<workDirKey>/<sessionId>/`, and a top-level `session_index.jsonl` index is maintained (one record per line, each containing `sessionId`, `sessionDir`, and `workDir`). `workDirKey` is a bucket name derived from the working directory path, in the format `wd_<slug>_<first-12-chars-of-sha256>`.
+Each session's data is stored under `sessions/<workspaceId>/<sessionId>/`, and a top-level `session_index.jsonl` index is maintained (one record per line, each containing `sessionId`, `sessionDir`, and `workDir`, plus `projectRoot`, the project root, when the session runs in another directory). For an implicit workspace, `workspaceId` is a bucket name derived from the project root path, in the format `wd_<slug>_<first-12-chars-of-sha256>`; the worktrees and subdirectories of a Git repository share the bucket of its main checkout. For a managed workspace (a project created explicitly), `workspaceId` is the generated `wm_<uuid>`.
+
+The derived index for session lists and pagination uses the built-in `node:sqlite` backend at `database/session-index-v5.sqlite` (see [Configuration files](./config-files.md#database)). It can be rebuilt from the authoritative session data under `sessions/`.
 
 Inside each session directory:
 
@@ -87,6 +96,8 @@ Inside each session directory:
 
 The first time the `Grep` tool needs ripgrep, the CLI can automatically download `rg` and cache it at `bin/rg` (`bin/rg.exe` on Windows). File-reference completion in the terminal UI uses `fd`; the CLI downloads and caches it at `bin/fd` (`bin/fd.exe` on Windows) in the background when needed. Subsequent runs reuse the cached binaries. `rg` prefers the system `PATH` before the cache, while `fd` checks the managed cache before falling back to system `fd` / `fdfind`. Deleting the `bin/` directory triggers a fresh download on the next use.
 
+When installed from npm, the CLI also keeps the program code Node.js has compiled in your user cache folder, so that the next start does not compile it again: `~/Library/Caches/kimi-code/compile/` on macOS, `~/.cache/kimi-code/compile/` on Linux, and `%LOCALAPPDATA%\kimi-code\compile\` on Windows. It holds no sessions or settings. You can delete it at any time, and the next start creates it again. Set `NODE_DISABLE_COMPILE_CACHE=1` to turn it off.
+
 ## Logs and update state
 
 - **`logs/kimi-code.log`** (global): records startup, login, export, and other cross-session events.
@@ -94,7 +105,7 @@ The first time the `Grep` tool needs ripgrep, the CLI can automatically download
 
 When reporting a bug, prefer exporting the relevant session with `kimi export` (see [kimi command](../reference/kimi-command.md)); the session log is included in the export by default. Add `--no-include-global-log` if you do not want to share the global log.
 
-The files under `updates/` (`latest.json`, `install.json`, `install.lock`, `rollout.log`) are maintained automatically by the auto-update mechanism and normally do not need manual editing. `rollout.log` records which staged-rollout case each update check hit, which helps explain when a device will receive a new release.
+The files under `updates/` (`latest.json`, `upgrade-policy.json`, `install.json`, `install.lock`, `rollout.log`) are maintained automatically by the auto-update mechanism and normally do not need manual editing. `rollout.log` records which staged-rollout case each update check hit, which helps explain when a device will receive a new release.
 
 ## Input history
 
@@ -108,7 +119,7 @@ Deleting the data root directory (`~/.kimi-code/` or the path set by `KIMI_CODE_
 | --- | --- |
 | Reset configuration | Delete `~/.kimi-code/config.toml` |
 | Reset terminal UI preferences | Delete `~/.kimi-code/tui.toml` |
-| Clear all sessions | Delete `~/.kimi-code/sessions/` and `session_index.jsonl` |
+| Clear all sessions | Delete `~/.kimi-code/sessions/`, `session_index.jsonl`, and `database/` |
 | Clear diagnostic logs | Delete `~/.kimi-code/logs/` |
 | Clear input history | Delete `~/.kimi-code/user-history/` |
 | Reset update state | Delete `~/.kimi-code/updates/latest.json` |

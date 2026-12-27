@@ -12,11 +12,11 @@ import {
   tryHandleDanceCommand,
 } from '#/tui/easter-eggs/dance';
 import type { SlashCommandHost } from '#/tui/commands/dispatch';
+import type { StatusPart } from '#/tui/components/messages/status-message';
 import { darkColors } from '#/tui/theme/colors';
 
 const TRUECOLOR_PATTERN = /\[38;2;(\d+);(\d+);(\d+)m/g;
 
-/** Ordered list of "r,g,b" truecolor codes in the order they appear. */
 function truecolorCodes(text: string): string[] {
   return [...text.matchAll(TRUECOLOR_PATTERN)].map((m) => `${m[1]},${m[2]},${m[3]}`);
 }
@@ -115,7 +115,6 @@ describe('RainbowDance', () => {
     vi.advanceTimersByTime(DANCE_FRAME_MS * 5);
     expect(dance.phase).toBe(5);
 
-    // Monotonic — the dance state itself has no palette-length cycle.
     vi.advanceTimersByTime(DANCE_FRAME_MS * 5);
     expect(dance.phase).toBe(10);
   });
@@ -189,9 +188,11 @@ interface DanceCall {
   hold?: boolean;
 }
 
-function makeHost(): { host: SlashCommandHost; calls: DanceCall[]; status: string[] } {
+type Status = string | readonly StatusPart[];
+
+function makeHost(): { host: SlashCommandHost; calls: DanceCall[]; status: Status[] } {
   const calls: DanceCall[] = [];
-  const status: string[] = [];
+  const status: Status[] = [];
   const rainbowDance = {
     colored: false,
     phase: 0,
@@ -201,7 +202,7 @@ function makeHost(): { host: SlashCommandHost; calls: DanceCall[]; status: strin
   };
   setRainbowDance(rainbowDance);
   const host = {
-    showStatus: (msg: string) => status.push(msg),
+    showStatus: (content: Status) => status.push(content),
     state: { theme: { palette: darkColors } },
   } as unknown as SlashCommandHost;
   return { host, calls, status };
@@ -210,7 +211,7 @@ function makeHost(): { host: SlashCommandHost; calls: DanceCall[]; status: strin
 describe('tryHandleDanceCommand', () => {
   let host: SlashCommandHost;
   let calls: DanceCall[];
-  let status: string[];
+  let status: Status[];
 
   beforeEach(() => {
     ({ host, calls, status } = makeHost());
@@ -225,7 +226,7 @@ describe('tryHandleDanceCommand', () => {
 
     expect(handled).toBe(true);
     expect(calls).toEqual([{ fn: 'start', hold: false }]);
-    expect(status.join(' ')).toContain('/dance on');
+    expect(status.flat()).toContainEqual({ command: '/dance on' });
   });
 
   it('holds the rainbow for /dance on and hints at /dance off', () => {
@@ -233,7 +234,7 @@ describe('tryHandleDanceCommand', () => {
 
     expect(handled).toBe(true);
     expect(calls).toEqual([{ fn: 'start', hold: true }]);
-    expect(status.join(' ')).toContain('/dance off');
+    expect(status.flat()).toContainEqual({ command: '/dance off' });
   });
 
   it('turns the rainbow off for /dance off', () => {

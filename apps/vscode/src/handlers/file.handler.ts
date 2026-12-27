@@ -16,6 +16,7 @@ interface GetProjectFilesParams {
 }
 interface PickMediaParams { maxCount?: number; includeVideo?: boolean }
 interface FilePathParams { filePath: string }
+interface OpenFileParams extends FilePathParams { line?: number; column?: number }
 interface OptionalFilePathParams { filePath?: string }
 interface PathsParams { paths: string[] }
 interface CheckFilesExistParams { paths: string[] }
@@ -78,17 +79,20 @@ const pickMedia: Handler<PickMediaParams, string[]> = async (params) => {
       if (stat.size > (isVideo ? 20 : 10) * 1024 * 1024) continue;
       const bytes = await vscode.workspace.fs.readFile(uri);
       results.push(`data:${mediaMime(extension)};base64,${Buffer.from(bytes).toString("base64")}`);
-    } catch {
-      // Skip a file that disappears or cannot be read without failing the whole picker.
-    }
+    } catch {}
   }
   return results;
 };
 
-const openFile: Handler<FilePathParams, { ok: boolean }> = async ({ filePath }, ctx) => {
+const openFile: Handler<OpenFileParams, { ok: boolean }> = async ({ filePath, line, column }, ctx) => {
   const resolved = await resolveExistingWorkspaceFile(ctx.requireWorkDirUri(), filePath);
   if (resolved === undefined) return { ok: false };
-  await vscode.commands.executeCommand("vscode.open", resolved.uri);
+  if (line === undefined) {
+    await vscode.commands.executeCommand("vscode.open", resolved.uri);
+  } else {
+    const start = new vscode.Position(Math.max(line - 1, 0), Math.max((column ?? 1) - 1, 0));
+    await vscode.commands.executeCommand("vscode.open", resolved.uri, { selection: new vscode.Range(start, start) });
+  }
   return { ok: true };
 };
 
@@ -182,8 +186,6 @@ const getImageDataUri: Handler<FilePathParams, string | null> = async ({ filePat
   const mime = IMAGE_MIME_TYPES[path.extname(resolved.relativePath).toLowerCase()];
   if (!mime) return null;
   try {
-    // Same cap as the media picker: an oversized image inlined as a data URI
-    // would live in the webview DOM (and its decoded bitmap) forever.
     const stat = await vscode.workspace.fs.stat(resolved.uri);
     if (stat.size > 10 * 1024 * 1024) return null;
     const bytes = await vscode.workspace.fs.readFile(resolved.uri);

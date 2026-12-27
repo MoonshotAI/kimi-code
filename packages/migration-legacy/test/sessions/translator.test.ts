@@ -4,7 +4,6 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   translateContextLines,
-  containsUsableMessage,
   analyzeContextContent,
   extractLastUsageTokenCount,
 } from '../../src/sessions/translator.js';
@@ -72,9 +71,6 @@ describe('translateContextLines', () => {
   });
 
   it('assistant message with null content yields an empty content list, not a phantom ""', () => {
-    // A tool-call-only assistant message legitimately has no text content.
-    // Stringifying nullish content would emit a text part holding the two
-    // literal quote characters, feeding phantom context back to the model.
     const line = JSON.stringify({
       role: 'assistant',
       content: null,
@@ -116,39 +112,29 @@ describe('extractToolCallDisplays', () => {
       after: expect.stringContaining('def main():'),
     });
   });
-});
 
-describe('containsUsableMessage', () => {
-  it('false when lines hold only _system_prompt / _checkpoint / _usage markers', () => {
-    expect(
-      containsUsableMessage([
-        '{"role":"_system_prompt","content":"You are ..."}',
-        '{"role":"_checkpoint","id":0}',
-        '{"role":"_usage","token_count":12}',
-      ]),
-    ).toBe(false);
-  });
+  it('shows no preview when the saved one is damaged, unknown or ambiguous', () => {
+    const result = (id: string, block: unknown) => JSON.stringify({
+      message: { type: 'ToolResult', payload: { tool_call_id: id, return_value: { display: [block] } } },
+    });
+    const brief = { type: 'brief', text: 'Done' };
+    const displays = extractToolCallDisplays([
+      '{ damaged',
+      result('half-a-diff', { type: 'diff', path: 'a.ts', old_text: 'a' }),
+      result('from-the-future', { type: 'hologram' }),
+      result('reused', brief),
+      result('reused', { type: 'brief', text: 'Other' }),
+      result('good', brief),
+    ].join('\n'));
 
-  it('false for an empty line list and for blank lines', () => {
-    expect(containsUsableMessage([])).toBe(false);
-    expect(containsUsableMessage(['', '   ', ''])).toBe(false);
-  });
-
-  it('true when a user / assistant / tool row is present', () => {
-    expect(containsUsableMessage(['{"role":"user","content":"hi"}'])).toBe(true);
-    expect(containsUsableMessage(['{"role":"assistant","content":[]}'])).toBe(true);
-    expect(containsUsableMessage(['{"role":"tool","content":"out"}'])).toBe(true);
-  });
-
-  it('ignores malformed JSON and unknown roles', () => {
-    expect(containsUsableMessage(['not-json', '{"role":"weird"}'])).toBe(false);
-    expect(containsUsableMessage(['not-json', '{"role":"user","content":"x"}'])).toBe(true);
+    expect([...displays]).toEqual([['good', { kind: 'generic', summary: 'Done' }]]);
   });
 });
 
 describe('analyzeContextContent', () => {
   it("'real' when there is at least one user / assistant / tool row", () => {
     expect(analyzeContextContent(['{"role":"user","content":"hi"}'])).toBe('real');
+    expect(analyzeContextContent(['{"role":"tool","content":"out"}'])).toBe('real');
     expect(
       analyzeContextContent([
         '{"role":"_system_prompt","content":"x"}',
@@ -157,8 +143,12 @@ describe('analyzeContextContent', () => {
     ).toBe('real');
   });
 
+  it("skips malformed lines and unknown roles while looking for a usable row", () => {
+    expect(analyzeContextContent(['not-json', '{"role":"user","content":"x"}'])).toBe('real');
+    expect(analyzeContextContent(['not-json', '{"role":"weird"}'])).toBe('empty');
+  });
+
   it("'empty' when only markers are present — a cleared / unused session", () => {
-    // Parseable JSON, just no migratable conversation.
     expect(
       analyzeContextContent([
         '{"role":"_system_prompt","content":"x"}',
@@ -174,14 +164,10 @@ describe('analyzeContextContent', () => {
   });
 
   it("'corrupt' when every non-blank line fails to parse", () => {
-    // A truncated / disk-corrupted context.jsonl looks like this; we want
-    // these surfaced as failures rather than silently counted as skipped.
     expect(analyzeContextContent(['not-json', '{broken', '}}}'])).toBe('corrupt');
   });
 
   it("'empty' (not 'corrupt') when at least one line parses, even without a usable role", () => {
-    // A mostly-broken file that still has one well-formed marker line is not
-    // outright corrupt — treat it like an empty session.
     expect(
       analyzeContextContent([
         'not-json',

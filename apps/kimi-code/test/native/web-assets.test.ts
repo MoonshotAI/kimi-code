@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
   getNativeWebAssetsDir,
@@ -24,9 +24,9 @@ function fakeWebAssets(files: Record<string, string>): {
   const manifest: WebAssetManifest = {
     version: WEB_ASSET_MANIFEST_VERSION,
     target: 'test-target',
-    root: 'dist-web',
+    root: 'web-dist',
     files: Object.entries(files).map(([relativePath, content]) => ({
-      assetKey: `web/test-target/dist-web/${relativePath}`,
+      assetKey: `web/test-target/web-dist/${relativePath}`,
       relativePath,
       sha256: sha256(content),
     })),
@@ -34,7 +34,7 @@ function fakeWebAssets(files: Record<string, string>): {
   const assets = new Map<string, Buffer>([
     ['web/test-target/manifest.json', Buffer.from(JSON.stringify(manifest))],
     ...Object.entries(files).map(([relativePath, content]) => [
-      `web/test-target/dist-web/${relativePath}`,
+      `web/test-target/web-dist/${relativePath}`,
       Buffer.from(content),
     ] as const),
   ]);
@@ -52,7 +52,7 @@ function fakeWebAssets(files: Record<string, string>): {
 }
 
 describe('web assets', () => {
-  it('extracts embedded web assets into a dist-web cache directory', () => {
+  it('extracts embedded web assets into a web-dist cache directory', () => {
     const dir = mkdtempSync(join(tmpdir(), 'kimi-web-assets-runtime-'));
     try {
       const { manifest, source } = fakeWebAssets({
@@ -109,5 +109,72 @@ describe('web assets', () => {
 
   it('returns null when no SEA web asset source is available', () => {
     expect(getNativeWebAssetsDir({ source: null })).toBeNull();
+  });
+});
+
+describe('web assets embedded in the native program', () => {
+  const target = `${process.platform}-${process.arch}`;
+  const page = '<div id="app"></div>\n';
+  const manifest = {
+    version: WEB_ASSET_MANIFEST_VERSION,
+    target,
+    root: 'web-dist',
+    files: [{ assetKey: 'page', relativePath: 'index.html', sha256: sha256(page) }],
+  };
+  let cacheBase: string;
+
+  beforeEach(() => {
+    cacheBase = mkdtempSync(join(tmpdir(), 'kimi-web-embedded-'));
+  });
+
+  afterEach(() => {
+    rmSync(cacheBase, { recursive: true, force: true });
+  });
+
+  function embedded(entries: Record<string, string>): WebAssetSource {
+    return {
+      getAssetKeys: () => Object.keys(entries),
+      getRawAsset: (assetKey) => new TextEncoder().encode(entries[assetKey]).buffer as ArrayBuffer,
+    };
+  }
+
+  function unpack(changes: Record<string, unknown> = {}, content = page): string | null {
+    const source = embedded({
+      [`web/${target}/manifest.json`]: JSON.stringify({ ...manifest, ...changes }),
+      page: content,
+    });
+    return getNativeWebAssetsDir({ cacheBase, source, version: 'test' });
+  }
+
+  it('unpacks the pages built for this platform', () => {
+    expect(readFileSync(join(String(unpack()), 'index.html'), 'utf-8')).toBe(page);
+  });
+
+  it('finds no pages when the program carries none for this platform', () => {
+    const source = embedded({ 'web/other-target/manifest.json': JSON.stringify(manifest), page });
+
+    expect(getNativeWebAssetsDir({ cacheBase, source, version: 'test' })).toBeNull();
+    expect(readdirSync(cacheBase)).toEqual([]);
+  });
+
+  it.each([
+    { problem: 'a newer manifest version', changes: { version: 99 }, message: 'Unsupported web asset manifest version: 99' },
+    { problem: 'pages of another platform', changes: { target: 'other-target' }, message: `Web asset manifest target mismatch: other-target !== ${target}` },
+    { problem: 'another root folder', changes: { root: 'public' }, message: 'Unsupported web asset root: public' },
+    {
+      problem: 'a path outside the cache',
+      changes: { files: [{ ...manifest.files[0], relativePath: '../../index.html' }] },
+      message: 'Invalid web asset relative path: ../../index.html',
+    },
+  ])('refuses $problem and writes nothing', ({ changes, message }) => {
+    expect(() => unpack(changes)).toThrow(message);
+    expect(readdirSync(cacheBase)).toEqual([]);
+  });
+
+  it('refuses a page whose content does not match its checksum and writes nothing', () => {
+    expect(() => unpack({}, 'tampered')).toThrow(
+      `Web asset checksum mismatch for page: ${sha256('tampered')} !== ${sha256(page)}`,
+    );
+    expect(readdirSync(cacheBase)).toEqual([]);
   });
 });

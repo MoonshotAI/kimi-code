@@ -6,12 +6,11 @@ import {
   thinkingEffortToConfig,
 } from '@/tui/utils/thinking-config';
 
+const SUBSCRIPTION = 'managed:kimi-code';
+
 describe('thinkingEffortToConfig', () => {
   it.each([
     ['off', { enabled: false }],
-    // 'on' is the boolean-model on-signal, not a declared effort. It must not
-    // be persisted as `thinking.effort` — boolean models have no effort concept
-    // and resolve back to 'on' at runtime via defaultThinkingEffortFor.
     ['on', { enabled: true }],
     ['low', { enabled: true, effort: 'low' }],
     ['high', { enabled: true, effort: 'high' }],
@@ -21,85 +20,76 @@ describe('thinkingEffortToConfig', () => {
   });
 
   it.each([
-    // With no declared default effort, the historical rule applies: the
-    // model's highest declared level (last support_efforts entry) is
-    // session-only; anything below it persists as the global default.
-    ['low', { enabled: true, effort: 'low' }],
-    ['high', { enabled: true, effort: 'high' }],
-    ['max', { enabled: true }],
-    // Undeclared values persist as-is (the provider validates them).
-    ['ultra', { enabled: true, effort: 'ultra' }],
-  ] as const)('maps %s → %o for [low, high, max] without a default', (effort, expected) => {
-    expect(thinkingEffortToConfig(effort, { supportEfforts: ['low', 'high', 'max'] })).toEqual(
-      expected,
-    );
-  });
-
-  it('treats a single declared level as the top tier', () => {
-    expect(thinkingEffortToConfig('max', { supportEfforts: ['max'] })).toEqual({ enabled: true });
-  });
-
-  it.each([
-    ['low', { enabled: true, effort: 'low' }],
-    ['high', { enabled: true, effort: 'high' }],
-    // Above the delivered default: session-only.
-    ['max', { enabled: true }],
-  ] as const)('maps %s → %o for [low, high, max] with default high', (effort, expected) => {
-    expect(
-      thinkingEffortToConfig(effort, {
-        supportEfforts: ['low', 'high', 'max'],
-        defaultEffort: 'high',
-      }),
-    ).toEqual(expected);
-  });
-
-  it('persists the top tier when the delivered default is the top tier', () => {
-    expect(
-      thinkingEffortToConfig('max', {
-        supportEfforts: ['low', 'high', 'max'],
-        defaultEffort: 'max',
-      }),
-    ).toEqual({ enabled: true, effort: 'max' });
-  });
-
-  it('keeps a non-top pick above the delivered default session-only', () => {
-    expect(
-      thinkingEffortToConfig('high', {
-        supportEfforts: ['low', 'high', 'max'],
-        defaultEffort: 'low',
-      }),
-    ).toEqual({ enabled: true });
-  });
-
-  it('falls back to the top-tier rule when the declared default is not a listed level', () => {
-    expect(
-      thinkingEffortToConfig('max', {
-        supportEfforts: ['low', 'high', 'max'],
-        defaultEffort: 'ultra',
-      }),
-    ).toEqual({ enabled: true });
-  });
-
-  it.each([
     ['low', { enabled: true, effort: 'low' }],
     ['medium', { enabled: true, effort: 'medium' }],
     ['high', { enabled: true, effort: 'high' }],
-    // Above the effective default: session-only.
-    ['xhigh', { enabled: true }],
-    ['max', { enabled: true }],
+    ['xhigh', { enabled: true, effort: 'high' }],
+    ['max', { enabled: true, effort: 'high' }],
+    ['off', { enabled: false }],
   ] as const)(
-    // The shape the Anthropic profile inference hands the gate for the
-    // latest Claude models: five tiers with the default resolved to 'high'.
-    'maps %s → %o for [low, medium, high, xhigh, max] with default high',
+    'maps %s → %o for a Kimi subscription model with default high',
     (effort, expected) => {
       expect(
         thinkingEffortToConfig(effort, {
+          provider: SUBSCRIPTION,
           supportEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
           defaultEffort: 'high',
         }),
       ).toEqual(expected);
     },
   );
+
+  it('persists the top tier when it is the declared default of a Kimi subscription model', () => {
+    expect(
+      thinkingEffortToConfig('max', {
+        provider: SUBSCRIPTION,
+        supportEfforts: ['low', 'high', 'max'],
+        defaultEffort: 'max',
+      }),
+    ).toEqual({ enabled: true, effort: 'max' });
+  });
+
+  it('uses the middle tier as the default when a Kimi subscription model declares none or an unlisted one', () => {
+    const efforts = ['low', 'medium', 'high', 'xhigh', 'max'];
+    expect(thinkingEffortToConfig('max', { provider: SUBSCRIPTION, supportEfforts: efforts })).toEqual({
+      enabled: true,
+      effort: 'high',
+    });
+    expect(thinkingEffortToConfig('medium', { provider: SUBSCRIPTION, supportEfforts: efforts })).toEqual({
+      enabled: true,
+      effort: 'medium',
+    });
+    expect(
+      thinkingEffortToConfig('xhigh', {
+        provider: SUBSCRIPTION,
+        supportEfforts: efforts,
+        defaultEffort: 'ultra',
+      }),
+    ).toEqual({ enabled: true, effort: 'high' });
+  });
+
+  it('keeps an effort the Kimi subscription model does not list as picked', () => {
+    expect(
+      thinkingEffortToConfig('ultra', {
+        provider: SUBSCRIPTION,
+        supportEfforts: ['low', 'high', 'max'],
+        defaultEffort: 'high',
+      }),
+    ).toEqual({ enabled: true, effort: 'ultra' });
+  });
+
+  it.each([
+    ['xhigh', { enabled: true, effort: 'xhigh' }],
+    ['max', { enabled: true, effort: 'max' }],
+  ] as const)('persists %s as picked for another provider model above its default', (effort, expected) => {
+    expect(
+      thinkingEffortToConfig(effort, {
+        provider: 'anthropic',
+        supportEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+        defaultEffort: 'high',
+      }),
+    ).toEqual(expected);
+  });
 });
 
 describe('isThinkingOn', () => {
@@ -118,11 +108,9 @@ describe('thinkingEffortFromConfig', () => {
   it.each([
     [undefined, undefined],
     [{}, undefined],
-    // enabled with no concrete effort → let the model's own default apply.
     [{ enabled: true }, undefined],
     [{ enabled: false }, 'off'],
     [{ enabled: true, effort: 'high' }, 'high'],
-    // effort is honored even when enabled is not explicitly set.
     [{ effort: 'max' }, 'max'],
   ] as const)('%o → %s', (config, expected) => {
     expect(thinkingEffortFromConfig(config)).toBe(expected);

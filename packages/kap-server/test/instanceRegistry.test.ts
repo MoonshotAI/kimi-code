@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
@@ -23,8 +24,8 @@ beforeEach(() => {
   instancesDir = join(tmpDir, 'instances');
 });
 
-afterEach(() => {
-  rmSync(tmpDir, { recursive: true, force: true });
+afterEach(async () => {
+  await removeDirectory(tmpDir);
 });
 
 interface DiskInstance {
@@ -35,6 +36,7 @@ interface DiskInstance {
   started_at: number;
   heartbeat_at: number;
   host_version?: string;
+  product?: string;
 }
 
 function writeInstance(serverId: string, fields: Partial<DiskInstance> & { pid: number }): void {
@@ -88,10 +90,18 @@ describe('createInstanceRegistry — register / release', () => {
     expect(existsSync(filePath)).toBe(false);
   });
 
-  it('records host_version when provided', async () => {
+  it('records host_version and product when provided', async () => {
     const registry = createInstanceRegistry({ instancesDir, now: () => 1 });
-    const reg = await registry.register({ ...baseInfo, serverVersion: '1.2.3' });
-    expect(readInstance(reg.serverId).host_version).toBe('1.2.3');
+    const reg = await registry.register({
+      ...baseInfo,
+      serverVersion: '1.2.3',
+      product: 'kimi-code-desktop',
+    });
+    const disk = readInstance(reg.serverId);
+    expect(disk.host_version).toBe('1.2.3');
+    expect(disk.product).toBe('kimi-code-desktop');
+    const live = await registry.listLive();
+    expect(live[0]?.product).toBe('kimi-code-desktop');
     await reg.release();
   });
 
@@ -155,6 +165,17 @@ describe('createInstanceRegistry — listLive', () => {
     const live = await registry.listLive();
     expect(live.map((i) => i.serverId)).toEqual(['older', 'newer']);
     expect(existsSync(join(instancesDir, 'dead.json'))).toBe(false);
+  });
+
+  it('ignores files and folders that do not describe a server and leaves them in place', async () => {
+    const registry = createInstanceRegistry({ instancesDir });
+    writeInstance('live', { pid: process.pid });
+    writeFileSync(join(instancesDir, 'other.json'), JSON.stringify({ pid: DEAD_PID }));
+    mkdirSync(join(instancesDir, 'folder.json'));
+
+    expect((await registry.listLive()).map((instance) => instance.serverId)).toEqual(['live']);
+    expect(existsSync(join(instancesDir, 'other.json'))).toBe(true);
+    expect(existsSync(join(instancesDir, 'folder.json'))).toBe(true);
   });
 
   it('returns an empty array when the directory is missing', async () => {
@@ -254,7 +275,7 @@ describe('startServer — instance registry wiring', () => {
       await servers.pop()!.close();
     }
     if (home !== undefined) {
-      rmSync(home, { recursive: true, force: true });
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -270,6 +291,10 @@ describe('startServer — instance registry wiring', () => {
 
     const live = await listLiveServerInstances(home);
     expect(live).toHaveLength(2);
+    expect(live.map((i) => i.product)).toEqual([
+      TEST_HOST_IDENTITY.productName,
+      TEST_HOST_IDENTITY.productName,
+    ]);
     expect(new Set(live.map((i) => i.serverId)).size).toBe(2);
     expect(live.map((i) => i.port).sort((x, y) => x - y)).toEqual(
       [a.port, b.port].sort((x, y) => x - y),

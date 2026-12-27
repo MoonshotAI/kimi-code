@@ -1,28 +1,19 @@
-import * as posixPath from 'node:path/posix';
-import * as win32Path from 'node:path/win32';
 import { PassThrough, Writable, type Readable } from 'node:stream';
 
-import type {
-  HostEnvironmentInfo,
-  HostProcessOptions,
-  IHostEnvironment,
-  IHostFileSystem,
-  IHostProcess,
-  IHostProcessService,
+import {
+  IAgentEnvironmentOverlay,
+  LOCAL_ENVIRONMENT_ID,
+  type EnvironmentLease,
+  type HostProcessOptions,
+  type IHostProcess,
+  type IHostProcessService,
   ISessionContext,
-  Runtime,
-  RuntimePath,
-  RuntimeProviderAttachment,
-  RuntimeProviderContext,
-  RuntimeProviderFactory,
-  RuntimeProviderHost,
 } from '@moonshot-ai/agent-core-v2';
 
 import { AcpHostFileSystem, IAcpConnection, type IAcpTerminalHandle } from '../acp-fs';
 
 const OUTPUT_BYTE_LIMIT = 4 * 1024 * 1024;
 const OUTPUT_POLL_MS = 250;
-let nextGeneration = 1;
 
 function isBashToolInvocation(args: readonly string[], options?: HostProcessOptions): boolean {
   return (
@@ -55,8 +46,8 @@ class AcpProcessService implements IHostProcessService {
     args: readonly string[] = [],
     options?: HostProcessOptions,
   ): Promise<IHostProcess> {
-    if (!this.connection.terminalEnabled || !isBashToolInvocation(args, options)) {
-      return this.local.spawn(command, args, { ...options, cwd: options?.cwd ?? this.cwd });
+    if (!isBashToolInvocation(args, options)) {
+      return this.local.spawn(command, args, options);
     }
 
     const handle = await this.connection.get().createTerminal({
@@ -72,8 +63,27 @@ class AcpProcessService implements IHostProcessService {
       shellCommand: args[1] ?? '',
       terminalId: handle.id,
     });
-    return new AcpTerminalProcess(handle);
+    return new AcpTerminalProcess(handle, this.connection);
   }
+}
+
+const WINDOW_NOTICE = '[ACP terminal snapshot boundary: output may be missing or repeated.]\n';
+
+function windowOverlap(previous: string, current: string): { length: number; ambiguous: boolean } {
+  const limit = Math.min(previous.length, current.length);
+  const borders = new Uint32Array(limit);
+  function extend(length: number, code: number): number {
+    while (length > 0 && current.charCodeAt(length) !== code) length = borders[length - 1]!;
+    return current.charCodeAt(length) === code ? length + 1 : length;
+  }
+  for (let i = 1; i < limit; i++) {
+    borders[i] = extend(borders[i - 1]!, current.charCodeAt(i));
+  }
+  let length = 0;
+  for (let i = previous.length - limit; i < previous.length; i++) {
+    length = extend(length, previous.charCodeAt(i));
+  }
+  return { length, ambiguous: length > 0 && borders[length - 1]! > 0 };
 }
 
 class AcpTerminalProcess implements IHostProcess {
@@ -84,12 +94,18 @@ class AcpTerminalProcess implements IHostProcess {
   readonly pid = 0;
 
   private _exitCode: number | null = null;
-  private emitted = 0;
+  private previous = '';
+  private truncated = false;
+  private ambiguous = false;
+  private polling: Promise<void> | undefined;
   private readonly pollTimer: ReturnType<typeof setInterval>;
   private readonly waitPromise: Promise<number>;
   private released = false;
 
-  constructor(private readonly handle: IAcpTerminalHandle) {
+  constructor(
+    private readonly handle: IAcpTerminalHandle,
+    private readonly connection: IAcpConnection,
+  ) {
     this.stdin = new Writable({
       write(_chunk, _encoding, callback) {
         callback();
@@ -103,7 +119,7 @@ class AcpTerminalProcess implements IHostProcess {
     waitPromise.catch(() => {});
     this.waitPromise = waitPromise;
     this.pollTimer = setInterval(() => {
-      void this.pump();
+      this.polling ??= this.pump().finally(() => { this.polling = undefined; });
     }, OUTPUT_POLL_MS);
     this.pollTimer.unref?.();
   }
@@ -125,30 +141,55 @@ class AcpTerminalProcess implements IHostProcess {
     this.released = true;
     this.stopPolling();
     try {
-      await this.handle.release();
+      await this.connection.releaseTerminal(this.handle);
     } catch {
     }
   }
 
   private async run(): Promise<number> {
-    const status = await this.handle.waitForExit();
-    this._exitCode = status.exitCode ?? -1;
-    await this.pump();
-    this.stopPolling();
-    this.stdout.end();
-    return this._exitCode;
+    try {
+      const status = await this.handle.waitForExit();
+      this._exitCode = status.exitCode ?? -1;
+      this.stopPolling();
+      await this.polling;
+      if (!this.released) await this.pump(true);
+      if (this.ambiguous) {
+        const separator = this.previous && !this.previous.endsWith('\n') ? '\n' : '';
+        this.stdout.write(separator + WINDOW_NOTICE.trimEnd());
+      }
+      return this._exitCode;
+    } finally {
+      this.stopPolling();
+      this.previous = '';
+      this.stdout.end();
+    }
   }
 
-  private async pump(): Promise<void> {
+  private async pump(final = false): Promise<void> {
     try {
-      const { output } = await this.handle.currentOutput();
-      if (output.length > this.emitted) {
-        this.stdout.write(output.slice(this.emitted));
-        this.emitted = output.length;
-      } else if (output.length < this.emitted) {
-        this.emitted = output.length;
+      const { output, truncated } = await this.handle.currentOutput();
+      if (this.released || this.stdout.writableEnded) return;
+      const previous = this.previous;
+      const firstTruncation = truncated && !this.truncated;
+      this.previous = output;
+      this.truncated = truncated;
+      if (output.startsWith(previous) && !firstTruncation) {
+        if (output.length > previous.length) this.stdout.write(output.slice(previous.length));
+        return;
       }
+
+      const overlap = truncated ? windowOverlap(previous, output) : { length: 0, ambiguous: false };
+      if (overlap.length <= 1 || (firstTruncation && overlap.length === previous.length)) {
+        this.stdout.write((previous && !previous.endsWith('\n') ? '\n' : '') + WINDOW_NOTICE);
+        this.stdout.write(output);
+        return;
+      }
+      if (overlap.ambiguous) {
+        this.ambiguous = true;
+      }
+      if (output.length > overlap.length) this.stdout.write(output.slice(overlap.length));
     } catch {
+      if (final) this.ambiguous = true;
     }
   }
 
@@ -157,128 +198,27 @@ class AcpTerminalProcess implements IHostProcess {
   }
 }
 
-class AcpSessionRuntime implements Runtime {
-  readonly identity;
-  readonly capabilities = new Set(['process', 'fs'] as const);
-  readonly environment: HostEnvironmentInfo;
-  readonly path: RuntimePath;
-  readonly workspace = { mapRoots: (roots: { workDir: string; additionalDirs?: readonly string[] }) => roots };
-  readonly fs: IHostFileSystem;
-  readonly process;
-  readonly watch = undefined;
-  readonly terminal = undefined;
-  readonly status = 'ready' as const;
-  readonly onDidChangeStatus = () => ({ dispose: () => {} });
+export class AcpEnvironmentOverlay implements IAgentEnvironmentOverlay {
+  declare readonly _serviceBrand: undefined;
 
   constructor(
-    workspaceId: string,
-    sessionId: string,
-    cwd: string,
-    connection: IAcpConnection,
-    environment: IHostEnvironment,
-    local: IHostProcessService,
-  ) {
-    this.identity = {
-      workspaceId,
-      runtimeId: AcpRuntimeProviderFactory.runtimeId(sessionId),
-      generation: `acp-${String(nextGeneration++)}`,
-    };
-    this.environment = {
-      osKind: environment.osKind,
-      osArch: environment.osArch,
-      osVersion: environment.osVersion,
-      shellName: environment.shellName,
-      shellPath: environment.shellPath,
-      pathClass: environment.pathClass,
-      homeDir: environment.homeDir,
-    };
-    const path = environment.pathClass === 'win32' ? win32Path : posixPath;
-    this.path = {
-      separator: path.sep as '/' | '\\',
-      delimiter: path.delimiter as ':' | ';',
-      isAbsolute: (p: string) => path.isAbsolute(p),
-      join: (...paths: readonly string[]) => path.join(...paths),
-      relative: (from: string, to: string) => path.relative(from, to),
-      resolve: (...paths: readonly string[]) => path.resolve(...paths),
-      basename: (p: string) => path.basename(p),
-      dirname: (p: string) => path.dirname(p),
-    };
-    this.fs = new AcpHostFileSystem({ sessionId } as unknown as ISessionContext, connection);
-    this.process = new AcpProcessService(sessionId, cwd, connection, local);
-  }
-
-  dispose(): void {}
-}
-
-class AcpWorkspaceRuntimeAttachment implements RuntimeProviderAttachment {
-  private readonly sessions = new Map<string, { remove(): Promise<void> }>();
-
-  constructor(
-    private readonly workspace: RuntimeProviderContext,
-    private readonly host: RuntimeProviderHost,
-    private readonly connection: IAcpConnection,
-    private readonly environment: IHostEnvironment,
-    private readonly local: IHostProcessService,
+    @ISessionContext private readonly session: ISessionContext,
+    @IAcpConnection private readonly connection: IAcpConnection,
   ) {}
 
-  bindSession(sessionId: string, cwd: string): string {
-    const runtimeId = AcpRuntimeProviderFactory.runtimeId(sessionId);
-    if (this.sessions.has(sessionId)) return runtimeId;
-    const registration = this.host.registerRuntime(
-      new AcpSessionRuntime(this.workspace.id, sessionId, cwd, this.connection, this.environment, this.local),
-    );
-    this.sessions.set(sessionId, registration);
-    return runtimeId;
-  }
-
-  async unbindSession(sessionId: string): Promise<void> {
-    const registration = this.sessions.get(sessionId);
-    if (registration === undefined) return;
-    this.sessions.delete(sessionId);
-    await registration.remove();
-  }
-
-  async dispose(): Promise<void> {
-    const registrations = [...this.sessions.values()];
-    this.sessions.clear();
-    for (const registration of registrations.reverse()) await registration.remove();
-  }
-}
-
-export class AcpRuntimeProviderFactory implements RuntimeProviderFactory {
-  readonly id = 'acp';
-  readonly imports = { root: [], imports: [], local: [] };
-  private readonly attachments = new Map<string, AcpWorkspaceRuntimeAttachment>();
-
-  constructor(
-    private readonly connection: IAcpConnection,
-    private readonly environment: IHostEnvironment,
-    private readonly local: IHostProcessService,
-  ) {}
-
-  static runtimeId(sessionId: string): string {
-    return `acp:${sessionId}`;
-  }
-
-  async attach(workspace: RuntimeProviderContext, host: RuntimeProviderHost): Promise<RuntimeProviderAttachment> {
-    const attachment = new AcpWorkspaceRuntimeAttachment(workspace, host, this.connection, this.environment, this.local);
-    this.attachments.set(workspace.id, attachment);
-    return {
-      dispose: async () => {
-        if (this.attachments.get(workspace.id) !== attachment) return;
-        this.attachments.delete(workspace.id);
-        await attachment.dispose();
+  decorate(lease: EnvironmentLease): EnvironmentLease {
+    if (lease.environment.identity.environmentId !== LOCAL_ENVIRONMENT_ID) return lease;
+    const process = this.connection.terminalEnabled
+      ? new AcpProcessService(this.session.sessionId, this.session.cwd, this.connection, lease.environment.process!)
+      : lease.environment.process;
+    const fs = new AcpHostFileSystem(this.session, this.connection);
+    const environment = new Proxy(lease.environment, {
+      get: (target, property) => {
+        if (property === 'fs') return fs;
+        if (property === 'process') return process;
+        return Reflect.get(target, property, target);
       },
-    };
-  }
-
-  bindSession(workspaceId: string, sessionId: string, cwd: string): string {
-    const attachment = this.attachments.get(workspaceId);
-    if (attachment === undefined) throw new Error(`ACP runtime provider is not attached to workspace ${workspaceId}`);
-    return attachment.bindSession(sessionId, cwd);
-  }
-
-  async unbindSession(workspaceId: string, sessionId: string): Promise<void> {
-    await this.attachments.get(workspaceId)?.unbindSession(sessionId);
+    });
+    return { ...lease, environment };
   }
 }

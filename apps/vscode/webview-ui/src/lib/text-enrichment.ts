@@ -1,20 +1,17 @@
 import { bridge } from "@/services";
 
-// Color Regex
 const HEX_COLOR = /#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![0-9a-fA-F\w])/;
 const RGB_COLOR = /rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*[\d.]+)?\s*\)/;
 const HSL_COLOR = /hsla?\(\s*\d{1,3}\s*,\s*[\d.]+%\s*,\s*[\d.]+%(?:\s*,\s*[\d.]+)?\s*\)/;
 
-// File Path Regex
-const FILE_PATH = /(?:@|\.\/)?(?:[a-zA-Z_][\w-]*\/)*[a-zA-Z_][\w-]*\.[a-zA-Z0-9]+/;
+const FILE_PATH = /(?:@|\.\/)?(?:\.?[a-zA-Z_][\w-]*\/)*\.?[a-zA-Z_][\w.-]*\.[a-zA-Z0-9]+/;
+const FILE_POSITION = /:(\d+)(?::(\d+)|-\d+)?/;
 
-// Combined Regex
-const ENRICHMENT_PATTERN = new RegExp(`(${HEX_COLOR.source}|${RGB_COLOR.source}|${HSL_COLOR.source})|(${FILE_PATH.source})`, "g");
+const ENRICHMENT_PATTERN = new RegExp(`(${HEX_COLOR.source}|${RGB_COLOR.source}|${HSL_COLOR.source})|(${FILE_PATH.source})(?:${FILE_POSITION.source})?`, "g");
 
-// Color Regex for recognizing colors only within code tags
 const COLOR_ONLY_PATTERN = new RegExp(`(${HEX_COLOR.source}|${RGB_COLOR.source}|${HSL_COLOR.source})`, "g");
 
-export type Segment = { type: "text"; value: string } | { type: "color"; value: string } | { type: "file"; value: string; path: string };
+export type Segment = { type: "text"; value: string } | { type: "color"; value: string } | { type: "file"; value: string; path: string; line?: number; column?: number };
 
 function normalizePath(raw: string): string {
   let p = raw;
@@ -51,7 +48,7 @@ export function parseSegments(text: string, fileExistsMap: Record<string, boolea
   let m: RegExpExecArray | null;
 
   while ((m = regex.exec(text))) {
-    const [full, colorMatch, fileMatch] = m;
+    const [full, colorMatch, fileMatch, line, column] = m;
 
     if (m.index > lastIndex) {
       segments.push({ type: "text", value: text.slice(lastIndex, m.index) });
@@ -61,7 +58,17 @@ export function parseSegments(text: string, fileExistsMap: Record<string, boolea
       segments.push({ type: "color", value: colorMatch });
     } else if (fileMatch) {
       const path = normalizePath(fileMatch);
-      segments.push(fileExistsMap[path] ? { type: "file", value: fileMatch, path } : { type: "text", value: fileMatch });
+      segments.push(
+        fileExistsMap[path]
+          ? {
+              type: "file",
+              value: full,
+              path,
+              ...(line === undefined ? {} : { line: Number(line) }),
+              ...(column === undefined ? {} : { column: Number(column) }),
+            }
+          : { type: "text", value: full },
+      );
     }
 
     lastIndex = m.index + full.length;
@@ -103,7 +110,6 @@ export function hasColors(text: string): boolean {
   return COLOR_ONLY_PATTERN.test(text);
 }
 
-// File Existence Cache
 const CACHE_TTL = 10_000;
 const fileExistsCache = new Map<string, { exists: boolean; ts: number }>();
 

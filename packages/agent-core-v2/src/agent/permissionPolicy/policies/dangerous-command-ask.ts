@@ -2,13 +2,15 @@ import {
   IBashParserService,
   type BashParseResult,
   type BashSyntaxNode,
+  normalizeBashCommandName,
 } from '#/app/bashParser/bashParser';
 import { IConfigService } from '#/app/config/config';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { isDangerousCommandGuardEnabled } from '#/agent/permissionRules/configSection';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
 import type {
   PermissionPolicy,
+  PermissionPolicyContext,
+  PermissionPolicyEvaluationState,
   PermissionPolicyResult,
 } from '#/agent/permissionPolicy/types';
 
@@ -126,9 +128,13 @@ export class DangerousCommandAskPermissionPolicyService implements PermissionPol
     @IConfigService private readonly config: IConfigService,
   ) {}
 
-  evaluate(context: ResolvedToolExecutionHookContext): PermissionPolicyResult | undefined {
+  evaluate(
+    context: PermissionPolicyContext,
+    state?: PermissionPolicyEvaluationState,
+  ): PermissionPolicyResult | undefined {
+    const mode = state?.mode ?? this.modeService.mode;
     if (!isDangerousCommandGuardEnabled(this.config)) return undefined;
-    if (this.modeService.mode === 'auto') return undefined;
+    if (mode === 'auto') return undefined;
     if (context.toolCall.name !== 'Bash') return undefined;
     const command = bashCommandText(context.args);
     const verdict =
@@ -139,10 +145,10 @@ export class DangerousCommandAskPermissionPolicyService implements PermissionPol
           );
     if (verdict === undefined) return undefined;
     if (verdict.kind === 'dangerous') {
-      return { kind: 'ask', reason: { dangerous_command: verdict.command } };
+      return { kind: 'ask', reviewable: 'always', reason: { dangerous_command: verdict.command } };
     }
-    if (this.modeService.mode === 'yolo') return undefined;
-    return { kind: 'ask', reason: { unanalyzable_command: true } };
+    if (mode === 'yolo') return undefined;
+    return { kind: 'ask', reviewable: 'always', reason: { unanalyzable_command: true } };
   }
 }
 
@@ -254,8 +260,11 @@ function analyzeInvocation(
     }
     return analyzeInvocation(normalizeCommandName(applet), args.slice(1), dropped, depth, parse);
   }
-  if (SIMPLE_DANGEROUS_COMMANDS.has(name) || name.startsWith('mkfs.')) {
+  if (SIMPLE_DANGEROUS_COMMANDS.has(name)) {
     return { kind: 'dangerous', command: name };
+  }
+  if (name.startsWith('mkfs.')) {
+    return { kind: 'dangerous', command: 'mkfs' };
   }
   if (name === 'init' || name === 'telinit') {
     if (args.some((arg) => arg === '0' || arg === '6')) {
@@ -317,12 +326,7 @@ function analyzeInvocation(
 }
 
 function normalizeCommandName(raw: string): string {
-  let name = raw;
-  const separator = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
-  if (separator >= 0) name = name.slice(separator + 1);
-  name = name.toLowerCase();
-  if (name.endsWith('.exe')) name = name.slice(0, -'.exe'.length);
-  return name;
+  return normalizeBashCommandName(raw);
 }
 
 function dropLeadingOptions(args: readonly string[], valueOptions: ReadonlySet<string>): string[] {

@@ -1,7 +1,9 @@
+import { BUSINESS_MEMBERSHIP_REVOKED_MESSAGE } from '@moonshot-ai/kimi-code-sdk/lite';
 import { visibleWidth } from '@moonshot-ai/pi-tui';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { buildUsageReportLines, UsagePanelComponent } from '#/tui/components/messages/usage-panel';
+import { showUsage } from '#/tui/commands/info';
+import { styledPanelLine, usageReportParts, UsagePanelComponent } from '#/tui/components/messages/usage-panel';
 import { currentTheme, darkColors, lightColors } from '#/tui/theme';
 
 afterEach(() => {
@@ -14,12 +16,10 @@ function strip(text: string): string {
 
 describe('UsagePanelComponent', () => {
   it('formats session, context, and managed usage sections', () => {
-    // Freeze the clock so the resetAt fixture is an exact hour out — with a
-    // live clock the elapsed milliseconds floor the diff down to 59m.
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-07-28T00:00:00Z'));
     try {
-      const lines = buildUsageReportLines({
+      const lines = usageReportParts({
         sessionUsage: {
           byModel: {
             kimi: {
@@ -42,7 +42,7 @@ describe('UsagePanelComponent', () => {
             },
           ],
         },
-      }).map(strip);
+      }).map(styledPanelLine).map(strip);
 
       expect(lines).toContain('Session usage');
       expect(lines).toContain('  kimi  input 2k  output 250  total 2.2k');
@@ -58,7 +58,7 @@ describe('UsagePanelComponent', () => {
   });
 
   it('renders plan usage rows with their names and the monthly breakdown line', () => {
-    const lines = buildUsageReportLines({
+    const lines = usageReportParts({
       sessionUsage: { byModel: {} },
       contextUsage: 0,
       contextTokens: 0,
@@ -73,7 +73,7 @@ describe('UsagePanelComponent', () => {
           },
         ],
       },
-    }).map(strip);
+    }).map(styledPanelLine).map(strip);
 
     const output = lines.join('\n');
     expect(output).toContain('5h limit');
@@ -83,7 +83,7 @@ describe('UsagePanelComponent', () => {
   });
 
   it('shows "reset" when the reset timestamp is already in the past', () => {
-    const lines = buildUsageReportLines({
+    const lines = usageReportParts({
       sessionUsage: { byModel: {} },
       contextUsage: 0,
       contextTokens: 0,
@@ -97,14 +97,14 @@ describe('UsagePanelComponent', () => {
           },
         ],
       },
-    }).map(strip);
+    }).map(styledPanelLine).map(strip);
 
     expect(lines.join('\n')).toContain('reset');
     expect(lines.join('\n')).not.toContain('resets in');
   });
 
   it('formats extra usage with a monthly limit', () => {
-    const lines = buildUsageReportLines({
+    const lines = usageReportParts({
       sessionUsage: { byModel: {} },
       contextUsage: 0,
       contextTokens: 0,
@@ -120,7 +120,7 @@ describe('UsagePanelComponent', () => {
           currency: 'USD',
         },
       },
-    }).map(strip);
+    }).map(styledPanelLine).map(strip);
 
     const output = lines.join('\n');
     expect(lines).toContain('Extra Usage');
@@ -130,12 +130,11 @@ describe('UsagePanelComponent', () => {
     expect(output).toContain('50.00');
     expect(output).toContain('Monthly limit');
     expect(output).toContain('200.00');
-    // bar row contains block glyphs but no percentage text
     expect(output).toContain('░');
   });
 
   it('formats extra usage without a monthly limit and omits the progress bar', () => {
-    const lines = buildUsageReportLines({
+    const lines = usageReportParts({
       sessionUsage: { byModel: {} },
       contextUsage: 0,
       contextTokens: 0,
@@ -151,7 +150,7 @@ describe('UsagePanelComponent', () => {
           currency: 'CNY',
         },
       },
-    }).map(strip);
+    }).map(styledPanelLine).map(strip);
 
     const output = lines.join('\n');
     expect(lines).toContain('Extra Usage');
@@ -167,20 +166,20 @@ describe('UsagePanelComponent', () => {
 
   it('omits the extra usage section when extraUsage is omitted or null', () => {
     for (const extraUsage of [undefined, null]) {
-      const lines = buildUsageReportLines({
+      const lines = usageReportParts({
         sessionUsage: { byModel: {} },
         contextUsage: 0,
         contextTokens: 0,
         maxContextTokens: 0,
         managedUsage: { rows: [], extraUsage },
-      }).map(strip);
+      }).map(styledPanelLine).map(strip);
 
       expect(lines).not.toContain('Extra Usage');
     }
   });
 
   it('formats extra usage with CNY currency', () => {
-    const lines = buildUsageReportLines({
+    const lines = usageReportParts({
       sessionUsage: { byModel: {} },
       contextUsage: 0,
       contextTokens: 0,
@@ -196,7 +195,7 @@ describe('UsagePanelComponent', () => {
           currency: 'CNY',
         },
       },
-    }).map(strip);
+    }).map(styledPanelLine).map(strip);
 
     const output = lines.join('\n');
     expect(output).toContain('Balance');
@@ -208,7 +207,7 @@ describe('UsagePanelComponent', () => {
   });
 
   it('aligns the currency symbol and decimal point across extra usage rows', () => {
-    const lines = buildUsageReportLines({
+    const lines = usageReportParts({
       sessionUsage: { byModel: {} },
       contextUsage: 0,
       contextTokens: 0,
@@ -224,19 +223,15 @@ describe('UsagePanelComponent', () => {
           currency: 'CNY',
         },
       },
-    }).map(strip);
+    }).map(styledPanelLine).map(strip);
 
     const extraRows = lines.filter((line) => line.includes('¥'));
     expect(extraRows).toHaveLength(3);
-    // The currency symbol stays in one column...
     expect(new Set(extraRows.map((line) => line.indexOf('¥'))).size).toBe(1);
-    // ...and the right-aligned numeric parts end in the same column, so the
-    // decimal points line up across rows.
     expect(new Set(extraRows.map((line) => line.length)).size).toBe(1);
   });
 
   it('shows an empty-hint instead of an error when there is no session yet', async () => {
-    const { showUsage } = await import('#/tui/commands/info');
     const added: string[] = [];
     const host = {
       session: undefined,
@@ -295,8 +290,6 @@ describe('UsagePanelComponent', () => {
   });
 
   it('rebuilds its body from the active palette on invalidate', () => {
-    // Emit the resolved palette value as visible text so the assertion holds
-    // regardless of chalk's colour level in the test environment.
     const component = new UsagePanelComponent(() => [`text=${currentTheme.color('text')}`], 'primary');
     const bodyOf = (): string => {
       const line = component.render(80).map(strip).find((l) => l.includes('text='));
@@ -308,5 +301,99 @@ describe('UsagePanelComponent', () => {
     currentTheme.setPalette(lightColors);
     component.invalidate();
     expect(bodyOf()).toContain(lightColors.text);
+  });
+
+  it('formats /usage membership revocation with the active workspace name before clearing managedWorkspace', async () => {
+    const added: string[] = [];
+    const appState: Record<string, unknown> = {
+      model: 'k2',
+      availableModels: {
+        k2: { provider: 'managed:kimi-code', model: 'kimi-k2', maxContextSize: 100_000 },
+      },
+      contextUsage: 0,
+      contextTokens: 0,
+      maxContextTokens: 100_000,
+      managedWorkspace: {
+        hasBusinessWorkspace: true,
+        workspaceName: 'Acme Corp',
+        statusWorkspaceLine: 'Alice · Acme Corp',
+      },
+    };
+    const handleBusinessMembershipRevoked = vi.fn(() => {
+      appState['managedWorkspace'] = null;
+    });
+    const host = {
+      session: undefined,
+      harness: {
+        auth: {
+          getManagedUsage: vi.fn(async () => ({
+            kind: 'error',
+            status: 401,
+            message: BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+          })),
+        },
+      },
+      authFlow: { handleBusinessMembershipRevoked },
+      state: {
+        appState,
+        transcriptContainer: {
+          addChild: (component: { render(width: number): string[] }) => {
+            added.push(...component.render(200).map(strip));
+          },
+        },
+        ui: { requestRender: vi.fn() },
+      },
+    };
+
+    await showUsage(host as never);
+
+    expect(handleBusinessMembershipRevoked).toHaveBeenCalledTimes(1);
+    expect(appState['managedWorkspace']).toBeNull();
+    expect(added.join('\n')).toContain(
+      'You have been removed from Acme Corp. Run /login to sign in to another workspace, or contact your workspace administrator.',
+    );
+  });
+
+  it('falls back to "your business workspace" when /usage hits revocation without a known workspace name', async () => {
+    const added: string[] = [];
+    const handleBusinessMembershipRevoked = vi.fn();
+    const host = {
+      session: undefined,
+      harness: {
+        auth: {
+          getManagedUsage: vi.fn(async () => ({
+            kind: 'error',
+            status: 401,
+            message: BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+          })),
+        },
+      },
+      authFlow: { handleBusinessMembershipRevoked },
+      state: {
+        appState: {
+          model: 'k2',
+          availableModels: {
+            k2: { provider: 'managed:kimi-code', model: 'kimi-k2', maxContextSize: 100_000 },
+          },
+          contextUsage: 0,
+          contextTokens: 0,
+          maxContextTokens: 100_000,
+          managedWorkspace: null,
+        },
+        transcriptContainer: {
+          addChild: (component: { render(width: number): string[] }) => {
+            added.push(...component.render(200).map(strip));
+          },
+        },
+        ui: { requestRender: vi.fn() },
+      },
+    };
+
+    await showUsage(host as never);
+
+    expect(handleBusinessMembershipRevoked).toHaveBeenCalledTimes(1);
+    expect(added.join('\n')).toContain(
+      'You have been removed from your business workspace. Run /login to sign in to another workspace, or contact your workspace administrator.',
+    );
   });
 });

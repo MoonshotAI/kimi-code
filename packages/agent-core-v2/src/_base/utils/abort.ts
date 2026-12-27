@@ -25,6 +25,8 @@ export function isUserCancellation(value: unknown): value is UserCancellationErr
   return value instanceof UserCancellationError;
 }
 
+export { abortedToolOutput } from '@moonshot-ai/core/utils/abort';
+
 export function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) return Promise.reject(abortReason(signal));
   return new Promise<T>((resolve, reject) => {
@@ -36,6 +38,12 @@ export function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<
       signal.removeEventListener('abort', onAbort);
     });
   });
+}
+
+export function throwIfAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted === true) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
 }
 
 export function linkAbortSignal(source: AbortSignal, target: AbortController): () => void {
@@ -66,6 +74,7 @@ function isDefaultAbortReason(reason: Error): boolean {
 export interface DeadlineAbortSignal {
   readonly signal: AbortSignal;
   readonly timedOut: () => boolean;
+  readonly remainingMs: () => number;
   readonly clear: () => void;
 }
 
@@ -75,6 +84,7 @@ export function createDeadlineAbortSignal(
 ): DeadlineAbortSignal {
   const controller = new AbortController();
   const unlinkAbortSignal = linkAbortSignal(source, controller);
+  const deadlineAt = Date.now() + timeoutMs;
   let didTimeout = false;
   let timeout: ReturnType<typeof setTimeout> | undefined = setTimeout(() => {
     didTimeout = true;
@@ -84,6 +94,7 @@ export function createDeadlineAbortSignal(
   return {
     signal: controller.signal,
     timedOut: () => didTimeout,
+    remainingMs: () => Math.max(0, deadlineAt - Date.now()),
     clear: () => {
       if (timeout !== undefined) clearTimeout(timeout);
       timeout = undefined;

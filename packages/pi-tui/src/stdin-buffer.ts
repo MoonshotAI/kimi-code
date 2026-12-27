@@ -18,12 +18,48 @@
  */
 
 import { EventEmitter } from "events";
+import { decodePrintableKey, isKeyRelease, LEGACY_SEQUENCES, parseKey } from "./keys.ts";
+import { getGraphemeSegmenter } from "./utils.ts";
+
+const graphemeSegmenter = getGraphemeSegmenter();
 
 const ESC = "\x1b";
 const DEFAULT_SEQUENCE_TIMEOUT_MS = 50;
 const DEFAULT_ESCAPE_TIMEOUT_MS = 10;
 const BRACKETED_PASTE_START = "\x1b[200~";
 const BRACKETED_PASTE_END = "\x1b[201~";
+// Color and program-status OSC replies, XTVersion, and Kitty graphics replies.
+// Until their header is complete, the input may be batched legacy Alt keystrokes.
+const TERMINAL_REPLY_HEADER_PATTERN = /^\x1b(?:\](?:1[01];|4;\d{1,3};|7501;\?)|P>\||_G(?:[a-z]=\d+,)*[a-z]=\d+;)/;
+// CSI reports that keyboard input does not produce, with the bytes each may carry up to
+// its final byte: the cell size reply to CSI 16 t, an SGR mouse report once its button
+// is known, and Kitty key events with colon subparameters. Shorter prefixes such as
+// ESC [ 6 also start PageDown or Alt+[ input and keep the sequence timeout.
+const CSI_REPORTS = [
+	{ header: /^\x1b\[6;\d+;/, bytes: /[\d;t]/ },
+	{ header: /^\x1b\[<\d+;/, bytes: /[\d;Mm]/ },
+	{ header: /^\x1b\[[\d;]*:/, bytes: /[\d;:u~A-FHPQRS]/ },
+];
+
+export function isKeyPressOrPaste(data: string): boolean {
+	if (data.startsWith(BRACKETED_PASTE_START)) return data.endsWith(BRACKETED_PASTE_END);
+	if (LEGACY_SEQUENCES.has(data)) return true;
+	if (data !== ESC && isCompleteSequence(data) === "incomplete") return false;
+	if (data.length > 0 && !/\p{Cc}/u.test(data)) return true;
+	return !isKeyRelease(data) && (parseKey(data) !== undefined || decodePrintableKey(data) !== undefined);
+}
+
+function isControlString(data: string): boolean {
+	return data.startsWith(`${ESC}]`) || data.startsWith(`${ESC}P`) || data.startsWith(`${ESC}_`);
+}
+
+function matchCsiReport(data: string): { headerLength: number; bytes: RegExp } | undefined {
+	for (const report of CSI_REPORTS) {
+		const header = data.match(report.header)?.[0];
+		if (header !== undefined) return { headerLength: header.length, bytes: report.bytes };
+	}
+	return undefined;
+}
 
 /**
  * Check if a string is a complete escape sequence or needs more data
@@ -200,9 +236,39 @@ function extractCompleteSequences(buffer: string): { sequences: string[]; remain
 
 		// Try to extract a sequence starting at this position
 		if (remaining.startsWith(ESC)) {
+			const terminalReply = isControlString(remaining) && TERMINAL_REPLY_HEADER_PATTERN.test(remaining);
+			const csiReport = matchCsiReport(remaining);
 			// Find the end of this escape sequence
 			let seqEnd = 1;
 			while (seqEnd <= remaining.length) {
+				if (csiReport && seqEnd > csiReport.headerLength) {
+					const char = remaining[seqEnd - 1]!;
+					if (char === "\x18" || char === "\x1a") {
+						// CAN and SUB cancel the report.
+						pos += seqEnd;
+						break;
+					}
+					if (!csiReport.bytes.test(char)) {
+						// A byte the report cannot carry (ESC, Enter, Backspace, text) ends the
+						// stale report and is parsed again as input.
+						pos += seqEnd - 1;
+						break;
+					}
+				}
+				if (terminalReply && seqEnd > 2) {
+					const char = remaining[seqEnd - 1];
+					if (char === "\x18" || char === "\x1a") {
+						// CAN and SUB cancel the string, not subsequent keyboard input.
+						pos += seqEnd;
+						break;
+					}
+					if (char === ESC && seqEnd < remaining.length && remaining[seqEnd] !== "\\") {
+						// A new escape sequence aborts an unterminated reply. Keep a
+						// trailing ESC buffered until we can distinguish it from ST.
+						pos += seqEnd - 1;
+						break;
+					}
+				}
 				const candidate = remaining.slice(0, seqEnd);
 				const status = isCompleteSequence(candidate);
 
@@ -256,10 +322,34 @@ function extractCompleteSequences(buffer: string): { sequences: string[]; remain
 	return { sequences, remainder: "" };
 }
 
+/**
+ * Splits input that comes in one piece into the keys a terminal sends: escape sequences and characters. A sequence that
+ * the end of the input cuts off stays as it is, and "\r\n" is one Enter.
+ */
+export function splitInputSequences(data: string): string[] {
+	const { sequences, remainder } = extractCompleteSequences(data);
+	const keys: string[] = [];
+	let text = "";
+	for (const sequence of [...sequences, remainder]) {
+		if (sequence !== "" && !sequence.startsWith(ESC)) {
+			text += sequence;
+			continue;
+		}
+		for (const { segment } of graphemeSegmenter.segment(text)) keys.push(segment === "\r\n" ? "\r" : segment);
+		text = "";
+		if (sequence !== "") keys.push(sequence);
+	}
+	return keys;
+}
+
 export type StdinBufferOptions = {
 	/**
-	 * Maximum time to wait for an incomplete sequence such as CSI or mouse
-	 * (default: 50ms).
+	 * Maximum time to wait for an incomplete keyboard or mouse sequence
+	 * (default: 50ms). Strings with a recognized terminal reply header, and CSI
+	 * reports such as cell size replies, SGR mouse reports, and Kitty key events
+	 * once their report header has arrived, wait for their terminator instead,
+	 * so delayed replies cannot become keypresses. Ambiguous legacy Alt-key
+	 * input still uses this timeout.
 	 */
 	timeout?: number;
 	/**
@@ -285,6 +375,8 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 	private readonly escapeTimeoutMs: number;
 	private pasteMode: boolean = false;
 	private pasteBuffer: string = "";
+	/** The last characters of the paste so far, which may start an end marker split across chunks. */
+	private pasteTail: string = "";
 	private pendingKittyPrintableCodepoint: number | undefined;
 
 	constructor(options: StdinBufferOptions = {}) {
@@ -322,16 +414,21 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 		this.buffer += str;
 
 		if (this.pasteMode) {
+			// Only the new text is searched, so a large paste arriving in many chunks is not rescanned per chunk.
+			const searched = this.pasteTail + this.buffer;
+			const found = searched.indexOf(BRACKETED_PASTE_END);
+			const endIndex = found === -1 ? -1 : this.pasteBuffer.length - this.pasteTail.length + found;
 			this.pasteBuffer += this.buffer;
+			this.pasteTail = searched.slice(1 - BRACKETED_PASTE_END.length);
 			this.buffer = "";
 
-			const endIndex = this.pasteBuffer.indexOf(BRACKETED_PASTE_END);
 			if (endIndex !== -1) {
 				const pastedContent = this.pasteBuffer.slice(0, endIndex);
 				const remaining = this.pasteBuffer.slice(endIndex + BRACKETED_PASTE_END.length);
 
 				this.pasteMode = false;
 				this.pasteBuffer = "";
+				this.pasteTail = "";
 				this.pendingKittyPrintableCodepoint = undefined;
 
 				this.emit("paste", pastedContent);
@@ -357,6 +454,7 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 			this.buffer = this.buffer.slice(startIndex + BRACKETED_PASTE_START.length);
 			this.pasteMode = true;
 			this.pasteBuffer = this.buffer;
+			this.pasteTail = this.buffer.slice(1 - BRACKETED_PASTE_END.length);
 			this.buffer = "";
 
 			const endIndex = this.pasteBuffer.indexOf(BRACKETED_PASTE_END);
@@ -366,6 +464,7 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 
 				this.pasteMode = false;
 				this.pasteBuffer = "";
+				this.pasteTail = "";
 				this.pendingKittyPrintableCodepoint = undefined;
 
 				this.emit("paste", pastedContent);
@@ -385,12 +484,24 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 		}
 
 		if (this.buffer.length > 0) {
+			// Only a recognizable reply header establishes a delimited string.
+			// Flushing it would turn a delayed tail into text and an OSC's BEL
+			// terminator into Ctrl+G (the external editor shortcut). Other input,
+			// including Alt+] followed by text, must retain bounded recovery.
+			if (TERMINAL_REPLY_HEADER_PATTERN.test(this.buffer) || matchCsiReport(this.buffer)) return;
 			const timeoutMs = this.buffer === ESC ? this.escapeTimeoutMs : this.timeoutMs;
 			this.timeout = setTimeout(() => {
 				const flushed = this.flush();
 
 				for (const sequence of flushed) {
-					this.emitDataSequence(sequence);
+					if (sequence.length > 2 && isControlString(sequence)) {
+						// Recover the Alt key and reparse its tail so batched text,
+						// Enter, and control keys are not swallowed as one event.
+						this.emitDataSequence(sequence.slice(0, 2));
+						this.process(sequence.slice(2));
+					} else {
+						this.emitDataSequence(sequence);
+					}
 				}
 			}, timeoutMs);
 		}
@@ -431,6 +542,7 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 		this.buffer = "";
 		this.pasteMode = false;
 		this.pasteBuffer = "";
+		this.pasteTail = "";
 		this.pendingKittyPrintableCodepoint = undefined;
 	}
 

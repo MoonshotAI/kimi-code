@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, it, expect, afterEach } from 'vitest';
 
 import { buildSessionFixture } from '../fixtures/build';
-import { isSafeCronId, listCronTasks } from '../../src/lib/cron-store';
+import { listCronTasks } from '../../src/lib/cron-store';
 
 async function writeCron(sessionDir: string, fileName: string, body: unknown): Promise<void> {
   const dir = join(sessionDir, 'cron');
@@ -19,8 +19,6 @@ describe('cron-store', () => {
   it('lists valid cron tasks sorted by creation time', async () => {
     const { sessionDir, cleanup: c } = await buildSessionFixture('sample-main');
     cleanup = c;
-    // Written in the real on-disk shape — this doubles as a drift guard for
-    // the local CronTask mirror in agent-record-types.ts.
     await writeCron(sessionDir, 'a1b2c3d4.json', {
       id: 'a1b2c3d4', cron: '0 9 * * *', prompt: 'daily standup',
       createdAt: 2000, recurring: true, lastFiredAt: 5000,
@@ -31,7 +29,7 @@ describe('cron-store', () => {
     });
 
     const cron = await listCronTasks(sessionDir);
-    expect(cron.map((t) => t.id)).toEqual(['beefbeef', 'a1b2c3d4']); // createdAt asc
+    expect(cron.map((t) => t.id)).toEqual(['beefbeef', 'a1b2c3d4']);
     expect(cron[1]).toMatchObject({
       cron: '0 9 * * *', prompt: 'daily standup', recurring: true, lastFiredAt: 5000,
     });
@@ -43,24 +41,29 @@ describe('cron-store', () => {
     await writeCron(sessionDir, 'NOTHEX12.json', { id: 'NOTHEX12', cron: 'x', prompt: 'p', createdAt: 1 });
     await mkdir(join(sessionDir, 'cron'), { recursive: true });
     await writeFile(join(sessionDir, 'cron', 'deadbeef.json'), '{ broken');
-    await writeCron(sessionDir, 'cafecafe.json', { id: 'cafecafe', cron: '* * * * *' }); // no prompt/createdAt
+    await writeCron(sessionDir, 'cafecafe.json', { id: 'cafecafe', cron: '* * * * *' });
     expect(await listCronTasks(sessionDir)).toEqual([]);
+  });
+
+  it('lists 8-hex ids in any case and ULID ids, and skips other file names', async () => {
+    const { sessionDir, cleanup: c } = await buildSessionFixture('sample-main');
+    cleanup = c;
+    const task = (id: string, createdAt: number) => ({ id, cron: '* * * * *', prompt: 'p', createdAt });
+    await writeCron(sessionDir, 'DEADBEEF.json', task('DEADBEEF', 1));
+    await writeCron(sessionDir, '01ARZ3NDEKTSV4RRFFQ69G5FAV.json', task('01ARZ3NDEKTSV4RRFFQ69G5FAV', 2));
+    await writeCron(sessionDir, '01ARZ3NDEKTSV4RRFFQ69G5FAO.json', task('01ARZ3NDEKTSV4RRFFQ69G5FAO', 3));
+    await writeCron(sessionDir, 'abc.json', task('abc', 4));
+
+    expect((await listCronTasks(sessionDir)).map((t) => t.id)).toEqual([
+      'DEADBEEF',
+      '01ARZ3NDEKTSV4RRFFQ69G5FAV',
+    ]);
   });
 
   it('returns [] when there is no cron directory', async () => {
     const { sessionDir, cleanup: c } = await buildSessionFixture('sample-main');
     cleanup = c;
     expect(await listCronTasks(sessionDir)).toEqual([]);
-  });
-
-  it('isSafeCronId accepts 8-hex and ULID ids (mirrors the engine regex)', () => {
-    expect(isSafeCronId('a1b2c3d4')).toBe(true);
-    expect(isSafeCronId('deadbeef')).toBe(true);
-    expect(isSafeCronId('DEADBEEF')).toBe(true);
-    expect(isSafeCronId('01ARZ3NDEKTSV4RRFFQ69G5FAV')).toBe(true);
-    expect(isSafeCronId('abc')).toBe(false);
-    expect(isSafeCronId('01ARZ3NDEKTSV4RRFFQ69G5FAO')).toBe(false); // 'O' is outside the ULID alphabet
-    expect(isSafeCronId('../escape')).toBe(false);
   });
 
   it('folds cron records from wire.jsonl (v2 layout)', async () => {
@@ -121,7 +124,6 @@ describe('cron-store', () => {
     await writeCron(sessionDir, 'a1b2c3d4.json', {
       id: 'a1b2c3d4', cron: '0 9 * * *', prompt: 'only files', createdAt: 1000,
     });
-    // No wire.jsonl at all — legacy sessions still list their files.
     expect((await listCronTasks(sessionDir)).map((t) => t.id)).toEqual(['a1b2c3d4']);
   });
 
@@ -136,8 +138,6 @@ describe('cron-store', () => {
         task: { id: '01ARZ3NDEKTSV4RRFFQ69G5FAV', cron: '* * * * *', prompt: 'p', createdAt: 1 },
         time: 2,
       }),
-      // Hand-edited / corrupted payloads: ids is not an array; cursor fields
-      // have the wrong types. The fold must skip them, not reject the read.
       '{"type":"cron.delete","agentId":"main","ids":"not-an-array","time":3}',
       '{"type":"cron.cursor","agentId":"main","id":42,"lastFiredAt":"soon","time":4}',
     ];

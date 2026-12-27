@@ -1,4 +1,4 @@
-import { open, readFile } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 
 import {
   FOLD_CARRYOVER_WIRE_TYPES,
@@ -9,6 +9,10 @@ import {
   type ContextMessage as V2ContextMessage,
   type WireRecord,
 } from '@moonshot-ai/agent-core-v2';
+import { fromCoreMessage } from '@moonshot-ai/agent-core-v2/human/message';
+import { fromPersistentWireRecord } from '@moonshot-ai/agent-core-v2/wire/wireService';
+
+import { SurveyTurnCounter } from '@moonshot-ai/kimi-code-product/session-rating/node';
 
 import type { ContextMessage } from '#/context';
 import {
@@ -20,6 +24,9 @@ import {
 export interface FoldedAgentReplay {
   readonly replay: readonly AgentReplayRecord[];
   readonly toolStore: Readonly<Record<string, unknown>>;
+  readonly userTurnCount?: number;
+  readonly warning?: string;
+  readonly error?: string;
 }
 
 const EMPTY_FOLD: FoldedAgentReplay = { replay: [], toolStore: {} };
@@ -32,25 +39,93 @@ export async function foldAgentWireReplay(
   try {
     const limited = await foldAgentWireReplayWindowed(wirePath, turnLimit);
     if (limited !== undefined) return limited;
-  } catch {
-    // Any windowed-scan irregularity reproduces the reference behavior below.
-  }
+  } catch {}
   const full = await foldAgentWireReplayFull(wirePath);
-  return { replay: limitAgentReplayByTurns(full.replay, turnLimit), toolStore: full.toolStore };
+  return {
+    replay: limitAgentReplayByTurns(full.replay, turnLimit),
+    toolStore: full.toolStore,
+    userTurnCount: full.userTurnCount,
+    warning: full.warning,
+    error: full.error,
+  };
 }
 
 async function foldAgentWireReplayFull(wirePath: string): Promise<FoldedAgentReplay> {
+  const userTurns = new SurveyTurnCounter();
+  let parsed: Awaited<ReturnType<typeof parseWireRecordsFile>>;
   try {
-    const records = parseWireRecords(await readFile(wirePath, 'utf-8'));
-    if (records.length === 0) return EMPTY_FOLD;
-    const folded = foldWireRecords(records);
+    parsed = await parseWireRecordsFile(wirePath, userTurns);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return EMPTY_FOLD;
+    return { ...EMPTY_FOLD, error: formatReplayError(error) };
+  }
+  const { entries, skippedLines } = parsed;
+  if (entries.length === 0) {
+    if (skippedLines.length > 0) {
+      return { ...EMPTY_FOLD, error: formatSkippedRecordsWarning(skippedLines) };
+    }
+    return { ...EMPTY_FOLD, userTurnCount: userTurns.count };
+  }
+  try {
+    const folded = foldWireRecords(
+      entries.map((entry) => entry.record),
+      fromPersistentWireRecord,
+    );
     return {
       replay: folded.replay.map(mapReplayRecord),
       toolStore: folded.toolStore,
+      userTurnCount: userTurns.count,
+      warning: formatSkippedRecordsWarning(skippedLines),
     };
-  } catch {
-    return EMPTY_FOLD;
+  } catch (error) {
+    return salvageFoldedReplay(entries, skippedLines, error);
   }
+}
+
+function salvageFoldedReplay(
+  entries: readonly ParsedWireEntry[],
+  initialSkippedLines: readonly number[],
+  initialError: unknown,
+): FoldedAgentReplay {
+  const header = entries[0]?.record.type === 'metadata' ? entries[0] : undefined;
+  if (header !== undefined) {
+    try {
+      foldWireRecords([header.record], fromPersistentWireRecord);
+    } catch (error) {
+      return { ...EMPTY_FOLD, error: formatReplayError(error) };
+    }
+  }
+  const kept: WireRecord[] = header === undefined ? [] : [header.record];
+  const skippedLines = [...initialSkippedLines];
+  for (const entry of header === undefined ? entries : entries.slice(1)) {
+    const probe = header === undefined ? [entry.record] : [header.record, entry.record];
+    try {
+      const probed = foldWireRecords(probe, fromPersistentWireRecord);
+      probed.replay.map(mapReplayRecord);
+      kept.push(entry.record);
+    } catch {
+      skippedLines.push(entry.lineNumber);
+    }
+  }
+  const hasContent = kept.length > (header === undefined ? 0 : 1);
+  if (!hasContent) {
+    return { ...EMPTY_FOLD, error: formatReplayError(initialError) };
+  }
+  try {
+    const folded = foldWireRecords(kept, fromPersistentWireRecord);
+    const sortedLines = skippedLines.toSorted((a, b) => a - b);
+    return {
+      replay: folded.replay.map(mapReplayRecord),
+      toolStore: folded.toolStore,
+      warning: formatSkippedRecordsWarning(sortedLines),
+    };
+  } catch (error) {
+    return { ...EMPTY_FOLD, error: formatReplayError(error) };
+  }
+}
+
+function formatReplayError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function mapReplayRecord(record: V2AgentReplayRecord): AgentReplayRecord {
@@ -66,60 +141,134 @@ function mapReplayRecord(record: V2AgentReplayRecord): AgentReplayRecord {
       },
     };
   }
+  if (record.type === 'message') {
+    const message = fromCoreMessage(record.message);
+    return {
+      ...record,
+      message: {
+        ...record.message,
+        ...message,
+        toolCalls: message.role === 'assistant' ? message.toolCalls : [],
+      },
+    } as unknown as AgentReplayRecord;
+  }
   return record as unknown as AgentReplayRecord;
 }
 
-function parseWireRecords(content: string): WireRecord[] {
-  const lines = content.split('\n');
-  const records: WireRecord[] = [];
-  for (const [index, rawLine] of lines.entries()) {
-    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
-    if (line.length === 0) continue;
+interface ParsedWireEntry {
+  readonly lineNumber: number;
+  readonly record: WireRecord;
+}
+
+const FULL_SCAN_CHUNK_BYTES = 1024 * 1024;
+
+async function parseWireRecordsFile(
+  wirePath: string,
+  userTurns: SurveyTurnCounter,
+): Promise<{ entries: ParsedWireEntry[]; skippedLines: number[] }> {
+  const entries: ParsedWireEntry[] = [];
+  const skippedLines: number[] = [];
+  let lineIndex = 0;
+  const consume = (line: string, tolerateCorrupt: boolean): void => {
+    const index = lineIndex++;
+    if (line.length === 0) return;
     try {
-      records.push(JSON.parse(line) as WireRecord);
-    } catch (error) {
-      if (index === lines.length - 1) break;
-      throw error;
+      const parsed: unknown = JSON.parse(line);
+      if (!isWireRecordObject(parsed)) throw new SyntaxError('Malformed wire record');
+      userTurns.observe(parsed, index);
+      entries.push({ lineNumber: index + 1, record: parsed });
+    } catch {
+      userTurns.invalidate();
+      if (!tolerateCorrupt) skippedLines.push(index + 1);
     }
+  };
+  const handle = await open(wirePath, 'r');
+  try {
+    const buffer = Buffer.alloc(FULL_SCAN_CHUNK_BYTES);
+    let fragments: Buffer[] = [];
+    while (true) {
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
+      if (bytesRead === 0) break;
+      let start = 0;
+      while (start < bytesRead) {
+        const nl = buffer.indexOf(0x0a, start);
+        if (nl === -1 || nl >= bytesRead) {
+          fragments.push(Buffer.from(buffer.subarray(start, bytesRead)));
+          break;
+        }
+        const slice = buffer.subarray(start, nl);
+        const lineBytes = fragments.length === 0 ? slice : Buffer.concat([...fragments, slice]);
+        fragments = [];
+        consume(decodeLine(lineBytes), false);
+        start = nl + 1;
+      }
+    }
+    if (fragments.length > 0) consume(decodeLine(Buffer.concat(fragments)), true);
+    return { entries, skippedLines };
+  } finally {
+    await handle.close();
   }
-  return records;
+}
+
+function formatSkippedRecordsWarning(skippedLines: readonly number[]): string | undefined {
+  if (skippedLines.length === 0) return undefined;
+  const noun = skippedLines.length === 1 ? 'record' : 'records';
+  const label = skippedLines.length === 1 ? 'line' : 'lines';
+  return `Skipped ${skippedLines.length} corrupt ${noun} while replaying session history (${label} ${skippedLines.join(', ')}).`;
+}
+
+function isWireRecordObject(value: unknown): value is WireRecord {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    typeof (value as Record<string, unknown>)['type'] === 'string'
+  );
 }
 
 const SCAN_CHUNK_BYTES = 4 * 1024 * 1024;
 const TYPE_PREFIX = '{"type":"';
-const TYPE_MARKER = '"type":"';
+const TYPE_MARKER = '"type"';
 const TYPE_MARKER_BYTES = Buffer.from(TYPE_MARKER);
-const RELEVANT_TYPE_PREFIXES = [
-  'context.',
-  'goal.',
-  'full_compaction.',
-  'plan_mode.',
-  'config.update',
-  'permission.',
-  'tools.update_store',
-  'forked',
-];
 const CARRYOVER_TYPE_PREFIXES = ['goal.', 'tools.update_store', 'forked'];
+const HEAD_TYPE_PREFIXES = [
+  ...CARRYOVER_TYPE_PREFIXES,
+  'context.undo',
+  'context.clear',
+  'context.apply_compaction',
+  'turn.prompt',
+  'turn.steer',
+  'turn.cancel',
+  'context.append_message',
+];
+const HEAD_HEADER_BYTES =
+  TYPE_PREFIX.length + Math.max(...HEAD_TYPE_PREFIXES.map((prefix) => prefix.length));
+
+function observeSurveyLine(counter: SurveyTurnCounter, bytes: Buffer, start: number): void {
+  const line = decodeLine(bytes);
+  if (line.length === 0) return;
+  try {
+    counter.observe(JSON.parse(line), start);
+  } catch {
+    counter.invalidate();
+  }
+}
 
 interface ScannedRecord {
   readonly start: number;
   readonly record: WireRecord;
 }
 
-// Folds exactly the records that the full fold truncated to the last
-// `turnLimit` user turns would produce: the raw-record window starting at the
-// Nth-from-last turn-start append (extended back over an open step / pending
-// tool calls to the last pending-clearing record), plus every earlier
-// FOLD_CARRYOVER record so toolStore and goal state survive the window.
-// Returns undefined when the window cannot be proven equivalent.
 async function foldAgentWireReplayWindowed(
   wirePath: string,
   turnLimit: number,
 ): Promise<FoldedAgentReplay | undefined> {
   const handle = await open(wirePath, 'r');
   try {
-    const { size } = await handle.stat();
-    if (size === 0) return EMPTY_FOLD;
+    const stats = await handle.stat();
+    if (stats.isDirectory()) return undefined;
+    const { size } = stats;
+    if (size === 0) return { ...EMPTY_FOLD, userTurnCount: 0 };
     const scan = new WireReplayScan(turnLimit);
     let carry = Buffer.alloc(0);
     let pos = size;
@@ -170,7 +319,9 @@ class WireReplayScan {
   private readonly walkResults = new Set<string>();
   private readonly windowLines: ScannedRecord[] = [];
   private readonly seeds: ScannedRecord[] = [];
+  private readonly turnAppends: ScannedRecord[] = [];
   private readonly legacyCompactionStarts: number[] = [];
+  private readonly userTurns = new SurveyTurnCounter();
 
   constructor(private readonly turnLimit: number) {
     this.mode = turnLimit > 0 ? 'boundary' : 'head';
@@ -184,7 +335,7 @@ class WireReplayScan {
     tolerateTailLine: boolean,
   ): void {
     if (this.mode === 'head') {
-      this.scanHeadRegion(view, from, view.length, tailFragment, dataFileStart);
+      this.scanHeadRegion(view, from, view.length, tailFragment, dataFileStart, tolerateTailLine);
       return;
     }
     let end = view.length;
@@ -212,10 +363,13 @@ class WireReplayScan {
     if (firstLine.length === 0) return undefined;
     let firstRecord: WireRecord;
     try {
-      firstRecord = JSON.parse(firstLine) as WireRecord;
+      const parsed: unknown = JSON.parse(firstLine);
+      if (!isWireRecordObject(parsed)) return undefined;
+      firstRecord = parsed;
     } catch {
-      return EMPTY_FOLD;
+      return undefined;
     }
+    this.userTurns.observe(firstRecord, 0);
     const boundaryFound = this.boundaryStart >= 0;
     const windowStart = this.mode === 'head' ? this.windowStart : boundaryFound ? 0 : -1;
     if (
@@ -226,20 +380,32 @@ class WireReplayScan {
       return undefined;
     }
     const records: WireRecord[] = [firstRecord];
-    const seeds = this.seeds.toSorted((a, b) => a.start - b.start);
-    for (const seed of seeds) {
-      records.push(seed.record);
-    }
+    const windowRecords: WireRecord[] = [];
+    const includedWindowStarts = new Set<number>();
     for (let index = this.windowLines.length - 1; index >= 0; index--) {
       const line = this.windowLines[index]!;
       if (line.start < windowStart) continue;
-      records.push(line.record);
+      includedWindowStarts.add(line.start);
+      windowRecords.push(line.record);
     }
-    const folded = foldWireRecords(records);
+    const seeds = this.seeds.toSorted((a, b) => a.start - b.start);
+    for (const seed of seeds) {
+      if (!includedWindowStarts.has(seed.start)) records.push(seed.record);
+    }
+    records.push(...windowRecords);
+    const matchingByStart = new Map<number, WireRecord>([[0, firstRecord]]);
+    for (const scanned of [...this.seeds, ...this.turnAppends, ...this.windowLines]) {
+      matchingByStart.set(scanned.start, scanned.record);
+    }
+    const matchingRecords = [...matchingByStart.entries()]
+      .toSorted((a, b) => a[0] - b[0])
+      .map((entry) => entry[1]);
+    const folded = foldWireRecords(records, fromPersistentWireRecord, matchingRecords);
     if (!boundaryFound || windowStart <= 0) {
       return {
         replay: limitAgentReplayByTurns(folded.replay.map(mapReplayRecord), this.turnLimit),
         toolStore: folded.toolStore,
+        userTurnCount: this.userTurns.count,
       };
     }
     const turnStarts = folded.replay.flatMap((record, index) =>
@@ -254,19 +420,31 @@ class WireReplayScan {
         .slice(turnStarts[turnStarts.length - this.turnLimit])
         .map(mapReplayRecord),
       toolStore: folded.toolStore,
+      userTurnCount: this.userTurns.count,
     };
   }
 
   private processLine(start: number, joined: Buffer, tolerate: boolean): void {
+    const line = decodeLine(joined);
+    if (line.length === 0) return;
     const sniffed = sniffWireTypeBytes(joined);
-    if (sniffed !== undefined && !FOLD_RELEVANT_WIRE_TYPES.has(sniffed)) return;
-    if (sniffed === undefined && !hasRelevantMarkerBytes(joined)) return;
-    const record = parseJsonLine(decodeLine(joined), tolerate);
-    if (record === undefined) return;
+    if (sniffed !== undefined && !FOLD_RELEVANT_WIRE_TYPES.has(sniffed)) {
+      if (tolerate) observeSurveyLine(this.userTurns, joined, start);
+      return;
+    }
+    const record = parseJsonLine(line, tolerate);
+    if (record === undefined) {
+      this.userTurns.invalidate();
+      return;
+    }
+    this.userTurns.observe(record, start);
     const parsedType = record['type'];
     const type = typeof parsedType === 'string' ? parsedType : sniffed;
     if (type === undefined || !FOLD_RELEVANT_WIRE_TYPES.has(type)) return;
-    this.windowLines.push({ start, record });
+    const scanned = { start, record };
+    this.windowLines.push(scanned);
+    if (type === 'context.append_message') this.turnAppends.push(scanned);
+    if (FOLD_CARRYOVER_WIRE_TYPES.has(type)) this.seeds.push(scanned);
     if (this.mode === 'boundary') this.processBoundaryLine(type, start, record);
     else this.processExtendLine(type, start, record);
   }
@@ -366,27 +544,56 @@ class WireReplayScan {
     to: number,
     tailFragment: Buffer,
     dataFileStart: number,
+    tolerateTailLine = false,
   ): void {
     let lineStart = from;
     while (lineStart < to) {
       let lineEnd = view.indexOf(0x0a, lineStart);
       if (lineEnd < 0 || lineEnd > to) lineEnd = to;
       const lastLine = lineEnd === to;
-      if (
-        startsWithTypePrefix(view, lineStart)
-          ? hasTypePrefixAt(view, lineStart + TYPE_PREFIX.length, CARRYOVER_TYPE_PREFIXES)
-          : hasCarryoverMarker(view, lineStart, lineEnd)
-      ) {
+      const canonical = startsWithTypePrefix(view, lineStart);
+      const selected = canonical
+        ? hasTypePrefixAt(view, lineStart + TYPE_PREFIX.length, HEAD_TYPE_PREFIXES)
+        : hasTypeMarker(view, lineStart, lineEnd, HEAD_TYPE_PREFIXES);
+      if (selected || !canonical || (lastLine && tolerateTailLine)) {
         const bytes =
           lastLine && tailFragment.length > 0
             ? Buffer.concat([view.subarray(lineStart, lineEnd), tailFragment])
             : view.subarray(lineStart, lineEnd);
         const line = decodeLine(bytes);
-        const record = JSON.parse(line) as WireRecord;
+        if (line.length === 0) {
+          if (lastLine) return;
+          lineStart = lineEnd + 1;
+          continue;
+        }
+        let record: WireRecord;
+        try {
+          const parsed: unknown = JSON.parse(line);
+          if (!isWireRecordObject(parsed)) throw new SyntaxError('Malformed wire record');
+          record = parsed;
+        } catch (error) {
+          if (!lastLine || !tolerateTailLine) throw error;
+          this.userTurns.invalidate();
+          return;
+        }
+        this.userTurns.observe(record, dataFileStart + lineStart);
         const recordType = record['type'];
+        if (recordType === 'context.append_message') {
+          this.turnAppends.push({ start: dataFileStart + lineStart, record });
+        }
         if (typeof recordType === 'string' && FOLD_CARRYOVER_WIRE_TYPES.has(recordType)) {
           this.seeds.push({ start: dataFileStart + lineStart, record });
         }
+      } else if (
+        lastLine &&
+        tailFragment.length > 0 &&
+        lineEnd - lineStart < HEAD_HEADER_BYTES
+      ) {
+        observeSurveyLine(
+          this.userTurns,
+          Buffer.concat([view.subarray(lineStart, lineEnd), tailFragment]),
+          dataFileStart + lineStart,
+        );
       }
       if (lastLine) return;
       lineStart = lineEnd + 1;
@@ -402,16 +609,6 @@ function sniffWireTypeBytes(data: Buffer): string | undefined {
   return end < 0 ? undefined : data.subarray(TYPE_PREFIX.length, end).toString('utf-8');
 }
 
-function hasRelevantMarkerBytes(data: Buffer): boolean {
-  let from = 0;
-  for (;;) {
-    const hit = data.indexOf(TYPE_MARKER_BYTES, from);
-    if (hit < 0) return false;
-    if (hasTypePrefixAt(data, hit + TYPE_MARKER.length, RELEVANT_TYPE_PREFIXES)) return true;
-    from = hit + 1;
-  }
-}
-
 function decodeLine(bytes: Buffer): string {
   const raw = bytes.toString('utf-8');
   return raw.endsWith('\r') ? raw.slice(0, -1) : raw;
@@ -419,7 +616,9 @@ function decodeLine(bytes: Buffer): string {
 
 function parseJsonLine(line: string, tolerate: boolean): WireRecord | undefined {
   try {
-    return JSON.parse(line) as WireRecord;
+    const parsed: unknown = JSON.parse(line);
+    if (!isWireRecordObject(parsed)) throw new SyntaxError('Malformed wire record');
+    return parsed;
   } catch (error) {
     if (tolerate) return undefined;
     throw error;
@@ -437,14 +636,35 @@ function hasTypePrefixAt(data: Buffer, start: number, prefixes: readonly string[
   return false;
 }
 
-function hasCarryoverMarker(data: Buffer, start: number, end: number): boolean {
+function hasTypeMarker(
+  data: Buffer,
+  start: number,
+  end: number,
+  prefixes: readonly string[],
+): boolean {
   let from = start;
   for (;;) {
     const hit = data.indexOf(TYPE_MARKER_BYTES, from);
     if (hit < 0 || hit >= end) return false;
-    if (hasTypePrefixAt(data, hit + TYPE_MARKER.length, CARRYOVER_TYPE_PREFIXES)) return true;
+    let valueStart = hit + TYPE_MARKER.length;
+    while (valueStart < end && isJsonWhitespace(data[valueStart])) valueStart += 1;
+    if (data[valueStart] !== 0x3a) {
+      from = hit + 1;
+      continue;
+    }
+    valueStart += 1;
+    while (valueStart < end && isJsonWhitespace(data[valueStart])) valueStart += 1;
+    if (data[valueStart] !== 0x22) {
+      from = hit + 1;
+      continue;
+    }
+    if (hasTypePrefixAt(data, valueStart + 1, prefixes)) return true;
     from = hit + 1;
   }
+}
+
+function isJsonWhitespace(value: number | undefined): boolean {
+  return value === 0x20 || value === 0x09 || value === 0x0a || value === 0x0d;
 }
 
 function startsWithBytes(data: Buffer, start: number, text: string): boolean {

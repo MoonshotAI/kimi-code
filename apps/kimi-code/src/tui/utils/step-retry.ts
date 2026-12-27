@@ -8,7 +8,6 @@ export function formatStepRetryLabel(retry: StepRetryState): string {
   return `${base} · in ${delaySeconds}s`;
 }
 
-/** Detail line under the spinner: status code + provider message, single-line, capped. */
 export function formatStepRetryDetail(retry: StepRetryState): string {
   const message = retry.errorMessage.replaceAll(/\s+/g, ' ').trim();
   const code = retry.statusCode === undefined ? '' : String(retry.statusCode);
@@ -16,4 +15,9 @@ export function formatStepRetryDetail(retry: StepRetryState): string {
   return detail.length > RETRY_DETAIL_MAX_CHARS
     ? `${detail.slice(0, RETRY_DETAIL_MAX_CHARS - 1)}…`
     : detail;
+}
+
+export function formatStepRetryError(retry: StepRetryState): string {
+  const code = retry.statusCode === undefined ? '' : String(retry.statusCode);
+  return [code, retry.errorName, retry.errorMessage.trim()].filter((part) => part.length > 0).join(' · ');
 }

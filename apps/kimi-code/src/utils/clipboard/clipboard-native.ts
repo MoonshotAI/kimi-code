@@ -1,13 +1,3 @@
-/**
- * Optional native clipboard binding.
- *
- * `@mariozechner/clipboard` is a native Node binding that can read image
- * binaries from the system clipboard on macOS and Windows. It's an
- * optional dependency — if the native module fails to load (e.g. on a
- * platform where no prebuilt is available) we degrade to shell-based
- * fallbacks (wl-paste / xclip / PowerShell) in `clipboard-image.ts`.
- */
-
 import { createRequire } from 'node:module';
 
 import { loadNativePackage } from '#/native/native-require';
@@ -21,19 +11,17 @@ export interface ClipboardModule {
   setText?(text: string): Promise<void>;
   hasImage(): boolean;
   getImageBinary(): Promise<Array<number>>;
+  getBitmap?(): Promise<Uint8Array | null | undefined>;
 }
 
 const nodeRequire = createRequire(import.meta.url);
 const isNativeBundle =
   typeof __KIMI_CODE_NATIVE_BUNDLE__ === 'boolean' && __KIMI_CODE_NATIVE_BUNDLE__;
 
-// The native module uses X11/Wayland on Linux; if no display is
-// available, skip the load attempt so headless environments don't pay
-// the binding cost just to fail later.
 const hasDisplay =
   process.platform !== 'linux' || Boolean(process.env['DISPLAY'] ?? process.env['WAYLAND_DISPLAY']);
 
-const clipboard: ClipboardModule | null = (() => {
+const native: ClipboardModule | null = (() => {
   if (process.env['TERMUX_VERSION'] !== undefined || !hasDisplay) return null;
   try {
     const bundledClipboard = loadNativePackage<ClipboardModule>('@mariozechner/clipboard');
@@ -49,4 +37,12 @@ const clipboard: ClipboardModule | null = (() => {
   }
 })();
 
-export { clipboard };
+export const clipboard: ClipboardModule | null = native && process.platform === 'win32'
+  ? {
+      ...native,
+      async getBitmap() {
+        const { getNativeClipboard } = await import('@moonshot-ai/pi-tui');
+        return getNativeClipboard()?.getImage();
+      },
+    }
+  : native;

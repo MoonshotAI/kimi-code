@@ -10,15 +10,9 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 
-import type { EnrichedTelemetryEvent, TelemetryPrimitive } from './types';
+import type { EnrichedTelemetryEvent, TelemetryPrimitive, TelemetrySendOptions } from './types';
 import { isTelemetryPrimitive } from './types';
 
-// Mainland-China telemetry endpoint, mirroring
-// `KIMI_REGION_PROFILES['mainland-cn'].telemetryEndpoint` in
-// `@moonshot-ai/kimi-code-oauth` (the region source of truth). This package
-// deliberately has no dependency on it — region-aware callers pass `endpoint`
-// explicitly (e.g. through `initializeTelemetry`).
-export const TELEMETRY_ENDPOINT = 'https://telemetry-logs.kimi.com/v1/event';
 export const SERVER_EVENT_PREFIX = 'kfc_';
 export const USER_ID_PREFIX = 'kfc_device_id_';
 export const DISK_EVENT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -27,9 +21,7 @@ export const RETRY_BACKOFFS_MS = [1_000, 4_000, 16_000] as const;
 export interface AsyncTransportOptions {
   readonly homeDir: string;
   readonly deviceId: string;
-  /** Static endpoint, or a resolver invoked per flush so an in-process region
-      switch (login/logout) takes effect without rebuilding the transport. */
-  readonly endpoint?: string | (() => string);
+  readonly endpoint?: string | (() => string | undefined);
   readonly getAccessToken?: () => string | null | Promise<string | null>;
   readonly fetchImpl?: typeof fetch;
   readonly retryBackoffsMs?: readonly number[];
@@ -48,7 +40,7 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
 export class AsyncTransport {
   private readonly homeDir: string;
   private readonly deviceId: string;
-  private readonly endpoint: string | (() => string);
+  private readonly endpoint: string | (() => string | undefined) | undefined;
   private readonly getAccessToken: (() => string | null | Promise<string | null>) | null;
   private readonly fetchImpl: typeof fetch;
   private readonly retryBackoffsMs: readonly number[];
@@ -59,7 +51,7 @@ export class AsyncTransport {
   constructor(options: AsyncTransportOptions) {
     this.homeDir = options.homeDir;
     this.deviceId = options.deviceId;
-    this.endpoint = options.endpoint ?? TELEMETRY_ENDPOINT;
+    this.endpoint = options.endpoint;
     this.getAccessToken = options.getAccessToken ?? null;
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
     this.retryBackoffsMs = options.retryBackoffsMs ?? RETRY_BACKOFFS_MS;
@@ -68,18 +60,31 @@ export class AsyncTransport {
     this.now = options.now ?? Date.now;
   }
 
-  async send(events: readonly EnrichedTelemetryEvent[], signal?: AbortSignal): Promise<void> {
-    if (events.length === 0) return;
-    let savedToDisk = false;
-    const saveEventsToDisk = (): void => {
-      if (savedToDisk) return;
-      this.saveToDisk(events);
-      savedToDisk = true;
-    };
-    if (signal?.aborted === true) {
-      saveEventsToDisk();
-      throw abortError();
+  private resolvedEndpoint(): string | undefined {
+    const value = typeof this.endpoint === 'function' ? this.endpoint() : this.endpoint;
+    const trimmed = value?.trim();
+    return trimmed === undefined || trimmed.length === 0 ? undefined : trimmed;
+  }
+
+  async send(events: readonly EnrichedTelemetryEvent[], options: TelemetrySendOptions = {}): Promise<void> {
+    const groups = groupByUserId(events, this.deviceId);
+    for (const [index, group] of groups.entries()) {
+      try {
+        await this.sendGroup(group, options);
+      } catch (error) {
+        if (isSendAborted(error, options.signal)) this.saveToDisk(groups.slice(index).flat());
+        throw error;
+      }
     }
+  }
+
+  private async sendGroup(
+    events: readonly EnrichedTelemetryEvent[],
+    { signal, retry = true }: TelemetrySendOptions,
+  ): Promise<void> {
+    if (events.length === 0) return;
+    const endpoint = this.resolvedEndpoint();
+    if (endpoint === undefined) return;
 
     let payload: TelemetryPayload;
     try {
@@ -87,48 +92,43 @@ export class AsyncTransport {
     } catch {
       return;
     }
+    if (signal?.aborted === true) throw abortError();
 
     try {
       for (let attempt = 0; attempt <= this.retryBackoffsMs.length; attempt++) {
         try {
-          await this.sendHttp(payload, signal);
+          await this.sendHttp(payload, signal, endpoint);
           return;
         } catch (error) {
-          if (isSignalAborted(signal) || isAbortError(error)) {
-            saveEventsToDisk();
-            throw error;
-          }
+          if (isSendAborted(error, signal)) throw error;
           if (!(error instanceof TransientTelemetryError)) {
             break;
           }
-          const backoff = this.retryBackoffsMs[attempt];
+          const backoff = retry ? this.retryBackoffsMs[attempt] : undefined;
           if (backoff === undefined) break;
           await this.sleepImpl(backoff, signal);
         }
       }
     } catch (error) {
-      if (isSignalAborted(signal) || isAbortError(error)) {
-        saveEventsToDisk();
-        throw error;
-      }
+      if (isSendAborted(error, signal)) throw error;
     }
 
-    saveEventsToDisk();
+    this.saveToDisk(events);
   }
 
   saveToDisk(events: readonly EnrichedTelemetryEvent[]): void {
-    if (events.length === 0) return;
-    const path = join(this.telemetryDir(), `failed_${randomBytes(6).toString('hex')}.jsonl`);
-    const text = events.map((event) => JSON.stringify(event)).join('\n') + '\n';
-    writeFileSync(path, text, { encoding: 'utf-8', mode: 0o600, flag: 'wx' });
-    try {
-      chmodSync(path, 0o600);
-    } catch {
-      // best effort on platforms that do not support chmod.
+    for (const group of groupByUserId(events, this.deviceId)) {
+      const path = join(this.telemetryDir(), `failed_${randomBytes(6).toString('hex')}.jsonl`);
+      const text = group.map((event) => JSON.stringify(event)).join('\n') + '\n';
+      writeFileSync(path, text, { encoding: 'utf-8', mode: 0o600, flag: 'wx' });
+      try {
+        chmodSync(path, 0o600);
+      } catch {}
     }
   }
 
   async retryDiskEvents(): Promise<void> {
+    const endpoint = this.resolvedEndpoint();
     let entries: string[];
     try {
       entries = readdirSync(this.telemetryDir());
@@ -151,23 +151,33 @@ export class AsyncTransport {
       }
 
       let events: EnrichedTelemetryEvent[];
-      let payload: TelemetryPayload;
       try {
         events = readJsonl(path);
+      } catch (error) {
+        if (error instanceof SyntaxError || error instanceof TypeError) {
+          try {
+            unlinkSync(path);
+          } catch {}
+        }
+        continue;
+      }
+
+      if (endpoint === undefined) continue;
+
+      let payload: TelemetryPayload;
+      try {
         payload = buildPayload(events, this.deviceId);
       } catch (error) {
         if (error instanceof SyntaxError || error instanceof TypeError) {
           try {
             unlinkSync(path);
-          } catch {
-            // best effort cleanup.
-          }
+          } catch {}
         }
         continue;
       }
 
       try {
-        await this.sendHttp(payload);
+        await this.sendHttp(payload, undefined, endpoint);
         unlinkSync(path);
       } catch (error) {
         if (error instanceof TransientTelemetryError) continue;
@@ -175,7 +185,11 @@ export class AsyncTransport {
     }
   }
 
-  private async sendHttp(payload: TelemetryPayload, signal?: AbortSignal): Promise<void> {
+  private async sendHttp(
+    payload: TelemetryPayload,
+    signal: AbortSignal | undefined,
+    endpoint: string,
+  ): Promise<void> {
     const token = this.getAccessToken === null ? null : await this.getAccessToken();
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -184,10 +198,10 @@ export class AsyncTransport {
       headers['Authorization'] = `Bearer ${token}`;
     }
 
-    const response = await this.post(payload, headers, signal);
+    const response = await this.post(payload, headers, signal, endpoint);
     if (response.status === 401 && headers['Authorization'] !== undefined) {
       delete headers['Authorization'];
-      const retry = await this.post(payload, headers, signal);
+      const retry = await this.post(payload, headers, signal, endpoint);
       handleStatus(retry.status);
       return;
     }
@@ -197,10 +211,10 @@ export class AsyncTransport {
   private async post(
     payload: TelemetryPayload,
     headers: Record<string, string>,
-    signal?: AbortSignal,
+    signal: AbortSignal | undefined,
+    endpoint: string,
   ): Promise<Response> {
     try {
-      const endpoint = typeof this.endpoint === 'function' ? this.endpoint() : this.endpoint;
       return await fetchWithTimeout(
         this.fetchImpl,
         endpoint,
@@ -223,9 +237,7 @@ export class AsyncTransport {
     mkdirSync(path, { recursive: true, mode: 0o700 });
     try {
       chmodSync(path, 0o700);
-    } catch {
-      // best effort on platforms that do not support chmod.
-    }
+    } catch {}
     return path;
   }
 }
@@ -238,13 +250,30 @@ export function buildUserId(deviceId: string): string {
   return USER_ID_PREFIX + deviceId;
 }
 
+export function groupByUserId(
+  events: readonly EnrichedTelemetryEvent[],
+  deviceId: string,
+): EnrichedTelemetryEvent[][] {
+  const groups = new Map<string, EnrichedTelemetryEvent[]>();
+  for (const event of events) {
+    const userId = event.user_id || buildUserId(deviceId);
+    const group = groups.get(userId);
+    if (group === undefined) groups.set(userId, [event]);
+    else group.push(event);
+  }
+  return [...groups.values()];
+}
+
 export function buildPayload(
   events: readonly EnrichedTelemetryEvent[],
   deviceId: string,
 ): TelemetryPayload {
   return {
-    user_id: buildUserId(deviceId),
-    events: events.map((event) => flattenEvent(applyServerPrefix(event))),
+    user_id: events.find((event) => event.user_id)?.user_id ?? buildUserId(deviceId),
+    events: events.map((event) => {
+      const { user_id: _userId, ...wireEvent } = applyServerPrefix(event);
+      return flattenEvent(wireEvent);
+    }),
   };
 }
 
@@ -351,6 +380,10 @@ function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
 
 function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === 'AbortError';
+}
+
+export function isSendAborted(error: unknown, signal?: AbortSignal): boolean {
+  return isSignalAborted(signal) || isAbortError(error);
 }
 
 function isSignalAborted(signal?: AbortSignal): boolean {

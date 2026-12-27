@@ -1,7 +1,8 @@
 import { z } from 'zod';
 
 import { createDecorator } from '#/_base/di/instantiation';
-import { type AgentTool } from '#/tool/toolContract';
+import { type NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
+import type { UpdateGoalPrepared } from './updateGoalTool';
 
 export const UpdateGoalToolInputSchema = z
   .object({
@@ -15,5 +16,5 @@ export const UpdateGoalToolInputSchema = z
 
 export type UpdateGoalToolInput = z.infer<typeof UpdateGoalToolInputSchema>;
 
-export interface IUpdateGoalTool extends AgentTool<UpdateGoalToolInput> { readonly _serviceBrand: undefined }
+export interface IUpdateGoalTool extends NativeAgentTool<UpdateGoalToolInput, UpdateGoalPrepared> { readonly _serviceBrand: undefined }
 export const IUpdateGoalTool = createDecorator<IUpdateGoalTool>('updateGoalTool');

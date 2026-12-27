@@ -1,4 +1,10 @@
-import { IConfigService, type Scope } from '@moonshot-ai/agent-core-v2';
+import { IConfigRegistry, IConfigService, ITelemetryService, type Scope } from '@moonshot-ai/agent-core-v2';
+import { applySectionToToml } from '@moonshot-ai/agent-core-v2/app/config/toml';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
+import { PROVIDER_REGISTRIES_SECTION } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/configSection';
+import { IKosongConfigService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/kosongConfig';
+import { secondaryModelConfigSavedProperties } from '@moonshot-ai/agent-core-v2/features/subagent/session/secondaryModelTelemetry';
+import { declaredProviderCredential } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/provider-credential';
 
 import { errEnvelope, okEnvelope } from '../envelope';
 import { requestLog } from '../lib/requestLog';
@@ -29,6 +35,7 @@ interface ConfigRouteHost {
 }
 
 export function registerConfigRoutes(app: ConfigRouteHost, core: Scope): void {
+  const registry = core.accessor.get(IConfigRegistry);
   const getRoute = defineRoute(
     {
       method: 'GET',
@@ -40,7 +47,7 @@ export function registerConfigRoutes(app: ConfigRouteHost, core: Scope): void {
     async (req, reply) => {
       const config = core.accessor.get(IConfigService);
       await config.ready;
-      reply.send(okEnvelope(toConfigResponse(config.getAll()), req.id));
+      reply.send(okEnvelope(toConfigResponse(config.getAll(), registry, config.diagnostics()), req.id));
     },
   );
   app.get(getRoute.path, getRoute.options, getRoute.handler as Parameters<ConfigRouteHost['get']>[2]);
@@ -54,7 +61,7 @@ export function registerConfigRoutes(app: ConfigRouteHost, core: Scope): void {
       errors: {
         [ErrorCode.VALIDATION_FAILED]: {},
       },
-      description: 'Update the global Kimi configuration (merge semantics)',
+      description: 'Update the global Kimi configuration (merge semantics; null deletes a secondary_model key or pool entry)',
       tags: ['config'],
     },
     async (req, reply) => {
@@ -67,9 +74,28 @@ export function registerConfigRoutes(app: ConfigRouteHost, core: Scope): void {
         }
         delete camelPatch['yolo'];
         for (const domain of Object.keys(camelPatch)) {
-          await config.set(domain, camelPatch[domain]);
+          if (domain !== 'secondaryModel') {
+            await config.set(domain, camelPatch[domain]);
+            continue;
+          }
+          await core.accessor.get(IKosongConfigService).ready;
+          const catalog = core.accessor.get(IProviderCatalogService);
+          const telemetry = core.accessor.get(ITelemetryService);
+          try {
+            await config.set(domain, camelPatch[domain]);
+          } catch (error) {
+            telemetry.track2(
+              'secondary_model_config_saved',
+              secondaryModelConfigSavedProperties(config, catalog, 'error', error),
+            );
+            throw error;
+          }
+          telemetry.track2(
+            'secondary_model_config_saved',
+            secondaryModelConfigSavedProperties(config, catalog, 'ok'),
+          );
         }
-        const response = toConfigResponse(config.getAll());
+        const response = toConfigResponse(config.getAll(), registry, config.diagnostics());
         const changedFields = Object.keys(req.body as Record<string, unknown>);
         requestLog(req)?.info({ changedFields }, 'config updated');
         reply.send(okEnvelope(response, req.id));
@@ -83,17 +109,29 @@ export function registerConfigRoutes(app: ConfigRouteHost, core: Scope): void {
   app.post(setRoute.path, setRoute.options, setRoute.handler as Parameters<ConfigRouteHost['post']>[2]);
 }
 
-export function toConfigResponse(resolved: Record<string, unknown>): ConfigResponse {
+export function toConfigResponse(
+  resolved: Record<string, unknown>,
+  registry: IConfigRegistry,
+  diagnostics: readonly { domain?: string; message: string }[] = [],
+): ConfigResponse {
   const wire: Record<string, unknown> = {};
+  const registries = resolved[PROVIDER_REGISTRIES_SECTION];
   for (const [domain, value] of Object.entries(resolved)) {
+    if (domain === PROVIDER_REGISTRIES_SECTION) continue;
+    let output = value;
+    if (domain === 'hosts') {
+      const section: Record<string, unknown> = {};
+      applySectionToToml(section, domain, value, registry);
+      output = section['hosts'];
+    }
     wire[camelToSnake(domain)] =
       domain === 'providers'
-        ? toProviderResponses(value)
+        ? toProviderResponses(value, registries)
         : domain === 'models'
           ? toModelResponses(value)
           : domain === 'services'
             ? toServiceResponses(value)
-            : value;
+            : output;
   }
   const defaultPermissionMode = resolved['defaultPermissionMode'];
   if (typeof defaultPermissionMode === 'string') {
@@ -101,6 +139,13 @@ export function toConfigResponse(resolved: Record<string, unknown>): ConfigRespo
   }
   if (wire['providers'] === undefined) {
     wire['providers'] = {};
+  }
+  if (diagnostics.length > 0) {
+    wire['warnings'] = diagnostics.map((diagnostic) =>
+      diagnostic.domain === undefined
+        ? { message: diagnostic.message }
+        : { domain: diagnostic.domain, message: diagnostic.message },
+    );
   }
   return wire as ConfigResponse;
 }
@@ -112,22 +157,45 @@ interface ProviderLike {
   readonly apiKey?: unknown;
   readonly apiKeyEnv?: unknown;
   readonly oauth?: unknown;
+  readonly registry?: unknown;
 }
 
-function toProviderResponses(value: unknown): Record<string, ProviderResponse> {
+function toProviderResponses(
+  value: unknown,
+  registries: unknown,
+): Record<string, ProviderResponse> {
   const result: Record<string, ProviderResponse> = {};
   if (!isPlainObject(value)) return result;
   for (const [id, raw] of Object.entries(value)) {
     const provider = raw as ProviderLike;
+    const registryId = nonEmpty(provider.registry);
+    const registry =
+      registryId !== undefined && isPlainObject(registries) && isPlainObject(registries[registryId])
+        ? registries[registryId]
+        : undefined;
     result[id] = {
       type: typeof provider.type === 'string' ? provider.type : '',
       base_url: nonEmpty(provider.baseUrl),
       default_model: nonEmpty(provider.defaultModel),
-      api_key_env: nonEmpty(provider.apiKeyEnv),
-      has_api_key: hasProviderCredential(provider),
+      api_key_env: nonEmpty(registryId === undefined ? provider.apiKeyEnv : registry?.['apiKeyEnv']),
+      has_api_key:
+        registryId === undefined
+          ? hasProviderCredential(provider)
+          : hasRegistryCredential(id, provider, registry),
     };
   }
   return result;
+}
+
+function hasRegistryCredential(
+  id: string,
+  provider: ProviderLike,
+  registry: Record<string, unknown> | undefined,
+): boolean {
+  const declared = declaredProviderCredential(provider, id, registry);
+  if (declared.kind === 'inline') return true;
+  if (declared.kind === 'env') return nonEmpty(process.env[declared.apiKeyEnv]) !== undefined;
+  return false;
 }
 
 function hasProviderCredential(provider: ProviderLike): boolean {
@@ -193,18 +261,41 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-const MAP_VALUED_CONFIG_KEYS = new Set(['providers', 'models', 'experimental', 'raw']);
+const MAP_VALUED_CONFIG_KEYS = new Set(['providers', 'models']);
+const VERBATIM_SUBTREE_CONFIG_KEYS = new Set(['experimental', 'raw']);
 
-function convertKeysSnakeToCamel(obj: unknown, preserveKeys = false): unknown {
+function convertKeysSnakeToCamel(
+  obj: unknown,
+  mode: 'camel' | 'map-keys' | 'verbatim' = 'camel',
+): unknown {
+  if (mode === 'verbatim') {
+    if (Array.isArray(obj)) {
+      return obj.map((item) => convertKeysSnakeToCamel(item, 'verbatim'));
+    }
+    if (isPlainObject(obj)) {
+      const result: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(obj)) {
+        result[key] = convertKeysSnakeToCamel(value, 'verbatim');
+      }
+      return result;
+    }
+    return obj;
+  }
   if (Array.isArray(obj)) {
-    return obj.map((item) => convertKeysSnakeToCamel(item));
+    return obj.map((item) => convertKeysSnakeToCamel(item, 'camel'));
   }
   if (isPlainObject(obj)) {
     const result: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(obj)) {
-      result[preserveKeys ? key : snakeToCamel(key)] = convertKeysSnakeToCamel(
+      const nextMode =
+        mode === 'camel' && VERBATIM_SUBTREE_CONFIG_KEYS.has(key)
+          ? 'verbatim'
+          : mode === 'camel' && MAP_VALUED_CONFIG_KEYS.has(key)
+            ? 'map-keys'
+            : 'camel';
+      result[mode === 'map-keys' ? key : snakeToCamel(key)] = convertKeysSnakeToCamel(
         value,
-        !preserveKeys && MAP_VALUED_CONFIG_KEYS.has(key),
+        nextMode,
       );
     }
     return result;

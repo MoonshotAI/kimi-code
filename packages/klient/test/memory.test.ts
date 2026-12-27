@@ -1,23 +1,37 @@
-import { rm } from 'node:fs/promises';
-
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  ensureMainAgent,
+  getLiveSessionById,
+  IAgentLifecycleService,
+  IEventBus,
+  IProjectService,
+} from '@moonshot-ai/agent-core-v2';
+import { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
+import { TurnPrompt } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
+import { IConfigService } from '@moonshot-ai/agent-core-v2/app/config/config';
+import { ISessionEventBus } from '@moonshot-ai/agent-core-v2/app/event/eventBus';
+import { removeDirectory, startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures';
 
 import { defineKlientConformance } from './helpers/conformance.js';
 import { createKlient } from '../src/transports/memory/index.js';
-import { createMemoryDispatcher } from '../src/transports/memory/dispatcher.js';
+import { createMemoryDispatcher, wireClone } from '../src/transports/memory/dispatcher.js';
 import { RPCError } from '../src/core/errors.js';
 import { makeEngine } from './helpers/engine.js';
 
 defineKlientConformance('memory', async () => {
   const { homeDir, app } = await makeEngine();
   const klient = createKlient({ scope: app });
+  const dispatcher = createMemoryDispatcher(app);
   return {
     klient,
     app,
+    call: dispatcher.call,
+    stream: dispatcher.stream,
+    listen: dispatcher.listen,
     cleanup: async () => {
       await klient.close();
       app.dispose();
-      await rm(homeDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
+      await removeDirectory(homeDir);
     },
   };
 });
@@ -34,8 +48,12 @@ describe('memory dispatcher specifics', () => {
       name: 'RPCError',
       code: 40001,
     });
+    await expect(dispatcher.call({}, 'modelService', 'listModels', [])).rejects.toMatchObject({
+      name: 'RPCError',
+      code: 40001,
+    });
     app.dispose();
-    await rm(homeDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
+    await removeDirectory(homeDir);
   });
 
   it('reads non-function members as properties', async () => {
@@ -45,7 +63,7 @@ describe('memory dispatcher specifics', () => {
       process.platform,
     );
     app.dispose();
-    await rm(homeDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
+    await removeDirectory(homeDir);
   });
 
   it('rejects session/agent scopes for now', async () => {
@@ -55,19 +73,121 @@ describe('memory dispatcher specifics', () => {
       dispatcher.call({ sessionId: 's1' }, 'sessionIndex', 'list', [{}]),
     ).rejects.toBeInstanceOf(RPCError);
     app.dispose();
-    await rm(homeDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
+    await removeDirectory(homeDir);
   });
 
-  it('delivers wire-cloned payloads (no live object identity)', async () => {
+  it('hands over what a JSON round trip would give', () => {
+    const value = {
+      text: 'caf\u00e9 \ud83d\ude00 \ud800',
+      numbers: [1.5, -0, Number.NaN, Number.POSITIVE_INFINITY],
+      dropped: undefined,
+      method: () => 1,
+      gaps: [undefined, null, () => 1],
+      date: new Date(0),
+      keyed: { toJSON: (key: string) => `at ${key}` },
+      hidden: { toJSON: () => undefined },
+      bytes: new Uint8Array([1, 2]),
+      buffer: Buffer.from('ok'),
+      map: new Map([['a', 1]]),
+      error: Object.assign(new Error('no'), { code: 'x' }),
+      args: JSON.parse('{"__proto__":{"admin":true},"constructor":1}') as unknown,
+      bare: Object.assign(Object.create(null) as object, { a: 1 }),
+      instance: new (class { readonly own = 1; get inherited() { return 2; } })(),
+    };
+
+    const cloned = wireClone(value);
+
+    expect(cloned).toStrictEqual(JSON.parse(JSON.stringify(value)));
+    expect(Object.is(cloned.numbers[1], 0)).toBe(true);
+    expect(wireClone(undefined)).toBeUndefined();
+    expect(() => wireClone({ id: 1n })).toThrow(TypeError);
+  });
+
+  it('hands over a history too long for one string', () => {
+    const image = 'A'.repeat(64 * 1024 * 1024);
+    const history = Array.from({ length: 9 }, (_, index) => ({ id: index, content: [{ type: 'image_url', imageUrl: { url: image } }] }));
+
+    const cloned = wireClone(history);
+    cloned[0]!.content.length = 0;
+
+    expect(cloned.map((message) => message.id)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(cloned[8]!.content[0]!.imageUrl.url).toHaveLength(image.length);
+    expect(history[0]!.content).toHaveLength(1);
+  });
+
+  it('delivers wire-cloned payloads including observable turn prompts', async () => {
     const { homeDir, app } = await makeEngine();
+    const klient = createKlient({ scope: app, validate: false });
+    try {
+      const list = await klient.global.workspaces.list();
+      (list as unknown[]).push({ id: 'polluted' });
+      const again = await klient.global.workspaces.list();
+      expect(again.some((w) => w.id === 'polluted')).toBe(false);
+
+      const created = await klient.global.sessions.create({ workDir: process.cwd() });
+      const session = getLiveSessionById(app.accessor, created.id);
+      if (session === undefined) throw new Error('expected live session');
+      await ensureMainAgent(session);
+      const main = session.accessor.get(IAgentLifecycleService).handleOf('main');
+      if (main === undefined) throw new Error('expected main agent');
+      const seen: unknown[] = [];
+      const direct: unknown[] = [];
+      session.accessor.get(ISessionEventBus).subscribe((event) => direct.push(event));
+      createMemoryDispatcher(app).listen(
+        { sessionId: created.id, agentId: 'main' },
+        { kind: 'stream', name: 'events' },
+        (event) => seen.push(event),
+      );
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      main.accessor.get(IEventBus).publish(new TurnPrompt({
+        agentId: 'main',
+        turnId: 1,
+        input: [{ type: 'text', text: '<notification>internal only</notification>' }],
+        origin: { kind: 'task', taskId: 'task_1', status: 'completed', notificationId: 'task:task_1:completed' },
+      }));
+      await vi.waitFor(() => {
+        expect(direct).toHaveLength(1);
+      }, { timeout: 1000 });
+      expect(seen).toHaveLength(1);
+      expect(seen[0]).toMatchObject({
+        type: 'turn.prompt',
+        turnId: 1,
+        input: [{ type: 'text', text: '<notification>internal only</notification>' }],
+      });
+    } finally {
+      await klient.close();
+      app.dispose();
+      await removeDirectory(homeDir);
+    }
+  });
+
+  it('round-trips clientKind and visibility across workspaces, sessions, and session metadata', async () => {
+    const { homeDir, app } = await makeEngine('klient-test-surface-', 'vscode');
     const klient = createKlient({ scope: app });
-    const list = await klient.global.workspaces.list();
-    // Mutating the result must not affect what a second call returns.
-    (list as unknown[]).push({ id: 'polluted' });
-    const again = await klient.global.workspaces.list();
-    expect(again.some((w) => w.id === 'polluted')).toBe(false);
-    app.dispose();
-    await rm(homeDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
+    try {
+      const created = await klient.global.sessions.create({ workDir: homeDir });
+      const expected = { clientKind: 'vscode', visibility: ['vscode'] };
+      expect(created).toMatchObject(expected);
+
+      const summary = await klient.global.sessions.get(created.id);
+      expect(summary).toMatchObject(expected);
+
+      await klient.session(created.id).update({ title: 'renamed' });
+      expect(await klient.session(created.id).get()).toMatchObject({ title: 'renamed', ...expected });
+
+      const workspace = await klient.global.workspaces.get(summary!.projectId);
+      expect(workspace).toMatchObject(expected);
+
+      await app.accessor.get(IProjectService).addVisibleClients(workspace!.id, ['desktop']);
+      expect(await klient.global.workspaces.get(workspace!.id)).toMatchObject({
+        clientKind: 'vscode',
+        visibility: ['vscode', 'desktop'],
+      });
+    } finally {
+      await klient.close();
+      app.dispose();
+      await removeDirectory(homeDir);
+    }
   });
 
   it('does not respond to interactions owned by another session', async () => {
@@ -114,7 +234,89 @@ describe('memory dispatcher specifics', () => {
     } finally {
       await klient.close();
       app.dispose();
-      await rm(homeDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
+      await removeDirectory(homeDir);
+    }
+  });
+
+  it('waits for MCP startup instead of rejecting a rejectIfBusy first prompt as busy', async () => {
+    const { homeDir, app } = await makeEngine();
+    await app.accessor.get(IConfigService).set('mcp', { startupWaitMs: 30_000 });
+    let releaseMcp!: () => void;
+    const mcpGate = new Promise<void>((resolve) => { releaseMcp = resolve; });
+    let markInitSeen!: () => void;
+    const initSeen = new Promise<void>((resolve) => { markInitSeen = resolve; });
+    const mcp = await startFakeMcpHttpServer({
+      name: 'slow',
+      tools: [{ name: 'echo', description: 'Echo', inputSchema: { properties: {} }, reply: 'ok' }],
+      intercept: async (request) => {
+        if (!request.rpcMethods.includes('initialize')) return undefined;
+        markInitSeen();
+        await mcpGate;
+        return undefined;
+      },
+    });
+    const klient = createKlient({ scope: app, validate: false });
+    let sessionId: string | undefined;
+    let releaseTurn: (() => void) | undefined;
+    let hold: { dispose(): void } | undefined;
+    try {
+      const created = await klient.global.sessions.create({
+        workDir: homeDir,
+        mcpServers: { slow: { transport: 'http', url: mcp.url } },
+      });
+      sessionId = created.id;
+      const session = getLiveSessionById(app.accessor, created.id);
+      if (session === undefined) throw new Error('expected live session');
+      await ensureMainAgent(session);
+      await initSeen;
+
+      const main = session.accessor.get(IAgentLifecycleService).handleOf('main');
+      if (main === undefined) throw new Error('expected main agent');
+      const loop = main.accessor.get(IAgentLoopService);
+      expect(loop.canDispatchImmediately()).toBe(false);
+      const turnGate = new Promise<void>((resolve) => { releaseTurn = resolve; });
+      hold = loop.addLoopHook({
+        id: 'hold-mcp-startup-first-prompt',
+        point: 'turn.starting',
+        hook: () => turnGate,
+      });
+      const readySpy = vi.spyOn(loop, 'ready');
+      const submitSpy = vi.spyOn(loop, 'submit');
+      readySpy.mockClear();
+
+      let early: { readonly status: 'resolved'; readonly value: unknown } | { readonly status: 'rejected'; readonly error: unknown } | undefined;
+      const promptPromise = klient.session(created.id).agent('main').prompt({
+        input: [{ type: 'text', text: 'first prompt during MCP startup' }],
+        promptId: 'p-first',
+        rejectIfBusy: true,
+      });
+      void promptPromise.then(
+        (value) => { early = { status: 'resolved', value }; },
+        (error: unknown) => { early = { status: 'rejected', error }; },
+      );
+      await vi.waitFor(() => {
+        expect(readySpy.mock.calls.length > 0 || early !== undefined).toBe(true);
+      });
+      expect(early).toBeUndefined();
+      expect(submitSpy).not.toHaveBeenCalled();
+
+      releaseMcp();
+      await expect(promptPromise).resolves.toEqual({
+        prompt_id: 'p-first',
+        submitted: true,
+        accepted_as: 'turn',
+      });
+      expect(submitSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      hold?.dispose();
+      releaseTurn?.();
+      vi.restoreAllMocks();
+      releaseMcp();
+      if (sessionId !== undefined) await klient.session(sessionId).close();
+      await mcp.close();
+      await klient.close();
+      app.dispose();
+      await removeDirectory(homeDir);
     }
   });
 });

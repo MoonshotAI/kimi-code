@@ -3,7 +3,7 @@ import type { IDisposable } from '#/_base/di/lifecycle';
 
 import type {
   TelemetryContextPatch,
-  TelemetryPrimitive,
+  TelemetryIdentity,
   TelemetryProperties,
 } from './context';
 import type {
@@ -12,7 +12,12 @@ import type {
   TelemetryEventPayload,
 } from './events';
 
-export type { TelemetryContextPatch, TelemetryPrimitive, TelemetryProperties } from './context';
+export type {
+  TelemetryContextPatch,
+  TelemetryIdentity,
+  TelemetryPrimitive,
+  TelemetryProperties,
+} from './context';
 
 export interface TelemetryAppenderRecord {
   readonly event: string;
@@ -22,6 +27,7 @@ export interface TelemetryAppenderRecord {
 
 export interface ITelemetryAppender {
   track(record: TelemetryAppenderRecord): void;
+  setIdentity?(identity: TelemetryIdentity | null): void;
   flush?(): Promise<void> | void;
   shutdown?(): Promise<void> | void;
 }
@@ -29,6 +35,7 @@ export interface ITelemetryAppender {
 export interface ITelemetryService {
   readonly _serviceBrand: undefined;
 
+  track(event: string, properties?: TelemetryProperties): void;
   track2<K extends TelemetryEventName, E extends TelemetryEventPayload<K> = never>(
     event: K,
     properties?: StrictPropertyCheck<TelemetryEventPayload<K>, E>,
@@ -36,6 +43,7 @@ export interface ITelemetryService {
   withContext(patch: TelemetryContextPatch): ITelemetryService;
   setContext(patch: TelemetryContextPatch): void;
   getContext(): Readonly<TelemetryContextPatch>;
+  setIdentity?(identity: TelemetryIdentity | null): void;
   addAppender(appender: ITelemetryAppender): IDisposable;
   removeAppender(appender: ITelemetryAppender): void;
   setEnabled(enabled: boolean): void;
@@ -53,10 +61,12 @@ const EMPTY_CONTEXT: Readonly<TelemetryContextPatch> = Object.freeze({});
 
 export const noopTelemetryService: ITelemetryService = {
   _serviceBrand: undefined,
+  track: () => {},
   track2: () => {},
   withContext: () => noopTelemetryService,
   setContext: () => {},
   getContext: () => EMPTY_CONTEXT,
+  setIdentity: () => {},
   addAppender: () => ({ dispose: () => {} }),
   removeAppender: () => {},
   setEnabled: () => {},

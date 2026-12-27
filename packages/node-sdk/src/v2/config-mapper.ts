@@ -22,6 +22,7 @@ import type { ConfigDiagnostics, KimiConfig } from '#/types';
  */
 const KIMI_CONFIG_DOMAINS = [
   'providers',
+  'providerRegistries',
   'defaultProvider',
   'defaultModel',
   'models',
@@ -30,6 +31,7 @@ const KIMI_CONFIG_DOMAINS = [
   'yolo',
   'defaultPermissionMode',
   'defaultPlanMode',
+  'autoSessionTitle',
   'permission',
   'hooks',
   'services',
@@ -39,11 +41,15 @@ const KIMI_CONFIG_DOMAINS = [
   'background',
   'subagent',
   'secondaryModel',
+  'autoReview',
   'mcp',
   'image',
   'modelCatalog',
   'experimental',
+  'environments',
   'telemetry',
+  'disableFeedbackSurvey',
+  'updateChannel',
 ] as const;
 
 /**
@@ -86,6 +92,7 @@ export function diagnosticsToConfigDiagnostics(
 /** The writes needed to reproduce v1 `removeKimiProvider` semantics. */
 export interface ProviderRemovalPlan {
   readonly providers: Record<string, unknown>;
+  readonly providerRegistries?: Record<string, unknown>;
   readonly models: Record<string, unknown>;
   readonly clearDefaultModel: boolean;
   readonly clearDefaultProvider: boolean;
@@ -94,7 +101,9 @@ export interface ProviderRemovalPlan {
 /**
  * Compute the v1 cascade for removing a provider: drop the provider entry,
  * drop every model whose `provider` points at it, and clear the default
- * pointers when they dangle. The v2 engine's own `providerService.delete`
+ * pointers when they dangle. Removing a provider of a provider registry
+ * records it in the registry's `exclude` list, and removing the last one
+ * drops the registry, so a refresh cannot bring either back. The v2 engine's own `providerService.delete`
  * only clears the default-provider pointer, so the SDK replays the full v1
  * cascade through the config facade. Inputs are the USER-layer values
  * (`inspect().userValue`), matching v1's disk-config write base.
@@ -106,13 +115,42 @@ export interface ProviderRemovalPlan {
  */
 export function planProviderRemoval(input: {
   readonly providers: Record<string, unknown> | undefined;
+  readonly providerRegistries?: Record<string, unknown> | undefined;
   readonly models: Record<string, Record<string, unknown>> | undefined;
   readonly defaultModel: string | undefined;
   readonly defaultProvider: string | undefined;
   readonly providerId: string;
 }): ProviderRemovalPlan {
   const providers = { ...input.providers };
+  const removed = providers[input.providerId];
   delete providers[input.providerId];
+  const registryId =
+    typeof removed === 'object' && removed !== null
+      ? (removed as Record<string, unknown>)['registry']
+      : undefined;
+  const orphanedRegistry =
+    typeof registryId === 'string' &&
+    !Object.values(providers).some(
+      (provider) =>
+        typeof provider === 'object' &&
+        provider !== null &&
+        (provider as Record<string, unknown>)['registry'] === registryId,
+    );
+  let providerRegistries: Record<string, unknown> | undefined;
+  const registry = typeof registryId === 'string' ? input.providerRegistries?.[registryId] : undefined;
+  if (typeof registryId === 'string' && typeof registry === 'object' && registry !== null) {
+    providerRegistries = { ...input.providerRegistries };
+    if (orphanedRegistry) {
+      delete providerRegistries[registryId];
+    } else {
+      const exclude = (registry as { exclude?: unknown }).exclude;
+      const excluded = Array.isArray(exclude) ? exclude.filter((id) => typeof id === 'string') : [];
+      providerRegistries[registryId] = {
+        ...registry,
+        exclude: excluded.includes(input.providerId) ? excluded : [...excluded, input.providerId],
+      };
+    }
+  }
 
   const models: Record<string, unknown> = {};
   let removedDefault = false;
@@ -126,33 +164,9 @@ export function planProviderRemoval(input: {
 
   return {
     providers,
+    ...(providerRegistries === undefined ? {} : { providerRegistries }),
     models,
     clearDefaultModel: removedDefault,
     clearDefaultProvider: input.defaultProvider === input.providerId,
-  };
-}
-
-/**
- * Apply the v1 remove-provider cascade to a whole `KimiConfig` in memory (no
- * persistence): drop the provider entry, every model pointing at it, and the
- * default pointers when they dangle. Hosts that stage a removal and fold it
- * into a later atomic write (instead of persisting it immediately) build on
- * this — the same role the v2 engine's `shapeWithoutProvider` plays for its
- * own refresh path.
- */
-export function removeProviderFromConfig(config: KimiConfig, providerId: string): KimiConfig {
-  const plan = planProviderRemoval({
-    providers: config.providers as Record<string, unknown> | undefined,
-    models: config.models as Record<string, Record<string, unknown>> | undefined,
-    defaultModel: config.defaultModel,
-    defaultProvider: config.defaultProvider,
-    providerId,
-  });
-  return {
-    ...config,
-    providers: plan.providers as KimiConfig['providers'],
-    models: plan.models as KimiConfig['models'],
-    defaultModel: plan.clearDefaultModel ? undefined : config.defaultModel,
-    defaultProvider: plan.clearDefaultProvider ? undefined : config.defaultProvider,
   };
 }

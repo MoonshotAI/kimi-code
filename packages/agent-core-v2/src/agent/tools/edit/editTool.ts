@@ -1,25 +1,30 @@
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
 import {
-  resolvePathAccessPath,
-  type WorkspaceConfig,
-} from '#/tool/path-access';
+  failedToolReturn,
+  textToolReturn,
+  type AgentToolResultFields,
+} from '#/agent/toolExecutor/toolPrepared';
+import {
+  FILE_MUTATION_NOTE,
+  prepareFileMutation,
+  runFileMutation,
+  type FileMutationPrepared,
+} from '#/agent/tools/fileMutation';
 import { toInputJsonSchema } from '#/tool/input-schema';
-import { literalRulePattern, matchesPathRuleSubject } from '#/tool/rule-match';
 import { IFileEditService } from '#/app/edit/fileEdit';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
-import type { Runtime } from '#/runtime/runtime';
-import { RuntimeWorkspaceView } from '#/runtime/runtimeWorkspaceView';
-import { IAgentRuntimeService, inspectAgentRuntime } from '#/agent/runtimeBinding/agentRuntime';
+import { IAgentPlanService } from '#/features/plan/plan';
+import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
-import {
-  ToolAccesses,
-  type ExecutableToolResult,
-  type ToolExecution,
-} from '#/tool/toolContract';
-import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
+import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
+import { ToolAccesses } from '#/tool/toolContract';
 
 import { EditInputSchema, IEditTool, type EditInput } from './edit';
 import editDescriptionTemplate from './edit.md?raw';
+
+export type EditPrepared = FileMutationPrepared;
 
 export class EditTool implements IEditTool {
   declare readonly _serviceBrand: undefined;
@@ -29,72 +34,58 @@ export class EditTool implements IEditTool {
 
   constructor(
     @IFileEditService private readonly editor: IFileEditService,
-    @IAgentRuntimeService private readonly runtime: IAgentRuntimeService,
+    @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
     @ISessionWorkspaceContext private readonly workspaceCtx: ISessionWorkspaceContext,
     @ISessionSkillCatalog private readonly skillCatalog?: ISessionSkillCatalog,
+    @IAgentPlanService private readonly planService?: IAgentPlanService,
+    @IAgentPermissionRulesService private readonly permissionRules?: IAgentPermissionRulesService,
   ) {}
 
-  private workspaceConfig(runtime: Runtime): WorkspaceConfig {
-    const view = new RuntimeWorkspaceView(runtime, {
-      workDir: this.workspaceCtx.workDir,
-      additionalDirs: [
-        ...this.workspaceCtx.additionalDirs,
-        ...(this.skillCatalog?.catalog.getSkillRoots() ?? []),
-      ],
-    });
-    return { workspaceDir: view.workDir, additionalDirs: view.additionalDirs };
-  }
-
-  resolveExecution(args: EditInput): ToolExecution {
-    const inspected = inspectAgentRuntime(this.runtime);
-    const env = inspected.environment;
-    const workspace = this.workspaceConfig(inspected);
-    const path = resolvePathAccessPath(args.path, {
-      env,
-      workspace,
-      operation: 'write',
-    });
-    return {
-      accesses: ToolAccesses.readWriteFile(path),
-      description: `Editing ${args.path}`,
-      display: {
-        kind: 'file_io',
-        operation: 'edit',
-        path,
-        before: args.old_string,
-        after: args.new_string,
-      },
-      approvalRule: literalRulePattern(this.name, path),
-      matchesRule: (ruleArgs) =>
-        matchesPathRuleSubject(ruleArgs, path, {
-          cwd: workspace.workspaceDir,
-          pathClass: env.pathClass,
-          homeDir: env.homeDir,
+  async prepare({ args }: ToolPrepareContext<EditInput>): Promise<ToolPreparation<EditPrepared>> {
+    return prepareFileMutation(
+      this.name,
+      args.path,
+      {
+        accesses: (path) => ToolAccesses.readWriteFile(path),
+        description: `Editing ${args.path}`,
+        display: (path) => ({
+          kind: 'file_io',
+          operation: 'edit',
+          path,
+          before: args.old_string,
+          after: args.new_string,
         }),
-      execute: async () => {
-        const lease = this.runtime.acquire(['fs']);
-        try {
-          if (lease.runtime.identity.generation !== inspected.identity.generation) {
-            return { isError: true, output: 'Runtime changed before execution. Retry the tool call.' };
-          }
-          return await this.execution(args, path, lease.runtime.fs!);
-        } finally {
-          lease.dispose();
-        }
       },
-    };
+      this.environment,
+      this.workspaceCtx,
+      this.skillCatalog,
+      this.planService,
+      this.permissionRules,
+    );
   }
 
-  private async execution(
+  async execute(
+    ctx: ToolExecuteContext<EditInput, AgentToolContext, AgentToolFields, EditPrepared>,
+  ): Promise<ToolReturn> {
+    const { args, prepared } = ctx;
+    return runFileMutation(
+      prepared,
+      ctx.signal,
+      this.environment,
+      this.planService,
+      (fs) => this.editFile(ctx, args, prepared.path, fs),
+      (fs) => this.editFile(ctx, args, prepared.path, fs),
+    );
+  }
+
+  private async editFile(
+    ctx: { set(fields: Partial<AgentToolResultFields>): void },
     args: EditInput,
     safePath: string,
     fs: IHostFileSystem,
-  ): Promise<ExecutableToolResult> {
+  ): Promise<ToolReturn> {
     if (args.old_string === args.new_string) {
-      return {
-        isError: true,
-        output: 'No changes to make: old_string and new_string are exactly the same.',
-      };
+      return failedToolReturn('No changes to make: old_string and new_string are exactly the same.');
     }
 
     const result = await this.editor.edit({
@@ -105,15 +96,10 @@ export class EditTool implements IEditTool {
       replace_all: args.replace_all ?? false,
     }, fs);
     if (!result.ok) {
-      return { isError: true, output: result.error };
+      return failedToolReturn(result.error);
     }
     const word = result.count === 1 ? 'occurrence' : 'occurrences';
-    return { output: `Replaced ${String(result.count)} ${word} in ${args.path}` };
+    ctx.set({ note: FILE_MUTATION_NOTE });
+    return textToolReturn(`Replaced ${String(result.count)} ${word} in ${args.path}`);
   }
 }
-
-registerAgentToolService(IEditTool, EditTool, {
-  name: 'Edit',
-  domain: 'edit',
-  requiredRuntimeCapabilities: ['fs'],
-});

@@ -1,35 +1,63 @@
-/**
- * Renders a tool call entry in the transcript.
- * Supports expand/collapse via Ctrl+O.
- */
-
 import { isAbsolute, relative, sep } from 'node:path';
 
-import { Container, Spacer, Text, truncateToWidth, visibleWidth } from '@moonshot-ai/pi-tui';
-import type { Component, TUI } from '@moonshot-ai/pi-tui';
-import { Markdown } from '#/tui/components/markdown/markdown';
+import chalk from 'chalk';
+
+import {
+  Container,
+  Spacer,
+  stripTerminalSequences,
+  Text,
+  truncateToWidth,
+  visibleWidth,
+  wrapTextWithAnsi,
+} from '@moonshot-ai/pi-tui';
+import type { Component, MarkdownTheme, TUI } from '@moonshot-ai/pi-tui';
+import {
+  Box,
+  DOM_ELEMENT,
+  Span,
+  spansFromAnsi,
+  TextBlock,
+  themeColor,
+  type DomComponent,
+} from '@moonshot-ai/pi-tui/dom';
+import { DECORATION } from '#/tui/components/dialogs/dialog-elements';
+import { Markdown, type KimiMarkdownOptions } from '#/tui/components/markdown/markdown';
 import { highlightLines, langFromPath } from '#/tui/components/media/code-highlight';
 import { renderDiffLinesClustered } from '#/tui/components/media/diff-preview';
 import {
   BRAILLE_SPINNER_FRAMES,
   BRAILLE_SPINNER_INTERVAL_MS,
   COMMAND_PREVIEW_LINES,
+  DETACH_HINT_TEXT,
+  FOREGROUND_BASH_HINT_DELAY_MS,
+  MESSAGE_INDENT,
   OUTCOME_MAX_LINES,
   RESULT_PREVIEW_LINES,
+  SUBAGENT_PREVIEW_TEXT_MAX_CHARS,
   THINKING_PREVIEW_LINES,
 } from '#/tui/constant/rendering';
 import {
   STREAMING_ARGS_FIELD_RE,
   STREAMING_ARGS_PREVIEW_MAX_CHARS,
 } from '#/tui/constant/streaming';
-import { FAILURE_MARK, STATUS_BULLET, SUCCESS_MARK } from '#/tui/constant/symbols';
+import {
+  FAILURE_MARK,
+  NOTIFY_USER_MARK,
+  NOTIFY_USER_MARK_FOREGROUND,
+  STATUS_BULLET,
+  SUCCESS_MARK,
+} from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
 import { createMarkdownTheme } from '#/tui/theme/pi-tui-theme';
-import type { ToolCallBlockData, ToolResultBlockData } from '#/tui/types';
+import type { PointerLook } from '#/tui/theme/theme';
+import type { Elapsed, ToolCallBlockData, ToolResultBlockData } from '#/tui/types';
 import type { TokenUsage } from '@moonshot-ai/kimi-code-sdk';
 import { appendStreamingArgsPreview } from '#/tui/utils/event-payload';
+import { isDetachableForegroundToolCall } from '#/tui/utils/foreground-task';
 import { createMarkdownOptions } from '#/tui/utils/markdown-options';
 import { notifyResultState } from '#/tui/utils/notify-result';
+import { hasDetailLayoutWidth, hasLayoutWidth } from '#/tui/utils/component-capabilities';
 import { isExperimentalFlagEnabled } from '#/tui/commands/experimental-flags';
 import { decodeMcpToolName } from '#/tui/utils/mcp-tool-name';
 import { isRenderCacheEnabled } from '#/tui/utils/render-cache';
@@ -37,23 +65,50 @@ import { formatTokenCount } from '#/utils/usage/usage-format';
 
 import { agentSwarmResultSummaryFromOutput } from './agent-swarm-progress';
 import { PlanBoxComponent } from './plan-box';
-import { TruncatedHeaderLine, type HeaderContent } from './truncated-header-line';
+import {
+  bindPointerLook,
+  TruncatedHeaderLine,
+  unselectableAnsiNodes,
+  type HeaderContent,
+  type HeaderSegments,
+} from './truncated-header-line';
 import { ShellExecutionComponent } from './shell-execution';
-import { countNonEmptyLines, pickChip } from './tool-renderers/chip';
-import { buildGoalToolHeader, parseGoalToolOutput } from './tool-renderers/goal';
+import { chipText, countNonEmptyLines } from './tool-renderers/chip';
+import { buildGoalToolHeader, isGoalToolName, parseGoalToolOutput } from './tool-renderers/goal';
 import { searchNoticeOnly } from './tool-renderers/grep-output';
 import { parseReadMediaOutput } from './tool-renderers/media';
-import { computeWriteStats } from './tool-renderers/chip';
-import { nonEmptyLines, outcomeLine } from './tool-renderers/outcome';
-import { TruncatedOutputComponent } from './tool-renderers/truncated';
-import { isSpilledToolOutput } from './tool-renderers/types';
+import { nonEmptyLines, outcomeLine, outcomeRows } from './tool-renderers/outcome';
+import {
+  buildExpandHintRow,
+  TruncatedOutputComponent,
+  trimTrailingEmptyLines,
+} from './tool-renderers/truncated';
+import {
+  CardOnly,
+  CloneableDomBox,
+  createToolCardFrame,
+  dimPaddedText,
+  domElementForCard,
+  domElementForDetail,
+  indentedDimText,
+  isSpilledToolOutput,
+  styledToolSpan,
+  ToolTextComponent,
+  WidthAwareDomBox,
+  type CloneableDomComponent,
+} from './tool-renderers/types';
 import { isGenericToolResult, pickResultRenderer } from './tool-renderers/registry';
+import {
+  isTodoListRead,
+  TodoCardBody,
+  todoCardHidesItems,
+  todoListFromResult,
+} from './tool-renderers/todo';
+import { sanitizeShellOutput } from '#/tui/utils/shell-output';
 import { buildWaitForHeader, parseWaitForOutput } from './tool-renderers/wait-for';
 
 const MAX_ARG_LENGTH = 60;
 const MAX_SUB_TOOL_CALLS_SHOWN = 4;
-// Cap the Agent `description` in the single-subagent header so a long prompt
-// cannot wrap the header onto a second row and break the card's stable height.
 const MAX_SUBAGENT_DESCRIPTION_LENGTH = 60;
 const APPROVED_PLAN_MARKER = '## Approved Plan:';
 const AUTO_APPROVED_PLAN_MARKER = '## Plan (auto-approved, not user-reviewed):';
@@ -61,14 +116,9 @@ const STREAMING_PROGRESS_INTERVAL_MS = 1000;
 const PROGRESS_URL_RE = /https?:\/\/\S+/g;
 const ABORTED_MARK = '⊘';
 const MAX_LIVE_OUTPUT_CHARS = 50_000;
-// One shared reference: the header line compares segment styles by identity
-// to keep its render cache across rebuilds, and the palette is read at call
-// time so theme switches still apply.
+const CARD_PREAMBLE_CHILDREN = 2;
 const dimHeaderStyle = (text: string): string => currentTheme.dim(text);
-
-/** Delay before a long-running foreground Bash/Agent card advertises Ctrl+B. */
-const DETACH_HINT_DELAY_MS = 10_000;
-const DETACH_HINT_TEXT = 'Press Ctrl+B to run in background';
+const notifyTitleStyle = (text: string): string => currentTheme.boldFg('textStrong', text);
 
 type SubagentTextKind = 'thinking' | 'text';
 type SubagentPhase = 'queued' | 'spawning' | 'running' | 'done' | 'failed' | 'backgrounded';
@@ -95,26 +145,15 @@ interface SubToolActivity {
   readonly orderSeq: number;
 }
 
-/**
- * Immutable subagent state snapshot. `AgentGroupComponent` reads one-time
- * views via `ToolCallComponent.getSubagentSnapshot()` and renders its own
- * branch lines; `onSnapshotChange` notifies it when state changes.
- *
- * `latestActivity` priority, used only while running:
- *   1. latest ongoing sub-tool (`Using {name} ({keyArg})`)
- *   2. latest finished sub-tool (`Used {name} ({keyArg})`)
- *   3. last non-empty line from accumulated subagent text
- */
 export interface ToolCallSubagentSnapshot {
   readonly toolCallId: string;
   readonly toolName: string;
   readonly toolCallDescription: string;
   readonly agentName: string | undefined;
-  /** Display name of the model the subagent is bound to, when known (live only). */
   readonly model?: string;
-  /** Thinking effort, present only for concrete levels (on/off hidden). */
   readonly effort?: string;
   readonly phase: SubagentPhase | undefined;
+  readonly foregroundTaskRunning: boolean;
   readonly toolCount: number;
   readonly elapsedSeconds: number | undefined;
   readonly tokens: number;
@@ -123,12 +162,6 @@ export interface ToolCallSubagentSnapshot {
   readonly latestActivity: string | undefined;
 }
 
-/**
- * Immutable Read tool state snapshot. `ReadGroupComponent` reads one-time
- * views via `ToolCallComponent.getReadSnapshot()` and sums lines for the group
- * header. `lines` is 0 while pending or failed, and the non-empty result line
- * count when done, matching the single-card chip.
- */
 export interface ToolCallReadSnapshot {
   readonly toolCallId: string;
   readonly filePath: string | undefined;
@@ -201,7 +234,7 @@ function extractApprovedPlan(output: string): string {
 }
 
 interface ExitPlanModeOutcome {
-  readonly kind: 'approved' | 'auto_approved' | 'rejected';
+  readonly kind: 'approved' | 'auto_approved' | 'rejected' | 'undecided';
   readonly chosen?: string;
   readonly feedback?: string;
   readonly path?: string;
@@ -214,25 +247,6 @@ const PLAN_REJECT_PREFIX = 'Plan rejected by user.';
 const SELECTED_APPROACH_RE = /^Exited plan mode\. Selected approach: ([^\n]+)\n/;
 const PLAN_SAVED_TO_RE = /\nPlan saved to: ([^\n]+)\n/;
 
-/**
- * Parses the ExitPlanMode result content string to recover the approval outcome
- * and optional plan path. Core-side templates live in
- * `packages/agent-core-v2/src/features/plan/tools/exit-plan-mode/exitPlanModeTool.ts` and
- * `packages/agent-core-v2/src/features/plan/exitPlanModeReview.ts`:
- *   - Approved output starts with 'Exited plan mode.' and selected options
- *     are reported as 'Selected approach: <label>'. Older outputs may start
- *     with 'User approved option "<label>".' Plan-file mode may include
- *     'Plan saved to: <path>'.
- *   - Auto-approved output (auto permission mode skips the review ask) also
- *     starts with 'Exited plan mode.' but marks the plan body with
- *     '## Plan (auto-approved, not user-reviewed):' instead of
- *     '## Approved Plan:' — the user never saw or approved the plan.
- *   - Rejected output starts with 'Plan rejected by user.' or older
- *     'User rejected the plan.'; feedback uses 'User rejected the plan.
- *     Feedback:\n\n<text>'.
- * This is a string protocol rather than a structured payload. Prefer a
- * structured event payload if core starts emitting one.
- */
 function interpretExitPlanModeOutcome(output: string): ExitPlanModeOutcome {
   if (output.startsWith(REJECT_PREFIX)) {
     if (output.startsWith(REJECT_FEEDBACK_PREFIX)) {
@@ -244,6 +258,7 @@ function interpretExitPlanModeOutcome(output: string): ExitPlanModeOutcome {
   if (output.startsWith(PLAN_REJECT_PREFIX)) {
     return { kind: 'rejected' };
   }
+  if (!isExitPlanModeOutcomeOutput(output)) return { kind: 'undecided' };
   const pathMatch = PLAN_SAVED_TO_RE.exec(output);
   const path = pathMatch?.[1]?.trim();
   if (output.includes(AUTO_APPROVED_PLAN_MARKER)) {
@@ -296,13 +311,6 @@ function unescapeJsonString(s: string): string {
   });
 }
 
-/**
- * Pull the live value of a JSON string field out of partially-streamed
- * arguments, even if the closing quote hasn't arrived yet. Handles the
- * common JSON string escapes so `\n` in a streamed `content` becomes a
- * real newline we can highlight. Returns `undefined` if the field hasn't
- * started streaming yet.
- */
 export function extractPartialStringField(text: string, key: string): string | undefined {
   const opener = new RegExp(`"${key}"\\s*:\\s*"`);
   const match = opener.exec(text);
@@ -374,9 +382,7 @@ function parseArgsPreview(value: string): Record<string, unknown> {
       if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
         return parsed as Record<string, unknown>;
       }
-    } catch {
-      // fall through to partial scan
-    }
+    } catch {}
   }
   const result: Record<string, unknown> = {};
   for (const match of previewText.matchAll(STREAMING_ARGS_FIELD_RE)) {
@@ -393,8 +399,6 @@ const PATH_KEYS = new Set(['path', 'file_path']);
 function truncateArgValue(key: string, value: string): string {
   if (value.length <= MAX_ARG_LENGTH) return value;
   if (PATH_KEYS.has(key)) {
-    // Preserve the tail (filename) — drop the prefix so the user can
-    // still tell which file is being touched.
     return '…' + value.slice(value.length - (MAX_ARG_LENGTH - 1));
   }
   return value.slice(0, MAX_ARG_LENGTH - 1) + '…';
@@ -427,21 +431,11 @@ function displayKeyArgument(
     : value;
 }
 
-/**
- * The header's key argument, untruncated: the width-aware header line sizes
- * it to the terminal. `keep` says which end must survive a cut — paths keep
- * their file name, everything else keeps its start.
- */
 export interface KeyArgument {
   readonly text: string;
   readonly keep: 'head' | 'tail';
 }
 
-/**
- * Capped variant for contexts without a width-aware header (subagent
- * summaries, the activity viewer): the first {@link MAX_ARG_LENGTH}
- * characters, keeping a path's file name.
- */
 export function extractKeyArgument(
   toolName: string,
   args: Record<string, unknown>,
@@ -466,14 +460,10 @@ export function extractKeyArgumentDetail(
     Glob: ['pattern'],
     FetchURL: ['url'],
     WebSearch: ['query'],
-    // Prefer the short `description` so the header preview never spills a
-    // multi-line `prompt` into the TUI chrome.
     Agent: ['description', 'prompt'],
-    NotifyUser: ['message'],
+    NotifyUser: ['title', 'message'],
   };
 
-  // Glob: concatenate multiple args into a single summary so the header
-  // shows pattern, optional explicit path, and ignored-file inclusion.
   if (toolName === 'Glob') {
     const pattern = args['pattern'];
     if (typeof pattern !== 'string' || pattern.length === 0) return null;
@@ -518,32 +508,106 @@ function formatSubagentLabel(agentName: string | undefined): string {
 
 function tailNonEmptyLines(text: string, maxLines: number): string[] {
   if (text.length === 0) return [];
-  return text
-    .split('\n')
-    .map((line) => line.trimEnd())
-    .filter((line) => line.trim().length > 0)
-    .slice(-maxLines);
+  const lines: string[] = [];
+  let end = text.length;
+  while (end > 0 && lines.length < maxLines) {
+    const start = text.lastIndexOf('\n', end - 1);
+    const line = text.slice(start + 1, end).trimEnd();
+    if (line.trim().length > 0) lines.push(line);
+    end = start === -1 ? 0 : start;
+  }
+  return lines.toReversed();
 }
 
-class PrefixedWrappedLine implements Component {
+function tailSourceLines(text: string, maxLines: number): string {
+  let end = text.length;
+  for (let seen = 0; seen < maxLines; seen++) {
+    if (end === 0) return text;
+    const start = text.lastIndexOf('\n', end - 1);
+    if (start === -1) return text;
+    end = start;
+  }
+  return text.slice(end + 1);
+}
+
+function tailPreviewText(text: string): string {
+  if (text.length <= SUBAGENT_PREVIEW_TEXT_MAX_CHARS) return text;
+  const tail = text.slice(text.length - SUBAGENT_PREVIEW_TEXT_MAX_CHARS);
+  const lineBreak = tail.indexOf('\n');
+  if (lineBreak !== -1) {
+    const aligned = tail.slice(lineBreak + 1);
+    if (tailNonEmptyLines(aligned, 2).length === 2) {
+      return stripTerminalSequences(aligned);
+    }
+  }
+  return stripTerminalSequences(tail);
+}
+
+function lastNonEmptyLine(text: string): string | undefined {
+  let end = text.length;
+  while (end > 0) {
+    const start = text.lastIndexOf('\n', end - 1);
+    const trimmed = text.slice(start + 1, end).trim();
+    if (trimmed.length > 0) return trimmed;
+    end = start === -1 ? 0 : start;
+  }
+  return undefined;
+}
+
+class PrefixedWrappedLine extends WidthAwareDomBox {
   private renderCache: { width: number; lines: string[] } | undefined;
 
   constructor(
     private readonly firstPrefix: string,
     private readonly continuationPrefix: string,
     private readonly text: string,
-    // When set, only the last N wrapped display rows are kept, so a long
-    // unwrapped paragraph scrolls within a fixed window instead of growing
-    // unbounded. The first kept row still gets `firstPrefix`.
     private readonly tailLines?: number,
-    // When set, the output is padded with empty continuation rows until it
-    // reaches this many display rows, so a short paragraph still fills a
-    // fixed-height window. Applied after `tailLines`.
     private readonly minLines?: number,
-  ) { }
+  ) {
+    super();
+  }
 
-  invalidate(): void {
+  protected override onInvalidate(): void {
     this.renderCache = undefined;
+  }
+
+  protected override populateDomBox(box: Box, boxWidth: number): void {
+    const prefixWidth = Math.max(
+      visibleWidth(this.firstPrefix),
+      visibleWidth(this.continuationPrefix),
+    );
+    const contentWidth = Math.max(1, boxWidth - prefixWidth);
+    const wrapped = wrapTextWithAnsi(this.text.replaceAll('\t', '   '), contentWidth);
+    const tail =
+      this.tailLines !== undefined && wrapped.length > this.tailLines
+        ? wrapped.slice(wrapped.length - this.tailLines)
+        : wrapped;
+    const rowCount = Math.max(tail.length, this.minLines ?? 0, 1);
+    Object.assign(box.style, {
+      flexDirection: 'row',
+      minHeight: this.minLines,
+      maxHeight: this.tailLines,
+    });
+    const gutterBlock = new TextBlock();
+    Object.assign(gutterBlock.style, {
+      width: prefixWidth,
+      flexShrink: 0,
+      ...DECORATION,
+    });
+    for (let index = 0; index < rowCount; index++) {
+      if (index > 0) gutterBlock.append('\n');
+      gutterBlock.append(...spansFromAnsi(index === 0 ? this.firstPrefix : this.continuationPrefix));
+    }
+    const contentBlock = new TextBlock();
+    Object.assign(contentBlock.style, { flexGrow: 1, flexBasis: 0 });
+    const hasVisibleText = tail.some((line) => stripTerminalSequences(line).trim().length > 0);
+    if (!hasVisibleText) {
+      Object.assign(contentBlock.style, DECORATION);
+      contentBlock.append(' ');
+    } else {
+      contentBlock.append(...spansFromAnsi(tail.join('\n')));
+    }
+    box.replaceChildren(gutterBlock, contentBlock);
   }
 
   render(width: number): string[] {
@@ -560,13 +624,14 @@ class PrefixedWrappedLine implements Component {
     );
     const contentWidth = Math.max(1, safeWidth - prefixWidth);
     const wrapped = new Text(this.text, 0, 0).render(contentWidth);
-    const lines =
+    const tail =
       this.tailLines !== undefined && wrapped.length > this.tailLines
         ? wrapped.slice(wrapped.length - this.tailLines)
         : wrapped;
-    if (this.minLines !== undefined) {
-      while (lines.length < this.minLines) lines.push('');
-    }
+    const lines =
+      this.minLines !== undefined && tail.length < this.minLines
+        ? [...tail, ...Array.from<string>({ length: this.minLines - tail.length }).fill('')]
+        : tail;
     const rendered = lines
       .map((line, index) =>
         index === 0 ? `${this.firstPrefix}${line}` : `${this.continuationPrefix}${line}`,
@@ -579,38 +644,497 @@ class PrefixedWrappedLine implements Component {
   }
 }
 
-export class ToolCallComponent extends Container {
+function bulletedHeader(marker: string, head: string): HeaderSegments {
+  return {
+    marker,
+    head,
+    flex: { text: '', keep: 'head' },
+    tail: '',
+  };
+}
+
+interface NotifyUserHeaderContent extends HeaderSegments {
+  readonly notifyUserTitle: string;
+}
+
+function isNotifyUserHeaderContent(content: HeaderContent): content is NotifyUserHeaderContent {
+  return typeof content !== 'string' && 'notifyUserTitle' in content;
+}
+
+function notifyUserPrefix(fullscreen: boolean): string {
+  if (fullscreen) return currentTheme.fg('primary', STATUS_BULLET);
+  return `${currentTheme.bg(
+    'primary',
+    chalk.hex(NOTIFY_USER_MARK_FOREGROUND)(NOTIFY_USER_MARK),
+  )} `;
+}
+
+function notifyUserLiveArgs(toolCall: ToolCallBlockData): Record<string, unknown> {
+  const stream = toolCall.streamingArguments;
+  if (stream === undefined) return toolCall.args;
+  return {
+    ...toolCall.args,
+    title: extractPartialStringField(stream, 'title') ?? toolCall.args['title'],
+    message: extractPartialStringField(stream, 'message') ?? toolCall.args['message'],
+  };
+}
+
+function notifyUserTitle(args: Record<string, unknown>): string {
+  const title = stripTerminalSequences(str(args['title']))
+    .replaceAll(/[\r\n]+/g, ' ')
+    .trim();
+  if (title.length > 0) return title;
+  const firstLine = str(args['message'])
+    .split(/\r\n|\r|\n/)
+    .find((line) => line.trim().length > 0)
+    ?.trim();
+  if (firstLine === undefined) return '';
+  return stripTerminalSequences(firstLine)
+    .replace(/^[-*#>\s]+/, '')
+    .replaceAll('**', '')
+    .trim();
+}
+
+class NotifyUserHeader extends TruncatedHeaderLine {
+  private prefix = '';
+  private title: string | undefined;
+  private expanded = false;
+  private expandedCache: { width: number; lines: string[] } | undefined;
+  private domExpandedPrefix: TextBlock | undefined;
+  private domExpandedTitle: TextBlock | undefined;
+
+  constructor(content: HeaderContent) {
+    super(content);
+    this.setText(content);
+  }
+
+  override setText(content: HeaderContent): void {
+    if (isNotifyUserHeaderContent(content)) {
+      this.prefix = content.marker ?? content.head;
+      this.title = content.notifyUserTitle;
+    } else {
+      this.prefix = '';
+      this.title = undefined;
+    }
+    this.expandedCache = undefined;
+    super.setText(content);
+  }
+
+  setExpanded(expanded: boolean): void {
+    if (this.expanded === expanded) return;
+    this.expanded = expanded;
+    this.invalidate();
+  }
+
+  override invalidate(): void {
+    this.expandedCache = undefined;
+    super.invalidate();
+  }
+
+  protected override applyDomPointerLook(): void {
+    if (this.domExpandedPrefix !== undefined && this.domExpandedTitle !== undefined) {
+      const background = this.getPointerBackground();
+      this.domExpandedPrefix.style.backgroundColor = background;
+      this.domExpandedTitle.style.backgroundColor = background;
+      return;
+    }
+    super.applyDomPointerLook();
+  }
+
+  protected override syncDomElement(width?: number): void {
+    const box = this[DOM_ELEMENT]();
+    if (this.title === undefined || !this.expanded) {
+      this.domExpandedPrefix = undefined;
+      this.domExpandedTitle = undefined;
+      box.style.flexDirection = 'column';
+      super.syncDomElement(width);
+      return;
+    }
+    const { prefixBlock, titleBlock } = this.buildExpandedDomRow(this.getPointerBackground());
+    box.style.flexDirection = 'row';
+    box.replaceChildren(prefixBlock, titleBlock);
+    this.domExpandedPrefix = prefixBlock;
+    this.domExpandedTitle = titleBlock;
+  }
+
+  override createDomElement(width?: number): Box {
+    if (this.title === undefined || !this.expanded) return super.createDomElement(width);
+    const box = new Box();
+    box.style.flexDirection = 'row';
+    const { prefixBlock, titleBlock } = this.buildExpandedDomRow(undefined);
+    box.append(prefixBlock, titleBlock);
+    return box;
+  }
+
+  private buildExpandedDomRow(background: ReturnType<TruncatedHeaderLine['getPointerBackground']>): {
+    prefixBlock: TextBlock;
+    titleBlock: TextBlock;
+  } {
+    const prefixBlock = new TextBlock();
+    Object.assign(prefixBlock.style, {
+      width: visibleWidth(this.prefix),
+      flexShrink: 0,
+      ...DECORATION,
+      backgroundColor: background,
+    });
+    prefixBlock.append(...spansFromAnsi(this.prefix));
+    const titleBlock = new TextBlock(this.title ?? '');
+    Object.assign(titleBlock.style, {
+      flexGrow: 1,
+      flexBasis: 0,
+      bold: true,
+      color: themeColor('textStrong'),
+      backgroundColor: background,
+    });
+    return { prefixBlock, titleBlock };
+  }
+
+  override render(width: number): string[] {
+    if (this.title === undefined || !this.expanded) return super.render(width);
+    const safeWidth = Math.max(1, width);
+    if (isRenderCacheEnabled() && this.expandedCache?.width === safeWidth) {
+      return this.expandedCache.lines;
+    }
+    const firstPrefix = this.prefix;
+    const firstWidth = Math.max(1, safeWidth - visibleWidth(firstPrefix));
+    const continuationWidth = Math.max(1, safeWidth - visibleWidth(MESSAGE_INDENT));
+    const first = wrapTextWithAnsi(this.title, firstWidth)[0] ?? '';
+    const remainder = this.title.slice(first.length).trimStart();
+    const continuation =
+      remainder.length > 0 ? wrapTextWithAnsi(remainder, continuationWidth) : [];
+    const lines = [first, ...continuation].map((row, index) =>
+      truncateToWidth(
+        `${index === 0 ? firstPrefix : MESSAGE_INDENT}${notifyTitleStyle(row)}`,
+        safeWidth,
+        '…',
+      ),
+    );
+    if (isRenderCacheEnabled()) this.expandedCache = { width: safeWidth, lines };
+    return lines;
+  }
+}
+
+function stripTerminalSequencesExceptLinks(text: string): string {
+  return text
+    .split(/(\u001B\]8;[^;]*;[^\u0007\u001B]*(?:\u0007|\u001B\\))/g)
+    .map((part) => (part.startsWith('\u001B]8;') ? part : stripTerminalSequences(part)))
+    .join('');
+}
+
+function createDimmedMarkdownTheme(): MarkdownTheme {
+  const dim = (text: string): string => currentTheme.dim(text);
+  const stripHash = (text: string): string =>
+    text.replace(/^((?:\u001B\[[0-9;]*m)*)#{1,6}[ \t]+/, '$1');
+  return {
+    heading: (text) => dim(stripHash(text)),
+    link: dim,
+    linkUrl: dim,
+    code: dim,
+    codeBlock: dim,
+    codeBlockBorder: dim,
+    quote: dim,
+    quoteBorder: dim,
+    hr: dim,
+    listBullet: (text) => dim(text.replace(/^-/, '•')),
+    bold: dim,
+    italic: dim,
+    strikethrough: dim,
+    underline: dim,
+    highlightCode: (code) => code.split('\n').map(dim),
+  };
+}
+
+class NotifyUserMarkdown extends Markdown implements CloneableDomComponent {
+  constructor(
+    private readonly rawSource: string,
+    private readonly padX: number,
+    private readonly padY: number,
+    private readonly mdTheme: MarkdownTheme,
+    private readonly mdOptions?: KimiMarkdownOptions,
+  ) {
+    super(rawSource, padX, padY, mdTheme, undefined, mdOptions);
+  }
+
+  createDomElement(): Box {
+    return new Markdown(
+      this.rawSource,
+      this.padX,
+      this.padY,
+      this.mdTheme,
+      undefined,
+      this.mdOptions,
+    )[DOM_ELEMENT]();
+  }
+}
+
+class ToolOutputMarkdown extends Markdown implements CloneableDomComponent {
+  private dimCache: { source: string[]; lines: string[] } | undefined;
+  private dimmedDomMarkdown: Markdown | undefined;
+
+  constructor(
+    private readonly rawSource: string,
+    private readonly padX: number,
+    private readonly padY: number,
+    mdTheme: MarkdownTheme,
+    private readonly mdOptions?: KimiMarkdownOptions,
+  ) {
+    super(rawSource, padX, padY, mdTheme, undefined, mdOptions);
+  }
+
+  override invalidate(): void {
+    this.dimCache = undefined;
+    this.dimmedDomMarkdown?.setTheme(createDimmedMarkdownTheme());
+    this.dimmedDomMarkdown?.invalidate();
+    super.invalidate();
+  }
+
+  override [DOM_ELEMENT](): Box {
+    this.dimmedDomMarkdown ??= this.buildDimmedMarkdown();
+    return this.dimmedDomMarkdown[DOM_ELEMENT]();
+  }
+
+  createDomElement(): Box {
+    return this.buildDimmedMarkdown()[DOM_ELEMENT]();
+  }
+
+  private buildDimmedMarkdown(): Markdown {
+    return new Markdown(
+      this.rawSource,
+      this.padX,
+      this.padY,
+      createDimmedMarkdownTheme(),
+      { color: (text) => currentTheme.dim(text) },
+      this.mdOptions,
+    );
+  }
+
+  override render(width: number): string[] {
+    const source = super.render(width);
+    if (isRenderCacheEnabled() && this.dimCache?.source === source) return this.dimCache.lines;
+    const lines = source.map((line) =>
+      currentTheme.dim(
+        truncateToWidth(stripTerminalSequencesExceptLinks(line).trimEnd(), Math.max(1, width), '…'),
+      ),
+    );
+    if (isRenderCacheEnabled()) this.dimCache = { source, lines };
+    return lines;
+  }
+}
+
+class InteractiveExpandHintComponent extends CloneableDomBox {
+  private readonly text: Text;
+
+  constructor(private readonly hintText: string) {
+    super();
+    this.text = new Text(currentTheme.dim(hintText), 2, 0);
+  }
+
+  render(width: number): readonly string[] {
+    return this.text.render(width);
+  }
+
+  protected override onInvalidate(): void {
+    this.text.invalidate();
+  }
+
+  protected override populateDomBox(box: Box): void {
+    box.replaceChildren(buildExpandHintRow(2, this.hintText, true));
+  }
+}
+
+abstract class MultiLineTextDomBox extends CloneableDomBox {
+  private readonly texts: readonly Text[];
+
+  protected constructor(ansiLines: readonly string[], paddingX: number) {
+    super();
+    this.texts = ansiLines.map((line) => new Text(line, paddingX, 0));
+  }
+
+  render(width: number): readonly string[] {
+    return this.texts.flatMap((text) => text.render(width));
+  }
+
+  protected override onInvalidate(): void {
+    for (const text of this.texts) text.invalidate();
+  }
+}
+
+class WritePreviewComponent extends MultiLineTextDomBox {
+  constructor(
+    private readonly entries: readonly {
+      readonly lineNumber: number;
+      readonly highlighted: string;
+    }[],
+  ) {
+    super(
+      entries.map(
+        ({ lineNumber, highlighted }) =>
+          currentTheme.dim(String(lineNumber).padStart(4) + '  ') + highlighted,
+      ),
+      2,
+    );
+  }
+
+  protected override populateDomBox(box: Box): void {
+    Object.assign(box.style, { paddingLeft: 2, paddingRight: 2 });
+    const block = new TextBlock();
+    for (const [index, { lineNumber, highlighted }] of this.entries.entries()) {
+      if (index > 0) block.append('\n');
+      block.append(
+        styledToolSpan(String(lineNumber).padStart(4) + '  ', {
+          dim: true,
+          ...DECORATION,
+        }),
+        ...spansFromAnsi(highlighted),
+      );
+    }
+    box.replaceChildren(block);
+  }
+}
+
+function splitNodesWithUnselectablePrefix(
+  nodes: readonly (Span | string)[],
+  prefixLength: number,
+): (Span | string)[] {
+  if (prefixLength <= 0) return [...nodes];
+  let remaining = prefixLength;
+  const out: (Span | string)[] = [];
+  for (const node of nodes) {
+    if (remaining <= 0) {
+      out.push(node);
+      continue;
+    }
+    const text = typeof node === 'string' ? node : node.textContent;
+    if (text.length <= remaining) {
+      remaining -= text.length;
+      if (typeof node === 'string') {
+        out.push(styledToolSpan(text, DECORATION));
+      } else {
+        const clone = styledToolSpan(text, { ...node.style, ...DECORATION });
+        if (node.href !== undefined) clone.href = node.href;
+        out.push(clone);
+      }
+      continue;
+    }
+    const headText = text.slice(0, remaining);
+    const tailText = text.slice(remaining);
+    remaining = 0;
+    if (typeof node === 'string') {
+      out.push(styledToolSpan(headText, DECORATION), tailText);
+    } else {
+      const headClone = styledToolSpan(headText, { ...node.style, ...DECORATION });
+      const tailClone = styledToolSpan(tailText, { ...node.style });
+      if (node.href !== undefined) {
+        headClone.href = node.href;
+        tailClone.href = node.href;
+      }
+      out.push(headClone, tailClone);
+    }
+  }
+  return out;
+}
+
+class EditDiffBodyComponent extends MultiLineTextDomBox {
+  constructor(
+    private readonly lines: readonly string[],
+    private readonly interactiveHint: boolean,
+  ) {
+    super(lines, 2);
+  }
+
+  protected override populateDomBox(box: Box): void {
+    const lastLine = this.lines.at(-1);
+    const lastPlain = lastLine === undefined ? '' : stripTerminalSequences(lastLine);
+    const hasExpandHint =
+      lastLine !== undefined &&
+      lastPlain.trimStart().startsWith('… ') &&
+      lastPlain.includes('to expand)');
+    const bodyLines = hasExpandHint ? this.lines.slice(0, -1) : this.lines;
+    const children: Box[] = [];
+    if (bodyLines.length > 0) {
+      const codeBox = new Box();
+      Object.assign(codeBox.style, { paddingLeft: 2, paddingRight: 2 });
+      const block = new TextBlock();
+      for (const [index, line] of bodyLines.entries()) {
+        const plain = stripTerminalSequences(line);
+        const isGapMeta = plain.startsWith('     … ');
+        if (index > 0) {
+          block.append(isGapMeta ? styledToolSpan('\n', { userSelect: 'none' }) : '\n');
+        }
+        if (isGapMeta) {
+          block.append(...unselectableAnsiNodes(line));
+          continue;
+        }
+        const gutterMatch = /^(\s*\d+ )/.exec(plain);
+        const gutterLen = gutterMatch?.[1]?.length ?? 0;
+        block.append(...splitNodesWithUnselectablePrefix(spansFromAnsi(line), gutterLen));
+      }
+      codeBox.append(block);
+      children.push(codeBox);
+    }
+    if (hasExpandHint) {
+      children.push(buildExpandHintRow(2, lastPlain, this.interactiveHint));
+    }
+    box.replaceChildren(...children);
+  }
+}
+
+function buildProgressDomNodes(raw: string): (Span | string)[] {
+  if (raw.length === 0) return [];
+  PROGRESS_URL_RE.lastIndex = 0;
+  if (!PROGRESS_URL_RE.test(raw)) {
+    PROGRESS_URL_RE.lastIndex = 0;
+    return [styledToolSpan(raw, { dim: true })];
+  }
+  PROGRESS_URL_RE.lastIndex = 0;
+  const nodes: (Span | string)[] = [];
+  let cursor = 0;
+  for (const match of raw.matchAll(PROGRESS_URL_RE)) {
+    const start = match.index;
+    const url = match[0];
+    if (start > cursor) nodes.push(raw.slice(cursor, start));
+    const link = styledToolSpan(url, { color: themeColor('warning'), underline: true });
+    link.href = url;
+    nodes.push(link);
+    cursor = start + url.length;
+  }
+  if (cursor < raw.length) nodes.push(raw.slice(cursor));
+  return nodes;
+}
+
+class StableSpacer extends Spacer {
+  private cache: { width: number; lines: string[] } | undefined;
+
+  override render(width: number): string[] {
+    if (!isRenderCacheEnabled()) return super.render(width);
+    if (this.cache?.width !== width) this.cache = { width, lines: super.render(width) };
+    return this.cache.lines;
+  }
+}
+
+export class ToolCallComponent extends Container implements DomComponent {
   private expanded = false;
   private toolCall: ToolCallBlockData;
   private readonly markdownTheme = createMarkdownTheme();
-  /**
-   * Memo for hasHiddenContent(); reset whenever the body or the result-driven
-   * content is rebuilt, or live output grows.
-   */
   private hiddenContent: boolean | undefined = undefined;
-  /** Width-dependent half of hasHiddenContent(); recomputed on every collapsed render. */
   private truncatedAtLastRender = false;
+  readonly startedAtMs = Date.now();
+
   private result: ToolResultBlockData | undefined;
+  private elapsed: Elapsed | undefined;
+  private projectionVersion = 0;
   private ui: TUI | undefined;
   private planPath: string | undefined;
-  /**
-   * Fallback plan body used when the LLM uses plan-file mode and
-   * `args.plan` is empty. `KimiTUI` calls `setPlanInfo` with
-   * `session.getPlan()` content so the plan box can render while
-   * approval is pending, and so rejected or revised results still show
-   * the plan body even without a `## Approved Plan:` marker.
-   */
   private currentPlan: string | undefined;
   private headerText: TruncatedHeaderLine;
   private callPreviewEndIndex = 0;
+  private domElement: Box | undefined;
+  private domBodyBox: Box | undefined;
+  private domRowDetail: Box | undefined;
+  private cardLayoutWidth = 80;
+  private detailLayoutWidth = 80;
+  private headerLook: PointerLook | undefined;
 
-  // ── Subagent state ───────────────────────────────────────────────
-  //
-  // Populated by `setSubagentMeta` / `appendSubToolCall` / `finishSubToolCall`
-  // when KimiTUI routes a `subagent.event` with this tool call
-  // id as its `parent_tool_call_id`. Rendered at the tail of
-  // buildContent so it shows up both during streaming and after the
-  // parent tool call resolves.
   private subagentAgentId: string | undefined;
   private subagentAgentName: string | undefined;
   private readonly ongoingSubCalls = new Map<string, OngoingSubCall>();
@@ -618,41 +1142,15 @@ export class ToolCallComponent extends Container {
   private readonly subToolActivities = new Map<string, SubToolActivity>();
   private subToolOrderSeq = 0;
   private hiddenSubCallCount = 0;
-  /**
-   * Recent normal-output lines from the child agent. Historical replay can also
-   * store mixed text here.
-   */
   private subagentText = '';
   private subagentThinkingText = '';
-  /** Tracks whether the child agent's latest streamed delta was text or thinking,
-   *  so the active window can follow whichever is currently live. */
   private lastSubagentStreamKind: SubagentTextKind = 'text';
-  // ── Subagent lifecycle state from subagent.spawned/started/completed/failed ──
   private subagentPhase: SubagentPhase | undefined;
-  /**
-   * Distinguishes a foreground subagent that the user detached via Ctrl+B from
-   * one that started in the background. Both set `subagentPhase = 'backgrounded'`,
-   * but only the detached one should keep showing `◐ backgrounded` after its
-   * spawn-success ToolResult lands — a started-in-background agent reads as
-   * `done` once its result arrives.
-   */
   private detachedFromForeground = false;
-  /**
-   * Authoritative terminal phase for a backgrounded subagent. Set from
-   * `BackgroundTaskInfo.status` via `setBackgroundTaskTerminalStatus` once
-   * the backing task reaches a terminal state — either live (a bg agent
-   * fails / is killed) or on resume (reconcile reclassifies a still-running
-   * task as `lost`). Beats the spawn-success ToolResult in both render
-   * paths (`getDerivedSubagentPhase` for standalone, `getSubagentSnapshot`
-   * for grouped), which would otherwise mislabel every terminated
-   * background agent — including lost ones — as `✓ Completed`.
-   */
   private backgroundTaskTerminalPhase: 'done' | 'failed' | undefined;
   private subagentContextTokens: number | undefined;
   private subagentUsage: TokenUsage | undefined;
-  /** Display name of the model the subagent is bound to (from its `agent.status.updated`). */
   private subagentModel: string | undefined;
-  /** Thinking effort, set only for concrete levels (boolean on/off hidden). */
   private subagentEffort: string | undefined;
   private subagentResultSummary: string | undefined;
   private subagentError: string | undefined;
@@ -662,34 +1160,15 @@ export class ToolCallComponent extends Container {
   private subagentEndedAtMs: number | undefined;
   private subagentSpinnerFrame = 0;
 
-  // ── Live progress lines ──────────────────────────────────────────
-  //
-  // Populated by `appendProgress` whenever the tool emits an
-  // `onUpdate({kind:'status', text})` while still running. Used by
-  // long-blocking tools (e.g. the MCP `authenticate` synthetic tool
-  // whose 15-minute browser wait would otherwise display only a
-  // spinner). Cleared when the result lands — the result is the
-  // authoritative final state.
   private progressLines: string[] = [];
   private progressStatusRows = 0;
   private static readonly MAX_PROGRESS_LINES = 24;
   private liveOutput = '';
 
-  /**
-   * Advertises `Ctrl+B` on a foreground Bash/Agent card that has been running
-   * for {@link DETACH_HINT_DELAY_MS}. Cleared when the result lands.
-   */
   private detachHintTimer: ReturnType<typeof setTimeout> | undefined;
   private detachHintVisible = false;
+  private foregroundTaskStartMs: number | undefined;
 
-  /**
-   * Registered by a group container (`AgentGroupComponent` or
-   * `ReadGroupComponent`) when this component is borrowed as a hidden state
-   * container. Any state change (subagent meta, phase, sub-tool, result, etc.)
-   * triggers a throttled group re-render. `undefined` means no group is
-   * subscribed and standalone rendering is unaffected. A ToolCallComponent can
-   * only belong to one group at a time, so one listener slot is enough.
-   */
   private onSnapshotChange: (() => void) | undefined;
 
   constructor(
@@ -701,11 +1180,15 @@ export class ToolCallComponent extends Container {
     super();
     this.toolCall = toolCall;
     this.result = result;
+    this.elapsed = result === undefined ? undefined : { known: false };
     this.ui = ui;
     this.applySubagentReplay(toolCall.subagent);
 
-    this.addChild(new Spacer(1));
-    this.headerText = new TruncatedHeaderLine(this.buildHeader());
+    this.addChild(new StableSpacer(1));
+    this.headerText =
+      toolCall.name === 'NotifyUser'
+        ? new NotifyUserHeader(this.buildHeader())
+        : new TruncatedHeaderLine(this.buildHeader());
     this.addChild(this.headerText);
     this.buildCallPreview();
     this.callPreviewEndIndex = this.children.length;
@@ -713,13 +1196,13 @@ export class ToolCallComponent extends Container {
     this.buildLiveOutputBlock();
     this.buildContent();
     this.buildSubagentBlock();
+    this.syncChildrenLayoutWidths();
     this.syncStreamingProgressTimer();
     this.syncSubagentElapsedTimer();
-    this.startDetachHintTimer();
   }
 
   private renderCache:
-    | { width: number; lines: string[]; childRefs: Component[]; childLines: string[][] }
+    | { width: number; lines: string[]; childRefs: Component[]; childLines: (readonly string[])[] }
     | undefined;
 
   override render(width: number): string[] {
@@ -731,7 +1214,7 @@ export class ToolCallComponent extends Container {
       cache.childRefs.length === this.children.length;
 
     const childRefs: Component[] = [];
-    const childLines: string[][] = [];
+    const childLines: (readonly string[])[] = [];
     let allReused = cacheValid;
 
     let i = 0;
@@ -745,12 +1228,6 @@ export class ToolCallComponent extends Container {
       i++;
     }
 
-    // An outcome row cut to this width hides the remainder of a long line, and
-    // an error preview cut to its row cap hides the rest of a wrapped error;
-    // ctrl+o reveals both. The header (child 1) is excluded — a cut key
-    // argument is not what ctrl+o reveals for most tools; Bash is the
-    // exception, its full command renders in the body once expanded. The
-    // value is kept while expanded so the footer can still offer collapse.
     if (!this.expanded) {
       this.truncatedAtLastRender = this.children.some(
         (child, index) =>
@@ -761,6 +1238,11 @@ export class ToolCallComponent extends Container {
           ((child instanceof TruncatedOutputComponent || child instanceof ShellExecutionComponent) &&
             child.wasTruncated()),
       );
+    } else if (
+      !this.truncatedAtLastRender &&
+      this.collapsedOutcomeClips(width)
+    ) {
+      this.truncatedAtLastRender = true;
     }
 
     if (allReused) {
@@ -777,8 +1259,45 @@ export class ToolCallComponent extends Container {
     return out;
   }
 
+  private rowDetailCache:
+    | { width: number; lines: string[]; parts: Component[]; partLines: (readonly string[])[] }
+    | undefined;
+
+  renderRowDetail(width: number): string[] {
+    const parts = this.children.slice(CARD_PREAMBLE_CHILDREN).filter((child) => !(child instanceof CardOnly));
+    const partLines = parts.map((part) => part.render(width));
+    const cache = this.rowDetailCache;
+    if (
+      isRenderCacheEnabled() &&
+      cache !== undefined &&
+      cache.width === width &&
+      cache.parts.length === parts.length &&
+      parts.every((part, index) => cache.parts[index] === part && cache.partLines[index] === partLines[index])
+    ) {
+      return cache.lines;
+    }
+    const lines = partLines.flat();
+    this.rowDetailCache = { width, lines, parts, partLines };
+    return lines;
+  }
+
+  statusMarker(): string {
+    const { toolCall, result } = this;
+    if (result === undefined) {
+      if (toolCall.truncated === true) return currentTheme.fg('error', FAILURE_MARK);
+      return currentTheme.fg('text', STATUS_BULLET);
+    }
+    if (result.is_error === true) return currentTheme.fg('error', FAILURE_MARK);
+    if (isGoalToolName(toolCall.name)) return currentTheme.fg('primary', STATUS_BULLET);
+    if (toolCall.name === 'WaitFor' && parseWaitForOutput(result.output)?.status === 'timed_out') {
+      return currentTheme.fg('warning', STATUS_BULLET);
+    }
+    return currentTheme.fg('success', STATUS_BULLET);
+  }
+
   override invalidate(): void {
     this.renderCache = undefined;
+    this.rowDetailCache = undefined;
     this.headerText.setText(this.buildHeader());
     this.rebuildBody();
     super.invalidate();
@@ -787,42 +1306,162 @@ export class ToolCallComponent extends Container {
   setExpanded(expanded: boolean): void {
     if (this.expanded === expanded) return;
     this.expanded = expanded;
-    // rebuildBody (not rebuildContent) so the args-driven call preview
-    // — which is what carries Write content / Edit diff — re-renders
-    // with the new line cap. rebuildContent only touches result-driven
-    // children and would leave the call preview stuck at its initial
-    // collapsed size.
+    if (this.headerText instanceof NotifyUserHeader) this.headerText.setExpanded(expanded);
     this.rebuildBody();
   }
 
-  /**
-   * Whether ctrl+o would reveal anything this card keeps out of its collapsed
-   * form. Mirrors the collapsed rules of buildCallPreview and the result
-   * renderers (short output shown whole, bodies that only render expanded);
-   * the footer reads it to decide whether to advertise ctrl+o.
-   */
-  hasHiddenContent(): boolean {
-    this.hiddenContent ??= this.computeHiddenContent();
-    return this.hiddenContent || this.truncatedAtLastRender;
+  [DOM_ELEMENT](): Box {
+    if (this.domElement === undefined) {
+      const { root, headerRow, bodyBox } = createToolCardFrame(this.headerText[DOM_ELEMENT]());
+      bindPointerLook(headerRow, (look) => {
+        this.headerLook = look;
+        this.syncHeaderPointerLook();
+      });
+      this.domElement = root;
+      this.domBodyBox = bodyBox;
+      this.syncDomCardBody();
+    }
+    return this.domElement;
   }
 
-  /** Whether the global ctrl+o toggle currently has this card expanded. */
+  rowDetailElement(): Box {
+    if (this.domRowDetail === undefined) {
+      this.domRowDetail = new Box();
+      this.syncDomRowDetail();
+    }
+    return this.domRowDetail;
+  }
+
+  setLayoutWidth(width: number): void {
+    const next = Math.max(1, width);
+    if (next === this.cardLayoutWidth) return;
+    this.cardLayoutWidth = next;
+    this.headerText.setLayoutWidth(next);
+    for (let index = CARD_PREAMBLE_CHILDREN; index < this.children.length; index++) {
+      const child = this.children[index];
+      if (hasLayoutWidth(child)) child.setLayoutWidth(next);
+    }
+    this.syncHeaderPointerLook();
+  }
+
+  setDetailLayoutWidth(width: number): void {
+    const next = Math.max(1, width);
+    if (next === this.detailLayoutWidth) return;
+    this.detailLayoutWidth = next;
+    for (let index = CARD_PREAMBLE_CHILDREN; index < this.children.length; index++) {
+      const child = this.children[index];
+      if (hasDetailLayoutWidth(child)) child.setDetailLayoutWidth(next);
+    }
+    this.syncHeaderPointerLook();
+  }
+
+  private syncChildrenLayoutWidths(): void {
+    this.headerText.setLayoutWidth(this.cardLayoutWidth);
+    for (let index = CARD_PREAMBLE_CHILDREN; index < this.children.length; index++) {
+      const child = this.children[index];
+      if (hasLayoutWidth(child)) child.setLayoutWidth(this.cardLayoutWidth);
+      if (hasDetailLayoutWidth(child)) child.setDetailLayoutWidth(this.detailLayoutWidth);
+    }
+  }
+
+  private syncDomContainers(): void {
+    this.syncDomCardBody();
+    this.syncDomRowDetail();
+  }
+
+  private syncDomCardBody(): void {
+    if (this.domBodyBox === undefined) return;
+    const bodyChildren = this.children.slice(CARD_PREAMBLE_CHILDREN).map(domElementForCard);
+    this.domBodyBox.replaceChildren(...bodyChildren);
+  }
+
+  private syncDomRowDetail(): void {
+    if (this.domRowDetail === undefined) return;
+    const parts = this.children
+      .slice(CARD_PREAMBLE_CHILDREN)
+      .filter((child) => !(child instanceof CardOnly))
+      .map(domElementForDetail);
+    this.domRowDetail.replaceChildren(...parts);
+  }
+
+  private syncHeaderPointerLook(): void {
+    const active = this.expanded || this.hasHiddenContent();
+    this.headerText.setPointerLook(active ? this.headerLook : undefined);
+  }
+
+  private computeTruncatedAtWidth(width: number): boolean {
+    if (!this.expanded) {
+      return this.children.some(
+        (child, index) =>
+          (child instanceof TruncatedHeaderLine &&
+            (index !== 1 ||
+              (this.toolCall.name === 'Bash' && this.toolCall.truncated !== true)) &&
+            child.wasTruncatedAt(width)) ||
+          ((child instanceof TruncatedOutputComponent || child instanceof ShellExecutionComponent) &&
+            child.wasTruncatedAt(width)),
+      );
+    }
+    return this.collapsedOutcomeClips(width);
+  }
+
+  hasHiddenContent(): boolean {
+    this.hiddenContent ??= this.computeHiddenContent();
+    if (this.hiddenContent || this.truncatedAtLastRender) return true;
+    const domWidth =
+      this.domElement?.isConnected === true
+        ? this.domElement.getBoundingClientRect().width || this.cardLayoutWidth
+        : this.domRowDetail?.isConnected === true
+          ? this.domRowDetail.getBoundingClientRect().width || this.detailLayoutWidth
+          : 0;
+    return domWidth > 0 ? this.computeTruncatedAtWidth(domWidth) : false;
+  }
+
+  private collapsedOutcomeClipCache: { width: number; clips: boolean } | undefined;
+
+  private collapsedOutcomeClips(width: number): boolean {
+    const cacheEnabled = isRenderCacheEnabled();
+    if (cacheEnabled && this.collapsedOutcomeClipCache?.width === width) {
+      return this.collapsedOutcomeClipCache.clips;
+    }
+    const result = this.result;
+    if (result === undefined || result.output.length === 0 || result.is_error === true) {
+      return false;
+    }
+    const name = this.toolCall.name;
+    if (name !== 'Bash' && !isGenericToolResult(name)) return false;
+    const leadsWithMetadata =
+      name === 'Bash' &&
+      (result.output.startsWith('task_id:') || isSpilledToolOutput(result.output));
+    const rows = outcomeRows(
+      result.output,
+      name === 'Bash' && !leadsWithMetadata ? 'last' : 'first',
+    );
+    let clips = false;
+    for (const row of rows) {
+      if (!(row instanceof TruncatedHeaderLine)) continue;
+      row.render(width);
+      if (row.wasTruncated()) clips = true;
+    }
+    if (cacheEnabled) this.collapsedOutcomeClipCache = { width, clips };
+    return clips;
+  }
+
   isExpanded(): boolean {
     return this.expanded;
   }
 
   private computeHiddenContent(): boolean {
     const { name, args } = this.toolCall;
-    // A solo Agent card with subagent state never renders its result body and
-    // its subagent block is a fixed-height window either way, so ctrl+o
-    // changes nothing there.
     if (this.isSingleSubagentView()) return false;
-    // Arguments cut off by max_tokens: the card shows a fixed "call never
-    // executed" note in place of any preview, so there is nothing to expand.
     if (this.toolCall.truncated === true && this.result === undefined) return false;
+    if (
+      name === 'NotifyUser' &&
+      isExperimentalFlagEnabled('notify_user') &&
+      this.result === undefined
+    ) {
+      return str(notifyUserLiveArgs(this.toolCall)['message']).trim().length > 0;
+    }
     if (this.result === undefined && this.toolCall.streamingArguments !== undefined) {
-      // While the arguments stream, the Write tail and the Edit progress row
-      // ignore the toggle; only Bash reveals its partial command when expanded.
       return (
         name === 'Bash' &&
         (extractPartialStringField(this.toolCall.streamingArguments, 'command') ?? '').length > 0
@@ -833,27 +1472,23 @@ export class ToolCallComponent extends Container {
     if (result === undefined) return nonEmptyLines(this.liveOutput).length > 1;
     if (result.output.length === 0) return false;
     if (result.output.trimStart().startsWith('<system-reminder>')) return false;
-    if (result.is_error === true) return nonEmptyLines(result.output).length > RESULT_PREVIEW_LINES;
+    if (result.is_error === true) {
+      const output = name === 'Bash' ? sanitizeShellOutput(result.output) : result.output;
+      return trimTrailingEmptyLines(output.split('\n')).length > RESULT_PREVIEW_LINES + 1;
+    }
     switch (name) {
       case 'ReadMediaFile':
-        // A media envelope renders its body only when expanded; anything else
-        // falls back to the generic renderer and its line-count rule.
         return (
           parseReadMediaOutput(result.output) !== null ||
           nonEmptyLines(result.output).length > OUTCOME_MAX_LINES
         );
       case 'Grep':
       case 'Glob':
-        // A notice-only search (cut short, or only filtered sensitive files)
-        // shows that notice the same way in both states; every other result
-        // hides its body.
         return (
           !searchNoticeOnly(this.toolCall, result.output) ||
           nonEmptyLines(result.output).length > OUTCOME_MAX_LINES
         );
       case 'WaitFor':
-        // A parsed wait renders its glance in both states but appends the raw
-        // result only when expanded; anything else follows the line-count rule.
         return (
           parseWaitForOutput(result.output) !== undefined ||
           nonEmptyLines(result.output).length > OUTCOME_MAX_LINES
@@ -864,38 +1499,28 @@ export class ToolCallComponent extends Container {
       case 'Think':
         return true;
       case 'ExitPlanMode':
-        // An approved plan is fully rendered by the call preview and the
-        // outcome body is expansion-independent; only a non-outcome result
-        // (an error message) can have more to show behind ctrl+o.
         return (
           !isExitPlanModeOutcomeOutput(result.output) &&
           nonEmptyLines(result.output).length > OUTCOME_MAX_LINES
         );
       case 'AskUserQuestion':
-        // A foreground question renders its answers in an expansion-independent
-        // view; a background one returns a metadata block through the generic
-        // renderer and follows the line-count rule (the legacy engine's block
-        // runs past the outcome rows).
         return (
           args['background'] === true && nonEmptyLines(result.output).length > OUTCOME_MAX_LINES
         );
       case 'CreateGoal':
       case 'GetGoal':
-        // A parsed goal renders the same fixed snapshot in both states; only an
-        // unparsable result falls back to the line-count rule.
         return (
           parseGoalToolOutput(result.output) === undefined &&
           nonEmptyLines(result.output).length > OUTCOME_MAX_LINES
         );
       case 'Edit':
       case 'Write':
-        // The result body renders the same way in both states (the call
-        // preview is checked above), so only the preview can hide content.
         return false;
+      case 'TodoList':
+        return todoCardHidesItems(todoListFromResult(result.output));
       case 'SetGoalBudget':
       case 'UpdateGoal':
       case 'AgentSwarm':
-      case 'TodoList':
       case 'EnterPlanMode':
         return false;
       default:
@@ -903,12 +1528,6 @@ export class ToolCallComponent extends Container {
     }
   }
 
-  /**
-   * Whether the args-driven call preview keeps content out of the collapsed
-   * card whatever the result: a multi-line Bash command shows only its first
-   * line in the header, and the Edit diff and Write content previews are
-   * capped, so a failed call can still have more to show behind ctrl+o.
-   */
   private callPreviewHidesContent(): boolean {
     const { name, args } = this.toolCall;
     switch (name) {
@@ -920,10 +1539,6 @@ export class ToolCallComponent extends Container {
         const oldStr = str(args['old_string']);
         const newStr = str(args['new_string']);
         if (oldStr.length === 0 && newStr.length === 0) return false;
-        // Mirror buildCallPreview exactly by rendering both ways: the cap
-        // applies to body rows at cluster boundaries under a header row, so
-        // the capped render differs from the full one only when it cut rows
-        // (its trailer then replaces them).
         const filePath = str(args['file_path'] ?? args['path']);
         const full = renderDiffLinesClustered(oldStr, newStr, filePath, { contextLines: 3 });
         const capped = renderDiffLinesClustered(oldStr, newStr, filePath, {
@@ -932,37 +1547,34 @@ export class ToolCallComponent extends Container {
         });
         return capped.length !== full.length || capped.at(-1) !== full.at(-1);
       }
-      case 'Write':
-        return computeWriteStats(args).lines > COMMAND_PREVIEW_LINES;
+      case 'Write': {
+        const content = str(args['content']);
+        const filePath = str(args['file_path'] ?? args['path']);
+        return highlightLines(content, langFromPath(filePath)).length > COMMAND_PREVIEW_LINES + 1;
+      }
       default:
         return false;
     }
   }
 
-  setResult(result: ToolResultBlockData): void {
+  setResult(result: ToolResultBlockData, elapsed: Elapsed): void {
     this.result = result;
-    // Result supersedes any live progress chatter; the result body is the
-    // authoritative final state. Without this clear, a finished tool would
-    // show both the streamed status lines and the final output stacked.
+    this.elapsed = elapsed;
+    this.projectionVersion += 1;
     this.progressLines = [];
     this.progressStatusRows = 0;
     this.liveOutput = '';
-    this.detachHintVisible = false;
-    this.stopDetachHintTimer();
+    this.resetForegroundHintState();
     this.finalizeSubagentElapsedIfNeeded();
     this.syncStreamingProgressTimer();
     this.syncSubagentElapsedTimer();
     this.headerText.setText(this.buildHeader());
-    // rebuildBody (not rebuildContent) so the call preview re-renders
-    // with the collapsed cap applied — Write streaming previews and
-    // Edit's progress placeholder needs to snap to the final preview on
-    // result.
     this.rebuildBody();
-    // Final results affect group summaries, especially failed/done counts.
     this.notifySnapshotChange();
   }
 
   updateToolCall(toolCall: ToolCallBlockData): void {
+    this.projectionVersion += 1;
     this.toolCall = toolCall;
     this.syncStreamingProgressTimer();
     this.headerText.setText(this.buildHeader());
@@ -971,16 +1583,6 @@ export class ToolCallComponent extends Container {
     this.ui?.requestRender();
   }
 
-  /**
-   * Append a live progress line emitted by the tool via
-   * `onUpdate({kind:'status', text})`. Splits on newlines so multi-line
-   * status payloads render row-by-row. With `options.replace`, the previous
-   * replaceable status block is swapped out first — periodic "still
-   * waiting" updates would otherwise pile up to the cap with stale rows.
-   * Old lines are dropped once the
-   * buffer fills past {@link ToolCallComponent.MAX_PROGRESS_LINES} so a
-   * misbehaving tool can't grow the box unboundedly.
-   */
   appendProgress(text: string, options?: { readonly replace?: boolean }): void {
     if (this.result !== undefined) return;
     if (options?.replace === true && this.progressStatusRows > 0) {
@@ -1019,15 +1621,9 @@ export class ToolCallComponent extends Container {
   dispose(): void {
     this.stopStreamingProgressTimer();
     this.stopSubagentElapsedTimer();
-    this.stopDetachHintTimer();
+    if (this.resetForegroundHintState()) this.rebuildBody();
   }
 
-  /**
-   * Injects plan body/path asynchronously. Only ExitPlanMode cards use
-   * this: plan-file mode leaves `args.plan` empty, so `KimiTUI` fetches
-   * the plan via `session.getPlan()` and calls this method to render the
-   * plan box.
-   */
   setPlanInfo(info: { plan?: string; path?: string }): void {
     if (this.toolCall.name !== 'ExitPlanMode') return;
     let changed = false;
@@ -1048,7 +1644,7 @@ export class ToolCallComponent extends Container {
     if (subagent === undefined) return;
     this.subagentAgentId = subagent.id;
     this.subagentAgentName = subagent.name;
-    this.subagentText = subagent.text ?? '';
+    this.subagentText = tailPreviewText(subagent.text ?? '');
     for (const call of subagent.toolCalls ?? []) {
       if (call.result === undefined) {
         this.ongoingSubCalls.set(call.id, { name: call.name, args: call.args });
@@ -1075,8 +1671,6 @@ export class ToolCallComponent extends Container {
     }
   }
 
-  // ── Subagent API (called by KimiTUI event routing) ───────────────
-
   setSubagentMeta(agentId: string, agentName?: string): void {
     if (this.subagentAgentId === agentId && this.subagentAgentName === agentName) return;
     this.subagentAgentId = agentId;
@@ -1087,12 +1681,6 @@ export class ToolCallComponent extends Container {
     this.ui?.requestRender();
   }
 
-  /**
-   * Lets group containers (AgentGroup or ReadGroup) subscribe to this card's
-   * state changes. Registration immediately calls back so the group receives
-   * the current snapshot without separately calling getSubagentSnapshot or
-   * getReadSnapshot. Pass `undefined` to unsubscribe.
-   */
   setSnapshotListener(cb: (() => void) | undefined): void {
     this.onSnapshotChange = cb;
     if (cb !== undefined) cb();
@@ -1111,20 +1699,6 @@ export class ToolCallComponent extends Container {
       this.getCombinedSubagentText(),
       this.workspaceDir,
     );
-    // Terminal-state priority: SDK `tool.result` is authoritative for Agent
-    // tool calls. Once it arrives, force done/failed over intermediate
-    // spawning/running states for two reasons:
-    //   1. Replay does not replay spawned/completed/failed events, so
-    //      `subagentPhase` stays undefined and result must be used.
-    //   2. Live type-validation failures may skip `subagent.failed`, or
-    //      `tool.result` may arrive first; otherwise the UI can stay stuck at
-    //      'spawning' and keep showing `Initializing...`.
-    // Intermediate states without a result still use `subagentPhase`.
-    // `backgrounded` has no result because background agents do not enter the
-    // transcript — but a foreground subagent detached via Ctrl+B keeps
-    // `subagentPhase === 'backgrounded'` even after its ToolResult lands, so
-    // the group card shows `◐ backgrounded` rather than `✓ Completed`. Reuse
-    // the standalone derivation so both paths agree.
     const derivedPhase = this.getDerivedSubagentPhase();
     const errorText =
       this.subagentError ?? (derivedPhase === 'failed' ? this.result?.output : undefined);
@@ -1136,6 +1710,7 @@ export class ToolCallComponent extends Container {
       model: this.subagentModel,
       effort: this.subagentEffort,
       phase: derivedPhase,
+      foregroundTaskRunning: this.foregroundTaskStartMs !== undefined,
       toolCount: finished,
       elapsedSeconds: this.getSubagentElapsedSeconds(),
       tokens,
@@ -1145,12 +1720,6 @@ export class ToolCallComponent extends Container {
     };
   }
 
-  /**
-   * Used by `ReadGroupComponent` to sum line counts across same-step Read
-   * cards. `lines` matches the single-card chip
-   * (`pluralize(countNonEmptyLines(...), 'line')`) so group and card counts do
-   * not drift.
-   */
   getReadSnapshot(): ToolCallReadSnapshot {
     const args = this.toolCall.args;
     const filePathRaw = args['file_path'] ?? args['path'];
@@ -1172,12 +1741,26 @@ export class ToolCallComponent extends Container {
     };
   }
 
-  // Readonly view for group access to toolCall metadata (id, name, description).
   get toolCallView(): Readonly<ToolCallBlockData> {
     return this.toolCall;
   }
 
-  /** Notifies the listener when internal state changes, if a group is attached. */
+  get toolResultView(): Readonly<ToolResultBlockData> | undefined {
+    return this.result;
+  }
+
+  get foregroundTaskStartedAtMs(): number | undefined {
+    return this.foregroundTaskStartMs;
+  }
+
+  get toolElapsed(): Elapsed | undefined {
+    return this.elapsed;
+  }
+
+  get transcriptProjectionVersion(): number {
+    return this.projectionVersion;
+  }
+
   private notifySnapshotChange(): void {
     this.onSnapshotChange?.();
   }
@@ -1241,32 +1824,58 @@ export class ToolCallComponent extends Container {
     this.streamingProgressTimer = undefined;
   }
 
-  /** Only foreground Bash/Agent calls can be detached via Ctrl+B. */
   private isDetachHintEligible(): boolean {
-    return this.toolCall.name === 'Bash' || this.toolCall.name === 'Agent';
+    return isDetachableForegroundToolCall(this.toolCall);
   }
 
-  private startDetachHintTimer(): void {
-    if (!this.isDetachHintEligible()) return;
+  private showDetachHint(): void {
     if (this.result !== undefined) return;
+    if (!this.isDetachHintEligible()) return;
+    if (this.foregroundTaskStartMs === undefined) return;
+    if (this.detachHintVisible) return;
+    this.detachHintVisible = true;
+    this.rebuildBody();
+    this.notifySnapshotChange();
+    this.ui?.requestRender();
+  }
+
+  markForegroundTaskRunning(startedAtMs: number = Date.now()): void {
+    if (this.result !== undefined) return;
+    if (!this.isDetachHintEligible()) return;
+    if (this.foregroundTaskStartMs !== undefined) return;
     if (this.ui === undefined) return;
+    this.foregroundTaskStartMs = startedAtMs;
     if (this.toolCall.name === 'Agent') {
-      // Subagents are long-running by nature; advertise Ctrl+B immediately
-      // instead of waiting out the delay used for short Bash commands.
-      if (this.detachHintVisible) return;
-      this.detachHintVisible = true;
-      this.rebuildBody();
-      this.ui?.requestRender();
+      this.showDetachHint();
       return;
     }
-    if (this.detachHintTimer !== undefined) return;
+    const remaining = startedAtMs + FOREGROUND_BASH_HINT_DELAY_MS - Date.now();
+    if (remaining <= 0) {
+      this.showDetachHint();
+      return;
+    }
     this.detachHintTimer = setTimeout(() => {
       this.detachHintTimer = undefined;
-      if (this.result !== undefined) return;
-      this.detachHintVisible = true;
-      this.rebuildBody();
-      this.ui?.requestRender();
-    }, DETACH_HINT_DELAY_MS);
+      this.showDetachHint();
+    }, remaining);
+  }
+
+  clearForegroundTaskRunning(): void {
+    if (!this.resetForegroundHintState()) return;
+    this.rebuildBody();
+    this.notifySnapshotChange();
+    this.ui?.requestRender();
+  }
+
+  private resetForegroundHintState(): boolean {
+    const hadState =
+      this.foregroundTaskStartMs !== undefined ||
+      this.detachHintVisible ||
+      this.detachHintTimer !== undefined;
+    this.foregroundTaskStartMs = undefined;
+    this.detachHintVisible = false;
+    this.stopDetachHintTimer();
+    return hadState;
   }
 
   private stopDetachHintTimer(): void {
@@ -1278,7 +1887,7 @@ export class ToolCallComponent extends Container {
   private buildDetachHintBlock(): void {
     if (!this.detachHintVisible) return;
     if (this.result !== undefined) return;
-    this.addChild(new Text(currentTheme.dim(DETACH_HINT_TEXT), 2, 0));
+    this.addChild(new CardOnly(dimPaddedText(DETACH_HINT_TEXT, 2, 'none')));
   }
 
   private syncSubagentElapsedTimer(): void {
@@ -1298,9 +1907,6 @@ export class ToolCallComponent extends Container {
         this.stopSubagentElapsedTimer();
         return;
       }
-      // Drives both the braille spinner in the header and the elapsed-seconds
-      // refresh. Only the header text changes on a tick, so we avoid rebuilding
-      // the body (which would defeat the per-component render caches).
       this.subagentSpinnerFrame = (this.subagentSpinnerFrame + 1) % BRAILLE_SPINNER_FRAMES.length;
       this.headerText.setText(this.buildHeader());
       this.notifySnapshotChange();
@@ -1324,12 +1930,6 @@ export class ToolCallComponent extends Container {
     }
   }
 
-  /**
-   * Handles SDK `subagent.spawned`. The child agent is registered with the
-   * parent call, but its prompt may still be queued behind other subagents.
-   * `subagent.started` moves it to 'running' when the child turn actually
-   * begins.
-   */
   onSubagentSpawned(meta: {
     agentId: string;
     agentName?: string | undefined;
@@ -1338,6 +1938,7 @@ export class ToolCallComponent extends Container {
     this.subagentAgentId = meta.agentId;
     this.subagentAgentName = meta.agentName;
     this.subagentPhase = meta.runInBackground ? 'backgrounded' : 'queued';
+    this.projectionVersion += 1;
     this.subagentStartedAtMs = Date.now();
     this.subagentEndedAtMs = undefined;
     this.syncSubagentElapsedTimer();
@@ -1347,7 +1948,6 @@ export class ToolCallComponent extends Container {
     this.ui?.requestRender();
   }
 
-  /** Handles SDK `subagent.started` once a queued child turn begins. */
   onSubagentStarted(meta: {
     agentId: string;
     agentName?: string | undefined;
@@ -1368,16 +1968,13 @@ export class ToolCallComponent extends Container {
     this.ui?.requestRender();
   }
 
-  /**
-   * Handles SDK `subagent.completed`. Moves the phase to 'done' and records
-   * token usage plus the result summary for the header chip and tail summary.
-   */
   onSubagentCompleted(payload: {
     contextTokens?: number | undefined;
     usage?: TokenUsage | undefined;
     resultSummary: string;
   }): void {
     this.subagentPhase = 'done';
+    this.projectionVersion += 1;
     this.subagentEndedAtMs ??= Date.now();
     if (payload.contextTokens !== undefined && payload.contextTokens > 0) {
       this.subagentContextTokens = payload.contextTokens;
@@ -1386,7 +1983,7 @@ export class ToolCallComponent extends Container {
     this.subagentResultSummary =
       payload.resultSummary.length > 0 ? payload.resultSummary : undefined;
     if (this.subagentText.trim().length === 0 && this.subagentResultSummary !== undefined) {
-      this.subagentText = this.subagentResultSummary;
+      this.subagentText = tailPreviewText(this.subagentResultSummary);
     }
     this.syncSubagentElapsedTimer();
     this.headerText.setText(this.buildHeader());
@@ -1395,7 +1992,6 @@ export class ToolCallComponent extends Container {
     this.ui?.requestRender();
   }
 
-  /** Handles SDK `agent.status.updated` from the child agent. */
   updateSubagentMetrics(payload: {
     contextTokens?: number | undefined;
     usage?: TokenUsage | undefined;
@@ -1420,9 +2016,9 @@ export class ToolCallComponent extends Container {
     this.ui?.requestRender();
   }
 
-  /** Handles SDK `subagent.failed`. */
   onSubagentFailed(payload: { error: string }): void {
     this.subagentPhase = 'failed';
+    this.projectionVersion += 1;
     this.subagentEndedAtMs ??= Date.now();
     this.subagentError = payload.error;
     this.syncSubagentElapsedTimer();
@@ -1432,13 +2028,6 @@ export class ToolCallComponent extends Container {
     this.ui?.requestRender();
   }
 
-  /**
-   * Records the actual terminal status of the backing background task so
-   * the snapshot phase no longer relies on the spawn-success ToolResult.
-   * Called for `agent-*` background tasks both live (when the bg agent
-   * terminates non-successfully) and on resume (when reconcile
-   * reclassifies a previously-running task as `lost`).
-   */
   setBackgroundTaskTerminalStatus(
     status: 'completed' | 'failed' | 'timed_out' | 'killed' | 'lost',
     options: { errorText?: string | undefined } = {},
@@ -1448,17 +2037,6 @@ export class ToolCallComponent extends Container {
     const phaseUnchanged = this.backgroundTaskTerminalPhase === phase;
     let errorChanged = false;
     if (phase === 'failed') {
-      // Surface the failure line through the same `subagentError` slot that
-      // `onSubagentFailed` writes. The standalone card reads this in
-      // `buildSingleSubagentBlock`; the group card reads it via `errorText`
-      // in `getSubagentSnapshot`. Priority:
-      //   1. Explicit `errorText` from the caller (the real message from a
-      //      live `subagent.failed` event) always wins — it is the most
-      //      informative.
-      //   2. Existing `subagentError` (could be from a prior
-      //      `onSubagentFailed` or an earlier explicit override) is kept.
-      //   3. Fall back to a friendly generic so the failure has SOME
-      //      visible explanation when no source has supplied one.
       if (errorText !== undefined && this.subagentError !== errorText) {
         this.subagentError = errorText;
         errorChanged = true;
@@ -1472,6 +2050,7 @@ export class ToolCallComponent extends Container {
     }
     if (phaseUnchanged && !errorChanged) return;
     this.backgroundTaskTerminalPhase = phase;
+    this.projectionVersion += 1;
     this.subagentEndedAtMs ??= Date.now();
     this.syncSubagentElapsedTimer();
     this.headerText.setText(this.buildHeader());
@@ -1479,43 +2058,18 @@ export class ToolCallComponent extends Container {
     this.notifySnapshotChange();
   }
 
-  /**
-   * Mark a foreground subagent as detached-to-background. Called when a
-   * `background.task.started` event arrives for this agent (i.e. the user
-   * pressed Ctrl+B). Keeps the card showing `◐ backgrounded` instead of
-   * flipping to `✓ Completed` when the spawn-success ToolResult lands.
-   */
   markBackgrounded(): void {
     if (this.detachedFromForeground) return;
     this.detachedFromForeground = true;
+    this.resetForegroundHintState();
     this.subagentPhase = 'backgrounded';
+    this.projectionVersion += 1;
     this.headerText.setText(this.buildHeader());
     this.rebuildContent();
     this.notifySnapshotChange();
     this.ui?.requestRender();
   }
 
-  /**
-   * Subagent id for the backing AgentTool call, used by routing to find a
-   * tool call's backing subagent when reconciling background task lifecycle
-   * events.
-   *
-   * Two writers, in priority order:
-   *   1. In-memory `subagentAgentId` — wired by `setSubagentMeta` /
-   *      `onSubagentSpawned` for foreground agents. For backgrounded agents
-   *      this stays undefined: `handleSubagentSpawned` early-returns before
-   *      calling `tc.onSubagentSpawned`, and `applySubagentReplay` early-
-   *      returns when the wire payload omits the `subagent` block — which
-   *      it does for every replayed Agent call.
-   *   2. The spawn-success ToolResult body — AgentTool unconditionally
-   *      emits `agent_id: agent-N` for every Agent call (foreground and
-   *      background). Parsing it gives the stable identifier even when the
-   *      in-memory field is empty, which is the only way the resume path
-   *      can reliably route a `background.task.terminated` to the right
-   *      card and the only way the live path avoids matching by description
-   *      and accidentally updating an unrelated Agent card that happens to
-   *      share the same `args.description`.
-   */
   getSubagentAgentId(): string | undefined {
     if (this.subagentAgentId !== undefined) return this.subagentAgentId;
     if (this.toolCall.name !== 'Agent' || this.result === undefined) return undefined;
@@ -1523,9 +2077,6 @@ export class ToolCallComponent extends Container {
     return match?.[1];
   }
 
-  /** `args.description` for `Agent` tool calls, used as a resume-path
-   *  fallback when the wire format pre-dates persisted subagent ids and
-   *  the only stable cross-restart identifier is the description string. */
   getAgentToolDescription(): string | undefined {
     if (this.toolCall.name !== 'Agent') return undefined;
     const desc = this.toolCall.args['description'];
@@ -1535,11 +2086,10 @@ export class ToolCallComponent extends Container {
   appendSubagentText(text: string, kind: SubagentTextKind = 'text'): void {
     this.lastSubagentStreamKind = kind;
     if (kind === 'thinking') {
-      this.subagentThinkingText += text;
+      this.subagentThinkingText = tailPreviewText(this.subagentThinkingText + text);
     } else {
-      this.subagentText += text;
+      this.subagentText = tailPreviewText(this.subagentText + text);
     }
-    // Child-agent activity means it is running unless already terminal/backgrounded.
     if (
       this.subagentPhase === undefined ||
       this.subagentPhase === 'queued' ||
@@ -1660,17 +2210,7 @@ export class ToolCallComponent extends Container {
     const isFinished = result !== undefined;
     const isError = result?.is_error ?? false;
     const isTruncated = toolCall.truncated === true && !isFinished;
-
-    let bullet: string;
-    if (isFinished) {
-      bullet = isError ? currentTheme.fg('error', '✗ ') : currentTheme.fg('success', STATUS_BULLET);
-    } else if (isTruncated) {
-      bullet = currentTheme.fg('error', '✗ ');
-    } else {
-      // Solid bullet for in-flight tools — the previous marker ↔ blank
-      // toggle caused visible flicker on every re-render.
-      bullet = currentTheme.fg('text', STATUS_BULLET);
-    }
+    const bullet = this.statusMarker();
 
     if (toolCall.name === 'ExitPlanMode') {
       const label = currentTheme.boldFg('primary', 'Current plan');
@@ -1686,8 +2226,6 @@ export class ToolCallComponent extends Container {
         return `${label}${currentTheme.fg('success', ` · ${chipText}`)}`;
       }
       if (outcome.kind === 'auto_approved') {
-        // Auto permission mode let the plan through without user review —
-        // a warning-toned chip keeps "the user approved this" out of the UI.
         return `${label}${currentTheme.fg('warning', ' · Auto-approved')}`;
       }
       return label;
@@ -1705,33 +2243,41 @@ export class ToolCallComponent extends Container {
           ? 'Starting background question'
           : 'Waiting for your input';
       const tone = isError ? 'error' : 'primary';
-      return `${bullet}${currentTheme.boldFg(tone, label)}`;
+      return bulletedHeader(bullet, currentTheme.boldFg(tone, label));
     }
 
     if (toolCall.name === 'NotifyUser' && isExperimentalFlagEnabled('notify_user')) {
-      // The update itself lives in the panel above the input box; the card
-      // is the durable trace in the transcript, so the header carries the
-      // first line and ctrl+o shows the whole message.
       if (isTruncated) {
-        // max_tokens cut the arguments short: the call never ran and the
-        // panel entry was dropped, so the card must not read as in flight.
-        return `${bullet}${currentTheme.boldFg('error', 'Update cut off')}${currentTheme.dim(' (arguments truncated by max_tokens)')}`;
+        return bulletedHeader(
+          bullet,
+          `${currentTheme.boldFg('error', 'Update cut off')}${currentTheme.dim(' (arguments truncated by max_tokens)')}`,
+        );
       }
       const delivery = notifyResultState(result?.output);
-      const label = isFinished
-        ? isError
-          ? 'Could not send you an update'
-          : delivery === 'displayed'
-            ? 'Sent you an update'
-            : delivery === 'suppressed'
-              ? 'Update not displayed'
-              : 'Update completed'
-        : 'Sending you an update';
+      if (!isFinished || (!isError && delivery === 'displayed')) {
+        const title = notifyUserTitle(isFinished ? toolCall.args : notifyUserLiveArgs(toolCall));
+        const content: NotifyUserHeaderContent = {
+          marker: notifyUserPrefix(this.ui?.mode === 'fullscreen'),
+          head: '',
+          flex: { text: title, style: notifyTitleStyle, keep: 'head' },
+          tail: '',
+          notifyUserTitle: title,
+        };
+        return content;
+      }
+      const label = isError
+        ? 'Could not send you an update'
+        : delivery === 'displayed'
+          ? 'Sent you an update'
+          : delivery === 'suppressed'
+            ? 'Update not displayed'
+            : 'Update completed';
       const tone = isError ? 'error' : 'primary';
       const preview = extractKeyArgumentDetail(toolCall.name, toolCall.args, this.workspaceDir);
-      const head = `${bullet}${currentTheme.boldFg(tone, label)}`;
-      if (preview === null) return head;
+      const head = currentTheme.boldFg(tone, label);
+      if (preview === null) return bulletedHeader(bullet, head);
       return {
+        marker: bullet,
         head: `${head}${currentTheme.dim(' (')}`,
         flex: { text: preview.text, style: dimHeaderStyle, keep: 'head' },
         tail: currentTheme.dim(')'),
@@ -1739,22 +2285,20 @@ export class ToolCallComponent extends Container {
     }
 
     if (toolCall.name === 'Bash') {
-      // The collapsed card is this header plus its outcome rows, so the header
-      // carries the command's first line; the full command and its output only
-      // render in the body once expanded (ctrl+o). Wording mirrors the other label-only
-      // headers (e.g. AskUserQuestion): the whole label takes the tone colour.
       if (isTruncated) {
-        return `${bullet}${currentTheme.fg('error', 'Truncated')} ${currentTheme.boldFg('primary', 'Bash')}`;
+        return bulletedHeader(
+          bullet,
+          `${currentTheme.fg('error', 'Truncated')} ${currentTheme.boldFg('primary', 'Bash')}`,
+        );
       }
       const label = isFinished ? 'Ran a command' : 'Running a command';
       const tone = isError ? 'error' : 'primary';
       const command = extractKeyArgumentDetail(toolCall.name, toolCall.args, this.workspaceDir);
       const chipStr = isFinished && result !== undefined ? this.buildHeaderChip(result) : '';
-      const head = `${bullet}${currentTheme.boldFg(tone, label)}`;
-      if (command === null) return `${head}${chipStr}`;
-      // The command takes whatever width the label and the chip leave over,
-      // so it fills a wide terminal and the chip survives a narrow one.
+      const head = currentTheme.boldFg(tone, label);
+      if (command === null) return bulletedHeader(bullet, `${head}${chipStr}`);
       return {
+        marker: bullet,
         head: `${head}${currentTheme.dim(' · $ ')}`,
         flex: { text: command.text, style: dimHeaderStyle, keep: 'head' },
         tail: chipStr,
@@ -1764,24 +2308,26 @@ export class ToolCallComponent extends Container {
     const goalHeader = buildGoalToolHeader({
       toolCall,
       result,
-      bullet,
+      bullet: '',
       chip: isFinished && result !== undefined ? this.buildHeaderChip(result) : '',
     });
-    if (goalHeader !== undefined) return goalHeader;
+    if (goalHeader !== undefined) return bulletedHeader(bullet, goalHeader);
 
     const waitForHeader = buildWaitForHeader({
       toolCall,
       result,
-      bullet,
+      bullet: '',
       chip: isFinished && result !== undefined ? this.buildHeaderChip(result) : '',
     });
-    if (waitForHeader !== undefined) return waitForHeader;
+    if (waitForHeader !== undefined) return bulletedHeader(bullet, waitForHeader);
 
     if (this.isSingleSubagentView()) {
       return this.buildSingleSubagentHeader();
     }
 
-    const verb = isFinished ? 'Used' : isTruncated ? 'Truncated' : 'Using';
+    const finishedVerb =
+      toolCall.name === 'TodoList' && isTodoListRead(toolCall.args) ? 'Read' : 'Used';
+    const verb = isFinished ? finishedVerb : isTruncated ? 'Truncated' : 'Using';
     const keyArg = extractKeyArgumentDetail(toolCall.name, toolCall.args, this.workspaceDir);
     const decoded = decodeMcpToolName(toolCall.name);
     const verbStyled = isTruncated
@@ -1793,9 +2339,10 @@ export class ToolCallComponent extends Container {
         : currentTheme.boldFg('primary', toolCall.name);
     let chipStr = '';
     if (isFinished && result) chipStr = this.buildHeaderChip(result);
-    const head = `${bullet}${verbStyled} ${toolLabel}`;
-    if (keyArg === null) return `${head}${chipStr}`;
+    const head = `${verbStyled} ${toolLabel}`;
+    if (keyArg === null) return bulletedHeader(bullet, `${head}${chipStr}`);
     return {
+      marker: bullet,
       head: `${head}${currentTheme.dim(' (')}`,
       flex: { text: keyArg.text, style: dimHeaderStyle, keep: keyArg.keep },
       tail: `${currentTheme.dim(')')}${chipStr}`,
@@ -1803,11 +2350,7 @@ export class ToolCallComponent extends Container {
   }
 
   private buildHeaderChip(result: ToolResultBlockData): string {
-    // The truncation envelope of an oversized result is not countable data.
-    if (isSpilledToolOutput(result.output)) return '';
-    const provider = pickChip(this.toolCall.name);
-    if (provider === undefined) return '';
-    const text = provider(this.toolCall, result);
+    const text = chipText(this.toolCall, result);
     if (text.length === 0) return '';
     if (result.is_error) return currentTheme.fg('error', ` · ${text}`);
     return currentTheme.dim(` · ${text}`);
@@ -1815,6 +2358,7 @@ export class ToolCallComponent extends Container {
 
   private rebuildContent(): void {
     this.hiddenContent = undefined;
+    this.collapsedOutcomeClipCache = undefined;
     while (this.children.length > this.callPreviewEndIndex) {
       this.children.pop();
     }
@@ -1823,11 +2367,15 @@ export class ToolCallComponent extends Container {
     this.buildLiveOutputBlock();
     this.buildContent();
     this.buildSubagentBlock();
+    this.syncChildrenLayoutWidths();
+    this.syncDomContainers();
+    this.syncHeaderPointerLook();
   }
 
   private rebuildBody(): void {
     this.hiddenContent = undefined;
-    while (this.children.length > 2) {
+    this.collapsedOutcomeClipCache = undefined;
+    while (this.children.length > CARD_PREAMBLE_CHILDREN) {
       this.children.pop();
     }
     this.buildCallPreview();
@@ -1837,24 +2385,17 @@ export class ToolCallComponent extends Container {
     this.buildLiveOutputBlock();
     this.buildContent();
     this.buildSubagentBlock();
+    this.syncChildrenLayoutWidths();
+    this.syncDomContainers();
+    this.syncHeaderPointerLook();
   }
 
-  /**
-   * Render the accumulated `progressLines` between the call preview and
-   * the result body. URLs inside a line are wrapped in an OSC 8 hyperlink
-   * sequence so terminals that support it (iTerm2, Ghostty, kitty, modern
-   * Terminal.app, VS Code) make the URL Cmd-clickable and expose
-   * "Copy Link" via the context menu — even when pi-tui soft-wraps the
-   * URL across multiple rows (pi-tui's wrapTextWithAnsi re-opens the
-   * active OSC 8 link on each continuation line). Each embedded URL is
-   * styled individually so surrounding prose keeps its default dim tone.
-   */
   private buildProgressBlock(): void {
     if (this.progressLines.length === 0) return;
     if (this.result !== undefined) return;
     for (const raw of this.progressLines) {
       if (raw.length === 0) {
-        this.addChild(new Text('', 2, 0));
+        this.addChild(dimPaddedText('', 2, 'none'));
         continue;
       }
       PROGRESS_URL_RE.lastIndex = 0;
@@ -1865,21 +2406,22 @@ export class ToolCallComponent extends Container {
         })
         : currentTheme.dim(raw);
       PROGRESS_URL_RE.lastIndex = 0;
-      this.addChild(new Text(styled, 2, 0));
+      this.addChild(
+        new ToolTextComponent(styled, 2, 0, {
+          paddingLeft: 2,
+          paddingRight: 2,
+          build: () => buildProgressDomNodes(raw),
+        }),
+      );
     }
   }
 
   private buildLiveOutputBlock(): void {
     if (this.result !== undefined) return;
     if (this.liveOutput.length === 0) return;
-    // Collapsed: the newest output line is the card's outcome row while the
-    // command runs, so progress stays visible; the result's last line takes
-    // the same row once it lands. ctrl+o shows the whole live tail.
     if (!this.expanded) {
       const lines = nonEmptyLines(this.liveOutput);
       const latest = lines.at(-1);
-      // With earlier output above it, the newest line carries the same
-      // leading ellipsis the finished card's last-line row uses.
       if (latest !== undefined) {
         this.addChild(outcomeLine(latest, lines.length > 1 ? 'above' : undefined));
       }
@@ -1919,16 +2461,23 @@ export class ToolCallComponent extends Container {
       this.subagentAgentName !== undefined
         ? `subagent ${this.subagentAgentName} (${this.formatAgentId()})`
         : `subagent (${this.formatAgentId()})`;
-    this.addChild(new Text(`  ${currentTheme.dim(`↳ ${headerLabel}`)}${phaseChip}`, 0, 0));
+    this.addChild(
+      new ToolTextComponent(`  ${currentTheme.dim(`↳ ${headerLabel}`)}${phaseChip}`, 0, 0, {
+        paddingLeft: 2,
+        prefix: { width: 2, build: () => [styledToolSpan('↳ ', { dim: true })] },
+        build: () => [styledToolSpan(headerLabel, { dim: true }), ...spansFromAnsi(phaseChip)],
+      }),
+    );
 
     if (this.hiddenSubCallCount > 0) {
       const suffix = this.hiddenSubCallCount > 1 ? 's' : '';
+      const moreText = `${String(this.hiddenSubCallCount)} more tool call${suffix} …`;
       this.addChild(
-        new Text(
-          currentTheme.italic(currentTheme.dim(`    ${String(this.hiddenSubCallCount)} more tool call${suffix} …`)),
-          0,
-          0,
-        ),
+        new ToolTextComponent(currentTheme.italic(currentTheme.dim(`    ${moreText}`)), 0, 0, {
+          paddingLeft: 4,
+          userSelect: 'none',
+          build: () => [styledToolSpan(moreText, { dim: true, italic: true })],
+        }),
       );
     }
 
@@ -1939,50 +2488,77 @@ export class ToolCallComponent extends Container {
       const keyArg = extractKeyArgument(sub.name, sub.args, this.workspaceDir);
       const nameCol = currentTheme.fg('primary', sub.name);
       const argCol = keyArg ? currentTheme.dim(` (${keyArg})`) : '';
-      this.addChild(new Text(`    ${mark} Used ${nameCol}${argCol}`, 0, 0));
+      this.addChild(
+        new ToolTextComponent(`    ${mark} Used ${nameCol}${argCol}`, 0, 0, {
+          paddingLeft: 4,
+          prefix: {
+            width: 2,
+            build: () => [
+              styledToolSpan(sub.isError ? '✗ ' : '• ', {
+                color: themeColor(sub.isError ? 'error' : 'success'),
+              }),
+            ],
+          },
+          build: () => [
+            'Used ',
+            styledToolSpan(sub.name, { color: themeColor('primary') }),
+            ...(keyArg ? [styledToolSpan(` (${keyArg})`, { dim: true })] : []),
+          ],
+        }),
+      );
     }
 
-    for (const [id, call] of this.ongoingSubCalls) {
+    for (const [_id, call] of this.ongoingSubCalls) {
       const keyArg = extractKeyArgument(call.name, call.args, this.workspaceDir);
       const nameCol = currentTheme.fg('primary', call.name);
       const argCol = keyArg ? currentTheme.dim(` (${keyArg})`) : '';
-      void id;
-      this.addChild(new Text(`    ${currentTheme.dim('…')} Using ${nameCol}${argCol}`, 0, 0));
+      this.addChild(
+        new ToolTextComponent(`    ${currentTheme.dim('…')} Using ${nameCol}${argCol}`, 0, 0, {
+          paddingLeft: 4,
+          prefix: { width: 2, build: () => [styledToolSpan('… ', { dim: true })] },
+          build: () => [
+            'Using ',
+            styledToolSpan(call.name, { color: themeColor('primary') }),
+            ...(keyArg ? [styledToolSpan(` (${keyArg})`, { dim: true })] : []),
+          ],
+        }),
+      );
     }
 
     if (this.subagentText.length > 0) {
-      const tailLines = this.subagentText.split('\n').slice(-3);
+      const tailLines = tailSourceLines(this.subagentText, 3).split('\n');
       for (const line of tailLines) {
-        this.addChild(new Text(`    ${currentTheme.dim(line)}`, 0, 0));
+        this.addChild(indentedDimText(4, line));
       }
     }
 
-    // Result summary from subagent.completed.
     if (this.subagentPhase === 'done' && this.subagentResultSummary !== undefined) {
       const summaryLines = this.subagentResultSummary.split('\n').slice(0, 2);
       for (const line of summaryLines) {
-        this.addChild(new Text(`    ${currentTheme.dim('└')} ${line}`, 0, 0));
+        this.addChild(
+          new ToolTextComponent(`    ${currentTheme.dim('└')} ${line}`, 0, 0, {
+            paddingLeft: 4,
+            prefix: { width: 2, build: () => [styledToolSpan('└ ', { dim: true })] },
+            build: () => (line.length === 0 ? [' '] : [line]),
+          }),
+        );
       }
     }
 
-    // Full error text from subagent.failed; do not collapse it.
     if (this.subagentPhase === 'failed' && this.subagentError !== undefined) {
       const errLines = this.subagentError.split('\n');
       for (const line of errLines) {
-        this.addChild(new Text(`    ${currentTheme.fg('error', '└')} ${line}`, 0, 0));
+        this.addChild(
+          new ToolTextComponent(`    ${currentTheme.fg('error', '└')} ${line}`, 0, 0, {
+            paddingLeft: 4,
+            prefix: { width: 2, build: () => [styledToolSpan('└ ', { color: themeColor('error') })] },
+            build: () => (line.length === 0 ? [' '] : [line]),
+          }),
+        );
       }
     }
   }
 
-  /**
-   * Header phase/token chip. No chip is shown when phase is undefined.
-   *   queued        -> queued
-   *   spawning      -> starting
-   *   running       -> running
-   *   done          -> N tools, 8.4k tok
-   *   failed        -> failed
-   *   backgrounded  -> backgrounded
-   */
   private formatPhaseChip(): string {
     if (this.subagentPhase === undefined) return '';
     const parts: string[] = [];
@@ -2042,11 +2618,6 @@ export class ToolCallComponent extends Container {
     if (this.backgroundTaskTerminalPhase !== undefined) {
       return this.backgroundTaskTerminalPhase;
     }
-    // A foreground subagent detached via Ctrl+B keeps showing `backgrounded`
-    // even after its spawn-success ToolResult lands, so the card doesn't flip
-    // to `✓ Completed` and look like the work actually finished. Agents that
-    // started in the background (`detachedFromForeground === false`) read as
-    // `done` once their result lands.
     if (this.detachedFromForeground && this.subagentPhase === 'backgrounded') {
       return 'backgrounded';
     }
@@ -2054,7 +2625,7 @@ export class ToolCallComponent extends Container {
     return this.subagentPhase;
   }
 
-  private buildSingleSubagentHeader(): string {
+  private buildSingleSubagentHeader(): HeaderContent {
     const phase = this.getDerivedSubagentPhase();
     const isDone = phase === 'done';
     const marker = this.buildSingleSubagentMarker(phase);
@@ -2070,10 +2641,13 @@ export class ToolCallComponent extends Container {
     const descriptionText = descriptionPlain.length > 0 ? currentTheme.dim(descriptionPlain) : '';
     const statsText = this.formatSingleSubagentStatsText();
     if (isDone) {
-      return `${marker}${currentTheme.boldFg('success', labelText)} ${currentTheme.fg('success', `Completed${descriptionPlain}${statsText}`)}`;
+      return bulletedHeader(
+        marker,
+        `${currentTheme.boldFg('success', labelText)} ${currentTheme.fg('success', `Completed${descriptionPlain}${statsText}`)}`,
+      );
     }
     const stats = currentTheme.dim(statsText);
-    return `${marker}${label} ${status}${descriptionText}${stats}`;
+    return bulletedHeader(marker, `${label} ${status}${descriptionText}${stats}`);
   }
 
   private formatSingleSubagentStatus(phase: SubagentPhase | undefined): string {
@@ -2121,8 +2695,6 @@ export class ToolCallComponent extends Container {
     if (phase === 'failed') return currentTheme.fg('error', '✗ ');
     if (phase === 'done') return currentTheme.fg('success', STATUS_BULLET);
     if (phase === 'backgrounded') return currentTheme.dim('◐ ');
-    // Active (queued / spawning / running): a braille spinner reads as alive
-    // where a static bullet looked frozen.
     const frame = BRAILLE_SPINNER_FRAMES[this.subagentSpinnerFrame] ?? BRAILLE_SPINNER_FRAMES[0];
     return currentTheme.fg('primary', `${frame} `);
   }
@@ -2130,10 +2702,7 @@ export class ToolCallComponent extends Container {
   private buildSingleSubagentBlock(): void {
     const phase = this.getDerivedSubagentPhase();
 
-    // Every state shares the same skeleton — header, a one-line tool summary,
-    // and a fixed two-row content window — so the card height is identical
-    // while running and after it finishes (no end-of-run shrink).
-    this.addChild(new Text(this.buildSingleSubagentSummaryLine(), 0, 0));
+    this.addChild(this.buildSingleSubagentSummaryComponent());
 
     if (phase === 'failed') {
       this.addChild(this.buildSingleSubagentResultWindow('error'));
@@ -2146,7 +2715,6 @@ export class ToolCallComponent extends Container {
     this.addChild(this.buildSingleSubagentActiveWindow());
   }
 
-  /** Most-recently-started sub-tool, preferring one that is still running. */
   private getCurrentSubToolActivity(): SubToolActivity | undefined {
     let latestOngoing: SubToolActivity | undefined;
     let latest: SubToolActivity | undefined;
@@ -2162,11 +2730,6 @@ export class ToolCallComponent extends Container {
     return latestOngoing ?? latest;
   }
 
-  /**
-   * The single live stream shown in the active window. A running sub-tool with
-   * previewable output (Bash or any tool without a dedicated renderer) wins;
-   * otherwise the most-recently-updated of the child agent's text / thinking.
-   */
   private getActiveSubagentContent(): { text: string; tone: 'text' | 'thinking' } | undefined {
     const current = this.getCurrentSubToolActivity();
     if (
@@ -2187,6 +2750,34 @@ export class ToolCallComponent extends Container {
       return { text: this.subagentThinkingText.trimEnd(), tone: 'thinking' };
     }
     return undefined;
+  }
+
+  private buildSingleSubagentSummaryComponent(): ToolTextComponent {
+    const ansi = this.buildSingleSubagentSummaryLine();
+    return new ToolTextComponent(ansi, 0, 0, {
+      paddingLeft: 2,
+      prefix: { width: 2, build: () => [styledToolSpan('· ', { dim: true })] },
+      build: () => {
+        const toolCount = this.subToolActivities.size;
+        const countLabel = `${String(toolCount)} tool${toolCount === 1 ? '' : 's'}`;
+        const current = this.getCurrentSubToolActivity();
+        if (current === undefined) return [styledToolSpan(countLabel, { dim: true })];
+        const verb = current.phase === 'ongoing' ? 'Using' : 'Used';
+        const keyArg = extractKeyArgument(current.name, current.args, this.workspaceDir);
+        const nodes: (Span | string)[] = [
+          styledToolSpan(`${countLabel} · `, { dim: true }),
+          `${verb} `,
+          styledToolSpan(current.name, { color: themeColor('primary') }),
+        ];
+        if (keyArg) nodes.push(styledToolSpan(` (${keyArg})`, { dim: true }));
+        if (current.phase === 'failed') {
+          nodes.push(styledToolSpan(' ✗', { color: themeColor('error'), ...DECORATION }));
+        } else if (current.phase === 'done') {
+          nodes.push(styledToolSpan(' ✓', { color: themeColor('success'), ...DECORATION }));
+        }
+        return nodes;
+      },
+    });
   }
 
   private buildSingleSubagentSummaryLine(): string {
@@ -2212,16 +2803,14 @@ export class ToolCallComponent extends Container {
   private buildSingleSubagentActiveWindow(): Component {
     const gutter = currentTheme.dim('│');
     const content = this.getActiveSubagentContent();
-    // Keep both tones muted: a bright `fg('text')` here flashed white whenever
-    // the window flipped between thinking and a brief text/tool-output segment.
+    const text =
+      content === undefined ? '…' : tailSourceLines(content.text, THINKING_PREVIEW_LINES * 4);
     const styled =
       content === undefined
-        ? currentTheme.dim('…')
+        ? currentTheme.dim(text)
         : content.tone === 'thinking'
-          ? currentTheme.dim(content.text)
-          : currentTheme.fg('textDim', content.text);
-    // Always exactly two rows (padded when short) so the live window matches
-    // the finished card's height.
+          ? currentTheme.dim(text)
+          : currentTheme.fg('textDim', text);
     return new PrefixedWrappedLine(
       `  ${gutter} `,
       `  ${gutter} `,
@@ -2254,22 +2843,26 @@ export class ToolCallComponent extends Container {
     }
     if (this.result === undefined && this.toolCall.truncated === true) {
       this.addChild(
-        new Text(
-          currentTheme.dim('Tool call arguments truncated by max_tokens — call never executed.'),
+        dimPaddedText(
+          'Tool call arguments truncated by max_tokens — call never executed.',
           2,
-          0,
         ),
       );
       return;
     }
     if (name === 'NotifyUser' && isExperimentalFlagEnabled('notify_user')) {
-      // Collapsed: header only (the panel shows the live text). Expanded:
-      // the full message as Markdown, indented under the header.
       if (!this.expanded) return;
-      const message = str(this.toolCall.args['message']).trim();
+      const inFlight = this.result === undefined;
+      const args = inFlight ? notifyUserLiveArgs(this.toolCall) : this.toolCall.args;
+      const message = str(args['message']).trim();
       if (message.length === 0) return;
+      const displayed =
+        this.result !== undefined &&
+        this.result.is_error !== true &&
+        notifyResultState(this.result.output) === 'displayed';
+      const MarkdownComponent = inFlight || displayed ? ToolOutputMarkdown : NotifyUserMarkdown;
       this.addChild(
-        new Markdown(message, 2, 0, this.markdownTheme, undefined, {
+        new MarkdownComponent(message, MESSAGE_INDENT.length, 0, this.markdownTheme, {
           ...createMarkdownOptions(),
           copySource: true,
         }),
@@ -2280,13 +2873,6 @@ export class ToolCallComponent extends Container {
       this.buildStreamingPreview(this.toolCall.streamingArguments);
       return;
     }
-    // Cap Edit's diff as soon as args finalize, not only when the result
-    // lands — mirroring Write's writeShouldCap below. Otherwise the render
-    // tick between finalized args (streamingArguments cleared by the
-    // `tool.call.started` payload) and the result draws the full diff, then
-    // snaps back to the cap: a height collapse that triggers pi-tui's full
-    // redraw and wipes scrollback. Streaming frames (streamingArguments set)
-    // still take buildStreamingPreview above and never reach here.
     const shouldCap = !this.expanded;
     if (name === 'Write') {
       const content = str(this.toolCall.args['content']);
@@ -2294,25 +2880,20 @@ export class ToolCallComponent extends Container {
       const filePath = str(this.toolCall.args['file_path'] ?? this.toolCall.args['path']);
       const lang = langFromPath(filePath);
       const allLines = highlightLines(content, lang);
-      // Cap as soon as args finalize, not just when result lands. Otherwise the
-      // brief render tick between finalized args and result draws the full file,
-      // and the snap back to the collapsed cap triggers pi-tui's full-redraw
-      // path which wipes the terminal scrollback (pre-TUI history).
-      const writeShouldCap = !this.expanded;
+      const writeShouldCap = !this.expanded && allLines.length > COMMAND_PREVIEW_LINES + 1;
       const shown = writeShouldCap ? allLines.slice(0, COMMAND_PREVIEW_LINES) : allLines;
       const remaining = allLines.length - shown.length;
-      for (const [i, line] of shown.entries()) {
-        const lineNum = currentTheme.dim(String(i + 1).padStart(4) + '  ');
-        this.addChild(new Text(lineNum + line, 2, 0));
+      if (shown.length > 0) {
+        this.addChild(
+          new WritePreviewComponent(
+            shown.map((highlighted, i) => ({ lineNumber: i + 1, highlighted })),
+          ),
+        );
       }
       if (writeShouldCap && remaining > 0) {
         this.addChild(
-          new Text(
-            currentTheme.dim(
-              `… (${String(remaining)} more lines, ${String(allLines.length)} total, ctrl+o to expand)`,
-            ),
-            2,
-            0,
+          new InteractiveExpandHintComponent(
+            `… (${String(remaining)} more lines, ${String(allLines.length)} total, ctrl+o to expand)`,
           ),
         );
       }
@@ -2325,38 +2906,49 @@ export class ToolCallComponent extends Container {
         contextLines: 3,
         ...(shouldCap ? { maxLines: COMMAND_PREVIEW_LINES } : {}),
       });
-      for (const line of lines) {
-        this.addChild(new Text(line, 2, 0));
+      const headerLine = lines[0];
+      if (headerLine !== undefined) {
+        this.addChild(
+          new CardOnly(
+            new ToolTextComponent(headerLine, 2, 0, {
+              paddingLeft: 2,
+              paddingRight: 2,
+              build: () => spansFromAnsi(headerLine),
+            }),
+          ),
+        );
+      }
+      if (lines.length > 1) {
+        this.addChild(new EditDiffBodyComponent(lines.slice(1), shouldCap));
       }
     } else if (name === 'Bash') {
-      // Collapsed: the header already carries the command's first line, so no
-      // command body is added; the outcome row comes from the live tail or the
-      // result renderer. Expanded: the full command, across the whole lifecycle.
-      // Owned solely by buildCallPreview so the command never renders twice;
-      // shellExecutionResultRenderer renders the result only.
+      const executionCwd = this.stampedExecutionCwd();
+      if (executionCwd !== undefined) {
+        this.addChild(dimPaddedText(`cwd: ${executionCwd}`, 2));
+      }
       if (!this.expanded) return;
       const command = str(this.toolCall.args['command']);
       if (command.length === 0) return;
       this.addChild(
-        new ShellExecutionComponent({
-          command,
-          showCommand: true,
-          commandPreviewLines: undefined,
-        }),
+        new CardOnly(
+          new ShellExecutionComponent({
+            command,
+            showCommand: true,
+            commandPreviewLines: undefined,
+          }),
+        ),
       );
     }
   }
 
-  /**
-   * Live-rendering during the `tool.call.delta` streaming window.
-   *
-   * For tools we recognise, we reach into the partial JSON (via
-   * `extractPartialStringField`) and render a stable high-signal
-   * preview: Write's `content` as highlighted code, Edit's argument
-   * receive progress, Bash's `$ command`, etc. While args are still
-   * streaming we render from a bounded preview buffer; once the result lands,
-   * the preview snaps to the collapsed cap unless the user has expanded.
-   */
+  private stampedExecutionCwd(): string | undefined {
+    const display = this.toolCall.display;
+    if (display?.kind !== 'command') return undefined;
+    const cwd = display.cwd;
+    if (cwd === undefined || cwd.length === 0 || cwd === this.workspaceDir) return undefined;
+    return cwd;
+  }
+
   private buildStreamingPreview(streamText: string): void {
     const name = this.toolCall.name;
     const previewText = streamText.slice(0, STREAMING_ARGS_PREVIEW_MAX_CHARS);
@@ -2374,13 +2966,16 @@ export class ToolCallComponent extends Container {
         allLines.length > maxLines
           ? allLines.slice(allLines.length - maxLines)
           : allLines;
-      for (const [i, line] of scrollLines.entries()) {
-        const originalLineNumber =
-          allLines.length > maxLines
-            ? allLines.length - maxLines + i
-            : i;
-        const lineNum = currentTheme.dim(String(originalLineNumber + 1).padStart(4) + '  ');
-        this.addChild(new Text(lineNum + line, 2, 0));
+      const baseLineNumber = allLines.length > maxLines ? allLines.length - maxLines : 0;
+      if (scrollLines.length > 0) {
+        this.addChild(
+          new WritePreviewComponent(
+            scrollLines.map((highlighted, i) => ({
+              lineNumber: baseLineNumber + i + 1,
+              highlighted,
+            })),
+          ),
+        );
       }
       return;
     }
@@ -2397,28 +2992,25 @@ export class ToolCallComponent extends Container {
       const progress = `Preparing changes${target}... ${formatByteSize(bytes)} · ${formatElapsed(
         elapsedSeconds,
       )} elapsed`;
-      this.addChild(new Text(currentTheme.dim(progress), 2, 0));
+      this.addChild(dimPaddedText(progress, 2));
       return;
     }
     if (name === 'Bash' && this.expanded) {
       const cmd = extractPartialStringField(previewText, 'command');
       if (cmd === undefined || cmd.length === 0) return;
       this.addChild(
-        new ShellExecutionComponent({
-          command: cmd,
-          showCommand: true,
-          commandPreviewLines: undefined,
-        }),
+        new CardOnly(
+          new ShellExecutionComponent({
+            command: cmd,
+            showCommand: true,
+            commandPreviewLines: undefined,
+          }),
+        ),
       );
     }
-    // Unknown tools: nothing sensible to stream without a schema, so
-    // leave the body blank and let the header do the talking.
   }
 
   private buildPlanPreview(): void {
-    // Priority: inline `args.plan`, approved plan parsed from result, then
-    // asynchronously injected currentPlan used while approval is in flight.
-    // Once a plan is found, PlanBoxComponent renders it.
     const plan = this.resolvePlanForPreview();
     if (plan.length === 0) return;
     const path = this.resolvePlanPath();
@@ -2439,8 +3031,6 @@ export class ToolCallComponent extends Container {
     return this.currentPlan ?? '';
   }
 
-  // Priority: approved result.output with 'Plan saved to: <path>', then the
-  // planPath asynchronously injected by setPlanInfo while approval is in flight.
   private resolvePlanPath(): string | undefined {
     if (this.result !== undefined && !this.result.is_error) {
       const fromResult = interpretExitPlanModeOutcome(this.result.output).path;
@@ -2473,39 +3063,46 @@ export class ToolCallComponent extends Container {
       return;
     }
 
-    // Outputs that start with a `<system-reminder>` tag are harness-injected
-    // reminders piggy-backing on a tool result (e.g. a finalize hook rewrote
-    // the output). They are noise for the user, so suppress the body while
-    // keeping the header chip intact. Match the full reminder tag only: tool
-    // metadata no longer travels inside `output` (it rides the result's
-    // `note` side channel), so real output starting with a literal `<system>`
-    // is user data and must stay visible.
     if (result.output.trimStart().startsWith('<system-reminder>')) {
       return;
     }
 
     if (this.toolCall.name === 'ExitPlanMode' && isExitPlanModeOutcomeOutput(result.output)) {
-      // Approved plans are already rendered by buildCallPreview via
-      // resolvePlanForPreview. Rejected or revise feedback uses a warning label
-      // plus normal body text so it remains visible in the transcript.
       const outcome = interpretExitPlanModeOutcome(result.output);
       if (outcome.kind === 'rejected' && outcome.feedback !== undefined) {
         const trimmed = outcome.feedback.trim();
         if (trimmed.length > 0) {
           const labelTone = (text: string) => currentTheme.boldFg('warning', text);
-          this.addChild(new Text(labelTone('↪ Suggestion'), 2, 0));
+          this.addChild(
+            new ToolTextComponent(labelTone('↪ Suggestion'), 2, 0, {
+              paddingLeft: 2,
+              paddingRight: 2,
+              prefix: {
+                width: 2,
+                build: () => [styledToolSpan('↪ ', { bold: true, color: themeColor('warning') })],
+              },
+              build: () => [
+                styledToolSpan('Suggestion', { bold: true, color: themeColor('warning') }),
+              ],
+            }),
+          );
           for (const line of trimmed.split('\n')) {
-            this.addChild(new Text(line, 4, 0));
+            this.addChild(
+              new ToolTextComponent(line, 4, 0, {
+                paddingLeft: 4,
+                paddingRight: 4,
+                build: () => (line.length === 0 ? [] : [line]),
+              }),
+            );
           }
         }
       }
       return;
     }
 
-    // TodoList: the authoritative list is shown in the dedicated
-    // TodoPanel before the input area, so repeating the text dump here is
-    // pure clutter. Keep the headline, drop the body.
     if (this.toolCall.name === 'TodoList' && !result.is_error) {
+      const todos = todoListFromResult(result.output);
+      if (todos.length > 0) this.addChild(new TodoCardBody(todos, this.expanded));
       return;
     }
 
@@ -2513,8 +3110,6 @@ export class ToolCallComponent extends Container {
       return;
     }
 
-    // NotifyUser: the message is the call's argument (rendered by
-    // buildCallPreview when expanded); the acknowledgement output is noise.
     if (
       this.toolCall.name === 'NotifyUser' &&
       isExperimentalFlagEnabled('notify_user') &&
@@ -2546,43 +3141,79 @@ export class ToolCallComponent extends Container {
     const summary = agentSwarmResultSummaryFromOutput(result.output);
     const dim = (s: string): string => currentTheme.fg('textDim', s);
     const segments: string[] = [];
+    const domEntries: {
+      readonly mark: string;
+      readonly text: string;
+      readonly color: 'success' | 'error' | 'warning';
+    }[] = [];
 
     if (summary.completed > 0) {
-      segments.push(
-        currentTheme.fg('success', `${SUCCESS_MARK.trimEnd()} ${String(summary.completed)} completed`),
-      );
+      const mark = `${SUCCESS_MARK.trimEnd()} `;
+      const text = `${String(summary.completed)} completed`;
+      segments.push(currentTheme.fg('success', `${mark}${text}`));
+      domEntries.push({ mark, text, color: 'success' });
     }
     if (summary.failed > 0) {
-      segments.push(
-        currentTheme.fg('error', `${FAILURE_MARK.trimEnd()} ${String(summary.failed)} failed`),
-      );
+      const mark = `${FAILURE_MARK.trimEnd()} `;
+      const text = `${String(summary.failed)} failed`;
+      segments.push(currentTheme.fg('error', `${mark}${text}`));
+      domEntries.push({ mark, text, color: 'error' });
     }
     if (summary.aborted > 0) {
-      segments.push(
-        currentTheme.fg('warning', `${ABORTED_MARK} ${String(summary.aborted)} aborted`),
-      );
+      const mark = `${ABORTED_MARK} `;
+      const text = `${String(summary.aborted)} aborted`;
+      segments.push(currentTheme.fg('warning', `${mark}${text}`));
+      domEntries.push({ mark, text, color: 'warning' });
     }
 
     if (segments.length > 0) {
-      this.addChild(new Text(`${dim('Agent swarm: ')}${segments.join(dim(' · '))}`, 2, 0));
+      this.addChild(
+        new ToolTextComponent(`${dim('Agent swarm: ')}${segments.join(dim(' · '))}`, 2, 0, {
+          paddingLeft: 2,
+          paddingRight: 2,
+          build: () => {
+            const nodes: (Span | string)[] = [
+              styledToolSpan('Agent swarm: ', { color: themeColor('textDim') }),
+            ];
+            for (const [index, entry] of domEntries.entries()) {
+              if (index > 0) nodes.push(styledToolSpan(' · ', { color: themeColor('textDim') }));
+              nodes.push(
+                styledToolSpan(entry.mark, {
+                  color: themeColor(entry.color),
+                  ...DECORATION,
+                }),
+                styledToolSpan(entry.text, { color: themeColor(entry.color) }),
+              );
+            }
+            return nodes;
+          },
+        }),
+      );
       return;
     }
 
     const isAborted = result.is_error === true && /\b(?:aborted|cancelled)\b/i.test(result.output);
     const colorToken = isAborted ? 'warning' : result.is_error === true ? 'error' : 'success';
-    const label = isAborted
-      ? `${ABORTED_MARK} Aborted.`
+    const statusMark = isAborted
+      ? `${ABORTED_MARK} `
       : result.is_error === true
-        ? `${FAILURE_MARK.trimEnd()} Failed.`
-        : `${SUCCESS_MARK.trimEnd()} Completed.`;
-    this.addChild(new Text(`${dim('Agent swarm: ')}${currentTheme.fg(colorToken, label)}`, 2, 0));
+        ? `${FAILURE_MARK.trimEnd()} `
+        : `${SUCCESS_MARK.trimEnd()} `;
+    const statusText = isAborted ? 'Aborted.' : result.is_error === true ? 'Failed.' : 'Completed.';
+    const label = `${statusMark}${statusText}`;
+    this.addChild(
+      new ToolTextComponent(`${dim('Agent swarm: ')}${currentTheme.fg(colorToken, label)}`, 2, 0, {
+        paddingLeft: 2,
+        paddingRight: 2,
+        build: () => [
+          styledToolSpan('Agent swarm: ', { color: themeColor('textDim') }),
+          styledToolSpan(statusMark, { color: themeColor(colorToken), ...DECORATION }),
+          styledToolSpan(statusText, { color: themeColor(colorToken) }),
+        ],
+      }),
+    );
   }
 
-  /**
-   * Render AskUserQuestion's JSON payload as a friendly Q/A list.
-   * Returns true on success (caller skips the default JSON dump);
-   * false on parse failure (caller falls back to raw display).
-   */
   private renderAskUserQuestionResult(output: string): boolean {
     let parsed: unknown;
     try {
@@ -2603,25 +3234,34 @@ export class ToolCallComponent extends Container {
     if (!hasAnswers) {
       const noteText =
         typeof note === 'string' && note.length > 0 ? note : 'User dismissed the question.';
-      this.addChild(new Text(currentTheme.dim(`  ${noteText}`), 0, 0));
+      this.addChild(indentedDimText(2, noteText));
       return true;
     }
 
     for (const [question, answer] of Object.entries(answers as Record<string, unknown>)) {
       const answerText = typeof answer === 'string' ? answer : JSON.stringify(answer);
-      this.addChild(new Text(`  ${currentTheme.dim('Q')}  ${question}`, 0, 0));
-      this.addChild(new Text(`  ${accent('→')}  ${answerText}`, 0, 0));
+      this.addChild(
+        new ToolTextComponent(`  ${currentTheme.dim('Q')}  ${question}`, 0, 0, {
+          paddingLeft: 2,
+          prefix: { width: 3, build: () => [styledToolSpan('Q  ', { dim: true })] },
+          build: () => (question.length === 0 ? [' '] : [question]),
+        }),
+      );
+      this.addChild(
+        new ToolTextComponent(`  ${accent('→')}  ${answerText}`, 0, 0, {
+          paddingLeft: 2,
+          prefix: {
+            width: 3,
+            build: () => [styledToolSpan('→  ', { color: themeColor('primary') })],
+          },
+          build: () => (answerText.length === 0 ? [' '] : [answerText]),
+        }),
+      );
     }
     return true;
   }
 }
 
-/**
- * Computes the second-level "latest activity" line for group rows:
- *   1. latest ongoing sub-tool (`Using {name} ({keyArg})`)
- *   2. latest finished sub-tool (`Used {name} ({keyArg})`)
- *   3. last non-empty line from accumulated subagent text
- */
 function computeLatestActivity(
   ongoing: ReadonlyMap<string, OngoingSubCall>,
   finished: readonly FinishedSubCall[],
@@ -2641,11 +3281,8 @@ function computeLatestActivity(
     }
   }
   if (text.length > 0) {
-    const tail = text
-      .split('\n')
-      .toReversed()
-      .find((l) => l.trim().length > 0);
-    if (tail !== undefined) return tail.trim();
+    const tail = lastNonEmptyLine(text);
+    if (tail !== undefined) return tail;
   }
   return undefined;
 }

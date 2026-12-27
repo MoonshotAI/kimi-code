@@ -1,79 +1,124 @@
-import type { Component } from '@moonshot-ai/pi-tui';
 import { visibleWidth, wrapTextWithAnsi } from '@moonshot-ai/pi-tui';
+import { Box, DOM_ELEMENT, type DomComponent, themeColor } from '@moonshot-ai/pi-tui/dom';
 
+import { DECORATION, multiLine, span } from '#/tui/components/dialogs/dialog-elements';
+import { WIDTH_BEFORE_LAYOUT } from '#/tui/constant/rendering';
 import { currentTheme } from '#/tui/theme';
 import type { BannerState } from '#/tui/types';
 
 const PREFIX_STAR = '✦';
 const PADDING = ' ';
-/**
- * Minimum column count the main text gets next to an inline tag. A long tag
- * (e.g. a full sentence from the remote banner config) can fit on the line
- * yet leave only a sliver for the main text, which then wraps into a narrow,
- * hard-broken column. When that would happen the tag moves onto its own line
- * and the main text uses (nearly) the full width instead.
- */
 const MIN_INLINE_MAIN_TEXT_WIDTH = 16;
+const HANGING_WIDTH = visibleWidth(PREFIX_STAR + PADDING);
 
-export class BannerComponent implements Component {
-  constructor(private readonly state: BannerState) {}
+interface BannerLayout {
+  readonly tagLabel: string;
+  readonly tagWidth: number;
+  readonly inlineTag: boolean;
+  readonly tagOnOwnLine: boolean;
+  readonly titleOnly: boolean;
+  readonly tagRendered: boolean;
+}
+
+function bannerLayout(state: BannerState, width: number): BannerLayout {
+  const tagText = state.tag ?? '';
+  const tagLabel = tagText.length > 0 ? `${PREFIX_STAR} ${tagText}` : '';
+  const tagWidth = tagLabel.length > 0 ? visibleWidth(tagLabel + PADDING) : 0;
+  const showTag = tagWidth > 0 && tagWidth < width;
+  const tagOnOwnLine = showTag && width - tagWidth < MIN_INLINE_MAIN_TEXT_WIDTH;
+  const titleOnly = state.mainText === null;
+  return {
+    tagLabel,
+    tagWidth,
+    inlineTag: showTag && !tagOnOwnLine,
+    tagOnOwnLine,
+    titleOnly,
+    tagRendered: titleOnly ? tagLabel.length > 0 : showTag,
+  };
+}
+
+export class BannerComponent extends Box implements DomComponent {
+  private readonly head = new Box();
+  private readonly tag = multiLine('', { flexShrink: 0 });
+  private readonly tagGap = span(PADDING, {});
+  private readonly body = new Box();
+  private readonly description = new Box();
+
+  constructor(private readonly state: BannerState) {
+    super();
+    const tagStyle = { bold: true, color: themeColor('primary') };
+    this.tag.append(
+      span(`${PREFIX_STAR} `, { ...tagStyle, ...DECORATION }),
+      span(state.tag ?? '', tagStyle),
+      this.tagGap,
+    );
+    Object.assign(this.body.style, { flexGrow: 1, flexShrink: 1 });
+    this.body.append(multiLine(state.mainText ?? '', { minHeight: 1, bold: true, color: themeColor('textStrong') }));
+    this.head.append(this.tag, this.body);
+    this.description.append(multiLine(state.subText ?? '', { color: themeColor('textDim') }));
+    this.description.hidden = !state.subText;
+    this.style.paddingBottom = 1;
+    this.append(this.head, this.description);
+    this.setLayoutWidth(WIDTH_BEFORE_LAYOUT);
+  }
 
   invalidate(): void {}
+
+  setLayoutWidth(width: number): void {
+    const layout = bannerLayout(this.state, width);
+    this.tag.hidden = !layout.tagRendered;
+    this.tagGap.hidden = !layout.inlineTag || layout.titleOnly;
+    this.head.style.flexDirection = layout.inlineTag && !layout.titleOnly ? 'row' : 'column';
+    this.body.hidden = layout.titleOnly;
+    this.body.style.paddingLeft = layout.tagOnOwnLine ? HANGING_WIDTH : 0;
+    this.description.style.paddingLeft = layout.tagRendered ? HANGING_WIDTH : 0;
+  }
 
   render(width: number): string[] {
     const main = (s: string): string => currentTheme.boldFg('textStrong', s);
     const dim = (s: string): string => currentTheme.fg('textDim', s);
 
-    // Render nothing but the trailing blank if the terminal cannot hold a
-    // single visible column.
     if (width < 1) {
       return [''];
     }
 
-    const tagText = this.state.tag ?? '';
-    // Do not add a colon/tag suffix here; the caller-provided tag includes its
-    // own punctuation/separator.
-    const tagLabel = tagText.length > 0 ? `${PREFIX_STAR} ${tagText}` : '';
+    const { tagLabel, tagWidth, inlineTag, tagOnOwnLine, titleOnly, tagRendered } = bannerLayout(
+      this.state,
+      width,
+    );
     const tagStyled = tagLabel.length > 0 ? currentTheme.boldFg('primary', tagLabel) : '';
     const tagDisplay = tagStyled.length > 0 ? tagStyled + PADDING : '';
-    const tagWidth = visibleWidth(tagDisplay);
-    const showTag = tagWidth > 0 && tagWidth < width;
-    // Hanging indent aligning with the tag text (right after "✦ ").
-    const hangingWidth = visibleWidth(PREFIX_STAR + PADDING);
-    // If the inline tag would squeeze the main text into too narrow a column,
-    // render the tag on its own line and give the main text the full width.
-    const tagOnOwnLine = showTag && width - tagWidth < MIN_INLINE_MAIN_TEXT_WIDTH;
-    const inlineTag = showTag && !tagOnOwnLine;
-    // Body lines (continuations of the main text) indent to match the first
-    // line's main-text column, which starts right after the tag display. When
-    // the tag is on its own line, the main text aligns with the tag text.
-    const bodyIndent = inlineTag ? ' '.repeat(tagWidth) : tagOnOwnLine ? ' '.repeat(hangingWidth) : '';
-    // Descriptive subtext lines (the second line in the design) start at the
-    // column after the leading star + space, aligning with the tag text itself.
-    const descIndent = showTag ? ' '.repeat(hangingWidth) : '';
+    const bodyIndent = inlineTag ? ' '.repeat(tagWidth) : tagOnOwnLine ? ' '.repeat(HANGING_WIDTH) : '';
+
+    const mainSegments = this.state.mainText === null ? [] : this.state.mainText.split('\n');
+    const subSegments = this.state.subText ? this.state.subText.split('\n') : [];
     const bodyContentWidth =
-      width - (inlineTag ? tagWidth : tagOnOwnLine ? hangingWidth : 0);
-    const descContentWidth = width - (showTag ? hangingWidth : 0);
+      width - (inlineTag ? tagWidth : tagOnOwnLine ? HANGING_WIDTH : 0);
+    const descContentWidth = width - (tagRendered ? HANGING_WIDTH : 0);
+    const descIndent = tagRendered && descContentWidth > 0 ? ' '.repeat(HANGING_WIDTH) : '';
 
     if (bodyContentWidth <= 0) {
       return [''];
     }
 
-    const mainSegments = this.state.mainText.split('\n');
-    const subSegments = this.state.subText ? this.state.subText.split('\n') : [];
-
     const result: string[] = [];
-    if (tagOnOwnLine) {
-      result.push(tagStyled);
-    }
-    for (let i = 0; i < mainSegments.length; i++) {
-      const wrapped = wrapTextWithAnsi(mainSegments[i]!, bodyContentWidth);
-      for (let j = 0; j < wrapped.length; j++) {
-        const boldLine = main(wrapped[j]!);
-        if (i === 0 && j === 0 && inlineTag) {
-          result.push(tagDisplay + boldLine);
-        } else {
-          result.push(bodyIndent + boldLine);
+    if (titleOnly) {
+      if (tagStyled.length > 0) {
+        result.push(...wrapTextWithAnsi(tagStyled, width));
+      }
+    } else {
+      if (tagOnOwnLine) {
+        result.push(tagStyled);
+      }
+      for (let i = 0; i < mainSegments.length; i++) {
+        const wrapped = wrapTextWithAnsi(mainSegments[i]!, bodyContentWidth);
+        for (let j = 0; j < wrapped.length; j++) {
+          const boldLine = main(wrapped[j]!);
+          if (i === 0 && j === 0 && inlineTag) {
+            result.push(tagDisplay + boldLine);
+          } else {
+            result.push(bodyIndent + boldLine);
+          }
         }
       }
     }
@@ -86,10 +131,12 @@ export class BannerComponent implements Component {
       }
     }
 
-    // Add a blank line below the banner so the following transcript content
-    // (e.g. the input prompt / status messages) is visually separated.
     result.push('');
 
     return result;
+  }
+
+  [DOM_ELEMENT](): Box {
+    return this;
   }
 }

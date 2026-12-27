@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vitest';
 
 import type { CronJobOrigin } from '#/agent/contextMemory/types';
 
-import type {
-  ExecutableTool,
-  ExecutableToolResult,
-  RunnableToolExecution,
-  ToolExecution,
-} from '#/tool/toolContract';
+import type { ToolResult } from '@moonshot-ai/core/tool/types';
+import type { NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
+import {
+  executePreparedTool,
+  executeTool,
+  prepareNativeTool,
+  toolResultText,
+} from '../../tools/fixtures/execute-tool';
 import type { CronTask, CronTaskInit } from '#/features/cron/cronTask';
 import { type IAgentCronService } from '#/features/cron/cronService';
 import {
@@ -154,32 +156,25 @@ function createToolHarness(options: {
 }
 
 async function runTool<Input>(
-  tool: ExecutableTool<Input>,
+  tool: NativeAgentTool<Input, any>,
   input: Input,
-): Promise<ExecutableToolResult> {
-  const execution = await tool.resolveExecution(input);
-  if (!isRunnableExecution(execution)) return execution;
-  return execution.execute({
+): Promise<ToolResult> {
+  return executeTool(tool, {
     turnId: 0,
     toolCallId: 'test-call',
+    args: input,
     signal: new AbortController().signal,
   });
 }
 
-function isRunnableExecution(execution: ToolExecution): execution is RunnableToolExecution {
-  return 'execute' in execution;
+function assertSuccess(result: ToolResult): string {
+  expect(result.outcome.type).toBe('success');
+  return toolResultText(result);
 }
 
-function assertSuccess(result: ExecutableToolResult): string {
-  expect(result.isError ?? false).toBe(false);
-  expect(typeof result.output).toBe('string');
-  return result.output as string;
-}
-
-function assertError(result: ExecutableToolResult): string {
-  expect(result.isError).toBe(true);
-  expect(typeof result.output).toBe('string');
-  return result.output as string;
+function assertError(result: ToolResult): string {
+  expect(result.outcome.type).toBe('failed');
+  return toolResultText(result);
 }
 
 function scrubCronOutput(output: string): string {
@@ -333,29 +328,31 @@ describe('CronCreateTool', () => {
       harness.store.add({ cron: '*/5 * * * *', prompt: `seed-${i}`, recurring: true }, harness.now());
     }
 
-    const first = tool.resolveExecution({
+    const firstArgs: CronCreateInput = {
       cron: '*/5 * * * *',
       prompt: 'first',
       recurring: true,
-    });
-    const second = tool.resolveExecution({
+    };
+    const secondArgs: CronCreateInput = {
       cron: '*/5 * * * *',
       prompt: 'second',
       recurring: true,
-    });
-    if (!isRunnableExecution(first) || !isRunnableExecution(second)) {
-      throw new Error('expected runnable executions');
+    };
+    const first = await prepareNativeTool(tool, firstArgs);
+    const second = await prepareNativeTool(tool, secondArgs);
+    if (first?.type !== 'execute' || second?.type !== 'execute') {
+      throw new Error('expected executable preparations');
     }
 
-    assertSuccess(await first.execute({
+    assertSuccess(await executePreparedTool(tool, first, {
       turnId: 0,
       toolCallId: 'first',
-      signal: new AbortController().signal,
+      args: firstArgs,
     }));
-    const output = assertError(await second.execute({
+    const output = assertError(await executePreparedTool(tool, second, {
       turnId: 0,
       toolCallId: 'second',
-      signal: new AbortController().signal,
+      args: secondArgs,
     }));
 
     expect(output).toBe(`Cron job cap reached (max ${MAX_CRON_JOBS_PER_SESSION} per session).`);
@@ -398,18 +395,19 @@ describe('CronCreateTool', () => {
   it('uses the execution-time clock for createdAt', async () => {
     const harness = createToolHarness();
     const tool = new CronCreateTool(harness.cron, scopeContext);
-    const execution = tool.resolveExecution({
+    const args: CronCreateInput = {
       cron: '*/5 * * * *',
       prompt: 'delayed approval',
       recurring: true,
-    });
-    if (!isRunnableExecution(execution)) throw new Error('expected runnable execution');
+    };
+    const preparation = await prepareNativeTool(tool, args);
+    if (preparation?.type !== 'execute') throw new Error('expected executable preparation');
 
     harness.advance(6 * 60_000);
-    assertSuccess(await execution.execute({
+    assertSuccess(await executePreparedTool(tool, preparation, {
       turnId: 0,
       toolCallId: 'test-call',
-      signal: new AbortController().signal,
+      args,
     }));
 
     expect(harness.store.list()[0]!.createdAt).toBe(harness.now());
@@ -419,29 +417,29 @@ describe('CronCreateTool', () => {
     const harness = createToolHarness();
     const tool = new CronCreateTool(harness.cron, scopeContext);
 
-    const a = tool.resolveExecution({
+    const a = await prepareNativeTool(tool, {
       cron: '*/5\n* * * *',
       prompt: 'same',
       recurring: true,
     });
-    const b = tool.resolveExecution({
+    const b = await prepareNativeTool(tool, {
       cron: '0 9 * * *',
       prompt: 'same',
       recurring: true,
     });
-    const c = tool.resolveExecution({
+    const c = await prepareNativeTool(tool, {
       cron: '*/5 * * * *',
       prompt: 'different',
       recurring: true,
     });
 
-    if (!isRunnableExecution(a) || !isRunnableExecution(b) || !isRunnableExecution(c)) {
-      throw new Error('expected runnable executions');
+    if (a?.type !== 'execute' || b?.type !== 'execute' || c?.type !== 'execute') {
+      throw new Error('expected executable preparations');
     }
-    expect(a.approvalRule).toContain('\\*/5 \\* \\* \\* \\*');
-    expect(a.approvalRule).toContain('same');
-    expect(a.approvalRule).not.toBe(b.approvalRule);
-    expect(a.approvalRule).not.toBe(c.approvalRule);
+    expect(a.prepared.approvalRule).toContain('\\*/5 \\* \\* \\* \\*');
+    expect(a.prepared.approvalRule).toContain('same');
+    expect(a.prepared.approvalRule).not.toBe(b.prepared.approvalRule);
+    expect(a.prepared.approvalRule).not.toBe(c.prepared.approvalRule);
   });
 });
 

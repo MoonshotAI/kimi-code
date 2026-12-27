@@ -80,7 +80,7 @@ describe('ImageAttachmentStore', () => {
 
   it('records the daemon file-store id when the paste was uploaded (v2)', () => {
     const s = new ImageAttachmentStore();
-    const att = s.addImage(new Uint8Array([1]), 'image/png', 10, 20, undefined, 'file-abc');
+    const att = s.addImage(new Uint8Array([1]), 'image/png', 10, 20, 'file-abc');
     expect(att.fileId).toBe('file-abc');
   });
 
@@ -92,7 +92,7 @@ describe('ImageAttachmentStore', () => {
 
   it('clear() resets ids and empties storage', () => {
     const s = new ImageAttachmentStore();
-    s.addImage(new Uint8Array(), 'image/png', 10, 10, undefined, 'file-1');
+    s.addImage(new Uint8Array(), 'image/png', 10, 10, 'file-1');
     s.addImage(new Uint8Array(), 'image/png', 10, 10);
     expect(s.size()).toBe(2);
     expect(s.clear()).toEqual(['file-1']);
@@ -110,7 +110,6 @@ describe('ImageAttachmentStore', () => {
     expect(s.size()).toBe(1);
     expect(s.get(a.id)).toBeUndefined();
     expect(s.get(b.id)).toBe(b);
-    // Unlike clear(), remove() must not reset the id counter.
     const next = s.addImage(new Uint8Array([3]), 'image/png', 10, 10);
     expect(next.id).toBe(3);
   });
@@ -130,7 +129,7 @@ describe('ImageAttachmentStore', () => {
   it('transfers staging file ownership without dropping thumbnail bytes', () => {
     const s = new ImageAttachmentStore();
     const bytes = new Uint8Array([1, 2, 3]);
-    const att = s.addImage(bytes, 'image/png', 10, 10, undefined, 'file-1');
+    const att = s.addImage(bytes, 'image/png', 10, 10, 'file-1');
 
     expect(s.takeFileIds([att.id])).toEqual(['file-1']);
     expect(att.fileId).toBeUndefined();
@@ -140,7 +139,7 @@ describe('ImageAttachmentStore', () => {
 
   it('keeps a daemon upload until every extracted message releases it', () => {
     const s = new ImageAttachmentStore();
-    const att = s.addImage(new Uint8Array([1]), 'image/png', 10, 10, undefined, 'file-1');
+    const att = s.addImage(new Uint8Array([1]), 'image/png', 10, 10, 'file-1');
 
     s.retainFileIds([att.id]);
     s.retainFileIds([att.id]);
@@ -152,29 +151,25 @@ describe('ImageAttachmentStore', () => {
 
   it('releaseRetains consumes the retain but keeps the staged upload on the attachment', () => {
     const s = new ImageAttachmentStore();
-    const att = s.addImage(new Uint8Array([1]), 'image/png', 10, 10, undefined, 'file-1');
+    const att = s.addImage(new Uint8Array([1]), 'image/png', 10, 10, 'file-1');
 
     s.retainFileIds([att.id]);
     s.releaseRetains([att.id]);
     expect(att.fileId).toBe('file-1');
-    // The retain is gone: a later take consumes the upload immediately.
     expect(s.takeFileIds([att.id])).toEqual(['file-1']);
     expect(att.fileId).toBeUndefined();
   });
 
   it('releaseRetains leaves retains held by other submissions untouched', () => {
     const s = new ImageAttachmentStore();
-    const att = s.addImage(new Uint8Array([1]), 'image/png', 10, 10, undefined, 'file-1');
+    const att = s.addImage(new Uint8Array([1]), 'image/png', 10, 10, 'file-1');
 
-    s.retainFileIds([att.id]); // submission A queues
-    s.retainFileIds([att.id]); // submission B queues
-    s.releaseRetains([att.id]); // A is recalled into the editor
-    s.retainFileIds([att.id]); // A's restored draft resubmits
-    // A's consuming turn ends: one retain (B's) is still outstanding, so the
-    // upload survives.
+    s.retainFileIds([att.id]);
+    s.retainFileIds([att.id]);
+    s.releaseRetains([att.id]);
+    s.retainFileIds([att.id]);
     expect(s.takeFileIds([att.id])).toEqual([]);
     expect(att.fileId).toBe('file-1');
-    // B's turn ends: the last retain is gone, the upload is taken.
     expect(s.takeFileIds([att.id])).toEqual(['file-1']);
     expect(att.fileId).toBeUndefined();
   });
@@ -191,7 +186,6 @@ describe('ImageAttachmentStore', () => {
     expect(att.fileExpiresAt).toBe(123_000);
     expect(att.pending).toBeUndefined();
 
-    // A cleared attachment is not completed — the caller deletes the upload.
     s.clear();
     const stale = att;
     const fresh = s.addVideo('video/mp4', '/tmp/other.mp4');
@@ -201,12 +195,10 @@ describe('ImageAttachmentStore', () => {
 
   it('clear() keeps staged uploads that still have an outstanding retain', () => {
     const s = new ImageAttachmentStore();
-    const img = s.addImage(new Uint8Array(), 'image/png', 10, 10, undefined, 'file-1');
+    const img = s.addImage(new Uint8Array(), 'image/png', 10, 10, 'file-1');
     const vid = s.addVideo('video/mp4', '/tmp/a.mp4');
     s.completeVideo(vid, { fileId: 'file-2' });
 
-    // The video's upload is still referenced by a stashed/queued draft; the
-    // image's is not, so only the latter comes back for deletion.
     s.retainFileIds([vid.id]);
     expect(s.clear()).toEqual(['file-1']);
     expect(s.size()).toBe(0);

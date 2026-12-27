@@ -1,38 +1,62 @@
-import { CapabilityErrors, ICapabilityService, isError2, type Scope } from '@moonshot-ai/agent-core-v2';
+import {
+  CapabilityErrors,
+  ICapabilityService,
+  isError2,
+  type CapabilityStatus,
+  type Scope,
+} from '@moonshot-ai/agent-core-v2';
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
-import { defineRoute } from '../middleware/defineRoute';
+import { defineRoute, type GetRouteHost, type PostRouteHost } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
   capabilityIdParamSchema,
+  capabilityInstallOptionsSchema,
   capabilityStatusSchema,
   listCapabilitiesResponseSchema,
+  type CapabilityStatusWire,
 } from '../protocol/rest-capability';
 import { parseActionSuffix } from './action-suffix';
 
-interface CapabilitiesRouteHost {
-  get(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-  post(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; body: unknown; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-}
+type CapabilitiesRouteHost = GetRouteHost & PostRouteHost;
 
 const capabilityTailParamsSchema = z.object({
   tail: z.string().min(1),
 });
+
+function toCapabilityStatusWire(status: CapabilityStatus): CapabilityStatusWire {
+  return {
+    id: status.id,
+    plugin_id: status.pluginId,
+    display_name: status.displayName,
+    description: status.description,
+    supported: status.supported,
+    state: status.state,
+    version: status.version,
+    steps: status.steps.map((step) => ({
+      id: step.id,
+      state: step.state,
+      detail: step.detail,
+      optional: step.optional,
+    })),
+    install: {
+      running: status.install.running,
+      step: status.install.step,
+      percent: status.install.percent,
+      error: status.install.error,
+      note: status.install.note,
+      confirmation_required: status.install.confirmationRequired,
+    },
+    ...(status.unsupportedReason === undefined
+      ? {}
+      : {
+          unsupported_reason: 'minVersion' in status.unsupportedReason
+            ? { code: status.unsupportedReason.code, min_version: status.unsupportedReason.minVersion }
+            : { code: status.unsupportedReason.code },
+        }),
+  };
+}
 
 export function registerCapabilitiesRoutes(app: CapabilitiesRouteHost, core: Scope): void {
   const listRoute = defineRoute(
@@ -47,7 +71,7 @@ export function registerCapabilitiesRoutes(app: CapabilitiesRouteHost, core: Sco
     },
     async (req, reply) => {
       const capabilities = await core.accessor.get(ICapabilityService).listCapabilities();
-      reply.send(okEnvelope({ capabilities }, req.id));
+      reply.send(okEnvelope({ capabilities: capabilities.map(toCapabilityStatusWire) }, req.id));
     },
   );
   app.get(
@@ -74,7 +98,7 @@ export function registerCapabilitiesRoutes(app: CapabilitiesRouteHost, core: Sco
         const capability = await core.accessor
           .get(ICapabilityService)
           .getCapability(req.params.capability_id);
-        reply.send(okEnvelope(capability, req.id));
+        reply.send(okEnvelope(toCapabilityStatusWire(capability), req.id));
       } catch (error) {
         reply.send(mapCapabilityError(error, req.id));
       }
@@ -91,6 +115,7 @@ export function registerCapabilitiesRoutes(app: CapabilitiesRouteHost, core: Sco
       method: 'POST',
       path: '/capabilities/{tail}',
       params: capabilityTailParamsSchema,
+      body: capabilityInstallOptionsSchema.optional(),
       success: { data: capabilityStatusSchema },
       errors: {
         [ErrorCode.VALIDATION_FAILED]: {},
@@ -98,14 +123,14 @@ export function registerCapabilitiesRoutes(app: CapabilitiesRouteHost, core: Sco
         [ErrorCode.CAPABILITY_UNSUPPORTED]: {},
         [ErrorCode.CAPABILITY_INSTALL_IN_PROGRESS]: {},
       },
-      description: 'Start an idempotent capability install (poll GET for progress)',
+      description: 'Run a capability action (:install or :request-permissions)',
       tags: ['capabilities'],
-      operationId: 'installCapability',
+      operationId: 'runCapabilityAction',
     },
     async (req, reply) => {
       const parsed = parseActionSuffix({
         tail: req.params.tail,
-        allowedActions: ['install'],
+        allowedActions: ['install', 'request-permissions'],
         resourceLabel: 'capability',
       });
       if (parsed.kind !== 'action') {
@@ -114,10 +139,13 @@ export function registerCapabilitiesRoutes(app: CapabilitiesRouteHost, core: Sco
         return;
       }
       try {
-        const capability = await core.accessor
-          .get(ICapabilityService)
-          .installCapability(parsed.id);
-        reply.send(okEnvelope(capability, req.id));
+        const service = core.accessor.get(ICapabilityService);
+        const capability = parsed.action === 'request-permissions'
+          ? await service.requestCapabilityPermissions(parsed.id)
+          : await service.installCapability(parsed.id, {
+              stopRunningProcesses: req.body?.stop_running_processes,
+            });
+        reply.send(okEnvelope(toCapabilityStatusWire(capability), req.id));
       } catch (error) {
         reply.send(mapCapabilityError(error, req.id));
       }
@@ -139,12 +167,11 @@ const CAPABILITY_ERROR_MAP: Readonly<Record<string, ErrorCode>> = {
 function mapCapabilityError(error: unknown, requestId: string) {
   const mapped = isError2(error) ? CAPABILITY_ERROR_MAP[error.code] : undefined;
   if (mapped !== undefined && isError2(error)) {
-    return errEnvelope(mapped, error.message, requestId, error.stack);
+    return errEnvelope(mapped, error.message, requestId);
   }
   return errEnvelope(
     ErrorCode.INTERNAL_ERROR,
     error instanceof Error ? error.message : String(error),
     requestId,
-    error instanceof Error ? error.stack : undefined,
   );
 }

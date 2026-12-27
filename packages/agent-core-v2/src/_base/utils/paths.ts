@@ -12,6 +12,12 @@ export function isWindowsAbsolutePath(value: string): boolean {
   return /^[A-Za-z]:[\\/]/.test(value) || /^[\\/]{2}[^\\/]+[\\/][^\\/]+/.test(value);
 }
 
+export function homeRelativePath(value: string, homeDir: string): string | undefined {
+  if (value === '~') return '';
+  const isHome = value.startsWith('~/') || (value.startsWith('~\\') && isWindowsAbsolutePath(homeDir));
+  return isHome ? value.slice(2) : undefined;
+}
+
 export function resolvePath(base: string, value: string): string {
   if (isWindowsAbsolutePath(base)) {
     return nodePath.win32.resolve(base, value).replaceAll('\\', '/');
@@ -22,10 +28,12 @@ export function resolvePath(base: string, value: string): string {
   return isAbsolute(value) ? normalize(value) : resolve(base, value);
 }
 
-export function canonicalWorkspaceRoot(cwd: string): string {
-  const resolved = isWindowsAbsolutePath(cwd)
-    ? nodePath.win32.resolve(cwd).replaceAll('\\', '/')
-    : resolve(cwd);
+export function resolveProjectDir(cwd: string): string {
+  return isWindowsAbsolutePath(cwd) ? nodePath.win32.resolve(cwd).replaceAll('\\', '/') : resolve(cwd);
+}
+
+export function canonicalProjectRoot(cwd: string): string {
+  const resolved = resolveProjectDir(cwd);
   return workspaceRootKey(resolved) || resolved;
 }
 

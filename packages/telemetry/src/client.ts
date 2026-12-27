@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import type { EventSink } from './sink';
-import type { TelemetryEvent, TelemetryProperties } from './types';
+import type { TelemetryEvent, TelemetryIdentity, TelemetryProperties } from './types';
 import { isTelemetryPrimitive } from './types';
 
 export interface TelemetryContextIds {
@@ -96,6 +96,10 @@ export class TelemetryClient {
     }
   }
 
+  setIdentity(identity: TelemetryIdentity | null): void {
+    this.sink?.setIdentity(identity);
+  }
+
   track(event: string, properties: TelemetryProperties = {}): void {
     this.trackWithContext(event, properties, {});
   }
@@ -136,7 +140,7 @@ export class TelemetryClient {
   }
 
   async flush(signal?: AbortSignal): Promise<void> {
-    await this.sink?.flush(signal);
+    await this.sink?.flush({ signal });
   }
 
   flushSync(): void {
@@ -150,16 +154,15 @@ export class TelemetryClient {
     if (sink === null) return;
     sink.stopPeriodicFlush();
     if (options.timeoutMs === undefined) {
-      await sink.flush();
+      await sink.flush({ retry: false });
       return;
     }
     const controller = new AbortController();
     const timer = setTimeout(() => {
       controller.abort();
     }, options.timeoutMs);
-    timer.unref?.();
     try {
-      await sink.flush(controller.signal);
+      await sink.flush({ signal: controller.signal, retry: false });
     } catch {
       sink.flushSync();
     } finally {
@@ -216,6 +219,10 @@ class ScopedTelemetryClient extends TelemetryClient {
     this.parent.setEnabled(enabled);
   }
 
+  override setIdentity(identity: TelemetryIdentity | null): void {
+    this.parent.setIdentity(identity);
+  }
+
   override track(event: string, properties: TelemetryProperties = {}): void {
     this.parent.trackWithContext(event, properties, this.context);
   }
@@ -269,10 +276,6 @@ export function withContext(input: TelemetryContextIds): TelemetryClient {
 
 export function getSink(): EventSink | null {
   return defaultClient.getSink();
-}
-
-export function flushSync(): void {
-  defaultClient.flushSync();
 }
 
 export async function shutdown(options: TelemetryShutdownOptions = {}): Promise<void> {

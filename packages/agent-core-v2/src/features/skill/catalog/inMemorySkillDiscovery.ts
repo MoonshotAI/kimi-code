@@ -1,9 +1,4 @@
-import { LifecycleScope } from '#/app/scopes';
-
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-
-import type { SkillDiscoveryResult } from './skillDiscovery';
-import { ISkillDiscovery } from './skillDiscovery';
+import { ISkillDiscovery, type SkillDiscoveryResult } from './skillDiscovery';
 import type { SkillDefinition, SkillRoot } from './types';
 
 export class InMemorySkillDiscovery implements ISkillDiscovery {
@@ -40,14 +35,6 @@ export class InMemorySkillDiscovery implements ISkillDiscovery {
       if (roots.some((root) => root.source === 'user')) skills.push(...this.userSkills);
       if (roots.some((root) => root.source === 'project')) skills.push(...this.projectSkills);
     }
-    return { skills, skipped: [], scannedRoots: [], scannedDirectories: [] };
+    return { skills, variants: skills, skipped: [], scannedRoots: [], scannedDirectories: [] };
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  ISkillDiscovery,
-  InMemorySkillDiscovery,
-  ScopeActivation.OnScopeCreated,
-  'skillCatalog',
-);

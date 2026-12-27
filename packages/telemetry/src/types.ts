@@ -1,4 +1,11 @@
 export type TelemetryPrimitive = boolean | number | string | undefined | null;
+export type TelemetryRegion = 'mainland-cn' | 'global';
+
+export interface TelemetryRegionResolution {
+  readonly region: TelemetryRegion;
+  readonly source: string;
+}
+
 export type TelemetryProperties = Record<string, TelemetryPrimitive>;
 export type TelemetryContext = Record<string, TelemetryPrimitive>;
 
@@ -15,10 +22,21 @@ export interface TelemetryEvent {
 
 export interface EnrichedTelemetryEvent extends TelemetryEvent {
   readonly context: TelemetryContext;
+  user_id?: string;
+}
+
+export interface TelemetryIdentity {
+  readonly businessId?: string;
+  readonly userId?: string;
+}
+
+export interface TelemetrySendOptions {
+  readonly signal?: AbortSignal;
+  readonly retry?: boolean;
 }
 
 export interface TelemetryTransport {
-  send(events: readonly EnrichedTelemetryEvent[], signal?: AbortSignal): Promise<void>;
+  send(events: readonly EnrichedTelemetryEvent[], options?: TelemetrySendOptions): Promise<void>;
   saveToDisk(events: readonly EnrichedTelemetryEvent[]): void;
   retryDiskEvents(): Promise<void>;
 }

@@ -1,13 +1,3 @@
-/**
- * `pluginService` — plugin management and consumption. Mirrors
- * `agent-core-v2/app/plugin/plugin.ts` and `agent-core-v2/app/plugin/types.ts`;
- * nested `McpServerConfig` mirrors `agent-core-v2/mcpCore/config-schema.ts`,
- * `HookDefConfig` mirrors `agent-core-v2/features/externalHooks/configSection.ts`.
- * `pluginSkillRoots`, `enabledSessionStarts`, `enabledSystemPrompts`,
- * `enabledMcpServers`, and `enabledHooks` are excluded (not part of the
- * klient wire surface).
- */
-
 import { z } from 'zod';
 
 import { noResult } from '../helpers.js';
@@ -28,12 +18,109 @@ const pluginSessionStartSchema = z.object({
   skill: z.string(),
 });
 
+const pluginInterfaceOverrideSchema = z.object({
+  displayName: z.string().optional(),
+  description: z.string().optional(),
+  iconUrl: z.string().optional(),
+});
+
 const pluginInterfaceSchema = z.object({
   displayName: z.string().optional(),
   shortDescription: z.string().optional(),
   longDescription: z.string().optional(),
   developerName: z.string().optional(),
   websiteURL: z.string().optional(),
+  iconUrl: z.string().optional(),
+  defaultLocale: z.string().optional(),
+  locales: z.string().optional(),
+  mcpOverrides: z.record(z.string(), pluginInterfaceOverrideSchema).optional(),
+  skillOverrides: z.record(z.string(), pluginInterfaceOverrideSchema).optional(),
+});
+
+const pluginTrustLevelSchema = z.enum(['sandbox', 'local-process']);
+
+const pluginSandboxPermissionSchema = z.enum([
+  'clipboardRead',
+  'clipboardWrite',
+  'downloads',
+  'media',
+  'openExternal',
+]);
+
+const pluginPermissionScopeSchema = z.enum([
+  'session:read',
+  'session:write',
+  'session:interactions',
+  'workspace:read',
+  'workspace:files',
+  'workspace:git',
+  'workspace:sessions',
+  'workspace:all',
+  'tools:register',
+  'hooks:register',
+  'commands:register',
+  'mentions:register',
+  'providers:register',
+  'plugins:manage',
+]);
+
+const pluginUiPermissionsSchema = z.object({
+  network: z.array(z.string()).optional(),
+  sandbox: z.array(pluginSandboxPermissionSchema).optional(),
+  scopes: z.array(pluginPermissionScopeSchema).optional(),
+});
+
+const pluginUiSettingSchema = z.object({
+  key: z.string(),
+  title: z.string(),
+  description: z.string().optional(),
+  type: z.enum(['string', 'number', 'boolean', 'select', 'secret']),
+  default: z.union([z.string(), z.number(), z.boolean()]).optional(),
+  options: z.array(z.object({ label: z.string(), value: z.string() })).optional(),
+});
+
+const pluginSlotBaseSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  url: z.string().optional(),
+});
+
+const pluginPageSchema = pluginSlotBaseSchema.extend({
+  icon: z.string().optional(),
+});
+
+const pluginPanelSchema = pluginSlotBaseSchema.extend({
+  icon: z.string().optional(),
+  expandable: z.boolean().optional(),
+  keepAlive: z.boolean().optional(),
+});
+
+const pluginSessionCardSchema = pluginSlotBaseSchema.extend({
+  order: z.number().optional(),
+  collapsed: z.boolean().optional(),
+});
+
+const pluginMarketplaceContributionSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  url: z.string(),
+  page: z.string().optional(),
+});
+
+const pluginUiManifestSchema = z.object({
+  apiVersion: z.number().int().optional(),
+  main: z.string().optional(),
+  entryPath: z.string().optional(),
+  displayName: z.string().optional(),
+  icon: z.string().optional(),
+  activationEvents: z.array(z.string()).optional(),
+  pages: z.array(pluginPageSchema).optional(),
+  panels: z.array(pluginPanelSchema).optional(),
+  sessionCards: z.array(pluginSessionCardSchema).optional(),
+  marketplaces: z.array(pluginMarketplaceContributionSchema).optional(),
+  permissions: pluginUiPermissionsSchema.optional(),
+  settings: z.array(pluginUiSettingSchema).optional(),
+  trustLevel: pluginTrustLevelSchema.optional(),
 });
 
 const hookDefSchema = z.object({
@@ -58,6 +145,8 @@ const hookDefSchema = z.object({
     'PreCompact',
     'PostCompact',
     'Notification',
+    'PostToolBatch',
+    'CwdChanged',
   ]),
   matcher: z.string().optional(),
   command: z.string().min(1),
@@ -69,9 +158,14 @@ const pluginCommandEntrySchema = z.object({
   name: z.string(),
 });
 
+const pluginStaticAgentInfoSchema = z.object({
+  name: z.string(),
+  description: z.string(),
+});
+
 const pluginManifestKindSchema = z.enum(['kimi-plugin-root', 'kimi-plugin-dir']);
 
-const pluginSourceSchema = z.enum(['local-path', 'zip-url', 'github']);
+const pluginSourceSchema = z.enum(['local-path', 'zip-url', 'github', 'git']);
 
 const pluginStateSchema = z.enum(['ok', 'error']);
 
@@ -80,8 +174,24 @@ const pluginGithubRefSchema = z.object({
   value: z.string(),
 });
 
+const pluginBackendConfigSchema = z.object({
+  entry: z.string(),
+  resolvedEntry: z.string(),
+  env: z.record(z.string(), z.string()).optional(),
+});
+
+export const pluginBackendInfoSchema = z.object({
+  entry: z.string(),
+  enabled: z.boolean(),
+  envKeys: z.array(z.string()).optional(),
+});
+
 export const pluginManifestSchema = z.object({
+  id: z.string().optional(),
   name: z.string(),
+  displayName: z.string().optional(),
+  icon: z.string().optional(),
+  apiVersion: z.number().int().optional(),
   version: z.string().optional(),
   description: z.string().optional(),
   keywords: z.array(z.string()).optional(),
@@ -89,18 +199,32 @@ export const pluginManifestSchema = z.object({
   homepage: z.string().optional(),
   license: z.string().optional(),
   skills: z.array(z.string()).optional(),
+  rootSkillFallback: z.boolean().optional(),
   agents: z.array(z.string()).optional(),
   sessionStart: pluginSessionStartSchema.optional(),
   mcpServers: z.record(z.string(), mcpServerConfigSchema).optional(),
+  backend: pluginBackendConfigSchema.optional(),
   hooks: z.array(hookDefSchema).optional(),
   commands: z.array(pluginCommandEntrySchema).optional(),
   interface: pluginInterfaceSchema.optional(),
   skillInstructions: z.string().optional(),
   systemPrompt: z.string().optional(),
+  main: z.string().optional(),
+  activationEvents: z.array(z.string()).optional(),
+  pages: z.array(pluginPageSchema).optional(),
+  panels: z.array(pluginPanelSchema).optional(),
+  sessionCards: z.array(pluginSessionCardSchema).optional(),
+  settings: z.array(pluginUiSettingSchema).optional(),
+  permissions: pluginUiPermissionsSchema.optional(),
+  trustLevel: pluginTrustLevelSchema.optional(),
+  ui: pluginUiManifestSchema.optional(),
 });
 
 export const pluginMcpServerInfoSchema = z.object({
   name: z.string(),
+  displayName: z.string().optional(),
+  description: z.string().optional(),
+  iconUrl: z.string().optional(),
   runtimeName: z.string(),
   enabled: z.boolean(),
   transport: z.enum(['stdio', 'http', 'sse']),
@@ -121,7 +245,11 @@ export const pluginGithubMetadataSchema = z.object({
 
 export const pluginSummarySchema = z.object({
   id: z.string(),
+  managed: z.boolean().optional(),
   displayName: z.string(),
+  description: z.string().optional(),
+  shortDescription: z.string().optional(),
+  longDescription: z.string().optional(),
   version: z.string().optional(),
   enabled: z.boolean(),
   state: pluginStateSchema,
@@ -130,25 +258,63 @@ export const pluginSummarySchema = z.object({
   enabledMcpServerCount: z.number(),
   hookCount: z.number(),
   commandCount: z.number(),
+  hasBackend: z.boolean().optional(),
   hasErrors: z.boolean(),
+  diagnostics: z.array(pluginDiagnosticSchema).optional(),
   source: pluginSourceSchema,
+  origin: z.enum(['marketplace', 'custom', 'unknown']),
+  catalogId: z.string().optional(),
+  installedAt: z.string(),
+  updatedAt: z.string().optional(),
+  locallyModified: z.boolean().optional(),
   originalSource: z.string().optional(),
   github: pluginGithubMetadataSchema.optional(),
+  staticAgents: z.array(pluginStaticAgentInfoSchema).optional(),
+  icon: z.string().optional(),
+  trustLevel: pluginTrustLevelSchema.optional(),
+  ui: pluginUiManifestSchema.optional(),
+  interfaceLocales: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
+});
+
+export const pluginSkillInfoSchema = z.object({
+  name: z.string(),
+  displayName: z.string().optional(),
+  description: z.string().optional(),
+});
+
+export const pluginPreviewTargetSchema = z.object({
+  id: z.string(),
+  displayName: z.string(),
+  version: z.string().optional(),
+  description: z.string().optional(),
+  icon: z.string().optional(),
+  hookCount: z.number(),
+  hasBackend: z.boolean().optional(),
+});
+
+export const pluginCapabilitiesSchema = z.object({
+  target: pluginPreviewTargetSchema.optional(),
+  skills: z.array(pluginSkillInfoSchema),
+  mcpServers: z.array(pluginMcpServerInfoSchema),
+  backend: pluginBackendInfoSchema.optional(),
+  staticAgents: z.array(pluginStaticAgentInfoSchema).optional(),
+  trustLevel: pluginTrustLevelSchema.optional(),
+  ui: pluginUiManifestSchema.optional(),
 });
 
 export const pluginInfoSchema = pluginSummarySchema.extend({
   root: z.string(),
-  installedAt: z.string(),
   updatedAt: z.string().optional(),
   manifestKind: pluginManifestKindSchema.optional(),
   manifestPath: z.string().optional(),
   manifest: pluginManifestSchema.optional(),
+  skills: z.array(pluginSkillInfoSchema),
   mcpServers: z.array(pluginMcpServerInfoSchema),
+  backend: pluginBackendInfoSchema.optional(),
   shadowedManifestPath: z.string().optional(),
   diagnostics: z.array(pluginDiagnosticSchema),
 });
 
-/** Same shape as `reloadSummarySchema` in `./events.js` — keep in sync. */
 export const reloadSummarySchema = z.object({
   added: z.array(z.string()),
   removed: z.array(z.string()),
@@ -172,9 +338,26 @@ export const pluginCommandDefSchema = z.object({
   path: z.string(),
 });
 
-export const installPluginInputSchema = z.object({
-  source: z.string(),
-});
+export const installPluginInputSchema = z.union([
+  z
+    .object({
+      source: z.string(),
+      grantPermissions: z.boolean().optional(),
+      trustLocalProcess: z.boolean().optional(),
+    })
+    .strict(),
+  z
+    .object({
+      marketplaceId: z.string(),
+      expectedVersion: z.string().optional(),
+      expectedSha256: z.string().optional(),
+      marketplaceSource: z.string().optional(),
+      migrateFrom: z.string().optional(),
+      grantPermissions: z.boolean().optional(),
+      trustLocalProcess: z.boolean().optional(),
+    })
+    .strict(),
+]);
 
 export const setPluginEnabledInputSchema = z.object({
   id: z.string(),
@@ -189,10 +372,12 @@ export const setPluginMcpServerEnabledInputSchema = z.object({
 
 export const removePluginInputSchema = z.object({
   id: z.string(),
+  deleteData: z.boolean().optional(),
 });
 
 export const getPluginInfoInputSchema = z.object({
   id: z.string(),
+  locale: z.string().optional(),
 });
 
 export const pluginsContract = {

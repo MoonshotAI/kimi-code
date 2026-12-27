@@ -1,13 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { release } from 'node:os';
 
+import { kimiRegionProfile } from '#/features/serviceRegion/profile';
+import type { KimiRegionResolution } from '#/features/serviceRegion/resolve';
+
 import type { ServicesAccessor } from '#/_base/di/instantiation';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { IRegionService } from '#/features/serviceRegion/serviceRegion';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 
 import type { ITelemetryAppender, TelemetryAppenderRecord } from './telemetry';
-import type { TelemetryProperties } from './context';
+import type { TelemetryIdentity, TelemetryProperties } from './context';
 import {
   type CloudContext,
   type CloudPrimitive,
@@ -22,6 +26,7 @@ import { cleanTelemetryProperties } from './privacy';
 export interface CloudAppenderOptions {
   readonly storage: IFileSystemStorageService;
   readonly bootstrap: IBootstrapService;
+  readonly resolveRegion: () => KimiRegionResolution;
   readonly deviceId: string;
   readonly sessionId?: string;
   readonly appName: string;
@@ -31,6 +36,7 @@ export interface CloudAppenderOptions {
   readonly terminal?: string;
   readonly locale?: string;
   readonly getAccessToken?: () => string | null | Promise<string | null>;
+  readonly getIdentity?: () => Promise<TelemetryIdentity | null>;
   readonly endpoint?: string;
   readonly flushThreshold?: number;
   readonly flushIntervalMs?: number;
@@ -49,15 +55,18 @@ export interface CloudAppenderHostOptions {
   readonly buildSha?: string;
   readonly sessionId?: string;
   readonly getAccessToken?: () => string | null | Promise<string | null>;
+  readonly getIdentity?: () => Promise<TelemetryIdentity | null>;
 }
 
 export function createCloudAppender(
   accessor: ServicesAccessor,
   host: CloudAppenderHostOptions,
 ): CloudAppender {
+  const regions = accessor.get(IRegionService);
   return new CloudAppender({
     storage: accessor.get(IFileSystemStorageService),
     bootstrap: accessor.get(IBootstrapService),
+    resolveRegion: () => regions.current(),
     ...host,
   });
 }
@@ -68,8 +77,13 @@ const DEFAULT_FLUSH_INTERVAL_MS = 30_000;
 export class CloudAppender implements ITelemetryAppender {
   private readonly transport: CloudTransport;
   private readonly context: CloudContext;
+  private readonly resolveRegion: () => KimiRegionResolution;
+  private readonly getIdentity: (() => Promise<TelemetryIdentity | null>) | undefined;
   private readonly flushThreshold: number;
   private readonly flushIntervalMs: number;
+  private readonly pendingIdentity = new WeakSet<EnrichedCloudEvent>();
+  private identity: TelemetryIdentity | null = null;
+  private identityResolved = false;
   private deviceId: string;
   private sessionId: string | null;
   private buffer: EnrichedCloudEvent[] = [];
@@ -78,17 +92,20 @@ export class CloudAppender implements ITelemetryAppender {
   constructor(options: CloudAppenderOptions) {
     this.deviceId = options.deviceId;
     this.sessionId = options.sessionId ?? null;
+    this.resolveRegion = options.resolveRegion;
+    this.getIdentity = options.getIdentity;
     this.flushThreshold = options.flushThreshold ?? DEFAULT_FLUSH_THRESHOLD;
     this.flushIntervalMs = options.flushIntervalMs ?? DEFAULT_FLUSH_INTERVAL_MS;
     this.context = buildContext(options);
+    this.refreshRegionContext();
     this.transport = new CloudTransport({
       storage: options.storage,
       deviceId: options.deviceId,
       endpoint: options.endpoint,
-      homeDir: options.bootstrap.homeDir,
-      readMarker:
-        (options.bootstrap.getEnv('KIMI_CODE_REGION_MARKER') ??
-          process.env['KIMI_CODE_REGION_MARKER']) !== 'off',
+      resolveEndpoint:
+        options.endpoint === undefined
+          ? () => kimiRegionProfile(this.resolveRegion().region).telemetryEndpoint
+          : undefined,
       getAccessToken: options.getAccessToken,
       fetchImpl: options.fetchImpl,
       retryBackoffsMs: options.retryBackoffsMs,
@@ -98,7 +115,25 @@ export class CloudAppender implements ITelemetryAppender {
     });
   }
 
+  setIdentity(identity: TelemetryIdentity | null): void {
+    this.identity = identity;
+    this.identityResolved = identity === null || identity.businessId !== undefined;
+    this.buffer.forEach((event) => {
+      if (!this.pendingIdentity.has(event)) return;
+      applyIdentity(event, identity);
+      if (this.identityResolved) this.pendingIdentity.delete(event);
+    });
+  }
+
+  async refreshIdentity(): Promise<void> {
+    if (this.getIdentity === undefined) return;
+    try {
+      this.setIdentity(await this.getIdentity());
+    } catch {}
+  }
+
   track(record: TelemetryAppenderRecord): void {
+    this.refreshRegionContext();
     const ambientSessionId = record.context['session_id'];
     const enriched: EnrichedCloudEvent = {
       event_id: randomUUID().replaceAll('-', ''),
@@ -110,10 +145,18 @@ export class CloudAppender implements ITelemetryAppender {
       properties: cleanTelemetryProperties(sanitizeProperties(record.properties)),
       context: this.envelopeContext(record.context),
     };
+    applyIdentity(enriched, this.identity);
+    if (!this.identityResolved) this.pendingIdentity.add(enriched);
     this.buffer.push(enriched);
     if (this.buffer.length >= this.flushThreshold) {
       void this.flush().catch(() => {});
     }
+  }
+
+  private refreshRegionContext(): void {
+    const resolution = this.resolveRegion();
+    setPrimitive(this.context, 'region', resolution.region);
+    setPrimitive(this.context, 'region_source', resolution.source);
   }
 
   private envelopeContext(ambient: TelemetryProperties): CloudContext {
@@ -126,14 +169,21 @@ export class CloudAppender implements ITelemetryAppender {
   }
 
   async flush(): Promise<void> {
+    await this.refreshIdentity();
     if (this.buffer.length === 0) return;
     const events = this.buffer;
     this.buffer = [];
-    await this.transport.send(events);
+    try {
+      await this.transport.send(events);
+    } catch (error) {
+      this.buffer = [...events, ...this.buffer];
+      throw error;
+    }
   }
 
   async shutdown(): Promise<void> {
     this.stopPeriodicFlush();
+    this.transport.stopRetrying();
     await this.flush();
   }
 
@@ -191,6 +241,14 @@ function buildContext(options: CloudAppenderOptions): CloudContext {
   setPrimitive(context, 'model', options.model);
   setPrimitive(context, 'build_sha', options.buildSha);
   return context;
+}
+
+function applyIdentity(event: EnrichedCloudEvent, identity: TelemetryIdentity | null): void {
+  if (identity === null) return;
+  event.user_id ??= identity.userId;
+  if (event.user_id === identity.userId) {
+    setPrimitive(event.context, 'business_id', identity.businessId);
+  }
 }
 
 function setPrimitive(target: CloudContext, key: string, value: CloudPrimitive): void {

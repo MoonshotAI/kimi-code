@@ -1,38 +1,41 @@
 import { createHash } from 'node:crypto';
-import { createReadStream, createWriteStream, type Stats } from 'node:fs';
-import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { createReadStream, type Stats } from 'node:fs';
+import { mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join } from 'node:path';
 import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
 
 import {
   buildDaemonFileUrl,
-  buildImageCompressionCaption,
   buildUnsupportedImageNotice,
-  compressBase64ForModel,
-  compressImageForModel,
   decodeBase64Prefix,
   Error2,
+  ErrorCodes,
   fileNotFoundError,
   isModelAcceptedImageMime,
   MAX_IMAGE_DECODE_BYTES,
   normalizeImageMime,
-  persistOriginalImage,
   resolveEffectiveImageMime,
   unsupportedImageMimeFromUrl,
-  type ContentPart,
+  type EnvironmentBinding,
   type GetResult,
+  type IAgentEnvironmentService,
   type IFileService,
   type ISessionMediaStore,
-  type ITelemetryService,
   type PromptFileAttachment,
 } from '@moonshot-ai/agent-core-v2';
 import { sniffMediaFromMagic } from '@moonshot-ai/agent-core-v2/agent/media/file-type';
+import {
+  toCorePart,
+  type ContentPart as LegacyContentPart,
+} from '@moonshot-ai/agent-core-v2/human/message';
+import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import {
   IMAGE_MIME_BY_SUFFIX,
   VIDEO_MIME_BY_SUFFIX,
 } from '@moonshot-ai/agent-core-v2/agent/media/mediaRef';
 import { isSensitiveFile } from '@moonshot-ai/agent-core-v2/tool/path-access';
+import type { IHostFileSystem } from '@moonshot-ai/agent-core-v2/os/interface/hostFileSystem';
+import type { Environment, EnvironmentLease, EnvironmentPath } from '@moonshot-ai/agent-core-v2/environment/environment';
 
 import type { PromptSubmission } from '../protocol/rest-prompt';
 
@@ -90,6 +93,7 @@ function isFsError(error: unknown): boolean {
 export async function resolvePromptSessionMediaRefs(
   content: WireContent,
   store: ISessionMediaStore,
+  stagedStore?: IFileService,
 ): Promise<WireContent> {
   const resolved: WireContent = [];
   let changed = false;
@@ -102,9 +106,14 @@ export async function resolvePromptSessionMediaRefs(
       continue;
     }
     const file = await store.open(part.source.file_id);
-    if (file === undefined) throw fileNotFoundError(part.source.file_id);
+    let resolvedName = file?.name;
+    if (resolvedName === undefined && stagedStore !== undefined) {
+      const staged = await stagedStore.get(part.source.file_id).catch(() => undefined);
+      resolvedName = staged?.meta.name;
+    }
+    if (resolvedName === undefined) throw fileNotFoundError(part.source.file_id);
     if (part.name === undefined) {
-      resolved.push({ ...part, name: file.name });
+      resolved.push({ ...part, name: resolvedName });
       changed = true;
     } else {
       resolved.push(part);
@@ -114,7 +123,7 @@ export async function resolvePromptSessionMediaRefs(
 }
 
 export function contentToCoreParts(content: WireContent): ContentPart[] {
-  const parts: ContentPart[] = [];
+  const parts: LegacyContentPart[] = [];
   for (const part of content) {
     if (part.type === 'text') parts.push({ type: 'text', text: part.text });
     else if (part.type === 'image' && part.source.kind === 'url') parts.push({ type: 'image_url', imageUrl: { url: part.source.url, id: part.source.id, name: part.name } });
@@ -124,55 +133,170 @@ export function contentToCoreParts(content: WireContent): ContentPart[] {
     else if (part.type === 'video' && part.source.kind === 'base64') parts.push({ type: 'video_url', videoUrl: { url: `data:${part.source.media_type};base64,${part.source.data}`, name: part.name } });
     else if (part.type === 'video' && part.source.kind === 'session_media') parts.push({ type: 'video_url', videoUrl: { url: buildDaemonFileUrl(part.source.file_id), id: part.source.file_id, name: part.name } });
   }
-  return parts;
+  return parts.map(toCorePart);
 }
 
 export interface ResolvePromptMediaOptions {
-  readonly resolveOriginalsDir?: () => Promise<string | undefined>;
-  readonly resolveAttachmentsDir?: () => Promise<string | undefined>;
-  readonly telemetry?: ITelemetryService;
+  readonly resolveAttachmentsTarget?: () => Promise<PromptAttachmentsTarget | undefined>;
   readonly providerType?: string;
+}
+
+export interface PromptAttachmentsTarget {
+  readonly dir: string;
+  readonly fs?: IHostFileSystem;
+  readonly path?: EnvironmentPath;
+}
+
+export interface EnvironmentMediaTargets {
+  readonly resolveAttachmentsTarget?: () => Promise<PromptAttachmentsTarget>;
+  dispose(): void;
+}
+
+export function environmentMediaTargets(
+  binding: EnvironmentBinding,
+  environment: IAgentEnvironmentService,
+): EnvironmentMediaTargets {
+  if (binding.environmentId === 'local') return { dispose: () => {} };
+  let lease: EnvironmentLease | undefined;
+  const acquire = async (): Promise<Environment> => {
+    lease ??= await environment.acquireWhenReady(['fs']);
+    return lease.environment;
+  };
+  return {
+    resolveAttachmentsTarget: async () => environmentTempDirTarget(await acquire(), 'attachments'),
+    dispose: () => lease?.dispose(),
+  };
+}
+
+function environmentTempDirTarget(environment: Environment, subdir: string): PromptAttachmentsTarget {
+  const tempDir = (environment.host as Environment['host'] & { tempDir?: string }).tempDir;
+  if (tempDir === undefined || environment.fs === undefined || environment.path === undefined) {
+    throw new Error2(
+      ErrorCodes.INTERNAL,
+      `environment ${environment.identity.environmentId} does not provide a writable tempDir`,
+    );
+  }
+  return {
+    dir: environment.path.join(tempDir, 'kimi-code', subdir),
+    fs: environment.fs,
+    path: environment.path,
+  };
+}
+
+interface AttachmentSink {
+  readonly dir: string;
+  join(...parts: readonly string[]): string;
+  prepare(): Promise<void>;
+  size(path: string): Promise<number | undefined>;
+  write(path: string, data: Uint8Array | AsyncIterable<Uint8Array>): Promise<void>;
+  remove(path: string): Promise<void>;
+}
+
+function localAttachmentSink(dir: string): AttachmentSink {
+  return {
+    dir,
+    join: (...parts) => join(...parts),
+    prepare: async () => {
+      await mkdir(dir, { recursive: true });
+    },
+    size: (path) => stat(path).then((info) => info.size, () => undefined),
+    write: (path, data) => writeFile(path, data),
+    remove: (path) => rm(path, { force: true }),
+  };
+}
+
+function environmentAttachmentSink(target: { readonly dir: string; readonly fs: IHostFileSystem; readonly path: EnvironmentPath }): AttachmentSink {
+  return {
+    dir: target.dir,
+    join: (...parts) => target.path.join(...parts),
+    prepare: async () => {
+      await target.fs.mkdir(target.dir, { recursive: true });
+    },
+    size: (path) => target.fs.stat(path).then((info) => info.size, () => undefined),
+    write: (path, data) => target.fs.writeBytes(path, data),
+    remove: (path) => target.fs.remove(path),
+  };
 }
 
 export interface PromptMediaPreparation {
   readonly content: WireContent;
   readonly attachments: readonly PromptFileAttachment[];
+  readonly materializeToSession: (mediaStore: ISessionMediaStore) => Promise<void>;
   readonly discard: () => Promise<void>;
+  readonly discardStaged: () => Promise<void>;
 }
 
 export async function resolvePromptMediaFiles(
   input: WireContent,
   store: IFileService,
   cacheDir: string,
-  options: ResolvePromptMediaOptions = {},
+  options: ResolvePromptMediaOptions,
 ): Promise<PromptMediaPreparation> {
   const ownedFileIds = new Set<string>();
+  const referencedFileIds = new Set<string>();
+  let boundMediaStore: ISessionMediaStore | undefined;
   let discarded = false;
-  const discard = async (): Promise<void> => {
+  const deleteOwnedFiles = async (onlyPersistedInSession: boolean): Promise<void> => {
     if (discarded) return;
     discarded = true;
     await Promise.all(
-      [...ownedFileIds].map((fileId) => store.delete(fileId).catch(() => undefined)),
+      [...ownedFileIds].map(async (fileId) => {
+        if (onlyPersistedInSession && boundMediaStore !== undefined) {
+          const persisted = await boundMediaStore.open(fileId).catch(() => undefined);
+          if (persisted === undefined) return;
+        }
+        await store.delete(fileId).catch(() => undefined);
+      }),
     );
   };
-  let changed = false;
-  let originalsDir: string | undefined;
-  let originalsDirResolved = false;
-  const resolveOriginalsDir = async (): Promise<string | undefined> => {
-    if (!originalsDirResolved) {
-      originalsDirResolved = true;
-      originalsDir = await options.resolveOriginalsDir?.().catch(() => undefined);
-    }
-    return originalsDir;
+  const discard = async (): Promise<void> => {
+    await deleteOwnedFiles(true);
   };
-  let attachmentsDir: string | undefined;
-  let attachmentsDirResolved = false;
-  const resolveAttachmentsDir = async (): Promise<string> => {
-    if (!attachmentsDirResolved) {
-      attachmentsDirResolved = true;
-      attachmentsDir = await options.resolveAttachmentsDir?.().catch(() => undefined);
+  let stagedDiscarded = false;
+  const discardStaged = async (): Promise<void> => {
+    await deleteOwnedFiles(false);
+    if (stagedDiscarded) return;
+    stagedDiscarded = true;
+    if (attachmentsSink === undefined || stagedPaths.size === 0) return;
+    const sink = attachmentsSink;
+    await Promise.all([...stagedPaths].map((path) => sink.remove(path).catch(() => undefined)));
+  };
+  const materializeToSession = async (mediaStore: ISessionMediaStore): Promise<void> => {
+    boundMediaStore = mediaStore;
+    for (const fileId of referencedFileIds) {
+      const existing = await mediaStore.open(fileId).catch(() => undefined);
+      if (existing !== undefined) continue;
+      const file = await store.get(fileId).catch(() => undefined);
+      if (file === undefined) continue;
+      await mediaStore
+        .materialize({
+          fileId,
+          size: file.meta.size,
+          name: file.meta.name,
+          mimeType: file.meta.media_type,
+          stream: () => file.stream(),
+        })
+        .catch(() => undefined);
     }
-    return attachmentsDir ?? cacheDir;
+  };
+  let changed = false;
+  const stagedPaths = new Set<string>();
+  let attachmentsSink: AttachmentSink | undefined;
+  const resolveAttachmentsSink = async (): Promise<AttachmentSink> => {
+    if (attachmentsSink !== undefined) return attachmentsSink;
+    const target = await options.resolveAttachmentsTarget?.();
+    const base =
+      target?.fs !== undefined && target.path !== undefined
+        ? environmentAttachmentSink({ dir: target.dir, fs: target.fs, path: target.path })
+        : localAttachmentSink(target?.dir ?? cacheDir);
+    attachmentsSink = {
+      ...base,
+      write: async (path, data) => {
+        stagedPaths.add(path);
+        await base.write(path, data);
+      },
+    };
+    return attachmentsSink;
   };
   const attachments: PromptFileAttachment[] = [];
   const content: WireContent = [];
@@ -189,7 +313,7 @@ export async function resolvePromptMediaFiles(
           const persisted = await persistAttachmentBytes(
             bytes,
             `${createHash('sha256').update(bytes).digest('hex').slice(0, 32)}-${sanitizeAttachmentName(name)}`,
-            await resolveAttachmentsDir(),
+            await resolveAttachmentsSink(),
           );
           content.push({
             type: 'text',
@@ -204,44 +328,17 @@ export async function resolvePromptMediaFiles(
           continue;
         }
         const canonicalMime = normalizeImageMime(effectiveMime);
-        const compressed = await compressBase64ForModel(part.source.data, canonicalMime, {
-          telemetry: options.telemetry,
-          telemetrySource: 'prompt_inline',
+        const bytes = Buffer.from(part.source.data, 'base64');
+        const name = part.name ?? `image.${imageExtensionForMime(canonicalMime)}`;
+        const saved = await store.save(Readable.from(bytes), name, { mimeType: canonicalMime });
+        ownedFileIds.add(saved.id);
+        referencedFileIds.add(saved.id);
+        content.push({
+          type: 'image',
+          source: { kind: 'url', url: buildDaemonFileUrl(saved.id) },
+          name,
         });
-        if (compressed.changed) {
-          const dir = await resolveOriginalsDir();
-          const originalPath = await persistOriginalImage(
-            Buffer.from(part.source.data, 'base64'),
-            part.source.media_type,
-            { dir },
-          );
-          content.push({
-            type: 'text',
-            text: buildImageCompressionCaption({
-              original: {
-                width: compressed.originalWidth,
-                height: compressed.originalHeight,
-                byteLength: compressed.originalByteLength,
-                mimeType: part.source.media_type,
-              },
-              final: {
-                width: compressed.width,
-                height: compressed.height,
-                byteLength: compressed.finalByteLength,
-                mimeType: compressed.mimeType,
-              },
-              originalPath,
-            }),
-          });
-          content.push({
-            type: 'image',
-            source: { kind: 'base64', media_type: compressed.mimeType, data: compressed.base64 },
-            name: part.name,
-          });
-          changed = true;
-        } else {
-          content.push(part);
-        }
+        changed = true;
         continue;
       }
 
@@ -277,7 +374,7 @@ export async function resolvePromptMediaFiles(
           throw new Error2('validation.failed', 'file part requires file_id or path');
         }
         const file = await store.get(part.file_id);
-        const attachedPath = await materializeAttachmentToDir(file, await resolveAttachmentsDir());
+        const attachedPath = await materializeAttachment(file, await resolveAttachmentsSink());
         content.push({
           type: 'text',
           text: buildAttachedFileNotice(file.meta.name, file.meta.media_type, file.meta.size, attachedPath),
@@ -321,36 +418,9 @@ export async function resolvePromptMediaFiles(
           continue;
         }
         mediaType = normalizeImageMime(mediaType);
-        const compressed = await compressImageForModel(data, mediaType, {
-          telemetry: options.telemetry,
-          telemetrySource: 'prompt_file',
-        });
-        if (compressed.changed) {
-          content.push({
-            type: 'text',
-            text: buildImageCompressionCaption({
-              original: {
-                width: compressed.originalWidth,
-                height: compressed.originalHeight,
-                byteLength: compressed.originalByteLength,
-                mimeType: mediaType,
-              },
-              final: {
-                width: compressed.width,
-                height: compressed.height,
-                byteLength: compressed.finalByteLength,
-                mimeType: compressed.mimeType,
-              },
-              originalPath: sourcePath,
-            }),
-          });
-        }
-        const saved = await store.save(
-          Readable.from(compressed.changed ? Buffer.from(compressed.data) : data),
-          compressed.changed ? compressedUploadName(name, compressed.mimeType) : name,
-          { mimeType: compressed.changed ? compressed.mimeType : mediaType },
-        );
+        const saved = await store.save(Readable.from(data), name, { mimeType: mediaType });
         ownedFileIds.add(saved.id);
+        referencedFileIds.add(saved.id);
         content.push({
           type: 'image',
           source: { kind: 'url', url: buildDaemonFileUrl(saved.id) },
@@ -374,6 +444,7 @@ export async function resolvePromptMediaFiles(
             throw error;
           });
         ownedFileIds.add(saved.id);
+        referencedFileIds.add(saved.id);
         content.push({
           type: 'video',
           source: { kind: 'url', url: buildDaemonFileUrl(saved.id) },
@@ -384,6 +455,12 @@ export async function resolvePromptMediaFiles(
       }
 
       if ((part.type !== 'image' && part.type !== 'video') || part.source.kind !== 'file') {
+        if (
+          (part.type === 'image' || part.type === 'video') &&
+          part.source.kind === 'session_media'
+        ) {
+          referencedFileIds.add(part.source.file_id);
+        }
         content.push(part);
         continue;
       }
@@ -399,7 +476,7 @@ export async function resolvePromptMediaFiles(
           const persisted = await persistAttachmentBytes(
             data,
             `${file.meta.id}-${sanitizeAttachmentName(name)}`,
-            await resolveAttachmentsDir(),
+            await resolveAttachmentsSink(),
           );
           content.push({
             type: 'text',
@@ -418,52 +495,17 @@ export async function resolvePromptMediaFiles(
           changed = true;
           continue;
         }
-        mediaType = normalizeImageMime(mediaType);
-        const compressed = await compressImageForModel(data, mediaType, {
-          telemetry: options.telemetry,
-          telemetrySource: 'prompt_file',
-        });
-        if (compressed.changed) {
-          const dir = await resolveOriginalsDir();
-          const originalPath = await persistOriginalImage(data, mediaType, { dir });
-          content.push({
-            type: 'text',
-            text: buildImageCompressionCaption({
-              original: {
-                width: compressed.originalWidth,
-                height: compressed.originalHeight,
-                byteLength: compressed.originalByteLength,
-                mimeType: mediaType,
-              },
-              final: {
-                width: compressed.width,
-                height: compressed.height,
-                byteLength: compressed.finalByteLength,
-                mimeType: compressed.mimeType,
-              },
-              originalPath,
-            }),
-          });
-        }
-        let finalFile = file;
-        if (compressed.changed) {
-          const saved = await store.save(
-            Readable.from(Buffer.from(compressed.data)),
-            compressedUploadName(file.meta.name, compressed.mimeType),
-            { mimeType: compressed.mimeType },
-          );
-          ownedFileIds.add(saved.id);
-          finalFile = await store.get(saved.id);
-        }
+        referencedFileIds.add(file.meta.id);
         content.push({
           type: 'image',
-          source: { kind: 'url', url: buildDaemonFileUrl(finalFile.meta.id) },
+          source: { kind: 'url', url: buildDaemonFileUrl(file.meta.id) },
           name: part.name ?? file.meta.name,
         });
         changed = true;
         continue;
       }
 
+      referencedFileIds.add(file.meta.id);
       content.push({
         type: 'video',
         source: { kind: 'url', url: buildDaemonFileUrl(file.meta.id) },
@@ -471,16 +513,17 @@ export async function resolvePromptMediaFiles(
       });
       changed = true;
     }
-    return { content: changed ? content : input, attachments, discard };
+    return {
+      content: changed ? content : input,
+      attachments,
+      materializeToSession,
+      discard,
+      discardStaged,
+    };
   } catch (error) {
-    await discard();
+    await discardStaged();
     throw error;
   }
-}
-
-function compressedUploadName(originalName: string, mimeType: string): string {
-  const base = originalName.replace(/\.[^./\\]*$/, '');
-  return `${base.length > 0 ? base : 'image'}.${imageExtensionForMime(mimeType)}`;
 }
 
 const ATTACHMENT_NAME_MAX = 100;
@@ -495,26 +538,23 @@ function sanitizeAttachmentName(name: string): string {
   return cleaned.length > 0 ? cleaned : 'attachment';
 }
 
-async function materializeAttachmentToDir(file: GetResult, dir: string): Promise<string> {
-  await mkdir(dir, { recursive: true });
-  const target = join(dir, `${file.meta.id}-${sanitizeAttachmentName(file.meta.name)}`);
-  const info = await stat(target).catch(() => undefined);
-  if (info?.size === file.meta.size) return target;
-
-  await pipeline(file.stream(), createWriteStream(target));
+async function materializeAttachment(file: GetResult, sink: AttachmentSink): Promise<string> {
+  await sink.prepare();
+  const target = sink.join(sink.dir, `${file.meta.id}-${sanitizeAttachmentName(file.meta.name)}`);
+  if ((await sink.size(target)) === file.meta.size) return target;
+  await sink.write(target, file.stream());
   return target;
 }
 
 async function persistAttachmentBytes(
   bytes: Uint8Array,
   name: string,
-  dir: string,
+  sink: AttachmentSink,
 ): Promise<string | null> {
   try {
-    await mkdir(dir, { recursive: true });
-    const target = join(dir, name);
-    const info = await stat(target).catch(() => undefined);
-    if (info?.size !== bytes.length) await writeFile(target, bytes);
+    await sink.prepare();
+    const target = sink.join(sink.dir, name);
+    if ((await sink.size(target)) !== bytes.length) await sink.write(target, bytes);
     return target;
   } catch {
     return null;

@@ -28,6 +28,15 @@ describe('originHost', () => {
   it('returns undefined for a malformed origin', () => {
     expect(originHost('not a url')).toBeUndefined();
   });
+
+  it('returns undefined for null, non-http(s) schemes, and non-origin URL forms', () => {
+    expect(originHost('null')).toBeUndefined();
+    expect(originHost('app://renderer')).toBeUndefined();
+    expect(originHost('file://127.0.0.1')).toBeUndefined();
+    expect(originHost('https://localhost/path')).toBeUndefined();
+    expect(originHost('https://localhost/')).toBeUndefined();
+    expect(originHost('https://user@localhost')).toBeUndefined();
+  });
 });
 
 describe('isOriginAllowed', () => {
@@ -43,12 +52,38 @@ describe('isOriginAllowed', () => {
     expect(isOriginAllowed('https://foo.example.com', 'localhost:80', ['https://foo.example.com'])).toBe(true);
   });
 
+  it('allows a whitelisted custom-scheme origin such as app://renderer', () => {
+    expect(isOriginAllowed('app://renderer', '127.0.0.1:58627', ['app://renderer'])).toBe(true);
+    expect(isOriginAllowed('app://renderer', '127.0.0.1:58627', [])).toBe(false);
+    expect(
+      isOriginAllowed('app://renderer/index.html', '127.0.0.1:58627', [
+        'app://renderer',
+        'app://renderer/index.html',
+      ]),
+    ).toBe(false);
+  });
+
   it('allows an absent origin', () => {
     expect(isOriginAllowed(undefined, 'localhost:80', [])).toBe(true);
   });
 
-  it('treats a malformed origin as absent (allowed)', () => {
-    expect(isOriginAllowed('not a url', 'h', [])).toBe(true);
+  it('denies a malformed origin', () => {
+    expect(isOriginAllowed('not a url', 'h', [])).toBe(false);
+    expect(isOriginAllowed('', 'localhost:80', [])).toBe(false);
+  });
+
+  it('denies null, non-http(s) loopback spoofing, and non-origin URL forms', () => {
+    expect(isOriginAllowed('null', 'localhost:80', [])).toBe(false);
+    expect(isOriginAllowed('null', 'localhost:80', ['null'])).toBe(false);
+    expect(isOriginAllowed('file://localhost', 'localhost:80', [])).toBe(false);
+    expect(isOriginAllowed('file://127.0.0.1', '127.0.0.1:58627', [])).toBe(false);
+    expect(isOriginAllowed('custom://localhost', 'localhost:80', [])).toBe(false);
+    expect(isOriginAllowed('ws://localhost:80', 'localhost:80', [])).toBe(false);
+    expect(isOriginAllowed('https://localhost/path', 'localhost:443', [])).toBe(false);
+    expect(isOriginAllowed('https://localhost/', 'localhost:443', [])).toBe(false);
+    expect(isOriginAllowed('https://user@localhost', 'localhost:443', [])).toBe(false);
+    expect(isOriginAllowed('https://localhost?x=1', 'localhost:443', [])).toBe(false);
+    expect(isOriginAllowed('https://localhost#frag', 'localhost:443', [])).toBe(false);
   });
 
   it('treats localhost origin vs 127.0.0.1 host as same-origin (dev proxy)', () => {
@@ -61,10 +96,6 @@ describe('isOriginAllowed', () => {
 
   it('treats [::1] origin vs localhost host as same-origin (IPv6 loopback)', () => {
     expect(isOriginAllowed('http://[::1]:5175', 'localhost:58627', [])).toBe(true);
-  });
-
-  it('still denies a non-loopback cross-origin that is not whitelisted', () => {
-    expect(isOriginAllowed('http://evil.example.test', 'localhost:80', [])).toBe(false);
   });
 
   it('does not widen to a public host even when the origin is loopback', () => {
@@ -91,7 +122,10 @@ describe('createOriginHook (onRequest hook)', () => {
 
   beforeEach(async () => {
     app = Fastify();
-    app.addHook('onRequest', createOriginHook({ allowedOrigins: ['https://foo.example.com'] }));
+    app.addHook(
+      'onRequest',
+      createOriginHook({ allowedOrigins: ['https://foo.example.com', 'app://renderer'] }),
+    );
     app.get('/api/v1/probe', async () => ({ ok: true }));
     app.options('/api/v1/probe', async () => ({ ok: true }));
     await app.ready();
@@ -153,6 +187,37 @@ describe('createOriginHook (onRequest hook)', () => {
     expect(res.statusCode).toBe(200);
     expect(res.headers['access-control-allow-origin']).toBeUndefined();
   });
+
+  it('echoes CORS headers for the whitelisted desktop app://renderer origin', async () => {
+    const res = await app.inject({
+      method: 'OPTIONS',
+      url: '/api/v1/probe',
+      headers: { origin: 'app://renderer', host: '127.0.0.1:58627' },
+    });
+    expect(res.statusCode).toBe(204);
+    expect(res.headers['access-control-allow-origin']).toBe('app://renderer');
+  });
+
+  it.each(['null', 'not a url', 'file://127.0.0.1', 'http://localhost:80/path'])(
+    'withholds CORS headers for invalid Origin %s',
+    async (origin) => {
+      const getRes = await app.inject({
+        method: 'GET',
+        url: '/api/v1/probe',
+        headers: { origin, host: 'localhost:80' },
+      });
+      expect(getRes.statusCode).toBe(200);
+      expect(getRes.headers['access-control-allow-origin']).toBeUndefined();
+
+      const optionsRes = await app.inject({
+        method: 'OPTIONS',
+        url: '/api/v1/probe',
+        headers: { origin, host: 'localhost:80' },
+      });
+      expect(optionsRes.statusCode).toBe(204);
+      expect(optionsRes.headers['access-control-allow-origin']).toBeUndefined();
+    },
+  );
 
   it('reflects Access-Control-Request-Headers in Allow-Headers for an allowed origin', async () => {
     const res = await app.inject({

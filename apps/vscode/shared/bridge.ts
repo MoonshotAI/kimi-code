@@ -1,14 +1,3 @@
-/**
- * Bridge Protocol - Communication between VS Code extension and webview.
- *
- * Architecture:
- * - Webview calls Methods via RPC (request/response)
- * - Extension broadcasts Events to webview (one-way notifications)
- *
- * RPC flow: webview.call(method, params) -> extension.dispatch -> webview.resolve(result)
- * Event flow: extension.broadcast(event, data) -> webview.on(event, handler)
- */
-
 export const Methods = {
   CheckWorkspace: "checkWorkspace",
   GetInputHistory: "getInputHistory",
@@ -18,6 +7,8 @@ export const Methods = {
   CheckLoginStatus: "checkLoginStatus",
   Login: "login",
   Logout: "logout",
+  GetAccountProfile: "getAccountProfile",
+  SwitchWorkspace: "switchWorkspace",
   SaveConfig: "saveConfig",
   GetExtensionConfig: "getExtensionConfig",
   OpenSettings: "openSettings",
@@ -88,6 +79,7 @@ export type RpcMessageValidation =
 
 export const Events = {
   ExtensionConfigChanged: "extensionConfigChanged",
+  ModelCatalogChanged: "modelCatalogChanged",
   MCPServersChanged: "mcpServersChanged",
   StreamEvent: "streamEvent",
   FocusInput: "focusInput",
@@ -96,11 +88,11 @@ export const Events = {
   FileChangesUpdated: "fileChangesUpdated",
   RollbackInput: "rollbackInput",
   LoginUrl: "loginUrl",
+  BusinessMembershipRevoked: "businessMembershipRevoked",
 } as const;
 
 const rpcMethods = new Set<string>(Object.values(Methods));
 
-/** Validates the untrusted Webview message before any host-side handler runs. */
 export function validateRpcMessage(value: unknown): RpcMessageValidation {
   if (!isPlainObject(value)) {
     return invalidMessage("", "<invalid>", "Invalid bridge request: expected a plain object.");
@@ -134,6 +126,7 @@ function validateParams(method: RpcMethod, params: unknown): boolean {
     case Methods.CheckLoginStatus:
     case Methods.Login:
     case Methods.Logout:
+    case Methods.GetAccountProfile:
     case Methods.GetExtensionConfig:
     case Methods.OpenSettings:
     case Methods.OpenFolder:
@@ -174,7 +167,9 @@ function validateParams(method: RpcMethod, params: unknown): boolean {
         && isNonEmptyString(params["requestId"])
         && (params["response"] === "approve"
           || params["response"] === "approve_for_session"
-          || params["response"] === "reject");
+          || params["response"] === "reject")
+        && isOptionalType(params["selectedLabel"], "string")
+        && isOptionalType(params["feedback"], "string");
     case Methods.RespondQuestion:
       return isPlainObject(params)
         && isNonEmptyString(params["rpcRequestId"])
@@ -207,6 +202,10 @@ function validateParams(method: RpcMethod, params: unknown): boolean {
           || (Number.isInteger(params["maxCount"]) && (params["maxCount"] as number) >= 0))
         && isOptionalType(params["includeVideo"], "boolean");
     case Methods.OpenFile:
+      return isPlainObject(params)
+        && typeof params["filePath"] === "string"
+        && (params["line"] === undefined || Number.isInteger(params["line"]))
+        && (params["column"] === undefined || Number.isInteger(params["column"]));
     case Methods.OpenFileDiff:
     case Methods.CheckFileExists:
     case Methods.GetImageDataUri:
@@ -217,7 +216,28 @@ function validateParams(method: RpcMethod, params: unknown): boolean {
     case Methods.RevertFiles:
     case Methods.KeepChanges:
       return isPlainObject(params) && isOptionalType(params["filePath"], "string");
+    case Methods.SwitchWorkspace:
+      return isSwitchWorkspaceParams(params);
   }
+}
+
+function isSwitchWorkspaceParams(value: unknown): boolean {
+  if (!isPlainObject(value) || !isPlainObject(value["target"])) return false;
+  if (
+    value["fromType"] !== undefined &&
+    value["fromType"] !== "personal" &&
+    value["fromType"] !== "enterprise"
+  ) {
+    return false;
+  }
+  const target = value["target"];
+  if (target["kind"] === "personal") {
+    return Object.keys(target).every((key) => key === "kind");
+  }
+  if (target["kind"] === "business") {
+    return isNonEmptyString(target["businessId"]);
+  }
+  return false;
 }
 
 function isStreamChatParams(value: unknown): boolean {

@@ -1,26 +1,8 @@
-/**
- * ReadMediaFile renderer.
- *
- * The ReadMediaFile tool `output` is the JSON-serialized array of
- * content parts the tool returned — which includes the full base64 of
- * the image/video. Dumping that string into the transcript blasts a
- * multi-screen blob of base64. This renderer parses the envelope and
- * surfaces just the human-readable bits (kind, path, mime, size) via
- * a header chip + a tiny expanded body. It never emits the base64.
- *
- * On error, or when the output isn't the expected media envelope, we
- * fall back to the truncated renderer so the user still sees the raw
- * message.
- */
-
 import type { Component } from '@moonshot-ai/pi-tui';
-import { Text } from '@moonshot-ai/pi-tui';
-
-import { currentTheme } from '#/tui/theme';
 
 import type { ChipProvider } from './chip';
 import { renderTruncated } from './truncated';
-import type { ResultRenderer } from './types';
+import { indentedDimText, type ResultRenderer } from './types';
 
 export interface ReadMediaSummary {
   kind: 'image' | 'video';
@@ -130,15 +112,14 @@ export const readMediaSummary: ResultRenderer = (toolCall, result, ctx) => {
   if (summary === null) return renderTruncated(toolCall, result, ctx);
   if (!ctx.expanded) return [];
 
-  const dim = (text: string): string => currentTheme.dim(text);
   const out: Component[] = [];
   if (summary.path !== undefined) {
-    out.push(new Text(`  ${dim(summary.path)}`, 0, 0));
+    out.push(indentedDimText(2, summary.path));
   }
   const meta = metaSegments(summary);
   const tail: string[] = [summary.kind];
   if (meta.length > 0) tail.push(meta.join(', '));
   if (summary.url !== undefined) tail.push(summary.url);
-  out.push(new Text(`  ${dim(tail.join(' · '))}`, 0, 0));
+  out.push(indentedDimText(2, tail.join(' · ')));
   return out;
 };

@@ -1,97 +1,17 @@
-import type { ContentPart, ToolCall, ToolDescription as Tool } from '#human/llm/message';
-import type { LLMRequestTrace } from '#/llm-adapter/contract/request-trace';
-import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
+import type { ExecutableTool as CoreExecutableTool } from '@moonshot-ai/core/tool/types';
 
-export type ExecutableToolOutput = string | ContentPart[];
-
-export const DEFAULT_TOOL_RESULT_MAX_CHARS = 50_000;
-
-export const DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS = 10_000_000;
-
-export interface ToolResultSpill {
-  readonly outputPath?: string;
-  readonly totalChars?: number;
-  readonly suffix?: string;
-}
-
-export type ToolDeliveryKind = 'steer';
-
-export interface ToolDeliveryMessage {
-  readonly role: 'user';
-  readonly content: readonly ContentPart[];
-  readonly toolCalls?: readonly ToolCall[];
-  readonly origin?: unknown;
-}
-
-export interface ToolDelivery {
-  readonly kind: ToolDeliveryKind;
-  readonly message: ToolDeliveryMessage;
-}
-
-export interface ExecutableToolSuccessResult {
-  readonly output: ExecutableToolOutput;
-  readonly isError?: false | undefined;
-  readonly stopTurn?: boolean | undefined;
-  readonly stopTurnReason?: string;
-  readonly truncated?: boolean | undefined;
-  readonly note?: string;
-  readonly delivery?: ToolDelivery | undefined;
-  readonly spill?: ToolResultSpill;
-  readonly spillExempt?: true;
-}
-
-export interface ExecutableToolErrorResult {
-  readonly output: ExecutableToolOutput;
-  readonly isError: true;
-  readonly stopTurn?: boolean | undefined;
-  readonly stopTurnReason?: string;
-  readonly truncated?: boolean | undefined;
-  readonly note?: string;
-  readonly delivery?: ToolDelivery | undefined;
-  readonly spill?: ToolResultSpill;
-  readonly spillExempt?: true;
-}
-
-export type ExecutableToolResult = ExecutableToolSuccessResult | ExecutableToolErrorResult;
-
-export interface ToolUpdate {
-  kind: 'stdout' | 'stderr' | 'progress' | 'status' | 'custom';
-  text?: string | undefined;
-  percent?: number | undefined;
-  customKind?: string | undefined;
-  customData?: unknown;
-  replace?: boolean;
-}
+export {
+  DEFAULT_TOOL_RESULT_MAX_CHARS,
+  DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS,
+  type ToolResultSpill,
+} from '@moonshot-ai/core/tool/result-limit';
 
 export const MCP_OAUTH_AUTHORIZATION_URL_TOOL_UPDATE = 'mcp.oauth.authorization_url';
 
-export interface ExecutableToolContext {
-  readonly turnId: number;
-  readonly toolCallId: string;
-  readonly trace?: LLMRequestTrace;
-  readonly metadata?: unknown;
-  readonly signal: AbortSignal;
-  readonly steerSignal?: AbortSignal;
-  readonly onUpdate?: ((update: ToolUpdate) => void) | undefined;
-  readonly onForegroundTaskStart?: ((taskId: string) => void) | undefined;
-}
+export type ToolExecutionOrigin = 'loop' | 'shellCommand';
 
-export interface RunnableToolExecution {
-  readonly isError?: false | undefined;
-  readonly accesses?: ToolAccesses | undefined;
-  readonly display?: ToolInputDisplay | undefined;
-  readonly description?: string;
-  readonly stopBatchAfterThis?: boolean | undefined;
-  readonly approvalRule: string;
-  readonly matchesRule?: ((ruleArgs: string) => boolean) | undefined;
-  readonly execute: (ctx: ExecutableToolContext) => Promise<ExecutableToolResult>;
-}
-
-export type ToolExecution = RunnableToolExecution | ExecutableToolErrorResult;
-
-export interface ExecutableTool<Input = unknown> extends Tool {
-  resolveExecution(input: Input): ToolExecution | Promise<ToolExecution>;
-}
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type AnyNativeExecutableTool = CoreExecutableTool<any, any, any, any>;
 
 export type ToolSource = 'builtin' | 'user' | 'mcp';
 export type ToolDisclosure = 'inline' | 'deferred';
@@ -109,16 +29,29 @@ export interface ToolInfo extends ToolDefinition {
   readonly source: ToolSource;
 }
 
-export interface AgentTool<Input = unknown> extends ExecutableTool<Input> {
-  readonly _serviceBrand: undefined;
+function canonicalToolValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalToolValue);
+  if (typeof value !== 'object' || value === null) return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .toSorted(([left], [right]) => left.localeCompare(right))
+      .map(([key, item]) => [key, canonicalToolValue(item)]),
+  );
 }
 
-export type ToolResult = ExecutableToolResult & {
-  readonly description?: string;
-  readonly display?: ToolInputDisplay;
-  readonly approvalRule?: string;
-  readonly stopBatchAfterThis?: boolean;
-};
+export function toolDefinitionSchemaSignature(
+  tool: Pick<ToolDefinition, 'name' | 'description' | 'parameters'>,
+): string {
+  const parameters = tool.parameters ?? { type: 'object', properties: {} };
+  return JSON.stringify([tool.name, tool.description, canonicalToolValue(parameters)]);
+}
+
+export function toolDefinitionParametersSignature(
+  tool: Pick<ToolDefinition, 'parameters'>,
+): string {
+  const parameters = tool.parameters ?? { type: 'object', properties: {} };
+  return JSON.stringify(canonicalToolValue(parameters));
+}
 
 export type ToolFileAccessOperation = 'read' | 'write' | 'readwrite' | 'search';
 
@@ -180,58 +113,20 @@ export const ToolAccesses = {
   searchTree(path: string): ToolAccesses {
     return ToolAccesses.file('search', path, { recursive: true });
   },
-
-  conflict(left: ToolAccesses, right: ToolAccesses): boolean {
-    return left.some((leftAccess) =>
-      right.some((rightAccess) => resourceAccessesConflict(leftAccess, rightAccess)),
-    );
-  },
 };
 
-function resourceAccessesConflict(left: ToolResourceAccess, right: ToolResourceAccess): boolean {
-  if (left.kind === 'all' || right.kind === 'all') return true;
-  if (!fileOperationsConflict(left.operation, right.operation)) return false;
-  return fileAccessesOverlap(left, right);
-}
-
-function fileOperationsConflict(
-  left: ToolFileAccessOperation,
-  right: ToolFileAccessOperation,
+export function isConcurrencySafe(
+  execution: Pick<ToolConcurrencyMetadata, 'accesses' | 'concurrencySafe'>,
 ): boolean {
-  return fileOperationWrites(left) || fileOperationWrites(right);
-}
-
-function fileOperationWrites(operation: ToolFileAccessOperation): boolean {
-  switch (operation) {
-    case 'read':
-    case 'search':
-      return false;
-    case 'write':
-    case 'readwrite':
-      return true;
-  }
-}
-
-function fileAccessesOverlap(left: ToolFileAccess, right: ToolFileAccess): boolean {
-  const leftPath = normalizePath(left.path);
-  const rightPath = normalizePath(right.path);
-  if (leftPath === rightPath) return true;
-
-  const leftPrefix = leftPath.endsWith('/') ? leftPath : `${leftPath}/`;
-  const rightPrefix = rightPath.endsWith('/') ? rightPath : `${rightPath}/`;
-  return (
-    (left.recursive === true && rightPath.startsWith(leftPrefix)) ||
-    (right.recursive === true && leftPath.startsWith(rightPrefix))
+  if (execution.concurrencySafe !== undefined) return execution.concurrencySafe;
+  return (execution.accesses ?? ToolAccesses.all()).every(
+    (access) => access.kind === 'file' && (access.operation === 'read' || access.operation === 'search'),
   );
 }
 
-function normalizePath(path: string): string {
-  const normalized = path.replaceAll('\\', '/').replaceAll(/\/+/g, '/');
-  const folded = normalized.toLowerCase();
-  if (folded.length > 1 && folded.endsWith('/')) {
-    return folded.slice(0, -1);
-  }
-  return folded;
+interface ToolConcurrencyMetadata {
+  readonly accesses?: ToolAccesses | undefined;
+  readonly concurrencySafe?: boolean | undefined;
 }
 
 const MCP_NAME_PREFIX = 'mcp__';

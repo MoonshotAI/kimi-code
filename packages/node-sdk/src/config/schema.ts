@@ -1,26 +1,33 @@
-import { parsePattern } from '@moonshot-ai/agent-core-v2/agent/permissionRules/matchesRule';
+import { LoopControlSchema } from '@moonshot-ai/agent-core-v2/agent/loop/loopControlConfig';
+import { ImageConfigSchema as CoreImageConfigSchema } from '@moonshot-ai/agent-core-v2/agent/media/imageConfig';
+import { PermissionConfigSchema } from '@moonshot-ai/agent-core-v2/agent/permissionRules/permissionConfig';
+import {
+  PermissionRuleDecisionSchema,
+  PermissionRuleSchema,
+  PermissionRuleScopeSchema,
+} from '@moonshot-ai/agent-core-v2/agent/permissionRules/permissionRuleSchema';
+import {
+  ExperimentalBucketSchema as CoreExperimentalBucketSchema,
+  ExperimentalConfigSchema as CoreExperimentalConfigSchema,
+} from '@moonshot-ai/agent-core-v2/app/flag/experimentalConfig';
+import { AutoReviewConfigSchema as CoreAutoReviewConfigSchema } from '@moonshot-ai/agent-core-v2/features/autoReview/autoReviewConfig';
+import { HookDefSchema } from '@moonshot-ai/agent-core-v2/features/externalHooks/hookConfig';
+import { ProtocolSchema } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/protocol/protocol';
+import { ProviderRegistryConfigSchema } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/providerRegistryConfig';
+import { EnvironmentsSectionSchema } from '@moonshot-ai/agent-core-v2/remote/declaration/remoteEnvironmentDeclaration';
+import {
+  SecondaryModelConfigPatchSchema,
+  SecondaryModelConfigSchema,
+  SecondaryModelEntryObjectSchema,
+  SecondaryModelEntrySchema,
+  type SecondaryModelConfig,
+  type SecondaryModelConfigPatch,
+  type SecondaryModelEntry,
+  type SecondaryModelEntryObject,
+} from '@moonshot-ai/agent-core-v2/features/subagent/session/secondaryModelSchema';
 import { z } from 'zod';
 
 import { ErrorCodes, KimiError } from '#/errors';
-
-const HOOK_EVENT_TYPES = [
-  'PreToolUse',
-  'PostToolUse',
-  'PostToolUseFailure',
-  'PermissionRequest',
-  'PermissionResult',
-  'UserPromptSubmit',
-  'Stop',
-  'StopFailure',
-  'Interrupt',
-  'SessionStart',
-  'SessionEnd',
-  'SubagentStart',
-  'SubagentStop',
-  'PreCompact',
-  'PostCompact',
-  'Notification',
-] as const;
 
 export const ProviderTypeSchema = z.enum([
   'anthropic',
@@ -28,6 +35,7 @@ export const ProviderTypeSchema = z.enum([
   'kimi',
   'google-genai',
   'openai_responses',
+  'bedrock',
   'vertexai',
 ]);
 
@@ -45,17 +53,28 @@ const StringRecordSchema = z.record(z.string(), z.string());
 
 export const ProviderConfigSchema = z.object({
   type: ProviderTypeSchema,
+  displayName: z.string().optional(),
   apiKey: z.string().optional(),
   apiKeyEnv: z.string().optional(),
   baseUrl: z.string().optional(),
+  searchUrl: z.string().optional(),
+  feedbackUrl: z.string().optional(),
   defaultModel: z.string().optional(),
   oauth: OAuthRefSchema.optional(),
   env: StringRecordSchema.optional(),
   customHeaders: StringRecordSchema.optional(),
-  source: z.record(z.string(), z.unknown()).optional(),
+  registry: z.string().optional(),
 });
 
 export type ProviderConfig = z.infer<typeof ProviderConfigSchema>;
+
+export type ProviderRegistryConfig = z.infer<typeof ProviderRegistryConfigSchema>;
+
+const ModelUpgradeSchema = z.object({
+  model: z.string().min(1),
+  migrationMarkdown: z.string(),
+  retirementAt: z.string().optional(),
+});
 
 const ModelAliasBaseSchema = z.object({
   provider: z.string(),
@@ -66,13 +85,14 @@ const ModelAliasBaseSchema = z.object({
   capabilities: z.array(z.string()).optional(),
   displayName: z.string().optional(),
   reasoningKey: z.string().optional(),
-  protocol: z.enum(['anthropic', 'openai_responses']).optional(),
+  protocol: ProtocolSchema.optional(),
   adaptiveThinking: z.boolean().optional(),
   supportEfforts: z.array(z.string()).optional(),
   defaultEffort: z.string().optional(),
   offEffort: z.string().optional(),
   betaApi: z.boolean().optional(),
   baseUrl: z.string().optional(),
+  upgrade: ModelUpgradeSchema.optional(),
 });
 
 export const ModelAliasOverrideSchema = ModelAliasBaseSchema.omit({
@@ -81,6 +101,7 @@ export const ModelAliasOverrideSchema = ModelAliasBaseSchema.omit({
   protocol: true,
   betaApi: true,
   baseUrl: true,
+  upgrade: true,
 }).partial();
 
 export type ModelAliasOverrides = z.infer<typeof ModelAliasOverrideSchema>;
@@ -91,14 +112,20 @@ export const ModelAliasSchema = ModelAliasBaseSchema.extend({
 
 export type ModelAlias = z.infer<typeof ModelAliasSchema>;
 
-export const SecondaryModelConfigSchema = ModelAliasOverrideSchema.extend({
-  model: z.string().min(1).optional(),
-  defaultModel: z.string().min(1).optional(),
-  models: z.record(z.string(), z.string()).optional(),
-  force: z.boolean().optional(),
-});
+export {
+  SecondaryModelConfigPatchSchema,
+  SecondaryModelConfigSchema,
+  SecondaryModelEntryObjectSchema,
+  SecondaryModelEntrySchema,
+  type SecondaryModelConfig,
+  type SecondaryModelConfigPatch,
+  type SecondaryModelEntry,
+  type SecondaryModelEntryObject,
+};
 
-export type SecondaryModelConfig = z.infer<typeof SecondaryModelConfigSchema>;
+export const AutoReviewConfigSchema = CoreAutoReviewConfigSchema;
+
+export type AutoReviewConfig = z.infer<typeof AutoReviewConfigSchema>;
 
 export const ThinkingConfigSchema = z.object({
   enabled: z.boolean().optional(),
@@ -110,44 +137,22 @@ export type ThinkingConfig = z.infer<typeof ThinkingConfigSchema>;
 
 export const PermissionModeSchema = z.enum(['yolo', 'manual', 'auto']);
 
-export const PermissionRuleDecisionSchema = z.enum(['allow', 'deny', 'ask']);
-export const PermissionRuleScopeSchema = z.enum([
-  'turn-override',
-  'session-runtime',
-  'project',
-  'user',
-]);
-
-export const PermissionRuleSchema = z.object({
-  decision: PermissionRuleDecisionSchema,
-  scope: PermissionRuleScopeSchema.default('user'),
-  pattern: z.string().min(1).refine(isValidPermissionPattern, {
-    message: 'Invalid permission rule pattern',
-  }),
-  reason: z.string().optional(),
-});
-
-export const PermissionConfigSchema = z.object({
-  rules: z.array(PermissionRuleSchema).optional(),
-});
+export {
+  PermissionConfigSchema,
+  PermissionRuleDecisionSchema,
+  PermissionRuleScopeSchema,
+  PermissionRuleSchema,
+};
 
 export type PermissionConfig = z.infer<typeof PermissionConfigSchema>;
 
-export const LoopControlSchema = z.object({
-  maxStepsPerTurn: z.number().int().min(0).optional(),
-  maxRetriesPerStep: z.number().int().min(0).optional(),
-  maxRalphIterations: z.number().int().min(-1).optional(),
-  reservedContextSize: z.number().int().min(0).optional(),
-  compactionTriggerRatio: z.number().min(0.5).max(0.99).optional(),
-  compactionMaxAttempts: z.number().int().min(1).optional(),
-});
+export { LoopControlSchema };
 
 export type LoopControl = z.infer<typeof LoopControlSchema>;
 
 export const BackgroundConfigSchema = z.object({
   maxRunningTasks: z.number().int().min(1).optional(),
   keepAliveOnExit: z.boolean().optional(),
-  bashAutoBackgroundOnTimeout: z.boolean().optional(),
   bashTaskTimeoutS: z.number().int().min(0).optional(),
   killGracePeriodMs: z.number().int().min(0).optional(),
   printWaitCeilingS: z.number().int().min(1).optional(),
@@ -169,14 +174,13 @@ const McpTimeoutMsSchema = z.number().int().min(1).max(MAX_MCP_TIMEOUT_MS);
 export const McpConfigSchema = z.object({
   startupTimeoutMs: McpTimeoutMsSchema.optional(),
   toolTimeoutMs: McpTimeoutMsSchema.optional(),
+  reconnectInitialDelayMs: McpTimeoutMsSchema.optional(),
+  reconnectMaxDelayMs: McpTimeoutMsSchema.optional(),
 });
 
 export type McpConfig = z.infer<typeof McpConfigSchema>;
 
-export const ImageConfigSchema = z.object({
-  maxEdgePx: z.number().int().min(1).optional(),
-  readByteBudget: z.number().int().min(1).optional(),
-});
+export const ImageConfigSchema = CoreImageConfigSchema;
 
 export type ImageConfig = z.infer<typeof ImageConfigSchema>;
 
@@ -187,18 +191,19 @@ export const ModelCatalogConfigSchema = z.object({
 
 export type ModelCatalogConfig = z.infer<typeof ModelCatalogConfigSchema>;
 
-export const ExperimentalConfigSchema = z.record(z.string(), z.boolean());
+export const ExperimentalBucketSchema = CoreExperimentalBucketSchema;
+
+export type ExperimentalBucketConfig = z.infer<typeof ExperimentalBucketSchema>;
+
+export const ExperimentalConfigSchema = CoreExperimentalConfigSchema;
 
 export type ExperimentalConfig = z.infer<typeof ExperimentalConfigSchema>;
 
-export const HookDefSchema = z
-  .object({
-    event: z.enum(HOOK_EVENT_TYPES),
-    matcher: z.string().optional(),
-    command: z.string().min(1),
-    timeout: z.number().int().min(1).max(600).optional(),
-  })
-  .strict();
+export const EnvironmentsConfigSchema = EnvironmentsSectionSchema;
+
+export type EnvironmentsConfig = z.infer<typeof EnvironmentsConfigSchema>;
+
+export { HookDefSchema };
 
 export type HookDefConfig = z.infer<typeof HookDefSchema>;
 
@@ -232,7 +237,6 @@ export const McpServerStdioConfigSchema = z.object({
   args: z.array(z.string()).optional(),
   env: StringRecordSchema.optional(),
   cwd: z.string().optional(),
-  executor: z.enum(['local', 'kaos']).optional(),
   ...McpServerCommonFields,
 });
 
@@ -279,16 +283,22 @@ export const McpServerConfigSchema = z.preprocess((raw) => {
 
 export type McpServerConfig = z.infer<typeof McpServerConfigSchema>;
 
-export const KimiConfigSchema = z.object({
-  providers: z.record(z.string(), ProviderConfigSchema).default({}),
-  defaultProvider: z.string().optional(),
-  defaultModel: z.string().optional(),
-  models: z.record(z.string(), ModelAliasSchema).optional(),
-  thinking: ThinkingConfigSchema.optional(),
+const sessionModeFields = {
   planMode: z.boolean().optional(),
   yolo: z.boolean().optional(),
   defaultPermissionMode: PermissionModeSchema.optional(),
   defaultPlanMode: z.boolean().optional(),
+  autoSessionTitle: z.boolean().optional(),
+};
+
+export const KimiConfigSchema = z.object({
+  providers: z.record(z.string(), ProviderConfigSchema).default({}),
+  providerRegistries: z.record(z.string(), ProviderRegistryConfigSchema).optional(),
+  defaultProvider: z.string().optional(),
+  defaultModel: z.string().optional(),
+  models: z.record(z.string(), ModelAliasSchema).optional(),
+  thinking: ThinkingConfigSchema.optional(),
+  ...sessionModeFields,
   permission: PermissionConfigSchema.optional(),
   hooks: z.array(HookDefSchema).optional(),
   services: ServicesConfigSchema.optional(),
@@ -299,11 +309,15 @@ export const KimiConfigSchema = z.object({
   background: BackgroundConfigSchema.optional(),
   subagent: SubagentConfigSchema.optional(),
   secondaryModel: SecondaryModelConfigSchema.optional(),
+  autoReview: AutoReviewConfigSchema.optional(),
   mcp: McpConfigSchema.optional(),
   image: ImageConfigSchema.optional(),
   modelCatalog: ModelCatalogConfigSchema.optional(),
   experimental: ExperimentalConfigSchema.optional(),
+  environments: EnvironmentsConfigSchema.optional(),
   telemetry: z.boolean().optional(),
+  disableFeedbackSurvey: z.boolean().optional(),
+  updateChannel: z.enum(['latest', 'canary', 'stable']).optional(),
   raw: z.record(z.string(), z.unknown()).optional(),
 });
 
@@ -316,7 +330,7 @@ const PermissionConfigPatchSchema = PermissionConfigSchema.partial();
 const LoopControlPatchSchema = LoopControlSchema.partial();
 const BackgroundConfigPatchSchema = BackgroundConfigSchema.partial();
 const SubagentConfigPatchSchema = SubagentConfigSchema.partial();
-const SecondaryModelConfigPatchSchema = SecondaryModelConfigSchema.partial();
+const AutoReviewConfigPatchSchema = AutoReviewConfigSchema.partial();
 const McpConfigPatchSchema = McpConfigSchema.partial();
 const ImageConfigPatchSchema = ImageConfigSchema.partial();
 const ModelCatalogConfigPatchSchema = ModelCatalogConfigSchema.partial();
@@ -330,14 +344,12 @@ const ServicesConfigPatchSchema = z.object({
 export const KimiConfigPatchSchema = z
   .object({
     providers: z.record(z.string(), ProviderConfigPatchSchema).optional(),
+    providerRegistries: z.record(z.string(), ProviderRegistryConfigSchema.partial()).optional(),
     defaultProvider: z.string().optional(),
     defaultModel: z.string().optional(),
     models: z.record(z.string(), ModelAliasPatchSchema).optional(),
     thinking: ThinkingConfigPatchSchema.optional(),
-    planMode: z.boolean().optional(),
-    yolo: z.boolean().optional(),
-    defaultPermissionMode: PermissionModeSchema.optional(),
-    defaultPlanMode: z.boolean().optional(),
+    ...sessionModeFields,
     permission: PermissionConfigPatchSchema.optional(),
     hooks: z.array(HookDefSchema).optional(),
     services: ServicesConfigPatchSchema.optional(),
@@ -347,12 +359,16 @@ export const KimiConfigPatchSchema = z
     loopControl: LoopControlPatchSchema.optional(),
     background: BackgroundConfigPatchSchema.optional(),
     subagent: SubagentConfigPatchSchema.optional(),
-    secondaryModel: SecondaryModelConfigPatchSchema.optional(),
+    secondaryModel: SecondaryModelConfigPatchSchema.nullable().optional(),
+    autoReview: AutoReviewConfigPatchSchema.optional(),
     mcp: McpConfigPatchSchema.optional(),
     image: ImageConfigPatchSchema.optional(),
     modelCatalog: ModelCatalogConfigPatchSchema.optional(),
     experimental: ExperimentalConfigPatchSchema.optional(),
+    environments: EnvironmentsConfigSchema.optional(),
     telemetry: z.boolean().optional(),
+    disableFeedbackSurvey: z.boolean().optional(),
+    updateChannel: z.enum(['latest', 'canary', 'stable']).optional(),
   })
   .strict();
 
@@ -389,13 +405,4 @@ function missingModelContextSizeMessage(error: unknown): string | undefined {
     }
   }
   return undefined;
-}
-
-function isValidPermissionPattern(pattern: string): boolean {
-  try {
-    parsePattern(pattern);
-    return true;
-  } catch {
-    return false;
-  }
 }

@@ -1,11 +1,9 @@
-/**
- * UI-facing compatibility types for the released Webview.
- *
- * The extension host adapts v1 Node SDK events into this shape while the UI is
- * migrated without a visual rewrite. This file contains no legacy SDK runtime.
- */
-
 export type ApprovalResponse = 'approve' | 'approve_for_session' | 'reject';
+
+export interface ApprovalResponseDetail {
+  selectedLabel?: string;
+  feedback?: string;
+}
 
 export type ContentPart =
   | { type: 'text'; text: string }
@@ -37,13 +35,25 @@ export interface ShellBlock {
   command: string;
 }
 
+export interface PlanOption {
+  label: string;
+  description: string;
+}
+
+export interface PlanBlock {
+  type: 'plan';
+  plan: string;
+  path?: string;
+  options?: PlanOption[];
+}
+
 export interface UnknownBlock {
   type: string;
   data?: Record<string, unknown>;
   [key: string]: unknown;
 }
 
-export type DisplayBlock = BriefBlock | DiffBlock | TodoBlock | ShellBlock | UnknownBlock;
+export type DisplayBlock = BriefBlock | DiffBlock | TodoBlock | ShellBlock | PlanBlock | UnknownBlock;
 
 export interface ToolCall {
   type: 'function';
@@ -67,12 +77,13 @@ export interface ToolResult {
 
 export interface TurnBegin {
   user_input: string | ContentPart[];
+  turnIndex?: number;
 }
 
 export interface TokenUsage {
   input_other: number;
   output: number;
-  input_cache_read: number;
+  input_cache_read?: number;
   input_cache_creation: number;
 }
 
@@ -130,6 +141,7 @@ export interface SubagentEvent {
 
 export type LegacyWireEvent =
   | { type: 'TurnBegin'; payload: TurnBegin & { forkable?: boolean } }
+  | { type: 'TurnContinue'; payload: Record<string, never> }
   | { type: 'TurnEnd'; payload: Record<string, never> }
   | { type: 'StepBegin'; payload: { n: number } }
   | { type: 'StepInterrupted'; payload: Record<string, never> }
@@ -165,6 +177,7 @@ export interface ModelConfig {
   id: string;
   name: string;
   provider: string;
+  provider_name?: string;
   capabilities: string[];
   adaptive_thinking?: boolean;
   support_efforts?: string[];
@@ -178,7 +191,6 @@ export interface KimiConfig {
   models: ModelConfig[];
 }
 
-/** Placeholder returned to the Webview instead of a stored MCP credential. */
 export const MCP_SECRET_MASK = '••••••••';
 
 export interface MCPServerConfig {
@@ -191,11 +203,8 @@ export interface MCPServerConfig {
   headers?: Record<string, string>;
   auth?: 'oauth';
   bearerTokenEnvVar?: string;
-  /** Unified management view tags; absent on cores predating the management plane. */
   source?: 'global' | 'plugin' | 'caller';
-  /** global: defining file path; plugin: plugin id. */
   origin?: string;
-  /** false for plugin / project-layer entries — the panel hides mutating actions for them. */
   mutable?: boolean;
 }
 

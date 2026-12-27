@@ -1,22 +1,34 @@
 import {
-  catalogModelToAlias,
   resolveCatalogImport,
   type Catalog,
-  type CatalogModel,
   type ModelAlias,
   type ThinkingEffort,
-} from '@moonshot-ai/kimi-code-sdk';
-import { capabilitiesForModel } from '@moonshot-ai/kimi-code-oauth';
-import type {
-  ManagedKimiCodeModelInfo,
-  OpenPlatformDefinition,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-sdk/lite';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+import { TuiDomScreen } from '@moonshot-ai/pi-tui';
+import { Span } from '@moonshot-ai/pi-tui/dom';
+import {
+  capabilitiesForModel,
+  type OpenPlatformDefinition,
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/open-platform';
+import type { ManagedKimiCodeModelInfo } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/managedModels';
 
 import { ApiKeyInputDialogComponent, type ApiKeyInputResult } from '../components/dialogs/api-key-input-dialog';
-import { ChoicePickerComponent, type ChoiceOption } from '../components/dialogs/choice-picker';
+import {
+  ChoicePickerComponent,
+  PreviewChoicePickerComponent,
+  type ChoiceOption,
+} from '../components/dialogs/choice-picker';
+import { blankRow, indented, ONE_ROW, singleLine } from '../components/dialogs/dialog-elements';
 import { FeedbackInputDialogComponent, type FeedbackInputDialogResult } from '../components/dialogs/feedback-input-dialog';
+import { HintRow } from '../components/dialogs/key-hints';
+import { ModelPickerDialog } from '../components/dialogs/model-picker-dialog';
 import { ModelSelectorComponent } from '../components/dialogs/model-selector';
 import { PlatformSelectorComponent } from '../components/dialogs/platform-selector';
+import { DOCK_MODEL_SELECTOR_ROWS, DOCK_PREVIEW_ROWS } from '../constant/rendering';
+import { toTerminalHyperlink } from '#/utils/terminal-hyperlink';
 import type { SlashCommandHost } from './dispatch';
 
 export function promptPlatformSelection(host: SlashCommandHost): Promise<string | undefined> {
@@ -31,7 +43,9 @@ export function promptPlatformSelection(host: SlashCommandHost): Promise<string 
         resolve(undefined);
       },
     });
-    host.mountEditorReplacement(selector);
+    host.mountEditorReplacement(selector, undefined, () => {
+      resolve(undefined);
+    });
   });
 }
 
@@ -60,43 +74,152 @@ export function promptLogoutProviderSelection(
 
 export interface FeedbackPromptResult {
   readonly value: string;
+  readonly contact?: string;
 }
 
 export function promptFeedbackInput(host: SlashCommandHost): Promise<FeedbackPromptResult | undefined> {
   return new Promise((resolve) => {
-    const dialog = new FeedbackInputDialogComponent((result: FeedbackInputDialogResult) => {
+    const dialog = new FeedbackInputDialogComponent(host.state.ui, (result: FeedbackInputDialogResult) => {
       host.restoreEditor();
-      resolve(result.kind === 'ok' ? { value: result.value } : undefined);
+      resolve(
+        result.kind === 'ok'
+          ? {
+              value: result.value,
+              ...(result.contact === undefined ? {} : { contact: result.contact }),
+            }
+          : undefined,
+      );
     });
     host.mountEditorReplacement(dialog);
   });
 }
 
-export type FeedbackAttachmentLevel = 'none' | 'logs' | 'logs+codebase';
+export type FeedbackAttachmentLevel = 'logs' | 'logs+codebase';
 
 const FEEDBACK_ATTACHMENT_OPTIONS: readonly ChoiceOption[] = [
-  { value: 'none', label: 'No attachment', description: 'Text feedback only' },
   {
     value: 'logs',
-    label: 'Logs only',
-    description: 'Upload wire events and diagnostic logs from this session',
+    label: 'Current session logs',
+    description: 'Upload the files listed below with your feedback',
   },
   {
     value: 'logs+codebase',
-    label: 'Logs + codebase',
+    label: 'Session logs + project code',
     description:
-      'Include your codebase for deeper diagnosis. Sensitive files are automatically excluded — e.g. .env, config files, secret keys. We use attachments only for diagnosis and never share them.',
+      'Also upload source files from this workspace to help reproduce the issue. Secrets, dependencies, and build outputs are excluded.',
     descriptionTone: 'warning',
   },
 ];
 
+export interface FeedbackSessionPreview {
+  readonly sessionId: string;
+  readonly sessionDir: string;
+  readonly files: readonly string[];
+}
+
 export function promptFeedbackAttachment(
   host: SlashCommandHost,
+  excludeCodebase = false,
+  session?: FeedbackSessionPreview,
 ): Promise<FeedbackAttachmentLevel | undefined> {
+  const options = excludeCodebase
+    ? FEEDBACK_ATTACHMENT_OPTIONS.filter((option) => option.value !== 'logs+codebase')
+    : FEEDBACK_ATTACHMENT_OPTIONS;
+  let scroll = 0;
+  const maxScroll = session === undefined ? 0 : Math.max(0, session.files.length - 5);
   return new Promise((resolve) => {
-    const picker = new ChoicePickerComponent({
-      title: 'Share diagnostic info to help us investigate?',
-      options: FEEDBACK_ATTACHMENT_OPTIONS,
+    const picker = new PreviewChoicePickerComponent({
+      title: 'Choose what to include with your feedback',
+      notice:
+        'Your note, session ID, request ID, model, CLI version, OS, and shell are always included. Choose whether to add diagnostics below.',
+      options,
+      layout:
+        host.state.dockContainer === undefined ? undefined : { maxBodyRows: DOCK_PREVIEW_ROWS },
+      previewLabel: session === undefined ? ' Session files' : ` Current session · ${session.sessionId}`,
+      onPreviewScroll:
+        session === undefined
+          ? undefined
+          : (direction) => {
+              scroll = Math.max(0, Math.min(maxScroll, scroll + direction * 5));
+            },
+      preview: {
+        render: () => {
+          if (session === undefined) {
+            return ['  Session file list unavailable. session.zip is still uploaded on submit.'];
+          }
+          if (session.files.length === 0) {
+            return [
+              '  No session files yet.',
+              '',
+              '  session.zip also includes the application log, which may mention other sessions.',
+            ];
+          }
+          const shown = session.files.slice(scroll, scroll + 5);
+          const last = scroll + shown.length;
+          return [
+            `  ${String(session.files.length)} session files · showing ${String(scroll + 1)}–${String(last)}`,
+            ...shown.map((entry) => {
+              const absolute = join(session.sessionDir, entry);
+              return `  ${toTerminalHyperlink(absolute, pathToFileURL(absolute).href)}`;
+            }),
+            ...(last < session.files.length
+              ? [`  ${String(session.files.length - last)} more files · → next page`]
+              : []),
+            ...(scroll > 0 ? ['  ← previous page'] : []),
+            '',
+            '  session.zip also includes the application log, which may mention other sessions.',
+          ];
+        },
+        elements: () => {
+          if (session === undefined) {
+            return [
+              indented(
+                2,
+                singleLine('Session file list unavailable. session.zip is still uploaded on submit.'),
+              ),
+            ];
+          }
+          if (session.files.length === 0) {
+            return [
+              indented(2, singleLine('No session files yet.')),
+              blankRow(),
+              indented(
+                2,
+                singleLine(
+                  'session.zip also includes the application log, which may mention other sessions.',
+                ),
+              ),
+            ];
+          }
+          const shown = session.files.slice(scroll, scroll + 5);
+          const last = scroll + shown.length;
+          const hint = (text: string) => new HintRow(ONE_ROW, { paddingLeft: 2 }, text).element;
+          return [
+            hint(`${String(session.files.length)} session files · showing ${String(scroll + 1)}–${String(last)}`),
+            ...shown.map((entry) => {
+              const absolute = join(session.sessionDir, entry);
+              const link = new Span(absolute);
+              link.href = pathToFileURL(absolute).href;
+              const row = singleLine('');
+              row.append(link);
+              return indented(2, row);
+            }),
+            ...(last < session.files.length
+              ? [hint(`${String(session.files.length - last)} more files · → next page`)]
+              : []),
+            ...(scroll > 0 ? [hint('← previous page')] : []),
+            blankRow(),
+            indented(
+              2,
+              singleLine(
+                'session.zip also includes the application log, which may mention other sessions.',
+              ),
+            ),
+          ];
+        },
+        invalidate: () => {},
+        dispose: () => {},
+      },
       onSelect: (value) => {
         host.restoreEditor();
         resolve(value as FeedbackAttachmentLevel);
@@ -115,7 +238,8 @@ export function promptApiKey(
   platformName: string,
   subtitleLines: readonly string[] = ['Your key will be saved to ~/.kimi-code/config.toml'],
 ): Promise<string | undefined> {
-  return new Promise((resolve) => {
+  const releaseAuthBlock = host.beginAuthBlock();
+  return new Promise<string | undefined>((resolve) => {
     const dialog = new ApiKeyInputDialogComponent(
       platformName,
       subtitleLines,
@@ -124,16 +248,34 @@ export function promptApiKey(
         resolve(result.kind === 'ok' ? result.value : undefined);
       },
     );
-    host.mountEditorReplacement(dialog);
-  });
+    host.mountEditorReplacement(dialog, undefined, () => {
+      resolve(undefined);
+    });
+  }).finally(releaseAuthBlock);
 }
 
-/**
- * Asks for the provider endpoint the catalog did not declare (or declared
- * only as an env placeholder) — required for catalog imports whose protocol
- * was guessed, where the built-in default endpoint would point at the wrong
- * host. Esc cancels the import.
- */
+export function promptSshPassword(host: SlashCommandHost, environmentId: string): Promise<string | undefined> {
+  const releaseAuthBlock = host.beginAuthBlock();
+  return new Promise<string | undefined>((resolve) => {
+    const dialog = new ApiKeyInputDialogComponent(
+      environmentId,
+      ['The password is used only in this process and is never saved.'],
+      (result: ApiKeyInputResult) => {
+        host.restoreEditor();
+        resolve(result.kind === 'ok' ? result.value : undefined);
+      },
+      {
+        title: `Enter SSH password for ${environmentId}`,
+        emptyHint: 'SSH password cannot be empty.',
+        trimValue: false,
+      },
+    );
+    host.mountEditorReplacement(dialog, undefined, () => {
+      resolve(undefined);
+    });
+  }).finally(releaseAuthBlock);
+}
+
 export function promptBaseUrl(host: SlashCommandHost, platformName: string): Promise<string | undefined> {
   return new Promise((resolve) => {
     const dialog = new ApiKeyInputDialogComponent(
@@ -209,34 +351,40 @@ export async function promptModelSelectionForOpenPlatform(
   return model ? { model, thinking: selection.thinking } : undefined;
 }
 
-export async function promptModelSelectionForCatalog(
-  host: SlashCommandHost,
-  providerId: string,
-  models: CatalogModel[],
-): Promise<{ model: CatalogModel; thinking: ThinkingEffort } | undefined> {
-  const modelDict: Record<string, ModelAlias> = {};
-  for (const m of models) {
-    modelDict[`${providerId}/${m.id}`] = catalogModelToAlias(providerId, m);
-  }
-  const selection = await runModelSelector(host, modelDict);
-  if (selection === undefined) return undefined;
-  const model = models.find((m) => `${providerId}/${m.id}` === selection.alias);
-  return model ? { model, thinking: selection.thinking } : undefined;
-}
-
 export function runModelSelector(
   host: SlashCommandHost,
   modelDict: Record<string, ModelAlias>,
 ): Promise<{ alias: string; thinking: ThinkingEffort } | undefined> {
+  const firstAlias = Object.keys(modelDict)[0] ?? '';
+  const caps = modelDict[firstAlias]?.capabilities ?? [];
+  const initialThinking = caps.includes('always_thinking') || caps.includes('thinking');
+  const ui = host.state.ui;
+  if (ui instanceof TuiDomScreen) {
+    return new Promise((resolve) => {
+      new ModelPickerDialog(ui, host.state, {
+        models: modelDict,
+        providers: host.state.appState.availableProviders,
+        currentValue: firstAlias,
+        currentThinkingEffort: initialThinking ? 'on' : 'off',
+        onSelect: ({ alias, thinking }) => {
+          resolve({ alias, thinking });
+        },
+        onCancel: () => {
+          resolve(undefined);
+        },
+      }).open();
+    });
+  }
   return new Promise((resolve) => {
-    const firstAlias = Object.keys(modelDict)[0] ?? '';
-    const caps = modelDict[firstAlias]?.capabilities ?? [];
-    const initialThinking = caps.includes('always_thinking') || caps.includes('thinking');
     const selector = new ModelSelectorComponent({
       models: modelDict,
       currentValue: firstAlias,
       currentThinkingEffort: initialThinking ? 'on' : 'off',
       searchable: true,
+      layout:
+        host.state.dockContainer === undefined
+          ? undefined
+          : { maxBodyRows: DOCK_MODEL_SELECTOR_ROWS },
       onSelect: ({ alias, thinking }) => {
         host.restoreEditor();
         resolve({ alias, thinking });

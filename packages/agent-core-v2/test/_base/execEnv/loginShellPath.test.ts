@@ -145,18 +145,12 @@ describe('applyLoginShellPath', () => {
 
 describe.skipIf(process.platform === 'win32')('applyLoginShellPathFromNode', () => {
   let tempDir: string;
-  let originalPath: string | undefined;
-  let originalShell: string | undefined;
 
   beforeEach(async () => {
     tempDir = await mkdtemp(join(tmpdir(), 'v2-login-path-'));
-    originalPath = process.env['PATH'];
-    originalShell = process.env['SHELL'];
   });
 
   afterEach(async () => {
-    restoreEnv('PATH', originalPath);
-    restoreEnv('SHELL', originalShell);
     await rm(tempDir, { recursive: true, force: true });
   });
 
@@ -165,7 +159,9 @@ describe.skipIf(process.platform === 'win32')('applyLoginShellPathFromNode', () 
     const stubShell = join(tempDir, 'stub-shell.sh');
     await writeFile(stubShell, `#!/bin/sh\necho "HOME=$HOME"\necho "PATH=${extraDir}:/usr/bin:/bin"\n`);
     await chmod(stubShell, 0o755);
-    process.env['SHELL'] = stubShell;
+    vi.stubEnv('SHELL', stubShell);
+    const originalPath = process.env['PATH'];
+    vi.stubEnv('PATH', originalPath);
 
     vi.resetModules();
     const { applyLoginShellPathFromNode } = await import('#/_base/execEnv/loginShellPath');
@@ -176,11 +172,3 @@ describe.skipIf(process.platform === 'win32')('applyLoginShellPathFromNode', () 
     expect(process.env['PATH']?.startsWith(originalPath ?? '')).toBe(true);
   });
 });
-
-function restoreEnv(key: string, value: string | undefined): void {
-  if (value === undefined) {
-    delete process.env[key];
-  } else {
-    process.env[key] = value;
-  }
-}

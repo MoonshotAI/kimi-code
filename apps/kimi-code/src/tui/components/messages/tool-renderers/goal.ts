@@ -1,13 +1,13 @@
-import { Text } from '@moonshot-ai/pi-tui';
+import type { Component } from '@moonshot-ai/pi-tui';
+import { themeColor } from '@moonshot-ai/pi-tui/dom';
 
-import { STATUS_BULLET } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
 import type { ToolCallBlockData, ToolResultBlockData } from '#/tui/types';
 import { formatTokenCount } from '#/utils/usage/usage-format';
 
 import { formatGoalElapsed, pluralizeGoalCount } from '../goal-format';
 import { renderTruncated } from './truncated';
-import type { ResultRenderer } from './types';
+import { styledToolSpan, ToolTextComponent, type ResultRenderer } from './types';
 
 type GoalToolName = 'CreateGoal' | 'GetGoal' | 'SetGoalBudget' | 'UpdateGoal';
 
@@ -57,16 +57,12 @@ export function buildGoalToolHeader(options: {
 
   const tone = result?.is_error === true ? 'error' : 'primary';
   const label = currentTheme.boldFg(tone, goalToolLabel(toolCall.name, result, toolCall.args));
-  const marker =
-    result !== undefined && result.is_error !== true
-      ? currentTheme.fg('primary', STATUS_BULLET)
-      : bullet;
   const arg =
     toolCall.name === 'UpdateGoal'
       ? undefined
       : formatGoalToolArgument(toolCall.name, toolCall.args);
   const argText = arg === undefined ? '' : currentTheme.dimFg('textDim', ` (${arg})`);
-  return `${marker}${label}${argText}${chip}`;
+  return `${bullet}${label}${argText}${chip}`;
 }
 
 function formatGoalBudgetArg(args: Record<string, unknown>): string | undefined {
@@ -94,22 +90,36 @@ function renderGoalSnapshot(
   toolCall: ToolCallBlockData,
   result: ToolResultBlockData,
   _ctx: Parameters<ResultRenderer>[2],
-) {
+): Component[] {
   const goal = parseGoalToolOutput(result.output);
   if (goal === undefined) return renderTruncated(toolCall, result, _ctx);
 
   const muted = (s: string) => currentTheme.dimFg('textDim', s);
   const value = (s: string) => currentTheme.fg('text', s);
-  if (goal === null) return [new Text(muted('  No current goal.'), 0, 0)];
+  const mutedLine = (indent: number, text: string, ansiPrefixInside: boolean): ToolTextComponent =>
+    new ToolTextComponent(
+      ansiPrefixInside ? muted(`${' '.repeat(indent)}${text}`) : `${' '.repeat(indent)}${muted(text)}`,
+      0,
+      0,
+      {
+        paddingLeft: indent,
+        build: () => [styledToolSpan(text, { color: themeColor('textDim'), dim: true })],
+      },
+    );
+  if (goal === null) return [mutedLine(2, 'No current goal.', true)];
 
-  const lines = [
-    `  ${value(`Goal ${goal.status}: ${truncateOneLine(goal.objective, 96)}`)}`,
-    `    ${muted(formatGoalStats(goal))}`,
+  const headline = `Goal ${goal.status}: ${truncateOneLine(goal.objective, 96)}`;
+  const out: Component[] = [
+    new ToolTextComponent(`  ${value(headline)}`, 0, 0, {
+      paddingLeft: 2,
+      build: () => [styledToolSpan(headline, { color: themeColor('text') })],
+    }),
+    mutedLine(4, formatGoalStats(goal), false),
   ];
   if (goal.terminalReason !== undefined && goal.terminalReason.length > 0) {
-    lines.push(`    ${muted(goal.terminalReason)}`);
+    out.push(mutedLine(4, goal.terminalReason, false));
   }
-  return lines.map((line) => new Text(line, 0, 0));
+  return out;
 }
 
 function goalToolLabel(

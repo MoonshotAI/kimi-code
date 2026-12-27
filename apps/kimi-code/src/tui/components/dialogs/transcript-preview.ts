@@ -1,0 +1,147 @@
+import { stripVTControlCharacters } from 'node:util';
+
+import type { Component } from '@moonshot-ai/pi-tui';
+import { spansFromAnsi, type Element, type Span, type SpanStyle } from '@moonshot-ai/pi-tui/dom';
+
+import { ThinkingComponent } from '#/tui/components/messages/thinking';
+import { ToolCallComponent } from '#/tui/components/messages/tool-call';
+import { TranscriptContainer } from '#/tui/components/messages/transcript-container';
+import type { TranscriptConfig } from '#/tui/config';
+import { currentTheme, type ColorPalette } from '#/tui/theme';
+import { hasDispose } from '#/tui/utils/component-capabilities';
+
+import { blankRow, DECORATION, indented, singleLine, span } from './dialog-elements';
+
+const SAMPLE_FILE = 'src/app.ts';
+const SAMPLE_THINKING = [
+  'Check how the app starts before changing it.',
+  `start() in ${SAMPLE_FILE} takes no arguments, so the port is fixed.`,
+  'Add a port parameter that defaults to 3000.',
+  'Then run the tests to catch any caller that breaks.',
+].join('\n');
+
+const DECORATION_PREFIX = /^(?:[▸●⎿]\s+|\d+\s+(?:[+-]\s| {2}))/;
+const HINT_LINE = /^…\s+(?:\+\d+\s+lines|\(\d+\s+more\s+lines)\b.*$/;
+
+function sampleTranscript(): Component[] {
+  const thinking = new ThinkingComponent(SAMPLE_THINKING);
+  thinking.finalize({ known: true, ms: 3_000 });
+  const call = (id: string, name: string, args: Record<string, unknown>, output: string): ToolCallComponent =>
+    new ToolCallComponent({ id, name, args }, { tool_call_id: id, output, is_error: false });
+  return [
+    thinking,
+    call('preview-read', 'Read', { path: SAMPLE_FILE }, 'export function start() {}'),
+    call('preview-edit', 'Edit', { path: SAMPLE_FILE, old_string: 'start()', new_string: 'start(port = 3000)' }, ''),
+    call('preview-bash', 'Bash', { command: 'npm test' }, '12 tests passed'),
+  ];
+}
+
+export function cleanAnsiPreviewElement(line: string): Element {
+  const plain = stripVTControlCharacters(line);
+  const trimmed = plain.trimStart();
+  if (trimmed.length === 0) return blankRow();
+  const indent = plain.length - trimmed.length;
+  const decoration = DECORATION_PREFIX.exec(trimmed)?.[0];
+  const hint = HINT_LINE.exec(trimmed)?.[0];
+  const unselectable: SpanStyle = decoration === undefined ? { userSelect: 'none' } : DECORATION;
+  const block = singleLine('');
+  let remainingIndent = indent;
+  let remainingDecoration = (decoration ?? hint ?? '').length;
+  for (const part of spansFromAnsi(line)) {
+    const rawText = typeof part === 'string' ? part : part.textContent;
+    if (rawText.length === 0) continue;
+    let sliceFrom = 0;
+    if (remainingIndent > 0) {
+      const skip = Math.min(remainingIndent, rawText.length);
+      remainingIndent -= skip;
+      sliceFrom = skip;
+    }
+    const rest = rawText.slice(sliceFrom);
+    if (rest.length === 0) continue;
+    if (remainingDecoration > 0) {
+      const take = Math.min(remainingDecoration, rest.length);
+      remainingDecoration -= take;
+      block.append(cloneWithStyle(part, rest.slice(0, take), unselectable));
+      const after = rest.slice(take);
+      if (after.length > 0) block.append(cloneWithStyle(part, after));
+    } else {
+      block.append(cloneWithStyle(part, rest));
+    }
+  }
+  return indent > 0 ? indented(indent, block) : block;
+}
+
+function cloneWithStyle(source: Span | string, text: string, unselectable?: SpanStyle): Span | string {
+  if (typeof source === 'string') {
+    return unselectable === undefined ? text : span(text, unselectable);
+  }
+  const copy = new (source.constructor as typeof Span)(text);
+  Object.assign(copy.style, source.style, unselectable);
+  if (source.href !== undefined) copy.href = source.href;
+  return copy;
+}
+
+class SampleTranscript {
+  private readonly children = sampleTranscript();
+  private readonly container = new TranscriptContainer(1, 1, {
+    requestRender() {},
+    requestAnimationFrame: () => 0,
+    cancelAnimationFrame() {},
+  });
+  private rendered: { readonly width: number; readonly palette: ColorPalette; readonly lines: readonly string[] } | undefined;
+
+  constructor(transcript: TranscriptConfig) {
+    this.container.setPresentationOptions({ ...transcript, fullscreen: true });
+    for (const child of this.children) this.container.addChild(child);
+  }
+
+  render(width: number): readonly string[] {
+    const { palette } = currentTheme;
+    if (this.rendered?.palette !== palette) this.invalidate();
+    if (this.rendered?.width !== width) {
+      const lines = this.container.render(width);
+      this.rendered = { width, palette, lines: lines[0]?.trim() === '' ? lines.slice(1) : lines };
+    }
+    return this.rendered.lines;
+  }
+
+  elements(width: number): readonly Element[] {
+    return this.render(width).map(cleanAnsiPreviewElement);
+  }
+
+  invalidate(): void {
+    this.rendered = undefined;
+    this.container.invalidate();
+  }
+
+  dispose(): void {
+    for (const child of this.children) if (hasDispose(child)) child.dispose();
+    this.container.dispose();
+  }
+}
+
+export class TranscriptPreview {
+  private readonly samples: ReadonlyMap<string, SampleTranscript>;
+
+  constructor(transcripts: ReadonlyMap<string, TranscriptConfig>) {
+    this.samples = new Map(
+      [...transcripts].map(([value, transcript]) => [value, new SampleTranscript(transcript)]),
+    );
+  }
+
+  render(value: string, width: number): readonly string[] {
+    return this.samples.get(value)?.render(width) ?? [];
+  }
+
+  elements(value: string, width: number): readonly Element[] {
+    return this.samples.get(value)?.elements(width) ?? [];
+  }
+
+  invalidate(): void {
+    for (const sample of this.samples.values()) sample.invalidate();
+  }
+
+  dispose(): void {
+    for (const sample of this.samples.values()) sample.dispose();
+  }
+}

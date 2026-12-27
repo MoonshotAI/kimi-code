@@ -1,25 +1,31 @@
 import { dirname } from 'pathe';
 
-import type { HostFileStat, IHostFileSystem } from '#/os/interface/hostFileSystem';
-import { IAgentRuntimeService, inspectAgentRuntime } from '#/agent/runtimeBinding/agentRuntime';
-import { RuntimeWorkspaceView } from '#/runtime/runtimeWorkspaceView';
-import { unwrapErrorCause } from '#/_base/errors/errors';
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import {
+  failedToolReturn,
+  textToolReturn,
+  type AgentToolResultFields,
+} from '#/agent/toolExecutor/toolPrepared';
+import {
+  FILE_MUTATION_NOTE,
+  prepareFileMutation,
+  runFileMutation,
+  type FileMutationPrepared,
+} from '#/agent/tools/fileMutation';
+import { type HostFileStat, type IHostFileSystem } from '#/os/interface/hostFileSystem';
+import { isHostFsNotDirectory, isHostFsNotFound } from '#/os/interface/hostFsErrors';
+import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
+import { IAgentPlanService } from '#/features/plan/plan';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
-import {
-  ToolAccesses,
-  type ExecutableToolResult,
-  type ToolExecution,
-} from '#/tool/toolContract';
-import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
-import {
-  resolvePathAccessPath,
-  type WorkspaceConfig,
-} from '#/tool/path-access';
+import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
+import { ToolAccesses } from '#/tool/toolContract';
 import { toInputJsonSchema } from '#/tool/input-schema';
-import { literalRulePattern, matchesPathRuleSubject } from '#/tool/rule-match';
 import { IWriteTool, WriteInputSchema, type WriteInput } from './write';
 import WRITE_DESCRIPTION from './write.md?raw';
+
+export type WritePrepared = FileMutationPrepared;
 
 export class WriteTool implements IWriteTool {
   declare readonly _serviceBrand: undefined;
@@ -28,95 +34,81 @@ export class WriteTool implements IWriteTool {
   readonly parameters: Record<string, unknown> = toInputJsonSchema(WriteInputSchema);
 
   constructor(
-    @IAgentRuntimeService private readonly runtime: IAgentRuntimeService,
+    @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
     @ISessionWorkspaceContext private readonly workspaceCtx: ISessionWorkspaceContext,
     @ISessionSkillCatalog private readonly skillCatalog?: ISessionSkillCatalog,
+    @IAgentPlanService private readonly planService?: IAgentPlanService,
+    @IAgentPermissionRulesService private readonly permissionRules?: IAgentPermissionRulesService,
   ) {}
 
-  private workspaceConfig(view: RuntimeWorkspaceView): WorkspaceConfig {
-    return { workspaceDir: view.workDir, additionalDirs: view.additionalDirs };
-  }
-
-  resolveExecution(args: WriteInput): ToolExecution {
-    const inspected = inspectAgentRuntime(this.runtime);
-    const view = new RuntimeWorkspaceView(inspected, {
-      workDir: this.workspaceCtx.workDir,
-      additionalDirs: [
-        ...this.workspaceCtx.additionalDirs,
-        ...(this.skillCatalog?.catalog.getSkillRoots() ?? []),
-      ],
-    });
-    const env = { _serviceBrand: undefined, ...inspected.environment, ready: Promise.resolve() };
-    const workspace = this.workspaceConfig(view);
-    const path = resolvePathAccessPath(args.path, {
-      env,
-      workspace,
-      operation: 'write',
-    });
-    return {
-      accesses: ToolAccesses.writeFile(path),
-      description: `Writing ${args.path}`,
-      display: { kind: 'file_io', operation: 'write', path, content: args.content },
-      approvalRule: literalRulePattern(this.name, path),
-      matchesRule: (ruleArgs) =>
-        matchesPathRuleSubject(ruleArgs, path, {
-          cwd: workspace.workspaceDir,
-          pathClass: env.pathClass,
-          homeDir: env.homeDir,
-        }),
-      execute: async () => {
-        const lease = this.runtime.acquire(['fs']);
-        try {
-          if (lease.runtime.identity.generation !== inspected.identity.generation) {
-            return { isError: true, output: 'Runtime changed before execution. Retry the tool call.' };
-          }
-          return await this.execution(lease.runtime.fs!, args, path);
-        } finally {
-          lease.dispose();
-        }
+  async prepare({ args }: ToolPrepareContext<WriteInput>): Promise<ToolPreparation<WritePrepared>> {
+    return prepareFileMutation(
+      this.name,
+      args.path,
+      {
+        accesses: (path) => ToolAccesses.writeFile(path),
+        description: `Writing ${args.path}`,
+        display: (path) => ({ kind: 'file_io', operation: 'write', path, content: args.content }),
       },
-    };
+      this.environment,
+      this.workspaceCtx,
+      this.skillCatalog,
+      this.planService,
+      this.permissionRules,
+    );
   }
 
-  private async execution(fs: IHostFileSystem, args: WriteInput, safePath: string): Promise<ExecutableToolResult> {
-    const parentError = await this.ensureParentDirectory(fs, safePath);
-    if (parentError !== undefined) {
-      return { isError: true, output: parentError };
-    }
+  async execute(
+    ctx: ToolExecuteContext<WriteInput, AgentToolContext, AgentToolFields, WritePrepared>,
+  ): Promise<ToolReturn> {
+    const { args, prepared } = ctx;
+    return runFileMutation(
+      prepared,
+      ctx.signal,
+      this.environment,
+      this.planService,
+      (fs, parent) => this.writeFile(ctx, fs, args, prepared.path, parent),
+      (fs) => this.writeFile(ctx, fs, args, prepared.path),
+    );
+  }
 
+  private async writeFile(
+    ctx: { set(fields: Partial<AgentToolResultFields>): void },
+    fs: IHostFileSystem,
+    args: WriteInput,
+    safePath: string,
+    parent = dirname(safePath),
+  ): Promise<ToolReturn> {
+    const mode = args.mode ?? 'overwrite';
+    const write = () => mode === 'append' ? fs.appendText(safePath, args.content) : fs.writeText(safePath, args.content);
     try {
-      const mode = args.mode ?? 'overwrite';
-      if (mode === 'append') {
-        await fs.appendText(safePath, args.content);
-      } else {
-        await fs.writeText(safePath, args.content);
+      try {
+        await write();
+      } catch (error) {
+        if (!isHostFsNotFound(error) && !isHostFsNotDirectory(error)) throw error;
+        const parentError = await this.ensureParentDirectory(fs, parent);
+        if (parentError !== undefined) {
+          return failedToolReturn(parentError);
+        }
+        await write();
       }
       const bytesWritten = Buffer.byteLength(args.content, 'utf8');
-      return {
-        output: `${mode === 'append' ? 'Appended' : 'Wrote'} ${String(bytesWritten)} bytes to ${args.path}`,
-      };
+      ctx.set({ note: FILE_MUTATION_NOTE });
+      return textToolReturn(`${mode === 'append' ? 'Appended' : 'Wrote'} ${String(bytesWritten)} bytes to ${args.path}`);
     } catch (error) {
-      const code = (unwrapErrorCause(error) as { code?: unknown } | null)?.code;
-      if (code === 'ENOENT') {
-        return {
-          isError: true,
-          output: `Failed to write ${args.path}: parent directory does not exist.`,
-        };
+      if (isHostFsNotFound(error)) {
+        return failedToolReturn(`Failed to write ${args.path}: parent directory does not exist.`);
       }
-      return {
-        isError: true,
-        output: error instanceof Error ? error.message : String(error),
-      };
+      return failedToolReturn(error instanceof Error ? error.message : String(error));
     }
   }
 
-  private async ensureParentDirectory(fs: IHostFileSystem, safePath: string): Promise<string | undefined> {
-    const parent = dirname(safePath);
+  private async ensureParentDirectory(fs: IHostFileSystem, parent: string): Promise<string | undefined> {
     let stat: HostFileStat;
     try {
       stat = await fs.stat(parent);
     } catch (error) {
-      if ((unwrapErrorCause(error) as { code?: unknown } | null)?.code === 'ENOENT') {
+      if (isHostFsNotFound(error)) {
         try {
           await fs.mkdir(parent, { recursive: true });
           return undefined;
@@ -132,9 +124,3 @@ export class WriteTool implements IWriteTool {
     return undefined;
   }
 }
-
-registerAgentToolService(IWriteTool, WriteTool, {
-  name: 'Write',
-  domain: 'os/backends',
-  requiredRuntimeCapabilities: ['fs'],
-});

@@ -1,4 +1,4 @@
-import { ErrorCodes, KimiError } from '@moonshot-ai/kimi-code-sdk';
+import { ErrorCodes, KimiError } from '@moonshot-ai/kimi-code-sdk/lite';
 import { describe, expect, it } from 'vitest';
 
 import { STREAMING_ARGS_PREVIEW_MAX_CHARS } from '#/tui/constant/streaming';
@@ -29,6 +29,13 @@ describe('streaming tool argument payload helpers', () => {
     )}"}`;
 
     expect(parseStreamingArgs(oversized)).toEqual({ command: 'echo ok' });
+  });
+
+  it('shows a command as it will run while the rest of its arguments is still arriving', () => {
+    const command = 'printf "a\\b/c"\n\tcat <<EOF\r\n\b\f';
+    const arriving = `{"command":${JSON.stringify(command).replace('/', String.raw`\/`)},"description":"Pri`;
+
+    expect(parseStreamingArgs(arriving)).toEqual({ command });
   });
 });
 

@@ -1,19 +1,18 @@
-/**
- * Scenario: VSCode-owned file baselines for new, migrated, and forked sessions.
- * Responsibilities: capture originals, show changes, keep/undo, persist legacy tombstones, and reject unsafe paths.
- * Wiring: real temporary workspace/global-storage/legacy files; no stubbed collaborators.
- * Run: pnpm --filter kimi-code test -- baseline.manager.test.ts
- */
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, statSync, writeFileSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   BaselineManager,
   type BaselineSession,
 } from '../src/managers/baseline.manager';
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  return { ...actual, statSync: vi.fn(actual.statSync) };
+});
 
 let root: string;
 let workDir: string;
@@ -357,7 +356,15 @@ describe('baseline boundaries (errors, cleanup, and platform paths)', () => {
       id: 'ses-unc',
       workDir: '\\\\Server\\Share\\Workspace',
     };
-    await manager.capture(session, '\\\\server\\share\\workspace\\src\\new.ts');
+    const inspect = vi.mocked(statSync).mockClear().mockImplementationOnce(() => {
+      throw Object.assign(new Error('Missing fixture file'), { code: 'ENOENT' });
+    });
+    try {
+      await manager.capture(session, '\\\\server\\share\\workspace\\src\\new.ts');
+      expect(inspect).toHaveBeenCalledExactlyOnceWith('\\\\server\\share\\workspace\\src\\new.ts');
+    } finally {
+      inspect.mockRestore();
+    }
 
     await expect(manager.getContent(session, 'src\\new.ts')).resolves.toBe('');
   });

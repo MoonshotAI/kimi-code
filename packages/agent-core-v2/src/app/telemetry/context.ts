@@ -2,6 +2,11 @@ export type TelemetryPrimitive = string | number | boolean | null | undefined;
 
 export type TelemetryProperties = Readonly<Record<string, TelemetryPrimitive>>;
 
+export interface TelemetryIdentity {
+  readonly businessId?: string;
+  readonly userId?: string;
+}
+
 export interface SessionTelemetryContext {
   readonly session_id: string;
 }
@@ -15,7 +20,7 @@ export interface AgentTelemetryContext {
 
 export interface TurnTelemetryContext {
   readonly turn_id?: number;
-  readonly trace_id?: string;
+  readonly request_id?: string;
   readonly thinking_effort?: string;
 }
 

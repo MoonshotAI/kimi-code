@@ -4,6 +4,7 @@ import type { Event } from '@moonshot-ai/kimi-code-sdk';
 import { describe, expect, it, vi } from 'vitest';
 
 import { SessionEventHandler } from '#/tui/controllers/session-event-handler';
+import { TurnTimeline } from '#/tui/utils/turn-timeline';
 import { getBuiltInPalette } from '#/tui/theme';
 
 function makeHost() {
@@ -23,7 +24,6 @@ function makeHost() {
       queuedMessageDispatchPending: false,
       theme: { palette: getBuiltInPalette('dark') },
       toolOutputExpanded: false,
-      todoPanel: { getTodos: vi.fn(() => []) },
       transcriptContainer: { addChild: vi.fn() },
       ui: { requestRender: vi.fn() },
     },
@@ -31,6 +31,7 @@ function makeHost() {
     aborted: false,
     sessionEventUnsubscribe: undefined,
     streamingUI: {
+      timeline: new TurnTimeline(),
       setTurnId: vi.fn(),
       setStep: vi.fn(),
       flushNow: vi.fn(),
@@ -38,6 +39,7 @@ function makeHost() {
       clearNotifyPanel: vi.fn(),
       markNotifyPanelEnded: vi.fn(),
       finalizeTurn: vi.fn(),
+      finalizeContinuation: vi.fn(),
       finalizeLiveTextBuffers: vi.fn(),
       completeToolResult: vi.fn(),
       getTurnContext: vi.fn(() => ({ turnId: '1', step: 0 })),
@@ -55,7 +57,6 @@ function makeHost() {
     showNotice: vi.fn(),
     track: vi.fn(),
     recordSessionActivity: vi.fn(),
-    noteStepUsage: vi.fn(),
     noteCompactionFinished: vi.fn(),
     mountEditorReplacement: vi.fn(),
     restoreEditor: vi.fn(),
@@ -87,6 +88,7 @@ function turnEnded(): Event {
     type: 'turn.ended',
     turnId: 1,
     reason: 'completed',
+    continuation: 'none',
   } as unknown as Event;
 }
 

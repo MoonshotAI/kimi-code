@@ -1,42 +1,32 @@
 import {
-  builtinProductSkillsEnabled,
-  visibleBuiltinSkills,
   Error2,
   ErrorCodes,
-  EXTRA_SKILL_DIRS_SECTION,
-  IAgentRuntimeBindingService,
+  IAgentEnvironmentBindingService,
+  IAgentEnvironmentService,
   IAgentSkillService,
   IBootstrapService,
-  IConfigService,
   IFileService,
-  IFlagService,
-  IPluginService,
   ISessionContext,
   ISessionIndex,
   ISessionMediaStore,
   ISessionSkillCatalog,
-  ISkillDiscovery,
-  ITelemetryService,
-  IWorkspaceService,
-  InMemorySkillCatalog,
+
+  IProjectService,
+  ISkillManager,
   isError2,
+  listProjectSkills,
   isUserActivatableSkillType,
+  reloadOnStale,
   resumeSessionById,
-  MERGE_ALL_AVAILABLE_SKILLS_SECTION,
-  SKILL_SOURCE_PRIORITY,
-  configuredRoots,
-  projectRoots,
-  sessionMediaOriginalsDir,
-  userRoots,
-  type ContentPart,
   type ISessionScopeHandle,
   type Scope,
-  type SkillDefinition,
-  type ExtraSkillDirsConfig,
-  type MergeAllAvailableSkillsConfig,
-  IAgentProfileService,
+  type SkillEntry,
+  type SkillFileTarget,
+  IAgentLoopService,
+  IEventBus,
 } from '@moonshot-ai/agent-core-v2';
 import { join } from 'node:path';
+import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
@@ -47,39 +37,42 @@ import {
   contentToCoreParts,
   resolvePromptMediaFiles,
   resolvePromptSessionMediaRefs,
+  environmentMediaTargets,
   type PromptMediaPreparation,
 } from '../lib/promptMedia';
 import { requestLog } from '../lib/requestLog';
-import { defineRoute } from '../middleware/defineRoute';
+import { defineRoute, type GetRouteHost, type PostRouteHost } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import { ensureMainAgent as ensureMainAgentHandle } from '../transport/mainAgent';
 import {
   activateSkillRequestSchema,
   activateSkillResultSchema,
+  deleteSkillRequestSchema,
+  listSkillEntriesQuerySchema,
+  listSkillEntriesResponseSchema,
+  listSkillFilesQuerySchema,
+  listSkillFilesResponseSchema,
   listSkillsResponseSchema,
+  readSkillFileQuerySchema,
+  setSkillEnabledRequestSchema,
+  skillEntrySchema,
+  skillFileContentSchema,
+  type ActivateSkillRequest,
+  type SkillEntryWire,
 } from '../protocol/rest-skill';
 import { workspaceIdParamSchema } from '../protocol/rest-workspace';
 import type { SkillDescriptor } from '../protocol/skill';
 import { parseActionSuffix } from './action-suffix';
+import { sendEnvironmentError } from '../lib/environmentError';
+import { beginPromptAttempt, PROMPT_BODY_MAX_BYTES, watchPromptSettlements, type PromptAttempt } from './prompts';
+import {
+  sendMappedError as sendSessionMappedError,
+  sessionConflictErrors,
+} from './sessionErrors';
+import { holdSkillActivationForWorktree } from './worktreeHold';
+import { skillsForCheckout } from './checkoutSkillPaths';
 
-interface SkillsRouteHost {
-  get(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-  post(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; body: unknown; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-}
+type SkillsRouteHost = GetRouteHost & PostRouteHost;
 
 const sessionIdParamSchema = z.object({
   session_id: z.string().min(1),
@@ -119,6 +112,7 @@ export function registerSkillsRoutes(app: SkillsRouteHost, core: Scope): void {
       success: { data: listSkillsResponseSchema },
       errors: {
         [ErrorCode.SESSION_NOT_FOUND]: {},
+        [ErrorCode.WIRE_VERSION_TOO_LOW]: {},
       },
       description: 'List the skills available to a session',
       tags: ['skills'],
@@ -158,7 +152,7 @@ export function registerSkillsRoutes(app: SkillsRouteHost, core: Scope): void {
     },
     async (req, reply) => {
       const { workspace_id } = req.params;
-      const ws = await core.accessor.get(IWorkspaceService).get(workspace_id);
+      const ws = await core.accessor.get(IProjectService).get(workspace_id);
       if (ws === undefined) {
         reply.send(
           errEnvelope(
@@ -169,7 +163,9 @@ export function registerSkillsRoutes(app: SkillsRouteHost, core: Scope): void {
         );
         return;
       }
-      const skills = (await listWorkspaceSkillsForRoot(core, ws.root)).map(toProtocolSkill);
+      const skills = (
+        await listProjectSkills(core.accessor, ws.root, ws.additionalDirs)
+      ).map(toProtocolSkill);
       reply.send(okEnvelope({ skills }, req.id));
     },
   );
@@ -177,6 +173,184 @@ export function registerSkillsRoutes(app: SkillsRouteHost, core: Scope): void {
     listWorkspaceSkillsRoute.path,
     listWorkspaceSkillsRoute.options,
     listWorkspaceSkillsRoute.handler as Parameters<SkillsRouteHost['get']>[2],
+  );
+
+  const listSkillEntriesRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/skills',
+      querystring: listSkillEntriesQuerySchema,
+      success: { data: listSkillEntriesResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: {},
+        [ErrorCode.WORKSPACE_NOT_FOUND]: {},
+      },
+      description:
+        'List skills on this machine for skill management. `source` (custom | plugin | builtin) is where a skill comes from; `scope` (global | project) is where it applies. Both are repeatable filters (OR within a field, AND across fields); omitting both returns everything, including the project skills of every local project. `project_id` (ids from `GET /workspaces`) narrows project-scope entries to one project, does not filter global ones, and makes that project the context for `overridden_by` on global entries. Unlike `/workspaces/{workspace_id}/skills`, same-named skills are all listed, a skill directory read by several projects appears once per project, and disabled skills are included with `enabled: false`. Entries shadowed by an enabled higher-priority same-named skill in the current view carry `overridden_by`. `custom` + `global` covers the user skill directories and `extra_skill_dirs`.',
+      tags: ['skills'],
+      operationId: 'listSkillEntries',
+    },
+    async (req, reply) => {
+      try {
+        const entries = await core.accessor.get(ISkillManager).list({
+          ...(req.query.source === undefined ? {} : { sources: [req.query.source].flat() }),
+          ...(req.query.scope === undefined ? {} : { scopes: [req.query.scope].flat() }),
+          ...(req.query.project_id === undefined ? {} : { projectId: req.query.project_id }),
+        });
+        reply.send(okEnvelope({ skills: entries.map(toSkillEntryWire) }, req.id));
+      } catch (error) {
+        if (isError2(error) && error.code === ErrorCodes.WORKSPACE_NOT_FOUND) {
+          reply.send(errEnvelope(ErrorCode.WORKSPACE_NOT_FOUND, error.message, req.id));
+          return;
+        }
+        throw error;
+      }
+    },
+  );
+  app.get(
+    listSkillEntriesRoute.path,
+    listSkillEntriesRoute.options,
+    listSkillEntriesRoute.handler as Parameters<SkillsRouteHost['get']>[2],
+  );
+
+  const setSkillEnabledRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/skills::set-enabled',
+      body: setSkillEnabledRequestSchema,
+      success: { data: skillEntrySchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: {},
+        [ErrorCode.SKILL_NOT_FOUND]: {},
+      },
+      description:
+        'Enable or disable one custom skill (global or project) by its `SKILL.md` path, recorded as a path rule in `[[skills.config]]` of the user `config.toml`. Plugin and built-in skills are rejected with `40001`; unknown paths return `40415`. Returns the updated entry; when several local projects read the same skill, the first one is returned.',
+      tags: ['skills'],
+      operationId: 'setSkillEnabled',
+    },
+    async (req, reply) => {
+      try {
+        const entry = await core.accessor.get(ISkillManager).setEnabled(req.body.path, req.body.enabled);
+        reply.send(okEnvelope(toSkillEntryWire(entry), req.id));
+      } catch (error) {
+        if (sendSkillManagerError(reply, req.id, error)) return;
+        throw error;
+      }
+    },
+  );
+  app.post(
+    setSkillEnabledRoute.path,
+    setSkillEnabledRoute.options,
+    setSkillEnabledRoute.handler as Parameters<SkillsRouteHost['post']>[2],
+  );
+
+  const deleteSkillRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/skills::delete',
+      body: deleteSkillRequestSchema,
+      success: { data: z.object({ ok: z.literal(true) }) },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: {},
+        [ErrorCode.SKILL_NOT_FOUND]: {},
+      },
+      description:
+        'Delete one custom skill (global or project) by its `SKILL.md` path, removing its skill directory from disk and clearing matching path rules in `[[skills.config]]`. Plugin and built-in skills are rejected with `40001`; unknown paths return `40415`.',
+      tags: ['skills'],
+      operationId: 'deleteSkillEntry',
+    },
+    async (req, reply) => {
+      try {
+        await core.accessor.get(ISkillManager).delete(req.body.path);
+        reply.send(okEnvelope({ ok: true as const }, req.id));
+      } catch (error) {
+        if (sendSkillManagerError(reply, req.id, error)) return;
+        throw error;
+      }
+    },
+  );
+  app.post(
+    deleteSkillRoute.path,
+    deleteSkillRoute.options,
+    deleteSkillRoute.handler as Parameters<SkillsRouteHost['post']>[2],
+  );
+
+  const listSkillFilesRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/skills::files',
+      querystring: listSkillFilesQuerySchema,
+      success: { data: listSkillFilesResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: {},
+        [ErrorCode.SKILL_NOT_FOUND]: {},
+      },
+      description:
+        'List files inside one skill directory as paths relative to that directory (`SKILL.md` first, then directories and files per level; `.git`, `node_modules`, `__pycache__`, `.DS_Store` and symlinks are skipped). Pass `path` (absolute `SKILL.md` path of a custom or plugin skill) or `builtin` (built-in skill name, which lists a single `SKILL.md`).',
+      tags: ['skills'],
+      operationId: 'listSkillFiles',
+    },
+    async (req, reply) => {
+      const target = toSkillFileTarget(req.query);
+      if (target === undefined) {
+        reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, 'Provide exactly one of path or builtin', req.id));
+        return;
+      }
+      try {
+        const files = await core.accessor.get(ISkillManager).listFiles(target);
+        reply.send(okEnvelope({ files: files.map((file) => ({ ...file })) }, req.id));
+      } catch (error) {
+        if (sendSkillManagerError(reply, req.id, error)) return;
+        throw error;
+      }
+    },
+  );
+  app.get(
+    listSkillFilesRoute.path,
+    listSkillFilesRoute.options,
+    listSkillFilesRoute.handler as Parameters<SkillsRouteHost['get']>[2],
+  );
+
+  const readSkillFileRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/skills::file',
+      querystring: readSkillFileQuerySchema,
+      success: { data: skillFileContentSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: {},
+        [ErrorCode.SKILL_NOT_FOUND]: {},
+      },
+      description:
+        'Read one file inside a skill directory by its relative `file` path (from `GET /skills:files`), plus `path` or `builtin`. Paths escaping the skill directory are rejected with `40001`; files larger than 2 MiB are rejected; binary files return base64 with `is_binary: true`.',
+      tags: ['skills'],
+      operationId: 'readSkillFile',
+    },
+    async (req, reply) => {
+      const target = toSkillFileTarget(req.query);
+      if (target === undefined) {
+        reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, 'Provide exactly one of path or builtin', req.id));
+        return;
+      }
+      try {
+        const file = await core.accessor.get(ISkillManager).readFile(target, req.query.file);
+        reply.send(okEnvelope({
+          path: file.path,
+          content: file.content,
+          encoding: file.encoding,
+          is_binary: file.isBinary,
+          size: file.size,
+        }, req.id));
+      } catch (error) {
+        if (sendSkillManagerError(reply, req.id, error)) return;
+        throw error;
+      }
+    },
+  );
+  app.get(
+    readSkillFileRoute.path,
+    readSkillFileRoute.options,
+    readSkillFileRoute.handler as Parameters<SkillsRouteHost['get']>[2],
   );
 
   const activateSkillRoute = defineRoute(
@@ -192,6 +366,12 @@ export function registerSkillsRoutes(app: SkillsRouteHost, core: Scope): void {
         [ErrorCode.SKILL_NOT_FOUND]: {},
         [ErrorCode.SKILL_NOT_ACTIVATABLE]: {},
         [ErrorCode.FILE_NOT_FOUND]: {},
+        [ErrorCode.PROMPT_ID_CONFLICT]: {},
+        [ErrorCode.ENVIRONMENT_NOT_FOUND]: {},
+        [ErrorCode.ENVIRONMENT_UNAVAILABLE]: {},
+        [ErrorCode.WORKTREE_STATE_INVALID]: {},
+        [ErrorCode.REQUEST_BODY_TOO_LARGE]: {},
+        ...sessionConflictErrors,
       },
       description: 'Activate a skill in a session (REST analogue of the /<skill> slash command)',
       tags: ['skills'],
@@ -215,140 +395,209 @@ export function registerSkillsRoutes(app: SkillsRouteHost, core: Scope): void {
         return;
       }
 
-      const resolved = await resolveActivatedSession(core, session_id, req.id);
-      if ('envelope' in resolved) {
-        reply.send(resolved.envelope);
+      let attempt: PromptAttempt;
+      try {
+        attempt = beginPromptAttempt(session_id, req.body.prompt_id, { route: 'skills', tail, body: req.body });
+        if (attempt.earlier !== undefined) {
+          reply.send(okEnvelope(await attempt.earlier, req.id));
+          return;
+        }
+      } catch (error) {
+        sendMappedError(reply, req, error);
         return;
       }
 
-      let preparedMedia: PromptMediaPreparation | undefined;
       try {
-        const attachments = req.body.attachments ?? [];
-        const attachmentParts: ContentPart[] = [];
-        if (attachments.length > 0) {
-          if (contentHasPathRefs(attachments)) {
-            const mainAgent = await ensureMainAgentHandle(resolved.handle);
-            if (mainAgent.accessor.get(IAgentRuntimeBindingService).get().runtimeId !== 'local') {
-              throw new Error2(
-                ErrorCodes.REQUEST_INVALID,
-                'file attachments by server-local path require the local runtime',
-              );
-            }
-          }
-          const catalog = resolved.handle.accessor.get(ISessionSkillCatalog);
-          await catalog.ready;
-          const skill = catalog.catalog.getSkill(parsed.id);
-          if (skill === undefined) {
-            throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${parsed.id}" was not found`);
-          }
-          if (!isUserActivatableSkillType(skill.metadata.type)) {
-            throw new Error2(
-              ErrorCodes.SKILL_TYPE_UNSUPPORTED,
-              `Skill "${skill.name}" cannot be activated by the user`,
-            );
-          }
-          await assertPromptFileRefs(attachments, core.accessor.get(IFileService));
-          await assertPromptPathRefs(attachments);
-          const resolvedSessionMedia = await resolvePromptSessionMediaRefs(
-            attachments,
-            resolved.handle.accessor.get(ISessionMediaStore),
-          );
-          const telemetry = core.accessor.get(ITelemetryService).withContext({ session_id });
-          const sessionDir = resolved.handle.accessor.get(ISessionContext).sessionDir;
-          preparedMedia = await resolvePromptMediaFiles(
-            resolvedSessionMedia,
-            core.accessor.get(IFileService),
-            core.accessor.get(IBootstrapService).cacheDir,
-            {
-              telemetry,
-              providerType: (await ensureMainAgentHandle(resolved.handle)).accessor
-                .get(IAgentProfileService)
-                .getModelProviderType(),
-              resolveOriginalsDir: async () => sessionMediaOriginalsDir(sessionDir),
-              resolveAttachmentsDir: async () => join(sessionDir, 'attachments'),
+        const held = await holdSkillActivationForWorktree(core, session_id, attempt.id, parsed.id, req.body);
+        if (held !== undefined) attempt.enqueued();
+        const response =
+          held ??
+          (await runSkillActivation(core, session_id, parsed.id, req.body, attempt.id, {
+            requestId: req.id,
+            onEnqueued: () => {
+              attempt.enqueued();
             },
-          );
-          attachmentParts.push(...contentToCoreParts(preparedMedia.content));
-        }
-        const mainAgent = await ensureMainAgentHandle(resolved.handle);
-        const promptAttachments =
-          preparedMedia !== undefined && preparedMedia.attachments.length > 0
-            ? preparedMedia.attachments
-            : undefined;
-        await mainAgent.accessor.get(IAgentSkillService).activate({
-          name: parsed.id,
-          args: req.body.args,
-          clientMetadata: req.body.metadata === undefined ? undefined : [structuredClone(req.body.metadata)],
-          content: attachmentParts,
-          attachments: promptAttachments,
-        });
-        await preparedMedia?.discard();
-        preparedMedia = undefined;
-        requestLog(req)?.info({ session_id, skill_name: parsed.id }, 'skill activated');
-        reply.send(okEnvelope({ activated: true, skill_name: parsed.id }, req.id));
+            onActivated: () => {
+              requestLog(req)?.info({ session_id, skill_name: parsed.id }, 'skill activated');
+            },
+          }));
+        attempt.succeed(response);
+        reply.send(okEnvelope(response, req.id));
       } catch (error) {
-        await preparedMedia?.discard();
-        sendMappedError(reply, req.id, error);
+        attempt.fail(error);
+        sendMappedError(reply, req, error);
       }
     },
   );
   app.post(
     activateSkillRoute.path,
-    activateSkillRoute.options,
+    { ...activateSkillRoute.options, bodyLimit: PROMPT_BODY_MAX_BYTES },
     activateSkillRoute.handler as Parameters<SkillsRouteHost['post']>[2],
   );
 }
 
-async function listWorkspaceSkillsForRoot(
+export async function runSkillActivation(
   core: Scope,
-  workDir: string,
-): Promise<readonly SkillDefinition[]> {
-  const discovery = core.accessor.get(ISkillDiscovery);
-  const bootstrap = core.accessor.get(IBootstrapService);
-  const plugins = core.accessor.get(IPluginService);
-  const config = core.accessor.get(IConfigService);
-  const flags = core.accessor.get(IFlagService);
-  await config.ready;
-  const extraSkillDirs = config.get<ExtraSkillDirsConfig>(EXTRA_SKILL_DIRS_SECTION) ?? [];
-  const mergeAllAvailableSkills =
-    config.get<MergeAllAvailableSkillsConfig>(MERGE_ALL_AVAILABLE_SKILLS_SECTION) ?? true;
-  const explicitDirs = bootstrap.args.skillDirs ?? [];
-  const useExplicitDirs = explicitDirs.length > 0;
-  const rootOptions = { mergeAllAvailableSkills };
+  session_id: string,
+  skillId: string,
+  request: ActivateSkillRequest,
+  promptId: string,
+  context: { readonly requestId: string; readonly onEnqueued?: () => void; readonly onActivated?: () => void },
+): Promise<unknown> {
+  const [skill] = (await skillsForCheckout(core, session_id, [{ name: skillId, path: request.path }])) ?? [];
+  const body: ActivateSkillRequest = skill?.path === request.path ? request : { ...request, path: skill?.path };
+  const activateOnce = async (): Promise<unknown> => {
+    const resolved = await resolveActivatedSession(core, session_id, context.requestId);
+    if ('envelope' in resolved) throw new Error2(ErrorCodes.SESSION_NOT_FOUND, resolved.envelope.msg);
 
-  const [userRootList, projectRootList, explicitRootList, extraRootList, pluginRootList] = await Promise.all([
-    useExplicitDirs ? Promise.resolve([]) : userRoots(bootstrap.homeDir, bootstrap.osHomeDir, rootOptions),
-    useExplicitDirs ? Promise.resolve([]) : projectRoots(workDir, rootOptions),
-    useExplicitDirs
-      ? configuredRoots(explicitDirs, workDir, bootstrap.osHomeDir, 'user')
-      : Promise.resolve([]),
-    configuredRoots(extraSkillDirs, workDir, bootstrap.osHomeDir, 'extra'),
-    plugins.pluginSkillRoots(),
-  ]);
-  const [user, project, explicit, extra, plugin] = await Promise.all([
-    discovery.discover(userRootList),
-    discovery.discover(projectRootList),
-    discovery.discover(explicitRootList),
-    discovery.discover(extraRootList),
-    discovery.discover(pluginRootList),
-  ]);
+    let preparedMedia: PromptMediaPreparation | undefined;
+    try {
+      const attachments = body.attachments ?? [];
+      const attachmentParts: ContentPart[] = [];
+      if (attachments.length > 0) {
+        if (contentHasPathRefs(attachments)) {
+          const mainAgent = await ensureMainAgentHandle(resolved.handle);
+          if (mainAgent.accessor.get(IAgentEnvironmentBindingService).current.environmentId !== 'local') {
+            throw new Error2(
+              ErrorCodes.REQUEST_INVALID,
+              'file attachments by server-local path require the local environment',
+            );
+          }
+        }
+        const catalog = resolved.handle.accessor.get(ISessionSkillCatalog);
+        await catalog.ready;
+        const skill = catalog.catalog.getSkill(skillId, body.path);
+        if (skill === undefined) {
+          if (catalog.catalog.isDisabled(skillId, body.path)) {
+            throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${skillId}" is disabled`);
+          }
+          throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${skillId}" was not found`);
+        }
+        if (!isUserActivatableSkillType(skill.metadata.type)) {
+          throw new Error2(
+            ErrorCodes.SKILL_TYPE_UNSUPPORTED,
+            `Skill "${skill.name}" cannot be activated by the user`,
+          );
+        }
+        await assertPromptFileRefs(attachments, core.accessor.get(IFileService));
+        await assertPromptPathRefs(attachments);
+        const resolvedSessionMedia = await resolvePromptSessionMediaRefs(
+          attachments,
+          resolved.handle.accessor.get(ISessionMediaStore),
+          core.accessor.get(IFileService),
+        );
+        const sessionDir = resolved.handle.accessor.get(ISessionContext).sessionDir;
+        const mainAgent = await ensureMainAgentHandle(resolved.handle);
+        const environmentMedia = environmentMediaTargets(
+          mainAgent.accessor.get(IAgentEnvironmentBindingService).current,
+          mainAgent.accessor.get(IAgentEnvironmentService),
+        );
+        try {
+          preparedMedia = await resolvePromptMediaFiles(
+            resolvedSessionMedia,
+            core.accessor.get(IFileService),
+            core.accessor.get(IBootstrapService).cacheDir,
+            {
+              providerType: mainAgent.accessor
+                .get(IAgentLoopService)
+                .getModelProviderType(),
+              resolveAttachmentsTarget: environmentMedia.resolveAttachmentsTarget ?? (async () => ({
+                dir: join(sessionDir, 'attachments'),
+              })),
+            },
+          );
+        } finally {
+          environmentMedia.dispose();
+        }
+        await preparedMedia.materializeToSession(
+          resolved.handle.accessor.get(ISessionMediaStore),
+        );
+        attachmentParts.push(...contentToCoreParts(preparedMedia.content));
+      }
+      const mainAgent = await ensureMainAgentHandle(resolved.handle);
+      const promptAttachments =
+        preparedMedia !== undefined && preparedMedia.attachments.length > 0
+          ? preparedMedia.attachments
+          : undefined;
+      const activation = mainAgent.accessor.get(IAgentSkillService);
+      const settlement = watchPromptSettlements(mainAgent.accessor.get(IEventBus));
+      const staging = preparedMedia;
+      let activated: Awaited<ReturnType<typeof activation.activate>>;
+      try {
+        activated = await activation.activate({
+          name: skillId,
+          path: body.path,
+          args: body.args,
+          promptId: promptId,
+          clientMetadata: body.metadata === undefined ? undefined : [structuredClone(body.metadata)],
+          content: attachmentParts,
+          attachments: promptAttachments,
+        });
+      } catch (error) {
+        settlement.dispose();
+        throw error;
+      }
+      context.onEnqueued?.();
+      settlement.settle(activated.prompt_id, () => staging?.discard() ?? undefined);
+      preparedMedia = undefined;
+      context.onActivated?.();
+      return { activated: true, skill_name: skillId, prompt_id: activated.prompt_id };
+    } catch (error) {
+      await preparedMedia?.discardStaged();
+      throw error;
+    }
+  };
+  return reloadOnStale(core.accessor, session_id, activateOnce);
+}
 
-  const catalog = new InMemorySkillCatalog();
-  const ordered = [
-    {
-      skills: visibleBuiltinSkills(builtinProductSkillsEnabled(config), flags),
-      priority: SKILL_SOURCE_PRIORITY.builtin,
-    },
-    { skills: plugin.skills, priority: SKILL_SOURCE_PRIORITY.plugin },
-    { skills: extra.skills, priority: SKILL_SOURCE_PRIORITY.extra },
-    { skills: user.skills, priority: SKILL_SOURCE_PRIORITY.user },
-    { skills: explicit.skills, priority: SKILL_SOURCE_PRIORITY.user },
-    { skills: project.skills, priority: SKILL_SOURCE_PRIORITY.workspace },
-  ].toSorted((a, b) => a.priority - b.priority);
-  for (const { skills } of ordered) {
-    for (const skill of skills) catalog.register(skill, { replace: true });
+function toSkillFileTarget(
+  query: { readonly path?: string; readonly builtin?: string },
+): SkillFileTarget | undefined {
+  if ((query.path === undefined) === (query.builtin === undefined)) return undefined;
+  return query.path !== undefined ? { path: query.path } : { builtin: query.builtin! };
+}
+
+function sendSkillManagerError(
+  reply: { send(payload: unknown): unknown },
+  reqId: string,
+  error: unknown,
+): boolean {
+  if (!isError2(error)) return false;
+  if (error.code === ErrorCodes.SKILL_NOT_FOUND) {
+    reply.send(errEnvelope(ErrorCode.SKILL_NOT_FOUND, error.message, reqId));
+    return true;
   }
-  return catalog.listSkills();
+  if (error.code === ErrorCodes.REQUEST_INVALID || error.code === ErrorCodes.CONFIG_INVALID) {
+    reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, error.message, reqId));
+    return true;
+  }
+  return false;
+}
+
+function toSkillEntryWire(entry: SkillEntry): SkillEntryWire {
+  return {
+    name: entry.name,
+    description: entry.description,
+    source: entry.source,
+    scope: entry.scope,
+    ...(entry.path === undefined ? {} : { path: entry.path }),
+    ...(entry.projectId === undefined ? {} : { project_id: entry.projectId }),
+    ...(entry.projectDir === undefined ? {} : { project_dir: entry.projectDir }),
+    ...(entry.plugin === undefined ? {} : { plugin: { ...entry.plugin } }),
+    enabled: entry.enabled,
+    toggleable: entry.toggleable,
+    ...(entry.type === undefined ? {} : { type: entry.type }),
+    ...(entry.overriddenBy === undefined
+      ? {}
+      : {
+          overridden_by: {
+            source: entry.overriddenBy.source,
+            ...(entry.overriddenBy.scope === undefined ? {} : { scope: entry.overriddenBy.scope }),
+            ...(entry.overriddenBy.projectId === undefined ? {} : { project_id: entry.overriddenBy.projectId }),
+            ...(entry.overriddenBy.plugin === undefined ? {} : { plugin: { ...entry.overriddenBy.plugin } }),
+          },
+        }),
+  };
 }
 
 type SkillElement = ReturnType<ISessionSkillCatalog['catalog']['listSkills']>[number];
@@ -359,6 +608,7 @@ function toProtocolSkill(skill: SkillElement): SkillDescriptor {
     description: skill.description,
     path: skill.path,
     source: skill.source,
+    workspace_dir: skill.workspaceDir,
   };
   const type = skill.metadata.type;
   const disableModelInvocation = skill.metadata.disableModelInvocation;
@@ -374,26 +624,9 @@ function toProtocolSkill(skill: SkillElement): SkillDescriptor {
 
 function sendMappedError(
   reply: { send(payload: unknown): unknown },
-  requestId: string,
-  err: unknown,
+  req: { id: string },
+  error: unknown,
 ): void {
-  if (isError2(err)) {
-    switch (err.code) {
-      case ErrorCodes.SKILL_NOT_FOUND:
-      case ErrorCodes.SKILL_NAME_EMPTY:
-        reply.send(errEnvelope(ErrorCode.SKILL_NOT_FOUND, err.message, requestId, err.stack));
-        return;
-      case ErrorCodes.SKILL_TYPE_UNSUPPORTED:
-        reply.send(errEnvelope(ErrorCode.SKILL_NOT_ACTIVATABLE, err.message, requestId, err.stack));
-        return;
-      case ErrorCodes.FILE_NOT_FOUND:
-        reply.send(errEnvelope(ErrorCode.FILE_NOT_FOUND, err.message, requestId, err.stack));
-        return;
-      case ErrorCodes.REQUEST_INVALID:
-      case ErrorCodes.VALIDATION_FAILED:
-        reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, err.message, requestId, err.stack));
-        return;
-    }
-  }
-  throw err;
+  if (sendEnvironmentError(reply, req.id, error)) return;
+  sendSessionMappedError(reply, req, error);
 }

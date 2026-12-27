@@ -1,3 +1,5 @@
+import { resolve } from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -106,14 +108,13 @@ describe('permissionResponseToApprovalResponse', () => {
     ).toEqual({ decision: 'rejected' });
   });
 
-  it('maps an unknown optionId to rejected (defensive)', () => {
+  it('fails closed without attributing an unknown option to the user', () => {
     expect(
       permissionResponseToApprovalResponse(makeRequest(commandDisplay), selected('mystery')),
-    ).toEqual({ decision: 'rejected' });
+    ).toEqual({ decision: 'error', error: 'invalid_option' });
   });
 
   it('maps the legacy Python kimi-cli optionIds like their canonical counterparts', () => {
-    // < v0.9.0 clients answer with 'approve' / 'approve_for_session'.
     expect(
       permissionResponseToApprovalResponse(makeRequest(commandDisplay), selected('approve')),
     ).toEqual({ decision: 'approved' });
@@ -167,12 +168,77 @@ describe('buildPermissionToolCallUpdate', () => {
     expect(update.toolCallId).toBe('call_1');
   });
 
+  it('shows the full command and working directory in the approval content', () => {
+    const command = [
+      "printf '%s\\n' 'This first line is longer than the approval summary can fit'",
+      "  printf '%s\\n' 'The second line must be visible too'",
+    ].join('\n');
+    const cwd = resolve('project with spaces');
+    const update = buildPermissionToolCallUpdate({
+      ...makeRequest({ kind: 'command', command, cwd }, 1),
+      action: 'Running: shortened summary…',
+    });
+
+    expect(update.content?.slice(0, 2)).toEqual([
+      { type: 'content', content: { type: 'text', text: command } },
+      { type: 'content', content: { type: 'text', text: `Working directory\n${cwd}` } },
+    ]);
+  });
+
+  it('provides the absolute Write target as an approval location', () => {
+    const path = resolve('project', 'notes.md');
+    const update = buildPermissionToolCallUpdate({
+      ...makeRequest({ kind: 'file_io', operation: 'write', path }, 1),
+      toolName: 'Write',
+    });
+
+    expect(update.locations).toEqual([{ path }]);
+  });
+
+  it('shows the arguments of a tool that has no display of its own', () => {
+    const args = { title: 'Ship it', body: 'All of it' };
+    const update = buildPermissionToolCallUpdate({
+      ...makeRequest({ kind: 'generic', summary: 'Approve mcp__docs__save', detail: args }, 1),
+      toolName: 'mcp__docs__save',
+    });
+
+    expect(update.rawInput).toEqual(args);
+    expect(update.content?.[0]).toEqual({ type: 'content', content: { type: 'text', text: JSON.stringify(args, undefined, 2) } });
+  });
+
+  it('keeps the call of a sub agent apart from a call of the main agent with the same ids', () => {
+    const ofMain = buildPermissionToolCallUpdate({ ...makeRequest(commandDisplay, 1), agentId: 'main' });
+    const ofSubagent = buildPermissionToolCallUpdate({ ...makeRequest(commandDisplay, 1), agentId: 'agent-0' }, 'Audit');
+
+    expect(ofSubagent.toolCallId).not.toBe(ofMain.toolCallId);
+  });
+
   it('always appends an action-summary content entry', () => {
     const update = buildPermissionToolCallUpdate(makeRequest(commandDisplay, 1));
     const last = update.content?.at(-1);
     expect(last).toMatchObject({
       type: 'content',
       content: { type: 'text', text: 'Requesting approval to run `echo hi`' },
+    });
+  });
+
+  it.each([
+    {
+      approvalDetail: { outcome: 'escalated', risk: 'medium', reason: 'Clean scope was not specified.' },
+      expected: 'Clean scope was not specified.\n\nRequesting approval to run `echo hi`',
+    },
+    {
+      approvalDetail: { outcome: 'failed', reason: 'HTTP 401' },
+      expected: "Tool approval review couldn't finish: HTTP 401\n\nRequesting approval to run `echo hi`",
+    },
+  ] as const)('includes Auto Review $approvalDetail.outcome details in the approval prompt', ({ approvalDetail, expected }) => {
+    const update = buildPermissionToolCallUpdate({
+      ...makeRequest(commandDisplay, 1),
+      approvalDetail,
+    });
+    expect(update.content?.at(-1)).toMatchObject({
+      type: 'content',
+      content: { type: 'text', text: expected },
     });
   });
 });

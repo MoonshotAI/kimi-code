@@ -1,10 +1,3 @@
-/**
- * Scenario: one VS Code session runtime adapts the public Node SDK session for one or more Webviews.
- * Responsibilities: prompt conversion, event/terminal delivery, reverse RPC, cancellation, and baseline capture.
- * Wiring: SessionRuntime is real; a small in-memory Session implements only the public SDK boundary.
- * Run: pnpm exec vitest run --config apps/vscode/vitest.config.ts apps/vscode/test/session-runtime.test.ts
- */
-
 import type {
   ApprovalHandler,
   ApprovalRequest,
@@ -17,11 +10,15 @@ import type {
   Session,
   SessionSummary,
 } from "@moonshot-ai/kimi-code-sdk";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { Events } from "../shared/bridge";
+import { runHostSlashCommand } from "../src/handlers/slash-command";
+import type { HandlerContext } from "../src/handlers/types";
 import type { LegacyApprovalFlags } from "../src/runtime/legacy-approval";
 import { SessionRuntime } from "../src/runtime/session-runtime";
+
+vi.mock("vscode", () => ({}));
 
 interface BroadcastRecord {
   readonly event: string;
@@ -194,12 +191,12 @@ function streamData(records: readonly BroadcastRecord[]): unknown[] {
   return records.filter((record) => record.event === Events.StreamEvent).map((record) => record.data);
 }
 
-function turnStarted(): Event {
+function turnStarted(turnId = 7): Event {
   return {
     type: "turn.started",
     sessionId: "session-1",
     agentId: "main",
-    turnId: 7,
+    turnId,
     origin: { kind: "user" },
   };
 }
@@ -207,12 +204,13 @@ function turnStarted(): Event {
 function turnEnded(
   reason: "completed" | "cancelled" | "failed",
   error?: Extract<Event, { type: "turn.ended" }>["error"],
+  turnId = 7,
 ): Event {
   return {
     type: "turn.ended",
     sessionId: "session-1",
     agentId: "main",
-    turnId: 7,
+    turnId,
     reason,
     error,
   };
@@ -321,6 +319,59 @@ describe("session runtime (adapts one SDK session for subscribed Webviews)", () 
     expect(runtime.isBusy).toBe(false);
   });
 
+  it("reports a turn that no prompt started as running until it ends", () => {
+    const { runtime, sdk, broadcasts } = createRuntime();
+
+    sdk.emit(turnStarted());
+
+    expect(runtime.isBusy).toBe(true);
+    expect(streamData(broadcasts)).toEqual([
+      { type: "TurnContinue", payload: {}, _sessionId: "session-1" },
+    ]);
+
+    sdk.emit(turnEnded("completed"));
+
+    expect(runtime.isBusy).toBe(false);
+    expect(streamData(broadcasts).at(-1)).toEqual({
+      type: "stream_complete",
+      result: { status: "finished" },
+      _sessionId: "session-1",
+    });
+  });
+
+  it("gives a prompt sent during such a turn its own message and result", async () => {
+    const { runtime, sdk, broadcasts } = createRuntime();
+    sdk.emit(turnStarted(7));
+
+    const prompt = runtime.prompt("And then this");
+    sdk.emit(turnEnded("failed", undefined, 7));
+    sdk.emit(turnStarted(8));
+    sdk.emit(turnEnded("completed", undefined, 8));
+
+    await expect(prompt).resolves.toEqual({ status: "finished" });
+    expect(streamData(broadcasts)).toContainEqual({
+      type: "TurnBegin",
+      payload: { user_input: "And then this", turnIndex: 8 },
+      _sessionId: "session-1",
+    });
+  });
+
+  it("keeps such a turn running after an error in the middle of it", () => {
+    const { runtime, sdk, broadcasts } = createRuntime();
+    sdk.emit(turnStarted());
+
+    sdk.emit({
+      type: "error",
+      sessionId: "session-1",
+      agentId: "main",
+      code: "mcp.startup_failed",
+      message: "A server did not start.",
+    } as Event);
+
+    expect(runtime.isBusy).toBe(true);
+    expect(streamData(broadcasts).at(-1)).toMatchObject({ type: "error", phase: "runtime", terminal: false });
+  });
+
   it("keeps a public turn action attached to its original slash input", async () => {
     const { runtime, sdk, broadcasts } = createRuntime();
 
@@ -332,7 +383,7 @@ describe("session runtime (adapts one SDK session for subscribed Webviews)", () 
     await expect(result).resolves.toEqual({ status: "finished" });
     expect(streamData(broadcasts)).toContainEqual({
       type: "TurnBegin",
-      payload: { user_input: "/skill:review carefully" },
+      payload: { user_input: "/skill:review carefully", turnIndex: 7 },
       _sessionId: "session-1",
     });
   });
@@ -401,6 +452,7 @@ describe("session runtime (adapts one SDK session for subscribed Webviews)", () 
       type: "tool.call.started",
       sessionId: "session-1",
       agentId: "main",
+      origin: "loop",
       turnId: 7,
       toolCallId: "tool-1",
       name: "Read",
@@ -586,6 +638,35 @@ describe("session runtime (adapts one SDK session for subscribed Webviews)", () 
     await expect(pending).resolves.toEqual(expected);
   });
 
+  it.each([
+    ["approve", { selectedLabel: "Safe" }, { decision: "approved", selectedLabel: "Safe" }],
+    ["reject", { selectedLabel: "Revise", feedback: "  Add a rollback step  " }, { decision: "rejected", selectedLabel: "Revise", feedback: "Add a rollback step" }],
+    ["reject", { selectedLabel: "Reject and Exit" }, { decision: "rejected", selectedLabel: "Reject and Exit" }],
+  ] as const)("forwards the plan review choice when the Webview responds with %s %j", async (response, detail, expected) => {
+    const { runtime, sdk, broadcasts } = createRuntime();
+    const pending = sdk.requestApproval({
+      toolCallId: "plan-1",
+      toolName: "ExitPlanMode",
+      action: "Review plan",
+      display: { kind: "plan_review", plan: "# Ship it", options: [{ label: "Fast", description: "" }, { label: "Safe", description: "" }] },
+    });
+    const request = streamData(broadcasts).find(
+      (event) =>
+        typeof event === "object" &&
+        event !== null &&
+        "type" in event &&
+        event.type === "ApprovalRequest",
+    ) as { payload: { id: string; display: unknown } };
+
+    expect(request.payload.display).toEqual([{
+      type: "plan",
+      plan: "# Ship it",
+      options: [{ label: "Fast", description: "" }, { label: "Safe", description: "" }],
+    }]);
+    expect(runtime.respondApproval(request.payload.id, response, detail)).toBe(true);
+    await expect(pending).resolves.toStrictEqual(expected);
+  });
+
   it("forwards SDK approval requests to the Webview in legacy yolo mode", async () => {
     const { runtime, sdk, broadcasts } = createRuntime({ yolo: true, afk: false });
     const pending = sdk.requestApproval({
@@ -721,6 +802,7 @@ describe("session runtime (adapts one SDK session for subscribed Webviews)", () 
         type: "tool.call.started",
         sessionId: "session-1",
         agentId: "main",
+        origin: "loop",
         turnId: 7,
         toolCallId: "tool-1",
         name,
@@ -752,6 +834,7 @@ describe("session runtime (adapts one SDK session for subscribed Webviews)", () 
       type: "tool.call.started",
       sessionId: "session-1",
       agentId: "main",
+      origin: "loop",
       turnId: 7,
       toolCallId: "tool-1",
       name,
@@ -759,5 +842,56 @@ describe("session runtime (adapts one SDK session for subscribed Webviews)", () 
     });
 
     expect(baselines).toEqual([]);
+  });
+
+  it("passes the visible variant path when the default skill is filtered out", async () => {
+    const activateSkill = vi.fn<(name: string, args?: string, options?: { path?: string }) => Promise<void>>();
+    const runtime = {
+      session: {
+        listSkills: vi.fn(async () => [
+          { name: "review", type: "prompt", path: "/work/A/review/SKILL.md", scopes: ["web"] },
+          { name: "review", type: "prompt", path: "/work/B/review/SKILL.md" },
+        ]),
+        activateSkill,
+      },
+      runTurnAction: vi.fn(async (_raw: string, action: () => Promise<void>) => {
+        await action();
+        return { status: "finished" };
+      }),
+    } as unknown as SessionRuntime;
+
+    const done = await runHostSlashCommand(
+      runtime,
+      { name: "skill:review", args: "", raw: "/skill:review" },
+      {} as HandlerContext,
+    );
+
+    expect(done).toBe(true);
+    expect(activateSkill).toHaveBeenCalledWith("review", undefined, { path: "/work/B/review/SKILL.md" });
+  });
+
+  it("prefers the exact-case visible variant when activating a skill", async () => {
+    const activateSkill = vi.fn<(name: string, args?: string, options?: { path?: string }) => Promise<void>>();
+    const runtime = {
+      session: {
+        listSkills: vi.fn(async () => [
+          { name: "Review", type: "prompt", path: "/work/A/review/SKILL.md" },
+          { name: "review", type: "prompt", path: "/work/B/review/SKILL.md" },
+        ]),
+        activateSkill,
+      },
+      runTurnAction: vi.fn(async (_raw: string, action: () => Promise<void>) => {
+        await action();
+        return { status: "finished" };
+      }),
+    } as unknown as SessionRuntime;
+
+    await runHostSlashCommand(
+      runtime,
+      { name: "skill:review", args: "", raw: "/skill:review" },
+      {} as HandlerContext,
+    );
+
+    expect(activateSkill).toHaveBeenCalledWith("review", undefined, { path: "/work/B/review/SKILL.md" });
   });
 });

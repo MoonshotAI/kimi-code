@@ -1,6 +1,7 @@
-import { Methods, Events } from "shared/bridge";
+import { Methods, Events, type RpcResult } from "shared/bridge";
 import type {
   ApprovalResponse,
+  ApprovalResponseDetail,
   ContentPart,
   MCPServerConfig,
   SessionInfo,
@@ -10,12 +11,15 @@ import type {
   UpdateMCPServerRequest,
 } from "shared/legacy-sdk";
 import type {
+  AccountProfileResponse,
   FileChange,
   SessionConfig,
   ExtensionConfig,
   WorkspaceStatus,
   LoginStatus,
+  SwitchWorkspaceResponse,
   UIStreamEvent,
+  WorkspaceTarget,
 } from "shared/types";
 
 interface PendingRequest {
@@ -26,6 +30,18 @@ interface PendingRequest {
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 10 * 60 * 1000;
 const OAUTH_REQUEST_TIMEOUT_MS = 16 * 60 * 1000;
+
+type EventName = (typeof Events)[keyof typeof Events];
+
+interface StreamMessage {
+  readonly event: typeof Events.StreamEvent;
+  readonly data: UIStreamEvent;
+}
+
+interface OtherMessage extends Partial<RpcResult> {
+  readonly event?: Exclude<EventName, typeof Events.StreamEvent>;
+  readonly data?: unknown;
+}
 
 interface VSCodeAPI {
   postMessage(message: unknown): void;
@@ -39,6 +55,9 @@ class Bridge {
   private vscode: VSCodeAPI;
   private pending = new Map<string, PendingRequest>();
   private eventHandlers = new Map<string, Set<(data: unknown) => void>>();
+  private streamHandlers = new Set<(events: UIStreamEvent[]) => void>();
+  private streamEvents: UIStreamEvent[] = [];
+  private streamTimer: ReturnType<typeof setTimeout> | undefined;
   private requestId = 0;
   private webviewId: string;
 
@@ -59,9 +78,34 @@ class Bridge {
     window.addEventListener("message", this.handleMessage);
   }
 
-  private handleMessage = (event: MessageEvent) => {
+  private handleMessage = (event: MessageEvent<StreamMessage | OtherMessage>) => {
     const msg = event.data;
 
+    if (msg.event === Events.StreamEvent) {
+      this.streamEvents.push(msg.data);
+      this.streamTimer ??= setTimeout(this.flushStreamEvents, 0);
+      return;
+    }
+
+    try {
+      this.flushStreamEvents();
+    } finally {
+      this.dispatch(msg);
+    }
+  };
+
+  private flushStreamEvents = () => {
+    clearTimeout(this.streamTimer);
+    this.streamTimer = undefined;
+    if (this.streamEvents.length === 0) {
+      return;
+    }
+    const events = this.streamEvents;
+    this.streamEvents = [];
+    this.streamHandlers.forEach((h) => h(events));
+  };
+
+  private dispatch(msg: OtherMessage) {
     if (msg.id && this.pending.has(msg.id)) {
       const { resolve, reject, timeout } = this.pending.get(msg.id)!;
       if (timeout !== undefined) clearTimeout(timeout);
@@ -79,7 +123,7 @@ class Bridge {
       const handlers = this.eventHandlers.get(msg.event);
       handlers?.forEach((h) => h(msg.data));
     }
-  };
+  }
 
   private call<T>(method: string, params?: unknown, timeoutMs: number | null = DEFAULT_REQUEST_TIMEOUT_MS): Promise<T> {
     const id = `${++this.requestId}_${Date.now()}`;
@@ -105,6 +149,13 @@ class Bridge {
 
     return () => {
       this.eventHandlers.get(event)?.delete(handler as (data: unknown) => void);
+    };
+  }
+
+  onStreamEvents(handler: (events: UIStreamEvent[]) => void): () => void {
+    this.streamHandlers.add(handler);
+    return () => {
+      this.streamHandlers.delete(handler);
     };
   }
 
@@ -134,6 +185,17 @@ class Bridge {
 
   logout() {
     return this.call<LoginResult>(Methods.Logout);
+  }
+
+  getAccountProfile() {
+    return this.call<AccountProfileResponse>(Methods.GetAccountProfile);
+  }
+
+  switchWorkspace(target: WorkspaceTarget, fromType?: "personal" | "enterprise") {
+    return this.call<SwitchWorkspaceResponse>(Methods.SwitchWorkspace, {
+      target,
+      ...(fromType === undefined ? {} : { fromType }),
+    });
   }
 
   saveConfig(sessionConfig: SessionConfig) {
@@ -201,8 +263,8 @@ class Bridge {
     return this.call<import("shared/types").ProjectFile[]>(Methods.GetProjectFiles, params);
   }
 
-  respondApproval(requestId: string, response: ApprovalResponse) {
-    return this.call<{ ok: boolean }>(Methods.RespondApproval, { requestId, response });
+  respondApproval(requestId: string, response: ApprovalResponse, detail: ApprovalResponseDetail = {}) {
+    return this.call<{ ok: boolean }>(Methods.RespondApproval, { requestId, response, ...detail });
   }
 
   respondQuestion(rpcRequestId: string, questionRequestId: string, answers: Record<string, string>) {
@@ -253,8 +315,8 @@ class Bridge {
     return this.call<Record<string, boolean>>(Methods.CheckFilesExist, { paths });
   }
 
-  openFile(filePath: string) {
-    return this.call<{ ok: boolean }>(Methods.OpenFile, { filePath });
+  openFile(filePath: string, line?: number, column?: number) {
+    return this.call<{ ok: boolean }>(Methods.OpenFile, { filePath, line, column });
   }
 
   openFileDiff(filePath: string) {

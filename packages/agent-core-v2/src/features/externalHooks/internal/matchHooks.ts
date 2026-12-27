@@ -21,6 +21,7 @@ export interface HookRunCallbacks {
     reason: string | undefined,
     durationMs: number,
   ) => void;
+  readonly onError?: (event: string, hook: HookDef, message: string) => void;
 }
 
 export function indexHooks(hooks: readonly HookDef[]): Map<string, HookDef[]> {
@@ -76,6 +77,17 @@ export async function runMatchedHooks(
     ),
   );
 
+  for (let index = 0; index < matched.length; index++) {
+    const hook = matched[index];
+    const result = results[index];
+    if (hook === undefined || result === undefined) continue;
+    const failure = hookExecutionError(hook, result);
+    if (failure === undefined) continue;
+    try {
+      callbacks.onError?.(event, hook, failure);
+    } catch {}
+  }
+
   const decision = blockDecision(event, results);
   try {
     callbacks.onResolved?.(
@@ -101,6 +113,211 @@ export function blockDecision(
     block: true,
     reason: reason === undefined || reason.length === 0 ? `Blocked by ${event} hook` : reason,
   };
+}
+
+export interface HookMutationDecision<T> {
+  readonly value?: T;
+  readonly invalid?: string;
+}
+
+export function updatedInputDecision(
+  results: readonly HookResult[],
+): HookMutationDecision<Record<string, unknown>> {
+  let value: Record<string, unknown> | undefined;
+  let invalid: string | undefined;
+  for (const result of results) {
+    if (result.invalidUpdatedInput !== undefined) invalid ??= result.invalidUpdatedInput;
+    if (result.updatedInput !== undefined) value = result.updatedInput;
+  }
+  return { value, invalid };
+}
+
+export function updatedToolOutputDecision(
+  results: readonly HookResult[],
+): HookMutationDecision<string | readonly unknown[]> {
+  let value: string | readonly unknown[] | undefined;
+  let invalid: string | undefined;
+  for (const result of results) {
+    if (result.invalidUpdatedToolOutput !== undefined) invalid ??= result.invalidUpdatedToolOutput;
+    if (result.updatedToolOutput !== undefined) value = result.updatedToolOutput;
+  }
+  return { value, invalid };
+}
+
+export function collectAppendedToolOutputs(
+  results: readonly HookResult[],
+): HookMutationDecision<readonly string[]> {
+  const appended: string[] = [];
+  let invalid: string | undefined;
+  for (const result of results) {
+    if (result.invalidAppendToolOutput !== undefined) {
+      invalid ??= result.invalidAppendToolOutput;
+    }
+    if (
+      result.action !== 'block' &&
+      result.timedOut !== true &&
+      result.errored !== true &&
+      (result.exitCode === undefined || result.exitCode === 0) &&
+      typeof result.appendToolOutput === 'string' &&
+      result.appendToolOutput.length > 0
+    ) {
+      appended.push(result.appendToolOutput);
+    }
+  }
+  return {
+    value: appended.length > 0 ? appended : undefined,
+    invalid,
+  };
+}
+
+export function collectAdditionalContext(results: readonly HookResult[]): string | undefined {
+  const contexts = results
+    .filter(
+      (result) =>
+        result.action !== 'block' &&
+        result.timedOut !== true &&
+        result.errored !== true &&
+        (result.exitCode === undefined || result.exitCode === 0),
+    )
+    .map((result) => result.additionalContext)
+    .filter((context): context is string => context !== undefined);
+  return contexts.length === 0 ? undefined : contexts.join('\n');
+}
+
+export function hookExecutionError(hook: HookDef, result: HookResult): string | undefined {
+  if (result.error !== undefined) return result.error;
+  if (result.timedOut === true) {
+    return `timed out after ${hook.timeout ?? DEFAULT_HOOK_TIMEOUT_SECONDS}s`;
+  }
+  if (result.exitCode !== undefined && result.exitCode !== 0 && result.exitCode !== 2) {
+    return `exited with exit code ${result.exitCode}`;
+  }
+  return undefined;
+}
+
+export const MAX_HOOK_MATCHER_LENGTH = 256;
+
+export function isSafeLinearHookMatcher(pattern: string): boolean {
+  if (pattern.length === 0) return true;
+  if (pattern.length > MAX_HOOK_MATCHER_LENGTH) return false;
+  if (pattern.includes('\0')) return false;
+
+  const groupStack: Array<{ hasInnerQuantifier: boolean; hasAlternation: boolean }> = [];
+  let inCharClass = false;
+  let lastWasQuantifier = false;
+
+  for (let i = 0; i < pattern.length; i += 1) {
+    const ch = pattern[i]!;
+    if (ch === '\\') {
+      const next = pattern[i + 1];
+      if (next === undefined) return false;
+      if (!inCharClass && ((next >= '1' && next <= '9') || next === 'k')) {
+        return false;
+      }
+      i += 1;
+      lastWasQuantifier = false;
+      continue;
+    }
+
+    if (inCharClass) {
+      if (ch === ']') {
+        inCharClass = false;
+      }
+      continue;
+    }
+
+    if (ch === '[') {
+      inCharClass = true;
+      lastWasQuantifier = false;
+      continue;
+    }
+
+    if (ch === '(') {
+      if (pattern[i + 1] === '?') {
+        const look = pattern[i + 2];
+        if (look === '=' || look === '!' || look === '<') {
+          return false;
+        }
+      }
+      groupStack.push({ hasInnerQuantifier: false, hasAlternation: false });
+      lastWasQuantifier = false;
+      continue;
+    }
+
+    if (ch === '|') {
+      const top = groupStack[groupStack.length - 1];
+      if (top !== undefined) {
+        top.hasAlternation = true;
+      }
+      lastWasQuantifier = false;
+      continue;
+    }
+
+    if (ch === ')') {
+      const closed = groupStack.pop();
+      if (closed === undefined) return false;
+      const next = pattern[i + 1];
+      const nextIsQuantifier = next === '*' || next === '+' || next === '?' || next === '{';
+      if (nextIsQuantifier && closed.hasInnerQuantifier) {
+        return false;
+      }
+      if ((next === '*' || next === '+' || next === '{') && closed.hasAlternation) {
+        return false;
+      }
+      if (closed.hasInnerQuantifier) {
+        const parent = groupStack[groupStack.length - 1];
+        if (parent !== undefined) {
+          parent.hasInnerQuantifier = true;
+        }
+      }
+      lastWasQuantifier = false;
+      continue;
+    }
+
+    if (ch === '*' || ch === '+' || ch === '?' || ch === '{') {
+      const isGroupPrefixQuestion = ch === '?' && i > 0 && pattern[i - 1] === '(';
+      if (!isGroupPrefixQuestion) {
+        if (lastWasQuantifier && ch !== '?') {
+          return false;
+        }
+        for (const frame of groupStack) {
+          frame.hasInnerQuantifier = true;
+        }
+        lastWasQuantifier = ch !== '?';
+        if (ch === '{') {
+          const closeBrace = pattern.indexOf('}', i + 1);
+          if (closeBrace === -1) return false;
+          const rangeText = pattern.slice(i + 1, closeBrace);
+          if (!/^\d{1,3}(?:,\d{0,3})?$/.test(rangeText)) return false;
+          i = closeBrace;
+        }
+        continue;
+      }
+    }
+
+    lastWasQuantifier = false;
+  }
+
+  if (inCharClass || groupStack.length > 0) return false;
+
+  try {
+    new RegExp(pattern);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function matchesHookPattern(pattern: string, value: string): boolean {
+  return matches(pattern, value);
+}
+
+export function extractMatcherValueText(value: HookMatcherValue | undefined): string {
+  return matcherValueText(value);
+}
+
+export function formatHookInputData(input: Record<string, unknown>): Record<string, unknown> {
+  return toHookInputData(input);
 }
 
 function matches(pattern: string, value: string): boolean {

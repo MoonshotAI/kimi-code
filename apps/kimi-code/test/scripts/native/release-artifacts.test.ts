@@ -17,8 +17,10 @@ const execFileAsync = promisify(execFile);
 const packageScript = resolve(appRoot, 'scripts/native/package.mjs');
 const manifestScript = resolve(appRoot, 'scripts/native/produce-manifest.mjs');
 const artifactsDir = resolve(appRoot, 'dist-native/artifacts');
-const target = 'test-zip-artifact';
-const executableName = process.platform === 'win32' ? 'kimi.exe' : 'kimi';
+const onWindows = process.platform === 'win32';
+const target = onWindows ? 'win32-test-zip-artifact' : 'test-zip-artifact';
+const executableName = onWindows ? 'kimi.exe' : 'kimi';
+const bareBinaryName = onWindows ? `kimi-code-${target}.exe` : `kimi-code-${target}`;
 const fakeBinary = resolve(appRoot, 'dist-native/bin', target, executableName);
 
 function sha256(bytes: Buffer | string): string {
@@ -162,7 +164,7 @@ describe('native release artifacts', () => {
       tag: '@moonshot-ai/kimi-code@0.5.0',
       platforms: {
         [target]: {
-          filename: `kimi-code-${target}`,
+          filename: bareBinaryName,
           checksum: sha256(Buffer.from(binaryContent)),
           compressed: { filename: `kimi-code-${target}.zst`, checksum: sha256(zstBytes) },
         },
@@ -201,6 +203,27 @@ describe('native release artifacts', () => {
       expect(entry.compressed.filename).toBe('kimi-code-win32-x64.zst');
     } finally {
       rmSync(releaseDir, { recursive: true, force: true });
+    }
+  });
+
+  it('merges one manifest per release target and rejects missing or mismatched fragments', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'native-fragments-'));
+    const tag = '@moonshot-ai/kimi-code@1.2.3';
+    const targets = ['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64', 'win32-arm64', 'win32-x64'];
+    const merge = () => execFileAsync(process.execPath, [resolve(appRoot, 'scripts/native/merge-platform-manifests.mjs'), dir, tag]);
+    try {
+      const platforms = Object.fromEntries(targets.map(target => [target, { filename: `kimi-code-${target}` }]));
+      for (const target of targets) {
+        await writeFile(join(dir, `manifest-${target}.json`), JSON.stringify({ tag, version: '1.2.3', platforms: { [target]: platforms[target] } }));
+      }
+      await merge();
+      expect(JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8'))).toEqual({ tag, version: '1.2.3', platforms });
+      await writeFile(join(dir, 'manifest-linux-x64.json'), JSON.stringify({ tag, version: '1.2.2', platforms }));
+      await expect(merge()).rejects.toThrow(/Unexpected native manifest/);
+      rmSync(join(dir, 'manifest-darwin-arm64.json'));
+      await expect(merge()).rejects.toThrow(/ENOENT/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 

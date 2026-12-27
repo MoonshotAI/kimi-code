@@ -3,9 +3,15 @@ import { describe, expect, it } from 'vitest';
 import { TestInstantiationService } from '#/_base/di/test';
 import { IConfigService } from '#/app/config/config';
 import { IFlagService } from '#/app/flag/flag';
-import { BUILTIN_SKILLS, visibleBuiltinSkills } from '#/features/skill/catalog/builtin/builtin';
+import {
+  BUILTIN_SKILLS,
+  CREATE_KIMI_PLUGIN_SKILL,
+  IMPORT_FROM_CC_CODEX_SKILL,
+  visibleBuiltinSkills,
+} from '#/features/skill/catalog/builtin/builtin';
 import { BuiltinSkillSource } from '#/features/skill/catalog/builtinSkillSource';
 import { BUILTIN_PRODUCT_SKILLS_SECTION } from '#/features/skill/catalog/configSection';
+import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
 
 import { stubFlag } from '../../../app/flag/stubs';
 import { StubConfigService } from '../../../stubs';
@@ -108,5 +114,62 @@ describe('BuiltinSkillSource product-skill switch', () => {
 
     const names = (await loading).skills.map((s) => s.name);
     expect(names).toEqual(NEUTRAL_SKILLS);
+  });
+});
+
+describe('import-from-cc-codex prompt rendering', () => {
+  it('keeps placeholder examples literal and leaves arguments to the trailer', () => {
+    const catalog = new InMemorySkillCatalog();
+    const render = (args: string): string =>
+      catalog.renderSkillPrompt(IMPORT_FROM_CC_CODEX_SKILL, args, { sessionId: 'session-1' });
+
+    expect(render('')).toBe(IMPORT_FROM_CC_CODEX_SKILL.content);
+    expect(render('skills only')).toBe(
+      `${IMPORT_FROM_CC_CODEX_SKILL.content}\n\nARGUMENTS: skills only`,
+    );
+    expect(IMPORT_FROM_CC_CODEX_SKILL.content).toContain('KIMI_SKILL_DIR');
+    expect(IMPORT_FROM_CC_CODEX_SKILL.content).toContain('KIMI_SESSION_ID');
+  });
+});
+
+describe('create-kimi-plugin prompt rendering', () => {
+  it('renders kimi-code-plugin manifest id, display name, and topic conventions without altering literal examples', () => {
+    const catalog = new InMemorySkillCatalog();
+    const render = (args: string): string =>
+      catalog.renderSkillPrompt(CREATE_KIMI_PLUGIN_SKILL, args, { sessionId: 'session-1' });
+
+    expect(render('')).toBe(CREATE_KIMI_PLUGIN_SKILL.content);
+    expect(render('sprint-board')).toBe(
+      `${CREATE_KIMI_PLUGIN_SKILL.content}\n\nARGUMENTS: sprint-board`,
+    );
+    expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('"id": "kimi-code-team-board"');
+    expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('"name": "Team Board"');
+    expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('kimi-code-<slug>');
+    expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('kimi-code-plugin');
+    expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('kimi-code-plugin-ui');
+    expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('<plugin-id>@<major>.<minor>.<patch>');
+    expect(CREATE_KIMI_PLUGIN_SKILL.content).not.toContain('kc-plugin-');
+  });
+});
+
+describe('create-kimi-plugin execution model guidance', () => {
+  it('documents the 3-tier background and local Node.js execution model and forbids manual 127.0.0.1 HTTP workarounds', () => {
+    const catalog = new InMemorySkillCatalog();
+    const rendered = catalog.renderSkillPrompt(CREATE_KIMI_PLUGIN_SKILL, '', {
+      sessionId: 'session-plugin',
+    });
+
+    expect(rendered).toBe(CREATE_KIMI_PLUGIN_SKILL.content);
+    expect(rendered).toContain('Background & Local Node.js Execution Model (3 Tiers)');
+    expect(rendered).toContain('tools:register');
+    expect(rendered).toContain('hooks:register');
+    expect(rendered).toContain('commands:register');
+    expect(rendered).toContain('mentions:register');
+    expect(rendered).toContain('KIMI_BUNDLED_NODE_PATH');
+    expect(rendered).toContain('KIMI_PLUGIN_DATA_DIR');
+    expect(rendered).toContain('ctx.mcp.callTool');
+    expect(rendered).toContain('"hooks"');
+    expect(rendered).toContain('trustLevel: "local-process"');
+    expect(rendered).toContain('127.0.0.1:<port>');
   });
 });

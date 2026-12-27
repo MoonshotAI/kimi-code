@@ -1,0 +1,29 @@
+{
+  "writer": "@moonshot-ai/kimi-code@2.10.2",
+  "integrity": "sha512-OWtJT5dMPNSmQCFxNQhnKPExOuODQ+onWb1o8WVbELK8rNCh/RhIotyr3EiFTVc065seulUAlpCoXqxviQ6PpA==",
+  "sessionId": "session_4e2048d2-0ce1-4f24-b626-45b2397fd48f",
+  "recipe": "interactive-tools",
+  "files": {
+    "projects.json": "b1d2f5aff9dfb7e9f552d4d0546f1fdbf8f18042274a13eebc641f235a6a113f",
+    "session_index.jsonl": "76b083f53c8284ec4d49e8c4f202d7d74f5a823c0e91100c390d353bc8bc1f7e",
+    "sessions/wd_old-workspace_d6398f54fd9a/session_4e2048d2-0ce1-4f24-b626-45b2397fd48f/agents/agent-0/wire.jsonl": "f878af00b46ec82e10811e5c3c910976bfe595e4b5c86870393c0da38d725012",
+    "sessions/wd_old-workspace_d6398f54fd9a/session_4e2048d2-0ce1-4f24-b626-45b2397fd48f/agents/main/file-history/185ba0a4c477e6a8ee7ab4c05341fb5af5cd79083e6df49e4d0c187dd3714863@v2": "7e2b5697ac8ce66665735b9f3c821ea7d07d4d9622635551c6de16e8b1ccacff",
+    "sessions/wd_old-workspace_d6398f54fd9a/session_4e2048d2-0ce1-4f24-b626-45b2397fd48f/agents/main/file-history/e39538e7f27a7bf579cd9b85a103c0f0b86b60b788534295538d0301a9c5dce6@v2": "7f02653d32e4e97003664066bc44874d6498ada537dc1049fa9572d6ec6e9ba6",
+    "sessions/wd_old-workspace_d6398f54fd9a/session_4e2048d2-0ce1-4f24-b626-45b2397fd48f/agents/main/plan/longshot-donna-troy-red-star/v1.md": "7e2b5697ac8ce66665735b9f3c821ea7d07d4d9622635551c6de16e8b1ccacff",
+    "sessions/wd_old-workspace_d6398f54fd9a/session_4e2048d2-0ce1-4f24-b626-45b2397fd48f/agents/main/plans/longshot-donna-troy-red-star.md": "7e2b5697ac8ce66665735b9f3c821ea7d07d4d9622635551c6de16e8b1ccacff",
+    "sessions/wd_old-workspace_d6398f54fd9a/session_4e2048d2-0ce1-4f24-b626-45b2397fd48f/agents/main/tasks/agent-93dv3og5/output.log": "d53517ed84e0a60dba1cea4d7d94b09b55887b7845c8b6ac9362614c29022170",
+    "sessions/wd_old-workspace_d6398f54fd9a/session_4e2048d2-0ce1-4f24-b626-45b2397fd48f/agents/main/tasks/askuserquestion-9v6ll4q6/output.log": "ce058c5cc72cfd95f1dfd79668e5891d54f8b3207607e59f6bb78b5ffbe38d6a",
+    "sessions/wd_old-workspace_d6398f54fd9a/session_4e2048d2-0ce1-4f24-b626-45b2397fd48f/agents/main/tasks/bash-gwfdxrn4/output.log": "351e3583dbf61cbce38bc9d4f74f95f5c29841ca46029629fb76b4fe9d6ce89f",
+    "sessions/wd_old-workspace_d6398f54fd9a/session_4e2048d2-0ce1-4f24-b626-45b2397fd48f/agents/main/tasks/bash-o567ajwb/output.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "sessions/wd_old-workspace_d6398f54fd9a/session_4e2048d2-0ce1-4f24-b626-45b2397fd48f/agents/main/tasks/bash-qr41d2o0/output.log": "a5b32bb49b76605d353e4a8854e4162d0fb537916aa270434a6839b49ef0ba67",
+    "sessions/wd_old-workspace_d6398f54fd9a/session_4e2048d2-0ce1-4f24-b626-45b2397fd48f/agents/main/tasks/bash-y2j368dc/output.log": "4a59e898499626f45a2ab76e620f70311c5adcc85a0336c6afd3970635f9955f",
+    "sessions/wd_old-workspace_d6398f54fd9a/session_4e2048d2-0ce1-4f24-b626-45b2397fd48f/agents/main/wire.jsonl": "514da5de7b09034f281ad5a93eb00e65bf97fde6e5c13eb077d587eaccf38fab",
+    "sessions/wd_old-workspace_d6398f54fd9a/session_4e2048d2-0ce1-4f24-b626-45b2397fd48f/media/f_51dc7807850db7f9256be43df5477d5474866ed4b943a06cd69135f6bb0ee9a3.png": "882d47f587686ffb0fc798b2146841a54d97a04c40ca7b61436352e1f229dceb",
+    "sessions/wd_old-workspace_d6398f54fd9a/session_4e2048d2-0ce1-4f24-b626-45b2397fd48f/media/meta/f_51dc7807850db7f9256be43df5477d5474866ed4b943a06cd69135f6bb0ee9a3.json": "437cd2c321788081d1885f4bb9d904d1c4550e9c31d677a78abce9c4408587c9",
+    "sessions/wd_old-workspace_d6398f54fd9a/session_4e2048d2-0ce1-4f24-b626-45b2397fd48f/notify/state.json": "5acf3ff77b4420677b5923071f303facaba7a9273a346284a667a275df325146",
+    "sessions/wd_old-workspace_d6398f54fd9a/session_4e2048d2-0ce1-4f24-b626-45b2397fd48f/state.json": "cd19197df88033c898b88859ff5aa7088317f1a0e90138307d855cd4486b34dc",
+    "expected/first-sent.json": "44881e504af3375f7f3a33e815716cab72b3deaaf345120ea88c2ce4fdc71587",
+    "expected/last-sent.json": "44881e504af3375f7f3a33e815716cab72b3deaaf345120ea88c2ce4fdc71587",
+    "expected/turns.json": "b57325cdc603c9d7c03f81f91f41ac077f14bb6cc45854588672ae6a8436fb49"
+  }
+}

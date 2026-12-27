@@ -8,17 +8,16 @@ import type {
   UsageStatus,
 } from '@moonshot-ai/klient';
 
-/**
- * ACP-owned built-in slash commands. Advertised in
- * `available_commands_update` and executed locally by the host (see
- * {@link runBuiltinSlashCommand}) — they never reach the model as prompt
- * text.
- */
 export const ACP_BUILTIN_SLASH_COMMANDS = [
   {
     name: 'compact',
     description: 'Compact the conversation context',
     input: { hint: '<optional custom summarization instructions>' },
+  },
+  {
+    name: 'undo',
+    description: 'Take back your last message and everything after it (files are not changed)',
+    input: { hint: '<optional number of messages>' },
   },
   {
     name: 'status',
@@ -52,11 +51,6 @@ export function isAcpBuiltinSlashCommand(name: string): name is AcpBuiltinSlashC
   return ACP_BUILTIN_SLASH_COMMAND_NAMES.has(name);
 }
 
-/**
- * Everything a builtin command needs from the session: live klient handles
- * plus the ACP-side session snapshot (model / thinking / mode are seeded and
- * maintained by `AcpSession`, not re-queried here).
- */
 export interface BuiltinCommandDeps {
   readonly klient: Klient;
   readonly session: SessionHandle;
@@ -65,21 +59,16 @@ export interface BuiltinCommandDeps {
   readonly modelId: string;
   readonly thinkingEnabled: boolean;
   readonly modeId: string;
-  /** Current merged palette (builtins + engine skills + host commands). */
   readonly availableCommands: readonly AvailableCommand[];
+  readonly args: string;
+  readonly takeBack: (count: number) => Promise<TakenBack>;
 }
 
-/**
- * Execute an ACP builtin slash command and return the text to send back to
- * the client as one `agent_message_chunk`. No LLM turn is launched — the
- * text is rendered from live engine/klient state. `args` is the raw text
- * after the command name (only `/compact` consumes it, as the optional
- * summarization instruction).
- */
+export type TakenBack = { readonly first: string } | { readonly enough: number | undefined };
+
 export async function runBuiltinSlashCommand(
-  name: AcpBuiltinSlashCommandName,
+  name: Exclude<AcpBuiltinSlashCommandName, 'compact'>,
   deps: BuiltinCommandDeps,
-  args = '',
 ): Promise<string> {
   switch (name) {
     case 'help':
@@ -93,23 +82,35 @@ export async function runBuiltinSlashCommand(
         (await deps.klient.global.kosong.listModels()).find((item) => item.model === deps.modelId)
           ?.max_context_size,
       );
+    case 'undo':
+      return undoText(deps);
     case 'tasks':
       return tasksText(await deps.agent.getTasks({ activeOnly: true }));
     case 'mcp':
       return mcpText(await deps.agent.getMcpServers());
-    case 'compact': {
-      // `begin` is fire-and-forget: the compaction runs as a background LLM
-      // task on the engine side, so confirm the trigger instead of awaiting
-      // the result. Engine refusals (empty history, active turn) throw and
-      // are surfaced by the caller as `/compact failed: …`.
-      const started = await deps.agent.compact({
-        instruction: args === '' ? undefined : args,
-      });
-      return started
-        ? 'Context compaction started — it runs in the background and the compacted context applies once it finishes.'
-        : 'A context compaction is already running.';
-    }
   }
+}
+
+const QUOTE_LENGTH = 60;
+
+function quoted(text: string): string {
+  const [...characters] = text.replaceAll(/\s+/g, ' ').trim();
+  return characters.length > QUOTE_LENGTH ? `"${characters.slice(0, QUOTE_LENGTH).join('')}…"` : `"${characters.join('')}"`;
+}
+
+async function undoText({ args, takeBack }: BuiltinCommandDeps): Promise<string> {
+  const count = args === '' ? 1 : /^[1-9]\d{0,5}$/.test(args) ? Number(args) : undefined;
+  if (count === undefined) return 'Usage: /undo [number of messages], for example /undo 2.';
+  const result = await takeBack(count);
+  if (!('first' in result)) {
+    const next = result.enough === undefined ? 'No earlier message has reached Kimi.' : `Send /undo ${result.enough} to take back the last message that did.`;
+    return `${count === 1 ? 'Your last message was' : `Your last ${count} messages were`} blocked before ${count === 1 ? 'it' : 'they'} reached Kimi, so there was nothing to take back. ${next}`;
+  }
+  const quote = result.first.trim() === '' ? '' : quoted(result.first);
+  const taken = count === 1
+    ? `your ${quote === '' ? 'last message' : `message ${quote}`} and everything after it`
+    : `your last ${count} messages${quote === '' ? '' : `, starting with ${quote},`} and everything after them`;
+  return `Took back ${taken}. Kimi no longer sees that part, even if it is still shown here. Files, goals, scheduled tasks and running commands are unchanged.`;
 }
 
 function helpText(commands: readonly AvailableCommand[]): string {
@@ -147,8 +148,15 @@ function usageText(
   if (total === undefined) {
     lines.push('Session total: no LLM calls yet');
   } else {
-    const input = total.inputOther + total.inputCacheRead + total.inputCacheCreation;
-    lines.push(`Session total: ${input} input, ${total.output} output`);
+    const input =
+      total.inputCacheRead === undefined
+        ? undefined
+        : total.inputOther + total.inputCacheRead + total.inputCacheCreation;
+    lines.push(
+      input === undefined
+        ? `Session total: input unknown, ${total.output} output`
+        : `Session total: ${input} input, ${total.output} output`,
+    );
   }
   return lines.join('\n');
 }

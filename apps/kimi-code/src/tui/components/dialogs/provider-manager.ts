@@ -1,54 +1,43 @@
-/**
- * ProviderManagerComponent — pure-view CRUD UI for the `/provider` command.
- *
- * Single-column layout showing one row per "platform / source":
- *   - each Open Platform login (1 source = 1 provider)
- *   - each Custom Registry connection grouping by `{url, apiKey}`
- *     (1 source = N providers from the same api.json fetch)
- *   - any other configured provider (1 source = 1 provider)
- *   - a synthetic final `[ Add New Platform ]` action row
- * Kimi Code OAuth (`DEFAULT_OAUTH_PROVIDER_NAME`) is intentionally hidden
- * — that account is managed through `/login` / `/logout`, not here.
- *
- * Keyboard:
- *   - ↑ / ↓             move highlight
- *   - ← / → · PgUp/PgDn page
- *   - Enter             on `[ Add New Platform ]` → `onAdd()`
- *   - D                 delete with inline `[y/N]` confirmation
- *                         on a source row → `onDeleteSource(providerIds)`
- *                         on `[ Add New Platform ]` → ignored
- *   - Esc               `onClose()` (outside confirm)
- *
- * The `[y/N]` confirmation is a transient substate handled in-component:
- * while armed, only `y` / `Y` / `n` / `N` / `Esc` are honored and the
- * prompt replaces the footer hint.
- *
- * The component is pure-view: every CRUD side effect is dispatched back
- * through callbacks. The host (`KimiTui`) is responsible for performing
- * the harness / config mutations and then pushing a fresh snapshot via
- * `setOptions`.
- */
-
 import type { ProviderConfig } from '@moonshot-ai/kimi-code-sdk';
 import {
   getOpenPlatformById,
   isOpenPlatformId,
-  type CustomRegistrySource,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/open-platform';
 import {
-  Container,
   Key,
   matchesKey,
   truncateToWidth,
   visibleWidth,
-  type Focusable,
+  type TuiMouseEvent,
+  type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
+import { Box, Span, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 
 import { DEFAULT_OAUTH_PROVIDER_NAME } from '#/constant/app';
 import { CURRENT_MARK, SELECT_POINTER } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
+import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 import { printableChar } from '#/tui/utils/printable-key';
 import { pageView, type PageView } from '#/tui/utils/paging';
+
+import {
+  blankRow,
+  choiceLine,
+  ElementDialog,
+  indented,
+  listView,
+  multiLine,
+  ONE_ROW,
+  PointerPressTracker,
+  revealRow,
+  RULED_FRAME_STYLE,
+  showChoice,
+  showText,
+  singleLine,
+} from './dialog-elements';
+import { scrollingFrame } from './form-elements';
+import { HintRow, KeyHints } from './key-hints';
+import { providerDisplayName } from './model-selector';
 
 interface ConfirmState {
   readonly label: string;
@@ -56,31 +45,22 @@ interface ConfirmState {
 }
 
 export interface ProviderManagerOptions {
-  /** All currently configured providers (`config.providers`). */
   readonly providers: Record<string, ProviderConfig>;
-  /** Provider id of the currently active model. */
   readonly activeProviderId?: string;
   readonly onAdd: () => void;
-  /** Delete all providers under a source (Open Platform / custom-registry
-   *  fetch / standalone). Passed the full provider-id list so the host
-   *  doesn't have to re-derive the source grouping. */
   readonly onDeleteSource: (providerIds: readonly string[]) => void;
   readonly onClose: () => void;
 }
 
-/** Real (non-synthetic) source row. */
 interface SourceRow {
   readonly kind: 'source';
   readonly id: string;
   readonly label: string;
   readonly providerIds: readonly string[];
-  /** True when one of `providerIds` is the active provider. */
   readonly hasActive: boolean;
-  /** Optional base URL extracted from the provider config. */
   readonly baseUrl?: string;
 }
 
-/** Synthetic `[ Add New Platform ]` action row pinned to the bottom. */
 interface AddRow {
   readonly kind: 'add';
   readonly id: '__add__';
@@ -92,55 +72,11 @@ type Row = SourceRow | AddRow;
 const ADD_ROW_LABEL = '[ Add New Platform ]';
 const PAGE_SIZE = 8;
 const HEADER_HINT = '↑↓ navigate · D delete · Esc cancel';
+const NO_PROVIDERS = 'No providers configured.';
 
-// Narrows a `ProviderConfig` blob to a `CustomRegistrySource` payload.
-// Mirrors `readCustomRegistrySource` in `kimi-tui.ts`. We can't import
-// that helper because it lives in the host and would create a cyclic
-// dependency on the component's container; duplicating ~15 lines is cheap.
-function readCustomRegistrySource(provider: unknown): CustomRegistrySource | undefined {
-  if (typeof provider !== 'object' || provider === null) return undefined;
-  const source = (provider as { readonly source?: unknown }).source;
-  if (typeof source !== 'object' || source === null) return undefined;
-  const candidate = source as {
-    readonly kind?: unknown;
-    readonly url?: unknown;
-    readonly apiKey?: unknown;
-  };
-  if (candidate.kind !== 'apiJson') return undefined;
-  if (typeof candidate.url !== 'string' || candidate.url.length === 0) return undefined;
-  if (typeof candidate.apiKey !== 'string') return undefined;
-  return { kind: 'apiJson', url: candidate.url, apiKey: candidate.apiKey };
-}
-
-/**
- * Pretty-print a URL for the source-row label. Strips the scheme and
- * truncates obvious api.json suffixes so the row stays narrow. Falls
- * back to the raw URL if parsing fails.
- */
-function sourceUrlLabel(url: string): string {
-  try {
-    const parsed = new URL(url);
-    return parsed.host + parsed.pathname.replace(/\/+$/, '');
-  } catch {
-    return url;
-  }
-}
-
-/**
- * Group providers into source rows + append the synthetic add-row.
- * The grouping rules:
- *   - `DEFAULT_OAUTH_PROVIDER_NAME` → skipped (managed via /logout).
- *   - Open Platform id (`isOpenPlatformId(id)`) → 1 source per provider,
- *     label = `OpenPlatformDefinition.name`.
- *   - `cfg.source.kind === 'apiJson'` → one source per `{url, apiKey}`
- *     pair, label = hostname + pathname.
- *   - Anything else → 1 source per provider, label = provider id.
- */
 function buildRows(opts: ProviderManagerOptions): readonly Row[] {
   const sources: SourceRow[] = [];
 
-  // Map from `${url}${apiKey}` → index into `sources`, so we can
-  // append further providers into the same group.
   const customRegistryIndex = new Map<string, number>();
 
   for (const [id, cfg] of Object.entries(opts.providers)) {
@@ -165,10 +101,9 @@ function buildRows(opts: ProviderManagerOptions): readonly Row[] {
         ? cfg.baseUrl
         : undefined;
 
-    const customSource = readCustomRegistrySource(cfg);
-    if (customSource !== undefined) {
-      const key = `${customSource.url}${customSource.apiKey}`;
-      const existingIdx = customRegistryIndex.get(key);
+    const registryId = cfg.registry;
+    if (registryId !== undefined && registryId.length > 0) {
+      const existingIdx = customRegistryIndex.get(registryId);
       if (existingIdx !== undefined) {
         const existing = sources[existingIdx];
         if (existing !== undefined && existing.kind === 'source') {
@@ -183,11 +118,11 @@ function buildRows(opts: ProviderManagerOptions): readonly Row[] {
         }
         continue;
       }
-      customRegistryIndex.set(key, sources.length);
+      customRegistryIndex.set(registryId, sources.length);
       sources.push({
         kind: 'source',
-        id: `custom:${key}`,
-        label: sourceUrlLabel(customSource.url),
+        id: `custom:${registryId}`,
+        label: registryId,
         providerIds: [id],
         hasActive: isActive,
         baseUrl,
@@ -198,7 +133,7 @@ function buildRows(opts: ProviderManagerOptions): readonly Row[] {
     sources.push({
       kind: 'source',
       id: `provider:${id}`,
-      label: id,
+      label: providerDisplayName(id, opts.providers),
       providerIds: [id],
       hasActive: isActive,
       baseUrl,
@@ -208,12 +143,30 @@ function buildRows(opts: ProviderManagerOptions): readonly Row[] {
   return [...sources, { kind: 'add', id: '__add__', label: ADD_ROW_LABEL }];
 }
 
-export class ProviderManagerComponent extends Container implements Focusable {
-  focused = false;
+interface RowElements {
+  readonly row: Row;
+  readonly element: Box;
+  readonly pointer: Span;
+  readonly label: Span;
+  index: number;
+}
+
+interface ManagerElements {
+  readonly root: Box;
+  readonly rows: Box;
+  readonly confirmRow: Box;
+  readonly confirm: TextBlock;
+  readonly pageNote: HintRow;
+  shown: RowElements[];
+}
+
+export class ProviderManagerComponent extends ElementDialog<ManagerElements> {
   private opts: ProviderManagerOptions;
   private rows: readonly Row[];
   private selectedIndex: number;
   private confirm: ConfirmState | undefined;
+  private readonly shownAt = Date.now();
+  private readonly press = new PointerPressTracker();
 
   constructor(opts: ProviderManagerOptions) {
     super();
@@ -228,12 +181,6 @@ export class ProviderManagerComponent extends Container implements Focusable {
     this.confirm = undefined;
   }
 
-  /**
-   * Replace the props the component renders against. Existing selection
-   * is preserved when possible (by id or first provider id) so deletions
-   * don't visually jump. Any in-flight `[y/N]` substate is cleared because
-   * the underlying target may have changed.
-   */
   setOptions(next: ProviderManagerOptions): void {
     const previousSelected = this.rows[this.selectedIndex];
     const previousSelectedId = previousSelected?.id;
@@ -258,14 +205,19 @@ export class ProviderManagerComponent extends Container implements Focusable {
     }
     this.selectedIndex = newIdx;
     this.invalidate();
+    this.updateElements();
   }
 
-  /** Rows after applying the active fuzzy filter; the add-row is always kept. */
   private page(): PageView {
     return pageView(this.rows.length, this.selectedIndex, PAGE_SIZE);
   }
 
-  handleInput(data: string): void {
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (this.elements?.root.isConnected !== true) return undefined;
+    return this.focused ? undefined : focusOnUnfocusedMouse(event);
+  }
+
+  protected applyInput(data: string): void {
     if (this.confirm !== undefined) {
       this.handleConfirmInput(data);
       return;
@@ -312,7 +264,6 @@ export class ProviderManagerComponent extends Container implements Focusable {
       return;
     }
 
-    // Delete the highlighted provider with the D key.
     const ch = printableChar(data);
     if (ch === 'd' || ch === 'D') {
       this.armDeleteConfirm();
@@ -349,15 +300,11 @@ export class ProviderManagerComponent extends Container implements Focusable {
       this.opts.onDeleteSource(confirm.providerIds);
       return;
     }
-    // Any other key while in the confirm substate is ignored.
   }
 
-  override render(width: number): string[] {
+  render(width: number): string[] {
     const lines: string[] = [];
 
-    // Header shape mirrors the model dialog (see model-selector.ts): a single
-    // top border, the title, the keymap hint, then a blank line. No inner
-    // border under the title.
     const border = currentTheme.fg('primary', '─'.repeat(width));
     lines.push(border);
     lines.push(currentTheme.boldFg('primary', ' Providers'));
@@ -366,7 +313,7 @@ export class ProviderManagerComponent extends Container implements Focusable {
 
     const rows = this.rows;
     if (rows.length === 0) {
-      lines.push(currentTheme.fg('textMuted', '  No providers configured.'));
+      lines.push(currentTheme.fg('textMuted', `  ${NO_PROVIDERS}`));
     } else {
       const view = this.page();
       for (let i = view.start; i < view.end; i++) {
@@ -383,14 +330,9 @@ export class ProviderManagerComponent extends Container implements Focusable {
     if (this.confirm !== undefined) {
       lines.push(this.renderConfirmLine(width));
     } else {
-      const view = this.page();
-      if (view.pageCount > 1) {
-        lines.push(
-          currentTheme.fg(
-            'textMuted',
-            ` Page ${String(view.page + 1)}/${String(view.pageCount)}`,
-          ),
-        );
+      const pageNote = this.pageNote();
+      if (pageNote !== undefined) {
+        lines.push(currentTheme.fg('textMuted', ` ${pageNote}`));
       }
     }
 
@@ -399,11 +341,103 @@ export class ProviderManagerComponent extends Container implements Focusable {
   }
 
   private renderConfirmLine(width: number): string {
-    const confirm = this.confirm;
-    const prompt = confirm?.label ?? '';
-    const styled = currentTheme.boldFg('warning', `  ${prompt} [y/N]`);
+    const styled = currentTheme.boldFg('warning', `  ${this.confirmText()}`);
     return truncateToWidth(styled, width, '…');
   }
+
+  private confirmText(): string {
+    return `${this.confirm?.label ?? ''} [y/N]`;
+  }
+
+  private pageNote(): string | undefined {
+    const view = this.page();
+    return view.pageCount > 1 ? `Page ${String(view.page + 1)}/${String(view.pageCount)}` : undefined;
+  }
+
+  protected createElements(): ManagerElements {
+    const confirm = multiLine('', { color: themeColor('warning'), bold: true });
+    const pageNote = new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }, { paddingLeft: 1 });
+    const elements: ManagerElements = {
+      root: scrollingFrame(RULED_FRAME_STYLE),
+      rows: listView(),
+      confirmRow: indented(2, confirm),
+      confirm,
+      pageNote,
+      shown: [],
+    };
+    this.press.watch(elements.root);
+    elements.root.append(
+      indented(1, singleLine('Providers', { color: themeColor('primary'), bold: true })),
+      new KeyHints('textMuted', { paddingLeft: 1 }, HEADER_HINT).element,
+      blankRow(),
+      elements.rows,
+      blankRow(),
+      elements.confirmRow,
+      elements.pageNote.element,
+    );
+    return elements;
+  }
+
+  protected syncElements(elements: ManagerElements): void {
+    const view = this.page();
+    const shown = this.rows.slice(view.start, view.end);
+    if (elements.shown.length !== shown.length || elements.shown.some((row, offset) => row.row !== shown[offset])) {
+      elements.shown = shown.map((item) => {
+        const created = rowElements(item);
+        this.press.bind(created.element, {
+          active: () => this.focused && this.confirm === undefined,
+          shownAt: this.shownAt,
+          select: () => {
+            if (this.selectedIndex !== created.index) {
+              this.selectedIndex = created.index;
+              this.updateElements();
+            }
+          },
+          activate: () => {
+            if (this.rows[created.index]?.kind === 'add') this.opts.onAdd();
+            this.updateElements();
+          },
+        });
+        return created;
+      });
+      elements.rows.replaceChildren(
+        ...(shown.length === 0
+          ? [indented(2, singleLine(NO_PROVIDERS, { color: themeColor('textMuted') }))]
+          : elements.shown.map((row) => row.element)),
+      );
+    }
+    elements.shown.forEach((item, offset) => {
+      item.index = view.start + offset;
+      showChoice(
+        item.pointer,
+        item.label,
+        item.index === this.selectedIndex,
+        item.row.kind === 'add' ? 'primary' : 'text',
+      );
+    });
+    revealRow(elements.shown[this.selectedIndex - view.start]?.element);
+    elements.confirmRow.hidden = this.confirm === undefined;
+    showText(elements.confirm, this.confirm === undefined ? '' : this.confirmText());
+    const pageNote = this.pageNote();
+    elements.pageNote.element.hidden = this.confirm !== undefined || pageNote === undefined;
+    elements.pageNote.text = pageNote ?? '';
+  }
+}
+
+function rowElements(row: Row): RowElements {
+  const { line: labelCell, pointer, label } = choiceLine(row.label);
+  const head = new Box();
+  head.style.flexDirection = 'row';
+  head.append(labelCell);
+  if (row.kind === 'source' && row.hasActive) {
+    head.append(singleLine(` ${CURRENT_MARK}`, { color: themeColor('success'), flexShrink: 0, userSelect: 'none' }));
+  }
+  const element = new Box();
+  element.append(head);
+  if (row.kind === 'source' && row.baseUrl !== undefined && row.baseUrl.length > 0) {
+    element.append(indented(6, singleLine(row.baseUrl, { color: themeColor('textMuted') })));
+  }
+  return { row, element, pointer, label, index: 0 };
 }
 
 
@@ -415,9 +449,6 @@ function renderRow(
   const pointer = isSelected ? SELECT_POINTER : ' ';
   const pointerStyle = (text: string) =>
     isSelected ? currentTheme.fg('primary', text) : currentTheme.fg('textDim', text);
-  // The synthetic "Add New Platform" row is an action/CTA: keep it in the brand
-  // color so it never reads as disabled, and bold it when selected (matching
-  // the other rows' selected treatment).
   const labelStyle = (text: string) =>
     isSelected
       ? currentTheme.boldFg('primary', text)
@@ -425,12 +456,9 @@ function renderRow(
         ? currentTheme.fg('primary', text)
         : currentTheme.fg('text', text);
 
-  // The active provider is flagged with a trailing "← current" (success),
-  // matching the model selector's current-item marker — see .agents/skills/write-tui/DESIGN.md.
   const isActive = row.kind === 'source' && row.hasActive;
   const marker = isActive ? ` ${CURRENT_MARK}` : '';
 
-  // Reserve 2 leading spaces + 2 for the pointer + room for the marker.
   const labelWidth = Math.max(0, width - 4 - visibleWidth(marker));
   const labelText = truncateToWidth(row.label, labelWidth, '…');
   let line = `  ${pointerStyle(`${pointer} `)}${labelStyle(labelText)}`;

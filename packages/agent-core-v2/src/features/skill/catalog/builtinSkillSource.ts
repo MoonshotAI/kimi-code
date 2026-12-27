@@ -1,10 +1,8 @@
 import { Emitter, type Event } from '#/_base/event';
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import { Disposable } from '#/_base/di/lifecycle';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IConfigService } from '#/app/config/config';
-import { IFlagService } from '#/app/flag/flag';
+import { EXPERIMENTAL_SECTION, IFlagService } from '#/app/flag/flag';
 
 import { visibleBuiltinSkills } from './builtin/builtin';
 import {
@@ -40,9 +38,18 @@ export class BuiltinSkillSource extends Disposable implements IBuiltinSkillSourc
     super();
     this._register(
       this.config.onDidSectionChange((event) => {
-        if (event.domain === BUILTIN_PRODUCT_SKILLS_SECTION) this.onDidChangeEmitter.fire();
+        if (event.domain === BUILTIN_PRODUCT_SKILLS_SECTION || event.domain === EXPERIMENTAL_SECTION) {
+          this.onDidChangeEmitter.fire();
+        }
       }),
     );
+    if (typeof this.flags.onDidChangeFlags === 'function') {
+      this._register(
+        this.flags.onDidChangeFlags(() => {
+          this.onDidChangeEmitter.fire();
+        }),
+      );
+    }
   }
 
   async load(): Promise<SkillContribution> {
@@ -52,11 +59,3 @@ export class BuiltinSkillSource extends Disposable implements IBuiltinSkillSourc
     };
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IBuiltinSkillSource,
-  BuiltinSkillSource,
-  ScopeActivation.OnScopeCreated,
-  'skillCatalog',
-);

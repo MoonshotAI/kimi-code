@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { Jimp } from 'jimp';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,16 +11,15 @@ import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import { SessionMediaStoreService } from '#/agent/media/sessionMediaStoreService';
-import { mcpResultToExecutableOutput } from '#/agent/mcp/output';
+import { mcpResultToToolResultData } from '#/features/mcp/agent/output';
 import { detectFileType } from '#/agent/media/file-type';
 import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender';
-import { lowerMessage as lowerOpenAI } from '#human/llm/requester/bases/openai/lower';
-import { lowerMessage as lowerAnthropic } from '#human/llm/requester/bases/anthropic/lower';
-import { providerImagePolicy } from '#human/llm/media/image-formats';
-import type { ToolMessage } from '#human/llm/message';
-import { degradeOlderMediaParts } from '#/agent/contextProjector/mediaProjection';
-import { parseDaemonFileUrl } from '#/agent/media/mediaRef';
-import type { Message } from '#/llm-adapter/contract/message';
+import { lowerMessage as lowerOpenAI } from '@moonshot-ai/core/llm/builtin/protocol/openai/lower';
+import { lowerMessage as lowerAnthropic } from '@moonshot-ai/core/llm/builtin/protocol/anthropic/lower';
+import { BASELINE_IMAGE_MIMES } from '@moonshot-ai/core/llm/protocol/kit/media';
+import type { Message, ToolMessage } from '@moonshot-ai/core/llm/message';
+import { degradeLeadingMediaParts } from '@moonshot-ai/core/llm/builtin/policy/media-degrade';
+import { buildDaemonFileUrl, parseDaemonFileUrl } from '#/agent/media/mediaRef';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
@@ -29,7 +29,7 @@ import { ISessionContext, makeSessionContext } from '#/session/sessionContext/se
 
 const BYTES = Buffer.from('media bytes');
 
-function modelText(result: Awaited<ReturnType<typeof mcpResultToExecutableOutput>>): string {
+function modelText(result: Awaited<ReturnType<typeof mcpResultToToolResultData>>): string {
   return renderToolResultForModel(result).map((part) => part.type === 'text' ? part.text : '').join('\n');
 }
 
@@ -92,13 +92,13 @@ describe('SessionMediaStoreService', () => {
   it('materializes at the storage-backed canonical path', async () => {
     const target = await store.materialize(input());
     expect(target).toBe(pathFor('f_1', '.mp4'));
-    expect(target).toBe(join(sessionDir, 'media', 'f_1.mp4'));
+    expect(target).toBe(slashPathOf(join(sessionDir, 'media', 'f_1.mp4')));
     expect(await readFile(target!)).toEqual(BYTES);
   });
 
   it('preserves an embedded MCP PDF as bytes at the advertised session path', async () => {
     const bytes = Buffer.from('%PDF-1.4\nexample attachment\n%%EOF');
-    const output = await mcpResultToExecutableOutput({
+    const output = await mcpResultToToolResultData({
       isError: false,
       content: [{ type: 'resource', resource: {
         uri: 'example://report', mimeType: 'application/pdf', blob: bytes.toString('base64'),
@@ -107,7 +107,7 @@ describe('SessionMediaStoreService', () => {
     const path = /Original attachment saved at: ("[^\n]+")/.exec(modelText(output))?.[1];
     expect(path).toBeDefined();
     const savedPath = JSON.parse(path!) as string;
-    expect(savedPath.startsWith(join(sessionDir, 'media') + '/')).toBe(true);
+    expect(savedPath.startsWith(slashPathOf(join(sessionDir, 'media')) + '/')).toBe(true);
     expect(savedPath.endsWith('.pdf')).toBe(true);
     expect(await readFile(savedPath)).toEqual(bytes);
   });
@@ -116,7 +116,7 @@ describe('SessionMediaStoreService', () => {
     const bytes = mimeType === 'image/tiff'
       ? Buffer.from([0x49, 0x49, 0x2a, 0, 8, 0, 0, 0])
       : Buffer.alloc(10 * 1024 * 1024 + 1, 0x63);
-    const output = await mcpResultToExecutableOutput({
+    const output = await mcpResultToToolResultData({
       isError: false,
       content: [{ type: 'resource', resource: {
         uri: 'example://attachment', mimeType, blob: bytes.toString('base64'),
@@ -130,7 +130,7 @@ describe('SessionMediaStoreService', () => {
 
   it('keeps other MCP output and reports attachment save failures without inventing a path', async () => {
     await writeFile(join(sessionDir, 'media'), 'not a directory');
-    const output = await mcpResultToExecutableOutput({
+    const output = await mcpResultToToolResultData({
       isError: false,
       content: [
         { type: 'text', text: 'The report was generated.' },
@@ -147,7 +147,7 @@ describe('SessionMediaStoreService', () => {
   });
 
   it('reports malformed base64 instead of saving silently repaired bytes', async () => {
-    const output = await mcpResultToExecutableOutput({
+    const output = await mcpResultToToolResultData({
       isError: false,
       content: [{ type: 'resource', resource: {
         uri: 'example://report', blob: '%%%invalid base64===',
@@ -159,7 +159,7 @@ describe('SessionMediaStoreService', () => {
 
   it('keeps unknown binary bytes and metadata accessible after reopening the session store', async () => {
     const bytes = Buffer.from([0, 255, 128, 65, 0]);
-    const output = await mcpResultToExecutableOutput({
+    const output = await mcpResultToToolResultData({
       isError: false,
       content: [{ type: 'resource', resource: { uri: 'example://unknown', blob: bytes.toString('base64') } }],
     }, 'mcp__example__unknown', { attachmentStore: store });
@@ -181,7 +181,7 @@ describe('SessionMediaStoreService', () => {
     { provider: 'openai', kind: 'video', mimeType: 'video/mp4' },
   ])('keeps a small $kind original accessible after $provider lowering', async ({ provider, kind, mimeType }) => {
     const bytes = Buffer.alloc(1024, 0x63);
-    const result = await mcpResultToExecutableOutput({
+    const result = await mcpResultToToolResultData({
       isError: false,
       content: [kind === 'audio'
         ? { type: 'audio', mimeType, data: bytes.toString('base64') }
@@ -200,7 +200,7 @@ describe('SessionMediaStoreService', () => {
           preserveThinking: false,
           toolMessageConversion: undefined,
         })
-      : lowerAnthropic(message, providerImagePolicy().acceptedMimes);
+      : lowerAnthropic(message, BASELINE_IMAGE_MIMES);
     expect(JSON.stringify(wire)).toContain(JSON.stringify(encodedPath!).slice(1, -1));
     expect(JSON.stringify(wire)).not.toContain(bytes.toString('base64'));
   });
@@ -209,7 +209,7 @@ describe('SessionMediaStoreService', () => {
     const storage = new InMemoryStorageService();
     const memoryStore = new SessionMediaStoreService(ix.get(ISessionContext), storage, new JsonAtomicDocumentStore(storage));
     const bytes = Buffer.from('memory attachment');
-    const result = await mcpResultToExecutableOutput({ isError: false, content: [{ type: 'resource', resource: {
+    const result = await mcpResultToToolResultData({ isError: false, content: [{ type: 'resource', resource: {
       uri: 'example://memory', mimeType: 'text/plain', blob: bytes.toString('base64'),
     } }] }, 'mcp__example__memory', { attachmentStore: memoryStore });
     const text = modelText(result);
@@ -222,19 +222,23 @@ describe('SessionMediaStoreService', () => {
 
   it('preserves an unchanged image before older media is degraded', async () => {
     const bytes = Buffer.from(await new Jimp({ width: 32, height: 32, color: 0x3366ccff }).getBuffer('image/png'));
-    const result = await mcpResultToExecutableOutput({
+    const materialize = vi.spyOn(store, 'materialize');
+    const result = await mcpResultToToolResultData({
       isError: false,
       content: [{ type: 'image', mimeType: 'image/png', data: bytes.toString('base64') }],
     }, 'mcp__example__image', { attachmentStore: store });
     const content = renderToolResultForModel(result);
+    const reference = JSON.parse(/Attachment reference: ("[^\n]+")/.exec(modelText(result))![1]!) as string;
+    expect(content).toContainEqual({ type: 'image_url', imageUrl: { url: reference } });
+    expect(materialize).toHaveBeenCalledTimes(1);
     const messages: Message[] = [
-      { role: 'tool', toolCallId: 'image', content, toolCalls: [] },
-      { role: 'user', toolCalls: [], content: [
+      { role: 'tool', toolCallId: 'image', content },
+      { role: 'user', content: [
         { type: 'image_url', imageUrl: { url: 'data:image/png;base64,bmV3' } },
         { type: 'image_url', imageUrl: { url: 'data:image/png;base64,bmV3Mg==' } },
       ] },
     ];
-    const degraded = degradeOlderMediaParts(messages, 2)[0]!;
+    const degraded = degradeLeadingMediaParts(messages, 1)[0]!;
     const text = degraded.content.map((part) => part.type === 'text' ? part.text : '').join('\n');
     expect(degraded.content.some((part) => part.type === 'image_url')).toBe(false);
     expect(text).not.toContain('Image compressed');
@@ -244,17 +248,22 @@ describe('SessionMediaStoreService', () => {
     expect(text).toContain('Attachment reference: "kimi-file://');
   });
 
-  it('provides a session-relative path for an original preserved during image compression', async () => {
+  it('stores the lossless MCP image with a session-relative attachment path for request-time fitting', async () => {
     const bytes = Buffer.from(await new Jimp({ width: 3600, height: 1800, color: 0x3366ccff }).getBuffer('image/png'));
-    const result = await mcpResultToExecutableOutput({
+    const result = await mcpResultToToolResultData({
       isError: false,
       content: [{ type: 'image', mimeType: 'image/png', data: bytes.toString('base64') }],
     }, 'mcp__example__image', { attachmentStore: store });
-    const text = renderToolResultForModel(result).map((part) => part.type === 'text' ? part.text : '').join('\n');
-    expect(text).toContain('Image compressed');
+    const content = renderToolResultForModel(result);
+    const text = modelText(result);
+    expect(text).not.toContain('Image compressed');
     const relative = /Session-relative attachment: ("[^\n]+")/.exec(text)?.[1];
     expect(relative).toBeDefined();
     expect((await readFile(join(sessionDir, JSON.parse(relative!) as string))).equals(bytes)).toBe(true);
+    const image = content.find((part) => part.type === 'image_url');
+    expect(image?.imageUrl.url).toMatch(/^kimi-file:\/\/f_mcp_[0-9a-f]+$/);
+    const final = await store.get(image!.imageUrl.url);
+    expect(Buffer.from(final!.bytes)).toEqual(bytes);
   });
 
   it.each([
@@ -272,7 +281,7 @@ describe('SessionMediaStoreService', () => {
     ['text/x-example', 'example text', '.txt'],
   ])('preserves %s blobs with a readable text extension', async (mimeType, body, extension) => {
     const bytes = Buffer.from(body);
-    const result = await mcpResultToExecutableOutput({
+    const result = await mcpResultToToolResultData({
       isError: false,
       content: [{ type: 'resource', resource: {
         uri: 'example://text', mimeType, blob: bytes.toString('base64'),
@@ -289,7 +298,7 @@ describe('SessionMediaStoreService', () => {
 
   it('saves uncompressed SVG as readable SVG text', async () => {
     const bytes = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><circle r="4"/></svg>');
-    const output = await mcpResultToExecutableOutput({
+    const output = await mcpResultToToolResultData({
       isError: false,
       content: [{ type: 'resource', resource: {
         uri: 'example://drawing', mimeType: 'image/svg+xml', blob: bytes.toString('base64'),
@@ -313,7 +322,7 @@ describe('SessionMediaStoreService', () => {
       return writeStream(scope, key, source, options);
     });
     if (alreadyAborted) controller.abort(reason);
-    await expect(mcpResultToExecutableOutput({
+    await expect(mcpResultToToolResultData({
       isError: false,
       content: [1, 2, 3].map((i) => ({ type: 'resource', resource: {
         uri: `example://file/${String(i)}`, blob: Buffer.from(`file ${String(i)}`).toString('base64'),
@@ -322,10 +331,11 @@ describe('SessionMediaStoreService', () => {
     expect(writes).toHaveBeenCalledTimes(alreadyAborted ? 0 : 1);
   });
 
-  it('keeps a same-size copy without re-reading the stream', async () => {
-    await store.materialize(input());
+  it('keeps a same-size copy without re-reading the stream or changing metadata on abort', async () => {
+    await store.materialize(input({ name: 'original.mp4' }));
     const again = await store.materialize(
       input({
+        name: 'renamed.mp4',
         stream: () => {
           throw new Error('must not be read');
         },
@@ -333,6 +343,21 @@ describe('SessionMediaStoreService', () => {
     );
     expect(again).toBe(pathFor('f_1', '.mp4'));
     expect(await readFile(again!)).toEqual(BYTES);
+
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      store.materialize(
+        input({
+          name: 'cancelled.mp4',
+          signal: controller.signal,
+          stream: () => {
+            throw new Error('must not be read');
+          },
+        }),
+      ),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect((await store.open('f_1'))?.name).toBe('renamed.mp4');
   });
 
   it('overwrites a wrong-size copy', async () => {
@@ -371,12 +396,29 @@ describe('SessionMediaStoreService', () => {
     );
   });
 
-  it('reads canonical bytes independently from the daemon file store', async () => {
-    await store.materialize(input());
-    await expect(store.read('f_1')).resolves.toEqual({
-      data: BYTES,
-      name: 'f_1.mp4',
+  it('puts and gets canonical media with its metadata', async () => {
+    const reference = await store.put({
+      bytes: BYTES,
+      mimeType: 'video/mp4',
+      filename: 'clip.mp4',
     });
+
+    expect(reference).toMatch(/^kimi-file:\/\/f_/);
+    const stored = await store.get(reference);
+    expect(stored?.mimeType).toBe('video/mp4');
+    expect(stored?.filename).toBe('clip.mp4');
+    expect(Buffer.from(stored!.bytes)).toEqual(BYTES);
+  });
+
+  it('resolves budget-qualified daemon references against the single content-addressed file', async () => {
+    const plain = await store.put({ bytes: BYTES, mimeType: 'image/png', filename: 'shot.png' });
+    const ref = parseDaemonFileUrl(plain)!;
+    const originalRef = buildDaemonFileUrl(ref.fileId, { budget: 'original' });
+
+    expect(parseDaemonFileUrl(plain)).toEqual({ fileId: ref.fileId });
+    expect(parseDaemonFileUrl(originalRef)).toEqual({ fileId: ref.fileId, budget: 'original' });
+    expect(parseDaemonFileUrl(`kimi-file://${ref.fileId}?budget=read`)).toEqual({ fileId: ref.fileId });
+    expect(Buffer.from((await store.get(originalRef))!.bytes)).toEqual(BYTES);
   });
 
   it('opens canonical media with its persisted download metadata', async () => {
@@ -385,7 +427,7 @@ describe('SessionMediaStoreService', () => {
     const file = await store.open('f_1');
 
     expect(file).toMatchObject({
-      path: join(sessionDir, 'media', 'f_1.mp4'),
+      path: slashPathOf(join(sessionDir, 'media', 'f_1.mp4')),
       name: 'original clip.mp4',
       mediaType: 'video/mp4',
       size: BYTES.length,
@@ -439,7 +481,7 @@ describe('SessionMediaStoreService', () => {
     await expect(store.read(evil)).resolves.toBeUndefined();
     await expect(store.materialize(input({ fileId: evil }))).resolves.toBeUndefined();
     await expect(store.resolveDisplayPath(evil)).resolves.toBeUndefined();
-    expect(store.pathFor('f_1', '.mp4')).toBe(join(sessionDir, 'media', 'f_1.mp4'));
+    expect(store.pathFor('f_1', '.mp4')).toBe(slashPathOf(join(sessionDir, 'media', 'f_1.mp4')));
   });
 });
 

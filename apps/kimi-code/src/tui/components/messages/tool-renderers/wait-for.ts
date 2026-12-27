@@ -1,26 +1,16 @@
-/**
- * WaitFor renderer — the wait result is a timeline (header fields, then
- * `[finished]` / `[completed_during_wait]` / `[still_running]` sections),
- * so the collapsed body shows what the wait came back with instead of the
- * raw key-value dump: the finished task with its outcome, plus counts of
- * tasks that finished alongside or are still running. A timeout is not an
- * error (the tool says so itself), so it renders in the warning tone.
- */
+import type { Component } from '@moonshot-ai/pi-tui';
 
-import { Text, type Component } from '@moonshot-ai/pi-tui';
-
-import { STATUS_BULLET } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
 import type { ToolCallBlockData, ToolResultBlockData } from '#/tui/types';
 
 import { formatGoalElapsed } from '../goal-format';
 import { renderTruncated } from './truncated';
-import type { ResultRenderer } from './types';
+import { dimPaddedText, indentedDimText, type ResultRenderer } from './types';
 
 const DESCRIPTION_MAX = 72;
 const RUNNING_SAMPLES = 3;
 
-type WaitForStatus = 'completed' | 'timed_out' | 'no_tasks';
+type WaitForStatus = 'completed' | 'timed_out' | 'interrupted' | 'no_tasks';
 
 interface WaitForResultView {
   readonly status: WaitForStatus;
@@ -40,10 +30,10 @@ export const waitForSummary: ResultRenderer = (toolCall, result, ctx) => {
 
   const out: Component[] = [];
   for (const line of glanceLines(view)) {
-    out.push(new Text(`  ${currentTheme.dim(line)}`, 0, 0));
+    out.push(indentedDimText(2, line));
   }
   if (ctx.expanded && result.output.length > 0) {
-    out.push(new Text(currentTheme.dim(result.output), 4, 0));
+    out.push(dimPaddedText(result.output, 4));
   }
   return out;
 };
@@ -72,10 +62,13 @@ export function buildWaitForHeader(options: {
 
   const status = parseWaitForOutput(result.output)?.status;
   if (status === 'timed_out') {
-    return `${currentTheme.fg('warning', STATUS_BULLET)}${currentTheme.boldFg('warning', 'Wait timed out')}${argText}${chip}`;
+    return `${bullet}${currentTheme.boldFg('warning', 'Wait timed out')}${argText}${chip}`;
   }
   if (status === 'no_tasks') {
     return `${bullet}${currentTheme.boldFg('primary', 'No background tasks running')}${chip}`;
+  }
+  if (status === 'interrupted') {
+    return `${bullet}${currentTheme.boldFg('primary', 'Wait interrupted by new input')}${argText}${chip}`;
   }
   const label = taskId === undefined ? 'Waited for a background task' : 'Waited for background task';
   return `${bullet}${currentTheme.boldFg('primary', label)}${argText}${chip}`;
@@ -92,7 +85,8 @@ function glanceLines(view: WaitForResultView): string[] {
   switch (view.status) {
     case 'no_tasks':
       return [];
-    case 'timed_out': {
+    case 'timed_out':
+    case 'interrupted': {
       if (view.runningCount === 0) return [];
       const summary = `${pluralizeTasks(view.runningCount)} still running`;
       if (view.runningSamples.length === 0) return [summary];
@@ -124,7 +118,14 @@ function pluralizeTasks(count: number): string {
 
 export function parseWaitForOutput(output: string): WaitForResultView | undefined {
   const status = field(output, 'wait_status');
-  if (status !== 'completed' && status !== 'timed_out' && status !== 'no_tasks') return undefined;
+  if (
+    status !== 'completed' &&
+    status !== 'timed_out' &&
+    status !== 'interrupted' &&
+    status !== 'no_tasks'
+  ) {
+    return undefined;
+  }
   const waitedMs = Number(field(output, 'waited_ms') ?? 0);
   const finished = section(output, 'finished');
   const duringWait = section(output, 'completed_during_wait');

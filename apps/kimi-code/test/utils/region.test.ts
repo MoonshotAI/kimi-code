@@ -2,26 +2,28 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { currentKimiRegion, refreshKimiRegion, regionForBareLogin } from '#/utils/region';
-
-const originalEnv = { ...process.env };
+import {
+  currentKimiRegion,
+  refreshKimiRegion,
+  regionForBareLogin,
+  resetKimiRegionCache,
+} from '#/utils/region';
 
 let home: string;
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'kimi-region-test-'));
-  process.env['KIMI_CODE_HOME'] = home;
-  delete process.env['KIMI_CODE_OAUTH_HOST'];
-  delete process.env['KIMI_OAUTH_HOST'];
-  delete process.env['KIMI_CODE_REGION_MARKER'];
-  refreshKimiRegion();
+  vi.stubEnv('KIMI_CODE_HOME', home);
+  vi.stubEnv('KIMI_CODE_OAUTH_HOST', undefined);
+  vi.stubEnv('KIMI_OAUTH_HOST', undefined);
+  vi.stubEnv('KIMI_CODE_REGION_MARKER', undefined);
+  resetKimiRegionCache();
 });
 
 afterEach(() => {
-  process.env = { ...originalEnv };
-  refreshKimiRegion();
+  resetKimiRegionCache();
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -34,7 +36,7 @@ describe('currentKimiRegion', () => {
 
   it('ignores the marker when KIMI_CODE_REGION_MARKER=off (embedded server)', () => {
     writeFileSync(join(home, 'region'), 'global\n');
-    process.env['KIMI_CODE_REGION_MARKER'] = 'off';
+    vi.stubEnv('KIMI_CODE_REGION_MARKER', 'off');
     expect(refreshKimiRegion()).toBe('mainland-cn');
   });
 
@@ -53,16 +55,17 @@ describe('currentKimiRegion', () => {
         '',
       ].join('\n'),
     );
-    process.env['KIMI_CODE_REGION_MARKER'] = 'off';
+    vi.stubEnv('KIMI_CODE_REGION_MARKER', 'off');
     expect(refreshKimiRegion()).toBe('global');
   });
 });
 
 describe('regionForBareLogin', () => {
   it('follows the resolved region for a fresh install (no persisted ref)', () => {
+    writeFileSync(join(home, 'region'), 'mainland-cn\n');
     expect(regionForBareLogin(undefined)).toBe('mainland-cn');
     writeFileSync(join(home, 'region'), 'global\n');
-    refreshKimiRegion();
+    resetKimiRegionCache();
     expect(regionForBareLogin(undefined)).toBe('global');
   });
 

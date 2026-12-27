@@ -1,0 +1,226 @@
+
+import { computed, watch, type ComputedRef, type Ref } from 'vue';
+import { useSessionViews } from '../client/composables';
+import { summarizeSessionStatuses, type SessionDisplayStatus } from '../core/lib';
+
+import { i18n } from '../locale';
+import type { SessionCreatedSource } from '../../shared/track-events';
+
+export interface TrayAttentionItem {
+  sessionId: string;
+  title: string;
+  unread: boolean;
+  approvals: number;
+  questions: number;
+}
+
+export interface TrayRecentSessionItem {
+  sessionId: string;
+  title: string;
+  workspaceName: string;
+  updatedAt: string;
+}
+
+export interface TrayAttentionCounts {
+  unread: number;
+  approvals: number;
+  questions: number;
+  items: TrayAttentionItem[];
+  recentItems: TrayRecentSessionItem[];
+}
+
+interface TrayAttentionSession {
+  id: string;
+  title: string;
+  status: SessionDisplayStatus;
+  approvals: number;
+  questions: number;
+  updatedAt?: string;
+  archived?: boolean;
+}
+
+const MAX_RECENT_ITEMS = 5;
+
+function trayAttentionItemOf(session: TrayAttentionSession): TrayAttentionItem | null {
+  const base = { sessionId: session.id, title: session.title };
+  if (session.status === 'unread') return { ...base, unread: true, approvals: 0, questions: 0 };
+  if (session.status === 'awaiting-approval') {
+    return { ...base, unread: false, approvals: Math.max(1, session.approvals), questions: session.questions };
+  }
+  if (session.status === 'awaiting-question') {
+    return { ...base, unread: false, approvals: 0, questions: Math.max(1, session.questions) };
+  }
+  return null;
+}
+
+export function buildTrayAttention(
+  sessions: ReadonlyArray<TrayAttentionSession>,
+  visibleSessionIds: ReadonlySet<string>,
+  workspaceNames: ReadonlyMap<string, string> = new Map(),
+): TrayAttentionCounts {
+  const visible = sessions.filter((session) => visibleSessionIds.has(session.id));
+  const { counts } = summarizeSessionStatuses(visible);
+  const attentionIds = new Set<string>();
+  const items: TrayAttentionItem[] = [];
+  for (const session of visible) {
+    const item = trayAttentionItemOf(session);
+    if (item === null) continue;
+    attentionIds.add(session.id);
+    items.push(item);
+  }
+  const recentItems = visible
+    .filter((session) => session.archived !== true && !attentionIds.has(session.id))
+    .toSorted((a, b) => (Date.parse(b.updatedAt ?? '') || 0) - (Date.parse(a.updatedAt ?? '') || 0))
+    .slice(0, MAX_RECENT_ITEMS)
+    .map((session) => ({
+      sessionId: session.id,
+      title: session.title,
+      workspaceName: workspaceNames.get(session.id) ?? '',
+      updatedAt: session.updatedAt ?? '',
+    }));
+  return {
+    unread: counts.unread,
+    approvals: counts.approvals,
+    questions: counts.questions,
+    items,
+    recentItems,
+  };
+}
+
+export function trayAttentionEqual(a: TrayAttentionCounts, b: TrayAttentionCounts): boolean {
+  if (
+    a.unread !== b.unread ||
+    a.approvals !== b.approvals ||
+    a.questions !== b.questions ||
+    a.items.length !== b.items.length ||
+    a.recentItems.length !== b.recentItems.length
+  ) {
+    return false;
+  }
+  const itemsMatch = a.items.every((item, index) => {
+    const other = b.items[index]!;
+    return (
+      item.sessionId === other.sessionId &&
+      item.title === other.title &&
+      item.unread === other.unread &&
+      item.approvals === other.approvals &&
+      item.questions === other.questions
+    );
+  });
+  return (
+    itemsMatch &&
+    a.recentItems.every((item, index) => {
+      const other = b.recentItems[index]!;
+      return (
+        item.sessionId === other.sessionId &&
+        item.title === other.title &&
+        item.workspaceName === other.workspaceName &&
+        item.updatedAt === other.updatedAt
+      );
+    })
+  );
+}
+
+export function createTrayAttentionReporter(
+  bridge: Pick<TrayAttentionBridge, 'setTrayAttention'> | undefined,
+  attention: ComputedRef<TrayAttentionCounts | null>,
+): () => void {
+  if (bridge === undefined) {
+    return () => {};
+  }
+  let lastPushed: TrayAttentionCounts | null = null;
+  return watch(
+    attention,
+    (value) => {
+      if (value === null) return;
+      if (lastPushed !== null && trayAttentionEqual(value, lastPushed)) {
+        return;
+      }
+      lastPushed = value;
+      bridge.setTrayAttention(value);
+    },
+    { immediate: true },
+  );
+}
+
+export function createTraySessionSelector(
+  bridge: Pick<TrayAttentionBridge, 'onTraySelectSession'> | undefined,
+  openSession: (sessionId: string) => void,
+): () => void {
+  if (bridge === undefined) {
+    return () => {};
+  }
+  return bridge.onTraySelectSession(openSession);
+}
+
+export function runWhenInitialized(initialized: Ref<boolean>, fn: () => void): () => void {
+  if (initialized.value) {
+    fn();
+    return () => {};
+  }
+  const stop = watch(initialized, (ready) => {
+    if (!ready) return;
+    stop();
+    fn();
+  });
+  return stop;
+}
+
+interface TrayAttentionBridge {
+  setTrayAttention: (attention: TrayAttentionCounts) => void;
+  onTraySelectSession: (cb: (sessionId: string) => void) => () => void;
+  setLocale: (locale: 'en' | 'zh') => void;
+}
+
+export function createTrayLocaleSync(
+  bridge: Pick<TrayAttentionBridge, 'setLocale'> | undefined,
+  locale: Ref<string>,
+): () => void {
+  if (bridge === undefined) {
+    return () => {};
+  }
+  return watch(
+    locale,
+    (value) => {
+      bridge.setLocale(value === 'zh' ? 'zh' : 'en');
+    },
+    { immediate: true },
+  );
+}
+
+interface TrayAttentionSource {
+  initialized: Ref<boolean>;
+  selectSession: (
+    sessionId: string,
+    opts?: { source?: SessionCreatedSource },
+  ) => Promise<void>;
+}
+
+export function useTrayAttention(client: TrayAttentionSource): void {
+  const bridge = (window as { kimiDesktop?: TrayAttentionBridge }).kimiDesktop;
+  if (
+    typeof bridge?.setTrayAttention !== 'function' ||
+    typeof bridge.onTraySelectSession !== 'function' ||
+    typeof bridge.setLocale !== 'function'
+  ) {
+    return;
+  }
+  const { sessions, sessionsForView } = useSessionViews();
+  const visibleSessionIds = computed(
+    () => new Set(sessionsForView.value.map((session) => session.id)),
+  );
+  const workspaceNames = computed(
+    () => new Map(sessionsForView.value.map((session) => [session.id, session.workspaceName ?? ''])),
+  );
+  const attention = computed<TrayAttentionCounts | null>(() => {
+    if (!client.initialized.value) return null;
+    return buildTrayAttention(sessions.value, visibleSessionIds.value, workspaceNames.value);
+  });
+  createTrayAttentionReporter(bridge, attention);
+  createTraySessionSelector(bridge, (sessionId) => {
+    runWhenInitialized(client.initialized, () => {
+      void client.selectSession(sessionId, { source: 'tray' }).catch(() => {});
+    });
+  });
+  createTrayLocaleSync(bridge, i18n.global.locale);
+}

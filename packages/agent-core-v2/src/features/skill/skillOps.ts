@@ -1,4 +1,4 @@
-/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging, eslint-plugin-import/namespace -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
+/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import type { SkillSource } from '#/agent/contextMemory/types';
 import { AgentEvent2 } from '#/app/event/event2';
 
@@ -23,7 +23,7 @@ export interface SkillActivatedEvent {
   readonly activationId: string;
   readonly skillName: string;
   readonly skillArgs?: string;
-  readonly trigger: 'user-slash' | 'model-tool' | 'nested-skill';
+  readonly trigger: 'user-slash' | 'model-tool';
   readonly skillPath?: string;
   readonly skillSource?: SkillSource;
 }

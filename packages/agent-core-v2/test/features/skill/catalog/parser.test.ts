@@ -53,6 +53,18 @@ describe('parseSkillText', () => {
     ).toThrow(SkillParseError);
   });
 
+  it.each([
+    { mistake: 'the closing line is missing', text: '---\nname: x\ndescription: d\nbody', reason: 'Invalid frontmatter in /skills/x/SKILL.md: Missing closing frontmatter fence' },
+    { mistake: 'the YAML is broken', text: '---\nname: x: y\n---\nbody', reason: 'Invalid frontmatter in /skills/x/SKILL.md: ' },
+    { mistake: 'it is a list', text: '---\n- name\n- description\n---\nbody', reason: 'Frontmatter in /skills/x/SKILL.md must be a mapping at the top level' },
+    { mistake: 'it is empty', text: '---\n---\nbody', reason: '"name"' },
+  ])('names the file and the mistake when $mistake', ({ text, reason }) => {
+    const parse = () => parseSkillText({ skillMdPath: '/skills/x/SKILL.md', skillDirName: 'x', source: 'user', text });
+
+    expect(parse).toThrow(SkillParseError);
+    expect(parse).toThrow(reason);
+  });
+
   it('falls back to dir name and body description for flat skills', () => {
     const skill = parseSkillText({
       skillMdPath: '/skills/foo.md',

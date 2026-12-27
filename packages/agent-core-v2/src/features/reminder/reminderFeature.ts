@@ -1,5 +1,4 @@
 import { Feature } from '#/features/feature';
-import { registerFeature } from '#/features/featureRegistry';
 import { AgentReminderService, IAgentReminderService } from '#/features/reminder/reminderService';
 
 export class ReminderFeature extends Feature {
@@ -10,5 +9,3 @@ export class ReminderFeature extends Feature {
     this.contributeAgentService(IAgentReminderService, AgentReminderService);
   }
 }
-
-registerFeature(ReminderFeature);

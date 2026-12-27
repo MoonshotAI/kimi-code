@@ -1,4 +1,7 @@
-import type { Terminal } from '@moonshot-ai/pi-tui';
+import { stripVTControlCharacters } from 'node:util';
+
+import { TuiAltScreen, type Terminal } from '@moonshot-ai/pi-tui';
+import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import type { BackgroundTaskInfo } from '@moonshot-ai/kimi-code-sdk';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -10,10 +13,8 @@ function strip(text: string): string {
   return text.replaceAll(ANSI_SGR, '');
 }
 
-/** Kitty CSI-u form of Ctrl+O (codepoint 111, modifier 1+4). */
 const CTRL_O = '\u001B[111;5u';
 
-/** Minimal Terminal stub — only `rows` is read by the component. */
 function fakeTerminal(rows: number, columns = 120): Terminal {
   return {
     start: () => {},
@@ -37,6 +38,7 @@ function fakeTerminal(rows: number, columns = 120): Terminal {
     clearScreen: () => {},
     setTitle: () => {},
     setProgress: () => {},
+    setProgramStatus: () => {},
   };
 }
 
@@ -144,8 +146,6 @@ describe('AgentActivityViewer', () => {
     expect(text).toContain('── step 0 ──');
     expect(text).toContain('Looking for the event bus definition.');
     expect(text).toContain('Used Grep (IEventBus) · 2 matches across 2 files');
-    // The grep glance (path samples in `path:line` form) is the collapsed
-    // card's outcome row.
     expect(text).toContain('src/a.ts:1, src/b.ts:2');
     viewer.handleInput(CTRL_O);
     expect(renderPlain(viewer)).toContain('src/a.ts:1, src/b.ts:2');
@@ -176,7 +176,6 @@ describe('AgentActivityViewer', () => {
 
     const collapsed = makeViewer({ record: makeRecord() });
     const collapsedText = renderPlain(collapsed);
-    // Collapsed: the last output line is the outcome row, nothing else.
     expect(collapsedText).toContain('Bash');
     expect(collapsedText).toContain('line 10');
     expect(collapsedText).not.toContain('line 9');
@@ -195,11 +194,8 @@ describe('AgentActivityViewer', () => {
     const rec = record({ steps, totalSteps: 8 });
     const viewer = makeViewer({ record: rec }, 12);
 
-    // Initial render follows the tail: the last step is visible.
     expect(renderPlain(viewer)).toContain('step 7 text');
 
-    // User scrolls to the top, then new activity arrives (version bump):
-    // the view must stay where the user parked it.
     viewer.handleInput('g');
     expect(renderPlain(viewer)).toContain('step 0 text');
     rec.steps.push({ step: 8, textTail: 'step 8 text', toolCalls: [] });
@@ -226,6 +222,77 @@ describe('AgentActivityViewer', () => {
     expect(text).toContain('Found 3 call sites.');
   });
 
+  it('shows what a running agent is doing and why it waits', () => {
+    const call = (id: string, name: string, args: Record<string, unknown>) => ({ id, name, args, startedAt: 0 });
+    const viewer = makeViewer({
+      record: record({
+        steps: [
+          { step: 1, textTail: '', toolCalls: [], retrying: 'retrying · attempt 2/3 (APIStatusError)' },
+          {
+            step: 2,
+            textTail: '',
+            toolCalls: [
+              {
+                ...call('t1', 'Read', { path: 'gone.ts' }),
+                status: 'error',
+                result: { tool_call_id: 't1', output: 'no such file', is_error: true },
+              },
+              {
+                ...call('t2', 'ReadMediaFile', { path: 'shot.png' }),
+                status: 'done',
+                result: {
+                  tool_call_id: 't2',
+                  output: JSON.stringify([{ type: 'image_url', imageUrl: { url: 'data:image/png;base64,QUJD' } }]),
+                  is_error: false,
+                },
+              },
+              { ...call('t3', 'Bash', { command: 'npm test' }), status: 'running', liveOutputTail: '12 passed' },
+              { ...call('t4', 'Bash', { command: 'npm run lint' }), status: 'running' },
+            ],
+          },
+        ],
+        totalSteps: 2,
+      }),
+    });
+
+    const body = viewer
+      .render(80)
+      .slice(2, -2)
+      .map((line) => stripVTControlCharacters(line).replaceAll('│ ', '|').replaceAll('│', '').trim())
+      .filter((line) => line !== '|' && line !== '');
+    expect(body).toEqual([
+      '|── step 1 ──',
+      '|  ↻ retrying · attempt 2/3 (APIStatusError)',
+      '|── step 2 ──',
+      expect.stringMatching(/^\|✗ Used Read \(gone\.ts\)/),
+      '|  no such file',
+      '|● Used ReadMediaFile (shot.png) · image (image/png, 3 B)',
+      '|  [media output omitted]',
+      '|● Using Bash (npm test)',
+      '|  |12 passed',
+      '|● Using Bash (npm run lint)',
+    ]);
+  });
+
+  it('shows why an agent failed instead of a result', () => {
+    const viewer = makeViewer({
+      info: agentTask({ status: 'failed' }),
+      record: record({ status: 'failed', error: 'Model overloaded', resultSummary: 'half done' }),
+    });
+    const text = renderPlain(viewer);
+    expect(text).toMatch(/Failed\s[\s\S]*Model overloaded/);
+    expect(text).not.toContain('Result');
+    expect(text).not.toContain('half done');
+  });
+
+  it('says that a cancelled agent was cancelled and that a new one has not started yet', () => {
+    const cancelled = makeViewer({ info: undefined, record: record({ status: 'cancelled' }) });
+    expect(renderPlain(cancelled).split('\n')[0]).toContain('cancelled');
+    expect(renderPlain(cancelled)).not.toContain('Waiting for activity…');
+
+    expect(renderPlain(makeViewer({ record: record() }))).toContain('Waiting for activity…');
+  });
+
   it('closes on q and escape', () => {
     const onClose = vi.fn();
     const viewer = makeViewer({ record: record(), onClose });
@@ -233,6 +300,73 @@ describe('AgentActivityViewer', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     viewer.handleInput('\u001B');
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('supports fullscreen mouse wheel, footer expand/collapse click, and cancel click', async () => {
+    const onClose = vi.fn();
+    const vt = new VirtualTerminal(100, 12);
+    const ui = new TuiAltScreen(vt);
+    const longOutput = Array.from({ length: 12 }, (_, i) => `out-${String(i + 1)}`).join('\n');
+    const viewer = new AgentActivityViewer(
+      {
+        taskId: 'agent-task-1',
+        info: agentTask(),
+        record: record({
+          steps: [
+            {
+              step: 1,
+              textTail: '',
+              toolCalls: [
+                {
+                  id: 't1',
+                  name: 'Bash',
+                  args: { command: 'ls' },
+                  status: 'done',
+                  startedAt: 0,
+                  result: { tool_call_id: 't1', output: longOutput, is_error: false },
+                },
+              ],
+            },
+          ],
+          totalSteps: 1,
+        }),
+        onClose,
+        requestRender: () => {
+          ui.requestRender();
+        },
+      },
+      vt,
+    );
+    ui.setLayoutRoot(viewer);
+    ui.start();
+    ui.setFocus(viewer);
+    await vt.waitForRender();
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 500);
+    try {
+      let screen = vt.getViewport().map(strip);
+      expect(screen.join('\n')).not.toContain('out-2');
+      const expandCol = screen.at(-1)!.indexOf('expand') + 2;
+      vt.sendInput(`\u001B[<0;${String(expandCol)};12M`);
+      vt.sendInput(`\u001B[<0;${String(expandCol)};12m`);
+      await vt.waitForRender();
+      screen = vt.getViewport().map(strip);
+      expect(screen.at(-1)).toContain('collapse');
+
+      vt.sendInput('\u001B[<64;10;5M');
+      vt.sendInput('\u001B[<64;10;5M');
+      await vt.waitForRender();
+      screen = vt.getViewport().map(strip);
+      expect(screen.join('\n')).toContain('out-');
+
+      const cancelCol = screen.at(-1)!.indexOf('cancel') + 2;
+      vt.sendInput(`\u001B[<0;${String(cancelCol)};12M`);
+      vt.sendInput(`\u001B[<0;${String(cancelCol)};12m`);
+      await vt.waitForRender();
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } finally {
+      nowSpy.mockRestore();
+      ui.stop();
+    }
   });
 });
 
@@ -277,11 +411,18 @@ describe('formatSubagentActivityPreview', () => {
     expect(text).toContain('Looking around.');
     expect(text).toContain('✓ Used Grep (IEventBus) · 2 matches across 2 files');
     expect(text).toContain('● Using Read (/repo/src/a.ts)');
-    expect(text).toContain('│ reading…'); // live tail for the in-flight call
+    expect(text).toContain('│ reading…');
     expect(text).toContain('Result:');
     expect(text).toContain('Found 3 call sites.');
-    // The preview frame styles whole lines itself — the preview stays ANSI-free.
     expect(text).not.toMatch(/\[[0-9;]*m/);
+  });
+
+  it('ends with the error of a failed agent instead of its result', () => {
+    expect(
+      formatSubagentActivityPreview(
+        record({ status: 'failed', error: 'Model overloaded\nTry again later\n', resultSummary: 'half done' }),
+      ),
+    ).toBe('Failed:\nModel overloaded\nTry again later');
   });
 
   it('shows the live output tail for a running call', () => {

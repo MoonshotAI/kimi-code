@@ -1,71 +1,76 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { held, say } from '@moonshot-ai/testkit/model';
+import { describe, expect, it as base } from 'vitest';
 
-import { IEventService } from '#/app/event/event';
-import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
+import { IAgentLoopService } from '#/agent/loop/loop';
 
-import { createTestAgent, type TestAgentContext } from '../../harness';
+import { testkitAgentFixtures, type TestkitAgentFixtures } from '../../harness';
+
+const it = base.extend<TestkitAgentFixtures>(testkitAgentFixtures());
 
 describe('prompt submit', () => {
-  let ctx: TestAgentContext;
+  it('submits a user message and launches it as a turn', async ({ agent: ctx, model }) => {
+    model.script(say('hi'));
+    await ctx.restorePersisted();
 
-  afterEach(async () => {
-    try {
-      await ctx.expectResumeMatches();
-    } finally {
-      await ctx.dispose();
-    }
-  });
-
-  it('submits a prompt and returns the turn id', async () => {
-    ctx = createTestAgent();
-    ctx.mockNextResponse({ type: 'text', text: 'hi' });
-
-    const launched = await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });
-    expect(launched?.turn_id).toBe(0);
-    await ctx.untilTurnEnd();
-  });
-
-  it('derives the session title and lastPrompt from the first prompt', async () => {
-    ctx = createTestAgent();
-    ctx.mockNextResponse({ type: 'text', text: 'hi' });
-
-    const events: { type: string; payload?: unknown }[] = [];
-    const sub = ctx.get(IEventService).subscribe((event) => events.push(event));
-
-    const launched = await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hello title' }] });
-    expect(launched?.turn_id).toBe(0);
-    sub.dispose();
-
-    const metadata = await ctx.get(ISessionMetadata).read();
-    expect(metadata.title).toBe('hello title');
-    expect(metadata.lastPrompt).toBe('hello title');
-
-    const updated = events.find((event) => event.type === 'session.meta.updated');
-    expect(updated).toBeDefined();
-    const payload = updated?.payload as
-      | { title?: string; patch?: { lastPrompt?: string } }
-      | undefined;
-    expect(payload?.title).toBe('hello title');
-    expect(payload?.patch?.lastPrompt).toBe('hello title');
-
-    await ctx.untilTurnEnd();
-  });
-
-  it('keeps a custom title and only refreshes lastPrompt on a later prompt', async () => {
-    ctx = createTestAgent();
-    ctx.mockNextResponse({ type: 'text', text: 'hi' });
-
-    await ctx.get(ISessionMetadata).setTitle('keep-me');
-
-    const launched = await ctx.rpc.prompt({
-      input: [{ type: 'text', text: 'should not become the title' }],
+    const loop = ctx.get(IAgentLoopService);
+    const { id, acceptedAs } = loop.submit({
+      role: 'user',
+      content: [{ type: 'text', text: 'hello' }],
+      attributes: { promptId: 'submit-plain', origin: { kind: 'user' } },
     });
-    expect(launched?.turn_id).toBe(0);
+    expect(acceptedAs).toBe('turn');
+    await loop.settled();
 
-    const metadata = await ctx.get(ISessionMetadata).read();
-    expect(metadata.title).toBe('keep-me');
-    expect(metadata.lastPrompt).toBe('should not become the title');
+    expect(loop.promptSnapshot(id)).toMatchObject({ id: 'submit-plain', state: 'completed', turnId: 0 });
+    expect(loop.history().filter((message) => message.role === 'user')).toHaveLength(1);
+    await ctx.expectResumeMatches();
+  });
 
-    await ctx.untilTurnEnd();
+  it('queues a second prompt submitted while busy and runs it after the active turn', async ({ agent: ctx, model }) => {
+    model.script(held('submit-first', say('first answer')), say('second answer'));
+    await ctx.restorePersisted();
+
+    const loop = ctx.get(IAgentLoopService);
+    const first = loop.submit({
+      role: 'user',
+      content: [{ type: 'text', text: 'first prompt' }],
+      attributes: { promptId: 'submit-first', origin: { kind: 'user' } },
+    });
+    expect(first.acceptedAs).toBe('turn');
+    await model.hold('submit-first').reached();
+
+    const second = loop.submit({
+      role: 'user',
+      content: [{ type: 'text', text: 'second prompt' }],
+      attributes: { promptId: 'submit-second', origin: { kind: 'user' } },
+    });
+    expect(second).toMatchObject({ id: 'submit-second', acceptedAs: 'queue' });
+    expect(loop.promptSnapshot('submit-second')?.state).toBe('pending');
+    expect(model.requests('main')).toHaveLength(1);
+
+    model.hold('submit-first').release();
+    await loop.settled();
+
+    expect(loop.promptSnapshot('submit-first')?.state).toBe('completed');
+    expect(loop.promptSnapshot('submit-second')).toMatchObject({ state: 'completed', turnId: 1 });
+    expect(model.requests('main')).toHaveLength(2);
+    await ctx.expectResumeMatches();
+  });
+
+  it('uses the caller promptId in attributes as the prompt identity', async ({ agent: ctx, model }) => {
+    model.script(say('hi'));
+    await ctx.restorePersisted();
+
+    const loop = ctx.get(IAgentLoopService);
+    const { id } = loop.submit({
+      role: 'user',
+      content: [{ type: 'text', text: 'hello named' }],
+      attributes: { promptId: 'prompt-named', origin: { kind: 'user' } },
+    });
+    expect(id).toBe('prompt-named');
+    await loop.settled();
+
+    expect(loop.promptSnapshot('prompt-named')?.id).toBe('prompt-named');
+    await ctx.expectResumeMatches();
   });
 });

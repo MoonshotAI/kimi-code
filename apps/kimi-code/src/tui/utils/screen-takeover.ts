@@ -1,38 +1,58 @@
-/**
- * Mode-aware full-screen viewer takeover.
- *
- * In regular mode a viewer is mounted by snapshotting the root container's
- * children and swapping the viewer in. In fullscreen (alternate screen) the
- * root children are not painted at all — the layout root is — so the viewer
- * must become the layout root instead. Both shapes restore cleanly and nest
- * (a viewer opened from another viewer).
- */
-
 import type { Component, TUI } from '@moonshot-ai/pi-tui';
-import { TuiAltScreen } from '@moonshot-ai/pi-tui';
+import { Box, isViewportTUI, TuiDomScreen, VStack } from '@moonshot-ai/pi-tui';
 
-/** Restore data for a screen takeover; opaque to callers. */
 export type ScreenTakeover =
   | { readonly kind: 'children'; readonly children: readonly Component[] }
   | { readonly kind: 'root'; readonly root: Component | undefined };
 
+const activeTakeovers = new WeakMap<TUI, Set<ScreenTakeover>>();
+
 export function beginScreenTakeover(ui: TUI, viewer: Component): ScreenTakeover {
-  if (ui instanceof TuiAltScreen) {
-    const root = ui.getLayoutRoot();
-    ui.setLayoutRoot(viewer);
-    return { kind: 'root', root };
+  const takeover: ScreenTakeover = isViewportTUI(ui)
+    ? (() => {
+        const root = ui.getLayoutRoot();
+        ui.setLayoutRoot(ui instanceof TuiDomScreen && root !== undefined ? viewerOver(root, viewer) : viewer);
+        return { kind: 'root', root };
+      })()
+    : (() => {
+        const children = [...ui.children];
+        ui.clear();
+        ui.addChild(viewer);
+        return { kind: 'children', children };
+      })();
+  let tracked = activeTakeovers.get(ui);
+  if (tracked === undefined) {
+    tracked = new Set();
+    activeTakeovers.set(ui, tracked);
   }
-  const children = [...ui.children];
-  ui.clear();
-  ui.addChild(viewer);
-  return { kind: 'children', children };
+  tracked.add(takeover);
+  return takeover;
+}
+
+function viewerOver(root: Component, viewer: Component): Component {
+  const rowless = new Box();
+  rowless.addChild(root);
+  return new VStack([
+    { component: rowless, basis: 0, grow: 0, shrink: 0, maxSize: 0 },
+    { component: viewer, basis: 0, grow: 1, shrink: 1 },
+  ]);
 }
 
 export function endScreenTakeover(ui: TUI, takeover: ScreenTakeover): void {
+  const tracked = activeTakeovers.get(ui);
+  if (tracked === undefined || !tracked.delete(takeover)) return;
+  if (tracked.size === 0) {
+    activeTakeovers.delete(ui);
+  }
   if (takeover.kind === 'root') {
-    if (ui instanceof TuiAltScreen) ui.setLayoutRoot(takeover.root);
+    if (!isViewportTUI(ui)) return;
+    ui.setLayoutRoot(takeover.root);
     return;
   }
   ui.clear();
   for (const child of takeover.children) ui.addChild(child);
+}
+
+export function hasActiveScreenTakeover(ui: TUI): boolean {
+  return (activeTakeovers.get(ui)?.size ?? 0) > 0;
 }

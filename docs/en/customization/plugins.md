@@ -11,11 +11,14 @@ Run `/plugins` in the TUI to open the plugin manager. It is a single panel with 
 - **Curated**: Third-party plugins from Kimi partners in the default marketplace
 - **Custom**: Install from a URL
 
+The panel keeps its dimensions while you scroll or switch tabs. Use `↑` / `↓` to move through long catalogs one plugin at a time. Marketplace entries show up to three lines of description and omit the ID, category, and keyword metadata row.
+
 Common keys:
 
 | Key | Action |
 | --- | --- |
 | `Tab` / `Shift-Tab` | Switch between the Installed / Official / Curated / Custom tabs |
+| `↑` / `↓` | Move through the list |
 | `Space` | Enable or disable the selected installed plugin (Installed tab) |
 | `D` | Remove the selected installed plugin (Installed tab) |
 | `M` | Manage MCP servers for the selected plugin (Installed tab) |
@@ -30,7 +33,7 @@ You can also use slash commands directly:
 | --- | --- |
 | `/plugins` | Open the interactive plugin manager |
 | `/plugins list` | List installed plugins |
-| `/plugins install <path-or-url>` | Install from a local directory, zip URL, or GitHub repository URL |
+| `/plugins install <path-or-url>` | Install from a local directory, zip URL, GitHub or GitLab repository/subdirectory URL, or Git repository URL |
 | `/plugins marketplace [source]` | Browse the official marketplace, or pass a custom marketplace JSON path or URL |
 | `/plugins info <id>` | View plugin details and diagnostics |
 | `/plugins enable <id>` | Enable a plugin |
@@ -42,25 +45,36 @@ You can also use slash commands directly:
 
 ### Installing from GitHub
 
-Use `/plugins install <url>` to install directly from a GitHub repository. Four URL forms are supported:
+Use `/plugins install <url>` to install directly from a GitHub repository. Five URL forms are supported:
 
 - `https://github.com/<owner>/<repo>`: Install the latest release; falls back to the default branch if no release exists
 - `https://github.com/<owner>/<repo>/tree/<ref>`: Install a specific branch, tag, or short commit SHA
+- `https://github.com/<owner>/<repo>/tree/<ref>/<subpath>`: Install a plugin from a monorepo subdirectory on that branch, tag, or commit
 - `https://github.com/<owner>/<repo>/releases/tag/<tag>`: Pin to a specific tag
 - `https://github.com/<owner>/<repo>/commit/<sha>`: Pin to a specific commit
 
-Network requests only go through `github.com` redirects and `codeload.github.com` downloads; `api.github.com` is not called.
+Whole-repository GitHub URLs download archives through `github.com` redirects and `codeload.github.com` without calling `api.github.com`. Subdirectory tree URLs use shallow sparse Git checkouts via your local `git` executable.
+
+### Installing from Git repositories and monorepo subdirectories
+
+You can also install plugins from GitLab, self-hosted Git servers, or SSH remotes (requires `git` in `PATH`):
+
+- **GitLab tree URLs** (including nested groups and slash-containing branches or tags): `https://git.example.com/acme/team/plugins/-/tree/main/packages/board`
+- **HTTPS, SSH, or SCP Git URLs**: `https://git.example.com/acme/single-plugin`, `https://git.example.com/acme/single-plugin.git`, `ssh://git@git.example.com/acme/single-plugin.git`, or `git@git.example.com:acme/single-plugin.git`
+- **Explicit `#<ref>:<subpath>` fragments**: append `#<ref>` or `#<ref>:<subpath>` to a Git repository URL, for example `https://git.example.com/acme/plugins#main:packages/board` or `git@git.example.com:acme/plugins.git#v1.2.0:packages/board`
+
+Git checkouts run non-interactively (`GIT_TERMINAL_PROMPT=0` and SSH `BatchMode=yes`). When a clean `https://` Git or GitLab URL fails with an authentication error or an SSO login redirect (such as HTTP `401`, `403`, or `302`), Kimi Code CLI automatically retries over `git@<host>:<repo>.git` using your local SSH keys.
 
 ### Notes
 
 - Plugin changes apply after `/reload` or in new sessions. After installing, enabling/disabling, or removing a plugin, run `/reload` or `/new`; the current session will not update.
-- Local installations are copied to `$KIMI_CODE_HOME/plugins/managed/<id>/`, and the CLI always runs from this managed copy. Editing the original source directory after installation has no effect; you must reinstall.
+- Local installations are copied to `$KIMI_CODE_HOME/plugins/managed/<id>/`, and the CLI always runs from this managed copy. Editing the original source directory after installation has no effect; you must reinstall. On Windows, if a session is using the plugin during an update, the new version goes into a sibling `<id>~…` folder, and a later update or removal cleans up the old one.
 - Removing a plugin only deletes the installation record; the managed copy and original source files remain on disk.
 - Plugins are currently installed per-user and apply to all projects; project-level installation scope is not yet supported.
 
 ### Custom marketplace JSON
 
-Pass a custom marketplace JSON path or URL to `/plugins marketplace <source>`, or set [`KIMI_CODE_PLUGIN_MARKETPLACE_URL`](../configuration/env-vars.md) to override the default catalog. Each entry in the `plugins` array needs an `id` and a `source` (local path, zip URL, or GitHub URL):
+Pass a custom marketplace JSON path or URL to `/plugins marketplace <source>`, or set [`KIMI_CODE_PLUGIN_MARKETPLACE_URL`](../configuration/env-vars.md) to override the default catalog. Each entry in the `plugins` array needs an `id` and a `source` (local path, zip URL, GitHub or GitLab repository/subdirectory URL, or Git repository URL):
 
 ```json
 {
@@ -74,6 +88,10 @@ Pass a custom marketplace JSON path or URL to `/plugins marketplace <source>`, o
   ]
 }
 ```
+
+Marketplace entries can also declare `clients` (`desktop`, `cli`, or both) and `platforms` (`macos`, `windows`, `linux`, or `cloud`). `clients` selects the product host, while `platforms` selects the server operating system; both constraints must match. If `clients` is omitted, the entry is available to both hosts. Web and Remote Control follow the host of the connected server, not the browser's operating system.
+
+Installations remain shared under `$KIMI_CODE_HOME`. An entry hidden on one host is also excluded from that host's installed list and runtime capabilities. The last successful availability configuration is cached in `$KIMI_CODE_HOME/plugins/availability.json`; after the catalog changes, a successful refresh hides or restores the existing installation without reinstalling or deleting its files.
 
 ## Official Plugins
 
@@ -108,7 +126,7 @@ You must first complete OAuth login with a Kimi Code account via `/login`; data 
 #### How to use
 
 1. Describe your need in natural language, and Kimi Code will automatically invoke the data capabilities
-2. Explicitly trigger the data query skill with `/skill:kimi-datasource`
+2. Explicitly trigger the data query skill with `/skill:kimi-datasource:kimi-datasource`
 
 #### What you can do
 
@@ -166,9 +184,9 @@ Look up national (GB), industry, local, and association standards by number or t
 
 <a id="kimi-webbridge"></a>
 
-### Kimi Browser Extension <Badge type="tip" text="v1.11.4" />
+### Kimi Browser Extension <Badge type="tip" text="v2.0.11" />
 
-Kimi Browser Extension lets AI drive your browser directly: not an emulator, not a crawler, but the browser you use every day, with your login sessions and cookies. AI can open pages, read content, click buttons, fill in forms, and take screenshots just like you do, taking repetitive web operations off your hands. See the [Kimi Browser Extension site](https://www.kimi.com/features/webbridge) for a product overview.
+Kimi Browser Extension lets AI drive your browser directly: not an emulator, not a crawler, but the browser you use every day, with your login sessions and cookies. AI can open pages, read content, click buttons, fill in forms, and take screenshots just like you do, taking repetitive web operations off your hands. See the [Kimi Browser Extension site](https://www.kimi.ai/products/kimi-browser-extension) for a product overview.
 
 #### Install the browser extension
 
@@ -275,9 +293,9 @@ Supported fields:
 
 | Field | Description |
 | --- | --- |
-| `name` | Required; serves as the plugin id. Must match `[a-z0-9][a-z0-9_-]{0,63}` |
+| `name` | Required; serves as the plugin id. Must match `[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*(@[A-Za-z0-9_-]+)?` |
 | `version`, `description`, `keywords`, `author`, `homepage`, `license` | Display metadata |
-| `interface` | Shown in `/plugins`: `displayName`, `shortDescription`, `longDescription`, `developerName`, `websiteURL` |
+| `interface` | Shown in `/plugins`: `displayName`, `shortDescription`, `longDescription`, `developerName`, `websiteURL`; see capability display overrides below |
 | `skills` | One or more `./` paths within the plugin root; if omitted, root `SKILL.md` is the single Skill root |
 | `agents` | One or more `./` paths within the plugin root, pointing to [agent files](./agents.md#custom-agents); if omitted, `agents/` is auto-discovered |
 | `sessionStart.skill` | Loads the specified plugin Skill into the main Agent when a new or resumed session starts |
@@ -287,6 +305,12 @@ Supported fields:
 | `mcpServers` | MCP server declarations; enabled by default, can be disabled from `/plugins` |
 | `hooks` | Hook rules run on lifecycle events while enabled; see [Hooks in Plugins](#hooks-in-plugins) |
 | `commands` | One or more `./` paths to a directory or `.md` file; registers the Markdown files inside as slash commands. See [Plugin Slash Commands](#plugin-slash-commands) |
+
+`interface.mcpOverrides` is keyed by MCP server names from `mcpServers` and can provide display-only `displayName`, `description`, and `iconUrl` fields. These fields do not change MCP server names or runtime configuration.
+
+`interface.skillOverrides` is keyed by Skill directory names and can provide display-only `displayName` and `description` fields. These fields affect plugin information display only; they do not change Skill invocation names or `SKILL.md` content.
+
+`interface.defaultLocale` declares the language of the default `interface` text. `interface.locales` can point to a translation directory inside the plugin root, such as `./locales/`. Each `<locale>.json` file, such as `en-US.json`, can provide the display fields above and both kinds of overrides. Plugin detail and preview requests can specify a `locale`; matching translations are used for capability display, while fields without a translation fall back to the default `interface`.
 
 Unsupported runtime fields such as `tools`, `apps`, `inject`, and `configFile` appear as diagnostics and are ignored.
 
@@ -305,7 +329,7 @@ Use `systemPrompt` for a short inline instruction, or `systemPromptPath` to keep
 }
 ```
 
-The built-in agent prompt includes instructions from enabled plugins automatically. A custom `SYSTEM.md` or agent file owns its template, so include `${plugin_sections}` where plugin-contributed instructions should appear. If the custom template includes `${base_prompt}` and that effective default already contains the plugin block, do not add `${plugin_sections}` again. See [Custom agents and SYSTEM.md](./agents.md#overriding-the-main-agents-system-prompt-with-systemmd) for the complete variable table.
+Instructions from enabled plugins are delivered to the main agent as `<system-reminder>` messages, independently of the system prompt template. Custom `SYSTEM.md` and agent file templates only expand `${base_prompt}`; `${plugin_sections}` is not a template variable and stays literal text, so do not add it to custom prompts. See [Custom agents and SYSTEM.md](./agents.md#overriding-the-main-agents-system-prompt-with-systemmd) for the supported variable.
 
 ### Size limits
 
@@ -400,7 +424,9 @@ my-plugin/
       SKILL.md
 ```
 
-`sessionStart.skill` loads a plugin Skill into the main Agent at session start, making it suitable for initialization instructions, workflow rules, or mapping terminology from other tools to Kimi Code CLI. It only injects text; it does not execute code.
+`sessionStart.skill` loads a plugin Skill into the main Agent at session start, making it suitable for initialization instructions, workflow rules, or mapping terminology from other tools to Kimi Code CLI. It only injects text; it does not execute code. The value is the Skill's frontmatter name as declared inside the plugin, without the `<plugin-id>:` prefix.
+
+Plugin Skills are listed and invoked under the qualified name `<plugin-id>:<skill-name>` — for example `/skill:my-plugin:using-my-plugin` — mirroring [plugin slash commands](#plugin-slash-commands). This keeps same-named Skills from different plugins distinct, and a bare skill name never resolves to a plugin Skill. If a plugin command and a plugin Skill share the same name, `/plugin-id:name` runs the command; invoke the Skill with the explicit `/skill:plugin-id:name` form.
 
 Regardless of how a Skill is loaded (`sessionStart.skill`, `/skill:<name>`, or automatic model invocation), `skillInstructions` appears alongside that plugin's Skill.
 
@@ -487,10 +513,12 @@ Installing a plugin never runs its hooks by itself. They only fire when their ma
 
 Plugins have a limited loading scope. The following operations do not occur during installation or session startup:
 
-- Command-type plugin tools and legacy tool runtimes are not executed
+- Command-type plugin tools and legacy tool environments are not executed
 - All paths must remain within the plugin root directory after symbolic link resolution
 - MCP servers of enabled plugins start after `/reload` or in new sessions and can be disabled at any time from `/plugins`
 - Broken manifests or unsafe paths appear in `/plugins info <id>` diagnostics and do not affect other sessions
+
+IT administrators can also deploy read-only organization-managed plugins under `plugins/<dir>/` in the OS-level managed directory: they shadow same-ID user plugins, users cannot disable, remove, or override their MCP servers, and `policy.toml [plugins]` can restrict machines to managed plugins only. See [Organization-managed policy](../configuration/managed-policy.md#managed-plugins-plugins).
 
 ## Next steps
 

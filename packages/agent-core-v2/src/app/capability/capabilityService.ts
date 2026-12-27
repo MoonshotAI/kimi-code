@@ -1,16 +1,19 @@
-import { homedir } from 'node:os';
-
-import { KIMI_CODE_PROVIDER_NAME, resolveKimiRegion } from '@moonshot-ai/kimi-code-oauth';
-
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
+import { homedir, release as osRelease } from 'node:os';
 import { Disposable } from '#/_base/di/lifecycle';
 import { Emitter, type Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
-import { Error2 } from '#/errors';
+import { Error2, isError2 } from '#/errors';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { IPluginService } from '#/app/plugin/plugin';
-import { IProviderService } from '#/llm-adapter/provider/provider';
+import { ManagedPolicyErrors } from '#/app/managedPolicy/errors';
+import {
+  blockedErrorMessage,
+  IManagedPolicyService,
+  isPluginAllowedByPolicy,
+} from '#/app/managedPolicy/managedPolicy';
+import { IPluginService } from '#/features/plugin/app/plugin';
+import { IPluginMarketplaceService } from '#/features/plugin/app/marketplaceService';
+import { normalizePluginId } from '#/features/plugin/app/types';
+import { IRegionService } from '#/features/serviceRegion/serviceRegion';
 import { IHostProcessService } from '#/os/interface/hostProcess';
 
 import { ICapabilityService } from './capability';
@@ -23,6 +26,7 @@ import type {
   CapabilityDescriptor,
   CapabilityInstallChange,
   CapabilityInstallProgress,
+  CapabilityInstallOptions,
   CapabilityReadiness,
   CapabilityStatus,
 } from './types';
@@ -41,6 +45,7 @@ export class CapabilityService extends Disposable implements ICapabilityService 
   private readonly entries: ReadonlyMap<CapabilityId, CapabilityEntry>;
   private readonly installProgress = new Map<CapabilityId, CapabilityInstallProgress>();
   private readonly runningInstalls = new Set<CapabilityId>();
+  private readonly runningPermissionRequests = new Map<CapabilityId, Promise<CapabilityStatus>>();
 
   private setInstallProgress(id: CapabilityId, progress: CapabilityInstallProgress): void {
     this.installProgress.set(id, progress);
@@ -50,9 +55,11 @@ export class CapabilityService extends Disposable implements ICapabilityService 
   constructor(
     @IBootstrapService bootstrap: IBootstrapService,
     @IPluginService plugins: IPluginService,
+    @IPluginMarketplaceService marketplace: IPluginMarketplaceService,
     @IHostProcessService hostProcess: IHostProcessService,
     @ILogService private readonly log: ILogService,
-    @IProviderService providers: IProviderService,
+    @IRegionService regions: IRegionService,
+    @IManagedPolicyService private readonly managedPolicy?: IManagedPolicyService,
     entriesOverride?: readonly CapabilityEntry[],
   ) {
     super();
@@ -62,21 +69,13 @@ export class CapabilityService extends Disposable implements ICapabilityService 
       const ctx = {
         platform: process.platform,
         arch: process.arch,
+        osRelease: osRelease(),
         kimiHomeDir: bootstrap.homeDir,
         userHomeDir: homedir(),
         plugins,
+        marketplace,
         hostProcess,
-        resolveRegion: () => {
-          const oauth = providers.get(KIMI_CODE_PROVIDER_NAME)?.oauth;
-          return resolveKimiRegion({
-            configuredOAuthHost: oauth?.oauthHost,
-            configuredOAuthKey: oauth?.key,
-            readMarker:
-              (bootstrap.getEnv('KIMI_CODE_REGION_MARKER') ??
-                process.env['KIMI_CODE_REGION_MARKER']) !== 'off',
-            homeDir: bootstrap.homeDir,
-          });
-        },
+        resolveRegion: () => regions.getRegionAsync(),
       };
       this.entries = new Map<CapabilityId, CapabilityEntry>([
         ['kimi-cu', createKimiCuEntry(ctx)],
@@ -92,6 +91,9 @@ export class CapabilityService extends Disposable implements ICapabilityService 
       displayName: entry.displayName,
       description: entry.description,
       supported: entry.supported,
+      ...(entry.supported || entry.unsupportedReason === undefined
+        ? {}
+        : { unsupportedReason: entry.unsupportedReason }),
     }));
   }
 
@@ -103,7 +105,7 @@ export class CapabilityService extends Disposable implements ICapabilityService 
     return this.statusOf(this.requireEntry(id));
   }
 
-  async installCapability(id: string): Promise<CapabilityStatus> {
+  async installCapability(id: string, options?: CapabilityInstallOptions): Promise<CapabilityStatus> {
     const entry = this.requireEntry(id);
     if (!entry.supported) {
       throw new Error2(
@@ -118,6 +120,21 @@ export class CapabilityService extends Disposable implements ICapabilityService 
         `Capability "${entry.id}" is already being installed`,
         { details: { id: entry.id } });
     }
+    if (entry.pluginId !== undefined && this.managedPolicy !== undefined) {
+      const pluginId = normalizePluginId(entry.pluginId);
+      const isManaged = this.managedPolicy.managedPlugins.some((plugin) => plugin.id === pluginId);
+      if (isManaged || !isPluginAllowedByPolicy(this.managedPolicy.policy.plugins, pluginId, false)) {
+        throw new Error2(
+          ManagedPolicyErrors.codes.MANAGED_POLICY_BLOCKED,
+          blockedErrorMessage(
+            isManaged
+              ? `plugin "${pluginId}" is managed by your organization`
+              : `plugin "${pluginId}" is not allowed`,
+          ),
+          { details: { id: entry.id, pluginId } },
+        );
+      }
+    }
 
     this.runningInstalls.add(entry.id);
     this.setInstallProgress(entry.id, { running: true });
@@ -128,9 +145,13 @@ export class CapabilityService extends Disposable implements ICapabilityService 
             entry.id,
             percent === undefined ? { running: true, step } : { running: true, step, percent },
           );
-        });
+        }, options);
         this.setInstallProgress(entry.id, { running: false, note });
       } catch (error) {
+        if (isError2(error) && error.code === CapabilityErrors.codes.CAPABILITY_PROCESSES_RUNNING) {
+          this.setInstallProgress(entry.id, { running: false, confirmationRequired: 'stop-processes' });
+          return;
+        }
         const step = this.installProgress.get(entry.id)?.step;
         this.log.warn('capability install failed', {
           capabilityId: entry.id,
@@ -149,6 +170,31 @@ export class CapabilityService extends Disposable implements ICapabilityService 
     return this.statusOf(entry);
   }
 
+  requestCapabilityPermissions(id: string): Promise<CapabilityStatus> {
+    const existing = this.runningPermissionRequests.get(id as CapabilityId);
+    if (existing !== undefined) return existing;
+    const task = this.runPermissionRequest(id).finally(() => {
+      if (this.runningPermissionRequests.get(id as CapabilityId) === task) {
+        this.runningPermissionRequests.delete(id as CapabilityId);
+      }
+    });
+    this.runningPermissionRequests.set(id as CapabilityId, task);
+    return task;
+  }
+
+  private async runPermissionRequest(id: string): Promise<CapabilityStatus> {
+    const entry = this.requireEntry(id);
+    if (!entry.supported || entry.requestPermissions === undefined) {
+      throw new Error2(
+        CapabilityErrors.codes.CAPABILITY_UNSUPPORTED,
+        `Capability "${entry.id}" does not support permission requests on ${process.platform}/${process.arch}`,
+        { details: { id: entry.id } },
+      );
+    }
+    await entry.requestPermissions();
+    return this.statusOf(entry);
+  }
+
   private requireEntry(id: string): CapabilityEntry {
     const entry = this.entries.get(id as CapabilityId);
     if (entry === undefined) {
@@ -161,7 +207,22 @@ export class CapabilityService extends Disposable implements ICapabilityService 
     return entry;
   }
 
+  private unsupportedStatus(entry: CapabilityEntry): CapabilityStatus {
+    return {
+      id: entry.id,
+      pluginId: entry.pluginId,
+      displayName: entry.displayName,
+      description: entry.description,
+      install: this.installProgress.get(entry.id) ?? IDLE_PROGRESS,
+      supported: false,
+      ...(entry.unsupportedReason === undefined ? {} : { unsupportedReason: entry.unsupportedReason }),
+      state: 'unsupported',
+      steps: [],
+    };
+  }
+
   private async statusOf(entry: CapabilityEntry): Promise<CapabilityStatus> {
+    if (!entry.supported) return this.unsupportedStatus(entry);
     const install = this.installProgress.get(entry.id) ?? IDLE_PROGRESS;
     const base = {
       id: entry.id,
@@ -170,9 +231,6 @@ export class CapabilityService extends Disposable implements ICapabilityService 
       description: entry.description,
       install,
     };
-    if (!entry.supported) {
-      return { ...base, supported: false, state: 'unsupported', steps: [] };
-    }
     const detected = await entry.detect();
     const required = detected.steps.filter((step) => step.optional !== true);
     const requiredOk = required.length > 0 && required.every((step) => step.state === 'ok');
@@ -191,20 +249,15 @@ export class CapabilityService extends Disposable implements ICapabilityService 
     try {
       return await this.statusOf(entry);
     } catch (error) {
+      if (!entry.supported) return this.unsupportedStatus(entry);
       const install = this.installProgress.get(entry.id) ?? IDLE_PROGRESS;
       const detail = error instanceof Error ? error.message : String(error);
-      const base = {
+      return {
         id: entry.id,
         pluginId: entry.pluginId,
         displayName: entry.displayName,
         description: entry.description,
         install,
-      };
-      if (!entry.supported) {
-        return { ...base, supported: false, state: 'unsupported', steps: [] };
-      }
-      return {
-        ...base,
         supported: true,
         state: 'partial',
         steps: [{ id: 'detect', state: 'failed' as const, detail }],
@@ -212,11 +265,3 @@ export class CapabilityService extends Disposable implements ICapabilityService 
     }
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  ICapabilityService,
-  CapabilityService,
-  ScopeActivation.OnScopeCreated,
-  'capability',
-);

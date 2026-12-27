@@ -1,6 +1,8 @@
-/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging, eslint-plugin-import/namespace -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
+/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { z } from 'zod';
 
+import { allowMissing } from '#/_base/utils/allowMissing';
+import { isUserCancellation } from '#/_base/utils/abort';
 import type { KimiErrorPayload } from '#/_base/errors/serialize';
 import {
   ContextAppendLoopEvent,
@@ -8,13 +10,38 @@ import {
   ContextClear,
   ContextUndo,
 } from '#/agent/contextMemory/contextEvents';
-import { isUndoAnchorOrigin } from '#/agent/contextMemory/conversationTime';
+import { isUndoAnchorTurnPrompt } from '#/agent/undo/undoAnchor';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { AgentEvent2, type SerializedEvent2 } from '#/app/event/event2';
-import type { ContentPart } from '#human/llm/message';
+import type { ContentPart, ToolDescription } from '@moonshot-ai/core/llm/message';
+import type { TurnContinuation } from '@moonshot-ai/core/loop/index';
+import { ErrorCodes, isError2 } from '#/errors';
 import { defineState } from '#/state/state';
 
+import { isMaxStepsExceededError, type TurnResult } from './loop';
 import type { TurnEndReason, TurnInterruptReason } from './turnEvents';
+
+const settledToolSchema = z.object({
+  name: z.string(),
+  description: z.string(),
+  parameters: allowMissing(z.custom<Record<string, unknown>>()),
+  deferred: z.literal(true).optional(),
+});
+
+const toolsSettledSchema = z.object({
+  agentId: z.string(),
+  tools: z.array(settledToolSchema).readonly(),
+});
+
+export class ToolsSettled extends AgentEvent2<z.infer<typeof toolsSettledSchema>> {
+  static override readonly type = 'tools.settled';
+  static override readonly durable = true;
+  static override readonly schema = toolsSettledSchema;
+}
+export interface ToolsSettled {
+  readonly agentId: string;
+  readonly tools: readonly ToolDescription[];
+}
 
 export interface TurnModelState {
   readonly nextTurnId: number;
@@ -24,15 +51,17 @@ export interface TurnModelState {
     readonly turnId: number;
     readonly reason: 'completed' | 'cancelled' | 'failed' | 'blocked';
     readonly durationMs?: number;
+    readonly endedAt?: number;
   };
 }
 
 const turnPromptSchema = z.object({
   agentId: z.string(),
-  input: z.custom<readonly ContentPart[]>(),
-  origin: z.custom<PromptOrigin>(),
+  input: allowMissing(z.custom<readonly ContentPart[]>()),
+  origin: allowMissing(z.custom<PromptOrigin>()),
   promptId: z.string().optional(),
   turnId: z.number().optional(),
+  trigger: z.enum(['normal', 'notify', 'continue']).optional(),
 });
 
 export class TurnPrompt extends AgentEvent2<z.infer<typeof turnPromptSchema>> {
@@ -46,12 +75,13 @@ export interface TurnPrompt {
   readonly origin: PromptOrigin;
   readonly promptId?: string;
   readonly turnId?: number;
+  readonly trigger?: 'normal' | 'notify' | 'continue';
 }
 
 const turnSteerSchema = z.object({
   agentId: z.string(),
-  input: z.custom<readonly ContentPart[]>(),
-  origin: z.custom<PromptOrigin>(),
+  input: allowMissing(z.custom<readonly ContentPart[]>()),
+  origin: allowMissing(z.custom<PromptOrigin>()),
   messageId: z.string().optional(),
   promptIds: z.array(z.string()).optional(),
   turnId: z.number().optional(),
@@ -91,6 +121,20 @@ export interface TurnCancel {
   readonly reason?: 'user_cancelled' | 'aborted';
 }
 
+const turnModelSchema = z.object({ provider: z.string(), model: z.string() });
+export type TurnReplyModel = z.infer<typeof turnModelSchema>;
+
+export const turnModelStepSchema = z.object({
+  step: z.int(),
+  role: z.enum(['step', 'subagent']),
+  model: z.string(),
+  provider: z.string(),
+  isKfc: z.boolean(),
+  requestId: z.string().optional(),
+});
+export type TurnModelStep = z.infer<typeof turnModelStepSchema>;
+export type RequestModel = Pick<TurnModelStep, 'model' | 'provider' | 'isKfc'> & { readonly providerName?: string };
+
 const turnEndedSchema = z.object({
   agentId: z.string(),
   turnId: z.number(),
@@ -98,7 +142,11 @@ const turnEndedSchema = z.object({
   error: z.custom<KimiErrorPayload>().optional(),
   durationMs: z.number().optional(),
   stopReason: z.string().optional(),
-  traceId: z.string().optional(),
+  requestId: z.string().optional(),
+  replyModel: turnModelSchema.optional(),
+  modelSteps: z.array(turnModelStepSchema).optional(),
+  continuation: z.enum(['turn', 'background', 'none']).optional(),
+  promptIds: z.array(z.string()).optional(),
 });
 
 export interface TurnEndedPayload {
@@ -109,13 +157,16 @@ export interface TurnEndedPayload {
   readonly durationMs?: number;
   readonly interruptReason?: TurnInterruptReason;
   readonly stopReason?: string;
-  readonly traceId?: string;
+  readonly requestId?: string;
+  readonly replyModel?: TurnReplyModel;
+  readonly modelSteps?: TurnModelStep[];
+  readonly continuation?: TurnContinuation;
+  readonly promptIds?: readonly string[];
 }
 
 export class TurnEnded extends AgentEvent2<TurnEndedPayload> {
   static override readonly type = 'turn.ended';
   static override readonly durable = true;
-  static override readonly observable = true;
   static override readonly schema = turnEndedSchema;
 
   override serialize(): SerializedEvent2 {
@@ -128,12 +179,26 @@ export class TurnEnded extends AgentEvent2<TurnEndedPayload> {
     if (this.error !== undefined) record['error'] = this.error;
     if (this.durationMs !== undefined) record['durationMs'] = this.durationMs;
     if (this.stopReason !== undefined) record['stopReason'] = this.stopReason;
-    if (this.traceId !== undefined) record['traceId'] = this.traceId;
+    if (this.requestId !== undefined) record['requestId'] = this.requestId;
+    if (this.replyModel !== undefined) record['replyModel'] = this.replyModel;
+    if (this.modelSteps !== undefined) record['modelSteps'] = this.modelSteps;
+    if (this.continuation !== undefined) record['continuation'] = this.continuation;
+    if (this.promptIds !== undefined) record['promptIds'] = this.promptIds;
     record['time'] = this.time;
     return record as SerializedEvent2;
   }
 }
 export interface TurnEnded extends TurnEndedPayload {}
+
+export function turnInterruptReason(
+  result: Extract<TurnResult, { readonly type: 'cancelled' | 'failed' | 'blocked' }>,
+): TurnInterruptReason {
+  if (result.type === 'cancelled') return isUserCancellation(result.reason) ? 'user_cancelled' : 'aborted';
+  if (result.type === 'blocked') return 'blocked';
+  if (isMaxStepsExceededError(result.error)) return 'max_steps';
+  if (isError2(result.error) && result.error.code === ErrorCodes.PROVIDER_FILTERED) return 'filtered';
+  return 'error';
+}
 
 export const turnKey = defineState(
   'turn',
@@ -154,10 +219,11 @@ export const turnKey = defineState(
   .on(TurnPrompt, (s, e) => {
     const assigned = e.turnId ?? s.nextTurnId;
     const next = advanceTurnClock(s, assigned + 1);
-    if (!isUndoAnchorOrigin(e.origin)) return next;
+    if (!isUndoAnchorTurnPrompt(e)) return next;
     return { ...next, anchorTurnIds: [...s.anchorTurnIds, assigned] };
   })
   .on(TurnSteer, () => {})
+  .on(ToolsSettled, () => {})
   .on(ContextUndo, (s, e) => {
     const firstRemoved = s.anchorTurnIds[s.anchorTurnIds.length - e.count];
     const lastEnded = s.lastEnded;
@@ -178,10 +244,13 @@ export const turnKey = defineState(
     if (e.turnId < s.nextTurnId) return;
     return advanceTurnClock(s, s.nextTurnId, [...s.cancelledTurnIds, e.turnId]);
   })
-  .on(TurnEnded, (s, e) => ({
-    ...s,
-    lastEnded: { turnId: e.turnId, reason: e.reason, durationMs: e.durationMs },
-  }));
+  .on(TurnEnded, (s, e) => {
+    if (e.promptIds !== undefined) return;
+    return {
+      ...s,
+      lastEnded: { turnId: e.turnId, reason: e.reason, durationMs: e.durationMs, endedAt: e.time },
+    };
+  });
 
 export interface TurnEndedEvent {
   readonly type: 'turn.ended';
@@ -191,7 +260,9 @@ export interface TurnEndedEvent {
   readonly error?: KimiErrorPayload;
   readonly durationMs?: number;
   readonly interruptReason?: TurnInterruptReason;
-  readonly traceId?: string;
+  readonly requestId?: string;
+  readonly continuation?: TurnContinuation;
+  readonly promptIds?: readonly string[];
 }
 
 function advanceTurnClock(

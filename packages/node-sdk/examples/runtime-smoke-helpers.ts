@@ -1,4 +1,4 @@
-import type { KimiHostIdentity } from '@moonshot-ai/kimi-code-oauth';
+import type { KimiHostIdentity } from '@moonshot-ai/kimi-code-account';
 import { type KimiHarness, type Session, type Event } from '@moonshot-ai/kimi-code-sdk';
 
 export function smokeIdentityFromEnv(): KimiHostIdentity {
@@ -226,7 +226,7 @@ function logEvent(event: Event): void {
     case 'turn.step.interrupted':
     case 'tool.call.delta':
     case 'tool.call.started':
-    case 'tool.progress':
+    case 'tool.updated':
     case 'tool.result':
     case 'tool.list.updated':
     case 'mcp.server.status':

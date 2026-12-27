@@ -1,18 +1,24 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, _clearScopedRegistryForTests, registerScopedService } from '#/_base/di/scope';
-import { createScopedTestHost } from '#/_base/di/test';
+import { ScopeActivation } from '#/_base/di/scope';
+import { createScopedTestHost, type ScopedTestServices } from '#/_base/di/test';
 import {
-  resetUnexpectedErrorHandler,
-  setUnexpectedErrorHandler,
+    resetUnexpectedErrorHandler,
+    setUnexpectedErrorHandler,
 } from '#/_base/errors/unexpectedError';
 import type { TelemetryProperties } from '#/app/telemetry/context';
 import type { TurnStartedEvent as TurnStartedTelemetryEvent } from '#/app/telemetry/events';
-import { type ITelemetryAppender, ITelemetryService } from '#/app/telemetry/telemetry';
 import {
-  type ITelemetryScopeBindingHost,
-  TelemetryService,
+    type ITelemetryAppender,
+    ITelemetryService,
+    noopTelemetryService,
+} from '#/app/telemetry/telemetry';
+import {
+    type ITelemetryScopeBindingHost,
+    TelemetryService,
 } from '#/app/telemetry/telemetryService';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+const scopedTestServices: ScopedTestServices = {
+  app: (add) => add(ITelemetryService, TelemetryService, ScopeActivation.OnScopeCreated, 'telemetry'),
+};
 
 interface CapturedRecord {
   readonly event: string;
@@ -295,7 +301,7 @@ describe('TelemetryService (layered ambient)', () => {
     });
     agent.telemetry.setContext({
       turn_id: 3,
-      trace_id: 'trace-1',
+      request_id: 'trace-1',
       thinking_effort: 'high',
       provider_type: 'kimi',
       protocol: 'openai',
@@ -308,7 +314,7 @@ describe('TelemetryService (layered ambient)', () => {
       agent_id: 'a1',
       mode: 'plan',
       turn_id: 3,
-      trace_id: 'trace-1',
+      request_id: 'trace-1',
       thinking_effort: 'high',
       provider_type: 'kimi',
       protocol: 'openai',
@@ -328,13 +334,13 @@ describe('TelemetryService (layered ambient)', () => {
       skill_name: 'review',
       trigger: 'user-slash',
       turn_id: 3,
-      trace_id: 'trace-1',
+      request_id: 'trace-1',
     } as never);
     expect(appender.records[0]?.properties).toEqual({
       agent_id: 'a1',
       mode: 'agent',
       turn_id: 3,
-      trace_id: 'trace-1',
+      request_id: 'trace-1',
       skill_name: 'review',
       trigger: 'user-slash',
     });
@@ -468,16 +474,33 @@ describe('TelemetryService (layered ambient)', () => {
       model: 'resumed-model',
     });
     first.dispose();
-    second.telemetry.track2('session_started', { resumed: true, experimental_flags: '' });
+    second.telemetry.track2('session_started', {
+      resumed: true,
+      source: 'resume',
+      experimental_flags: '',
+      experimental_beta: false,
+    });
     expect(appender.records[0]?.properties).toEqual({
       sessionId: 's1',
       model: 'resumed-model',
       resumed: true,
+      source: 'resume',
       experimental_flags: '',
+      experimental_beta: false,
     });
     second.dispose();
-    second.telemetry.track2('session_started', { resumed: true, experimental_flags: '' });
-    expect(appender.records[1]?.properties).toEqual({ resumed: true, experimental_flags: '' });
+    second.telemetry.track2('session_started', {
+      resumed: true,
+      source: 'resume',
+      experimental_flags: '',
+      experimental_beta: false,
+    });
+    expect(appender.records[1]?.properties).toEqual({
+      resumed: true,
+      source: 'resume',
+      experimental_flags: '',
+      experimental_beta: false,
+    });
   });
 
   it('context writes on one binding do not leak into a sibling binding', () => {
@@ -522,20 +545,81 @@ describe('TelemetryService (layered ambient)', () => {
   });
 });
 
-describe('ITelemetryService (scoped)', () => {
-  beforeEach(() => {
-    _clearScopedRegistryForTests();
-    registerScopedService(
-      LifecycleScope.App,
-      ITelemetryService,
-      TelemetryService,
-      ScopeActivation.OnScopeCreated,
-      'telemetry',
-    );
+describe('TelemetryService.track (generic)', () => {
+  it('dispatches a neutral event with composed context and properties', () => {
+    const appender = new CapturingAppender();
+    const svc = serviceWithAppenders(appender);
+    svc.setContext({ session_id: 's1', agent_id: 'a1' });
+    svc.track('generic_probe', { probe: 'alpha' });
+    expect(appender.records[0]).toEqual({
+      event: 'generic_probe',
+      context: { session_id: 's1', agent_id: 'a1' },
+      properties: { sessionId: 's1', agent_id: 'a1', probe: 'alpha' },
+    });
   });
 
+  it('composes the layered fragments through a scope binding', () => {
+    const appender = new CapturingAppender();
+    const root = serviceWithAppenders(appender);
+    root.setContext({ model: 'app-model' });
+    const session = root.createScopeBinding({ session_id: 's1' });
+    session.telemetry.track('generic_probe', { probe: 'beta' });
+    expect(appender.records[0]).toEqual({
+      event: 'generic_probe',
+      context: { model: 'app-model', session_id: 's1' },
+      properties: { sessionId: 's1', model: 'app-model', probe: 'beta' },
+    });
+  });
+
+  it('falls back to the parent chain after the binding is disposed', () => {
+    const appender = new CapturingAppender();
+    const root = serviceWithAppenders(appender);
+    root.setContext({ model: 'app-model' });
+    const session = root.createScopeBinding({ session_id: 's1' });
+    session.dispose();
+    session.telemetry.track('generic_probe', { probe: 'gamma' });
+    expect(appender.records[0]?.properties).toEqual({
+      model: 'app-model',
+      probe: 'gamma',
+    });
+  });
+
+  it('is dropped while the root is disabled', () => {
+    const appender = new CapturingAppender();
+    const svc = serviceWithAppenders(appender);
+    svc.setEnabled(false);
+    svc.track('generic_probe', { probe: 'delta' });
+    expect(appender.records).toHaveLength(0);
+    svc.setEnabled(true);
+    svc.track('generic_probe', { probe: 'delta' });
+    expect(appender.records).toHaveLength(1);
+  });
+
+  it('keeps the frozen session context in a snapshot after the binding is disposed', () => {
+    const appender = new CapturingAppender();
+    const root = serviceWithAppenders(appender);
+    const session = root.createScopeBinding({ session_id: 's1' });
+    const snapshot = session.telemetry.withContext({ mode: 'plan' });
+    session.dispose();
+    root.setContext({ model: 'late-model' });
+    snapshot.track('generic_probe', { probe: 'epsilon' });
+    expect(appender.records[0]).toEqual({
+      event: 'generic_probe',
+      context: { session_id: 's1', mode: 'plan' },
+      properties: { sessionId: 's1', mode: 'plan', probe: 'epsilon' },
+    });
+  });
+
+  it('noop service accepts a generic event without throwing', () => {
+    expect(() => {
+      noopTelemetryService.track('generic_probe', { probe: 'zeta' });
+    }).not.toThrow();
+  });
+});
+
+describe('ITelemetryService (scoped)', () => {
   it('resolves from the App scope', () => {
-    const host = createScopedTestHost();
+    const host = createScopedTestHost([], scopedTestServices);
     const svc = host.app.accessor.get(ITelemetryService);
     expect(() => svc.track2('session_ended', { reason: 'exit' })).not.toThrow();
     host.dispose();

@@ -1,8 +1,10 @@
+import { IHostFileSystem } from '@moonshot-ai/agent-core-v2';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, parse } from 'node:path';
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { type RunningServer, startServer } from '../src/start';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
@@ -118,7 +120,7 @@ describe('server-v2 /api/v1 fs folder picker', () => {
     );
     expect(body.code).toBe(0);
     expect(body.data.path).toBe(await realpath(root));
-    const names = body.data.entries.map((e) => e.name).sort();
+    const names = body.data.entries.map((e) => e.name).toSorted();
     expect(names).toEqual(['alpha', 'beta']);
     for (const entry of body.data.entries) {
       expect(entry.is_dir).toBe(true);
@@ -139,9 +141,10 @@ describe('server-v2 /api/v1 fs folder picker', () => {
   });
 
   it('returns parent=null for the filesystem root', async () => {
-    const { body } = await getJson<BrowseWire>('/api/v1/fs:browse?path=%2F');
+    const root = parse(process.cwd()).root;
+    const { body } = await getJson<BrowseWire>(`/api/v1/fs:browse?path=${encodeURIComponent(root)}`);
     expect(body.code).toBe(0);
-    expect(body.data.path).toBe('/');
+    expect(body.data.path).toBe(root);
     expect(body.data.parent).toBeNull();
   });
 
@@ -173,7 +176,7 @@ describe('server-v2 /api/v1 fs folder picker', () => {
 
     const { body } = await getJson<HomeWire>('/api/v1/fs:home');
     expect(body.code).toBe(0);
-    expect(body.data.recent_roots).toContain(root);
+    expect(body.data.recent_roots).toContain(slashPathOf(root));
   });
 });
 
@@ -407,25 +410,51 @@ describe('server-v2 /api/v1 fs:content', () => {
   it('rejects a relative path (40001)', async () => {
     const res = await getContent('relative/path.txt');
     const body = (await res.json()) as Envelope<null>;
+    expect(res.status).toBe(400);
     expect(body.code).toBe(40001);
   });
 
   it('rejects a nonexistent path (40409)', async () => {
     const res = await getContent(join(dir as string, 'does-not-exist.txt'));
     const body = (await res.json()) as Envelope<null>;
+    expect(res.status).toBe(404);
     expect(body.code).toBe(40409);
   });
 
   it('rejects a directory path (40906)', async () => {
     const res = await getContent(dir as string);
     const body = (await res.json()) as Envelope<null>;
+    expect(res.status).toBe(409);
     expect(body.code).toBe(40906);
   });
 
   it.skipIf(process.platform === 'win32')('rejects non-regular files (40001)', async () => {
     const res = await getContent('/dev/null');
     const body = (await res.json()) as Envelope<null>;
+    expect(res.status).toBe(400);
     expect(body.code).toBe(40001);
+  });
+
+  it('returns HTTP 400 when the required path query is missing', async () => {
+    const res = await fetch(`${base}/api/v1/fs:content`, {
+      headers: authHeaders(server as RunningServer),
+    } as never);
+    const body = (await res.json()) as Envelope<null>;
+    expect(res.status).toBe(400);
+    expect(body.code).toBe(40001);
+  });
+
+  it('returns HTTP 500 for an unmapped filesystem failure', async () => {
+    const hostFs = server!.core.accessor.get(IHostFileSystem);
+    const spy = vi.spyOn(hostFs, 'realpath').mockRejectedValueOnce(new Error('local I/O failed'));
+    try {
+      const res = await getContent(join(dir as string, 'broken.png'));
+      const body = (await res.json()) as Envelope<null>;
+      expect(res.status).toBe(500);
+      expect(body.code).toBe(50001);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('does not serve the double-colon URL', async () => {

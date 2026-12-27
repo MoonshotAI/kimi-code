@@ -4,10 +4,10 @@ import { DisposableStore, toDisposable } from '#/_base/di/lifecycle';
 import { createServices } from '#/_base/di/test';
 import type { TestInstantiationService } from '#/_base/di/test';
 import { UserCancellationError } from '#/_base/utils/abort';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import type {
   PermissionMode,
+  PermissionPolicyContext,
   PermissionPolicyResult,
 } from '#/agent/permissionPolicy/types';
 import {
@@ -21,16 +21,17 @@ import {
   PermissionApprovalRequested,
   PermissionApprovalResolved,
 } from '#/agent/toolApproval/toolApprovalService';
+import { IBootstrapService, type HostArgs } from '#/app/bootstrap/bootstrap';
 import { IEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
 import type { Event2 } from '#/app/event/event2';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { OrderedHookSlot } from '#/hooks';
-import type { ToolCall } from '#human/llm/message';
+import type { ToolCall } from '#human/message';
 import {
   type ApprovalRequest,
+  type ApprovalResult,
   type ApprovalResponse,
-} from '#/agent/interaction/approval';
+} from '#/features/interaction/approval';
 import { INTERACTION_TAG_SESSION_ID } from '#/human/interaction/interaction';
 import { interactions } from '#/human/interaction/facade';
 import { ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';
@@ -47,7 +48,7 @@ interface ContextOptions {
   readonly display?: ToolInputDisplay;
   readonly description?: string;
   readonly approvalRule?: string;
-  readonly traceId?: string;
+  readonly requestId?: string;
   readonly signal?: AbortSignal;
 }
 
@@ -55,7 +56,7 @@ function makeContext(
   toolName: string,
   args: Record<string, unknown> = {},
   options: ContextOptions = {},
-): ResolvedToolExecutionHookContext {
+): PermissionPolicyContext {
   const toolCall: ToolCall = {
     type: 'function',
     id: `call-${toolName}`,
@@ -63,17 +64,16 @@ function makeContext(
     arguments: JSON.stringify(args),
   };
   return {
+    origin: 'loop',
     turnId: 1,
     signal: options.signal ?? new AbortController().signal,
-    trace: options.traceId === undefined ? undefined : { traceId: options.traceId },
+    trace: options.requestId === undefined ? undefined : { requestId: options.requestId },
     toolCall,
-    toolCalls: [toolCall],
     args,
     execution: {
       description: options.description ?? `Approve ${toolName}`,
       display: options.display,
       approvalRule: options.approvalRule ?? toolName,
-      execute: () => Promise.resolve({ output: '' }),
     },
   };
 }
@@ -81,7 +81,7 @@ function makeContext(
 function ask(
   overrides: Partial<Extract<PermissionPolicyResult, { kind: 'ask' }>> = {},
 ): Extract<PermissionPolicyResult, { kind: 'ask' }> {
-  return { kind: 'ask', ...overrides };
+  return { kind: 'ask', reviewable: 'never', ...overrides };
 }
 
 describe('AgentToolApprovalService', () => {
@@ -91,6 +91,7 @@ describe('AgentToolApprovalService', () => {
   let records: TelemetryRecord[];
   let recorded: PermissionApprovalResultRecord[];
   let eventBus: IEventBus;
+  let hostArgs: HostArgs;
 
   beforeEach(() => {
     disposables = new DisposableStore();
@@ -98,8 +99,14 @@ describe('AgentToolApprovalService', () => {
     mode = 'manual';
     records = [];
     recorded = [];
+    hostArgs = { requestHeaders: {} };
     ix = createServices(disposables, {
       additionalServices: (reg) => {
+        reg.definePartialInstance(IBootstrapService, {
+          get args() {
+            return hostArgs;
+          },
+        });
         reg.defineInstance(
           IAgentScopeContext,
           makeAgentScopeContext({ agentId: 'main', agentScope: 'main' }),
@@ -109,7 +116,7 @@ describe('AgentToolApprovalService', () => {
           _serviceBrand: undefined,
           rules: [],
           sessionApprovalRulePatterns: [],
-          addRules: () => {},
+          addRules: () => Promise.resolve(),
           recordApprovalResult: (record) => {
             recorded.push(record);
           },
@@ -126,7 +133,6 @@ describe('AgentToolApprovalService', () => {
         reg.defineInstance(IEventBus, eventBus);
         const dispatcher: IEventDispatcher = {
           _serviceBrand: undefined,
-          hooks: { onDidRestore: new OrderedHookSlot() },
           dispatch: async (event: Event2) => {
             eventBus.publish(event, ix.get(IAgentScopeContext).agentContext);
           },
@@ -148,8 +154,8 @@ describe('AgentToolApprovalService', () => {
   }
 
   function useBroker(
-    request: (approval: ApprovalRequest) => Promise<ApprovalResponse>,
-  ): ReturnType<typeof vi.fn<(approval: ApprovalRequest) => Promise<ApprovalResponse>>> {
+    request: (approval: ApprovalRequest) => Promise<ApprovalResult>,
+  ): ReturnType<typeof vi.fn<(approval: ApprovalRequest) => Promise<ApprovalResult>>> {
     const requestSpy = vi.fn(request);
     const seen = new Set<string>();
     disposables.add(
@@ -208,7 +214,7 @@ describe('AgentToolApprovalService', () => {
           makeContext('Bash'),
           'p',
         ),
-      ).resolves.toEqual({ executionMetadata });
+      ).resolves.toEqual({ kind: 'approve', executionMetadata });
     });
 
     it('maps a deny to a block with the policy message', async () => {
@@ -219,7 +225,7 @@ describe('AgentToolApprovalService', () => {
           makeContext('Bash'),
           'p',
         ),
-      ).resolves.toEqual({ veto: { output: 'nope', isError: true } });
+      ).resolves.toEqual({ kind: 'deny', result: { output: 'nope', isError: true } });
     });
 
     it('uses a default reason when a deny has no message', async () => {
@@ -227,7 +233,8 @@ describe('AgentToolApprovalService', () => {
       await expect(
         svc.resolvePermissionResolution({ kind: 'deny' }, makeContext('Bash'), 'p'),
       ).resolves.toEqual({
-        veto: { output: 'Tool "Bash" was denied by permission policy.', isError: true },
+        kind: 'deny',
+        result: { output: 'Tool "Bash" was denied by permission policy.', isError: true },
       });
     });
 
@@ -241,7 +248,8 @@ describe('AgentToolApprovalService', () => {
           'p',
         ),
       ).resolves.toEqual({
-        veto: { output: `nope ${RETRY_GUIDANCE}`, isError: true },
+        kind: 'deny',
+        result: { output: `nope ${RETRY_GUIDANCE}`, isError: true },
       });
     });
 
@@ -257,7 +265,8 @@ describe('AgentToolApprovalService', () => {
           'p',
         ),
       ).resolves.toEqual({
-        veto: { output: 'Plan review handled.' },
+        kind: 'deny',
+        result: { output: 'Plan review handled.' },
       });
     });
   });
@@ -414,7 +423,8 @@ describe('AgentToolApprovalService', () => {
       await expect(
         svc.requestToolApproval(makeContext('Bash'), ask(), 'fallback-ask'),
       ).resolves.toEqual({
-        veto: {
+        kind: 'deny',
+        result: {
           output: 'Tool "Bash" was not run because the user rejected the approval request.',
           isError: true,
         },
@@ -429,7 +439,8 @@ describe('AgentToolApprovalService', () => {
       await expect(
         svc.requestToolApproval(makeContext('Bash'), ask(), 'fallback-ask'),
       ).resolves.toEqual({
-        veto: {
+        kind: 'deny',
+        result: {
           output:
             'Tool "Bash" was not run because the user rejected the approval request.' +
             ` Reason: too broad ${RETRY_GUIDANCE}`,
@@ -445,7 +456,8 @@ describe('AgentToolApprovalService', () => {
       await expect(
         svc.requestToolApproval(makeContext('Bash'), ask(), 'fallback-ask'),
       ).resolves.toMatchObject({
-        veto: {
+        kind: 'deny',
+        result: {
           output: expect.stringContaining('approval request was cancelled'),
           isError: true,
         },
@@ -496,7 +508,8 @@ describe('AgentToolApprovalService', () => {
             'exit-plan-mode-review-ask',
           ),
         ).resolves.toEqual({
-          veto: { output: 'Plan review handled.' },
+          kind: 'deny',
+          result: { output: 'Plan review handled.' },
         });
 
         expect(records).toContainEqual({
@@ -514,6 +527,26 @@ describe('AgentToolApprovalService', () => {
         });
       },
     );
+
+    it('reports an unavailable approval to hooks without recording a decision or consulting approval rules', async () => {
+      const events = subscribeApprovalEvents();
+      const failure = { decision: 'error', error: 'request_failed' } as const;
+      useBroker(async () => failure);
+      const resolveApproval = vi.fn(() => ({ kind: 'approve' } as const));
+      const result = await make().requestToolApproval(
+        makeContext('Write', {}, { approvalRule: 'Write' }),
+        { ...ask(), resolveApproval },
+        'fallback-ask',
+      );
+      expect(result).toMatchObject({ kind: 'deny', result: { isError: true, output: expect.stringContaining('approval failed') } });
+      expect(resolveApproval).not.toHaveBeenCalled();
+      expect(recorded).toEqual([]);
+      expect(events.resolved).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(failure));
+      expect(records).toContainEqual({
+        event: 'permission_approval_result',
+        properties: expect.objectContaining({ result: 'error', session_cache_written: false }),
+      });
+    });
 
     it('tracks approval transport errors before rethrowing', async () => {
       const events = subscribeApprovalEvents();
@@ -548,23 +581,6 @@ describe('AgentToolApprovalService', () => {
       );
     });
 
-    it('folds resolveError continuations into the result instead of rethrowing', async () => {
-      useBroker(() => new Promise<ApprovalResponse>(() => {}));
-      const svc = make();
-      const controller = new AbortController();
-
-      const promise = svc.requestToolApproval(
-        makeContext('ExitPlanMode', {}, { signal: controller.signal }),
-        ask({ resolveError: () => ({ kind: 'deny', message: 'review unavailable' }) }),
-        'exit-plan-mode-review-ask',
-      );
-      controller.abort(new Error('approval transport closed'));
-
-      await expect(promise).resolves.toEqual({
-        veto: { output: 'review unavailable', isError: true },
-      });
-    });
-
     it('rethrows user cancellations without telemetry or resolution events', async () => {
       const events = subscribeApprovalEvents();
       const controller = new AbortController();
@@ -586,12 +602,60 @@ describe('AgentToolApprovalService', () => {
       expect(recorded).toEqual([]);
     });
 
+    it('denies at once without asking anyone when the host is non-interactive', async () => {
+      hostArgs = { ...hostArgs, nonInteractive: true };
+      const events = subscribeApprovalEvents();
+      const broker = useBroker(async () => ({ decision: 'approved' }));
+      const svc = make();
+
+      await expect(svc.requestToolApproval(makeContext('Bash'), ask(), 'fallback-ask')).resolves.toEqual({
+        kind: 'deny',
+        result: {
+          output: 'Tool "Bash" needs approval, but nobody can approve it in a non-interactive run.',
+          isError: true,
+        },
+      });
+      expect(broker).not.toHaveBeenCalled();
+      expect(events.requested).not.toHaveBeenCalled();
+      expect(
+        interactions.findAll({
+          kind: 'approval',
+          resolved: false,
+          tags: { [INTERACTION_TAG_SESSION_ID]: 'test-session' },
+        }),
+      ).toEqual([]);
+      expect(records).toEqual([]);
+      expect(recorded).toEqual([]);
+    });
+
+    it('uses the non-interactive resolution of the caller and keeps subagent guidance', async () => {
+      hostArgs = { ...hostArgs, nonInteractive: true };
+      useSubagentScope();
+      const broker = useBroker(async () => ({ decision: 'approved' }));
+      const svc = make();
+
+      await expect(
+        svc.requestToolApproval(
+          makeContext('ExitPlanMode'),
+          ask({
+            resolveApproval: () => ({ kind: 'result', result: { output: 'approved' } }),
+            resolveNonInteractive: () => ({ kind: 'deny', message: 'review unavailable' }),
+          }),
+          'exit-plan-mode-review-ask',
+        ),
+      ).resolves.toEqual({
+        kind: 'deny',
+        result: { output: `review unavailable ${RETRY_GUIDANCE}`, isError: true },
+      });
+      expect(broker).not.toHaveBeenCalled();
+    });
+
     it('merges the request trace id into approval result telemetry', async () => {
       useBroker(async () => ({ decision: 'approved' }));
       const svc = make();
 
       await svc.requestToolApproval(
-        makeContext('bash', {}, { traceId: 'trace-approval-1' }),
+        makeContext('bash', {}, { requestId: 'trace-approval-1' }),
         ask(),
         'fallback-ask',
       );
@@ -601,7 +665,7 @@ describe('AgentToolApprovalService', () => {
         properties: expect.objectContaining({
           tool_name: 'bash',
           result: 'approved',
-          trace_id: 'trace-approval-1',
+          request_id: 'trace-approval-1',
         }),
       });
     });

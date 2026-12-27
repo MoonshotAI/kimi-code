@@ -1,20 +1,41 @@
 import { type CollectionView } from '#/_base/di/collection';
 import { IInstantiationService } from '#/_base/di/instantiation';
-import { type IDisposable } from '#/_base/di/lifecycle';
+import { toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-import { IEventBus } from '#/app/event/eventBus';
-import { IAgentProfileService } from '#/agent/profile/profile';
-import { AgentStatusUpdated } from '#/agent/usage/usageEvents';
-import { isToolActive } from '#/agent/toolPolicy/evaluate';
-import { SELECT_TOOLS_TOOL_NAME } from '#/agent/toolSelect/toolSelect';
+import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { SELECT_TOOLS_TOOL_NAME } from '#/features/toolSelect/toolSelect';
+import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';
-import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
-import { IAgentRuntimeService } from '#/agent/runtimeBinding/agentRuntime';
+import { IAgentStateService } from '#/agent/state/agentState';
+import type { ToolDescription as Tool } from '@moonshot-ai/core/llm/message';
+import type { ToolInfo } from '#/tool/toolContract';
 
 import { IAgentToolActivationService } from './toolActivation';
+
+const EMPTY_TOOL_PARAMETERS: Record<string, unknown> = {
+  type: 'object',
+  properties: {},
+};
+
+export function toActiveToolDescriptions(
+  entries: readonly ToolInfo[],
+  policy: Pick<IAgentToolPolicyService, 'isToolActive' | 'isToolActiveForDisclosure'>,
+): readonly Tool[] {
+  return entries
+    .toSorted((left, right) => left.name.localeCompare(right.name))
+    .filter((info) =>
+      policy.isToolActive(info.name, info.source) ||
+      (info.name === SELECT_TOOLS_TOOL_NAME && policy.isToolActiveForDisclosure(info.name, info.source)),
+    )
+    .map((info) => ({
+      name: info.name,
+      description: info.description,
+      parameters: structuredClone(info.parameters ?? EMPTY_TOOL_PARAMETERS),
+      deferred: info.disclosure === 'deferred' ? true : undefined,
+    }));
+}
 
 export class AgentToolActivationService extends Service implements IAgentToolActivationService {
   declare readonly _serviceBrand: undefined;
@@ -24,19 +45,12 @@ export class AgentToolActivationService extends Service implements IAgentToolAct
   constructor(
     @IInstantiationService private readonly instantiationService: IInstantiationService,
     @IAgentToolRegistryService private readonly toolRegistry: IAgentToolRegistryService,
-    @IAgentProfileService private readonly profile: IAgentProfileService,
-    @ISessionToolPolicyGate private readonly toolPolicyGate: ISessionToolPolicyGate,
-    @IAgentRuntimeService private readonly runtime: IAgentRuntimeService,
-    @IEventBus eventBus: IEventBus,
+    @IAgentToolExecutorService private readonly toolExecutor: IAgentToolExecutorService,
+    @IAgentToolPolicyService private readonly toolPolicy: IAgentToolPolicyService,
+    @IAgentStateService private readonly states: IAgentStateService,
     @AgentToolContribution private readonly contributions: CollectionView<AgentToolContribution>,
   ) {
     super();
-    this._register(
-      eventBus.subscribe(AgentStatusUpdated, () => {
-        void this.activate();
-      }),
-    );
-    this._register(this.runtime.onDidChange(() => this.refreshRuntimeRecords()));
     this._register(
       this.contributions.onDidChange((change) => {
         this.activateRecords(change.added);
@@ -45,6 +59,13 @@ export class AgentToolActivationService extends Service implements IAgentToolAct
         }
       }),
     );
+    this._register(
+      toDisposable(() => {
+        for (const registration of this.registrations.values()) registration.dispose();
+        this.registrations.clear();
+      }),
+    );
+    this.activateRecords(this.contributions.items);
   }
 
   activate(): Promise<void> {
@@ -52,46 +73,30 @@ export class AgentToolActivationService extends Service implements IAgentToolAct
     return Promise.resolve();
   }
 
+  activeToolDescriptions(): readonly Tool[] {
+    const restored = this.states.get(toolSelectKey).initial;
+    return toActiveToolDescriptions(restored ?? this.toolRegistry.list(), this.toolPolicy);
+  }
+
   private activateRecords(records: readonly AgentToolContribution[]): void {
     if (records.length === 0) return;
-    const data = this.profile.data();
-    const policy = { tools: data.activeToolNames, disallowedTools: data.disallowedTools };
-    const disclosurePolicy = { disallowedTools: data.disallowedTools };
-    const workspaceVeto = { disallowedTools: this.toolPolicyGate.disabledTools };
     this.instantiationService.invokeFunction((accessor) => {
       for (const record of records) {
+        if (this.registrations.has(record)) continue;
         const { id, options } = record;
-        const source = options.source ?? 'builtin';
         if (this.toolRegistry.resolve(options.name) !== undefined) continue;
-        if (!this.runtimeAllows(record)) continue;
-        if (!isToolActive(workspaceVeto, options.name, source)) continue;
-        const activeByProfile =
-          options.name === SELECT_TOOLS_TOOL_NAME
-            ? isToolActive(disclosurePolicy, options.name, source)
-            : isToolActive(policy, options.name, source);
-        if (!activeByProfile) continue;
-        if (options.when !== undefined && !options.when(accessor)) continue;
         const tool = accessor.get(id);
+        if (options.deprecated === true) {
+          this.registrations.set(record, this.toolExecutor.registerRetiredTool(tool));
+          continue;
+        }
         const registration = this.toolRegistry.register(tool, {
           source: options.source,
           disclosure: options.disclosure,
         });
         this.registrations.set(record, registration);
-        this._register(registration);
       }
     });
-  }
-
-  private refreshRuntimeRecords(): void {
-    for (const record of this.contributions.items) {
-      if (!this.runtimeAllows(record)) this.deactivateRecord(record);
-    }
-    this.activateRecords(this.contributions.items);
-  }
-
-  private runtimeAllows(record: AgentToolContribution): boolean {
-    const required = record.options.requiredRuntimeCapabilities;
-    return required === undefined || this.runtime.isAvailable(required);
   }
 
   private deactivateRecord(record: AgentToolContribution): void {
@@ -101,11 +106,3 @@ export class AgentToolActivationService extends Service implements IAgentToolAct
     registration.dispose();
   }
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentToolActivationService,
-  AgentToolActivationService,
-  ScopeActivation.OnScopeCreated,
-  'toolActivation',
-);

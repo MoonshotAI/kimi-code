@@ -1,13 +1,9 @@
-/**
- * Pure helpers for composing session labels in the session picker.
- *
- * Detection rule for the `[imported]` badge: `metadata.imported_from_kimi_cli`
- * is strictly the boolean `true`. This mirrors the value written by
- * `migration-legacy` into the session's `state.json` `custom` block.
- */
-
 const IMPORTED_BADGE = '[imported]';
 const IMPORTED_FLAG_KEY = 'imported_from_kimi_cli';
+const SOURCE_BADGES: Readonly<Record<string, string>> = {
+  'claude-code': '[Claude Code]',
+  codex: '[Codex]',
+};
 
 export interface SessionLabelInput {
   readonly title: string;
@@ -22,6 +18,11 @@ export function isImportedSession(
 }
 
 export function formatSessionLabel(input: SessionLabelInput): string {
-  const prefix = isImportedSession(input.metadata) ? `${IMPORTED_BADGE} ` : '';
-  return `${prefix}${input.title}`;
+  const source = input.metadata?.['imported_from'];
+  const badge = isImportedSession(input.metadata)
+    ? IMPORTED_BADGE
+    : typeof source === 'string'
+      ? SOURCE_BADGES[source]
+      : undefined;
+  return badge === undefined ? input.title : `${badge} ${input.title}`;
 }

@@ -14,9 +14,9 @@ The following keys are always available in the input box:
 | `Esc` | Close a popup / cancel completion / interrupt streaming output or context compaction |
 | `Ctrl-C` | Interrupt the current streaming output, or clear the input box |
 | `Ctrl-D` | Exit Kimi Code CLI when the input box is empty |
-| `Ctrl-T` | Expand or collapse the todo list when it is truncated |
-| `Ctrl-P` | Previous page in the experimental `Updates` panel when it has multiple pages |
-| `Ctrl-N` | Next page in the experimental `Updates` panel when it has multiple pages |
+| `Ctrl-F` | Open the search box to search the conversation in fullscreen mode |
+| `Ctrl-N` | Focus the experimental `Updates` panel, including while an approval or question waits |
+| `Tab` / `→` | Insert the full experimental prompt prediction when a suggestion is shown in an empty input box |
 
 Pressing `Ctrl-C` **during streaming** cancels immediately — no second confirmation needed.
 
@@ -53,17 +53,31 @@ After saving and exiting, the edited content replaces the input box; exiting wit
 
 When pasting an image or video, a placeholder is shown in the input box — the actual media data is sent to the model when the message is submitted. The system clipboard is read first; on Linux, Wayland and X11 are tried; on WSL, PowerShell is also used as a fallback to read the Windows clipboard.
 
+With the new fullscreen renderer (**New fullscreen renderer**, Beta) turned on in `/lab`, the input box in fullscreen mode also supports these shortcuts:
+
+| Shortcut | Function |
+| --- | --- |
+| `Ctrl-Shift-A` | Select all of the input |
+| `Shift` + arrow keys | Select text |
+| `Ctrl-X` | Cut the selection |
+| `Ctrl-.` | Redo |
+
+On macOS, many terminals use `Cmd-A` and `Cmd-Z` themselves, so these keys never reach the input box. Use `Ctrl-Shift-A` to select all and `Ctrl--` to undo instead.
+
 ## During Streaming
 
 While streaming output is active, the input box can still receive input and supports the following additional operations:
 
 | Shortcut | Function |
 | --- | --- |
+| `Ctrl-Q` | Queue the current input |
 | `Ctrl-S` | Steer: inject the current input directly into the running turn |
 | `Esc` | Interrupt the current streaming output |
 | `Ctrl-C` | Interrupt the current streaming output |
 
-Pressing `Ctrl-S` causes the model to see your message at the next interruptible point, without waiting for the current turn to finish.
+Pressing `Ctrl-S` causes the model to see your message at the next interruptible point, without waiting for the current turn to finish. The message text stays faded until the agent reads it. If an interrupted turn carries the message into a later turn, it stays faded until that turn starts.
+
+`Enter` queues the input by default; pick Steer under `/settings` → `Follow-up behavior` to inject it instead.
 
 ## Tool Output
 
@@ -85,6 +99,7 @@ When the Agent initiates a tool call that requires confirmation, the TUI display
 | `Esc` / `Ctrl-C` / `Ctrl-D` | Reject the current request |
 | `Ctrl-E` | Expand or collapse the full content when the panel contains a diff or file preview |
 | `Ctrl-O` | Toggle the collapsed state of other tool output |
+| `Ctrl-N` | Focus the `Updates` panel |
 
 Options that require feedback (such as "Reject" or "Revise") switch to a feedback input state after confirmation: type the feedback text and press `Enter` to submit; press `Esc` to exit feedback input and return to the candidate list.
 

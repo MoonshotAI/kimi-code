@@ -1,9 +1,14 @@
-import { describe, expect, it, vi } from 'vitest';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   classifyByPathHeuristic,
   classifyInstallSource,
   detectInstallSource,
+  type DetectInstallSourceDeps,
 } from '#/cli/update/source';
 import { resolveCommandPath } from '#/utils/process/resolve-command';
 
@@ -147,6 +152,21 @@ describe('detectInstallSource', () => {
     ).resolves.toBe('homebrew');
   });
 
+  it('skips the global prefix lookup when it is not needed for channel selection', async () => {
+    const getGlobalPrefix = vi.fn(async () => '/usr/local');
+
+    const deps: Partial<DetectInstallSourceDeps> = {
+      getPackageRoot: () => '/usr/local/lib/node_modules/@moonshot-ai/kimi-code',
+      getGlobalPrefix,
+      detectNative: () => false,
+      platform: 'darwin',
+      allowGlobalPrefix: false,
+    };
+    await expect(detectInstallSource(deps)).resolves.toBeNull();
+
+    expect(getGlobalPrefix).not.toHaveBeenCalled();
+  });
+
   it('returns native when SEA isSea() is true (highest priority)', async () => {
     await expect(
       detectInstallSource({
@@ -183,9 +203,6 @@ describe('detectInstallSource', () => {
   });
 
   it('returns unsupported when npm cannot be resolved outside the cwd', async () => {
-    // The default prefix lookup spawns npm; when it can only be found inside
-    // the current directory (or not at all), detection must degrade to
-    // 'unsupported' rather than run a planted binary.
     vi.mocked(resolveCommandPath).mockReturnValue(undefined);
     await expect(
       detectInstallSource({
@@ -195,5 +212,25 @@ describe('detectInstallSource', () => {
       }),
     ).resolves.toBe('unsupported');
     expect(resolveCommandPath).toHaveBeenCalledWith('npm');
+  });
+
+  it.runIf(process.platform === 'win32')('recognizes a global npm install by running npm.cmd, away from the current folder', async () => {
+    const prefix = realpathSync.native(mkdtempSync(join(tmpdir(), 'kimi npm 测-')));
+    onTestFinished(() => rmSync(prefix, { recursive: true, force: true }));
+    const packageRoot = join(prefix, 'node_modules', '@moonshot-ai', 'kimi-code');
+    mkdirSync(packageRoot, { recursive: true });
+    const npm = join(prefix, 'npm.cmd');
+    writeFileSync(npm, '@node "%~dp0npm-cli.mjs" %*\r\n');
+    writeFileSync(join(prefix, 'npm-cli.mjs'), `
+      import { writeFileSync } from 'node:fs';
+      import { join } from 'node:path';
+      writeFileSync(join(import.meta.dirname, 'started.json'), JSON.stringify({ cwd: process.cwd(), args: process.argv.slice(2) }));
+      console.log(import.meta.dirname);
+    `);
+    vi.mocked(resolveCommandPath).mockReturnValue(npm);
+
+    await expect(detectInstallSource({ getPackageRoot: () => packageRoot, detectNative: () => false })).resolves.toBe('npm-global');
+
+    expect(JSON.parse(readFileSync(join(prefix, 'started.json'), 'utf8'))).toEqual({ cwd: prefix, args: ['prefix', '-g'] });
   });
 });

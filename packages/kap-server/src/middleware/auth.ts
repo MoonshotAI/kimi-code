@@ -40,6 +40,12 @@ function defaultIsBypassed(req: FastifyRequest): boolean {
   if (req.method === 'GET' && path === '/api/v1/healthz') {
     return true;
   }
+  if (
+    (req.method === 'GET' || req.method === 'HEAD') &&
+    path.startsWith('/api/v1/plugin-assets/')
+  ) {
+    return true;
+  }
   const isApi = path.startsWith('/api/');
   const isMeta = path === '/openapi.json' || path === '/asyncapi.json';
   return !isApi && !isMeta;

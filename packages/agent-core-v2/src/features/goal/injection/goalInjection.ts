@@ -1,40 +1,96 @@
+import { Service } from '#/_base/di/service';
+import { renderPrompt } from '#/_base/utils/render-prompt';
+import { isCompactionSummaryMessage } from '#/agent/contextMemory/compactionHandoff';
+import { IAgentLoopService } from '#/agent/loop/loop';
+import type { ContextMessage } from '#/agent/contextMemory/types';
 import type { GoalSnapshot } from '#/features/goal/types';
-import { Service } from "#/_base/di/service";
-import { renderPrompt } from "#/_base/utils/render-prompt";
 import type { IAgentReminderService } from '#/features/reminder/reminderService';
+import type { ContextInjectionContext, ContextInjectionResult } from '#/features/reminder/types';
+
 import GOAL_ACTIVE_REMINDER from './goal-active-reminder.md?raw';
+import GOAL_ACTIVE_SPARSE_REMINDER from './goal-active-sparse-reminder.md?raw';
 import GOAL_BLOCKED_REMINDER from './goal-blocked-reminder.md?raw';
 import GOAL_PAUSED_REMINDER from './goal-paused-reminder.md?raw';
 
 export interface GoalInjectionOptions {
   readonly getGoal: () => GoalSnapshot | null;
-  readonly isWaitForEnabled?: () => boolean;
+  readonly isTaskOutputEnabled?: () => boolean;
 }
 
-export const GOAL_WAIT_FOR_GUIDANCE =
-  'If you are waiting for background sub-agents or bash tasks to finish, call WaitFor to wait for them inside this turn instead of ending the turn; ending the turn just gets you re-invoked again and again. You can also use the waiting time to do useful parallel work. Either way, make sure every goal turn is productive.';
+interface GoalReminderDisclosure {
+  readonly status: GoalSnapshot['status'];
+  readonly goalId: string;
+  readonly objective: string;
+  readonly completionCriterion?: string;
+  readonly active: boolean;
+  readonly budgetBand: 'within' | 'nearing';
+  readonly taskOutputEnabled: boolean;
+}
+
+export const GOAL_TASK_OUTPUT_GUIDANCE =
+  'If you are waiting for background sub-agents or bash tasks to finish, call TaskOutput with a positive timeout to wait for them inside this turn instead of ending the turn; ending the turn just gets you re-invoked again and again. You can also use the waiting time to do useful parallel work. Either way, make sure every goal turn is productive.';
 
 export class GoalInjection extends Service {
   constructor(
     private readonly options: GoalInjectionOptions,
     injector: IAgentReminderService,
+    @IAgentLoopService private readonly context: IAgentLoopService,
   ) {
     super();
     this._register(
-      injector.register('goal', ({ isNewTurn }) => (isNewTurn ? this.reminder() : undefined)),
+      injector.register<GoalReminderDisclosure>('goal', (injection) => this.reminder(injection)),
     );
   }
 
-  private reminder(): string | undefined {
+  private reminder(
+    injection: ContextInjectionContext<GoalReminderDisclosure>,
+  ): ContextInjectionResult<GoalReminderDisclosure> | undefined {
+    if (!injection.isNewTurn) return undefined;
     const goal = this.options.getGoal();
     if (goal === null) return undefined;
-    if (goal.status === 'active') {
-      return buildGoalReminder(goal, this.options.isWaitForEnabled?.() === true);
-    }
-    if (goal.status === 'blocked') return buildBlockedNote(goal);
-    if (goal.status === 'paused') return buildPausedNote(goal);
-    return undefined;
+    const taskOutputEnabled = this.options.isTaskOutputEnabled?.() === true;
+    const disclosure = goalDisclosure(goal, taskOutputEnabled);
+    const full =
+      goal.status !== 'active' || needsFullGoalReminder(injection, disclosure, this.context.history());
+    return {
+      content: buildGoalReminder(goal, taskOutputEnabled, full),
+      disclosure,
+    };
   }
+}
+
+function goalDisclosure(goal: GoalSnapshot, taskOutputEnabled: boolean): GoalReminderDisclosure {
+  return {
+    status: goal.status,
+    goalId: goal.goalId,
+    objective: goal.objective,
+    completionCriterion: goal.completionCriterion,
+    active: goal.status === 'active',
+    budgetBand: isNearingBudget(goal) ? 'nearing' : 'within',
+    taskOutputEnabled,
+  };
+}
+
+function needsFullGoalReminder(
+  injection: ContextInjectionContext<GoalReminderDisclosure>,
+  goal: GoalReminderDisclosure,
+  history: readonly ContextMessage[],
+): boolean {
+  const previous = injection.lastDisclosure;
+  if (
+    injection.injectedPositions.length === 0 ||
+    previous === undefined ||
+    previous.active !== true ||
+    previous.goalId !== goal.goalId ||
+    previous.status !== goal.status ||
+    previous.objective !== goal.objective ||
+    previous.completionCriterion !== goal.completionCriterion ||
+    previous.budgetBand !== goal.budgetBand ||
+    previous.taskOutputEnabled !== goal.taskOutputEnabled
+  ) {
+    return true;
+  }
+  return history.slice(injection.lastInjectedAt ?? 0).some(isCompactionSummaryMessage);
 }
 
 const BUDGET_GUIDANCE_NEARING =
@@ -42,32 +98,30 @@ const BUDGET_GUIDANCE_NEARING =
 const BUDGET_GUIDANCE_WITHIN =
   'Budget guidance: you are within budget. Make steady, focused progress toward the objective.';
 
-function buildBlockedNote(goal: GoalSnapshot): string {
-  return renderPrompt(GOAL_BLOCKED_REMINDER, {
-    reason_suffix: reasonSuffix(goal),
-    objective: escapeUntrustedText(goal.objective),
-    completion_criterion_block: completionCriterionBlock(goal),
-  });
-}
-
-function buildPausedNote(goal: GoalSnapshot): string {
-  return renderPrompt(GOAL_PAUSED_REMINDER, {
-    reason_suffix: reasonSuffix(goal),
-    objective: escapeUntrustedText(goal.objective),
-    completion_criterion_block: completionCriterionBlock(goal),
-  });
-}
-
-function buildGoalReminder(goal: GoalSnapshot, waitForEnabled: boolean): string {
+function buildGoalReminder(goal: GoalSnapshot, taskOutputEnabled: boolean, full: boolean): string {
+  if (goal.status === 'blocked') {
+    return renderPrompt(GOAL_BLOCKED_REMINDER, {
+      reason_suffix: reasonSuffix(goal),
+      objective: escapeUntrustedText(goal.objective),
+      completion_criterion_block: completionCriterionBlock(goal),
+    });
+  }
+  if (goal.status === 'paused') {
+    return renderPrompt(GOAL_PAUSED_REMINDER, {
+      reason_suffix: reasonSuffix(goal),
+      objective: escapeUntrustedText(goal.objective),
+      completion_criterion_block: completionCriterionBlock(goal),
+    });
+  }
   const budgets = formatBudgets(goal);
-  return renderPrompt(GOAL_ACTIVE_REMINDER, {
+  return renderPrompt(full ? GOAL_ACTIVE_REMINDER : GOAL_ACTIVE_SPARSE_REMINDER, {
     objective: escapeUntrustedText(goal.objective),
     completion_criterion_block: completionCriterionBlock(goal),
     status: goal.status,
     progress: `${goal.turnsUsed} continuation turns, ${goal.tokensUsed} tokens, ${formatElapsed(goal.wallClockMs)} elapsed`,
     budgets_block: budgets.length > 0 ? `Budgets: ${budgets}.\n` : '',
     budget_guidance: isNearingBudget(goal) ? BUDGET_GUIDANCE_NEARING : BUDGET_GUIDANCE_WITHIN,
-    wait_for_guidance: waitForEnabled ? ` ${GOAL_WAIT_FOR_GUIDANCE}` : '',
+    task_output_guidance: taskOutputEnabled ? ` ${GOAL_TASK_OUTPUT_GUIDANCE}` : '',
   });
 }
 
@@ -120,10 +174,7 @@ function maxBudgetFraction(goal: GoalSnapshot): number {
 }
 
 function escapeUntrustedText(text: string): string {
-  return text
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;');
+  return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 }
 
 function formatElapsed(ms: number): string {

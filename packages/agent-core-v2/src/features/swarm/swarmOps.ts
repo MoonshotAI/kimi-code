@@ -1,8 +1,8 @@
-/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging, eslint-plugin-import/namespace -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
+/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { z } from 'zod';
 
-import { contextMemoryKey, popSwarmModeReminder } from '#/agent/contextMemory/contextOps';
-import { AgentStatusUpdated } from '#/agent/usage/usageEvents';
+import { allowMissing } from '#/_base/utils/allowMissing';
+import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { AgentEvent2 } from '#/app/event/event2';
 import { defineState } from '#/state/state';
 
@@ -10,7 +10,7 @@ import type { SwarmModeTrigger } from './agent/swarm';
 
 const swarmModeEnterSchema = z.object({
   agentId: z.string(),
-  trigger: z.custom<SwarmModeTrigger>(),
+  trigger: allowMissing(z.custom<SwarmModeTrigger>()),
 });
 
 export class SwarmModeEnter extends AgentEvent2<z.infer<typeof swarmModeEnterSchema>> {
@@ -37,7 +37,8 @@ export interface SwarmModeExit {
 export const swarmKey = defineState('swarm', (): SwarmModeTrigger | null => null).replayable({
   schema: z.custom<SwarmModeTrigger | null>(),
 })
-  .on(SwarmModeEnter, (_s, e, ctx) => {
+  .on(SwarmModeEnter, (s, e, ctx) => {
+    if (e.trigger === 'tool') return s;
     ctx.emit(new AgentStatusUpdated({ agentId: e.agentId, swarmMode: true }));
     return e.trigger;
   })
@@ -46,4 +47,3 @@ export const swarmKey = defineState('swarm', (): SwarmModeTrigger | null => null
     return null;
   });
 
-contextMemoryKey.on(SwarmModeExit, (s) => popSwarmModeReminder(s));

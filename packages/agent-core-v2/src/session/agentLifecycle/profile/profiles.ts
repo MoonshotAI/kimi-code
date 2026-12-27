@@ -1,10 +1,13 @@
+import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
+import { installedProgram } from '#/environment/programPath';
+
 import { collectGitContext } from './gitContext';
 import { registerAgentProfile } from '#/app/agentProfileCatalog/contribution';
 import {
   renderSystemPromptResult,
-  skillActiveFor,
   TASK_AGENT_ROLE_PREFIX,
 } from '#/app/agentProfileCatalog/profile-shared';
+import { TOWER_MAIN_EXECUTION_TOOL_NAMES } from '#/features/tower/tower';
 
 import EXPLORE_ROLE from './explore-overlay.md?raw';
 
@@ -18,7 +21,6 @@ const AGENT_TOOLS = [
   'TaskList',
   'TaskOutput',
   'TaskStop',
-  'WaitFor',
   'CronCreate',
   'CronList',
   'CronDelete',
@@ -31,15 +33,12 @@ const AGENT_TOOLS = [
   'FetchURL',
   'AskUserQuestion',
   'NotifyUser',
-  'EnterPlanMode',
   'ExitPlanMode',
   'CreateGoal',
   'GetGoal',
   'SetGoalBudget',
   'UpdateGoal',
-  'TowerInit',
-  'TowerStatus',
-  'TowerTeardown',
+  ...TOWER_MAIN_EXECUTION_TOOL_NAMES,
   'mcp__*',
 ] as const;
 
@@ -50,8 +49,6 @@ const CODER_TOOLS = [
   'CronDelete',
   'CronList',
   'Edit',
-  'EnterPlanMode',
-  'ExitPlanMode',
   'Glob',
   'Grep',
   'Read',
@@ -61,7 +58,6 @@ const CODER_TOOLS = [
   'TaskOutput',
   'TaskStop',
   'TodoList',
-  'WaitFor',
   'WebSearch',
   'FetchURL',
   'Write',
@@ -81,7 +77,7 @@ const EXPLORE_TOOLS = [
 
 const CODER_ROLE =
   `${TASK_AGENT_ROLE_PREFIX}\n\n` +
-  'Your final message is the entire handoff — the parent sees nothing else from your run. ' +
+  'Your final message is the entire handoff. ' +
   'Make it technically complete: what you changed and why, the path of every file you touched, ' +
   'how you verified the change (tests or commands run, with results), and anything left undone ' +
   'or worth follow-up. If you are stopped before finishing, the parent receives only what ' +
@@ -93,7 +89,7 @@ registerAgentProfile({
   tools: AGENT_TOOLS,
   subagents: ['coder', 'explore', 'plan'],
   renderSystemPrompt: (context) =>
-    renderSystemPromptResult('', context, { skillActive: skillActiveFor(AGENT_TOOLS) }),
+    renderSystemPromptResult('', context, { builtinInstructions: context.builtinInstructions }),
 });
 
 registerAgentProfile({
@@ -104,20 +100,22 @@ registerAgentProfile({
     'Use this agent for non-trivial software engineering work that may require reading files, editing code, running commands, and returning a compact but technically complete summary to the parent agent.',
   tools: CODER_TOOLS,
   renderSystemPrompt: (context) =>
-    renderSystemPromptResult(CODER_ROLE, context, { skillActive: skillActiveFor(CODER_TOOLS) }),
+    renderSystemPromptResult(CODER_ROLE, context),
 });
 
 registerAgentProfile({
   name: 'explore',
   description: 'Fast codebase exploration with prompt-enforced read-only behavior.',
   whenToUse:
-    'Fast agent specialized for exploring codebases. Use this when you need to quickly find files by patterns (e.g. "src/**/*.yaml"), search code for keywords (e.g. "database connection"), or answer questions about the codebase (e.g. "how does the auth module work?"). When calling this agent, specify the desired thoroughness level: "quick" for basic searches, "medium" for moderate exploration, or "thorough" for comprehensive analysis across multiple locations and naming conventions. Use this agent for any read-only exploration that will clearly require more than 3 search queries. Prefer launching multiple explore agents concurrently when investigating independent questions.',
+    'Fast agent specialized for exploring codebases: it finds files by patterns (e.g. "src/**/*.yaml"), searches code for keywords (e.g. "database connection"), and answers questions about the codebase (e.g. "how does the auth module work?"). When calling this agent, specify the desired thoroughness level: "quick" for basic searches, "medium" for moderate exploration, or "thorough" for comprehensive analysis across multiple locations and naming conventions.',
   tools: EXPLORE_TOOLS,
   renderSystemPrompt: (context) =>
-    renderSystemPromptResult(EXPLORE_ROLE, context, { skillActive: skillActiveFor(EXPLORE_TOOLS) }),
-  promptPrefix: async ({ cwd, process, log }) => {
+    renderSystemPromptResult(`${TASK_AGENT_ROLE_PREFIX}\n\n${EXPLORE_ROLE.trim()}`, context, { readOnly: true }),
+  promptPrefix: async ({ cwd, process, environmentId, log }) => {
     try {
-      return await collectGitContext(process, cwd, log);
+      const git = environmentId === LOCAL_ENVIRONMENT_ID ? installedProgram('git') : 'git';
+      if (git === undefined) return '';
+      return await collectGitContext(process, cwd, log, git);
     } catch {
       return '';
     }

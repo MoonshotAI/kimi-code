@@ -8,7 +8,7 @@ import {
   providersFromToml,
   providersToToml,
   stripProvidersEnv,
-} from '#/app/kosongConfig/configSection';
+} from '#/features/providerCatalog/config/configSection';
 
 describe('providers config section', () => {
   it('self-registers the schema with the env bindings and strip hook', () => {
