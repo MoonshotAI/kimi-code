@@ -821,7 +821,7 @@ describe('handover engine session flow', () => {
           await store.init(agent.get(ISessionContext).sessionId);
           await store.plan([{ title: 'In-flight co-op lobby', scope: ['src/**'] }]);
 
-          fakeModel.script(say('先盘点当前在跑任务，再和你确认交接契约。'));
+          fakeModel.script(say('先盘点当前在跑任务，再一次收集完交接契约。'));
           await agent.rpc.prompt({ input: [{ type: 'text', text: '/tower handover 优先联机' }] });
           await agent.untilTurnEnd();
 
@@ -852,8 +852,11 @@ describe('handover engine session flow', () => {
           expect(injectionText).toContain('PoC 原型级');
           expect(injectionText).not.toContain('exactly these 3 questions');
           expect(injectionText).toContain('Start timing (`startAt`');
-          expect(injectionText).toContain('OFF-PEAK');
-          expect(injectionText).toContain('at least 60 minutes in the future');
+          expect(injectionText).not.toContain('header `"确认交接"`');
+          expect(injectionText).not.toContain('"确认开始交接"');
+          expect(injectionText).not.toContain('"确认按预约时间开始交接"');
+          expect(injectionText).toContain('NO confirmation card and NO second AskUserQuestion');
+          expect(injectionText).toContain('skip AskUserQuestion entirely');
 
           const requests = fakeModel.requests('main');
           const lastRequestText = requests
