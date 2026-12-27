@@ -529,7 +529,7 @@ describe('extractTurnSearchSegments', () => {
     const browserTool = {
       id: 'br-click-1',
       name: BROWSER_TOOL_NAME,
-      arg: JSON.stringify({ operation: 'page.element.click', snapshotId: 'snap-7', ref: 'e42' }),
+      arg: JSON.stringify({ protocol: 'kimi.browser/1.0.0', operation: 'page.element.click', snapshotId: 'snap-7', ref: 'e42', timeoutMs: 8000 }),
       status: 'ok' as const,
       output: [JSON.stringify({ ok: true, tab: { title: 'Checkout', url: 'https://shop.example.com/cart' } })],
     };
@@ -543,8 +543,34 @@ describe('extractTurnSearchSegments', () => {
     const browserContexts = new Map([[browserTool, { element: 'Confirm purchase', page: 'Checkout', url: 'https://shop.example.com/cart', title: 'Checkout' }]]);
     expect(countInTurn(browserTurn, 'Confirm purchase', { ...baseOpts, browserContexts })).toBe(1);
     expect(countInTurn(browserTurn, 'https://shop.example.com/cart', { ...baseOpts, browserContexts })).toBe(0);
+    expect(countInTurn(browserTurn, '8000 ms', { ...baseOpts, browserContexts })).toBe(0);
     const browserOpen = makeBlockState('br-click-1', [['tool:br-click-1:open', true]]);
     expect(countInTurn(browserTurn, 'https://shop.example.com/cart', { ...baseOpts, browserContexts, rowState: () => browserOpen })).toBe(1);
+    expect(countInTurn(browserTurn, '8000 ms', { ...baseOpts, browserContexts, rowState: () => browserOpen })).toBe(1);
+
+    const questionReceiptTurn: ChatTurn = {
+      id: 'u-q-receipt',
+      role: 'notification',
+      no: 4,
+      text: '',
+      notifications: [
+        {
+          id: 'q-1',
+          type: 'question_answer',
+          sourceKind: 'question',
+          sourceId: 'question-1',
+          title: 'Question',
+          severity: 'info',
+          body: '',
+          raw: '',
+          questionAnswer: { answers: { 'Pick region?': 'Tokyo-East-99' }, note: '' },
+        },
+      ],
+    };
+    expect(countInTurn(questionReceiptTurn, 'Tokyo-East-99')).toBe(1);
+    const receiptClosed = new Map<string, unknown>([['notification:question:q-1#0:open', false]]);
+    expect(countInTurn(questionReceiptTurn, 'Tokyo-East-99', { rowState: () => receiptClosed })).toBe(0);
+    expect(countInTurn(questionReceiptTurn, msg('tools.ask.collected'), { rowState: () => receiptClosed })).toBe(1);
 
     const longSkillArgs = `${'deploy-step-argument '.repeat(8)}SKILL_TAIL_TOKEN`;
     const skillTurn: ChatTurn = {

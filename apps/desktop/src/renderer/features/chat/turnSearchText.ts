@@ -83,7 +83,13 @@ import {
   isBrowserTool,
   type BrowserToolContext,
 } from './tool-calls/browserToolPresentation';
-import { browserToolView, type BrowserFact, type BrowserToolView, type BrowserValue } from './tool-calls/browserToolView';
+import {
+  browserToolView,
+  formatBrowserPlainValue,
+  type BrowserFact,
+  type BrowserToolView,
+  type BrowserValue,
+} from './tool-calls/browserToolView';
 import { answerFor, clipAskSummary, formatAskQuestionSummary, parseAskBackground, parseAskInput, parseAskOutput, resolveAnswer } from './tool-calls/askUserToolParse';
 import { GOAL_TOOL_KIND, goalHeadline, goalVisibleOutput } from './tool-calls/goalToolOutput';
 import { parseSelectToolsNames, parseSelectToolsResult } from './tool-calls/selectToolsTool';
@@ -594,12 +600,25 @@ function pushNotification(
       n.questionAnswer !== undefined ||
       (n.sourceId.startsWith('question-') && notificationStatus(n) === 'killed');
     if (isQuestion) {
-      if (n.questionAnswer) {
-        for (const [q, a] of Object.entries(n.questionAnswer.answers)) {
+      const qState: 'answered' | 'dismissed' | 'cancelled' =
+        notificationStatus(n) === 'killed'
+          ? 'cancelled'
+          : Object.keys(n.questionAnswer?.answers ?? {}).length > 0
+            ? 'answered'
+            : 'dismissed';
+      if (qState !== 'answered') {
+        builder.pushBlock(t(`conversation.notification.question.${qState}`));
+        return;
+      }
+      builder.pushBlock(t('tools.ask.collected'));
+      const openKey = `notification:question:${key}:open`;
+      const isOpen = state?.has(openKey) ? state.get(openKey) === true : true;
+      if (isOpen) {
+        for (const [q, a] of Object.entries(n.questionAnswer?.answers ?? {})) {
           builder.pushBlock(q);
-          if (typeof a === 'string') builder.pushBlock(a);
+          const ansText = a === true ? t('tools.ask.answered') : a.trim() === '' ? t('tools.ask.unanswered') : a;
+          builder.pushBlock(ansText, 'preserve');
         }
-        if (n.questionAnswer.note) builder.pushBlock(n.questionAnswer.note);
       }
       return;
     }
@@ -667,10 +686,16 @@ function diffLineSign(line: DiffViewLine): string {
   return line.type === 'add' ? '+' : line.type === 'del' ? '-' : ' ';
 }
 
-function pushBrowserValue(builder: SegmentBuilder, value: BrowserValue | null | undefined, t: Translator, locale: string): void {
-  if (!value) return;
+function pushBrowserValue(builder: SegmentBuilder, value: BrowserValue | null | undefined, t: Translator): void {
+  if (value === undefined) return;
+  if (value === null) {
+    builder.pushBlock(formatBrowserPlainValue(null, t));
+    return;
+  }
   switch (value.type) {
     case 'text':
+      builder.pushBlock(value.text, 'preserve');
+      return;
     case 'code':
       builder.pushBlock(value.text);
       return;
@@ -678,70 +703,51 @@ function pushBrowserValue(builder: SegmentBuilder, value: BrowserValue | null | 
       builder.pushBlock(value.url);
       return;
     case 'keys':
-      builder.pushBlock(value.keys.join(' + '));
-      return;
-    case 'number':
-      builder.pushBlock(String(value.value));
-      return;
-    case 'bool':
-      builder.pushBlock(t(`tools.browser.detail.bool.${value.value ? 'yes' : 'no'}`));
-      return;
-    case 'duration':
-      builder.pushBlock(formatDuration(value.ms, locale));
-      return;
-    case 'time':
-      builder.pushBlock(String(value.ms));
-      return;
-    case 'bytes':
-      builder.pushBlock(String(value.value));
-      return;
-    case 'point':
-      builder.pushBlock(`${value.x}, ${value.y}`);
-      return;
-    case 'size':
-      builder.pushBlock(`${value.width}×${value.height}`);
-      return;
-    case 'region':
-      builder.pushBlock(`${value.x}, ${value.y} · ${value.width}×${value.height}`);
+      for (const key of value.keys) builder.pushBlock(key);
       return;
     case 'element':
-      if (value.name) builder.pushBlock(value.name);
+      builder.pushBlock(value.name || t('tools.browser.element'));
       builder.pushBlock(value.ref);
       return;
+    default: {
+      const plain = formatBrowserPlainValue(value, t);
+      if (plain) builder.pushBlock(plain);
+      return;
+    }
   }
 }
 
-function pushBrowserFacts(builder: SegmentBuilder, facts: readonly BrowserFact[], t: Translator, locale: string): void {
+function pushBrowserFacts(builder: SegmentBuilder, facts: readonly BrowserFact[], t: Translator): void {
   for (const fact of facts) {
     builder.pushBlock(t(`tools.browser.detail.facts.${fact.key}`));
-    pushBrowserValue(builder, fact.value, t, locale);
+    pushBrowserValue(builder, fact.value, t);
   }
 }
 
-function pushBrowserToolView(builder: SegmentBuilder, view: BrowserToolView, t: Translator, locale: string): void {
+function pushBrowserToolView(builder: SegmentBuilder, view: BrowserToolView, t: Translator): void {
   for (const section of view.sections) {
     switch (section.kind) {
       case 'error':
         builder.pushBlock(section.code);
         if (section.message) builder.pushBlock(section.message);
-        pushBrowserFacts(builder, section.facts, t, locale);
+        pushBrowserFacts(builder, section.facts, t);
         break;
       case 'request':
       case 'result':
-        pushBrowserFacts(builder, section.facts, t, locale);
+        pushBrowserFacts(builder, section.facts, t);
         break;
       case 'page':
         if (section.title) builder.pushBlock(section.title);
         if (section.url) builder.pushBlock(section.url);
-        pushBrowserFacts(builder, section.facts, t, locale);
+        pushBrowserFacts(builder, section.facts, t);
         for (const change of section.changes) {
           builder.pushBlock(t(`tools.browser.detail.facts.${change.key}`));
-          pushBrowserValue(builder, change.before, t, locale);
-          pushBrowserValue(builder, change.after, t, locale);
+          pushBrowserValue(builder, change.before, t);
+          pushBrowserValue(builder, change.after, t);
         }
         break;
       case 'elements':
-        pushBrowserFacts(builder, section.facts, t, locale);
+        pushBrowserFacts(builder, section.facts, t);
         for (const row of section.rows) {
           for (const field of [row.ref, row.role, row.name, row.text, row.value, ...row.states]) {
             if (field) builder.pushBlock(field);
@@ -765,16 +771,16 @@ function pushBrowserToolView(builder: SegmentBuilder, view: BrowserToolView, t: 
         }
         break;
       case 'text':
-        pushBrowserFacts(builder, section.facts, t, locale);
+        pushBrowserFacts(builder, section.facts, t);
         for (const block of section.blocks) builder.pushBlock(block.text, 'preserve');
         break;
       case 'table':
         for (const row of section.rows) {
-          for (const cell of row) pushBrowserValue(builder, cell, t, locale);
+          for (const cell of row) pushBrowserValue(builder, cell, t);
         }
         break;
       case 'shot':
-        pushBrowserFacts(builder, section.facts, t, locale);
+        pushBrowserFacts(builder, section.facts, t);
         break;
       case 'receipt':
         break;
@@ -821,7 +827,7 @@ function pushToolCall(
     if (tool.timing) builder.pushBlock(tool.timing);
     if (isToolCardOpen(state, tool.id, tool.defaultExpanded === true)) {
       const view = browserToolView(tool, bctx);
-      if (view) pushBrowserToolView(builder, view, t, locale);
+      if (view) pushBrowserToolView(builder, view, t);
       else pushToolOutput(builder, tool.output);
     }
     return;
@@ -1362,7 +1368,8 @@ function pushToolCall(
     if (canExpand && isToolCardOpen(state, tool.id, tool.defaultExpanded === true && canExpand)) {
       if (list && list.tasks.length > 0) {
         for (const task of list.tasks) {
-          builder.pushBlock(task.description || task.task_id);
+          const desc = task.description || task.task_id;
+          if (desc) builder.pushBlock(desc);
           if (task.kind) builder.pushBlock(task.kind);
           if (task.status) builder.pushBlock(task.status);
         }
@@ -1423,12 +1430,11 @@ function pushToolCall(
             try {
               const p: unknown = JSON.parse(preview);
               if (typeof p === 'string') preview = p;
-            } catch {
-              // keep raw prompt string
-            }
+            } catch {}
           }
-          builder.pushBlock(preview || job.id, 'preserve');
-          builder.pushBlock(job.id);
+          const jobLabel = preview || job.id;
+          if (jobLabel) builder.pushBlock(jobLabel, 'preserve');
+          if (job.id) builder.pushBlock(job.id);
         }
       }
       if (showArgs) builder.pushBlock(summaryFull, 'preserve');
