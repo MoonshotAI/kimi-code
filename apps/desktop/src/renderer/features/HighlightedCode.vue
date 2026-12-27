@@ -12,6 +12,17 @@ import {
   type HighlightToken,
   type ShikiTheme,
 } from './lib/shikiHighlighter';
+import {
+  addPinnedSelectionRows,
+  buildFullWindow,
+  buildVirtualWindow,
+  computeHysteresisViewport,
+  hasDisplayNoneAncestor,
+  useFontScale,
+  useSelectionPinning,
+  type HysteresisViewport,
+  type VirtualWindowResult,
+} from './lib/virtualWindow';
 
 const HL_VIRTUALIZE_MIN_ROWS = 120;
 const HL_OVERSCAN_PX = 800;
@@ -30,6 +41,7 @@ const props = withDefaults(
     wrap?: boolean;
     boldWords?: readonly string[];
     targetLine?: number;
+    virtualize?: boolean;
   }>(),
   {
     code: undefined,
@@ -42,6 +54,7 @@ const props = withDefaults(
     wrap: false,
     boldWords: undefined,
     targetLine: undefined,
+    virtualize: false,
   },
 );
 
@@ -186,7 +199,15 @@ function scheduleHighlight(): void {
 
 watch(
   () => [props.code, props.lines] as const,
-  scheduleHighlight,
+  () => {
+    if (activeJob !== null) {
+      ticket++;
+      activeJob.cancel();
+      activeJob = null;
+    }
+    clearTokens();
+    scheduleHighlight();
+  },
 );
 watch([() => props.path, language, isDark, () => props.fullTexts, () => props.boldWords], () => {
   cancelHighlight();
@@ -273,11 +294,14 @@ function tokenStyle(token: HighlightToken): Readonly<Record<string, string>> | n
 
 // Virtualization
 const rootRef = ref<HTMLElement | null>(null);
-const viewport = shallowRef<{ startY: number; endY: number; height: number } | null>(null);
+const viewport = shallowRef<HysteresisViewport | null>(null);
+const hasLaidOutViewport = shallowRef(false);
+const hiddenVirtualized = shallowRef(false);
 const rowHeight = shallowRef(HL_DEFAULT_ROW_HEIGHT);
 const charsPerLine = shallowRef(80);
 const measuredWrapHeights = new Map<number, number>();
 const wrapVersion = shallowRef(0);
+const fontScale = useFontScale();
 let lastWrapWidth = 0;
 let fixedRowHeightMeasured = false;
 let scroller: HTMLElement | null = null;
@@ -300,38 +324,46 @@ function estimatedTotalHeight(): number {
   return totalRows.value * rowHeight.value;
 }
 
-function measureViewport(): void {
-  if (totalRows.value <= HL_VIRTUALIZE_MIN_ROWS) {
+function measureViewport(force = false): void {
+  if (!props.virtualize || totalRows.value <= HL_VIRTUALIZE_MIN_ROWS) {
     if (viewport.value !== null) viewport.value = null;
+    hiddenVirtualized.value = false;
     return;
   }
   const root = rootRef.value;
   if (!root || !scroller) return;
   const height = scroller.clientHeight;
   if (height <= 0) {
-    if (viewport.value !== null) viewport.value = null;
+    if (hasLaidOutViewport.value) return;
+    if (hasDisplayNoneAncestor(scroller)) {
+      hiddenVirtualized.value = true;
+      if (viewport.value !== null) viewport.value = null;
+    }
     return;
   }
+  hasLaidOutViewport.value = true;
+  hiddenVirtualized.value = false;
   const top = scroller === root
     ? root.scrollTop
     : scroller.getBoundingClientRect().top - root.getBoundingClientRect().top;
-  const maxEnd = estimatedTotalHeight();
-  const prev = viewport.value;
-  if (prev !== null && prev.height === height && maxEnd > 0) {
-    const needTop = Math.max(0, Math.min(maxEnd, top - HL_REFILL_MARGIN_PX));
-    const needBottom = Math.max(0, Math.min(maxEnd, top + height + HL_REFILL_MARGIN_PX));
-    if (prev.startY <= needTop && prev.endY >= needBottom) return;
-  }
-  const startY = Math.max(0, Math.floor(top - HL_OVERSCAN_PX));
-  const endY = maxEnd > 0
-    ? Math.min(maxEnd, Math.ceil(top + height + HL_OVERSCAN_PX))
-    : Math.ceil(top + height + HL_OVERSCAN_PX);
-  if (prev !== null && prev.startY === startY && prev.endY === endY && prev.height === height) return;
-  viewport.value = { startY, endY, height };
+  const next = computeHysteresisViewport(
+    viewport.value,
+    top,
+    height,
+    estimatedTotalHeight(),
+    HL_OVERSCAN_PX,
+    HL_REFILL_MARGIN_PX,
+    force,
+  );
+  if (next !== viewport.value) viewport.value = next;
+}
+
+function onScrollerScroll(): void {
+  measureViewport(false);
 }
 
 function unbindScroller(): void {
-  scroller?.removeEventListener('scroll', measureViewport);
+  scroller?.removeEventListener('scroll', onScrollerScroll);
   resizeObserver?.disconnect();
   resizeObserver = null;
   scroller = null;
@@ -343,32 +375,36 @@ function bindScroller(): void {
   if (!root) return;
   scroller = findScrollContainer(root);
   if (!scroller) return;
-  scroller.addEventListener('scroll', measureViewport, { passive: true });
+  scroller.addEventListener('scroll', onScrollerScroll, { passive: true });
   if (typeof ResizeObserver !== 'undefined') {
     resizeObserver = new ResizeObserver(() => {
-      measureViewport();
+      measureViewport(false);
       if (props.wrap || !fixedRowHeightMeasured) measureMountedRows();
     });
     resizeObserver.observe(scroller);
     if (scroller !== root) resizeObserver.observe(root);
   }
-  measureViewport();
+  measureViewport(true);
 }
 
 onMounted(() => {
-  bindScroller();
+  if (!scroller) bindScroller();
   void document.fonts?.ready.then(() => {
     fixedRowHeightMeasured = false;
     measureMountedRows();
   });
 });
-watch(() => props.framed, () => void nextTick(bindScroller));
+watch(() => [props.framed, props.virtualize] as const, () => void nextTick(bindScroller));
 onBeforeUnmount(unbindScroller);
 
-const virtualEnabled = computed(() => totalRows.value > HL_VIRTUALIZE_MIN_ROWS && (viewport.value?.height ?? 0) > 0);
+const virtualEnabled = computed(
+  () => props.virtualize && totalRows.value > HL_VIRTUALIZE_MIN_ROWS && ((viewport.value?.height ?? 0) > 0 || hiddenVirtualized.value),
+);
 
-function rowTextLength(index: number): number {
-  return isDiff.value ? (props.lines?.[index]?.text.length ?? 0) : (plainRows.value[index]?.length ?? 0);
+const selectionSpan = useSelectionPinning(rootRef, virtualEnabled);
+
+function rawRowText(index: number): string {
+  return isDiff.value ? (props.lines?.[index]?.text ?? '') : (plainRows.value[index] ?? '');
 }
 
 const wrapOffsets = computed<number[] | null>(() => {
@@ -381,27 +417,11 @@ const wrapOffsets = computed<number[] | null>(() => {
   offsets[0] = 0;
   for (let i = 0; i < count; i++) {
     const known = measuredWrapHeights.get(i);
-    const h = known !== undefined ? known : Math.max(1, Math.ceil(rowTextLength(i) / cpl)) * base;
+    const h = known !== undefined ? known : Math.max(1, Math.ceil(rawRowText(i).length / cpl)) * base;
     offsets[i + 1] = offsets[i]! + h;
   }
   return offsets;
 });
-
-function findOffsetIndex(offsets: readonly number[], y: number): number {
-  let lo = 0;
-  let hi = offsets.length - 2;
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >>> 1;
-    if (offsets[mid]! <= y) lo = mid;
-    else hi = mid - 1;
-  }
-  return Math.max(0, lo);
-}
-
-interface VirtualEntry {
-  readonly index: number;
-  readonly gapBefore: number;
-}
 
 const pinnedRowIndex = computed<number | null>(() => {
   if (isDiff.value || props.targetLine === undefined) return null;
@@ -416,59 +436,13 @@ const pinnedRowIndex = computed<number | null>(() => {
 
 const rootStyle = computed<Readonly<Record<string, string>>>(() => ({ '--gutter-ch': `${gutterCh.value}ch` }));
 
-const virtualWindow = computed<{
-  spaceBefore: number;
-  spaceBeforeStyle: Readonly<{ height: string }> | undefined;
-  entries: readonly VirtualEntry[];
-  spaceAfter: number;
-  spaceAfterStyle: Readonly<{ height: string }> | undefined;
-} | null>(() => {
-  if (!virtualEnabled.value || !viewport.value) return null;
+const displayWindow = computed<VirtualWindowResult>(() => {
   const count = totalRows.value;
-  if (count === 0) {
-    return { spaceBefore: 0, spaceBeforeStyle: undefined, entries: [], spaceAfter: 0, spaceAfterStyle: undefined };
-  }
-
-  const { startY, endY } = viewport.value;
-  const offsets = wrapOffsets.value;
-  const fixedH = rowHeight.value;
-  const totalHeight = offsets ? offsets[count]! : count * fixedH;
-  const offsetOf = (idx: number): number => (offsets ? offsets[idx]! : idx * fixedH);
-
-  const chosen = new Set<number>();
-  const first = offsets
-    ? findOffsetIndex(offsets, startY)
-    : Math.max(0, Math.floor(startY / fixedH));
-  const last = offsets
-    ? Math.min(count - 1, findOffsetIndex(offsets, endY) + 1)
-    : Math.min(count - 1, Math.ceil(endY / fixedH));
-  for (let i = first; i <= last; i++) chosen.add(i);
-  if (pinnedRowIndex.value !== null) chosen.add(pinnedRowIndex.value);
-
-  const sorted = [...chosen].sort((a, b) => a - b);
-  const entries: VirtualEntry[] = [];
-  let spaceBefore = 0;
-  let prevEnd = 0;
-  for (let i = 0; i < sorted.length; i++) {
-    const index = sorted[i]!;
-    const start = offsetOf(index);
-    const gap = Math.max(0, start - prevEnd);
-    if (i === 0) {
-      spaceBefore = gap;
-      entries.push({ index, gapBefore: 0 });
-    } else {
-      entries.push({ index, gapBefore: gap });
-    }
-    prevEnd = offsetOf(index + 1);
-  }
-  const spaceAfter = Math.max(0, totalHeight - prevEnd);
-  return {
-    spaceBefore,
-    spaceBeforeStyle: spaceBefore > 0 ? { height: `${spaceBefore}px` } : undefined,
-    entries,
-    spaceAfter,
-    spaceAfterStyle: spaceAfter > 0 ? { height: `${spaceAfter}px` } : undefined,
-  };
+  if (!virtualEnabled.value) return buildFullWindow(count, rowHeight.value);
+  const pinned = new Set<number>();
+  if (pinnedRowIndex.value !== null) pinned.add(pinnedRowIndex.value);
+  addPinnedSelectionRows(pinned, selectionSpan.value, count);
+  return buildVirtualWindow(count, rowHeight.value, wrapOffsets.value, viewport.value, pinned);
 });
 
 const maxLineChars = computed(() => {
@@ -524,6 +498,16 @@ function measureMountedRows(): void {
   if (changed) wrapVersion.value++;
 }
 
+watch(fontScale, () => {
+  fixedRowHeightMeasured = false;
+  measuredWrapHeights.clear();
+  wrapVersion.value++;
+  void nextTick(() => {
+    measureMountedRows();
+    measureViewport(true);
+  });
+});
+
 watch(
   () => [props.code, props.lines, props.wrap] as const,
   (_next, prev) => {
@@ -531,46 +515,76 @@ watch(
     measuredWrapHeights.clear();
     wrapVersion.value++;
     void nextTick(() => {
-      measureViewport();
+      measureViewport(true);
       if (props.wrap || !fixedRowHeightMeasured) measureMountedRows();
     });
   },
 );
 
 watch(
-  () => [virtualWindow.value?.entries.length ?? -1, virtualWindow.value?.entries[0]?.index ?? -1] as const,
+  () => [displayWindow.value.entries.length, displayWindow.value.entries[0]?.index ?? -1] as const,
   () => {
-    if (props.wrap || !fixedRowHeightMeasured) measureMountedRows();
+    if (virtualEnabled.value && (props.wrap || !fixedRowHeightMeasured)) measureMountedRows();
   },
   { flush: 'post' },
 );
 
-function scrollToRow(index: number, align: 'center' | 'start' = 'center'): void {
+function alignTargetRow(clamped: number, align: 'center' | 'start'): boolean {
   const root = rootRef.value;
-  if (!root || !scroller || totalRows.value === 0) return;
-  const clamped = Math.max(0, Math.min(totalRows.value - 1, index));
+  if (!root || !scroller) return false;
+  const target = root.querySelector<HTMLElement>(`.hl-row[data-row-index="${clamped}"]`);
+  if (!target) return false;
+  const bodyRect = scroller.getBoundingClientRect();
+  const elRect = target.getBoundingClientRect();
+  const relTop = elRect.top - bodyRect.top + scroller.scrollTop;
+  scroller.scrollTop = Math.max(
+    0,
+    align === 'center' ? relTop - scroller.clientHeight / 2 + elRect.height / 2 : relTop,
+  );
+  return true;
+}
+
+function computeEstimatedScrollTop(clamped: number, align: 'center' | 'start'): number {
+  const root = rootRef.value!;
+  const container = scroller!;
   const offsets = wrapOffsets.value;
   const estTop = offsets ? offsets[clamped]! : clamped * rowHeight.value;
   const estHeight = offsets ? (offsets[clamped + 1]! - offsets[clamped]!) : rowHeight.value;
-  const rootOffset = scroller === root
+  const rootOffset = container === root
     ? 0
-    : root.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    : root.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
   const desired = align === 'center'
-    ? rootOffset + estTop - scroller.clientHeight / 2 + estHeight / 2
+    ? rootOffset + estTop - container.clientHeight / 2 + estHeight / 2
     : rootOffset + estTop;
-  scroller.scrollTop = Math.max(0, desired);
-  measureViewport();
+  return Math.max(0, desired);
+}
+
+function scrollToRow(index: number, align: 'center' | 'start' = 'center'): void {
+  const root = rootRef.value;
+  if (!root || totalRows.value === 0) return;
+  if (!scroller) bindScroller();
+  if (!scroller) return;
+  const clamped = Math.max(0, Math.min(totalRows.value - 1, index));
+  if (!virtualEnabled.value) {
+    alignTargetRow(clamped, align);
+    return;
+  }
+  measureMountedRows();
+  scroller.scrollTop = computeEstimatedScrollTop(clamped, align);
+  measureViewport(true);
   void nextTick(() => {
-    const target = root.querySelector<HTMLElement>(`.hl-row[data-row-index="${clamped}"]`);
-    if (!target || !scroller) return;
-    const bodyRect = scroller.getBoundingClientRect();
-    const elRect = target.getBoundingClientRect();
-    const relTop = elRect.top - bodyRect.top + scroller.scrollTop;
-    scroller.scrollTop = Math.max(
-      0,
-      align === 'center' ? relTop - scroller.clientHeight / 2 + elRect.height / 2 : relTop,
-    );
-    measureViewport();
+    measureMountedRows();
+    if (!alignTargetRow(clamped, align) && scroller) {
+      scroller.scrollTop = computeEstimatedScrollTop(clamped, align);
+      measureViewport(true);
+      void nextTick(() => {
+        measureMountedRows();
+        alignTargetRow(clamped, align);
+        measureViewport(true);
+      });
+      return;
+    }
+    measureViewport(true);
   });
 }
 
@@ -656,8 +670,9 @@ function onCopy(event: ClipboardEvent): void {
     return;
   }
 
-  const parts: string[] = [];
-  const partEols: string[] = [];
+  const matched = new Map<number, string>();
+  let firstIdx = Number.POSITIVE_INFINITY;
+  let lastIdx = -1;
   const eols = lineEols.value;
   let startClamped = false;
   let endClamped = false;
@@ -669,7 +684,7 @@ function onCopy(event: ClipboardEvent): void {
     const textEl = row.querySelector('.hl-text');
     if (!textEl) continue;
     if (comparePoints(selected.endContainer, selected.endOffset, textEl, 0) <= 0) {
-      if (parts.length > 0) break;
+      if (matched.size > 0) break;
       continue;
     }
     if (comparePoints(selected.startContainer, selected.startOffset, textEl, textEl.childNodes.length) > 0) continue;
@@ -685,18 +700,21 @@ function onCopy(event: ClipboardEvent): void {
     }
     const eol = eols?.[rowIndex] ?? '';
     const text = eol === '\r\n' ? rowRange.toString().replace(/\r$/, '') : rowRange.toString();
+    matched.set(rowIndex, text);
+    if (rowIndex < firstIdx) firstIdx = rowIndex;
+    if (rowIndex > lastIdx) lastIdx = rowIndex;
+  }
+  if (matched.size === 0) return;
+
+  const hasVirtualGap = lastIdx - firstIdx + 1 > matched.size;
+  const parts: string[] = [];
+  const partEols: string[] = [];
+  for (let idx = firstIdx; idx <= lastIdx; idx++) {
+    const eol = eols?.[idx] ?? '';
+    const text = matched.get(idx) ?? (eol === '\r\n' ? rawRowText(idx).replace(/\r$/, '') : rawRowText(idx));
     parts.push(text);
     partEols.push(eol);
   }
-  if (parts.length === 0) return;
-
-  const fragment = selected.cloneContents();
-  for (const el of fragment.querySelectorAll('.hl-gutter, .hl-sign, .hl-vspace, .hl-hwidth')) el.remove();
-  for (const textEl of fragment.querySelectorAll('.hl-text')) {
-    if (textEl.textContent === '') textEl.appendChild(doc.createElement('br'));
-  }
-  const htmlHost = doc.createElement('div');
-  htmlHost.appendChild(fragment);
 
   let plain = parts.join('\n');
   if (eols !== null) {
@@ -709,7 +727,16 @@ function onCopy(event: ClipboardEvent): void {
   }
 
   clip.setData('text/plain', plain);
-  clip.setData('text/html', htmlHost.innerHTML);
+  if (!hasVirtualGap) {
+    const fragment = selected.cloneContents();
+    for (const el of fragment.querySelectorAll('.hl-gutter, .hl-sign, .hl-vspace, .hl-hwidth')) el.remove();
+    for (const textEl of fragment.querySelectorAll('.hl-text')) {
+      if (textEl.textContent === '') textEl.appendChild(doc.createElement('br'));
+    }
+    const htmlHost = doc.createElement('div');
+    htmlHost.appendChild(fragment);
+    clip.setData('text/html', htmlHost.innerHTML);
+  }
   event.preventDefault();
 }
 
@@ -727,52 +754,24 @@ function sign(line: DiffViewLine): string {
         aria-hidden="true"
         :style="hwidthStyle"
       />
+      <div v-if="displayWindow.spaceBefore > 0" class="hl-vspace" aria-hidden="true" :style="displayWindow.spaceBeforeStyle" />
       <template v-if="isDiff">
-        <template v-if="virtualWindow">
-          <div v-if="virtualWindow.spaceBefore > 0" class="hl-vspace" aria-hidden="true" :style="virtualWindow.spaceBeforeStyle" />
-          <template v-for="entry in virtualWindow.entries" :key="entry.index">
-            <div v-if="entry.gapBefore > 0" class="hl-vspace" aria-hidden="true" :style="{ height: `${entry.gapBefore}px` }" />
-            <div class="hl-row" :class="`row-${lines![entry.index]!.type}`" :data-row-index="entry.index">
-              <template v-if="showDiffGutter">
-                <span v-if="showOldGutter" class="hl-gutter">{{ lines![entry.index]!.oldNo ?? '' }}</span>
-                <span v-if="showNewGutter" class="hl-gutter new">{{ lines![entry.index]!.newNo ?? '' }}</span>
-              </template>
-              <span class="hl-sign">{{ sign(lines![entry.index]!) }}</span>
-              <span class="hl-text"><template v-if="rowTokens(lines![entry.index]!)"><template v-for="(t, j) in rowTokens(lines![entry.index]!) ?? []" :key="j"><span v-if="tokenStyle(t)" :style="tokenStyle(t)!">{{ t.content }}</span><template v-else>{{ t.content }}</template></template></template><template v-else>{{ lines![entry.index]!.text }}</template></span>
-            </div>
+        <div v-for="entry in displayWindow.entries" :key="entry.index" class="hl-row" :class="`row-${lines![entry.index]!.type}`" :data-row-index="entry.index" :style="entry.gapBefore > 0 ? { marginTop: `${entry.gapBefore}px` } : undefined">
+          <template v-if="showDiffGutter">
+            <span v-if="showOldGutter" class="hl-gutter">{{ lines![entry.index]!.oldNo ?? '' }}</span>
+            <span v-if="showNewGutter" class="hl-gutter new">{{ lines![entry.index]!.newNo ?? '' }}</span>
           </template>
-          <div v-if="virtualWindow.spaceAfter > 0" class="hl-vspace" aria-hidden="true" :style="virtualWindow.spaceAfterStyle" />
-        </template>
-        <template v-else>
-          <div v-for="(line, i) in lines ?? []" :key="i" class="hl-row" :class="`row-${line.type}`" :data-row-index="i">
-            <template v-if="showDiffGutter">
-              <span v-if="showOldGutter" class="hl-gutter">{{ line.oldNo ?? '' }}</span>
-              <span v-if="showNewGutter" class="hl-gutter new">{{ line.newNo ?? '' }}</span>
-            </template>
-            <span class="hl-sign">{{ sign(line) }}</span>
-            <span class="hl-text"><template v-if="rowTokens(line)"><template v-for="(t, j) in rowTokens(line) ?? []" :key="j"><span v-if="tokenStyle(t)" :style="tokenStyle(t)!">{{ t.content }}</span><template v-else>{{ t.content }}</template></template></template><template v-else>{{ line.text }}</template></span>
-          </div>
-        </template>
+          <span class="hl-sign">{{ sign(lines![entry.index]!) }}</span>
+          <span class="hl-text"><template v-if="rowTokens(lines![entry.index]!)"><template v-for="(t, j) in rowTokens(lines![entry.index]!) ?? []" :key="j"><span v-if="tokenStyle(t)" :style="tokenStyle(t)!">{{ t.content }}</span><template v-else>{{ t.content }}</template></template></template><template v-else>{{ lines![entry.index]!.text }}</template></span>
+        </div>
       </template>
       <template v-else>
-        <template v-if="virtualWindow">
-          <div v-if="virtualWindow.spaceBefore > 0" class="hl-vspace" aria-hidden="true" :style="virtualWindow.spaceBeforeStyle" />
-          <template v-for="entry in virtualWindow.entries" :key="entry.index">
-            <div v-if="entry.gapBefore > 0" class="hl-vspace" aria-hidden="true" :style="{ height: `${entry.gapBefore}px` }" />
-            <div class="hl-row" :class="lineClass?.(plainGutter?.[entry.index] ?? -1)" :data-line="plainGutter?.[entry.index]" :data-row-index="entry.index">
-              <span v-if="plainGutter" class="hl-gutter">{{ plainGutter[entry.index] ?? '' }}</span>
-              <span class="hl-text"><template v-if="plainTokensAt(entry.index)"><template v-for="(t, j) in plainTokensAt(entry.index) ?? []" :key="j"><span v-if="tokenStyle(t)" :style="tokenStyle(t)!">{{ t.content }}</span><template v-else>{{ t.content }}</template></template></template><template v-else>{{ plainRows[entry.index] }}</template></span>
-            </div>
-          </template>
-          <div v-if="virtualWindow.spaceAfter > 0" class="hl-vspace" aria-hidden="true" :style="virtualWindow.spaceAfterStyle" />
-        </template>
-        <template v-else>
-          <div v-for="(row, i) in plainRows" :key="i" class="hl-row" :class="lineClass?.(plainGutter?.[i] ?? -1)" :data-line="plainGutter?.[i]" :data-row-index="i">
-            <span v-if="plainGutter" class="hl-gutter">{{ plainGutter[i] ?? '' }}</span>
-            <span class="hl-text"><template v-if="plainTokensAt(i)"><template v-for="(t, j) in plainTokensAt(i) ?? []" :key="j"><span v-if="tokenStyle(t)" :style="tokenStyle(t)!">{{ t.content }}</span><template v-else>{{ t.content }}</template></template></template><template v-else>{{ row }}</template></span>
-          </div>
-        </template>
+        <div v-for="entry in displayWindow.entries" :key="entry.index" class="hl-row" :class="lineClass?.(plainGutter?.[entry.index] ?? -1)" :data-line="plainGutter?.[entry.index]" :data-row-index="entry.index" :style="entry.gapBefore > 0 ? { marginTop: `${entry.gapBefore}px` } : undefined">
+          <span v-if="plainGutter" class="hl-gutter">{{ plainGutter[entry.index] ?? '' }}</span>
+          <span class="hl-text"><template v-if="plainTokensAt(entry.index)"><template v-for="(t, j) in plainTokensAt(entry.index) ?? []" :key="j"><span v-if="tokenStyle(t)" :style="tokenStyle(t)!">{{ t.content }}</span><template v-else>{{ t.content }}</template></template></template><template v-else>{{ plainRows[entry.index] }}</template></span>
+        </div>
       </template>
+      <div v-if="displayWindow.spaceAfter > 0" class="hl-vspace" aria-hidden="true" :style="displayWindow.spaceAfterStyle" />
     </div>
   </div>
 </template>

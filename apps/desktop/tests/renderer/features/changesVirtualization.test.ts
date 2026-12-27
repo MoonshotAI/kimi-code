@@ -7,7 +7,13 @@ import type { GitStatusEntry, KimiWebApi } from '../../../src/renderer/core/api'
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { changesStore } from '../../../src/renderer/client/stores/changes';
+import { clientPinia } from '../../../src/renderer/client/stores/pinia';
+vi.mock('../../../src/renderer/markdown', () => ({
+  Markdown: { template: '<div />' },
+}));
+
 import ChangesPanel from '../../../src/renderer/features/changes/ChangesPanel.vue';
+import FilePreview from '../../../src/renderer/features/FilePreview.vue';
 import HighlightedCode from '../../../src/renderer/features/HighlightedCode.vue';
 import {
   resetShikiHighlighter,
@@ -80,6 +86,7 @@ beforeEach(() => {
   }));
   vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
   document.documentElement.dataset['colorScheme'] = 'light';
+  document.documentElement.dataset['fontScale'] = 'medium';
   changesStore().$reset();
   changesStore().updatePrefs({ layout: 'unified', wrap: false, showTree: true, testsLast: false, groupByFolder: false });
 });
@@ -92,6 +99,7 @@ afterEach(async () => {
   resetClientApi();
   resetShikiHighlighter();
   document.documentElement.dataset['colorScheme'] = 'light';
+  document.documentElement.dataset['fontScale'] = 'medium';
   await Promise.resolve();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -314,9 +322,105 @@ describe('ChangesPanel virtualization and lazy worker highlighting', () => {
       restoreGeometry();
     }
   });
+
+  it('keeps ChangesPanel virtualized when collapsed to clientHeight === 0 instead of mounting all rows', async () => {
+    setupMultiFileRepo(8, 220);
+    let currentHeight = 600;
+    const origClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.classList.contains('cp-list') ? currentHeight : 0;
+      },
+    });
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const list = this.classList.contains('cp-list') ? this : this.closest<HTMLElement>('.cp-list');
+      if (this.classList.contains('cp-list')) {
+        return { top: 0, bottom: currentHeight, left: 0, right: 900, width: 900, height: currentHeight, x: 0, y: 0, toJSON: () => {} };
+      }
+      if (list && this.classList.contains('cfc')) {
+        const idx = [...list.querySelectorAll<HTMLElement>('.cfc[data-path]')].indexOf(this);
+        if (idx >= 0) {
+          const top = 12 + idx * 4812 - list.scrollTop;
+          return { top, bottom: top + 4800, left: 0, right: 900, width: 900, height: 4800, x: 0, y: top, toJSON: () => {} };
+        }
+      }
+      if (list && this.classList.contains('cfc-body')) {
+        const card = this.closest<HTMLElement>('.cfc[data-path]');
+        const idx = card ? [...list.querySelectorAll<HTMLElement>('.cfc[data-path]')].indexOf(card) : -1;
+        if (idx >= 0) {
+          const top = 12 + idx * 4812 + 40 - list.scrollTop;
+          return { top, bottom: top + 4760, left: 0, right: 900, width: 900, height: 4760, x: 0, y: top, toJSON: () => {} };
+        }
+      }
+      return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => {} };
+    });
+
+    const resizeCallbacks: Array<(entries: ResizeObserverEntry[]) => void> = [];
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(cb: (entries: ResizeObserverEntry[]) => void) { resizeCallbacks.push(cb); }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    });
+
+    try {
+      host = document.createElement('div');
+      document.body.append(host);
+      app = createApp(ChangesPanel, { sessionId: 's1', cwd: '/repo', root: '/repo', roots: ['/repo'] });
+      app.use(createKimiI18n({ locale: 'en' }));
+      app.provide(IconResolverKey, (name) => () => h('svg', { 'data-icon': name }));
+      app.mount(host);
+      await flush(12);
+
+      const list = host.querySelector<HTMLElement>('.cp-list')!;
+      list.dispatchEvent(new Event('scroll'));
+      await flush(8);
+      const beforeHide = host.querySelectorAll('.cdl-row').length;
+      expect(beforeHide).toBeGreaterThan(20);
+      expect(beforeHide).toBeLessThan(150);
+
+      // Hide / collapse panel so clientHeight drops to 0 -> must NOT explode to all ~1,900 rows
+      currentHeight = 0;
+      for (const cb of resizeCallbacks) {
+        cb([{ contentRect: { height: 0, width: 900 } } as ResizeObserverEntry]);
+      }
+      list.dispatchEvent(new Event('scroll'));
+      await flush(8);
+      expect(host.querySelectorAll('.cdl-row').length).toBeLessThan(150);
+    } finally {
+      rectSpy.mockRestore();
+      if (origClientHeight) Object.defineProperty(HTMLElement.prototype, 'clientHeight', origClientHeight);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'clientHeight');
+    }
+  });
 });
 
-describe('HighlightedCode virtualization, scrollToLine, copy, and file switch', () => {
+describe('HighlightedCode virtualization, scrollToLine, copy, selection, font-scale, and file switch', () => {
+  it('keeps virtualization opt-in (default false) so transcript DOM search sees all rows in chat tool cards', async () => {
+    const lineCount = 200;
+    const rawLines = Array.from({ length: lineCount }, (_, i) => `const tool_line_${i + 1} = ${i + 1};`);
+    host = document.createElement('div');
+    const scroller = document.createElement('div');
+    scroller.style.overflowY = 'auto';
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 400 });
+    host.append(scroller);
+    document.body.append(host);
+
+    app = createApp({
+      render: () => h(HighlightedCode, {
+        code: rawLines.join('\n'),
+        path: 'src/tool.ts',
+        framed: false,
+      }),
+    });
+    app.mount(scroller);
+    await flush(8);
+
+    expect(scroller.querySelectorAll('.hl-row')).toHaveLength(lineCount);
+    expect(scroller.querySelector('.hl-vspace')).toBeNull();
+  });
+
   it('virtualizes 1,200 lines, advances window on scroll, jumps to line, preserves copy, and cancels stale highlights on path switch', async () => {
     const lineCount = 1200;
     const rawLines = Array.from({ length: lineCount }, (_, i) => `export const line_${i + 1} = ${i + 1};`);
@@ -351,6 +455,7 @@ describe('HighlightedCode virtualization, scrollToLine, copy, and file switch', 
         path: path.value,
         lineNumbers,
         framed: false,
+        virtualize: true,
       }),
     });
     app.mount(scroller);
@@ -431,5 +536,274 @@ describe('HighlightedCode virtualization, scrollToLine, copy, and file switch', 
     code.value = 'export const other = true;\n';
     await flush(8);
     expect(ImmediateHighlightWorker.requests.length).toBeGreaterThan(reqBefore);
+  });
+
+  it('keeps HighlightedCode bounded on collapse (clientHeight 600 -> 0) and when mounted hidden (display: none)', async () => {
+    const lineCount = 1200;
+    const code = Array.from({ length: lineCount }, (_, i) => `const r_${i + 1} = ${i + 1};`).join('\n');
+    let currentHeight = 0;
+    const resizeCallbacks: Array<() => void> = [];
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(cb: () => void) { resizeCallbacks.push(cb); }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    });
+
+    host = document.createElement('div');
+    const scroller = document.createElement('div');
+    scroller.style.overflowY = 'auto';
+    scroller.style.display = 'none';
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, get: () => currentHeight });
+    host.append(scroller);
+    document.body.append(host);
+
+    app = createApp({
+      render: () => h(HighlightedCode, { code, path: 'src/hidden.ts', framed: false, virtualize: true }),
+    });
+    app.mount(scroller);
+    await flush(8);
+
+    // Mounted hidden (display: none, clientHeight = 0): must stay virtualized with 0 mounted rows
+    expect(scroller.querySelectorAll('.hl-row')).toHaveLength(0);
+    expect(scroller.querySelector('.hl-vspace')).not.toBeNull();
+
+    // Unhide to height 600 -> mounts bounded window
+    scroller.style.display = 'block';
+    currentHeight = 600;
+    for (const cb of resizeCallbacks) cb();
+    await flush(8);
+    const visibleCount = scroller.querySelectorAll('.hl-row').length;
+    expect(visibleCount).toBeGreaterThan(20);
+    expect(visibleCount).toBeLessThan(150);
+
+    // Collapse back to height 0 -> must NOT explode to 1,200 rows
+    currentHeight = 0;
+    for (const cb of resizeCallbacks) cb();
+    scroller.dispatchEvent(new Event('scroll'));
+    await flush(8);
+    expect(scroller.querySelectorAll('.hl-row').length).toBeLessThan(150);
+  });
+
+  it('deep-links FilePreview :line="800" accurately with 18px row height instead of landing off by 20px default', async () => {
+    const lineCount = 1200;
+    const content = Array.from({ length: lineCount }, (_, i) => `export const item_${i + 1} = ${i + 1};`).join('\n');
+    const origClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.classList.contains('fp-body') ? 600 : 0;
+      },
+    });
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains('fp-body')) {
+        return { top: 0, bottom: 600, left: 0, right: 800, width: 800, height: 600, x: 0, y: 0, toJSON: () => {} };
+      }
+      const body = this.closest<HTMLElement>('.fp-body');
+      const scrollTop = body?.scrollTop ?? 0;
+      if (this.classList.contains('hl-code')) {
+        return { top: -scrollTop, bottom: lineCount * 18 - scrollTop, left: 0, right: 800, width: 800, height: lineCount * 18, x: 0, y: -scrollTop, toJSON: () => {} };
+      }
+      if (this.classList.contains('hl-row')) {
+        const idx = Number(this.dataset.rowIndex ?? 0);
+        const top = idx * 18 - scrollTop;
+        return { top, bottom: top + 18, left: 0, right: 800, width: 800, height: 18, x: 0, y: top, toJSON: () => {} };
+      }
+      return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => {} };
+    });
+
+    try {
+      host = document.createElement('div');
+      document.body.append(host);
+      app = createApp(FilePreview, {
+        file: {
+          path: 'src/deep.ts',
+          content,
+          size: content.length,
+          mime: 'text/typescript',
+          languageId: 'typescript',
+          isBinary: false,
+          truncated: false,
+        },
+        loading: false,
+        line: 800,
+      });
+      app.use(clientPinia);
+      app.use(createKimiI18n({ locale: 'en' }));
+      app.provide(IconResolverKey, (name) => () => h('svg', { 'data-icon': name }));
+      app.mount(host);
+      await flush(14);
+
+      const body = host.querySelector<HTMLElement>('.fp-body')!;
+      // Exact target centered: 799 * 18 - 600 / 2 + 18 / 2 = 14091 (NOT ~15690 from 20px default and NOT 0)
+      expect(body.scrollTop).toBeGreaterThan(13_800);
+      expect(body.scrollTop).toBeLessThan(14_400);
+      const targetRow = host.querySelector<HTMLElement>('.hl-row[data-line="800"]');
+      expect(targetRow).not.toBeNull();
+      expect(targetRow!.classList.contains('target')).toBe(true);
+    } finally {
+      rectSpy.mockRestore();
+      if (origClientHeight) Object.defineProperty(HTMLElement.prototype, 'clientHeight', origClientHeight);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'clientHeight');
+    }
+  });
+
+  it('pins drag selection endpoints across virtualized bounds and reconstructs full copied text across gaps', async () => {
+    const lineCount = 1200;
+    const rawLines = Array.from({ length: lineCount }, (_, i) => `line_${i + 1}_payload`);
+    const code = rawLines.join('\r\n');
+    host = document.createElement('div');
+    const scroller = document.createElement('div');
+    scroller.style.overflowY = 'auto';
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 600 });
+    vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue({
+      top: 0, bottom: 600, left: 0, right: 800, width: 800, height: 600, x: 0, y: 0, toJSON: () => {},
+    });
+    host.append(scroller);
+    document.body.append(host);
+
+    app = createApp({
+      render: () => h(HighlightedCode, {
+        code,
+        path: 'src/select.ts',
+        lineNumbers: Array.from({ length: lineCount }, (_, i) => i + 1),
+        framed: false,
+        virtualize: true,
+      }),
+    });
+    app.mount(scroller);
+
+    const hlRoot = scroller.querySelector<HTMLElement>('.hl-code')!;
+    vi.spyOn(hlRoot, 'getBoundingClientRect').mockImplementation(() => ({
+      top: -scroller.scrollTop, bottom: lineCount * 20 - scroller.scrollTop, left: 0, right: 800, width: 800, height: lineCount * 20, x: 0, y: -scroller.scrollTop, toJSON: () => {},
+    }));
+    scroller.dispatchEvent(new Event('scroll'));
+    await flush(10);
+
+    const firstTextNode = (el: HTMLElement): Text => {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let node = walker.nextNode() as Text | null;
+      while (node && node.data.length === 0) node = walker.nextNode() as Text | null;
+      return node!;
+    };
+
+    // Start selection on row 5 (line 6), notify selectionchange, then scroll 12,000px down (row 600)
+    const row5Text = scroller.querySelector<HTMLElement>('.hl-row[data-row-index="5"] .hl-text')!;
+    const row6Text = scroller.querySelector<HTMLElement>('.hl-row[data-row-index="6"] .hl-text')!;
+    const sel = window.getSelection()!;
+    const initialRange = document.createRange();
+    initialRange.setStart(firstTextNode(row5Text), 0);
+    initialRange.setEnd(firstTextNode(row6Text), 4);
+    sel.removeAllRanges();
+    sel.addRange(initialRange);
+    document.dispatchEvent(new Event('selectionchange'));
+    await flush(4);
+
+    // Scroll far past overscan -> row 5 must remain pinned in DOM!
+    scroller.scrollTop = 12_000;
+    scroller.dispatchEvent(new Event('scroll'));
+    await flush(8);
+    const pinnedRow5 = scroller.querySelector<HTMLElement>('.hl-row[data-row-index="5"] .hl-text');
+    const row600 = scroller.querySelector<HTMLElement>('.hl-row[data-row-index="600"] .hl-text');
+    expect(pinnedRow5).not.toBeNull();
+    expect(row600).not.toBeNull();
+
+    // Extend selection from row 5 (offset 5) across 595 lines (spanning an unmounted gap!) to row 600 (offset 8)
+    const wideRange = document.createRange();
+    wideRange.setStart(firstTextNode(pinnedRow5!), 5);
+    wideRange.setEnd(firstTextNode(row600!), 8);
+    sel.removeAllRanges();
+    sel.addRange(wideRange);
+    document.dispatchEvent(new Event('selectionchange'));
+    await flush(4);
+
+    const copied = new Map<string, string>();
+    const copyEvent = new Event('copy', { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(copyEvent, 'clipboardData', {
+      value: { setData: (mime: string, value: string) => copied.set(mime, value) },
+    });
+    hlRoot.dispatchEvent(copyEvent);
+    expect(copyEvent.defaultPrevented).toBe(true);
+    const expected = [
+      rawLines[5]!.slice(5),
+      ...rawLines.slice(6, 600),
+      rawLines[600]!.slice(0, 8),
+    ].join('\r\n');
+    expect(copied.get('text/plain')).toBe(expected);
+    sel.removeAllRanges();
+  });
+
+  it('re-measures cached rowHeight when data-font-scale changes', async () => {
+    const lineCount = 500;
+    const code = Array.from({ length: lineCount }, (_, i) => `const scale_${i} = ${i};`).join('\n');
+    let measuredRowH = 18;
+    host = document.createElement('div');
+    const scroller = document.createElement('div');
+    scroller.style.overflowY = 'auto';
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 400 });
+    vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue({
+      top: 0, bottom: 400, left: 0, right: 800, width: 800, height: 400, x: 0, y: 0, toJSON: () => {},
+    });
+    host.append(scroller);
+    document.body.append(host);
+
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this === scroller) {
+        return { top: 0, bottom: 400, left: 0, right: 800, width: 800, height: 400, x: 0, y: 0, toJSON: () => {} };
+      }
+      if (this.classList.contains('hl-code')) {
+        return { top: 0, bottom: lineCount * measuredRowH, left: 0, right: 800, width: 800, height: lineCount * measuredRowH, x: 0, y: 0, toJSON: () => {} };
+      }
+      if (this.classList.contains('hl-row')) {
+        return { top: 0, bottom: measuredRowH, left: 0, right: 800, width: 800, height: measuredRowH, x: 0, y: 0, toJSON: () => {} };
+      }
+      return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => {} };
+    });
+
+    try {
+      app = createApp({
+        render: () => h(HighlightedCode, { code, path: 'src/scale.ts', framed: false, virtualize: true }),
+      });
+      app.mount(scroller);
+      await flush(10);
+
+      const spaceAfterHeight = () => {
+        const spacers = [...scroller.querySelectorAll<HTMLElement>('.hl-vspace')];
+        return Number.parseFloat(spacers.at(-1)?.style.height ?? '0');
+      };
+      const mountedAt18 = scroller.querySelectorAll('.hl-row').length;
+      const expectedTotal18 = mountedAt18 * 18 + spaceAfterHeight();
+      expect(expectedTotal18).toBe(lineCount * 18);
+
+      // Switch font scale -> row height grows from 18px to 24px -> spacer geometry must update
+      measuredRowH = 24;
+      document.documentElement.dataset['fontScale'] = 'xlarge';
+      await flush(10);
+
+      const mountedAt24 = scroller.querySelectorAll('.hl-row').length;
+      const expectedTotal24 = mountedAt24 * 24 + spaceAfterHeight();
+      expect(expectedTotal24).toBe(lineCount * 24);
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
+
+  it('immediately clears stale tokens when code changes with the same path (e.g. entry.json)', async () => {
+    const code = ref('{"old": 1}');
+    host = document.createElement('div');
+    document.body.append(host);
+    app = createApp({
+      render: () => h(HighlightedCode, { code: code.value, path: 'entry.json', framed: false }),
+    });
+    app.mount(host);
+    await flush(10);
+    expect(host.querySelector('.hl-code')!.textContent).toContain('"old": 1');
+    expect(host.querySelector('.hl-text span[style*="color"]')).not.toBeNull();
+
+    // Update code with the SAME path while throttle timer hasn't fired yet -> must immediately show new text
+    code.value = '{"fresh": 2}';
+    await nextTick();
+    expect(host.querySelector('.hl-code')!.textContent).toContain('"fresh": 2');
+    expect(host.querySelector('.hl-code')!.textContent).not.toContain('"old": 1');
   });
 });

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, onUpdated, ref, shallowRef, toRef, watch } from 'vue';
+import { computed, inject, onBeforeUnmount, onUpdated, ref, shallowRef, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Badge, Icon, IconButton, Skeleton, Spinner, Tooltip } from '../../ui';
 import type { DiffLineRange } from '../../core/client';
@@ -117,6 +117,55 @@ const { tokensFor } = useDiffHighlighter(toRef(props.file, 'path'), rawLines, hi
 
 const measuredHunkHeights = new Map<string, number>();
 const hunkMeasureVersion = shallowRef(0);
+const pinnedSelectionHunkIds = shallowRef<ReadonlySet<string>>(new Set());
+let selectionListening = false;
+
+function syncHunkSelection(): void {
+  const card = cardEl.value;
+  if (!card || !virtualEnabled.value || typeof window === 'undefined') {
+    if (pinnedSelectionHunkIds.value.size > 0) pinnedSelectionHunkIds.value = new Set();
+    return;
+  }
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+    if (pinnedSelectionHunkIds.value.size > 0) pinnedSelectionHunkIds.value = new Set();
+    return;
+  }
+  const next = new Set<string>();
+  const collect = (node: Node | null): void => {
+    if (!node || !card.contains(node)) return;
+    const el = node instanceof Element ? node : node.parentElement;
+    const hunkId = el?.closest<HTMLElement>('.cfc-hunk[data-hunk-id]')?.dataset.hunkId;
+    if (hunkId !== undefined) next.add(hunkId);
+  };
+  collect(sel.anchorNode);
+  collect(sel.focusNode);
+  const range = sel.getRangeAt(0);
+  collect(range.startContainer);
+  collect(range.endContainer);
+
+  const prev = pinnedSelectionHunkIds.value;
+  if (prev.size === next.size && [...next].every((id) => prev.has(id))) return;
+  pinnedSelectionHunkIds.value = next;
+}
+
+function setSelectionListening(active: boolean): void {
+  if (typeof document === 'undefined' || active === selectionListening) return;
+  selectionListening = active;
+  if (active) document.addEventListener('selectionchange', syncHunkSelection);
+  else document.removeEventListener('selectionchange', syncHunkSelection);
+}
+
+watch(
+  virtualEnabled,
+  (active) => {
+    setSelectionListening(active);
+    if (!active && pinnedSelectionHunkIds.value.size > 0) pinnedSelectionHunkIds.value = new Set();
+  },
+  { immediate: true },
+);
+
+onBeforeUnmount(() => setSelectionListening(false));
 
 watch(
   () => [props.file.path, props.layout, props.wrap, props.hideWhitespace, hunks.value] as const,
@@ -155,32 +204,41 @@ function hunkHasPick(hunk: ChangeHunk, key: string | null): boolean {
   return Boolean(hunk.lead?.some(matches) || hunk.lines.some(matches));
 }
 
-interface VirtualHunkEntry {
+interface RenderedHunkEntry {
   readonly hunk: ChangeHunk;
   readonly gapBefore: number;
-  readonly localSlice: CardViewportSlice | null;
+  readonly localSlice: CardViewportSlice | null | undefined;
 }
 
-const virtualHunks = computed<{
+const renderedHunks = computed<{
   spaceBefore: number;
   spaceBeforeStyle: Readonly<{ height: string }> | undefined;
-  entries: readonly VirtualHunkEntry[];
+  entries: readonly RenderedHunkEntry[];
   spaceAfter: number;
   spaceAfterStyle: Readonly<{ height: string }> | undefined;
-} | null>(() => {
-  if (!virtualEnabled.value) return null;
-  void hunkMeasureVersion.value;
+}>(() => {
   const list = hunks.value;
+  if (!virtualEnabled.value) {
+    return {
+      spaceBefore: 0,
+      spaceBeforeStyle: undefined,
+      entries: list.map((hunk) => ({ hunk, gapBefore: 0, localSlice: undefined })),
+      spaceAfter: 0,
+      spaceAfterStyle: undefined,
+    };
+  }
+  void hunkMeasureVersion.value;
   if (list.length === 0) {
     return { spaceBefore: 0, spaceBeforeStyle: undefined, entries: [], spaceAfter: 0, spaceAfterStyle: undefined };
   }
 
   const slice = cardSlice.value;
   const pick = activeAnchorKey.value;
+  const selectedHunks = pinnedSelectionHunkIds.value;
   let cursor = 0;
   let spaceBefore = 0;
   let prevEnd = 0;
-  const entries: VirtualHunkEntry[] = [];
+  const entries: RenderedHunkEntry[] = [];
 
   for (let i = 0; i < list.length; i++) {
     const hunk = list[i]!;
@@ -193,7 +251,7 @@ const virtualHunks = computed<{
     cursor = bottom;
 
     const overlaps = slice !== null && bottom >= slice.startY && top <= slice.endY;
-    const pinned = hunkHasComment(hunk) || hunkHasPick(hunk, pick);
+    const pinned = hunkHasComment(hunk) || hunkHasPick(hunk, pick) || selectedHunks.has(hunk.id);
     if (!overlaps && !pinned) continue;
 
     const localSlice: CardViewportSlice | null = overlaps
@@ -361,77 +419,31 @@ function gapLabel(count: number): string {
             <span>{{ t('diff.fileUpdateFailed') }}</span>
             <button type="button" class="cfc-link" @click="emit('loadDiff')">{{ t('diff.retry') }}</button>
           </div>
-          <template v-if="virtualHunks">
-            <div v-if="virtualHunks.spaceBefore > 0" class="cfc-vspace" aria-hidden="true" :style="virtualHunks.spaceBeforeStyle" />
-            <template v-for="entry in virtualHunks.entries" :key="entry.hunk.id">
-              <div v-if="entry.gapBefore > 0" class="cfc-vspace" aria-hidden="true" :style="{ height: `${entry.gapBefore}px` }" />
-              <div class="cfc-hunk">
-                <div v-if="entry.hunk.gapBefore || hunkStaging(entry.hunk)" class="cfc-hh" :class="hunkStaging(entry.hunk) ? `is-${hunkStaging(entry.hunk)}` : undefined">
-                  <Tooltip v-if="entry.hunk.gapBefore" :text="entry.hunk.header">
-                    <span v-if="fixedContext && !canReveal(entry.hunk.gapBefore)" class="cfc-gap">{{ gapLabel(entry.hunk.gapBefore.count) }}</span>
-                    <button
-                      v-else
-                      type="button"
-                      class="cfc-exp"
-                      :disabled="!canReveal(entry.hunk.gapBefore)"
-                      @click="expandGap(entry.hunk.gapBefore)"
-                    >
-                      <Icon name="expand" size="sm" />
-                      <span>{{ gapLabel(entry.hunk.gapBefore.count) }}</span>
-                    </button>
-                  </Tooltip>
-                  <span v-if="hunkStaging(entry.hunk)" class="cfc-hstaging">
-                    <Icon v-if="hunkStaging(entry.hunk) === 'staged'" name="check" size="sm" />
-                    {{ t(HUNK_STAGING_LABEL[hunkStaging(entry.hunk)!]) }}
-                  </span>
-                </div>
-                <ChangesDiffLines
-                  :hunk="entry.hunk"
-                  :file-name="baseName"
-                  :layout="layout"
-                  :wrap="wrap"
-                  :word-highlight="wordHighlight"
-                  :hide-whitespace="hideWhitespace"
-                  :tokens-for="tokensFor"
-                  :line-digits="lineDigits"
-                  :comment-target="commentTarget"
-                  :comment-pick="commentPick"
-                  :comment-draft="commentDraft"
-                  :viewport-slice="entry.localSlice"
-                  :pinned-pick-key="activeAnchorKey"
-                  @start-comment="emit('startComment', $event)"
-                  @update-comment-draft="emit('updateCommentDraft', $event)"
-                  @submit-comment="emit('submitComment')"
-                  @cancel-comment="emit('cancelComment')"
-                  @height-change="onHunkHeightChange(entry.hunk.id, $event)"
-                />
-              </div>
-            </template>
-            <div v-if="virtualHunks.spaceAfter > 0" class="cfc-vspace" aria-hidden="true" :style="virtualHunks.spaceAfterStyle" />
-          </template>
-          <template v-else>
-            <div v-for="hunk in hunks" :key="hunk.id" class="cfc-hunk">
-              <div v-if="hunk.gapBefore || hunkStaging(hunk)" class="cfc-hh" :class="hunkStaging(hunk) ? `is-${hunkStaging(hunk)}` : undefined">
-                <Tooltip v-if="hunk.gapBefore" :text="hunk.header">
-                  <span v-if="fixedContext && !canReveal(hunk.gapBefore)" class="cfc-gap">{{ gapLabel(hunk.gapBefore.count) }}</span>
+          <div v-if="renderedHunks.spaceBefore > 0" class="cfc-vspace" aria-hidden="true" :style="renderedHunks.spaceBeforeStyle" />
+          <template v-for="entry in renderedHunks.entries" :key="entry.hunk.id">
+            <div v-if="entry.gapBefore > 0" class="cfc-vspace" aria-hidden="true" :style="{ height: `${entry.gapBefore}px` }" />
+            <div class="cfc-hunk" :data-hunk-id="entry.hunk.id">
+              <div v-if="entry.hunk.gapBefore || hunkStaging(entry.hunk)" class="cfc-hh" :class="hunkStaging(entry.hunk) ? `is-${hunkStaging(entry.hunk)}` : undefined">
+                <Tooltip v-if="entry.hunk.gapBefore" :text="entry.hunk.header">
+                  <span v-if="fixedContext && !canReveal(entry.hunk.gapBefore)" class="cfc-gap">{{ gapLabel(entry.hunk.gapBefore.count) }}</span>
                   <button
                     v-else
                     type="button"
                     class="cfc-exp"
-                    :disabled="!canReveal(hunk.gapBefore)"
-                    @click="expandGap(hunk.gapBefore)"
+                    :disabled="!canReveal(entry.hunk.gapBefore)"
+                    @click="expandGap(entry.hunk.gapBefore)"
                   >
                     <Icon name="expand" size="sm" />
-                    <span>{{ gapLabel(hunk.gapBefore.count) }}</span>
+                    <span>{{ gapLabel(entry.hunk.gapBefore.count) }}</span>
                   </button>
                 </Tooltip>
-                <span v-if="hunkStaging(hunk)" class="cfc-hstaging">
-                  <Icon v-if="hunkStaging(hunk) === 'staged'" name="check" size="sm" />
-                  {{ t(HUNK_STAGING_LABEL[hunkStaging(hunk)!]) }}
+                <span v-if="hunkStaging(entry.hunk)" class="cfc-hstaging">
+                  <Icon v-if="hunkStaging(entry.hunk) === 'staged'" name="check" size="sm" />
+                  {{ t(HUNK_STAGING_LABEL[hunkStaging(entry.hunk)!]) }}
                 </span>
               </div>
               <ChangesDiffLines
-                :hunk="hunk"
+                :hunk="entry.hunk"
                 :file-name="baseName"
                 :layout="layout"
                 :wrap="wrap"
@@ -442,13 +454,17 @@ function gapLabel(count: number): string {
                 :comment-target="commentTarget"
                 :comment-pick="commentPick"
                 :comment-draft="commentDraft"
+                :viewport-slice="entry.localSlice"
+                :pinned-pick-key="virtualEnabled ? activeAnchorKey : null"
                 @start-comment="emit('startComment', $event)"
                 @update-comment-draft="emit('updateCommentDraft', $event)"
                 @submit-comment="emit('submitComment')"
                 @cancel-comment="emit('cancelComment')"
+                @height-change="onHunkHeightChange(entry.hunk.id, $event)"
               />
             </div>
           </template>
+          <div v-if="renderedHunks.spaceAfter > 0" class="cfc-vspace" aria-hidden="true" :style="renderedHunks.spaceAfterStyle" />
           <div v-if="diff.truncated" class="cfc-placeholder">{{ t('diff.diffTruncated') }}</div>
         </template>
       </div>

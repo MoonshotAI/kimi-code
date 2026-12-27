@@ -21,22 +21,11 @@ interface CachedDiffTokens {
   readonly after: ReadonlyMap<number, readonly HighlightToken[]>;
 }
 
-const MAX_CACHED_DIFFS = 32;
 const REHIGHLIGHT_DEBOUNCE_MS = 80;
 
+// WeakMap keyed by the store's DiffViewLine[] reference so cached tokens are
+// automatically garbage-collected when sessions/scopes replace or clear diffs.
 const highlighted = new WeakMap<readonly DiffViewLine[], CachedDiffTokens>();
-const cacheOrder: Array<readonly DiffViewLine[]> = [];
-
-function rememberCached(rows: readonly DiffViewLine[], entry: CachedDiffTokens): void {
-  const existingIdx = cacheOrder.indexOf(rows);
-  if (existingIdx >= 0) cacheOrder.splice(existingIdx, 1);
-  highlighted.set(rows, entry);
-  cacheOrder.push(rows);
-  while (cacheOrder.length > MAX_CACHED_DIFFS) {
-    const evicted = cacheOrder.shift();
-    if (evicted !== undefined) highlighted.delete(evicted);
-  }
-}
 
 export function useDiffHighlighter(
   path: Ref<string>,
@@ -143,7 +132,7 @@ export function useDiffHighlighter(
         if (mine !== ticket) return;
         activeJob = null;
         loadedComplete = true;
-        rememberCached(rows, { cacheTag: tag, before: nextOld, after: nextNew });
+        highlighted.set(rows, { cacheTag: tag, before: nextOld, after: nextNew });
       },
       onError: (error) => {
         if (mine !== ticket) return;
@@ -191,9 +180,10 @@ export function useDiffHighlighter(
       return;
     }
 
+    const sameTarget = loadedRows === rows && loadedTag === tag;
     const shouldDebounce = lastStartedTag === tag && loadedRows !== rows;
     cancelPending();
-    clearTokens();
+    if (!sameTarget) clearTokens();
 
     if (shouldDebounce) {
       loadedRows = rows;

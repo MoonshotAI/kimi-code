@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getSingletonHighlighter } from 'shiki';
+import {
+  ensureCoreHighlighter,
+  resetCoreHighlighter,
+} from '../../../src/renderer/features/lib/shikiCore';
 import {
   compactTokenLine,
   compactTokenLines,
@@ -62,6 +65,7 @@ beforeEach(() => {
 
 afterEach(() => {
   resetShikiHighlighter();
+  resetCoreHighlighter();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -120,7 +124,7 @@ describe('shikiTokens', () => {
       '  return tpl + "!";',
       '}',
     ];
-    const highlighter = await getSingletonHighlighter({ themes: ['github-dark'], langs: ['ts'] });
+    const highlighter = (await ensureCoreHighlighter('ts', 'github-dark'))!;
     const singleShot = compactTokenLines(
       highlighter.codeToTokens(sampleLines.join('\n'), { lang: 'ts', theme: 'github-dark' }).tokens,
       true,
@@ -147,6 +151,29 @@ describe('shikiTokens', () => {
     expect(chunkStarts).toEqual([0, 3, 5, 7, 9]);
     expect(streamed).toEqual(singleShot);
   }, 15_000);
+
+  it('loads fine-grained Shiki languages and aliases without pulling the full bundle', async () => {
+    for (const [lang, sample] of [
+      ['ts', 'export const n: number = 1;'],
+      ['kt', 'fun main() = println("hi")'],
+      ['kts', 'val x = 42'],
+      ['sh', 'echo "$HOME"'],
+      ['bash', 'if [ -f a ]; then echo ok; fi'],
+      ['cs', 'public class Foo {}'],
+      ['ps1', '$x = 1'],
+      ['yml', 'key: value'],
+      ['md', '# Heading'],
+      ['makefile', 'all:\n\techo ok'],
+      ['dockerfile', 'FROM node:22'],
+      ['proto', 'syntax = "proto3";'],
+      ['bat', '@echo off'],
+    ] as const) {
+      const hl = await ensureCoreHighlighter(lang, 'github-light');
+      expect(hl).not.toBeNull();
+      const res = hl!.codeToTokens(sample, { lang, theme: 'github-light' });
+      expect(res.tokens.length).toBeGreaterThan(0);
+    }
+  }, 30_000);
 });
 
 describe('shikiHighlighter worker client', () => {
@@ -278,6 +305,36 @@ describe('shikiHighlighter worker client', () => {
     await vi.waitFor(() => expect(thirdDone).toBe(true), { timeout: 15_000 });
     expect(FakeShikiWorker.instances).toHaveLength(1);
   }, 20_000);
+
+  it('continues pumping queued jobs even if an onDone callback throws', () => {
+    let secondCompleted = false;
+    highlightBlocks({
+      lang: 'ts',
+      theme: 'github-dark',
+      blocks: [{ key: 'first', lines: ['const a = 1;'] }],
+      onChunk: () => {},
+      onDone: () => {
+        throw new Error('consumer bug');
+      },
+    });
+    highlightBlocks({
+      lang: 'ts',
+      theme: 'github-dark',
+      blocks: [{ key: 'second', lines: ['const b = 2;'] }],
+      onChunk: () => {},
+      onDone: () => {
+        secondCompleted = true;
+      },
+    });
+
+    const worker = FakeShikiWorker.instances[0]!;
+    expect(worker.posted).toHaveLength(1);
+    const firstId = worker.posted[0]!.id;
+    expect(() => worker.emit({ type: 'done', id: firstId })).toThrow('consumer bug');
+    expect(worker.posted).toHaveLength(2);
+    worker.emit({ type: 'done', id: worker.posted[1]!.id });
+    expect(secondCompleted).toBe(true);
+  });
 
   it('falls back to main-thread codeToTokens when Worker is unavailable', async () => {
     vi.stubGlobal('Worker', undefined);

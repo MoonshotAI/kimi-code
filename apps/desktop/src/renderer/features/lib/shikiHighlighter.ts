@@ -1,4 +1,5 @@
 import type { BundledLanguage } from 'shiki';
+import { ensureCoreHighlighter, resetCoreHighlighter } from './shikiCore';
 import {
   compactTokenLines,
   type HighlightBlockInput,
@@ -82,11 +83,16 @@ function scheduleIdleTeardown(): void {
 async function runOnMainThread(job: InternalJob): Promise<void> {
   if (job.cancelled) return;
   try {
-    const { codeToTokens } = await import('shiki');
+    const highlighter = await ensureCoreHighlighter(job.lang, job.theme);
+    if (job.cancelled) return;
+    if (highlighter === null) {
+      job.onDone?.();
+      return;
+    }
     for (const block of job.blocks) {
       if (job.cancelled) return;
       if (block.lines.length === 0) continue;
-      const result = await codeToTokens(block.lines.join('\n'), {
+      const result = highlighter.codeToTokens(block.lines.join('\n'), {
         lang: job.lang,
         theme: job.theme,
       });
@@ -139,12 +145,15 @@ function ensureWorker(): Worker | null {
         return;
       }
       activeJob = null;
-      if (msg.type === 'done') {
-        job.onDone?.();
-      } else {
-        job.onError?.(new Error(msg.message));
+      try {
+        if (msg.type === 'done') {
+          job.onDone?.();
+        } else {
+          job.onError?.(new Error(msg.message));
+        }
+      } finally {
+        pumpQueue();
       }
-      pumpQueue();
     };
     instance.onerror = () => handleWorkerFailure();
     instance.onmessageerror = () => handleWorkerFailure();
@@ -257,6 +266,7 @@ export function resetShikiHighlighter(): void {
   for (const job of queue) job.cancelled = true;
   queue.length = 0;
   teardownWorker();
+  resetCoreHighlighter();
   workerFailed = false;
 }
 

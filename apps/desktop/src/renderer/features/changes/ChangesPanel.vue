@@ -45,6 +45,8 @@ import {
   nextCardSlice,
   type CardViewportSlice,
 } from './changesViewport';
+import { countDiffLinesForLayout } from './diffModel';
+import { hasDisplayNoneAncestor } from '../lib/virtualWindow';
 import FileTreeSidebarFrame from '../FileTreeSidebarFrame.vue';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import { useCopyFeedback } from '../composables/useCopyFeedback';
@@ -442,6 +444,8 @@ function scrollToFile(path: string): void {
 
 const panelActive = ref(true);
 const viewportHeight = shallowRef(0);
+const hasLaidOutViewport = shallowRef(false);
+const hiddenVirtualized = shallowRef(false);
 const cardSlices = new Map<string, ShallowRef<CardViewportSlice | null>>();
 let listResizeObserver: ResizeObserver | null = null;
 let measureScheduled = false;
@@ -474,38 +478,36 @@ const totalExpandedRows = computed(() => {
   return total;
 });
 
-const virtualEnabled = computed(() => viewportHeight.value > 0 && totalExpandedRows.value > CHANGES_VIRTUALIZE_MIN_ROWS);
+const virtualEnabled = computed(
+  () => (viewportHeight.value > 0 || hiddenVirtualized.value) && totalExpandedRows.value > CHANGES_VIRTUALIZE_MIN_ROWS,
+);
 
-function estimateDiffRowCount(diff: ChangesFileDiffState, layout: 'unified' | 'split'): number {
-  const lines = diff.lines;
-  if (layout === 'unified') {
-    let count = 0;
-    for (const line of lines) if (line.type !== 'hunk') count++;
-    return count;
+function updateViewportHeight(el: HTMLElement, measured: number): number {
+  if (measured > 0) {
+    hasLaidOutViewport.value = true;
+    hiddenVirtualized.value = false;
+    if (Math.abs(measured - viewportHeight.value) > 0.5) viewportHeight.value = measured;
+    return measured;
   }
-  let count = 0;
-  let i = 0;
-  while (i < lines.length) {
-    const line = lines[i]!;
-    if (line.type === 'hunk') { i++; continue; }
-    if (line.type === 'context') { count++; i++; continue; }
-    let dels = 0;
-    while (i < lines.length && lines[i]!.type === 'del') { dels++; i++; }
-    let adds = 0;
-    while (i < lines.length && lines[i]!.type === 'add') { adds++; i++; }
-    count += Math.max(dels, adds);
+  if (hasLaidOutViewport.value) {
+    // Panel was collapsed or hidden (`display: none`): keep last non-zero height so we never un-virtualize.
+    return 0;
   }
-  return count;
+  if (hasDisplayNoneAncestor(el)) {
+    hiddenVirtualized.value = true;
+    for (const path of cardSlices.keys()) setCardSlice(path, null);
+  }
+  return 0;
 }
 
 function estimateSlicesBeforePaint(): void {
   if (totalExpandedRows.value <= CHANGES_VIRTUALIZE_MIN_ROWS) return;
   const list = listEl.value;
-  const height = list?.clientHeight ?? viewportHeight.value;
+  if (!list) return;
+  const height = updateViewportHeight(list, list.clientHeight);
   if (height <= 0) return;
-  if (height !== viewportHeight.value) viewportHeight.value = height;
 
-  const scrollTop = list?.scrollTop ?? 0;
+  const scrollTop = list.scrollTop;
   if (scrollTop > 0) {
     measureViewportFromDom();
     return;
@@ -521,7 +523,7 @@ function estimateSlicesBeforePaint(): void {
       if (!collapsed) {
         if (!diff || (diff.loading && diff.lines.length === 0)) bodyHeight = 96;
         else if (diff.binary || diff.unavailable || diff.lines.length === 0) bodyHeight = 48;
-        else bodyHeight = estimateDiffRowCount(diff, layout) * CHANGES_DEFAULT_ROW_HEIGHT;
+        else bodyHeight = countDiffLinesForLayout(diff.lines, layout) * CHANGES_DEFAULT_ROW_HEIGHT;
       }
       const cardHeight = CHANGES_CARD_CHROME_HEIGHT + bodyHeight;
       const topInView = cursor - scrollTop;
@@ -540,12 +542,8 @@ function estimateSlicesBeforePaint(): void {
 function measureViewportFromDom(): void {
   if (totalExpandedRows.value <= CHANGES_VIRTUALIZE_MIN_ROWS) return;
   const list = listEl.value;
-  if (!list) {
-    viewportHeight.value = 0;
-    return;
-  }
-  const height = list.clientHeight;
-  if (height !== viewportHeight.value) viewportHeight.value = height;
+  if (!list) return;
+  const height = updateViewportHeight(list, list.clientHeight);
   if (height <= 0) return;
 
   const listRect = list.getBoundingClientRect();
@@ -632,20 +630,20 @@ watch(
     listResizeObserver = null;
     if (!el) {
       viewportHeight.value = 0;
+      hasLaidOutViewport.value = false;
+      hiddenVirtualized.value = false;
       return;
     }
     if (typeof ResizeObserver !== 'undefined') {
       listResizeObserver = new ResizeObserver((entries) => {
         const nextHeight = entries[entries.length - 1]?.contentRect.height;
-        if (nextHeight !== undefined && Math.abs(nextHeight - viewportHeight.value) > 0.5) {
-          viewportHeight.value = nextHeight;
-        }
+        if (nextHeight !== undefined) updateViewportHeight(el, nextHeight);
         if (totalExpandedRows.value > CHANGES_VIRTUALIZE_MIN_ROWS) measureViewportFromDom();
       });
       listResizeObserver.observe(el);
     }
     if (totalExpandedRows.value > CHANGES_VIRTUALIZE_MIN_ROWS) {
-      viewportHeight.value = el.clientHeight;
+      updateViewportHeight(el, el.clientHeight);
       estimateSlicesBeforePaint();
       measureViewportFromDom();
     }

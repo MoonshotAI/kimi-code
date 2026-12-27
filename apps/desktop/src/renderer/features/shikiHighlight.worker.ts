@@ -1,23 +1,18 @@
-import type { BundledLanguage } from 'shiki';
+import { ensureCoreHighlighter } from './lib/shikiCore';
 import {
   tokenizeBlocksChunked,
   type HighlightWorkerRequest,
   type HighlightWorkerResponse,
-  type ShikiTheme,
 } from './lib/shikiTokens';
 
 type HighlightJobRequest = Extract<HighlightWorkerRequest, { type: 'highlight' }>;
 
 const cancelledIds = new Set<number>();
 const pendingJobs: HighlightJobRequest[] = [];
+let activeJobId: number | null = null;
 let running = false;
 
 const yieldMacrotask = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
-
-async function getHighlighter(lang: BundledLanguage, theme: ShikiTheme) {
-  const { getSingletonHighlighter } = await import('shiki');
-  return getSingletonHighlighter({ themes: [theme], langs: [lang] });
-}
 
 function post(message: HighlightWorkerResponse): void {
   self.postMessage(message);
@@ -29,10 +24,14 @@ async function processQueue(): Promise<void> {
   try {
     while (pendingJobs.length > 0) {
       const job = pendingJobs.shift()!;
-      if (cancelledIds.delete(job.id)) continue;
+      activeJobId = job.id;
       try {
-        const highlighter = await getHighlighter(job.lang, job.theme);
-        if (cancelledIds.delete(job.id)) continue;
+        const highlighter = await ensureCoreHighlighter(job.lang, job.theme);
+        if (cancelledIds.has(job.id)) continue;
+        if (highlighter === null) {
+          post({ type: 'done', id: job.id });
+          continue;
+        }
         const completed = await tokenizeBlocksChunked(highlighter, {
           lang: job.lang,
           theme: job.theme,
@@ -46,14 +45,16 @@ async function processQueue(): Promise<void> {
             post({ type: 'chunk', id: job.id, key, startLine, tokens });
           },
         });
-        cancelledIds.delete(job.id);
-        if (completed) {
+        if (completed && !cancelledIds.has(job.id)) {
           post({ type: 'done', id: job.id });
         }
       } catch (error) {
-        if (cancelledIds.delete(job.id)) continue;
+        if (cancelledIds.has(job.id)) continue;
         const message = error instanceof Error ? error.message : String(error);
         post({ type: 'error', id: job.id, message });
+      } finally {
+        cancelledIds.delete(job.id);
+        activeJobId = null;
       }
     }
   } finally {
@@ -69,7 +70,9 @@ self.onmessage = (event: MessageEvent<HighlightWorkerRequest>) => {
       pendingJobs.splice(idx, 1);
       return;
     }
-    cancelledIds.add(msg.id);
+    if (msg.id === activeJobId) {
+      cancelledIds.add(msg.id);
+    }
     return;
   }
   pendingJobs.push(msg);

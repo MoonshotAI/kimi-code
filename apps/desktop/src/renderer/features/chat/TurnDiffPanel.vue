@@ -40,13 +40,11 @@ watch(trueDiff, (lines) => {
   if (!body || !lines) return;
   const firstChange = lines.findIndex(line => line.type === 'add' || line.type === 'del');
   const targetIndex = Math.max(0, firstChange - 3);
-  const row = body.querySelectorAll<HTMLElement>('.hl-row')[targetIndex];
-  if (row && Number(row.dataset.rowIndex ?? targetIndex) === targetIndex) {
-    body.scrollTop = body.scrollTop + row.getBoundingClientRect().top - body.getBoundingClientRect().top;
+  if (codeRef.value) {
+    codeRef.value.scrollToRow(targetIndex, 'start');
     return;
   }
-  if (codeRef.value) codeRef.value.scrollToRow(targetIndex, 'start');
-  else body.scrollTop = 0;
+  body.scrollTop = 0;
 }, { flush: 'post' });
 onDeactivated(() => {
   if (cancelPending === undefined) return;
@@ -157,7 +155,7 @@ const codeWrap = ref(isMobile.value);
     </PanelHeader>
 
     <div ref="diffBody" class="td-body" data-panel-content data-quote-display-lines>
-      <HighlightedCode ref="codeRef" v-if="hasDiff" :lines="trueDiff!" :path="change.path" :framed="false" :wrap="codeWrap" />
+      <HighlightedCode ref="codeRef" v-if="hasDiff" :lines="trueDiff!" :path="change.path" :framed="false" :wrap="codeWrap" virtualize />
       <div v-else-if="loading" class="td-empty">
         <Spinner size="sm" />
         <p>{{ t('conversation.turnFiles.rebuilding') }}</p>

@@ -1,4 +1,5 @@
-import type { BundledLanguage, GrammarState, ThemedToken, TokensResult } from 'shiki';
+import type { BundledLanguage } from 'shiki';
+import type { GrammarState, ThemedToken, TokensResult } from 'shiki/core';
 
 export type ShikiTheme = 'github-dark' | 'github-light';
 

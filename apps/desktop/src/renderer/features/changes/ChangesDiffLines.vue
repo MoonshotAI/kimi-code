@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { computed, h, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type FunctionalComponent } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { DiffViewLine } from '../../core/client/types';
 import { buildLineSegments, type DiffTextSegment } from './diffSegments';
@@ -7,6 +7,7 @@ import {
   buildSplitRows,
   buildUnifiedRows,
   computeLineWordMarks,
+  forEachUnifiedChangePair,
   type ChangeHunk,
   type DiffCell,
   type DiffLayout,
@@ -15,6 +16,14 @@ import {
   type UnifiedDiffRow,
 } from './diffModel';
 import type { HighlightToken } from '../lib/shikiHighlighter';
+import {
+  addPinnedSelectionRows,
+  buildFullWindow,
+  buildVirtualWindow,
+  useFontScale,
+  useSelectionPinning,
+  type VirtualWindowResult,
+} from '../lib/virtualWindow';
 import type { DiffSide, DiffTokensLookup } from './useDiffHighlighter';
 import ChangesCommentBox from './ChangesCommentBox.vue';
 import { CommentSessionKey } from './commentSession';
@@ -79,6 +88,14 @@ function markStyleOf(color: string): Readonly<{ '--cdl-token': string }> {
   return cached;
 }
 
+const DiffCodeSegments: FunctionalComponent<{ segments: readonly DiffTextSegment[] }> = (segProps) =>
+  segProps.segments.map((seg, i) => {
+    if (seg.marked) return h('mark', { key: i, style: seg.color ? markStyleOf(seg.color) : undefined }, seg.text);
+    if (seg.color) return h('span', { key: i, style: colorStyleOf(seg.color) }, seg.text);
+    return seg.text;
+  });
+DiffCodeSegments.props = ['segments'];
+
 function targetKey(target: DiffCommentTarget | null | undefined): string | null {
   return target ? `${target.side}:${target.line}` : null;
 }
@@ -135,6 +152,7 @@ const boxSlide = {
   onAfterLeave(el: Element): void {
     slide.onAfterLeave(el);
     leavingCommentKey.value = null;
+    measureCommentBoxHeight();
   },
 };
 
@@ -146,22 +164,10 @@ const unifiedData = computed<{ rows: UnifiedDiffRow[]; partners: WeakMap<DiffCel
   const rows = buildUnifiedRows(props.hunk, { wordHighlight: eagerMarks, hideWhitespace: props.hideWhitespace });
   const partners = new WeakMap<DiffCell, string>();
   if (props.wordHighlight && !eagerMarks) {
-    let i = 0;
-    while (i < rows.length) {
-      if (rows[i]!.kind !== 'del') {
-        i++;
-        continue;
-      }
-      const dels: UnifiedDiffRow[] = [];
-      while (i < rows.length && rows[i]!.kind === 'del') dels.push(rows[i++]!);
-      const adds: UnifiedDiffRow[] = [];
-      while (i < rows.length && rows[i]!.kind === 'add') adds.push(rows[i++]!);
-      const count = Math.min(dels.length, adds.length);
-      for (let k = 0; k < count; k++) {
-        partners.set(dels[k]!, adds[k]!.text);
-        partners.set(adds[k]!, dels[k]!.text);
-      }
-    }
+    forEachUnifiedChangePair(rows, (del, add) => {
+      partners.set(del, add.text);
+      partners.set(add, del.text);
+    });
   }
   return { rows, partners };
 });
@@ -271,16 +277,60 @@ function isCommentTarget(oldNo: number | undefined, newNo: number | undefined): 
   return !!target && target.line === (target.side === 'old' ? oldNo : newNo);
 }
 
+const SPLIT_SIDES = ['old', 'new'] as const;
+
+function splitCellOf(row: SplitDiffRow, side: DiffSide): DiffCell | null {
+  return side === 'old' ? row.left : row.right;
+}
+
+function rowKeyAt(index: number): string {
+  return props.layout === 'unified' ? unifiedRows.value[index]!.key : splitRows.value[index]!.key;
+}
+
+function rowHasCommentTransition(index: number): boolean {
+  if (props.layout === 'unified') {
+    const row = unifiedRows.value[index]!;
+    return hasCommentTransition(row.oldNo, row.newNo);
+  }
+  const row = splitRows.value[index]!;
+  return hasCommentTransition(row.left?.oldNo, row.right?.newNo);
+}
+
+function rowIsCommentTarget(index: number): boolean {
+  if (props.layout === 'unified') {
+    const row = unifiedRows.value[index]!;
+    return isCommentTarget(row.oldNo, row.newNo);
+  }
+  const row = splitRows.value[index]!;
+  return isCommentTarget(row.left?.oldNo, row.right?.newNo);
+}
+
+const commentBoxProps = computed(() => ({
+  fileName: props.fileName,
+  line: props.commentTarget?.line ?? 0,
+  deleted: props.commentTarget?.side === 'old',
+  range: commentRangeLabel.value,
+  draft: props.commentDraft,
+}));
+
 function commentLabel(cell: DiffCell): string {
   return cell.kind === 'del' ? t('diff.commentOnDeletedLine', { line: cell.oldNo }) : t('diff.commentOnLine', { line: cell.newNo });
 }
 
 // Virtualization state
+const rowsEl = ref<HTMLElement>();
+const oldBarEl = ref<HTMLElement>();
+const newBarEl = ref<HTMLElement>();
 const rowHeight = shallowRef(CHANGES_DEFAULT_ROW_HEIGHT);
+const commentBoxHeight = shallowRef(0);
 const charsPerLine = shallowRef(60);
 const measuredWrapHeights = new Map<string, number>();
 const wrapHeightVersion = shallowRef(0);
+const fontScale = useFontScale();
+const selectionSpan = useSelectionPinning(rowsEl, isVirtualized);
 let lastWrapWidth = 0;
+let fixedRowHeightMeasured = false;
+let emittedCustomHeight = false;
 
 function estimateWrappedHeight(index: number): number {
   const base = rowHeight.value;
@@ -313,41 +363,25 @@ const wrapOffsets = computed<number[] | null>(() => {
   return offsets;
 });
 
-function findOffsetIndex(offsets: readonly number[], y: number): number {
-  let lo = 0;
-  let hi = offsets.length - 2;
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >>> 1;
-    if (offsets[mid]! <= y) lo = mid;
-    else hi = mid - 1;
-  }
-  return Math.max(0, lo);
-}
-
-interface VirtualRowEntry<T> {
-  readonly row: T;
-  readonly index: number;
-  readonly gapBefore: number;
-}
-
 function collectPinnedIndices(count: number): Set<number> {
   const pinned = new Set<number>();
   if (count === 0) return pinned;
-  const target = props.commentTarget;
+  addPinnedSelectionRows(pinned, selectionSpan.value, count);
+  const hasComment = props.commentTarget !== null || leavingCommentKey.value !== null;
   const pick = props.pinnedPickKey;
-  if (target === null && pick === null) return pinned;
+  if (!hasComment && pick === null) return pinned;
   if (props.layout === 'unified') {
     const rows = unifiedRows.value;
     for (let i = 0; i < count; i++) {
       const row = rows[i]!;
-      if (target !== null && isCommentTarget(row.oldNo, row.newNo)) pinned.add(i);
+      if (hasComment && hasCommentTransition(row.oldNo, row.newNo)) pinned.add(i);
       if (pick !== null && pickKey(row, 'unified') === pick) pinned.add(i);
     }
   } else {
     const rows = splitRows.value;
     for (let i = 0; i < count; i++) {
       const row = rows[i]!;
-      if (target !== null && isCommentTarget(row.left?.oldNo, row.right?.newNo)) pinned.add(i);
+      if (hasComment && hasCommentTransition(row.left?.oldNo, row.right?.newNo)) pinned.add(i);
       if (pick !== null && ((row.left && pickKey(row.left, 'old') === pick) || (row.right && pickKey(row.right, 'new') === pick))) {
         pinned.add(i);
       }
@@ -356,86 +390,11 @@ function collectPinnedIndices(count: number): Set<number> {
   return pinned;
 }
 
-function computeVirtualWindow<T>(rows: readonly T[]): {
-  spaceBefore: number;
-  spaceBeforeStyle: Readonly<{ height: string }> | undefined;
-  entries: readonly VirtualRowEntry<T>[];
-  spaceAfter: number;
-  spaceAfterStyle: Readonly<{ height: string }> | undefined;
-  totalHeight: number;
-} {
-  const count = rows.length;
-  if (count === 0) {
-    return {
-      spaceBefore: 0,
-      spaceBeforeStyle: undefined,
-      entries: [],
-      spaceAfter: 0,
-      spaceAfterStyle: undefined,
-      totalHeight: 0,
-    };
-  }
-  const offsets = wrapOffsets.value;
-  const fixedH = rowHeight.value;
-  const totalHeight = offsets ? offsets[count]! : count * fixedH;
-  const offsetOf = (idx: number): number => (offsets ? offsets[idx]! : idx * fixedH);
-
-  const chosen = collectPinnedIndices(count);
-  const slice = props.viewportSlice;
-  if (slice !== null && slice !== undefined && slice.endY > slice.startY) {
-    const first = offsets
-      ? findOffsetIndex(offsets, slice.startY)
-      : Math.max(0, Math.floor(slice.startY / fixedH));
-    const last = offsets
-      ? Math.min(count - 1, findOffsetIndex(offsets, slice.endY) + 1)
-      : Math.min(count - 1, Math.ceil(slice.endY / fixedH));
-    for (let i = first; i <= last; i++) chosen.add(i);
-  }
-
-  if (chosen.size === 0) {
-    return {
-      spaceBefore: 0,
-      spaceBeforeStyle: undefined,
-      entries: [],
-      spaceAfter: totalHeight,
-      spaceAfterStyle: totalHeight > 0 ? { height: `${totalHeight}px` } : undefined,
-      totalHeight,
-    };
-  }
-
-  const sorted = [...chosen].sort((a, b) => a - b);
-  const entries: VirtualRowEntry<T>[] = [];
-  let spaceBefore = 0;
-  let prevEnd = 0;
-  for (let i = 0; i < sorted.length; i++) {
-    const idx = sorted[i]!;
-    const start = offsetOf(idx);
-    const gap = Math.max(0, start - prevEnd);
-    if (i === 0) {
-      spaceBefore = gap;
-      entries.push({ row: rows[idx]!, index: idx, gapBefore: 0 });
-    } else {
-      entries.push({ row: rows[idx]!, index: idx, gapBefore: gap });
-    }
-    prevEnd = offsetOf(idx + 1);
-  }
-  const spaceAfter = Math.max(0, totalHeight - prevEnd);
-  return {
-    spaceBefore,
-    spaceBeforeStyle: spaceBefore > 0 ? { height: `${spaceBefore}px` } : undefined,
-    entries,
-    spaceAfter,
-    spaceAfterStyle: spaceAfter > 0 ? { height: `${spaceAfter}px` } : undefined,
-    totalHeight,
-  };
-}
-
-const unifiedVirtual = computed(() =>
-  props.layout === 'unified' && isVirtualized.value ? computeVirtualWindow(unifiedRows.value) : null,
-);
-const splitVirtual = computed(() =>
-  props.layout === 'split' && isVirtualized.value ? computeVirtualWindow(splitRows.value) : null,
-);
+const activeWindow = computed<VirtualWindowResult>(() => {
+  const count = props.layout === 'unified' ? unifiedRows.value.length : splitRows.value.length;
+  if (!isVirtualized.value) return buildFullWindow(count, rowHeight.value);
+  return buildVirtualWindow(count, rowHeight.value, wrapOffsets.value, props.viewportSlice, collectPinnedIndices(count));
+});
 
 const rootStyle = computed<Readonly<Record<string, string>>>(() => ({ '--cdl-digits': String(props.lineDigits) }));
 
@@ -454,9 +413,6 @@ const hwidthStyle = computed(() =>
     : undefined,
 );
 
-const rowsEl = ref<HTMLElement>();
-const oldBarEl = ref<HTMLElement>();
-const newBarEl = ref<HTMLElement>();
 const sideScroll = ref({ oldWidth: 0, newWidth: 0, oldScrollable: false, newScrollable: false });
 const savedScrollLeft = { old: 0, new: 0 };
 
@@ -525,11 +481,72 @@ function onBarScroll(side: DiffSide, event: Event): void {
   if (target instanceof HTMLElement) syncSideScroll(side, target.scrollLeft, target);
 }
 
-let fixedRowHeightMeasured = false;
+function onRowsCopy(event: ClipboardEvent): void {
+  const root = rowsEl.value;
+  const clip = event.clipboardData;
+  if (!root || !clip || !isVirtualized.value) return;
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
+  const range = sel.getRangeAt(0);
+  if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) return;
+
+  const selectSide = root.closest<HTMLElement>('.cp-list')?.dataset.selectSide;
+  const codeSelector = props.layout === 'split' && selectSide === 'old'
+    ? '.cdl-code.cdl-left'
+    : props.layout === 'split' && selectSide === 'new'
+      ? '.cdl-code:not(.cdl-left)'
+      : '.cdl-code';
+
+  const matched = new Map<number, string>();
+  let firstIdx = Number.POSITIVE_INFINITY;
+  let lastIdx = -1;
+  const doc = root.ownerDocument;
+  for (const row of root.querySelectorAll<HTMLElement>('[data-row-index]')) {
+    const idx = Number(row.dataset.rowIndex);
+    const codeEl = row.querySelector<HTMLElement>(codeSelector);
+    if (!Number.isFinite(idx) || !codeEl || !range.intersectsNode(codeEl)) continue;
+    const sub = doc.createRange();
+    sub.selectNodeContents(codeEl);
+    if (range.compareBoundaryPoints(Range.START_TO_START, sub) > 0) sub.setStart(range.startContainer, range.startOffset);
+    if (range.compareBoundaryPoints(Range.END_TO_END, sub) < 0) sub.setEnd(range.endContainer, range.endOffset);
+    matched.set(idx, sub.toString());
+    if (idx < firstIdx) firstIdx = idx;
+    if (idx > lastIdx) lastIdx = idx;
+  }
+  if (matched.size === 0 || lastIdx - firstIdx + 1 <= matched.size) return;
+
+  const parts: string[] = [];
+  for (let idx = firstIdx; idx <= lastIdx; idx++) {
+    const hit = matched.get(idx);
+    if (hit !== undefined) {
+      parts.push(hit);
+      continue;
+    }
+    if (props.layout === 'unified') {
+      const row = unifiedRows.value[idx];
+      if (row) parts.push(row.text);
+    } else {
+      const row = splitRows.value[idx];
+      const cell = selectSide === 'old' ? row?.left : row?.right ?? row?.left;
+      if (cell) parts.push(cell.text);
+    }
+  }
+  clip.setData('text/plain', parts.join('\n'));
+  event.preventDefault();
+}
+
+function measureCommentBoxHeight(): void {
+  const box = rowsEl.value?.querySelector<HTMLElement>('.ccb');
+  const next = box ? box.offsetHeight : 0;
+  if (Math.abs(next - commentBoxHeight.value) > 0.5) {
+    commentBoxHeight.value = next;
+  }
+}
 
 function measureMountedRows(): void {
   const root = rowsEl.value;
   if (!root || !isVirtualized.value) return;
+  measureCommentBoxHeight();
   if (!props.wrap) {
     if (fixedRowHeightMeasured) return;
     const first = root.querySelector<HTMLElement>('.cdl-row, .cdl-srow');
@@ -567,14 +584,32 @@ function measureMountedRows(): void {
 }
 
 watch(
-  () => {
-    const active = props.layout === 'unified' ? unifiedVirtual.value : splitVirtual.value;
-    return active?.totalHeight ?? -1;
-  },
+  () => (isVirtualized.value ? activeWindow.value.totalHeight + commentBoxHeight.value : -1),
   (height) => {
-    if (height >= 0 && props.wrap) emit('heightChange', height);
+    if (height < 0) return;
+    const needsCustom =
+      props.wrap ||
+      commentBoxHeight.value > 0 ||
+      Math.abs(rowHeight.value - CHANGES_DEFAULT_ROW_HEIGHT) > 0.5;
+    if (needsCustom || emittedCustomHeight) {
+      emittedCustomHeight = needsCustom;
+      emit('heightChange', height);
+    }
   },
+  { immediate: true },
 );
+
+watch(
+  () => [props.commentTarget, props.commentDraft, leavingCommentKey.value] as const,
+  () => void nextTick(measureCommentBoxHeight),
+);
+
+watch(fontScale, () => {
+  fixedRowHeightMeasured = false;
+  measuredWrapHeights.clear();
+  wrapHeightVersion.value++;
+  void nextTick(measureMountedRows);
+});
 
 let rowsObserver: ResizeObserver | undefined;
 onMounted(() => {
@@ -582,6 +617,7 @@ onMounted(() => {
     rowsObserver = new ResizeObserver(() => {
       if (props.layout === 'split' && !props.wrap) measureSideScroll();
       if (props.wrap || !fixedRowHeightMeasured) measureMountedRows();
+      if (props.commentTarget !== null) measureCommentBoxHeight();
     });
     if (rowsEl.value) rowsObserver.observe(rowsEl.value);
   }
@@ -600,7 +636,9 @@ watch(
   () => [props.layout, props.wrap, props.hunk, props.wordHighlight, props.hideWhitespace] as const,
   () => {
     fixedRowHeightMeasured = false;
+    emittedCustomHeight = false;
     leavingCommentKey.value = null;
+    commentBoxHeight.value = 0;
     measuredWrapHeights.clear();
     savedScrollLeft.old = 0;
     savedScrollLeft.new = 0;
@@ -617,18 +655,13 @@ watch(
 );
 
 watch(
-  () => [
-    unifiedVirtual.value?.entries.length ?? -1,
-    unifiedVirtual.value?.entries[0]?.index ?? -1,
-    splitVirtual.value?.entries.length ?? -1,
-    splitVirtual.value?.entries[0]?.index ?? -1,
-  ] as const,
+  () => [activeWindow.value.entries.length, activeWindow.value.entries[0]?.index ?? -1] as const,
   () => {
     if (props.layout === 'split' && !props.wrap) {
       measureSideScroll();
       restoreSplitScrollLeft();
     }
-    if (props.wrap || !fixedRowHeightMeasured) {
+    if (isVirtualized.value && (props.wrap || !fixedRowHeightMeasured)) {
       measureMountedRows();
     }
   },
@@ -640,191 +673,58 @@ onBeforeUnmount(() => rowsObserver?.disconnect());
 
 <template>
   <div class="cdl" :class="{ 'cdl-wrap': wrap, 'cdl-split': layout === 'split' }" :style="rootStyle">
-    <div ref="rowsEl" class="cdl-rows" @scroll.capture.passive="onRowsScrollCapture">
+    <div ref="rowsEl" class="cdl-rows" @scroll.capture.passive="onRowsScrollCapture" @copy="onRowsCopy">
       <div
         v-if="hwidthStyle"
         class="cdl-hwidth"
         aria-hidden="true"
         :style="hwidthStyle"
       />
-      <template v-if="layout === 'unified'">
-        <template v-if="unifiedVirtual">
-          <div v-if="unifiedVirtual.spaceBefore > 0" class="cdl-vspace" aria-hidden="true" :style="unifiedVirtual.spaceBeforeStyle" />
-          <template v-for="entry in unifiedVirtual.entries" :key="entry.row.key">
-            <div v-if="entry.gapBefore > 0" class="cdl-vspace" aria-hidden="true" :style="{ height: `${entry.gapBefore}px` }" />
-            <div
-              class="cdl-row"
-              :class="[`is-${entry.row.kind}`, { 'is-marked': isMarked(entry.row) }]"
-              :data-line="entry.row.newNo ?? entry.row.oldNo"
-              :data-vkey="wrap ? entry.row.key : undefined"
-            >
-              <span class="cdl-gut cdl-old">{{ entry.row.oldNo ?? '' }}</span>
-              <span class="cdl-gut cdl-new">
-                {{ entry.row.newNo ?? '' }}
-                <button
-                  v-if="(entry.row.newNo ?? entry.row.oldNo) !== undefined"
-                  type="button"
-                  class="cdl-plus"
-                  :data-pick="pickKey(entry.row, 'unified')"
-                  aria-keyshortcuts="Shift+ArrowUp Shift+ArrowDown"
-                  :aria-label="commentLabel(entry.row)"
-                  @click.stop="commentOn(entry.row, entry.row.kind === 'del' ? 'old' : 'new')"
-                ><svg class="kw-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12.0684 2.03418C12.5654 2.03421 12.9687 2.43755 12.9688 2.93457V11.0996H21.0654C21.5625 11.0996 21.9658 11.503 21.9658 12C21.9658 12.497 21.5625 12.9004 21.0654 12.9004H12.9688V21.0654C12.9687 21.5624 12.5654 21.9658 12.0684 21.9658C11.5713 21.9658 11.168 21.5625 11.168 21.0654V12.9004H2.93457C2.43751 12.9004 2.03418 12.4971 2.03418 12C2.03418 11.5029 2.43751 11.0996 2.93457 11.0996H11.168V2.93457C11.168 2.43753 11.5713 2.03418 12.0684 2.03418Z" fill="currentColor" /></svg></button>
-              </span>
-              <span class="cdl-marker" aria-hidden="true">{{ entry.row.kind === 'add' ? '+' : entry.row.kind === 'del' ? '−' : '' }}</span>
-              <span class="cdl-code"><template v-for="(seg, si) in segmentsOf(entry.row, entry.row.kind === 'del' ? 'old' : 'new')" :key="si"><mark v-if="seg.marked" :style="seg.color ? markStyleOf(seg.color) : undefined">{{ seg.text }}</mark><span v-else-if="seg.color" :style="colorStyleOf(seg.color)">{{ seg.text }}</span><template v-else>{{ seg.text }}</template></template></span>
-            </div>
-            <Transition v-if="hasCommentTransition(entry.row.oldNo, entry.row.newNo)" appear v-bind="boxSlide">
-              <ChangesCommentBox
-                v-if="isCommentTarget(entry.row.oldNo, entry.row.newNo)"
-                :file-name="fileName"
-                :line="commentTarget?.line ?? 0"
-                :deleted="commentTarget?.side === 'old'"
-                :range="commentRangeLabel"
-                :draft="commentDraft"
-                @update-draft="emit('updateCommentDraft', $event)"
-                @submit="emit('submitComment')"
-                @cancel="emit('cancelComment')"
-              />
-            </Transition>
+      <div v-if="activeWindow.spaceBefore > 0" class="cdl-vspace" aria-hidden="true" :style="activeWindow.spaceBeforeStyle" />
+      <template v-for="entry in activeWindow.entries" :key="rowKeyAt(entry.index)">
+        <div v-if="entry.gapBefore > 0" class="cdl-vspace" aria-hidden="true" :style="{ height: `${entry.gapBefore}px` }" />
+        <div
+          v-if="layout === 'unified'"
+          class="cdl-row"
+          :class="[`is-${unifiedRows[entry.index]!.kind}`, { 'is-marked': isMarked(unifiedRows[entry.index]!) }]"
+          :data-line="unifiedRows[entry.index]!.newNo ?? unifiedRows[entry.index]!.oldNo"
+          :data-row-index="entry.index"
+          :data-vkey="wrap && isVirtualized ? unifiedRows[entry.index]!.key : undefined"
+        >
+          <span class="cdl-gut cdl-old">{{ unifiedRows[entry.index]!.oldNo ?? '' }}</span>
+          <span class="cdl-gut cdl-new">
+            {{ unifiedRows[entry.index]!.newNo ?? '' }}
+            <button v-if="(unifiedRows[entry.index]!.newNo ?? unifiedRows[entry.index]!.oldNo) !== undefined" type="button" class="cdl-plus" :data-pick="pickKey(unifiedRows[entry.index]!, 'unified')" aria-keyshortcuts="Shift+ArrowUp Shift+ArrowDown" :aria-label="commentLabel(unifiedRows[entry.index]!)" @click.stop="commentOn(unifiedRows[entry.index]!, unifiedRows[entry.index]!.kind === 'del' ? 'old' : 'new')" />
+          </span>
+          <span class="cdl-marker" aria-hidden="true">{{ unifiedRows[entry.index]!.kind === 'add' ? '+' : unifiedRows[entry.index]!.kind === 'del' ? '−' : '' }}</span>
+          <span class="cdl-code"><DiffCodeSegments :segments="segmentsOf(unifiedRows[entry.index]!, unifiedRows[entry.index]!.kind === 'del' ? 'old' : 'new')" /></span>
+        </div>
+        <div
+          v-else
+          class="cdl-srow"
+          :data-row-index="entry.index"
+          :data-vkey="wrap && isVirtualized ? splitRows[entry.index]!.key : undefined"
+        >
+          <template v-for="side in SPLIT_SIDES" :key="side">
+            <span class="cdl-gut" :class="[side === 'new' ? 'cdl-right-gut' : undefined, splitCellOf(splitRows[entry.index]!, side) ? `is-${splitCellOf(splitRows[entry.index]!, side)!.kind}` : 'is-empty', { 'is-marked': isMarked(splitCellOf(splitRows[entry.index]!, side), side) }]">
+              {{ cellNo(splitCellOf(splitRows[entry.index]!, side), side) ?? '' }}
+              <button v-if="cellNo(splitCellOf(splitRows[entry.index]!, side), side) !== undefined" type="button" class="cdl-plus" :class="{ 'cdl-plus-left': side === 'old' }" :data-pick="pickKey(splitCellOf(splitRows[entry.index]!, side)!, side)" aria-keyshortcuts="Shift+ArrowUp Shift+ArrowDown" :aria-label="commentLabel(splitCellOf(splitRows[entry.index]!, side)!)" @click.stop="commentOn(splitCellOf(splitRows[entry.index]!, side)!, side)" />
+            </span>
+            <span class="cdl-code cdl-scode" :class="[side === 'old' ? 'cdl-left' : undefined, splitCellOf(splitRows[entry.index]!, side) ? `is-${splitCellOf(splitRows[entry.index]!, side)!.kind}` : 'is-empty', { 'is-marked': isMarked(splitCellOf(splitRows[entry.index]!, side), side) }]" :data-line="cellNo(splitCellOf(splitRows[entry.index]!, side), side)"><DiffCodeSegments v-if="splitCellOf(splitRows[entry.index]!, side)" :segments="segmentsOf(splitCellOf(splitRows[entry.index]!, side)!, side)" /></span>
           </template>
-          <div v-if="unifiedVirtual.spaceAfter > 0" class="cdl-vspace" aria-hidden="true" :style="unifiedVirtual.spaceAfterStyle" />
-        </template>
-
-        <template v-else>
-          <template v-for="row in unifiedRows" :key="row.key">
-            <div class="cdl-row" :class="[`is-${row.kind}`, { 'is-marked': isMarked(row) }]" :data-line="row.newNo ?? row.oldNo">
-              <span class="cdl-gut cdl-old">{{ row.oldNo ?? '' }}</span>
-              <span class="cdl-gut cdl-new">
-                {{ row.newNo ?? '' }}
-                <button
-                  v-if="(row.newNo ?? row.oldNo) !== undefined"
-                  type="button"
-                  class="cdl-plus"
-                  :data-pick="pickKey(row, 'unified')"
-                  aria-keyshortcuts="Shift+ArrowUp Shift+ArrowDown"
-                  :aria-label="commentLabel(row)"
-                  @click.stop="commentOn(row, row.kind === 'del' ? 'old' : 'new')"
-                ><svg class="kw-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12.0684 2.03418C12.5654 2.03421 12.9687 2.43755 12.9688 2.93457V11.0996H21.0654C21.5625 11.0996 21.9658 11.503 21.9658 12C21.9658 12.497 21.5625 12.9004 21.0654 12.9004H12.9688V21.0654C12.9687 21.5624 12.5654 21.9658 12.0684 21.9658C11.5713 21.9658 11.168 21.5625 11.168 21.0654V12.9004H2.93457C2.43751 12.9004 2.03418 12.4971 2.03418 12C2.03418 11.5029 2.43751 11.0996 2.93457 11.0996H11.168V2.93457C11.168 2.43753 11.5713 2.03418 12.0684 2.03418Z" fill="currentColor" /></svg></button>
-              </span>
-              <span class="cdl-marker" aria-hidden="true">{{ row.kind === 'add' ? '+' : row.kind === 'del' ? '−' : '' }}</span>
-              <span class="cdl-code"><template v-for="(seg, si) in segmentsOf(row, row.kind === 'del' ? 'old' : 'new')" :key="si"><mark v-if="seg.marked" :style="seg.color ? markStyleOf(seg.color) : undefined">{{ seg.text }}</mark><span v-else-if="seg.color" :style="colorStyleOf(seg.color)">{{ seg.text }}</span><template v-else>{{ seg.text }}</template></template></span>
-            </div>
-            <Transition v-if="hasCommentTransition(row.oldNo, row.newNo)" appear v-bind="boxSlide">
-              <ChangesCommentBox
-                v-if="isCommentTarget(row.oldNo, row.newNo)"
-                :file-name="fileName"
-                :line="commentTarget?.line ?? 0"
-                :deleted="commentTarget?.side === 'old'"
-                :range="commentRangeLabel"
-                :draft="commentDraft"
-                @update-draft="emit('updateCommentDraft', $event)"
-                @submit="emit('submitComment')"
-                @cancel="emit('cancelComment')"
-              />
-            </Transition>
-          </template>
-        </template>
+        </div>
+        <Transition v-if="rowHasCommentTransition(entry.index)" appear v-bind="boxSlide">
+          <ChangesCommentBox
+            v-if="rowIsCommentTarget(entry.index)"
+            :class="{ 'cdl-cbox-split': layout === 'split' }"
+            v-bind="commentBoxProps"
+            @update-draft="emit('updateCommentDraft', $event)"
+            @submit="emit('submitComment')"
+            @cancel="emit('cancelComment')"
+          />
+        </Transition>
       </template>
-
-      <template v-else>
-        <template v-if="splitVirtual">
-          <div v-if="splitVirtual.spaceBefore > 0" class="cdl-vspace" aria-hidden="true" :style="splitVirtual.spaceBeforeStyle" />
-          <template v-for="entry in splitVirtual.entries" :key="entry.row.key">
-            <div v-if="entry.gapBefore > 0" class="cdl-vspace" aria-hidden="true" :style="{ height: `${entry.gapBefore}px` }" />
-            <div class="cdl-srow" :data-vkey="wrap ? entry.row.key : undefined">
-              <span class="cdl-gut" :class="[entry.row.left ? `is-${entry.row.left.kind}` : 'is-empty', { 'is-marked': isMarked(entry.row.left, 'old') }]">
-                {{ cellNo(entry.row.left, 'old') ?? '' }}
-                <button
-                  v-if="entry.row.left && entry.row.left.oldNo !== undefined"
-                  type="button"
-                  class="cdl-plus cdl-plus-left"
-                  :data-pick="pickKey(entry.row.left, 'old')"
-                  aria-keyshortcuts="Shift+ArrowUp Shift+ArrowDown"
-                  :aria-label="commentLabel(entry.row.left)"
-                  @click.stop="commentOn(entry.row.left, 'old')"
-                ><svg class="kw-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12.0684 2.03418C12.5654 2.03421 12.9687 2.43755 12.9688 2.93457V11.0996H21.0654C21.5625 11.0996 21.9658 11.503 21.9658 12C21.9658 12.497 21.5625 12.9004 21.0654 12.9004H12.9688V21.0654C12.9687 21.5624 12.5654 21.9658 12.0684 21.9658C11.5713 21.9658 11.168 21.5625 11.168 21.0654V12.9004H2.93457C2.43751 12.9004 2.03418 12.4971 2.03418 12C2.03418 11.5029 2.43751 11.0996 2.93457 11.0996H11.168V2.93457C11.168 2.43753 11.5713 2.03418 12.0684 2.03418Z" fill="currentColor" /></svg></button>
-              </span>
-              <span class="cdl-code cdl-scode cdl-left" :class="[entry.row.left ? `is-${entry.row.left.kind}` : 'is-empty', { 'is-marked': isMarked(entry.row.left, 'old') }]" :data-line="cellNo(entry.row.left, 'old')"><template v-if="entry.row.left"><template v-for="(seg, si) in segmentsOf(entry.row.left, 'old')" :key="si"><mark v-if="seg.marked" :style="seg.color ? markStyleOf(seg.color) : undefined">{{ seg.text }}</mark><span v-else-if="seg.color" :style="colorStyleOf(seg.color)">{{ seg.text }}</span><template v-else>{{ seg.text }}</template></template></template></span>
-              <span class="cdl-gut cdl-right-gut" :class="[entry.row.right ? `is-${entry.row.right.kind}` : 'is-empty', { 'is-marked': isMarked(entry.row.right, 'new') }]">
-                {{ cellNo(entry.row.right, 'new') ?? '' }}
-                <button
-                  v-if="entry.row.right && entry.row.right.newNo !== undefined"
-                  type="button"
-                  class="cdl-plus"
-                  :data-pick="pickKey(entry.row.right, 'new')"
-                  aria-keyshortcuts="Shift+ArrowUp Shift+ArrowDown"
-                  :aria-label="commentLabel(entry.row.right)"
-                  @click.stop="commentOn(entry.row.right, 'new')"
-                ><svg class="kw-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12.0684 2.03418C12.5654 2.03421 12.9687 2.43755 12.9688 2.93457V11.0996H21.0654C21.5625 11.0996 21.9658 11.503 21.9658 12C21.9658 12.497 21.5625 12.9004 21.0654 12.9004H12.9688V21.0654C12.9687 21.5624 12.5654 21.9658 12.0684 21.9658C11.5713 21.9658 11.168 21.5625 11.168 21.0654V12.9004H2.93457C2.43751 12.9004 2.03418 12.4971 2.03418 12C2.03418 11.5029 2.43751 11.0996 2.93457 11.0996H11.168V2.93457C11.168 2.43753 11.5713 2.03418 12.0684 2.03418Z" fill="currentColor" /></svg></button>
-              </span>
-              <span class="cdl-code cdl-scode" :class="[entry.row.right ? `is-${entry.row.right.kind}` : 'is-empty', { 'is-marked': isMarked(entry.row.right, 'new') }]" :data-line="cellNo(entry.row.right, 'new')"><template v-if="entry.row.right"><template v-for="(seg, si) in segmentsOf(entry.row.right, 'new')" :key="si"><mark v-if="seg.marked" :style="seg.color ? markStyleOf(seg.color) : undefined">{{ seg.text }}</mark><span v-else-if="seg.color" :style="colorStyleOf(seg.color)">{{ seg.text }}</span><template v-else>{{ seg.text }}</template></template></template></span>
-            </div>
-            <Transition v-if="hasCommentTransition(entry.row.left?.oldNo, entry.row.right?.newNo)" appear v-bind="boxSlide">
-              <ChangesCommentBox
-                v-if="isCommentTarget(entry.row.left?.oldNo, entry.row.right?.newNo)"
-                class="cdl-cbox-split"
-                :file-name="fileName"
-                :line="commentTarget?.line ?? 0"
-                :deleted="commentTarget?.side === 'old'"
-                :range="commentRangeLabel"
-                :draft="commentDraft"
-                @update-draft="emit('updateCommentDraft', $event)"
-                @submit="emit('submitComment')"
-                @cancel="emit('cancelComment')"
-              />
-            </Transition>
-          </template>
-          <div v-if="splitVirtual.spaceAfter > 0" class="cdl-vspace" aria-hidden="true" :style="splitVirtual.spaceAfterStyle" />
-        </template>
-
-        <template v-else>
-          <template v-for="row in splitRows" :key="row.key">
-            <div class="cdl-srow">
-              <span class="cdl-gut" :class="[row.left ? `is-${row.left.kind}` : 'is-empty', { 'is-marked': isMarked(row.left, 'old') }]">
-                {{ cellNo(row.left, 'old') ?? '' }}
-                <button
-                  v-if="row.left && row.left.oldNo !== undefined"
-                  type="button"
-                  class="cdl-plus cdl-plus-left"
-                  :data-pick="pickKey(row.left, 'old')"
-                  aria-keyshortcuts="Shift+ArrowUp Shift+ArrowDown"
-                  :aria-label="commentLabel(row.left)"
-                  @click.stop="commentOn(row.left, 'old')"
-                ><svg class="kw-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12.0684 2.03418C12.5654 2.03421 12.9687 2.43755 12.9688 2.93457V11.0996H21.0654C21.5625 11.0996 21.9658 11.503 21.9658 12C21.9658 12.497 21.5625 12.9004 21.0654 12.9004H12.9688V21.0654C12.9687 21.5624 12.5654 21.9658 12.0684 21.9658C11.5713 21.9658 11.168 21.5625 11.168 21.0654V12.9004H2.93457C2.43751 12.9004 2.03418 12.4971 2.03418 12C2.03418 11.5029 2.43751 11.0996 2.93457 11.0996H11.168V2.93457C11.168 2.43753 11.5713 2.03418 12.0684 2.03418Z" fill="currentColor" /></svg></button>
-              </span>
-              <span class="cdl-code cdl-scode cdl-left" :class="[row.left ? `is-${row.left.kind}` : 'is-empty', { 'is-marked': isMarked(row.left, 'old') }]" :data-line="cellNo(row.left, 'old')"><template v-if="row.left"><template v-for="(seg, si) in segmentsOf(row.left, 'old')" :key="si"><mark v-if="seg.marked" :style="seg.color ? markStyleOf(seg.color) : undefined">{{ seg.text }}</mark><span v-else-if="seg.color" :style="colorStyleOf(seg.color)">{{ seg.text }}</span><template v-else>{{ seg.text }}</template></template></template></span>
-              <span class="cdl-gut cdl-right-gut" :class="[row.right ? `is-${row.right.kind}` : 'is-empty', { 'is-marked': isMarked(row.right, 'new') }]">
-                {{ cellNo(row.right, 'new') ?? '' }}
-                <button
-                  v-if="row.right && row.right.newNo !== undefined"
-                  type="button"
-                  class="cdl-plus"
-                  :data-pick="pickKey(row.right, 'new')"
-                  aria-keyshortcuts="Shift+ArrowUp Shift+ArrowDown"
-                  :aria-label="commentLabel(row.right)"
-                  @click.stop="commentOn(row.right, 'new')"
-                ><svg class="kw-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12.0684 2.03418C12.5654 2.03421 12.9687 2.43755 12.9688 2.93457V11.0996H21.0654C21.5625 11.0996 21.9658 11.503 21.9658 12C21.9658 12.497 21.5625 12.9004 21.0654 12.9004H12.9688V21.0654C12.9687 21.5624 12.5654 21.9658 12.0684 21.9658C11.5713 21.9658 11.168 21.5625 11.168 21.0654V12.9004H2.93457C2.43751 12.9004 2.03418 12.4971 2.03418 12C2.03418 11.5029 2.43751 11.0996 2.93457 11.0996H11.168V2.93457C11.168 2.43753 11.5713 2.03418 12.0684 2.03418Z" fill="currentColor" /></svg></button>
-              </span>
-              <span class="cdl-code cdl-scode" :class="[row.right ? `is-${row.right.kind}` : 'is-empty', { 'is-marked': isMarked(row.right, 'new') }]" :data-line="cellNo(row.right, 'new')"><template v-if="row.right"><template v-for="(seg, si) in segmentsOf(row.right, 'new')" :key="si"><mark v-if="seg.marked" :style="seg.color ? markStyleOf(seg.color) : undefined">{{ seg.text }}</mark><span v-else-if="seg.color" :style="colorStyleOf(seg.color)">{{ seg.text }}</span><template v-else>{{ seg.text }}</template></template></template></span>
-            </div>
-            <Transition v-if="hasCommentTransition(row.left?.oldNo, row.right?.newNo)" appear v-bind="boxSlide">
-              <ChangesCommentBox
-                v-if="isCommentTarget(row.left?.oldNo, row.right?.newNo)"
-                class="cdl-cbox-split"
-                :file-name="fileName"
-                :line="commentTarget?.line ?? 0"
-                :deleted="commentTarget?.side === 'old'"
-                :range="commentRangeLabel"
-                :draft="commentDraft"
-                @update-draft="emit('updateCommentDraft', $event)"
-                @submit="emit('submitComment')"
-                @cancel="emit('cancelComment')"
-              />
-            </Transition>
-          </template>
-        </template>
-      </template>
+      <div v-if="activeWindow.spaceAfter > 0" class="cdl-vspace" aria-hidden="true" :style="activeWindow.spaceAfterStyle" />
     </div>
     <div
       v-if="layout === 'split' && !wrap && (sideScroll.oldScrollable || sideScroll.newScrollable)"
@@ -957,15 +857,15 @@ onBeforeUnmount(() => rowsObserver?.disconnect());
 .cdl-row.is-del .cdl-marker {
   color: var(--color-diff-del-fg);
 }
-.cdl-code mark {
+.cdl-code :deep(mark) {
   background: color-mix(in srgb, var(--color-diff-add-fg) 22%, transparent);
   color: color-mix(in srgb, var(--cdl-token, var(--color-text-strong)) 58%, var(--color-text-strong));
   border-radius: 2px;
   padding: 0 1px;
   margin: 0 -1px;
 }
-.cdl-code.is-del mark,
-.cdl-row.is-del .cdl-code mark {
+.cdl-code.is-del :deep(mark),
+.cdl-row.is-del .cdl-code :deep(mark) {
   background: color-mix(in srgb, var(--color-diff-del-fg) 22%, transparent);
 }
 .cdl-plus {
@@ -984,6 +884,21 @@ onBeforeUnmount(() => rowsObserver?.disconnect());
   cursor: pointer;
   opacity: 0;
   z-index: 3;
+}
+.cdl-plus::before,
+.cdl-plus::after {
+  content: '';
+  grid-area: 1 / 1;
+  background: currentColor;
+  border-radius: 1px;
+}
+.cdl-plus::before {
+  width: 10px;
+  height: 1.5px;
+}
+.cdl-plus::after {
+  width: 1.5px;
+  height: 10px;
 }
 .cdl-plus:hover {
   background: var(--color-accent-hover);
