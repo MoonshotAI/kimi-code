@@ -1255,6 +1255,7 @@ export const SCENARIOS: readonly Scenario[] = [
         kind: 'assistant',
         renderMode: 'plain',
         content: '✓ Goal complete\nWorked 2 turns',
+        goalData: { kind: 'completion' },
       });
       await screen.submit('/goal');
       await screen.checkpoint('markers and status');

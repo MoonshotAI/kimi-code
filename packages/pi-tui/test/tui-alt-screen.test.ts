@@ -17,6 +17,7 @@ import { SelectList } from "../src/components/select-list.ts";
 import { Text } from "../src/components/text.ts";
 import { VStack } from "../src/components/v-stack.ts";
 import { getKeybindings, KeybindingsManager, setKeybindings, TUI_KEYBINDINGS } from "../src/keybindings.ts";
+import type { ScreenLabels } from "../src/screen-labels.ts";
 import {
 	encodeKitty,
 	hyperlink,
@@ -1260,6 +1261,78 @@ describe("TuiAltScreen", () => {
 		tui.stop();
 	});
 
+	it("shows the search labels the app gives, and lays out and clicks them by the columns they take", async () => {
+		const originalKeybindings = getKeybindings();
+		const terminal = new VirtualTerminal(80, 6);
+		let labels: Partial<ScreenLabels> = {
+			searchPlaceholder: "在对话中查找",
+			searchNoMatches: "没有匹配",
+			searchPrevious: "上一个",
+			searchNext: "下一个",
+		};
+		const tui = new TuiAltScreen(terminal, undefined, undefined, { labels: () => labels });
+		tui.addChild(new Text("needle one\n\n\n\nneedle two", 0, 0));
+		tui.start();
+		try {
+			await terminal.waitForRender();
+			const box = () => terminal.getViewport().slice(1, 4).map((line) => line.trim());
+			const clickLastColumnOf = async (text: string) => {
+				const line = terminal.getViewport()[3] ?? "";
+				assert.ok(line.includes(text), line);
+				const column = visibleWidth(line.slice(0, line.indexOf(text) + text.length));
+				terminal.sendInput(`\x1b[<0;${column};4M`);
+				terminal.sendInput(`\x1b[<0;${column};4m`);
+				await terminal.waitForRender();
+			};
+
+			tui.openSearch();
+			await terminal.waitForRender();
+			assert.deepStrictEqual(box(), [
+				`┌${"─".repeat(30)}┐`,
+				`│ 在对话中查找${" ".repeat(17)}│`,
+				`└${"─".repeat(8)} ↑ 上一个 · ↓ 下一个 ─┘`,
+			]);
+			terminal.sendInput("zz");
+			await terminal.waitForRender();
+			assert.strictEqual(box()[1], `│ zz${" ".repeat(17)} 没有匹配 │`);
+
+			tui.openSearch("needle");
+			await terminal.waitForRender();
+			assert.match(box()[1] ?? "", / 1\/2 │$/);
+			await clickLastColumnOf("下一个");
+			assert.match(box()[1] ?? "", / 2\/2 │$/);
+			await clickLastColumnOf(" ·");
+			assert.match(box()[1] ?? "", / 2\/2 │$/);
+			await clickLastColumnOf("上一个");
+			assert.match(box()[1] ?? "", / 1\/2 │$/);
+
+			terminal.resize(26, 6);
+			await terminal.waitForRender();
+			assert.strictEqual(box()[2], "└ ↑ 上一个 · ↓ 下一个 ─┘");
+			terminal.resize(25, 6);
+			await terminal.waitForRender();
+			assert.strictEqual(box()[2], `└${"─".repeat(15)} ↑ ↓ ─┘`);
+			await clickLastColumnOf("↓");
+			assert.match(box()[1] ?? "", / 2\/2 │$/);
+
+			terminal.resize(80, 6);
+			terminal.sendInput("\x1b");
+			labels = { searchPlaceholder: "Rechercher", searchNext: "Suivant" };
+			tui.openSearch();
+			await terminal.waitForRender();
+			assert.match(box()[1] ?? "", /^│ Rechercher +│$/);
+			assert.match(box()[2] ?? "", /^└─+ ↑ Previous · ↓ Suivant ─┘$/);
+
+			setKeybindings(new KeybindingsManager(TUI_KEYBINDINGS, { "tui.altScreen.searchNext": "enter" }));
+			tui.requestRender();
+			await terminal.waitForRender();
+			assert.match(box()[2] ?? "", /^└─+ ↑ Previous · ↓ Enter ─┘$/);
+		} finally {
+			setKeybindings(originalKeybindings);
+			tui.stop();
+		}
+	});
+
 	it("does not treat transcript box drawing as search navigation buttons", async () => {
 		const terminal = new VirtualTerminal(80, 10);
 		const tui = new TuiAltScreen(terminal);
@@ -2371,6 +2444,33 @@ describe("TuiAltScreen", () => {
 		);
 
 		tui.stop();
+	});
+
+	it("flashes the copy labels the app gives at the time of the copy", async () => {
+		for (const { copySelection, given, omitted } of [
+			{ copySelection: undefined, given: "已复制", omitted: "Copied!" },
+			{ copySelection: async () => true, given: "已复制", omitted: "Copied!" },
+			{ copySelection: async () => false, given: "复制失败", omitted: "Copy failed" },
+		]) {
+			const terminal = new VirtualTerminal(40, 4);
+			let labels: Partial<ScreenLabels> = { copied: "已复制", copyFailed: "复制失败" };
+			const tui = new TuiAltScreen(terminal, undefined, undefined, { copySelection, labels: () => labels });
+			tui.addChild(new Text("alpha", 0, 0));
+			tui.start();
+			await terminal.waitForRender();
+
+			terminal.sendInput("\x1b[<0;1;1M");
+			terminal.sendInput("\x1b[<32;4;1M");
+			terminal.sendInput("\x1b[<0;4;1m");
+			await terminal.waitForRender();
+			assert.ok(terminal.getViewport().some((line) => line.includes(` ${given} `)));
+
+			labels = {};
+			await tui.copyActiveSelectionToClipboard();
+			await terminal.waitForRender();
+			assert.ok(terminal.getViewport().some((line) => line.includes(` ${omitted} `)));
+			tui.stop();
+		}
 	});
 
 	it("flashes a specific error returned by the injected copySelection handler", async () => {

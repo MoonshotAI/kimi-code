@@ -96,6 +96,8 @@ function onLanHost(address: string): string {
   return url.toString();
 }
 
+export class WebPageCheckFailure extends Error {}
+
 class WebDriver extends PageDriver {
   private server: TerminalProcess;
   private readonly stoppedServers: TerminalProcess[] = [];
@@ -287,7 +289,7 @@ class WebDriver extends PageDriver {
     if (this.server.exited) throw new Error(`The web server exited while the browser was closing.\n${this.describe()}`);
     await this.interruptServer('The web server');
     const problems = this.pageProblems();
-    if (problems.length > 0) throw new Error(`${problems.join('\n')}\n${this.describe()}`);
+    if (problems.length > 0) throw new WebPageCheckFailure(`${problems.join('\n')}\n${this.describe()}`);
   }
 
   private async interruptServer(who: string): Promise<void> {

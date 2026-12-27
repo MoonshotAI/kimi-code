@@ -3,6 +3,7 @@
 export interface SampledText {
   readonly element: number;
   readonly slot: string;
+  readonly notice?: { readonly card: number; readonly part: 'title' | 'message' };
   readonly text: string;
   readonly opacity: number;
 }
@@ -115,6 +116,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   ];
   const deliver = (window as unknown as Record<string, ((sample: PageReport) => Promise<void>) | undefined>)[report];
   if (deliver === undefined) return;
+  const documentId = performance.timeOrigin;
   const channel = new MessageChannel();
   let touched = true;
   let stale = true;
@@ -141,6 +143,17 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
     const number = elements.get(element) ?? (known += 1);
     elements.set(element, number);
     return number;
+  };
+  const notices = new WeakMap<Element, number>();
+  let noticeId = 0;
+  const connectionPart = (element: Element, text: string): SampledText['notice'] => {
+    const title = text === 'Realtime connection error' && element.matches('.ui-toast__title');
+    if (!title && !element.matches('.ui-toast__msg')) return undefined;
+    const root = element.closest('.ui-toast[role="status"]');
+    if (!root) return undefined;
+    if (title && !notices.has(root)) notices.set(root, ++noticeId);
+    const card = notices.get(root);
+    return card === undefined ? undefined : { card, part: title ? 'title' : 'message' };
   };
   const readings = new Map<Element, readonly SampledText[]>();
   const sent = new Map<string, readonly SampledText[]>();
@@ -249,6 +262,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   const readTexts = (root: Element): readonly SampledText[] => {
     const texts: SampledText[] = [];
     const area = areaOf(root);
+    const topRight = area === 'toast' && root.getAttribute('data-position') === 'top-right';
     const nested = AREAS.filter(([name]) => name !== area).map(([, selector]) => selector).join(', ');
     const pulsing = new Set(document.getAnimations().filter((animation) => endless(animation) && onElement(animation)).map(targetOf));
     const starting = new Map(fading().filter((animation) => startsNow(animation)).map((animation) => [targetOf(animation), waiting.get(animation)!.opacity]));
@@ -263,7 +277,11 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
         if (box.width <= 1 || box.height <= 1) return;
       }
       const own = squash([...element.childNodes].map((node) => (node.nodeType === Node.TEXT_NODE ? node.nodeValue : '')).join(' '));
-      if (own !== '' && style.visibility === 'visible') texts.push({ element: numberOf(element), slot, text: own, opacity: Math.round(opacity * 100) / 100 });
+      if (own !== '' && style.visibility === 'visible') {
+        const text = { element: numberOf(element), slot, text: own, opacity: Math.round(opacity * 100) / 100 };
+        const notice = topRight ? connectionPart(element, own) : undefined;
+        texts.push(notice ? { ...text, notice } : text);
+      }
       for (const child of element.children) if (!child.matches(PASSING) && (area === 'conversation' || !child.matches(nested))) walk(child, opacity, child.getAttribute('data-session-id') ?? (child.matches(CHANGES) ? 'changes' : child.matches(CHANGES_STATE) ? 'changes-state' : child.matches(CHANGES_FILES) ? 'changes-files' : slot));
     };
     let above = 1;
@@ -331,7 +349,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
       }
     }
     return {
-      document: Math.round(performance.timeOrigin),
+      document: documentId,
       at: Math.round(performance.now()),
       settled,
       placed,
