@@ -882,23 +882,39 @@ function cardPathOfNode(node: Node | null, list: HTMLElement): string | undefine
   return el?.closest<HTMLElement>('.cfc[data-path]')?.dataset.path;
 }
 
-function reconstructCrossCardCopy(list: HTMLElement, range: Range, selectSide: string | undefined): string | null {
-  const startPath = cardPathOfNode(range.startContainer, list);
-  const endPath = cardPathOfNode(range.endContainer, list);
-  if (startPath === undefined || endPath === undefined || startPath === endPath) return null;
-
+function reconstructListCopy(list: HTMLElement, range: Range, selectSide: string | undefined): string | null {
   const ordered = sections.value.flatMap((section) => section.files);
-  const startIdx = ordered.findIndex((file) => file.path === startPath);
-  const endIdx = ordered.findIndex((file) => file.path === endPath);
-  if (startIdx < 0 || endIdx < 0) return null;
+  if (ordered.length === 0) return null;
 
-  const firstCard = Math.min(startIdx, endIdx);
-  const lastCard = Math.max(startIdx, endIdx);
   const cardEls = new Map<string, HTMLElement>();
   for (const el of list.querySelectorAll<HTMLElement>('.cfc[data-path]')) {
     const path = el.dataset.path;
     if (path !== undefined) cardEls.set(path, el);
   }
+
+  let firstCard = -1;
+  let lastCard = -1;
+  for (let i = 0; i < ordered.length; i++) {
+    const cardEl = cardEls.get(ordered[i]!.path);
+    const bodyEl = cardEl?.querySelector('.cfc-body');
+    if (!bodyEl || !range.intersectsNode(bodyEl)) continue;
+    if (firstCard < 0) firstCard = i;
+    lastCard = i;
+  }
+  if (firstCard < 0 || lastCard < 0) return null;
+
+  const startPath = cardPathOfNode(range.startContainer, list);
+  const endPath = cardPathOfNode(range.endContainer, list);
+  const firstCardEl = cardEls.get(ordered[firstCard]!.path) ?? null;
+  const lastCardEl = cardEls.get(ordered[lastCard]!.path) ?? null;
+  const startHunkId = startPath === ordered[firstCard]!.path && firstCardEl
+    ? hunkIdOfNode(range.startContainer, firstCardEl)
+    : undefined;
+  const endHunkId = endPath === ordered[lastCard]!.path && lastCardEl
+    ? hunkIdOfNode(range.endContainer, lastCardEl)
+    : undefined;
+
+  if (firstCard === lastCard && startHunkId !== undefined && endHunkId !== undefined) return null;
 
   const layout = effectiveLayout.value;
   const hideWhitespace = prefs.value.hideWhitespace;
@@ -914,16 +930,16 @@ function reconstructCrossCardCopy(list: HTMLElement, range: Range, selectSide: s
     if (fileHunks.length === 0) continue;
 
     const cardEl = cardEls.get(file.path) ?? null;
+    const clipStart = ci === firstCard && startHunkId !== undefined;
+    const clipEnd = ci === lastCard && endHunkId !== undefined;
     let firstHunk = 0;
     let lastHunk = fileHunks.length - 1;
-    if (ci === firstCard && cardEl) {
-      const sid = hunkIdOfNode(range.startContainer, cardEl);
-      const found = sid === undefined ? -1 : fileHunks.findIndex((h) => h.id === sid);
+    if (clipStart) {
+      const found = fileHunks.findIndex((h) => h.id === startHunkId);
       if (found >= 0) firstHunk = found;
     }
-    if (ci === lastCard && cardEl) {
-      const eid = hunkIdOfNode(range.endContainer, cardEl);
-      const found = eid === undefined ? -1 : fileHunks.findIndex((h) => h.id === eid);
+    if (clipEnd) {
+      const found = fileHunks.findIndex((h) => h.id === endHunkId);
       if (found >= 0) lastHunk = found;
     }
     appendHunksRangeSelection(
@@ -936,8 +952,8 @@ function reconstructCrossCardCopy(list: HTMLElement, range: Range, selectSide: s
       layout,
       selectSide,
       hideWhitespace,
-      ci === firstCard,
-      ci === lastCard,
+      clipStart,
+      clipEnd,
     );
   }
   return parts.length > 0 ? parts.join('\n') : null;
@@ -949,7 +965,7 @@ function onListCopy(event: ClipboardEvent): void {
   if (virtualEnabled.value && event.clipboardData) {
     const sel = window.getSelection();
     if (sel && !sel.isCollapsed && sel.rangeCount > 0) {
-      const reconstructed = reconstructCrossCardCopy(listEl.value, sel.getRangeAt(0), side);
+      const reconstructed = reconstructListCopy(listEl.value, sel.getRangeAt(0), side);
       if (reconstructed !== null) {
         event.clipboardData.setData('text/plain', reconstructed);
         event.preventDefault();
@@ -1201,6 +1217,7 @@ onBeforeUnmount(() => {
     @compositionstart="onCompositionStart"
     @compositionend="onCompositionEnd"
     @contextmenu="openFileContextMenu($event, root ?? cwd)"
+    @copy="onListCopy"
   >
     <ChangesHeader
       :scope="scope"
@@ -1274,7 +1291,7 @@ onBeforeUnmount(() => {
         <template #icon><Spinner size="md" /></template>
       </EmptyState>
       <template v-else>
-        <div ref="listEl" class="cp-list" :class="{ 'has-tree-overlay': treeOverlayOpen && files.length > 0 }" @scroll.passive="onListScroll" @wheel.passive="onUserScroll" @touchstart.passive="onUserScroll" @pointerdown.passive="onUserScroll" @keydown="onUserScroll" @mousedown.capture="onListMousedown" @copy="onListCopy">
+        <div ref="listEl" class="cp-list" :class="{ 'has-tree-overlay': treeOverlayOpen && files.length > 0 }" @scroll.passive="onListScroll" @wheel.passive="onUserScroll" @touchstart.passive="onUserScroll" @pointerdown.passive="onUserScroll" @keydown="onUserScroll" @mousedown.capture="onListMousedown">
           <ChangesCommitMeta
             v-if="scope === 'commit' && selectedCommit"
             v-model:expanded="panelState.commitExpanded"

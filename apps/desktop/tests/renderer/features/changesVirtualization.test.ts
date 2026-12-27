@@ -670,6 +670,45 @@ describe('ChangesPanel virtualization and lazy worker highlighting', () => {
       restoreGeometry();
     }
   });
+
+  it('reconstructs panel-level select-all on [data-panel-content] for both single-file and multi-file virtualized diffs', async () => {
+    setupMultiFileRepo(1, 400);
+    const restoreGeometry = installVirtualGeometry(400, 8400);
+    try {
+      host = document.createElement('div');
+      document.body.append(host);
+      app = createApp(ChangesPanel, { sessionId: 's1', cwd: '/repo', root: '/repo', roots: ['/repo'] });
+      app.use(createKimiI18n({ locale: 'en' }));
+      app.provide(IconResolverKey, (name) => () => h('svg', { 'data-icon': name }));
+      app.mount(host);
+      await flush(12);
+
+      const list = host.querySelector<HTMLElement>('.cp-list')!;
+      list.dispatchEvent(new Event('scroll'));
+      await flush(12);
+
+      expect(host.querySelectorAll('.cdl-row').length).toBeLessThan(200);
+      const panelContent = host.querySelector<HTMLElement>('[data-panel-content]')!;
+      const sel = window.getSelection()!;
+      sel.selectAllChildren(panelContent);
+
+      const writes: string[] = [];
+      const copyEvent = new Event('copy', { bubbles: true, cancelable: true }) as ClipboardEvent;
+      Object.defineProperty(copyEvent, 'clipboardData', {
+        value: { setData: (_mime: string, value: string) => writes.push(value) },
+      });
+      panelContent.dispatchEvent(copyEvent);
+
+      expect(copyEvent.defaultPrevented).toBe(true);
+      expect(writes).toHaveLength(1);
+      expect(writes[0]!).toContain('ctx_src_mod_01_ts_7');
+      expect(writes[0]!).toContain('new_src_mod_01_ts_200');
+      expect(writes[0]!).toContain('new_src_mod_01_ts_400');
+      sel.removeAllRanges();
+    } finally {
+      restoreGeometry();
+    }
+  });
 });
 
 describe('HighlightedCode virtualization, scrollToLine, copy, selection, font-scale, and file switch', () => {
