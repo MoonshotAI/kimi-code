@@ -1544,3 +1544,69 @@ describe('a draft of several lines in a short window', () => {
     },
   );
 });
+
+describe.each(['regular', 'fullscreen'] as const)('keys typed into the input box of the %s mode', (mode) => {
+  async function startEditor() {
+    const harness = await startDomEditor();
+    const { editor } = mode === 'fullscreen' ? harness : switchMode(harness, mode);
+    editor.setDisablePasteBurst(true);
+    const submitted: string[] = [];
+    editor.onSubmit = (text) => {
+      submitted.push(text);
+    };
+    return { ...harness, editor, submitted };
+  }
+
+  const typeKeys = (editor: PromptInput, keys: readonly string[]) => {
+    for (const key of keys) editor.typeKey(key);
+  };
+
+  it('are edited and sent like keys from the terminal', async () => {
+    const { editor, submitted, stop } = await startEditor();
+    try {
+      typeKeys(editor, ['firsd', '\u007F', 't', '\r', `${PASTE_START}one\r\ntwo${PASTE_END}`, UP, HOME_KEY, '你好 ']);
+      expect(submitted).toEqual(['first']);
+      expect(editor.getText()).toBe('你好 one\ntwo');
+    } finally {
+      stop();
+    }
+  });
+
+  it('start the shell mode', async () => {
+    const { editor, stop } = await startEditor();
+    try {
+      typeKeys(editor, ['!', 'ls']);
+      expect(editor.inputMode).toBe('bash');
+      expect(editor.getText()).toBe('ls');
+    } finally {
+      stop();
+    }
+  });
+
+  it('arrive while the terminal window is in the background', async () => {
+    const { editor, submitted, stop } = await startEditor();
+    try {
+      editor.terminalFocused = false;
+      typeKeys(editor, ['first', '\r', 'second']);
+      expect(submitted).toEqual(['first']);
+      expect(editor.getText()).toBe('second');
+    } finally {
+      stop();
+    }
+  });
+
+  it('arrive while a dialog is in the place of the input box', async () => {
+    const { state, vt, editor, stop } = await startEditor();
+    try {
+      const dialog = new Text('a dialog', 0, 0);
+      setEditorSlot(state, dialog);
+      state.ui.setFocus(dialog);
+      state.ui.requestRender();
+      await settle(vt, (screen) => screen.some((row) => row.includes('a dialog')));
+      typeKeys(editor, ['first', `${PASTE_START}\n${PASTE_END}`, 'secondd', '\u007F']);
+      expect(editor.getText()).toBe('first\nsecond');
+    } finally {
+      stop();
+    }
+  });
+});

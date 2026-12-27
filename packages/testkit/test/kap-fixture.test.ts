@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 
 import type { KapRunningServer } from '#/kap/harness';
 import { say } from '#/model/steps';
-import { kapFixtures, type KapFixtures, modelFixtures } from '#/vitest/index';
+import { kapFixtures, type KapFixtures, modelFixtures, verifyModelOnce } from '#/vitest/index';
 
 const test = it.extend<KapFixtures<KapRunningServer>>(kapFixtures({
   startServer: () => Promise.resolve({ host: '127.0.0.1', port: 9, close: () => Promise.resolve() }),
@@ -24,6 +24,14 @@ it('releases the model when verification fails', async (context) => {
   });
   await expect(run).rejects.toThrow(/unused step/);
   expect(Object.hasOwn(context, 'model')).toBe(false);
+});
+
+it('checks a reply added after an earlier fixture check', async (context) => {
+  const run = modelFixtures().model(context, async (model) => {
+    verifyModelOnce(model);
+    model.script(say('late fixture reply'));
+  });
+  await expect(run).rejects.toThrow(/unused step.*late fixture reply/);
 });
 
 test('closing a nested model leaves the outer fixture bound', async ({ model, task }) => {
