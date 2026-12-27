@@ -141,6 +141,7 @@ export interface SubagentEvent {
 
 export type LegacyWireEvent =
   | { type: 'TurnBegin'; payload: TurnBegin & { forkable?: boolean } }
+  | { type: 'TurnContinue'; payload: Record<string, never> }
   | { type: 'TurnEnd'; payload: Record<string, never> }
   | { type: 'StepBegin'; payload: { n: number } }
   | { type: 'StepInterrupted'; payload: Record<string, never> }
