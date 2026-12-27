@@ -139,6 +139,7 @@ for (const [what, first, later] of [
   ['a shell that wrote a file without measurable processor time', [idle], (check: number) => [check === 5 ? { ...idle, activity: '156250 91' } : idle]],
   ['a shell that started a program of its own', [idle], (check: number) => (check === 3 ? [idle, own] : [idle])],
   ['a shell replaced by another one', [idle], () => [{ ...idle, pid: 6400 }]],
+  ['a shell joined by another one', [idle], (check: number) => (check === 3 ? [idle, second] : [idle])],
   ['a shell whose activity is unknown', [unmeasured], undefined],
 ] as const) {
   test(`${what} left after the app exits is still reported`, async () => {

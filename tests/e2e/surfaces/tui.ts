@@ -316,6 +316,7 @@ const ASKED_ANSWER = '→';
 const DISMISSED_NOTE = 'User dismissed the question without answering.';
 const NEW_SESSION_COMMAND = '/new';
 const COMPACT_COMMAND = '/compact';
+const COMPACTION_SCHEDULED = 'Scheduled /compact after current turn';
 const TASKS_COMMAND = '/tasks';
 const TASK_BROWSER = 'TASK BROWSER';
 const TASK_PREVIEW = '─ Preview Output ─';
@@ -329,6 +330,7 @@ const NOT_MOVED = ['No foreground task running.', 'Task already finished.', 'Com
 const COMPACTION_DONE = 'Compaction complete';
 const COMPACTION_CANCELLED = 'Compaction cancelled';
 const COMPACTION_RUNNING = 'Compacting…';
+const COMPACT_WHILE_COMPACTING = 'Cannot /compact while compacting';
 const NEW_SESSION_NOTICE = 'Started a new session (';
 const SESSIONS_COMMAND = '/sessions';
 const FORK_COMMAND = '/fork';
@@ -386,6 +388,7 @@ const MODAL_IDLE = '   ';
 const MODAL_CURRENT = '  ● current';
 const MODAL_PROVIDER_COLUMN = /^(.+) {2,}(\S(?: ?\S)*)$/;
 const MODEL_SWITCHED = 'Switched to ';
+const FROM_THE_NEXT_TURN = '. Takes effect from the next turn.';
 const EFFORT_COMMAND = '/effort';
 const EFFORT_PICKER = 'Select thinking effort';
 const EFFORT_ACTIVE = /\[ [^\]]+ \]/;
@@ -1554,6 +1557,10 @@ function queuedMessages(screen: Screen): string[] {
   return screen.status.filter((line) => line.startsWith(QUEUED_ITEM)).map((line) => line.slice(QUEUED_ITEM.length));
 }
 
+function scheduledCompaction(screen: Screen): string | undefined {
+  return screen.status.find((line) => line === COMPACTION_SCHEDULED || line.startsWith(`${COMPACTION_SCHEDULED}: `));
+}
+
 function queuedCutShort(screen: Screen, text: string): boolean {
   return queuedMessages(screen).some((line) => line.endsWith(CUT_SHORT) && text.startsWith(line.slice(0, -CUT_SHORT.length)));
 }
@@ -2132,6 +2139,32 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       return this.appeared(before, screen, (shown) => compactionNotices(shown, COMPACTION_DONE)) && this.turnOver(screen) ? ('done' as const) : undefined;
     });
     if (outcome === 'cancelled') throw this.failure('compact() saw the compaction cancelled.', await this.read());
+  }
+
+  async compactDuringTurn(instruction?: string): Promise<void> {
+    const verb = 'compactDuringTurn()';
+    const screen = await this.read();
+    this.assertTurnRunning(verb, screen);
+    this.assertEmptyInput(verb, screen);
+    const earlier = scheduledCompaction(screen);
+    if (earlier !== undefined) throw this.failure(`${verb} found a compaction scheduled already: ${JSON.stringify(earlier)}.`, screen);
+    if (screen.status.some((line) => ACTIVITY.test(line) && line.includes(COMPACTION_RUNNING))) {
+      throw this.failure(`${verb} cannot schedule a compaction while a compaction is running.`, screen);
+    }
+    const alreadyRunningBefore = screen.viewport.filter((line) => line.includes(COMPACT_WHILE_COMPACTING)).length;
+    await this.command(instruction === undefined ? COMPACT_COMMAND : `${COMPACT_COMMAND} ${instruction}`);
+    const wanted = instruction === undefined ? COMPACTION_SCHEDULED : `${COMPACTION_SCHEDULED}: ${instruction}`;
+    const settled = await this.settle(`${JSON.stringify(wanted)} above the input box`, (current) => {
+      const scheduled = scheduledCompaction(current);
+      if (scheduled !== undefined) return { kind: 'scheduled' as const, found: scheduled };
+      if (current.viewport.filter((line) => line.includes(COMPACT_WHILE_COMPACTING)).length > alreadyRunningBefore) {
+        return { kind: 'compacting' as const };
+      }
+      return undefined;
+    });
+    if ('over' in settled) throw this.failure(`${verb} did not see the compaction scheduled before the turn ended.`, settled.over);
+    if (settled.found.kind === 'compacting') throw this.failure(`${verb} cannot schedule a compaction while a compaction is running.`, await this.read());
+    if (settled.found.found !== wanted) throw this.failure(`${verb} wanted ${JSON.stringify(wanted)} above the input box, but it shows ${JSON.stringify(settled.found.found)}.`, await this.read());
   }
 
   async fork(): Promise<void> {
@@ -4013,15 +4046,22 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
   }
 
   async switchModel(name: string): Promise<void> {
-    await this.pickModel('switchModel()', name, KEYS.enter, '.');
+    await this.pickModel('switchModel()', name, KEYS.enter, '.', await this.idleScreen('switchModel()'));
   }
 
   async switchModelForSession(name: string): Promise<void> {
-    await this.pickModel('switchModelForSession()', name, KEYS.sessionOnly, ' for this session only.');
+    await this.pickModel('switchModelForSession()', name, KEYS.sessionOnly, ' for this session only.', await this.idleScreen('switchModelForSession()'));
   }
 
-  private async pickModel(verb: string, name: string, confirm: string, ending: string): Promise<void> {
-    const screen = await this.idleScreen(verb);
+  async switchModelDuringTurn(name: string): Promise<void> {
+    const verb = 'switchModelDuringTurn()';
+    const screen = await this.read();
+    this.assertTurnRunning(verb, screen);
+    this.assertEmptyInput(verb, screen);
+    await this.pickModel(verb, name, KEYS.enter, FROM_THE_NEXT_TURN, screen);
+  }
+
+  private async pickModel(verb: string, name: string, confirm: string, ending: string, screen: Screen): Promise<void> {
     await this.command(MODEL_COMMAND);
     let picker = await this.wait('the model picker to open', (current) => modelPicker(current));
     if (picker.current === name || !picker.names.includes(name)) {
@@ -4458,7 +4498,17 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     if (!this.turnOver(screen)) {
       throw this.failure('btw() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
     }
-    this.assertEmptyInput('btw()', screen);
+    await this.askSideQuestion('btw()', question, reply, screen);
+  }
+
+  async btwDuringTurn(question: string, reply: string): Promise<void> {
+    const screen = await this.read();
+    this.assertTurnRunning('btwDuringTurn()', screen);
+    await this.askSideQuestion('btwDuringTurn()', question, reply, screen);
+  }
+
+  private async askSideQuestion(verb: string, question: string, reply: string, screen: Screen): Promise<void> {
+    this.assertEmptyInput(verb, screen);
     await this.command(`${BTW_COMMAND} ${question}`);
     let outcome: SideOutcome;
     try {
@@ -4474,11 +4524,11 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       if (sidePanel(await this.read()) !== undefined) await this.closeSidePanel();
       throw error;
     }
-    if (!outcome.opened) throw this.failure('btw() typed /btw, but the terminal UI could not start the side question.', await this.read());
+    if (!outcome.opened) throw this.failure(`${verb} typed /btw, but the terminal UI could not start the side question.`, await this.read());
     await this.closeSidePanel();
     if (!outcome.answered) {
       throw this.failure(
-        `btw() asked ${JSON.stringify(question)}, but the side answer ended without ${JSON.stringify(reply)}. The side panel showed:\n${outcome.shown}`,
+        `${verb} asked ${JSON.stringify(question)}, but the side answer ended without ${JSON.stringify(reply)}. The side panel showed:\n${outcome.shown}`,
         await this.read(),
       );
     }
@@ -5007,7 +5057,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
 
   private turnOver(screen: Screen): boolean {
     this.trackQueued(screen);
-    if (screen.input !== 'editor' || showsActivity(screen) || queuedMessages(screen).length > 0) return false;
+    if (screen.input !== 'editor' || showsActivity(screen) || queuedMessages(screen).length > 0 || scheduledCompaction(screen) !== undefined) return false;
     if (this.queued.length > 0) return false;
     if (this.turn === undefined) return true;
     const { since } = this.turn;

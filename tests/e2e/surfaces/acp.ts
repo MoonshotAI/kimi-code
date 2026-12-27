@@ -919,19 +919,33 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
   }
 
   async switchModel(name: string): Promise<void> {
-    const option = await this.configOption('switchModel()', MODEL_OPTION);
+    this.assertIdle('switchModel()');
+    await this.pickModel('switchModel()', name);
+  }
+
+  async switchModelDuringTurn(name: string): Promise<void> {
+    const verb = 'switchModelDuringTurn()';
+    if (this.permissions.length > 0) throw new Error(`${verb} cannot tell a turn at work from one waiting for an answer; answer the pending request first.\n${this.describe()}`);
+    if (this.turnOver()) throw new Error(`${verb} needs a running turn, but the product is idle.\n${this.describe()}`);
+    await this.pickModel(verb, name);
+    if (this.turnOver()) throw new Error(`${verb} needs a running turn, but it ended before the model changed.\n${this.describe()}`);
+  }
+
+  private async pickModel(verb: string, name: string): Promise<void> {
+    const option = await this.configOption(verb, MODEL_OPTION);
     const offered = choicesOf(option);
     const choice = offered.find((candidate) => candidate.name === name);
     if (choice === undefined) {
-      throw new Error(`switchModel() asked for ${JSON.stringify(name)}, but the agent offers only ${offered.map((candidate) => JSON.stringify(candidate.name)).join(', ')}.\n${this.describe()}`);
+      throw new Error(`${verb} asked for ${JSON.stringify(name)}, but the agent offers only ${offered.map((candidate) => JSON.stringify(candidate.name)).join(', ')}.\n${this.describe()}`);
     }
     if (option.currentValue === choice.value) {
-      throw new Error(`switchModel() asked for ${JSON.stringify(name)}, but that is already the model: the session uses ${choice.value}.\n${this.describe()}`);
+      throw new Error(`${verb} asked for ${JSON.stringify(name)}, but that is already the model: the session uses ${choice.value}.\n${this.describe()}`);
     }
-    await this.setConfigOption('switchModel()', option, choice.value);
+    await this.setConfigOption(verb, option, choice.value);
   }
 
   async setThinkingEffort(effort: string): Promise<void> {
+    this.assertIdle('setThinkingEffort()');
     const option = await this.configOption('setThinkingEffort()', THINKING_OPTION);
     const offered = choicesOf(option);
     if (!offered.some((candidate) => candidate.value === effort)) {
@@ -1840,10 +1854,13 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     return relative(this.home.workspace, normalize(path)).split(sep).join('/');
   }
 
-  private async configOption(verb: string, category: string): Promise<SessionConfigOption> {
+  private assertIdle(verb: string): void {
     if (!this.turnOver() || this.permissions.length > 0) {
       throw new Error(`${verb} needs an idle product, but a turn is running or an approval is pending.\n${this.describe()}`);
     }
+  }
+
+  private async configOption(verb: string, category: string): Promise<SessionConfigOption> {
     await this.wait('the agent to send every session/update it announced', () => (this.decodedUpdates >= this.receivedUpdates ? true : undefined));
     const option = this.configOptions().find((candidate) => candidate.category === category);
     if (option === undefined) {
