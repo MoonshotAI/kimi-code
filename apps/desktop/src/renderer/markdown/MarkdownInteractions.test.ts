@@ -221,13 +221,15 @@ describe('Markdown interaction regressions', () => {
   });
 
   it('restores saved scroll to fresh enhanced code viewport when handoff completes before first rAF or fallback resets to 0', async () => {
-    const frames: FrameRequestCallback[] = [];
+    const frames = new Map<number, FrameRequestCallback>();
+    let nextFrameId = 1;
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
-      frames.push(cb);
-      return frames.length;
+      const id = nextFrameId++;
+      frames.set(id, cb);
+      return id;
     });
     vi.stubGlobal('cancelAnimationFrame', (id: number) => {
-      frames[id - 1] = () => {};
+      frames.delete(id);
     });
 
     const mdText = '```ts\nconst longLine = "restore_target_token";\n```';
@@ -285,7 +287,11 @@ describe('Markdown interaction regressions', () => {
       await nextTick();
       expect(enhancedCode.scrollLeft).toBe(180);
     });
-    while (frames.length) frames.shift()!(0);
+    while (frames.size > 0) {
+      const batch = Array.from(frames.values());
+      frames.clear();
+      for (const cb of batch) cb(0);
+    }
     expect(enhancedCode.scrollLeft).toBe(180);
   });
 });
