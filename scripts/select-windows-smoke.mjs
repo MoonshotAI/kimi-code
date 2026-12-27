@@ -11,6 +11,7 @@ const OS_PROCESS_TESTS = [
 ];
 
 const SESSION_LOCK_TESTS = [
+  'packages/agent-core-v2/test/_base/utils/processLiveness.test.ts',
   'packages/agent-core-v2/test/persistence/backends/node-fs/sessionLockService.test.ts',
 ];
 
@@ -22,7 +23,8 @@ export const WINDOWS_SMOKE_RULES = [
     name: 'os-process',
     matches: [
       /^packages\/agent-core-v2\/src\/os\/backends\/node-local\/(?:hostProcessService|processTree)\.ts$/,
-      /^packages\/agent-core-v2\/src\/_base\/execEnv\/(?:environmentProbe|shellPathBridge|decodeText)\.ts$/,
+      /^packages\/agent-core-v2\/src\/environment\/programPath\.ts$/,
+      /^packages\/agent-core-v2\/src\/_base\/execEnv\/(?:bufferedReadable|environmentProbe|shellPathBridge)\.ts$/,
       /^packages\/agent-core-v2\/test\/os\/backends\/node-local\/(?:hostProcessService|processTree|windowsShellOutput)\.test\.ts$/,
       /^packages\/agent-core-v2\/test\/integration\/conversation\/bash-direct-output\.test\.ts$/,
     ],
@@ -40,7 +42,9 @@ export const WINDOWS_SMOKE_RULES = [
   {
     name: 'session-lock',
     matches: [
-      /^packages\/agent-core-v2\/src\/persistence\/backends\/node-fs\/(?:sessionLockService|atomicDocumentStore)\.ts$/,
+      /^packages\/agent-core-v2\/src\/_base\/utils\/processLiveness\.ts$/,
+      /^packages\/agent-core-v2\/src\/persistence\/backends\/node-fs\/sessionLockService\.ts$/,
+      /^packages\/agent-core-v2\/test\/_base\/utils\/processLiveness\.test\.ts$/,
       /^packages\/agent-core-v2\/test\/persistence\/backends\/node-fs\/sessionLockService\.test\.ts$/,
     ],
     tests: SESSION_LOCK_TESTS,

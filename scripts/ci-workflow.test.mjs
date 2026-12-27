@@ -303,14 +303,21 @@ await test('CI windows-smoke job runs only for non-draft pull requests with sele
   assert.equal(smoke['runs-on'], 'windows-latest');
   assert.equal(smoke.needs, 'lint');
   assert.ok(Number.isInteger(smoke['timeout-minutes']) && smoke['timeout-minutes'] > 0);
+  assert.match(smoke.if, /!\s*cancelled\(\)/);
+  const selectIndex = jobs.lint.steps.findIndex(step => step.id === 'windows_smoke');
+  const lintIndex = jobs.lint.steps.findIndex(step => step.run === 'pnpm run lint');
+  assert.ok(selectIndex > lintIndex, 'windows_smoke selection must run after pnpm setup and lint');
+  assert.equal(jobs.lint.steps[selectIndex].if, "${{ !cancelled() && github.event_name == 'pull_request' }}");
   const runStep = smoke.steps.find(step => step.name === 'Run targeted Windows tests');
   assert.equal(runStep.env.TESTS, '${{ needs.lint.outputs.windows_smoke }}');
   assert.doesNotMatch(runStep.run, /needs\.lint\.outputs/);
+  assert.match(runStep.run, /\$targets\.Count -eq 0/);
 
-  const runsWhen = (eventName, draft, output, lintResult = 'success') => Boolean(evalGha(smoke.if, {
-    github: { event_name: eventName, event: { pull_request: { draft } } },
-    needs: { lint: { result: lintResult, outputs: { windows_smoke: output } } },
-  }));
+  const runsWhen = (eventName, draft, output, lintResult = 'success') => (STATUS_FN.test(smoke.if) || lintResult === 'success')
+    && Boolean(evalGha(smoke.if, {
+      github: { event_name: eventName, event: { pull_request: { draft } } },
+      needs: { lint: { result: lintResult, outputs: { windows_smoke: output } } },
+    }));
   assert.equal(runsWhen('pull_request', false, 'tests/scenarios/process-cleanup.test.ts'), true);
   assert.equal(runsWhen('pull_request', false, 'tests/scenarios/process-cleanup.test.ts', 'failure'), true);
   assert.equal(runsWhen('pull_request', false, ''), false);

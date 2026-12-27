@@ -195,12 +195,6 @@ jobs:
             echo 'Test infrastructure selection unavailable. No result.' >> "$GITHUB_STEP_SUMMARY"
             exit 1
           }
-      - name: Select targeted Windows smoke tests from the PR merge
-        if: github.event_name == 'pull_request'
-        id: windows_smoke
-        env:
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: node scripts/select-windows-smoke.mjs
 
       - uses: pnpm/action-setup@v6
 
@@ -213,6 +207,12 @@ jobs:
       # Every check below runs even when an earlier one failed, so one run
       # reports every problem.
       - run: pnpm run lint
+      - name: Select targeted Windows smoke tests from the PR merge
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        id: windows_smoke
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/select-windows-smoke.mjs
       - run: node --test 'scripts/checks/*.test.mjs'
         if: ${{ !cancelled() }}
       - name: Check npm command resolution and installation evidence
@@ -294,6 +294,7 @@ jobs:
           TESTS: ${{ needs.lint.outputs.windows_smoke }}
         run: |
           $targets = @(-split $env:TESTS)
+          if ($targets.Count -eq 0) { throw 'No Windows smoke test targets provided' }
           pnpm run test @targets --testTimeout=30000 --no-color --silent=passed-only --reporter=default --reporter=github-actions
           exit $LASTEXITCODE
 

@@ -17,6 +17,8 @@ await test('ordinary product, UI, docs and workflow changes do not schedule a Wi
     'apps/kimi-code/src/tui/kimi-tui.ts',
     'apps/desktop/src/renderer/client/chat.ts',
     'packages/agent-core-v2/src/agent/undo/undo.ts',
+    'packages/agent-core-v2/src/_base/execEnv/decodeText.ts',
+    'packages/agent-core-v2/src/persistence/backends/node-fs/atomicDocumentStore.ts',
     'packages/core/src/llm/index.ts',
     '.github/workflows/ci.yml',
     'pnpm-lock.yaml',
@@ -29,6 +31,7 @@ await test('selects targeted Windows smoke tests for Windows process, shell, loc
   assert.deepEqual(osProcess.rules, ['os-process']);
   assert.ok(osProcess.tests.includes('packages/agent-core-v2/test/os/backends/node-local/windowsShellOutput.test.ts'));
   assert.ok(osProcess.tests.includes('tests/scenarios/process-cleanup.test.ts'));
+  assert.deepEqual(selectWindowsSmoke(['packages/agent-core-v2/src/environment/programPath.ts']), osProcess);
 
   const testkit = selectWindowsSmoke(['packages/testkit/src/kap/process.ts']);
   assert.deepEqual(testkit.rules, ['testkit-process']);
@@ -36,7 +39,11 @@ await test('selects targeted Windows smoke tests for Windows process, shell, loc
 
   const lock = selectWindowsSmoke(['packages/agent-core-v2/src/persistence/backends/node-fs/sessionLockService.ts']);
   assert.deepEqual(lock.rules, ['session-lock']);
-  assert.deepEqual(lock.tests, ['packages/agent-core-v2/test/persistence/backends/node-fs/sessionLockService.test.ts']);
+  assert.deepEqual(lock.tests, [
+    'packages/agent-core-v2/test/_base/utils/processLiveness.test.ts',
+    'packages/agent-core-v2/test/persistence/backends/node-fs/sessionLockService.test.ts',
+  ]);
+  assert.deepEqual(selectWindowsSmoke(['packages/agent-core-v2/src/_base/utils/processLiveness.ts']), lock);
 
   const combined = selectWindowsSmoke([
     'packages/agent-core-v2/src/_base/execEnv/environmentProbe.ts',
@@ -123,6 +130,9 @@ await test('CLI writes step summary and space-separated tests output from a PR m
   assert.match(unmatched.summary, /No Windows runner requested/);
 
   const matched = runOnBranch('win-lock', 'packages/agent-core-v2/src/persistence/backends/node-fs/sessionLockService.ts');
-  assert.equal(matched.output, 'tests=packages/agent-core-v2/test/persistence/backends/node-fs/sessionLockService.test.ts');
+  assert.equal(
+    matched.output,
+    'tests=packages/agent-core-v2/test/_base/utils/processLiveness.test.ts packages/agent-core-v2/test/persistence/backends/node-fs/sessionLockService.test.ts',
+  );
   assert.match(matched.summary, /Matched session-lock/);
 });
