@@ -24,9 +24,6 @@ import {
 
 const foldContext: FoldContext = {
   silent: false,
-  checkpoint: () => {},
-  clearCheckpoints: () => {},
-  undoToCheckpoint: () => {},
   emit: () => {},
 };
 

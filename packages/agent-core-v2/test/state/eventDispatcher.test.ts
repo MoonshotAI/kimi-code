@@ -13,10 +13,10 @@ import {
 import { BugIndicatingError } from '#/_base/errors/errors';
 import { ILogService } from '#/_base/log/log';
 import { AgentSpaceImpl } from '#/agent/agentContext/agentSpace';
-import { ContextAppendLoopEvent, ContextUndo } from '#/agent/contextMemory/contextEvents';
+import { ContextAppendLoopEvent, ContextApplyCompaction, ContextClear, ContextUndo } from '#/agent/contextMemory/contextEvents';
 import { IAgentBlobService } from '#/agent/blob/agentBlobService';
 import { LoopJournal } from '#/agent/loop/journal';
-import { TurnPrompt } from '#/agent/loop/turnOps';
+import { TurnPrompt, TurnSteer } from '#/agent/loop/turnOps';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
@@ -191,15 +191,7 @@ const checkpointedKey = defineState(
   .on(ItemAdd, (s, e) => {
     s.items.push(e.item);
   })
-  .on(AnchorEvent, (s, e, ctx) => {
-    ctx.checkpoint();
-  })
-  .on(UndoEvent, (s, e, ctx) => {
-    ctx.undoToCheckpoint(e.count);
-  })
-  .on(ClearEvent, (s, e, ctx) => {
-    ctx.clearCheckpoints();
-  });
+  .on(AnchorEvent, () => {});
 
 let disposables: DisposableStore;
 let ix: TestInstantiationService;
@@ -440,62 +432,6 @@ describe('EventDispatcherService', () => {
     });
   });
 
-  it('rolls back to replay-time snapshot checkpoints on unpaired undo records and gates live undo', async () => {
-    await dispatcher.dispatch(new ItemAdd({ item: 'a' }));
-    await dispatcher.dispatch(new AnchorEvent({}));
-    await dispatcher.dispatch(new ItemAdd({ item: 'b' }));
-    await dispatcher.dispatch(new AnchorEvent({}));
-    await dispatcher.dispatch(new ItemAdd({ item: 'c' }));
-    expect(agentState.get(checkpointedKey).items).toEqual(['a', 'b', 'c']);
-
-    await dispatcher.dispatch(new UndoEvent({ count: 1 }));
-    expect(agentState.get(checkpointedKey).items).toEqual(['a', 'b', 'c']);
-
-    journal.push(new UndoEvent({ count: 1 }).serialize());
-    journal.push(new UndoEvent({ count: 1 }).serialize());
-
-    const ix2 = replayServices();
-    ix2.set(IEventBus, new SyncDescriptor(EventBusService));
-    ix2.set(IAgentBlobService, noopBlob);
-    ix2.set(IWireService, stubWireJournal([...journal]));
-    ix2.set(IAgentStateService, new AgentStateService());
-    ix2.set(IEventDispatcher, new SyncDescriptor(EventDispatcherService));
-    const replayed = ix2.get(IEventDispatcher);
-    const replayedState = ix2.get(IAgentStateService);
-    replayedState.contributeState(checkpointedKey);
-
-    await replayed.restore();
-
-    expect(replayedState.get(checkpointedKey).items).toEqual(['a']);
-  });
-
-  it('bounds replay-time checkpoint stacks at clear records and ignores undos beyond the stack', async () => {
-    journal.push(
-      new ItemAdd({ item: 'a' }).serialize(),
-      new AnchorEvent({}).serialize(),
-      new ClearEvent({}).serialize(),
-      new ItemAdd({ item: 'b' }).serialize(),
-      new AnchorEvent({}).serialize(),
-      new ItemAdd({ item: 'c' }).serialize(),
-      new UndoEvent({ count: 1 }).serialize(),
-      new UndoEvent({ count: 1 }).serialize(),
-    );
-
-    const ix2 = replayServices();
-    ix2.set(IEventBus, new SyncDescriptor(EventBusService));
-    ix2.set(IAgentBlobService, noopBlob);
-    ix2.set(IWireService, stubWireJournal([...journal]));
-    ix2.set(IAgentStateService, new AgentStateService());
-    ix2.set(IEventDispatcher, new SyncDescriptor(EventDispatcherService));
-    const replayed = ix2.get(IEventDispatcher);
-    const replayedState = ix2.get(IAgentStateService);
-    replayedState.contributeState(checkpointedKey);
-
-    await replayed.restore();
-
-    expect(replayedState.get(checkpointedKey).items).toEqual(['a', 'b']);
-  });
-
   it('restores silently from the journal: folds run, nothing published or appended', async () => {
     await dispatcher.dispatch(new ItemAdd({ item: 'x' }));
     await dispatcher.dispatch(new AnchorEvent({}));
@@ -568,15 +504,9 @@ describe('EventDispatcherService', () => {
     expect(Object.isFrozen(agentState.get(checkpointedKey))).toBe(true);
   });
 
-  it('freezes replayed and undo-restored state after restore while leaving untouched keys unfrozen', async () => {
+  it('freezes replayed state after restore while leaving untouched keys unfrozen', async () => {
     journal.push(
       new ItemAdd({ item: 'a' }).serialize(),
-      new AnchorEvent({}).serialize(),
-      new ItemAdd({ item: 'b' }).serialize(),
-      new AnchorEvent({}).serialize(),
-      new ItemAdd({ item: 'c' }).serialize(),
-      new UndoEvent({ count: 1 }).serialize(),
-      new UndoEvent({ count: 1 }).serialize(),
     );
 
     const ix2 = replayServices();
@@ -725,7 +655,7 @@ describe('EventDispatcherService', () => {
     expect(agentState.get(hookKey)).toBe(5);
   });
 
-  it('folds late undoable and cumulative states identically to batch replay across checkpoints, undo, and live events', async () => {
+  it('folds late undoable and cumulative states identically to batch replay across restore and live events', async () => {
     const isolated = disposables.add(new TestInstantiationService());
     isolated.set(IEventBus, new SyncDescriptor(EventBusService));
     isolated.set(IAgentBlobService, noopBlob);
@@ -758,7 +688,6 @@ describe('EventDispatcherService', () => {
     await scoped.dispatch(new ItemAdd({ item: 'a' }));
     await scoped.dispatch(prompt('b'));
     await scoped.dispatch(new ItemAdd({ item: 'b' }));
-    await scoped.dispatch(new ContextUndo({ agentId: 'main', count: 1 }));
 
     const batchUndoable = makeUndoableKey('state.test.batch.undoable');
     const batchCumulative = makeCumulativeKey('state.test.batch.cumulative');
@@ -773,21 +702,20 @@ describe('EventDispatcherService', () => {
     scopedState.contributeState(lateCumulative);
 
     expect(scopedState.get(lateUndoable)).toEqual(scopedState.get(batchUndoable));
-    expect(scopedState.get(lateUndoable)).toEqual({ items: ['a', 'live-1'] });
+    expect(scopedState.get(lateUndoable)).toEqual({ items: ['a', 'b', 'live-1'] });
     expect(scopedState.get(lateCumulative)).toEqual(scopedState.get(batchCumulative));
     expect(scopedState.get(lateCumulative)).toEqual({ items: ['a', 'b', 'live-1'] });
     expect(Object.isFrozen(scopedState.get(lateUndoable))).toBe(true);
     expect(Object.isFrozen(scopedState.get(lateCumulative))).toBe(true);
 
-    await scoped.dispatch(new ContextUndo({ agentId: 'main', count: 1 }));
     await scoped.restore();
     expect(scopedState.get(lateUndoable)).toEqual(scopedState.get(batchUndoable));
-    expect(scopedState.get(lateUndoable)).toEqual({ items: [] });
+    expect(scopedState.get(lateUndoable)).toEqual({ items: ['a', 'b', 'live-1'] });
     expect(scopedState.get(lateCumulative)).toEqual(scopedState.get(batchCumulative));
 
     await scoped.dispatch(new ItemAdd({ item: 'after-rerun' }));
     expect(scopedState.get(lateUndoable)).toEqual(scopedState.get(batchUndoable));
-    expect(scopedState.get(lateUndoable)).toEqual({ items: ['after-rerun'] });
+    expect(scopedState.get(lateUndoable)).toEqual({ items: ['a', 'b', 'live-1', 'after-rerun'] });
   });
 
   it('rejects a duplicate durable participant id without replacing the first attachment', () => {
@@ -808,77 +736,33 @@ describe('EventDispatcherService', () => {
     expect(() => dispatcher.attach({ ...participant })).not.toThrow();
   });
 
-  it('runs runtime attachments through the shared replay checkpoint pipeline', async () => {
-    journal.push(
-      new ItemAdd({ item: 'a' }).serialize(),
-      new AnchorEvent({}).serialize(),
-      new ItemAdd({ item: 'b' }).serialize(),
-      new AnchorEvent({}).serialize(),
-      new ItemAdd({ item: 'c' }).serialize(),
-      new UndoEvent({ count: 2 }).serialize(),
-    );
-    let state: CheckpointedState = { items: [] };
-    dispatcher.attach({
-      id: 'runtime.test.checkpointed',
-      events: [ItemAdd, AnchorEvent, UndoEvent],
-      undoable: true,
-      transition: (draft, event, ctx) => {
-        if (event instanceof ItemAdd) draft.items.push(event.item);
-        if (event instanceof AnchorEvent) ctx.checkpoint();
-        if (event instanceof UndoEvent) ctx.undoToCheckpoint(event.count);
-      },
-      getState: () => state,
-      commit: (next) => { state = next; },
-    });
-
-    await dispatcher.restore();
-
-    expect(state.items).toEqual(['a']);
-
-    await dispatcher.dispatch(new UndoEvent({ count: 1 }));
-    expect(state.items).toEqual(['a']);
-  });
-
-  it('applies undo anchors and legacy undo records to an undoable participant through checkpoints', async () => {
-    const isolated = new TestInstantiationService();
-    const records: WireRecord[] = [];
-    isolated.set(IEventBus, new SyncDescriptor(EventBusService));
-    isolated.set(IAgentBlobService, noopBlob);
-    isolated.set(IWireService, stubWireJournal(records));
-    isolated.set(IAgentScopeContext, makeAgentScopeContext({ agentId: 'main', agentScope: 'agents/main' }));
-    isolated.set(IAgentStateService, new AgentStateService());
-    isolated.set(ILogService, noopLogger);
-    isolated.set(IEventDispatcher, new SyncDescriptor(EventDispatcherService));
-    const scoped = isolated.get(IEventDispatcher);
-    const prompt = (text: string): TurnPrompt =>
-      new TurnPrompt({
-        agentId: 'main',
-        input: [{ type: 'text', text }],
-        origin: { kind: 'user' },
-      });
-    records.push(
-      prompt('a').serialize(),
-      prompt('b').serialize(),
+  it('resolves legacy steer, compaction, clear, and undo records during cold restore via self-registration', async () => {
+    const records = [
+      new TurnSteer({ agentId: 'main', input: [{ type: 'text', text: 'steer' }], origin: { kind: 'user' }, turnId: 0 }).serialize(),
+      new ContextApplyCompaction({ agentId: 'main', summary: 'summary', compactedCount: 2 }).serialize(),
+      new ContextClear({ agentId: 'main' }).serialize(),
       new ContextUndo({ agentId: 'main', count: 1 }).serialize(),
-      prompt('c').serialize(),
-    );
-    let state: CheckpointedState = { items: [] };
-    scoped.attach({
-      id: 'runtime.test.legacy-undo',
-      events: [TurnPrompt],
-      undoable: true,
-      transition: (draft, event) => {
-        const part = (event as TurnPrompt).input[0];
-        if (part?.type === 'text') draft.items.push(part.text);
+    ];
+    const ix2 = replayServices();
+    ix2.set(IEventBus, new SyncDescriptor(EventBusService));
+    ix2.set(IAgentBlobService, noopBlob);
+    ix2.set(IWireService, stubWireJournal(records));
+    ix2.set(IAgentStateService, new AgentStateService());
+    ix2.set(IEventDispatcher, new SyncDescriptor(EventDispatcherService));
+    const replayed = ix2.get(IEventDispatcher);
+    const seen: string[] = [];
+    replayed.attach({
+      id: 'runtime.test.protocol-classes',
+      events: [TurnSteer, ContextApplyCompaction, ContextClear, ContextUndo],
+      undoable: false,
+      transition: (_draft: { seen: string[] }, event) => {
+        _draft.seen.push(event.type);
       },
-      getState: () => state,
-      commit: (next) => { state = next; },
+      getState: () => ({ seen }),
+      commit: (next) => { seen.splice(0, seen.length, ...next.seen); },
     });
-
-    await scoped.restore();
-
-    expect(state.items).toEqual(['a', 'c']);
-    isolated.dispose();
+    await replayed.restore();
+    expect(seen).toEqual(['turn.steer', 'context.apply_compaction', 'context.clear', 'context.undo']);
   });
 
   it('brackets every restore pass with the replay hooks of runtime participants, failed passes included', async () => {
@@ -928,10 +812,8 @@ describe('EventDispatcherService', () => {
       id: 'runtime.test.late',
       events: [ItemAdd, AnchorEvent, UndoEvent],
       undoable: true,
-      transition: (draft: CheckpointedState, event: unknown, ctx) => {
+      transition: (draft: CheckpointedState, event: unknown) => {
         if (event instanceof ItemAdd) draft.items.push(event.item);
-        if (event instanceof AnchorEvent) ctx.checkpoint();
-        if (event instanceof UndoEvent) ctx.undoToCheckpoint(event.count);
       },
       getState: () => state,
       commit: (next: CheckpointedState) => { state = next; },
@@ -940,9 +822,6 @@ describe('EventDispatcherService', () => {
     expect(state.items).toEqual(['a', 'b']);
 
     await dispatcher.dispatch(new ItemAdd({ item: 'c' }));
-    expect(state.items).toEqual(['a', 'b', 'c']);
-
-    await dispatcher.dispatch(new UndoEvent({ count: 1 }));
     expect(state.items).toEqual(['a', 'b', 'c']);
   });
 

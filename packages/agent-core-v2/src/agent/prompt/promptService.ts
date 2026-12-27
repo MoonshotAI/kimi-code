@@ -35,7 +35,7 @@ import { Error2, isError2 } from '#/_base/errors/errors';
 import { fromErrorPayload, isCodedError, toKimiErrorPayload } from '#/_base/errors/serialize';
 import { PromptErrors } from '#/agent/prompt/errors';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import { stepStopReason } from '#/wire/turnOutcome';
+import { stepStopReason } from '#/agent/loop/outcome';
 
 export interface TurnGateView {
   readonly turnId: number;
@@ -277,167 +277,137 @@ export class PromptService extends Service implements IAgentPromptService {
   }
 
   observe(event: LoopEmitted): void {
-    switch (event.type) {
-      case 'prompt.submitted':
-        this.ensure(event.message, false);
-        return;
-      case 'prompt.notified':
-        this.ensure(event.message, this.active !== undefined);
-        return;
-      case 'turn.started': {
-        this.pendingTurns.delete(event.turnId);
-        const promptIds = [...event.promptIds];
-        const firstEntry = this.entryForPromptIds(promptIds, event.turnId);
-        const firstProjection = firstEntry === undefined ? undefined : projectionFromEntry(firstEntry);
-        const steeredPromptIds = new Set<string>();
-        const view: MutableTurnGateView = {
-          turnId: event.turnId,
-          trigger: event.trigger,
-          promptIds,
-          ...(promptIds[0] === undefined ? {} : { promptId: promptIds[0] }),
-          ...(event.trigger === 'continue' || firstProjection === undefined ? {} : { origin: firstProjection.origin }),
-          ...(event.trigger === 'continue' || firstEntry === undefined ? {} : { message: firstEntry }),
-          promptOnly: event.promptOnly === true,
-          resumed: false,
-          gatePassed: event.promptOnly === true && event.startBlocked !== true,
-          startBlocked: false,
-          ended: false,
-          steeredPromptIds,
-          steps: 0,
-          stopReason: event.promptOnly === true ? 'prompt_only' : undefined,
-        };
-        this.turns.set(event.turnId, view);
-        for (const id of promptIds) {
-          const record = this.records.get(id);
-          if (record === undefined || this.terminalStates.has(id)) continue;
-          if (record.launchedTurnId === undefined) record.launchedTurnId = event.turnId;
-        }
-        this.active = { turnId: event.turnId, ...(firstProjection === undefined ? {} : { prompt: firstProjection }), steeredPromptIds };
-        return;
+    if (event.type === 'prompt.submitted') {
+      this.ensure(event.message, false);
+      return;
+    } else if (event.type === 'prompt.notified') {
+      this.ensure(event.message, this.active !== undefined);
+      return;
+    } else if (event.type === 'turn.started') {
+      this.pendingTurns.delete(event.turnId);
+      const promptIds = [...event.promptIds];
+      const firstEntry = this.entryForPromptIds(promptIds, event.turnId);
+      const firstProjection = firstEntry === undefined ? undefined : projectionFromEntry(firstEntry);
+      const steeredPromptIds = new Set<string>();
+      const view: MutableTurnGateView = {
+        turnId: event.turnId,
+        trigger: event.trigger,
+        promptIds,
+        ...(promptIds[0] === undefined ? {} : { promptId: promptIds[0] }),
+        ...(event.trigger === 'continue' || firstProjection === undefined ? {} : { origin: firstProjection.origin }),
+        ...(event.trigger === 'continue' || firstEntry === undefined ? {} : { message: firstEntry }),
+        promptOnly: event.promptOnly === true,
+        resumed: false,
+        gatePassed: event.promptOnly === true && event.startBlocked !== true,
+        startBlocked: false,
+        ended: false,
+        steeredPromptIds,
+        steps: 0,
+        stopReason: event.promptOnly === true ? 'prompt_only' : undefined,
+      };
+      this.turns.set(event.turnId, view);
+      for (const id of promptIds) {
+        const record = this.records.get(id);
+        if (record === undefined || this.terminalStates.has(id)) continue;
+        if (record.launchedTurnId === undefined) record.launchedTurnId = event.turnId;
       }
-      case 'turn.resumed': {
-        this.pendingTurns.delete(event.turnId);
-        const promptIds = [...event.promptIds];
-        const known = promptIds[0] === undefined ? undefined : this.records.get(promptIds[0]);
-        const lastUser = known?.entry === undefined
-          ? this.instantiation.invokeFunction((accessor) =>
-              accessor.get(IAgentLoopService).messages().findLast((item): item is UserMessage => item.role === 'user'))
-          : undefined;
-        const message = known?.entry ?? lastUser;
-        const promptId = message?.attributes?.promptId;
-        const origin = message?.attributes?.origin as PromptOrigin | undefined;
-        const view: MutableTurnGateView = {
-          turnId: event.turnId,
-          trigger: event.trigger,
-          promptIds: promptId === undefined ? promptIds : promptIds.includes(promptId) ? promptIds : [promptId, ...promptIds],
-          ...(promptId === undefined ? {} : { promptId }),
-          ...(origin === undefined ? {} : { origin }),
-          ...(message === undefined ? {} : { message }),
-          promptOnly: false,
-          resumed: true,
-          gatePassed: true,
-          startBlocked: false,
-          ended: false,
-          steeredPromptIds: new Set(),
-          steps: 0,
-          stopReason: undefined,
-        };
-        this.turns.set(event.turnId, view);
-        this.active = { turnId: event.turnId, steeredPromptIds: view.steeredPromptIds };
-        return;
-      }
-      case 'llm.delta.finish': {
-        const view = this.turns.get(event.turnId);
-        if (view !== undefined && !view.ended) view.providerFinishReason = event.finish.finishReason ?? undefined;
-        return;
-      }
-      case 'message.appended': {
-        const view = this.turns.get(event.turnId);
-        if (event.source === 'normal' || event.source === 'notify') {
-          const entry = event.message as UserMessage | undefined;
-          if (entry === undefined) return;
-          const record = this.ensure(entry, false);
-          record.appended = true;
-          if (view !== undefined && !view.ended) {
-            view.gatePassed = true;
-            const projection = projectionFromEntry(record.entry!);
-            if (view.promptId === record.id || (view.promptId === undefined && !view.resumed && view.trigger !== 'continue')) {
-              view.promptId = record.id;
-              view.message = record.entry!;
-              view.origin = projection.origin;
-              if (this.active?.turnId === event.turnId) {
-                this.active = { ...this.active, prompt: projection };
-              }
-            }
-            if (event.source === 'notify' && this.active?.turnId === event.turnId) {
-              view.steeredPromptIds.add(record.id);
-              if (record.launchedTurnId === undefined) record.launchedTurnId = event.turnId;
-            }
-            if (!view.promptIds.includes(record.id)) view.promptIds.push(record.id);
-            this.launchGatePassed(view);
-          }
-          return;
-        }
-        if (event.source === 'llm' && view !== undefined && !view.ended) {
-          const assistant = event.message;
-          if (assistant !== undefined && assistant.role === 'assistant' && assistant.toolCalls.length === 0) {
-            view.lastStopReason = view.providerFinishReason ?? 'completed';
-          }
-        }
-        return;
-      }
-      case 'step.started': {
-        const view = this.turns.get(event.turnId);
-        if (view === undefined || view.ended) return;
-        view.steps = Math.max(view.steps, event.step);
-        if (!view.gatePassed) {
+      this.active = { turnId: event.turnId, ...(firstProjection === undefined ? {} : { prompt: firstProjection }), steeredPromptIds };
+      return;
+    } else if (event.type === 'turn.resumed') {
+      this.pendingTurns.delete(event.turnId);
+      const promptIds = [...event.promptIds];
+      const known = promptIds[0] === undefined ? undefined : this.records.get(promptIds[0]);
+      const lastUser = known?.entry === undefined
+        ? this.instantiation.invokeFunction((accessor) =>
+            accessor.get(IAgentLoopService).messages().findLast((item): item is UserMessage => item.role === 'user'))
+        : undefined;
+      const message = known?.entry ?? lastUser;
+      const promptId = message?.attributes?.promptId;
+      const origin = message?.attributes?.origin as PromptOrigin | undefined;
+      const view: MutableTurnGateView = {
+        turnId: event.turnId,
+        trigger: event.trigger,
+        promptIds: promptId === undefined ? promptIds : promptIds.includes(promptId) ? promptIds : [promptId, ...promptIds],
+        ...(promptId === undefined ? {} : { promptId }),
+        ...(origin === undefined ? {} : { origin }),
+        ...(message === undefined ? {} : { message }),
+        promptOnly: false,
+        resumed: true,
+        gatePassed: true,
+        startBlocked: false,
+        ended: false,
+        steeredPromptIds: new Set(),
+        steps: 0,
+        stopReason: undefined,
+      };
+      this.turns.set(event.turnId, view);
+      this.active = { turnId: event.turnId, steeredPromptIds: view.steeredPromptIds };
+      return;
+    } else if (event.type === 'llm.delta.finish') {
+      const view = this.turns.get(event.turnId);
+      if (view !== undefined && !view.ended) view.providerFinishReason = event.finish.finishReason ?? undefined;
+      return;
+    } else if (event.type === 'message.appended') {
+      const view = this.turns.get(event.turnId);
+      if (event.source === 'normal' || event.source === 'notify') {
+        const entry = event.message as UserMessage | undefined;
+        if (entry === undefined) return;
+        const record = this.ensure(entry, false);
+        record.appended = true;
+        if (view !== undefined && !view.ended) {
           view.gatePassed = true;
+          const projection = projectionFromEntry(record.entry!);
+          if (view.promptId === record.id || (view.promptId === undefined && !view.resumed && view.trigger !== 'continue')) {
+            view.promptId = record.id;
+            view.message = record.entry!;
+            view.origin = projection.origin;
+            if (this.active?.turnId === event.turnId) {
+              this.active = { ...this.active, prompt: projection };
+            }
+          }
+          if (event.source === 'notify' && this.active?.turnId === event.turnId) {
+            view.steeredPromptIds.add(record.id);
+            if (record.launchedTurnId === undefined) record.launchedTurnId = event.turnId;
+          }
+          if (!view.promptIds.includes(record.id)) view.promptIds.push(record.id);
           this.launchGatePassed(view);
         }
         return;
       }
-      case 'tool.ended': {
-        const view = this.turns.get(event.turnId);
-        if (view !== undefined && !view.ended) view.lastStopReason = 'tool_calls';
-        return;
+      if (event.source === 'llm' && view !== undefined && !view.ended) {
+        const assistant = event.message;
+        if (assistant !== undefined && assistant.role === 'assistant' && assistant.toolCalls.length === 0) {
+          view.lastStopReason = view.providerFinishReason ?? 'completed';
+        }
       }
-      case 'step.ended': {
-        const view = this.turns.get(event.turnId);
-        if (view === undefined || view.ended) return;
-        const stopReason = stepStopReason(event.outcome);
-        if (stopReason !== undefined) view.stopReason = stopReason;
-        return;
+      return;
+    } else if (event.type === 'step.started') {
+      const view = this.turns.get(event.turnId);
+      if (view === undefined || view.ended) return;
+      view.steps = Math.max(view.steps, event.step);
+      if (!view.gatePassed) {
+        view.gatePassed = true;
+        this.launchGatePassed(view);
       }
-      case 'prompt.canceled':
-        if (event.canceled) this.cancel(event.promptId);
-        return;
-      case 'turn.ended':
-        this.onTurnEnded(event);
-        return;
-      case 'context.rejected':
-      case 'context.settled':
-      case 'hook.failed':
-      case 'llm.delta.message_id':
-      case 'llm.delta.part':
-      case 'llm.delta.request_id':
-      case 'llm.delta.response_header':
-      case 'llm.delta.timing':
-      case 'llm.delta.tool_call_end':
-      case 'llm.delta.usage':
-      case 'llm.ended':
-      case 'llm.notice':
-      case 'llm.requested':
-      case 'llm.retry':
-      case 'llm.started':
-      case 'prompt.reminded':
-      case 'prompt.steered':
-      case 'system_prompt.settled':
-      case 'tool.async_ended':
-      case 'tool.delta':
-      case 'tool.started':
-      case 'tools.settled':
-        return;
+      return;
+    } else if (event.type === 'tool.ended') {
+      const view = this.turns.get(event.turnId);
+      if (view !== undefined && !view.ended) view.lastStopReason = 'tool_calls';
+      return;
+    } else if (event.type === 'step.ended') {
+      const view = this.turns.get(event.turnId);
+      if (view === undefined || view.ended) return;
+      const stopReason = stepStopReason(event.outcome);
+      if (stopReason !== undefined) view.stopReason = stopReason;
+      return;
+    } else if (event.type === 'prompt.canceled') {
+      if (event.canceled) this.cancel(event.promptId);
+      return;
+    } else if (event.type === 'turn.ended') {
+      this.onTurnEnded(event);
+      return;
     }
+    return;
   }
 
   projectSteered(event: { readonly messages?: readonly UserMessage[]; readonly message?: UserMessage }): boolean {

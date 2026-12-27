@@ -1,3 +1,4 @@
+import type { ToolExecuteContext } from '@moonshot-ai/core/tool/types';
 import { randomUUID } from 'node:crypto';
 
 import { createAssistantMessage, type ContentPart, type Message, type ToolCall } from '@moonshot-ai/core/llm/message';
@@ -21,7 +22,6 @@ import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMo
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { PermissionApprovalRequested, PermissionApprovalResolved, type PermissionApprovalRequestedPayload } from '#/agent/toolApproval/toolApprovalService';
 import type { AgentCoreTool, AgentToolContext, AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
-import { ToolUpdated } from '#/agent/toolExecutor/toolExecutorEvents';
 import { failedToolReturn, textToolReturn } from '#/agent/toolExecutor/toolPrepared';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IEventBus } from '#/app/event/eventBus';
@@ -645,24 +645,16 @@ export class AcpTurnRunnerService extends Service implements IAcpTurnRunnerServi
     return managed;
   }
 
-  private publishRunningToolOutput(state: ExternalToolState): void {
-    let matchedTaskId = state.loopToolCallId;
-    for (const [tId, entry] of this.activeHandlersByTask) {
-      if (entry.callId === state.loopToolCallId) { matchedTaskId = tId; break; }
+  private readonly externalToolStreams = new Map<string, { readonly ctx: ToolExecuteContext; text: string }>();
+
+  private pushRunningToolOutput(state: ExternalToolState): void {
+    const stream = this.externalToolStreams.get(state.loopToolCallId);
+    if (stream === undefined) return;
+    if (state.outputText.startsWith(stream.text) && state.outputText.length > stream.text.length) {
+      stream.ctx.write(state.outputText.slice(stream.text.length));
     }
-    this.eventBus.publish(
-      new ToolUpdated({
-        agentId: this.scopeContext.agentId,
-        origin: 'loop',
-        turnId: state.turnId,
-        toolCallId: state.loopToolCallId,
-        taskId: matchedTaskId,
-        status: 'running',
-        detached: false,
-        fields: { output: state.outputText },
-        output: { offset: 0, text: state.outputText },
-      }),
-    );
+    stream.text = state.outputText;
+    stream.ctx.set({ output: state.outputText });
   }
 
   private ensureVirtualToolRegistered(toolName: string): void {
@@ -684,10 +676,20 @@ export class AcpTurnRunnerService extends Service implements IAcpTurnRunnerServi
       execute: async (ctx) => {
         const state = this.externalToolsByLoopId.get(ctx.call.id);
         if (state === undefined) return textToolReturn('');
-        await waitForSignalOrWake(state.waiters, () => state.settled, ctx.signal, true);
-        return state.status === 'failed'
-          ? failedToolReturn(state.outputText || `External tool "${state.title || toolName}" failed`)
-          : textToolReturn(state.outputText);
+        const stream = { ctx, text: '' };
+        this.externalToolStreams.set(ctx.call.id, stream);
+        try {
+          this.pushRunningToolOutput(state);
+          await waitForSignalOrWake(state.waiters, () => state.settled, ctx.signal, true);
+          this.pushRunningToolOutput(state);
+          return state.status === 'failed'
+            ? failedToolReturn(state.outputText || `External tool "${state.title || toolName}" failed`)
+            : textToolReturn(state.outputText);
+        } finally {
+          if (this.externalToolStreams.get(ctx.call.id) === stream) {
+            this.externalToolStreams.delete(ctx.call.id);
+          }
+        }
       },
     };
     this.registeredDynamicTools.add(toolName);
@@ -764,7 +766,7 @@ export class AcpTurnRunnerService extends Service implements IAcpTurnRunnerServi
             run,
             ev,
             (st) => this.externalToolsByLoopId.set(st.loopToolCallId, st),
-            (st) => this.publishRunningToolOutput(st),
+            (st) => this.pushRunningToolOutput(st),
           );
         },
         onRequestApproval: (req) => this.handleBackendApproval(managed, run, req),
@@ -931,7 +933,7 @@ export class AcpTurnRunnerService extends Service implements IAcpTurnRunnerServi
         run,
         ev,
         (st) => this.externalToolsByLoopId.set(st.loopToolCallId, st),
-        (st) => this.publishRunningToolOutput(st),
+        (st) => this.pushRunningToolOutput(st),
       );
 
     if (kind === 'agent_thought_chunk' || kind === 'agent_message_chunk') {

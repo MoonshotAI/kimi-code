@@ -21,7 +21,7 @@ import { ErrorCodes, Error2, fromErrorPayload, isCodedError, isError2, toKimiErr
 import {
   isTurnStartingBlocked,
   turnStartingBlockedError,
-} from '#/wire/turnOutcome';
+} from '#/agent/loop/outcome';
 
 import { AgentLoopEvent } from './agentLoopEvent';
 import { isUserPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';

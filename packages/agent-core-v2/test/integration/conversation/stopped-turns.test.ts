@@ -6,6 +6,7 @@ import { abortError } from '#/_base/utils/abort';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentLoopService, IEventBus, IEventDispatcher, interactions, ISessionRequestAttributionService, ITelemetryService, subscribeLegacyTurnEvents, type ProjectedTurnEvent, IAgentPromptService } from '#/index';
 import { TurnEnded } from '#/agent/loop/turnOps';
+import { AgentErrorEvent } from '#/features/mcp/agent/mcpEvents';
 
 import {
   createCommandRunner,
@@ -555,6 +556,51 @@ it('targeted cancel of a swept-in notify during turn.starting withdraws it witho
     gate.dispose();
     release.resolve();
     hook.dispose();
+  }
+});
+
+it('reports AgentErrorEvent for a mid-turn step.starting block but not for a turn.starting gate failure', async () => {
+  await open();
+  const agentErrors: unknown[] = [];
+  const endedReasons: string[] = [];
+  const errorSub = session.get(IEventBus).subscribe(AgentErrorEvent, (event) => agentErrors.push(event));
+  const endedSub = session.get(IEventDispatcher).onDidDispatch(TurnEnded, (event) => endedReasons.push(event.reason));
+  const stepGate = loop().addLoopHook({
+    id: 'test-block-step-2',
+    point: 'step.starting',
+    onFailure: 'block',
+    hook: (event) => (event.step === 2 ? { blocked: { reason: 'blocked', message: 'stop at step 2' } } : undefined),
+  });
+  try {
+    await send('step-blocked', bash({ command: 'echo one', description: 'first' }));
+    await loop().settled();
+    expect(endedReasons).toEqual(['failed']);
+    expect(agentErrors).toHaveLength(1);
+    expect(agentErrors[0]).toMatchObject({ agentId: 'main', message: 'stop at step 2' });
+  } finally {
+    stepGate.dispose();
+  }
+
+  agentErrors.length = 0;
+  endedReasons.length = 0;
+  const turnGate = loop().addLoopHook({
+    id: 'test-fail-turn-starting',
+    point: 'turn.starting',
+    onFailure: 'block',
+    hook: () => {
+      throw new Error('gate exploded');
+    },
+  });
+  try {
+    await session.rpc.prompt({ input: [{ type: 'text', text: 'gate-fail' }], promptId: 'p-gate-fail' });
+    await loop().settled();
+    expect(endedReasons.length).toBeGreaterThan(0);
+    expect(endedReasons.every((reason) => reason === 'failed')).toBe(true);
+    expect(agentErrors).toEqual([]);
+  } finally {
+    turnGate.dispose();
+    errorSub.dispose();
+    endedSub.dispose();
   }
 });
 
