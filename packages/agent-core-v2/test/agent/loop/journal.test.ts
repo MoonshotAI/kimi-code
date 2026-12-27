@@ -15,7 +15,7 @@ import {
 } from '@moonshot-ai/core/loop/index';
 import { successfulExecutor } from './core/executor';
 import { usableOutputOf } from '@moonshot-ai/core/llm/policy/settle';
-import { contextFromHistoryEntry } from '#/agent/loop/history';
+import { contextFromHistoryEntry } from '#/wire/v1x/messageCodec';
 import { AgentLoopRequestObserver, type ResolvedRequestContext } from '#/agent/loop/requestObservation';
 import { SessionRequestAttributionService } from '#/session/requestAttribution/requestAttributionService';
 import { AgentStateService } from '#/agent/state/agentStateService';

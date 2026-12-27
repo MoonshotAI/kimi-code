@@ -2,7 +2,7 @@
   "name": "@moonshot-ai/agent-core-v2",
   "version": "0.10.1",
   "private": true,
-  "description": "The unified agent engine for Kimi (v2 — DI Scope architecture)",
+  "description": "The unified agent engine for Kimi (v2 \u2014 DI Scope architecture)",
   "license": "MIT",
   "author": "Moonshot AI",
   "homepage": "https://github.com/MoonshotAI/kimi-code/tree/main/packages/agent-core-v2#readme",
@@ -58,6 +58,10 @@
     "./*": {
       "types": "./src/*.ts",
       "default": "./src/*.ts"
+    },
+    "./wire/v1x": {
+      "types": "./src/wire/v1x/index.ts",
+      "default": "./src/wire/v1x/index.ts"
     }
   },
   "scripts": {

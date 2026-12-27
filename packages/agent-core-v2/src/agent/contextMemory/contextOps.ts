@@ -1,6 +1,7 @@
 import type { Message } from '@moonshot-ai/core/llm/message';
-import { ErrorCodes, Error2 } from '#/errors';
-import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from '#/agent/loop/history';
+import { Error2 } from '#/_base/errors/errors';
+import { StorageErrors } from '#/persistence/interface/storageErrors';
+import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from '#/wire/v1x/messageCodec';
 
 import {
   buildContextCompactionShape,
@@ -57,7 +58,7 @@ export function readContextCompactedCount(record: ContextCompactionRecord): numb
   const legacyCount = fields['count'];
   if (typeof legacyCount === 'number') return legacyCount;
   throw new Error2(
-    ErrorCodes.STORAGE_DECODE_FAILED,
+    StorageErrors.codes.STORAGE_DECODE_FAILED,
     'Invalid context.apply_compaction record: missing compactedCount',
     {
       details: {
@@ -77,7 +78,7 @@ export function readContextCompactionSummary(record: ContextCompactionRecord): C
   if (typeof summary === 'string') return contextFromHistoryEntry(createCompactionSummaryMessage(summary));
   if (isContextMessage(summary)) return summary;
   throw new Error2(
-    ErrorCodes.STORAGE_DECODE_FAILED,
+    StorageErrors.codes.STORAGE_DECODE_FAILED,
     'Invalid context.apply_compaction record: missing summary',
     {
       details: {
@@ -98,7 +99,7 @@ function readContextCompactionRawSummary(record: UnknownRecord): string {
     return textOf(summary);
   }
   throw new Error2(
-    ErrorCodes.STORAGE_DECODE_FAILED,
+    StorageErrors.codes.STORAGE_DECODE_FAILED,
     'Invalid context.apply_compaction record: missing summary',
     {
       details: {

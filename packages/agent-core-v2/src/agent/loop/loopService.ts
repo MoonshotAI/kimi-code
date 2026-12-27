@@ -122,7 +122,7 @@ import {
   type TurnResult,
 } from './loop';
 import { TurnCancel, turnKey } from './turnOps';
-import { EMPTY_LOOP_PROMPT } from './history';
+import { EMPTY_LOOP_PROMPT } from '#/wire/v1x/messageCodec';
 import {
   createLoop,
   createMaxStepsHook,

@@ -9,7 +9,7 @@ import { type CollectionView } from '#/_base/di/collection';
 import { AgentSpaceImpl, type AgentSpaceHost } from '#/agent/agentContext/agentSpace';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { withLegacyUndoCheckpoints } from '#/agent/undo/turnUndo';
+import { withLegacyUndoCheckpoints } from '#/agent/undo/legacyUndoCheckpoints';
 import {
   event2FromRecord,
   type AgentDomainTrait,

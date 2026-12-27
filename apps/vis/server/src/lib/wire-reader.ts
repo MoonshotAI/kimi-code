@@ -10,7 +10,7 @@ import {
   type WireMigration,
 } from '@moonshot-ai/agent-core-v2/wire/migration/migration';
 import { extractLegacyPlanRevisionKey, type WireRecord } from '@moonshot-ai/agent-core-v2/wire/record';
-import { fromPersistentWireRecord } from '@moonshot-ai/agent-core-v2/wire/wireService';
+import { fromPersistentWireRecord } from '@moonshot-ai/agent-core-v2/wire/v1x/messageCodec';
 
 import type { AgentRecord, WireEntry } from './agent-record-types';
 

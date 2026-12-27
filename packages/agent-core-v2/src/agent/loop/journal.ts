@@ -41,7 +41,7 @@ import { toPublicUsage } from '@moonshot-ai/core/llm/usage';
 import type { LlmTiming } from '@moonshot-ai/core/llm/response';
 
 import { CoreLoopEvent } from './coreLoopEvent';
-import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from './history';
+import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from '#/wire/v1x/messageCodec';
 import type { TurnResult } from './loop';
 import { ToolsSettled, TurnCancel, TurnEnded, turnInterruptReason, TurnPrompt, type TurnReplyModel } from './turnOps';
 import type {
