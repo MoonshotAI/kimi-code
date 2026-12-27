@@ -105,7 +105,7 @@ export function projectRoleFixture(overrides: Partial<AppProjectRole> = {}): App
   const { model = 'kimi-k2.5', thinking = 'high' } = overrides;
   return {
     id,
-    name: 'Implementer',
+    name: 'Code changes',
     file: `${id}.md`,
     description: '',
     whenToUse: 'For work that changes code.',
@@ -263,7 +263,7 @@ export function defaultProjectRolesFixture(): AppProjectRole[] {
     projectRoleFixture(),
     projectRoleFixture({
       id: 'reviewer',
-      name: 'Reviewer',
+      name: 'Review',
       icon: 'x-eye',
       color: 'violet',
       whenToUse: 'When a change is finished, or a branch needs a second look.',
@@ -271,7 +271,7 @@ export function defaultProjectRolesFixture(): AppProjectRole[] {
     }),
     projectRoleFixture({
       id: 'researcher',
-      name: 'Researcher',
+      name: 'Research',
       icon: 'microscope',
       color: 'teal',
       whenToUse: 'For questions to answer before anyone writes code.',
@@ -280,7 +280,7 @@ export function defaultProjectRolesFixture(): AppProjectRole[] {
     }),
     projectRoleFixture({
       id: 'writer',
-      name: 'Writer',
+      name: 'Writing',
       icon: 'pencil',
       color: 'pink',
       whenToUse: 'For docs, release notes and text in the app.',
@@ -292,10 +292,10 @@ export function defaultProjectRolesFixture(): AppProjectRole[] {
 
 type RoleKey = 'I' | 'R' | 'Q' | 'W';
 const ROLE_OF: Record<RoleKey, { id: string; name: string }> = {
-  I: { id: 'implementer', name: 'Implementer' },
-  R: { id: 'reviewer', name: 'Reviewer' },
-  Q: { id: 'researcher', name: 'Researcher' },
-  W: { id: 'writer', name: 'Writer' },
+  I: { id: 'implementer', name: 'Code changes' },
+  R: { id: 'reviewer', name: 'Review' },
+  Q: { id: 'researcher', name: 'Research' },
+  W: { id: 'writer', name: 'Writing' },
 };
 
 const WORKING_LINES = `Remember the last page in every paper|I|3

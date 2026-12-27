@@ -98,7 +98,7 @@ describe('project details', () => {
     const { host } = await details();
     expect(titles(host)).toEqual(['Instructions', 'Associated Files 27', 'Outcome 3', 'Memory 3']);
     expect(host.textContent).toContain('Use strict TypeScript');
-    expect(host.querySelector('.dt-row[data-hint^="Reviewer"]')).toBeNull();
+    expect(host.querySelector('.dt-row[data-hint^="Review"]')).toBeNull();
     expect(rowOf(host, 'MEMORY.md')).toBeTruthy();
   });
 

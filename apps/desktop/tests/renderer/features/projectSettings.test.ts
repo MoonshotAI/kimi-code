@@ -321,9 +321,9 @@ describe('sub-session templates', () => {
     start();
     await open({ tab: 'subSessions', onRolePrompt: asked });
     expect(textOf(field('[data-tab="subSessions"]'))).toBe('Sub-sessions');
-    expect(textOf(row('Reviewer'))).toContain('kimi-k2.5');
+    expect(textOf(row('Review'))).toContain('kimi-k2.5');
     await pick(screen.getByRole('button', { name: 'Add a template' }), 'Have the coordinator create it');
-    await pick(within(row('Reviewer')).getByRole('button', { name: 'More' }), 'Change with a prompt');
+    await pick(within(row('Review')).getByRole('button', { name: 'More' }), 'Change with a prompt');
     expect(asked.mock.calls).toEqual([[{ mode: 'describe' }], [{ roleId: 'reviewer', mode: 'change' }]]);
   });
 
@@ -344,22 +344,22 @@ describe('sub-session templates', () => {
     start();
     await open({ tab: 'subSessions' });
     const { current, settle: answer } = useConfirmDialog();
-    await pick(within(row('Writer')).getByRole('button', { name: 'More' }), 'Delete');
-    expect(current.value?.title).toBe('Delete the template “Writer”?');
+    await pick(within(row('Writing')).getByRole('button', { name: 'More' }), 'Delete');
+    expect(current.value?.title).toBe('Delete the template “Writing”?');
     answer(false);
     await settle(8);
-    expect(row('Writer')).toBeTruthy();
-    await pick(within(row('Writer')).getByRole('button', { name: 'More' }), 'Delete');
+    expect(row('Writing')).toBeTruthy();
+    await pick(within(row('Writing')).getByRole('button', { name: 'More' }), 'Delete');
     answer(true);
     await settle(12);
-    expect(document.querySelector('.templates .dt-row[data-hint^="Writer"]')).toBeNull();
+    expect(document.querySelector('.templates .dt-row[data-hint^="Writing"]')).toBeNull();
   });
 
   it('opens a template asked for, and Escape closes only that template', async () => {
     const close = vi.fn();
     start();
     await open({ tab: 'subSessions', roleId: 'reviewer', onClose: close });
-    expect(roleDialog()!.querySelector<HTMLInputElement>('.role-name-input')!.value).toBe('Reviewer');
+    expect(roleDialog()!.querySelector<HTMLInputElement>('.role-name-input')!.value).toBe('Review');
     press(roleDialog()!.querySelector('.role-name-input')!, 'Escape');
     await settle(8);
     expect(roleDialog()).toBeNull();
@@ -607,7 +607,7 @@ describe('usage', () => {
     ]);
     screen.getByRole('tab', { name: msg('projectSettings.usage.byRole') }).click();
     await settle();
-    expect(textOf(field('[data-row="role:implementer"]'))).toContain('Implementer');
+    expect(textOf(field('[data-row="role:implementer"]'))).toContain('Code changes');
     expect(document.querySelector('[data-row="coordinator"]')).not.toBeNull();
   });
 

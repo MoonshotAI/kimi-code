@@ -36,7 +36,7 @@ export default {
   },
   subSessions: {
     templates: 'Sub-session templates',
-    templatesHint: 'The coordinator picks one when it starts a sub-session. It sets the models, instructions and tools.',
+    templatesHint: 'The coordinator picks one for each kind of work',
     add: 'Add a template',
   },
   models: {

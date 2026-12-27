@@ -35,7 +35,7 @@ export default {
   },
   subSessions: {
     templates: '子会话模板',
-    templatesHint: '协调者启动子会话时会选一个模板，由它决定模型、指令和工具。',
+    templatesHint: '协调者按工作的类型选用其中一个',
     add: '添加模板',
   },
   models: {

@@ -44,7 +44,7 @@ const emit = defineEmits<{
 
 const TABS: readonly { id: Tab; icon: string }[] = [
   { id: 'general', icon: 'settings' },
-  { id: 'subSessions', icon: 'tower-role' },
+  { id: 'subSessions', icon: 'thread' },
   { id: 'notifications', icon: 'bell' },
   { id: 'memory', icon: 'tower-memory' },
   { id: 'worktrees', icon: 'tower-worktree' },
