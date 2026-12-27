@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import { basename, join, sep } from 'node:path';
@@ -462,8 +463,11 @@ export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, 
   }
   const appFolder = releaseChannel === undefined ? desktop : await desktopRelease(home, releaseChannel);
   const launch = reopen?.launch ?? 1;
-  const downloads = join(home.home, 'Downloads');
-  await mkdir(downloads, { recursive: true });
+  const downloads = {
+    directory: join(home.home, 'Downloads'),
+    receipt: join(home.root, `desktop-downloads-${randomUUID()}.txt`),
+  };
+  await mkdir(downloads.directory, { recursive: true });
   const networkLog = join(home.root, `desktop-network-${launch}.log`);
   const workspace = reopen === undefined ? [`--workspace=${home.workspace}`] : [];
   const softwareRendering = process.platform === 'linux' && process.env['E2E_DESKTOP_SOFTWARE_RENDERING'] === '1' ? ['--disable-gpu'] : [];
@@ -493,8 +497,8 @@ export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, 
   const driver = new DesktopDriver(app, home, networkLog, { launch, lastPrompt: reopen?.lastPrompt, workspaceTrust, account: kimiAccount, serverFolderTaken: serverFolderTaken === true, external });
   try {
     await driver.ready();
-    const effective = await readFile(`${browserLogOf(home.root)}.${app.process().pid}.downloads`, 'utf8');
-    if (effective !== downloads) throw new Error('Electron did not use the isolated Downloads directory.');
+    const effective = await readFile(downloads.receipt, 'utf8');
+    if (effective !== downloads.directory) throw new Error('Electron did not use the isolated Downloads directory.');
   } catch (error) {
     throw await driver.startupFailure(error);
   }
