@@ -1715,6 +1715,7 @@ export class KimiTUI {
       content: currentTheme.fg('shellMode', `$ ${command}`),
       color: 'shellMode',
       bullet: '',
+      shellCommand: true,
     });
     const commandId = nextTranscriptId();
     const outputEntry: TranscriptEntry = {
@@ -1723,6 +1724,7 @@ export class KimiTUI {
       turnId: undefined,
       renderMode: 'plain',
       content: '',
+      shellCommand: true,
     };
     const outputComponent = new ShellRunComponent(() => {
       this.state.ui.requestRender();
@@ -1848,9 +1850,7 @@ export class KimiTUI {
       [...new Set([...extraction.imageAttachmentIds, ...extraction.videoAttachmentIds])],
       [],
       'user',
-      extraction.hasMedia && this.state.appState.goal?.status !== 'active'
-        ? randomUUID()
-        : undefined,
+      extraction.hasMedia ? randomUUID() : undefined,
     );
     if (!this.validateMediaCapabilities(extraction)) {
       this.staging.recall(stagingLease);
@@ -2486,10 +2486,6 @@ export class KimiTUI {
       steerPending: goalSteerIntoRunningTurn ? true : undefined,
     };
     this.appendTranscriptEntry(entry);
-    const runningTurnId =
-      this.state.appState.streamingPhase === 'idle' || this.state.appState.streamingPhase === 'shell'
-        ? undefined
-        : this.streamingUI.getTurnContext().turnId;
     this.beginSessionRequest();
 
     const sdkInput = options?.parts ?? input;
@@ -2503,7 +2499,7 @@ export class KimiTUI {
         [...new Set(stagingIds)],
         [],
         'user',
-        !goalActive && stagingIds.length > 0 ? randomUUID() : undefined,
+        stagingIds.length > 0 ? randomUUID() : undefined,
       );
     const submissionId = stagingLease?.submissionId;
     const resend = (): void => {
@@ -2519,13 +2515,15 @@ export class KimiTUI {
       this.restoreInputText(input);
     };
     if (goalActive) {
-      if (runningTurnId !== undefined) this.staging.bindToTurn(stagingLease, runningTurnId);
       const request = this.trackPendingEntries(
         [entry],
         (() => {
-          this.notePendingSteer([entry], sdkInput);
+          this.notePendingSteer([entry], sdkInput, submissionId);
           if (!this.turnCanAcceptSteer()) this.setSteerEntriesPending([entry], false);
-          return session.steer(sdkInput).then((result) => {
+          const steered = submissionId === undefined
+            ? session.steer(sdkInput)
+            : session.steer(sdkInput, { promptId: submissionId });
+          return steered.then((result) => {
             this.applySteerSubmission([entry], result);
           });
         })(),
@@ -3101,7 +3099,7 @@ export class KimiTUI {
     if (startsNewTurn && skillPromptId !== undefined) {
       this.promptBeforeTurn = { promptId: skillPromptId, cancelRequested: false };
     }
-    const steeredEntries: TranscriptEntry[] = input.map((item) => ({
+    const steeredEntries: TranscriptEntry[] = input.map((item, index) => ({
       id: nextTranscriptId(),
       kind: 'user',
       turnId: this.streamingUI.getTurnContext().turnId,
@@ -3114,6 +3112,7 @@ export class KimiTUI {
           ? item.imageAttachmentIds
           : undefined,
       steerPending: startsNewTurn ? undefined : true,
+      sentWithPrevious: index === 0 ? undefined : true,
     }));
     for (const entry of steeredEntries) this.appendTranscriptEntry(entry);
     if (startsNewTurn && skillPromptId !== undefined) {
@@ -3122,28 +3121,24 @@ export class KimiTUI {
     const mediaAttachmentIds = input.flatMap((item) => [
       ...new Set([...(item.imageAttachmentIds ?? []), ...(item.videoAttachmentIds ?? [])]),
     ]);
+    const steerPromptId = skillPromptId ?? (mediaAttachmentIds.length > 0 ? randomUUID() : undefined);
     const stagingLease = this.staging.create(
       [...mediaAttachmentIds, ...(prepared?.mediaAttachmentIds ?? [])],
       prepared?.stagingPaths ?? [],
       'user',
+      steerPromptId,
     );
-    const currentTurnId = this.streamingUI.getTurnContext().turnId;
-    // Skill steers always hand off to the turn that consumes the bundled
-    // entry. Leave skill leases unclaimed by the previous turn so that turn's
-    // completion cannot release the media; the consuming turn.started claims
-    // them instead. Ordinary steers keep the existing binding behavior.
-    if (currentTurnId !== undefined && prepared === undefined) this.staging.bindToTurn(stagingLease, currentTurnId);
     const dispatch = (items: readonly SteerInputItem[]) => {
       const payload = combineSteerInput(items);
-      this.notePendingSteer(steeredEntries, payload, skillPromptId);
+      this.notePendingSteer(steeredEntries, payload, steerPromptId);
       if (!this.turnCanAcceptSteer()) this.setSteerEntriesPending(steeredEntries, false);
       const request = prepared === undefined
-        ? queuedRequest === undefined
+        ? steerPromptId === undefined
           ? session.steer(payload)
-          : session.steer(payload, { promptId: queuedRequest.promptId })
+          : session.steer(payload, { promptId: steerPromptId })
         : session.promptWithSkills(payload, prepared.skills, {
             steerIfActive: true,
-            ...(skillPromptId === undefined ? {} : { promptId: skillPromptId }),
+            ...(steerPromptId === undefined ? {} : { promptId: steerPromptId }),
           });
       return request.then((result) => {
         this.applySteerSubmission(steeredEntries, result);
