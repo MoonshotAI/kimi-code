@@ -3,6 +3,7 @@ import { Text } from '@moonshot-ai/pi-tui';
 import { Box, themeColor } from '@moonshot-ai/pi-tui/dom';
 
 import { STATUS_BULLET } from '#/tui/constant/symbols';
+import { t } from '#/tui/i18n';
 import { currentTheme, type ColorToken } from '#/tui/theme';
 import type { PointerLook } from '#/tui/theme/theme';
 
@@ -130,7 +131,7 @@ function branchOf(index: number, count: number): string {
 }
 
 function lineCount(lines: number): string {
-  return `${String(lines)} ${lines === 1 ? 'line' : 'lines'}`;
+  return t({ en: `${String(lines)} ${lines === 1 ? 'line' : 'lines'}`, zh: `${String(lines)} 行` });
 }
 
 function headerPieces(reads: readonly Read[]): HeaderPieces {
@@ -146,30 +147,58 @@ function headerPieces(reads: readonly Read[]): HeaderPieces {
   if (pending > 0) {
     return {
       marker: { text: STATUS_BULLET, tone: 'text' },
-      head: [{ text: `Reading ${total} files…`, tone: 'primary', bold: true }, { text: '' }],
+      head: [
+        {
+          text: t({ en: `Reading ${total} files…`, zh: `正在读取 ${total} 个文件…` }),
+          tone: 'primary',
+          bold: true,
+        },
+        { text: '' },
+      ],
     };
   }
   if (failed === reads.length) {
     return {
       marker: { text: '✗ ', tone: 'error' },
       head: [
-        { text: `Read ${total} files`, tone: 'error', bold: true },
-        { text: ' · failed', tone: 'error' },
+        {
+          text: t({ en: `Read ${total} files`, zh: `读取 ${total} 个文件` }),
+          tone: 'error',
+          bold: true,
+        },
+        { text: t({ en: ' · failed', zh: ' · 失败' }), tone: 'error' },
       ],
     };
   }
   return {
     marker: { text: STATUS_BULLET, tone: 'success' },
-    head: [{ text: `Read ${total} files`, tone: 'primary', bold: true }, { text: '' }],
+    head: [
+      {
+        text: t({ en: `Read ${total} files`, zh: `已读取 ${total} 个文件` }),
+        tone: 'primary',
+        bold: true,
+      },
+      { text: '' },
+    ],
     flex: { text: ` · ${lineCount(totalLines)}`, dim: true },
-    tail: failed > 0 ? { text: ` · ${String(failed)} failed`, tone: 'error' } : undefined,
+    tail:
+      failed > 0
+        ? {
+            text: t({ en: ` · ${String(failed)} failed`, zh: ` · ${String(failed)} 个失败` }),
+            tone: 'error',
+          }
+        : undefined,
   };
 }
 
 function rowPieces(snap: ToolCallReadSnapshot): readonly Piece[] {
   const path: Piece = { text: snap.filePath ?? '', tone: 'text' };
-  if (snap.phase === 'pending') return [path, { text: ' · reading…', dim: true }];
-  if (snap.phase === 'failed') return [path, { text: ' · failed', tone: 'error' }];
+  if (snap.phase === 'pending') {
+    return [path, { text: t({ en: ' · reading…', zh: ' · 正在读取…' }), dim: true }];
+  }
+  if (snap.phase === 'failed') {
+    return [path, { text: t({ en: ' · failed', zh: ' · 失败' }), tone: 'error' }];
+  }
   return [path, { text: ` · ${lineCount(snap.lines)}`, dim: true }];
 }
 

@@ -1,3 +1,5 @@
+import { t } from '#/tui/i18n';
+
 const MAX_GOAL_OBJECTIVE_LENGTH = 4000;
 
 export type ParsedGoalCommand =
@@ -49,14 +51,20 @@ export function parseGoalCommand(rawArgs: string): ParsedGoalCommand {
     return {
       kind: 'error',
       severity: 'hint',
-      message: 'Provide a goal objective, e.g. `/goal Ship feature X`.',
+      message: t({
+        en: 'Provide a goal objective, e.g. `/goal Ship feature X`.',
+        zh: '请写明目标，例如 `/goal 完成功能 X`。',
+      }),
     };
   }
   if (objective.length > MAX_GOAL_OBJECTIVE_LENGTH) {
     return {
       kind: 'error',
       restoreInput: true,
-      message: `Goal objective is too long (max ${MAX_GOAL_OBJECTIVE_LENGTH} characters). Put long content in a file and reference the file path.`,
+      message: t({
+        en: `Goal objective is too long (max ${MAX_GOAL_OBJECTIVE_LENGTH} characters). Put long content in a file and reference the file path.`,
+        zh: `目标内容太长（最多 ${MAX_GOAL_OBJECTIVE_LENGTH} 个字符）。把长内容放进文件，再引用文件路径。`,
+      }),
     };
   }
   return { kind: 'create', objective, replace };
@@ -71,15 +79,20 @@ function parseNextGoalCommand(tokens: readonly string[]): ParsedGoalCommand {
     return {
       kind: 'error',
       severity: 'hint',
-      message:
-        'Provide an upcoming goal objective, e.g. `/goal next Ship feature X`, or use `/goal next manage`.',
+      message: t({
+        en: 'Provide an upcoming goal objective, e.g. `/goal next Ship feature X`, or use `/goal next manage`.',
+        zh: '请写明后续目标，例如 `/goal next 完成功能 X`，或用 `/goal next manage` 管理。',
+      }),
     };
   }
   if (objective.length > MAX_GOAL_OBJECTIVE_LENGTH) {
     return {
       kind: 'error',
       restoreInput: true,
-      message: `Goal objective is too long (max ${MAX_GOAL_OBJECTIVE_LENGTH} characters). Put long content in a file and reference the file path.`,
+      message: t({
+        en: `Goal objective is too long (max ${MAX_GOAL_OBJECTIVE_LENGTH} characters). Put long content in a file and reference the file path.`,
+        zh: `目标内容太长（最多 ${MAX_GOAL_OBJECTIVE_LENGTH} 个字符）。把长内容放进文件，再引用文件路径。`,
+      }),
     };
   }
   return { kind: 'next-add', objective };
@@ -92,7 +105,10 @@ export function goalObjectiveLengthWarning(text: string): string | undefined {
   if (args.length > 0 && args.charAt(0) !== ' ') return undefined;
   const objective = extractGoalObjective(args);
   if (objective === undefined || objective.length <= MAX_GOAL_OBJECTIVE_LENGTH) return undefined;
-  return `Goal objective is too long (${objective.length}/${MAX_GOAL_OBJECTIVE_LENGTH} characters); put long content in a file and reference the file path.`;
+  return t({
+    en: `Goal objective is too long (${objective.length}/${MAX_GOAL_OBJECTIVE_LENGTH} characters); put long content in a file and reference the file path.`,
+    zh: `目标内容太长（${objective.length}/${MAX_GOAL_OBJECTIVE_LENGTH} 个字符）。把长内容放进文件，再引用文件路径。`,
+  });
 }
 
 function extractGoalObjective(rawArgs: string): string | undefined {

@@ -12,6 +12,7 @@ import {
   AuthFlowController,
   type AuthFlowHost,
 } from '#/tui/controllers/auth-flow';
+import { setLocale } from '#/tui/i18n';
 import type { ManagedWorkspaceSummary } from '#/tui/types';
 import {
   refreshModelSwitchConfirmConfig,
@@ -100,6 +101,7 @@ beforeEach(() => {
 
 afterEach(() => {
   resetModelSwitchConfirmConfigCache();
+  setLocale('en');
 });
 
 describe('login-required startup', () => {
@@ -763,6 +765,50 @@ describe('managed workspace state sync', () => {
     });
     expect('workspaceName' in personalSummary).toBe(false);
     expect(authFlow.lastBusinessWorkspaceName()).toBeUndefined();
+  });
+
+  it('names the current workspace in Chinese, also when it is a business workspace without a name', () => {
+    setLocale('zh');
+    const { host } = makeHost();
+    const authFlow = new AuthFlowController(host);
+    const statusLine = (current: 'personal' | 'business', line: string) =>
+      authFlow.applyAccountProfile({
+        userId: 'u1',
+        nickname: 'Alice',
+        userLevelName: 'Pro',
+        workspaces: [
+          {
+            kind: 'personal',
+            key: 'personal',
+            target: { kind: 'personal' },
+            name: 'Alice',
+            kindLabel: 'Personal workspace',
+            current: current === 'personal',
+            disabled: false,
+            switchable: true,
+            roles: ['owner'],
+          },
+          {
+            kind: 'business',
+            key: 'business:biz-1',
+            target: { kind: 'business', businessId: 'biz-1' },
+            businessId: 'biz-1',
+            name: '   ',
+            status: 'STATUS_ACTIVE',
+            kindLabel: 'Business workspace',
+            current: current === 'business',
+            disabled: false,
+            switchable: true,
+            roles: ['member'],
+          },
+        ],
+        hasBusinessWorkspace: true,
+        activeWorkspaceName: current === 'personal' ? 'Personal workspace' : 'Not set',
+        statusWorkspaceLine: line,
+      }).statusWorkspaceLine;
+
+    expect(statusLine('personal', 'Alice · Personal workspace')).toBe('Alice · 个人空间');
+    expect(statusLine('business', 'Alice · Not set')).toBe('Alice · 未设置');
   });
 
   it('preserves lastBusinessWorkspaceName across handleBusinessMembershipRevoked and clears it on reset or logout', async () => {

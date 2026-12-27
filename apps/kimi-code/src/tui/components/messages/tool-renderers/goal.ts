@@ -1,11 +1,12 @@
 import type { Component } from '@moonshot-ai/pi-tui';
 import { themeColor } from '@moonshot-ai/pi-tui/dom';
 
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import type { ToolCallBlockData, ToolResultBlockData } from '#/tui/types';
 import { formatTokenCount } from '#/utils/usage/usage-format';
 
-import { formatGoalElapsed, pluralizeGoalCount } from '../goal-format';
+import { formatGoalElapsed, goalStatusName, pluralizeGoalCount } from '../goal-format';
 import { renderTruncated } from './truncated';
 import { styledToolSpan, ToolTextComponent, type ResultRenderer } from './types';
 
@@ -61,7 +62,10 @@ export function buildGoalToolHeader(options: {
     toolCall.name === 'UpdateGoal'
       ? undefined
       : formatGoalToolArgument(toolCall.name, toolCall.args);
-  const argText = arg === undefined ? '' : currentTheme.dimFg('textDim', ` (${arg})`);
+  const argText =
+    arg === undefined
+      ? ''
+      : currentTheme.dimFg('textDim', t({ en: ` (${arg})`, zh: `（${arg}）` }));
   return `${bullet}${label}${argText}${chip}`;
 }
 
@@ -75,15 +79,33 @@ function formatGoalBudgetArg(args: Record<string, unknown>): string | undefined 
   const normalized = unit === 'turns' || unit === 'tokens'
     ? Math.max(1, Math.round(value))
     : value;
+  return `${String(normalized)} ${budgetUnitName(unit, normalized)}`;
+}
+
+function budgetUnitName(unit: string, count: number): string {
   const singular = unit.endsWith('s') ? unit.slice(0, -1) : unit;
-  return `${String(normalized)} ${normalized === 1 ? singular : unit}`;
+  const en = count === 1 ? singular : unit;
+  switch (unit) {
+    case 'turns':
+      return t({ en, zh: '轮' });
+    case 'milliseconds':
+      return t({ en, zh: '毫秒' });
+    case 'seconds':
+      return t({ en, zh: '秒' });
+    case 'minutes':
+      return t({ en, zh: '分钟' });
+    case 'hours':
+      return t({ en, zh: '小时' });
+    default:
+      return en;
+  }
 }
 
 export function goalStatusChip(output: string): string {
   const goal = parseGoalValue(output);
   if (goal === undefined) return '';
-  if (goal === null) return 'no goal';
-  return stringField(goal, 'status') ?? '';
+  if (goal === null) return t({ en: 'no goal', zh: '没有目标' });
+  return goalStatusName(stringField(goal, 'status') ?? '');
 }
 
 function renderGoalSnapshot(
@@ -106,9 +128,12 @@ function renderGoalSnapshot(
         build: () => [styledToolSpan(text, { color: themeColor('textDim'), dim: true })],
       },
     );
-  if (goal === null) return [mutedLine(2, 'No current goal.', true)];
+  if (goal === null)
+    return [mutedLine(2, t({ en: 'No current goal.', zh: '当前没有目标。' }), true)];
 
-  const headline = `Goal ${goal.status}: ${truncateOneLine(goal.objective, 96)}`;
+  const status = goalStatusName(goal.status);
+  const objective = truncateOneLine(goal.objective, 96);
+  const headline = t({ en: `Goal ${status}: ${objective}`, zh: `目标（${status}）：${objective}` });
   const out: Component[] = [
     new ToolTextComponent(`  ${value(headline)}`, 0, 0, {
       paddingLeft: 2,
@@ -131,23 +156,38 @@ function goalToolLabel(
   const finished = result !== undefined;
   switch (toolName) {
     case 'CreateGoal':
-      return failed ? 'Could not start goal' : finished ? 'Started goal' : 'Starting goal';
+      return failed
+        ? t({ en: 'Could not start goal', zh: '无法开始目标' })
+        : finished
+          ? t({ en: 'Started goal', zh: '已开始目标' })
+          : t({ en: 'Starting goal', zh: '正在开始目标' });
     case 'GetGoal':
-      return failed ? 'Could not check goal' : finished ? 'Checked goal' : 'Checking goal';
+      return failed
+        ? t({ en: 'Could not check goal', zh: '无法查看目标' })
+        : finished
+          ? t({ en: 'Checked goal', zh: '已查看目标' })
+          : t({ en: 'Checking goal', zh: '正在查看目标' });
     case 'SetGoalBudget':
       return failed
-        ? 'Could not set goal budget'
+        ? t({ en: 'Could not set goal budget', zh: '无法设置目标预算' })
         : finished
-          ? 'Set goal budget'
-          : 'Setting goal budget';
+          ? t({ en: 'Set goal budget', zh: '已设置目标预算' })
+          : t({ en: 'Setting goal budget', zh: '正在设置目标预算' });
     case 'UpdateGoal': {
-      const status = stringArg(args, 'status');
-      const suffix = status ?? 'status';
+      const reported = stringArg(args, 'status');
+      if (reported === undefined) {
+        return failed
+          ? t({ en: 'Could not report goal status', zh: '无法更新目标状态' })
+          : finished
+            ? t({ en: 'Reported goal status', zh: '已更新目标状态' })
+            : t({ en: 'Reporting goal status', zh: '正在更新目标状态' });
+      }
+      const status = goalStatusName(reported);
       return failed
-        ? `Could not report goal ${suffix}`
+        ? t({ en: `Could not report goal ${status}`, zh: `无法将目标标为「${status}」` })
         : finished
-          ? `Reported goal ${suffix}`
-          : `Reporting goal ${suffix}`;
+          ? t({ en: `Reported goal ${status}`, zh: `已将目标标为「${status}」` })
+          : t({ en: `Reporting goal ${status}`, zh: `正在将目标标为「${status}」` });
     }
   }
 }
@@ -202,7 +242,7 @@ function parseGoalValue(output: string): Record<string, unknown> | null | undefi
 
 function formatGoalStats(goal: GoalSnapshotView): string {
   return [
-    pluralizeGoalCount(goal.turnsUsed, 'turn'),
+    t({ en: pluralizeGoalCount(goal.turnsUsed, 'turn'), zh: `${goal.turnsUsed} 轮` }),
     `${formatTokenCount(goal.tokensUsed)} tokens`,
     formatGoalElapsed(goal.wallClockMs),
   ].join(' · ');

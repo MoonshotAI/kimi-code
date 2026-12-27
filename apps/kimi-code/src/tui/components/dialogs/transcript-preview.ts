@@ -7,24 +7,34 @@ import { ThinkingComponent } from '#/tui/components/messages/thinking';
 import { ToolCallComponent } from '#/tui/components/messages/tool-call';
 import { TranscriptContainer } from '#/tui/components/messages/transcript-container';
 import type { TranscriptConfig } from '#/tui/config';
+import { t } from '#/tui/i18n';
 import { currentTheme, type ColorPalette } from '#/tui/theme';
 import { hasDispose } from '#/tui/utils/component-capabilities';
 
 import { blankRow, DECORATION, indented, singleLine, span } from './dialog-elements';
 
 const SAMPLE_FILE = 'src/app.ts';
-const SAMPLE_THINKING = [
-  'Check how the app starts before changing it.',
-  `start() in ${SAMPLE_FILE} takes no arguments, so the port is fixed.`,
-  'Add a port parameter that defaults to 3000.',
-  'Then run the tests to catch any caller that breaks.',
+const sampleThinking = (): string => [
+  t({
+    en: 'Check how the app starts before changing it.',
+    zh: '先看看应用是怎么启动的，再动手改。',
+  }),
+  t({
+    en: `start() in ${SAMPLE_FILE} takes no arguments, so the port is fixed.`,
+    zh: `${SAMPLE_FILE} 里的 start() 没有参数，端口是写死的。`,
+  }),
+  t({ en: 'Add a port parameter that defaults to 3000.', zh: '加一个 port 参数，默认 3000。' }),
+  t({
+    en: 'Then run the tests to catch any caller that breaks.',
+    zh: '然后跑测试，看有没有调用方受影响。',
+  }),
 ].join('\n');
 
 const DECORATION_PREFIX = /^(?:[▸●⎿]\s+|\d+\s+(?:[+-]\s| {2}))/;
-const HINT_LINE = /^…\s+(?:\+\d+\s+lines|\(\d+\s+more\s+lines)\b.*$/;
+const HINT_LINE = /^….*$/;
 
 function sampleTranscript(): Component[] {
-  const thinking = new ThinkingComponent(SAMPLE_THINKING);
+  const thinking = new ThinkingComponent(sampleThinking());
   thinking.finalize({ known: true, ms: 3_000 });
   const call = (id: string, name: string, args: Record<string, unknown>, output: string): ToolCallComponent =>
     new ToolCallComponent({ id, name, args }, { tool_call_id: id, output, is_error: false });

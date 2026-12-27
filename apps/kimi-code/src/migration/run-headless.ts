@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { resolveKimiHome } from '@moonshot-ai/kimi-code-sdk/lite';
 import {
   runMigration,
+  shouldSuppressMigration,
   type MigrationPlan,
   type MigrationReport,
   type MigrationScope,
@@ -112,7 +113,12 @@ export async function runHeadlessMigrate(
     log('result: complete — completion marker written; future launches will not re-prompt');
     return MIGRATE_HEADLESS_EXIT.success;
   }
-  log('result: incomplete — no completion marker; the next launch will offer migration again');
+  if (shouldSuppressMigration({ sourceHome: source.sourceHome, targetHome: resolved.targetHome })) {
+    const retry = input.configOnly ? 'kimi migrate --run --config-only' : 'kimi migrate --run';
+    log(`result: incomplete — resolve the reported issues, then run ${retry} again`);
+  } else {
+    log('result: incomplete — no completion marker; the next launch will offer migration again');
+  }
   return MIGRATE_HEADLESS_EXIT.incomplete;
 }
 

@@ -64,11 +64,11 @@ import { clockFileOf, cronClockFileOf, userBinOf } from '../surfaces/environment
 import { hostedClipboard } from '../surfaces/clipboard';
 import { startPrint } from '../surfaces/print';
 import { startTui } from '../surfaces/tui';
-import { startWeb, type DesktopServer } from '../surfaces/web';
+import { startWeb, WebPageCheckFailure, type DesktopServer } from '../surfaces/web';
 import { checkBrowserToolResults } from './browser';
 import { Diagnostics } from './diagnostics';
 import { attachMetric } from './metrics';
-import { checkPastedImage } from './pasted-image';
+import { checkPastedImages, pastesByRequest, type PastedImage } from './pasted-image';
 import type { DesktopShutdown } from './desktop-shutdown';
 import { IDLE_SHELLS_LEFT, WindowsDesktop, WINDOWS_CLEANUP } from './windows-desktop';
 import { HeldCommand, type HeldExit } from './held-command';
@@ -125,6 +125,7 @@ import {
 } from './verbs';
 
 export { OUTLIVES_THE_TERMINAL } from './outliving-command';
+export { DIRECT_TERMINAL_WRITE } from './direct-terminal-write';
 export { referencedSession } from './session-reference';
 import { reportedContext } from './context-usage';
 export { reportedContext };
@@ -970,7 +971,7 @@ class ScenarioSession {
   private kept: readonly RecordingStart[] = [];
   private readonly performed = new Set<Verb>();
   private readonly rebuilds: Rebuild[] = [];
-  private readonly pastedImages: { source: Uint8Array; index: number }[] = [];
+  private readonly pastedImages: PastedImage[] = [];
   private kind: CaseKind = 'self-test';
   private noRequestAfterRebuild: string | undefined;
   private terminalLagMs: number | undefined;
@@ -1472,7 +1473,7 @@ class ScenarioSession {
     if (typeof method !== 'function') throw new Error(`The ${client?.kind === 'terminal' ? 'tui' : this.surface} driver does not implement ${verb}().`);
     const copied = verb === 'pasteImage' || verb === 'steerImage' ? String(args[0]) : verb === 'pasteWindowsImage' ? this.options.windowsClipboard : undefined;
     const png = copied && /\.png$/i.test(copied) && this.home ? join(this.home.workspace, workspaceKey(copied)) : undefined;
-    const image = png && existsSync(png) && this.model ? { source: await readFile(png), index: this.model.requests('main').length } : undefined;
+    const image = png && existsSync(png) && this.model ? { source: await readFile(png), firstRequest: this.model.requests('main').length } : undefined;
     const windows = client === undefined ? this.windowsDesktop : undefined;
     if (windows && verb === 'stopTask') await windows.sample(this.launches, 'before-stop', this.driver?.processId(), this.steps);
     try {
@@ -1486,7 +1487,11 @@ class ScenarioSession {
     if (windows && (verb === 'background' || verb === 'openTask' || (verb === 'expectTask' && (args[0] as { status: string }).status === 'running'))) {
       await windows.sample(this.launches, 'running', this.driver?.processId(), this.steps);
     }
-    if (image) this.pastedImages.push(image);
+    if (image) this.pastedImages.push({ ...image, steerText: verb === 'steerImage' ? String(args[1]) : undefined });
+    if ((verb === 'waitIdle' || verb === 'stop') && this.pastedImages.length > 0 && this.model) {
+      const end = this.model.requests('main').length;
+      for (const paste of this.pastedImages) paste.requestCountAtIdle ??= end;
+    }
     const conversation = client?.kind === 'terminal' ? client.conversation : this.conversation;
     if (verb === 'renameSession') conversation.title = String(args[0]);
     if (verb === 'send' || verb === 'sendToBlockedWorktree' || verb === 'queue' || verb === 'steer' || verb === 'submit' || verb === 'startGoal') {
@@ -1676,7 +1681,7 @@ class ScenarioSession {
     problems.push(...(await this.killProduct(driver)));
     this.recordings.push(...(await driver.recordings()));
     this.driver = undefined;
-    if (problems.length > 0) throw new Error(`The product did not shut down cleanly before ${verb}():\n\n${problems.join('\n\n')}`);
+    if (problems.length > 0) throw new Error(`Checks failed before ${verb}():\n\n${problems.join('\n\n')}`);
     this.launches += 1;
     this.driver = await this.launch({
       home,
@@ -1716,7 +1721,12 @@ class ScenarioSession {
     try {
       await quit();
     } catch (error) {
-      problems.push(`The product did not shut down cleanly:\n${problemOf(error)}`);
+      if (error instanceof WebPageCheckFailure) {
+        this.checks.add('web-page');
+        problems.push(`Web page checks failed after kimi web exited with code 0:\n${error.message}`);
+      } else {
+        problems.push(`The product did not shut down cleanly:\n${problemOf(error)}`);
+      }
     }
     const held = driver === this.driver && driver.processId() === undefined
       ? this.releaseHolds(background)
@@ -2059,9 +2069,15 @@ class ScenarioSession {
           'A provider reuses a cached prefix only under the same key, so every request of a session must keep its key, also after a restart.',
       );
     }
-    for (const { source, index } of this.pastedImages) {
+    const mainRequests = model.requests('main');
+    const { batches, unmatched } = pastesByRequest(this.pastedImages, mainRequests);
+    if (unmatched) {
+      this.checks.add('image');
+      problems.push(`Pasted image at main request ${unmatched.firstRequest} or later: no matching input arrived before the turn ended.`);
+    }
+    for (const [index, sources] of batches) {
       try {
-        await checkPastedImage(source, model.requests('main')[index]?.view.messages, model);
+        await checkPastedImages(sources, mainRequests[index]?.view.messages, model);
       } catch (error) {
         this.checks.add('image');
         problems.push(`Pasted image at main request ${index}: ${problemOf(error)}`);
