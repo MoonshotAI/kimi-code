@@ -528,6 +528,29 @@ describe('filesStore resolveImageUrl', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('recovers after a synchronous throw while starting a streamed blob download', async () => {
+    const createObjectURL = vi.fn(() => 'blob:recovered-large-image');
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL, revokeObjectURL }));
+    try {
+      sessionsStore().setSessions([{ id: 's-sync-throw', cwd: '/repo/app' } as never]);
+      sessionsStore().setActiveSessionId('s-sync-throw');
+      apiMock.readFile.mockRejectedValue(new DaemonApiError({ code: 41302, msg: 'too large', requestId: 'r1' }));
+      apiMock.downloadSessionFile
+        .mockImplementationOnce(() => {
+          throw new Error('host not ready');
+        })
+        .mockResolvedValueOnce(new Blob(['recovered'], { type: 'image/png' }));
+
+      expect(await resolveImageUrl('assets/sync-throw-big.png')).toBe('assets/sync-throw-big.png');
+      expect(await resolveImageUrl('assets/sync-throw-big.png')).toBe('blob:recovered-large-image');
+      expect(apiMock.downloadSessionFile).toHaveBeenCalledTimes(2);
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe('filesStore open/reveal failure reporting', () => {

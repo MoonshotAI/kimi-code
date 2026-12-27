@@ -64,11 +64,12 @@ async function streamImageBlob(key: string, load: () => Promise<Blob>): Promise<
       return url;
     } catch {
       return null;
-    } finally {
-      imageBlobInFlight.delete(key);
     }
   })();
   imageBlobInFlight.set(key, task);
+  void task.finally(() => {
+    if (imageBlobInFlight.get(key) === task) imageBlobInFlight.delete(key);
+  });
   return task;
 }
 

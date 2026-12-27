@@ -24,7 +24,7 @@ const src = computed(() => props.node?.src ?? '');
 const direct = computed(() => imageUrls?.(src.value));
 const directSrc = ref<string>();
 const displaySrc = computed(() => directSrc.value ?? src.value);
-watch(() => [direct.value?.url, direct.value?.convert] as const, ([url, convert], _, onCleanup) => {
+watch([() => direct.value?.url, () => direct.value?.convert] as const, ([url, convert], _, onCleanup) => {
   const display = url ? acquireLocalImage(url, { convert }) : undefined;
   directSrc.value = display?.url;
   if (display?.release) onCleanup(display.release);

@@ -19,6 +19,7 @@ export interface HistoryImageCache {
   delete(key: object): void;
   clear(): void;
   dispose(): void;
+  generation(): number;
 }
 
 export function createHistoryImageCache(): HistoryImageCache {
@@ -28,6 +29,7 @@ export function createHistoryImageCache(): HistoryImageCache {
   let blobBytes = 0;
   let count = 0;
   let disposed = false;
+  let currentGeneration = 0;
 
   const remove = (key: object) => {
     const entry = entries.get(key);
@@ -123,11 +125,16 @@ export function createHistoryImageCache(): HistoryImageCache {
       remove(key);
     },
     clear(): void {
+      currentGeneration += 1;
       clearAll();
     },
     dispose(): void {
       disposed = true;
+      currentGeneration += 1;
       clearAll();
+    },
+    generation(): number {
+      return currentGeneration;
     },
   };
 }

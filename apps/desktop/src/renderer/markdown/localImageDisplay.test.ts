@@ -40,7 +40,7 @@ function fixture(
   app.provide(OpenMarkdownImageKey, open);
   app.mount(host);
   unmount = () => {
-    cache.dispose();
+    cache.dispose?.();
     app.unmount();
   };
   const image = (name: string) => host.querySelector<HTMLImageElement>(`img[alt="${name}"]`);
@@ -222,4 +222,64 @@ it('does not create or leak a blob URL when resolution finishes after unmount', 
   await nextTick();
   expect(create).not.toHaveBeenCalled();
   expect(revoke).not.toHaveBeenCalled();
+});
+
+it('does not revoke or re-decode an open preview image when sibling images resolve', async () => {
+  const sibling = deferred<string>();
+  const { host, image, create, decode, revoke } = fixture(
+    png,
+    '~~~md\n![One](one.png)\n~~~\n\n![Two](two.png)',
+    (src) => src === 'one.png' ? Promise.resolve(png) : sibling.promise,
+  );
+  const toggle = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('.markdown-preview-toggle button')]
+    .find(button => button.textContent?.trim() === name);
+  await vi.waitFor(() => expect(toggle('Preview')).toBeDefined());
+  toggle('Preview')!.click();
+  await vi.waitFor(() => expect(image('One')?.src.startsWith('blob:')).toBe(true));
+  const src = image('One')!.src;
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(decode).toHaveBeenCalledTimes(1);
+  expect(revoke).not.toHaveBeenCalled();
+
+  const small = 'data:image/png;base64,Zm9v';
+  sibling.resolve(small);
+  await vi.waitFor(() => expect(image('Two')?.src).toBe(small));
+  await nextTick();
+
+  expect(image('One')?.src).toBe(src);
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(decode).toHaveBeenCalledTimes(1);
+  expect(revoke).not.toHaveBeenCalled();
+});
+
+it('keeps the same blob URL without re-decoding while text streams after a displayed image', async () => {
+  const { text, image, create, decode, revoke } = fixture(png, '![One](one.png)');
+  await vi.waitFor(() => expect(image('One')?.src.startsWith('blob:')).toBe(true));
+  const src = image('One')!.src;
+
+  text.value += '\n\nMore streamed explanation.';
+  await nextTick();
+  text.value += '\n\nAnother streamed paragraph.';
+  await nextTick();
+
+  expect(image('One')?.src).toBe(src);
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(decode).toHaveBeenCalledTimes(1);
+  expect(revoke).not.toHaveBeenCalled();
+});
+
+it('does not resurrect a grown turn blob URL into a cleared history cache on unmount', async () => {
+  const { image, text, visible, resolve, revoke, cache } = fixture(png, '![One](one.png)');
+  await vi.waitFor(() => expect(image('One')?.src.startsWith('blob:')).toBe(true));
+  const src = image('One')!.src;
+
+  text.value = '![One](one.png)\n\nGrown text before session switch.';
+  await nextTick();
+  cache.clear();
+  visible.value = false;
+  await nextTick();
+
+  expect(revoke).toHaveBeenCalledExactlyOnceWith(src);
+  visible.value = true;
+  await vi.waitFor(() => expect(resolve).toHaveBeenCalledTimes(2));
 });

@@ -219,6 +219,7 @@ const pendingImages = new Set<string>();
 const staleImages = new Set<string>();
 const retriedBlobImages = new Set<string>();
 const unconvertibleImages = new Set<string>();
+const cacheGeneration = imageCache?.generation?.();
 let syncedCacheText: string | undefined = cachedImages ? props.text : undefined;
 
 const images = computed(() => imageSources(markdownBody.value));
@@ -239,8 +240,12 @@ function setResolvedImage(src: string, url: string, release?: () => void): void 
   previous?.();
 }
 
+function cacheGenerationCurrent(): boolean {
+  return cacheGeneration === undefined || imageCache?.generation?.() === cacheGeneration;
+}
+
 function syncHistoryImageCache(): void {
-  if (!imageKey || !imageCache) return;
+  if (!imageKey || !imageCache || !cacheGenerationCurrent()) return;
   if (resolvedImages.size > 0) {
     imageCache.set(imageKey, props.text, resolvedImages);
     syncedCacheText = props.text;

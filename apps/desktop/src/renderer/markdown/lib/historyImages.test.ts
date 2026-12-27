@@ -150,8 +150,12 @@ describe('history image reuse', () => {
     expect(revoke).toHaveBeenCalledWith(oversized);
     expect(cache.get(secondKey, 'body')).toBeDefined();
 
+    const beforeClear = cache.generation();
     cache.clear();
+    expect(cache.generation()).toBe(beforeClear + 1);
     expect(revoke).toHaveBeenCalledWith(second);
     expect(revoke).toHaveBeenCalledWith(third);
+    cache.dispose();
+    expect(cache.generation()).toBe(beforeClear + 2);
   });
 });
