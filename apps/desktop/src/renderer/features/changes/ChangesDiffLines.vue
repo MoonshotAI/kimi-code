@@ -497,11 +497,11 @@ function onRowsCopy(event: ClipboardEvent): void {
 
   const selectSide = root.closest<HTMLElement>('.cp-list')?.dataset.selectSide;
   const codeSelector = diffRowCodeSelector(props.layout, selectSide);
-  const { matched, firstIdx, lastIdx } = extractMountedRowSelections(root, range, codeSelector);
-  if (matched.size === 0 || lastIdx - firstIdx + 1 <= matched.size) return;
+  const { matched, firstRowIdx, lastRowIdx, mountedRowCount } = extractMountedRowSelections(root, range, codeSelector);
+  if (mountedRowCount === 0 || lastRowIdx < firstRowIdx || lastRowIdx - firstRowIdx + 1 <= mountedRowCount) return;
 
   const parts: string[] = [];
-  appendDiffRowTexts(parts, matched, firstIdx, lastIdx, props.layout, selectSide, unifiedRows.value, splitRows.value);
+  appendDiffRowTexts(parts, matched, firstRowIdx, lastRowIdx, props.layout, selectSide, unifiedRows.value, splitRows.value);
   clip.setData('text/plain', parts.join('\n'));
   event.preventDefault();
   event.stopPropagation();

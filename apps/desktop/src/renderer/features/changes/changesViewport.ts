@@ -73,8 +73,9 @@ export function diffRowCodeSelector(layout: DiffLayout, selectSide: string | und
 
 export interface MountedRowSelectionMap {
   readonly matched: ReadonlyMap<number, string>;
-  readonly firstIdx: number;
-  readonly lastIdx: number;
+  readonly firstRowIdx: number;
+  readonly lastRowIdx: number;
+  readonly mountedRowCount: number;
 }
 
 export function extractMountedRowSelections(
@@ -83,22 +84,28 @@ export function extractMountedRowSelections(
   codeSelector: string,
 ): MountedRowSelectionMap {
   const matched = new Map<number, string>();
-  let firstIdx = Number.POSITIVE_INFINITY;
-  let lastIdx = -1;
+  let firstRowIdx = Number.POSITIVE_INFINITY;
+  let lastRowIdx = -1;
+  let mountedRowCount = 0;
   const doc = root.ownerDocument;
   for (const row of root.querySelectorAll<HTMLElement>('[data-row-index]')) {
     const idx = Number(row.dataset.rowIndex);
-    const codeEl = row.querySelector<HTMLElement>(codeSelector);
-    if (!Number.isFinite(idx) || !codeEl || codeEl.classList.contains('is-empty') || !range.intersectsNode(codeEl)) continue;
-    const sub = doc.createRange();
-    sub.selectNodeContents(codeEl);
-    if (range.compareBoundaryPoints(Range.START_TO_START, sub) > 0) sub.setStart(range.startContainer, range.startOffset);
-    if (range.compareBoundaryPoints(Range.END_TO_END, sub) < 0) sub.setEnd(range.endContainer, range.endOffset);
-    matched.set(idx, sub.toString());
-    if (idx < firstIdx) firstIdx = idx;
-    if (idx > lastIdx) lastIdx = idx;
+    if (!Number.isFinite(idx) || !range.intersectsNode(row)) continue;
+    mountedRowCount++;
+    if (idx < firstRowIdx) firstRowIdx = idx;
+    if (idx > lastRowIdx) lastRowIdx = idx;
+    const cellTexts: string[] = [];
+    for (const codeEl of row.querySelectorAll<HTMLElement>(codeSelector)) {
+      if (codeEl.classList.contains('is-empty') || !range.intersectsNode(codeEl)) continue;
+      const sub = doc.createRange();
+      sub.selectNodeContents(codeEl);
+      if (range.compareBoundaryPoints(Range.START_TO_START, sub) > 0) sub.setStart(range.startContainer, range.startOffset);
+      if (range.compareBoundaryPoints(Range.END_TO_END, sub) < 0) sub.setEnd(range.endContainer, range.endOffset);
+      cellTexts.push(sub.toString());
+    }
+    if (cellTexts.length > 0) matched.set(idx, cellTexts.join('\t'));
   }
-  return { matched, firstIdx, lastIdx };
+  return { matched, firstRowIdx, lastRowIdx, mountedRowCount };
 }
 
 export function appendDiffRowTexts(
@@ -122,8 +129,17 @@ export function appendDiffRowTexts(
       if (row) parts.push(row.text);
     } else {
       const row = splitRows[idx];
-      const cell = selectSide === 'old' ? row?.left : selectSide === 'new' ? row?.right : (row?.right ?? row?.left);
-      if (cell) parts.push(cell.text);
+      if (!row) continue;
+      if (selectSide === 'old') {
+        if (row.left) parts.push(row.left.text);
+      } else if (selectSide === 'new') {
+        if (row.right) parts.push(row.right.text);
+      } else {
+        const cellTexts: string[] = [];
+        if (row.left) cellTexts.push(row.left.text);
+        if (row.right) cellTexts.push(row.right.text);
+        if (cellTexts.length > 0) parts.push(cellTexts.join('\t'));
+      }
     }
   }
 }
@@ -172,8 +188,18 @@ export function appendHunksRangeSelection(
     const clipEnd = partialEnd && hi === lastHunk;
     if (hunkEl && (clipStart || clipEnd)) {
       const extracted = extractMountedRowSelections(hunkEl, range, codeSelector);
-      const fromRow = clipStart && extracted.firstIdx < rowCount ? extracted.firstIdx : 0;
-      const toRow = clipEnd && extracted.lastIdx >= 0 ? Math.min(rowCount - 1, extracted.lastIdx) : rowCount - 1;
+      if (extracted.mountedRowCount === 0) {
+        if (clipEnd) continue;
+        if (clipStart) {
+          const rowsEl = hunkEl.querySelector('.cdl-rows');
+          if (!rowsEl || !range.intersectsNode(rowsEl)) continue;
+        }
+      }
+      const fromRow = clipStart && extracted.firstRowIdx < rowCount ? extracted.firstRowIdx : 0;
+      const toRow = clipEnd
+        ? Math.min(rowCount - 1, extracted.lastRowIdx)
+        : rowCount - 1;
+      if (fromRow > toRow) continue;
       appendDiffRowTexts(parts, extracted.matched, fromRow, toRow, layout, selectSide, unified, split);
     } else {
       appendDiffRowTexts(parts, emptyMatched, 0, rowCount - 1, layout, selectSide, unified, split);

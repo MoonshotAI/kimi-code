@@ -704,6 +704,46 @@ describe('ChangesPanel virtualization and lazy worker highlighting', () => {
       expect(writes[0]!).toContain('ctx_src_mod_01_ts_7');
       expect(writes[0]!).toContain('new_src_mod_01_ts_200');
       expect(writes[0]!).toContain('new_src_mod_01_ts_400');
+
+      changesStore().updatePrefs({ layout: 'split' });
+      await flush(10);
+      delete list.dataset.selectSide;
+      sel.selectAllChildren(panelContent);
+      const splitWrites: string[] = [];
+      const splitCopyEvent = new Event('copy', { bubbles: true, cancelable: true }) as ClipboardEvent;
+      Object.defineProperty(splitCopyEvent, 'clipboardData', {
+        value: { setData: (_mime: string, value: string) => splitWrites.push(value) },
+      });
+      panelContent.dispatchEvent(splitCopyEvent);
+      expect(splitCopyEvent.defaultPrevented).toBe(true);
+      expect(splitWrites).toHaveLength(1);
+      expect(splitWrites[0]!).toContain('old_src_mod_01_ts_200');
+      expect(splitWrites[0]!).toContain('new_src_mod_01_ts_200');
+      expect(splitWrites[0]!).toContain('old_src_mod_01_ts_400');
+      expect(splitWrites[0]!).toContain('new_src_mod_01_ts_400');
+
+      changesStore().updatePrefs({ layout: 'unified' });
+      await flush(10);
+      const hunks = [...host.querySelectorAll<HTMLElement>('.cfc-hunk[data-hunk-id]')];
+      expect(hunks.length).toBeGreaterThanOrEqual(2);
+      const hunk0Start = hunks[0]!.querySelector<HTMLElement>('.cdl-row[data-row-index="0"] .cdl-code')!;
+      const hunk1Header = hunks[1]!.querySelector<HTMLElement>('.cfc-hh')!;
+      expect(hunk1Header).not.toBeNull();
+      const hdrRange = document.createRange();
+      hdrRange.setStart(hunk0Start, 0);
+      hdrRange.setEnd(hunk1Header, hunk1Header.childNodes.length);
+      sel.removeAllRanges();
+      sel.addRange(hdrRange);
+      const hdrWrites: string[] = [];
+      const hdrCopyEvent = new Event('copy', { bubbles: true, cancelable: true }) as ClipboardEvent;
+      Object.defineProperty(hdrCopyEvent, 'clipboardData', {
+        value: { setData: (_mime: string, value: string) => hdrWrites.push(value) },
+      });
+      hunk0Start.dispatchEvent(hdrCopyEvent);
+      expect(hdrCopyEvent.defaultPrevented).toBe(true);
+      expect(hdrWrites).toHaveLength(1);
+      expect(hdrWrites[0]!).toContain('new_src_mod_01_ts_10');
+      expect(hdrWrites[0]!).not.toContain('new_src_mod_01_ts_20');
       sel.removeAllRanges();
     } finally {
       restoreGeometry();
