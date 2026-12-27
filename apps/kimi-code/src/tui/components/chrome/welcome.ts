@@ -26,7 +26,7 @@ const BOXED_MIN_WIDTH = 24;
 const INFO_FIELDS = ['directory', 'worktree', 'session', 'model', 'version', 'mcp'] as const;
 type InfoField = (typeof INFO_FIELDS)[number];
 const INFO_LABELS: Readonly<Record<InfoField, LocalizedText>> = {
-  directory: { en: 'Directory:', zh: '工作目录：' },
+  directory: { en: 'Directory:', zh: '目录：' },
   worktree: { en: 'Worktree:', zh: '工作树：' },
   session: { en: 'Session:', zh: '会话：' },
   model: { en: 'Model:', zh: '模型：' },
