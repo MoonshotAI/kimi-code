@@ -39,9 +39,9 @@ import { ensureCodeTooltip, hideCodeTooltipIfAnchorGone, hideCodeTooltipIfAnchor
 import { ensureLinkTooltip, syncLinkTooltipWithAnchor, hideLinkTooltipIfAnchorWithin } from './lib/linkTooltip';
 import {
   destroyTableWideToggles,
-  ensureTableWideToggle,
-  positionTableActions,
+  ensureTableWideToggles,
   pruneTableWideToggles,
+  scheduleTableActionsPosition,
   TABLE_TOGGLE_EVENT,
   tableWidthTransitionMs,
   toggleTableWide,
@@ -147,6 +147,9 @@ function saveWindowState(): void {
   restoredScroll = new WeakSet();
 }
 
+let scannedFileLinkText = new WeakMap<Text, string>();
+let processedPunctuation = new WeakMap<HTMLElement, string>();
+
 watch(() => props.text, () => {
   pendingPreviews.clear();
   previewedCode.clear();
@@ -154,36 +157,50 @@ watch(() => props.text, () => {
   savedTables = [];
   savedDetails = [];
   savedScroll = [];
+  scannedFileLinkText = new WeakMap();
+  processedPunctuation = new WeakMap();
 });
 
 function restoreWindowState(): void {
   const root = mdRef.value;
   if (!root || !historyState) return;
-  historyNodes<HTMLElement>(root, '.code-block-container').forEach((el, index) => {
-    const saved = savedCode[index];
-    if (!saved || restoredElements.has(el)) return;
-    el.classList.toggle('md-code-wrap', saved.wrap);
-    el.classList.toggle('md-code-nums', saved.nums);
-    ensureCodeBlockToggles(el, codeBlockToggleLabels());
-    restoredElements.add(el);
-  });
-  historyNodes<HTMLElement>(root, '.table-node-wrapper').forEach((el, index) => {
-    if (savedTables[index] === undefined || restoredElements.has(el)) return;
-    if (savedTables[index] !== el.classList.contains('md-table-wide')) toggleTableWide(el, tableWideLabels());
-    restoredElements.add(el);
-  });
-  historyNodes<HTMLDetailsElement>(root, 'details').forEach((el, index) => {
-    if (savedDetails[index] === undefined || restoredElements.has(el)) return;
-    el.open = savedDetails[index]!;
-    restoredElements.add(el);
-  });
-  scrollSurfaces().forEach((el, index) => {
-    const saved = savedScroll[index];
-    if (!saved || !el || restoredScroll.has(el)) return;
-    el.scrollTop = saved.top;
-    el.scrollLeft = saved.left;
-    if (Math.abs(el.scrollTop - saved.top) < 1 && Math.abs(el.scrollLeft - saved.left) < 1) restoredScroll.add(el);
-  });
+  if (savedCode.length > 0 && (isMobileDevice || savedCode.some((c) => c.wrap || c.nums))) {
+    historyNodes<HTMLElement>(root, '.code-block-container').forEach((el, index) => {
+      const saved = savedCode[index];
+      if (!saved || restoredElements.has(el)) return;
+      el.classList.toggle('md-code-wrap', saved.wrap);
+      el.classList.toggle('md-code-nums', saved.nums);
+      ensureCodeBlockToggles(el, codeBlockToggleLabels());
+      restoredElements.add(el);
+    });
+  }
+  if (savedTables.some(Boolean)) {
+    historyNodes<HTMLElement>(root, '.table-node-wrapper').forEach((el, index) => {
+      if (savedTables[index] === undefined || restoredElements.has(el)) return;
+      if (savedTables[index] !== el.classList.contains('md-table-wide')) toggleTableWide(el, tableWideLabels());
+      restoredElements.add(el);
+    });
+  }
+  if (savedDetails.length > 0) {
+    historyNodes<HTMLDetailsElement>(root, 'details').forEach((el, index) => {
+      if (savedDetails[index] === undefined || restoredElements.has(el)) return;
+      el.open = savedDetails[index]!;
+      restoredElements.add(el);
+    });
+  }
+  if (savedScroll.some((s) => s.top !== 0 || s.left !== 0)) {
+    scrollSurfaces().forEach((el, index) => {
+      const saved = savedScroll[index];
+      if (!saved || !el || restoredScroll.has(el)) return;
+      if (saved.top === 0 && saved.left === 0) {
+        restoredScroll.add(el);
+        return;
+      }
+      el.scrollTop = saved.top;
+      el.scrollLeft = saved.left;
+      if (Math.abs(el.scrollTop - saved.top) < 1 && Math.abs(el.scrollLeft - saved.left) < 1) restoredScroll.add(el);
+    });
+  }
 }
 
 const final = computed(() => !props.streaming);
@@ -508,32 +525,50 @@ function refreshFileLinkResolutions(): void {
   }
 }
 
+function isExcludedFileLinkAncestor(el: Element): boolean {
+  const tag = el.localName;
+  if (tag === 'a' || tag === 'pre' || tag === 'svg') return true;
+  return el.classList.contains('md-file-link') || el.classList.contains('md-frontmatter');
+}
+
 function processFileLinks(): void {
   if (!mdRef.value || !props.openFile || props.streaming) return;
-  const walker = document.createTreeWalker(mdRef.value, NodeFilter.SHOW_TEXT);
+  const walker = document.createTreeWalker(
+    mdRef.value,
+    NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+    {
+      acceptNode(node) {
+        if (node.nodeType === Node.ELEMENT_NODE) {
+          return isExcludedFileLinkAncestor(node as Element) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
+        }
+        const text = node as Text;
+        if (scannedFileLinkText.get(text) === text.data) return NodeFilter.FILTER_SKIP;
+        return text.data.trim().length > 0 ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+      },
+    },
+  );
   const textNodes: Text[] = [];
   let node = walker.nextNode();
   while (node) {
-    const text = node as Text;
-    const parent = text.parentElement;
-    if (
-      parent &&
-      !parent.closest('a, pre, .md-file-link, .md-frontmatter, svg') &&
-      text.data.trim().length > 0
-    ) {
-      textNodes.push(text);
-    }
+    textNodes.push(node as Text);
     node = walker.nextNode();
   }
 
+  const aliases = filePathAliases.value;
   for (const text of textNodes) {
-    const matches = findFilePathLinks(text.data, { aliases: filePathAliases.value });
-    if (matches.length === 0 || !text.parentNode) continue;
+    const data = text.data;
+    const matches = findFilePathLinks(data, { aliases });
+    if (matches.length === 0 || !text.parentNode) {
+      scannedFileLinkText.set(text, data);
+      continue;
+    }
     const frag = document.createDocumentFragment();
     let cursor = 0;
     for (const match of matches) {
       if (match.start > cursor) {
-        frag.append(document.createTextNode(text.data.slice(cursor, match.start)));
+        const plain = document.createTextNode(data.slice(cursor, match.start));
+        scannedFileLinkText.set(plain, plain.data);
+        frag.append(plain);
       }
       const resolved = resolveCandidate(match.path);
       const link = document.createElement('span');
@@ -567,8 +602,10 @@ function processFileLinks(): void {
       frag.append(link);
       cursor = match.end;
     }
-    if (cursor < text.data.length) {
-      frag.append(document.createTextNode(text.data.slice(cursor)));
+    if (cursor < data.length) {
+      const plain = document.createTextNode(data.slice(cursor));
+      scannedFileLinkText.set(plain, plain.data);
+      frag.append(plain);
     }
     text.parentNode.replaceChild(frag, text);
   }
@@ -744,10 +781,9 @@ function resolveTableCopy(wrapper: HTMLElement): string | null {
 function processTableWideToggles(): void {
   if (!mdRef.value || props.streaming) return;
   pruneTableWideToggles(mdRef.value);
-  const labels = tableWideLabels();
-  for (const wrapper of mdRef.value.querySelectorAll<HTMLElement>('.table-node-wrapper')) {
-    ensureTableWideToggle(wrapper, labels, wrapper.closest('.markdown-code-preview') ? undefined : resolveTableCopy);
-  }
+  const wrappers = mdRef.value.querySelectorAll<HTMLElement>('.table-node-wrapper');
+  if (wrappers.length === 0) return;
+  ensureTableWideToggles(wrappers, tableWideLabels(), (wrapper) => (wrapper.closest('.markdown-code-preview') ? undefined : resolveTableCopy));
 }
 
 function processTableSelections(): void {
@@ -854,10 +890,18 @@ function setCodePreview(entry: CodePreview, value: string): void {
   entry.container.classList.toggle('markdown-preview-active', value === 'preview');
 }
 
+const PUNCTUATION_RUN_RE = /^[ \t]*[、。，；：！？（）「」『』【】《》〈〉〔〕［］｛｝]+[ \t]*$/u;
+
 function processInlinePunctuation(): void {
   for (const node of mdRef.value?.querySelectorAll<HTMLElement>('.text-node') ?? []) {
+    const content = node.textContent ?? '';
+    if (processedPunctuation.get(node) === content) continue;
+    processedPunctuation.set(node, content);
     if (node.closest('pre, code, svg, .md-frontmatter')) continue;
-    node.classList.toggle('md-punctuation-run', /^[ \t]*[、。，；：！？（）「」『』【】《》〈〉〔〕［］｛｝]+[ \t]*$/u.test(node.textContent ?? ''));
+    const isRun = PUNCTUATION_RUN_RE.test(content);
+    if (node.classList.contains('md-punctuation-run') !== isRun) {
+      node.classList.toggle('md-punctuation-run', isRun);
+    }
   }
 }
 
@@ -872,9 +916,9 @@ function processOrderedListMarkers(): void {
 
 function positionAllTableActions(): void {
   if (!mdRef.value || props.streaming) return;
-  for (const wrapper of mdRef.value.querySelectorAll<HTMLElement>('.table-node-wrapper')) {
-    positionTableActions(wrapper);
-  }
+  const wrappers = mdRef.value.querySelectorAll<HTMLElement>('.table-node-wrapper');
+  if (wrappers.length === 0) return;
+  scheduleTableActionsPosition(wrappers, { refreshAncestors: true });
 }
 
 let fileLinkProcessingPending = false;
@@ -901,6 +945,7 @@ function scheduleFileLinkProcessing(): void {
     processCodeBlockToggles();
     codeScrollbars?.sync();
     restoreWindowState();
+    observer?.takeRecords();
   });
 }
 

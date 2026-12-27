@@ -1192,4 +1192,31 @@ describe('randomized invariants', () => {
     expect(followChecks).toBeGreaterThan(150);
     expect(anchoredChecks).toBeGreaterThan(150);
   });
+
+  it('reuses scroller layout metrics within a single onScroll tick while updating anchor and indicators', () => {
+    const s = setup();
+    scrollUserTo(s, ROW * 4 + 50);
+    expect(s.controller.state.following).toBe(false);
+
+    let rectReads = 0;
+    const origRect = s.scroller.getBoundingClientRect.bind(s.scroller);
+    Object.defineProperty(s.scroller, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => {
+        rectReads++;
+        return origRect();
+      },
+    });
+
+    scrollUserTo(s, ROW * 2 + 80);
+    expect(s.controller.state.following).toBe(false);
+    expect(s.controller.state.showJump).toBe(true);
+    expect(s.controller.state.activeRowKey).toBe('r3');
+    expect(anchored(s).anchor.row).toBe('r2');
+    expect(rectReads).toBeLessThanOrEqual(2);
+
+    scrollUserTo(s, s.maxTop);
+    expect(s.controller.state.following).toBe(true);
+    expect(s.controller.state.showJump).toBe(false);
+  });
 });
