@@ -72,6 +72,7 @@ import {
   WorktreeErrors,
   APIProviderRateLimitError,
   APIStatusError,
+  type PromptOrigin,
 } from '@moonshot-ai/agent-core-v2';
 
 import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/agent/media/sessionMediaStore';
@@ -729,8 +730,11 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       const main = () => getLiveSessionById(client.engineAccessor, session.id)!.accessor
         .get(IAgentLifecycleService)
         .handleOf(MAIN_AGENT_ID)!;
-      const contextMessages = () => main().accessor.get(IAgentLoopService).history()
-        .filter((message) => message.origin?.kind === 'injection' && message.origin.variant === 'agents_md_context')
+      const contextMessages = () => main().accessor.get(IAgentLoopService).messages()
+        .filter((message) => {
+          const origin = message.attributes?.origin as PromptOrigin | undefined;
+          return origin?.kind === 'injection' && origin.variant === 'agents_md_context';
+        })
         .map((message) => message.content.map((part) => (part.type === 'text' ? part.text : '')).join(''));
       const prompt = main().accessor.get(IAgentLoopService).getSystemPrompt();
       expect(prompt).not.toContain('remote v1');
@@ -746,8 +750,11 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
 
       await harness.reloadSession({ id: session.id });
       expect(
-        main().accessor.get(IAgentLoopService).history()
-          .filter((m) => m.origin?.kind === 'injection' && m.origin.variant === 'agents_md_change'),
+        main().accessor.get(IAgentLoopService).messages()
+          .filter((m) => {
+            const origin = m.attributes?.origin as PromptOrigin | undefined;
+            return origin?.kind === 'injection' && origin.variant === 'agents_md_change';
+          }),
       ).toHaveLength(0);
 
       await writeFile(remoteAgentsMd, 'remote v2');
@@ -764,8 +771,11 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       await runLoopStepHooks(main().accessor.get(IAgentLoopService));
       expect(contextMessages()).toHaveLength(countAfterUpdate);
       expect(
-        main().accessor.get(IAgentLoopService).history()
-          .filter((m) => m.origin?.kind === 'injection' && m.origin.variant === 'agents_md_change'),
+        main().accessor.get(IAgentLoopService).messages()
+          .filter((m) => {
+            const origin = m.attributes?.origin as PromptOrigin | undefined;
+            return origin?.kind === 'injection' && origin.variant === 'agents_md_change';
+          }),
       ).toHaveLength(0);
     } finally {
       await provider.dispose(); await harness.close();
@@ -3475,14 +3485,13 @@ key = "${titleOAuthRef.key}"
           .handleOf('main')!
           .accessor.get(IAgentLoopService);
         loop.flushReminders();
-        return loop.history();
+        return loop.messages();
       };
       const dirsReminders = () =>
-        context().filter(
-          (message) =>
-            message.origin?.kind === 'injection' &&
-            message.origin.variant === 'workspace_dirs_change',
-        );
+        context().filter((message) => {
+          const origin = message.attributes?.origin as PromptOrigin | undefined;
+          return origin?.kind === 'injection' && origin.variant === 'workspace_dirs_change';
+        });
       expect(dirsReminders()).toHaveLength(0);
       await runLoopStepHooks(
         getLiveSessionById(client.engineAccessor, 'ses_dirs_reload')!
@@ -3490,11 +3499,10 @@ key = "${titleOAuthRef.key}"
           .handleOf('main')!
           .accessor.get(IAgentLoopService),
       );
-      const envReminders = context().filter(
-        (message) =>
-          message.origin?.kind === 'injection' &&
-          message.origin.variant === 'environment_snapshot',
-      );
+      const envReminders = context().filter((message) => {
+        const origin = message.attributes?.origin as PromptOrigin | undefined;
+        return origin?.kind === 'injection' && origin.variant === 'environment_snapshot';
+      });
       expect(envReminders.length).toBeGreaterThan(0);
       expect(JSON.stringify(envReminders.at(-1))).toContain(slashPathOf(extraDir));
 
@@ -3533,16 +3541,15 @@ key = "${titleOAuthRef.key}"
           .accessor.get(IAgentLoopService),
       );
       expect(
-        context().filter(
-          (message) =>
-            message.origin?.kind === 'injection' &&
-            message.origin.variant === 'environment_snapshot',
-        ),
+        context().filter((message) => {
+          const origin = message.attributes?.origin as PromptOrigin | undefined;
+          return origin?.kind === 'injection' && origin.variant === 'environment_snapshot';
+        }),
       ).toHaveLength(envReminders.length);
-      const workspaceDirsReminders = context().filter(
-        (message) =>
-          message.origin?.kind === 'injection' && message.origin.variant === 'workspace_dirs',
-      );
+      const workspaceDirsReminders = context().filter((message) => {
+        const origin = message.attributes?.origin as PromptOrigin | undefined;
+        return origin?.kind === 'injection' && origin.variant === 'workspace_dirs';
+      });
       expect(workspaceDirsReminders).toHaveLength(1);
       expect(JSON.stringify(workspaceDirsReminders[0])).toContain(slashPathOf(failureDir));
       expect(

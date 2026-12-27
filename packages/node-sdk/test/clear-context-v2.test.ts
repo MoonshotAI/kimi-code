@@ -41,14 +41,14 @@ describe('SDKRpcClientV2.clearContext', () => {
     const { client, loop } = await openSession('ses_clear_idle');
     loop.remind({ role: 'user', content: [{ type: 'text', text: 'before clear' }] });
     loop.flushReminders();
-    expect(loop.history().length).toBeGreaterThan(0);
+    expect(loop.messages().length).toBeGreaterThan(0);
 
     await client.clearContext({ sessionId: 'ses_clear_idle' });
 
-    expect(loop.history()).toEqual([]);
+    expect(loop.messages()).toEqual([]);
     loop.remind({ role: 'user', content: [{ type: 'text', text: 'after clear' }] });
     loop.flushReminders();
-    expect(loop.history().map((message) => message.content)).toEqual([[{ type: 'text', text: 'after clear' }]]);
+    expect(loop.messages().map((message) => message.content)).toEqual([[{ type: 'text', text: 'after clear' }]]);
   });
 
   it('waits for the running turn to end, clears, and keeps the running and queued prompts', async () => {
@@ -94,7 +94,7 @@ describe('SDKRpcClientV2.clearContext', () => {
       });
       await Promise.resolve();
       expect(cleared).toBe(false);
-      expect(loop.history().length).toBeGreaterThan(0);
+      expect(loop.messages().length).toBeGreaterThan(0);
 
       releaseFirst();
       await clearing;

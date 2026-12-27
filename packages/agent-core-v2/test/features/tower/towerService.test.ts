@@ -18,7 +18,7 @@ import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle'
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { registerAppendLogStore } from '../../persistence/appendLog';
 import { createReminderStub } from '../reminder/stubs';
-import type { ContextMessage } from '#/agent/contextMemory/types';
+import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { TurnEnded } from '#/agent/loop/turnOps';
@@ -3163,9 +3163,9 @@ describe('AgentTowerService', () => {
     }
 
     function drainWakeMessages(): ContextMessage[] {
-      const start = loop.history().length;
+      const start = loop.messages().length;
       loop.drainNextBatch(loop);
-      return loop.history().slice(start);
+      return loop.messages().slice(start);
     }
 
     function wakeText(message: ContextMessage): string {
@@ -3192,7 +3192,7 @@ describe('AgentTowerService', () => {
       expect(messages).toHaveLength(1);
       const message = messages[0]!;
       expect(message.role).toBe('user');
-      expect(message.origin).toEqual({ kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT });
+      expect(message.attributes?.origin).toEqual({ kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT });
       const text = wakeText(message);
       expect(text).toContain('1 new tower inbox message');
       expect(text).toContain('w1');
@@ -3955,7 +3955,7 @@ describe('AgentTowerService', () => {
                   token === IAgentLoopService
                     ? {
                         snapshot: () => ({ state: record.state, queue: [], hasPendingRequests: false }),
-                        history: () => Array.from({ length: record.historyLength }),
+                        messages: () => Array.from({ length: record.historyLength }),
                         historyRevision: () => record.revision,
                       }
                     : undefined,
@@ -4524,7 +4524,7 @@ describe('AgentTowerService', () => {
         await realLoop.settled();
 
         expect(realLoop.snapshot().hasPendingRequests).toBe(false);
-        expect(realLoop.history()).toEqual([]);
+        expect(realLoop.messages()).toEqual([]);
         expect(realCtx.allEvents.filter((entry) => entry.type === '[rpc]' && entry.event === 'turn.started')).toEqual([]);
       } finally {
         release();
@@ -4544,19 +4544,22 @@ describe('AgentTowerService', () => {
         model().script(say('wake done'));
         realCtx.get(ISessionEventBus).publish(new TowerInboxSent({ from: 'w1', to: 'tower', subject: 'need wider scope' }));
         await vi.waitFor(() => {
-          expect(realLoop.history().filter((message) =>
-            message.origin?.kind === 'injection' && message.origin.variant === TOWER_INBOX_WAKE_VARIANT
+          expect(realLoop.messages().filter((message) =>
+            {
+                                              const origin = message.attributes?.origin;
+                                              return origin?.kind === 'injection' && (origin as Extract<PromptOrigin, { kind: 'injection' }>).variant === TOWER_INBOX_WAKE_VARIANT;
+                                            }
           )).toHaveLength(1);
         });
         await realLoop.settled();
-        const materialized = [...realLoop.history()];
+        const materialized = [...realLoop.messages()];
         expect(wakeTurns()).toHaveLength(1);
         expect(model().request(0).view.tools.map((tool) => tool.name)).toContain('TowerExec');
 
         await realTower.exit();
         await realLoop.settled();
 
-        expect(realLoop.history()).toEqual(materialized);
+        expect(realLoop.messages()).toEqual(materialized);
         expect(wakeTurns()).toHaveLength(1);
       } finally {
         await realCtx.dispose();
@@ -4772,15 +4775,21 @@ describe('AgentTowerService', () => {
         release();
         await user;
         await vi.waitFor(() => {
-          const count = realLoop.history().filter((message) =>
-            message.origin?.kind === 'injection' && message.origin.variant === TOWER_INBOX_WAKE_VARIANT
+          const count = realLoop.messages().filter((message) =>
+            {
+                                                     const origin = message.attributes?.origin;
+                                                     return origin?.kind === 'injection' && (origin as Extract<PromptOrigin, { kind: 'injection' }>).variant === TOWER_INBOX_WAKE_VARIANT;
+                                                   }
           ).length;
           expect(count).toBeGreaterThanOrEqual(2);
         });
         await realLoop.settled();
 
-        const rearmed = realLoop.history().filter((message) =>
-          message.origin?.kind === 'injection' && message.origin.variant === TOWER_INBOX_WAKE_VARIANT
+        const rearmed = realLoop.messages().filter((message) =>
+          {
+                                                     const origin = message.attributes?.origin;
+                                                     return origin?.kind === 'injection' && (origin as Extract<PromptOrigin, { kind: 'injection' }>).variant === TOWER_INBOX_WAKE_VARIANT;
+                                                   }
         );
         expect(rearmed.length).toBeGreaterThanOrEqual(2);
         expect(wakeText(rearmed.at(-1)!)).toContain('1 new tower inbox message');
@@ -5359,12 +5368,13 @@ function appendAssistantTurn(
   context: IAgentLoopService,
   text: string,
 ): void {
-  ctx.appendAssistantTurn(context.history().length, text);
+  ctx.appendAssistantTurn(context.messages().length, text);
 }
 
 function towerReminderMessages(context: IAgentLoopService): readonly ContextMessage[] {
-  return context.history().filter((message) => {
-    return message.origin?.kind === 'injection' && message.origin.variant === 'tower_mode';
+  return context.messages().filter((message) => {
+    const origin = message.attributes?.origin;
+    return origin?.kind === 'injection' && (origin as Extract<PromptOrigin, { kind: 'injection' }>).variant === 'tower_mode';
   });
 }
 
@@ -5467,7 +5477,7 @@ describe('TowerModeInjection', () => {
     await injectDynamic(ctx);
 
     expect(towerReminderMessages(context)).toHaveLength(0);
-    expect(context.history()).toHaveLength(0);
+    expect(context.messages()).toHaveLength(0);
   });
 
   it('skips reinjection before the assistant-turn threshold', async () => {

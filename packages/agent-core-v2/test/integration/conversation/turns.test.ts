@@ -12,6 +12,7 @@ import {
   type ProjectedTurnEvent, type PromptOrigin,
 } from '#/index';
 import { FILE_MUTATION_NOTE } from '#/agent/tools/fileMutation';
+import { contextFromHistoryEntry } from '#/wire/v1x/messageCodec';
 
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 import { createMapFs, stubPlanEnvironment } from '../../features/plan/stubs';
@@ -191,18 +192,20 @@ it('file mutation notes reach the model, match the saved tool result, and surviv
     expect(JSON.stringify(providerBody.messages)).not.toContain('"attributes"');
     expect(JSON.stringify(providerBody.messages)).not.toContain('"note":');
 
-    const liveHistory = loop().history();
+    const liveHistory = loop().messages();
     const liveToolEntries = liveHistory.filter((message) => message.role === 'tool');
     expect(liveToolEntries).toHaveLength(2);
     for (const entry of liveToolEntries) {
       if (entry.role !== 'tool') continue;
-      expect(entry.note).toBe(FILE_MUTATION_NOTE);
+      expect(entry.attributes?.note).toBe(FILE_MUTATION_NOTE);
       expect(JSON.stringify(entry.content)).not.toContain(FILE_MUTATION_NOTE);
-      expect(entry.durationMs).toBe(wireResults.get(entry.toolCallId)?.durationMs);
+      expect(entry.attributes?.durationMs).toBe(wireResults.get(entry.toolCallId)?.durationMs);
     }
 
     await reopen();
-    expect(loop().history()).toEqual(liveHistory);
+    expect(loop().messages().map((entry) => contextFromHistoryEntry(entry))).toEqual(
+      liveHistory.map((entry) => contextFromHistoryEntry(entry)),
+    );
   } finally {
     subscription.dispose();
   }

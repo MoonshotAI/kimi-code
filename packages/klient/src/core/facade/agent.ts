@@ -1,3 +1,4 @@
+import { toLegacyContextMessage } from '@moonshot-ai/agent-core-v2';
 import type { IAgentCommandService } from '@moonshot-ai/agent-core-v2/agent/command/agentCommand';
 import type { IAgentMcpService } from '@moonshot-ai/agent-core-v2/features/mcp/agent/mcp';
 import type { IAgentEnvironmentBindingService } from '@moonshot-ai/agent-core-v2/agent/environmentBinding/environmentBinding';
@@ -10,16 +11,10 @@ import type { IAgentShellCommandService } from '@moonshot-ai/agent-core-v2/agent
 import type { IAgentSkillService } from '@moonshot-ai/agent-core-v2/features/skill/skillService';
 import type { IAgentTaskService } from '@moonshot-ai/agent-core-v2/features/task/agent/task';
 import type { ISessionUsageService } from '@moonshot-ai/agent-core-v2/features/usage/session/sessionUsage';
-import {
-  fromCoreMessage,
-  type ContentPart,
-} from '@moonshot-ai/agent-core-v2/human/message';
-import {
-  fromLlmMessage,
-  type Message as LegacyMessage,
-} from '@moonshot-ai/agent-core-v2/wire/message';
+import type { ContentPart } from '@moonshot-ai/agent-core-v2/human/message';
+import type { Message as CoreMessage } from '@moonshot-ai/core/llm/message';
+import type { Message as LegacyMessage } from '@moonshot-ai/agent-core-v2/wire/message';
 import type {
-  ContextMessage as CoreContextMessage,
   ContextMessageTiming,
   PromptOrigin,
 } from '@moonshot-ai/agent-core-v2/agent/contextMemory/types';
@@ -72,14 +67,6 @@ export type EnvironmentBinding = IAgentEnvironmentBindingService['current'];
 export type PlanData = Awaited<ReturnType<IAgentPlanService['status']>>;
 export type AgentTaskInfo = Awaited<ReturnType<IAgentTaskService['list']>>[number];
 export type McpServerEntry = ReturnType<IAgentMcpService['list']>[number];
-
-function withoutUndefined<T extends object>(value: T): T {
-  const output = { ...value };
-  for (const key of Object.keys(output) as (keyof T)[]) {
-    if (output[key] === undefined) delete output[key];
-  }
-  return output;
-}
 
 export interface AgentFacade {
   prompt(input: {
@@ -164,22 +151,7 @@ export function createAgentFacade(call: ScopedCaller, scope: ScopeRef): AgentFac
         call(scope, 'agentContextMemoryService', 'get', []),
         call(scope, 'agentTokenCountingService', 'statusSize', []),
       ]);
-      const legacyHistory = (history as readonly CoreContextMessage[]).map((message) =>
-        withoutUndefined({
-          ...fromLlmMessage(fromCoreMessage(message)),
-          id: message.id,
-          providerMessageId: message.providerMessageId,
-          name: message.name,
-          origin: message.origin,
-          isError: message.isError,
-          partial: message.partial,
-          toolCallDisplays: message.toolCallDisplays,
-          note: message.note,
-          usage: message.usage,
-          llmTiming: message.llmTiming,
-          durationMs: message.durationMs,
-        }),
-      );
+      const legacyHistory = (history as readonly CoreMessage[]).map(toLegacyContextMessage);
       return { history: legacyHistory, tokenCount: tokenCount as AgentContextData['tokenCount'] };
     },
     listCommands: () =>

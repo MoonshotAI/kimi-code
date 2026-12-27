@@ -13,7 +13,7 @@ import type {
   ToolCallLocation,
 } from '@agentclientprotocol/sdk';
 import { RequestError } from '@agentclientprotocol/sdk';
-import { HookResult, McpServerStatusChanged, onLoopEvent, promptDisplayTextFromContentParts, type ContextMessage, type IEventBus, type ISessionMediaStore, type PermissionMode, type SentPrompt, type TodoItem } from '@moonshot-ai/agent-core-v2';
+import { contextMessageFromLegacy, HookResult, McpServerStatusChanged, onLoopEvent, promptDisplayTextFromContentParts, type ContextMessage, type LegacyContextMessage, type IEventBus, type ISessionMediaStore, type PermissionMode, type SentPrompt, type TodoItem } from '@moonshot-ai/agent-core-v2';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { toCoreMessage } from '@moonshot-ai/agent-core-v2/human/message';
 import { toLlmMessage } from '@moonshot-ai/agent-core-v2/wire/message';
@@ -574,20 +574,7 @@ export class AcpSession {
     let messages: readonly ContextMessage[];
     let history: readonly ContextMessage[];
     try {
-      history = (await this.agent.getContext()).history.map((message) => ({
-        ...toCoreMessage(toLlmMessage(message)),
-        id: message.id,
-        providerMessageId: message.providerMessageId,
-        name: message.name,
-        origin: message.origin,
-        isError: message.isError,
-        partial: message.partial,
-        toolCallDisplays: message.toolCallDisplays,
-        note: message.note,
-        usage: message.usage,
-        llmTiming: message.llmTiming,
-        durationMs: message.durationMs,
-      }));
+      history = (await this.agent.getContext()).history.map((message) => contextMessageFromLegacy(message as LegacyContextMessage));
       messages = await this.withCompactedMessages(history);
     } catch (error) {
       log.warn('acp: replayHistory could not read context memory', {

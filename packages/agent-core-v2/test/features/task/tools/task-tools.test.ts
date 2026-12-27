@@ -1,3 +1,4 @@
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { PassThrough, Readable, type Writable } from 'node:stream';
 
 import { createControlledPromise } from '@antfu/utils';
@@ -74,8 +75,11 @@ function outputString(result: { readonly output: string | readonly unknown[] }):
 }
 
 function taskNotifications(ctx: ReturnType<typeof createTestAgent>, taskId: string) {
-  return ctx.context.history().filter((message) =>
-    message.origin?.kind === 'task' && message.origin.taskId === taskId,
+  return ctx.context.messages().filter((message) =>
+    {
+                                         const origin = message.attributes?.origin;
+                                         return origin?.kind === 'task' && (origin as Extract<PromptOrigin, { kind: 'task' }>).taskId === taskId;
+                                       },
   );
 }
 
@@ -1452,14 +1456,17 @@ describe('TaskOutputTool (harness)', () => {
       await steered;
       await waitForTerminal(tasks, taskId);
       await vi.waitFor(() => {
-        const notifications = ctx.context.history().filter((message) =>
-          message.origin?.kind === 'task' && message.origin.taskId === taskId,
+        const notifications = ctx.context.messages().filter((message) =>
+          {
+                                                              const origin = message.attributes?.origin;
+                                                              return origin?.kind === 'task' && (origin as Extract<PromptOrigin, { kind: 'task' }>).taskId === taskId;
+                                                            },
         );
         expect(notifications).toHaveLength(1);
       });
       await ctx.get(IAgentLoopService).settled();
 
-      const history = ctx.context.history();
+      const history = ctx.context.messages();
       expect(taskNotifications(ctx, taskId)).toHaveLength(1);
       expect(await tasks.readOutput(taskId)).toBe('BACKGROUND-RESULT');
       expect(history.filter((message) => message.content.some((part) =>

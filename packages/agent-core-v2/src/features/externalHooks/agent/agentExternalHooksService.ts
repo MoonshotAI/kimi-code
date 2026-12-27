@@ -694,13 +694,13 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     }
     const fullCompaction = this.instantiation.invokeFunction((accessor) => accessor.get(IAgentFullCompactionService));
     if (fullCompaction.busy) {
-      this.deferredStop = { facts, stopHookContinuation, responseText: lastAssistantText(this.loop.history()) };
+      this.deferredStop = { facts, stopHookContinuation, responseText: lastAssistantText(this.loop.messages()) };
       void fullCompaction.settled().then(() => this.flushDeferredStop());
       return;
     }
     if (this.loop.snapshot().hasPendingRequests) return;
     this.deferredStop = undefined;
-    this.enqueueStop(facts, stopHookContinuation, lastAssistantText(this.loop.history()));
+    this.enqueueStop(facts, stopHookContinuation, lastAssistantText(this.loop.messages()));
   }
 
   private flushDeferredStop(): void {

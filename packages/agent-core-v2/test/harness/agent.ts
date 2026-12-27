@@ -20,7 +20,7 @@ import { type AgentModelInstanceOf } from '#/agent/agentContext/agentSpace';
 import { IAgentBlobService } from '#/agent/blob/agentBlobService';
 import { AgentBlobServiceImpl } from '#/agent/blob/agentBlobServiceImpl';
 import { type AgentCommandInfo, IAgentCommandService } from '#/agent/command/agentCommand';
-import type { AgentContextData, ContextMessage } from '#/agent/contextMemory/types';
+import type { AgentContextData, ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { AgentReminderService, IAgentReminderService } from '#/features/reminder/reminderService';
 import type { ReminderFold, ReminderRegistration, StateReminderCompute } from '#/features/reminder/types';
@@ -275,7 +275,7 @@ import {
 } from './resume-twin';
 import { projectMessages } from '@moonshot-ai/core/llm/protocol/rules/structure';
 import { shouldRenderWallTime } from '#/agent/contextMemory/toolResultRender';
-import { projectionInputFromContext } from '#/wire/v1x/messageCodec';
+import { contextFromHistoryEntry, projectionInputFromContext } from '#/wire/v1x/messageCodec';
 import {
     DEFAULT_TEST_SYSTEM_PROMPT,
     type EventSnapshot,
@@ -1950,7 +1950,7 @@ export class AgentTestContext {
     const permission = this.get(IAgentPermissionGate);
     const swarm = this.get(IAgentSwarmService);
 
-    context.history();
+    context.messages();
     void swarm.isActive;
     tokenCounting.get();
     usage.status();
@@ -2053,13 +2053,14 @@ export class AgentTestContext {
     const context = this.get(IAgentLoopService);
     const tokenCounting = this.tokenCounting;
     return {
-      history: context.history(),
+      history: context.messages().map((entry) => contextFromHistoryEntry(entry)),
       tokenCount: tokenCounting.get().size,
     };
   }
 
   project(messages?: readonly ContextMessage[]) {
-    return projectMessages(projectionInputFromContext(messages ?? this.get(IAgentLoopService).history()), {
+    const source = messages ?? this.get(IAgentLoopService).messages().map((entry) => contextFromHistoryEntry(entry));
+    return projectMessages(projectionInputFromContext(source), {
       renderWallTime: shouldRenderWallTime,
     });
   }
@@ -2125,7 +2126,7 @@ export class AgentTestContext {
   clearContext(): void {
     const loop = this.get(IAgentLoopService);
     drainPrompts(loop);
-    if (loop.history().length === 0) return;
+    if (loop.messages().length === 0) return;
     const accepted = loop.replaceHistory([], 'clear', () => {
       void this.dispatcher.dispatch(
         new AgentStatusUpdated({ agentId: this.agentContext.agentId, contextTokens: 0 }),
@@ -2345,7 +2346,7 @@ export class AgentTestContext {
 
   compactHistory(): Array<{ readonly role: string; readonly text: string }> {
     const context = this.get(IAgentLoopService);
-    return context.history().map((message) => ({
+    return context.messages().map((message) => ({
       role: message.role,
       text: message.content.map((part) => (part.type === 'text' ? part.text : '')).join(''),
     }));
@@ -2791,7 +2792,7 @@ export class AgentTestContext {
       listCommands: () => this.get(IAgentCommandService).list(),
       runCommand: (payload) => this.get(IAgentCommandService).run(payload.name, payload.args),
       getContext: () => ({
-        history: this.get(IAgentLoopService).history(),
+        history: this.get(IAgentLoopService).messages().map((entry) => contextFromHistoryEntry(entry)),
         tokenCount: this.tokenCounting.statusSize(),
       }),
       getTools: () => this.toolsData(),
@@ -2876,7 +2877,7 @@ export class AgentTestContext {
     const profile = this.get(IAgentLoopService);
     void this.usage.record(profile.data().modelAlias ?? 'mock-model', usageForTotal(tokenTotal), {
       type: 'turn',
-      turnId: context.history().length,
+      turnId: context.messages().length,
     });
   }
 }
@@ -3054,7 +3055,7 @@ function pendingTaskNotificationKeys(records: readonly WireRecord[]): readonly s
       continue;
     }
     for (const message of contextMessagesFromRecord(record)) {
-      const origin = message.origin;
+      const origin = message.attributes?.origin as PromptOrigin | undefined;
       if (isTaskOriginLike(origin)) {
         delivered.add(`${origin.taskId}\0${origin.status}\0${origin.notificationId}`);
       }

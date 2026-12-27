@@ -1,3 +1,4 @@
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { PassThrough, Readable } from 'node:stream';
 import type { Writable } from 'node:stream';
 import { join } from 'pathe';
@@ -144,8 +145,11 @@ function startControlled(ctx: TestAgentContext, options: ControlledTaskOptions =
 }
 
 function taskNotifications(ctx: TestAgentContext, taskId?: string) {
-  return ctx.context.history().filter((message) =>
-    message.origin?.kind === 'task' && (taskId === undefined || message.origin.taskId === taskId)
+  return ctx.context.messages().filter((message) =>
+    {
+                                         const origin = message.attributes?.origin;
+                                         return origin?.kind === 'task' && (taskId === undefined || (origin as Extract<PromptOrigin, { kind: 'task' }>).taskId === taskId);
+                                       }
   );
 }
 

@@ -114,7 +114,7 @@ function createHarness(options: HarnessOptions = {}) {
       requests.push({ maxOutputSize });
       return maxOutputSize;
     },
-    history: () => contextSnapshot,
+    messages: () => contextSnapshot,
     rawHistory: () => contextSnapshot,
     snapshot: () => ({
       state: 'idle',

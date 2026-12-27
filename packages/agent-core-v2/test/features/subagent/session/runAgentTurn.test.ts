@@ -346,7 +346,7 @@ function handleWith(
           suppressions.push([...taskIds]);
         },
         get: () => messages,
-        history: () => messages,
+        messages: () => messages,
       },
     ],
     [IAgentTaskService, taskStub.service],

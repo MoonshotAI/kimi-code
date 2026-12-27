@@ -147,8 +147,11 @@ async function runReminderStep(agent: Agent): Promise<void> {
 }
 
 function reminders(agent: Agent): string[] {
-  return agent.accessor.get(IAgentLoopService).history()
-    .filter((message) => message.origin?.kind === 'injection' && message.origin.variant === HOST_BROWSER_REMINDER_VARIANT)
+  return agent.accessor.get(IAgentLoopService).messages()
+    .filter((message) => {
+      const origin = message.attributes?.origin as PromptOrigin | undefined;
+      return origin?.kind === 'injection' && origin.variant === HOST_BROWSER_REMINDER_VARIANT;
+    })
     .map((message) => JSON.stringify(message.content));
 }
 
@@ -278,7 +281,7 @@ it('reminds agents about the built-in browser and follows the agent control swit
       const disclosure = selection.enabled();
       const tools = selection.requestTools(base, disclosure);
       const deferred = base.filter((entry) => entry.deferred === true);
-      const messages = selection.shapeHistory(loop.history(), disclosure, tools, deferred);
+      const messages = selection.shapeHistory(loop.messages(), disclosure, tools, deferred);
       const announcements = messages
         .map((message) => JSON.stringify(message.content))
         .filter((text) => text.includes('<tools_added>') || text.includes('<tools_removed>'))

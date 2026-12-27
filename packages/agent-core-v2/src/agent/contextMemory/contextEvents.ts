@@ -123,17 +123,3 @@ export interface ContextUndo {
   readonly agentId: string;
   readonly count: number;
 }
-
-export interface ContextSplicedPayload {
-  readonly agentId: string;
-  start: number;
-  deleteCount: number;
-  messages: readonly ContextMessage[];
-  tokens?: number;
-}
-
-export class ContextSpliced extends AgentEvent2<ContextSplicedPayload> {
-  static override readonly type = 'context.spliced';
-  static override readonly observable = true;
-}
-export interface ContextSpliced extends ContextSplicedPayload {}

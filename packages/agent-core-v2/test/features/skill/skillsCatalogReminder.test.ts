@@ -1,3 +1,4 @@
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
@@ -221,8 +222,11 @@ describe('skills_catalog reminder', () => {
     await openWithListing();
     const childLoop = await runSubagentReminderTurn(ctx!, model(), 'agent-child', 'coder');
     expect(
-      childLoop.history().filter(
-        (message) => message.origin?.kind === 'injection' && message.origin.variant === 'skills_catalog',
+      childLoop.messages().filter(
+        (message) => {
+          const origin = message.attributes?.origin;
+          return origin?.kind === 'injection' && (origin as Extract<PromptOrigin, { kind: 'injection' }>).variant === 'skills_catalog';
+        },
       ),
     ).toHaveLength(1);
   });

@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import type { ContextMessage } from '#/agent/contextMemory/types';
+import type { Message } from '@moonshot-ai/core/llm/message';
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { type TodoItem } from '#/features/todo/todoItem';
 import { todoListWriteStatsBefore } from '#/features/todo/todoListReminder';
 
-function assistantMessage(): ContextMessage {
+function assistantMessage(): Message {
   return {
     role: 'assistant',
     content: [{ type: 'text', text: 'working' }],
@@ -12,11 +13,11 @@ function assistantMessage(): ContextMessage {
   };
 }
 
-function assistantSteps(count: number): ContextMessage[] {
+function assistantSteps(count: number): Message[] {
   return Array.from({ length: count }, () => assistantMessage());
 }
 
-function todoListWrite(todos: readonly TodoItem[], id = 'call_todo_write'): ContextMessage {
+function todoListWrite(todos: readonly TodoItem[], id = 'call_todo_write'): Message {
   return {
     role: 'assistant',
     content: [],
@@ -31,11 +32,11 @@ function todoListWrite(todos: readonly TodoItem[], id = 'call_todo_write'): Cont
   };
 }
 
-function priorTodoReminder(): ContextMessage {
+function priorTodoReminder(): Message {
   return {
     role: 'user',
     content: [{ type: 'text', text: '<system-reminder>\nPrior todo reminder\n</system-reminder>' }],
-    origin: { kind: 'injection', variant: 'todo_list_reminder' },
+    attributes: { origin: { kind: 'injection', variant: 'todo_list_reminder' } as PromptOrigin },
   };
 }
 

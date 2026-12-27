@@ -48,7 +48,6 @@ import {
 } from '@moonshot-ai/core/llm/message';
 import { BugIndicatingError, ErrorCodes, Error2, isError2 } from '#/errors';
 import type { HookImplementerRegistration, HookRegistration } from '@moonshot-ai/core/hook/registry';
-import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
 import { newMessageId } from '#/agent/contextMemory/messageId';
 import { type ContextMessage } from '#/agent/contextMemory/types';
 import { gateImageFormatParts } from '#/agent/media/image-compress';
@@ -122,7 +121,6 @@ import {
   type TurnResult,
 } from './loop';
 import { TurnCancel, turnKey } from './turnOps';
-import { EMPTY_LOOP_PROMPT } from '#/wire/v1x/messageCodec';
 import {
   createLoop,
   createMaxStepsHook,
@@ -236,7 +234,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       },
     });
     const space = this.scopeContext.agentContext.space;
-    if (space instanceof AgentSpaceImpl) this._register(space._setHistoryProvider(() => this.history()));
+    if (space instanceof AgentSpaceImpl) this._register(space._setHistoryProvider(() => this.messages()));
     this.observer = instantiation.createInstance(AgentLoopRequestObserver);
     this.observer.bindLoop(() => ({
       historyRevision: this.historyRevision(),
@@ -361,7 +359,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       if (event.type === 'turn.ended') this.turns.beginTurnEnded(event.turnId);
       this.publishLoopEvent(event);
       this.notifications.project(event);
-      this.turns.project(event, loop);
+      this.turns.project(event);
       this.projectTaskEvent(event);
       this.journal.append(event);
       this.prompts.project(event);
@@ -647,8 +645,8 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.profileAdapter.removeActiveTool(name);
   }
 
-  history(): readonly ContextMessage[] {
-    return this.turns.history(this.rawHistory(), this.loop.state.danglingToolCallIds);
+  messages(): readonly Message[] {
+    return pairedRequestMessages(this.rawHistory(), this.loop.state.danglingToolCallIds);
   }
 
   rawHistory(): readonly Message[] {
@@ -676,16 +674,9 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     onAccepted?: () => void,
     checkpoint?: ContextCheckpoint,
   ): boolean {
-    const previous = this.history();
     const ack = this.loop.setContext([...messages], reason, checkpoint);
     if (ack?.type !== 'context.settled') return false;
     onAccepted?.();
-    void this.dispatcher.dispatch(new ContextSpliced({
-      agentId: this.scopeContext.agentId,
-      start: 0,
-      deleteCount: previous.length,
-      messages: this.history(),
-    }));
     return true;
   }
 
@@ -804,7 +795,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   }
 
   async initializeHistory(messages: readonly Message[]): Promise<void> {
-    if (this.history().length > 0 || this.hasPendingRequests()) {
+    if (this.messages().length > 0 || this.hasPendingRequests()) {
       throw new BugIndicatingError('Loop history initialization requires an empty quiescent loop');
     }
     await this.resetLoop(messages);
@@ -853,7 +844,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       });
       this.requesterExecution.recoveries.clear();
       this.syncRequester();
-      this.turns.invalidateHistory();
       this.scheduleTaskReconciliation(seededMessages);
       await this.taskReconciliation;
     } finally {
@@ -1380,6 +1370,8 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return result === previous ? undefined : result;
   }
 }
+
+const EMPTY_LOOP_PROMPT: UserMessage = { role: 'user', content: [] };
 
 function machineUserMessage(message: ContextMessage | undefined): UserMessage {
   if (message === undefined) return EMPTY_LOOP_PROMPT;

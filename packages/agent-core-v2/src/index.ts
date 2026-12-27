@@ -664,6 +664,7 @@ export * from '#/_base/utils/promise';
 export * from '#/_base/utils/retry';
 export * from '#/_base/utils/timer';
 import '#/agent/loop/configSection';
+export { progressToolFields } from '#/agent/toolExecutor/toolFields';
 export * from '#/agent/loop/agentLoopEvent';
 export * from '#/session/requestAttribution/requestAttribution';
 export * from '#/session/requestAttribution/requestAttributionService';
@@ -763,3 +764,5 @@ export type { AgentToolContributionOptions } from '#/agent/toolRegistry/toolCont
 export * from '#/agent/userTool/userTool';
 export * from '#/agent/userTool/userToolOps';
 export * from '#/agent/userTool/userToolService';
+
+export { contextFromHistoryEntry, contextMessageFromLegacy, toLegacyContextMessage, type LegacyContextMessage } from './wire/v1x/messageCodec';

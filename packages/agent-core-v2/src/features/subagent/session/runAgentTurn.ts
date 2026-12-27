@@ -274,7 +274,7 @@ function summarizeRun(
   }
   const fallback = classifyTurnResult(initial);
   const result = last === undefined ? fallback : classifyTurnResult(last);
-  const summary = latestAssistantText(loop.history());
+  const summary = latestAssistantText(loop.messages());
   const stopReason = result.stopReason;
   if (summary.trim().length === 0) {
     throw new Error2(
