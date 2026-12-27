@@ -1,11 +1,11 @@
 import { app, clipboard, dialog, ipcMain, shell } from 'electron';
 import type { OpenDialogOptions, SaveDialogOptions, WebContents } from 'electron';
-import { existsSync, statSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, extname } from 'node:path';
 import { getMainWindow, sendToRenderer, windowForWebContents } from '../../window/window-registry';
-import { listAvailableOpenInApps, openInApp, openRemoteInApp } from '../../system/open-in';
+import { listAvailableOpenInApps, openInApp, openRemoteInApp, pathOrAliasExists } from '../../system/open-in';
 import type { RemoteOpenInRequest } from '../../../shared/open-in';
 import { getTerminalManager, initTerminalManager, type NativeTerminalCreateOptions } from '../../terminal/manager';
 import { normalizeTerminalSshTarget } from '../../../shared/terminal-activity';
@@ -250,7 +250,7 @@ export function registerSystemTerminalIpc(): void {
       }
     },
     homeDir: homedir(),
-    pathExists: (path) => existsSync(path),
+    pathExists: pathOrAliasExists,
     isDirectory: (path) => {
       try {
         return statSync(path).isDirectory();

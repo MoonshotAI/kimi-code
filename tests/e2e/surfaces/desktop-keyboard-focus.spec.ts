@@ -31,7 +31,7 @@ async function withDesktop(extra: KimiConfig, run: (desktop: Desktop) => Promise
   const home = await createTestHome('desktop-focus');
   const model = await startFakeModel();
   await writeKimiConfig(home.dataDir, mergeKimiConfig(fakeModelConfig(model), extra));
-  const driver = await startDesktop({ home, model });
+  const driver = await startDesktop({ home });
   try {
     const { app, page } = driver as unknown as { app: ElectronApplication; page: Page };
     await run({ app, page, model, driver, input: page.getByRole('combobox', { name: 'Message input' }) });
