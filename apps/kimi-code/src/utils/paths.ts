@@ -20,7 +20,7 @@ import {
   KIMI_CODE_UPDATE_ROLLOUT_LOG_FILE_NAME,
   KIMI_CODE_UPDATE_STATE_FILE_NAME,
   KIMI_CODE_UPGRADE_POLICY_FILE_NAME,
-} from '#/constant/app';
+} from '#/constant/names';
 
 export function getDataDir(): string {
   const envDir = process.env[KIMI_CODE_HOME_ENV];

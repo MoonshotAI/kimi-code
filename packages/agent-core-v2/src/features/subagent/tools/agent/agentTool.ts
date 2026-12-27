@@ -7,7 +7,7 @@ import {
 import { sliceOnCodePointBoundary } from '@moonshot-ai/core/utils/code-points';
 import { Error2, ErrorCodes, isError2 } from '#/errors';
 import { REPEAT_BREAKER_STOP_REASON } from '#/agent/toolDedupe/toolDedupe';
-import type { AgentTaskInfo } from '#/features/task/agent/types';
+import { PARTIAL_OUTPUT_NOTICE, type AgentTaskInfo } from '#/features/task/agent/task';
 import { textToolContent } from '@moonshot-ai/core/tool/tool-executor';
 import type {
   ToolExecuteContext,
@@ -68,8 +68,7 @@ import {
 } from './agent';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 
-export const PARTIAL_OUTPUT_NOTICE =
-  '[partial output] The subagent did not finish this run. Below is the text it wrote before it ended; it is incomplete and unverified.';
+export { PARTIAL_OUTPUT_NOTICE };
 
 export const NO_PARTIAL_OUTPUT =
   '[partial output] none — the subagent wrote no text in this run before it ended.';

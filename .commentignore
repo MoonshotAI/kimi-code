@@ -8,7 +8,6 @@ packages/node-sdk/src/
 
 # Kept for now.
 packages/agent-core-v2/
-apps/kimi-code/src/tui/kimi-tui.ts
 apps/vis/server/src/lib/context-projector.ts
 packages/acp-server/src/replay.ts
 packages/acp-server/src/session.ts

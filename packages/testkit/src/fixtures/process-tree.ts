@@ -8,6 +8,7 @@ import { until } from '#/fixtures/wait';
 const run = promisify(execFile);
 const LISTING_BUFFER = 64 * 1024 * 1024;
 const COMMAND_SHOWN = 300;
+const WINDOWS_QUERY_ATTEMPT_MS = 10_000;
 const POSIX_FIXED_FIELDS = 4;
 const POSIX_START_FIELDS = 5;
 const POSIX_COLUMNS = ['pid=', 'ppid=', 'pgid=', 'stat=', 'lstart=', 'args='].flatMap((column) => ['-o', column]);
@@ -185,13 +186,20 @@ function posixEntry(line: string): ProcessEntry[] {
   return [{ pid, parent, group, started: fields.slice(POSIX_FIXED_FIELDS, startEnd).join(' '), command: fields.slice(startEnd).join(' ') }];
 }
 
-async function listWindowsProcesses(timeoutMs: number): Promise<readonly ProcessEntry[]> {
+async function queryWindowsProcesses(timeoutMs: number): Promise<string> {
   const encoded = Buffer.from(WINDOWS_PROCESS_QUERY, 'utf16le').toString('base64');
-  const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
-    maxBuffer: LISTING_BUFFER,
-    timeout: timeoutMs,
-    windowsHide: true,
-  });
+  const query = async (timeout: number): Promise<string> =>
+    (await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], { maxBuffer: LISTING_BUFFER, timeout, windowsHide: true })).stdout;
+  if (timeoutMs <= WINDOWS_QUERY_ATTEMPT_MS) return query(timeoutMs);
+  try {
+    return await query(WINDOWS_QUERY_ATTEMPT_MS);
+  } catch {
+    return query(timeoutMs - WINDOWS_QUERY_ATTEMPT_MS);
+  }
+}
+
+async function listWindowsProcesses(timeoutMs: number): Promise<readonly ProcessEntry[]> {
+  const stdout = await queryWindowsProcesses(timeoutMs);
   const parsed: unknown = JSON.parse(stdout);
   const records: readonly unknown[] = Array.isArray(parsed) ? parsed : [parsed];
   return records.flatMap((record) => {

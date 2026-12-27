@@ -354,6 +354,11 @@ const eventHandlers: Record<string, EventHandler> = {
     draft.isStreaming = true;
   },
 
+  TurnContinue: (draft) => {
+    draft.isStreaming = true;
+    draft.handshakeReceived = true;
+  },
+
   CompactionBegin: (draft) => {
     draft.isCompacting = true;
 

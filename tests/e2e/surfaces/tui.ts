@@ -103,7 +103,7 @@ const RECENT_INPUTS = 12;
 const RAW_OUTPUT_TAIL = 8 * 1024;
 const MISSING_EXIT_MARKER = 'The launcher exited without reporting the CLI exit code.';
 
-const FULL_REDRAW = '\x1b[2J\x1b[H\x1b[3J';
+const FULL_REDRAW = process.platform === 'win32' ? '\x1b[2J\x1b[3J' : '\x1b[2J\x1b[H\x1b[3J';
 const FRAME_END = '\x1b[?2026l';
 const KITTY_KEYBOARD = /\x1b\[([<=>?])(\d*)(?:;(\d*))?u/g;
 const MODIFY_OTHER_KEYS = /\x1b\[>4(?:;(\d*))?m/g;
@@ -174,6 +174,7 @@ const KEYS = {
   deleteWorktree: '\x18',
   confirmDelete: 'y',
   pasteImage: '\x16',
+  pasteWindowsImage: '\x1bv',
   sessionOnly: '\x1bs',
   nextTab: '\t',
   togglePlugin: ' ',
@@ -2684,8 +2685,6 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     if (drawn === undefined) throw this.failure('resize() needs the input box or a panel on screen to tell when the CLI has redrawn.', screen);
     const clears = (): number => (this.fullscreen ? this.screenClears : this.fullRedraws);
     const before = clears();
-    const received = this.received;
-    const redrawn = (): boolean => (process.platform === 'win32' ? this.received > received : clears() > before);
     this.terminal.resize(to.columns, to.rows);
     this.pty.resize(to.columns, to.rows);
     this.cast?.resize(to.columns, to.rows);
@@ -2693,7 +2692,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     const wanted = drawn - from.columns + to.columns;
     let previous: string | undefined;
     await this.wait(`the CLI to redraw its input box or panel ${wanted} columns wide after the resize and stay put`, (current) => {
-      if (!redrawn() || drawnWidth(current) !== wanted) {
+      if (clears() <= before || drawnWidth(current) !== wanted) {
         previous = undefined;
         return undefined;
       }
@@ -2990,7 +2989,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     this.assertEmptyInput('pasteWindowsImage()', screen);
     this.write(paste(`${text} `));
     await this.wait('the question before Alt+V', current => composerText(current) === text ? true : undefined);
-    this.write('\x1bv');
+    this.write(KEYS.pasteWindowsImage);
     const held = await this.wait('a pasted Windows image in the input', current => {
       const now = composerText(current) ?? '';
       return now.startsWith(`${text} `) && IMAGE_PLACEHOLDER.test(now.slice(text.length + 1)) ? now : undefined;
@@ -3006,23 +3005,27 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       throw this.failure('pasteImage() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
     }
     this.assertEmptyInput('pasteImage()', screen);
-    if (this.clipboard === undefined) throw this.failure(`pasteImage() has no stand-in clipboard on ${process.platform}.`, screen);
+    await this.enter(await this.pasteBesideText('pasteImage()', path, text, screen), screen);
+    this.steered = [];
+  }
+
+  private async pasteBesideText(verb: string, path: string, text: string, screen: Screen): Promise<string> {
+    const clipboard = this.clipboard;
+    if (clipboard === undefined && process.platform !== 'win32') throw this.failure(`${verb} has no stand-in clipboard on ${process.platform}.`, screen);
     const file = join(this.workspace, ...path.split('/'));
-    if (!existsSync(file)) throw this.failure(`pasteImage() found no ${JSON.stringify(path)} to copy: the workspace has no such file.`, screen);
-    await writeFile(this.clipboard, process.platform === 'darwin' ? file : pathToFileURL(file).href);
+    if (!existsSync(file)) throw this.failure(`${verb} found no ${JSON.stringify(path)} to copy: the workspace has no such file.`, screen);
+    if (clipboard !== undefined) await writeFile(clipboard, process.platform === 'darwin' ? file : pathToFileURL(file).href);
     try {
       this.write(paste(`${text} `));
       await this.wait(`the input box to hold ${JSON.stringify(text)}`, (current) => (composerText(current) === text ? true : undefined));
-      this.write(KEYS.pasteImage);
-      const held = await this.wait('the input box to show the pasted image', (current) => {
+      this.write(clipboard === undefined ? KEYS.pasteWindowsImage : KEYS.pasteImage);
+      return await this.wait('the input box to show the pasted image', (current) => {
         const now = composerText(current) ?? '';
         return now.startsWith(`${text} `) && IMAGE_PLACEHOLDER.test(now.slice(text.length + 1)) ? now : undefined;
       });
-      await this.enter(held, screen);
     } finally {
-      await writeFile(this.clipboard, '');
+      if (clipboard !== undefined) await writeFile(clipboard, '');
     }
-    this.steered = [];
   }
 
   async submit(text: string): Promise<void> {
@@ -3559,13 +3562,36 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       );
     }
     await this.type(text);
+    await this.steerTyped('steer()', text, screen);
+  }
+
+  async steerImage(path: string, text: string): Promise<void> {
+    const screen = await this.read();
+    this.assertTurnRunning('steerImage()', screen);
+    this.assertEmptyInput('steerImage()', screen);
+    if (queuedMessages(screen).length > 0) throw this.failure('steerImage() needs an empty queue: Ctrl+S steers the queued messages along with this one.', screen);
+    await this.steerTyped('steerImage()', await this.pasteBesideText('steerImage()', path, text, screen), screen);
+  }
+
+  async queueImage(path: string, text: string): Promise<void> {
+    const screen = await this.read();
+    this.assertTurnRunning('queueImage()', screen);
+    this.assertEmptyInput('queueImage()', screen);
+    const held = await this.pasteBesideText('queueImage()', path, text, screen);
+    this.write(KEYS.enter);
+    const settled = await this.settle(`the message ${JSON.stringify(held)} to wait in the queue`, (current) => (queuedMessages(current).includes(held) ? true : undefined));
+    if ('over' in settled) throw this.failure(`queueImage() did not see ${JSON.stringify(held)} in the queue before the turn ended.`, settled.over);
+    this.queued.push({ text: held, since: screen });
+  }
+
+  private async steerTyped(verb: string, text: string, screen: Screen): Promise<void> {
     this.write(KEYS.steer);
     this.steered.push(text);
     const settled = await this.settle(`the message ${JSON.stringify(text)} to reach the running turn`, (current) =>
       this.sentMessage(screen, current, text) && !queuedMessages(current).includes(text) ? true : undefined,
     );
     if ('over' in settled) {
-      throw this.failure(`steer() did not see ${JSON.stringify(text)} reach the turn before it ended.`, settled.over);
+      throw this.failure(`${verb} did not see ${JSON.stringify(text)} reach the turn before it ended.`, settled.over);
     }
   }
 
@@ -5295,6 +5321,10 @@ async function standInClipboard(root: string): Promise<StandInClipboard | undefi
   await mkdir(bin, { recursive: true });
   await writeFile(file, '');
   await writeFile(join(bin, reader.command), reader.script(file), { mode: 0o755 });
+  const { spawn } = await loadNodePty();
+  await new Promise<void>((resolve) => {
+    spawn(join(bin, reader.command), ['NSPasteboard'], { cwd: root }).onExit(() => resolve());
+  });
   return { file, env: (path) => ({ ...reader.env, PATH: [bin, path].join(delimiter) }) };
 }
 

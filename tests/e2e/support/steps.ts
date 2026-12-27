@@ -109,6 +109,8 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   queueRefused: (command, notice) => `用户趁回合还在进行，打${quote(command)}按排队键；检查它没有进队列、还留在输入框里，并提示${quote(notice)}`,
   sendSkillWithGoalArmed: (name, args) => `用户趁回合还在进行，在加号菜单里选了目标模式，再手打命令用技能${quote(name)}${args === undefined ? '' : `和参数${quote(args)}`}并按回车`,
   steer: (text) => `用户趁回合还在进行，插话${quote(text)}`,
+  steerImage: (path, text) => `用户趁回合还在进行，粘贴图片${quote(path)}，插话${quote(text)}`,
+  queueImage: (path, text) => `用户趁回合还在进行，粘贴图片${quote(path)}，让${quote(text)}排队`,
   steerQueued: () => '用户把排队的那条消息改成插进当前回合（Ctrl+S）',
   expectQueued: (text) => `检查${quote(text)}在排队区里，并且只有这一条，对话里没有它`,
   background: () => '用户把正在跑的命令转到后台',

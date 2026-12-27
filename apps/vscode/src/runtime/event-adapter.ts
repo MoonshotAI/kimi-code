@@ -248,6 +248,7 @@ function mapLegacyWireEvent(
         },
       };
     case 'turn.step.interrupted':
+      if (sdkEvent.reason === 'steered') return { state };
       return {
         state,
         event: { type: 'StepInterrupted', payload: {} },
