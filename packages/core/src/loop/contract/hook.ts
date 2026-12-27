@@ -14,6 +14,7 @@ export interface TurnStartingEvent {
   readonly turnId: number;
   readonly trigger: TurnTrigger;
   readonly pending: readonly QueuedItem[];
+  prepend?(message: Message): void;
 }
 
 export interface MessageAppendingEvent {
