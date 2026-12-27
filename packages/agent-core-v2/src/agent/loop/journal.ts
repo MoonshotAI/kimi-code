@@ -14,7 +14,7 @@ import {
   stepStopReason,
   turnOutcomeReason,
   turnStartingBlockedError,
-} from '#/wire/turnOutcome';
+} from '#/agent/loop/outcome';
 import { stepFinishReason } from '#/wire/stepFinishReason';
 import { ContextAppendLoopEvent, ContextAppendMessage, ContextClear } from '#/agent/contextMemory/contextEvents';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';

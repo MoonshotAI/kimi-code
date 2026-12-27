@@ -878,11 +878,13 @@ export async function buildWireManifest(): Promise<string> {
     WIRE_PROTOCOL_VERSION: string;
   };
 
-  const { UNDO_PROTOCOL_EVENTS } = await import('#/agent/undo/legacyUndoCheckpoints');
-  for (const cls of UNDO_PROTOCOL_EVENTS) {
+  const { ContextAppendLoopEvent, ContextApplyCompaction, ContextClear, ContextUndo } = await import('#/agent/contextMemory/contextEvents');
+  const { TurnEnded, TurnPrompt, TurnSteer } = await import('#/agent/loop/turnOps');
+  const protocolEvents = [ContextAppendLoopEvent, TurnPrompt, TurnSteer, TurnEnded, ContextApplyCompaction, ContextClear, ContextUndo];
+  for (const cls of protocolEvents) {
     registerEvent2Class(cls);
   }
-  const protocolTypes = UNDO_PROTOCOL_EVENTS.map((cls) => cls.type);
+  const protocolTypes = protocolEvents.map((cls) => cls.type);
   const entries = [...EVENT2_REGISTRY.values()]
     .filter((cls) => cls.durable)
     .toSorted((a, b) => a.type.localeCompare(b.type));

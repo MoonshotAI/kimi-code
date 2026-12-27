@@ -385,7 +385,7 @@ describe('autoReview context and state', () => {
   });
 
   it('folds approval decisions with feedback, review denials, and review escalations, and clears them on ContextClear', () => {
-    const foldCtx = { silent: false, checkpoint: () => {}, clearCheckpoints: () => {}, undoToCheckpoint: () => {}, emit: () => {} };
+    const foldCtx = { silent: false, emit: () => {} };
     const onApproval = autoReviewCallDecisionsKey.replayable.folds.get(PermissionRecordApprovalResult)!;
     const onReviewed = autoReviewCallDecisionsKey.replayable.folds.get(AutoReviewCompleted)!;
     const onClear = autoReviewCallDecisionsKey.replayable.folds.get(ContextClear)!;

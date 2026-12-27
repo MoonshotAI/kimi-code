@@ -199,175 +199,141 @@ export function reduceAttribution(
   }
 
   const event = frame.event;
-  switch (event.type) {
-    case 'turn.started':
-    case 'turn.resumed': {
-      const turn = openTurnOf(state, agentId, event.turnId);
-      turn.trigger = event.trigger;
-      turn.promptOnly = event.type === 'turn.started' && event.promptOnly === true;
-      turn.startBlocked = false;
-      return;
+  if (event.type === 'turn.started' || event.type === 'turn.resumed') {
+    const turn = openTurnOf(state, agentId, event.turnId);
+    turn.trigger = event.trigger;
+    turn.promptOnly = event.type === 'turn.started' && event.promptOnly === true;
+    turn.startBlocked = false;
+    return;
+  } else if (event.type === 'step.started') {
+    const meta = agentMeta(state, agentId);
+    if (meta.activeTurn?.turnId !== event.turnId) {
+      applyTurnPromptFacts(state, agentId, event.turnId, { kind: 'user' }, undefined, silent, options.parentAgentId);
     }
-    case 'step.started': {
-      const meta = agentMeta(state, agentId);
-      if (meta.activeTurn?.turnId !== event.turnId) {
-        applyTurnPromptFacts(state, agentId, event.turnId, { kind: 'user' }, undefined, silent, options.parentAgentId);
-      }
+    const turn = state.openTurns.get(agentId);
+    if (turn !== undefined && turn.turnId === event.turnId) {
+      turn.projectionRequestId = undefined;
+      turn.maxStepWithLlmEnded = undefined;
+    }
+    return;
+  } else if (event.type === 'message.appended') {
+    if (event.source === 'normal' || event.source === 'notify') {
+      const msg = event.message as UserMessage | undefined;
+      if (msg === undefined) return;
+      const { origin, promptId } = promptFactsOf(msg);
       const turn = state.openTurns.get(agentId);
       if (turn !== undefined && turn.turnId === event.turnId) {
-        turn.projectionRequestId = undefined;
-        turn.maxStepWithLlmEnded = undefined;
+        applyTurnPromptFacts(state, agentId, event.turnId, origin ?? { kind: 'user' }, promptId, silent, options.parentAgentId);
       }
       return;
     }
-    case 'message.appended': {
-      if (event.source === 'normal' || event.source === 'notify') {
-        const msg = event.message as UserMessage | undefined;
-        if (msg === undefined) return;
-        const { origin, promptId } = promptFactsOf(msg);
-        const turn = state.openTurns.get(agentId);
-        if (turn !== undefined && turn.turnId === event.turnId) {
-          applyTurnPromptFacts(state, agentId, event.turnId, origin ?? { kind: 'user' }, promptId, silent, options.parentAgentId);
-        }
-        return;
-      }
-      if (event.source === 'llm') {
-        const turn = state.openTurns.get(agentId);
-        if (turn === undefined || turn.turnId !== event.turnId) return;
-        const observed = event.step === undefined ? undefined : turn.steps.get(event.step);
-        if (observed?.llmOutcomeType === 'failed') return;
-        const model = (event.message as AssistantMessage | undefined)?.attributes?.model;
-        if (model !== undefined) {
-          turn.replyCandidate = {
-            requestId: turn.projectionRequestId,
-            model: { provider: model.provider, model: model.model },
-          };
-        }
-      }
-      return;
-    }
-    case 'llm.requested': {
-      const turn = state.openTurns.get(agentId);
-      if (turn !== undefined && turn.turnId === event.turnId) {
-        const step = turn.steps.get(event.step);
-        if (step !== undefined) step.streamRequestId = undefined;
-        turn.projectionRequestId = undefined;
-        patchAgent(state, agentId, { activeRequestId: undefined });
-      }
-      return;
-    }
-    case 'llm.delta.request_id': {
+    if (event.source === 'llm') {
       const turn = state.openTurns.get(agentId);
       if (turn === undefined || turn.turnId !== event.turnId) return;
-      const valid = normalizeRequestId(event.requestId);
-      turn.projectionRequestId = event.requestId;
+      const observed = event.step === undefined ? undefined : turn.steps.get(event.step);
+      if (observed?.llmOutcomeType === 'failed') return;
+      const model = (event.message as AssistantMessage | undefined)?.attributes?.model;
+      if (model !== undefined) {
+        turn.replyCandidate = {
+          requestId: turn.projectionRequestId,
+          model: { provider: model.provider, model: model.model },
+        };
+      }
+    }
+    return;
+  } else if (event.type === 'llm.requested') {
+    const turn = state.openTurns.get(agentId);
+    if (turn !== undefined && turn.turnId === event.turnId) {
       const step = turn.steps.get(event.step);
-      if (step !== undefined) {
-        step.streamRequestId = valid;
-        step.request.requestId = valid;
-      }
-      const meta = agentMeta(state, agentId);
-      patchAgent(state, agentId, { activeRequestId: valid, lastRequestId: valid ?? meta.lastRequestId });
-      return;
+      if (step !== undefined) step.streamRequestId = undefined;
+      turn.projectionRequestId = undefined;
+      patchAgent(state, agentId, { activeRequestId: undefined });
     }
-    case 'llm.ended': {
-      const turn = openTurnOf(state, agentId, event.turnId);
-      const outcome = event.outcome;
-      const observed = turn.steps.get(event.step);
-      if (observed !== undefined) observed.llmOutcomeType = outcome.type;
-      const errorRequestId = outcome.type === 'failed' ? apiRequestId(outcome.error) : undefined;
-      turn.projectionRequestId = outcome.requestId ?? errorRequestId ?? turn.projectionRequestId;
-      const settledRequestId = outcome.type === 'done'
-        ? normalizeRequestId(outcome.requestId)
-        : outcome.type === 'failed'
-          ? normalizeRequestId(outcome.requestId ?? errorRequestId ?? observed?.streamRequestId)
-          : undefined;
-      if (observed !== undefined) observed.request.requestId = settledRequestId;
-      const outcomeRequestId = normalizeRequestId(outcome.requestId);
-      turn.maxStepWithLlmEnded = {
-        step: event.step,
-        ...(outcomeRequestId === undefined ? {} : { requestId: outcomeRequestId }),
-      };
-      const meta = agentMeta(state, agentId);
-      patchAgent(state, agentId, {
-        activeRequestId: outcome.type === 'done' ? settledRequestId : undefined,
-        lastRequestId: settledRequestId ?? meta.lastRequestId,
-      });
-      return;
+    return;
+  } else if (event.type === 'llm.delta.request_id') {
+    const turn = state.openTurns.get(agentId);
+    if (turn === undefined || turn.turnId !== event.turnId) return;
+    const valid = normalizeRequestId(event.requestId);
+    turn.projectionRequestId = event.requestId;
+    const step = turn.steps.get(event.step);
+    if (step !== undefined) {
+      step.streamRequestId = valid;
+      step.request.requestId = valid;
     }
-    case 'step.ended': {
-      const open = state.openTurns.get(agentId);
-      if (
-        open !== undefined &&
-        open.turnId === event.turnId &&
-        open.maxStepWithLlmEnded !== undefined &&
-        open.maxStepWithLlmEnded.step < event.step
-      ) {
-        open.maxStepWithLlmEnded = undefined;
-      }
-      const meta = agentMeta(state, agentId);
-      const active = meta.activeTurn;
-      if (active === undefined || active.turnId !== event.turnId || active.stepReason === 'tool_results') return;
-      const outcome = event.outcome;
-      if (outcome.type !== 'continue' && outcome.type !== 'done') return;
-      const reason = outcome.cause?.reason;
-      if (reason === 'retry' || reason === 'crashed' || reason === 'steered') return;
-      patchAgent(state, agentId, { activeTurn: { ...active, stepReason: 'tool_results' } });
-      return;
-    }
-    case 'turn.ended': {
-      const existing = state.openTurns.get(agentId);
-      const turn = existing !== undefined && existing.turnId === event.turnId ? existing : undefined;
-      const aborted = event.outcome.type === 'aborted';
-      const startBlocked = event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting';
-      if (turn !== undefined && startBlocked) turn.startBlocked = true;
-      const summary = summarizeTurn(turn, aborted, turn?.promptOnly === true, startBlocked);
-      const byTurn = settledByTurn(state, agentId);
-      if (!byTurn.has(event.turnId)) {
-        byTurn.set(event.turnId, {
-          ...(turn === undefined ? {} : { turn }),
-          ...(summary.requestId === undefined ? {} : { requestId: summary.requestId }),
-          ...(summary.replyModel === undefined ? {} : { replyModel: summary.replyModel }),
-        });
-      }
-      if (existing === turn) state.openTurns.delete(agentId);
-      const meta = agentMeta(state, agentId);
-      const errorRequestId = event.outcome.type === 'failed' || event.outcome.type === 'blocked'
-        ? normalizeRequestId(apiRequestId(event.outcome.type === 'failed' ? event.outcome.error : event.outcome.cause))
+    const meta = agentMeta(state, agentId);
+    patchAgent(state, agentId, { activeRequestId: valid, lastRequestId: valid ?? meta.lastRequestId });
+    return;
+  } else if (event.type === 'llm.ended') {
+    const turn = openTurnOf(state, agentId, event.turnId);
+    const outcome = event.outcome;
+    const observed = turn.steps.get(event.step);
+    if (observed !== undefined) observed.llmOutcomeType = outcome.type;
+    const errorRequestId = outcome.type === 'failed' ? apiRequestId(outcome.error) : undefined;
+    turn.projectionRequestId = outcome.requestId ?? errorRequestId ?? turn.projectionRequestId;
+    const settledRequestId = outcome.type === 'done'
+      ? normalizeRequestId(outcome.requestId)
+      : outcome.type === 'failed'
+        ? normalizeRequestId(outcome.requestId ?? errorRequestId ?? observed?.streamRequestId)
         : undefined;
-      patchAgent(state, agentId, {
-        activeRequestId: undefined,
-        lastRequestId: summary.requestId ?? errorRequestId ?? meta.lastRequestId,
-        ...(meta.activeTurn?.turnId === event.turnId ? { activeTurn: undefined } : {}),
-      });
-      return;
+    if (observed !== undefined) observed.request.requestId = settledRequestId;
+    const outcomeRequestId = normalizeRequestId(outcome.requestId);
+    turn.maxStepWithLlmEnded = {
+      step: event.step,
+      ...(outcomeRequestId === undefined ? {} : { requestId: outcomeRequestId }),
+    };
+    const meta = agentMeta(state, agentId);
+    patchAgent(state, agentId, {
+      activeRequestId: outcome.type === 'done' ? settledRequestId : undefined,
+      lastRequestId: settledRequestId ?? meta.lastRequestId,
+    });
+    return;
+  } else if (event.type === 'step.ended') {
+    const open = state.openTurns.get(agentId);
+    if (
+      open !== undefined &&
+      open.turnId === event.turnId &&
+      open.maxStepWithLlmEnded !== undefined &&
+      open.maxStepWithLlmEnded.step < event.step
+    ) {
+      open.maxStepWithLlmEnded = undefined;
     }
-    case 'context.rejected':
-    case 'context.settled':
-    case 'hook.failed':
-    case 'llm.delta.finish':
-    case 'llm.delta.message_id':
-    case 'llm.delta.part':
-    case 'llm.delta.response_header':
-    case 'llm.delta.timing':
-    case 'llm.delta.tool_call_end':
-    case 'llm.delta.usage':
-    case 'llm.notice':
-    case 'llm.retry':
-    case 'llm.started':
-    case 'prompt.canceled':
-    case 'prompt.notified':
-    case 'prompt.reminded':
-    case 'prompt.steered':
-    case 'prompt.submitted':
-    case 'system_prompt.settled':
-    case 'tool.async_ended':
-    case 'tool.delta':
-    case 'tool.ended':
-    case 'tool.started':
-    case 'tools.settled':
-      return;
+    const meta = agentMeta(state, agentId);
+    const active = meta.activeTurn;
+    if (active === undefined || active.turnId !== event.turnId || active.stepReason === 'tool_results') return;
+    const outcome = event.outcome;
+    if (outcome.type !== 'continue' && outcome.type !== 'done') return;
+    const reason = outcome.cause?.reason;
+    if (reason === 'retry' || reason === 'crashed' || reason === 'steered') return;
+    patchAgent(state, agentId, { activeTurn: { ...active, stepReason: 'tool_results' } });
+    return;
+  } else if (event.type === 'turn.ended') {
+    const existing = state.openTurns.get(agentId);
+    const turn = existing !== undefined && existing.turnId === event.turnId ? existing : undefined;
+    const aborted = event.outcome.type === 'aborted';
+    const startBlocked = event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting';
+    if (turn !== undefined && startBlocked) turn.startBlocked = true;
+    const summary = summarizeTurn(turn, aborted, turn?.promptOnly === true, startBlocked);
+    const byTurn = settledByTurn(state, agentId);
+    if (!byTurn.has(event.turnId)) {
+      byTurn.set(event.turnId, {
+        ...(turn === undefined ? {} : { turn }),
+        ...(summary.requestId === undefined ? {} : { requestId: summary.requestId }),
+        ...(summary.replyModel === undefined ? {} : { replyModel: summary.replyModel }),
+      });
+    }
+    if (existing === turn) state.openTurns.delete(agentId);
+    const meta = agentMeta(state, agentId);
+    const errorRequestId = event.outcome.type === 'failed' || event.outcome.type === 'blocked'
+      ? normalizeRequestId(apiRequestId(event.outcome.type === 'failed' ? event.outcome.error : event.outcome.cause))
+      : undefined;
+    patchAgent(state, agentId, {
+      activeRequestId: undefined,
+      lastRequestId: summary.requestId ?? errorRequestId ?? meta.lastRequestId,
+      ...(meta.activeTurn?.turnId === event.turnId ? { activeTurn: undefined } : {}),
+    });
+    return;
   }
+  return;
 }
 
 export function noteSubagentDispatchInState(

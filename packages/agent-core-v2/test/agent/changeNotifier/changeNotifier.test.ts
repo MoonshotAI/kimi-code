@@ -37,9 +37,6 @@ function sha256(text: string): string {
 
 const contextFold: FoldContext = {
   silent: false,
-  checkpoint() {},
-  clearCheckpoints() {},
-  undoToCheckpoint() {},
   emit() {},
 };
 
