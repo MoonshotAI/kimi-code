@@ -39,7 +39,7 @@ async function open(...inputs: TestAgentInput[]): Promise<void> {
     agentId: 'main',
     isTurnEnding: () => loop().snapshot().turn?.ending === true,
     snapshot: () => loop().snapshot(),
-    turnSummary: (turnId, requestId) => session.get(ISessionRequestAttributionService).turnSummary('main', turnId, requestId),
+    turnSummary: (turnId) => session.get(ISessionRequestAttributionService).turnSummary('main', turnId),
     onEvent: (event) => shown.push({ ...event }),
   });
 }

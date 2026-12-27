@@ -24,7 +24,7 @@ import type { LlmTiming } from '@moonshot-ai/core/llm/response';
 
 import { contextFromHistoryEntry } from '#/wire/v1x/messageCodec';
 import type { TurnResult } from './loop';
-import { ToolsSettled, TurnCancel, TurnEnded, turnInterruptReason, TurnPrompt, type TurnReplyModel } from './turnOps';
+import { ToolsSettled, TurnCancel, TurnEnded, turnInterruptReason, TurnPrompt } from './turnOps';
 import type {
   LoopEmitted,
   RemindMessage,
@@ -40,7 +40,6 @@ export interface TurnEndedCommit {
   readonly result: TurnResult;
   readonly durationMs: number;
   readonly requestId: string | undefined;
-  readonly replyModel?: { readonly requestId?: string; readonly model: TurnReplyModel };
 }
 
 interface PendingTurn {
@@ -121,7 +120,7 @@ export class LoopJournal implements IDisposable {
   dispose(): void {
   }
 
-  commitTurnEnded({ event, result, durationMs, requestId, replyModel }: TurnEndedCommit): Promise<void> {
+  commitTurnEnded({ event, result, durationMs, requestId }: TurnEndedCommit): Promise<void> {
     if (!isTurnStartingBlocked(event.outcome)) this.writeTurnPrompt();
     const promptIds = this.unrecordedPromptIds(event);
     this.turn = undefined;
@@ -130,7 +129,7 @@ export class LoopJournal implements IDisposable {
       this.writeStandaloneTurnEnded(event, promptIds);
       return Promise.resolve();
     }
-    const modelSteps = this.commit?.attribution.finishModelSteps(this.agentId, event.turnId);
+    const summary = this.commit?.attribution.turnSummary(this.agentId, event.turnId);
     const dispatched = dispatcher.dispatch(new TurnEnded({
         agentId: this.agentId,
         turnId: event.turnId,
@@ -139,9 +138,9 @@ export class LoopJournal implements IDisposable {
         durationMs,
         interruptReason: result.type === 'completed' ? undefined : turnInterruptReason(result),
         stopReason: result.type === 'completed' ? result.stopReason : undefined,
-        requestId,
-        replyModel: result.type !== 'cancelled' && modelSteps !== undefined && replyModel?.requestId === requestId ? replyModel?.model : undefined,
-        modelSteps,
+        requestId: summary?.requestId ?? requestId,
+        replyModel: result.type !== 'cancelled' ? summary?.replyModel : undefined,
+        modelSteps: summary?.modelSteps,
         continuation: event.continuation,
       ...(promptIds === undefined ? {} : { promptIds }),
     }));

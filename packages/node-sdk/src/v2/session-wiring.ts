@@ -170,7 +170,7 @@ export class SessionEventWiring {
         agentId,
         isTurnEnding: () => loop?.snapshot().turn?.ending === true,
         snapshot: () => loop?.snapshot(),
-        turnSummary: (turnId, requestId) => attribution?.turnSummary(agentId, turnId, requestId),
+        turnSummary: (turnId) => attribution?.turnSummary(agentId, turnId),
         onEvent: (event) => {
           const translated = translateDomainEvent(event, sessionId, agentId);
           if (translated !== undefined) this.sink.receiveEvent(translated);

@@ -512,7 +512,7 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
         agentId: agent.id,
         isTurnEnding: () => loop?.snapshot().turn?.ending === true,
         snapshot: () => loop?.snapshot(),
-        turnSummary: (turnId, requestId) => attribution?.turnSummary(agent.id, turnId, requestId),
+        turnSummary: (turnId) => attribution?.turnSummary(agent.id, turnId),
         onEvent: (event) => {
           handler(wireClone(event));
         },

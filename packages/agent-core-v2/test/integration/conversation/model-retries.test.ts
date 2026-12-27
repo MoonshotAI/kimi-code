@@ -43,7 +43,7 @@ async function open(...inputs: TestAgentInput[]): Promise<void> {
   await session.restorePersisted();
   subscribeLegacyTurnEvents(session.get(IEventBus), {
     agentId: 'main',
-    turnSummary: (turnId, requestId) => session.get(ISessionRequestAttributionService).turnSummary('main', turnId, requestId),
+    turnSummary: (turnId) => session.get(ISessionRequestAttributionService).turnSummary('main', turnId),
     onEvent: (event) => {
       told.push(event);
       if (event.type === 'turn.step.retrying' && !waiting) setImmediate(() => vi.advanceTimersByTime(event.delayMs));
