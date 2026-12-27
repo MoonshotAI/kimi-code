@@ -15,8 +15,7 @@ import type { LoopState } from '@moonshot-ai/core/loop/index';
 import type { LoopHooks } from '@moonshot-ai/core/loop/contract/hook';
 import { createPolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
 import { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
-import type { Message, UserMessage } from '@moonshot-ai/core/llm/message';
-import { contextFromHistoryEntry } from '#/wire/v1x/messageCodec';
+import { createUserMessage, type Message, type UserMessage } from '@moonshot-ai/core/llm/message';
 import { UNKNOWN_CAPABILITY, type ModelCapability } from '#/features/providerCatalog/catalog/capability';
 
 export type TestPromptWaitMode = 'launched' | 'launched-or-completed' | 'completed' | 'settled';
@@ -366,12 +365,12 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
     republishStatus: () => {},
     addActiveTool: () => {},
     removeActiveTool: () => {},
-    history: () => messages,
+    messages: () => messages,
     rawHistory: () => messages,
     previewRequestContent: () => ({ systemPrompt: '', tools: [], messages }),
     historyRevision: () => 0,
     replaceHistory(next, _reason, onAccepted) {
-      messages.splice(0, messages.length, ...next.map((entry) => contextFromHistoryEntry(entry)));
+      messages.splice(0, messages.length, ...next);
       onAccepted?.();
       return true;
     },
@@ -387,7 +386,7 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
     steer: async () => {},
     remind(...entries: readonly Message[]): void {
       for (const entry of entries) {
-        pending.push({ kind: 'message', message: contextFromHistoryEntry(entry), remind: entry });
+        pending.push({ kind: 'message', message: entry, remind: entry });
       }
     },
     notifyClient: async (input: LoopNotifyMessage) => {
@@ -406,9 +405,15 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
         const { id } = admit(note, 'notify');
         return { id, dropped: false, drop: () => {} };
       }
+      const message = note.message === undefined
+        ? undefined
+        : createUserMessage([...note.message.content], {
+            promptId: note.message.id ?? 'n',
+            origin: note.message.origin,
+          });
       const entry: PendingEntry = {
-        kind: note.bypassMaxSteps === true ? 'handoff' : note.message !== undefined ? 'message' : 'continuation',
-        message: note.message,
+        kind: note.bypassMaxSteps === true ? 'handoff' : message !== undefined ? 'message' : 'continuation',
+        message,
         notify: { role: 'user', content: [...(note.message?.content ?? [])] },
         onConsume: note.onConsume,
       };
@@ -484,7 +489,7 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
       for (const entry of batch) {
         entry.onConsume?.();
         if (context !== undefined && entry.message !== undefined && entry.message.content.length > 0) {
-          context.replaceHistory([...context.history(), entry.message], 'fork');
+          context.replaceHistory([...context.messages(), entry.message], 'fork');
         }
       }
       return { driver: { kind: batch[0]!.kind } };

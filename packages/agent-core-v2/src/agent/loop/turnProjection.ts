@@ -16,7 +16,6 @@ import type { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { isTurnStartingBlocked, turnStartingBlockedError } from '#/wire/turnOutcome';
 import type { ActiveTurnPrompts, AgentPromptProjection, PendingTurn } from './promptProjection';
 import {
-  pairedRequestMessages,
   type Loop,
   type LoopEmitted,
   type StepStartingEvent,
@@ -31,10 +30,7 @@ import {
   toPublicUsage,
   type TokenUsage,
 } from '@moonshot-ai/core/llm/usage';
-import type { AssistantMessage, Message, UserMessage } from '@moonshot-ai/core/llm/message';
-import type { ContextMessage } from '#/agent/contextMemory/types';
-import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
-import { contextFromHistoryEntry, EMPTY_LOOP_PROMPT } from '#/wire/v1x/messageCodec';
+import type { AssistantMessage, UserMessage } from '@moonshot-ai/core/llm/message';
 import { AgentErrorEvent } from '#/features/mcp/agent/mcpEvents';
 import type { TurnEndedCommit } from './journal';
 import { turnInterruptReason, type TurnReplyModel } from './turnOps';
@@ -46,6 +42,7 @@ import type {
 } from './loop';
 
 const MAX_STEP_SIGNAL_LISTENERS = 64;
+const EMPTY_LOOP_PROMPT: UserMessage = { role: 'user', content: [] };
 
 interface CoreStepState {
   readonly number: number;
@@ -104,11 +101,6 @@ export class AgentTurnProjection {
   private readonly turnStartMessages = new Map<number, UserMessage>();
   private readonly turnTriggers = new Map<number, TurnTrigger>();
   private readonly ending = new Set<Promise<void>>();
-  private historyView: {
-    readonly source: readonly Message[];
-    readonly danglingToolCallIds: ReadonlySet<string> | undefined;
-    readonly messages: readonly ContextMessage[];
-  } | undefined;
 
   constructor(private readonly options: TurnProjectionOptions) {}
 
@@ -134,26 +126,6 @@ export class AgentTurnProjection {
     const active = this.active;
     if (active?.id !== turnId || active.controller.signal.aborted) return;
     active.controller.abort(reason);
-  }
-
-  history(source: readonly Message[], danglingToolCallIds?: ReadonlySet<string>): readonly ContextMessage[] {
-    const previous = this.historyView;
-    if (previous?.source === source && previous.danglingToolCallIds === danglingToolCallIds) return previous.messages;
-    const paired = pairedRequestMessages(source, danglingToolCallIds);
-    const messages = paired.map((entry, index) => {
-      if (previous?.source[index] === entry) return previous.messages[index]!;
-      return this.contextForHistory(entry);
-    });
-    this.historyView = { source, danglingToolCallIds, messages };
-    return messages;
-  }
-
-  private contextForHistory(entry: Message): ContextMessage {
-    return contextFromHistoryEntry(entry);
-  }
-
-  invalidateHistory(): void {
-    this.historyView = undefined;
   }
 
   snapshot(loop: Loop | undefined, queue: readonly UserMessage[], notificationCount: number, paused: boolean, hasPendingRequests: boolean): LoopSnapshot {
@@ -215,13 +187,13 @@ export class AgentTurnProjection {
     this.disarmTurnWatch();
   }
 
-  project(event: LoopEmitted, loop: Loop): void {
+  project(event: LoopEmitted): void {
     if (event.type === 'turn.started') {
       this.turnTriggers.set(event.turnId, event.trigger);
       if (event.promptOnly === true) this.promptOnlyTurnIds.add(event.turnId);
       if (event.message !== undefined) this.turnStartMessages.set(event.turnId, event.message);
     }
-    const ending = this.projectNow(event, loop);
+    const ending = this.projectNow(event);
     if (ending !== undefined) {
       this.ending.add(ending);
       const settled = (): void => {
@@ -236,7 +208,7 @@ export class AgentTurnProjection {
     }
   }
 
-  private projectNow(event: LoopEmitted, loop: Loop): Promise<void> | void {
+  private projectNow(event: LoopEmitted): Promise<void> | void {
     switch (event.type) {
       case 'turn.started': {
         if (event.promptOnly !== true || this.active !== undefined) return;
@@ -339,16 +311,6 @@ export class AgentTurnProjection {
       }
       case 'message.appended': {
         if (event.message === undefined) return;
-        const history = loop.state.messages;
-        const appended = history.at(-1);
-        if (appended !== undefined) {
-          void this.options.dispatcher.dispatch(new ContextSpliced({
-            agentId: this.options.scopeContext.agentId,
-            start: history.length - 1,
-            deleteCount: 0,
-            messages: [contextFromHistoryEntry(appended)],
-          }));
-        }
         this.options.prompts.appended(
           event,
           this.active !== undefined && this.active.id === event.turnId ? this.active.id : undefined,

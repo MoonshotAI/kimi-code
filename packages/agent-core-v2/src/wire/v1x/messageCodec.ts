@@ -4,7 +4,6 @@ import type {
   Message,
   MessageAttributes,
   ToolMessageAttributes,
-  UserMessage,
   UserMessageAttributes,
 } from '@moonshot-ai/core/llm/message';
 import { emptyUsage, toPublicUsage } from '@moonshot-ai/core/llm/usage';
@@ -60,6 +59,12 @@ export function toPersistentContextMessage(message: Message): UnknownRecord {
     if (source[key] !== undefined) output[key] = source[key];
   }
   return output;
+}
+
+export type LegacyContextMessage = LegacyContractMessage & Partial<Omit<ContextMessage, 'role' | 'content'>>;
+
+export function contextMessageFromLegacy(message: LegacyContextMessage): ContextMessage {
+  return fromPersistentContextMessage(message) as unknown as ContextMessage;
 }
 
 export function fromPersistentContextMessage(message: unknown): UnknownRecord {
@@ -167,9 +172,6 @@ export function fromPersistentWireRecord(record: WireRecord): WireRecord {
   return record;
 }
 
-
-export const EMPTY_LOOP_PROMPT: UserMessage = { role: 'user', content: [] };
-
 function compactAttributes<T extends object>(attributes: T): T | undefined {
   const entries = Object.entries(attributes).filter(([, value]) => value !== undefined);
   return entries.length === 0 ? undefined : (Object.fromEntries(entries) as T);
@@ -255,6 +257,15 @@ export function projectionInputFromContext(messages: readonly ContextMessage[]):
     if (entry.partial !== true && entry.note === undefined && entry.durationMs === undefined) return entry;
     return { ...entry, attributes: { ...entry.attributes, ...partial, ...note, ...durationMs } };
   });
+}
+
+export function toLegacyContextMessage(entry: Message): LegacyContextMessage {
+  const context = contextFromHistoryEntry(entry) as unknown as UnknownRecord;
+  const output: UnknownRecord = { ...fromLlmMessage(fromCoreMessage(entry)) };
+  for (const key of CONTEXT_MESSAGE_FIELDS) {
+    if (context[key] !== undefined) output[key] = context[key];
+  }
+  return Object.fromEntries(Object.entries(output).filter(([, value]) => value !== undefined)) as unknown as LegacyContextMessage;
 }
 
 export function contextFromHistoryEntry(

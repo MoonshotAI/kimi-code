@@ -330,7 +330,7 @@ function agentLoopServiceView(agent: IAgentScopeHandle): Record<string, unknown>
         ...input,
         content: input.content.map(toCorePart),
       }),
-    get: () => loop.history(),
+    get: () => loop.messages(),
     cancelFromUser: (turnId?: number) => {
       const snapshot = loop.snapshot();
       if (snapshot.state === 'running') {

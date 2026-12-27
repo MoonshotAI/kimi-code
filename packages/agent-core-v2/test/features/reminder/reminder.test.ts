@@ -1,10 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { appendContext, coreMessageFromContext } from '../../agent/contextMemory/stubs';
 
-import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
-import type { ContextMessage } from '#/agent/contextMemory/types';
-import { contextFromHistoryEntry } from '#/wire/v1x/messageCodec';
+import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { isCompactionSummaryMessage } from '#/agent/contextMemory/compactionHandoff';
+import { CompactionCompleted } from '#/features/compaction/compactionOps';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IEventBus } from '#/app/event/eventBus';
@@ -25,7 +24,7 @@ function compactionSummary(text: string): UserMessage {
 }
 
 function lastText(context: IAgentLoopService): string | undefined {
-  const message = context.history().at(-1);
+  const message = context.messages().at(-1);
   const part = message?.content[0];
   return part?.type === 'text' ? part.text : undefined;
 }
@@ -59,19 +58,25 @@ describe('AgentReminderService', () => {
     inserted: readonly ContextMessage[],
   ): void {
     const loop = ctx.get(IAgentLoopService);
-    const backing: Message[] = loop.history().map(coreMessageFromContext);
-    const spliced = inserted.map((message) => contextFromHistoryEntry(message));
-    backing.splice(start, deleteCount, ...spliced.map(coreMessageFromContext));
-    loop.replaceHistory(backing, spliced.some(isCompactionSummaryMessage) ? 'compaction' : 'fork');
-    ctx.get(IEventBus).publish(
-      new ContextSpliced({
-        agentId: 'main',
-        start,
-        deleteCount,
-        messages: spliced,
-      }),
-      ctx.agentContext,
-    );
+    const backing: Message[] = [...loop.messages()];
+    const spliced = inserted.map(coreMessageFromContext);
+    backing.splice(start, deleteCount, ...spliced);
+    const compacted = spliced.some(isCompactionSummaryMessage);
+    loop.replaceHistory(backing, compacted ? 'compaction' : 'fork');
+    if (compacted) {
+      ctx.get(IEventBus).publish(
+        new CompactionCompleted({
+          agentId: 'main',
+          result: {
+            summary: '',
+            compactedCount: deleteCount,
+            tokensBefore: 0,
+            tokensAfter: 0,
+          },
+        }),
+        ctx.agentContext,
+      );
+    }
   }
 
   it('registers providers and appends injection messages with the provider variant', async () => {
@@ -87,7 +92,7 @@ describe('AgentReminderService', () => {
     expect(seen).toEqual([null]);
     expect(lastText(context)).toContain('<system-reminder>');
     expect(lastText(context)).toContain('recorded reminder');
-    expect(context.history().at(-1)?.origin).toEqual({
+    expect(context.messages().at(-1)?.attributes?.origin).toEqual({
       kind: 'injection',
       variant: 'recording_test',
     });
@@ -106,7 +111,7 @@ describe('AgentReminderService', () => {
 
     await runInjectionStep();
 
-    expect(context.history().at(-1)?.origin).toEqual({
+    expect(context.messages().at(-1)?.attributes?.origin).toEqual({
       kind: 'injection',
       variant: 'date_test',
       disclosure: {
@@ -126,12 +131,12 @@ describe('AgentReminderService', () => {
 
     await runInjectionStep();
 
-    const message = context.history().at(-1);
+    const message = context.messages().at(-1);
     expect(message?.content).toEqual([
       { type: 'text', text: 'caption', meta: { kind: 'tool_lifecycle', added: ['a'], removed: ['b'] } },
       { type: 'image_url', imageUrl: { url: 'https://example.com/a.png' } },
     ]);
-    expect(message?.origin).toEqual({ kind: 'injection', variant: 'media_test' });
+    expect(message?.attributes?.origin).toEqual({ kind: 'injection', variant: 'media_test' });
   });
 
   it('skips injection when the provider returns an empty content array', async () => {
@@ -139,7 +144,7 @@ describe('AgentReminderService', () => {
 
     await runInjectionStep();
 
-    expect(context.history()).toHaveLength(0);
+    expect(context.messages()).toHaveLength(0);
   });
 
   it('defers registered providers to the next step', async () => {
@@ -150,13 +155,13 @@ describe('AgentReminderService', () => {
     });
 
     expect(calls).toBe(0);
-    expect(context.history()).toHaveLength(0);
+    expect(context.messages()).toHaveLength(0);
 
     await runInjectionStep();
 
     expect(calls).toBe(1);
-    expect(context.history()).toHaveLength(1);
-    expect(context.history()[0]?.origin).toEqual({ kind: 'injection', variant: 'target' });
+    expect(context.messages()).toHaveLength(1);
+    expect(context.messages()[0]?.attributes?.origin).toEqual({ kind: 'injection', variant: 'target' });
   });
 
   it('passes the previous injection index back to the provider', async () => {
@@ -171,7 +176,7 @@ describe('AgentReminderService', () => {
     await runInjectionStep();
 
     expect(seen).toEqual([null, 0]);
-    expect(context.history()).toHaveLength(1);
+    expect(context.messages()).toHaveLength(1);
   });
 
   it('exposes all live injection positions alongside the newest one', async () => {
@@ -206,7 +211,7 @@ describe('AgentReminderService', () => {
     await runInjectionStep();
 
     expect(seen).toEqual([null, 0, 0]);
-    expect(context.history().map((message) => message.origin?.kind)).toEqual([
+    expect(context.messages().map((message) => message.attributes?.origin?.kind)).toEqual([
       'injection',
       'user',
     ]);
@@ -226,12 +231,12 @@ describe('AgentReminderService', () => {
     });
 
     await runInjectionStep();
-    spliceContext(0, context.history().length, []);
+    spliceContext(0, context.messages().length, []);
     await runInjectionStep();
 
     expect(seenA).toEqual([null, null]);
     expect(seenB).toEqual([null, null]);
-    expect(context.history().map((message) => message.origin)).toEqual([
+    expect(context.messages().map((message) => message.attributes?.origin as PromptOrigin | undefined)).toEqual([
       { kind: 'injection', variant: 'recording_a' },
       { kind: 'injection', variant: 'recording_b' },
     ]);
@@ -255,7 +260,7 @@ describe('AgentReminderService', () => {
     await runInjectionStep();
 
     expect(seen).toEqual([null, null]);
-    expect(context.history().map((message) => message.origin)).toEqual([
+    expect(context.messages().map((message) => message.attributes?.origin as PromptOrigin | undefined)).toEqual([
       { kind: 'compaction_summary' },
       { kind: 'injection', variant: 'recording_test' },
     ]);
@@ -284,7 +289,7 @@ describe('AgentReminderService', () => {
 
     expect(seenA).toEqual([null, 1]);
     expect(seenB).toEqual([null, 2]);
-    expect(context.history().map((message) => message.origin)).toEqual([
+    expect(context.messages().map((message) => message.attributes?.origin as PromptOrigin | undefined)).toEqual([
       { kind: 'compaction_summary' },
       { kind: 'injection', variant: 'recording_a' },
       { kind: 'injection', variant: 'recording_b' },
@@ -304,7 +309,7 @@ describe('AgentReminderService', () => {
     await runInjectionStep();
 
     expect(seen).toEqual([true, false, true]);
-    expect(context.history().map((message) => message.origin)).toEqual([
+    expect(context.messages().map((message) => message.attributes?.origin as PromptOrigin | undefined)).toEqual([
       { kind: 'compaction_summary' },
       { kind: 'injection', variant: 'per_turn_test' },
     ]);
@@ -322,13 +327,15 @@ describe('AgentReminderService', () => {
       return lastInjectedAt === null ? 'dropped reminder' : undefined;
     });
 
-    const hasVariant = (message: ContextMessage, variant: string): boolean =>
-      message.origin?.kind === 'injection' && message.origin.variant === variant;
+    const hasVariant = (message: ContextMessage, variant: string): boolean => {
+      const origin = message.attributes?.origin;
+      return origin?.kind === 'injection' && (origin as Extract<PromptOrigin, { kind: 'injection' }>).variant === variant;
+    };
 
     await runInjectionStep();
-    const keptMessage = context.history().find((message) => hasVariant(message, 'kept_variant'));
+    const keptMessage = context.messages().find((message) => hasVariant(message, 'kept_variant'));
     expect(keptMessage).toBeDefined();
-    spliceContext(0, context.history().length, [
+    spliceContext(0, context.messages().length, [
       compactionSummary('Compacted summary.'),
       keptMessage!,
     ]);
@@ -336,13 +343,13 @@ describe('AgentReminderService', () => {
 
     expect(seenKept).toEqual([null, 1]);
     expect(seenDropped).toEqual([null, null]);
-    expect(context.history().map((message) => message.origin)).toEqual([
+    expect(context.messages().map((message) => message.attributes?.origin as PromptOrigin | undefined)).toEqual([
       { kind: 'compaction_summary' },
       { kind: 'injection', variant: 'kept_variant' },
       { kind: 'injection', variant: 'dropped_variant' },
     ]);
-    expect(context.history().filter((message) => hasVariant(message, 'kept_variant'))).toHaveLength(1);
-    expect(context.history().filter((message) => hasVariant(message, 'dropped_variant'))).toHaveLength(1);
+    expect(context.messages().filter((message) => hasVariant(message, 'kept_variant'))).toHaveLength(1);
+    expect(context.messages().filter((message) => hasVariant(message, 'dropped_variant'))).toHaveLength(1);
   });
 
   it('does not re-arm the new-turn flag for non-compaction splices', async () => {
@@ -376,7 +383,7 @@ describe('AgentReminderService', () => {
     await runInjectionStep(true);
 
     expect(seen).toEqual([true]);
-    expect(context.history().map((message) => message.origin)).toEqual([
+    expect(context.messages().map((message) => message.attributes?.origin as PromptOrigin | undefined)).toEqual([
       { kind: 'compaction_summary' },
       { kind: 'injection', variant: 'per_turn_test' },
     ]);
@@ -393,13 +400,13 @@ describe('AgentReminderService', () => {
 
     await runInjectionStep();
 
-    const message = context.history().at(-1);
+    const message = context.messages().at(-1);
     expect(message?.role).toBe('system');
     if (message?.role !== 'system') throw new Error('expected system message');
     expect(message.tools).toEqual([
       { name: 'TestTool', description: 'test tool', parameters: { type: 'object' } },
     ]);
-    expect(message?.origin).toEqual({ kind: 'injection', variant: 'schema_test' });
+    expect(message?.attributes?.origin).toEqual({ kind: 'injection', variant: 'schema_test' });
   });
 
   it('stamps the disclosure on tagged raw messages returned through the result wrapper', async () => {
@@ -410,7 +417,7 @@ describe('AgentReminderService', () => {
 
     await runInjectionStep();
 
-    expect(context.history().at(-1)?.origin).toEqual({
+    expect(context.messages().at(-1)?.attributes?.origin).toEqual({
       kind: 'injection',
       variant: 'schema_test',
       disclosure: { kind: 'test_receipt', id: 'r1' },
@@ -422,7 +429,7 @@ describe('AgentReminderService', () => {
 
     await runInjectionStep();
 
-    expect(context.history()).toHaveLength(0);
+    expect(context.messages()).toHaveLength(0);
   });
 
   it('skips a throwing step provider and still runs the rest', async () => {
@@ -433,7 +440,7 @@ describe('AgentReminderService', () => {
 
     await runInjectionStep();
 
-    expect(context.history()).toHaveLength(1);
+    expect(context.messages()).toHaveLength(1);
     expect(lastText(context)).toContain('surviving reminder');
   });
 
@@ -443,7 +450,7 @@ describe('AgentReminderService', () => {
 
     await runInjectionStep();
 
-    expect(context.history()).toHaveLength(1);
+    expect(context.messages()).toHaveLength(1);
     expect(lastText(context)).toContain('surviving reminder');
   });
 

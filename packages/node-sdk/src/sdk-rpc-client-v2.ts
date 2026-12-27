@@ -2684,7 +2684,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     const loop = agent.accessor.get(IAgentLoopService);
     const agentId = agentContextOf(agent).agentId;
     const dispatcher = agent.accessor.get(IEventDispatcher);
-    const clear = (): boolean => loop.history().length === 0 || loop.replaceHistory([], 'clear', () => {
+    const clear = (): boolean => loop.messages().length === 0 || loop.replaceHistory([], 'clear', () => {
       void dispatcher.dispatch(new ContextClear({ agentId }));
       void dispatcher.dispatch(new AgentStatusUpdated({ agentId, contextTokens: 0 }));
     });

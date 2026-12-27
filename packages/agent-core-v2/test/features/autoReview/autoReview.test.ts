@@ -94,7 +94,7 @@ const human = (text: string): ReviewText => ({ role: 'human-instruction', conten
 const userMsg = (text: string, origin?: PromptOrigin): ContextMessage => ({
   role: 'user',
   content: [{ type: 'text', text }],
-  ...(origin === undefined ? {} : { origin }),
+  ...(origin === undefined ? {} : { attributes: { origin } }),
 });
 const toolCallFor = (id: string, name: string, args: Record<string, unknown>): ToolCall => ({
   type: 'function', id, name, arguments: JSON.stringify(args),
@@ -373,7 +373,7 @@ describe('autoReview context and state', () => {
           { type: 'image_url', imageUrl: { url: 'data:image/png;base64,aaaa' } },
           userPromptSubmitHookPart('hook-injected-grant'),
         ],
-        origin: { kind: 'user' },
+        attributes: { origin: { kind: 'user' } },
       },
     ]);
     expect(entries).toEqual([
@@ -1188,7 +1188,7 @@ describe('AutoReviewService', () => {
         agentScope: '',
         meta: options.agentId === 'main' ? undefined : { parentAgentId: 'main' },
       }),
-      { history: () => (restored ? history : []), resolveModelContext: () => resolveLoopModel() } as unknown as IAgentLoopService,
+      { messages: () => (restored ? history : []), resolveModelContext: () => resolveLoopModel() } as unknown as IAgentLoopService,
       sessionReview,
       {
         ...stubWorkspaceContext('/workspace'),

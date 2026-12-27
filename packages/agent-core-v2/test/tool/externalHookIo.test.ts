@@ -103,7 +103,7 @@ describe('external hook tool I/O rewriting', () => {
       await agent.untilTurnEnd();
 
       expect(spawned).toHaveLength(0);
-      const history = JSON.stringify(agent.get(IAgentLoopService).history());
+      const history = JSON.stringify(agent.get(IAgentLoopService).messages());
       expect(history).toContain('malformed updatedInput');
     });
   });

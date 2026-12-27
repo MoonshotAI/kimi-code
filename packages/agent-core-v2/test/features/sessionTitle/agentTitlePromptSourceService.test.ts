@@ -54,7 +54,7 @@ describe('AgentTitlePromptSource', () => {
     ix = createServices(disposables, {
       additionalServices: (reg) => {
         reg.definePartialInstance(IAgentLoopService, {
-          history: () => liveMessages,
+          messages: () => liveMessages,
           snapshot: () => ({
             state: 'idle' as const,
             activeTurnId: undefined,

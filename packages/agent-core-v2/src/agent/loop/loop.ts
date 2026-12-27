@@ -263,7 +263,7 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   removeActiveTool(name: string): void;
 
-  history(): readonly ContextMessage[];
+  messages(): readonly Message[];
 
   rawHistory(): readonly Message[];
 

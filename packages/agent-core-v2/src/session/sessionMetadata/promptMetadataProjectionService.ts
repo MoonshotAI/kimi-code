@@ -1,4 +1,5 @@
 import { Disposable, DisposableStore } from '#/_base/di/lifecycle';
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { ContextUndone } from '#/agent/undo/undoService';
@@ -53,7 +54,10 @@ export class SessionPromptMetadataProjection
       const loop = handle.accessor.get(IAgentLoopService) as IAgentLoopService | undefined;
       if (loop === undefined) return;
       this.write(lastPromptMetadataText(
-        loop.history().map((message) => ({ content: message.content, origin: message.origin })),
+        loop.messages().map((message) => ({
+          content: message.content,
+          origin: message.attributes?.origin as PromptOrigin | undefined,
+        })),
       ));
     }));
   }

@@ -2667,7 +2667,7 @@ describe('server-v2 /api/v1/sessions', () => {
       const readHistory = (sid: string) => {
         const live = getLiveSessionById((server as RunningServer).core.accessor, sid);
         const main = live?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
-        return main?.accessor.get(IAgentLoopService).history() ?? [];
+        return main?.accessor.get(IAgentLoopService).messages() ?? [];
       };
 
       await writeFile(join(cwd, 'AGENTS.md'), 'new workspace rules');
@@ -2707,8 +2707,8 @@ describe('server-v2 /api/v1/sessions', () => {
         withStepItems
           .filter(
             (item) =>
-              (item.origin as { kind?: string; variant?: string } | undefined)?.kind === 'injection' &&
-              (item.origin as { variant?: string } | undefined)?.variant === variant,
+              (item.attributes?.origin as { kind?: string; variant?: string } | undefined)?.kind === 'injection' &&
+              (item.attributes?.origin as { variant?: string } | undefined)?.variant === variant,
           )
           .map((item) =>
             (item.content as readonly { type: string; text?: string }[]).map((part) => part.text ?? '').join(''),
@@ -2788,8 +2788,8 @@ describe('server-v2 /api/v1/sessions', () => {
       expect(main).toBeDefined();
       const loop = main!.accessor.get(IAgentLoopService);
       expect(
-        loop.history().filter(
-          (item) => (item.origin as { variant?: string } | undefined)?.variant === 'subagents_change',
+        loop.messages().filter(
+          (item) => (item.attributes?.origin as { variant?: string } | undefined)?.variant === 'subagents_change',
         ),
       ).toHaveLength(0);
 
@@ -2800,8 +2800,8 @@ describe('server-v2 /api/v1/sessions', () => {
       expect(prompted.body.code).toBe(0);
       await loop.settled();
 
-      const roleReminders = loop.history().filter(
-        (item) => (item.origin as { variant?: string } | undefined)?.variant === 'subagent_roles',
+      const roleReminders = loop.messages().filter(
+        (item) => (item.attributes?.origin as { variant?: string } | undefined)?.variant === 'subagent_roles',
       );
       expect(roleReminders).toHaveLength(1);
       const text = JSON.stringify(roleReminders[0]);
@@ -3286,7 +3286,7 @@ describe('server-v2 /api/v1/sessions', () => {
     const main = session!.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
     const loop = main.accessor.get(IAgentLoopService);
     await loop.initializeHistory([
-      ...loop.history(),
+      ...loop.messages(),
       createUserMessage('selected through REST', { origin: { kind: 'user' } }),
     ]);
     await main.accessor.get(IWireService).flush();
@@ -3304,7 +3304,7 @@ describe('server-v2 /api/v1/sessions', () => {
     const resumed = await resumeSessionById((server as RunningServer).core.accessor, forkedId);
     expect(resumed).toBeDefined();
     const forkedMain = resumed!.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
-    expect(forkedMain.accessor.get(IAgentLoopService).history()[0]).toMatchObject({
+    expect(forkedMain.accessor.get(IAgentLoopService).messages()[0]).toMatchObject({
       role: 'user',
       content: [{ type: 'text', text: 'selected through REST' }],
     });
@@ -3516,7 +3516,7 @@ describe('server-v2 /api/v1/sessions', () => {
       messages.map((message) =>
         message.content.map((part) => (part.type === 'text' ? part.text : '')).join(''),
       );
-    const sourceText = messageText(context.history());
+    const sourceText = messageText(context.messages());
     expect(sourceText).toEqual(['first prompt', 'first answer']);
 
     const forked = await postJson<SessionWire>(`/api/v1/sessions/${parentId}:fork`, {});
@@ -3552,7 +3552,7 @@ describe('server-v2 /api/v1/sessions', () => {
       .get(IAgentLifecycleService)
       .handleOf(MAIN_AGENT_ID)!
       .accessor.get(IAgentLoopService);
-    expect(messageText(forkedContext.history())).toEqual(sourceText);
+    expect(messageText(forkedContext.messages())).toEqual(sourceText);
   });
 
   it('continues a paginated attachment read after forking and removing the source file', async () => {
@@ -5292,14 +5292,14 @@ describe('POST /api/v1/sessions/{id}:wait and live turns buffer flush', () => {
       expect(forked.code).toBe(0);
       const resumed = await resumeSessionById((server as RunningServer).core.accessor, forked.data.id);
       const forkedLoop = resumed!.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!.accessor.get(IAgentLoopService);
-      expect(JSON.stringify(forkedLoop.history())).not.toContain('second question');
+      expect(JSON.stringify(forkedLoop.messages())).not.toContain('second question');
 
       model.hold('fork-second-gate').release();
       await vi.waitFor(() => {
         expect(loop.promptSnapshot(queuedPromptId)?.state).toBe('completed');
       });
       expect(
-        loop.history()
+        loop.messages()
           .filter((message) => message.role === 'assistant')
           .map((message) => JSON.stringify(message.content)),
       ).toEqual([

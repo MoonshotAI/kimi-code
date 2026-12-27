@@ -49,7 +49,6 @@ import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/envi
 import { AgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBindingService';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
-import { contextFromHistoryEntry } from '#/wire/v1x/messageCodec';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { AgentMcpService } from '#/features/mcp/agent/mcpService';
 import { IAgentMediaToolsRegistrar } from '#/agent/media/mediaTools';
@@ -457,7 +456,7 @@ describe('AgentLifecycleService', () => {
       bindProfile: vi.fn(async () => {}),
       applyBindingSnapshot: vi.fn(async () => {}),
       setModel: vi.fn(async (model: string) => ({ model })),
-      history: () => loopHistory.map((entry) => contextFromHistoryEntry(entry)),
+      messages: () => loopHistory,
       rawHistory: () => loopHistory,
       previewRequestContent: () => ({
         systemPrompt: loopProfile.systemPrompt ?? '',
@@ -1752,7 +1751,7 @@ describe('AgentLifecycleService', () => {
     const rebuilt = await getOrRestoreAgent(sessionHandle(), child.agentId);
 
     expect(rebuilt).toBeDefined();
-    const restored = rebuilt!.accessor.get(IAgentLoopService).history();
+    const restored = rebuilt!.accessor.get(IAgentLoopService).messages();
     expect(
       restored.some(
         (m) =>
@@ -1785,7 +1784,7 @@ describe('AgentLifecycleService', () => {
 
     expect(rebuilt).toBeDefined();
     expect(beforeExecuteListeners - beforeRebuild).toBe(baseline + 1);
-    const restored = rebuilt!.accessor.get(IAgentLoopService).history();
+    const restored = rebuilt!.accessor.get(IAgentLoopService).messages();
     expect(
       restored.some((m) =>
         m.content.some((p) => p.type === 'text' && p.text.includes(SIDE_QUESTION_SYSTEM_REMINDER)),
@@ -1913,11 +1912,11 @@ describe('AgentLifecycleService', () => {
     const child = await svc.fork(agentContextOf(sourceHandle), { agentId: 'forked' });
 
     const childLoop = svc.handleOf(child.agentId)!.accessor.get(IAgentLoopService);
-    const seeded = childLoop.history();
+    const seeded = childLoop.messages();
     expect(seeded).toHaveLength(3);
     expect(seeded[0]).toMatchObject({ role: 'user' });
     expect(seeded[1]).toMatchObject({ role: 'assistant' });
-    expect(seeded[1]?.partial).toBeUndefined();
+    expect(seeded[1]?.attributes?.partial).toBeUndefined();
     expect(childLoop.rawHistory()[1]?.attributes?.partial).toBeUndefined();
     expect(seeded[2]).toMatchObject({
       role: 'tool',
@@ -1933,7 +1932,7 @@ describe('AgentLifecycleService', () => {
     const child = await svc.fork(agentContextOf(svc.handleOf(source.agentId)!), { agentId: 'forked' });
 
     expect(
-      svc.handleOf(child.agentId)!.accessor.get(IAgentLoopService).history(),
+      svc.handleOf(child.agentId)!.accessor.get(IAgentLoopService).messages(),
     ).toEqual([]);
   });
 

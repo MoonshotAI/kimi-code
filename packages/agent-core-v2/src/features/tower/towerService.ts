@@ -1051,7 +1051,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
               snapshot.state === 'idle' &&
               snapshot.queue.length === 0 &&
               !snapshot.hasPendingRequests,
-            fingerprint: `${String(child.history().length)}:${String(child.historyRevision())}`,
+            fingerprint: `${String(child.messages().length)}:${String(child.historyRevision())}`,
           };
         },
       });

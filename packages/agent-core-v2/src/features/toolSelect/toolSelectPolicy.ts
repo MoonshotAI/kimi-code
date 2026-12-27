@@ -1,15 +1,14 @@
 import type { LlmResolver } from '@moonshot-ai/core/llm/policy/resolver';
-import type { ToolDescription } from '@moonshot-ai/core/llm/message';
+import type { Message, ToolDescription } from '@moonshot-ai/core/llm/message';
 import { withProtocolCapabilities } from '@moonshot-ai/core/llm/protocol/rules/model';
-import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 
 function shapeToolSelectRequest(
   toolSelect: IAgentToolSelectService,
   base: readonly ToolDescription[] | undefined,
-  messages: readonly ContextMessage[],
+  messages: readonly Message[],
   disclosure: boolean,
-): { readonly tools: readonly ToolDescription[]; readonly messages: readonly ContextMessage[] } {
+): { readonly tools: readonly ToolDescription[]; readonly messages: readonly Message[] } {
   const deferred = disclosure
     ? (base ?? []).filter((tool) => tool.deferred === true)
     : undefined;

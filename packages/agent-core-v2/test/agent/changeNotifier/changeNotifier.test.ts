@@ -1,3 +1,4 @@
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
@@ -227,7 +228,10 @@ describe('AgentChangeNotifierService (retired injections, belief sync, and wire 
 function reminderTextsByVariant(ctx: TestAgentContext, variant: string): string[] {
   return ctx
     .get(IAgentLoopService)
-    .history()
-    .filter((m) => m.origin?.kind === 'injection' && m.origin.variant === variant)
+    .messages()
+    .filter((m) => {
+              const origin = m.attributes?.origin;
+              return origin?.kind === 'injection' && (origin as Extract<PromptOrigin, { kind: 'injection' }>).variant === variant;
+            })
     .map((m) => m.content.map((part) => (part.type === 'text' ? part.text : '')).join(''));
 }

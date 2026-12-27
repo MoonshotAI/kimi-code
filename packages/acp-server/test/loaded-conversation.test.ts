@@ -161,7 +161,7 @@ test.for(editors)('says with $shows that the earlier messages cannot be shown, a
   const session = await openSession();
   model.script(say('Blue it is.'));
   await session.prompt('My colour is blue.');
-  const broken = vi.spyOn(agentOf(client, session.id).accessor.get(IAgentLoopService), 'history').mockImplementation(() => { throw new RangeError('Invalid string length'); });
+  const broken = vi.spyOn(agentOf(client, session.id).accessor.get(IAgentLoopService), 'messages').mockImplementation(() => { throw new RangeError('Invalid string length'); });
 
   const notice = await shownByLoading(client, session, testHome.workspace);
   broken.mockRestore();

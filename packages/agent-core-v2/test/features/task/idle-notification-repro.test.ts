@@ -37,7 +37,7 @@ import {
 } from './stubs';
 
 function notifiedCount(ctx: TestAgentContext): number {
-  return ctx.context.history().filter((message) => message.origin?.kind === 'task').length;
+  return ctx.context.messages().filter((message) => message.attributes?.origin?.kind === 'task').length;
 }
 
 function mockSubagentRuns(
@@ -224,7 +224,7 @@ describe('task notification → main agent (real Agent instance)', () => {
 
       const flatHistoryText = JSON.stringify(model().requests().map((request) => request.view.messages));
       for (const id of taskIds) expect(flatHistoryText).toContain(id);
-      const notifications = ctx.context.history().filter((message) => message.origin?.kind === 'task');
+      const notifications = ctx.context.messages().filter((message) => message.attributes?.origin?.kind === 'task');
       expect(notifications).toHaveLength(3);
       expect(JSON.stringify(notifications).match(/<notification /g)).toHaveLength(3);
       expect(flatHistoryText).toContain('<notification');
@@ -317,7 +317,7 @@ describe('task notification → main agent (real Agent instance)', () => {
         expect(childLoop.snapshot().state).toBe('idle');
         expect(childTasks.getTask(childTaskId)?.status).toBe('killed');
         expect(childTasks.list(true)).toEqual([]);
-        expect(child.context.history().filter((message) => message.origin?.kind === 'task')).toEqual([]);
+        expect(child.context.messages().filter((message) => message.attributes?.origin?.kind === 'task')).toEqual([]);
         expect(childModel().requests()).toHaveLength(3);
 
         await vi.waitFor(() => {
