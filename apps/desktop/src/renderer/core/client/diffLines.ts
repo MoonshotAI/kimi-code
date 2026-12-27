@@ -16,8 +16,10 @@ export function splitLines(s: string): string[] {
   return s.endsWith('\n') ? s.slice(0, -1).split('\n') : s.split('\n');
 }
 
-const NO_TRAILING_NEWLINE = '\u0000';
 const EMPTY_INT32 = new Int32Array(0);
+const MAX_SMALL_SIDE_DP = 32;
+const MAX_SMALL_SIDE_DP_CELLS = 1_048_576;
+const MAX_ASYMMETRIC_DP_CELLS = 4_194_304;
 
 interface MiddleSnake {
   x0: number;
@@ -33,6 +35,80 @@ interface FilteredCore {
   newIds: Int32Array;
   newIdx: Int32Array;
   newLen: number;
+}
+
+function shouldUseTypedDp(n: number, m: number): boolean {
+  const minSide = n < m ? n : m;
+  const cells = (n + 1) * (m + 1);
+  if (minSide <= MAX_SMALL_SIDE_DP && cells <= MAX_SMALL_SIDE_DP_CELLS) return true;
+  if (cells > MAX_ASYMMETRIC_DP_CELLS) return false;
+  const diffLen = n > m ? n - m : m - n;
+  return n * m * 4 <= diffLen * diffLen;
+}
+
+function collectDpMatches(
+  a: Int32Array,
+  aStart: number,
+  aEnd: number,
+  b: Int32Array,
+  bStart: number,
+  bEnd: number,
+  deadline: number,
+  matchA: number[],
+  matchB: number[],
+): boolean {
+  const n = aEnd - aStart;
+  const m = bEnd - bStart;
+  const cols = m + 1;
+  const minSide = n < m ? n : m;
+  const totalCells = (n + 1) * cols;
+  const dp =
+    minSide <= 255
+      ? new Uint8Array(totalCells)
+      : minSide <= 65535
+        ? new Uint16Array(totalCells)
+        : new Int32Array(totalCells);
+
+  for (let i = 1; i <= n; i++) {
+    if (deadline !== Infinity && (i & 255) === 0 && performance.now() > deadline) {
+      return false;
+    }
+    const ai = a[aStart + i - 1]!;
+    const rowOff = i * cols;
+    const prevOff = rowOff - cols;
+    for (let j = 1; j <= m; j++) {
+      if (ai === b[bStart + j - 1]) {
+        dp[rowOff + j] = dp[prevOff + j - 1]! + 1;
+      } else {
+        const up = dp[prevOff + j]!;
+        const left = dp[rowOff + j - 1]!;
+        dp[rowOff + j] = up >= left ? up : left;
+      }
+    }
+  }
+
+  const revA: number[] = [];
+  const revB: number[] = [];
+  let i = n;
+  let j = m;
+  while (i > 0 && j > 0) {
+    if (a[aStart + i - 1] === b[bStart + j - 1]) {
+      revA.push(aStart + i - 1);
+      revB.push(bStart + j - 1);
+      i--;
+      j--;
+    } else if (dp[i * cols + j - 1]! >= dp[(i - 1) * cols + j]!) {
+      j--;
+    } else {
+      i--;
+    }
+  }
+
+  for (let p = revA.length - 1; p >= 0; p--) {
+    matchA.push(revA[p]!);
+    matchB.push(revB[p]!);
+  }
+  return true;
 }
 
 function indexPresence(lines: readonly string[], start: number, end: number): Map<string, number> {
@@ -142,8 +218,8 @@ function pickMyersAdvance(
   n: number,
   m: number,
 ): number {
-  const prevDel = diag !== -d ? v[offset + diag - 1]! : -1;
-  const prevAdd = diag !== d ? v[offset + diag + 1]! : -1;
+  const prevDel = diag > -d && diag - 1 >= -m ? v[offset + diag - 1]! : -1;
+  const prevAdd = diag < d && diag + 1 <= n ? v[offset + diag + 1]! : -1;
   const canDel = prevDel >= 0 && prevDel < n;
   const canAdd = prevAdd >= 0 && prevAdd - diag <= m;
   if (canDel && canAdd) return prevDel < prevAdd ? prevAdd : prevDel + 1;
@@ -179,7 +255,10 @@ function findMiddleSnake(
       return false;
     }
 
-    for (let k = -d; k <= d; k += 2) {
+    const kMin = d <= m ? -d : -m + ((d - m) & 1);
+    const kMax = d <= n ? d : n - ((d - n) & 1);
+
+    for (let k = kMin; k <= kMax; k += 2) {
       let x = pickMyersAdvance(vf, offset, k, d, n, m);
       if (x < 0) {
         vf[offset + k] = -1;
@@ -209,7 +288,7 @@ function findMiddleSnake(
       }
     }
 
-    for (let c = -d; c <= d; c += 2) {
+    for (let c = kMin; c <= kMax; c += 2) {
       let u = pickMyersAdvance(vb, offset, c, d, n, m);
       if (u < 0) {
         vb[offset + c] = -1;
@@ -293,6 +372,10 @@ function collectMyersMatches(
         matchA.push(matchI);
         matchB.push(b0);
       }
+    } else if (shouldUseTypedDp(n, m)) {
+      if (!collectDpMatches(a, a0, a1, b, b0, b1, deadline, matchA, matchB)) {
+        return false;
+      }
     } else {
       if (!findMiddleSnake(a, a0, a1, b, b0, b1, vf, vb, offset, deadline, snake)) {
         return false;
@@ -325,8 +408,9 @@ function collectMyersMatches(
 function computeDiffRows(
   oldLines: readonly string[],
   newLines: readonly string[],
-  oldLastRaw: string | undefined,
-  newLastRaw: string | undefined,
+  matchOldEnd: number,
+  matchNewEnd: number,
+  matchLastPair: boolean,
   timeoutMs: number | undefined,
 ): DiffViewLine[] | null {
   const n = oldLines.length;
@@ -334,30 +418,30 @@ function computeDiffRows(
   if (n === 0 && m === 0) return [];
 
   let prefix = 0;
-  const minLen = n < m ? n : m;
-  while (prefix < minLen && oldLines[prefix] === newLines[prefix]) {
+  const minMatchLen = matchOldEnd < matchNewEnd ? matchOldEnd : matchNewEnd;
+  while (prefix < minMatchLen && oldLines[prefix] === newLines[prefix]) {
     prefix++;
   }
 
   let suffix = 0;
-  const maxSuffix = minLen - prefix;
-  while (suffix < maxSuffix && oldLines[n - 1 - suffix] === newLines[m - 1 - suffix]) {
+  const maxSuffix = minMatchLen - prefix;
+  while (
+    suffix < maxSuffix &&
+    oldLines[matchOldEnd - 1 - suffix] === newLines[matchNewEnd - 1 - suffix]
+  ) {
     suffix++;
   }
 
   const oldCoreStart = prefix;
-  const oldCoreEnd = n - suffix;
+  const oldCoreEnd = matchOldEnd - suffix;
   const newCoreStart = prefix;
-  const newCoreEnd = m - suffix;
+  const newCoreEnd = matchNewEnd - suffix;
   const oldCoreLen = oldCoreEnd - oldCoreStart;
   const newCoreLen = newCoreEnd - newCoreStart;
 
-  const oldText = (i: number): string => (oldLastRaw !== undefined && i === n - 1 ? oldLastRaw : oldLines[i]!);
-  const newText = (j: number): string => (newLastRaw !== undefined && j === m - 1 ? newLastRaw : newLines[j]!);
-
   const rows: DiffViewLine[] = [];
   for (let i = 0; i < prefix; i++) {
-    rows.push({ type: 'context', text: oldText(i), oldNo: i + 1, newNo: i + 1 });
+    rows.push({ type: 'context', text: oldLines[i]!, oldNo: i + 1, newNo: i + 1 });
   }
 
   let oi = oldCoreStart;
@@ -365,14 +449,14 @@ function computeDiffRows(
 
   const emitMatch = (mo: number, mn: number): void => {
     while (oi < mo) {
-      rows.push({ type: 'del', text: oldText(oi), oldNo: oi + 1 });
+      rows.push({ type: 'del', text: oldLines[oi]!, oldNo: oi + 1 });
       oi++;
     }
     while (ni < mn) {
-      rows.push({ type: 'add', text: newText(ni), newNo: ni + 1 });
+      rows.push({ type: 'add', text: newLines[ni]!, newNo: ni + 1 });
       ni++;
     }
-    rows.push({ type: 'context', text: oldText(oi), oldNo: oi + 1, newNo: ni + 1 });
+    rows.push({ type: 'context', text: oldLines[oi]!, oldNo: oi + 1, newNo: ni + 1 });
     oi++;
     ni++;
   };
@@ -423,29 +507,44 @@ function computeDiffRows(
           matchB = [subNewStart];
         }
       } else if (subOldLen >= 2 && subNewLen >= 2) {
-        const maxD = (subOldLen + subNewLen + 1) >> 1;
-        const offset = maxD + 1;
-        const vf = new Int32Array(2 * maxD + 3);
-        const vb = new Int32Array(2 * maxD + 3);
-        const snake: MiddleSnake = { x0: 0, y0: 0, x1: 0, y1: 0 };
         const deadline = timeoutMs !== undefined ? performance.now() + timeoutMs : Infinity;
         matchA = [];
         matchB = [];
-        const ok = collectMyersMatches(
-          core.oldIds,
-          subOldStart,
-          subOldEnd,
-          core.newIds,
-          subNewStart,
-          subNewEnd,
-          vf,
-          vb,
-          offset,
-          deadline,
-          snake,
-          matchA,
-          matchB,
-        );
+        let ok: boolean;
+        if (shouldUseTypedDp(subOldLen, subNewLen)) {
+          ok = collectDpMatches(
+            core.oldIds,
+            subOldStart,
+            subOldEnd,
+            core.newIds,
+            subNewStart,
+            subNewEnd,
+            deadline,
+            matchA,
+            matchB,
+          );
+        } else {
+          const maxD = (subOldLen + subNewLen + 1) >> 1;
+          const offset = maxD + 1;
+          const vf = new Int32Array(2 * maxD + 3);
+          const vb = new Int32Array(2 * maxD + 3);
+          const snake: MiddleSnake = { x0: 0, y0: 0, x1: 0, y1: 0 };
+          ok = collectMyersMatches(
+            core.oldIds,
+            subOldStart,
+            subOldEnd,
+            core.newIds,
+            subNewStart,
+            subNewEnd,
+            vf,
+            vb,
+            offset,
+            deadline,
+            snake,
+            matchA,
+            matchB,
+          );
+        }
         if (!ok) return null;
       }
 
@@ -463,21 +562,40 @@ function computeDiffRows(
     }
   }
 
-  while (oi < oldCoreEnd) {
-    rows.push({ type: 'del', text: oldText(oi), oldNo: oi + 1 });
+  const tailOldEnd = matchLastPair ? n - 1 : n;
+  const tailNewEnd = matchLastPair ? m - 1 : m;
+
+  if (suffix > 0) {
+    while (oi < oldCoreEnd) {
+      rows.push({ type: 'del', text: oldLines[oi]!, oldNo: oi + 1 });
+      oi++;
+    }
+    while (ni < newCoreEnd) {
+      rows.push({ type: 'add', text: newLines[ni]!, newNo: ni + 1 });
+      ni++;
+    }
+    for (let k = 0; k < suffix; k++) {
+      rows.push({
+        type: 'context',
+        text: oldLines[oldCoreEnd + k]!,
+        oldNo: oldCoreEnd + k + 1,
+        newNo: newCoreEnd + k + 1,
+      });
+    }
+    oi = matchOldEnd;
+    ni = matchNewEnd;
+  }
+
+  while (oi < tailOldEnd) {
+    rows.push({ type: 'del', text: oldLines[oi]!, oldNo: oi + 1 });
     oi++;
   }
-  while (ni < newCoreEnd) {
-    rows.push({ type: 'add', text: newText(ni), newNo: ni + 1 });
+  while (ni < tailNewEnd) {
+    rows.push({ type: 'add', text: newLines[ni]!, newNo: ni + 1 });
     ni++;
   }
-  for (let k = 0; k < suffix; k++) {
-    rows.push({
-      type: 'context',
-      text: oldText(oldCoreEnd + k),
-      oldNo: oldCoreEnd + k + 1,
-      newNo: newCoreEnd + k + 1,
-    });
+  if (matchLastPair) {
+    rows.push({ type: 'context', text: oldLines[n - 1]!, oldNo: n, newNo: m });
   }
 
   return rows;
@@ -491,29 +609,25 @@ export function buildWholeFileDiffLines(
 ): DiffViewLine[] | null {
   const oldLines = splitLines(before);
   const newLines = splitLines(after);
-  if (oldLines.length > maxLines || newLines.length > maxLines) {
-    onUnavailable?.({ reason: 'line_limit', oldLines: oldLines.length, newLines: newLines.length, maxLines });
+  const n = oldLines.length;
+  const m = newLines.length;
+  if (n > maxLines || m > maxLines) {
+    onUnavailable?.({ reason: 'line_limit', oldLines: n, newLines: m, maxLines });
     return null;
   }
 
-  let oldLastRaw: string | undefined;
-  if (before !== '' && !before.endsWith('\n')) {
-    oldLastRaw = oldLines[oldLines.length - 1]!;
-    oldLines[oldLines.length - 1] = `${oldLastRaw}${NO_TRAILING_NEWLINE}`;
-  }
+  const oldNoEol = before !== '' && !before.endsWith('\n');
+  const newNoEol = after !== '' && !after.endsWith('\n');
+  const matchLastPair = oldNoEol && newNoEol && oldLines[n - 1] === newLines[m - 1];
+  const matchOldEnd = oldNoEol ? n - 1 : n;
+  const matchNewEnd = newNoEol ? m - 1 : m;
 
-  let newLastRaw: string | undefined;
-  if (after !== '' && !after.endsWith('\n')) {
-    newLastRaw = newLines[newLines.length - 1]!;
-    newLines[newLines.length - 1] = `${newLastRaw}${NO_TRAILING_NEWLINE}`;
-  }
-
-  const rows = computeDiffRows(oldLines, newLines, oldLastRaw, newLastRaw, MAX_WHOLE_FILE_DIFF_MS);
+  const rows = computeDiffRows(oldLines, newLines, matchOldEnd, matchNewEnd, matchLastPair, MAX_WHOLE_FILE_DIFF_MS);
   if (rows === null) {
     onUnavailable?.({
       reason: 'timeout',
-      oldLines: oldLines.length,
-      newLines: newLines.length,
+      oldLines: n,
+      newLines: m,
       timeoutMs: MAX_WHOLE_FILE_DIFF_MS,
     });
     return null;
@@ -534,7 +648,7 @@ export function buildDiffLines(before: string, after: string): DiffViewLine[] | 
   if (n === 0 && m === 0) return [];
   if (n > MAX_DIFF_ROWS || m > MAX_DIFF_ROWS) return null;
   if ((n + 1) * (m + 1) > MAX_DIFF_CELLS) return null;
-  return computeDiffRows(oldLines, newLines, undefined, undefined, undefined);
+  return computeDiffRows(oldLines, newLines, n, m, false, undefined);
 }
 
 const MAX_VERBATIM_SIDE_ROWS = 500;
