@@ -759,6 +759,33 @@ describe('extractTurnSearchSegments', () => {
     expect(countInTurn(bgTaskTurn, '已完成', { ...zhBgOpts, rowState: () => bgOpen })).toBe(2);
     expect(countInTurn(bgTaskTurn, '命令', { ...zhBgOpts, rowState: () => bgOpen })).toBe(1);
 
+    const agentModelTurn: ChatTurn = {
+      id: 'a-agent-model',
+      role: 'assistant',
+      no: 12,
+      text: '',
+      blocks: [
+        {
+          kind: 'tool',
+          tool: {
+            id: 'ag-1',
+            name: 'Task',
+            arg: JSON.stringify({ description: 'Run audit', subagent_type: 'explore' }),
+            status: 'ok',
+          },
+        },
+      ],
+    };
+    const agentOpts: Partial<TurnSearchContext> = {
+      ...baseOpts,
+      resolveAgentTaskId: (id) => (id === 'ag-1' ? 'agent-99' : undefined),
+      resolveAgentModel: (id, agentId) => (id === 'ag-1' && agentId === 'agent-99' ? { display: 'Kimi K2.5', effort: 'high' } : undefined),
+    };
+    expect(countInTurn(agentModelTurn, 'explore · Kimi K2.5 · high', agentOpts)).toBe(1);
+    expect(turnSearchCacheKey(agentModelTurn, 0, makeContext(agentOpts))).not.toBe(
+      turnSearchCacheKey(agentModelTurn, 0, makeContext(baseOpts)),
+    );
+
     const longSkillArgs = `${'deploy-step-argument '.repeat(8)}SKILL_TAIL_TOKEN`;
     const skillTurn: ChatTurn = {
       id: 'a-skill',

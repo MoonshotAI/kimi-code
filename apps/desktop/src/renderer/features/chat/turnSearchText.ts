@@ -153,6 +153,9 @@ export interface TurnSearchContext {
   readonly clampableUserTurns: ReadonlySet<string>;
   readonly expandedUserTurns: ReadonlySet<string>;
   readonly resolveSwarmMembers?: (toolCallId: string) => SwarmMember[] | undefined;
+  readonly resolveAgentTaskId?: (toolCallId: string) => string | undefined;
+  readonly resolveAgentModel?: (toolCallId: string, agentId?: string) => { display?: string; effort?: string } | undefined;
+  readonly resolveAgentTaskState?: (toolCallId: string, agentId: string | undefined) => string | undefined;
   readonly modelDisplay?: (alias: string | undefined) => string | undefined;
   readonly subagentEffort?: (effort: string | undefined) => string | undefined;
 }
@@ -1023,12 +1026,26 @@ function pushToolCall(
     } catch {
       description = undefined;
     }
+    const agentTarget = tool.agentId ?? ctx.resolveAgentTaskId?.(tool.id);
+    const taskState = runInBackground ? ctx.resolveAgentTaskState?.(tool.id, agentTarget) : undefined;
+    const displayStatus = taskState === 'run'
+      ? 'running'
+      : taskState === 'done'
+        ? 'ok'
+        : taskState === 'fail'
+          ? 'error'
+          : taskState === 'cancelled'
+            ? 'cancelled'
+            : tool.status;
     const headline = runInBackground ? t('tools.agent.backgroundAgent') : t('tools.agent.foregroundAgent');
     builder.pushBlock(headline);
-    builder.pushBlock(`${tool.status === 'ok' ? 1 : 0} / 1`);
+    builder.pushBlock(`${displayStatus === 'ok' ? 1 : 0} / 1`);
     if (isToolCardOpen(state, tool.id, true, 'expanded')) {
       builder.pushBlock(description || subagentType || toolLabel(t, tool.name));
-      if (description && subagentType) builder.pushBlock(subagentType);
+      const agentType = description ? subagentType : '';
+      const boundModel = ctx.resolveAgentModel?.(tool.id, agentTarget);
+      const modelLine = [agentType, boundModel?.display, boundModel?.effort].filter(Boolean).join(' · ');
+      if (modelLine) builder.pushBlock(modelLine);
     }
     return;
   }
@@ -2036,6 +2053,13 @@ function assistantRunDynamicSignature(
           parts.push(
             `sw:${block.tool.id}:${members.map((m) => `${m.id}:${m.phase}:${m.name}:${m.agentId ?? ''}:${m.subagentType ?? ''}:${m.model ?? ''}:${m.thinkingEffort ?? ''}:${m.text ?? ''}:${m.outputLines?.length ?? 0}`).join(',')}`,
           );
+        }
+      } else if (entry === turn && normalizeToolName(block.tool.name) === 'task') {
+        const target = block.tool.agentId ?? ctx.resolveAgentTaskId?.(block.tool.id);
+        const bm = ctx.resolveAgentModel?.(block.tool.id, target);
+        const st = ctx.resolveAgentTaskState?.(block.tool.id, target);
+        if (target || bm || st) {
+          parts.push(`ag:${block.tool.id}:${target ?? ''}:${bm?.display ?? ''}:${bm?.effort ?? ''}:${st ?? ''}`);
         }
       } else if (entry === turn && normalizeToolName(block.tool.name) === 'crondelete') {
         const cctx = ctx.cronContexts?.get(block.tool.id);

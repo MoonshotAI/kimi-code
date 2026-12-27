@@ -29,7 +29,7 @@ import TurnFilesSummary from './TurnFilesSummary.vue';
 import BrowserSources from './tool-calls/browser/BrowserSources.vue';
 import NotificationCard from './NotificationCard.vue';
 import { createHistoryImageCache, HistoryImageCacheKey, Markdown, tableSelectionContextText } from '../../markdown';
-import { FetchTurnFileChangesKey, LatestNotifyToolCallIdKey, ModelDisplayKey, NotifyUserEnabledKey, ResolveSwarmMembersKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from '../../client/contracts';
+import { FetchTurnFileChangesKey, LatestNotifyToolCallIdKey, ModelDisplayKey, NotifyUserEnabledKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveSwarmMembersKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from '../../client/contracts';
 import { useTurnFileStats } from './useTurnFileStats';
 import { editedFileCount } from '../lib/fileStaleness';
 import type { TurnFileChange } from '../../core/client/types';
@@ -1260,6 +1260,9 @@ function releaseTurn(): void {
   historyRef.value?.release();
 }
 const resolveSwarmMembers = inject(ResolveSwarmMembersKey, undefined);
+const resolveAgentTaskId = inject(ResolveAgentTaskIdKey, undefined);
+const resolveAgentModel = inject(ResolveAgentModelKey, undefined);
+const resolveAgentTaskState = inject(ResolveAgentTaskStateKey, undefined);
 const modelDisplay = inject(ModelDisplayKey, undefined);
 const subagentEffort = inject(SubagentEffortKey, undefined);
 const compiledTurnSearch = createTurnSearchIndexCache();
@@ -1305,6 +1308,9 @@ function buildTurnSearchContext(): TurnSearchContext {
     clampableUserTurns,
     expandedUserTurns,
     resolveSwarmMembers,
+    resolveAgentTaskId,
+    resolveAgentModel,
+    resolveAgentTaskState,
     modelDisplay,
     subagentEffort,
   };
