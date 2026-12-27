@@ -4237,6 +4237,21 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     this.recalled = undefined;
   }
 
+  async setAgentDownloadLimit(limit: string): Promise<void> {
+    const verb = 'setAgentDownloadLimit()';
+    const settings = await this.openSettings(verb, BROWSER_SETTINGS);
+    const control = settings.getByRole('combobox', { name: 'Agent download size limit', exact: true });
+    const selected = async () => (await control.innerText({ timeout: TIMEOUTS.wait })).trim() === limit;
+    if (await selected()) {
+      await this.closeSettings(verb, settings);
+      throw new Error(`${verb} the agent download limit is already ${limit}.`);
+    }
+    await this.press(verb, 'the agent download size limit', control);
+    await this.press(verb, `the ${limit} option`, this.page.getByRole('option', { name: limit, exact: true }));
+    await this.wait(`the agent download limit to show ${limit}`, async () => (await selected()) || undefined);
+    await this.closeSettings(verb, settings);
+  }
+
   async setBrowserControl(enabled: boolean): Promise<void> {
     const wanted = enabled ? 'on' : 'off';
     const settings = await this.openSettings('setBrowserControl()', BROWSER_SETTINGS);

@@ -34,6 +34,7 @@ import { label } from './labels';
 
 export interface OpenAppOptions {
   readonly config?: KimiConfig;
+  readonly askForWorkspaceTrust?: true;
   readonly before?: (
     kap: KapProcess,
     model: FakeModel,
@@ -134,7 +135,7 @@ function timedOut(error: unknown): boolean {
   );
 }
 
-async function startServer(home: TestHome, env: Record<string, string>): Promise<KapProcess> {
+async function startServer(home: TestHome, env: Record<string, string | undefined>): Promise<KapProcess> {
   const slow: unknown[] = [];
   for (let attempt = 1; attempt <= SERVER_START_ATTEMPTS; attempt += 1) {
     try {
@@ -196,6 +197,7 @@ export async function openApp(options: OpenAppOptions = {}): Promise<RunningApp>
     );
     const kap = await startServer(home, {
       KIMI_CODE_BASE_URL: kimi.baseUrl,
+      ...(options.askForWorkspaceTrust ? { KIMI_CODE_TRUST_WORKSPACE: undefined } : {}),
       ...(account === undefined ? {} : { KIMI_CODE_OAUTH_HOST: kimi.origin }),
     });
     closers.unshift(() => kap.close());
