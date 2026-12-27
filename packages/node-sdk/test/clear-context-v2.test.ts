@@ -99,7 +99,7 @@ describe('SDKRpcClientV2.clearContext', () => {
       releaseFirst();
       await clearing;
 
-      const firstEnded = events.find((event) => event.type === 'turn.ended' && event.promptIds.includes('p_active'));
+      const firstEnded = events.find((event) => event.type === 'turn.ended');
       expect(firstEnded).toBeDefined();
       expect(firstEnded).not.toMatchObject({ outcome: { type: 'aborted' } });
       expect(events.some((event) => event.type === 'prompt.canceled')).toBe(false);

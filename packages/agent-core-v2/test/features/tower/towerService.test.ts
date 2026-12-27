@@ -3422,7 +3422,7 @@ describe('AgentTowerService', () => {
       publishAsMain(ix, new AgentLoopEvent({
         agentId: 'main',
         event: {
-          type: 'turn.ended', promptIds: [],
+          type: 'turn.ended',
           turnId,
           outcome: {
             type: 'failed',
@@ -3604,7 +3604,7 @@ describe('AgentTowerService', () => {
         publishAsMain(ix, new AgentLoopEvent({
           agentId: 'main',
           event: {
-            type: 'turn.ended', promptIds: [],
+            type: 'turn.ended',
             turnId: 904,
             outcome: { type: 'failed', error: { kind: 'overloaded', message: '529 Overloaded', statusCode: 529 } },
           },
@@ -4666,7 +4666,7 @@ describe('AgentTowerService', () => {
         ix,
         new AgentLoopEvent({
           agentId: 'main',
-          event: { type: 'turn.ended', promptIds: [], turnId: wakeTurn.id, outcome: { type: 'done' } },
+          event: { type: 'turn.ended', turnId: wakeTurn.id, outcome: { type: 'done' } },
         }),
       );
       await dispatchTowerTurnEnded(ix, wakeTurn.id);

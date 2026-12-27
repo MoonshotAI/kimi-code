@@ -70,7 +70,8 @@ describe('loop turn.ended.durationMs', () => {
     const events = recordEvents(loop);
     try {
       await expect(loop.runTurn(createUserMessage('hi'))).resolves.toMatchObject({ type: 'done' });
-      expect(turnEnded(events)).toMatchObject({ durationMs: 100, requestId: 'req-1' });
+      expect(turnEnded(events)).toMatchObject({ durationMs: 100 });
+      expect(events.find((event) => event.type === 'llm.ended')).toMatchObject({ outcome: { requestId: 'req-1' } });
     } finally {
       await loop.close();
     }
@@ -98,8 +99,7 @@ describe('loop turn.ended.durationMs', () => {
       const ended = turnEnded(events);
       expect(ended.outcome).toMatchObject({ type: 'blocked', cause });
       expect(ended.durationMs).toBeGreaterThanOrEqual(25);
-      expect(ended.requestId).toBeUndefined();
-      expect(ended).not.toHaveProperty('stopReason');
+      for (const field of ['requestId', 'stopReason', 'promptId', 'promptIds', 'origin']) expect(ended).not.toHaveProperty(field);
     } finally {
       await loop.close();
     }
@@ -129,22 +129,21 @@ describe('loop turn.ended.durationMs', () => {
       expect(turnEnded(events)).toMatchObject({
         outcome: { type: 'done', cause: { by: 'loop', reason: 'prompt_only' } },
         durationMs: 0,
-        stopReason: 'prompt_only',
-        requestId: undefined,
       });
+      expect(turnEnded(events)).not.toHaveProperty('requestId');
     } finally {
       await loop.close();
     }
   });
 });
 
-describe('loop turn.ended.stopReason', () => {
+describe('loop turn.ended echo removal and step stop facts', () => {
   it.each<{ label: string; finish?: FinishInfo }>([
     { label: 'completed', finish: { finishReason: 'completed', rawFinishReason: 'stop' } },
     { label: 'truncated', finish: { finishReason: 'truncated', rawFinishReason: 'length' } },
     { label: 'tool_calls without calls', finish: { finishReason: 'tool_calls', rawFinishReason: 'tool_calls' } },
     { label: 'missing finish' },
-  ])('omits turn-level stopReason for normal model finish: $label', async ({ finish }) => {
+  ])('carries no echo fields on turn.ended for normal model finish: $label', async ({ finish }) => {
     const loop = createLoop({
       requester: fullRequester(() => done('reply', { finish })),
       executor: new ToolExecutor([]),
@@ -158,7 +157,7 @@ describe('loop turn.ended.stopReason', () => {
     }
   });
 
-  it('omits turn-level stopReason after tool steps finish normally', async () => {
+  it('carries no echo fields on turn.ended after tool steps finish normally', async () => {
     let step = 0;
     const loop = createLoop({
       requester: fullRequester(() => (++step === 1 ? done('', { toolCalls: [call('c1')] }) : done('final'))),
@@ -194,7 +193,7 @@ describe('loop turn.ended.stopReason', () => {
       cause: { by: 'toolDedupe', reason: 'repeat_breaker' },
       expected: 'repeat_breaker',
     },
-  ])('sources stopReason from step.ended done cause: $label', async ({ cause, expected }) => {
+  ])('keeps stop cause on step.ended without echoing onto turn.ended: $label', async ({ cause }) => {
     const loop = createLoop({
       requester: fullRequester(() => done('reply', { requestId: 'req-1' })),
       executor: new ToolExecutor([]),
@@ -206,11 +205,10 @@ describe('loop turn.ended.stopReason', () => {
     try {
       await expect(loop.runTurn(createUserMessage('hi'))).resolves.toEqual({ type: 'done', cause });
       const ended = turnEnded(events);
-      expect(ended.requestId).toBe('req-1');
-      expect({ hasStopReason: Object.hasOwn(ended, 'stopReason'), stopReason: ended.stopReason }).toEqual({
-        hasStopReason: expected !== undefined,
-        stopReason: expected,
-      });
+      expect(events.find((event) => event.type === 'step.ended')).toMatchObject({ outcome: { type: 'done', cause } });
+      expect(events.find((event) => event.type === 'llm.ended')).toMatchObject({ outcome: { requestId: 'req-1' } });
+      expect(ended).not.toHaveProperty('stopReason');
+      expect(ended).not.toHaveProperty('requestId');
     } finally {
       await loop.close();
     }
@@ -219,7 +217,7 @@ describe('loop turn.ended.stopReason', () => {
   it.each<{ label: string; reason?: string }>([
     { label: 'with stopTurnReason', reason: 'tool finished early' },
     { label: 'without stopTurnReason', reason: undefined },
-  ])('sources stopReason from tool stopTurn: $label', async ({ reason }) => {
+  ])('keeps tool stopTurn cause on step.ended without echoing onto turn.ended: $label', async ({ reason }) => {
     const loop = createLoop({
       requester: fullRequester(() => done('', { toolCalls: [call('c1')], requestId: 'req-1' })),
       executor: workExecutor(async () => ({
@@ -232,18 +230,18 @@ describe('loop turn.ended.stopReason', () => {
     try {
       await expect(loop.runTurn(createUserMessage('hi'))).resolves.toMatchObject({ type: 'done' });
       const ended = turnEnded(events);
-      expect(ended.requestId).toBe('req-1');
-      expect({ hasStopReason: Object.hasOwn(ended, 'stopReason'), stopReason: ended.stopReason }).toEqual({
-        hasStopReason: reason !== undefined,
-        stopReason: reason,
+      expect(events.find((event) => event.type === 'step.ended')).toMatchObject({
+        outcome: { type: 'done', cause: { by: 'tool', reason: 'stop_turn', ...(reason === undefined ? {} : { message: reason }) } },
       });
+      expect(ended).not.toHaveProperty('stopReason');
+      expect(ended).not.toHaveProperty('requestId');
     } finally {
       await loop.close();
     }
   });
 });
 
-describe('loop turn.ended.requestId', () => {
+describe('loop llm.ended requestId without turn.ended echo', () => {
   it('reports the final step requestId and does not leak an earlier step id when the final reply has none', async () => {
     for (const finalRequestId of ['req-2', undefined]) {
       let step = 0;
@@ -256,7 +254,9 @@ describe('loop turn.ended.requestId', () => {
       const events = recordEvents(loop);
       try {
         await expect(loop.runTurn(createUserMessage('hi'))).resolves.toMatchObject({ type: 'done' });
-        expect(turnEnded(events).requestId).toBe(finalRequestId);
+        const settlements = events.filter((event) => event.type === 'llm.ended').map((event) => event.outcome.requestId);
+        expect(settlements).toEqual(['req-1', finalRequestId]);
+        expect(turnEnded(events)).not.toHaveProperty('requestId');
       } finally {
         await loop.close();
       }
@@ -278,13 +278,14 @@ describe('loop turn.ended.requestId', () => {
     const events = recordEvents(loop);
     try {
       await expect(loop.runTurn(createUserMessage('hi'))).resolves.toMatchObject({ type: 'failed' });
-      expect(turnEnded(events).requestId).toBeUndefined();
+      expect(events.find((event) => event.type === 'llm.ended')).toMatchObject({ outcome: { type: 'failed', requestId: undefined } });
+      expect(turnEnded(events)).not.toHaveProperty('requestId');
     } finally {
       await loop.close();
     }
   });
 
-  it('passes the settled failed outcome requestId straight through to turn.ended', async () => {
+  it('preserves the settled failed outcome requestId on llm.ended without turn.ended echo', async () => {
     const loop = createLoop({
       requester: fullRequester((): LlmOutcome => ({
         type: 'failed',
@@ -307,7 +308,7 @@ describe('loop turn.ended.requestId', () => {
       expect(events.find((event) => event.type === 'llm.ended')).toMatchObject({
         outcome: { type: 'failed', requestId: 'req-settled-failure' },
       });
-      expect(turnEnded(events).requestId).toBe('req-settled-failure');
+      expect(turnEnded(events)).not.toHaveProperty('requestId');
     } finally {
       await loop.close();
     }
@@ -333,7 +334,11 @@ describe('loop turn.ended.requestId', () => {
       const events = recordEvents(loop);
       try {
         await loop.runTurn(createUserMessage('hi'));
-        expect(turnEnded(events).requestId).toBeUndefined();
+        const stepTwoLlmEnds = events.filter((event): event is Extract<LoopEmitted, { type: 'llm.ended' }> => event.type === 'llm.ended' && event.step === 2);
+        expect(stepTwoLlmEnds).toHaveLength(mode === 'failed' ? 1 : 0);
+        expect(stepTwoLlmEnds.at(-1)?.outcome.requestId).toBeUndefined();
+        expect(events.filter((event) => event.type === 'step.ended' && event.step === 2 && event.outcome.type === 'blocked')).toHaveLength(mode === 'blocked' ? 1 : 0);
+        expect(turnEnded(events)).not.toHaveProperty('requestId');
       } finally {
         await loop.close();
       }
@@ -361,13 +366,14 @@ describe('loop turn.ended.requestId', () => {
       await requesting.promise;
       loop.abort('user stop');
       await expect(running).resolves.toMatchObject({ type: 'aborted' });
-      expect(turnEnded(events)).toMatchObject({ outcome: { type: 'aborted' }, requestId: undefined });
+      expect(turnEnded(events)).toMatchObject({ outcome: { type: 'aborted' } });
+      expect(turnEnded(events)).not.toHaveProperty('requestId');
     } finally {
       await loop.close();
     }
   });
 
-  it('preserves durationMs: 0 and stopReason: prompt_only when crash recovery closes an appended promptOnly turn', async () => {
+  it('preserves durationMs: 0 without echo fields when crash recovery closes an appended promptOnly turn', async () => {
     const message = createUserMessage('background done', { promptId: 'np1', promptOnly: true, origin: { kind: 'task' } });
     const loop = createLoop({
       requester: fullRequester(() => done('unused')),
@@ -382,7 +388,6 @@ describe('loop turn.ended.requestId', () => {
           stepUnfinished: false,
           appended: true,
           promptOnly: true,
-          message,
         },
       },
     });
@@ -393,9 +398,8 @@ describe('loop turn.ended.requestId', () => {
       expect(recoveredEnd).toMatchObject({
         outcome: { type: 'done', cause: { by: 'loop', reason: 'prompt_only' } },
         durationMs: 0,
-        stopReason: 'prompt_only',
       });
-      expect(recoveredEnd.requestId).toBeUndefined();
+      for (const field of ['requestId', 'stopReason', 'promptId', 'promptIds', 'origin']) expect(recoveredEnd).not.toHaveProperty(field);
     } finally {
       await loop.close();
     }
@@ -427,8 +431,8 @@ describe('loop turn.ended abort and continuation convergence', () => {
       await expect(running).resolves.toEqual({ type: 'aborted', reason });
       expect(turnEnded(events)).toMatchObject({
         outcome: { type: 'aborted', reason },
-        requestId: undefined,
       });
+      expect(turnEnded(events)).not.toHaveProperty('requestId');
     } finally {
       release.resolve();
       await loop.close();

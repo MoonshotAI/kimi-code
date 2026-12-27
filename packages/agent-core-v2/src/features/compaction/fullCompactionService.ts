@@ -236,11 +236,12 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         this.normalizeAfterReplay();
       }),
     );
-    this._register(onTurnStarted(this.eventBus, this.prompts, () => this.resetForTurn()));
+    this._register(onTurnStarted(this.eventBus, this.prompts, (view) => this.resetForTurnOnce(view.turnId)));
     this._register(onLoopEvent(this.eventBus, 'turn.ended', (event) => {
       const view = this.prompts.turnView(event.turnId);
       if (view === undefined || view.startBlocked || !view.gatePassed) return;
       this.activeTurnId = undefined;
+      this.resetTurnId = undefined;
     }));
     this._register(this.loopService.addLoopHook({
       id: 'full-compaction',
@@ -809,7 +810,16 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     );
   }
 
+  private resetTurnId: number | undefined;
+
+  private resetForTurnOnce(turnId: number): void {
+    if (this.resetTurnId === turnId) return;
+    this.resetTurnId = turnId;
+    this.resetForTurn();
+  }
+
   private async beforeStep(signal: AbortSignal, turnId?: number): Promise<void> {
+    if (turnId !== undefined) this.resetForTurnOnce(turnId);
     this.activeTurnId = turnId;
     await this.atApplyBoundary(async () => {
       this.checkAutoCompaction();

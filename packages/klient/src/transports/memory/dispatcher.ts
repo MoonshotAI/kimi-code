@@ -19,6 +19,7 @@ import {
 } from '@moonshot-ai/agent-core-v2/human/interaction/interaction';
 import { interactions } from '@moonshot-ai/agent-core-v2/human/interaction/facade';
 import { IAgentLoopService, type LoopNotifyMessage, type PromptPayload } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
+import { IAgentPromptService } from '@moonshot-ai/agent-core-v2/agent/prompt/promptService';
 import { AgentLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/agentLoopEvent';
 import { subscribeLegacyTurnEvents } from '@moonshot-ai/agent-core-v2/agent/loop/legacyTurnEventProjector';
 import { ISessionRequestAttributionService } from '@moonshot-ai/agent-core-v2/session/requestAttribution/requestAttribution';
@@ -508,11 +509,13 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
       const bus = agent.accessor.get(IEventBus);
       const loop = agent.accessor.get(IAgentLoopService) as IAgentLoopService | undefined;
       const attribution = agent.accessor.get(ISessionRequestAttributionService) as ISessionRequestAttributionService | undefined;
+      const prompts = agent.accessor.get(IAgentPromptService) as IAgentPromptService | undefined;
       const legacy = subscribeLegacyTurnEvents(bus, {
         agentId: agent.id,
         isTurnEnding: () => loop?.snapshot().turn?.ending === true,
         snapshot: () => loop?.snapshot(),
         turnSummary: (turnId) => attribution?.turnSummary(agent.id, turnId),
+        turnView: (turnId) => prompts?.turnView(turnId),
         onEvent: (event) => {
           handler(wireClone(event));
         },

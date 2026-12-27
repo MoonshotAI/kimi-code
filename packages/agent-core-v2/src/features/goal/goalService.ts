@@ -1340,12 +1340,16 @@ const goalEffects = fromCallback(({
     const loop = input.runtime.get(IAgentLoopService);
     const bus = input.runtime.get(IEventBus);
     const prompts = input.runtime.get(IAgentPromptService);
-    disposables.push(
-      onTurnStarted(bus, prompts, (view) => {
-        const started = turnStartFromView(view);
-        handlers.turnStarted(view.turnId, started.origin, started.promptId);
-      }),
-    );
+    const startedTurnIds = new Set<number>();
+    const ensureStarted = (turnId: number): void => {
+      if (startedTurnIds.has(turnId)) return;
+      const view = prompts.turnView(turnId);
+      if (view === undefined || view.startBlocked || !view.gatePassed) return;
+      startedTurnIds.add(turnId);
+      const started = turnStartFromView(view);
+      handlers.turnStarted(turnId, started.origin, started.promptId);
+    };
+    disposables.push(onTurnStarted(bus, prompts, (view) => ensureStarted(view.turnId)));
     disposables.push(
       input.runtime.get(IEventDispatcher).onDidDispatch(TurnEnded, (ended) => {
         handlers.turnEnded(ended.turnId, {
@@ -1365,8 +1369,9 @@ const goalEffects = fromCallback(({
         return;
       }
       if (event.type !== 'turn.ended') return;
+      startedTurnIds.delete(event.turnId);
       if (event.outcome.type !== 'blocked' && event.outcome.type !== 'failed') return;
-      for (const id of event.promptIds) handlers.pendingCanceled(id);
+      for (const id of prompts.turnView(event.turnId)?.promptIds ?? []) handlers.pendingCanceled(id);
     }));
     disposables.push(bus.subscribe(PromptAborted, (event) => {
       handlers.pendingCanceled(event.promptId);
@@ -1374,8 +1379,13 @@ const goalEffects = fromCallback(({
     disposables.push(loop.addLoopHook({
       id: 'goal-count-turn',
       point: 'step.starting',
-      blocking: false,
       hook: (event) => {
+        const view = prompts.turnView(event.turnId);
+        if (view !== undefined && !view.startBlocked && !startedTurnIds.has(event.turnId)) {
+          startedTurnIds.add(event.turnId);
+          const started = turnStartFromView(view);
+          handlers.turnStarted(event.turnId, started.origin, started.promptId);
+        }
         handlers.beforeStep(event);
       },
     }));

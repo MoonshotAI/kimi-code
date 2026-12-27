@@ -79,7 +79,7 @@ export async function runAgentTurn(
     const id = promptId;
     if (id === undefined) return;
     if (event.type === 'turn.started') {
-      if (event.promptId === id || event.promptIds.includes(id)) bindTurn(event.turnId);
+      if (event.promptIds.includes(id)) bindTurn(event.turnId);
       return;
     }
     if (event.type === 'message.appended' && (event.source === 'normal' || event.source === 'notify')) {

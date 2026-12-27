@@ -9,7 +9,6 @@ export interface UnfinishedTurn {
   readonly stepUnfinished: boolean;
   readonly appended: boolean;
   readonly promptOnly?: true;
-  readonly message?: UserMessage;
 }
 
 export interface LoopInput {

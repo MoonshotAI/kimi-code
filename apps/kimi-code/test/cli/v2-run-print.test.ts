@@ -14,6 +14,7 @@ import {
   IAgentLifecycleService,
   IAgentLoopService, ISessionRequestAttributionService,
   IAgentPermissionModeService,
+  IAgentPromptService,
   IAgentPlanService,
   IAgentProfileService,
   IAgentScopeContext,
@@ -190,6 +191,7 @@ function makeFakeHarness(toolUpdates = false) {
     ],
     [IAgentPermissionModeService, { mode: 'auto', setMode: vi.fn() }],
     [ISessionRequestAttributionService, { turnSummary: vi.fn(() => undefined) }],
+    [IAgentPromptService, { turnView: vi.fn(() => undefined) }],
     [
       IAgentPlanService,
       {
@@ -246,7 +248,6 @@ function makeFakeHarness(toolUpdates = false) {
                   type: 'turn.started',
                   turnId: 1,
                   trigger: 'normal',
-                  promptId: 'p1',
                   promptIds: ['p1'],
                 },
               }));
@@ -282,8 +283,6 @@ function makeFakeHarness(toolUpdates = false) {
                 event: {
                   type: 'turn.ended',
                   turnId: 1,
-                  promptId: 'p1',
-                  promptIds: ['p1'],
                   outcome: { type: 'done' },
                   continuation: 'none',
                 },
@@ -1422,13 +1421,11 @@ describe('runV2Print', () => {
     };
     promptService.submit.mockImplementationOnce(() => {
       queueMicrotask(() => {
-        emitCoreEvent({ type: 'turn.started', turnId: 1, trigger: 'normal', promptId: 'p1', promptIds: ['p1'] });
+        emitCoreEvent({ type: 'turn.started', turnId: 1, trigger: 'normal', promptIds: ['p1'] });
         emitCoreEvent({ type: 'step.started', turnId: 1, step: 1, stepId: 'step-1' });
         emitCoreEvent({
           type: 'turn.ended',
           turnId: 1,
-          promptId: 'p1',
-          promptIds: ['p1'],
           outcome: { type: 'failed', error: { code: 'provider.overloaded', message: 'llm request failed' } },
           continuation: 'none',
         });
@@ -1462,12 +1459,10 @@ describe('runV2Print', () => {
     };
     promptService.submit.mockImplementationOnce(() => {
       queueMicrotask(() => {
-        emitCoreEvent({ type: 'turn.started', turnId: 0, trigger: 'normal', promptId: 'p1', promptIds: ['p1'] });
+        emitCoreEvent({ type: 'turn.started', turnId: 0, trigger: 'normal', promptIds: ['p1'] });
         emitCoreEvent({
           type: 'turn.ended',
           turnId: 0,
-          promptId: 'p1',
-          promptIds: ['p1'],
           outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } },
         });
       });
@@ -1492,13 +1487,11 @@ describe('runV2Print', () => {
     };
     promptService.submit.mockImplementationOnce(() => {
       queueMicrotask(() => {
-        emitCoreEvent({ type: 'turn.started', turnId: 1, trigger: 'normal', promptId: 'p1', promptIds: ['p1'] });
+        emitCoreEvent({ type: 'turn.started', turnId: 1, trigger: 'normal', promptIds: ['p1'] });
         emitCoreEvent({ type: 'step.started', turnId: 1, step: 1, stepId: 'step-1' });
         emitCoreEvent({
           type: 'turn.ended',
           turnId: 1,
-          promptId: 'p1',
-          promptIds: ['p1'],
           outcome: { type: 'failed', error: { code: 'provider.overloaded', message: 'llm request failed' } },
           continuation: 'none',
         });
@@ -1640,11 +1633,10 @@ describe('runV2Print', () => {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
     const onTermination = handlers.get(signal)!;
+    emitCoreEvent({ type: 'turn.started', turnId: 1, trigger: 'normal', promptIds: ['p1'] });
     emitCoreEvent({
       type: 'turn.ended',
       turnId: 1,
-      promptId: 'p1',
-      promptIds: ['p1'],
       outcome: { type: 'aborted', reason: new Error('aborted') },
       continuation: 'none',
     });

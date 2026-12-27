@@ -6,7 +6,7 @@ import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } fr
 import { join, normalize } from 'pathe';
 import { afterEach, expect, test as base } from 'vitest';
 
-import { bootstrap, ensureMainAgentHandle, IAgentGoalService, IAgentLoopService, IEventBus, ISessionManager, logSeed, resolveLoggingConfig, type Scope, subscribeLegacyTurnEvents } from '#/index';
+import { bootstrap, ensureMainAgentHandle, IAgentGoalService, IAgentLoopService, IEventBus, ISessionManager, logSeed, resolveLoggingConfig, type Scope, subscribeLegacyTurnEvents, IAgentPromptService } from '#/index';
 
 import { stubClientIdentity } from '../../app/bootstrap/stubs';
 
@@ -44,7 +44,7 @@ async function conversation(session: Awaited<ReturnType<ISessionManager['resume'
   const heard: { readonly type: string; readonly promptId?: string }[] = [];
   const answering = deferred();
   agent.get(IEventBus).subscribe((event) => { heard.push(event); });
-  subscribeLegacyTurnEvents(agent.get(IEventBus), { agentId: 'main', onEvent: ({ type }) => { if (type === 'assistant.delta') answering.resolve(); } });
+  subscribeLegacyTurnEvents(agent.get(IEventBus), { agentId: 'main', turnView: (turnId) => agent.get(IAgentPromptService).turnView(turnId), onEvent: ({ type }) => { if (type === 'assistant.delta') answering.resolve(); } });
   return {
     loop,
     goals: agent.get(IAgentGoalService),

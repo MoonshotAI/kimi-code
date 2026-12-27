@@ -1195,7 +1195,7 @@ describe('loop starting-window retraction', () => {
 
       expect(seen).toEqual([['surviving prompt', 'early reminder', 'late reminder']]);
       expect(events.filter((event) => event.type === 'turn.started')).toMatchObject([
-        { turnId: 0, trigger: 'normal', message: { attributes: { promptId: 'p_second' } } },
+        { turnId: 0, trigger: 'normal', promptIds: ['p_second'] },
       ]);
       expect(events.filter((event) => event.type === 'turn.ended')).toMatchObject([
         { turnId: 0, outcome: { type: 'done' } },

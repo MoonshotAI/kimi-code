@@ -255,6 +255,7 @@ export class AcpSession {
   private skills: readonly SkillSummary[] = [];
   private driver: TurnDriver | undefined;
   private readonly agentStartedTurnIds = new Set<number>();
+  private readonly notifyTurnCandidates = new Set<number>();
   private readonly finishedCalls = new Map<string, SessionNotification>();
   private readonly compactionPrompts = new Set<CompactionPrompt>();
   private compacting = false;
@@ -443,8 +444,8 @@ export class AcpSession {
       }),
       onLoopEvent(bus, 'turn.started', (event) => {
         if (this.continueHandedOffTurn(event.turnId)) return;
-        if (event.trigger === 'notify' && event.message?.content.length === 0) {
-          this.agentStartedTurnIds.add(event.turnId);
+        if (event.trigger === 'notify' && event.startBlocked !== true) {
+          this.notifyTurnCandidates.add(event.turnId);
         }
         this.bindCoreTurnPromptIds(event.turnId, coreEventPromptIds(event));
       }),
@@ -452,7 +453,15 @@ export class AcpSession {
         this.bindCoreTurnPromptIds(event.turnId, coreEventPromptIds(event));
       }),
       onLoopEvent(bus, 'message.appended', (event) => {
-        if (event.source !== 'notify' || event.message === undefined) return;
+        if (
+          event.source === 'notify' &&
+          event.message.role === 'user' &&
+          event.message.content.length === 0 &&
+          this.notifyTurnCandidates.has(event.turnId)
+        ) {
+          this.agentStartedTurnIds.add(event.turnId);
+        }
+        if (event.source !== 'notify') return;
         const { promptId } = event;
         if (promptId === undefined) return;
         const driver = this.driver;
@@ -460,6 +469,7 @@ export class AcpSession {
         this.attachSteeredTurn(driver, event.turnId, promptId);
       }),
       onLoopEvent(bus, 'turn.ended', (event) => {
+        this.notifyTurnCandidates.delete(event.turnId);
         if (continuesInNextTurn(event) && this.driver !== undefined) this.driver.handedOffTurnId = event.turnId;
       }),
       onLoopEvent(bus, 'prompt.canceled', (event) => {

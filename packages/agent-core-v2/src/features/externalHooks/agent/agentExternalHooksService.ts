@@ -15,6 +15,8 @@ import type { CompactionResult } from '#/features/compaction/types';
 import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentPromptService, onTurnStarted, turnStartFromView, type TurnStart } from '#/agent/prompt/promptService';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { titleFromPromptMetadataText } from '#/agent/prompt/promptMetadataText';
+import { isUntitled } from '#/session/sessionMetadata/promptMetadata';
 import type { StepStoppingEvent } from '@moonshot-ai/core/loop/index';
 import { TurnEnded, type TurnEndedPayload } from '#/agent/loop/turnOps';
 import type { FinishReason } from '@moonshot-ai/core/llm/response';
@@ -434,6 +436,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
         originKind: origin.kind,
         originName: 'name' in origin ? origin.name : undefined,
         prompt,
+        ...(isUntitled(this.sessionTitle) && prompt !== undefined ? { sessionTitle: titleFromPromptMetadataText(prompt) } : {}),
       },
       origin.kind,
     );

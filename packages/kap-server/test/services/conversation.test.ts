@@ -1748,7 +1748,7 @@ describe('conversation feed', () => {
     expect(h.events).toEqual([]);
 
     streamPart(h, { type: 'function', id: 'call-c', name: 'Bash', arguments: null, _streamIndex: 0 }, { step: 2 });
-    emitCore(h, { type: 'turn.ended', promptIds: [], turnId: 0, outcome: { type: 'done' } });
+    emitCore(h, { type: 'turn.ended', turnId: 0, outcome: { type: 'done' } });
     await h.dispatcher.dispatch(new TurnEnded({ agentId: 'main', turnId: 0, reason: 'completed' }));
     await flushed();
 

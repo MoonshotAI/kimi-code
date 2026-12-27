@@ -1237,8 +1237,8 @@ describe('EventDispatcherService', () => {
       type: 'turn.started', promptIds: [],
       turnId: 0,
       trigger: 'normal',
-      message: { role: 'user', content: [{ type: 'text', text: 'hi' }] },
     });
+    loopJournal.append({ type: 'message.appended', turnId: 0, source: 'normal', message: { role: 'user', content: [{ type: 'text', text: 'hi' }] } });
     loopJournal.append({ type: 'step.started', turnId: 0, step: 1, stepId: 'step-1' });
     loopJournal.append({
       type: 'message.appended',

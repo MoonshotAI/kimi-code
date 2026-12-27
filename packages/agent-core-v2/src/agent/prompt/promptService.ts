@@ -35,6 +35,7 @@ import { Error2, isError2 } from '#/_base/errors/errors';
 import { fromErrorPayload, isCodedError, toKimiErrorPayload } from '#/_base/errors/serialize';
 import { PromptErrors } from '#/agent/prompt/errors';
 import { IEventDispatcher } from '#/state/eventDispatcher';
+import { stepStopReason } from '#/wire/turnOutcome';
 
 export interface TurnGateView {
   readonly turnId: number;
@@ -67,6 +68,7 @@ interface MutableTurnGateView {
   steps: number;
   providerFinishReason?: FinishReason;
   lastStopReason?: FinishReason;
+  stopReason?: string;
 }
 
 export interface PromptProjection {
@@ -297,11 +299,12 @@ export class PromptService extends Service implements IAgentPromptService {
           ...(event.trigger === 'continue' || firstEntry === undefined ? {} : { message: firstEntry }),
           promptOnly: event.promptOnly === true,
           resumed: false,
-          gatePassed: event.promptOnly === true && event.message !== undefined,
+          gatePassed: event.promptOnly === true && event.startBlocked !== true,
           startBlocked: false,
           ended: false,
           steeredPromptIds,
           steps: 0,
+          stopReason: event.promptOnly === true ? 'prompt_only' : undefined,
         };
         this.turns.set(event.turnId, view);
         for (const id of promptIds) {
@@ -315,10 +318,14 @@ export class PromptService extends Service implements IAgentPromptService {
       case 'turn.resumed': {
         this.pendingTurns.delete(event.turnId);
         const promptIds = [...event.promptIds];
-        const known = event.promptId === undefined ? undefined : this.records.get(event.promptId);
-        const message = known?.entry ?? event.message;
-        const promptId = event.promptId ?? message?.attributes?.promptId;
-        const origin = (event.origin as PromptOrigin | undefined) ?? (message?.attributes?.origin as PromptOrigin | undefined);
+        const known = promptIds[0] === undefined ? undefined : this.records.get(promptIds[0]);
+        const lastUser = known?.entry === undefined
+          ? this.instantiation.invokeFunction((accessor) =>
+              accessor.get(IAgentLoopService).messages().findLast((item): item is UserMessage => item.role === 'user'))
+          : undefined;
+        const message = known?.entry ?? lastUser;
+        const promptId = message?.attributes?.promptId;
+        const origin = message?.attributes?.origin as PromptOrigin | undefined;
         const view: MutableTurnGateView = {
           turnId: event.turnId,
           trigger: event.trigger,
@@ -333,6 +340,7 @@ export class PromptService extends Service implements IAgentPromptService {
           ended: false,
           steeredPromptIds: new Set(),
           steps: 0,
+          stopReason: undefined,
         };
         this.turns.set(event.turnId, view);
         this.active = { turnId: event.turnId, steeredPromptIds: view.steeredPromptIds };
@@ -393,6 +401,13 @@ export class PromptService extends Service implements IAgentPromptService {
         if (view !== undefined && !view.ended) view.lastStopReason = 'tool_calls';
         return;
       }
+      case 'step.ended': {
+        const view = this.turns.get(event.turnId);
+        if (view === undefined || view.ended) return;
+        const stopReason = stepStopReason(event.outcome);
+        if (stopReason !== undefined) view.stopReason = stopReason;
+        return;
+      }
       case 'prompt.canceled':
         if (event.canceled) this.cancel(event.promptId);
         return;
@@ -416,7 +431,6 @@ export class PromptService extends Service implements IAgentPromptService {
       case 'llm.started':
       case 'prompt.reminded':
       case 'prompt.steered':
-      case 'step.ended':
       case 'system_prompt.settled':
       case 'tool.async_ended':
       case 'tool.delta':
@@ -549,8 +563,8 @@ export class PromptService extends Service implements IAgentPromptService {
     this.endedTurns.delete(turnId);
     const view = this.turns.get(turnId);
     const startBlocked = view?.startBlocked ?? (event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting');
-    const result = turnResultOf(event, view?.steps ?? 0, view?.lastStopReason);
-    const ids = new Set<string>(view?.promptIds ?? event.promptIds ?? []);
+    const result = turnResultOf(event, view?.steps ?? 0, view?.lastStopReason, view?.stopReason);
+    const ids = new Set<string>(view?.promptIds ?? []);
     for (const record of this.records.values()) {
       if (record.launchedTurnId === turnId) ids.add(record.id);
     }
@@ -674,6 +688,7 @@ function turnResultOf(
   event: Extract<LoopEmitted, { type: 'turn.ended' }>,
   steps: number,
   lastStopReason: FinishReason | undefined,
+  stopReason: string | undefined,
 ): TurnResult {
   const outcome = event.outcome;
   if (outcome.type === 'aborted') {
@@ -702,7 +717,7 @@ function turnResultOf(
     type: 'completed',
     steps,
     truncated: lastStopReason === 'truncated',
-    stopReason: event.stopReason,
+    stopReason,
   };
 }
 
@@ -746,6 +761,11 @@ export function onTurnStarted(
     const { event } = envelope;
     if (event.type === 'turn.started' || event.type === 'turn.resumed') {
       lastStartedTurnId = undefined;
+      fire(event.turnId, envelope);
+      return;
+    }
+    if (event.type === 'message.appended') {
+      if (event.source !== 'normal' && event.source !== 'notify') return;
       fire(event.turnId, envelope);
       return;
     }

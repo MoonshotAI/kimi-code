@@ -124,6 +124,7 @@ describe('task notification → main agent (real Agent instance)', () => {
       );
       const promptSubscription = subscribeLegacyTurnEvents(ctx.get(IEventBus), {
         agentId: 'main',
+        turnView: (id) => ctx.get(IAgentPromptService).turnView(id),
         onEvent: (event) => {
           if (event.type === 'turn.prompt') turnPrompts.push(event);
         },

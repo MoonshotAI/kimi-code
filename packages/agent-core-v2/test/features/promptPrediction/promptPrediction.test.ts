@@ -208,7 +208,6 @@ function createHarness(options: HarnessOptions = {}) {
         turnId,
         outcome,
         continuation: overrides.continuation ?? 'none',
-        promptIds: [],
       },
     }, endedAt), agent);
   }
